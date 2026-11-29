@@ -1,0 +1,4336 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ReviewDock</title>
+    <style>
+      :root {
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+        --bg: var(--orca-background, #141416);
+        --fg: var(--orca-foreground, #f2f2f5);
+        --card: var(--orca-card, #1c1c20);
+        --primary: var(--orca-primary, #3b82f6);
+        --primary-fg: var(--orca-primary-foreground, #ffffff);
+        --secondary: var(--orca-secondary, #27272c);
+        --muted: var(--orca-muted, #232328);
+        --muted-fg: var(--orca-muted-foreground, #9494a0);
+        --border: var(--orca-border, rgba(255, 255, 255, 0.09));
+        --ring: var(--orca-ring, #3b82f6);
+        --font-sans: var(
+          --orca-font-sans,
+          -apple-system,
+          BlinkMacSystemFont,
+          "SF Pro Text",
+          "PingFang SC",
+          "Hiragino Sans GB",
+          system-ui,
+          sans-serif
+        );
+        --font-mono: var(
+          --orca-font-mono,
+          "SF Mono",
+          ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace
+        );
+
+        --surface-card: color-mix(in srgb, var(--card) 94%, var(--fg) 1.5%);
+        --surface-card-active: color-mix(in srgb, var(--card) 92%, var(--fg) 3.5%);
+        --surface-track: color-mix(in srgb, var(--fg) 5%, var(--bg));
+        --surface-thumb: color-mix(in srgb, var(--card) 68%, var(--fg) 15%);
+        --surface-control: color-mix(in srgb, var(--fg) 4%, var(--card));
+        --surface-control-hover: color-mix(in srgb, var(--fg) 8%, var(--card));
+        --hairline: color-mix(in srgb, var(--border) 82%, transparent);
+        --hairline-subtle: color-mix(in srgb, var(--border) 50%, transparent);
+        --hairline-strong: color-mix(in srgb, var(--fg) 18%, var(--border));
+        --accent-soft: color-mix(in srgb, var(--primary) 14%, transparent);
+        --accent-border: color-mix(in srgb, var(--primary) 38%, var(--border));
+        --selected-pill-bg: #f4f4f6;
+        --selected-pill-fg: #111114;
+        --status-ok: #10b981;
+        --fast-color: #f59e0b;
+        --fast-soft: color-mix(in srgb, #f59e0b 14%, transparent);
+        --fast-border: color-mix(in srgb, #f59e0b 32%, transparent);
+        --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.34), 0 0 0 0.5px rgba(255, 255, 255, 0.12) inset;
+        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.14);
+        --shadow-toast: 0 8px 24px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.1) inset;
+        --radius-card: 11px;
+        --radius-control: 8px;
+        --radius-pill: 7px;
+      }
+
+      html.light {
+        --surface-card: #ffffff;
+        --surface-card-active: #ffffff;
+        --surface-track: color-mix(in srgb, var(--fg) 5.5%, var(--bg));
+        --surface-thumb: #ffffff;
+        --surface-control: color-mix(in srgb, var(--fg) 3%, var(--card));
+        --surface-control-hover: color-mix(in srgb, var(--fg) 6%, var(--card));
+        --hairline: rgba(15, 23, 42, 0.09);
+        --hairline-subtle: rgba(15, 23, 42, 0.06);
+        --hairline-strong: rgba(15, 23, 42, 0.22);
+        --accent-soft: color-mix(in srgb, var(--primary) 11%, transparent);
+        --accent-border: color-mix(in srgb, var(--primary) 34%, var(--border));
+        --selected-pill-bg: #18181b;
+        --selected-pill-fg: #fafafa;
+        --status-ok: #059669;
+        --fast-color: #d97706;
+        --fast-soft: color-mix(in srgb, #f59e0b 12%, transparent);
+        --fast-border: color-mix(in srgb, #d97706 28%, transparent);
+        --shadow-thumb: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+        --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.035);
+        --shadow-toast: 0 8px 24px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: var(--font-sans);
+        font-size: 13px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+        overflow-x: hidden;
+      }
+
+      button,
+      select {
+        font-family: inherit;
+        color: inherit;
+      }
+
+      button:focus-visible,
+      select:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+        outline-offset: 1px;
+      }
+
+      /* Sticky translucent header */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        padding: 12px 14px 10px;
+        background: color-mix(in srgb, var(--bg) 82%, transparent);
+        backdrop-filter: blur(18px) saturate(160%);
+        -webkit-backdrop-filter: blur(18px) saturate(160%);
+        border-bottom: 1px solid transparent;
+        transition: border-color 180ms ease;
+      }
+
+      .topbar.is-scrolled {
+        border-bottom-color: var(--hairline);
+      }
+
+      .topbar-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .title-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .title-line {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .app-title {
+        margin: 0;
+        font-size: 14.5px;
+        font-weight: 600;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+        white-space: nowrap;
+      }
+
+      .brand-mark {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        display: block;
+      }
+
+      .active-summary {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        max-width: 100%;
+        font-size: 11.5px;
+        color: var(--muted-fg);
+        line-height: 1.3;
+      }
+
+      .active-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--status-ok);
+        flex-shrink: 0;
+      }
+
+      .active-summary-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .active-summary-text strong {
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      .summary-speed-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 1px 5px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: var(--fast-color);
+        background: var(--fast-soft);
+        border: 1px solid var(--fast-border);
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
+
+      .icon-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted-fg);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          transform 140ms var(--ease-out),
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .icon-btn:active {
+        transform: scale(0.94);
+      }
+
+      .icon-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .icon-btn svg {
+        width: 15px;
+        height: 15px;
+        flex-shrink: 0;
+      }
+
+      .icon-btn.is-spinning svg {
+        animation: spin 650ms linear infinite;
+      }
+
+      @keyframes spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* Main content container */
+      .page {
+        padding: 6px 14px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .section {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 2px;
+      }
+
+      .section-label {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        color: var(--muted-fg);
+        text-transform: none;
+      }
+
+      .section-meta {
+        font-size: 11px;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .custom-pill {
+        font-size: 10.5px;
+        font-weight: 500;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--surface-track);
+        color: var(--muted-fg);
+        border: 1px solid var(--hairline-subtle);
+        white-space: nowrap;
+      }
+
+      /* Segmented Preset Control */
+      .preset-bar {
+        position: relative;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        padding: 3px;
+        border-radius: 10px;
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+      }
+
+      .preset-thumb {
+        position: absolute;
+        top: 3px;
+        bottom: 3px;
+        left: 3px;
+        width: calc((100% - 6px) / 3);
+        border-radius: 7.5px;
+        background: var(--surface-thumb);
+        box-shadow: var(--shadow-thumb);
+        pointer-events: none;
+        opacity: 0;
+        transform: translateX(0%);
+        transition:
+          transform 200ms var(--ease-out),
+          opacity 150ms ease;
+      }
+
+      .preset-bar[data-active-index="0"] .preset-thumb {
+        opacity: 1;
+        transform: translateX(0%);
+      }
+
+      .preset-bar[data-active-index="1"] .preset-thumb {
+        opacity: 1;
+        transform: translateX(100%);
+      }
+
+      .preset-bar[data-active-index="2"] .preset-thumb {
+        opacity: 1;
+        transform: translateX(200%);
+      }
+
+      .preset-btn {
+        position: relative;
+        z-index: 1;
+        appearance: none;
+        border: none;
+        background: transparent;
+        padding: 6px 6px;
+        border-radius: 7.5px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        min-width: 0;
+        color: var(--muted-fg);
+        transition:
+          transform 130ms var(--ease-out),
+          color 150ms ease;
+      }
+
+      .preset-bar[data-active-index="-1"] .preset-btn + .preset-btn::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 22%;
+        bottom: 22%;
+        width: 1px;
+        background: var(--hairline-subtle);
+      }
+
+      .preset-btn:active {
+        transform: scale(0.97);
+      }
+
+      .preset-btn.is-active {
+        color: var(--fg);
+      }
+
+      .preset-name {
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+
+      .preset-sub {
+        font-size: 10px;
+        line-height: 1.2;
+        color: var(--muted-fg);
+        opacity: 0.85;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+      }
+
+      .preset-btn.is-active .preset-sub {
+        color: var(--fg);
+        opacity: 0.65;
+      }
+
+      /* Review Policy & Multi-Agent Launch Card */
+      .policy-card {
+        background: var(--surface-card);
+        border: 1px solid var(--hairline);
+        border-radius: var(--radius-card);
+        box-shadow: var(--shadow-card);
+        padding: 11px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .launch-block {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .selected-bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .selected-bar-label {
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        margin-right: 2px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .reviewer-chip {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2.5px 7.5px 2.5px 4.5px;
+        border-radius: 7px;
+        background: var(--surface-control);
+        border: 1px solid var(--hairline);
+        color: var(--fg);
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.25;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .reviewer-chip:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .reviewer-chip:disabled {
+        cursor: default;
+      }
+
+      .reviewer-chip-icon {
+        width: 15px;
+        height: 15px;
+        border-radius: 4px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        flex-shrink: 0;
+      }
+
+      .reviewer-chip-icon svg {
+        width: 12px;
+        height: 12px;
+        display: block;
+      }
+
+      .reviewer-chip-icon img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+
+      .reviewer-chip-icon.is-glyph img {
+        width: 13px;
+        height: 13px;
+        object-fit: contain;
+      }
+
+      .reviewer-chip-x {
+        width: 10px;
+        height: 10px;
+        opacity: 0.6;
+        flex-shrink: 0;
+      }
+
+      .focus-input {
+        width: 100%;
+        min-width: 0;
+        height: 30px;
+        padding: 0 9px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 28px;
+        transition:
+          border-color 150ms ease,
+          background-color 150ms ease;
+      }
+
+      .focus-input::placeholder {
+        color: var(--muted-fg);
+        opacity: 0.78;
+      }
+
+      .focus-input:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+        outline-offset: 1px;
+        border-color: var(--accent-border);
+      }
+
+      .launch-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .launch-primary-btn {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 32px;
+        padding: 0 11px;
+        border-radius: var(--radius-control);
+        border: 1px solid color-mix(in srgb, var(--primary) 85%, #ffffff 15%);
+        background: var(--primary);
+        color: var(--primary-fg);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        transition:
+          transform 130ms var(--ease-out),
+          opacity 150ms ease,
+          background-color 150ms ease;
+      }
+
+      .launch-primary-btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      .launch-primary-btn:disabled {
+        opacity: 0.65;
+        cursor: default;
+      }
+
+      .launch-primary-btn svg {
+        width: 12px;
+        height: 12px;
+        flex-shrink: 0;
+      }
+
+      .launch-secondary-btn {
+        height: 32px;
+        padding: 0 10px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-size: 11.5px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        cursor: pointer;
+        transition:
+          transform 130ms var(--ease-out),
+          background-color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .launch-secondary-btn:active {
+        transform: scale(0.97);
+      }
+
+      .launch-secondary-btn svg {
+        width: 12px;
+        height: 12px;
+        color: var(--muted-fg);
+        flex-shrink: 0;
+      }
+
+      .launch-receipt {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        font-size: 11px;
+        color: var(--muted-fg);
+        min-width: 0;
+      }
+
+      .launch-receipt-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .launch-receipt-text strong {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .policy-divider {
+        height: 1px;
+        background: var(--hairline-subtle);
+        margin: 0 -12px;
+      }
+
+      .policy-rounds-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .policy-toggle-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .policy-toggle-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+
+      .policy-toggle-title {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--fg);
+        line-height: 1.3;
+      }
+
+      .policy-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .policy-title {
+        font-size: 12px;
+        font-weight: 550;
+        color: var(--fg);
+        line-height: 1.3;
+        letter-spacing: -0.01em;
+        min-width: 0;
+      }
+
+      .policy-desc {
+        font-size: 11px;
+        color: var(--muted-fg);
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .policy-desc strong {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .stepper {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-control);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        flex-shrink: 0;
+      }
+
+      .stepper-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        border: none;
+        background: var(--surface-thumb);
+        color: var(--fg);
+        box-shadow: var(--shadow-thumb);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .stepper-btn:active:not(:disabled) {
+        transform: scale(0.93);
+      }
+
+      .stepper-btn:disabled {
+        opacity: 0.36;
+        cursor: default;
+        box-shadow: none;
+        background: transparent;
+      }
+
+      .stepper-btn svg {
+        width: 12px;
+        height: 12px;
+        display: block;
+        flex-shrink: 0;
+      }
+
+      .stepper-val {
+        min-width: 42px;
+        padding: 0 5px;
+        text-align: center;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        user-select: none;
+      }
+
+      /* Agent Cards */
+      .agent-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .agent-card {
+        container-type: inline-size;
+        background: var(--surface-card);
+        border: 1px solid var(--hairline);
+        border-radius: var(--radius-card);
+        box-shadow: var(--shadow-card);
+        overflow: hidden;
+        transition:
+          border-color 180ms ease,
+          background-color 180ms ease;
+      }
+
+      .agent-card.is-default {
+        background: var(--surface-card-active);
+        border-color: var(--hairline-strong);
+      }
+
+      .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 11px;
+        min-width: 0;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .card-head:active {
+        cursor: grabbing;
+      }
+
+      .agent-identity {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .drag-grip {
+        width: 11px;
+        height: 14px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--muted-fg);
+        opacity: 0.34;
+        flex-shrink: 0;
+        transition: opacity 150ms ease, color 150ms ease;
+      }
+
+      .drag-grip svg {
+        width: 10px;
+        height: 14px;
+        display: block;
+      }
+
+      /* Drag-and-drop direct manipulation visuals */
+      body.is-dragging {
+        cursor: grabbing;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .agent-card.is-drag-source {
+        position: fixed;
+        top: -9999px;
+        left: -9999px;
+        width: 0;
+        height: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        opacity: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+
+      .agent-card.drag-ghost {
+        position: fixed;
+        top: 0;
+        left: 0;
+        margin: 0;
+        z-index: 60;
+        pointer-events: none;
+        will-change: transform;
+        border-color: var(--accent-border);
+        box-shadow:
+          0 16px 36px rgba(0, 0, 0, 0.36),
+          0 4px 12px rgba(0, 0, 0, 0.22),
+          0 0 0 1px color-mix(in srgb, var(--primary) 34%, transparent);
+        opacity: 0.96;
+      }
+
+      html.light .agent-card.drag-ghost {
+        box-shadow:
+          0 14px 32px rgba(0, 0, 0, 0.14),
+          0 4px 10px rgba(0, 0, 0, 0.08),
+          0 0 0 1px color-mix(in srgb, var(--primary) 36%, transparent);
+      }
+
+      .drop-placeholder {
+        border-radius: var(--radius-card);
+        border: 1.5px dashed color-mix(in srgb, var(--primary) 52%, transparent);
+        background: color-mix(in srgb, var(--primary) 7%, transparent);
+        min-height: 54px;
+        pointer-events: none;
+        transition: opacity 140ms var(--ease-out);
+      }
+
+      .empty-drop-hint {
+        border-radius: var(--radius-card);
+        border: 1px dashed var(--hairline);
+        background: color-mix(in srgb, var(--surface-track) 65%, transparent);
+        padding: 14px 12px;
+        text-align: center;
+        font-size: 11.5px;
+        color: var(--muted-fg);
+        transition:
+          border-color 150ms ease,
+          background-color 150ms ease,
+          color 150ms ease;
+      }
+
+      .empty-drop-hint.is-hidden {
+        display: none;
+      }
+
+      body.is-dragging .empty-drop-hint {
+        border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+        background: color-mix(in srgb, var(--primary) 5%, transparent);
+        color: var(--fg);
+      }
+
+      .disclosure-trigger.is-drop-target {
+        border-style: dashed;
+        border-color: var(--primary);
+        background: color-mix(in srgb, var(--primary) 12%, var(--surface-card));
+      }
+
+      .drop-tuck-badge {
+        display: none;
+        font-size: 10.5px;
+        font-weight: 600;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--primary);
+        border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
+        white-space: nowrap;
+      }
+
+      .disclosure-trigger.is-drop-target .drop-tuck-badge {
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .disclosure-trigger.is-drop-target .count-badge,
+      .disclosure-trigger.is-drop-target .default-inside-badge {
+        display: none;
+      }
+
+      .agent-icon {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--surface-track);
+        color: var(--fg);
+        border: 1px solid var(--hairline-subtle);
+        overflow: hidden;
+        flex-shrink: 0;
+        transition:
+          background-color 180ms ease,
+          color 180ms ease,
+          border-color 180ms ease;
+      }
+
+      .agent-card.is-default .agent-icon {
+        background: var(--surface-track);
+        border-color: var(--hairline);
+      }
+
+      .agent-icon.is-fullbleed {
+        background: transparent;
+        padding: 0;
+      }
+
+      .agent-card.is-default .agent-icon.is-fullbleed {
+        background: transparent;
+        border-color: var(--hairline);
+      }
+
+      .agent-icon svg {
+        width: 15px;
+        height: 15px;
+        display: block;
+        flex-shrink: 0;
+      }
+
+      .agent-icon img {
+        display: block;
+        flex-shrink: 0;
+        object-fit: contain;
+      }
+
+      .agent-icon.is-glyph img {
+        width: 15px;
+        height: 15px;
+      }
+
+      .agent-icon.is-fullbleed img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      .agent-name {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: var(--fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .default-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.25;
+        white-space: nowrap;
+        flex-shrink: 0;
+        border: 1px solid var(--hairline-subtle);
+        background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+        color: var(--muted-fg);
+        cursor: pointer;
+        transition:
+          transform 130ms var(--ease-out),
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .default-pill:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .default-pill.is-active {
+        background: var(--selected-pill-bg);
+        color: var(--selected-pill-fg);
+        border-color: transparent;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .default-pill:disabled {
+        cursor: default;
+      }
+
+      .default-pill-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: currentColor;
+        flex-shrink: 0;
+      }
+
+      /* Card rows */
+      .card-rows {
+        border-top: 1px solid var(--hairline-subtle);
+        padding: 9px 11px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .control-row {
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr);
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .control-row.align-top {
+        align-items: start;
+      }
+
+      .control-row.align-top .row-label {
+        padding-top: 6px;
+      }
+
+      .row-label {
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        user-select: none;
+      }
+
+      .row-control {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      /* Devin responsive vendor + family grid */
+      .devin-pair {
+        display: grid;
+        grid-template-columns: 108px minmax(0, 1fr);
+        gap: 6px;
+        min-width: 0;
+      }
+
+      @container (max-width: 340px) {
+        .devin-pair {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .control-row {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 4px;
+        }
+        .control-row.align-top .row-label {
+          padding-top: 0;
+        }
+      }
+
+      /* Custom Select */
+      .select-wrap {
+        position: relative;
+        min-width: 0;
+        width: 100%;
+      }
+
+      .select-input {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 100%;
+        min-width: 0;
+        height: 30px;
+        padding: 0 26px 0 9px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-size: 12.5px;
+        font-weight: 500;
+        line-height: 28px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .select-chevron {
+        position: absolute;
+        right: 8px;
+        top: 50%;
+        width: 13px;
+        height: 13px;
+        transform: translateY(-50%);
+        color: var(--muted-fg);
+        pointer-events: none;
+      }
+
+      /* Segmented Pill Strip (Effort & Speed) */
+      .seg-group {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-control);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        min-width: 0;
+        width: 100%;
+      }
+
+      .seg-group.is-compact {
+        width: fit-content;
+        max-width: 100%;
+      }
+
+      .seg-btn {
+        appearance: none;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted-fg);
+        border-radius: 6px;
+        padding: 4px 6px;
+        min-height: 24px;
+        min-width: 0;
+        flex: 1 1 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 1.2;
+        white-space: nowrap;
+        cursor: pointer;
+        font-variant-numeric: tabular-nums;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .seg-group.is-compact .seg-btn {
+        flex: 0 1 auto;
+        padding: 4px 10px;
+      }
+
+      .seg-btn:active {
+        transform: scale(0.96);
+      }
+
+      .seg-btn.is-active {
+        background: var(--surface-thumb);
+        color: var(--fg);
+        font-weight: 600;
+        box-shadow: var(--shadow-thumb);
+      }
+
+      .seg-btn.is-speed-active {
+        background: var(--fast-soft);
+        color: var(--fast-color);
+        border-color: var(--fast-border);
+        font-weight: 600;
+        box-shadow: none;
+      }
+
+      .seg-btn.is-flex-active {
+        background: var(--accent-soft);
+        color: var(--primary);
+        border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+        font-weight: 600;
+        box-shadow: none;
+      }
+
+      .bolt-icon {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+      }
+
+      .speed-inline {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 9px;
+        min-width: 0;
+      }
+
+      .row-hint {
+        font-size: 10.5px;
+        color: var(--muted-fg);
+        line-height: 1.3;
+        white-space: nowrap;
+      }
+
+      .static-chip {
+        display: inline-flex;
+        align-items: center;
+        width: fit-content;
+        padding: 3px 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+      }
+
+      /* Toggle Switch Row (Devin Hook) */
+      .switch-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding-top: 8px;
+        margin-top: 1px;
+        border-top: 1px solid var(--hairline-subtle);
+      }
+
+      .switch-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+
+      .switch-label {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: var(--fg);
+        line-height: 1.3;
+      }
+
+      .switch-sub {
+        font-size: 10.5px;
+        color: var(--muted-fg);
+        font-family: var(--font-mono);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .switch-btn {
+        position: relative;
+        width: 34px;
+        height: 20px;
+        border-radius: 999px;
+        border: 1px solid var(--hairline);
+        background: var(--surface-track);
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          background-color 180ms var(--ease-out),
+          border-color 180ms var(--ease-out),
+          transform 120ms var(--ease-out);
+      }
+
+      .switch-btn:active {
+        transform: scale(0.95);
+      }
+
+      .switch-btn[aria-checked="true"] {
+        background: var(--primary);
+        border-color: var(--primary);
+      }
+
+      .switch-knob {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 999px;
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+        transform: translateX(0);
+        transition: transform 180ms var(--ease-out);
+      }
+
+      .switch-btn[aria-checked="true"] .switch-knob {
+        transform: translateX(14px);
+      }
+
+      /* Collapsible Secondary Section */
+      .disclosure {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .disclosure-trigger {
+        width: 100%;
+        appearance: none;
+        border: 1px solid var(--hairline);
+        background: var(--surface-card);
+        border-radius: var(--radius-card);
+        padding: 9px 11px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+        text-align: left;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease,
+          transform 130ms var(--ease-out);
+      }
+
+      .disclosure-trigger:active {
+        transform: scale(0.99);
+      }
+
+      .disclosure-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .disclosure-chevron {
+        width: 14px;
+        height: 14px;
+        color: var(--muted-fg);
+        flex-shrink: 0;
+        transform: rotate(0deg);
+        transition: transform 180ms var(--ease-out);
+      }
+
+      .disclosure.is-open .disclosure-chevron {
+        transform: rotate(90deg);
+      }
+
+      .disclosure-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--fg);
+        white-space: nowrap;
+      }
+
+      .disclosure-sub {
+        font-size: 11px;
+        color: var(--muted-fg);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .disclosure-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .count-badge {
+        font-size: 10.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: var(--surface-track);
+        color: var(--muted-fg);
+        border: 1px solid var(--hairline-subtle);
+      }
+
+      .default-inside-badge {
+        font-size: 10px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--primary);
+        border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
+        white-space: nowrap;
+      }
+
+      .disclosure.is-open .default-inside-badge {
+        display: none;
+      }
+
+      .disclosure-panel {
+        display: grid;
+        grid-template-rows: 0fr;
+        opacity: 0;
+        transition:
+          grid-template-rows 200ms var(--ease-out),
+          opacity 180ms ease;
+      }
+
+      .disclosure.is-open .disclosure-panel {
+        grid-template-rows: 1fr;
+        opacity: 1;
+      }
+
+      .disclosure-inner {
+        overflow: hidden;
+      }
+
+      .disclosure-body {
+        padding-top: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      /* Footer */
+      .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 2px 2px;
+        border-top: 1px solid var(--hairline-subtle);
+        font-size: 10.5px;
+        color: var(--muted-fg);
+        opacity: 0.85;
+      }
+
+      .footer-path {
+        font-family: var(--font-mono);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .footer-meta {
+        flex-shrink: 0;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Loading skeleton */
+      .loading-view {
+        padding: 16px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .skel {
+        border-radius: 10px;
+        background: var(--surface-track);
+        animation: pulse 1.2s ease infinite;
+      }
+
+      .skel-bar {
+        height: 44px;
+      }
+
+      .skel-card {
+        height: 118px;
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 0.55;
+        }
+        50% {
+          opacity: 0.9;
+        }
+      }
+
+      /* Floating Status Toast */
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: 14px;
+        z-index: 40;
+        max-width: calc(100% - 28px);
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--card) 92%, var(--fg) 6%);
+        backdrop-filter: blur(16px) saturate(160%);
+        -webkit-backdrop-filter: blur(16px) saturate(160%);
+        border: 1px solid var(--hairline);
+        box-shadow: var(--shadow-toast);
+        color: var(--fg);
+        font-size: 11.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+        opacity: 0;
+        transform: translate(-50%, 8px) scale(0.96);
+        transition:
+          opacity 200ms var(--ease-out),
+          transform 200ms var(--ease-out);
+      }
+
+      .toast.is-visible {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1);
+      }
+
+      .toast.is-error {
+        border-color: color-mix(in srgb, var(--orca-destructive, #ef4444) 48%, transparent);
+        color: var(--orca-destructive, #f87171);
+      }
+
+      /* Pointer hover states gated properly */
+      @media (hover: hover) and (pointer: fine) {
+        .icon-btn:hover:not(:disabled) {
+          background: var(--surface-track);
+          color: var(--fg);
+          border-color: var(--hairline-subtle);
+        }
+
+        .preset-btn:hover:not(.is-active) {
+          color: var(--fg);
+        }
+
+        .default-pill:hover:not(.is-active) {
+          background: var(--surface-track);
+          color: var(--fg);
+          border-color: var(--hairline-subtle);
+        }
+
+        .select-input:hover {
+          background: var(--surface-control-hover);
+          border-color: color-mix(in srgb, var(--fg) 18%, var(--border));
+        }
+
+        .seg-btn:hover:not(.is-active):not(.is-speed-active):not(.is-flex-active) {
+          color: var(--fg);
+          background: color-mix(in srgb, var(--fg) 5%, transparent);
+        }
+
+        .disclosure-trigger:hover {
+          background: var(--surface-control-hover);
+          border-color: color-mix(in srgb, var(--fg) 16%, var(--border));
+        }
+
+        .card-head:hover .drag-grip {
+          opacity: 0.82;
+          color: var(--fg);
+        }
+
+        .stepper-btn:hover:not(:disabled) {
+          background: var(--surface-control-hover);
+        }
+
+        .launch-primary-btn:hover:not(:disabled) {
+          opacity: 0.92;
+        }
+
+        .launch-secondary-btn:hover {
+          background: var(--surface-control-hover);
+          border-color: color-mix(in srgb, var(--fg) 18%, var(--border));
+        }
+
+        .reviewer-chip:hover:not(:disabled) {
+          background: var(--surface-control-hover);
+          border-color: var(--hairline-strong);
+        }
+
+        .default-pill.is-active:hover:not(:disabled) {
+          opacity: 0.86;
+        }
+      }
+
+      /* Reduced motion accessibility */
+      @media (prefers-reduced-motion: reduce) {
+        .preset-thumb,
+        .switch-knob,
+        .disclosure-chevron,
+        .disclosure-panel,
+        .toast,
+        .icon-btn,
+        .preset-btn,
+        .default-pill,
+        .seg-btn,
+        .switch-btn,
+        .stepper-btn,
+        .launch-primary-btn,
+        .launch-secondary-btn,
+        .reviewer-chip,
+        .disclosure-trigger {
+          transition-property: opacity, background-color, color, border-color;
+          transition-duration: 140ms;
+          transition-timing-function: ease;
+        }
+
+        .icon-btn.is-spinning svg,
+        .skel {
+          animation: none;
+        }
+
+        .toast {
+          transform: translate(-50%, 0);
+        }
+
+        .toast.is-visible {
+          transform: translate(-50%, 0);
+        }
+      }
+
+      /* Reduced transparency accessibility */
+      @media (prefers-reduced-transparency: reduce) {
+        .topbar {
+          background: var(--bg);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
+
+        .toast {
+          background: var(--card);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
+      }
+
+      .drag-grip:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar" id="topbar">
+      <div class="topbar-row">
+        <div class="title-wrap">
+          <div class="title-line">
+            <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="3.1" r="1.55" fill="currentColor"/>
+              <circle cx="19.7" cy="7.55" r="1.4" fill="currentColor" fill-opacity="0.62"/>
+              <circle cx="19.7" cy="16.45" r="1.55" fill="currentColor"/>
+              <circle cx="12" cy="20.9" r="1.4" fill="currentColor" fill-opacity="0.62"/>
+              <circle cx="4.3" cy="16.45" r="1.55" fill="currentColor"/>
+              <circle cx="4.3" cy="7.55" r="1.4" fill="currentColor" fill-opacity="0.62"/>
+              <circle cx="12" cy="12" r="5.6" fill="currentColor" fill-opacity="0.92"/>
+              <path d="M9.65 12.15L11.2 13.7L14.55 10.25" stroke="var(--bg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <h1 class="app-title">ReviewDock</h1>
+          </div>
+          <div class="active-summary" id="active-summary">
+            <span class="active-dot" aria-hidden="true"></span>
+            <span class="active-summary-text">Loading…</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="icon-btn"
+          id="refresh-btn"
+          title="Refresh local Orca & Devin model catalogs"
+          aria-label="Refresh model catalogs"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="app" class="loading-view" aria-live="polite">
+      <div class="skel skel-bar"></div>
+      <div class="skel skel-card"></div>
+      <div class="skel skel-card"></div>
+      <div class="skel skel-card"></div>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      ;(function () {
+        'use strict'
+
+        var SUPPORTED_LOCALES = ['en', 'zh', 'zh-Hant', 'ko', 'ja', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+        function normalizeLocaleTag(raw) {
+          if (!raw || typeof raw !== 'string') return null
+          var v = raw.trim()
+          var pm = v.match(/^plugin:[^/]+\/([a-z]{2,3}(?:-[a-z0-9]{2,8})*)$/i)
+          if (pm) v = pm[1]
+          v = v.split('@')[0].replace(/\.[A-Za-z0-9-]+$/, '').replace(/_/g, '-')
+          if (!v || /^(c|posix|system)$/i.test(v)) return null
+          var parts = v.split('-')
+          var base = parts[0].toLowerCase()
+          if (base === 'zh') {
+            for (var i = 1; i < parts.length; i++) {
+              var sub = parts[i].toLowerCase()
+              if (sub === 'hant' || sub === 'tw' || sub === 'hk' || sub === 'mo') return 'zh-Hant'
+              if (sub === 'hans' || sub === 'cn' || sub === 'sg') return 'zh'
+            }
+            return 'zh'
+          }
+          return SUPPORTED_LOCALES.indexOf(base) >= 0 ? base : null
+        }
+
+        var urlLangOverride = null
+        try {
+          urlLangOverride = normalizeLocaleTag(new URLSearchParams(window.location.search).get('lang'))
+        } catch (_) {}
+
+        function detectBrowserLocale() {
+          if (typeof navigator === 'undefined') return 'en'
+          var prefs = Array.isArray(navigator.languages) ? navigator.languages.concat([navigator.language]) : [navigator.language]
+          for (var i = 0; i < prefs.length; i++) {
+            var hit = normalizeLocaleTag(prefs[i])
+            if (hit) return hit
+          }
+          return 'en'
+        }
+
+        var currentLocale = urlLangOverride || detectBrowserLocale()
+        function syncLocale(orcaLocale) {
+          currentLocale = urlLangOverride || normalizeLocaleTag(orcaLocale) || detectBrowserLocale() || 'en'
+          if (document.documentElement) document.documentElement.lang = currentLocale
+        }
+
+        var I18N = {
+          en: {
+            jointReview: 'Joint Review', presets: 'Presets', syncsAll: 'Syncs all agents', custom: 'Custom',
+            fast: 'Fast', fastSub: 'Quick & light', balanced: 'Balanced', balancedSub: 'Daily driver', deep: 'Deep', deepSub: 'Thorough audit',
+            reviewPolicy: 'Review & Policy', singleLoop: 'Single round · /cr loop', selected: 'Selected',
+            focusPh: 'Focus notes (optional · defaults to all changes)', focusTip: 'Reviews all branch changes & uncommitted files, or source files for non-Git folders', focusAria: 'Review focus',
+            startReview: 'Start Review ({n})', starting: 'Starting…', checkStatus: 'Check Status', copyCr: 'Copy /cr', copyCrTip: 'Copy /cr command for multi-round review loop in chat',
+            codexHint: 'Codex runs via /cr in project chat.', maxRounds: 'Max rounds', roundOne: '{n} round', roundMany: '{n} rounds',
+            autoPass: 'Auto-pass at limit', autoPassOn: 'List low notes only if no Medium/High', autoPassOff: 'Low notes also require sign-off',
+            primaryAgents: 'Primary Agents', dragHint: 'Drag header to reorder or tuck', otherAgents: 'Other Agents',
+            pillSelected: 'Selected', pillAdd: '+ Add', model: 'Model', effort: 'Effort', speed: 'Speed', standard: 'Standard',
+            speedClient: 'Speed follows client settings', modelSpeedClient: 'Model & speed follow client settings',
+            builtinHint: 'Built-in catalog · refresh to sync', unlisted: ' (unlisted)', otherVendor: 'Other', defaultLabel: 'Default',
+            devinApply: 'Apply to new terminals', devinSets: 'Sets ', devinEmpty: 'No Devin model catalog found',
+            dropTuck: 'Drop to tuck', activeCount: 'Active {n}', pinHint: 'Drag agents here to pin', tuckHint: 'Drag agents here to tuck away',
+            families: 'Devin {n} families', devinCache: 'Devin cache', builtinCatalog: 'Built-in catalog',
+            refreshTitle: 'Refresh local Orca & Devin model catalogs', dragTitle: 'Drag to reorder or move between groups',
+            gripAria: 'Arrow Up/Down to reorder, Left/Right to switch group',
+            stPending: 'Queued', stAccepted: 'Started', stUnknown: 'Unconfirmed', stFailed: 'Failed', stCancelled: 'Cancelled',
+            stSession: 'Click Copy /cr above to run in project chat', stReport: 'Report saved',
+            toastCopied: 'Copied /cr command', toastCopyFallback: 'Press Cmd/Ctrl+C to copy /cr',
+            toastAdded: 'Added {name} ({n} selected)', toastRemoved: 'Removed {name} ({n} left)',
+            toastRounds: 'Max rounds set to {n}', toastAutoPassOn: 'Auto-pass at round limit enabled', toastAutoPassOff: 'Auto-pass disabled — low notes require sign-off',
+            toastDevinOn: 'Enabled DEVIN_MODEL for new terminals', toastDevinOff: 'Disabled DEVIN_MODEL for new terminals',
+            toastRefreshed: 'Refreshed local model catalogs', toastPreset: 'Applied "{name}"', toastMinOne: 'At least 1 reviewer is required',
+            removeChipTip: 'Click to remove from review', decRounds: 'Decrease max rounds', incRounds: 'Increase max rounds', devinVendor: 'Vendor',
+            toastOrderSaved: 'Agent order updated', toastMovedPrimary: 'Moved {name} to Primary Agents', toastMovedOther: 'Moved {name} to Other Agents',
+            toastSwitched: '{name} → {model}', toastDefaultSet: 'Default reviewer set to {name}',
+            toastSaveFailed: 'Save failed: {err}', toastRefreshFailed: 'Refresh failed: {err}',
+            toastStatusUnconfirmed: 'Launch status unconfirmed — click Check Status',
+            toastNoStatusRetry: 'No active run found — click again to retry safely',
+            toastLoadFailed: 'Failed to load ReviewDock config', toastNoBridge: 'Orca plugin bridge not detected',
+            unknownError: 'Unknown error', retryRefresh: 'Click refresh at the top right to retry'
+          },
+          zh: {
+            jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
+            fast: '快速 CR', fastSub: '轻量快审、省额度', balanced: '均衡 CR', balancedSub: '日常主力推荐', deep: '深度 CR', deepSub: '核心改动高强度',
+            reviewPolicy: '评审与规则', singleLoop: '单轮快审 · /cr 多轮', selected: '已选评审',
+            focusPh: '补充重点（选填，默认审当前分支全部改动）', focusTip: '默认审当前分支全部改动（含未提交）；非 Git 目录审项目源码', focusAria: '审阅重点',
+            startReview: '发起评审（{n}）', starting: '正在启动…', checkStatus: '查看进度', copyCr: '复制 /cr', copyCrTip: '复制 /cr 指令到剪贴板，在项目聊天框粘贴即可跑多轮闭环',
+            codexHint: 'Codex 需在项目聊天发送 /cr 启动。', maxRounds: '最大来回轮数', roundOne: '{n} 轮', roundMany: '{n} 轮',
+            autoPass: '达上限自动通过', autoPassOn: '无中高危时仅提示低优项', autoPassOff: '低优项也需修完或手动确认',
+            primaryAgents: '主力代理', dragHint: '拖动标题栏可排序或收纳', otherAgents: '其他代理',
+            pillSelected: '参与评审', pillAdd: '+ 加入评审', model: '模型', effort: '思考', speed: '速度', standard: '标准',
+            speedClient: '速度跟随客户端自身设置', modelSpeedClient: '模型与速度跟随客户端自身设置',
+            builtinHint: '当前为内置列表 · 点右上角可刷新', unlisted: '（目录未收录）', otherVendor: '其他', defaultLabel: '默认',
+            devinApply: '新建终端自动应用此模型', devinSets: '自动设置 ', devinEmpty: '未发现 Devin 模型目录',
+            dropTuck: '松手收纳', activeCount: '已选 {n}', pinHint: '将代理拖到此处置顶展示', tuckHint: '将上方代理拖到此处收纳',
+            families: 'Devin {n} 系列', devinCache: 'Devin 缓存', builtinCatalog: '内置目录',
+            refreshTitle: '重新读取本机 Orca 与 Devin 模型列表', dragTitle: '按住拖动可排序或移入/移出其他代理',
+            gripAria: '上下键排序，左右键切换分组',
+            stPending: '准备中', stAccepted: '已启动', stUnknown: '状态待确认', stFailed: '启动失败', stCancelled: '已取消',
+            stSession: '请点上方「复制 /cr」到项目聊天启动', stReport: '评审完成',
+            toastCopied: '已复制 /cr 指令', toastCopyFallback: '请复制已选中的 /cr 指令',
+            toastAdded: '已加入评审：{name}（共 {n} 个代理）', toastRemoved: '已移出评审：{name}（剩余 {n} 个代理）',
+            toastRounds: '最大审阅轮数已设为 {n} 轮', toastAutoPassOn: '已开启达上限自动通过（无中高危）', toastAutoPassOff: '已关闭自动通过，低优项需确认',
+            toastDevinOn: '已开启 Devin 新终端自动应用模型', toastDevinOff: '已关闭 Devin 新终端自动应用模型',
+            toastRefreshed: '已刷新本机模型列表', toastPreset: '已应用「{name}」', toastMinOne: '至少保留 1 个评审代理',
+            removeChipTip: '点击移出本次联合 CR', decRounds: '减少最大轮数', incRounds: '增加最大轮数', devinVendor: '供应商',
+            toastOrderSaved: '已调整代理显示顺序', toastMovedPrimary: '已将 {name} 移至主力代理', toastMovedOther: '已将 {name} 收纳至其他代理',
+            toastSwitched: '{name} 已切换：{model}', toastDefaultSet: '默认 CR 代理已设为 {name}',
+            toastSaveFailed: '保存失败：{err}', toastRefreshFailed: '刷新失败：{err}',
+            toastStatusUnconfirmed: '启动状态暂未确认，可点「查看进度」核对',
+            toastNoStatusRetry: '暂未查到刚才的进度，再点一次会安全重试（不会重复发起）',
+            toastLoadFailed: '读取 CR 配置失败', toastNoBridge: '未检测到 Orca 插件通信桥',
+            unknownError: '未知错误', retryRefresh: '请点击右上角刷新重试'
+          },
+          'zh-Hant': {
+            jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
+            fast: '快速 CR', fastSub: '輕量快審、省額度', balanced: '均衡 CR', balancedSub: '日常主力推薦', deep: '深度 CR', deepSub: '核心改動高強度',
+            reviewPolicy: '評審與規則', singleLoop: '單輪快審 · /cr 多輪', selected: '已選評審',
+            focusPh: '補充重點（選填，預設審目前分支全部改動）', focusTip: '預設審目前分支全部改動（含未提交）；非 Git 目錄審專案原始碼', focusAria: '審閱重點',
+            startReview: '發起評審（{n}）', starting: '正在啟動…', checkStatus: '查看進度', copyCr: '複製 /cr', copyCrTip: '複製 /cr 指令到剪貼簿，在專案聊天中貼上即可跑多輪閉環',
+            codexHint: 'Codex 需在專案聊天發送 /cr 啟動。', maxRounds: '最大來回輪數', roundOne: '{n} 輪', roundMany: '{n} 輪',
+            autoPass: '達上限自動通過', autoPassOn: '無中高危時僅提示低優項', autoPassOff: '低優項也須修完或手動確認',
+            primaryAgents: '主力代理', dragHint: '拖曳標題列可排序或收納', otherAgents: '其他代理',
+            pillSelected: '參與評審', pillAdd: '+ 加入評審', model: '模型', effort: '思考', speed: '速度', standard: '標準',
+            speedClient: '速度跟隨用戶端自身設定', modelSpeedClient: '模型與速度跟隨用戶端自身設定',
+            builtinHint: '目前為內建列表 · 點右上角可重新整理', unlisted: '（目錄未收錄）', otherVendor: '其他', defaultLabel: '預設',
+            devinApply: '新建終端自動套用此模型', devinSets: '自動設定 ', devinEmpty: '未找到 Devin 模型目錄',
+            dropTuck: '放手收納', activeCount: '已選 {n}', pinHint: '將代理拖到此處置頂顯示', tuckHint: '將上方代理拖到此處收納',
+            families: 'Devin {n} 系列', devinCache: 'Devin 快取', builtinCatalog: '內建目錄',
+            refreshTitle: '重新讀取本機 Orca 與 Devin 模型列表', dragTitle: '按住拖曳可排序或移入/移出其他代理',
+            gripAria: '上下鍵排序，左右鍵切換分組',
+            stPending: '準備中', stAccepted: '已啟動', stUnknown: '狀態待確認', stFailed: '啟動失敗', stCancelled: '已取消',
+            stSession: '請點上方「複製 /cr」到專案聊天啟動', stReport: '評審完成',
+            toastCopied: '已複製 /cr 指令', toastCopyFallback: '請複製已選取的 /cr 指令',
+            toastAdded: '已加入評審：{name}（共 {n} 個代理）', toastRemoved: '已移出評審：{name}（剩餘 {n} 個代理）',
+            toastRounds: '最大審閱輪數已設為 {n} 輪', toastAutoPassOn: '已開啟達上限自動通過（無中高危）', toastAutoPassOff: '已關閉自動通過，低優項須確認',
+            toastDevinOn: '已開啟 Devin 新終端自動套用模型', toastDevinOff: '已關閉 Devin 新終端自動套用模型',
+            toastRefreshed: '已重新整理本機模型列表', toastPreset: '已套用「{name}」', toastMinOne: '至少保留 1 個評審代理',
+            removeChipTip: '點擊移出本次聯合 CR', decRounds: '減少最大輪數', incRounds: '增加最大輪數', devinVendor: '供應商',
+            toastOrderSaved: '已調整代理顯示順序', toastMovedPrimary: '已將 {name} 移至主力代理', toastMovedOther: '已將 {name} 收納至其他代理',
+            toastSwitched: '{name} 已切換：{model}', toastDefaultSet: '預設 CR 代理已設為 {name}',
+            toastSaveFailed: '儲存失敗：{err}', toastRefreshFailed: '重新整理失敗：{err}',
+            toastStatusUnconfirmed: '啟動狀態暫未確認，可點「查看進度」核對',
+            toastNoStatusRetry: '暫未查到剛才的進度，再點一次會安全重試（不會重複發起）',
+            toastLoadFailed: '讀取 CR 設定失敗', toastNoBridge: '未偵測到 Orca 外掛通訊橋',
+            unknownError: '未知錯誤', retryRefresh: '請點擊右上角重新整理重試'
+          },
+          ja: {
+            jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
+            fast: '高速', fastSub: '軽量・省コスト', balanced: 'バランス', balancedSub: '日常向け', deep: '詳細', deepSub: '徹底レビュー',
+            reviewPolicy: 'レビューとルール', singleLoop: '単発実行 · /cr ループ', selected: '選択中',
+            focusPh: '重点メモ（任意・既定は全変更）', focusTip: '現在のブランチの全変更および未コミット差分をレビュー', focusAria: 'レビュー観点',
+            startReview: 'レビュー開始 ({n})', starting: '起動中…', checkStatus: '状況確認', copyCr: '/cr をコピー', copyCrTip: 'チャットで複数ラウンドを実行する /cr コマンドをコピー',
+            codexHint: 'Codex はプロジェクトチャットで /cr を送信して起動します。', maxRounds: '最大ラウンド数', roundOne: '{n} 回', roundMany: '{n} 回',
+            autoPass: '上限到達で自動承認', autoPassOn: '中・高問題がなければ低優先度のみ表示', autoPassOff: '低優先度も修正または確認が必要',
+            primaryAgents: '主要エージェント', dragHint: 'ヘッダーをドラッグして並替え・格納', otherAgents: 'その他のエージェント',
+            pillSelected: '参加中', pillAdd: '+ 追加', model: 'モデル', effort: '推論', speed: '速度', standard: '標準',
+            speedClient: '速度はクライアント設定に従います', modelSpeedClient: 'モデルと速度はクライアント設定に従います',
+            builtinHint: '内蔵カタログ · 右上で更新', unlisted: '（未登録）', otherVendor: 'その他', defaultLabel: '既定',
+            devinApply: '新規ターミナルに自動適用', devinSets: '設定: ', devinEmpty: 'Devin モデル一覧が見つかりません',
+            dropTuck: '離して格納', activeCount: '選択 {n}', pinHint: 'ここにドラッグして固定', tuckHint: 'ここにドラッグして格納',
+            families: 'Devin {n} シリーズ', devinCache: 'Devin キャッシュ', builtinCatalog: '内蔵カタログ',
+            refreshTitle: 'ローカルの Orca / Devin モデル一覧を更新', dragTitle: 'ドラッグして並替え・グループ移動',
+            gripAria: '上下キーで並替え、左右キーでグループ移動',
+            stPending: '待機中', stAccepted: '起動済み', stUnknown: '確認待ち', stFailed: '失敗', stCancelled: 'キャンセル',
+            stSession: '上の「/cr をコピー」をチャットに貼り付けて実行', stReport: 'レポート保存済み',
+            toastCopied: '/cr コマンドをコピーしました', toastCopyFallback: 'Cmd/Ctrl+C でコピーしてください',
+            toastAdded: '{name} を追加（計 {n} 件）', toastRemoved: '{name} を除外（残り {n} 件）',
+            toastRounds: '最大ラウンド数を {n} 回に設定しました', toastAutoPassOn: '上限時の自動承認を有効にしました', toastAutoPassOff: '自動承認を無効にしました',
+            toastDevinOn: '新規ターミナルでの DEVIN_MODEL 自動設定を有効化', toastDevinOff: 'DEVIN_MODEL 自動設定を無効化',
+            toastRefreshed: 'モデル一覧を更新しました', toastPreset: '「{name}」を適用しました', toastMinOne: '少なくとも 1 つのエージェントが必要です',
+            removeChipTip: 'クリックしてレビューから除外', decRounds: '最大ラウンド数を減らす', incRounds: '最大ラウンド数を増やす', devinVendor: 'プロバイダー',
+            toastOrderSaved: 'エージェント順序を保存しました', toastMovedPrimary: '{name} を主要エージェントへ移動', toastMovedOther: '{name} をその他へ格納',
+            toastSwitched: '{name} → {model}', toastDefaultSet: '既定のレビュー担当を {name} に設定',
+            toastSaveFailed: '保存失敗：{err}', toastRefreshFailed: '更新失敗：{err}',
+            toastStatusUnconfirmed: '起動状態が未確認です。「状況確認」を押してください',
+            toastNoStatusRetry: '直前の実行が見つかりません。もう一度押すと安全に再試行します',
+            toastLoadFailed: 'ReviewDock 設定の読み込みに失敗しました', toastNoBridge: 'Orca プラグインブリッジが見つかりません',
+            unknownError: '不明なエラー', retryRefresh: '右上の更新ボタンで再試行してください'
+          },
+          ko: {
+            jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
+            fast: '빠름', fastSub: '가볍고 신속함', balanced: '균형', balancedSub: '일상 추천', deep: '정밀', deepSub: '심층 감사',
+            reviewPolicy: '리뷰 및 규칙', singleLoop: '단일 라운드 · /cr 반복', selected: '선택됨',
+            focusPh: '중점 메모 (선택 · 기본은 전체 변경사항)', focusTip: '현재 브랜치의 모든 변경사항과 미커밋 파일 리뷰', focusAria: '리뷰 중점',
+            startReview: '리뷰 시작 ({n})', starting: '시작 중…', checkStatus: '상태 확인', copyCr: '/cr 복사', copyCrTip: '채팅에서 다중 라운드 리뷰를 실행할 /cr 복사',
+            codexHint: 'Codex는 프로젝트 채팅에서 /cr로 실행합니다.', maxRounds: '최대 라운드', roundOne: '{n}회', roundMany: '{n}회',
+            autoPass: '상한 도달 시 자동 통과', autoPassOn: '중/고위험 이슈가 없으면 저위험만 안내', autoPassOff: '저위험 항목도 해결 또는 승인 필요',
+            primaryAgents: '주요 에이전트', dragHint: '헤더를 드래그해 순서 변경 및 접기', otherAgents: '기타 에이전트',
+            pillSelected: '참여 중', pillAdd: '+ 추가', model: '모델', effort: '추론', speed: '속도', standard: '표준',
+            speedClient: '속도는 클라이언트 설정을 따릅니다', modelSpeedClient: '모델과 속도는 클라이언트 설정을 따릅니다',
+            builtinHint: '내장 목록 · 우측 상단에서 새로고침', unlisted: ' (미등록)', otherVendor: '기타', defaultLabel: '기본',
+            devinApply: '새 터미널에 자동 적용', devinSets: '설정: ', devinEmpty: 'Devin 모델 목록을 찾을 수 없음',
+            dropTuck: '놓아서 접기', activeCount: '{n}개 선택', pinHint: '여기로 드래그하여 고정', tuckHint: '여기로 드래그하여 접기',
+            families: 'Devin {n}개 제품군', devinCache: 'Devin 캐시', builtinCatalog: '내장 목록',
+            refreshTitle: '로컬 Orca 및 Devin 모델 목록 새로고침', dragTitle: '드래그하여 순서 변경 또는 그룹 이동',
+            gripAria: '위/아래 키로 순서 변경, 좌/우 키로 그룹 이동',
+            stPending: '대기 중', stAccepted: '시작됨', stUnknown: '확인 필요', stFailed: '실패', stCancelled: '취소됨',
+            stSession: '위의 /cr 복사를 프로젝트 채팅에 붙여넣어 실행', stReport: '리포트 저장됨',
+            toastCopied: '/cr 명령어 복사됨', toastCopyFallback: 'Cmd/Ctrl+C로 복사하세요',
+            toastAdded: '{name} 추가됨 ({n}개 선택)', toastRemoved: '{name} 제거됨 ({n}개 남음)',
+            toastRounds: '최대 라운드를 {n}회로 설정', toastAutoPassOn: '상한 자동 통과 켜짐', toastAutoPassOff: '상한 자동 통과 꺼짐',
+            toastDevinOn: '새 터미널 DEVIN_MODEL 자동 적용 켜짐', toastDevinOff: '새 터미널 DEVIN_MODEL 자동 적용 꺼짐',
+            toastRefreshed: '모델 목록을 새로고침했습니다', toastPreset: '"{name}" 적용됨', toastMinOne: '최소 1명의 리뷰어가 필요합니다',
+            removeChipTip: '클릭하여 리뷰에서 제거', decRounds: '최대 라운드 줄이기', incRounds: '최대 라운드 늘리기', devinVendor: '공급업체',
+            toastOrderSaved: '에이전트 순서가 저장되었습니다', toastMovedPrimary: '{name}을(를) 주요 에이전트로 이동', toastMovedOther: '{name}을(를) 기타 에이전트로 이동',
+            toastSwitched: '{name} → {model}', toastDefaultSet: '기본 리뷰어가 {name}(으)로 설정됨',
+            toastSaveFailed: '저장 실패: {err}', toastRefreshFailed: '새로고침 실패: {err}',
+            toastStatusUnconfirmed: '실행 상태가 미확인입니다. 상태 확인을 눌러 주세요',
+            toastNoStatusRetry: '진행 중인 실행을 찾지 못했습니다. 다시 누르면 안전하게 재시도합니다',
+            toastLoadFailed: 'ReviewDock 설정을 불러오지 못했습니다', toastNoBridge: 'Orca 플러그인 브리지가 감지되지 않았습니다',
+            unknownError: '알 수 없는 오류', retryRefresh: '오른쪽 상단의 새로고침을 눌러 다시 시도하세요'
+          },
+          es: {
+            jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
+            fast: 'Rápido', fastSub: 'Ligero', balanced: 'Equilibrado', balancedSub: 'Uso diario', deep: 'Profundo', deepSub: 'Auditoría total',
+            reviewPolicy: 'Revisión y reglas', singleLoop: '1 ronda · bucle /cr', selected: 'Seleccionados',
+            focusPh: 'Notas de enfoque (opcional · todos los cambios)', focusTip: 'Revisa todos los cambios de la rama y archivos sin confirmar', focusAria: 'Enfoque de revisión',
+            startReview: 'Iniciar revisión ({n})', starting: 'Iniciando…', checkStatus: 'Ver estado', copyCr: 'Copiar /cr', copyCrTip: 'Copiar /cr para ejecutar rondas en el chat',
+            codexHint: 'Codex se inicia con /cr en el chat del proyecto.', maxRounds: 'Rondas máx.', roundOne: '{n} ronda', roundMany: '{n} rondas',
+            autoPass: 'Aprobar al límite', autoPassOn: 'Solo listar notas bajas sin Medium/High', autoPassOff: 'Notas bajas requieren confirmación',
+            primaryAgents: 'Agentes principales', dragHint: 'Arrastra el encabezado para ordenar', otherAgents: 'Otros agentes',
+            pillSelected: 'Activo', pillAdd: '+ Añadir', model: 'Modelo', effort: 'Nivel', speed: 'Veloc.', standard: 'Estándar',
+            speedClient: 'Velocidad definida por el cliente', modelSpeedClient: 'Modelo y velocidad definidos por el cliente',
+            builtinHint: 'Catálogo interno · actualiza para sincronizar', unlisted: ' (no listado)', otherVendor: 'Otros', defaultLabel: 'Predeterminado',
+            devinApply: 'Aplicar en nuevas terminales', devinSets: 'Define ', devinEmpty: 'Sin catálogo de Devin',
+            dropTuck: 'Soltar para ocultar', activeCount: '{n} activos', pinHint: 'Arrastra aquí para fijar', tuckHint: 'Arrastra aquí para ocultar',
+            families: 'Devin {n} familias', devinCache: 'Caché Devin', builtinCatalog: 'Catálogo interno',
+            refreshTitle: 'Actualizar catálogos locales de modelos', dragTitle: 'Arrastra para reordenar o mover de grupo',
+            gripAria: 'Flechas arriba/abajo para ordenar, izquierda/derecha para grupo',
+            stPending: 'En cola', stAccepted: 'Iniciado', stUnknown: 'Sin confirmar', stFailed: 'Error', stCancelled: 'Cancelado',
+            stSession: 'Pega /cr en el chat del proyecto', stReport: 'Informe guardado',
+            toastCopied: 'Comando /cr copiado', toastCopyFallback: 'Pulsa Cmd/Ctrl+C para copiar /cr',
+            toastAdded: '{name} añadido ({n})', toastRemoved: '{name} quitado ({n})',
+            toastRounds: 'Máximo de rondas: {n}', toastAutoPassOn: 'Aprobación automática activada', toastAutoPassOff: 'Aprobación automática desactivada',
+            toastDevinOn: 'DEVIN_MODEL activado en nuevas terminales', toastDevinOff: 'DEVIN_MODEL desactivado',
+            toastRefreshed: 'Catálogo actualizado', toastPreset: 'Aplicado "{name}"', toastMinOne: 'Se requiere al menos 1 revisor',
+            removeChipTip: 'Clic para quitar de la revisión', decRounds: 'Reducir rondas máximas', incRounds: 'Aumentar rondas máximas', devinVendor: 'Proveedor',
+            toastOrderSaved: 'Orden de agentes guardado', toastMovedPrimary: '{name} movido a Principales', toastMovedOther: '{name} movido a Otros',
+            toastSwitched: '{name} → {model}', toastDefaultSet: 'Revisor predeterminado: {name}',
+            toastSaveFailed: 'Error al guardar: {err}', toastRefreshFailed: 'Error al actualizar: {err}',
+            toastStatusUnconfirmed: 'Estado sin confirmar — pulsa Ver estado',
+            toastNoStatusRetry: 'Sin ejecución activa — pulsa de nuevo para reintentar',
+            toastLoadFailed: 'Error al cargar la configuración', toastNoBridge: 'Puente de plugin de Orca no detectado',
+            unknownError: 'Error desconocido', retryRefresh: 'Pulsa actualizar arriba a la derecha'
+          },
+          fr: {
+            jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
+            fast: 'Rapide', fastSub: 'Léger', balanced: 'Équilibré', balancedSub: 'Quotidien', deep: 'Approfondi', deepSub: 'Audit complet',
+            reviewPolicy: 'Revue et règles', singleLoop: '1 tour · boucle /cr', selected: 'Sélectionnés',
+            focusPh: 'Focus (optionnel · tous les changements)', focusTip: 'Examine tous les changements de la branche et fichiers non validés', focusAria: 'Focus de revue',
+            startReview: 'Lancer ({n})', starting: 'Démarrage…', checkStatus: 'Vérifier', copyCr: 'Copier /cr', copyCrTip: 'Copier /cr pour la boucle multi-tours en chat',
+            codexHint: 'Codex se lance via /cr dans le chat du projet.', maxRounds: 'Tours max', roundOne: '{n} tour', roundMany: '{n} tours',
+            autoPass: 'Valider à la limite', autoPassOn: 'Afficher les notes mineures sans Medium/High', autoPassOff: 'Notes mineures à valider manuellement',
+            primaryAgents: 'Agents principaux', dragHint: 'Glisser l’en-tête pour réordonner', otherAgents: 'Autres agents',
+            pillSelected: 'Actif', pillAdd: '+ Ajouter', model: 'Modèle', effort: 'Effort', speed: 'Vitesse', standard: 'Standard',
+            speedClient: 'Vitesse gérée par le client', modelSpeedClient: 'Modèle et vitesse gérés par le client',
+            builtinHint: 'Catalogue intégré · actualiser', unlisted: ' (non listé)', otherVendor: 'Autres', defaultLabel: 'Défaut',
+            devinApply: 'Appliquer aux nouveaux terminaux', devinSets: 'Définit ', devinEmpty: 'Catalogue Devin introuvable',
+            dropTuck: 'Déposer pour ranger', activeCount: '{n} actifs', pinHint: 'Glisser ici pour épingler', tuckHint: 'Glisser ici pour ranger',
+            families: 'Devin {n} familles', devinCache: 'Cache Devin', builtinCatalog: 'Catalogue intégré',
+            refreshTitle: 'Actualiser les catalogues locaux', dragTitle: 'Glisser pour réordonner ou changer de groupe',
+            gripAria: 'Flèches haut/bas pour ordonner, gauche/droite pour grouper',
+            stPending: 'En attente', stAccepted: 'Lancé', stUnknown: 'À confirmer', stFailed: 'Échec', stCancelled: 'Annulé',
+            stSession: 'Collez /cr dans le chat du projet', stReport: 'Rapport enregistré',
+            toastCopied: 'Commande /cr copiée', toastCopyFallback: 'Cmd/Ctrl+C pour copier /cr',
+            toastAdded: '{name} ajouté ({n})', toastRemoved: '{name} retiré ({n})',
+            toastRounds: 'Tours max : {n}', toastAutoPassOn: 'Validation auto activée', toastAutoPassOff: 'Validation auto désactivée',
+            toastDevinOn: 'DEVIN_MODEL activé', toastDevinOff: 'DEVIN_MODEL désactivé',
+            toastRefreshed: 'Catalogues actualisés', toastPreset: '"{name}" appliqué', toastMinOne: 'Au moins 1 agent requis',
+            removeChipTip: 'Cliquer pour retirer de la revue', decRounds: 'Réduire les tours max', incRounds: 'Augmenter les tours max', devinVendor: 'Fournisseur',
+            toastOrderSaved: 'Ordre des agents enregistré', toastMovedPrimary: '{name} déplacé vers Principaux', toastMovedOther: '{name} déplacé vers Autres',
+            toastSwitched: '{name} → {model}', toastDefaultSet: 'Agent par défaut : {name}',
+            toastSaveFailed: 'Échec de l’enregistrement : {err}', toastRefreshFailed: 'Échec de l’actualisation : {err}',
+            toastStatusUnconfirmed: 'Statut non confirmé — cliquez sur Vérifier',
+            toastNoStatusRetry: 'Aucune exécution active — cliquez à nouveau pour réessayer',
+            toastLoadFailed: 'Impossible de charger la configuration', toastNoBridge: 'Pont de plugin Orca introuvable',
+            unknownError: 'Erreur inconnue', retryRefresh: 'Cliquez sur actualiser en haut à droite'
+          },
+          pt: {
+            jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
+            fast: 'Rápido', fastSub: 'Leve', balanced: 'Equilibrado', balancedSub: 'Uso diário', deep: 'Profundo', deepSub: 'Auditoria completa',
+            reviewPolicy: 'Revisão e regras', singleLoop: '1 rodada · loop /cr', selected: 'Selecionados',
+            focusPh: 'Notas de foco (opcional · todas as mudanças)', focusTip: 'Revisa todas as alterações da branch e arquivos não commitados', focusAria: 'Foco da revisão',
+            startReview: 'Iniciar ({n})', starting: 'Iniciando…', checkStatus: 'Ver status', copyCr: 'Copiar /cr', copyCrTip: 'Copiar /cr para ciclo multi-rodadas no chat',
+            codexHint: 'Codex inicia via /cr no chat do projeto.', maxRounds: 'Máx. rodadas', roundOne: '{n} rodada', roundMany: '{n} rodadas',
+            autoPass: 'Aprovar no limite', autoPassOn: 'Listar notas baixas sem Medium/High', autoPassOff: 'Notas baixas exigem confirmação',
+            primaryAgents: 'Agentes principais', dragHint: 'Arraste o cabeçalho para ordenar', otherAgents: 'Outros agentes',
+            pillSelected: 'Ativo', pillAdd: '+ Adicionar', model: 'Modelo', effort: 'Nível', speed: 'Veloc.', standard: 'Padrão',
+            speedClient: 'Velocidade segue o cliente', modelSpeedClient: 'Modelo e velocidade seguem o cliente',
+            builtinHint: 'Catálogo interno · atualize para sincronizar', unlisted: ' (não listado)', otherVendor: 'Outros', defaultLabel: 'Padrão',
+            devinApply: 'Aplicar em novos terminais', devinSets: 'Define ', devinEmpty: 'Catálogo Devin não encontrado',
+            dropTuck: 'Solte para recolher', activeCount: '{n} ativos', pinHint: 'Arraste aqui para fixar', tuckHint: 'Arraste aqui para recolher',
+            families: 'Devin {n} famílias', devinCache: 'Cache Devin', builtinCatalog: 'Catálogo interno',
+            refreshTitle: 'Atualizar catálogos locais de modelos', dragTitle: 'Arraste para reordenar ou mover de grupo',
+            gripAria: 'Setas cima/baixo para ordenar, esquerda/direita para grupo',
+            stPending: 'Na fila', stAccepted: 'Iniciado', stUnknown: 'Não confirmado', stFailed: 'Falhou', stCancelled: 'Cancelado',
+            stSession: 'Cole /cr no chat do projeto', stReport: 'Relatório salvo',
+            toastCopied: 'Comando /cr copiado', toastCopyFallback: 'Use Cmd/Ctrl+C para copiar /cr',
+            toastAdded: '{name} adicionado ({n})', toastRemoved: '{name} removido ({n})',
+            toastRounds: 'Máximo de rodadas: {n}', toastAutoPassOn: 'Aprovação automática ativada', toastAutoPassOff: 'Aprovação automática desativada',
+            toastDevinOn: 'DEVIN_MODEL ativado', toastDevinOff: 'DEVIN_MODEL desativado',
+            toastRefreshed: 'Catálogos atualizados', toastPreset: '"{name}" aplicado', toastMinOne: 'Pelo menos 1 revisor é obrigatório',
+            removeChipTip: 'Clique para remover da revisão', decRounds: 'Diminuir rodadas máximas', incRounds: 'Aumentar rodadas máximas', devinVendor: 'Provedor',
+            toastOrderSaved: 'Ordem dos agentes atualizada', toastMovedPrimary: '{name} movido para Principais', toastMovedOther: '{name} movido para Outros',
+            toastSwitched: '{name} → {model}', toastDefaultSet: 'Revisor padrão: {name}',
+            toastSaveFailed: 'Falha ao salvar: {err}', toastRefreshFailed: 'Falha ao atualizar: {err}',
+            toastStatusUnconfirmed: 'Status não confirmado — clique em Ver status',
+            toastNoStatusRetry: 'Nenhuma execução ativa — clique novamente para tentar',
+            toastLoadFailed: 'Falha ao carregar configuração', toastNoBridge: 'Ponte de plugin Orca não detectada',
+            unknownError: 'Erro desconhecido', retryRefresh: 'Clique em atualizar no canto superior direito'
+          },
+          ru: {
+            jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
+            fast: 'Быстро', fastSub: 'Лёгкое ревью', balanced: 'Баланс', balancedSub: 'На каждый день', deep: 'Глубоко', deepSub: 'Полный аудит',
+            reviewPolicy: 'Ревью и правила', singleLoop: '1 раунд · цикл /cr', selected: 'Выбрано',
+            focusPh: 'Фокус проверки (необяз. · все изменения)', focusTip: 'Проверяет все изменения ветки и незакоммиченные файлы', focusAria: 'Фокус ревью',
+            startReview: 'Запустить ({n})', starting: 'Запуск…', checkStatus: 'Статус', copyCr: 'Копировать /cr', copyCrTip: 'Скопировать /cr для цикла ревью в чате',
+            codexHint: 'Codex запускается через /cr в чате проекта.', maxRounds: 'Макс. раундов', roundOne: '{n} раунд', roundMany: '{n} раунд.',
+            autoPass: 'Пропуск на лимите', autoPassOn: 'Показать низкие замечания без Medium/High', autoPassOff: 'Низкие замечания тоже требуют решения',
+            primaryAgents: 'Основные агенты', dragHint: 'Перетащите заголовок для сортировки', otherAgents: 'Другие агенты',
+            pillSelected: 'Выбран', pillAdd: '+ Добавить', model: 'Модель', effort: 'Уровень', speed: 'Скорость', standard: 'Стандарт',
+            speedClient: 'Скорость задаётся в клиенте', modelSpeedClient: 'Модель и скорость задаются в клиенте',
+            builtinHint: 'Встроенный список · обновите', unlisted: ' (нет в списке)', otherVendor: 'Другие', defaultLabel: 'По умолчанию',
+            devinApply: 'Применять в новых терминалах', devinSets: 'Задаёт ', devinEmpty: 'Каталог Devin не найден',
+            dropTuck: 'Отпустите', activeCount: 'Выбрано {n}', pinHint: 'Перетащите сюда', tuckHint: 'Перетащите сюда, чтобы свернуть',
+            families: 'Devin {n} сем.', devinCache: 'Кэш Devin', builtinCatalog: 'Встроенный список',
+            refreshTitle: 'Обновить локальные каталоги моделей', dragTitle: 'Перетащите для сортировки или переноса',
+            gripAria: 'Стрелки вверх/вниз — порядок, влево/вправо — группа',
+            stPending: 'В очереди', stAccepted: 'Запущено', stUnknown: 'Требует проверки', stFailed: 'Ошибка', stCancelled: 'Отменено',
+            stSession: 'Вставьте /cr в чат проекта', stReport: 'Отчёт сохранён',
+            toastCopied: 'Команда /cr скопирована', toastCopyFallback: 'Нажмите Cmd/Ctrl+C',
+            toastAdded: 'Добавлен {name} ({n})', toastRemoved: 'Удалён {name} ({n})',
+            toastRounds: 'Макс. раундов: {n}', toastAutoPassOn: 'Автопропуск включён', toastAutoPassOff: 'Автопропуск выключен',
+            toastDevinOn: 'DEVIN_MODEL включён', toastDevinOff: 'DEVIN_MODEL выключен',
+            toastRefreshed: 'Каталог обновлён', toastPreset: 'Применён «{name}»', toastMinOne: 'Нужен хотя бы 1 ревьюер',
+            removeChipTip: 'Нажмите, чтобы убрать из ревью', decRounds: 'Уменьшить макс. раундов', incRounds: 'Увеличить макс. раундов', devinVendor: 'Провайдер',
+            toastOrderSaved: 'Порядок агентов сохранён', toastMovedPrimary: '{name} перенесён в Основные', toastMovedOther: '{name} перенесён в Другие',
+            toastSwitched: '{name} → {model}', toastDefaultSet: 'Агент по умолчанию: {name}',
+            toastSaveFailed: 'Ошибка сохранения: {err}', toastRefreshFailed: 'Ошибка обновления: {err}',
+            toastStatusUnconfirmed: 'Статус не подтверждён — нажмите «Статус»',
+            toastNoStatusRetry: 'Запуск не найден — нажмите снова для безопасного повтора',
+            toastLoadFailed: 'Не удалось загрузить конфигурацию', toastNoBridge: 'Мост плагина Orca не обнаружен',
+            unknownError: 'Неизвестная ошибка', retryRefresh: 'Нажмите обновить в правом верхнем углу'
+          },
+          tr: {
+            jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
+            fast: 'Hızlı', fastSub: 'Hafif tarama', balanced: 'Dengeli', balancedSub: 'Günlük kullanım', deep: 'Derin', deepSub: 'Kapsamlı denetim',
+            reviewPolicy: 'İnceleme ve Kurallar', singleLoop: 'Tek tur · /cr döngüsü', selected: 'Seçili',
+            focusPh: 'Odak notları (isteğe bağlı · tüm değişiklikler)', focusTip: 'Daldaki tüm değişiklikleri ve kaydedilmemiş dosyaları inceler', focusAria: 'İnceleme odağı',
+            startReview: 'Başlat ({n})', starting: 'Başlatılıyor…', checkStatus: 'Durumu Gör', copyCr: '/cr Kopyala', copyCrTip: 'Sohbette çok turlu döngü için /cr kopyala',
+            codexHint: 'Codex, proje sohbetinde /cr ile başlatılır.', maxRounds: 'Maks. tur', roundOne: '{n} tur', roundMany: '{n} tur',
+            autoPass: 'Limitte otomatik geç', autoPassOn: 'Medium/High yoksa düşük notları listele', autoPassOff: 'Düşük notlar için de onay gerekir',
+            primaryAgents: 'Ana Ajanlar', dragHint: 'Sıralamak için başlığı sürükleyin', otherAgents: 'Diğer Ajanlar',
+            pillSelected: 'Seçili', pillAdd: '+ Ekle', model: 'Model', effort: 'Düzey', speed: 'Hız', standard: 'Standart',
+            speedClient: 'Hız istemci ayarını izler', modelSpeedClient: 'Model ve hız istemci ayarını izler',
+            builtinHint: 'Yerleşik liste · eşitlemek için yenileyin', unlisted: ' (liste dışı)', otherVendor: 'Diğer', defaultLabel: 'Varsayılan',
+            devinApply: 'Yeni terminallere uygula', devinSets: 'Ayarlar: ', devinEmpty: 'Devin kataloğu bulunamadı',
+            dropTuck: 'Gizlemek için bırak', activeCount: '{n} seçili', pinHint: 'Sabitlemek için sürükleyin', tuckHint: 'Gizlemek için sürükleyin',
+            families: 'Devin {n} seri', devinCache: 'Devin önbelleği', builtinCatalog: 'Yerleşik katalog',
+            refreshTitle: 'Yerel Orca ve Devin model listelerini yenile', dragTitle: 'Sıralamak veya grup değiştirmek için sürükleyin',
+            gripAria: 'Sıralamak için Yukarı/Aşağı, grup için Sol/Sağ',
+            stPending: 'Sırada', stAccepted: 'Başlatıldı', stUnknown: 'Doğrulanmadı', stFailed: 'Başarısız', stCancelled: 'İptal edildi',
+            stSession: 'Proje sohbetine /cr yapıştırın', stReport: 'Rapor kaydedildi',
+            toastCopied: '/cr komutu kopyalandı', toastCopyFallback: 'Kopyalamak için Cmd/Ctrl+C',
+            toastAdded: '{name} eklendi ({n})', toastRemoved: '{name} çıkarıldı ({n})',
+            toastRounds: 'Maks. tur: {n}', toastAutoPassOn: 'Otomatik geçiş açıldı', toastAutoPassOff: 'Otomatik geçiş kapatıldı',
+            toastDevinOn: 'Yeni terminaller için DEVIN_MODEL açıldı', toastDevinOff: 'DEVIN_MODEL kapatıldı',
+            toastRefreshed: 'Model listeleri yenilendi', toastPreset: '"{name}" uygulandı', toastMinOne: 'En az 1 inceleyici gerekir',
+            removeChipTip: 'İncelemeden çıkarmak için tıklayın', decRounds: 'Maks. turu azalt', incRounds: 'Maks. turu artır', devinVendor: 'Sağlayıcı',
+            toastOrderSaved: 'Ajan sırası güncellendi', toastMovedPrimary: '{name} Ana Ajanlara taşındı', toastMovedOther: '{name} Diğer Ajanlara taşındı',
+            toastSwitched: '{name} → {model}', toastDefaultSet: 'Varsayılan inceleyici: {name}',
+            toastSaveFailed: 'Kaydedilemedi: {err}', toastRefreshFailed: 'Yenilenemedi: {err}',
+            toastStatusUnconfirmed: 'Durum doğrulanmadı — Durumu Gör’e tıklayın',
+            toastNoStatusRetry: 'Aktif çalıştırma bulunamadı — güvenle tekrar deneyin',
+            toastLoadFailed: 'Yapılandırma yüklenemedi', toastNoBridge: 'Orca eklenti köprüsü algılanmadı',
+            unknownError: 'Bilinmeyen hata', retryRefresh: 'Sağ üstteki yenileme düğmesiyle tekrar deneyin'
+          },
+          de: {
+            jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
+            fast: 'Schnell', fastSub: 'Leicht & zügig', balanced: 'Ausgewogen', balancedSub: 'Alltagstauglich', deep: 'Gründlich', deepSub: 'Tiefe Prüfung',
+            reviewPolicy: 'Review & Regeln', singleLoop: '1 Runde · /cr-Schleife', selected: 'Gewählt',
+            focusPh: 'Fokus-Hinweise (optional · alle Änderungen)', focusTip: 'Prüft alle Branch-Änderungen & uncommittete Dateien', focusAria: 'Review-Fokus',
+            startReview: 'Review starten ({n})', starting: 'Wird gestartet…', checkStatus: 'Status prüfen', copyCr: '/cr kopieren', copyCrTip: '/cr für mehrstufige Chat-Schleife kopieren',
+            codexHint: 'Codex wird per /cr im Projekt-Chat gestartet.', maxRounds: 'Max. Runden', roundOne: '{n} Runde', roundMany: '{n} Runden',
+            autoPass: 'Am Limit freigeben', autoPassOn: 'Ohne Medium/High nur Low-Hinweise zeigen', autoPassOff: 'Low-Hinweise erfordern ebenfalls Freigabe',
+            primaryAgents: 'Primäre Agenten', dragHint: 'Kopfzeile ziehen zum Sortieren', otherAgents: 'Weitere Agenten',
+            pillSelected: 'Gewählt', pillAdd: '+ Hinzufügen', model: 'Modell', effort: 'Stufe', speed: 'Tempo', standard: 'Standard',
+            speedClient: 'Tempo folgt den Client-Einstellungen', modelSpeedClient: 'Modell & Tempo folgen dem Client',
+            builtinHint: 'Integrierte Liste · oben aktualisieren', unlisted: ' (nicht gelistet)', otherVendor: 'Sonstige', defaultLabel: 'Standard',
+            devinApply: 'Auf neue Terminals anwenden', devinSets: 'Setzt ', devinEmpty: 'Kein Devin-Katalog gefunden',
+            dropTuck: 'Hier ablegen', activeCount: '{n} aktiv', pinHint: 'Hierher ziehen zum Anheften', tuckHint: 'Hierher ziehen zum Einklappen',
+            families: 'Devin {n} Serien', devinCache: 'Devin-Cache', builtinCatalog: 'Integrierte Liste',
+            refreshTitle: 'Lokale Orca- & Devin-Modelllisten aktualisieren', dragTitle: 'Ziehen zum Sortieren oder Verschieben',
+            gripAria: 'Pfeil hoch/runter zum Sortieren, links/rechts für Gruppe',
+            stPending: 'Wartend', stAccepted: 'Gestartet', stUnknown: 'Unbestätigt', stFailed: 'Fehlgeschlagen', stCancelled: 'Abgebrochen',
+            stSession: '/cr oben kopieren und im Projekt-Chat senden', stReport: 'Bericht gespeichert',
+            toastCopied: '/cr kopiert', toastCopyFallback: 'Cmd/Ctrl+C zum Kopieren',
+            toastAdded: '{name} hinzugefügt ({n})', toastRemoved: '{name} entfernt ({n})',
+            toastRounds: 'Max. Runden: {n}', toastAutoPassOn: 'Auto-Freigabe aktiviert', toastAutoPassOff: 'Auto-Freigabe deaktiviert',
+            toastDevinOn: 'DEVIN_MODEL für neue Terminals aktiviert', toastDevinOff: 'DEVIN_MODEL deaktiviert',
+            toastRefreshed: 'Modelllisten aktualisiert', toastPreset: '„{name}“ angewendet', toastMinOne: 'Mindestens 1 Prüfer erforderlich',
+            removeChipTip: 'Klicken zum Entfernen aus dem Review', decRounds: 'Max. Runden verringern', incRounds: 'Max. Runden erhöhen', devinVendor: 'Anbieter',
+            toastOrderSaved: 'Agentenreihenfolge gespeichert', toastMovedPrimary: '{name} zu Primären verschoben', toastMovedOther: '{name} zu Weiteren verschoben',
+            toastSwitched: '{name} → {model}', toastDefaultSet: 'Standard-Prüfer: {name}',
+            toastSaveFailed: 'Speichern fehlgeschlagen: {err}', toastRefreshFailed: 'Aktualisieren fehlgeschlagen: {err}',
+            toastStatusUnconfirmed: 'Startstatus unbestätigt — Status prüfen klicken',
+            toastNoStatusRetry: 'Kein aktiver Lauf gefunden — erneut klicken zum sicheren Wiederholen',
+            toastLoadFailed: 'Konfiguration konnte nicht geladen werden', toastNoBridge: 'Orca-Plugin-Brücke nicht erkannt',
+            unknownError: 'Unbekannter Fehler', retryRefresh: 'Oben rechts aktualisieren zum Wiederholen'
+          }
+        }
+
+        function T(key, vars) {
+          var dict = I18N[currentLocale] || I18N.en
+          var str = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : (I18N.en[key] || key)
+          if (!vars) return str
+          return str.replace(/\{(\w+)\}/g, function (_, k) {
+            return vars[k] !== undefined ? String(vars[k]) : ''
+          })
+        }
+        function formatVendorLabel(vendor) {
+          if (vendor === 'Other' || vendor === '其他') return T('otherVendor')
+          return vendor
+        }
+        function isDefaultEffortLabel(label) {
+          return label === 'Default' || label === '默认'
+        }
+        var CANONICAL_PRESETS = {
+          fast: { labels: ['快速 CR', 'Fast'], descriptions: ['轻量快审、省额度', 'Quick & light'] },
+          balanced: { labels: ['均衡 CR', 'Balanced'], descriptions: ['日常主力推荐', 'Daily driver'] },
+          deep: { labels: ['深度 CR', 'Deep'], descriptions: ['核心改动高强度', 'Thorough audit'] }
+        }
+        function displayPresetField(id, field, value) {
+          var def = CANONICAL_PRESETS[id]
+          if (!def) return value
+          if (field === 'label' && def.labels.indexOf(value) >= 0) return T(id)
+          if (field === 'description' && def.descriptions.indexOf(value) >= 0) return T(id + 'Sub')
+          return value
+        }
+
+        var ALL_AGENT_IDS = ['codex', 'devin', 'antigravity', 'cursor', 'claude', 'pi', 'mimo-code', 'opencode']
+        var DEFAULT_PRIMARY_IDS = ['codex', 'devin', 'antigravity', 'cursor']
+
+        var AGENT_META = {
+          codex: { id: 'codex', label: 'Codex', kind: 'standard' },
+          devin: { id: 'devin', label: 'Devin', kind: 'devin' },
+          antigravity: { id: 'antigravity', label: 'Antigravity', kind: 'standard' },
+          cursor: { id: 'cursor', label: 'Cursor', kind: 'standard' },
+          claude: { id: 'claude', label: 'Claude', kind: 'standard' },
+          pi: { id: 'pi', label: 'Pi', kind: 'standard' },
+          'mimo-code': { id: 'mimo-code', label: 'MiMo Code', kind: 'standard' },
+          opencode: { id: 'opencode', label: 'OpenCode', kind: 'standard' }
+        }
+
+        var AGENT_LABELS = {
+          codex: 'Codex',
+          devin: 'Devin',
+          antigravity: 'Antigravity',
+          cursor: 'Cursor',
+          claude: 'Claude',
+          pi: 'Pi',
+          'mimo-code': 'MiMo Code',
+          opencode: 'OpenCode'
+        }
+
+        var GRIP_ICON =
+          '<svg viewBox="0 0 10 14" fill="currentColor" aria-hidden="true">' +
+          '<circle cx="2.5" cy="3" r="1.15"/><circle cx="7.5" cy="3" r="1.15"/>' +
+          '<circle cx="2.5" cy="7" r="1.15"/><circle cx="7.5" cy="7" r="1.15"/>' +
+          '<circle cx="2.5" cy="11" r="1.15"/><circle cx="7.5" cy="11" r="1.15"/>' +
+          '</svg>'
+
+        var PRESETS = [{ id: 'fast' }, { id: 'balanced' }, { id: 'deep' }]
+
+        var ICONS = {
+          codex: {
+            mode: 'glyph',
+            html: '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>'
+          },
+          devin: {
+            mode: 'fullbleed',
+            html: '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAS1BMVEVHcEwOEBUOEBX///8OEBUOEBUOEBUOEBUOEBUOEBUAAAMGCQ8mKCtUVVf7+/zw8PFAQUOhoaLQ0NDe39+0tLVrbG6Sk5SGh4h8fX/5B65SAAAACnRSTlMAmv//NfyczF4i3263WgAAAaBJREFUWIXNl+2ugyAMhh045+oXioL3f6UHRJ0KBKQ7yd5fy2IfKLSlzbJdZfEkUXoWZWYpf8UZb3rlZ/vHPXOtx8H8fXP5dRPv3T7FXGsjJK2/7CHZ/03LOeTp9oTkGAe0tBMYe0JU/OEAZVbgAEUWGf8+PZFHoA7hnwAVKCEAUI90YFAlAgAE1RpJxCYcAJg6atTK8CZsAAz0I05CBAtQ1fSoJuSFA9D+JKDynmYIIBcAEFF7thICdDokYVb/9e7QDN0C7WQzc/NrciEccdBTnzizCa5IZFsodQO/IGyCA6AycQnmblbeT2eAfauebATRmkO7OBQL0Ahz88DSAcYfkujCxKVxQSYAKnMPvFHbYO19AJBx/XwYB0pvA0AeFj2vr2LR+jwYyrSfxVriRFQoX5KprXUy6WDwlNgQQJh0rsfGUxGiC4qvMv1kTQxcfAhA4FgDuvr2w6LOS+xO9OHX0fm4rrEc9T57spFxTw2NBKh8ZqgGQyOizL/RI6HbPHSjiW510c02vt1HDxzokQc/dOHHPvTgiR99vzB8p4//fwLlLMybayB1AAAAAElFTkSuQmCC" alt="" aria-hidden="true" />'
+          },
+          antigravity: {
+            mode: 'glyph',
+            html: '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAABYlBMVEVHcEw5iPw2i/IziPztaDo3ifeJwGA6iPhkhug3ifjtVEg6ivgujO00h/8wivRztHQ0iftrgdLrhy41ifA0iPs+mMJNrp7rWEgwifjgryrcVmJ4wXDiUlmPeMCGxWK3w0FhprPZVmJato0pktxVjflCqKqjbqeLxWKQeL/opSZBp6z1Uj3Xuy01ifwwiPg1h/87if8wh/wvivRCiv4vi+8zktxNjPsvjek1ltEwj+Q5nMTwV0BDpK9Rg+hZifJ5e8tMq6C7ZHk+h/k2h/nOW2lXsJBAn7mGdrx1vG9dgd1Jh/SebZ3lU07meDlitoKuZo1kfszdWlOgvlBWk69wgttBhe/Ia14/iOTaZ01Cj87gpSxzfbOHdqeVcaxMh9O7uz90loxwiKFah77GelWfrVdToKGSe4uud2+kcIXlky6Sm22+qENyp37Mh0iHq2pfpo6tmVeuh2LSszGJhonJlkKWi3VeO12PAAAALXRSTlMARBro/o/8f/1lxVMt8q79vAf6/cv6i23YVBo4QcePmg6TzuC5S3QaM6re4bufpM1dAAADxklEQVRYhZ2X+T9iURTAXz2VVIQYxowxY4wxM7wShWwVSrIvlchStopR+P/n3O0t3tqcH933/d5zzj339sFxBjE40dOz3dbxwegbI/z09AEE221tsf9STJyC4IEIYh2t83+aTVEAht+t8l+aRPC4TVJoNYfBi4tms3b6+voIhjw2fG1JcAFRq9WwoJxv2wdB7GMrBcgE5e18Pr8fy7ZSxPgBRKVSe35+fmyUy2VsiMU+WU8A85UKCBpIcAKCbDZrOYURkkDlqfpcbSDDyUl+HxmspjB84HQ6nyCq1epbo3F3d0INVlNwyniIO2RYW0OGbkv8kNOZTnd1ddXr9cvLt5e3WzDEicHanRjGfB3zl5cvL7e39/fxeBwMFmvA/E79LwQIrmSGtX0rwzSUTqd3dtYBv7k5PLyCOEOGXWywUEP3MObXAUcCMBSvzs62qMFKDV0if4ji+rpYLIJhaxcbzPlxzK+uLi5ubBz2AS8z7MbXzGepX+L7+gqFAjLsIcM5TsL8Un9T8oVSqbS3t7dSTFGDqYDxCwtzc8DnmCGVOscGs4MckvjC3OzsbC6XWyqVNsFAFLs/zFog7Y/w+RwyLG1Khs9mLZDx8/PRaDSHFZugoAZjvlvOR6Mzvb29x8fHS0s4CWRInf80FIwp+RlqOMaGoxWkMG5Cv5Kfnp5KJpMJ0QCKlHETfsl5wKeQIJkARYYYQGHEj0j8DOGxAAyZDBja25HAqAlj8v0RHgqFiAAZlrHhyGXUAjUPIYiG5XZQGDWhT1F/iPKCMCk3tOs/rXbF/qGQz+9wu12dvDAZDCbCCSRACpuuwE3nj/C8h/3dFhCCwWA4HIlEkMGhK+iU56/4zI0F4Qwx6AogAbw/4t3KJRsxkBzsOrxXxqvOSm5wa9EQDjpAwHeqV11YgAyR7zqCUfEAfFrLAZZCJKJ9kHapgZoHZReLiHi01jmX2AC/doYu0aBdwyi7QSG9LvvENmiterUnQB50GsLaNTjEG6A/6zwzaBXJTlA9AlLYBGYYUa15WAJJfZ7jBphBvcsAK0BvzHB4BWRACtUKK4A34jnOzwzv9/GzBPQvOw67QA3vNvIyPmDMw2ERQTCsPMkA8NPoDdObISl8NAdFCh46gkZHyMImCEQh/7aX8gPmPLxbzCBl20l+RKwUwIpACrFfbsZr31JVeAVqoJfGy34E9F/bd+GhBgEPg53xGs+YXriYAU0NT/PXeUW0w8EM3Zyr9f3lOTg4fqq1+lm4icDHEd7kBmiFF58mz9n40IDL2r8yqiQCvN/+D+aPcPZ+RgT3AAAAAElFTkSuQmCC" alt="" aria-hidden="true" />'
+          },
+          cursor: {
+            mode: 'fullbleed',
+            html: '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAS1BMVEVHcExCQTsUEgvt7OxCQTtBQDpBQDpAPzlBQDpBQDoQDgUBAADx8PD39vbZ2NcmJR++vb03NjDp6OjQz82pp6aOjYtiYF56eXdHcEzH0xfqAAAAGXRSTlMAf///4SyH/r1G//////////////////8AvnwSGwAAAkBJREFUWIWll9GigiAMhkvoQAxE0er93/QMrETdRGO3uS+2MfbvcsnsftVaSrVjUmp9vV9Iu2vVe980jdkx/Nn7Xukt4yZ7P31QNPzM9/K29P9T/pDzF+LVX+6v++aUfzxGr3P/k+4JMRP+fvGPhHcUN8X7G4AduJoyKdn8GfDj2ABL9zLVnw0AYLRoD+AQpo/3QXvO/RWsQHPhySF8zCOdAQNqcOJtbujpVBjFRQBN56yYzY3kIWIMVyKFAA+bu6NZQabCX4kUADyDE2uztn1u48Ak6L3gl2dwnd8g9EWu/350lvJPjG0q5BKAwQvWPSHCa4mQeRUNPFvy9Lm5VmVxYB1ngPEdf/o8jm5+eBYA6Fx7xAJmggYMtoMDplzHAvY6Zz6o5QF4XfjO+STa7QFimge194hAKwoA6rpk/i9XBMR7z6XCQPy5CIjXheic+M1ojwHidSEeEdO7gydgUoElPA6IDbzqHCyhOAOYOicHtOIkANs3A8DDnQaIDJBKWANIJawATCWsAGQX9SfAu4QVgCCqAJ8S/gowTd4nPwCmJvgdgA+pOADoeMCwmvUkIA4WGhDfscyfGyzkaIsAk5VwNdoaVRquEfBtAnK4FsY7Aoz/3mFqvBcEBgK+yaUFRkHiBPg0AflQo8QpiCwEpHeMFlkGRVZB5oVUQm5YJam6LzRDfMd2hSYrdU2SumG0JalbENuuKLar5T4uHNwXhYXDvBeO6pWnfulKhLNrX5P71y+e9atv/fI9MYrrv9qs///mKknzam32nQAAAABJRU5ErkJggg==" alt="" aria-hidden="true" />'
+          },
+          claude: {
+            mode: 'glyph',
+            html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757" fill-rule="nonzero"/></svg>'
+          },
+          pi: {
+            mode: 'glyph',
+            html: '<svg viewBox="0 0 800 800" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M165.29 165.29 H517.36 V400 H400 V517.36 H282.65 V634.72 H165.29 Z M282.65 282.65 V400 H400 V282.65 Z"/><path d="M517.36 400 H634.72 V634.72 H517.36 Z"/></svg>'
+          },
+          'mimo-code': {
+            mode: 'fullbleed',
+            html: '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAeFBMVEUAAAABAQECAgIDAwPJyclFRUVBQUHc3Nyurq6AgID////Pz889PT1xcXGgoKAmJiZVVVURERE4ODhaWlphYWFpaWnt7e3Dw8ONjY2CgoJ5eXnV1dXn5+cwMDCKiooXFxecnJxLS0v19fWpqam2trYpKSmUlJQgICAopwjCAAABaklEQVQ4jdVSB3KEMAyUG6YZMP0wHPWO//8wMiXx5QWJNYiVtSNZOwL4V4fR3zeU3YgQsFkK5CMPd8yOIPPQMzRKyeEgLw4GhXIDmLpnYKnEKVAlR4hf9K5qVs4z5xUo0+yxHyVTL+Lu6GwLy3AHP3hVbV/UcduoOg6fD644sPMJo1xySLqS+2ZNgJl2hShPudqOCgR0H2ShTtpelYvqhwfvOPQiN11zVKCgVoA2UEVhNl93MnrNLSRD+s6e5xvOUa55L3cNc8/EjgEJCmUlAIoIZbA/R2RG0Kx4jABjH7oTm72KUXI3oU4+29FVYzFmI8bVCJk/pT8MBkE9whTmMg96DX740l27LsM3g0C6Sl9Kj3v7ZjbJC459nqcG5zFDYHQkuIiGlustsAoL47ySe5aFBAtoNPcCoEjcCgKXR4oIzYK0WPxGuMsTa4xinaMh8DQMD6UdAvmR9ASu2I46KPMFsA/72M4/f74ATiUSffHtNWoAAAAASUVORK5CYII=" alt="" aria-hidden="true" />'
+          },
+          opencode: {
+            mode: 'glyph',
+            html: '<svg viewBox="0 0 512 512" fill="none" aria-hidden="true"><path d="M320 224V352H192V224H320Z" fill="currentColor" fill-opacity="0.28"/><path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="currentColor"/></svg>'
+          }
+        }
+
+        var CHEVRON_DOWN =
+          '<svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>'
+
+        var CHEVRON_RIGHT =
+          '<svg class="disclosure-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>'
+
+        var BOLT_ICON =
+          '<svg class="bolt-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4.5 13.5h6L9.5 22 19.5 10.5h-6L13 2z"/></svg>'
+
+        var CHECK_ICON =
+          '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 6.2l2.4 2.4L9.8 3.4"/></svg>'
+
+        var PLAY_ICON =
+          '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3 2.2v7.6L9.8 6 3 2.2z"/></svg>'
+
+        var COPY_ICON =
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9"/></svg>'
+
+        var CLOSE_XS_ICON =
+          '<svg class="reviewer-chip-x" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9"/></svg>'
+
+        var state = {
+          snapshot: null,
+          otherOpen: false,
+          refreshing: false,
+          launching: false,
+          reviewFocus: '',
+          lastLaunch: null
+        }
+
+        var toastTimer = null
+        var topbarEl = document.getElementById('topbar')
+        var summaryEl = document.getElementById('active-summary')
+        var appEl = document.getElementById('app')
+        var refreshBtn = document.getElementById('refresh-btn')
+        var toastEl = document.getElementById('toast')
+
+        function esc(value) {
+          return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+        }
+
+        function inferSpeedFromModelId(modelId) {
+          var m = String(modelId || '')
+            .trim()
+            .match(/-(fast|priority|lightning|ultrafast|ultraspeed|flex)$/i)
+          if (!m) return undefined
+          var s = m[1].toLowerCase()
+          if (s === 'fast' || s === 'priority') return 'fast'
+          if (s === 'lightning' || s === 'ultrafast') return 'ultrafast'
+          if (s === 'ultraspeed') return 'ultraspeed'
+          return 'flex'
+        }
+
+        function isFastSpeedValue(speed) {
+          if (!speed) return false
+          var s = String(speed).toLowerCase()
+          return s === 'fast' || s === 'priority' || s === 'ultrafast' || s === 'ultraspeed'
+        }
+
+        function formatSpeedLabel(speed) {
+          if (!speed || speed === 'standard') return ''
+          var s = String(speed).toLowerCase()
+          if (s === 'fast' || s === 'priority') return 'Fast'
+          if (s === 'ultrafast') return 'Ultrafast'
+          if (s === 'ultraspeed') return 'UltraSpeed'
+          if (s === 'flex') return 'Flex'
+          return speed
+        }
+
+        function formatEffortShort(raw) {
+          var s = String(raw || '').trim()
+          var lower = s.toLowerCase()
+          if (lower === 'medium') return 'Med'
+          if (lower === 'minimal') return 'Min'
+          if (lower === 'low') return 'Low'
+          if (lower === 'high') return 'High'
+          if (lower === 'xhigh') return 'XHigh'
+          if (lower === 'max') return 'Max'
+          if (lower === 'ultra') return 'Ultra'
+          if (lower === 'none') return 'None'
+          return s
+        }
+
+        function findMatchingStandardModel(models, currentModelId) {
+          for (var i = 0; i < models.length; i++) {
+            var m = models[i]
+            if (m.id === currentModelId) return m
+            var speeds = m.speeds || []
+            for (var j = 0; j < speeds.length; j++) {
+              if (speeds[j].modelId === currentModelId) return m
+            }
+          }
+          return null
+        }
+
+        function resolveActiveStandardSpeed(model, current) {
+          var speeds = (model && model.speeds) || []
+          if (speeds.length === 0) return undefined
+          for (var i = 0; i < speeds.length; i++) {
+            if (speeds[i].kind === 'variant' && speeds[i].modelId === current.model) return speeds[i]
+          }
+          if (current.speed) {
+            for (var j = 0; j < speeds.length; j++) {
+              if (speeds[j].value === current.speed) return speeds[j]
+            }
+          }
+          if (current.serviceTier) {
+            for (var k = 0; k < speeds.length; k++) {
+              if (speeds[k].serviceTier === current.serviceTier) return speeds[k]
+            }
+          }
+          if (current.fast) {
+            for (var n = 0; n < speeds.length; n++) {
+              if (isFastSpeedValue(speeds[n].value)) return speeds[n]
+            }
+          }
+          return undefined
+        }
+
+        function carryOverSpeed(previous, nextSpeeds) {
+          if (!previous || !nextSpeeds || nextSpeeds.length === 0) return undefined
+          for (var i = 0; i < nextSpeeds.length; i++) {
+            if (nextSpeeds[i].value === previous.value) return nextSpeeds[i]
+          }
+          if (isFastSpeedValue(previous.value)) {
+            for (var j = 0; j < nextSpeeds.length; j++) {
+              if (isFastSpeedValue(nextSpeeds[j].value)) return nextSpeeds[j]
+            }
+          }
+          return undefined
+        }
+
+        function pickDefaultDevinEffort(efforts) {
+          if (!efforts || efforts.length === 0) return undefined
+          for (var i = 0; i < efforts.length; i++) {
+            if (String(efforts[i].label).toLowerCase() === 'high') return efforts[i]
+          }
+          for (var j = 0; j < efforts.length; j++) {
+            if (String(efforts[j].label).toLowerCase() === 'medium') return efforts[j]
+          }
+          return efforts[0]
+        }
+
+        function getDevinEffortSpeeds(effortObj) {
+          if (!effortObj) return []
+          if (effortObj.speeds && effortObj.speeds.length > 0) return effortObj.speeds
+          if (effortObj.fastId) {
+            return [{ value: 'fast', label: 'Fast', kind: 'variant', modelId: effortObj.fastId }]
+          }
+          return []
+        }
+
+        function resolveDevinSelection(snap) {
+          var current = snap.config.agents.devin
+          var canonicalVendor = current.vendor === '其他' ? 'Other' : current.vendor
+          var vendors = (snap.catalog && snap.catalog.devinVendors) || []
+          var vendorObj =
+            vendors.find(function (v) {
+              return v.vendor === canonicalVendor || (canonicalVendor === 'Other' && v.vendor === '其他')
+            }) ||
+            { vendor: canonicalVendor, models: [] }
+          var familyObj =
+            (vendorObj &&
+              vendorObj.models.find(function (m) {
+                return m.family === current.family
+              })) ||
+            { family: current.family, efforts: [] }
+          var effortObj =
+            (familyObj &&
+              familyObj.efforts.find(function (e) {
+                if (e.id === current.model || e.fastId === current.model) return true
+                var sp = e.speeds || []
+                for (var i = 0; i < sp.length; i++) {
+                  if (sp[i].modelId === current.model) return true
+                }
+                return false
+              })) ||
+            { id: current.model, label: current.model + T('unlisted') }
+          if (!familyObj.efforts.includes(effortObj)) familyObj = Object.assign({}, familyObj, { efforts: [effortObj].concat(familyObj.efforts) })
+          vendorObj = Object.assign({}, vendorObj, { models: [familyObj].concat(vendorObj.models.filter(function (m) { return m.family !== familyObj.family })) })
+          vendors = [vendorObj].concat(vendors.filter(function (v) { return v.vendor !== vendorObj.vendor }))
+          var effortSpeeds = getDevinEffortSpeeds(effortObj)
+          var activeSpeed = effortSpeeds.find(function (s) {
+            return s.modelId === current.model
+          })
+          return {
+            vendors: vendors,
+            vendorObj: vendorObj,
+            familyObj: familyObj,
+            effortObj: effortObj,
+            effortSpeeds: effortSpeeds,
+            activeSpeed: activeSpeed
+          }
+        }
+
+        function showToast(text, isError) {
+          if (!toastEl || !text) return
+          toastEl.textContent = text
+          toastEl.classList.toggle('is-error', Boolean(isError))
+          toastEl.classList.add('is-visible')
+          if (toastTimer) clearTimeout(toastTimer)
+          toastTimer = setTimeout(function () {
+            toastEl.classList.remove('is-visible')
+          }, isError ? 3200 : 2100)
+        }
+
+        function getSelectedReviewers(config) {
+          var raw = Array.isArray(config.reviewers) && config.reviewers.length > 0 ? config.reviewers : [config.defaultAgent]
+          var out = []
+          var seen = {}
+          for (var i = 0; i < raw.length; i++) {
+            var id = raw[i]
+            if (AGENT_META[id] && !seen[id]) {
+              seen[id] = true
+              out.push(id)
+            }
+          }
+          return out.length > 0 ? out : [config.defaultAgent]
+        }
+
+        function renderHeaderSummary(snap) {
+          if (!summaryEl || !snap) return
+          var config = snap.config
+          var reviewers = getSelectedReviewers(config)
+
+          if (reviewers.length > 1) {
+            var names = reviewers.map(function (id) {
+              return AGENT_LABELS[id] || id
+            })
+            var fullTip = reviewers
+              .map(function (id) {
+                var lbl = AGENT_LABELS[id] || id
+                var m = id === 'devin' ? config.agents.devin.model : config.agents[id].model
+                return lbl + ': ' + m
+              })
+              .join(' | ')
+            summaryEl.innerHTML =
+              '<span class="active-dot" aria-hidden="true"></span>' +
+              '<span class="active-summary-text" title="' +
+              esc(fullTip) +
+              '"><strong>' +
+              esc(T('jointReview')) +
+              ' (' +
+              reviewers.length +
+              ')</strong> · ' +
+              esc(names.join(' + ')) +
+              '</span>'
+            return
+          }
+
+          var agentId = reviewers[0]
+          var agentLabel = AGENT_LABELS[agentId] || agentId
+          var modelLabel = ''
+          var effortLabel = ''
+          var speedLabel = ''
+
+          if (agentId === 'devin') {
+            var dev = resolveDevinSelection(snap)
+            modelLabel = (dev.familyObj && dev.familyObj.family) || config.agents.devin.family || config.agents.devin.model
+            if (dev.effortObj && dev.effortObj.label && !isDefaultEffortLabel(dev.effortObj.label)) {
+              effortLabel = dev.effortObj.label
+            }
+            speedLabel = formatSpeedLabel(
+              (dev.activeSpeed && dev.activeSpeed.value) || config.agents.devin.speed || inferSpeedFromModelId(config.agents.devin.model)
+            )
+          } else {
+            var choice = config.agents[agentId]
+            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[agentId]) || []
+            var matched = findMatchingStandardModel(models, choice.model)
+            modelLabel = (matched && matched.label) || choice.model
+            effortLabel = choice.effort ? formatEffortShort(choice.effort) : ''
+            var activeSp = resolveActiveStandardSpeed(matched, choice)
+            speedLabel = formatSpeedLabel((activeSp && activeSp.value) || choice.speed)
+          }
+
+          var parts = [esc(modelLabel)]
+          if (effortLabel) parts.push(esc(effortLabel))
+
+          var speedBadgeHtml = speedLabel
+            ? '<span class="summary-speed-tag">' +
+              (speedLabel !== 'Flex' ? BOLT_ICON : '') +
+              esc(speedLabel) +
+              '</span>'
+            : ''
+
+          summaryEl.innerHTML =
+            '<span class="active-dot" aria-hidden="true"></span>' +
+            '<span class="active-summary-text" title="' +
+            esc(agentLabel + ' · ' + modelLabel + (effortLabel ? ' · ' + effortLabel : '') + (speedLabel ? ' · ' + speedLabel : '')) +
+            '"><strong>' +
+            esc(agentLabel) +
+            '</strong> · ' +
+            parts.join(' · ') +
+            '</span>' +
+            speedBadgeHtml
+        }
+
+        function formatSpeedHint(raw) {
+          if (!raw) return ''
+          var s = String(raw).trim()
+          if (currentLocale !== 'zh' && currentLocale !== 'zh-Hant') return s
+          if (/^2x\s+speed,\s*increased\s+usage$/i.test(s)) return currentLocale === 'zh-Hant' ? '2x 速度 · 更高用量' : '2x 速度 · 更高用量'
+          if (/^1\.5x\s+speed$/i.test(s)) return '1.5x 速度'
+          return s
+        }
+
+        function renderSpeedRowHtml(agentId, speeds, activeSpeed) {
+          if (!speeds || speeds.length === 0) return ''
+          var activeVal = activeSpeed ? activeSpeed.value : 'standard'
+          var buttons = [
+            '<button type="button" class="seg-btn' +
+              (activeVal === 'standard' ? ' is-active' : '') +
+              '" data-action="set-speed" data-agent="' +
+              esc(agentId) +
+              '" data-speed="standard" aria-pressed="' +
+              (activeVal === 'standard' ? 'true' : 'false') +
+              '">' +
+              esc(T('standard')) +
+              '</button>'
+          ]
+
+          for (var i = 0; i < speeds.length; i++) {
+            var sp = speeds[i]
+            var isSelected = activeVal === sp.value
+            var isFlex = String(sp.value).toLowerCase() === 'flex'
+            var activeClass = isSelected ? (isFlex ? ' is-flex-active' : ' is-speed-active') : ''
+            buttons.push(
+              '<button type="button" class="seg-btn' +
+                activeClass +
+                '" data-action="set-speed" data-agent="' +
+                esc(agentId) +
+                '" data-speed="' +
+                esc(sp.value) +
+                '" aria-pressed="' +
+                (isSelected ? 'true' : 'false') +
+                '"' +
+                (sp.description ? ' title="' + esc(formatSpeedHint(sp.description)) + '"' : '') +
+                '>' +
+                (isFlex ? '' : BOLT_ICON) +
+                esc(sp.label) +
+                '</button>'
+            )
+          }
+
+          var rawHint =
+            (activeSpeed && activeSpeed.description) ||
+            (speeds.length === 1 && speeds[0].description ? speeds[0].description : '')
+          var hintText = formatSpeedHint(rawHint)
+
+          return (
+            '<div class="control-row">' +
+            '<span class="row-label">' +
+            esc(T('speed')) +
+            '</span>' +
+            '<div class="row-control">' +
+            '<div class="speed-inline">' +
+            '<div class="seg-group is-compact" role="group" aria-label="' +
+            esc((AGENT_LABELS[agentId] || agentId) + ' ' + T('speed')) +
+            '">' +
+            buttons.join('') +
+            '</div>' +
+            (hintText ? '<span class="row-hint">' + esc(hintText) + '</span>' : '') +
+            '</div>' +
+            '</div>' +
+            '</div>'
+          )
+        }
+
+        function renderEffortRowHtml(agentId, efforts, activeEffortValue, labelFn) {
+          if (!efforts || efforts.length === 0) return ''
+          if (efforts.length === 1) {
+            var singleLabel = labelFn(efforts[0])
+            if (isDefaultEffortLabel(singleLabel)) return ''
+            return (
+              '<div class="control-row">' +
+              '<span class="row-label">' +
+              esc(T('effort')) +
+              '</span>' +
+              '<div class="row-control"><span class="static-chip">' +
+              esc(singleLabel) +
+              '</span></div>' +
+              '</div>'
+            )
+          }
+
+          if (efforts.length > 6) {
+            var opts = efforts
+              .map(function (item) {
+                var val = typeof item === 'string' ? item : item.id
+                var lbl = labelFn(item)
+                if (isDefaultEffortLabel(lbl)) lbl = T('defaultLabel')
+                return '<option value="' + esc(val) + '"' + (val === activeEffortValue ? ' selected' : '') + '>' + esc(lbl) + '</option>'
+              })
+              .join('')
+            return (
+              '<div class="control-row">' +
+              '<span class="row-label">' +
+              esc(T('effort')) +
+              '</span>' +
+              '<div class="row-control"><div class="select-wrap">' +
+              '<select class="select-input" data-action="select-effort" data-agent="' +
+              esc(agentId) +
+              '" aria-label="' +
+              esc((AGENT_LABELS[agentId] || agentId) + ' ' + T('effort')) +
+              '">' +
+              opts +
+              '</select>' +
+              CHEVRON_DOWN +
+              '</div></div>' +
+              '</div>'
+            )
+          }
+
+          var pills = efforts
+            .map(function (item) {
+              var val = typeof item === 'string' ? item : item.id
+              var fullLabel = labelFn(item)
+              var shortLabel = isDefaultEffortLabel(fullLabel) ? T('defaultLabel') : formatEffortShort(fullLabel)
+              var active = val === activeEffortValue
+              return (
+                '<button type="button" class="seg-btn' +
+                (active ? ' is-active' : '') +
+                '" data-action="set-effort" data-agent="' +
+                esc(agentId) +
+                '" data-effort="' +
+                esc(val) +
+                '" title="' +
+                esc(isDefaultEffortLabel(fullLabel) ? T('defaultLabel') : fullLabel) +
+                '" aria-pressed="' +
+                (active ? 'true' : 'false') +
+                '">' +
+                esc(shortLabel) +
+                '</button>'
+              )
+            })
+            .join('')
+
+          return (
+            '<div class="control-row">' +
+            '<span class="row-label">' +
+            esc(T('effort')) +
+            '</span>' +
+            '<div class="row-control">' +
+            '<div class="seg-group" role="group" aria-label="' +
+            esc((AGENT_LABELS[agentId] || agentId) + ' ' + T('effort')) +
+            '">' +
+            pills +
+            '</div>' +
+            '</div>' +
+            '</div>'
+          )
+        }
+
+        function renderCardHeaderHtml(agentId, label, isSelected, selectedCount) {
+          var iconSpec = ICONS[agentId] || ICONS.codex
+          var iconClass = iconSpec.mode === 'fullbleed' ? 'agent-icon is-fullbleed' : 'agent-icon is-glyph'
+          var pillInner = isSelected
+            ? (selectedCount > 1 ? CHECK_ICON : '<span class="default-pill-dot" aria-hidden="true"></span>') + esc(T('pillSelected'))
+            : esc(T('pillAdd'))
+          var pillTitle = isSelected
+            ? selectedCount > 1
+              ? T('pillSelected')
+              : T('toastMinOne')
+            : T('pillAdd')
+          return (
+            '<div class="card-head" data-drag-handle="true" title="' +
+            esc(T('dragTitle')) +
+            '">' +
+            '<div class="agent-identity">' +
+            '<span class="drag-grip" role="button" tabindex="0" aria-label="' +
+            esc(T('gripAria')) +
+            '" title="' +
+            esc(T('gripAria')) +
+            '">' +
+            GRIP_ICON +
+            '</span>' +
+            '<span class="' +
+            iconClass +
+            '" aria-hidden="true">' +
+            iconSpec.html +
+            '</span>' +
+            '<span class="agent-name">' +
+            esc(label) +
+            '</span>' +
+            '</div>' +
+            '<button type="button" class="default-pill' +
+            (isSelected ? ' is-active' : '') +
+            '" data-action="toggle-reviewer" data-agent="' +
+            esc(agentId) +
+            '" title="' +
+            esc(pillTitle) +
+            '" aria-pressed="' +
+            (isSelected ? 'true' : 'false') +
+            '">' +
+            pillInner +
+            '</button>' +
+            '</div>'
+          )
+        }
+
+        function renderStandardCardHtml(snap, id, label) {
+          var config = snap.config
+          var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[id]) || []
+          var current = config.agents[id]
+          var activeModel = findMatchingStandardModel(models, current.model)
+          var caps = snap.launchCapabilities[id]
+          var modelOptions = activeModel ? models : [{ id: current.model, label: current.model + T('unlisted'), efforts: [] }].concat(models)
+          var selectedModelId = (activeModel && activeModel.id) || current.model
+          var efforts = (activeModel && activeModel.efforts) || []
+          var activeEffort =
+            efforts.length > 0
+              ? current.effort && efforts.indexOf(current.effort) >= 0
+                ? current.effort
+                : undefined
+              : undefined
+          var activeSpeed = resolveActiveStandardSpeed(activeModel, current)
+          var reviewers = getSelectedReviewers(config)
+          var isSelected = reviewers.indexOf(id) >= 0
+
+          var selectOptionsHtml = modelOptions
+            .map(function (m) {
+              return (
+                '<option value="' +
+                esc(m.id) +
+                '"' +
+                (m.id === selectedModelId ? ' selected' : '') +
+                '>' +
+                esc(m.label) +
+                '</option>'
+              )
+            })
+            .join('')
+
+          return (
+            '<article class="agent-card' +
+            (isSelected ? ' is-default' : '') +
+            '" data-agent-card="' +
+            esc(id) +
+            '">' +
+            renderCardHeaderHtml(id, label, isSelected, reviewers.length) +
+            '<div class="card-rows">' +
+            '<div class="control-row">' +
+            '<span class="row-label">' +
+            esc(T('model')) +
+            '</span>' +
+            '<div class="row-control"><div class="select-wrap">' +
+            '<select class="select-input" data-action="select-model" data-agent="' +
+            esc(id) +
+            '"' + (caps.model ? '' : ' disabled') + ' title="' +
+            esc(current.model) +
+            '" aria-label="' +
+            esc(label + ' ' + T('model')) +
+            '">' +
+            selectOptionsHtml +
+            '</select>' +
+            CHEVRON_DOWN +
+            '</div></div>' +
+            '</div>' +
+            renderEffortRowHtml(id, efforts, activeEffort, function (e) {
+              return e
+            }) +
+            renderSpeedRowHtml(id, ((activeModel && activeModel.speeds) || []).filter(function (s) { return caps.variant && s.kind === 'variant' }), activeSpeed) +
+            ((!caps.model || ((activeModel && activeModel.speeds) || []).some(function (s) { return s.kind !== 'variant' })) ?
+              '<span class="row-hint">' + esc(caps.model ? T('speedClient') : T('modelSpeedClient')) + '</span>' : '') +
+            (snap.catalog.sources[id] && snap.catalog.sources[id] !== 'orca-cache' && snap.catalog.sources[id] !== 'Orca 本地缓存'
+              ? '<span class="row-hint">' + esc(T('builtinHint')) + '</span>'
+              : '') +
+            '</div>' +
+            '</article>'
+          )
+        }
+
+        function renderDevinCardHtml(snap) {
+          var config = snap.config
+          var reviewers = getSelectedReviewers(config)
+          var isSelected = reviewers.indexOf('devin') >= 0
+          var dev = resolveDevinSelection(snap)
+
+          if (!dev.vendorObj || !dev.familyObj || !dev.effortObj) {
+            return (
+              '<article class="agent-card' +
+              (isSelected ? ' is-default' : '') +
+              '" data-agent-card="devin">' +
+              renderCardHeaderHtml('devin', 'Devin', isSelected, reviewers.length) +
+              '<div class="card-rows"><span class="row-hint">' + esc(T('devinEmpty')) + '</span></div>' +
+              '</article>'
+            )
+          }
+
+          var vendorOptionsHtml = dev.vendors
+            .map(function (v) {
+              return (
+                '<option value="' +
+                esc(v.vendor) +
+                '"' +
+                (v.vendor === dev.vendorObj.vendor ? ' selected' : '') +
+                '>' +
+                esc(formatVendorLabel(v.vendor)) +
+                '</option>'
+              )
+            })
+            .join('')
+
+          var familyOptionsHtml = dev.vendorObj.models
+            .map(function (m) {
+              return (
+                '<option value="' +
+                esc(m.family) +
+                '"' +
+                (m.family === dev.familyObj.family ? ' selected' : '') +
+                '>' +
+                esc(m.family) +
+                '</option>'
+              )
+            })
+            .join('')
+
+          return (
+            '<article class="agent-card' +
+            (isSelected ? ' is-default' : '') +
+            '" data-agent-card="devin">' +
+            renderCardHeaderHtml('devin', 'Devin', isSelected, reviewers.length) +
+            '<div class="card-rows">' +
+            '<div class="control-row">' +
+            '<span class="row-label">' +
+            esc(T('model')) +
+            '</span>' +
+            '<div class="row-control">' +
+            '<div class="devin-pair">' +
+            '<div class="select-wrap">' +
+            '<select class="select-input" data-action="select-devin-vendor" aria-label="Devin ' +
+            esc(T('devinVendor')) +
+            '" title="' +
+            esc(T('devinVendor')) +
+            '">' +
+            vendorOptionsHtml +
+            '</select>' +
+            CHEVRON_DOWN +
+            '</div>' +
+            '<div class="select-wrap">' +
+            '<select class="select-input" data-action="select-devin-family" aria-label="Devin ' +
+            esc(T('model')) +
+            '" title="' +
+            esc(config.agents.devin.model) +
+            '">' +
+            familyOptionsHtml +
+            '</select>' +
+            CHEVRON_DOWN +
+            '</div>' +
+            '</div>' +
+            '</div>' +
+            '</div>' +
+            renderEffortRowHtml('devin', dev.familyObj.efforts, dev.effortObj.id, function (e) {
+              return e.label
+            }) +
+            renderSpeedRowHtml('devin', dev.effortSpeeds, dev.activeSpeed) +
+            '<div class="switch-row">' +
+            '<div class="switch-meta">' +
+            '<span class="switch-label">' +
+            esc(T('devinApply')) +
+            '</span>' +
+            '<span class="switch-sub" title="DEVIN_MODEL=' +
+            esc(config.agents.devin.model) +
+            '">' +
+            esc(T('devinSets')) +
+            'DEVIN_MODEL=' +
+            esc(config.agents.devin.model) +
+            '</span>' +
+            '</div>' +
+            '<button type="button" class="switch-btn" role="switch" data-action="toggle-devin-hook" aria-checked="' +
+            (config.devinLaunchHook ? 'true' : 'false') +
+            '" aria-label="' +
+            esc(T('devinApply')) +
+            '">' +
+            '<span class="switch-knob" aria-hidden="true"></span>' +
+            '</button>' +
+            '</div>' +
+            '</div>' +
+            '</article>'
+          )
+        }
+
+        function renderPresetSectionHtml(snap) {
+          var activePreset = snap.config.activePreset
+          var activeIdx =
+            activePreset === 'fast' ? 0 : activePreset === 'balanced' ? 1 : activePreset === 'deep' ? 2 : -1
+
+          var btns = PRESETS.map(function (p) {
+            var active = p.id === activePreset
+            return (
+              '<button type="button" class="preset-btn' +
+              (active ? ' is-active' : '') +
+              '" data-action="apply-preset" data-preset="' +
+              p.id +
+              '" aria-pressed="' +
+              (active ? 'true' : 'false') +
+              '">' +
+              '<span class="preset-name">' +
+              esc(displayPresetField(p.id, 'label', snap.config.presets[p.id].label)) +
+              '</span>' +
+              '<span class="preset-sub">' +
+              esc(displayPresetField(p.id, 'description', snap.config.presets[p.id].description)) +
+              '</span>' +
+              '</button>'
+            )
+          }).join('')
+
+          return (
+            '<section class="section" aria-label="' +
+            esc(T('presets')) +
+            '">' +
+            '<div class="section-head">' +
+            '<span class="section-label">' +
+            esc(T('presets')) +
+            '</span>' +
+            (activeIdx < 0 ? '<span class="custom-pill">' + esc(T('custom')) + '</span>' : '<span class="section-meta">' + esc(T('syncsAll')) + '</span>') +
+            '</div>' +
+            '<div class="preset-bar" data-active-index="' +
+            activeIdx +
+            '" role="group" aria-label="' +
+            esc(T('presets')) +
+            '">' +
+            '<div class="preset-thumb" aria-hidden="true"></div>' +
+            btns +
+            '</div>' +
+            '</section>'
+          )
+        }
+
+        function resolveAgentLists(config) {
+          var seen = {}
+          var primary = []
+          var srcPrimary = Array.isArray(config.primaryAgents) ? config.primaryAgents : DEFAULT_PRIMARY_IDS
+          for (var i = 0; i < srcPrimary.length; i++) {
+            var pid = srcPrimary[i]
+            if (AGENT_META[pid] && !seen[pid]) {
+              seen[pid] = true
+              primary.push(pid)
+            }
+          }
+
+          var secondary = []
+          var srcOrder = Array.isArray(config.agentOrder) ? config.agentOrder : ALL_AGENT_IDS
+          for (var j = 0; j < srcOrder.length; j++) {
+            var oid = srcOrder[j]
+            if (AGENT_META[oid] && !seen[oid]) {
+              seen[oid] = true
+              secondary.push(oid)
+            }
+          }
+          for (var k = 0; k < ALL_AGENT_IDS.length; k++) {
+            var fid = ALL_AGENT_IDS[k]
+            if (!seen[fid]) {
+              seen[fid] = true
+              secondary.push(fid)
+            }
+          }
+          return { primary: primary, secondary: secondary }
+        }
+
+        function renderAgentCardById(snap, id) {
+          var meta = AGENT_META[id]
+          if (!meta) return ''
+          return meta.kind === 'devin' ? renderDevinCardHtml(snap) : renderStandardCardHtml(snap, meta.id, meta.label)
+        }
+
+        var MIN_REVIEW_ROUNDS = 1
+        var MAX_REVIEW_ROUNDS = 20
+        var DEFAULT_MAX_REVIEW_ROUNDS = 3
+
+        var MINUS_ICON =
+          '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2.5 6h7"/></svg>'
+
+        var PLUS_ICON =
+          '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>'
+
+        function getMaxReviewRounds(config) {
+          var raw = config && config.reviewPolicy && config.reviewPolicy.maxRounds
+          var n = typeof raw === 'number' ? raw : Number(raw)
+          if (!Number.isFinite(n)) return DEFAULT_MAX_REVIEW_ROUNDS
+          return Math.min(MAX_REVIEW_ROUNDS, Math.max(MIN_REVIEW_ROUNDS, Math.round(n)))
+        }
+
+        function renderReviewPolicySectionHtml(snap) {
+          var rounds = getMaxReviewRounds(snap.config)
+          var reviewers = getSelectedReviewers(snap.config)
+          var canRemove = reviewers.length > 1
+
+          var chipsHtml = reviewers
+            .map(function (id) {
+              var iconSpec = ICONS[id] || ICONS.codex
+              var iconCls = iconSpec.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+              return (
+                '<button type="button" class="reviewer-chip" data-action="toggle-reviewer" data-agent="' +
+                esc(id) +
+                '"' +
+                (canRemove ? ' title="' + esc(T('removeChipTip')) + '"' : ' disabled title="' + esc(T('toastMinOne')) + '"') +
+                '>' +
+                '<span class="' +
+                iconCls +
+                '" aria-hidden="true">' +
+                iconSpec.html +
+                '</span>' +
+                '<span>' +
+                esc(AGENT_LABELS[id] || id) +
+                '</span>' +
+                (canRemove ? CLOSE_XS_ICON : '') +
+                '</button>'
+              )
+            })
+            .join('')
+
+          var launchBtnLabel = state.launching
+            ? T('starting')
+            : requestUncertain
+              ? T('checkStatus')
+              : T('startReview', { n: reviewers.length })
+          var receiptHtml = ''
+          if (state.lastLaunch) {
+            var lr = state.lastLaunch
+            var labels = {
+              pending: T('stPending'),
+              accepted: T('stAccepted'),
+              unknown: T('stUnknown'),
+              failed: T('stFailed'),
+              cancelled: T('stCancelled')
+            }
+            receiptHtml = '<div class="policy-desc" aria-live="polite">' + lr.launched.map(function (x) {
+              var result = x.stage === 'sessionRequired' ? T('stSession') :
+                x.stage === 'reportReady' ? T('stReport') : labels[x.status]
+              var settings = x.effective || {}
+              return esc((AGENT_LABELS[x.agent] || x.agent) + ' · ' + result + (settings.model ? ' · ' + settings.model : '') +
+                (settings.effort ? ' / ' + settings.effort : '') + (x.error && x.stage !== 'sessionRequired' ? ' · ' + x.error : '') + (x.status === 'unknown' && x.operationId ? ' · ' + x.operationId : ''))
+            }).join('<br>') + '<br><span title="' + esc(lr.reportDir) + '">' + esc(lr.reportDir) + '</span></div>'
+          }
+          var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+          var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
+          return (
+            '<section class="section" aria-label="' +
+            esc(T('reviewPolicy')) +
+            '">' +
+            '<div class="section-head">' +
+            '<span class="section-label">' +
+            esc(T('reviewPolicy')) +
+            '</span>' +
+            '<span class="section-meta">' +
+            esc(T('singleLoop')) +
+            '</span>' +
+            '</div>' +
+            '<div class="policy-card">' +
+            '<div class="launch-block">' +
+            '<div class="selected-bar">' +
+            '<span class="selected-bar-label">' +
+            esc(T('selected')) +
+            ' (' +
+            reviewers.length +
+            ')</span>' +
+            chipsHtml +
+            '</div>' +
+            '<input type="text" class="focus-input" id="cr-focus-input" value="' +
+            esc(state.reviewFocus) +
+            '" placeholder="' +
+            esc(T('focusPh')) +
+            '" title="' +
+            esc(T('focusTip')) +
+            '" aria-label="' +
+            esc(T('focusAria')) +
+            '" />' +
+            '<div class="launch-actions">' +
+            '<button type="button" class="launch-primary-btn" data-action="run-review"' +
+            (state.launching || pendingWrites || restoringRun ? ' disabled' : '') +
+            '>' +
+            PLAY_ICON +
+            '<span>' +
+            esc(launchBtnLabel) +
+            '</span>' +
+            '</button>' +
+            '<button type="button" class="launch-secondary-btn" data-action="copy-cr-cmd" title="' +
+            esc(T('copyCrTip')) +
+            '">' +
+            COPY_ICON +
+            '<span>' +
+            esc(T('copyCr')) +
+            '</span>' +
+            '</button>' +
+            '</div>' +
+            (reviewers.includes('codex')
+              ? '<span class="policy-desc">' + esc(T('codexHint')) + '</span>'
+              : '') +
+            receiptHtml +
+            '</div>' +
+            '<div class="policy-divider" aria-hidden="true"></div>' +
+            '<div class="policy-rounds-wrap">' +
+            '<div class="policy-row">' +
+            '<span class="policy-title">' +
+            esc(T('maxRounds')) +
+            '</span>' +
+            '<div class="stepper" role="group" aria-label="' +
+            esc(T('maxRounds')) +
+            '">' +
+            '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="-1" aria-label="' +
+            esc(T('decRounds')) +
+            '"' +
+            (rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
+            '>' +
+            MINUS_ICON +
+            '</button>' +
+            '<span class="stepper-val" aria-live="polite">' +
+            esc(roundsText) +
+            '</span>' +
+            '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="1" aria-label="' +
+            esc(T('incRounds')) +
+            '"' +
+            (rounds >= MAX_REVIEW_ROUNDS ? ' disabled' : '') +
+            '>' +
+            PLUS_ICON +
+            '</button>' +
+            '</div>' +
+            '</div>' +
+            '<div class="policy-toggle-row">' +
+            '<div class="policy-toggle-meta">' +
+            '<span class="policy-toggle-title">' +
+            esc(T('autoPass')) +
+            '</span>' +
+            '<span class="policy-desc">' +
+            esc(allowAutoPass ? T('autoPassOn') : T('autoPassOff')) +
+            '</span>' +
+            '</div>' +
+            '<button type="button" class="switch-btn" role="switch" data-action="allow-pass" aria-checked="' +
+            (allowAutoPass ? 'true' : 'false') +
+            '" aria-label="' +
+            esc(T('autoPass')) +
+            '">' +
+            '<span class="switch-knob" aria-hidden="true"></span>' +
+            '</button>' +
+            '</div>' +
+            '</div>' +
+            '</div>' +
+            '</section>'
+          )
+        }
+
+        function render() {
+          var snap = state.snapshot
+          if (!snap) return
+          syncLocale(snap.uiLocale)
+          if (refreshBtn) {
+            refreshBtn.title = T('refreshTitle')
+            refreshBtn.setAttribute('aria-label', T('refreshTitle'))
+          }
+          if (drag) finishDrag(true)
+
+          var scrollY = window.scrollY
+          renderHeaderSummary(snap)
+
+          var lists = resolveAgentLists(snap.config)
+          var primaryIds = lists.primary
+          var secondaryIds = lists.secondary
+
+          var primaryHtml = primaryIds
+            .map(function (id) {
+              return renderAgentCardById(snap, id)
+            })
+            .join('')
+
+          var selectedReviewers = getSelectedReviewers(snap.config)
+          var secondarySelectedCount = secondaryIds.filter(function (id) {
+            return selectedReviewers.indexOf(id) >= 0
+          }).length
+          var secondaryHtml = secondaryIds
+            .map(function (id) {
+              return renderAgentCardById(snap, id)
+            })
+            .join('')
+
+          var secondaryPreview =
+            secondaryIds.length > 0
+              ? secondaryIds
+                  .map(function (id) {
+                    return AGENT_LABELS[id] || id
+                  })
+                  .join(' · ')
+              : T('tuckHint')
+
+          var devinFamilyCount = ((snap.catalog && snap.catalog.devinVendors) || []).reduce(function (sum, v) {
+            return sum + ((v.models && v.models.length) || 0)
+          }, 0)
+          var rawDevinSrc = (snap.catalog && snap.catalog.devinSource) || 'builtin'
+          var devinSrcLabel =
+            rawDevinSrc === 'devin-cache' || rawDevinSrc === 'Devin Desktop 缓存'
+              ? T('devinCache')
+              : T('builtinCatalog')
+
+          appEl.className = 'page'
+          var nextPage = document.createElement('div')
+          nextPage.innerHTML =
+            renderPresetSectionHtml(snap) +
+            renderReviewPolicySectionHtml(snap) +
+            '<section class="section" aria-label="' +
+            esc(T('primaryAgents')) +
+            '">' +
+            '<div class="section-head">' +
+            '<span class="section-label">' +
+            esc(T('primaryAgents')) +
+            '</span>' +
+            '<span class="section-meta">' +
+            esc(T('dragHint')) +
+            '</span>' +
+            '</div>' +
+            '<div class="agent-list" id="primary-list" data-drop-zone="primary">' +
+            primaryHtml +
+            '<div class="empty-drop-hint' +
+            (primaryIds.length > 0 ? ' is-hidden' : '') +
+            '" data-empty-hint="primary">' +
+            esc(T('pinHint')) +
+            '</div>' +
+            '</div>' +
+            '</section>' +
+            '<section class="disclosure' +
+            (state.otherOpen ? ' is-open' : '') +
+            '" id="other-disclosure" aria-label="' +
+            esc(T('otherAgents')) +
+            '">' +
+            '<button type="button" class="disclosure-trigger" id="other-trigger" data-action="toggle-other" aria-expanded="' +
+            (state.otherOpen ? 'true' : 'false') +
+            '">' +
+            '<span class="disclosure-left">' +
+            CHEVRON_RIGHT +
+            '<span class="disclosure-title">' +
+            esc(T('otherAgents')) +
+            '</span>' +
+            '<span class="disclosure-sub" title="' +
+            esc(secondaryPreview) +
+            '">' +
+            esc(secondaryPreview) +
+            '</span>' +
+            '</span>' +
+            '<span class="disclosure-right">' +
+            '<span class="drop-tuck-badge">' +
+            esc(T('dropTuck')) +
+            '</span>' +
+            (secondarySelectedCount > 0 ? '<span class="default-inside-badge">' + esc(T('activeCount', { n: secondarySelectedCount })) + '</span>' : '') +
+            '<span class="count-badge">' +
+            secondaryIds.length +
+            '</span>' +
+            '</span>' +
+            '</button>' +
+            '<div class="disclosure-panel"' + (state.otherOpen ? '' : ' inert') + '>' +
+            '<div class="disclosure-inner">' +
+            '<div class="disclosure-body" id="secondary-list" data-drop-zone="secondary">' +
+            secondaryHtml +
+            '<div class="empty-drop-hint' +
+            (secondaryIds.length > 0 ? ' is-hidden' : '') +
+            '" data-empty-hint="secondary">' +
+            esc(T('tuckHint')) +
+            '</div>' +
+            '</div>' +
+            '</div>' +
+            '</div>' +
+            '</section>' +
+            '<footer class="footer">' +
+            '<span class="footer-path" title="' +
+            esc(snap.configPath || '~/.orca/cr-models.json') +
+            '">~/.orca/cr-models.json</span>' +
+            '<span class="footer-meta">' +
+            esc(T('families', { n: devinFamilyCount })) +
+            ' · ' +
+            esc(devinSrcLabel) +
+            '</span>' +
+            '</footer>'
+
+          // 输入法组词期间也保留输入框及其祖先。
+          function updateAroundInput(oldParent, newParent) {
+            var source = Array.from(newParent.children)
+            var anchor = Array.from(oldParent.children).find(function (n) { return n.id === 'cr-focus-input' || n.querySelector('#cr-focus-input') })
+            if (!anchor) { oldParent.replaceChildren.apply(oldParent, source); return }
+            var index = source.findIndex(function (n) { return n.id === 'cr-focus-input' || n.querySelector('#cr-focus-input') })
+            while (anchor.previousSibling) anchor.previousSibling.remove()
+            while (anchor.nextSibling) anchor.nextSibling.remove()
+            anchor.before.apply(anchor, source.slice(0, index))
+            anchor.after.apply(anchor, source.slice(index + 1))
+            if (anchor.id !== 'cr-focus-input') updateAroundInput(anchor, source[index])
+          }
+          updateAroundInput(appEl, nextPage)
+          if (scrollY > 0) {
+            window.scrollTo(0, scrollY)
+          }
+        }
+
+        var drag = null
+        var pendingWrites = 0
+        var requestId = null
+        var requestUncertain = false
+        var reuseRequestId = false
+        var restoringRun = true
+        var suppressNextClick = false
+
+        function prefersReducedMotion() {
+          return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        }
+
+        function applySnapshot(next, toastMsg) {
+          if (!next || !Number.isSafeInteger(next.revision) || state.snapshot && next.revision <= state.snapshot.revision) return
+          if (drag) finishDrag(true)
+          state.snapshot = next
+          render()
+          if (toastMsg) showToast(toastMsg, false)
+        }
+
+        function arraysEqual(a, b) {
+          if (a.length !== b.length) return false
+          for (var i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) return false
+          }
+          return true
+        }
+
+        function getVisibleCards(container) {
+          if (!container) return []
+          return Array.prototype.slice.call(
+            container.querySelectorAll(':scope > .agent-card:not(.is-drag-source)')
+          )
+        }
+
+        function updateEmptyHints() {
+          var pList = document.getElementById('primary-list')
+          var sList = document.getElementById('secondary-list')
+          var pHint = pList && pList.querySelector('[data-empty-hint="primary"]')
+          var sHint = sList && sList.querySelector('[data-empty-hint="secondary"]')
+          if (pHint) {
+            var pHasItem =
+              getVisibleCards(pList).length > 0 || Boolean(drag && drag.placeholderEl && drag.placeholderEl.parentNode === pList)
+            pHint.classList.toggle('is-hidden', pHasItem)
+          }
+          if (sHint) {
+            var sHasItem =
+              getVisibleCards(sList).length > 0 || Boolean(drag && drag.placeholderEl && drag.placeholderEl.parentNode === sList)
+            sHint.classList.toggle('is-hidden', sHasItem)
+          }
+        }
+
+        function movePlaceholderWithFlip(targetList, beforeNode) {
+          if (!drag || !drag.placeholderEl) return
+          var ph = drag.placeholderEl
+          if (targetList && !beforeNode) beforeNode = targetList.querySelector('.empty-drop-hint')
+          if (targetList === null) {
+            if (!ph.parentNode) return
+          } else if (ph.parentNode === targetList && ph.nextSibling === beforeNode) {
+            return
+          }
+
+          var reduced = prefersReducedMotion()
+          var allCards = reduced
+            ? []
+            : Array.prototype.slice.call(appEl.querySelectorAll('.agent-card:not(.is-drag-source)'))
+          var prevTops = new Map()
+          for (var i = 0; i < allCards.length; i++) {
+            prevTops.set(allCards[i], allCards[i].getBoundingClientRect().top)
+          }
+
+          if (targetList === null) {
+            if (ph.parentNode) ph.parentNode.removeChild(ph)
+          } else if (beforeNode) {
+            targetList.insertBefore(ph, beforeNode)
+          } else {
+            var hint = targetList.querySelector('.empty-drop-hint')
+            if (hint) targetList.insertBefore(ph, hint)
+            else targetList.appendChild(ph)
+          }
+
+          updateEmptyHints()
+
+          if (!reduced && allCards.length > 0) {
+            for (var j = 0; j < allCards.length; j++) {
+              var card = allCards[j]
+              var oldTop = prevTops.get(card)
+              if (oldTop === undefined) continue
+              var newTop = card.getBoundingClientRect().top
+              var deltaY = oldTop - newTop
+              if (Math.abs(deltaY) > 0.5 && typeof card.animate === 'function') {
+                card.animate([{ transform: 'translateY(' + deltaY + 'px)' }, { transform: 'translateY(0)' }], {
+                  duration: 180,
+                  easing: 'cubic-bezier(0.23, 1, 0.32, 1)'
+                })
+              }
+            }
+          }
+        }
+
+        function clearSpringTimer() {
+          if (drag && drag.springTimer) {
+            clearTimeout(drag.springTimer)
+            drag.springTimer = null
+          }
+        }
+
+        function updateDropTarget(clientY) {
+          if (!drag || !drag.committed) return
+          var primaryList = document.getElementById('primary-list')
+          var secondaryList = document.getElementById('secondary-list')
+          var disclosureEl = document.getElementById('other-disclosure')
+          var triggerEl = document.getElementById('other-trigger')
+          if (!primaryList || !secondaryList || !disclosureEl || !triggerEl) return
+
+          var triggerRect = triggerEl.getBoundingClientRect()
+
+          // Case A: Secondary group is collapsed -> hovering over/below header tucks cleanly or springs open after 480ms
+          if (!state.otherOpen) {
+            if (clientY >= triggerRect.top - 10) {
+              drag.tuckOnCollapsed = true
+              drag.targetZone = 'secondary'
+              triggerEl.classList.add('is-drop-target')
+              movePlaceholderWithFlip(null, null)
+              if (!drag.springTimer) {
+                drag.springTimer = setTimeout(function () {
+                  if (!drag || !drag.committed || !drag.tuckOnCollapsed) return
+                  drag.springTimer = null
+                  state.otherOpen = true
+                  disclosureEl.classList.add('is-open')
+                  disclosureEl.querySelector('.disclosure-panel').inert = false
+                  triggerEl.setAttribute('aria-expanded', 'true')
+                  triggerEl.classList.remove('is-drop-target')
+                  drag.tuckOnCollapsed = false
+                  if (window.orca && window.orca.storage) {
+                    window.orca.storage.set('otherAgentsOpen', true).catch(function () {})
+                  }
+                  updateDropTarget(drag.lastClientY)
+                }, 480)
+              }
+              return
+            }
+
+            clearSpringTimer()
+            drag.tuckOnCollapsed = false
+            triggerEl.classList.remove('is-drop-target')
+            drag.targetZone = 'primary'
+            var pCardsCollapsed = getVisibleCards(primaryList)
+            var pBeforeCollapsed = null
+            for (var i = 0; i < pCardsCollapsed.length; i++) {
+              var r = pCardsCollapsed[i].getBoundingClientRect()
+              if (clientY < r.top + r.height / 2) {
+                pBeforeCollapsed = pCardsCollapsed[i]
+                break
+              }
+            }
+            movePlaceholderWithFlip(primaryList, pBeforeCollapsed)
+            return
+          }
+
+          // Case B: Secondary group is expanded -> direct slot placement across both zones
+          clearSpringTimer()
+          drag.tuckOnCollapsed = false
+          triggerEl.classList.remove('is-drop-target')
+
+          var targetZone = clientY >= triggerRect.top ? 'secondary' : 'primary'
+          drag.targetZone = targetZone
+          var targetList = targetZone === 'secondary' ? secondaryList : primaryList
+          var siblings = getVisibleCards(targetList)
+          var beforeNode = null
+          for (var s = 0; s < siblings.length; s++) {
+            var sr = siblings[s].getBoundingClientRect()
+            if (clientY < sr.top + sr.height / 2) {
+              beforeNode = siblings[s]
+              break
+            }
+          }
+          movePlaceholderWithFlip(targetList, beforeNode)
+        }
+
+        function stopAutoScroll() {
+          if (drag && drag.scrollRaf) {
+            cancelAnimationFrame(drag.scrollRaf)
+            drag.scrollRaf = 0
+          }
+        }
+
+        function runAutoScroll() {
+          if (!drag || !drag.committed) return
+          var y = drag.lastClientY
+          var topEdge = 74
+          var bottomEdge = window.innerHeight - 54
+          var dy = 0
+          if (y < topEdge) {
+            dy = -Math.ceil(((topEdge - y) / topEdge) * 10)
+          } else if (y > bottomEdge) {
+            dy = Math.ceil(((y - bottomEdge) / 54) * 10)
+          }
+          if (dy !== 0) {
+            var before = window.scrollY
+            window.scrollBy(0, dy)
+            if (window.scrollY !== before) {
+              updateDropTarget(drag.lastClientY)
+            }
+          }
+          drag.scrollRaf = requestAnimationFrame(runAutoScroll)
+        }
+
+        function collectFinalLayout() {
+          var primaryList = document.getElementById('primary-list')
+          var secondaryList = document.getElementById('secondary-list')
+          var primaryAgents = []
+          var secondaryAgents = []
+
+          function scanZone(container, out) {
+            if (!container) return
+            var children = container.children
+            for (var i = 0; i < children.length; i++) {
+              var el = children[i]
+              if (el === drag.placeholderEl) {
+                out.push(drag.agentId)
+              } else if (el.classList.contains('agent-card') && !el.classList.contains('is-drag-source')) {
+                var cid = el.getAttribute('data-agent-card')
+                if (cid) out.push(cid)
+              }
+            }
+          }
+
+          scanZone(primaryList, primaryAgents)
+          if (drag.tuckOnCollapsed) {
+            secondaryAgents.push(drag.agentId)
+          }
+          scanZone(secondaryList, secondaryAgents)
+
+          return { primaryAgents: primaryAgents, secondaryAgents: secondaryAgents }
+        }
+
+        function cleanupDragDom() {
+          if (!drag) return
+          clearSpringTimer()
+          stopAutoScroll()
+          document.body.classList.remove('is-dragging')
+          var triggerEl = document.getElementById('other-trigger')
+          if (triggerEl) triggerEl.classList.remove('is-drop-target')
+          if (drag.ghostEl && drag.ghostEl.parentNode) {
+            drag.ghostEl.parentNode.removeChild(drag.ghostEl)
+          }
+          if (drag.placeholderEl && drag.placeholderEl.parentNode) {
+            drag.placeholderEl.parentNode.removeChild(drag.placeholderEl)
+          }
+          if (drag.cardEl) {
+            drag.cardEl.classList.remove('is-drag-source')
+            try {
+              if (drag.cardEl.hasPointerCapture && drag.cardEl.hasPointerCapture(drag.pointerId)) {
+                drag.cardEl.releasePointerCapture(drag.pointerId)
+              }
+            } catch (_) {}
+          }
+          window.removeEventListener('pointermove', onDragPointerMove)
+          window.removeEventListener('pointerup', onDragPointerUp)
+          window.removeEventListener('pointercancel', onDragCancel)
+          window.removeEventListener('keydown', onDragKeyDown)
+        }
+
+        function finishDrag(cancelled) {
+          if (!drag) return
+          var session = drag
+          var snap = state.snapshot
+          var finalLayout = !cancelled && session.committed ? collectFinalLayout() : null
+
+          cleanupDragDom()
+          drag = null
+
+          if (session.committed) {
+            suppressNextClick = true
+            requestAnimationFrame(function () {
+              suppressNextClick = false
+            })
+          }
+
+          if (finalLayout && snap) {
+            var beforeLists = resolveAgentLists(snap.config)
+            var changed =
+              !arraysEqual(beforeLists.primary, finalLayout.primaryAgents) ||
+              !arraysEqual(beforeLists.secondary, finalLayout.secondaryAgents)
+
+            if (changed) {
+              var label = AGENT_LABELS[session.agentId] || session.agentId
+              var toastMsg = T('toastOrderSaved')
+              if (session.sourceZone === 'secondary' && session.targetZone === 'primary') {
+                toastMsg = T('toastMovedPrimary', { name: label })
+              } else if (session.sourceZone === 'primary' && session.targetZone === 'secondary') {
+                toastMsg = T('toastMovedOther', { name: label })
+              }
+
+              var primary = finalLayout.primaryAgents.includes(session.agentId)
+              var list = primary ? finalLayout.primaryAgents : finalLayout.secondaryAgents
+              saveMove(session.agentId, primary ? 'primary' : 'secondary', list[list.indexOf(session.agentId) + 1] || null, toastMsg)
+              return
+            }
+          }
+
+          if (session.committed) {
+            updateEmptyHints()
+          }
+        }
+
+        function changeConfig(method, payload) {
+          pendingWrites++
+          var btn = appEl.querySelector('[data-action="run-review"]')
+          if (btn) btn.disabled = true
+          return window.orca.plugin.request(method, Object.assign({ expectedRevision: state.snapshot.revision }, payload)).then(function (next) {
+            applySnapshot(next)
+            return next
+          }).catch(async function (err) {
+            applySnapshot(await window.orca.plugin.request('cr.getState'))
+            throw err
+          }).finally(function () {
+            pendingWrites--
+            if (!drag) render()
+          })
+        }
+        function saveMove(agent, group, before, message) {
+          return changeConfig('cr.setAgentLayout', { agent: agent, group: group, before: before, expectedRevision: state.snapshot.revision })
+            .then(function () { showToast(message, false) })
+            .catch(function (err) { showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true) })
+        }
+        appEl.addEventListener('keydown', function (ev) {
+          var grip = ev.target.closest('.drag-grip')
+          if (!grip || !/^Arrow(Up|Down|Left|Right)$/.test(ev.key)) return
+          ev.preventDefault()
+          var agent = grip.closest('[data-agent-card]').dataset.agentCard
+          var group = grip.closest('[data-drop-zone]').dataset.dropZone
+          var ids = resolveAgentLists(state.snapshot.config)[group]
+          var pos = ids.indexOf(agent), before = null
+          if (ev.key === 'ArrowUp') { if (!pos) return; before = ids[pos - 1] }
+          if (ev.key === 'ArrowDown') { if (pos === ids.length - 1) return; before = ids[pos + 2] || null }
+          if (ev.key === 'ArrowLeft') group = 'primary'
+          if (ev.key === 'ArrowRight') group = 'secondary'
+          saveMove(agent, group, before, T('toastOrderSaved')).then(function () {
+            var moved = appEl.querySelector('[data-agent-card="' + agent + '"] .drag-grip')
+            if (moved && !moved.closest('[inert]')) moved.focus()
+            else document.getElementById('other-trigger').focus()
+          })
+        })
+        function commitDrag(ev) {
+          drag.committed = true
+          document.body.classList.add('is-dragging')
+
+          try {
+            if (drag.cardEl.setPointerCapture) {
+              drag.cardEl.setPointerCapture(ev.pointerId)
+            }
+          } catch (_) {}
+
+          var rect = drag.cardRect
+          var ghost = drag.cardEl.cloneNode(true)
+          ghost.classList.add('drag-ghost')
+          ghost.style.width = rect.width + 'px'
+          var origSelects = drag.cardEl.querySelectorAll('select')
+          var cloneSelects = ghost.querySelectorAll('select')
+          for (var i = 0; i < origSelects.length; i++) {
+            if (cloneSelects[i]) cloneSelects[i].value = origSelects[i].value
+          }
+          document.body.appendChild(ghost)
+          drag.ghostEl = ghost
+
+          var ph = document.createElement('div')
+          ph.className = 'drop-placeholder'
+          ph.style.height = Math.max(54, Math.round(rect.height)) + 'px'
+          drag.placeholderEl = ph
+
+          var parent = drag.cardEl.parentNode
+          if (parent) {
+            parent.insertBefore(ph, drag.cardEl)
+          }
+          drag.cardEl.classList.add('is-drag-source')
+
+          var x = ev.clientX - drag.offsetX
+          var y = ev.clientY - drag.offsetY
+          var liftScale = prefersReducedMotion() ? '' : ' scale(1.015)'
+          ghost.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)' + liftScale
+          drag.lastClientY = ev.clientY
+          drag.scrollRaf = requestAnimationFrame(runAutoScroll)
+        }
+
+        function onDragPointerMove(ev) {
+          if (!drag || ev.pointerId !== drag.pointerId) return
+          if (!drag.committed) {
+            var dist = Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY)
+            if (dist < 6) return
+            commitDrag(ev)
+          }
+          ev.preventDefault()
+          var x = ev.clientX - drag.offsetX
+          var y = ev.clientY - drag.offsetY
+          var liftScale = prefersReducedMotion() ? '' : ' scale(1.015)'
+          drag.ghostEl.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)' + liftScale
+          drag.lastClientY = ev.clientY
+          updateDropTarget(ev.clientY)
+        }
+
+        function onDragPointerUp(ev) {
+          if (!drag || ev.pointerId !== drag.pointerId) return
+          finishDrag(false)
+        }
+
+        function onDragCancel(ev) {
+          if (drag && ev.pointerId === drag.pointerId) finishDrag(true)
+        }
+
+        function onDragKeyDown(ev) {
+          if (ev.key === 'Escape' && drag) {
+            ev.preventDefault()
+            finishDrag(true)
+          }
+        }
+
+        appEl.addEventListener('pointerdown', function (ev) {
+          if (ev.button !== 0 || drag || !state.snapshot) return
+          var target = ev.target
+          if (!target || !target.closest) return
+          if (target.closest('button, select, input, a')) return
+          var handle = target.closest('[data-drag-handle="true"]')
+          if (!handle) return
+          var cardEl = handle.closest('[data-agent-card]')
+          var zoneEl = cardEl && cardEl.closest('[data-drop-zone]')
+          if (!cardEl || !zoneEl) return
+
+          var rect = cardEl.getBoundingClientRect()
+          drag = {
+            agentId: cardEl.getAttribute('data-agent-card'),
+            sourceZone: zoneEl.getAttribute('data-drop-zone'),
+            targetZone: zoneEl.getAttribute('data-drop-zone'),
+            cardEl: cardEl,
+            cardRect: rect,
+            pointerId: ev.pointerId,
+            startX: ev.clientX,
+            startY: ev.clientY,
+            offsetX: ev.clientX - rect.left,
+            offsetY: ev.clientY - rect.top,
+            lastClientY: ev.clientY,
+            committed: false,
+            tuckOnCollapsed: false,
+            ghostEl: null,
+            placeholderEl: null,
+            springTimer: null,
+            scrollRaf: 0
+          }
+
+          window.addEventListener('pointermove', onDragPointerMove)
+          window.addEventListener('pointerup', onDragPointerUp)
+          window.addEventListener('pointercancel', onDragCancel)
+          window.addEventListener('keydown', onDragKeyDown)
+        })
+
+        function sendStandardAgentChange(agentId, baseModel, fallbackModelId, effort, speedOption) {
+          var baseId = (baseModel && baseModel.id) || fallbackModelId
+          var resolvedModel =
+            speedOption && speedOption.kind === 'variant' && speedOption.modelId ? speedOption.modelId : baseId
+          var resolvedSpeed = speedOption ? speedOption.value : undefined
+          var resolvedFast = isFastSpeedValue(resolvedSpeed)
+          var resolvedTier = speedOption && speedOption.kind === 'serviceTier' ? speedOption.serviceTier : undefined
+
+          var payload = {
+            agent: agentId,
+            model: resolvedModel,
+            fast: resolvedFast
+          }
+          if (effort) payload.effort = effort
+          if (resolvedSpeed) payload.speed = resolvedSpeed
+          if (resolvedTier) payload.serviceTier = resolvedTier
+
+          return changeConfig('cr.setAgentModel', payload)
+            .then(function (next) {
+              var spLabel = formatSpeedLabel(resolvedSpeed)
+              var detail = [effort ? formatEffortShort(effort) : '', spLabel].filter(Boolean).join(' · ')
+              var modelText = ((baseModel && baseModel.label) || resolvedModel) + (detail ? ' (' + detail + ')' : '')
+              applySnapshot(next, T('toastSwitched', { name: AGENT_LABELS[agentId] || agentId, model: modelText }))
+            })
+            .catch(function (err) {
+              showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+            })
+        }
+
+        function sendDevinChange(vendor, family, effortObj, speedOption) {
+          var model = (speedOption && speedOption.modelId) || effortObj.id
+          var speed = speedOption ? speedOption.value : undefined
+          var fast = isFastSpeedValue(speed)
+          var payload = {
+            vendor: vendor,
+            family: family,
+            model: model,
+            fast: fast
+          }
+          if (speed) payload.speed = speed
+
+          return changeConfig('cr.setDevinModel', payload)
+            .then(function (next) {
+              var spLabel = formatSpeedLabel(speed)
+              var detail = [!isDefaultEffortLabel(effortObj.label) ? effortObj.label : '', spLabel].filter(Boolean).join(' · ')
+              applySnapshot(next, T('toastSwitched', { name: 'Devin', model: family + (detail ? ' (' + detail + ')' : '') }))
+            })
+            .catch(function (err) {
+              showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+            })
+        }
+
+        function receiveRun(run) {
+          if (!run || run.clientRequestId !== requestId || state.lastLaunch && state.lastLaunch.runId === run.runId && run.revision <= state.lastLaunch.revision) return
+          state.lastLaunch = run
+          requestUncertain = run.launched.some(function (x) { return x.stage === 'sessionRequired' || x.status === 'unknown' || x.status === 'pending' || x.status === 'accepted' && x.stage !== 'reportReady' })
+          if (!drag) render()
+        }
+        async function submitOrCheck(snap) {
+          var queryOnly = requestUncertain
+          state.launching = true
+          try {
+            if (!queryOnly) {
+              if (!reuseRequestId) requestId = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() :
+                Array.from(crypto.getRandomValues(new Uint8Array(16)), function (v) { return v.toString(16).padStart(2, '0') }).join('')
+              reuseRequestId = false
+              state.lastLaunch = null
+            }
+            render()
+            var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
+              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: snap.revision, focus: state.reviewFocus.trim() })
+            if (result) { requestId = result.clientRequestId; receiveRun(result) }
+            else { requestUncertain = false; reuseRequestId = true; showToast(T('toastNoStatusRetry'), true) }
+          } catch (err) {
+            requestUncertain = true
+            try {
+              var prior = await window.orca.plugin.request('cr.getRunStatus', { clientRequestId: requestId })
+              if (prior) { requestId = prior.clientRequestId; receiveRun(prior) }
+              else if (!queryOnly && err && err.code === 'action_failed') {
+                requestUncertain = false
+                applySnapshot(await window.orca.plugin.request('cr.getState'))
+              }
+            } catch (_) {}
+            showToast((err && err.message) || T('toastStatusUnconfirmed'), true)
+          } finally { state.launching = false; if (!drag) render() }
+        }
+
+        function onActionClick(target) {
+          var snap = state.snapshot
+          if (!snap) return
+          var action = target.getAttribute('data-action')
+
+          if (action === 'apply-preset') {
+            var preset = target.getAttribute('data-preset')
+            if (!preset) return
+            changeConfig('cr.applyPreset', { preset: preset })
+              .then(function (next) {
+                var entry = next.config.presets[preset]
+                var label = displayPresetField(preset, 'label', (entry && entry.label) || preset)
+                applySnapshot(next, T('toastPreset', { name: label }))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'toggle-reviewer') {
+            var revAgent = target.getAttribute('data-agent')
+            if (!revAgent) return
+            var currentRev = getSelectedReviewers(snap.config)
+            if (currentRev.indexOf(revAgent) >= 0 && currentRev.length <= 1) {
+              showToast(T('toastMinOne'), false)
+              return
+            }
+            changeConfig('cr.toggleReviewer', { agent: revAgent })
+              .then(function (next) {
+                var nextRev = getSelectedReviewers(next.config)
+                var added = nextRev.indexOf(revAgent) >= 0
+                var name = AGENT_LABELS[revAgent] || revAgent
+                applySnapshot(
+                  next,
+                  added
+                    ? T('toastAdded', { name: name, n: nextRev.length })
+                    : T('toastRemoved', { name: name, n: nextRev.length })
+                )
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'run-review') {
+            if (pendingWrites || restoringRun || state.launching) return
+            submitOrCheck(snap)
+            return
+          }
+
+          if (action === 'copy-cr-cmd') {
+            var focusVal = (state.reviewFocus || '').trim()
+            var missing = state.lastLaunch && state.lastLaunch.launched.some(function (x) { return x.agent === 'codex' && (x.stage === 'sessionRequired' || x.status === 'pending') })
+            var cmdText = missing ? '/cr codex --panel-run ' + JSON.stringify(state.lastLaunch.reportDir) : ['/cr', focusVal].filter(Boolean).join(' ')
+            function fallbackCopy() {
+              var field = document.createElement('textarea')
+              field.value = cmdText
+              field.setAttribute('aria-label', T('copyCr'))
+              target.closest('.launch-block').appendChild(field)
+              field.select()
+              var copied = false
+              try { copied = document.execCommand('copy') } catch (_) {}
+              if (copied) { field.remove(); target.focus() }
+              showToast(copied ? T('toastCopied') : T('toastCopyFallback'), false)
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(cmdText).then(function () { showToast(T('toastCopied'), false) }).catch(fallbackCopy)
+            } else fallbackCopy()
+            return
+          }
+
+          if (action === 'set-default') {
+            var agent = target.getAttribute('data-agent')
+            if (!agent || agent === snap.config.defaultAgent) return
+            changeConfig('cr.setDefaultAgent', { agent: agent })
+              .then(function (next) {
+                applySnapshot(next, T('toastDefaultSet', { name: AGENT_LABELS[agent] || agent }))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'set-effort') {
+            var effAgent = target.getAttribute('data-agent')
+            var effVal = target.getAttribute('data-effort')
+            if (!effAgent || !effVal) return
+            if (effAgent === 'devin') {
+              var dev = resolveDevinSelection(snap)
+              if (!dev.vendorObj || !dev.familyObj) return
+              var nextEff = dev.familyObj.efforts.find(function (e) {
+                return e.id === effVal
+              })
+              if (!nextEff) return
+              var nextSp = carryOverSpeed(dev.activeSpeed, getDevinEffortSpeeds(nextEff))
+              sendDevinChange(dev.vendorObj.vendor, dev.familyObj.family, nextEff, nextSp)
+              return
+            }
+            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[effAgent]) || []
+            var cur = snap.config.agents[effAgent]
+            var activeModel = findMatchingStandardModel(models, cur.model)
+            var activeSpeed = resolveActiveStandardSpeed(activeModel, cur)
+            sendStandardAgentChange(effAgent, activeModel, cur.model, effVal, activeSpeed)
+            return
+          }
+
+          if (action === 'set-speed') {
+            var spAgent = target.getAttribute('data-agent')
+            var spVal = target.getAttribute('data-speed')
+            if (!spAgent || !spVal) return
+            if (spAgent === 'devin') {
+              var devSel = resolveDevinSelection(snap)
+              if (!devSel.vendorObj || !devSel.familyObj || !devSel.effortObj) return
+              var chosenDevinSp =
+                spVal === 'standard'
+                  ? undefined
+                  : devSel.effortSpeeds.find(function (s) {
+                      return s.value === spVal
+                    })
+              sendDevinChange(devSel.vendorObj.vendor, devSel.familyObj.family, devSel.effortObj, chosenDevinSp)
+              return
+            }
+            var agModels = (snap.catalog && snap.catalog.agents && snap.catalog.agents[spAgent]) || []
+            var agCur = snap.config.agents[spAgent]
+            var agModel = findMatchingStandardModel(agModels, agCur.model)
+            var agEfforts = (agModel && agModel.efforts) || []
+            var agEffort =
+              agEfforts.length > 0
+                ? agCur.effort && agEfforts.indexOf(agCur.effort) >= 0
+                  ? agCur.effort
+                  : undefined
+                : undefined
+            var chosenSp =
+              spVal === 'standard'
+                ? undefined
+                : ((agModel && agModel.speeds) || []).find(function (s) {
+                    return s.value === spVal
+                  })
+            sendStandardAgentChange(spAgent, agModel, agCur.model, agEffort, chosenSp)
+            return
+          }
+
+          if (action === 'step-max-rounds') {
+            var delta = Number(target.getAttribute('data-delta'))
+            if (!Number.isFinite(delta) || delta === 0) return
+            var currentRounds = getMaxReviewRounds(snap.config)
+            var nextRounds = Math.min(MAX_REVIEW_ROUNDS, Math.max(MIN_REVIEW_ROUNDS, currentRounds + delta))
+            if (nextRounds === currentRounds) return
+
+
+
+            changeConfig('cr.setReviewPolicy', { maxRounds: nextRounds })
+              .then(function (next) {
+                applySnapshot(next, T('toastRounds', { n: nextRounds }))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'allow-pass') {
+            var nextAutoPass = !snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh
+            changeConfig('cr.setReviewPolicy', { allowPassAtMaxRoundsWithoutMediumOrHigh: nextAutoPass })
+              .then(function (next) {
+                applySnapshot(next, nextAutoPass ? T('toastAutoPassOn') : T('toastAutoPassOff'))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'toggle-devin-hook') {
+            var nextEnabled = !snap.config.devinLaunchHook
+            changeConfig('cr.setDevinLaunchHook', { enabled: nextEnabled })
+              .then(function (next) {
+                applySnapshot(next, nextEnabled ? T('toastDevinOn') : T('toastDevinOff'))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'toggle-other') {
+            state.otherOpen = !state.otherOpen
+            var disc = target.closest('.disclosure')
+            if (disc) {
+              disc.classList.toggle('is-open', state.otherOpen)
+              disc.querySelector('.disclosure-panel').inert = !state.otherOpen
+              target.setAttribute('aria-expanded', state.otherOpen ? 'true' : 'false')
+            } else {
+              render()
+            }
+            if (window.orca && window.orca.storage) {
+              window.orca.storage.set('otherAgentsOpen', state.otherOpen).catch(function () {})
+            }
+          }
+        }
+
+        function onSelectChange(selectEl) {
+          var snap = state.snapshot
+          if (!snap) return
+          var action = selectEl.getAttribute('data-action')
+          var value = selectEl.value
+
+          if (action === 'select-model') {
+            var agentId = selectEl.getAttribute('data-agent')
+            if (!agentId) return
+            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[agentId]) || []
+            var cur = snap.config.agents[agentId]
+            var prevModel = findMatchingStandardModel(models, cur.model)
+            var prevSpeed = resolveActiveStandardSpeed(prevModel, cur)
+            var picked = models.find(function (m) {
+              return m.id === value
+            })
+            var nextEfforts = (picked && picked.efforts) || []
+            var nextEffort =
+              nextEfforts.length > 0
+                ? cur.effort && nextEfforts.indexOf(cur.effort) >= 0
+                  ? cur.effort
+                  : nextEfforts[Math.min(2, nextEfforts.length - 1)]
+                : undefined
+            var nextSpeed = carryOverSpeed(prevSpeed, picked && picked.speeds)
+            sendStandardAgentChange(agentId, picked, value, nextEffort, nextSpeed)
+            return
+          }
+
+          if (action === 'select-effort') {
+            var effAgent = selectEl.getAttribute('data-agent')
+            if (!effAgent) return
+            if (effAgent === 'devin') {
+              var dev = resolveDevinSelection(snap)
+              if (!dev.vendorObj || !dev.familyObj) return
+              var nextEff = dev.familyObj.efforts.find(function (e) {
+                return e.id === value
+              })
+              if (!nextEff) return
+              var nextSp = carryOverSpeed(dev.activeSpeed, getDevinEffortSpeeds(nextEff))
+              sendDevinChange(dev.vendorObj.vendor, dev.familyObj.family, nextEff, nextSp)
+              return
+            }
+            var agModels = (snap.catalog && snap.catalog.agents && snap.catalog.agents[effAgent]) || []
+            var agCur = snap.config.agents[effAgent]
+            var agModel = findMatchingStandardModel(agModels, agCur.model)
+            var agSpeed = resolveActiveStandardSpeed(agModel, agCur)
+            sendStandardAgentChange(effAgent, agModel, agCur.model, value, agSpeed)
+            return
+          }
+
+          if (action === 'select-devin-vendor') {
+            var devV = resolveDevinSelection(snap)
+            var nextVendor = devV.vendors.find(function (v) {
+              return v.vendor === value
+            })
+            var nextFamily = nextVendor && nextVendor.models[0]
+            var nextEffortV = pickDefaultDevinEffort(nextFamily && nextFamily.efforts)
+            if (nextVendor && nextFamily && nextEffortV) {
+              var nextSpeedV = carryOverSpeed(devV.activeSpeed, getDevinEffortSpeeds(nextEffortV))
+              sendDevinChange(nextVendor.vendor, nextFamily.family, nextEffortV, nextSpeedV)
+            }
+            return
+          }
+
+          if (action === 'select-devin-family') {
+            var devF = resolveDevinSelection(snap)
+            if (!devF.vendorObj) return
+            var pickedFamily = devF.vendorObj.models.find(function (m) {
+              return m.family === value
+            })
+            var nextEffortF = pickDefaultDevinEffort(pickedFamily && pickedFamily.efforts)
+            if (pickedFamily && nextEffortF) {
+              var nextSpeedF = carryOverSpeed(devF.activeSpeed, getDevinEffortSpeeds(nextEffortF))
+              sendDevinChange(devF.vendorObj.vendor, pickedFamily.family, nextEffortF, nextSpeedF)
+            }
+          }
+        }
+
+        appEl.addEventListener('click', function (ev) {
+          if (suppressNextClick) {
+            ev.preventDefault()
+            ev.stopPropagation()
+            return
+          }
+          var target = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null
+          if (!target || target.tagName === 'SELECT') return
+          onActionClick(target)
+        })
+
+        appEl.addEventListener('change', function (ev) {
+          var target = ev.target
+          if (target && target.tagName === 'SELECT' && target.hasAttribute('data-action')) {
+            onSelectChange(target)
+          }
+        })
+
+        appEl.addEventListener('input', function (ev) {
+          var target = ev.target
+          if (target && target.id === 'cr-focus-input') {
+            state.reviewFocus = target.value || ''
+          }
+        })
+
+        refreshBtn.addEventListener('click', function () {
+          if (state.refreshing || !window.orca) return
+          state.refreshing = true
+          refreshBtn.disabled = true
+          refreshBtn.classList.add('is-spinning')
+          window.orca.plugin
+            .request('cr.refreshCatalog')
+            .then(function (next) {
+              applySnapshot(next, T('toastRefreshed'))
+            })
+            .catch(function (err) {
+              showToast(T('toastRefreshFailed', { err: (err && err.message) || T('unknownError') }), true)
+            })
+            .finally(function () {
+              state.refreshing = false
+              refreshBtn.disabled = false
+              refreshBtn.classList.remove('is-spinning')
+            })
+        })
+
+        window.addEventListener(
+          'scroll',
+          function () {
+            if (topbarEl) {
+              topbarEl.classList.toggle('is-scrolled', window.scrollY > 2)
+            }
+          },
+          { passive: true }
+        )
+
+        function isPanelVisible() {
+          return (
+            document.visibilityState === 'visible' &&
+            document.documentElement.clientWidth > 0 &&
+            document.documentElement.clientHeight > 0
+          )
+        }
+
+        function syncLightThemeClass() {
+          try {
+            var bg = getComputedStyle(document.body).backgroundColor || ''
+            var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i)
+            if (m) {
+              var lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255
+              document.documentElement.classList.toggle('light', lum > 0.55)
+            }
+          } catch (_) {}
+        }
+
+        function boot() {
+          syncLocale()
+          if (refreshBtn) {
+            refreshBtn.title = T('refreshTitle')
+            refreshBtn.setAttribute('aria-label', T('refreshTitle'))
+          }
+          syncLightThemeClass()
+          if (typeof MutationObserver === 'function') {
+            new MutationObserver(syncLightThemeClass).observe(document.documentElement, {
+              attributes: true,
+              attributeFilter: ['style', 'class']
+            })
+          }
+          if (!window.orca || !window.orca.plugin) {
+            showToast(T('toastNoBridge'), true)
+            return
+          }
+
+          window.orca.plugin.on('cr.runChanged', receiveRun)
+          var lookup = 0
+          function restoreWorkspace() {
+            var ticket = ++lookup
+            restoringRun = true
+            return window.orca.plugin.request('cr.getLatestRun').then(function (last) {
+              if (ticket !== lookup || state.launching) return
+              requestId = last ? last.clientRequestId : null
+              state.lastLaunch = null
+              requestUncertain = false
+              reuseRequestId = false
+              if (last) receiveRun(last)
+            }).catch(function () {}).finally(function () {
+              if (ticket === lookup) { restoringRun = false; if (!drag) render() }
+            })
+          }
+          restoreWorkspace()
+          if (typeof window.orca.on === 'function') {
+            var focusedIdentity
+            window.orca.on('workspace.changed', function (event) {
+              var id = event.context && (event.context.workspaceId || [event.context.displayName, event.context.branch].join('/'))
+              if (id !== focusedIdentity) { focusedIdentity = id; restoreWorkspace() }
+            })
+          }
+          window.orca.plugin.on('cr.stateChanged', function (next) {
+            applySnapshot(next)
+          })
+
+          window.orca.plugin.on('cr.pingVisibility', function (payload) {
+            if (!payload || !payload.nonce) return
+            window.orca.plugin
+              .request('cr.pongVisibility', {
+                nonce: payload.nonce,
+                visible: isPanelVisible()
+              })
+              .catch(function () {})
+          })
+
+          if (window.orca.storage) {
+            window.orca.storage
+              .get('otherAgentsOpen')
+              .then(function (saved) {
+                if (typeof saved === 'boolean' && saved !== state.otherOpen) {
+                  state.otherOpen = saved
+                  if (state.snapshot) render()
+                }
+              })
+              .catch(function () {})
+          }
+
+          window.orca.plugin
+            .request('cr.getState')
+            .then(function (next) {
+              applySnapshot(next)
+            })
+            .catch(function (err) {
+              appEl.className = 'page'
+              appEl.innerHTML =
+                '<div class="agent-card"><div class="card-rows"><span class="row-hint">' +
+                esc(T('toastLoadFailed')) +
+                ': ' +
+                esc((err && err.message) || T('retryRefresh')) +
+                '</span></div></div>'
+              showToast(T('toastLoadFailed'), true)
+            })
+        }
+
+        boot()
+      })()
+    </script>
+  </body>
+</html>

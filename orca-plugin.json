@@ -1,0 +1,91 @@
+{
+  "manifestVersion": 2,
+  "id": "reviewdock",
+  "name": "ReviewDock",
+  "version": "1.0.0",
+  "description": "Multi-agent code review workbench for Orca. Configure 8 AI agents, enforce max-round quality gates, follow Orca's 11 UI languages, and run parallel read-only audits locally.",
+  "author": {
+    "name": "etheranl",
+    "url": "https://github.com/etheranl"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/etheranl/reviewdock",
+  "homepage": "https://github.com/etheranl/reviewdock#readme",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "ReviewDock overview showcasing presets, max-round gate policy, and multi-agent model controls for Orca"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-dark.png",
+      "alt": "ReviewDock in Orca dark theme showing joint review controls, round policy, Devin three-stage picker, and status bar",
+      "caption": "Dark theme — presets, joint review policy, Devin 3-stage picker, and status bar",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-light.png",
+      "alt": "ReviewDock in Orca light theme showing adaptive Orca theme tokens, drag-to-reorder agents, and status bar",
+      "caption": "Light theme — adaptive Orca theme tokens, drag-to-reorder groups, and /cr handoff",
+      "theme": "light"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "reviewdock",
+        "title": "ReviewDock",
+        "icon": "code",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "reviewdock.togglePanel",
+        "title": "ReviewDock: Toggle Panel"
+      },
+      {
+        "id": "reviewdock.runReview",
+        "title": "ReviewDock: Start Workspace Review"
+      },
+      {
+        "id": "reviewdock.cyclePreset",
+        "title": "ReviewDock: Cycle Review Preset"
+      },
+      {
+        "id": "reviewdock.refreshCatalog",
+        "title": "ReviewDock: Refresh Model Catalog"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "cr-status",
+        "text": "ReviewDock · codex",
+        "icon": "code",
+        "tone": "accent",
+        "tooltip": "Toggle the ReviewDock sidebar panel",
+        "command": "reviewdock.togglePanel"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ]
+}

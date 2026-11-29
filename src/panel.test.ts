@@ -1,0 +1,208 @@
+import * as fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import * as os from 'node:os'
+import { createDefaultConfig } from './config'
+import { discoverCatalog } from './catalog'
+import { launchCapabilities } from './review-runner'
+import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import * as vm from 'node:vm'
+import { assert, test } from 'orca/testing'
+
+const panelHtmlPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'panel', 'index.html')
+
+function readPanelHtml(): string {
+  return fs.readFileSync(panelHtmlPath, 'utf8')
+}
+
+test('panel/index.html is self-contained, CSP-safe, and has valid inline JavaScript', () => {
+  const html = readPanelHtml()
+
+  // Must not reference external network origins or node: builtins
+  assert.equal(/https?:\/\//i.test(html), false, 'panel HTML must not load external URLs')
+  assert.equal(/['"]node:/.test(html), false, 'panel HTML must not reference node: builtins')
+  assert.equal(/<script[^>]+src=/i.test(html), false, 'panel script must be inline for strict srcdoc CSP')
+  assert.equal(/<link[^>]+stylesheet/i.test(html), false, 'panel styles must be inline for strict srcdoc CSP')
+
+  // Extract inline script and compile it with node:vm to verify zero syntax errors
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+  assert.ok(scriptMatch && scriptMatch[1].trim().length > 0, 'expected non-empty inline <script>')
+  new vm.Script(scriptMatch[1], { filename: 'panel/index.html' })
+})
+
+test('panel/index.html enforces design-engineering craft, motion, and accessibility invariants', () => {
+  const html = readPanelHtml()
+  const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/)
+  assert.ok(styleMatch, 'expected inline <style>')
+  const css = styleMatch[1]
+
+  // Emil Design Eng / Animate hard rules
+  assert.equal(/transition\s*:\s*all\b/i.test(css), false, 'never use transition: all')
+  assert.equal(/\bease-in\b(?!-out)/i.test(css), false, 'never use ease-in on UI interactions')
+  assert.equal(/scale\(\s*0(?:\.0+)?\s*\)/i.test(css), false, 'never animate from scale(0)')
+  assert.ok(css.includes('cubic-bezier(0.23, 1, 0.32, 1)'), 'must use custom strong ease-out curve')
+  assert.ok(css.includes('prefers-reduced-motion: reduce'), 'must handle prefers-reduced-motion')
+  assert.ok(css.includes('prefers-reduced-transparency: reduce'), 'must handle prefers-reduced-transparency')
+  assert.ok(css.includes('@media (hover: hover) and (pointer: fine)'), 'hover styles must be pointer-gated')
+  assert.ok(css.includes('--orca-background'), 'must bind to native Orca theme tokens')
+  assert.ok(css.includes('html.light'), 'must tune both dark and light Orca themes')
+  assert.ok(css.includes('tabular-nums'), 'must use tabular-nums for counts and specs')
+})
+
+test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standalone speed, and visibility bridge', () => {
+  const html = readPanelHtml()
+
+  // Primary visible agents: Codex, Devin, Antigravity, Cursor
+  assert.ok(html.includes("id: 'codex'"))
+  assert.ok(html.includes("id: 'devin'"))
+  assert.ok(html.includes("id: 'antigravity'"))
+  assert.ok(html.includes("id: 'cursor'"))
+
+  // Secondary agents inside disclosure: Claude, Pi, MiMo Code, OpenCode
+  assert.ok(html.includes("id: 'claude'"))
+  assert.ok(html.includes("id: 'pi'"))
+  assert.ok(html.includes("id: 'mimo-code'"))
+  assert.ok(html.includes("id: 'opencode'"))
+
+  // Standalone speed, drag-and-drop layout reorder/cross-group, & visibility bridge
+  assert.ok(html.includes('data-action="set-speed"'))
+  assert.ok(html.includes('data-drag-handle="true"'))
+  assert.ok(html.includes('data-drop-zone="primary"'))
+  assert.ok(html.includes('data-drop-zone="secondary"'))
+  assert.ok(html.includes('cr.setAgentLayout'))
+  assert.ok(html.includes('cr.setReviewPolicy'))
+  assert.ok(html.includes('cr.toggleReviewer'))
+  assert.ok(html.includes('cr.runReview'))
+  assert.ok(html.includes('data-action="toggle-reviewer"'))
+  assert.ok(html.includes('data-action="run-review"'))
+  assert.ok(html.includes('data-action="copy-cr-cmd"'))
+  assert.ok(html.includes('data-action="step-max-rounds"'))
+  assert.ok(html.includes('setPointerCapture'))
+  assert.ok(html.includes('is-drop-target'))
+  assert.ok(html.includes("cr.pingVisibility"))
+  assert.ok(html.includes("cr.pongVisibility"))
+  assert.ok(html.includes("cr.getState"))
+  assert.ok(html.includes("cr.stateChanged"))
+
+  // Official brand logos embedded locally (no external CDN/proxy image URLs)
+  assert.ok(html.includes('fill="#D97757"'), 'Claude official starburst SVG must be embedded')
+  assert.ok(html.includes('M9.205 8.658v-2.26'), 'Codex/OpenAI official swirl SVG must be embedded')
+  assert.ok(html.includes('M165.29 165.29 H517.36'), 'Pi official logo SVG must be embedded')
+  assert.ok(html.includes('M384 416H128V96H384V416Z'), 'OpenCode official logo SVG must be embedded')
+  assert.equal((html.match(/data:image\/png;base64,/g) || []).length, 4, 'Devin/Antigravity/Cursor/MiMo official PNG logos must be embedded locally')
+})
+
+test('真实 Chromium 在宿主 CSP 和 330px 下处理并发、输入法、拖动和键盘', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-dom-'))
+  try {
+    const chrome = process.env.CR_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome'].find(p => fs.existsSync(p))
+    assert.ok(chrome, '需要本机 Chromium 或 CR_TEST_CHROME')
+    const config = createDefaultConfig()
+    const special = '模型<&"\'>' 
+    config.agents.codex = { model: special }
+    config.presets.deep.label = special
+    const catalog = discoverCatalog(true)
+    catalog.devinVendors = [
+      ...catalog.devinVendors,
+      { vendor: 'Other', models: [{ family: 'Nemotron 3.5', efforts: [{ id: 'nemotron-3-5', label: 'Default' }] }] }
+    ]
+    const snapshot = { config, catalog, launchCapabilities, revision: 1, uiLocale: 'en', configPath: '测试目录' }
+    const csp = "default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+    const bridge = `<script>
+      window.fixture = ${JSON.stringify(snapshot).replace(/</g,'\\u003c')};
+      const events = {}, calls = [], pending = {}, errors = [];
+      addEventListener('securitypolicyviolation', e => errors.push(e.violatedDirective));
+      addEventListener('error', e => errors.push(e.message));
+      function copy(v) { return JSON.parse(JSON.stringify(v)) }
+      window.orca = { plugin: { on: (name, fn) => { events[name] = fn }, request: (method, input) => {
+        calls.push({method,input});
+        if (method === 'cr.getState') return Promise.resolve(copy(fixture));
+        if (method === 'cr.getRunStatus' || method === 'cr.getLatestRun') return Promise.resolve(null);
+        return new Promise((ok,no) => {pending[method] = {ok,no}});
+      }}};
+      Object.defineProperty(navigator,'clipboard',{value:{writeText: s => {window.copied = s;return Promise.resolve()}}});
+    </script>`
+    const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const act = name => q('[data-action="'+name+'"]');
+      const latest = method => calls.filter(c=>c.method===method).at(-1);
+      const tick = () => new Promise(ok=>setTimeout(ok,0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      function broadcast(rev) { fixture.revision=rev;events['cr.stateChanged'](copy(fixture)) }
+      function pointer(target,type,id,y=50) { target.dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,pointerId:id,clientX:40,clientY:y})) }
+      async function scenario() {
+        await tick();
+        const text = fixture.config.agents.codex.model;
+        check(innerWidth===330 && document.documentElement.scrollWidth===330, '窄面板宽度 '+[innerWidth,document.documentElement.scrollWidth]);
+        const model = q('[data-action="select-model"][data-agent="codex"]');
+        check(model.value===text && model.title===text && /(目录未收录|unlisted)/.test(model.selectedOptions[0].textContent),'模型及属性往返');
+        check(q('[data-preset="deep"] .preset-name').textContent===text,'自定义预设名称');
+        check(q('[data-agent="mimo-code"][data-action="select-model"]').disabled,'MiMo 模型控件');
+        const focus = q('#cr-focus-input'); focus.focus(); focus.value=text; focus.setSelectionRange(1,3);
+        focus.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+        focus.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'中'}));
+        let ended = false; focus.oncompositionend=()=>{ended=true};
+        broadcast(2);
+        check(q('#cr-focus-input')===focus && document.activeElement===focus && focus.selectionStart===1 && focus.selectionEnd===3 && !ended,'输入法焦点选区');
+        focus.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+        const toggle = q('.agent-card [data-action="toggle-reviewer"][data-agent="devin"]'); toggle.click();act('run-review').click();
+        check(!latest('cr.runReview') && act('run-review').disabled, '等待保存');
+        fixture.config.reviewers=['codex','devin']; const stale=copy(fixture);stale.revision=3;
+        fixture.config.reviewers.push('pi');broadcast(4);pending['cr.toggleReviewer'].ok(stale);await tick();
+        check(all('.reviewer-chip').length===3,'迟到的保存回执');
+        events['cr.stateChanged'](stale);check(all('.reviewer-chip').length===3,'迟到的广播');
+        act('run-review').click();await tick();
+        const submit=latest('cr.runReview').input;
+        check(submit.expectedRevision===4 && !('reviewers' in submit) && submit.focus===text,'启动采用确认版本');
+        const run={runId:'run',revision:2,clientRequestId:submit.clientRequestId,project:'项目',reportDir:'报告',launched:[{agent:'codex',status:'failed',stage:'sessionRequired'}]};
+        events['cr.runChanged'](run); pending['cr.runReview'].ok({...run,revision:1,launched:[]});await tick();
+        check(!act('command-syntax'), '移除聊天指令自定义下拉框');
+        act('copy-cr-cmd').click();check(window.copied==='/cr codex --panel-run '+JSON.stringify(run.reportDir),'固定复制 /cr 接续指令');
+        const panel=q('.disclosure-panel');check(panel.inert,'折叠 inert');
+        const hidden=panel.querySelector('button');hidden.focus();check(document.activeElement!==hidden,'隐藏控件焦点');
+        act('toggle-other').click();check(!panel.inert,'展开');act('toggle-other').click();
+        const head=()=>q('[data-agent-card="codex"] .card-head');
+        pointer(head(),'pointerdown',11);broadcast(5);pointer(window,'pointermove',11,100);pointer(window,'pointerup',11,100);
+        check(!document.body.classList.contains('is-dragging') && all('[data-agent-card]').length===8 && !latest('cr.setAgentLayout'),'按下后广播');
+        pointer(head(),'pointerdown',12);pointer(window,'pointermove',12,100);check(document.body.classList.contains('is-dragging'),'开始拖动');
+        const list=q('#primary-list'), tail=q('#other-trigger').getBoundingClientRect().top-12;
+        pointer(window,'pointermove',12,tail);
+        const observer=new MutationObserver(()=>{});observer.observe(list,{childList:true});
+        pointer(window,'pointermove',12,tail);pointer(window,'pointermove',12,tail);
+        check(observer.takeRecords().length===0,'等价位置重复重排');observer.disconnect();
+        pointer(window,'pointercancel',13);check(document.body.classList.contains('is-dragging'),'其他指针取消');
+        pointer(window,'pointercancel',12);check(!document.body.classList.contains('is-dragging'),'原指针取消');
+        const grip = () => q('[data-agent-card="codex"] .drag-grip')
+        grip().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));await tick();
+        let move=latest('cr.setAgentLayout').input;
+        check(move.before==='antigravity' && move.group==='primary' && move.expectedRevision===5,'键盘排序意图');
+        fixture.config.primaryAgents=['devin','codex','antigravity','cursor'];fixture.config.agentOrder=['devin','codex','antigravity','cursor','claude','pi','mimo-code','opencode'];fixture.revision=6;
+        pending['cr.setAgentLayout'].no(Error('并发冲突'));await tick();
+        check(q('#primary-list [data-agent-card]').dataset.agentCard==='devin' && calls.filter(c=>c.method==='cr.getState').length>=2,'冲突重载');
+        grip().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await tick();move=latest('cr.setAgentLayout').input;
+        check(move.group==='secondary' && move.expectedRevision===6,'键盘跨组');
+        fixture.config.primaryAgents=fixture.config.primaryAgents.filter(x=>x!=='codex');fixture.revision=7;
+        pending['cr.setAgentLayout'].ok(copy(fixture));await tick();
+        check(q('#secondary-list [data-agent-card="codex"]') && document.activeElement.id==='other-trigger','键盘跨组及焦点');
+        act('allow-pass').click();check(latest('cr.setReviewPolicy').input.allowPassAtMaxRoundsWithoutMediumOrHigh===false,'关闭满轮放行');
+        fixture.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh=false;fixture.revision=8;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
+        q('[data-delta="1"]').click();check(!('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'步进保留布尔值');
+        const vendorLabels = () => [...q('[data-action="select-devin-vendor"]').options].map(o => o.textContent);
+        check(document.documentElement.lang==='en' && vendorLabels().includes('Other') && !vendorLabels().includes('其他'),'英文界面无中文其他泄露');
+        fixture.uiLocale='zh';broadcast(9);
+        check(document.documentElement.lang==='zh' && vendorLabels().includes('其他') && q('#primary-list').closest('section').querySelector('.section-label').textContent==='主力代理','跟随 Orca 中文设置');
+        fixture.uiLocale='ja';broadcast(10);
+        check(document.documentElement.lang==='ja' && vendorLabels().includes('その他') && q('#primary-list').closest('section').querySelector('.section-label').textContent==='主要エージェント','支持 Orca 日语对齐');
+        check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
+      }
+      scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));
+    </script>`
+    const page = readPanelHtml().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="' + csp + '">')
+      .replace('<script>', bridge + '<script>').replace('</body>', scenario + '</body>')
+    fs.writeFileSync(path.join(dir,'frame.html'),page)
+    const index = path.join(dir,'index.html')
+    fs.writeFileSync(index, '<!doctype html><meta charset="utf-8"><pre id="result">等待完成</pre><script>onmessage=e=>document.getElementById("result").textContent=e.data</script><iframe style="width:330px;height:720px;border:0" src="frame.html"></iframe>')
+    const result=execFileSync(chrome,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=5000','--dump-dom','file://'+index], {encoding:'utf8', timeout:30000,stdio:['ignore','pipe','pipe']})
+    assert.equal(result.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1], '通过')
+  } finally { fs.rmSync(dir,{recursive:true,force:true}) }
+})

@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to **ReviewDock** are documented in this file.
+
+## [1.0.0] - 2026-11-30
+
+### Added
+- **Marketplace Release (`reviewdock`)**: Complete manifest v2 metadata (`author`, `license`, `repository`, `homepage`, `icon`, `cover`, and adaptive dark/light `screenshots`) validated for the Orca Plugin Marketplace.
+- **11-Locale Alignment with Orca**: Full sidebar panel and status-bar tooltip localization across all 11 built-in Orca UI languages (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`), automatically following Orca's `profile-state.db` `uiLanguage` setting with system-locale fallback and `REVIEWDOCK_UI_LOCALE` override.
+- **Bundled `/cr` Multi-Round Skill**: Ships a self-contained, open-source [`skills/cr/SKILL.md`](skills/cr/SKILL.md) for orchestrating multi-round joint code reviews and `--panel-run` continuations in chat.
+- **Dynamic Plugin Key Resolution**: Status-bar panel toggle dynamically detects the active installed plugin key (`<owner>.reviewdock` or `local.reviewdock`) instead of assuming a local-only install.
+- **Cross-Platform Cache Discovery**: Automatically locates Orca and Devin local model caches on macOS, Linux, and Windows, with graceful fallback to built-in catalogs.
+- **Bilingual Documentation**: Full English & Chinese [`README.md`](README.md), MIT [`LICENSE`](LICENSE), and real Chromium CSP/i18n regression tests.
+
+### Changed
+- **Craft-Tuned Native UI & Brand Identity**: Redesigned the minimalist round-table council vector icon (`assets/icon.png`), refined dark/light Orca theme contrast and Apple-style toggle controls, and re-rendered clean English marketplace cover & screenshots.
+- **Language-Neutral Catalog Internals**: Normalized internal vendor, effort, and catalog source keys (`Other`, `Default`, `orca-cache`, `devin-cache`, `builtin`) while remaining backward-compatible with legacy `'其他'` / `'默认'` config entries.
+- Rebranded UI, panel, status bar, and command palette entries to **ReviewDock** with concise copy throughout, and removed all personal presets or host-specific test dependencies so the plugin runs cleanly out of the box on any machine.
+
+## [0.5.0] - 2026-11-30
+
+### Fixed & Hardened
+- Enforced strict unique workspace focus resolution (`--environment local`), symlink/realpath/botHome path guards, collision-free exclusive report directories, and idempotent launch tracking.
+- Added fail-closed config reading with exclusive write locks (`.lock`), SHA-256 compare-and-swap, monotonic state revisions, and custom preset preservation.
+- Added honest per-agent launch capability reporting, real Orca 1.4.282 receipt parsing, controlled Devin CLI execution, independent `allowPassAtMaxRoundsWithoutMediumOrHigh` toggle, and real Chromium CSP/330px DOM regression tests.
+
+## [0.4.0] - 2026-11-29
+
+### Added
+- Multi-select joint review (`reviewers: AgentId[]`), one-click sidebar launch, and `/cr` workflow integration.
+
+## [0.3.0] - 2026-11-29
+
+### Added
+- 1:1 pointer drag-and-drop reordering across Primary and Other Agents groups, plus configurable `reviewPolicy.maxRounds`.
+
+## [0.2.0] - 2026-11-29
+
+### Added
+- Self-contained HTML panel bound to `--orca-*` theme tokens with official locally embedded logos for all 8 AI agents.

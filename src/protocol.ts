@@ -1,0 +1,246 @@
+// The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
+
+export type StandardAgentId =
+  | 'codex'
+  | 'claude'
+  | 'antigravity'
+  | 'pi'
+  | 'mimo-code'
+  | 'cursor'
+  | 'opencode'
+
+export type AgentId = StandardAgentId | 'devin'
+
+export type SpeedOptionKind = 'variant' | 'serviceTier' | 'fastMode'
+
+export type CatalogSpeedOption = {
+  /** Stable speed value stored in config: e.g. 'fast', 'ultrafast', 'ultraspeed', 'flex' */
+  value: string
+  /** Display label shown in UI: e.g. 'Fast', 'UltraSpeed', 'Ultrafast', 'Flex' */
+  label: string
+  /** Optional hint (e.g. '2x speed, increased usage') */
+  description?: string
+  /** How this speed option takes effect */
+  kind: SpeedOptionKind
+  /** For kind === 'variant': concrete model ID when selected */
+  modelId?: string
+  /** For kind === 'serviceTier': provider service tier value (e.g. 'priority') */
+  serviceTier?: string
+}
+
+export type AgentModelChoice = {
+  model: string
+  effort?: string
+  /** Selected non-default speed value; omitted when using standard speed */
+  speed?: string
+  /** True when a fast/priority/ultrafast/ultraspeed tier is selected; false/omitted by default */
+  fast?: boolean
+  /** Provider service tier when applicable (e.g. 'priority' for Codex Fast) */
+  serviceTier?: string
+}
+
+export type DevinModelChoice = {
+  vendor: string
+  family: string
+  model: string
+  speed?: string
+  fast?: boolean
+}
+
+export type CrPresetEntry = {
+  label: string
+  description: string
+  agents: {
+    devin: DevinModelChoice
+  } & Record<StandardAgentId, AgentModelChoice>
+}
+
+export type CrReviewPolicy = {
+  /** Maximum back-and-forth CR rounds per single requirement (1..20, default 3) */
+  maxRounds: number
+  /** When round count reaches maxRounds and no Medium/High bugs remain, do not block; only report remaining low/nit items */
+  allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
+}
+
+export type CrConfig = {
+  revision: number
+  version: number
+  defaultAgent: AgentId
+  /** Ordered list of 1..N agents selected to run CR (supports multi-agent joint CR) */
+  reviewers: AgentId[]
+  agentOrder: AgentId[]
+  /** Ordered subset of agents pinned to the top visible "主力代理" area */
+  primaryAgents: AgentId[]
+  activePreset: string
+  devinLaunchHook: boolean
+  reviewPolicy: CrReviewPolicy
+  agents: {
+    devin: DevinModelChoice
+  } & Record<StandardAgentId, AgentModelChoice>
+  presets: Record<string, CrPresetEntry>
+}
+
+export type ReviewerSelection = {
+  reviewers?: AgentId[]
+  authorizedSubstitutes?: { expected: AgentId; actual: AgentId; authorization: string }[]
+}
+
+export type LaunchCapability = { route: 'chat' | 'agent' | 'cli'; model: boolean; effort: boolean; variant: boolean; fast: false; serviceTier: false }
+export type LaunchSettings = Partial<AgentModelChoice>
+export type ReviewState = 'pending' | 'accepted' | 'unknown' | 'failed' | 'cancelled'
+export type CrReviewAgentLaunchResult = {
+  agent: AgentId
+  status: ReviewState
+  stage: 'queued' | 'submitting' | 'sessionRequired' | 'sessionCreated' | 'terminalCreated' | 'promptDelivered' | 'cliExited' | 'reportReady'
+  requested: LaunchSettings
+  effective: LaunchSettings
+  chatLaunch?: { args: string[]; settings: LaunchSettings }
+  reportPath: string
+  launchRef?: string
+  dispatchId?: string
+  operationId?: string
+  exitCode?: number
+  error?: string
+  recovery?: string
+}
+export type CrReviewLaunchResult = {
+  runId: string
+  revision: number
+  clientRequestId: string
+  project: string
+  workspacePath: string
+  dispatchSettled: boolean
+  ownerPid: number
+  workspaceId: string
+  hostId: string
+  kind: 'folder' | 'worktree'
+  branch: string
+  reportDir: string
+  focus: string
+  maxRounds: number
+  allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
+  selectionSource: 'configured' | 'explicit' | 'authorizedSubstitute'
+  authorizedSubstitutes: NonNullable<ReviewerSelection["authorizedSubstitutes"]>
+  expected: AgentId[]
+  actual: AgentId[]
+  failed: AgentId[]
+  reportsComplete: boolean
+  launched: CrReviewAgentLaunchResult[]
+}
+
+export type CatalogModel = {
+  id: string
+  label: string
+  efforts: string[]
+  /** Supported non-default speed options; empty or omitted means unsupported */
+  speeds?: CatalogSpeedOption[]
+}
+
+export type DevinEffortOption = {
+  id: string
+  label: string
+  fastId?: string
+  /** Supported non-default speed options; empty or omitted means unsupported */
+  speeds?: CatalogSpeedOption[]
+}
+
+export type DevinModelGroup = {
+  family: string
+  efforts: DevinEffortOption[]
+}
+
+export type DevinVendorGroup = {
+  vendor: string
+  models: DevinModelGroup[]
+}
+
+export type SupportedUiLocale =
+  | 'en'
+  | 'zh'
+  | 'zh-Hant'
+  | 'ko'
+  | 'ja'
+  | 'es'
+  | 'fr'
+  | 'pt'
+  | 'ru'
+  | 'tr'
+  | 'de'
+
+export type CatalogSourceKind = 'orca-cache' | 'devin-cache' | 'builtin'
+
+export type CrCatalog = {
+  devinVendors: DevinVendorGroup[]
+  agents: Record<StandardAgentId, CatalogModel[]>
+  sources: Record<StandardAgentId, CatalogSourceKind>
+  devinSource: CatalogSourceKind
+  updatedAt: number
+}
+
+export type CrStateSnapshot = {
+  config: CrConfig
+  catalog: CrCatalog
+  configPath: string
+  revision: number
+  uiLocale: SupportedUiLocale
+  launchCapabilities: Record<AgentId, LaunchCapability>
+}
+
+declare module 'orca' {
+  interface PluginRequests {
+    'cr.getState': { output: CrStateSnapshot }
+    'cr.refreshCatalog': { output: CrStateSnapshot }
+    'cr.setDefaultAgent': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
+    'cr.setReviewers': { input: { expectedRevision?: number; reviewers: AgentId[] }; output: CrStateSnapshot }
+    'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
+    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string }; output: CrReviewLaunchResult }
+    'cr.getLatestRun': { output: CrReviewLaunchResult | null }
+    'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
+    'cr.applyPreset': { input: { expectedRevision?: number; preset: string }; output: CrStateSnapshot }
+    'cr.setAgentModel': {
+      input: {
+        expectedRevision?: number
+        agent: StandardAgentId
+        model: string
+        effort?: string
+        speed?: string
+        fast?: boolean
+        serviceTier?: string
+      }
+      output: CrStateSnapshot
+    }
+    'cr.setDevinModel': {
+      input: {
+        expectedRevision?: number
+        vendor: string
+        family: string
+        model: string
+        speed?: string
+        fast?: boolean
+      }
+      output: CrStateSnapshot
+    }
+    'cr.setDevinLaunchHook': {
+      input: { expectedRevision?: number; enabled: boolean }
+      output: CrStateSnapshot
+    }
+    'cr.setAgentLayout': {
+      input: { agent: AgentId; group: "primary" | "secondary"; before: AgentId | null; expectedRevision: number }
+      output: CrStateSnapshot
+    }
+    'cr.setReviewPolicy': {
+      input: { expectedRevision?: number; maxRounds?: number; allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean }
+      output: CrStateSnapshot
+    }
+    'cr.pongVisibility': {
+      input: { nonce: string; visible: boolean }
+      output: { ok: true }
+    }
+  }
+
+  interface PluginPanelEvents {
+    'cr.runChanged': CrReviewLaunchResult
+    'cr.stateChanged': CrStateSnapshot
+    'cr.pingVisibility': { nonce: string }
+  }
+}
