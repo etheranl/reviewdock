@@ -2,6 +2,14 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.4] - 2026-12-01
+
+### Changed
+- **One-Click Direct Launch for All 8 Agents (Including Codex)**:
+  - **Codex** now launches directly via Orca's native `orca agent launch` right alongside Claude, Antigravity, Cursor, Pi, OpenCode, MiMo Code, and Devin — no manual `/cr` copy-paste continuation required.
+  - Added a readable `[CR] <project> (<branch>)` prefix to launched review prompts so every spawned review tab is immediately identifiable.
+  - Simplified the ReviewDock panel by removing the `Copy /cr` button and the `Codex runs via /cr` notice, leaving a clean full-width **Start Review (N)** primary action across all 11 Orca UI locales.
+
 ## [1.0.3] - 2026-12-01
 
 ### Added

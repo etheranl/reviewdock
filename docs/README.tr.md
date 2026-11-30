@@ -39,8 +39,8 @@
 2. **Paneli açın**: durum çubuğundaki `ReviewDock` öğesine tıklayın (veya `ReviewDock: Toggle Panel`).
 3. **Kadroyu seçin**: ön ayar (`Hızlı` / `Dengeli` / `Derin`) seçin veya modelleri, düzeyi ve inceleyicileri özelleştirin.
 4. **İncelemeyi başlatın**:
-   - **Başlat**: odaklanılan projede anında tek turlu salt okunur denetim.
-   - **/cr Kopyala**: proje sohbetine yapıştırarak ([`skills/cr/SKILL.md`](../skills/cr/SKILL.md) kuruluysa) Codex dahil çok turlu **inceleme → düzeltme → doğrulama** döngüsünü çalıştırın.
+   - Odaklanılan çalışma alanında **Codex** dahil seçili tüm inceleyicileri tek tıkla paralel başlatmak ve bağımsız raporları `~/.orca/cr-reports/` altına kaydetmek için **Başlat** düğmesine tıklayın.
+   - *(İsteğe bağlı)* Çok turlu otomatik **inceleme → düzeltme → doğrulama** döngüsü için [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) kuruluysa proje sohbetinde `/cr` yazın.
 
 ## Temel Özellikler
 
@@ -61,7 +61,7 @@
 
 | Ajan | Doğrudan Kanal | Model | Akıl Yürütme | Hız | Notlar |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | Sohbet `/cr` oturumu | ✅ | ✅ | — | Proje sohbeti koordinatör oturumu; panelde `/cr Kopyala` |
+| **Codex** | `orca agent launch` | ✅ | ✅ | — | Yerel Orca kataloğundan bulunur; Fast istemci ayarını izler |
 | **Devin** | Kontrollü `devin -p` CLI | ✅ | Model ID ile | ✅ | Güven korunur; isteğe bağlı `DEVIN_MODEL` kancası |
 | **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Yerel Orca kataloğundan keşfedilir |
 | **Claude** | `orca agent launch` | ✅ | ✅ | Varyant ID | Bağımsız hızlı mod istemci ayarını izler |
@@ -102,8 +102,8 @@ Devin kartındaki **Yeni terminallere uygula** yalnızca resmi `devin` başlatma
 
 ## Sık Sorulan Sorular
 
-- **Codex neden proje sohbetine `/cr` yapıştırmamı istiyor?**  
-  Codex, düzeltmeleri ve geçmişi projeye bağlı tutan koordinatör sohbet oturumunda çalışır; panel komutu tek tıkla kopyalar.
+- **«Başlat» ile `/cr` arasındaki fark nedir?**  
+  Yan paneldeki **Başlat**, Codex dahil seçili tüm inceleyicileri tek tıkla doğrudan paralel çalıştırır. Çok turlu otomatik **inceleme → düzeltme → doğrulama** döngüsü istediğinizde (isteğe bağlı beceri kuruluysa) proje sohbetinde `/cr` yazın.
 - **Panel ve rapor dilini nasıl değiştiririm?**  
   Varsayılan taban İngilizce'dir ve **Orca Ayarları → Dil** içindeki 11 dili otomatik izler. Değişiklikten sonra sağ üstten yenileyin.
 - **Yeni eklenen bir model görünmüyor.**  

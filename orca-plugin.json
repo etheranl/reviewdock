@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "reviewdock",
   "name": "ReviewDock",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Multi-agent code review workbench for Orca. Run parallel read-only audits across 8 AI agents with custom models, effort controls, and round gates.",
   "author": {
     "name": "etheranl",
@@ -26,7 +26,7 @@
     {
       "path": "assets/screenshot-light.png",
       "alt": "ReviewDock in Orca light theme showing adaptive Orca theme tokens, drag-to-reorder agents, and status bar",
-      "caption": "Light theme — adaptive Orca theme tokens, drag-to-reorder groups, and /cr handoff",
+      "caption": "Light theme — adaptive Orca theme tokens, drag-to-reorder groups, and one-click review",
       "theme": "light"
     }
   ],

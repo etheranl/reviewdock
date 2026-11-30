@@ -39,8 +39,8 @@
 2. **Abre el panel**: haz clic en `ReviewDock` en la barra de estado (o ejecuta `ReviewDock: Toggle Panel` en la paleta de comandos).
 3. **Configura tu equipo**: elige un preajuste (`Rápido` / `Equilibrado` / `Profundo`) o personaliza modelos, nivel y revisores.
 4. **Lanza una revisión**:
-   - **Iniciar revisión**: auditoría inmediata de solo lectura de una ronda en el espacio de trabajo activo.
-   - **Copiar /cr**: pégalo en el chat del proyecto (con [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) instalado) para un ciclo multirronda **revisión → corrección → reverificación** (incluidas sesiones de Codex).
+   - Pulsa **Iniciar revisión** para lanzar en paralelo a todos los revisores seleccionados (incluido **Codex**) en el espacio de trabajo activo y guardar informes independientes en `~/.orca/cr-reports/`.
+   - *(Opcional)* Escribe `/cr` en el chat del proyecto (con [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) instalado) para ejecutar un ciclo automático multirronda **revisión → corrección → reverificación**.
 
 ## Características principales
 
@@ -61,7 +61,7 @@
 
 | Agente | Canal directo | Modelo | Razonamiento | Velocidad | Notas |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | Sesión `/cr` en chat | ✅ | ✅ | — | Sesión coordinadora en chat; botón `Copiar /cr` en el panel |
+| **Codex** | `orca agent launch` | ✅ | ✅ | — | Descubierto desde el catálogo local de Orca; Fast sigue al cliente |
 | **Devin** | CLI `devin -p` controlada | ✅ | Vía ID modelo | ✅ | Preserva confianza del proyecto; hook opcional `DEVIN_MODEL` |
 | **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Detectado en catálogo local de Orca |
 | **Claude** | `orca agent launch` | ✅ | ✅ | Vía variante | Modo rápido independiente sigue el cliente |
@@ -102,8 +102,8 @@ Activar **Aplicar en nuevas terminales** en Devin solo define `DEVIN_MODEL` en l
 
 ## Preguntas frecuentes
 
-- **¿Por qué Codex pide pegar `/cr` en el chat del proyecto?**  
-  Codex corre en una sesión coordinadora de chat para mantener correcciones e historial en tu proyecto; el panel copia el comando exacto en un clic.
+- **¿Cuándo usar «Iniciar revisión» frente a `/cr`?**  
+  Pulsa **Iniciar revisión** en el panel lateral para lanzar en un clic todos los revisores seleccionados (incluido Codex) en paralelo. Escribe `/cr` en el chat del proyecto (con la skill opcional) cuando quieras un bucle automático multirronda **revisión → corrección → reverificación**.
 - **¿Cómo cambio el idioma del panel y los informes?**  
   Parte de inglés y sigue automáticamente **Configuración de Orca → Idioma** en los 11 idiomas. Tras cambiarlo, pulsa actualizar arriba a la derecha.
 - **No aparece un modelo recién instalado en Orca o Devin.**  

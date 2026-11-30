@@ -664,39 +664,6 @@
         flex-shrink: 0;
       }
 
-      .launch-secondary-btn {
-        height: 32px;
-        padding: 0 10px;
-        border-radius: var(--radius-control);
-        border: 1px solid var(--hairline);
-        background: var(--surface-control);
-        color: var(--fg);
-        font-size: 11.5px;
-        font-weight: 500;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 5px;
-        white-space: nowrap;
-        flex-shrink: 0;
-        cursor: pointer;
-        transition:
-          transform 130ms var(--ease-out),
-          background-color 150ms ease,
-          border-color 150ms ease;
-      }
-
-      .launch-secondary-btn:active {
-        transform: scale(0.97);
-      }
-
-      .launch-secondary-btn svg {
-        width: 12px;
-        height: 12px;
-        color: var(--muted-fg);
-        flex-shrink: 0;
-      }
-
       .launch-receipt {
         display: flex;
         align-items: center;
@@ -1688,11 +1655,6 @@
           opacity: 0.92;
         }
 
-        .launch-secondary-btn:hover {
-          background: var(--surface-control-hover);
-          border-color: color-mix(in srgb, var(--fg) 18%, var(--border));
-        }
-
         .reviewer-chip:hover:not(:disabled) {
           background: var(--surface-control-hover);
           border-color: var(--hairline-strong);
@@ -1723,7 +1685,6 @@
         .switch-btn,
         .stepper-btn,
         .launch-primary-btn,
-        .launch-secondary-btn,
         .reviewer-chip,
         .reset-reviewers-btn,
         .disclosure-trigger {
@@ -1864,10 +1825,10 @@
           en: {
             jointReview: 'Joint Review', presets: 'Presets', syncsAll: 'Syncs all agents', custom: 'Custom',
             fast: 'Fast', fastSub: 'Quick & light', balanced: 'Balanced', balancedSub: 'Daily driver', deep: 'Deep', deepSub: 'Thorough audit',
-            reviewPolicy: 'Review & Policy', singleLoop: 'Single round · /cr loop', selected: 'Selected',
+            reviewPolicy: 'Review & Policy', singleLoop: 'Parallel · read-only', selected: 'Selected',
             focusPh: 'Focus notes (optional · defaults to all changes)', focusTip: 'Reviews all branch changes & uncommitted files, or source files for non-Git folders', focusAria: 'Review focus',
-            startReview: 'Start Review ({n})', starting: 'Starting…', checkStatus: 'Check Status', copyCr: 'Copy /cr', copyCrTip: 'Copy /cr command for multi-round review loop in chat',
-            codexHint: 'Codex runs via /cr in project chat.', maxRounds: 'Max rounds', roundOne: '{n} round', roundMany: '{n} rounds',
+            startReview: 'Start Review ({n})', starting: 'Starting…', checkStatus: 'Check Status',
+            maxRounds: 'Max rounds', roundOne: '{n} round', roundMany: '{n} rounds',
             autoPass: 'Auto-pass at limit', autoPassOn: 'List low notes only if no Medium/High', autoPassOff: 'Low notes also require sign-off',
             primaryAgents: 'Primary Agents', dragHint: 'Drag header to reorder or tuck', otherAgents: 'Other Agents',
             pillSelected: 'Selected', pillAdd: '+ Add', model: 'Model', effort: 'Effort', speed: 'Speed', standard: 'Standard',
@@ -1879,8 +1840,7 @@
             refreshTitle: 'Refresh local Orca & Devin model catalogs', dragTitle: 'Drag to reorder or move between groups',
             gripAria: 'Arrow Up/Down to reorder, Left/Right to switch group',
             stPending: 'Queued', stAccepted: 'Started', stUnknown: 'Unconfirmed', stFailed: 'Failed', stCancelled: 'Cancelled',
-            stSession: 'Click Copy /cr above to run in project chat', stReport: 'Report saved',
-            toastCopied: 'Copied /cr command', toastCopyFallback: 'Press Cmd/Ctrl+C to copy /cr',
+            stReport: 'Report saved',
             toastAdded: 'Added {name} ({n} selected)', toastRemoved: 'Removed {name} ({n} left)',
             toastRounds: 'Max rounds set to {n}', toastAutoPassOn: 'Auto-pass at round limit enabled', toastAutoPassOff: 'Auto-pass disabled — low notes require sign-off',
             toastDevinOn: 'Enabled DEVIN_MODEL for new terminals', toastDevinOff: 'Disabled DEVIN_MODEL for new terminals',
@@ -1900,10 +1860,10 @@
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
             fast: '快速 CR', fastSub: '轻量快审、省额度', balanced: '均衡 CR', balancedSub: '日常主力推荐', deep: '深度 CR', deepSub: '核心改动高强度',
-            reviewPolicy: '评审与规则', singleLoop: '单轮快审 · /cr 多轮', selected: '已选评审',
+            reviewPolicy: '评审与规则', singleLoop: '并发只读评审', selected: '已选评审',
             focusPh: '补充重点（选填，默认审当前分支全部改动）', focusTip: '默认审当前分支全部改动（含未提交）；非 Git 目录审项目源码', focusAria: '审阅重点',
-            startReview: '发起评审（{n}）', starting: '正在启动…', checkStatus: '查看进度', copyCr: '复制 /cr', copyCrTip: '复制 /cr 指令到剪贴板，在项目聊天框粘贴即可跑多轮闭环',
-            codexHint: 'Codex 需在项目聊天发送 /cr 启动。', maxRounds: '最大来回轮数', roundOne: '{n} 轮', roundMany: '{n} 轮',
+            startReview: '发起评审（{n}）', starting: '正在启动…', checkStatus: '查看进度',
+            maxRounds: '最大来回轮数', roundOne: '{n} 轮', roundMany: '{n} 轮',
             autoPass: '达上限自动通过', autoPassOn: '无中高危时仅提示低优项', autoPassOff: '低优项也需修完或手动确认',
             primaryAgents: '主力代理', dragHint: '拖动标题栏可排序或收纳', otherAgents: '其他代理',
             pillSelected: '参与评审', pillAdd: '+ 加入评审', model: '模型', effort: '思考', speed: '速度', standard: '标准',
@@ -1915,8 +1875,7 @@
             refreshTitle: '重新读取本机 Orca 与 Devin 模型列表', dragTitle: '按住拖动可排序或移入/移出其他代理',
             gripAria: '上下键排序，左右键切换分组',
             stPending: '准备中', stAccepted: '已启动', stUnknown: '状态待确认', stFailed: '启动失败', stCancelled: '已取消',
-            stSession: '请点上方「复制 /cr」到项目聊天启动', stReport: '评审完成',
-            toastCopied: '已复制 /cr 指令', toastCopyFallback: '请复制已选中的 /cr 指令',
+            stReport: '评审完成',
             toastAdded: '已加入评审：{name}（共 {n} 个代理）', toastRemoved: '已移出评审：{name}（剩余 {n} 个代理）',
             toastRounds: '最大审阅轮数已设为 {n} 轮', toastAutoPassOn: '已开启达上限自动通过（无中高危）', toastAutoPassOff: '已关闭自动通过，低优项需确认',
             toastDevinOn: '已开启 Devin 新终端自动应用模型', toastDevinOff: '已关闭 Devin 新终端自动应用模型',
@@ -1936,10 +1895,10 @@
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
             fast: '快速 CR', fastSub: '輕量快審、省額度', balanced: '均衡 CR', balancedSub: '日常主力推薦', deep: '深度 CR', deepSub: '核心改動高強度',
-            reviewPolicy: '評審與規則', singleLoop: '單輪快審 · /cr 多輪', selected: '已選評審',
+            reviewPolicy: '評審與規則', singleLoop: '併發唯讀評審', selected: '已選評審',
             focusPh: '補充重點（選填，預設審目前分支全部改動）', focusTip: '預設審目前分支全部改動（含未提交）；非 Git 目錄審專案原始碼', focusAria: '審閱重點',
-            startReview: '發起評審（{n}）', starting: '正在啟動…', checkStatus: '查看進度', copyCr: '複製 /cr', copyCrTip: '複製 /cr 指令到剪貼簿，在專案聊天中貼上即可跑多輪閉環',
-            codexHint: 'Codex 需在專案聊天發送 /cr 啟動。', maxRounds: '最大來回輪數', roundOne: '{n} 輪', roundMany: '{n} 輪',
+            startReview: '發起評審（{n}）', starting: '正在啟動…', checkStatus: '查看進度',
+            maxRounds: '最大來回輪數', roundOne: '{n} 輪', roundMany: '{n} 輪',
             autoPass: '達上限自動通過', autoPassOn: '無中高危時僅提示低優項', autoPassOff: '低優項也須修完或手動確認',
             primaryAgents: '主力代理', dragHint: '拖曳標題列可排序或收納', otherAgents: '其他代理',
             pillSelected: '參與評審', pillAdd: '+ 加入評審', model: '模型', effort: '思考', speed: '速度', standard: '標準',
@@ -1951,8 +1910,7 @@
             refreshTitle: '重新讀取本機 Orca 與 Devin 模型列表', dragTitle: '按住拖曳可排序或移入/移出其他代理',
             gripAria: '上下鍵排序，左右鍵切換分組',
             stPending: '準備中', stAccepted: '已啟動', stUnknown: '狀態待確認', stFailed: '啟動失敗', stCancelled: '已取消',
-            stSession: '請點上方「複製 /cr」到專案聊天啟動', stReport: '評審完成',
-            toastCopied: '已複製 /cr 指令', toastCopyFallback: '請複製已選取的 /cr 指令',
+            stReport: '評審完成',
             toastAdded: '已加入評審：{name}（共 {n} 個代理）', toastRemoved: '已移出評審：{name}（剩餘 {n} 個代理）',
             toastRounds: '最大審閱輪數已設為 {n} 輪', toastAutoPassOn: '已開啟達上限自動通過（無中高危）', toastAutoPassOff: '已關閉自動通過，低優項須確認',
             toastDevinOn: '已開啟 Devin 新終端自動套用模型', toastDevinOff: '已關閉 Devin 新終端自動套用模型',
@@ -1972,10 +1930,10 @@
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
             fast: '高速', fastSub: '軽量・省コスト', balanced: 'バランス', balancedSub: '日常向け', deep: '詳細', deepSub: '徹底レビュー',
-            reviewPolicy: 'レビューとルール', singleLoop: '単発実行 · /cr ループ', selected: '選択中',
+            reviewPolicy: 'レビューとルール', singleLoop: '並列・読み取り専用', selected: '選択中',
             focusPh: '重点メモ（任意・既定は全変更）', focusTip: '現在のブランチの全変更および未コミット差分をレビュー', focusAria: 'レビュー観点',
-            startReview: 'レビュー開始 ({n})', starting: '起動中…', checkStatus: '状況確認', copyCr: '/cr をコピー', copyCrTip: 'チャットで複数ラウンドを実行する /cr コマンドをコピー',
-            codexHint: 'Codex はプロジェクトチャットで /cr を送信して起動します。', maxRounds: '最大ラウンド数', roundOne: '{n} 回', roundMany: '{n} 回',
+            startReview: 'レビュー開始 ({n})', starting: '起動中…', checkStatus: '状況確認',
+            maxRounds: '最大ラウンド数', roundOne: '{n} 回', roundMany: '{n} 回',
             autoPass: '上限到達で自動承認', autoPassOn: '中・高問題がなければ低優先度のみ表示', autoPassOff: '低優先度も修正または確認が必要',
             primaryAgents: '主要エージェント', dragHint: 'ヘッダーをドラッグして並替え・格納', otherAgents: 'その他のエージェント',
             pillSelected: '参加中', pillAdd: '+ 追加', model: 'モデル', effort: '推論', speed: '速度', standard: '標準',
@@ -1987,8 +1945,7 @@
             refreshTitle: 'ローカルの Orca / Devin モデル一覧を更新', dragTitle: 'ドラッグして並替え・グループ移動',
             gripAria: '上下キーで並替え、左右キーでグループ移動',
             stPending: '待機中', stAccepted: '起動済み', stUnknown: '確認待ち', stFailed: '失敗', stCancelled: 'キャンセル',
-            stSession: '上の「/cr をコピー」をチャットに貼り付けて実行', stReport: 'レポート保存済み',
-            toastCopied: '/cr コマンドをコピーしました', toastCopyFallback: 'Cmd/Ctrl+C でコピーしてください',
+            stReport: 'レポート保存済み',
             toastAdded: '{name} を追加（計 {n} 件）', toastRemoved: '{name} を除外（残り {n} 件）',
             toastRounds: '最大ラウンド数を {n} 回に設定しました', toastAutoPassOn: '上限時の自動承認を有効にしました', toastAutoPassOff: '自動承認を無効にしました',
             toastDevinOn: '新規ターミナルでの DEVIN_MODEL 自動設定を有効化', toastDevinOff: 'DEVIN_MODEL 自動設定を無効化',
@@ -2008,10 +1965,10 @@
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
             fast: '빠름', fastSub: '가볍고 신속함', balanced: '균형', balancedSub: '일상 추천', deep: '정밀', deepSub: '심층 감사',
-            reviewPolicy: '리뷰 및 규칙', singleLoop: '단일 라운드 · /cr 반복', selected: '선택됨',
+            reviewPolicy: '리뷰 및 규칙', singleLoop: '병렬 · 읽기 전용', selected: '선택됨',
             focusPh: '중점 메모 (선택 · 기본은 전체 변경사항)', focusTip: '현재 브랜치의 모든 변경사항과 미커밋 파일 리뷰', focusAria: '리뷰 중점',
-            startReview: '리뷰 시작 ({n})', starting: '시작 중…', checkStatus: '상태 확인', copyCr: '/cr 복사', copyCrTip: '채팅에서 다중 라운드 리뷰를 실행할 /cr 복사',
-            codexHint: 'Codex는 프로젝트 채팅에서 /cr로 실행합니다.', maxRounds: '최대 라운드', roundOne: '{n}회', roundMany: '{n}회',
+            startReview: '리뷰 시작 ({n})', starting: '시작 중…', checkStatus: '상태 확인',
+            maxRounds: '최대 라운드', roundOne: '{n}회', roundMany: '{n}회',
             autoPass: '상한 도달 시 자동 통과', autoPassOn: '중/고위험 이슈가 없으면 저위험만 안내', autoPassOff: '저위험 항목도 해결 또는 승인 필요',
             primaryAgents: '주요 에이전트', dragHint: '헤더를 드래그해 순서 변경 및 접기', otherAgents: '기타 에이전트',
             pillSelected: '참여 중', pillAdd: '+ 추가', model: '모델', effort: '추론', speed: '속도', standard: '표준',
@@ -2023,8 +1980,7 @@
             refreshTitle: '로컬 Orca 및 Devin 모델 목록 새로고침', dragTitle: '드래그하여 순서 변경 또는 그룹 이동',
             gripAria: '위/아래 키로 순서 변경, 좌/우 키로 그룹 이동',
             stPending: '대기 중', stAccepted: '시작됨', stUnknown: '확인 필요', stFailed: '실패', stCancelled: '취소됨',
-            stSession: '위의 /cr 복사를 프로젝트 채팅에 붙여넣어 실행', stReport: '리포트 저장됨',
-            toastCopied: '/cr 명령어 복사됨', toastCopyFallback: 'Cmd/Ctrl+C로 복사하세요',
+            stReport: '리포트 저장됨',
             toastAdded: '{name} 추가됨 ({n}개 선택)', toastRemoved: '{name} 제거됨 ({n}개 남음)',
             toastRounds: '최대 라운드를 {n}회로 설정', toastAutoPassOn: '상한 자동 통과 켜짐', toastAutoPassOff: '상한 자동 통과 꺼짐',
             toastDevinOn: '새 터미널 DEVIN_MODEL 자동 적용 켜짐', toastDevinOff: '새 터미널 DEVIN_MODEL 자동 적용 꺼짐',
@@ -2044,10 +2000,10 @@
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
             fast: 'Rápido', fastSub: 'Ligero', balanced: 'Equilibrado', balancedSub: 'Uso diario', deep: 'Profundo', deepSub: 'Auditoría total',
-            reviewPolicy: 'Revisión y reglas', singleLoop: '1 ronda · bucle /cr', selected: 'Seleccionados',
+            reviewPolicy: 'Revisión y reglas', singleLoop: 'Paralelo · solo lectura', selected: 'Seleccionados',
             focusPh: 'Notas de enfoque (opcional · todos los cambios)', focusTip: 'Revisa todos los cambios de la rama y archivos sin confirmar', focusAria: 'Enfoque de revisión',
-            startReview: 'Iniciar revisión ({n})', starting: 'Iniciando…', checkStatus: 'Ver estado', copyCr: 'Copiar /cr', copyCrTip: 'Copiar /cr para ejecutar rondas en el chat',
-            codexHint: 'Codex se inicia con /cr en el chat del proyecto.', maxRounds: 'Rondas máx.', roundOne: '{n} ronda', roundMany: '{n} rondas',
+            startReview: 'Iniciar revisión ({n})', starting: 'Iniciando…', checkStatus: 'Ver estado',
+            maxRounds: 'Rondas máx.', roundOne: '{n} ronda', roundMany: '{n} rondas',
             autoPass: 'Aprobar al límite', autoPassOn: 'Solo listar notas bajas sin Medium/High', autoPassOff: 'Notas bajas requieren confirmación',
             primaryAgents: 'Agentes principales', dragHint: 'Arrastra el encabezado para ordenar', otherAgents: 'Otros agentes',
             pillSelected: 'Activo', pillAdd: '+ Añadir', model: 'Modelo', effort: 'Nivel', speed: 'Veloc.', standard: 'Estándar',
@@ -2059,8 +2015,7 @@
             refreshTitle: 'Actualizar catálogos locales de modelos', dragTitle: 'Arrastra para reordenar o mover de grupo',
             gripAria: 'Flechas arriba/abajo para ordenar, izquierda/derecha para grupo',
             stPending: 'En cola', stAccepted: 'Iniciado', stUnknown: 'Sin confirmar', stFailed: 'Error', stCancelled: 'Cancelado',
-            stSession: 'Pega /cr en el chat del proyecto', stReport: 'Informe guardado',
-            toastCopied: 'Comando /cr copiado', toastCopyFallback: 'Pulsa Cmd/Ctrl+C para copiar /cr',
+            stReport: 'Informe guardado',
             toastAdded: '{name} añadido ({n})', toastRemoved: '{name} quitado ({n})',
             toastRounds: 'Máximo de rondas: {n}', toastAutoPassOn: 'Aprobación automática activada', toastAutoPassOff: 'Aprobación automática desactivada',
             toastDevinOn: 'DEVIN_MODEL activado en nuevas terminales', toastDevinOff: 'DEVIN_MODEL desactivado',
@@ -2080,10 +2035,10 @@
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
             fast: 'Rapide', fastSub: 'Léger', balanced: 'Équilibré', balancedSub: 'Quotidien', deep: 'Approfondi', deepSub: 'Audit complet',
-            reviewPolicy: 'Revue et règles', singleLoop: '1 tour · boucle /cr', selected: 'Sélectionnés',
+            reviewPolicy: 'Revue et règles', singleLoop: 'Parallèle · lecture seule', selected: 'Sélectionnés',
             focusPh: 'Focus (optionnel · tous les changements)', focusTip: 'Examine tous les changements de la branche et fichiers non validés', focusAria: 'Focus de revue',
-            startReview: 'Lancer ({n})', starting: 'Démarrage…', checkStatus: 'Vérifier', copyCr: 'Copier /cr', copyCrTip: 'Copier /cr pour la boucle multi-tours en chat',
-            codexHint: 'Codex se lance via /cr dans le chat du projet.', maxRounds: 'Tours max', roundOne: '{n} tour', roundMany: '{n} tours',
+            startReview: 'Lancer ({n})', starting: 'Démarrage…', checkStatus: 'Vérifier',
+            maxRounds: 'Tours max', roundOne: '{n} tour', roundMany: '{n} tours',
             autoPass: 'Valider à la limite', autoPassOn: 'Afficher les notes mineures sans Medium/High', autoPassOff: 'Notes mineures à valider manuellement',
             primaryAgents: 'Agents principaux', dragHint: 'Glisser l’en-tête pour réordonner', otherAgents: 'Autres agents',
             pillSelected: 'Actif', pillAdd: '+ Ajouter', model: 'Modèle', effort: 'Effort', speed: 'Vitesse', standard: 'Standard',
@@ -2095,8 +2050,7 @@
             refreshTitle: 'Actualiser les catalogues locaux', dragTitle: 'Glisser pour réordonner ou changer de groupe',
             gripAria: 'Flèches haut/bas pour ordonner, gauche/droite pour grouper',
             stPending: 'En attente', stAccepted: 'Lancé', stUnknown: 'À confirmer', stFailed: 'Échec', stCancelled: 'Annulé',
-            stSession: 'Collez /cr dans le chat du projet', stReport: 'Rapport enregistré',
-            toastCopied: 'Commande /cr copiée', toastCopyFallback: 'Cmd/Ctrl+C pour copier /cr',
+            stReport: 'Rapport enregistré',
             toastAdded: '{name} ajouté ({n})', toastRemoved: '{name} retiré ({n})',
             toastRounds: 'Tours max : {n}', toastAutoPassOn: 'Validation auto activée', toastAutoPassOff: 'Validation auto désactivée',
             toastDevinOn: 'DEVIN_MODEL activé', toastDevinOff: 'DEVIN_MODEL désactivé',
@@ -2116,10 +2070,10 @@
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
             fast: 'Rápido', fastSub: 'Leve', balanced: 'Equilibrado', balancedSub: 'Uso diário', deep: 'Profundo', deepSub: 'Auditoria completa',
-            reviewPolicy: 'Revisão e regras', singleLoop: '1 rodada · loop /cr', selected: 'Selecionados',
+            reviewPolicy: 'Revisão e regras', singleLoop: 'Paralelo · somente leitura', selected: 'Selecionados',
             focusPh: 'Notas de foco (opcional · todas as mudanças)', focusTip: 'Revisa todas as alterações da branch e arquivos não commitados', focusAria: 'Foco da revisão',
-            startReview: 'Iniciar ({n})', starting: 'Iniciando…', checkStatus: 'Ver status', copyCr: 'Copiar /cr', copyCrTip: 'Copiar /cr para ciclo multi-rodadas no chat',
-            codexHint: 'Codex inicia via /cr no chat do projeto.', maxRounds: 'Máx. rodadas', roundOne: '{n} rodada', roundMany: '{n} rodadas',
+            startReview: 'Iniciar ({n})', starting: 'Iniciando…', checkStatus: 'Ver status',
+            maxRounds: 'Máx. rodadas', roundOne: '{n} rodada', roundMany: '{n} rodadas',
             autoPass: 'Aprovar no limite', autoPassOn: 'Listar notas baixas sem Medium/High', autoPassOff: 'Notas baixas exigem confirmação',
             primaryAgents: 'Agentes principais', dragHint: 'Arraste o cabeçalho para ordenar', otherAgents: 'Outros agentes',
             pillSelected: 'Ativo', pillAdd: '+ Adicionar', model: 'Modelo', effort: 'Nível', speed: 'Veloc.', standard: 'Padrão',
@@ -2131,8 +2085,7 @@
             refreshTitle: 'Atualizar catálogos locais de modelos', dragTitle: 'Arraste para reordenar ou mover de grupo',
             gripAria: 'Setas cima/baixo para ordenar, esquerda/direita para grupo',
             stPending: 'Na fila', stAccepted: 'Iniciado', stUnknown: 'Não confirmado', stFailed: 'Falhou', stCancelled: 'Cancelado',
-            stSession: 'Cole /cr no chat do projeto', stReport: 'Relatório salvo',
-            toastCopied: 'Comando /cr copiado', toastCopyFallback: 'Use Cmd/Ctrl+C para copiar /cr',
+            stReport: 'Relatório salvo',
             toastAdded: '{name} adicionado ({n})', toastRemoved: '{name} removido ({n})',
             toastRounds: 'Máximo de rodadas: {n}', toastAutoPassOn: 'Aprovação automática ativada', toastAutoPassOff: 'Aprovação automática desativada',
             toastDevinOn: 'DEVIN_MODEL ativado', toastDevinOff: 'DEVIN_MODEL desativado',
@@ -2152,10 +2105,10 @@
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
             fast: 'Быстро', fastSub: 'Лёгкое ревью', balanced: 'Баланс', balancedSub: 'На каждый день', deep: 'Глубоко', deepSub: 'Полный аудит',
-            reviewPolicy: 'Ревью и правила', singleLoop: '1 раунд · цикл /cr', selected: 'Выбрано',
+            reviewPolicy: 'Ревью и правила', singleLoop: 'Параллельно · только чтение', selected: 'Выбрано',
             focusPh: 'Фокус проверки (необяз. · все изменения)', focusTip: 'Проверяет все изменения ветки и незакоммиченные файлы', focusAria: 'Фокус ревью',
-            startReview: 'Запустить ({n})', starting: 'Запуск…', checkStatus: 'Статус', copyCr: 'Копировать /cr', copyCrTip: 'Скопировать /cr для цикла ревью в чате',
-            codexHint: 'Codex запускается через /cr в чате проекта.', maxRounds: 'Макс. раундов', roundOne: '{n} раунд', roundMany: '{n} раунд.',
+            startReview: 'Запустить ({n})', starting: 'Запуск…', checkStatus: 'Статус',
+            maxRounds: 'Макс. раундов', roundOne: '{n} раунд', roundMany: '{n} раунд.',
             autoPass: 'Пропуск на лимите', autoPassOn: 'Показать низкие замечания без Medium/High', autoPassOff: 'Низкие замечания тоже требуют решения',
             primaryAgents: 'Основные агенты', dragHint: 'Перетащите заголовок для сортировки', otherAgents: 'Другие агенты',
             pillSelected: 'Выбран', pillAdd: '+ Добавить', model: 'Модель', effort: 'Уровень', speed: 'Скорость', standard: 'Стандарт',
@@ -2167,8 +2120,7 @@
             refreshTitle: 'Обновить локальные каталоги моделей', dragTitle: 'Перетащите для сортировки или переноса',
             gripAria: 'Стрелки вверх/вниз — порядок, влево/вправо — группа',
             stPending: 'В очереди', stAccepted: 'Запущено', stUnknown: 'Требует проверки', stFailed: 'Ошибка', stCancelled: 'Отменено',
-            stSession: 'Вставьте /cr в чат проекта', stReport: 'Отчёт сохранён',
-            toastCopied: 'Команда /cr скопирована', toastCopyFallback: 'Нажмите Cmd/Ctrl+C',
+            stReport: 'Отчёт сохранён',
             toastAdded: 'Добавлен {name} ({n})', toastRemoved: 'Удалён {name} ({n})',
             toastRounds: 'Макс. раундов: {n}', toastAutoPassOn: 'Автопропуск включён', toastAutoPassOff: 'Автопропуск выключен',
             toastDevinOn: 'DEVIN_MODEL включён', toastDevinOff: 'DEVIN_MODEL выключен',
@@ -2188,10 +2140,10 @@
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
             fast: 'Hızlı', fastSub: 'Hafif tarama', balanced: 'Dengeli', balancedSub: 'Günlük kullanım', deep: 'Derin', deepSub: 'Kapsamlı denetim',
-            reviewPolicy: 'İnceleme ve Kurallar', singleLoop: 'Tek tur · /cr döngüsü', selected: 'Seçili',
+            reviewPolicy: 'İnceleme ve Kurallar', singleLoop: 'Paralel · salt okunur', selected: 'Seçili',
             focusPh: 'Odak notları (isteğe bağlı · tüm değişiklikler)', focusTip: 'Daldaki tüm değişiklikleri ve kaydedilmemiş dosyaları inceler', focusAria: 'İnceleme odağı',
-            startReview: 'Başlat ({n})', starting: 'Başlatılıyor…', checkStatus: 'Durumu Gör', copyCr: '/cr Kopyala', copyCrTip: 'Sohbette çok turlu döngü için /cr kopyala',
-            codexHint: 'Codex, proje sohbetinde /cr ile başlatılır.', maxRounds: 'Maks. tur', roundOne: '{n} tur', roundMany: '{n} tur',
+            startReview: 'Başlat ({n})', starting: 'Başlatılıyor…', checkStatus: 'Durumu Gör',
+            maxRounds: 'Maks. tur', roundOne: '{n} tur', roundMany: '{n} tur',
             autoPass: 'Limitte otomatik geç', autoPassOn: 'Medium/High yoksa düşük notları listele', autoPassOff: 'Düşük notlar için de onay gerekir',
             primaryAgents: 'Ana Ajanlar', dragHint: 'Sıralamak için başlığı sürükleyin', otherAgents: 'Diğer Ajanlar',
             pillSelected: 'Seçili', pillAdd: '+ Ekle', model: 'Model', effort: 'Düzey', speed: 'Hız', standard: 'Standart',
@@ -2203,8 +2155,7 @@
             refreshTitle: 'Yerel Orca ve Devin model listelerini yenile', dragTitle: 'Sıralamak veya grup değiştirmek için sürükleyin',
             gripAria: 'Sıralamak için Yukarı/Aşağı, grup için Sol/Sağ',
             stPending: 'Sırada', stAccepted: 'Başlatıldı', stUnknown: 'Doğrulanmadı', stFailed: 'Başarısız', stCancelled: 'İptal edildi',
-            stSession: 'Proje sohbetine /cr yapıştırın', stReport: 'Rapor kaydedildi',
-            toastCopied: '/cr komutu kopyalandı', toastCopyFallback: 'Kopyalamak için Cmd/Ctrl+C',
+            stReport: 'Rapor kaydedildi',
             toastAdded: '{name} eklendi ({n})', toastRemoved: '{name} çıkarıldı ({n})',
             toastRounds: 'Maks. tur: {n}', toastAutoPassOn: 'Otomatik geçiş açıldı', toastAutoPassOff: 'Otomatik geçiş kapatıldı',
             toastDevinOn: 'Yeni terminaller için DEVIN_MODEL açıldı', toastDevinOff: 'DEVIN_MODEL kapatıldı',
@@ -2224,10 +2175,10 @@
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
             fast: 'Schnell', fastSub: 'Leicht & zügig', balanced: 'Ausgewogen', balancedSub: 'Alltagstauglich', deep: 'Gründlich', deepSub: 'Tiefe Prüfung',
-            reviewPolicy: 'Review & Regeln', singleLoop: '1 Runde · /cr-Schleife', selected: 'Gewählt',
+            reviewPolicy: 'Review & Regeln', singleLoop: 'Parallel · schreibgeschützt', selected: 'Gewählt',
             focusPh: 'Fokus-Hinweise (optional · alle Änderungen)', focusTip: 'Prüft alle Branch-Änderungen & uncommittete Dateien', focusAria: 'Review-Fokus',
-            startReview: 'Review starten ({n})', starting: 'Wird gestartet…', checkStatus: 'Status prüfen', copyCr: '/cr kopieren', copyCrTip: '/cr für mehrstufige Chat-Schleife kopieren',
-            codexHint: 'Codex wird per /cr im Projekt-Chat gestartet.', maxRounds: 'Max. Runden', roundOne: '{n} Runde', roundMany: '{n} Runden',
+            startReview: 'Review starten ({n})', starting: 'Wird gestartet…', checkStatus: 'Status prüfen',
+            maxRounds: 'Max. Runden', roundOne: '{n} Runde', roundMany: '{n} Runden',
             autoPass: 'Am Limit freigeben', autoPassOn: 'Ohne Medium/High nur Low-Hinweise zeigen', autoPassOff: 'Low-Hinweise erfordern ebenfalls Freigabe',
             primaryAgents: 'Primäre Agenten', dragHint: 'Kopfzeile ziehen zum Sortieren', otherAgents: 'Weitere Agenten',
             pillSelected: 'Gewählt', pillAdd: '+ Hinzufügen', model: 'Modell', effort: 'Stufe', speed: 'Tempo', standard: 'Standard',
@@ -2239,8 +2190,7 @@
             refreshTitle: 'Lokale Orca- & Devin-Modelllisten aktualisieren', dragTitle: 'Ziehen zum Sortieren oder Verschieben',
             gripAria: 'Pfeil hoch/runter zum Sortieren, links/rechts für Gruppe',
             stPending: 'Wartend', stAccepted: 'Gestartet', stUnknown: 'Unbestätigt', stFailed: 'Fehlgeschlagen', stCancelled: 'Abgebrochen',
-            stSession: '/cr oben kopieren und im Projekt-Chat senden', stReport: 'Bericht gespeichert',
-            toastCopied: '/cr kopiert', toastCopyFallback: 'Cmd/Ctrl+C zum Kopieren',
+            stReport: 'Bericht gespeichert',
             toastAdded: '{name} hinzugefügt ({n})', toastRemoved: '{name} entfernt ({n})',
             toastRounds: 'Max. Runden: {n}', toastAutoPassOn: 'Auto-Freigabe aktiviert', toastAutoPassOff: 'Auto-Freigabe deaktiviert',
             toastDevinOn: 'DEVIN_MODEL für neue Terminals aktiviert', toastDevinOff: 'DEVIN_MODEL deaktiviert',
@@ -2416,9 +2366,6 @@
 
         var PLAY_ICON =
           '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3 2.2v7.6L9.8 6 3 2.2z"/></svg>'
-
-        var COPY_ICON =
-          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9"/></svg>'
 
         var CLOSE_XS_ICON =
           '<svg class="reviewer-chip-x" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9"/></svg>'
@@ -3249,11 +3196,10 @@
               cancelled: T('stCancelled')
             }
             receiptHtml = '<div class="policy-desc" aria-live="polite">' + lr.launched.map(function (x) {
-              var result = x.stage === 'sessionRequired' ? T('stSession') :
-                x.stage === 'reportReady' ? T('stReport') : labels[x.status]
+              var result = x.stage === 'reportReady' ? T('stReport') : labels[x.status]
               var settings = x.effective || {}
               return esc((AGENT_LABELS[x.agent] || x.agent) + ' · ' + result + (settings.model ? ' · ' + settings.model : '') +
-                (settings.effort ? ' / ' + settings.effort : '') + (x.error && x.stage !== 'sessionRequired' ? ' · ' + x.error : '') + (x.status === 'unknown' && x.operationId ? ' · ' + x.operationId : ''))
+                (settings.effort ? ' / ' + settings.effort : '') + (x.error ? ' · ' + x.error : '') + (x.status === 'unknown' && x.operationId ? ' · ' + x.operationId : ''))
             }).join('<br>') + '<br><span title="' + esc(lr.reportDir) + '">' + esc(lr.reportDir) + '</span></div>'
           }
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
@@ -3317,18 +3263,7 @@
             esc(launchBtnLabel) +
             '</span>' +
             '</button>' +
-            '<button type="button" class="launch-secondary-btn" data-action="copy-cr-cmd" title="' +
-            esc(T('copyCrTip')) +
-            '">' +
-            COPY_ICON +
-            '<span>' +
-            esc(T('copyCr')) +
-            '</span>' +
-            '</button>' +
             '</div>' +
-            (reviewers.includes('codex')
-              ? '<span class="policy-desc">' + esc(T('codexHint')) + '</span>'
-              : '') +
             receiptHtml +
             '</div>' +
             '<div class="policy-divider" aria-hidden="true"></div>' +
@@ -4132,27 +4067,6 @@
               return
             }
             submitOrCheck(snap)
-            return
-          }
-
-          if (action === 'copy-cr-cmd') {
-            var focusVal = (state.reviewFocus || '').trim()
-            var missing = state.lastLaunch && state.lastLaunch.launched.some(function (x) { return x.agent === 'codex' && (x.stage === 'sessionRequired' || x.status === 'pending') })
-            var cmdText = missing ? '/cr codex --panel-run ' + JSON.stringify(state.lastLaunch.reportDir) : ['/cr', focusVal].filter(Boolean).join(' ')
-            function fallbackCopy() {
-              var field = document.createElement('textarea')
-              field.value = cmdText
-              field.setAttribute('aria-label', T('copyCr'))
-              target.closest('.launch-block').appendChild(field)
-              field.select()
-              var copied = false
-              try { copied = document.execCommand('copy') } catch (_) {}
-              if (copied) { field.remove(); target.focus() }
-              showToast(copied ? T('toastCopied') : T('toastCopyFallback'), false)
-            }
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(cmdText).then(function () { showToast(T('toastCopied'), false) }).catch(fallbackCopy)
-            } else fallbackCopy()
             return
           }
 

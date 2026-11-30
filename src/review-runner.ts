@@ -40,7 +40,7 @@ export type FocusedWorkspaceInfo = {
 }
 const orcaAgent = (effort: boolean): LaunchCapability => ({ route: 'agent', model: true, effort, variant: true, fast: false, serviceTier: false })
 export const launchCapabilities: Record<AgentId, LaunchCapability> = {
-  codex: { route: 'chat', model: true, effort: true, variant: false, fast: false, serviceTier: false },
+  codex: { route: 'agent', model: true, effort: true, variant: false, fast: false, serviceTier: false },
   devin: { route: 'cli', model: true, effort: false, variant: true, fast: false, serviceTier: false },
   claude: orcaAgent(true), antigravity: orcaAgent(true), pi: orcaAgent(true),
   cursor: orcaAgent(false), opencode: orcaAgent(false),
@@ -353,8 +353,9 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   const args = devin ? ['-p', '--permission-mode', 'auto'] : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', item.agent]
   if (settings.model) args.push('--model', settings.model)
   if (settings.effort) args.push('--effort', settings.effort)
+  const promptTitle = `[CR] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
   if (devin) args.push('--prompt-file', spec)
-  else args.push('--prompt', 'Read and execute the read-only review spec file at ' + spec, '--json')
+  else args.push('--prompt', `${promptTitle} — Read and execute the read-only review spec file at ${spec}`, '--json')
   const bin = devin ? 'devin' : resolveOrcaCliBin()
   type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
   let stdout = '', stderr = '', failure: ProcessFailure | undefined
@@ -418,18 +419,14 @@ export function runMultiAgentReview(options: StartOptions): Run {
     catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   }
   safeDir(bucket, runId, false)
-  const launched: AgentResult[] = selected.map(agent => {
-    const item: AgentResult = { agent, requested: { ...config.agents[agent] }, effective: {},
-      stage: 'queued', status: 'pending', reportPath: path.join(dir, agent + '-review.md') }
-    if (agent === 'codex') {
-      const settings = launchSettings(agent, config, options.catalog)
-      const args = ['start', '--project-dir', valid.resolved, '--worktree', w.workspaceId, '--project', name,
-        '--target', w.branch || w.displayName, '--change', options.focus?.trim() || name + ' source and configuration changes',
-        '--spec-file', path.join(dir, 'spec-codex.md'), '--model', settings.model || 'default', '--effort', settings.effort || '', '--json']
-      item.chatLaunch = { args, settings }
-    }
-    return item
-  })
+  const launched: AgentResult[] = selected.map(agent => ({
+    agent,
+    requested: { ...config.agents[agent] },
+    effective: {},
+    stage: 'queued',
+    status: 'pending',
+    reportPath: path.join(dir, agent + '-review.md')
+  }))
   const run: Run = { runId, revision: 1, clientRequestId, reportDir: dir, project: name, workspaceId: w.workspaceId,
     workspacePath: valid.resolved, dispatchSettled: false, ownerPid: process.pid, hostId: w.hostId, kind: w.kind, branch: w.branch, focus: options.focus?.trim() || '',
     ...config.reviewPolicy, selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured', authorizedSubstitutes, expected: [...expected], actual: [], failed: [], reportsComplete: false, launched }
@@ -471,9 +468,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     setImmediate(async () => {
       try {
         if (signal?.aborted) item.status = 'cancelled'
-        else if (item.agent === 'codex') {
-          Object.assign(item, { status: 'failed', stage: 'sessionRequired', error: 'Paste the copied /cr command in the focused workspace chat to launch Codex.' })
-        } else {
+        else {
           item.effective = launchSettings(item.agent, config, options.catalog)
           item.status = 'unknown'
           item.stage = 'submitting'

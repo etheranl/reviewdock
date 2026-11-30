@@ -26,7 +26,7 @@ type WorkerStrings = {
   statusErrorText: string
   statusErrorTooltip: string
   presetLabels: Record<'fast' | 'balanced' | 'deep', string>
-  startedReview: (agents: string, dir: string, hasCodex: boolean) => string
+  startedReview: (agents: string, dir: string) => string
   switchedPreset: (label: string) => string
   refreshedCatalog: (devinCount: number, codexCount: number) => string
 }
@@ -36,8 +36,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'ReviewDock error',
     statusErrorTooltip: 'Open ReviewDock panel for details',
     presetLabels: { fast: 'Fast', balanced: 'Balanced', deep: 'Deep' },
-    startedReview: (a, dir, codex) =>
-      `Started ${a}. Report directory: ${dir}` + (codex ? '. Click Copy /cr in the panel to run Codex in project chat.' : ''),
+    startedReview: (a, dir) => `Started ${a}. Report directory: ${dir}`,
     switchedPreset: (label) => `ReviewDock switched to "${label}"`,
     refreshedCatalog: (d, c) => `Refreshed model catalogs (${d} Devin families, ${c} Codex models)`
   },
@@ -45,8 +44,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'ReviewDock 读取失败',
     statusErrorTooltip: '打开面板查看原因',
     presetLabels: { fast: '快速 CR', balanced: '均衡 CR', deep: '深度 CR' },
-    startedReview: (a, dir, codex) =>
-      `已启动 ${a}。报告目录：${dir}` + (codex ? '。请点面板「复制 /cr」到项目聊天补跑 Codex。' : ''),
+    startedReview: (a, dir) => `已启动 ${a}。报告目录：${dir}`,
     switchedPreset: (label) => `ReviewDock 已切换为「${label}」`,
     refreshedCatalog: (d, c) => `已刷新模型目录（Devin ${d} 个模型系列，Codex ${c} 个模型）`
   },
@@ -54,8 +52,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'ReviewDock 讀取失敗',
     statusErrorTooltip: '開啟面板查看原因',
     presetLabels: { fast: '快速 CR', balanced: '均衡 CR', deep: '深度 CR' },
-    startedReview: (a, dir, codex) =>
-      `已啟動 ${a}。報告目錄：${dir}` + (codex ? '。請點面板「複製 /cr」到專案聊天補跑 Codex。' : ''),
+    startedReview: (a, dir) => `已啟動 ${a}。報告目錄：${dir}`,
     switchedPreset: (label) => `ReviewDock 已切換為「${label}」`,
     refreshedCatalog: (d, c) => `已重新整理模型目錄（Devin ${d} 個模型系列，Codex ${c} 個模型）`
   },
@@ -63,8 +60,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'ReviewDock エラー',
     statusErrorTooltip: 'パネルを開いて詳細を確認してください',
     presetLabels: { fast: '高速', balanced: 'バランス', deep: '詳細' },
-    startedReview: (a, dir, codex) =>
-      `${a} を起動しました。レポート出力先: ${dir}` + (codex ? '。パネルの「/cr をコピー」からプロジェクトチャットで Codex を実行してください。' : ''),
+    startedReview: (a, dir) => `${a} を起動しました。レポート出力先: ${dir}`,
     switchedPreset: (label) => `ReviewDock を「${label}」に切り替えました`,
     refreshedCatalog: (d, c) => `モデル一覧を更新しました（Devin ${d} シリーズ、Codex ${c} モデル）`
   },
@@ -72,8 +68,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'ReviewDock 오류',
     statusErrorTooltip: '패널을 열어 세부 정보를 확인하세요',
     presetLabels: { fast: '빠름', balanced: '균형', deep: '정밀' },
-    startedReview: (a, dir, codex) =>
-      `${a} 시작됨. 리포트 경로: ${dir}` + (codex ? '. 패널에서 /cr 복사를 눌러 프로젝트 채팅에서 Codex를 실행하세요.' : ''),
+    startedReview: (a, dir) => `${a} 시작됨. 리포트 경로: ${dir}`,
     switchedPreset: (label) => `ReviewDock 프리셋을 "${label}"(으)로 전환했습니다`,
     refreshedCatalog: (d, c) => `모델 목록 새로고침 완료 (Devin ${d}개 제품군, Codex ${c}개 모델)`
   },
@@ -81,8 +76,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'Error de ReviewDock',
     statusErrorTooltip: 'Abre el panel de ReviewDock para ver detalles',
     presetLabels: { fast: 'Rápido', balanced: 'Equilibrado', deep: 'Profundo' },
-    startedReview: (a, dir, codex) =>
-      `Iniciado: ${a}. Directorio de informes: ${dir}` + (codex ? '. Pulsa Copiar /cr en el panel para iniciar Codex en el chat.' : ''),
+    startedReview: (a, dir) => `Iniciado: ${a}. Directorio de informes: ${dir}`,
     switchedPreset: (label) => `ReviewDock cambió a "${label}"`,
     refreshedCatalog: (d, c) => `Catálogos actualizados (${d} familias Devin, ${c} modelos Codex)`
   },
@@ -90,8 +84,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'Erreur ReviewDock',
     statusErrorTooltip: 'Ouvrez le panneau ReviewDock pour plus de détails',
     presetLabels: { fast: 'Rapide', balanced: 'Équilibré', deep: 'Approfondi' },
-    startedReview: (a, dir, codex) =>
-      `Lancé : ${a}. Dossier des rapports : ${dir}` + (codex ? '. Cliquez sur Copier /cr pour lancer Codex dans le chat du projet.' : ''),
+    startedReview: (a, dir) => `Lancé : ${a}. Dossier des rapports : ${dir}`,
     switchedPreset: (label) => `ReviewDock basculé sur « ${label} »`,
     refreshedCatalog: (d, c) => `Catalogues actualisés (${d} familles Devin, ${c} modèles Codex)`
   },
@@ -99,8 +92,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'Erro no ReviewDock',
     statusErrorTooltip: 'Abra o painel ReviewDock para ver detalhes',
     presetLabels: { fast: 'Rápido', balanced: 'Equilibrado', deep: 'Profundo' },
-    startedReview: (a, dir, codex) =>
-      `Iniciado: ${a}. Diretório de relatórios: ${dir}` + (codex ? '. Clique em Copiar /cr no painel para executar o Codex no chat.' : ''),
+    startedReview: (a, dir) => `Iniciado: ${a}. Diretório de relatórios: ${dir}`,
     switchedPreset: (label) => `ReviewDock alternado para "${label}"`,
     refreshedCatalog: (d, c) => `Catálogos atualizados (${d} famílias Devin, ${c} modelos Codex)`
   },
@@ -108,8 +100,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'Ошибка ReviewDock',
     statusErrorTooltip: 'Откройте панель ReviewDock для подробностей',
     presetLabels: { fast: 'Быстро', balanced: 'Баланс', deep: 'Глубоко' },
-    startedReview: (a, dir, codex) =>
-      `Запущено: ${a}. Каталог отчётов: ${dir}` + (codex ? '. Нажмите «Копировать /cr» в панели, чтобы запустить Codex в чате.' : ''),
+    startedReview: (a, dir) => `Запущено: ${a}. Каталог отчётов: ${dir}`,
     switchedPreset: (label) => `ReviewDock переключён на «${label}»`,
     refreshedCatalog: (d, c) => `Каталоги обновлены (Devin: ${d}, Codex: ${c})`
   },
@@ -117,8 +108,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'ReviewDock hatası',
     statusErrorTooltip: 'Ayrıntılar için ReviewDock panelini açın',
     presetLabels: { fast: 'Hızlı', balanced: 'Dengeli', deep: 'Derin' },
-    startedReview: (a, dir, codex) =>
-      `Başlatıldı: ${a}. Rapor dizini: ${dir}` + (codex ? '. Proje sohbetinde Codex çalıştırmak için panelde /cr Kopyala düğmesine tıklayın.' : ''),
+    startedReview: (a, dir) => `Başlatıldı: ${a}. Rapor dizini: ${dir}`,
     switchedPreset: (label) => `ReviewDock "${label}" ön ayarına geçirildi`,
     refreshedCatalog: (d, c) => `Model katalogları yenilendi (${d} Devin ailesi, ${c} Codex modeli)`
   },
@@ -126,8 +116,7 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
     statusErrorText: 'ReviewDock-Fehler',
     statusErrorTooltip: 'ReviewDock-Panel für Details öffnen',
     presetLabels: { fast: 'Schnell', balanced: 'Ausgewogen', deep: 'Gründlich' },
-    startedReview: (a, dir, codex) =>
-      `Gestartet: ${a}. Berichtsverzeichnis: ${dir}` + (codex ? '. Klicke im Panel auf /cr kopieren, um Codex im Projekt-Chat zu starten.' : ''),
+    startedReview: (a, dir) => `Gestartet: ${a}. Berichtsverzeichnis: ${dir}`,
     switchedPreset: (label) => `ReviewDock auf „${label}“ umgestellt`,
     refreshedCatalog: (d, c) => `Modellkataloge aktualisiert (${d} Devin-Serien, ${c} Codex-Modelle)`
   }
@@ -496,8 +485,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const sep = uiLocale === 'zh' || uiLocale === 'zh-Hant' ? '、' : ', '
     return strings().startedReview(
       run.launched.map(r => r.agent).join(sep),
-      run.reportDir,
-      run.launched.some(r => r.agent === 'codex')
+      run.reportDir
     )
   })
 

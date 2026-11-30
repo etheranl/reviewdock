@@ -77,7 +77,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('data-action="reset-reviewers"'))
   assert.ok(html.includes('data-action="toggle-reviewer"'))
   assert.ok(html.includes('data-action="run-review"'))
-  assert.ok(html.includes('data-action="copy-cr-cmd"'))
+  assert.equal(html.includes('data-action="copy-cr-cmd"'), false, 'manual Copy /cr button should be removed')
   assert.ok(html.includes('data-action="step-max-rounds"'))
   assert.ok(html.includes('setPointerCapture'))
   assert.ok(html.includes('is-drop-target'))
@@ -163,10 +163,9 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('run-review').click();await tick();
         const submit=latest('cr.runReview').input;
         check(submit.expectedRevision===4 && !('reviewers' in submit) && submit.focus===text,'启动采用确认版本');
-        const run={runId:'run',revision:2,clientRequestId:submit.clientRequestId,project:'项目',reportDir:'报告',launched:[{agent:'codex',status:'failed',stage:'sessionRequired'}]};
+        const run={runId:'run',revision:2,clientRequestId:submit.clientRequestId,project:'项目',reportDir:'报告',launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',effective:{model:text}}]};
         events['cr.runChanged'](run); pending['cr.runReview'].ok({...run,revision:1,launched:[]});await tick();
-        check(!act('command-syntax'), '移除聊天指令自定义下拉框');
-        act('copy-cr-cmd').click();check(window.copied==='/cr codex --panel-run '+JSON.stringify(run.reportDir),'固定复制 /cr 接续指令');
+        check(!act('command-syntax') && !act('copy-cr-cmd'), '移除聊天指令与手动复制 /cr 按钮');
         const panel=q('.disclosure-panel');check(panel.inert,'折叠 inert');
         const hidden=panel.querySelector('button');hidden.focus();check(document.activeElement!==hidden,'隐藏控件焦点');
         act('toggle-other').click();check(!panel.inert,'展开');act('toggle-other').click();

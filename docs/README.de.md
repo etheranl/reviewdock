@@ -39,8 +39,8 @@
 2. **Panel öffnen**: Klicke auf `ReviewDock` in der Statusleiste (oder starte `ReviewDock: Toggle Panel`).
 3. **Setup wählen**: Wähle ein Profil (`Schnell` / `Ausgewogen` / `Gründlich`) oder passe Modelle, Stufe und Prüfer an.
 4. **Review starten**:
-   - **Review starten**: sofortiges schreibgeschütztes Einzelrunden-Audit im fokussierten Workspace.
-   - **/cr kopieren**: im Projekt-Chat einfügen (mit installiertem [`skills/cr/SKILL.md`](../skills/cr/SKILL.md)) für mehrstufige **Review → Fix → Re-Verify**-Schleifen inkl. Codex.
+   - Klicke auf **Review starten**, um alle ausgewählten Prüfer (inkl. **Codex**) sofort parallel im fokussierten Workspace zu starten und unabhängige Berichte unter `~/.orca/cr-reports/` zu speichern.
+   - *(Optional)* Tippe `/cr` im Projekt-Chat (mit installiertem [`skills/cr/SKILL.md`](../skills/cr/SKILL.md)) für automatische mehrstufige **Review → Fix → Re-Verify**-Schleifen.
 
 ## Hauptfunktionen
 
@@ -61,7 +61,7 @@
 
 | Agent | Direkter Kanal | Modell | Reasoning | Tempo | Hinweise |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | Chat-`/cr`-Sitzung | ✅ | ✅ | — | Koordinator-Sitzung im Chat; `/cr kopieren` im Panel |
+| **Codex** | `orca agent launch` | ✅ | ✅ | — | Aus lokalem Orca-Katalog erkannt; Fast folgt Client-Einstellungen |
 | **Devin** | Kontrollierte `devin -p`-CLI | ✅ | Über Modell-ID | ✅ | Workspace-Vertrauen bleibt erhalten; optionaler `DEVIN_MODEL`-Hook |
 | **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Aus lokalem Orca-Katalog erkannt |
 | **Claude** | `orca agent launch` | ✅ | ✅ | Über Variante | Fast-Modus folgt den Claude-Client-Einstellungen |
@@ -102,8 +102,8 @@ Als `trusted-worker`-Plugin werden nur zwei minimale Berechtigungen benötigt:
 
 ## Häufige Fragen
 
-- **Warum bittet Codex darum, `/cr` im Projekt-Chat einzufügen?**  
-  Codex läuft in einer Koordinator-Chat-Sitzung, damit Fixes und Verlauf am Projekt bleiben; das Panel kopiert den Befehl mit einem Klick.
+- **Wann nutze ich „Review starten“ vs. `/cr`?**  
+  **Review starten** in der Seitenleiste startet alle gewählten Prüfer (inkl. Codex) mit einem Klick parallel. Tippe `/cr` im Projekt-Chat (mit optionalem Skill), wenn ein Koordinator eine mehrstufige **Review → Fix → Re-Verify**-Schleife steuern soll.
 - **Wie ändere ich die Panel- und Berichtssprache?**  
   Englisch ist die Standardbasis; ReviewDock folgt automatisch **Orca-Einstellungen → Sprache** (alle 11 Sprachen). Nach dem Wechsel oben rechts aktualisieren.
 - **Ein neu hinzugefügtes Modell erscheint noch nicht.**  

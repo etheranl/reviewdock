@@ -39,8 +39,8 @@
 2. **Open the panel**: Click `ReviewDock` in Orca's status bar (or run `ReviewDock: Toggle Panel` from the Command Palette).
 3. **Choose your lineup**: Pick a preset (`Fast` / `Balanced` / `Deep`) or customize models, reasoning effort, and selected reviewers.
 4. **Start a review**:
-   - **Start Review**: launches an immediate, single-round read-only audit of your focused workspace.
-   - **Copy /cr**: copies the command for your project chat (with [`skills/cr/SKILL.md`](skills/cr/SKILL.md) installed) to run a full multi-round **review → fix → re-verify** loop, including Codex coordinator sessions.
+   - Click **Start Review** to launch all selected reviewers (including **Codex**) immediately in parallel against your focused workspace, writing independent Markdown reports to `~/.orca/cr-reports/`.
+   - *(Optional)* Type `/cr` in a project chat (with [`skills/cr/SKILL.md`](skills/cr/SKILL.md) installed) when you want an AI coordinator to run a multi-round **review → fix → re-verify** loop.
 
 ## Key Features
 
@@ -61,7 +61,7 @@
 
 | Agent | Direct Launch Channel | Model | Reasoning Effort | Speed Variant | Notes |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | Chat `/cr` session | ✅ | ✅ | — | Runs via coordinator chat session; one-click `Copy /cr` in panel |
+| **Codex** | `orca agent launch` | ✅ | ✅ | — | Discovered from local Orca catalog; Fast tier follows client settings |
 | **Devin** | Controlled `devin -p` CLI | ✅ | Via model ID | ✅ | Preserves workspace trust; optional `DEVIN_MODEL` terminal hook |
 | **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Discovered from local Orca catalog |
 | **Claude** | `orca agent launch` | ✅ | ✅ | Via variant ID | Standalone Fast mode follows Claude client settings |
@@ -102,8 +102,8 @@ Enabling **Apply to new terminals** on the Devin card only sets `DEVIN_MODEL` on
 
 ## FAQ
 
-- **Why does Codex ask me to paste `/cr` in project chat?**  
-  Codex reviews run in a coordinator chat session so follow-up fixes, re-checks, and history stay attached to your workspace. ReviewDock prepares the run directory and copies the exact `/cr` command in one click.
+- **When should I use Start Review vs `/cr`?**  
+  Click **Start Review** in the sidebar to launch all selected reviewers (including Codex) directly in parallel with one click. Type `/cr` in a project chat (with the optional skill installed) when you want a coordinator agent to run an automated multi-round **review → fix → re-verify** loop.
 - **How do I change the panel and report language?**  
   ReviewDock defaults to English and automatically follows **Orca Settings → Language** across all 11 built-in languages. After switching Orca's language, click the top-right refresh button (or reopen the panel).
 - **A newly added model in Orca or Devin isn't listed yet.**  

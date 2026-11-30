@@ -48,7 +48,10 @@ test('workspace focus resolution, ambiguity, remote hosts, truncation, and path 
 import json,sys
 args=sys.argv[1:]
 with open(${JSON.stringify(log)},'a') as f: print(json.dumps(args),file=f)
-print(open(${JSON.stringify(show)} if args[1]=='show' else ${JSON.stringify(meta)}).read())
+if args[:2]==['agent','launch']:
+  print(${JSON.stringify(reply())})
+else:
+  print(open(${JSON.stringify(show)} if args[1]=='show' else ${JSON.stringify(meta)}).read())
 `, { mode: 0o700 })
   const row = { worktreeId: base.id, workspaceKind: 'folder-workspace', path: dir, hostId: 'local' }
   const put = (list: object[], truncated = false) => fs.writeFileSync(meta, JSON.stringify({ ok: true, result: { worktrees: list, truncated } }))
@@ -84,8 +87,10 @@ print(open(${JSON.stringify(show)} if args[1]=='show' else ${JSON.stringify(meta
   await assert.rejects(worker.request('cr.runReview', request))
   const res = await worker.request('cr.runReview', { ...request, expectedRevision: confirmed.revision })
   assert.equal(res.allowPassAtMaxRoundsWithoutMediumOrHigh, false)
-  await tick()
-  assert.equal((await worker.request('cr.getRunStatus', request))!.launched[0].stage, 'sessionRequired')
+  await new Promise(resolve => setTimeout(resolve, 150))
+  const settled = (await worker.request('cr.getRunStatus', request))!
+  assert.equal(settled.launched[0].status, 'accepted')
+  assert.equal(settled.launched[0].stage, 'promptDelivered')
   const secondKey = randomUUID()
   const reused = await worker.request('cr.runReview', { clientRequestId: secondKey, expectedRevision: confirmed.revision })
   assert.equal(reused.runId, res.runId)
@@ -94,6 +99,7 @@ print(open(${JSON.stringify(show)} if args[1]=='show' else ${JSON.stringify(meta
   const cmdOut = String(await worker.command('reviewdock.runReview'))
   assert.match(cmdOut, new RegExp(res.runId))
   assert.match(cmdOut, /^Started /)
+  assert.equal(cmdOut.includes('Copy /cr'), false)
   assert.match(String(await worker.command('reviewdock.cyclePreset')), /ReviewDock switched to "Deep"/)
   assert.match(String(await worker.command('reviewdock.refreshCatalog')), /Refreshed model catalogs/)
   process.env.REVIEWDOCK_UI_LOCALE = 'zh'
@@ -121,8 +127,9 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
     execute: async (bin,args,cwd) => { calls.push({ bin,args,cwd }); await gate; return { stdout: bin === 'devin' ? 'Full report' : reply(), stderr: '' } } })
   assert.deepEqual(run.launched.map(x => x.status), Array(8).fill('pending'))
   await tick()
-  assert.equal(calls.length, 7)
+  assert.equal(calls.length, 8)
   const argsByAgent: Record<string, string[]> = {
+    codex: ['--model', 'chosen', '--effort', 'high'],
     claude: ['--model', 'claude-opus-5-5', '--effort', 'high'], antigravity: ['--model', 'no-effort'],
     pi: ['--model', 'provider/m', '--effort', 'high'], cursor: ['--model', 'cursor-fast'], 'mimo-code': [], opencode: [] }
   for (const { bin,args,cwd } of calls) {
@@ -130,7 +137,7 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
     if (bin === 'devin') assert.deepEqual(args, ['-p', '--permission-mode', 'auto', '--model', 'swe-high-lightning', '--prompt-file', path.join(run.reportDir, 'spec-devin.md')])
     else {
       const agent = args[args.indexOf('--agent') + 1]
-      assert.deepEqual(args, ['agent', 'launch', '--environment', 'local', '--worktree', 'folder:fixture', '--agent', agent, ...argsByAgent[agent], '--prompt', 'Read and execute the read-only review spec file at ' + path.join(run.reportDir, 'spec-' + agent + '.md'), '--json'])
+      assert.deepEqual(args, ['agent', 'launch', '--environment', 'local', '--worktree', 'folder:fixture', '--agent', agent, ...argsByAgent[agent], '--prompt', '[CR] 中文项目 — Read and execute the read-only review spec file at ' + path.join(run.reportDir, 'spec-' + agent + '.md'), '--json'])
     }
   }
   release(); await tick()
@@ -139,31 +146,19 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
     assert.deepEqual(item.requested, config.agents[item.agent])
     assert.equal(item.effective.fast, undefined)
     assert.equal(item.effective.serviceTier, undefined)
-    if (item.agent === 'codex') { assert.equal(item.stage, 'sessionRequired'); assert.deepEqual(item.effective, {}); continue }
     assert.equal(item.status, 'accepted')
     if (item.agent === 'devin') { assert.equal(item.stage, 'reportReady'); assert.equal(item.effective.speed, 'ultrafast'); continue }
     const params = argsByAgent[item.agent]
+    assert.equal(item.stage, 'promptDelivered')
     assert.equal(item.effective.model, params.includes('--model') ? params[1] : undefined)
     assert.equal(item.effective.effort, params.includes('--effort') ? params[3] : undefined)
     assert.equal(item.launchRef, 'orca_session_id:fixture')
     assert.equal(item.operationId, 'operation-1')
   }
-  assert.deepEqual(done.failed, ['codex']); assert.equal(done.actual.length, 7); assert.equal(done.reportsComplete, false)
+  assert.deepEqual(done.failed, []); assert.equal(done.actual.length, 8); assert.equal(done.reportsComplete, false)
   assert.equal(parseLaunchReceipt(reply('handed-to-terminal')).status, 'accepted')
   assert.equal(parseLaunchReceipt(reply('not-delivered')).status, 'unknown')
   assert.equal(parseLaunchReceipt('invalid').status, 'unknown')
-  const codex = done.launched.find(x => x.agent === 'codex')!
-  assert.deepEqual(codex.chatLaunch!.args, ['start','--project-dir',fs.realpathSync(dir),'--worktree','folder:fixture','--project','中文项目',
-    '--target','项目','--change','中文项目 source and configuration changes','--spec-file',path.join(run.reportDir,'spec-codex.md'),'--model','chosen','--effort','high','--json'])
-  const session = { ok: true, policyVersion: 2, cwd: fs.realpathSync(dir), selector: 'folder:fixture', model: 'changed', effort: 'high',
-    dispatchId: 'ctx_fixture', codexThreadId: 'thread_fixture', titleVerification: { ok: true } }
-  const file = path.join(run.reportDir,'codex-chat-receipt.json')
-  fs.writeFileSync(file,JSON.stringify(session))
-  assert.equal(getRunStatus(run.clientRequestId)!.launched.find(x=>x.agent==='codex')!.status, 'unknown')
-  fs.writeFileSync(file,JSON.stringify({ ...session, model: 'chosen' }))
-  const resumed = getRunStatus(run.clientRequestId)!.launched.find(x=>x.agent==='codex')!
-  assert.equal(resumed.dispatchId, 'ctx_fixture');assert.equal(resumed.status, 'accepted')
-  assert.deepEqual(resumed.effective, { model: 'chosen', effort: 'high' })
   const terminal = parseLaunchReceipt('{"ok":true,"result":{"terminal":{"handle":"term_1"}}}', 'terminal')
   assert.equal(terminal.stage, 'terminalCreated'); assert.equal(terminal.launchRef, 'term_1'); assert.equal(terminal.status, 'unknown')
 }))
@@ -422,7 +417,10 @@ test('explicit reviewers, authorized substitutes, unauthorized replacement rejec
   const emptyConfig = createDefaultConfig()
   emptyConfig.reviewers = []
   const options = { workspace: workspace(dir), config: createDefaultConfig(), catalog: discoverCatalog(true),
-    execute: async () => ({ stdout: reply(), stderr: '' }) }
+    execute: async (_bin: string, args: string[]) => {
+      if (args.includes('codex')) throw Object.assign(Error('unavailable'), { code: 'ENOENT' })
+      return { stdout: reply(), stderr: '' }
+    } }
   assert.throws(
     () => runMultiAgentReview({ ...options, config: emptyConfig, clientRequestId: randomUUID() }),
     /Select at least 1 reviewer/

@@ -31,8 +31,6 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
    - Precedence: **explicitly named reviewers** > **configured `reviewers`** > **explicitly user-authorized substitutes**.
    - Track and report all three sets in the run summary and reports: `expected`, `actual`, and `failed`.
    - If a reviewer is unavailable (not installed, not signed in, or fails to launch): **preserve completed reports from all other reviewers**, keep the run marked incomplete while any expected report is missing, and **never silently substitute** another agent without explicit user authorization.
-4. **Resuming Panel-Launched Runs (`--panel-run <reportDir>`)**:
-   - When invoked with `--panel-run <dir>` (for example `/cr codex --panel-run "<dir>"`), read `run-meta.json` and `spec-<agent>.md` from that directory and reuse the exact frozen scope and report directory to run only the requested agent without duplicating already-accepted reviewers.
 
 ## 2. Target Workspace & Review Scope
 

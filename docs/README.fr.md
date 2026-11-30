@@ -39,8 +39,8 @@
 2. **Ouvrir le panneau** : cliquez sur `ReviewDock` dans la barre d'état (ou exécutez `ReviewDock: Toggle Panel`).
 3. **Choisir vos agents** : sélectionnez un préréglage (`Rapide` / `Équilibré` / `Approfondi`) ou personnalisez modèles, effort et sélection.
 4. **Lancer une revue** :
-   - **Lancer** : audit immédiat en lecture seule d'un tour sur l'espace de travail actif.
-   - **Copier /cr** : collez dans le chat du projet (avec [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) installé) pour piloter une boucle multi-tours **revue → correctif → revérification** (y compris Codex).
+   - Cliquez sur **Lancer** pour démarrer en parallèle tous les agents sélectionnés (y compris **Codex**) sur l'espace de travail actif, avec rapports Markdown indépendants dans `~/.orca/cr-reports/`.
+   - *(Optionnel)* Saisissez `/cr` dans le chat du projet (avec [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) installé) pour piloter une boucle multi-tours **revue → correctif → revérification**.
 
 ## Fonctionnalités clés
 
@@ -61,7 +61,7 @@
 
 | Agent | Canal direct | Modèle | Effort | Vitesse | Notes |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | Session chat `/cr` | ✅ | ✅ | — | Session coordinatrice en chat ; bouton `Copier /cr` |
+| **Codex** | `orca agent launch` | ✅ | ✅ | — | Détecté dans le catalogue Orca local ; Fast suit le client |
 | **Devin** | CLI `devin -p` contrôlée | ✅ | Via ID modèle | ✅ | Confiance projet préservée ; hook `DEVIN_MODEL` optionnel |
 | **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Découvert depuis le catalogue local Orca |
 | **Claude** | `orca agent launch` | ✅ | ✅ | Via variante | Mode rapide autonome selon le client Claude |
@@ -102,8 +102,8 @@ Activer **Appliquer aux nouveaux terminaux** sur Devin définit uniquement `DEVI
 
 ## FAQ
 
-- **Pourquoi Codex demande-t-il de coller `/cr` dans le chat ?**  
-  Codex s'exécute dans une session coordinatrice de chat liée à votre projet ; le panneau copie la commande exacte en un clic.
+- **Quand utiliser « Lancer » plutôt que `/cr` ?**  
+  Cliquez sur **Lancer** dans le panneau pour démarrer immédiatement en parallèle tous les agents sélectionnés (Codex inclus). Saisissez `/cr` dans le chat du projet (avec la skill optionnelle) pour une boucle multi-tours automatisée **revue → correctif → revérification**.
 - **Comment changer la langue du panneau et des rapports ?**  
   L'anglais est la base par défaut ; ReviewDock suit automatiquement **Paramètres Orca → Langue** sur les 11 langues intégrées. Cliquez sur actualiser en haut à droite après changement.
 - **Un nouveau modèle ajouté dans Orca ou Devin n'apparaît pas encore.**  

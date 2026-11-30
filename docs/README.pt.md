@@ -39,8 +39,8 @@
 2. **Abra o painel**: clique em `ReviewDock` na barra de status (ou execute `ReviewDock: Toggle Panel`).
 3. **Monte sua equipe**: escolha uma predefinição (`Rápido` / `Equilibrado` / `Profundo`) ou personalize modelos, nível e revisores.
 4. **Inicie uma revisão**:
-   - **Iniciar**: auditoria imediata somente leitura de uma rodada no workspace em foco.
-   - **Copiar /cr**: cole no chat do projeto (com [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) instalada) para um ciclo multi-rodadas **revisão → correção → reverificação** (incluindo Codex).
+   - Clique em **Iniciar** para executar em paralelo todos os revisores selecionados (incluindo **Codex**) no workspace em foco, salvando relatórios independentes em `~/.orca/cr-reports/`.
+   - *(Opcional)* Digite `/cr` no chat do projeto (com [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) instalada) para um ciclo automático multi-rodadas **revisão → correção → reverificação**.
 
 ## Principais recursos
 
@@ -61,7 +61,7 @@
 
 | Agente | Canal direto | Modelo | Raciocínio | Velocidade | Notas |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | Sessão `/cr` no chat | ✅ | ✅ | — | Sessão coordenadora no chat; botão `Copiar /cr` |
+| **Codex** | `orca agent launch` | ✅ | ✅ | — | Detectado no catálogo local do Orca; Fast segue o cliente |
 | **Devin** | CLI `devin -p` controlada | ✅ | Via ID modelo | ✅ | Confiança preservada; hook opcional `DEVIN_MODEL` |
 | **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Descoberto no catálogo local do Orca |
 | **Claude** | `orca agent launch` | ✅ | ✅ | Via variante | Modo rápido independente segue o cliente |
@@ -102,8 +102,8 @@ Ativar **Aplicar em novos terminais** no Devin apenas define `DEVIN_MODEL` em ex
 
 ## Perguntas frequentes
 
-- **Por que o Codex pede para colar `/cr` no chat?**  
-  O Codex roda em sessão coordenadora de chat vinculada ao projeto; o painel copia o comando exato com um clique.
+- **Quando usar «Iniciar» vs. `/cr`?**  
+  Clique em **Iniciar** na barra lateral para lançar todos os revisores selecionados (incluindo Codex) em paralelo com um clique. Digite `/cr` no chat do projeto (com a skill opcional) para um ciclo multi-rodadas automatizado **revisão → correção → reverificação**.
 - **Como altero o idioma do painel e dos relatórios?**  
   O inglês é a base padrão e o ReviewDock segue automaticamente **Configurações do Orca → Idioma** nos 11 idiomas. Clique em atualizar no canto superior direito após trocar.
 - **Um novo modelo no Orca ou Devin ainda não aparece.**  
