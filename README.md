@@ -4,7 +4,18 @@
   <p><strong>Multi-Agent Code Review Workbench for Orca</strong></p>
   <p>
     <strong>English</strong> ·
-    <a href="README.zh-CN.md">简体中文</a> ·
+    <a href="docs/README.zh-CN.md">简体中文</a> ·
+    <a href="docs/README.zh-TW.md">繁體中文</a> ·
+    <a href="docs/README.ja.md">日本語</a> ·
+    <a href="docs/README.ko.md">한국어</a> ·
+    <a href="docs/README.es.md">Español</a> ·
+    <a href="docs/README.fr.md">Français</a> ·
+    <a href="docs/README.pt.md">Português</a> ·
+    <a href="docs/README.ru.md">Русский</a> ·
+    <a href="docs/README.tr.md">Türkçe</a> ·
+    <a href="docs/README.de.md">Deutsch</a>
+  </p>
+  <p>
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="LICENSE">MIT License</a>
   </p>
