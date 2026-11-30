@@ -16,7 +16,7 @@ import {
   writeConfig
 } from './config'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { clearWorkspaceRun, getRunStatus, latestWorkspaceRun, probeRunLiveStates, reuseRunRequest, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, verifyWorkspace } from './review-runner'
+import { clearWorkspaceRun, getRunStatus, latestWorkspaceRun, probeRunLiveStates, reuseRunRequest, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, stopActiveReview, verifyWorkspace } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
@@ -343,19 +343,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!ctx) throw Error('Focus a target project workspace first')
     return selectWorkspace(ctx, await orca.host.call('workspace.list'))
   }
-  orca.panels.handle('cr.getLatestRun', async () => probeRunLiveStates(latestWorkspaceRun(await focusedWorkspace())))
+  const currentMaxRounds = () => saved?.config.reviewPolicy.maxRounds ?? 3
+  orca.panels.handle('cr.getLatestRun', async () => probeRunLiveStates(latestWorkspaceRun(await focusedWorkspace(), currentMaxRounds())))
   orca.panels.handle('cr.clearLatestRun', async () => ({ cleared: clearWorkspaceRun(await focusedWorkspace()) }))
 
   async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
-    const previous = getRunStatus(input.clientRequestId)
+    const previous = input.clientRequestId.startsWith('external-') ? null : getRunStatus(input.clientRequestId)
     if (previous) return (await probeRunLiveStates(previous)) ?? previous
     const workspace = await verifyWorkspace(await focusedWorkspace())
     const current = reload(true)
     if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
     uiLocale = detectOrcaUiLocale()
     if (!input.resetRound && !commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
-      const last = latestWorkspaceRun(workspace)
-      const equivalent = last && last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
+      const last = latestWorkspaceRun(workspace, current.reviewPolicy.maxRounds)
+      const equivalent = last && !last.stopRequestedAt && !last.clientRequestId.startsWith('external-') &&
+        last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
         last.maxRounds === current.reviewPolicy.maxRounds && last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
         JSON.stringify(last.expected) === JSON.stringify(current.reviewers) &&
         last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(current.agents[item.agent]))
@@ -369,7 +371,32 @@ export default function activate(orca: OrcaWorkerApi): void {
       uiLocale, focus: input.focus, resetRound: input.resetRound, signal, selection: commandSelection, notify: run => orca.panels.post('cr.runChanged', run) })
   }
   orca.panels.handle('cr.runReview', (input, context) => executeReview(input, context.signal))
-  orca.panels.handle('cr.getRunStatus', async ({ clientRequestId }) => probeRunLiveStates(getRunStatus(clientRequestId)))
+  orca.panels.handle('cr.getRunStatus', async ({ clientRequestId }) => {
+    const direct = clientRequestId.startsWith('external-') ? null : getRunStatus(clientRequestId)
+    if (direct) return probeRunLiveStates(direct)
+    try {
+      const latest = latestWorkspaceRun(await focusedWorkspace(), currentMaxRounds())
+      if (latest && latest.clientRequestId === clientRequestId) return probeRunLiveStates(latest)
+    } catch {
+      // No focused workspace available
+    }
+    return null
+  })
+  orca.panels.handle('cr.stopReview', async (input) => {
+    let run: CrReviewLaunchResult | null = null
+    if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
+      run = getRunStatus(input.clientRequestId)
+    }
+    if (!run) {
+      run = latestWorkspaceRun(await focusedWorkspace(), currentMaxRounds())
+    }
+    if (!run) throw Error('No active review run to stop')
+    uiLocale = detectOrcaUiLocale()
+    const result = await stopActiveReview({ run, uiLocale })
+    const hydrated = (await probeRunLiveStates(result.run)) ?? result.run
+    orca.panels.post('cr.runChanged', hydrated)
+    return { ...result, run: hydrated }
+  })
 
   orca.panels.handle('cr.setReviewPolicy', async (policy) => {
     const current = forEdit(policy.expectedRevision)

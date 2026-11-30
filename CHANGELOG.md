@@ -2,6 +2,20 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.6] - 2026-12-01
+
+### Added
+- **Stop Active Review & Summarize Current Defects**:
+  - Added a **Stop** control beside **Check Status** whenever a review round is active (localized across all 11 Orca UI languages).
+  - Clicking **Stop** sends a targeted read-only handoff directive (`orca orchestration send`, with `orca terminal send --interrupt` fallback for raw terminals and `AbortController` for in-flight Devin CLI runs) telling every active review agent to stop inspecting additional files immediately and list all defects found so far (grouped by severity with file/line references and a machine-readable `<!-- reviewdock-summary ... -->` line) to its report file.
+  - Marks the run with `stopRequestedAt` / `stop-requested.json` and transitions the progress badge to **Stopping…** while agents write their final defect summary.
+
+### Fixed
+- **Live Round 2+ Auto-Sync Across Panel & `/cr` Chat Runs**:
+  - `latestWorkspaceRun()` now scans the workspace's report bucket in addition to the `.workspaces` pointer, automatically discovering newer Round 2+ runs created via `/cr` chat workflows (even without `run-meta.json`) without letting `.status.lock` touches skew directory timestamps.
+  - Updated `clearWorkspaceRun()` to store a `clearedAt` watermark instead of deleting the pointer, so clearing hides finished rounds cleanly while still discovering brand-new rounds created afterwards.
+  - Upgraded panel polling to refresh via `cr.getLatestRun` gently while visible (3s active / 6s idle + immediate sync on visibility change and refresh), allowing Round 2+ progress and findings to appear automatically in the sidebar without manual intervention.
+
 ## [1.0.5] - 2026-12-01
 
 ### Added

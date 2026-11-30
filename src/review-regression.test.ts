@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { clearWorkspaceRun, getRunStatus, parseLaunchReceipt, parseReviewReportSummary, roundGate, runMultiAgentReview, selectWorkspace, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { clearWorkspaceRun, getRunStatus, latestWorkspaceRun, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, roundGate, runMultiAgentReview, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
 
@@ -555,5 +555,198 @@ else:
   assert.equal(hydrated?.launched[0].liveState, 'working')
   assert.equal(hydrated?.launched[0].liveUpdatedAt, 1796065760000)
   assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+}))
+
+test('auto-discovers external Round 2+ /cr runs without run-meta.json, honors clear watermark, and stops active agents with defect-summary prompt', async () => isolated(async dir => {
+  const config = createDefaultConfig()
+  config.reviewers = ['codex', 'antigravity']
+  config.reviewPolicy.maxRounds = 5
+  const ws = workspace(dir)
+  const catalog = discoverCatalog(true)
+
+  // 1. Start Round 1 via panel (writes run-meta.json & .workspaces pointer)
+  const r1Time = new Date('2026-12-01T02:00:00.000Z')
+  const r1 = runMultiAgentReview({
+    workspace: ws,
+    config,
+    catalog,
+    clientRequestId: randomUUID(),
+    now: r1Time,
+    execute: async () => ({ stdout: reply(), stderr: '' })
+  })
+  await tick()
+  fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n')
+  assert.equal(getRunStatus(r1.clientRequestId)?.reportsComplete, true)
+
+  // 2. Simulate chat /cr launching Round 2 in the SAME project bucket WITHOUT run-meta.json or updating .workspaces pointer
+  const bucketDir = path.dirname(r1.reportDir)
+  const r2Dir = path.join(bucketDir, '20261201T030000000Z-round2-external')
+  fs.mkdirSync(r2Dir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(r2Dir, 'spec-codex.md'),
+    `# codex Independent Read-Only Code Review (Round 2 / 5)\n\nProject directory: ${dir}\n\nExpected reviewers: codex, antigravity\nRound: 2 of 5\n`
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'spec-antigravity.md'),
+    `# antigravity Independent Read-Only Code Review (Round 2 / 5)\n\nProject directory: ${dir}\n\nExpected reviewers: codex, antigravity\nRound: 2 of 5\n`
+  )
+  // Touch Round 1 status check again (bumping Round 1 directory mtime via .status.lock) — Round 2 MUST still win!
+  assert.ok(getRunStatus(r1.clientRequestId))
+
+  // While Round 2 has no reports yet, latestWorkspaceRun should already return Round 2 as active!
+  const r2Active = latestWorkspaceRun(ws, 5)!
+  assert.equal(r2Active.runId, '20261201T030000000Z-round2-external')
+  assert.equal(r2Active.round, 2)
+  assert.equal(r2Active.maxRounds, 5)
+  assert.deepEqual(r2Active.expected, ['codex', 'antigravity'])
+  assert.equal(r2Active.reportsComplete, false)
+  assert.equal(r2Active.launched[0].stage, 'promptDelivered')
+
+  // 3. Configure mock Orca CLI to return one active CR Codex session, one active CR Antigravity session,
+  //    and one unrelated user coding Antigravity chat (must NEVER be matched or messaged!).
+  const sentLogPath = path.join(dir, 'sent-calls.jsonl')
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_ORCA_BIN!, `#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+log_path = ${JSON.stringify(sentLogPath)}
+if args[:2] == ['agent', 'list']:
+  print(json.dumps({
+    'ok': True,
+    'result': {
+      'agents': [
+        {
+          'orcaSessionId': 'aaaaaaaa-1111-2222-3333-444444444444',
+          'kind': 'chat',
+          'agent': 'codex',
+          'state': 'working',
+          'worktreeId': 'folder:fixture',
+          'hostId': 'local',
+          'title': '[CR] 中文项目 · Round 2 复审',
+          'updatedAt': 1796094100000
+        },
+        {
+          'orcaSessionId': 'bbbbbbbb-1111-2222-3333-444444444444',
+          'kind': 'chat',
+          'agent': 'antigravity',
+          'state': 'working',
+          'worktreeId': 'folder:fixture',
+          'hostId': 'local',
+          'title': 'Read and execute the read-only review spec file…',
+          'updatedAt': 1796094105000
+        },
+        {
+          'orcaSessionId': 'cccccccc-9999-9999-9999-999999999999',
+          'kind': 'chat',
+          'agent': 'antigravity',
+          'state': 'working',
+          'worktreeId': 'folder:fixture',
+          'hostId': 'local',
+          'title': 'Normal coding chat fixing bugs',
+          'updatedAt': 1796094199000
+        }
+      ]
+    }
+  }))
+elif args[:2] == ['agent', 'show']:
+  print(json.dumps({'ok': True, 'result': {'places': [{'state': 'working', 'updatedAt': 1796094110000}]}}))
+elif args[:2] == ['orchestration', 'send']:
+  body = ''
+  if '--body-file' in args:
+    with open(args[args.index('--body-file') + 1], 'r', encoding='utf-8') as f:
+      body = f.read()
+  with open(log_path, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({'args': args, 'body': body}) + '\\n')
+  print(json.dumps({'ok': True, 'result': {'delivered': True}}))
+else:
+  print(json.dumps({'ok': False, 'error': {'message': 'unexpected command'}}))
+`, { mode: 0o700 })
+
+  // Probe live states discovers CR sessions and ignores normal coding chat
+  const r2Probed = (await probeRunLiveStates(r2Active))!
+  assert.equal(r2Probed.launched[0].launchRef, 'orca_session_id:aaaaaaaa-1111-2222-3333-444444444444')
+  assert.equal(r2Probed.launched[0].liveState, 'working')
+  assert.equal(r2Probed.launched[1].launchRef, 'orca_session_id:bbbbbbbb-1111-2222-3333-444444444444')
+  assert.equal(r2Probed.launched[1].liveState, 'working')
+
+  // 4. Write Codex report first -> Codex becomes reportReady (4H/3M), Antigravity stays active!
+  fs.writeFileSync(
+    path.join(r2Dir, 'codex-review.md'),
+    '# 复审\n\n**Codex 第 2 / 5 轮结论为 BLOCKED。发现 4 项 High、3 项 Medium。**\n'
+  )
+  const r2Partial = latestWorkspaceRun(ws, 5)!
+  assert.equal(r2Partial.launched[0].stage, 'reportReady')
+  assert.equal(r2Partial.launched[0].findings?.high, 4)
+  assert.equal(r2Partial.launched[0].findings?.medium, 3)
+  assert.equal(r2Partial.launched[1].stage, 'promptDelivered')
+
+  // 5. Call cr.stopReview via worker -> only active agent (antigravity CR session) is messaged;
+  //    completed codex and unrelated normal coding chat are NOT messaged!
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'folder', branch: ws.branch, path: dir, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+  const stopRes = await worker.request('cr.stopReview', { clientRequestId: r2Partial.clientRequestId })
+  assert.deepEqual(stopRes.notified, ['antigravity'])
+  assert.deepEqual(stopRes.failed, [])
+  assert.ok(typeof stopRes.run.stopRequestedAt === 'number' && stopRes.run.stopRequestedAt > 0)
+  assert.deepEqual(stopRes.run.stopNotifiedAgents, ['antigravity'])
+  assert.equal(fs.existsSync(path.join(r2Dir, 'stop-requested.json')), true)
+  const sentLines = fs.readFileSync(sentLogPath, 'utf8').trim().split('\n').map(l => JSON.parse(l) as { args: string[]; body: string })
+  assert.equal(sentLines.length, 1)
+  assert.ok(sentLines[0].args.includes('orca_session_id:bbbbbbbb-1111-2222-3333-444444444444'))
+  assert.equal(sentLines[0].args.includes('orca_session_id:cccccccc-9999-9999-9999-999999999999'), false)
+  assert.ok(sentLines[0].body.includes('all defects found so far'))
+  assert.ok(sentLines[0].body.includes('reviewdock-summary'))
+  assert.ok(sentLines[0].body.includes(path.join(r2Dir, 'antigravity-review.md')))
+  assert.deepEqual(worker.refusals, [])
+
+  // 6. When Antigravity publishes its summarized report, Round 2 settles with combined 10 findings
+  fs.writeFileSync(
+    path.join(r2Dir, 'antigravity-review.md'),
+    '# Antigravity 独立只读代码评审报告（Round 2 / 5）\n- **评审结论（Verdict）**：**BLOCKED**\n- **本轮问题统计**：**1 High（阻断）** · **1 Medium（阻断）** · 1 Low（非阻断）\n'
+  )
+  const r2Done = await worker.request('cr.getLatestRun')
+  assert.equal(r2Done?.round, 2)
+  assert.equal(r2Done?.reportsComplete, true)
+  assert.equal(r2Done?.launched[1].findings?.high, 1)
+  assert.equal(r2Done?.launched[1].findings?.medium, 1)
+  assert.equal(r2Done?.launched[1].findings?.low, 1)
+  assert.ok(r2Done?.stopRequestedAt)
+
+  // 7. Terminal fallback test in stopActiveReview: if orchestration send fails on term_ handle, falls back to terminal send --interrupt --enter
+  const termCalls: string[][] = []
+  const termRun: CrReviewLaunchResult = {
+    ...r2Partial,
+    launched: [{ ...r2Partial.launched[1], launchRef: 'term_abc123', stage: 'promptDelivered', status: 'accepted' }]
+  }
+  const termStop = await stopActiveReview({
+    run: termRun,
+    uiLocale: 'zh',
+    execute: async (_bin, args) => {
+      termCalls.push(args)
+      if (args[0] === 'orchestration') throw Error('not an orchestration session')
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+  })
+  assert.deepEqual(termStop.notified, ['antigravity'])
+  assert.equal(termCalls.length, 2)
+  assert.equal(termCalls[1][0], 'terminal')
+  assert.ok(termCalls[1].includes('--interrupt') && termCalls[1].includes('--enter'))
+
+  // 8. clearWorkspaceRun hides Round 1 & Round 2 via watermark, while a newer Round 3 is still discovered!
+  assert.equal(clearWorkspaceRun(ws), true)
+  assert.equal(latestWorkspaceRun(ws, 5), null)
+  assert.equal(clearWorkspaceRun(ws), false)
+  const r3Dir = path.join(bucketDir, '20261201T040000000Z-round3-external')
+  fs.mkdirSync(r3Dir, { mode: 0o700 })
+  const futureSec = (Date.now() + 5000) / 1000
+  const r3Spec = path.join(r3Dir, 'spec-codex.md')
+  fs.writeFileSync(r3Spec, `# codex Review (Round 3 / 5)\nProject directory: ${dir}\nExpected reviewers: codex\n`)
+  fs.utimesSync(r3Spec, futureSec, futureSec)
+  const r3Found = latestWorkspaceRun(ws, 5)!
+  assert.equal(r3Found.round, 3)
+  assert.equal(r3Found.runId, '20261201T040000000Z-round3-external')
   await worker.deactivate()
 }))

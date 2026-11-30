@@ -38,7 +38,8 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 2. Always preserve the full baseline review scope (optional focus notes narrow attention on top of — never replace — the baseline scope):
    - **Git repositories**: record the mainline baseline (`origin/main`, `main`, etc.), `merge-base`, current `HEAD`, all commits and net diff in `merge-base..HEAD`, plus staged, unstaged, and untracked changes.
    - **Non-Git directories**: review project source code, configuration, and tests inside the target directory while skipping dependency caches, build artifacts, and symlinks pointing outside the directory.
-3. Save each reviewer's independent persistent Markdown report under `~/.orca/cr-reports/<project>/<runId>/<agent>-review.md` without overwriting existing runs.
+3. Save each reviewer's independent persistent Markdown report under `~/.orca/cr-reports/<project>/<runId>/<agent>-review.md` without overwriting existing runs, and instruct each reviewer to put a single-line machine-readable header on line 1 so **ReviewDock** updates live round progress and issue counts accurately:
+   `<!-- reviewdock-summary {"round":1,"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`
 
 ## 3. Round Counting & Quality Gate
 

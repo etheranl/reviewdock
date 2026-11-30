@@ -12,6 +12,7 @@ import type {
   CrReviewAgentLaunchResult as AgentResult,
   CrReviewLaunchResult as Run,
   CrReviewPolicy,
+  CrStopReviewResult,
   LaunchCapability,
   LaunchSettings,
   LiveAgentState,
@@ -22,6 +23,8 @@ import type {
 } from './protocol'
 
 const exec = promisify(execFile)
+const activeDevinControllers = new Map<string, AbortController>()
+const devinControllerKey = (runId: string, agent: AgentId) => `${runId}:${agent}`
 
 export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
   en: 'English',
@@ -415,15 +418,454 @@ function resolveNextRound(previous: Run | null, w: FocusedWorkspaceInfo, nowMs: 
   return 1
 }
 
-export function clearWorkspaceRun(w: FocusedWorkspaceInfo): boolean {
+const CR_SESSION_TITLE_RE = /\[CR\b|review spec|read-only review|code review|代码评审|代码审查|独立复审|独立评审|复审|reviewdock/i
+
+type ListedOrcaAgent = {
+  orcaSessionId?: string
+  kind?: string
+  agent?: string
+  state?: string
+  worktreeId?: string
+  hostId?: string
+  title?: string
+  lastAssistantMessage?: string | null
+  updatedAt?: number
+}
+
+function toWorktreeSelector(workspaceId: string): string {
+  const id = workspaceId.trim()
+  if (/^(?:id:|identity:|folder:|path:|name:|branch:)/.test(id)) return id
+  return 'id:' + id
+}
+
+function sanitizeProjectKey(project: string, hash: string): string {
+  const name = segment(project)
+  return name.normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 40) + '-' + hash
+}
+
+function parseRunIdTimestamp(runId: string): number | null {
+  const m = runId.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})?Z\b/)
+  if (!m) return null
+  const ms = Date.UTC(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+    m[7] ? Number(m[7]) : 0
+  )
+  return Number.isFinite(ms) ? ms : null
+}
+
+function runStartTimestamp(run: Run): number {
+  return run.startedAt || parseRunIdTimestamp(run.runId) || 0
+}
+
+function runActivityTimestamp(run: Run): number {
+  let maxTs = Math.max(run.startedAt || 0, run.completedAt || 0, run.stopRequestedAt || 0)
+  for (const item of run.launched) {
+    maxTs = Math.max(maxTs, item.startedAt || 0, item.completedAt || 0, item.reportMtimeMs || 0)
+  }
+  return maxTs
+}
+
+function readStopRequested(dir: string): { requestedAt: number; notifiedAgents: AgentId[] } | null {
+  const file = path.join(dir, 'stop-requested.json')
   try {
-    const file = path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json')
-    fs.unlinkSync(file)
-    return true
-  } catch (err) {
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!info?.isFile()) return null
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { requestedAt?: unknown; notifiedAgents?: unknown }
+    if (typeof raw?.requestedAt !== 'number' || !Number.isFinite(raw.requestedAt)) return null
+    const notifiedAgents = Array.isArray(raw.notifiedAgents)
+      ? raw.notifiedAgents.filter((a): a is AgentId => typeof a === 'string' && DEFAULT_AGENT_ORDER.includes(a as AgentId))
+      : []
+    return { requestedAt: raw.requestedAt, notifiedAgents }
+  } catch {
+    return null
+  }
+}
+
+function writeStopRequested(dir: string, requestedAt: number, notifiedAgents: AgentId[], abortedAgents: AgentId[]) {
+  if (fs.realpathSync(dir) !== dir) throw Error('Report directory identity changed')
+  const file = path.join(dir, 'stop-requested.json')
+  const tmp = file + '.' + randomUUID()
+  fs.writeFileSync(
+    tmp,
+    JSON.stringify({ requestedAt, notifiedAgents, abortedAgents }, null, 2),
+    { flag: 'wx', mode: 0o600 }
+  )
+  fs.renameSync(tmp, file)
+}
+
+function readTextPrefix(file: string, maxBytes = 16 * 1024): string {
+  try {
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!info?.isFile()) return ''
+    const fd = fs.openSync(file, 'r')
+    try {
+      const buf = Buffer.allocUnsafe(Math.min(maxBytes, Math.max(1, info.size)))
+      const bytes = fs.readSync(fd, buf, 0, buf.length, 0)
+      return buf.subarray(0, bytes).toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return ''
+  }
+}
+
+function parseSpecMetadata(markdown: string): {
+  workspacePath?: string
+  expected?: AgentId[]
+  round?: number
+  maxRounds?: number
+  focus?: string
+  allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+} {
+  const out: {
+    workspacePath?: string
+    expected?: AgentId[]
+    round?: number
+    maxRounds?: number
+    focus?: string
+    allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+  } = {}
+  const dirMatch = markdown.match(/^Project directory:\s*(.+)$/mi)
+  if (dirMatch?.[1]?.trim()) out.workspacePath = dirMatch[1].trim()
+
+  const expMatch = markdown.match(/^Expected reviewers:\s*(.+)$/mi)
+  if (expMatch?.[1]) {
+    const parsed = expMatch[1]
+      .split(/[,，、\s]+/)
+      .map(s => s.trim().toLowerCase())
+      .filter((s): s is AgentId => DEFAULT_AGENT_ORDER.includes(s as AgentId))
+    if (parsed.length > 0) out.expected = Array.from(new Set(parsed))
+  }
+
+  const roundPatterns = [
+    /\(Round\s+(\d+)\s*\/\s*(\d+)\)/i,
+    /^Round:\s*(\d+)\s*(?:of|\/)\s*(\d+)/mi,
+    /第\s*(\d+)\s*\/\s*(\d+)\s*轮/,
+    /第\s*(\d+)\s*轮[（(]共\s*(\d+)\s*轮/
+  ]
+  for (const re of roundPatterns) {
+    const m = markdown.match(re)
+    if (m) {
+      const r = Number(m[1])
+      const maxR = Number(m[2])
+      if (Number.isSafeInteger(r) && r >= 1) out.round = r
+      if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) out.maxRounds = maxR
+      break
+    }
+  }
+  if (!out.maxRounds) {
+    const maxMatch = markdown.match(/Max rounds:\s*(\d+)/i)
+    if (maxMatch) {
+      const maxR = Number(maxMatch[1])
+      if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) out.maxRounds = maxR
+    }
+  }
+
+  const focusMatch = markdown.match(/##\s*Additional Focus Notes\s*\r?\n+([^\n#]+)/i)
+  if (focusMatch?.[1]) {
+    const f = focusMatch[1].trim()
+    if (f && !/^(none|n\/a|无|無)$/i.test(f)) out.focus = f
+  }
+  if (/pass without blocking/i.test(markdown)) out.allowPassAtMaxRoundsWithoutMediumOrHigh = true
+  return out
+}
+
+function listCandidateBucketDirs(root: string, w: FocusedWorkspaceInfo): Array<{ dir: string; unhashed: boolean }> {
+  const hash = workspaceKey(w).slice(0, 16)
+  const exactKey = sanitizeProjectKey(w.project, hash)
+  const plainKey = segment(w.project).normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 40)
+  const seen = new Set<string>()
+  const buckets: Array<{ dir: string; unhashed: boolean }> = []
+  const addIfSafeDir = (name: string, unhashed: boolean) => {
+    if (!name || name.startsWith('.') || seen.has(name)) return
+    const full = path.join(root, name)
+    try {
+      const st = fs.lstatSync(full)
+      if (!st.isDirectory() || fs.realpathSync(full) !== full) return
+      seen.add(name)
+      buckets.push({ dir: full, unhashed })
+    } catch {
+      // Ignore missing or unreadable entries.
+    }
+  }
+  addIfSafeDir(exactKey, false)
+  let entries: string[] = []
+  try { entries = fs.readdirSync(root) } catch { return buckets }
+  for (const name of entries) {
+    if (name.endsWith('-' + hash)) addIfSafeDir(name, false)
+  }
+  if (plainKey && plainKey !== exactKey) addIfSafeDir(plainKey, true)
+  return buckets
+}
+
+function synthesizeExternalRun(
+  dir: string,
+  runId: string,
+  w: FocusedWorkspaceInfo,
+  realWorkspace: string,
+  requireWorkspaceMatch: boolean,
+  fallbackRound: number,
+  defaultMaxRounds: number
+): Run | null {
+  let entries: string[]
+  try { entries = fs.readdirSync(dir) } catch { return null }
+  const specAgents = new Map<AgentId, { file: string; mtimeMs: number }>()
+  const reportAgents = new Map<AgentId, { file: string; mtimeMs: number; size: number }>()
+  for (const name of entries) {
+    const specMatch = name.match(/^spec-([a-z0-9-]+)\.md$/)
+    if (specMatch && DEFAULT_AGENT_ORDER.includes(specMatch[1] as AgentId)) {
+      const full = path.join(dir, name)
+      const st = fs.lstatSync(full, { throwIfNoEntry: false })
+      if (st?.isFile()) specAgents.set(specMatch[1] as AgentId, { file: full, mtimeMs: Math.floor(st.mtimeMs) })
+      continue
+    }
+    const repMatch = name.match(/^([a-z0-9-]+)-review\.md$/)
+    if (repMatch && DEFAULT_AGENT_ORDER.includes(repMatch[1] as AgentId)) {
+      const full = path.join(dir, name)
+      const st = fs.lstatSync(full, { throwIfNoEntry: false })
+      if (st?.isFile()) reportAgents.set(repMatch[1] as AgentId, { file: full, mtimeMs: Math.floor(st.mtimeMs), size: st.size })
+    }
+  }
+  if (specAgents.size === 0 && reportAgents.size === 0) return null
+
+  let parsedWorkspacePath: string | undefined
+  let parsedExpected: AgentId[] | undefined
+  let round: number | undefined
+  let maxRounds: number | undefined
+  let focus = ''
+  let allowPassAtMaxRoundsWithoutMediumOrHigh = false
+
+  for (const [, info] of specAgents) {
+    const meta = parseSpecMetadata(readTextPrefix(info.file))
+    if (!parsedWorkspacePath && meta.workspacePath) parsedWorkspacePath = meta.workspacePath
+    if (!parsedExpected && meta.expected) parsedExpected = meta.expected
+    if (!round && meta.round) round = meta.round
+    if (!maxRounds && meta.maxRounds) maxRounds = meta.maxRounds
+    if (!focus && meta.focus) focus = meta.focus
+    if (meta.allowPassAtMaxRoundsWithoutMediumOrHigh) allowPassAtMaxRoundsWithoutMediumOrHigh = true
+  }
+
+  if (requireWorkspaceMatch) {
+    if (!parsedWorkspacePath) return null
+    try {
+      if (fs.realpathSync(parsedWorkspacePath) !== realWorkspace) return null
+    } catch {
+      return null
+    }
+  }
+
+  const orderedAgents: AgentId[] = []
+  const pushAgent = (a: AgentId) => { if (!orderedAgents.includes(a)) orderedAgents.push(a) }
+  for (const a of parsedExpected || []) pushAgent(a)
+  for (const a of DEFAULT_AGENT_ORDER) {
+    if (specAgents.has(a) || reportAgents.has(a)) pushAgent(a)
+  }
+  if (orderedAgents.length === 0) return null
+
+  const idTs = parseRunIdTimestamp(runId)
+  let minContentTs = Number.POSITIVE_INFINITY
+  let maxContentTs = 0
+  for (const info of specAgents.values()) {
+    minContentTs = Math.min(minContentTs, info.mtimeMs)
+    maxContentTs = Math.max(maxContentTs, info.mtimeMs)
+  }
+  for (const info of reportAgents.values()) {
+    minContentTs = Math.min(minContentTs, info.mtimeMs)
+    maxContentTs = Math.max(maxContentTs, info.mtimeMs)
+  }
+  const startedAt = idTs ?? (Number.isFinite(minContentTs) ? minContentTs : Date.now())
+
+  const launched: AgentResult[] = orderedAgents.map((agent) => {
+    const specInfo = specAgents.get(agent)
+    const repInfo = reportAgents.get(agent)
+    const reportPath = path.join(dir, agent + '-review.md')
+    if (repInfo && repInfo.size > 0) {
+      const findings = readReportFindings(reportPath)
+      if (!round && findings?.round) round = findings.round
+      return {
+        agent,
+        status: 'accepted',
+        stage: 'reportReady',
+        requested: {},
+        effective: {},
+        reportPath,
+        startedAt: specInfo?.mtimeMs ?? startedAt,
+        completedAt: repInfo.mtimeMs,
+        reportMtimeMs: repInfo.mtimeMs,
+        reportSize: repInfo.size,
+        ...(findings ? { findings } : {})
+      }
+    }
+    return {
+      agent,
+      status: 'accepted',
+      stage: 'promptDelivered',
+      requested: {},
+      effective: {},
+      reportPath,
+      startedAt: specInfo?.mtimeMs ?? startedAt
+    }
+  })
+
+  const stopInfo = readStopRequested(dir)
+  if (stopInfo) maxContentTs = Math.max(maxContentTs, stopInfo.requestedAt)
+  const readyCount = launched.filter(x => x.stage === 'reportReady').length
+  const completedAt = readyCount === launched.length
+    ? launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || undefined
+    : undefined
+  const baseTs = Math.max(startedAt, maxContentTs, completedAt || 0)
+  const revision = Math.max(1, Math.floor(baseTs) * 10 + readyCount + (stopInfo ? 1 : 0))
+
+  const run: Run = {
+    runId,
+    revision,
+    clientRequestId: 'external-' + digest(dir).slice(0, 24),
+    round: round ?? Math.max(1, fallbackRound),
+    startedAt,
+    ...(completedAt ? { completedAt } : {}),
+    ...(stopInfo ? { stopRequestedAt: stopInfo.requestedAt, stopNotifiedAgents: stopInfo.notifiedAgents } : {}),
+    project: segment(w.project),
+    workspacePath: realWorkspace,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    workspaceId: w.workspaceId,
+    hostId: w.hostId,
+    kind: w.kind,
+    branch: w.branch,
+    reportDir: dir,
+    focus,
+    maxRounds: maxRounds ?? defaultMaxRounds,
+    allowPassAtMaxRoundsWithoutMediumOrHigh,
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: [...orderedAgents],
+    actual: [],
+    failed: [],
+    reportsComplete: false,
+    launched
+  }
+  return summarize(run)
+}
+
+function inspectRunDirSortTimestamp(dir: string, runId: string): { sortTs: number; hasMeta: boolean; valid: boolean } {
+  const metaPath = path.join(dir, 'run-meta.json')
+  const metaStat = fs.lstatSync(metaPath, { throwIfNoEntry: false })
+  if (metaStat?.isFile()) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { startedAt?: unknown }
+      const ts = typeof meta?.startedAt === 'number' && Number.isFinite(meta.startedAt)
+        ? meta.startedAt
+        : parseRunIdTimestamp(runId) ?? Math.floor(metaStat.mtimeMs)
+      return { sortTs: ts, hasMeta: true, valid: true }
+    } catch {
+      return { sortTs: parseRunIdTimestamp(runId) ?? Math.floor(metaStat.mtimeMs), hasMeta: true, valid: true }
+    }
+  }
+  let entries: string[]
+  try { entries = fs.readdirSync(dir) } catch { return { sortTs: 0, hasMeta: false, valid: false } }
+  let maxMtime = 0
+  let hasReviewFile = false
+  for (const name of entries) {
+    const specMatch = name.match(/^spec-([a-z0-9-]+)\.md$/)
+    const repMatch = name.match(/^([a-z0-9-]+)-review\.md$/)
+    const agent = specMatch?.[1] || repMatch?.[1]
+    if (agent && DEFAULT_AGENT_ORDER.includes(agent as AgentId)) {
+      hasReviewFile = true
+      const st = fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })
+      if (st?.isFile()) maxMtime = Math.max(maxMtime, Math.floor(st.mtimeMs))
+    }
+  }
+  if (!hasReviewFile) return { sortTs: 0, hasMeta: false, valid: false }
+  const idTs = parseRunIdTimestamp(runId)
+  return { sortTs: idTs ?? maxMtime, hasMeta: false, valid: true }
+}
+
+function scanLatestBucketRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3): Run | null {
+  let root: string
+  try { root = rootDir(false) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+  let realWorkspace: string
+  try { realWorkspace = fs.realpathSync(w.path) } catch { return null }
+  const buckets = listCandidateBucketDirs(root, w)
+  let best: { run: Run; sortTs: number; hasMeta: boolean } | null = null
+
+  for (const bucket of buckets) {
+    let subNames: string[]
+    try { subNames = fs.readdirSync(bucket.dir) } catch { continue }
+    const candidates: Array<{ dir: string; runId: string; sortTs: number; hasMeta: boolean }> = []
+    for (const runId of subNames) {
+      if (!runId || runId.startsWith('.')) continue
+      const full = path.join(bucket.dir, runId)
+      let st: fs.Stats
+      try {
+        st = fs.lstatSync(full)
+        if (!st.isDirectory() || fs.realpathSync(full) !== full) continue
+      } catch {
+        continue
+      }
+      const info = inspectRunDirSortTimestamp(full, runId)
+      if (!info.valid) continue
+      candidates.push({ dir: full, runId, sortTs: info.sortTs, hasMeta: info.hasMeta })
+    }
+    if (candidates.length === 0) continue
+    candidates.sort((a, b) => b.sortTs - a.sortTs || b.runId.localeCompare(a.runId))
+    for (const cand of candidates) {
+      if (best && cand.sortTs < best.sortTs) break
+      let run: Run | null = null
+      if (cand.hasMeta) {
+        try {
+          const meta = readJson(path.join(cand.dir, 'run-meta.json')) as { clientRequestId?: unknown; workspacePath?: unknown }
+          if (bucket.unhashed && typeof meta?.workspacePath === 'string') {
+            try { if (fs.realpathSync(meta.workspacePath) !== realWorkspace) continue } catch { continue }
+          }
+          if (typeof meta?.clientRequestId === 'string') run = getRunStatus(meta.clientRequestId)
+        } catch {
+          run = null
+        }
+      } else {
+        run = synthesizeExternalRun(cand.dir, cand.runId, w, realWorkspace, bucket.unhashed, candidates.length, defaultMaxRounds)
+      }
+      if (!run) continue
+      const candidateSortTs = runStartTimestamp(run)
+      if (!best || candidateSortTs > best.sortTs || (candidateSortTs === best.sortTs && run.round > best.run.round)) {
+        best = { run, sortTs: candidateSortTs, hasMeta: cand.hasMeta }
+      }
+      break
+    }
+  }
+  return best?.run ?? null
+}
+
+export function clearWorkspaceRun(w: FocusedWorkspaceInfo): boolean {
+  const existing = latestWorkspaceRun(w)
+  let root: string
+  try { root = rootDir(false) } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw err
   }
+  const pointerDir = safeDir(root, '.workspaces', true)
+  const file = path.join(pointerDir, workspaceKey(w) + '.json')
+  let hadPointer = false
+  try {
+    const raw = readJson(file) as { clientRequestId?: unknown }
+    if (typeof raw?.clientRequestId === 'string') hadPointer = true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  if (!existing && !hadPointer) return false
+  const clearedAt = Math.max(Date.now(), existing ? runActivityTimestamp(existing) : 0)
+  const tmp = file + '.' + randomUUID()
+  fs.writeFileSync(tmp, JSON.stringify({ clearedAt }), { flag: 'wx', mode: 0o600 })
+  fs.renameSync(tmp, file)
+  return true
 }
 
 function normalizeLiveAgentState(raw: unknown): LiveAgentState | null {
@@ -445,17 +887,72 @@ function extractOrcaSessionArg(launchRef?: string): string | null {
   return null
 }
 
+async function listWorkspaceAgents(run: Run, invoke: Execute = execute): Promise<ListedOrcaAgent[]> {
+  if (!run.workspaceId) return []
+  const cli = resolveOrcaCliBin()
+  try {
+    const { stdout } = await invoke(
+      cli,
+      ['agent', 'list', '--worktree', toWorktreeSelector(run.workspaceId), '--environment', 'local', '--json'],
+      run.workspacePath
+    )
+    const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[] } }
+    if (parsed?.ok !== true || !Array.isArray(parsed.result?.agents)) return []
+    return parsed.result.agents
+  } catch {
+    return []
+  }
+}
+
+function findMatchingCrAgentSession(agents: ListedOrcaAgent[], item: AgentResult, run: Run): ListedOrcaAgent | null {
+  const minTs = run.startedAt ? run.startedAt - 60_000 : 0
+  const matches = agents.filter((a) => {
+    if (!a || a.agent !== item.agent) return false
+    if (a.hostId && a.hostId !== 'local') return false
+    if (typeof a.orcaSessionId !== 'string' || !a.orcaSessionId.trim()) return false
+    const title = typeof a.title === 'string' ? a.title : ''
+    const lastMsg = typeof a.lastAssistantMessage === 'string' ? a.lastAssistantMessage : ''
+    const isCrSession = CR_SESSION_TITLE_RE.test(title) || lastMsg.includes(run.runId) || lastMsg.includes(item.reportPath)
+    if (!isCrSession) return false
+    if (minTs > 0 && typeof a.updatedAt === 'number' && Number.isFinite(a.updatedAt) && a.updatedAt < minTs) return false
+    return true
+  })
+  if (matches.length === 0) return null
+  const rank = (s?: string) => {
+    const n = normalizeLiveAgentState(s)
+    if (n === 'working') return 3
+    if (n === 'waiting' || n === 'blocked') return 2
+    return 1
+  }
+  matches.sort((a, b) => rank(b.state) - rank(a.state) || (b.updatedAt || 0) - (a.updatedAt || 0))
+  return matches[0]
+}
+
 export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
   if (!run) return null
-  const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady' && extractOrcaSessionArg(x.launchRef))
+  const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady')
   if (activeItems.length === 0) return run
   const cli = resolveOrcaCliBin()
   const enriched = structuredClone(run)
+  const needsDiscovery = enriched.launched.some(x => x.status === 'accepted' && x.stage !== 'reportReady' && !extractOrcaSessionArg(x.launchRef))
+  const discoveredAgents = needsDiscovery ? await listWorkspaceAgents(enriched) : []
+
   await Promise.all(
     enriched.launched.map(async (item) => {
       if (item.status !== 'accepted' || item.stage === 'reportReady') return
       const sessionArg = extractOrcaSessionArg(item.launchRef)
-      if (!sessionArg) return
+      if (!sessionArg) {
+        const match = findMatchingCrAgentSession(discoveredAgents, item, enriched)
+        if (match?.orcaSessionId) {
+          item.launchRef = 'orca_session_id:' + match.orcaSessionId
+          const state = normalizeLiveAgentState(match.state)
+          if (state) item.liveState = state
+          if (typeof match.updatedAt === 'number' && Number.isFinite(match.updatedAt)) {
+            item.liveUpdatedAt = match.updatedAt
+          }
+        }
+        return
+      }
       try {
         const { stdout } = await exec(cli, ['agent', 'show', sessionArg, '--environment', 'local', '--json'], {
           timeout: 1500,
@@ -510,14 +1007,37 @@ function workspaceKey(w: FocusedWorkspaceInfo) {
   return digest(JSON.stringify([w.hostId, w.kind, w.workspaceId, fs.realpathSync(w.path)]))
 }
 
-export function latestWorkspaceRun(w: FocusedWorkspaceInfo): Run | null {
+export function latestWorkspaceRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3): Run | null {
+  let clearedAt = 0
+  let pointerRun: Run | null = null
   try {
-    const pointer = readJson(path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json'))
-    return getRunStatus(pointer.clientRequestId)
+    const pointer = readJson(path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json')) as {
+      clientRequestId?: unknown
+      clearedAt?: unknown
+    }
+    if (typeof pointer?.clearedAt === 'number' && Number.isFinite(pointer.clearedAt)) {
+      clearedAt = pointer.clearedAt
+    }
+    if (typeof pointer?.clientRequestId === 'string') {
+      pointerRun = getRunStatus(pointer.clientRequestId)
+    }
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
+  const bucketRun = scanLatestBucketRun(w, defaultMaxRounds)
+  const candidates = [pointerRun, bucketRun].filter((r): r is Run => !!r)
+  const visible = clearedAt > 0
+    ? candidates.filter(r => runActivityTimestamp(r) > clearedAt)
+    : candidates
+  if (visible.length === 0) return null
+  if (visible.length === 1) return visible[0]
+  if (visible[0].reportDir === visible[1].reportDir) return visible[0]
+  visible.sort((a, b) =>
+    runStartTimestamp(b) - runStartTimestamp(a) ||
+    b.round - a.round ||
+    runActivityTimestamp(b) - runActivityTimestamp(a)
+  )
+  return visible[0]
 }
 
 function requestKey(id: string) {
@@ -627,6 +1147,19 @@ export function getRunStatus(clientRequestId: string): Run | null {
         }
       }
     }
+    const stopInfo = readStopRequested(dir)
+    if (stopInfo) {
+      if (current.stopRequestedAt !== stopInfo.requestedAt) {
+        current.stopRequestedAt = stopInfo.requestedAt
+        changed = true
+      }
+      const prevNotified = JSON.stringify(current.stopNotifiedAgents || [])
+      const nextNotified = JSON.stringify(stopInfo.notifiedAgents)
+      if (prevNotified !== nextNotified) {
+        current.stopNotifiedAgents = stopInfo.notifiedAgents
+        changed = true
+      }
+    }
     const allTerminal = current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
     if (allTerminal && !current.completedAt) {
       const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0)
@@ -642,6 +1175,205 @@ export function getRunStatus(clientRequestId: string): Run | null {
     }
     return current
   } finally { fs.closeSync(fd); fs.unlinkSync(lock) }
+}
+
+export function buildStopReviewPrompt(item: AgentResult, run: Run, uiLocale: SupportedUiLocale = 'en'): string {
+  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  if (uiLocale === 'zh') {
+    return [
+      `[ReviewDock 停止评审指令 — 第 ${round} / ${run.maxRounds} 轮]`,
+      '用户已手动停止本轮代码评审。请**立即停止**继续阅读更多文件、执行命令或扩展分析。',
+      '请到此为止，把你**目前为止已经发现的所有缺陷**立即完整列出并汇总：',
+      '- 按严重度（High / Medium / Low / Info）分组，写明每项缺陷的精确文件路径、行号、问题描述与修复建议；',
+      '- 如目前尚未发现明确缺陷，也请明确说明已检查范围及当前 0 项发现；',
+      '- 保持只读，不要修改任何项目文件。',
+      `请使用 ${reportLang} 输出，并在报告第一行附上单行机器可读汇总注释：`,
+      `<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `请立即将这份收尾报告原子发布到：${item.reportPath}（并在当前对话中也完整列出全部已发现缺陷）。`
+    ].join('\n\n')
+  }
+  return [
+    `[ReviewDock Stop Review Directive — Round ${round} / ${run.maxRounds}]`,
+    'The user has manually stopped this code review round. **Stop immediately** — do not inspect additional files, run more commands, or expand the review.',
+    'Conclude right here and immediately list **all defects found so far**:',
+    '- Group every defect by severity (High / Medium / Low / Info) with exact file paths, line numbers, root cause, and suggested fix;',
+    '- If no defects have been found so far, explicitly state what you checked and report 0 findings;',
+    '- Remain strictly read-only and do not modify any project files.',
+    `Write the report in ${reportLang} and include this single-line machine-readable summary comment on line 1:`,
+    `<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+    `Publish this final summary report immediately to: ${item.reportPath} (and also list all defects found so far in this reply).`
+  ].join('\n\n')
+}
+
+function buildStopSingleLinePrompt(item: AgentResult, run: Run, uiLocale: SupportedUiLocale = 'en'): string {
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  if (uiLocale === 'zh') {
+    return `[ReviewDock 停止评审 — 第 ${round}/${run.maxRounds} 轮] 请立即停止继续分析，到此为止，按 High/Medium/Low/Info 列出目前发现的全部缺陷（含文件路径与行号），在第一行附上 <!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> 并发布到 ${item.reportPath}`
+  }
+  return `[ReviewDock Stop Review — Round ${round}/${run.maxRounds}] Stop inspecting additional files immediately. Conclude right here, list all defects found so far grouped by High/Medium/Low/Info with file paths and line numbers, include <!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> on line 1, and write the report to ${item.reportPath}`
+}
+
+function resolveOrchestrationTarget(item: AgentResult): { target: string; isTerminal: boolean } | null {
+  if (typeof item.dispatchId === 'string' && item.dispatchId.trim()) {
+    const clean = item.dispatchId.trim().replace(/^dispatch:/, '')
+    if (/^[a-zA-Z0-9._:-]+$/.test(clean)) return { target: 'dispatch:' + clean, isTerminal: false }
+  }
+  const sessionArg = extractOrcaSessionArg(item.launchRef)
+  if (sessionArg) return { target: sessionArg, isTerminal: false }
+  if (typeof item.launchRef === 'string' && /^term_[a-zA-Z0-9._-]+$/.test(item.launchRef.trim())) {
+    return { target: item.launchRef.trim(), isTerminal: true }
+  }
+  return null
+}
+
+function assertReportDirInsideRoot(reportDir: string): string {
+  const root = rootDir(false)
+  const resolved = fs.realpathSync(reportDir)
+  if (resolved !== reportDir) throw Error('Report directory contains a symlink or is invalid')
+  const rel = path.relative(root, resolved)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw Error('Report directory lies outside reports root')
+  return resolved
+}
+
+export async function stopActiveReview(options: {
+  run: Run
+  uiLocale?: SupportedUiLocale
+  execute?: Execute
+}): Promise<CrStopReviewResult> {
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const invoke = options.execute ?? execute
+  const targetRun = structuredClone(options.run)
+  const reportDir = assertReportDirInsideRoot(targetRun.reportDir)
+  const requestedAt = Date.now()
+  const cli = resolveOrcaCliBin()
+
+  const activeItems = targetRun.launched.filter(
+    item => item.status === 'pending' || item.status === 'unknown' || (item.status === 'accepted' && item.stage !== 'reportReady')
+  )
+  const needsDiscovery = activeItems.some(item => item.agent !== 'devin' && !resolveOrchestrationTarget(item))
+  const discoveredAgents = needsDiscovery ? await listWorkspaceAgents(targetRun, invoke) : []
+
+  const notified: AgentId[] = []
+  const aborted: AgentId[] = []
+  const failed: { agent: AgentId; reason: string }[] = []
+
+  await Promise.all(
+    activeItems.map(async (item) => {
+      if (item.agent === 'devin') {
+        const controller = activeDevinControllers.get(devinControllerKey(targetRun.runId, item.agent))
+        if (controller) {
+          controller.abort()
+          aborted.push(item.agent)
+          return
+        }
+      }
+
+      if (!resolveOrchestrationTarget(item)) {
+        const match = findMatchingCrAgentSession(discoveredAgents, item, targetRun)
+        if (match?.orcaSessionId) {
+          item.launchRef = 'orca_session_id:' + match.orcaSessionId
+          const state = normalizeLiveAgentState(match.state)
+          if (state) item.liveState = state
+          if (typeof match.updatedAt === 'number' && Number.isFinite(match.updatedAt)) {
+            item.liveUpdatedAt = match.updatedAt
+          }
+        }
+      }
+
+      const resolved = resolveOrchestrationTarget(item)
+      if (!resolved) {
+        failed.push({
+          agent: item.agent,
+          reason: item.agent === 'devin'
+            ? 'Devin CLI is not running in this worker process'
+            : 'No active Orca session handle found for this reviewer'
+        })
+        return
+      }
+
+      const promptFile = path.join(reportDir, `stop-prompt-${item.agent}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
+      fs.writeFileSync(promptFile, buildStopReviewPrompt(item, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
+      const subject = `[ReviewDock] Stop Round ${targetRun.round} & list current defects`
+      const sendArgs = [
+        'orchestration', 'send',
+        '--environment', 'local',
+        '--to', resolved.target,
+        '--from', 'reviewdock',
+        '--type', 'handoff',
+        '--subject', subject,
+        '--body-file', promptFile,
+        '--json'
+      ]
+
+      let delivered = false
+      let lastReason = ''
+      try {
+        const { stdout, stderr } = await invoke(cli, sendArgs, targetRun.workspacePath)
+        let ok = true
+        try {
+          const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
+          if (parsed && typeof parsed.ok === 'boolean') {
+            ok = parsed.ok
+            if (!ok) lastReason = parsed.error?.message || 'Orchestration send rejected'
+          }
+        } catch {
+          // Non-JSON exit 0 is treated as delivered
+        }
+        delivered = ok
+      } catch (err) {
+        lastReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+      }
+
+      if (!delivered && resolved.isTerminal) {
+        try {
+          const termArgs = [
+            'terminal', 'send',
+            '--environment', 'local',
+            '--terminal', resolved.target,
+            '--text', buildStopSingleLinePrompt(item, targetRun, uiLocale),
+            '--enter',
+            '--interrupt',
+            '--json'
+          ]
+          const { stdout, stderr } = await invoke(cli, termArgs, targetRun.workspacePath)
+          let ok = true
+          try {
+            const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
+            if (parsed && typeof parsed.ok === 'boolean') {
+              ok = parsed.ok
+              if (!ok) lastReason = parsed.error?.message || 'Terminal send rejected'
+            }
+          } catch {
+            // Non-JSON exit 0 is treated as delivered
+          }
+          delivered = ok
+        } catch (err) {
+          lastReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+        }
+      }
+
+      if (delivered) notified.push(item.agent)
+      else failed.push({ agent: item.agent, reason: lastReason || 'Failed to deliver stop directive' })
+    })
+  )
+
+  const mergedNotified = Array.from(new Set([...(targetRun.stopNotifiedAgents || []), ...notified]))
+  writeStopRequested(reportDir, requestedAt, mergedNotified, aborted)
+
+  targetRun.stopRequestedAt = requestedAt
+  targetRun.stopNotifiedAgents = mergedNotified
+
+  const metaPath = path.join(reportDir, 'run-meta.json')
+  let updatedRun: Run = targetRun
+  if (fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile() && !targetRun.clientRequestId.startsWith('external-')) {
+    const refreshed = getRunStatus(targetRun.clientRequestId)
+    if (refreshed) updatedRun = refreshed
+  } else {
+    updatedRun.revision = Math.max(updatedRun.revision + 1, Math.floor(requestedAt) * 10 + 1)
+  }
+
+  return { run: updatedRun, notified, aborted, failed }
 }
 
 export function reuseRunRequest(clientRequestId: string, previous: Run) {
@@ -692,8 +1424,9 @@ export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'a
   }
 }
 
-type Execute = (bin: string, args: string[], cwd: string) => Promise<{ stdout: string; stderr: string }>
-const execute: Execute = (bin, args, cwd) => exec(bin, args, { cwd, timeout: bin === 'devin' ? 1800000 : 120000, maxBuffer: 8 * 1024 * 1024 })
+type Execute = (bin: string, args: string[], cwd: string, signal?: AbortSignal) => Promise<{ stdout: string; stderr: string }>
+const execute: Execute = (bin, args, cwd, signal) =>
+  exec(bin, args, { cwd, timeout: bin === 'devin' ? 1800000 : 120000, maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}) })
 type StartOptions = {
   workspace: FocusedWorkspaceInfo; config: CrConfig; catalog: CrCatalog; clientRequestId: string
   uiLocale?: SupportedUiLocale
@@ -713,15 +1446,21 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   if (devin) args.push('--prompt-file', spec)
   else args.push('--prompt', `${promptTitle} — Read and execute the read-only review spec file at ${spec}`, '--json')
   const bin = devin ? 'devin' : resolveOrcaCliBin()
+  const devinController = devin ? new AbortController() : undefined
+  if (devinController) activeDevinControllers.set(devinControllerKey(run.runId, item.agent), devinController)
   type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
   let stdout = '', stderr = '', failure: ProcessFailure | undefined
-  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath)) }
+  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath, devinController?.signal)) }
   catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+  finally { if (devinController) activeDevinControllers.delete(devinControllerKey(run.runId, item.agent)) }
   const code = failure ? (typeof failure.code === 'number' ? failure.code : undefined) : 0
   const evidence = path.join(run.reportDir, 'receipt-' + item.agent + '.json')
   fs.writeFileSync(evidence, JSON.stringify({ bin, args, cwd: run.workspacePath, stdout, stderr, exitCode: code, error: failure?.message }), { flag: 'wx', mode: 0o600 })
   const receipt = parseLaunchReceipt(stdout || stderr)
   if (failure) {
+    if (devinController?.signal.aborted) {
+      return { status: 'cancelled' as const, stage: 'cliExited' as const, exitCode: code, error: 'Stopped by user' }
+    }
     const timedOut = failure.killed || failure.signal || failure.code === 'ETIMEDOUT' || failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
     const knownFailure = failure.code === 'ENOENT' || devin && !timedOut && code !== undefined ||
       !timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef
@@ -769,11 +1508,11 @@ export function runMultiAgentReview(options: StartOptions): Run {
   if (new Set(selected).size !== selected.length) throw Error('Substitutes cannot duplicate another selected reviewer')
   const name = segment(w.project)
   const hash = workspaceKey(w).slice(0, 16)
-  const projectKey = name.normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 40) + '-' + hash
+  const projectKey = sanitizeProjectKey(w.project, hash)
   const scope = gitScope(valid.resolved)
   const nowDate = options.now || new Date()
   const nowMs = nowDate.getTime()
-  const previousRun = latestWorkspaceRun(w)
+  const previousRun = latestWorkspaceRun(w, config.reviewPolicy.maxRounds)
   const round = resolveNextRound(previousRun, w, nowMs, options.resetRound)
   const root = rootDir(true)
   const index = safeDir(root, '.requests', true)

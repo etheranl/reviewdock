@@ -130,6 +130,8 @@ export type CrReviewLaunchResult = {
   round: number
   startedAt?: number
   completedAt?: number
+  stopRequestedAt?: number
+  stopNotifiedAgents?: AgentId[]
   project: string
   workspacePath: string
   dispatchSettled: boolean
@@ -149,6 +151,13 @@ export type CrReviewLaunchResult = {
   failed: AgentId[]
   reportsComplete: boolean
   launched: CrReviewAgentLaunchResult[]
+}
+
+export type CrStopReviewResult = {
+  run: CrReviewLaunchResult
+  notified: AgentId[]
+  aborted: AgentId[]
+  failed: { agent: AgentId; reason: string }[]
 }
 
 export type CatalogModel = {
@@ -217,6 +226,7 @@ declare module 'orca' {
     'cr.setReviewers': { input: { expectedRevision?: number; reviewers: AgentId[] }; output: CrStateSnapshot }
     'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
     'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean }; output: CrReviewLaunchResult }
+    'cr.stopReview': { input?: { clientRequestId?: string }; output: CrStopReviewResult }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }

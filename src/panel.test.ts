@@ -74,9 +74,11 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('cr.setReviewers'))
   assert.ok(html.includes('cr.toggleReviewer'))
   assert.ok(html.includes('cr.runReview'))
+  assert.ok(html.includes('cr.stopReview'))
   assert.ok(html.includes('data-action="reset-reviewers"'))
   assert.ok(html.includes('data-action="toggle-reviewer"'))
   assert.ok(html.includes('data-action="run-review"'))
+  assert.ok(html.includes('data-action="stop-review"'))
   assert.ok(html.includes('data-action="clear-run"'))
   assert.ok(html.includes('data-action="poll-run"'))
   assert.ok(html.includes('data-action="copy-report-dir"'))
@@ -130,8 +132,9 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
       window.orca = { plugin: { on: (name, fn) => { events[name] = fn }, request: (method, input) => {
         calls.push({method,input});
         if (method === 'cr.getState') return Promise.resolve(copy(fixture));
-        if (method === 'cr.getRunStatus' || method === 'cr.getLatestRun') return Promise.resolve(null);
-        if (method === 'cr.clearLatestRun') return Promise.resolve({ cleared: true });
+        if (method === 'cr.getLatestRun') return Promise.resolve(window.nextLatestRun ? copy(window.nextLatestRun) : null);
+        if (method === 'cr.getRunStatus') return Promise.resolve(null);
+        if (method === 'cr.clearLatestRun') { window.nextLatestRun = null; return Promise.resolve({ cleared: true }); }
         return new Promise((ok,no) => {pending[method] = {ok,no}});
       }}};
       Object.defineProperty(navigator,'clipboard',{value:{writeText: s => {window.copied = s;return Promise.resolve()}}});
@@ -171,10 +174,22 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         const run={runId:'run',revision:2,round:1,maxRounds:3,startedAt:Date.now()-12000,allowPassAtMaxRoundsWithoutMediumOrHigh:true,clientRequestId:submit.clientRequestId,project:'项目',reportDir:'/tmp/reports/demo/20261201-run',launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-12000,effective:{model:text}},{agent:'antigravity',status:'accepted',stage:'reportReady',effective:{model:'gemini-4-carbon',effort:'high'},findings:{parsed:true,verdict:'blocked',high:0,medium:2,low:3,info:0,blocking:2,total:5}}]};
         events['cr.runChanged'](run); pending['cr.runReview'].ok({...run,revision:1,launched:[]});await tick();
         check(!act('command-syntax') && !act('copy-cr-cmd'), '移除聊天指令与手动复制 /cr 按钮');
-        check(Boolean(q('.run-progress')) && q('.run-round-pill').textContent.includes('1 / 3') && Boolean(q('.live-pulse-dot')) && Boolean(act('poll-run')),'展示评审轮次与实时进度');
+        check(Boolean(q('.run-progress')) && q('.run-round-pill').textContent.includes('1 / 3') && Boolean(q('.live-pulse-dot')) && Boolean(act('poll-run')) && Boolean(act('stop-review')),'展示评审轮次、实时进度与停止按钮');
+        // Click Stop while active -> invokes cr.stopReview and switches verdict badge to Stopping…
+        act('stop-review').click();await tick();
+        check(latest('cr.stopReview').input.clientRequestId===submit.clientRequestId,'点击停止发送当前运行 ID');
+        const stoppedRun={...run,revision:2,stopRequestedAt:Date.now(),stopNotifiedAgents:['codex']};
+        pending['cr.stopReview'].ok({run:stoppedRun,notified:['codex'],aborted:[],failed:[]});await tick();
+        check(q('.run-verdict-badge.is-warn').textContent==='Stopping…','停止后展示收尾汇总状态');
         // Same-revision liveState update from working -> done shows Finalizing without needing a revision bump
-        events['cr.runChanged']({...run,launched:[{...run.launched[0],liveState:'done',liveUpdatedAt:Date.now()},run.launched[1]]});
+        events['cr.runChanged']({...stoppedRun,launched:[{...run.launched[0],liveState:'done',liveUpdatedAt:Date.now()},run.launched[1]]});
         check(q('[data-progress-agent="codex"]').textContent.includes('Finalizing'),'同版本实时状态更新为整理报告');
+        // Poll picks up a brand-new external Round 2 run with a different runId & clientRequestId!
+        window.nextLatestRun={...run,runId:'run-round-2',clientRequestId:'external-round2-abcdef1234',revision:1796094200000,round:2,maxRounds:5,stopRequestedAt:undefined,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:4,medium:3,low:0,info:0,blocking:7,total:7}},{agent:'antigravity',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-5000,effective:{model:'gemini-4-carbon'}}]};
+        act('poll-run').click();await tick();
+        check(q('.run-round-pill').textContent.includes('2 / 5') && q('[data-progress-agent="codex"]').textContent.includes('4H'),'自动同步第 2 轮外部 /cr 评审进度');
+        // Restore original Round 1 run for subsequent tests below
+        window.nextLatestRun=run; act('poll-run').click();await tick(); window.nextLatestRun=null;
         const panel=q('.disclosure-panel');check(panel.inert,'折叠 inert');
         const hidden=panel.querySelector('button');hidden.focus();check(document.activeElement!==hidden,'隐藏控件焦点');
         act('toggle-other').click();check(!panel.inert,'展开');act('toggle-other').click();

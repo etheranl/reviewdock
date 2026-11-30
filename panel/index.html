@@ -666,6 +666,45 @@
         flex-shrink: 0;
       }
 
+      .launch-stop-btn {
+        flex: 0 0 auto;
+        height: 32px;
+        padding: 0 11px;
+        border-radius: var(--radius-control);
+        border: 1px solid color-mix(in srgb, var(--status-err) 30%, transparent);
+        background: color-mix(in srgb, var(--status-err) 11%, transparent);
+        color: var(--status-err);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          transform 130ms var(--ease-out),
+          background-color 150ms ease,
+          border-color 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .launch-stop-btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      .launch-stop-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .launch-stop-btn svg {
+        width: 10px;
+        height: 10px;
+        flex-shrink: 0;
+      }
+
       .launch-receipt {
         display: flex;
         align-items: center;
@@ -2017,6 +2056,11 @@
           opacity: 0.92;
         }
 
+        .launch-stop-btn:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--status-err) 18%, transparent);
+          border-color: color-mix(in srgb, var(--status-err) 46%, transparent);
+        }
+
         .reviewer-chip:hover:not(:disabled) {
           background: var(--surface-control-hover);
           border-color: var(--hairline-strong);
@@ -2054,6 +2098,7 @@
         .switch-btn,
         .stepper-btn,
         .launch-primary-btn,
+        .launch-stop-btn,
         .reviewer-chip,
         .reset-reviewers-btn,
         .run-head-btn,
@@ -2237,7 +2282,13 @@
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}L',
             pollRunTip: 'Refresh live review progress', clearRunTip: 'Clear progress & reset to Round 1',
             copyPath: 'Copy', toastPathCopied: 'Copied report directory path',
-            toastRunCleared: 'Progress cleared — next review starts at Round 1'
+            toastRunCleared: 'Progress cleared — next review starts at Round 1',
+            stopReview: 'Stop', stopping: 'Stopping…',
+            stopReviewTip: 'Tell all active agents to stop here and list all defects found so far',
+            vStopping: 'Stopping…',
+            toastStopped: 'Told {agents} to stop and list current defects',
+            toastStoppedFallback: 'Marked review stopped — waiting for agents to finish',
+            toastStopFailed: 'Stop failed: {err}'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -2281,7 +2332,13 @@
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
             pollRunTip: '立即刷新评审进度', clearRunTip: '清除进度并重置为第 1 轮',
             copyPath: '复制', toastPathCopied: '已复制报告目录路径',
-            toastRunCleared: '已重置进度，下次评审将从第 1 轮开始'
+            toastRunCleared: '已重置进度，下次评审将从第 1 轮开始',
+            stopReview: '停止', stopping: '正在停止…',
+            stopReviewTip: '通知所有运行中的代理到此为止，立即列出目前发现的全部缺陷',
+            vStopping: '收尾汇总中',
+            toastStopped: '已通知 {agents} 到此为止并列出当前缺陷',
+            toastStoppedFallback: '已标记停止，等待代理汇总当前结果',
+            toastStopFailed: '停止失败：{err}'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -2325,7 +2382,13 @@
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
             pollRunTip: '立即重新整理評審進度', clearRunTip: '清除進度並重設為第 1 輪',
             copyPath: '複製', toastPathCopied: '已複製報告目錄路徑',
-            toastRunCleared: '已重設進度，下次評審將從第 1 輪開始'
+            toastRunCleared: '已重設進度，下次評審將從第 1 輪開始',
+            stopReview: '停止', stopping: '正在停止…',
+            stopReviewTip: '通知所有執行中的代理到此為止，立即列出目前發現的全部缺陷',
+            vStopping: '收尾彙整中',
+            toastStopped: '已通知 {agents} 到此為止並列出目前缺陷',
+            toastStoppedFallback: '已標記停止，等待代理彙整目前結果',
+            toastStopFailed: '停止失敗：{err}'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -2369,7 +2432,13 @@
             sevHigh: '高 {n}', sevMed: '中 {n}', sevLow: '低 {n}',
             pollRunTip: '進捗を今すぐ更新', clearRunTip: '進捗を閉じて第 1 回へリセット',
             copyPath: 'コピー', toastPathCopied: 'レポート出力先をコピーしました',
-            toastRunCleared: '進捗をリセットしました（次回は第 1 回から開始）'
+            toastRunCleared: '進捗をリセットしました（次回は第 1 回から開始）',
+            stopReview: '停止', stopping: '停止中…',
+            stopReviewTip: '実行中の全エージェントに終了を伝え、現時点の指摘をすべて一覧化',
+            vStopping: '終了集計中',
+            toastStopped: '{agents} に停止と現時点の指摘一覧出力を指示しました',
+            toastStoppedFallback: '停止をマークしました — エージェントの出力を待機中',
+            toastStopFailed: '停止に失敗：{err}'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -2413,7 +2482,13 @@
             sevHigh: '고 {n}', sevMed: '중 {n}', sevLow: '저 {n}',
             pollRunTip: '지금 진행 상황 새로고침', clearRunTip: '진행 닫기 및 1라운드로 초기화',
             copyPath: '복사', toastPathCopied: '리포트 경로가 복사되었습니다',
-            toastRunCleared: '진행을 초기화했습니다 — 다음 리뷰는 1라운드부터 시작'
+            toastRunCleared: '진행을 초기화했습니다 — 다음 리뷰는 1라운드부터 시작',
+            stopReview: '중지', stopping: '중지 중…',
+            stopReviewTip: '실행 중인 모든 에이전트에 여기서 중지하고 현재까지 발견한 결함을 모두 나열하도록 지시',
+            vStopping: '마무리 중',
+            toastStopped: '{agents}에 중지 및 현재 결함 요약을 지시했습니다',
+            toastStoppedFallback: '중지 표시됨 — 에이전트 마무리 대기 중',
+            toastStopFailed: '중지 실패: {err}'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2457,7 +2532,13 @@
             sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Actualizar progreso ahora', clearRunTip: 'Cerrar progreso y reiniciar a Ronda 1',
             copyPath: 'Copiar', toastPathCopied: 'Ruta de informes copiada',
-            toastRunCleared: 'Progreso borrado — la próxima revisión inicia en Ronda 1'
+            toastRunCleared: 'Progreso borrado — la próxima revisión inicia en Ronda 1',
+            stopReview: 'Detener', stopping: 'Deteniendo…',
+            stopReviewTip: 'Indicar a todos los agentes activos que paren aquí y listen todos los defectos hallados',
+            vStopping: 'Finalizando…',
+            toastStopped: 'Se indicó a {agents} detenerse y listar los defectos actuales',
+            toastStoppedFallback: 'Revisión marcada como detenida — esperando resumen',
+            toastStopFailed: 'Error al detener: {err}'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -2501,7 +2582,13 @@
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Actualiser la progression', clearRunTip: 'Effacer et réinitialiser au Tour 1',
             copyPath: 'Copier', toastPathCopied: 'Chemin des rapports copié',
-            toastRunCleared: 'Progression effacée — prochain lancement au Tour 1'
+            toastRunCleared: 'Progression effacée — prochain lancement au Tour 1',
+            stopReview: 'Arrêter', stopping: 'Arrêt…',
+            stopReviewTip: 'Demander aux agents actifs de s’arrêter ici et de lister tous les défauts trouvés',
+            vStopping: 'Synthèse…',
+            toastStopped: '{agents} invités à s’arrêter et lister les défauts actuels',
+            toastStoppedFallback: 'Revue marquée arrêtée — en attente des agents',
+            toastStopFailed: 'Échec de l’arrêt : {err}'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2545,7 +2632,13 @@
             sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Atualizar progresso agora', clearRunTip: 'Limpar progresso e reiniciar na Rodada 1',
             copyPath: 'Copiar', toastPathCopied: 'Caminho dos relatórios copiado',
-            toastRunCleared: 'Progresso limpo — próxima revisão começa na Rodada 1'
+            toastRunCleared: 'Progresso limpo — próxima revisão começa na Rodada 1',
+            stopReview: 'Parar', stopping: 'Parando…',
+            stopReviewTip: 'Pedir aos agentes ativos que parem aqui e listem todos os defeitos encontrados até agora',
+            vStopping: 'Finalizando…',
+            toastStopped: '{agents} notificados para parar e listar os defeitos atuais',
+            toastStoppedFallback: 'Revisão marcada como parada — aguardando resumo',
+            toastStopFailed: 'Falha ao parar: {err}'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -2589,7 +2682,13 @@
             sevHigh: '{n}В', sevMed: '{n}С', sevLow: '{n}Н',
             pollRunTip: 'Обновить прогресс сейчас', clearRunTip: 'Скрыть прогресс и сбросить к раунду 1',
             copyPath: 'Копировать', toastPathCopied: 'Путь к отчётам скопирован',
-            toastRunCleared: 'Прогресс сброшен — следующий запуск начнётся с раунда 1'
+            toastRunCleared: 'Прогресс сброшен — следующий запуск начнётся с раунда 1',
+            stopReview: 'Стоп', stopping: 'Остановка…',
+            stopReviewTip: 'Попросить активных агентов остановиться и перечислить все найденные к этому моменту дефекты',
+            vStopping: 'Итоги…',
+            toastStopped: 'Агентам ({agents}) отправлена команда остановиться и перечислить дефекты',
+            toastStoppedFallback: 'Ревью отмечено остановленным — ждём итогов агентов',
+            toastStopFailed: 'Ошибка остановки: {err}'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -2633,7 +2732,13 @@
             sevHigh: '{n}Y', sevMed: '{n}O', sevLow: '{n}D',
             pollRunTip: 'Canlı ilerlemeyi şimdi yenile', clearRunTip: 'İlerlemeyi temizle ve 1. Tura sıfırla',
             copyPath: 'Kopyala', toastPathCopied: 'Rapor dizini kopyalandı',
-            toastRunCleared: 'İlerleme temizlendi — sonraki inceleme 1. Turdan başlar'
+            toastRunCleared: 'İlerleme temizlendi — sonraki inceleme 1. Turdan başlar',
+            stopReview: 'Durdur', stopping: 'Durduruluyor…',
+            stopReviewTip: 'Aktif tüm ajanlara burada durmalarını ve şu ana kadar bulunan tüm kusurları listelemelerini söyle',
+            vStopping: 'Özetleniyor…',
+            toastStopped: '{agents} durduruldu ve mevcut kusurları listelemesi istendi',
+            toastStoppedFallback: 'İnceleme durduruldu olarak işaretlendi — özet bekleniyor',
+            toastStopFailed: 'Durdurulamadı: {err}'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -2677,7 +2782,13 @@
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}N',
             pollRunTip: 'Fortschritt jetzt aktualisieren', clearRunTip: 'Fortschritt ausblenden & auf Runde 1 setzen',
             copyPath: 'Kopieren', toastPathCopied: 'Berichtspfad kopiert',
-            toastRunCleared: 'Fortschritt zurückgesetzt — nächster Lauf startet in Runde 1'
+            toastRunCleared: 'Fortschritt zurückgesetzt — nächster Lauf startet in Runde 1',
+            stopReview: 'Stoppen', stopping: 'Wird gestoppt…',
+            stopReviewTip: 'Alle aktiven Agenten anweisen, hier zu stoppen und alle bisher gefundenen Mängel aufzulisten',
+            vStopping: 'Abschluss…',
+            toastStopped: '{agents} angewiesen zu stoppen und bisherige Mängel aufzulisten',
+            toastStoppedFallback: 'Review als gestoppt markiert — warte auf Zusammenfassung',
+            toastStopFailed: 'Stoppen fehlgeschlagen: {err}'
           }
         }
 
@@ -2850,11 +2961,15 @@
           '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
           '<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3.5H10"/></svg>'
 
+        var STOP_XS_ICON =
+          '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.6"/></svg>'
+
         var state = {
           snapshot: null,
           otherOpen: false,
           refreshing: false,
           launching: false,
+          stopping: false,
           reviewFocus: '',
           lastLaunch: null
         }
@@ -3720,8 +3835,14 @@
           var needsNextRound = false
 
           if (activeCount > 0) {
-            verdictLabel = T('vReviewing', { done: doneCount, total: launched.length })
-            verdictClass = 'is-running'
+            if (lr.stopRequestedAt) {
+              verdictLabel = T('vStopping')
+              verdictClass = 'is-warn'
+              barClass = 'is-warn'
+            } else {
+              verdictLabel = T('vReviewing', { done: doneCount, total: launched.length })
+              verdictClass = 'is-running'
+            }
           } else if (failedCount > 0 || doneCount < launched.length) {
             verdictLabel = T('vIncomplete')
             verdictClass = 'is-blocked'
@@ -3986,7 +4107,22 @@
               : runOverview && runOverview.needsNextRound
                 ? T('startRound', { r: runOverview.round + 1, n: reviewers.length })
                 : T('startReview', { n: reviewers.length })
-          var launchDisabled = state.launching || pendingWrites || restoringRun || (reviewers.length === 0 && !requestUncertain)
+          var launchDisabled = state.launching || state.stopping || pendingWrites || restoringRun || (reviewers.length === 0 && !requestUncertain)
+          var stopBtnHtml =
+            requestUncertain && state.lastLaunch
+              ? '<button type="button" class="launch-stop-btn" data-action="stop-review"' +
+                (state.stopping || state.launching ? ' disabled' : '') +
+                ' title="' +
+                esc(T('stopReviewTip')) +
+                '" aria-label="' +
+                esc(T('stopReviewTip')) +
+                '">' +
+                STOP_XS_ICON +
+                '<span>' +
+                esc(state.stopping ? T('stopping') : T('stopReview')) +
+                '</span>' +
+                '</button>'
+              : ''
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
@@ -4049,6 +4185,7 @@
             esc(launchBtnLabel) +
             '</span>' +
             '</button>' +
+            stopBtnHtml +
             '</div>' +
             receiptHtml +
             '</div>' +
@@ -4259,12 +4396,19 @@
         var restoringRun = true
         var suppressNextClick = false
         var pollTimer = null
+        var pollMode = null
         var elapsedTimer = null
         var pollInFlight = false
 
         function runLiveSignature(run) {
           if (!run || !Array.isArray(run.launched)) return ''
-          return run.launched
+          var head = [
+            run.runId || '',
+            run.round || 1,
+            run.stopRequestedAt || 0,
+            Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : ''
+          ].join('#')
+          var rows = run.launched
             .map(function (x) {
               var f = x.findings
               return [
@@ -4273,14 +4417,17 @@
                 x.stage,
                 x.liveState || '',
                 x.liveUpdatedAt || 0,
+                x.reportMtimeMs || 0,
                 f && f.parsed ? [f.verdict, f.high, f.medium, f.low, f.info].join(',') : ''
               ].join(':')
             })
             .join('|')
+          return head + '||' + rows
         }
 
         function stopProgressTimers() {
           if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+          pollMode = null
           if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
         }
 
@@ -4295,14 +4442,24 @@
           }
         }
 
-        function pollActiveRun() {
-          if (pollInFlight || !requestId || !requestUncertain || state.launching || drag || !window.orca || !window.orca.plugin) return
+        function pollLatestRun() {
+          if (pollInFlight || state.launching || state.stopping || restoringRun || drag || !window.orca || !window.orca.plugin) return
           if (document.visibilityState !== 'visible') return
           pollInFlight = true
           window.orca.plugin
-            .request('cr.getRunStatus', { clientRequestId: requestId })
-            .then(function (res) {
-              if (res) receiveRun(res)
+            .request('cr.getLatestRun')
+            .then(function (latest) {
+              if (latest) {
+                receiveRun(latest, true)
+                return
+              }
+              if (requestUncertain && requestId) {
+                return window.orca.plugin
+                  .request('cr.getRunStatus', { clientRequestId: requestId })
+                  .then(function (res) {
+                    if (res) receiveRun(res, false)
+                  })
+              }
             })
             .catch(function () {})
             .finally(function () {
@@ -4311,16 +4468,30 @@
         }
 
         function syncProgressTimers() {
-          var active = Boolean(state.lastLaunch && requestId && requestUncertain && !state.launching && document.visibilityState === 'visible')
-          if (!active) {
+          var visible = Boolean(state.snapshot && !state.launching && document.visibilityState === 'visible')
+          if (!visible) {
             stopProgressTimers()
             return
           }
-          if (!pollTimer) pollTimer = setInterval(pollActiveRun, 3000)
-          if (!elapsedTimer) elapsedTimer = setInterval(tickElapsedNodes, 1000)
+          var active = Boolean(state.lastLaunch && requestId && requestUncertain)
+          var desiredMode = active ? 'active' : 'idle'
+          if (pollMode !== desiredMode) {
+            if (pollTimer) clearInterval(pollTimer)
+            pollMode = desiredMode
+            pollTimer = setInterval(pollLatestRun, active ? 3000 : 6000)
+          }
+          if (active) {
+            if (!elapsedTimer) elapsedTimer = setInterval(tickElapsedNodes, 1000)
+          } else if (elapsedTimer) {
+            clearInterval(elapsedTimer)
+            elapsedTimer = null
+          }
         }
 
-        document.addEventListener('visibilitychange', syncProgressTimers)
+        document.addEventListener('visibilitychange', function () {
+          syncProgressTimers()
+          if (document.visibilityState === 'visible') pollLatestRun()
+        })
 
         function prefersReducedMotion() {
           return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -4822,8 +4993,13 @@
             })
         }
 
-        function receiveRun(run) {
-          if (!run || run.clientRequestId !== requestId) return
+        function receiveRun(run, allowNewRun) {
+          if (!run) return
+          if (!allowNewRun && run.clientRequestId !== requestId) return
+          if (allowNewRun && run.clientRequestId && run.clientRequestId !== requestId) {
+            requestId = run.clientRequestId
+            reuseRequestId = false
+          }
           if (state.lastLaunch && state.lastLaunch.runId === run.runId) {
             if (run.revision < state.lastLaunch.revision) return
             if (run.revision === state.lastLaunch.revision && runLiveSignature(run) === runLiveSignature(state.lastLaunch)) return
@@ -4845,13 +5021,16 @@
             render()
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
               { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: snap.revision, focus: state.reviewFocus.trim() })
-            if (result) { requestId = result.clientRequestId; receiveRun(result) }
+            if (!result && queryOnly) {
+              result = await window.orca.plugin.request('cr.getLatestRun')
+            }
+            if (result) { requestId = result.clientRequestId; receiveRun(result, true) }
             else { requestUncertain = false; reuseRequestId = true; showToast(T('toastNoStatusRetry'), true) }
           } catch (err) {
             requestUncertain = true
             try {
               var prior = await window.orca.plugin.request('cr.getRunStatus', { clientRequestId: requestId })
-              if (prior) { requestId = prior.clientRequestId; receiveRun(prior) }
+              if (prior) { requestId = prior.clientRequestId; receiveRun(prior, true) }
               else if (!queryOnly && err && err.code === 'action_failed') {
                 requestUncertain = false
                 applySnapshot(await window.orca.plugin.request('cr.getState'))
@@ -4915,7 +5094,7 @@
           }
 
           if (action === 'run-review') {
-            if (pendingWrites || restoringRun || state.launching) return
+            if (pendingWrites || restoringRun || state.launching || state.stopping) return
             if (!requestUncertain && getSelectedReviewers(snap.config).length === 0) {
               showToast(T('selectReviewerHint'), false)
               return
@@ -4924,18 +5103,44 @@
             return
           }
 
+          if (action === 'stop-review') {
+            if (state.stopping || state.launching || !state.lastLaunch) return
+            state.stopping = true
+            render()
+            window.orca.plugin
+              .request('cr.stopReview', requestId ? { clientRequestId: requestId } : {})
+              .then(function (res) {
+                if (res && res.run) receiveRun(res.run, true)
+                var reached = [].concat((res && res.notified) || [], (res && res.aborted) || [])
+                if (reached.length > 0) {
+                  var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+                  var names = reached.map(function (id) { return AGENT_LABELS[id] || id }).join(sep)
+                  showToast(T('toastStopped', { agents: names }), false)
+                } else {
+                  showToast(T('toastStoppedFallback'), false)
+                }
+              })
+              .catch(function (err) {
+                showToast(T('toastStopFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+              .finally(function () {
+                state.stopping = false
+                if (!drag) render()
+              })
+            return
+          }
+
           if (action === 'poll-run') {
-            if (state.launching || !requestId) return
-            pollActiveRun()
+            if (state.launching || state.stopping) return
+            pollLatestRun()
             return
           }
 
           if (action === 'clear-run') {
-            if (state.launching) return
+            if (state.launching || state.stopping) return
             window.orca.plugin
               .request('cr.clearLatestRun')
               .then(function () {
-                stopProgressTimers()
                 state.lastLaunch = null
                 requestId = null
                 requestUncertain = false
@@ -5212,6 +5417,7 @@
             .request('cr.refreshCatalog')
             .then(function (next) {
               applySnapshot(next, T('toastRefreshed'))
+              pollLatestRun()
             })
             .catch(function (err) {
               showToast(T('toastRefreshFailed', { err: (err && err.message) || T('unknownError') }), true)
