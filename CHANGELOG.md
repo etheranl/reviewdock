@@ -2,6 +2,13 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.3] - 2026-12-01
+
+### Added
+- **Reset Selected Reviewers to Empty**:
+  - Added a one-click **Reset** button next to the `Selected (N)` header in the ReviewDock panel to clear all selected agents (`reviewers: []`) at once, and allowed deselecting down to 0 reviewers.
+  - Persists explicit `reviewers: []` across restarts and layout edits (while keeping legacy configs without a `reviewers` field backward-compatible), disables **Start Review** cleanly with guidance when 0 reviewers are selected, and updates the header summary, status bar, `/cr` skill instructions, and all 11 Orca UI locales.
+
 ## [1.0.2] - 2026-12-01
 
 ### Changed

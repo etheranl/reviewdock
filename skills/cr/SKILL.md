@@ -21,7 +21,7 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 1. Read `~/.orca/cr-models.json` (if missing, prompt the user to open Orca's **ReviewDock** sidebar panel or fall back to the default single reviewer `codex`).
    - **Fail closed on corrupted config**: If the JSON file is malformed or unreadable, stop dispatching, preserve the original file untouched, and ask the user to fix it before retrying.
 2. Read:
-   - `reviewers: AgentId[]` — selected reviewer lineup (1 to N agents);
+   - `reviewers: AgentId[]` — selected reviewer lineup (`0` to `N` agents; if `reviewers` is empty `[]` and the user did not explicitly name reviewers via `/cr <agent>`, stop and ask the user to select at least 1 reviewer in **ReviewDock** or specify reviewers explicitly instead of silently falling back to `codex`);
    - `agents[id]` — per-agent `model`, `effort`, and `speed` / `serviceTier` / `fast`;
    - `reviewPolicy.maxRounds` — maximum back-and-forth review rounds per task (`1–20`, default `3`);
    - `reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh`:

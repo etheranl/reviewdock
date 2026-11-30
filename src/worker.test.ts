@@ -90,7 +90,7 @@ test('reads/writes config, switches presets, persists per-agent speed options, a
     const finalRounds = await worker.request('cr.setReviewPolicy', { maxRounds: 4 })
     assert.equal(finalRounds.config.reviewPolicy.maxRounds, 4)
 
-    // Multi-select reviewers: add antigravity & devin, prevent removing sole reviewer, keep order synced with layout
+    // Multi-select reviewers: add antigravity & devin, allow toggling down to 0 or resetting to empty, keep order synced with layout
     const rev2 = await worker.request('cr.toggleReviewer', { agent: 'antigravity' })
     assert.deepEqual(rev2.config.reviewers, ['codex', 'antigravity'])
     const rev3 = await worker.request('cr.toggleReviewer', { agent: 'devin' })
@@ -98,11 +98,31 @@ test('reads/writes config, switches presets, persists per-agent speed options, a
     const revDropCodex = await worker.request('cr.toggleReviewer', { agent: 'codex' })
     assert.deepEqual(revDropCodex.config.reviewers, ['devin', 'antigravity'])
     assert.equal(revDropCodex.config.defaultAgent, 'devin')
+
+    // Reset selected reviewers to empty ([]) and verify persistence across reload & layout edits
+    const revReset = await worker.request('cr.setReviewers', { reviewers: [] })
+    assert.deepEqual(revReset.config.reviewers, [])
+    assert.deepEqual(JSON.parse(fs.readFileSync(tmpCfg, 'utf8')).reviewers, [])
+    const reloadedEmpty = await worker.request('cr.getState')
+    assert.deepEqual(reloadedEmpty.config.reviewers, [])
+
+    // Reordering layout while 0 reviewers are selected must preserve empty reviewers
+    const reorderedWhileEmpty = await worker.request('cr.setAgentLayout', {
+      agent: 'claude', group: 'primary', before: null, expectedRevision: reloadedEmpty.revision
+    })
+    assert.deepEqual(reorderedWhileEmpty.config.reviewers, [])
+
+    // Adding a reviewer from empty selects ONLY that reviewer (does not re-inject defaultAgent)
+    const revFromEmpty = await worker.request('cr.toggleReviewer', { agent: 'antigravity' })
+    assert.deepEqual(revFromEmpty.config.reviewers, ['antigravity'])
+    assert.equal(revFromEmpty.config.defaultAgent, 'antigravity')
+
+    // Toggling off the sole remaining reviewer reaches [] cleanly
+    const revToggleToEmpty = await worker.request('cr.toggleReviewer', { agent: 'antigravity' })
+    assert.deepEqual(revToggleToEmpty.config.reviewers, [])
+
     const revSingle = await worker.request('cr.setReviewers', { reviewers: ['codex'] })
     assert.deepEqual(revSingle.config.reviewers, ['codex'])
-    // Toggling off the sole reviewer keeps it selected
-    const revStillOne = await worker.request('cr.toggleReviewer', { agent: 'codex' })
-    assert.deepEqual(revStillOne.config.reviewers, ['codex'])
 
     // Verify layout, reviewers, and reviewPolicy persisted cleanly to disk
     const persisted = JSON.parse(fs.readFileSync(tmpCfg, 'utf8'))

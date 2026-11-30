@@ -191,6 +191,11 @@
         flex-shrink: 0;
       }
 
+      .active-dot.is-idle {
+        background: var(--muted-fg);
+        opacity: 0.45;
+      }
+
       .active-summary-text {
         min-width: 0;
         overflow: hidden;
@@ -440,6 +445,21 @@
         gap: 8px;
       }
 
+      .selected-section {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .selected-bar-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
+      }
+
       .selected-bar {
         display: flex;
         align-items: center;
@@ -453,8 +473,53 @@
         font-weight: 500;
         color: var(--muted-fg);
         white-space: nowrap;
-        margin-right: 2px;
         font-variant-numeric: tabular-nums;
+      }
+
+      .reset-reviewers-btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted-fg);
+        font-size: 10.5px;
+        font-weight: 500;
+        line-height: 1.25;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          border-color 150ms ease,
+          color 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .reset-reviewers-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .reset-reviewers-btn:disabled {
+        opacity: 0.36;
+        cursor: default;
+      }
+
+      .reset-btn-icon {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+      }
+
+      .selected-empty-hint {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        opacity: 0.82;
+        padding: 2px 0;
       }
 
       .reviewer-chip {
@@ -1633,6 +1698,12 @@
           border-color: var(--hairline-strong);
         }
 
+        .reset-reviewers-btn:hover:not(:disabled) {
+          color: var(--fg);
+          background: var(--surface-control);
+          border-color: var(--hairline);
+        }
+
         .default-pill.is-active:hover:not(:disabled) {
           opacity: 0.86;
         }
@@ -1654,6 +1725,7 @@
         .launch-primary-btn,
         .launch-secondary-btn,
         .reviewer-chip,
+        .reset-reviewers-btn,
         .disclosure-trigger {
           transition-property: opacity, background-color, color, border-color;
           transition-duration: 140ms;
@@ -1820,7 +1892,10 @@
             toastStatusUnconfirmed: 'Launch status unconfirmed — click Check Status',
             toastNoStatusRetry: 'No active run found — click again to retry safely',
             toastLoadFailed: 'Failed to load ReviewDock config', toastNoBridge: 'Orca plugin bridge not detected',
-            unknownError: 'Unknown error', retryRefresh: 'Click refresh at the top right to retry'
+            unknownError: 'Unknown error', retryRefresh: 'Click refresh at the top right to retry',
+            resetReviewers: 'Reset', resetReviewersTip: 'Clear all selected reviewers', headerNone: 'No reviewer selected',
+            noneSelected: 'No reviewers selected — add agents below', selectReviewerHint: 'Select at least 1 reviewer first',
+            toastReset: 'Cleared selected reviewers'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -1853,7 +1928,10 @@
             toastStatusUnconfirmed: '启动状态暂未确认，可点「查看进度」核对',
             toastNoStatusRetry: '暂未查到刚才的进度，再点一次会安全重试（不会重复发起）',
             toastLoadFailed: '读取 CR 配置失败', toastNoBridge: '未检测到 Orca 插件通信桥',
-            unknownError: '未知错误', retryRefresh: '请点击右上角刷新重试'
+            unknownError: '未知错误', retryRefresh: '请点击右上角刷新重试',
+            resetReviewers: '重置', resetReviewersTip: '清空当前已选中的所有评审代理', headerNone: '未选中代理',
+            noneSelected: '当前未选中代理，请在下方添加', selectReviewerHint: '请先至少选择 1 个评审代理',
+            toastReset: '已重置已选评审代理'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -1886,7 +1964,10 @@
             toastStatusUnconfirmed: '啟動狀態暫未確認，可點「查看進度」核對',
             toastNoStatusRetry: '暫未查到剛才的進度，再點一次會安全重試（不會重複發起）',
             toastLoadFailed: '讀取 CR 設定失敗', toastNoBridge: '未偵測到 Orca 外掛通訊橋',
-            unknownError: '未知錯誤', retryRefresh: '請點擊右上角重新整理重試'
+            unknownError: '未知錯誤', retryRefresh: '請點擊右上角重新整理重試',
+            resetReviewers: '重設', resetReviewersTip: '清空目前已選取的所有評審代理', headerNone: '未選取代理',
+            noneSelected: '目前未選取代理，請在下方新增', selectReviewerHint: '請先至少選擇 1 個評審代理',
+            toastReset: '已重設已選評審代理'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -1919,7 +2000,10 @@
             toastStatusUnconfirmed: '起動状態が未確認です。「状況確認」を押してください',
             toastNoStatusRetry: '直前の実行が見つかりません。もう一度押すと安全に再試行します',
             toastLoadFailed: 'ReviewDock 設定の読み込みに失敗しました', toastNoBridge: 'Orca プラグインブリッジが見つかりません',
-            unknownError: '不明なエラー', retryRefresh: '右上の更新ボタンで再試行してください'
+            unknownError: '不明なエラー', retryRefresh: '右上の更新ボタンで再試行してください',
+            resetReviewers: 'リセット', resetReviewersTip: '選択中のレビュー担当をすべて解除', headerNone: '未選択',
+            noneSelected: 'レビュー担当が未選択です（下から追加）', selectReviewerHint: 'レビュー担当を 1 つ以上選択してください',
+            toastReset: '選択中のレビュー担当をリセットしました'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -1952,7 +2036,10 @@
             toastStatusUnconfirmed: '실행 상태가 미확인입니다. 상태 확인을 눌러 주세요',
             toastNoStatusRetry: '진행 중인 실행을 찾지 못했습니다. 다시 누르면 안전하게 재시도합니다',
             toastLoadFailed: 'ReviewDock 설정을 불러오지 못했습니다', toastNoBridge: 'Orca 플러그인 브리지가 감지되지 않았습니다',
-            unknownError: '알 수 없는 오류', retryRefresh: '오른쪽 상단의 새로고침을 눌러 다시 시도하세요'
+            unknownError: '알 수 없는 오류', retryRefresh: '오른쪽 상단의 새로고침을 눌러 다시 시도하세요',
+            resetReviewers: '초기화', resetReviewersTip: '선택된 리뷰어를 모두 해제', headerNone: '선택된 에이전트 없음',
+            noneSelected: '선택된 리뷰어가 없습니다 — 아래에서 추가', selectReviewerHint: '먼저 리뷰어를 1명 이상 선택하세요',
+            toastReset: '선택된 리뷰어를 초기화했습니다'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -1985,7 +2072,10 @@
             toastStatusUnconfirmed: 'Estado sin confirmar — pulsa Ver estado',
             toastNoStatusRetry: 'Sin ejecución activa — pulsa de nuevo para reintentar',
             toastLoadFailed: 'Error al cargar la configuración', toastNoBridge: 'Puente de plugin de Orca no detectado',
-            unknownError: 'Error desconocido', retryRefresh: 'Pulsa actualizar arriba a la derecha'
+            unknownError: 'Error desconocido', retryRefresh: 'Pulsa actualizar arriba a la derecha',
+            resetReviewers: 'Restablecer', resetReviewersTip: 'Limpiar todos los revisores seleccionados', headerNone: 'Sin revisor',
+            noneSelected: 'Ningún revisor seleccionado — añade abajo', selectReviewerHint: 'Selecciona al menos 1 revisor primero',
+            toastReset: 'Revisores seleccionados restablecidos'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -2018,7 +2108,10 @@
             toastStatusUnconfirmed: 'Statut non confirmé — cliquez sur Vérifier',
             toastNoStatusRetry: 'Aucune exécution active — cliquez à nouveau pour réessayer',
             toastLoadFailed: 'Impossible de charger la configuration', toastNoBridge: 'Pont de plugin Orca introuvable',
-            unknownError: 'Erreur inconnue', retryRefresh: 'Cliquez sur actualiser en haut à droite'
+            unknownError: 'Erreur inconnue', retryRefresh: 'Cliquez sur actualiser en haut à droite',
+            resetReviewers: 'Réinitialiser', resetReviewersTip: 'Effacer tous les réviseurs sélectionnés', headerNone: 'Aucun réviseur',
+            noneSelected: 'Aucun réviseur sélectionné — ajoutez ci-dessous', selectReviewerHint: 'Sélectionnez d’abord au moins 1 réviseur',
+            toastReset: 'Sélection des réviseurs réinitialisée'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2051,7 +2144,10 @@
             toastStatusUnconfirmed: 'Status não confirmado — clique em Ver status',
             toastNoStatusRetry: 'Nenhuma execução ativa — clique novamente para tentar',
             toastLoadFailed: 'Falha ao carregar configuração', toastNoBridge: 'Ponte de plugin Orca não detectada',
-            unknownError: 'Erro desconhecido', retryRefresh: 'Clique em atualizar no canto superior direito'
+            unknownError: 'Erro desconhecido', retryRefresh: 'Clique em atualizar no canto superior direito',
+            resetReviewers: 'Limpar', resetReviewersTip: 'Remover todos os revisores selecionados', headerNone: 'Nenhum revisor',
+            noneSelected: 'Nenhum revisor selecionado — adicione abaixo', selectReviewerHint: 'Selecione pelo menos 1 revisor primeiro',
+            toastReset: 'Revisores selecionados limpos'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -2084,7 +2180,10 @@
             toastStatusUnconfirmed: 'Статус не подтверждён — нажмите «Статус»',
             toastNoStatusRetry: 'Запуск не найден — нажмите снова для безопасного повтора',
             toastLoadFailed: 'Не удалось загрузить конфигурацию', toastNoBridge: 'Мост плагина Orca не обнаружен',
-            unknownError: 'Неизвестная ошибка', retryRefresh: 'Нажмите обновить в правом верхнем углу'
+            unknownError: 'Неизвестная ошибка', retryRefresh: 'Нажмите обновить в правом верхнем углу',
+            resetReviewers: 'Сбросить', resetReviewersTip: 'Снять выбор со всех ревьюеров', headerNone: 'Не выбрано',
+            noneSelected: 'Ревьюеры не выбраны — добавьте ниже', selectReviewerHint: 'Сначала выберите хотя бы 1 ревьюера',
+            toastReset: 'Выбор ревьюеров сброшен'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -2117,7 +2216,10 @@
             toastStatusUnconfirmed: 'Durum doğrulanmadı — Durumu Gör’e tıklayın',
             toastNoStatusRetry: 'Aktif çalıştırma bulunamadı — güvenle tekrar deneyin',
             toastLoadFailed: 'Yapılandırma yüklenemedi', toastNoBridge: 'Orca eklenti köprüsü algılanmadı',
-            unknownError: 'Bilinmeyen hata', retryRefresh: 'Sağ üstteki yenileme düğmesiyle tekrar deneyin'
+            unknownError: 'Bilinmeyen hata', retryRefresh: 'Sağ üstteki yenileme düğmesiyle tekrar deneyin',
+            resetReviewers: 'Sıfırla', resetReviewersTip: 'Seçili tüm inceleyicileri temizle', headerNone: 'İnceleyici yok',
+            noneSelected: 'Seçili inceleyici yok — aşağıdan ekleyin', selectReviewerHint: 'Önce en az 1 inceleyici seçin',
+            toastReset: 'Seçili inceleyiciler sıfırlandı'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -2150,7 +2252,10 @@
             toastStatusUnconfirmed: 'Startstatus unbestätigt — Status prüfen klicken',
             toastNoStatusRetry: 'Kein aktiver Lauf gefunden — erneut klicken zum sicheren Wiederholen',
             toastLoadFailed: 'Konfiguration konnte nicht geladen werden', toastNoBridge: 'Orca-Plugin-Brücke nicht erkannt',
-            unknownError: 'Unbekannter Fehler', retryRefresh: 'Oben rechts aktualisieren zum Wiederholen'
+            unknownError: 'Unbekannter Fehler', retryRefresh: 'Oben rechts aktualisieren zum Wiederholen',
+            resetReviewers: 'Zurücksetzen', resetReviewersTip: 'Alle ausgewählten Prüfer abwählen', headerNone: 'Kein Prüfer gewählt',
+            noneSelected: 'Keine Prüfer gewählt — unten hinzufügen', selectReviewerHint: 'Zuerst mindestens 1 Prüfer auswählen',
+            toastReset: 'Ausgewählte Prüfer zurückgesetzt'
           }
         }
 
@@ -2317,6 +2422,10 @@
 
         var CLOSE_XS_ICON =
           '<svg class="reviewer-chip-x" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9"/></svg>'
+
+        var RESET_XS_ICON =
+          '<svg class="reset-btn-icon" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M2.6 5.6A4.7 4.7 0 1 1 3.7 10.2"/><path d="M2.4 2.7v3h3"/></svg>'
 
         var state = {
           snapshot: null,
@@ -2509,23 +2618,36 @@
         }
 
         function getSelectedReviewers(config) {
-          var raw = Array.isArray(config.reviewers) && config.reviewers.length > 0 ? config.reviewers : [config.defaultAgent]
-          var out = []
-          var seen = {}
-          for (var i = 0; i < raw.length; i++) {
-            var id = raw[i]
-            if (AGENT_META[id] && !seen[id]) {
-              seen[id] = true
-              out.push(id)
+          if (Array.isArray(config.reviewers)) {
+            var out = []
+            var seen = {}
+            for (var i = 0; i < config.reviewers.length; i++) {
+              var id = config.reviewers[i]
+              if (AGENT_META[id] && !seen[id]) {
+                seen[id] = true
+                out.push(id)
+              }
             }
+            return out
           }
-          return out.length > 0 ? out : [config.defaultAgent]
+          return AGENT_META[config.defaultAgent] ? [config.defaultAgent] : []
         }
 
         function renderHeaderSummary(snap) {
           if (!summaryEl || !snap) return
           var config = snap.config
           var reviewers = getSelectedReviewers(config)
+
+          if (reviewers.length === 0) {
+            summaryEl.innerHTML =
+              '<span class="active-dot is-idle" aria-hidden="true"></span>' +
+              '<span class="active-summary-text" title="' +
+              esc(T('noneSelected')) +
+              '">' +
+              esc(T('headerNone')) +
+              '</span>'
+            return
+          }
 
           if (reviewers.length > 1) {
             var names = reviewers.map(function (id) {
@@ -2761,11 +2883,7 @@
           var pillInner = isSelected
             ? (selectedCount > 1 ? CHECK_ICON : '<span class="default-pill-dot" aria-hidden="true"></span>') + esc(T('pillSelected'))
             : esc(T('pillAdd'))
-          var pillTitle = isSelected
-            ? selectedCount > 1
-              ? T('pillSelected')
-              : T('toastMinOne')
-            : T('pillAdd')
+          var pillTitle = isSelected ? T('removeChipTip') : T('pillAdd')
           return (
             '<div class="card-head" data-drag-handle="true" title="' +
             esc(T('dragTitle')) +
@@ -3088,7 +3206,7 @@
         function renderReviewPolicySectionHtml(snap) {
           var rounds = getMaxReviewRounds(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
-          var canRemove = reviewers.length > 1
+          var canRemove = reviewers.length > 0
 
           var chipsHtml = reviewers
             .map(function (id) {
@@ -3097,9 +3215,9 @@
               return (
                 '<button type="button" class="reviewer-chip" data-action="toggle-reviewer" data-agent="' +
                 esc(id) +
-                '"' +
-                (canRemove ? ' title="' + esc(T('removeChipTip')) + '"' : ' disabled title="' + esc(T('toastMinOne')) + '"') +
-                '>' +
+                '" title="' +
+                esc(T('removeChipTip')) +
+                '">' +
                 '<span class="' +
                 iconCls +
                 '" aria-hidden="true">' +
@@ -3119,6 +3237,7 @@
             : requestUncertain
               ? T('checkStatus')
               : T('startReview', { n: reviewers.length })
+          var launchDisabled = state.launching || pendingWrites || restoringRun || (reviewers.length === 0 && !requestUncertain)
           var receiptHtml = ''
           if (state.lastLaunch) {
             var lr = state.lastLaunch
@@ -3153,13 +3272,31 @@
             '</div>' +
             '<div class="policy-card">' +
             '<div class="launch-block">' +
-            '<div class="selected-bar">' +
+            '<div class="selected-section">' +
+            '<div class="selected-bar-head">' +
             '<span class="selected-bar-label">' +
             esc(T('selected')) +
             ' (' +
             reviewers.length +
             ')</span>' +
-            chipsHtml +
+            '<button type="button" class="reset-reviewers-btn" data-action="reset-reviewers"' +
+            (reviewers.length === 0 ? ' disabled' : '') +
+            ' title="' +
+            esc(T('resetReviewersTip')) +
+            '" aria-label="' +
+            esc(T('resetReviewersTip')) +
+            '">' +
+            RESET_XS_ICON +
+            '<span>' +
+            esc(T('resetReviewers')) +
+            '</span>' +
+            '</button>' +
+            '</div>' +
+            '<div class="selected-bar">' +
+            (reviewers.length > 0
+              ? chipsHtml
+              : '<span class="selected-empty-hint">' + esc(T('noneSelected')) + '</span>') +
+            '</div>' +
             '</div>' +
             '<input type="text" class="focus-input" id="cr-focus-input" value="' +
             esc(state.reviewFocus) +
@@ -3172,7 +3309,8 @@
             '" />' +
             '<div class="launch-actions">' +
             '<button type="button" class="launch-primary-btn" data-action="run-review"' +
-            (state.launching || pendingWrites || restoringRun ? ' disabled' : '') +
+            (launchDisabled ? ' disabled' : '') +
+            (reviewers.length === 0 && !requestUncertain ? ' title="' + esc(T('selectReviewerHint')) + '"' : '') +
             '>' +
             PLAY_ICON +
             '<span>' +
@@ -3954,24 +4092,31 @@
             return
           }
 
+          if (action === 'reset-reviewers') {
+            if (getSelectedReviewers(snap.config).length === 0) return
+            changeConfig('cr.setReviewers', { reviewers: [] })
+              .then(function () {
+                showToast(T('toastReset'), false)
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
           if (action === 'toggle-reviewer') {
             var revAgent = target.getAttribute('data-agent')
             if (!revAgent) return
-            var currentRev = getSelectedReviewers(snap.config)
-            if (currentRev.indexOf(revAgent) >= 0 && currentRev.length <= 1) {
-              showToast(T('toastMinOne'), false)
-              return
-            }
             changeConfig('cr.toggleReviewer', { agent: revAgent })
               .then(function (next) {
                 var nextRev = getSelectedReviewers(next.config)
                 var added = nextRev.indexOf(revAgent) >= 0
                 var name = AGENT_LABELS[revAgent] || revAgent
-                applySnapshot(
-                  next,
+                showToast(
                   added
                     ? T('toastAdded', { name: name, n: nextRev.length })
-                    : T('toastRemoved', { name: name, n: nextRev.length })
+                    : T('toastRemoved', { name: name, n: nextRev.length }),
+                  false
                 )
               })
               .catch(function (err) {
@@ -3982,6 +4127,10 @@
 
           if (action === 'run-review') {
             if (pendingWrites || restoringRun || state.launching) return
+            if (!requestUncertain && getSelectedReviewers(snap.config).length === 0) {
+              showToast(T('selectReviewerHint'), false)
+              return
+            }
             submitOrCheck(snap)
             return
           }

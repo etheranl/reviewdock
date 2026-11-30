@@ -71,8 +71,10 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('data-drop-zone="secondary"'))
   assert.ok(html.includes('cr.setAgentLayout'))
   assert.ok(html.includes('cr.setReviewPolicy'))
+  assert.ok(html.includes('cr.setReviewers'))
   assert.ok(html.includes('cr.toggleReviewer'))
   assert.ok(html.includes('cr.runReview'))
+  assert.ok(html.includes('data-action="reset-reviewers"'))
   assert.ok(html.includes('data-action="toggle-reviewer"'))
   assert.ok(html.includes('data-action="run-review"'))
   assert.ok(html.includes('data-action="copy-cr-cmd"'))
@@ -194,12 +196,28 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('allow-pass').click();check(latest('cr.setReviewPolicy').input.allowPassAtMaxRoundsWithoutMediumOrHigh===false,'关闭满轮放行');
         fixture.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh=false;fixture.revision=8;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         q('[data-delta="1"]').click();check(!('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'步进保留布尔值');
+        fixture.config.reviewPolicy.maxRounds=4;fixture.revision=9;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         const vendorLabels = () => [...q('[data-action="select-devin-vendor"]').options].map(o => o.textContent);
         check(document.documentElement.lang==='en' && vendorLabels().includes('Other') && !vendorLabels().includes('其他'),'英文界面无中文其他泄露');
-        fixture.uiLocale='zh';broadcast(9);
+        // Settle the in-flight run first, then test Reset to 0 selected reviewers and re-selecting
+        events['cr.runChanged']({...run,revision:3,launched:[{agent:'codex',status:'accepted',stage:'reportReady'}]});
+        check(!act('reset-reviewers').disabled && !act('run-review').disabled && all('.reviewer-chip').length===3,'重置前有 3 个已选代理且可发起');
+        act('reset-reviewers').click();await tick();
+        const resetCall = latest('cr.setReviewers').input;
+        check(Array.isArray(resetCall.reviewers) && resetCall.reviewers.length===0 && resetCall.expectedRevision===9,'重置发送空数组');
+        fixture.config.reviewers=[];fixture.revision=10;pending['cr.setReviewers'].ok(copy(fixture));await tick();
+        check(all('.reviewer-chip').length===0 && Boolean(q('.selected-empty-hint')) && Boolean(q('.active-dot.is-idle')),'清空后展示空状态');
+        check(act('reset-reviewers').disabled && act('run-review').disabled,'空状态禁用重置与发起按钮');
+        check(q('#active-summary').textContent.includes('No reviewer selected'),'英文顶栏空状态');
+        fixture.uiLocale='zh';broadcast(11);
         check(document.documentElement.lang==='zh' && vendorLabels().includes('其他') && q('#primary-list').closest('section').querySelector('.section-label').textContent==='主力代理','跟随 Orca 中文设置');
-        fixture.uiLocale='ja';broadcast(10);
+        check(act('reset-reviewers').textContent.includes('重置') && q('#active-summary').textContent.includes('未选中代理'),'中文重置与空状态文案');
+        fixture.uiLocale='ja';broadcast(12);
         check(document.documentElement.lang==='ja' && vendorLabels().includes('その他') && q('#primary-list').closest('section').querySelector('.section-label').textContent==='主要エージェント','支持 Orca 日语对齐');
+        check(act('reset-reviewers').textContent.includes('リセット') && q('#active-summary').textContent.includes('未選択'),'日语重置与空状态文案');
+        q('.agent-card [data-action="toggle-reviewer"][data-agent="antigravity"]').click();await tick();
+        fixture.config.reviewers=['antigravity'];fixture.revision=13;pending['cr.toggleReviewer'].ok(copy(fixture));await tick();
+        check(all('.reviewer-chip').length===1 && !act('reset-reviewers').disabled && !act('run-review').disabled,'重新添加代理恢复可用');
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));

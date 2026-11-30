@@ -185,14 +185,20 @@ export function normalizeReviewers(
   agentOrder: readonly AgentId[],
   fallbackDefault: AgentId
 ): { reviewers: AgentId[]; defaultAgent: AgentId } {
-  const rawList = dedupeAgentIds(rawReviewers)
-  const selectedSet = new Set<AgentId>(rawList.length > 0 ? rawList : [fallbackDefault])
-  // Keep selected reviewers sorted according to the user's priority order
-  const ordered = agentOrder.filter((id) => selectedSet.has(id))
-  const reviewers = ordered.length > 0 ? ordered : [fallbackDefault]
+  if (Array.isArray(rawReviewers)) {
+    const rawList = dedupeAgentIds(rawReviewers)
+    const selectedSet = new Set<AgentId>(rawList)
+    // Keep selected reviewers sorted according to the user's priority order, allowing an explicit empty lineup.
+    const ordered = agentOrder.filter((id) => selectedSet.has(id))
+    return {
+      reviewers: ordered,
+      defaultAgent: ordered[0] ?? fallbackDefault
+    }
+  }
+  const ordered = agentOrder.includes(fallbackDefault) ? [fallbackDefault] : [DEFAULT_AGENT_ORDER[0]]
   return {
-    reviewers,
-    defaultAgent: reviewers[0]
+    reviewers: ordered,
+    defaultAgent: ordered[0]
   }
 }
 
@@ -401,6 +407,8 @@ export function formatAgentSummary(choice: AgentModelChoice): string {
 const TOOLTIP_I18N: Record<
   SupportedUiLocale,
   {
+    none: string
+    noneShort: string
     joint: (n: number, list: string) => string
     single: (agent: string) => string
     otherVendor: string
@@ -409,6 +417,8 @@ const TOOLTIP_I18N: Record<
   }
 > = {
   en: {
+    none: 'No reviewers selected',
+    noneShort: 'None',
     joint: (n, list) => `Joint reviewers (${n}): ${list}`,
     single: (a) => `Default reviewer: ${a}`,
     otherVendor: 'Other',
@@ -416,6 +426,8 @@ const TOOLTIP_I18N: Record<
     hint: 'Click to toggle the ReviewDock sidebar panel'
   },
   zh: {
+    none: '当前未选中任何评审代理',
+    noneShort: '未选',
     joint: (n, list) => `联合评审代理（${n}）：${list}`,
     single: (a) => `默认评审代理：${a}`,
     otherVendor: '其他',
@@ -423,6 +435,8 @@ const TOOLTIP_I18N: Record<
     hint: '点击打开或关闭右侧 ReviewDock 面板'
   },
   'zh-Hant': {
+    none: '目前未選取任何評審代理',
+    noneShort: '未選',
     joint: (n, list) => `聯合評審代理（${n}）：${list}`,
     single: (a) => `預設評審代理：${a}`,
     otherVendor: '其他',
@@ -430,6 +444,8 @@ const TOOLTIP_I18N: Record<
     hint: '點擊開啟或關閉右側 ReviewDock 面板'
   },
   ja: {
+    none: 'レビュー担当が選択されていません',
+    noneShort: '未選択',
     joint: (n, list) => `合同レビュー担当 (${n}): ${list}`,
     single: (a) => `既定のレビュー担当: ${a}`,
     otherVendor: 'その他',
@@ -437,6 +453,8 @@ const TOOLTIP_I18N: Record<
     hint: 'クリックして右側の ReviewDock パネルを開閉'
   },
   ko: {
+    none: '선택된 리뷰어가 없습니다',
+    noneShort: '없음',
     joint: (n, list) => `합동 리뷰어 (${n}): ${list}`,
     single: (a) => `기본 리뷰어: ${a}`,
     otherVendor: '기타',
@@ -444,6 +462,8 @@ const TOOLTIP_I18N: Record<
     hint: '클릭하여 오른쪽 ReviewDock 패널 열기/닫기'
   },
   es: {
+    none: 'Ningún revisor seleccionado',
+    noneShort: 'Ninguno',
     joint: (n, list) => `Revisores conjuntos (${n}): ${list}`,
     single: (a) => `Revisor predeterminado: ${a}`,
     otherVendor: 'Otros',
@@ -451,6 +471,8 @@ const TOOLTIP_I18N: Record<
     hint: 'Haz clic para abrir o cerrar el panel lateral de ReviewDock'
   },
   fr: {
+    none: 'Aucun réviseur sélectionné',
+    noneShort: 'Aucun',
     joint: (n, list) => `Réviseurs conjoints (${n}) : ${list}`,
     single: (a) => `Réviseur par défaut : ${a}`,
     otherVendor: 'Autres',
@@ -458,6 +480,8 @@ const TOOLTIP_I18N: Record<
     hint: 'Cliquer pour afficher ou masquer le panneau ReviewDock'
   },
   pt: {
+    none: 'Nenhum revisor selecionado',
+    noneShort: 'Nenhum',
     joint: (n, list) => `Revisores conjuntos (${n}): ${list}`,
     single: (a) => `Revisor padrão: ${a}`,
     otherVendor: 'Outros',
@@ -465,6 +489,8 @@ const TOOLTIP_I18N: Record<
     hint: 'Clique para abrir ou fechar o painel lateral ReviewDock'
   },
   ru: {
+    none: 'Ревьюеры не выбраны',
+    noneShort: 'Нет',
     joint: (n, list) => `Совместные ревьюеры (${n}): ${list}`,
     single: (a) => `Ревьюер по умолчанию: ${a}`,
     otherVendor: 'Другие',
@@ -472,6 +498,8 @@ const TOOLTIP_I18N: Record<
     hint: 'Нажмите, чтобы открыть или скрыть панель ReviewDock'
   },
   tr: {
+    none: 'Seçili inceleyici yok',
+    noneShort: 'Yok',
     joint: (n, list) => `Ortak inceleyiciler (${n}): ${list}`,
     single: (a) => `Varsayılan inceleyici: ${a}`,
     otherVendor: 'Diğer',
@@ -479,6 +507,8 @@ const TOOLTIP_I18N: Record<
     hint: 'ReviewDock yan panelini açmak veya kapatmak için tıklayın'
   },
   de: {
+    none: 'Keine Prüfer ausgewählt',
+    noneShort: 'Keine',
     joint: (n, list) => `Gemeinsame Prüfer (${n}): ${list}`,
     single: (a) => `Standard-Prüfer: ${a}`,
     otherVendor: 'Sonstige',
@@ -488,21 +518,29 @@ const TOOLTIP_I18N: Record<
 }
 
 export function formatStatusSummary(config: CrConfig, uiLocale: SupportedUiLocale = 'en'): { text: string; tooltip: string } {
-  const reviewers = config.reviewers.length > 0 ? config.reviewers : [config.defaultAgent]
-  const agent = reviewers[0]
-  const summary =
-    agent === 'devin'
-      ? config.agents.devin.model
-      : formatAgentSummary(config.agents[agent])
-  const text =
-    reviewers.length > 1
-      ? `ReviewDock (${reviewers.length}) · ${reviewers.join('+')}`
-      : `ReviewDock · ${agent} · ${summary}`
+  const reviewers = config.reviewers
   const dict = TOOLTIP_I18N[uiLocale] ?? TOOLTIP_I18N.en
   const sep = uiLocale === 'zh' || uiLocale === 'zh-Hant' ? '、' : ', '
+  let text: string
+  let firstLine: string
+  if (reviewers.length === 0) {
+    text = `ReviewDock · ${dict.noneShort}`
+    firstLine = dict.none
+  } else if (reviewers.length > 1) {
+    text = `ReviewDock (${reviewers.length}) · ${reviewers.join('+')}`
+    firstLine = dict.joint(reviewers.length, reviewers.join(sep))
+  } else {
+    const agent = reviewers[0]
+    const summary =
+      agent === 'devin'
+        ? config.agents.devin.model
+        : formatAgentSummary(config.agents[agent])
+    text = `ReviewDock · ${agent} · ${summary}`
+    firstLine = dict.single(agent)
+  }
   const devinVendor = config.agents.devin.vendor === 'Other' ? dict.otherVendor : config.agents.devin.vendor
   const tooltip = [
-    reviewers.length > 1 ? dict.joint(reviewers.length, reviewers.join(sep)) : dict.single(agent),
+    firstLine,
     `Codex: ${formatAgentSummary(config.agents.codex)}`,
     `Devin: ${devinVendor} / ${config.agents.devin.model}`,
     dict.rounds(config.reviewPolicy.maxRounds, config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh),

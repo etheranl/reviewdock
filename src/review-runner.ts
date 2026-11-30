@@ -389,7 +389,9 @@ export function runMultiAgentReview(options: StartOptions): Run {
   if (!valid.ok || w.hostId !== 'local') throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
   const expected = options.selection?.reviewers ?? config.reviewers
   const authorizedSubstitutes = options.selection?.authorizedSubstitutes ?? []
-  if (!Array.isArray(expected) || !expected.length || expected.some(id => !DEFAULT_AGENT_ORDER.includes(id)) ||
+  if (!Array.isArray(expected)) throw Error('Invalid reviewer lineup')
+  if (expected.length === 0) throw Error('Select at least 1 reviewer before starting a review')
+  if (expected.some(id => !DEFAULT_AGENT_ORDER.includes(id)) ||
       new Set(expected).size !== expected.length) throw Error('Invalid reviewer lineup')
   const replacements = new Map<AgentId, AgentId>()
   for (const sub of authorizedSubstitutes) {

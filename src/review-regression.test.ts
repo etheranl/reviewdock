@@ -358,6 +358,22 @@ test('11 Orca UI locales alignment, profile-state.db detection, and legacy vendo
   assert.ok(formatStatusSummary(loaded, 'en').tooltip.includes('Devin: Other /'))
   assert.ok(formatStatusSummary(loaded, 'zh').tooltip.includes('Devin: 其他 /'))
   assert.ok(formatStatusSummary(loaded, 'ja').tooltip.includes('Devin: その他 /'))
+
+  // Explicit empty reviewers ([]) persists across reload & renders localized empty status bar, while legacy missing key still defaults to [defaultAgent]
+  const emptyCfg = { ...cfg, reviewers: [] }
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_CONFIG_PATH!, JSON.stringify(emptyCfg, null, 2))
+  const loadedEmpty = readConfigFile().config
+  assert.deepEqual(loadedEmpty.reviewers, [])
+  assert.equal(formatStatusSummary(loadedEmpty, 'en').text, 'ReviewDock · None')
+  assert.ok(formatStatusSummary(loadedEmpty, 'en').tooltip.includes('No reviewers selected'))
+  assert.equal(formatStatusSummary(loadedEmpty, 'zh').text, 'ReviewDock · 未选')
+  assert.ok(formatStatusSummary(loadedEmpty, 'zh').tooltip.includes('当前未选中任何评审代理'))
+  assert.equal(formatStatusSummary(loadedEmpty, 'ja').text, 'ReviewDock · 未選択')
+  assert.ok(formatStatusSummary(loadedEmpty, 'ja').tooltip.includes('レビュー担当が選択されていません'))
+  const legacyCfg: Record<string, unknown> = { ...cfg }
+  delete legacyCfg.reviewers
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_CONFIG_PATH!, JSON.stringify(legacyCfg, null, 2))
+  assert.deepEqual(readConfigFile().config.reviewers, ['codex'])
 }))
 
 test('bundled English /cr skill gate parity and verifiable Git merge/squash/rebase evidence', async () => isolated(async dir => {
@@ -403,9 +419,15 @@ test('bundled English /cr skill gate parity and verifiable Git merge/squash/reba
 }))
 
 test('explicit reviewers, authorized substitutes, unauthorized replacement rejection, and missing reports', async () => isolated(async dir => {
+  const emptyConfig = createDefaultConfig()
+  emptyConfig.reviewers = []
   const options = { workspace: workspace(dir), config: createDefaultConfig(), catalog: discoverCatalog(true),
     execute: async () => ({ stdout: reply(), stderr: '' }) }
-  const explicit = runMultiAgentReview({ ...options, clientRequestId: randomUUID(), selection: { reviewers: ['codex','pi'] } })
+  assert.throws(
+    () => runMultiAgentReview({ ...options, config: emptyConfig, clientRequestId: randomUUID() }),
+    /Select at least 1 reviewer/
+  )
+  const explicit = runMultiAgentReview({ ...options, config: emptyConfig, clientRequestId: randomUUID(), selection: { reviewers: ['codex','pi'] } })
   await tick()
   const incomplete = getRunStatus(explicit.clientRequestId)!
   assert.equal(incomplete.selectionSource,'explicit')

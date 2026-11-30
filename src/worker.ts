@@ -250,16 +250,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('cr.toggleReviewer', async ({ expectedRevision, agent }) => {
     const current = forEdit(expectedRevision)
-    const existing = current.reviewers.length > 0 ? current.reviewers : [current.defaultAgent]
-    let candidate: AgentId[]
-    if (existing.includes(agent)) {
-      if (existing.length <= 1) {
-        return snapshot()
-      }
-      candidate = existing.filter((id) => id !== agent)
-    } else {
-      candidate = [...existing, agent]
-    }
+    const existing = current.reviewers
+    const candidate: AgentId[] = existing.includes(agent)
+      ? existing.filter((id) => id !== agent)
+      : [...existing, agent]
     const next = normalizeReviewers(candidate, current.agentOrder, current.defaultAgent)
     return persistAndBroadcast({
       ...current,
