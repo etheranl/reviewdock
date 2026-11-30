@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { getRunStatus, parseLaunchReceipt, roundGate, runMultiAgentReview, selectWorkspace, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { clearWorkspaceRun, getRunStatus, parseLaunchReceipt, parseReviewReportSummary, roundGate, runMultiAgentReview, selectWorkspace, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
 
@@ -444,4 +444,116 @@ test('explicit reviewers, authorized substitutes, unauthorized replacement rejec
   assert.equal(getRunStatus(next.clientRequestId)!.reportsComplete,true)
   fs.unlinkSync(r.launched[0].reportPath)
   assert.equal(getRunStatus(next.clientRequestId)!.reportsComplete,false)
+}))
+
+test('report findings parser, multi-round progression, live agent state hydration, and workspace run clear', async () => isolated(async dir => {
+  // 1. Machine-readable comment
+  const fromComment = parseReviewReportSummary('<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":3,"low":2,"info":1} -->\n# Report')
+  assert.equal(fromComment.parsed, true)
+  assert.equal(fromComment.verdict, 'blocked')
+  assert.equal(fromComment.round, 2)
+  assert.equal(fromComment.high, 1)
+  assert.equal(fromComment.medium, 3)
+  assert.equal(fromComment.low, 2)
+  assert.equal(fromComment.info, 1)
+  assert.equal(fromComment.blocking, 4)
+  assert.equal(fromComment.total, 7)
+
+  // 2. Real Codex Chinese prose summary
+  const fromCodexZh = parseReviewReportSummary('# 独立评审\n\n**结论：阻断（BLOCKED）。** Codex 发现 2 项高危和 4 项中危。\n')
+  assert.equal(fromCodexZh.parsed, true)
+  assert.equal(fromCodexZh.verdict, 'blocked')
+  assert.equal(fromCodexZh.high, 2)
+  assert.equal(fromCodexZh.medium, 4)
+  assert.equal(fromCodexZh.total, 6)
+
+  // 3. Real Antigravity inline stat summary (combined Low / Info not double counted)
+  const fromAg = parseReviewReportSummary('# Antigravity 评审报告\n- **评审结论（Verdict）**：**BLOCK（不通过）**\n- **问题统计**：0 High · **2 Medium（阻塞）** · 3 Low / Info\n')
+  assert.equal(fromAg.parsed, true)
+  assert.equal(fromAg.verdict, 'blocked')
+  assert.equal(fromAg.high, 0)
+  assert.equal(fromAg.medium, 2)
+  assert.equal(fromAg.low, 3)
+  assert.equal(fromAg.info, 0)
+  assert.equal(fromAg.total, 5)
+
+  // 4. Markdown summary table
+  const fromTable = parseReviewReportSummary('# Review\n**门禁 NEEDS_FIX**\n| 高危 High | 中危 Medium | 低优 Low | 阻断项合计 |\n| ---: | ---: | ---: | ---: |\n| 4 | 12 | 5 | 16 |\n')
+  assert.equal(fromTable.parsed, true)
+  assert.equal(fromTable.verdict, 'blocked')
+  assert.equal(fromTable.high, 4)
+  assert.equal(fromTable.medium, 12)
+  assert.equal(fromTable.low, 5)
+  assert.equal(fromTable.blocking, 16)
+
+  // 5. Headings fallback
+  const fromHeadings = parseReviewReportSummary('# Audit\n## High\n### H1 · Crash\n## Medium\n### M1 · Race\n### M2 · Leak\n')
+  assert.equal(fromHeadings.parsed, true)
+  assert.equal(fromHeadings.high, 1)
+  assert.equal(fromHeadings.medium, 2)
+  assert.equal(fromHeadings.verdict, 'blocked')
+
+  // 6. Clean pass & unparsed honesty
+  const fromPass = parseReviewReportSummary('# Audit\nVerdict: PASS — 0 issues found.\n')
+  assert.equal(fromPass.parsed, true)
+  assert.equal(fromPass.verdict, 'pass')
+  assert.equal(fromPass.total, 0)
+
+  const unparsed = parseReviewReportSummary('Full report without severity markers')
+  assert.equal(unparsed.parsed, false)
+
+  // 7. Round progression: Round 1 blocked -> Round 2 -> Round 2 pass -> Round 1 reset; plus clearWorkspaceRun
+  const config = createDefaultConfig()
+  config.reviewers = ['codex']
+  const ws = workspace(dir)
+  const catalog = discoverCatalog(true)
+  const prompts: string[] = []
+  const execOk = async (_bin: string, args: string[]) => {
+    prompts.push(args[args.indexOf('--prompt') + 1] || '')
+    return { stdout: reply(), stderr: '' }
+  }
+  const r1 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), execute: execOk })
+  assert.equal(r1.round, 1)
+  await tick()
+  fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":2,"low":0,"info":0} -->\n')
+  const r1Done = getRunStatus(r1.clientRequestId)!
+  assert.equal(r1Done.launched[0].stage, 'reportReady')
+  assert.equal(r1Done.launched[0].findings?.high, 1)
+  assert.equal(r1Done.launched[0].findings?.medium, 2)
+  assert.equal(r1Done.launched[0].findings?.blocking, 3)
+
+  const r2 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), execute: execOk })
+  assert.equal(r2.round, 2)
+  await tick()
+  assert.ok(prompts[1].startsWith('[CR R2] '))
+  fs.writeFileSync(r2.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  const r2Done = getRunStatus(r2.clientRequestId)!
+  assert.equal(r2Done.launched[0].findings?.verdict, 'pass')
+  assert.equal(r2Done.launched[0].findings?.total, 0)
+
+  // After clean pass, next review automatically starts back at Round 1
+  const r3 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), execute: execOk })
+  assert.equal(r3.round, 1)
+  await tick()
+  assert.equal(clearWorkspaceRun(ws), true)
+  assert.equal(fs.existsSync(r3.reportDir), true)
+
+  // 8. Live state hydration via `orca agent show` without extra host capabilities or refusals
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_ORCA_BIN!, `#!/usr/bin/env python3
+import json,sys
+args=sys.argv[1:]
+if args[:2]==['agent','show']:
+  print(json.dumps({'ok':True,'result':{'places':[{'state':'working','updatedAt':1796065760000}]}}))
+else:
+  print(json.dumps({'ok':False}))
+`, { mode: 0o700 })
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'folder', branch: ws.branch, path: dir, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+  const hydrated = await worker.request('cr.getRunStatus', { clientRequestId: r3.clientRequestId })
+  assert.equal(hydrated?.launched[0].liveState, 'working')
+  assert.equal(hydrated?.launched[0].liveUpdatedAt, 1796065760000)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
 }))

@@ -2,6 +2,14 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.5] - 2026-12-01
+
+### Added
+- **Per-Agent Review Progress, Round Tracking & Issue Counters**:
+  - Replaced raw launch receipt text with a native progress card showing the active round (`Round r / maxRounds`), overall verdict (`Reviewing`, `Blocked`, `Pass`, `Pass w/ notes`, `Needs check`, `Incomplete`), total remaining findings, and a hairline progress bar for every reviewer.
+  - Parses exact `High` / `Medium` / `Low` / `Info` issue counts from both machine-readable `<!-- reviewdock-summary ... -->` headers and existing freeform Markdown review reports, auto-advances the round counter on follow-up reviews after unresolved issues (with a one-click reset to Round 1), and hydrates live Orca session state (`working` / `waiting` / `done`) with automatic 3-second polling while visible.
+  - Localized all new progress labels, verdicts, and severity badges across all 11 Orca UI languages.
+
 ## [1.0.4] - 2026-12-01
 
 ### Changed

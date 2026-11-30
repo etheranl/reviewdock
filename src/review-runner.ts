@@ -14,7 +14,10 @@ import type {
   CrReviewPolicy,
   LaunchCapability,
   LaunchSettings,
+  LiveAgentState,
+  ReportFindingsSummary,
   ReviewerSelection,
+  ReviewVerdict,
   SupportedUiLocale
 } from './protocol'
 
@@ -139,8 +142,9 @@ function gitScope(dir: string) {
 
 export function buildReviewSpecMarkdown(agent: AgentId, run: Run, scope: string, report: string, uiLocale: SupportedUiLocale = 'en') {
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   return [
-    `# ${agent} Independent Read-Only Code Review`,
+    `# ${agent} Independent Read-Only Code Review (Round ${round} / ${run.maxRounds})`,
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
     '## Baseline Review Scope',
@@ -148,8 +152,9 @@ export function buildReviewSpecMarkdown(agent: AgentId, run: Run, scope: string,
     '## Additional Focus Notes',
     run.focus || 'None',
     `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`,
+    `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
     'Any unresolved Medium / High finding blocks every round. Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
-    `Max rounds: ${run.maxRounds}. ` + (
+    `Round: ${round} / ${run.maxRounds}. Max rounds: ${run.maxRounds}. ` + (
       roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes'
         ? 'At or above the round limit with no unresolved Medium / High findings, pass without blocking and list remaining Low / Info items.'
         : 'At or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.'
@@ -159,6 +164,326 @@ export function buildReviewSpecMarkdown(agent: AgentId, run: Run, scope: string,
       : `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
     ''
   ].join('\n\n')
+}
+
+const MAX_REPORT_PARSE_BYTES = 256 * 1024
+const ROUND_CARRYOVER_WINDOW_MS = 24 * 60 * 60 * 1000
+
+function normalizeParsedVerdict(raw?: string): ReviewVerdict {
+  if (!raw) return 'unknown'
+  const text = raw.replace(/[*_`]/g, '').trim()
+  if (!text) return 'unknown'
+  if (/pass[_\s-]?with[_\s-]?notes|满轮放行|滿輪放行|有条件通过|有條件通過/i.test(text)) return 'passWithNotes'
+  if (/\bblocked?\b|\bneeds[_\s-]?fix\b|阻断|阻斷|不通过|不通過|未通过|未通過|需修复|需修復/i.test(text)) return 'blocked'
+  if (/\bincomplete\b|未完成|缺失报告|缺失報告/i.test(text)) return 'incomplete'
+  if (/(?:^|[\s:：(\[（【·—-])pass(?:$|[\s.。,，)\]）】·—-])|(?<![不未])通过|(?<![不未])通過/i.test(text)) return 'pass'
+  return 'unknown'
+}
+
+function classifySeverityToken(token: string): 'high' | 'medium' | 'low' | 'info' | null {
+  const t = token.trim().toLowerCase()
+  if (!t) return null
+  if (/^(blocker|critical|high|高危|高严重度|高嚴重度|严重|嚴重)$/.test(t)) return 'high'
+  if (/^(major|medium|中危|中等)$/.test(t)) return 'medium'
+  if (/^(minor|nit|low|低优|低優|低危|轻微|輕微)$/.test(t)) return 'low'
+  if (/^(info|提示|建议|建議)$/.test(t)) return 'info'
+  return null
+}
+
+function makeSummary(
+  parsed: boolean,
+  verdict: ReviewVerdict,
+  counts: { high: number; medium: number; low: number; info: number },
+  round?: number
+): ReportFindingsSummary {
+  const high = Math.max(0, Math.trunc(counts.high))
+  const medium = Math.max(0, Math.trunc(counts.medium))
+  const low = Math.max(0, Math.trunc(counts.low))
+  const info = Math.max(0, Math.trunc(counts.info))
+  const blocking = high + medium
+  const total = blocking + low + info
+  let finalVerdict = verdict
+  if (parsed && blocking > 0) finalVerdict = 'blocked'
+  else if (parsed && total === 0 && finalVerdict === 'unknown') finalVerdict = 'pass'
+  return {
+    parsed,
+    verdict: finalVerdict,
+    high,
+    medium,
+    low,
+    info,
+    blocking,
+    total,
+    ...(round !== undefined && Number.isSafeInteger(round) && round >= 1 ? { round } : {})
+  }
+}
+
+export function parseReviewReportSummary(markdown: string): ReportFindingsSummary {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return makeSummary(false, 'unknown', { high: 0, medium: 0, low: 0, info: 0 })
+
+  // 1. Deterministic machine-readable summary comment written by ReviewDock spec
+  const commentMatch = raw.match(/<!--\s*reviewdock-summary\s*(\{[\s\S]*?\})\s*-->/i)
+  if (commentMatch) {
+    try {
+      const obj = JSON.parse(commentMatch[1]) as Record<string, unknown>
+      const h = obj.high, m = obj.medium, l = obj.low
+      const i = obj.info === undefined ? 0 : obj.info
+      const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+      if (isNonNegInt(h) && isNonNegInt(m) && isNonNegInt(l) && isNonNegInt(i)) {
+        const verdict = normalizeParsedVerdict(typeof obj.verdict === 'string' ? obj.verdict : undefined)
+        const round = isNonNegInt(obj.round) && obj.round >= 1 ? obj.round : undefined
+        return makeSummary(true, verdict, { high: h, medium: m, low: l, info: i }, round)
+      }
+    } catch {
+      // Fall through to structured Markdown parsing if comment JSON was malformed
+    }
+  }
+
+  const lines = raw.split(/\r?\n/)
+  const topLines = lines.slice(0, 40)
+  let topVerdict: ReviewVerdict = 'unknown'
+  for (const line of topLines) {
+    const clean = line.replace(/[*_`]/g, '').trim()
+    if (!clean) continue
+    if (/verdict|结论|結論|门禁|門禁|\bblocked?\b|\bneeds[_\s-]?fix\b|\bpass[_\s-]?with[_\s-]?notes\b|\bpass\b|阻断|阻斷|不通过|不通過/i.test(clean)) {
+      const candidate = normalizeParsedVerdict(clean)
+      if (candidate !== 'unknown') {
+        topVerdict = candidate
+        break
+      }
+    }
+  }
+
+  // 2. Markdown summary table (e.g. | 高危 High | 中危 Medium | 低优 Low | 阻断项合计 |)
+  const scanLimit = Math.min(lines.length, 80)
+  for (let idx = 0; idx + 2 < scanLimit; idx++) {
+    const head = lines[idx].trim()
+    const sep = lines[idx + 1].trim()
+    const data = lines[idx + 2].trim()
+    if (!head.includes('|') || !data.includes('|') || !/^\|?[\s:|\-]+\|?$/.test(sep) || !sep.includes('-')) continue
+    const splitCells = (row: string) => row.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.replace(/[*_`]/g, '').trim())
+    const headers = splitCells(head)
+    const values = splitCells(data)
+    if (headers.length < 2 || values.length < 2) continue
+    const tableCounts = { high: 0, medium: 0, low: 0, info: 0 }
+    let matchedCols = 0
+    for (let c = 0; c < Math.min(headers.length, values.length); c++) {
+      const col = headers[c]
+      if (/合计|合計|总计|總計|total|blocking|阻断|阻斷/i.test(col)) continue
+      const numMatch = values[c].match(/^\d+$/)
+      if (!numMatch) continue
+      const n = Number(numMatch[0])
+      if (/(?:高危|高严重|blocker|critical|\bhigh\b)/i.test(col)) { tableCounts.high += n; matchedCols++ }
+      else if (/(?:中危|major|\bmedium\b)/i.test(col)) { tableCounts.medium += n; matchedCols++ }
+      else if (/(?:低优|低優|低危|minor|\bnit\b|\blow\b)/i.test(col)) { tableCounts.low += n; matchedCols++ }
+      else if (/(?:提示|建议|建議|\binfo\b)/i.test(col)) { tableCounts.info += n; matchedCols++ }
+    }
+    if (matchedCols >= 2) {
+      return makeSummary(true, topVerdict, tableCounts)
+    }
+  }
+
+  // 3. Explicit inline counts in the top summary lines (e.g. "0 High · 2 Medium · 3 Low / Info" or "2 项高危和 4 项中危")
+  const inlineCounts = { high: 0, medium: 0, low: 0, info: 0 }
+  const seenBuckets = new Set<'high' | 'medium' | 'low' | 'info'>()
+  let inFence = false
+  for (const rawLine of topLines) {
+    if (/^\s*```/.test(rawLine)) { inFence = !inFence; continue }
+    if (inFence) continue
+    const clean = rawLine.replace(/[*_`]/g, '')
+    if (/^\s*#{1,6}\s/.test(clean)) continue
+    let line = clean
+    const lineBuckets: Partial<Record<'high' | 'medium' | 'low' | 'info', number>> = {}
+    // Handle combined "3 Low / Info" or "3 低优/建议" without double counting
+    line = line.replace(/(\d+)\s*(?:项|項|个|個|条|條|件)?\s*(?:low\s*\/\s*info|低优\s*\/\s*(?:建议|提示)|低優\s*\/\s*(?:建議|提示))/gi, (_, nStr) => {
+      lineBuckets.low = (lineBuckets.low ?? 0) + Number(nStr)
+      return ' '
+    })
+    const beforeRe = /(\d+)\s*(?:项|項|个|個|条|條|件)?\s*(blocker|critical|high|高危|高严重度|高嚴重度|严重|嚴重|major|medium|中危|中等|minor|nit|low|低优|低優|低危|轻微|輕微|info|提示|建议|建議)(?![a-zA-Z])/gi
+    let m: RegExpExecArray | null
+    while ((m = beforeRe.exec(line)) !== null) {
+      const bucket = classifySeverityToken(m[2])
+      if (bucket) lineBuckets[bucket] = (lineBuckets[bucket] ?? 0) + Number(m[1])
+    }
+    const afterRe = /(blocker|critical|high|高危|major|medium|中危|minor|nit|low|低优|低優|低危|info|提示|建议|建議)\s*(?:[（(][^）)]{1,20}[）)])?\s*[:：]\s*(\d+)/gi
+    while ((m = afterRe.exec(line)) !== null) {
+      const bucket = classifySeverityToken(m[1])
+      if (bucket && lineBuckets[bucket] === undefined) lineBuckets[bucket] = Number(m[2])
+    }
+    for (const bucket of ['high', 'medium', 'low', 'info'] as const) {
+      if (lineBuckets[bucket] !== undefined && !seenBuckets.has(bucket)) {
+        seenBuckets.add(bucket)
+        inlineCounts[bucket] = lineBuckets[bucket]!
+      }
+    }
+    // Stop scanning once a summary line has given us severity metrics
+    if (seenBuckets.size >= 2) break
+  }
+  if (seenBuckets.size > 0) {
+    return makeSummary(true, topVerdict, inlineCounts)
+  }
+
+  // 4. Structured severity headings fallback (### H1, ### [M1] Medium, or ### under ## 高危 / ## Medium)
+  const headingCounts = { high: 0, medium: 0, low: 0, info: 0 }
+  let headingMatches = 0
+  let sectionBucket: 'high' | 'medium' | 'low' | 'info' | null = null
+  inFence = false
+  for (const rawLine of lines) {
+    if (/^\s*```/.test(rawLine)) { inFence = !inFence; continue }
+    if (inFence) continue
+    const h2 = rawLine.match(/^##\s+(.+)$/)
+    if (h2) {
+      const title = h2[1].replace(/[*_`]/g, '')
+      if (/无中高危|無中高危|no\s+medium\s*\/\s*high/i.test(title)) sectionBucket = null
+      else if (/(?:高危|blocker|critical|\bhigh\b)/i.test(title) && !/(?:中危|\bmedium\b)/i.test(title)) sectionBucket = 'high'
+      else if (/(?:中危|major|\bmedium\b)/i.test(title)) sectionBucket = 'medium'
+      else if (/(?:低优|低優|低危|minor|\bnit\b|\blow\b)/i.test(title)) sectionBucket = 'low'
+      else if (/(?:提示|建议|建議|\binfo\b)/i.test(title)) sectionBucket = 'info'
+      else sectionBucket = null
+      continue
+    }
+    const h3 = rawLine.match(/^#{3,4}\s+(.+)$/)
+    if (h3) {
+      const title = h3[1].replace(/[*_`]/g, '').trim()
+      if (/^\[?(?:B|C|H)\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\b(?:blocker|critical|high)\b|高危/i.test(title)) {
+        headingCounts.high++; headingMatches++
+      } else if (/^\[?M\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\b(?:major|medium)\b|中危/i.test(title)) {
+        headingCounts.medium++; headingMatches++
+      } else if (/^\[?(?:L|N)\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\b(?:minor|nit|low)\b|低优|低優|低危/i.test(title)) {
+        headingCounts.low++; headingMatches++
+      } else if (/^\[?I\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\binfo\b/i.test(title)) {
+        headingCounts.info++; headingMatches++
+      } else if (sectionBucket) {
+        headingCounts[sectionBucket]++; headingMatches++
+      }
+    }
+  }
+  if (headingMatches > 0) {
+    return makeSummary(true, topVerdict, headingCounts)
+  }
+
+  // 5. Explicit clean pass with zero findings
+  const topText = topLines.join('\n').replace(/[*_`]/g, '')
+  if (topVerdict === 'pass' || /(?:0\s*(?:issues?|findings?|problems?|问题|問題|项|項)|no\s+(?:issues?|findings?|bugs?)\s+found|未发现(?:任何)?问题|未發現(?:任何)?問題|无(?:阻断|未决)?问题|零问题)/i.test(topText)) {
+    return makeSummary(true, topVerdict === 'unknown' ? 'pass' : topVerdict, { high: 0, medium: 0, low: 0, info: 0 })
+  }
+
+  return makeSummary(false, topVerdict, { high: 0, medium: 0, low: 0, info: 0 })
+}
+
+function readReportFindings(reportPath: string): ReportFindingsSummary | undefined {
+  try {
+    const fd = fs.openSync(reportPath, 'r')
+    try {
+      const buf = Buffer.allocUnsafe(MAX_REPORT_PARSE_BYTES)
+      const bytes = fs.readSync(fd, buf, 0, buf.length, 0)
+      return parseReviewReportSummary(buf.subarray(0, bytes).toString('utf8'))
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function resolveNextRound(previous: Run | null, w: FocusedWorkspaceInfo, nowMs: number, resetRound?: boolean): number {
+  if (resetRound || !previous) return 1
+  if ((previous.branch || '') !== (w.branch || '')) return 1
+  const prevRound = Number.isSafeInteger(previous.round) && previous.round >= 1 ? previous.round : 1
+  if (previous.startedAt && nowMs - previous.startedAt > ROUND_CARRYOVER_WINDOW_MS) return 1
+  if (!previous.reportsComplete || previous.failed.length > 0) return prevRound + 1
+  let blocking = 0
+  let low = 0
+  let anyParsed = false
+  let anyBlockedVerdict = false
+  for (const item of previous.launched) {
+    if (item.findings?.parsed) {
+      anyParsed = true
+      blocking += item.findings.blocking
+      low += item.findings.low
+      if (item.findings.verdict === 'blocked') anyBlockedVerdict = true
+    } else if (item.findings?.verdict === 'blocked') {
+      anyBlockedVerdict = true
+    }
+  }
+  if (anyBlockedVerdict || blocking > 0) return prevRound + 1
+  if (anyParsed) {
+    const gate = roundGate(previous, prevRound, blocking, low, true)
+    return gate === 'pass' || gate === 'passWithNotes' ? 1 : prevRound + 1
+  }
+  return 1
+}
+
+export function clearWorkspaceRun(w: FocusedWorkspaceInfo): boolean {
+  try {
+    const file = path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json')
+    fs.unlinkSync(file)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw err
+  }
+}
+
+function normalizeLiveAgentState(raw: unknown): LiveAgentState | null {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim().toLowerCase()
+  if (s === 'working' || s === 'running' || s === 'active' || s === 'thinking') return 'working'
+  if (s === 'waiting' || s === 'permission' || s === 'needs_input') return 'waiting'
+  if (s === 'blocked') return 'blocked'
+  if (s === 'done' || s === 'idle' || s === 'completed') return 'done'
+  return null
+}
+
+function extractOrcaSessionArg(launchRef?: string): string | null {
+  if (!launchRef || typeof launchRef !== 'string') return null
+  const ref = launchRef.trim()
+  if (/^orca_session_id:[a-zA-Z0-9._:-]+$/.test(ref)) return ref
+  const m = ref.match(/^structured-agent-session-([0-9a-fA-F-]{8,64})$/)
+  if (m) return 'orca_session_id:' + m[1]
+  return null
+}
+
+export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
+  if (!run) return null
+  const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady' && extractOrcaSessionArg(x.launchRef))
+  if (activeItems.length === 0) return run
+  const cli = resolveOrcaCliBin()
+  const enriched = structuredClone(run)
+  await Promise.all(
+    enriched.launched.map(async (item) => {
+      if (item.status !== 'accepted' || item.stage === 'reportReady') return
+      const sessionArg = extractOrcaSessionArg(item.launchRef)
+      if (!sessionArg) return
+      try {
+        const { stdout } = await exec(cli, ['agent', 'show', sessionArg, '--environment', 'local', '--json'], {
+          timeout: 1500,
+          maxBuffer: 2 * 1024 * 1024
+        })
+        const parsed = JSON.parse(stdout) as {
+          ok?: boolean
+          result?: {
+            state?: string
+            updatedAt?: number
+            places?: Array<{ state?: string; updatedAt?: number }>
+          }
+        }
+        if (parsed?.ok !== true || !parsed.result) return
+        const place = Array.isArray(parsed.result.places) && parsed.result.places.length > 0 ? parsed.result.places[0] : parsed.result
+        const state = normalizeLiveAgentState(place?.state)
+        if (state) {
+          item.liveState = state
+          if (typeof place?.updatedAt === 'number' && Number.isFinite(place.updatedAt)) {
+            item.liveUpdatedAt = place.updatedAt
+          }
+        }
+      } catch {
+        // Best-effort probe; never fail status queries when CLI is slow or unavailable.
+      }
+    })
+  )
+  return enriched
 }
 
 function segment(value: string) {
@@ -186,14 +511,13 @@ function workspaceKey(w: FocusedWorkspaceInfo) {
 }
 
 export function latestWorkspaceRun(w: FocusedWorkspaceInfo): Run | null {
-  let pointer
   try {
-    pointer = readJson(path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json'))
+    const pointer = readJson(path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json'))
+    return getRunStatus(pointer.clientRequestId)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
   }
-  return getRunStatus(pointer.clientRequestId)
 }
 
 function requestKey(id: string) {
@@ -233,6 +557,10 @@ export function getRunStatus(clientRequestId: string): Run | null {
   try {
     const current: Run = readJson(path.join(dir, 'run-meta.json'))
     let changed = !current.dispatchSettled
+    if (!Number.isSafeInteger(current.round) || current.round < 1) {
+      current.round = 1
+      changed = true
+    }
     for (const item of current.launched) {
       if (stopped && item.status === 'pending') {
         item.status = 'cancelled'
@@ -274,12 +602,39 @@ export function getRunStatus(clientRequestId: string): Run | null {
       const available = info?.isFile() && info.size > 0
       if (item.stage === 'reportReady' && !available) {
         item.stage = item.agent === 'devin' ? 'cliExited' : 'promptDelivered'
+        delete item.findings
+        delete item.reportMtimeMs
+        delete item.reportSize
+        delete item.completedAt
         changed = true
-      } else if (item.stage !== 'reportReady' && available && (item.agent !== 'devin' || item.exitCode === 0)) {
-        item.status = 'accepted'
-        item.stage = 'reportReady'
-        changed = true
+      } else if (available && (item.agent !== 'devin' || item.exitCode === 0)) {
+        const mtimeMs = Math.floor(info.mtimeMs)
+        if (item.stage !== 'reportReady') {
+          item.status = 'accepted'
+          item.stage = 'reportReady'
+          item.completedAt = item.completedAt ?? mtimeMs
+          changed = true
+        }
+        if (!item.findings || item.reportMtimeMs !== mtimeMs || item.reportSize !== info.size) {
+          const parsed = readReportFindings(item.reportPath)
+          if (parsed) {
+            item.findings = parsed
+            item.reportMtimeMs = mtimeMs
+            item.reportSize = info.size
+            item.completedAt = item.completedAt ?? mtimeMs
+            changed = true
+          }
+        }
       }
+    }
+    const allTerminal = current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
+    if (allTerminal && !current.completedAt) {
+      const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0)
+      current.completedAt = maxDone || Date.now()
+      changed = true
+    } else if (!allTerminal && current.completedAt) {
+      delete current.completedAt
+      changed = true
     }
     if (changed) {
       current.dispatchSettled = true
@@ -343,7 +698,7 @@ type StartOptions = {
   workspace: FocusedWorkspaceInfo; config: CrConfig; catalog: CrCatalog; clientRequestId: string
   uiLocale?: SupportedUiLocale
   selection?: ReviewerSelection
-  focus?: string; signal?: AbortSignal; notify?: (run: Run) => void
+  focus?: string; resetRound?: boolean; signal?: AbortSignal; notify?: (run: Run) => void
   execute?: Execute; now?: Date; uuid?: () => string
 }
 
@@ -353,7 +708,8 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   const args = devin ? ['-p', '--permission-mode', 'auto'] : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', item.agent]
   if (settings.model) args.push('--model', settings.model)
   if (settings.effort) args.push('--effort', settings.effort)
-  const promptTitle = `[CR] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
+  const roundTag = run.round > 1 ? ` R${run.round}` : ''
+  const promptTitle = `[CR${roundTag}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
   if (devin) args.push('--prompt-file', spec)
   else args.push('--prompt', `${promptTitle} — Read and execute the read-only review spec file at ${spec}`, '--json')
   const bin = devin ? 'devin' : resolveOrcaCliBin()
@@ -377,7 +733,16 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   if (!stdout.trim()) return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Devin returned an empty report' }
   try { fs.writeFileSync(item.reportPath, stdout, { flag: 'wx', mode: 0o600 }) }
   catch (err) { return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Failed to write report: ' + String(err), recovery: evidence } }
-  return { status: 'accepted' as const, stage: 'reportReady' as const, exitCode: 0 }
+  const stat = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
+  return {
+    status: 'accepted' as const,
+    stage: 'reportReady' as const,
+    exitCode: 0,
+    completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
+    reportMtimeMs: stat ? Math.floor(stat.mtimeMs) : undefined,
+    reportSize: stat?.size,
+    findings: parseReviewReportSummary(stdout)
+  }
 }
 
 export function runMultiAgentReview(options: StartOptions): Run {
@@ -406,11 +771,15 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const hash = workspaceKey(w).slice(0, 16)
   const projectKey = name.normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 40) + '-' + hash
   const scope = gitScope(valid.resolved)
+  const nowDate = options.now || new Date()
+  const nowMs = nowDate.getTime()
+  const previousRun = latestWorkspaceRun(w)
+  const round = resolveNextRound(previousRun, w, nowMs, options.resetRound)
   const root = rootDir(true)
   const index = safeDir(root, '.requests', true)
   const pointers = safeDir(root, '.workspaces', true)
   const bucket = safeDir(root, projectKey, true)
-  const stamp = (options.now || new Date()).toISOString().replace(/[-:.]/g, '')
+  const stamp = nowDate.toISOString().replace(/[-:.]/g, '')
   let runId: string, dir: string
   for (;;) {
     runId = stamp + '-' + segment((options.uuid || randomUUID)())
@@ -425,9 +794,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
     effective: {},
     stage: 'queued',
     status: 'pending',
+    startedAt: nowMs,
     reportPath: path.join(dir, agent + '-review.md')
   }))
-  const run: Run = { runId, revision: 1, clientRequestId, reportDir: dir, project: name, workspaceId: w.workspaceId,
+  const run: Run = { runId, revision: 1, clientRequestId, round, startedAt: nowMs, reportDir: dir, project: name, workspaceId: w.workspaceId,
     workspacePath: valid.resolved, dispatchSettled: false, ownerPid: process.pid, hostId: w.hostId, kind: w.kind, branch: w.branch, focus: options.focus?.trim() || '',
     ...config.reviewPolicy, selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured', authorizedSubstitutes, expected: [...expected], actual: [], failed: [], reportsComplete: false, launched }
   const meta = path.join(dir, 'run-meta.json')

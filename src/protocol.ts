@@ -88,6 +88,19 @@ export type ReviewerSelection = {
 export type LaunchCapability = { route: 'chat' | 'agent' | 'cli'; model: boolean; effort: boolean; variant: boolean; fast: false; serviceTier: false }
 export type LaunchSettings = Partial<AgentModelChoice>
 export type ReviewState = 'pending' | 'accepted' | 'unknown' | 'failed' | 'cancelled'
+export type ReviewVerdict = 'pass' | 'passWithNotes' | 'blocked' | 'incomplete' | 'unknown'
+export type LiveAgentState = 'working' | 'waiting' | 'blocked' | 'done'
+export type ReportFindingsSummary = {
+  parsed: boolean
+  verdict: ReviewVerdict
+  high: number
+  medium: number
+  low: number
+  info: number
+  blocking: number
+  total: number
+  round?: number
+}
 export type CrReviewAgentLaunchResult = {
   agent: AgentId
   status: ReviewState
@@ -102,11 +115,21 @@ export type CrReviewAgentLaunchResult = {
   exitCode?: number
   error?: string
   recovery?: string
+  startedAt?: number
+  completedAt?: number
+  liveState?: LiveAgentState
+  liveUpdatedAt?: number
+  findings?: ReportFindingsSummary
+  reportMtimeMs?: number
+  reportSize?: number
 }
 export type CrReviewLaunchResult = {
   runId: string
   revision: number
   clientRequestId: string
+  round: number
+  startedAt?: number
+  completedAt?: number
   project: string
   workspacePath: string
   dispatchSettled: boolean
@@ -193,8 +216,9 @@ declare module 'orca' {
     'cr.setDefaultAgent': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
     'cr.setReviewers': { input: { expectedRevision?: number; reviewers: AgentId[] }; output: CrStateSnapshot }
     'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
-    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string }; output: CrReviewLaunchResult }
+    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean }; output: CrReviewLaunchResult }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
+    'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
     'cr.applyPreset': { input: { expectedRevision?: number; preset: string }; output: CrStateSnapshot }
     'cr.setAgentModel': {

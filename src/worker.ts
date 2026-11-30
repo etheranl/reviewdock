@@ -16,7 +16,7 @@ import {
   writeConfig
 } from './config'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { getRunStatus, latestWorkspaceRun, reuseRunRequest, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, verifyWorkspace } from './review-runner'
+import { clearWorkspaceRun, getRunStatus, latestWorkspaceRun, probeRunLiveStates, reuseRunRequest, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, verifyWorkspace } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
@@ -343,29 +343,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!ctx) throw Error('Focus a target project workspace first')
     return selectWorkspace(ctx, await orca.host.call('workspace.list'))
   }
-  orca.panels.handle('cr.getLatestRun', async () => latestWorkspaceRun(await focusedWorkspace()))
+  orca.panels.handle('cr.getLatestRun', async () => probeRunLiveStates(latestWorkspaceRun(await focusedWorkspace())))
+  orca.panels.handle('cr.clearLatestRun', async () => ({ cleared: clearWorkspaceRun(await focusedWorkspace()) }))
 
-  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
+  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
     const previous = getRunStatus(input.clientRequestId)
-    if (previous) return previous
+    if (previous) return (await probeRunLiveStates(previous)) ?? previous
     const workspace = await verifyWorkspace(await focusedWorkspace())
     const current = reload(true)
     if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
     uiLocale = detectOrcaUiLocale()
-    if (!commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
+    if (!input.resetRound && !commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
       const last = latestWorkspaceRun(workspace)
       const equivalent = last && last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
         last.maxRounds === current.reviewPolicy.maxRounds && last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
         JSON.stringify(last.expected) === JSON.stringify(current.reviewers) &&
         last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(current.agents[item.agent]))
       if (equivalent && last.launched.some(r => r.stage === 'sessionRequired' || r.status === 'pending' || r.status === 'unknown' ||
-          r.status === 'accepted' && r.stage !== 'reportReady')) return reuseRunRequest(input.clientRequestId, last)
+          r.status === 'accepted' && r.stage !== 'reportReady')) {
+        const reused = reuseRunRequest(input.clientRequestId, last)
+        return (await probeRunLiveStates(reused)) ?? reused
+      }
     }
     return runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      uiLocale, focus: input.focus, signal, selection: commandSelection, notify: run => orca.panels.post('cr.runChanged', run) })
+      uiLocale, focus: input.focus, resetRound: input.resetRound, signal, selection: commandSelection, notify: run => orca.panels.post('cr.runChanged', run) })
   }
   orca.panels.handle('cr.runReview', (input, context) => executeReview(input, context.signal))
-  orca.panels.handle('cr.getRunStatus', ({ clientRequestId }) => getRunStatus(clientRequestId))
+  orca.panels.handle('cr.getRunStatus', async ({ clientRequestId }) => probeRunLiveStates(getRunStatus(clientRequestId)))
 
   orca.panels.handle('cr.setReviewPolicy', async (policy) => {
     const current = forEdit(policy.expectedRevision)

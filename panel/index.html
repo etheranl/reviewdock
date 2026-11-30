@@ -50,6 +50,7 @@
         --selected-pill-bg: #f4f4f6;
         --selected-pill-fg: #111114;
         --status-ok: #10b981;
+        --status-err: #f87171;
         --fast-color: #f59e0b;
         --fast-soft: color-mix(in srgb, #f59e0b 14%, transparent);
         --fast-border: color-mix(in srgb, #f59e0b 32%, transparent);
@@ -76,6 +77,7 @@
         --selected-pill-bg: #18181b;
         --selected-pill-fg: #fafafa;
         --status-ok: #059669;
+        --status-err: #dc2626;
         --fast-color: #d97706;
         --fast-soft: color-mix(in srgb, #f59e0b 12%, transparent);
         --fast-border: color-mix(in srgb, #d97706 28%, transparent);
@@ -676,6 +678,366 @@
         font-size: 11px;
         color: var(--muted-fg);
         min-width: 0;
+      }
+
+      /* Per-Agent Review Progress Card */
+      .run-progress {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 9px 10px;
+        border-radius: 10px;
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        min-width: 0;
+      }
+
+      .run-progress-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .run-progress-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .run-round-pill {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        letter-spacing: -0.01em;
+      }
+
+      .run-verdict-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1.5px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        background: var(--surface-control);
+        color: var(--muted-fg);
+        border: 1px solid var(--hairline-subtle);
+      }
+
+      .run-verdict-badge.is-running {
+        color: var(--primary);
+        background: color-mix(in srgb, var(--primary) 13%, transparent);
+        border-color: color-mix(in srgb, var(--primary) 26%, transparent);
+      }
+
+      .run-verdict-badge.is-blocked {
+        color: var(--status-err);
+        background: color-mix(in srgb, var(--status-err) 13%, transparent);
+        border-color: color-mix(in srgb, var(--status-err) 26%, transparent);
+      }
+
+      .run-verdict-badge.is-pass {
+        color: var(--status-ok);
+        background: color-mix(in srgb, var(--status-ok) 13%, transparent);
+        border-color: color-mix(in srgb, var(--status-ok) 26%, transparent);
+      }
+
+      .run-verdict-badge.is-warn {
+        color: var(--fast-color);
+        background: var(--fast-soft);
+        border-color: var(--fast-border);
+      }
+
+      .run-progress-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+
+      .run-total-metric {
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--muted-fg);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .run-total-metric.is-blocked {
+        color: var(--status-err);
+      }
+
+      .run-total-metric.is-pass {
+        color: var(--status-ok);
+      }
+
+      .run-head-btn {
+        appearance: none;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted-fg);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .run-head-btn:active {
+        transform: scale(0.94);
+      }
+
+      .run-head-btn svg {
+        width: 11px;
+        height: 11px;
+        display: block;
+      }
+
+      .run-bar-track {
+        width: 100%;
+        height: 2.5px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        overflow: hidden;
+      }
+
+      .run-bar-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        transform-origin: left center;
+        background: var(--primary);
+        transition: transform 280ms var(--ease-out), background-color 200ms ease;
+      }
+
+      .run-bar-fill.is-blocked {
+        background: var(--status-err);
+      }
+
+      .run-bar-fill.is-pass {
+        background: var(--status-ok);
+      }
+
+      .run-bar-fill.is-warn {
+        background: var(--fast-color);
+      }
+
+      .run-agent-list {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .run-agent-row {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .run-agent-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .run-agent-id {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      .run-agent-meta {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .run-agent-name {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: var(--fg);
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .run-agent-model {
+        font-size: 10px;
+        color: var(--muted-fg);
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .run-agent-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      .sev-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 5.5px;
+        border-radius: 5px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.35;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .sev-pill.is-high {
+        color: var(--status-err);
+        background: color-mix(in srgb, var(--status-err) 14%, transparent);
+      }
+
+      .sev-pill.is-med {
+        color: var(--fast-color);
+        background: var(--fast-soft);
+      }
+
+      .sev-pill.is-low {
+        color: var(--muted-fg);
+        background: var(--surface-control);
+        border: 1px solid var(--hairline-subtle);
+      }
+
+      .sev-pill.is-pass {
+        color: var(--status-ok);
+        background: color-mix(in srgb, var(--status-ok) 14%, transparent);
+      }
+
+      .run-stage-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .run-stage-tag.is-live {
+        color: var(--primary);
+      }
+
+      .run-stage-tag.is-done {
+        color: var(--status-ok);
+      }
+
+      .run-stage-tag.is-err {
+        color: var(--status-err);
+      }
+
+      .live-pulse-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: currentColor;
+        flex-shrink: 0;
+        animation: livePulse 1.8s ease-in-out infinite;
+      }
+
+      @keyframes livePulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.35; }
+      }
+
+      .run-elapsed {
+        font-size: 10px;
+        color: var(--muted-fg);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .run-agent-bar-track {
+        width: 100%;
+        height: 2px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--fg) 7%, transparent);
+        overflow: hidden;
+      }
+
+      .run-agent-err {
+        font-size: 10px;
+        color: var(--status-err);
+        line-height: 1.3;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .run-progress-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding-top: 6px;
+        border-top: 1px solid var(--hairline-subtle);
+        min-width: 0;
+      }
+
+      .run-report-dir {
+        font-size: 10px;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1 1 auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      .run-copy-path-btn {
+        appearance: none;
+        padding: 1.5px 6px;
+        border-radius: 5px;
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-control);
+        color: var(--muted-fg);
+        font-size: 10px;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .run-copy-path-btn:active {
+        transform: scale(0.96);
       }
 
       .launch-receipt-text {
@@ -1666,6 +2028,13 @@
           border-color: var(--hairline);
         }
 
+        .run-head-btn:hover,
+        .run-copy-path-btn:hover {
+          color: var(--fg);
+          background: var(--surface-control-hover);
+          border-color: var(--hairline);
+        }
+
         .default-pill.is-active:hover:not(:disabled) {
           opacity: 0.86;
         }
@@ -1687,6 +2056,9 @@
         .launch-primary-btn,
         .reviewer-chip,
         .reset-reviewers-btn,
+        .run-head-btn,
+        .run-copy-path-btn,
+        .run-bar-fill,
         .disclosure-trigger {
           transition-property: opacity, background-color, color, border-color;
           transition-duration: 140ms;
@@ -1694,6 +2066,7 @@
         }
 
         .icon-btn.is-spinning svg,
+        .live-pulse-dot,
         .skel {
           animation: none;
         }
@@ -1855,7 +2228,16 @@
             unknownError: 'Unknown error', retryRefresh: 'Click refresh at the top right to retry',
             resetReviewers: 'Reset', resetReviewersTip: 'Clear all selected reviewers', headerNone: 'No reviewer selected',
             noneSelected: 'No reviewers selected — add agents below', selectReviewerHint: 'Select at least 1 reviewer first',
-            toastReset: 'Cleared selected reviewers'
+            toastReset: 'Cleared selected reviewers',
+            roundOf: 'Round {r} / {max}', startRound: 'Start Round {r} ({n})',
+            stStarting: 'Starting', stReviewing: 'Reviewing', stWaiting: 'Waiting', stFinalizing: 'Finalizing',
+            vReviewing: 'Reviewing {done}/{total}', vBlocked: 'Blocked', vPass: 'Pass', vPassNotes: 'Pass w/ notes',
+            vNeedsCheck: 'Needs check', vIncomplete: 'Incomplete', vDone: 'Done {done}/{total}',
+            issuesRemain: '{n} issues', issuesZero: '0 issues', issuesTooltip: '{h} High · {m} Medium · {l} Low',
+            sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}L',
+            pollRunTip: 'Refresh live review progress', clearRunTip: 'Clear progress & reset to Round 1',
+            copyPath: 'Copy', toastPathCopied: 'Copied report directory path',
+            toastRunCleared: 'Progress cleared — next review starts at Round 1'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -1890,7 +2272,16 @@
             unknownError: '未知错误', retryRefresh: '请点击右上角刷新重试',
             resetReviewers: '重置', resetReviewersTip: '清空当前已选中的所有评审代理', headerNone: '未选中代理',
             noneSelected: '当前未选中代理，请在下方添加', selectReviewerHint: '请先至少选择 1 个评审代理',
-            toastReset: '已重置已选评审代理'
+            toastReset: '已重置已选评审代理',
+            roundOf: '第 {r} / {max} 轮', startRound: '发起第 {r} 轮评审（{n}）',
+            stStarting: '启动中', stReviewing: '审阅中', stWaiting: '等待确认', stFinalizing: '整理报告',
+            vReviewing: '评审中 {done}/{total}', vBlocked: '阻断', vPass: '通过', vPassNotes: '满轮放行',
+            vNeedsCheck: '待确认', vIncomplete: '未完成', vDone: '已完成 {done}/{total}',
+            issuesRemain: '剩余 {n} 项', issuesZero: '0 问题', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低优',
+            sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
+            pollRunTip: '立即刷新评审进度', clearRunTip: '清除进度并重置为第 1 轮',
+            copyPath: '复制', toastPathCopied: '已复制报告目录路径',
+            toastRunCleared: '已重置进度，下次评审将从第 1 轮开始'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -1925,7 +2316,16 @@
             unknownError: '未知錯誤', retryRefresh: '請點擊右上角重新整理重試',
             resetReviewers: '重設', resetReviewersTip: '清空目前已選取的所有評審代理', headerNone: '未選取代理',
             noneSelected: '目前未選取代理，請在下方新增', selectReviewerHint: '請先至少選擇 1 個評審代理',
-            toastReset: '已重設已選評審代理'
+            toastReset: '已重設已選評審代理',
+            roundOf: '第 {r} / {max} 輪', startRound: '發起第 {r} 輪評審（{n}）',
+            stStarting: '啟動中', stReviewing: '審閱中', stWaiting: '等待確認', stFinalizing: '整理報告',
+            vReviewing: '評審中 {done}/{total}', vBlocked: '阻斷', vPass: '通過', vPassNotes: '滿輪放行',
+            vNeedsCheck: '待確認', vIncomplete: '未完成', vDone: '已完成 {done}/{total}',
+            issuesRemain: '剩餘 {n} 項', issuesZero: '0 問題', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低優',
+            sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
+            pollRunTip: '立即重新整理評審進度', clearRunTip: '清除進度並重設為第 1 輪',
+            copyPath: '複製', toastPathCopied: '已複製報告目錄路徑',
+            toastRunCleared: '已重設進度，下次評審將從第 1 輪開始'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -1960,7 +2360,16 @@
             unknownError: '不明なエラー', retryRefresh: '右上の更新ボタンで再試行してください',
             resetReviewers: 'リセット', resetReviewersTip: '選択中のレビュー担当をすべて解除', headerNone: '未選択',
             noneSelected: 'レビュー担当が未選択です（下から追加）', selectReviewerHint: 'レビュー担当を 1 つ以上選択してください',
-            toastReset: '選択中のレビュー担当をリセットしました'
+            toastReset: '選択中のレビュー担当をリセットしました',
+            roundOf: '第 {r} / {max} 回', startRound: '第 {r} 回レビュー開始 ({n})',
+            stStarting: '起動中', stReviewing: 'レビュー中', stWaiting: '確認待ち', stFinalizing: 'レポート作成中',
+            vReviewing: '実行中 {done}/{total}', vBlocked: 'ブロック', vPass: '通過', vPassNotes: '注記付き通過',
+            vNeedsCheck: '確認待ち', vIncomplete: '未完了', vDone: '完了 {done}/{total}',
+            issuesRemain: '残り {n} 件', issuesZero: '問題 0 件', issuesTooltip: '高 {h} · 中 {m} · 低 {l}',
+            sevHigh: '高 {n}', sevMed: '中 {n}', sevLow: '低 {n}',
+            pollRunTip: '進捗を今すぐ更新', clearRunTip: '進捗を閉じて第 1 回へリセット',
+            copyPath: 'コピー', toastPathCopied: 'レポート出力先をコピーしました',
+            toastRunCleared: '進捗をリセットしました（次回は第 1 回から開始）'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -1995,7 +2404,16 @@
             unknownError: '알 수 없는 오류', retryRefresh: '오른쪽 상단의 새로고침을 눌러 다시 시도하세요',
             resetReviewers: '초기화', resetReviewersTip: '선택된 리뷰어를 모두 해제', headerNone: '선택된 에이전트 없음',
             noneSelected: '선택된 리뷰어가 없습니다 — 아래에서 추가', selectReviewerHint: '먼저 리뷰어를 1명 이상 선택하세요',
-            toastReset: '선택된 리뷰어를 초기화했습니다'
+            toastReset: '선택된 리뷰어를 초기화했습니다',
+            roundOf: '{r} / {max} 라운드', startRound: '{r}라운드 리뷰 시작 ({n})',
+            stStarting: '시작 중', stReviewing: '리뷰 중', stWaiting: '대기 중', stFinalizing: '정리 중',
+            vReviewing: '진행 중 {done}/{total}', vBlocked: '차단됨', vPass: '통과', vPassNotes: '참고 포함 통과',
+            vNeedsCheck: '확인 필요', vIncomplete: '미완료', vDone: '완료 {done}/{total}',
+            issuesRemain: '남은 이슈 {n}건', issuesZero: '이슈 0건', issuesTooltip: '높음 {h} · 중간 {m} · 낮음 {l}',
+            sevHigh: '고 {n}', sevMed: '중 {n}', sevLow: '저 {n}',
+            pollRunTip: '지금 진행 상황 새로고침', clearRunTip: '진행 닫기 및 1라운드로 초기화',
+            copyPath: '복사', toastPathCopied: '리포트 경로가 복사되었습니다',
+            toastRunCleared: '진행을 초기화했습니다 — 다음 리뷰는 1라운드부터 시작'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2030,7 +2448,16 @@
             unknownError: 'Error desconocido', retryRefresh: 'Pulsa actualizar arriba a la derecha',
             resetReviewers: 'Restablecer', resetReviewersTip: 'Limpiar todos los revisores seleccionados', headerNone: 'Sin revisor',
             noneSelected: 'Ningún revisor seleccionado — añade abajo', selectReviewerHint: 'Selecciona al menos 1 revisor primero',
-            toastReset: 'Revisores seleccionados restablecidos'
+            toastReset: 'Revisores seleccionados restablecidos',
+            roundOf: 'Ronda {r} / {max}', startRound: 'Iniciar ronda {r} ({n})',
+            stStarting: 'Iniciando', stReviewing: 'Revisando', stWaiting: 'Esperando', stFinalizing: 'Finalizando',
+            vReviewing: 'Revisando {done}/{total}', vBlocked: 'Bloqueado', vPass: 'Aprobado', vPassNotes: 'Aprobado c/ notas',
+            vNeedsCheck: 'Revisar', vIncomplete: 'Incompleto', vDone: 'Listo {done}/{total}',
+            issuesRemain: '{n} hallazgos', issuesZero: '0 hallazgos', issuesTooltip: '{h} Altos · {m} Medios · {l} Bajos',
+            sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
+            pollRunTip: 'Actualizar progreso ahora', clearRunTip: 'Cerrar progreso y reiniciar a Ronda 1',
+            copyPath: 'Copiar', toastPathCopied: 'Ruta de informes copiada',
+            toastRunCleared: 'Progreso borrado — la próxima revisión inicia en Ronda 1'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -2065,7 +2492,16 @@
             unknownError: 'Erreur inconnue', retryRefresh: 'Cliquez sur actualiser en haut à droite',
             resetReviewers: 'Réinitialiser', resetReviewersTip: 'Effacer tous les réviseurs sélectionnés', headerNone: 'Aucun réviseur',
             noneSelected: 'Aucun réviseur sélectionné — ajoutez ci-dessous', selectReviewerHint: 'Sélectionnez d’abord au moins 1 réviseur',
-            toastReset: 'Sélection des réviseurs réinitialisée'
+            toastReset: 'Sélection des réviseurs réinitialisée',
+            roundOf: 'Tour {r} / {max}', startRound: 'Lancer le tour {r} ({n})',
+            stStarting: 'Démarrage', stReviewing: 'En revue', stWaiting: 'En attente', stFinalizing: 'Finalisation',
+            vReviewing: 'En cours {done}/{total}', vBlocked: 'Bloqué', vPass: 'Validé', vPassNotes: 'Validé avec notes',
+            vNeedsCheck: 'À vérifier', vIncomplete: 'Incomplet', vDone: 'Terminé {done}/{total}',
+            issuesRemain: '{n} points', issuesZero: '0 point', issuesTooltip: '{h} Haut · {m} Moyen · {l} Bas',
+            sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}B',
+            pollRunTip: 'Actualiser la progression', clearRunTip: 'Effacer et réinitialiser au Tour 1',
+            copyPath: 'Copier', toastPathCopied: 'Chemin des rapports copié',
+            toastRunCleared: 'Progression effacée — prochain lancement au Tour 1'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2100,7 +2536,16 @@
             unknownError: 'Erro desconhecido', retryRefresh: 'Clique em atualizar no canto superior direito',
             resetReviewers: 'Limpar', resetReviewersTip: 'Remover todos os revisores selecionados', headerNone: 'Nenhum revisor',
             noneSelected: 'Nenhum revisor selecionado — adicione abaixo', selectReviewerHint: 'Selecione pelo menos 1 revisor primeiro',
-            toastReset: 'Revisores selecionados limpos'
+            toastReset: 'Revisores selecionados limpos',
+            roundOf: 'Rodada {r} / {max}', startRound: 'Iniciar rodada {r} ({n})',
+            stStarting: 'Iniciando', stReviewing: 'Revisando', stWaiting: 'Aguardando', stFinalizing: 'Finalizando',
+            vReviewing: 'Revisando {done}/{total}', vBlocked: 'Bloqueado', vPass: 'Aprovado', vPassNotes: 'Aprovado c/ notas',
+            vNeedsCheck: 'Verificar', vIncomplete: 'Incompleto', vDone: 'Concluído {done}/{total}',
+            issuesRemain: '{n} itens', issuesZero: '0 itens', issuesTooltip: '{h} Altos · {m} Médios · {l} Baixos',
+            sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
+            pollRunTip: 'Atualizar progresso agora', clearRunTip: 'Limpar progresso e reiniciar na Rodada 1',
+            copyPath: 'Copiar', toastPathCopied: 'Caminho dos relatórios copiado',
+            toastRunCleared: 'Progresso limpo — próxima revisão começa na Rodada 1'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -2135,7 +2580,16 @@
             unknownError: 'Неизвестная ошибка', retryRefresh: 'Нажмите обновить в правом верхнем углу',
             resetReviewers: 'Сбросить', resetReviewersTip: 'Снять выбор со всех ревьюеров', headerNone: 'Не выбрано',
             noneSelected: 'Ревьюеры не выбраны — добавьте ниже', selectReviewerHint: 'Сначала выберите хотя бы 1 ревьюера',
-            toastReset: 'Выбор ревьюеров сброшен'
+            toastReset: 'Выбор ревьюеров сброшен',
+            roundOf: 'Раунд {r} / {max}', startRound: 'Запустить раунд {r} ({n})',
+            stStarting: 'Запуск', stReviewing: 'Проверка', stWaiting: 'Ожидание', stFinalizing: 'Отчёт',
+            vReviewing: 'Идёт {done}/{total}', vBlocked: 'Блокер', vPass: 'Пройдено', vPassNotes: 'С заметками',
+            vNeedsCheck: 'Проверить', vIncomplete: 'Не завершено', vDone: 'Готово {done}/{total}',
+            issuesRemain: 'Проблем: {n}', issuesZero: '0 проблем', issuesTooltip: 'Выс.: {h} · Сред.: {m} · Низ.: {l}',
+            sevHigh: '{n}В', sevMed: '{n}С', sevLow: '{n}Н',
+            pollRunTip: 'Обновить прогресс сейчас', clearRunTip: 'Скрыть прогресс и сбросить к раунду 1',
+            copyPath: 'Копировать', toastPathCopied: 'Путь к отчётам скопирован',
+            toastRunCleared: 'Прогресс сброшен — следующий запуск начнётся с раунда 1'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -2170,7 +2624,16 @@
             unknownError: 'Bilinmeyen hata', retryRefresh: 'Sağ üstteki yenileme düğmesiyle tekrar deneyin',
             resetReviewers: 'Sıfırla', resetReviewersTip: 'Seçili tüm inceleyicileri temizle', headerNone: 'İnceleyici yok',
             noneSelected: 'Seçili inceleyici yok — aşağıdan ekleyin', selectReviewerHint: 'Önce en az 1 inceleyici seçin',
-            toastReset: 'Seçili inceleyiciler sıfırlandı'
+            toastReset: 'Seçili inceleyiciler sıfırlandı',
+            roundOf: 'Tur {r} / {max}', startRound: '{r}. Turu Başlat ({n})',
+            stStarting: 'Başlıyor', stReviewing: 'İnceleniyor', stWaiting: 'Bekliyor', stFinalizing: 'Raporlanıyor',
+            vReviewing: 'İnceleniyor {done}/{total}', vBlocked: 'Engelli', vPass: 'Geçti', vPassNotes: 'Notlarla geçti',
+            vNeedsCheck: 'Kontrol', vIncomplete: 'Eksik', vDone: 'Bitti {done}/{total}',
+            issuesRemain: '{n} sorun', issuesZero: '0 sorun', issuesTooltip: '{h} Yüksek · {m} Orta · {l} Düşük',
+            sevHigh: '{n}Y', sevMed: '{n}O', sevLow: '{n}D',
+            pollRunTip: 'Canlı ilerlemeyi şimdi yenile', clearRunTip: 'İlerlemeyi temizle ve 1. Tura sıfırla',
+            copyPath: 'Kopyala', toastPathCopied: 'Rapor dizini kopyalandı',
+            toastRunCleared: 'İlerleme temizlendi — sonraki inceleme 1. Turdan başlar'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -2205,7 +2668,16 @@
             unknownError: 'Unbekannter Fehler', retryRefresh: 'Oben rechts aktualisieren zum Wiederholen',
             resetReviewers: 'Zurücksetzen', resetReviewersTip: 'Alle ausgewählten Prüfer abwählen', headerNone: 'Kein Prüfer gewählt',
             noneSelected: 'Keine Prüfer gewählt — unten hinzufügen', selectReviewerHint: 'Zuerst mindestens 1 Prüfer auswählen',
-            toastReset: 'Ausgewählte Prüfer zurückgesetzt'
+            toastReset: 'Ausgewählte Prüfer zurückgesetzt',
+            roundOf: 'Runde {r} / {max}', startRound: 'Runde {r} starten ({n})',
+            stStarting: 'Startet', stReviewing: 'Prüft', stWaiting: 'Wartet', stFinalizing: 'Abschluss',
+            vReviewing: 'Läuft {done}/{total}', vBlocked: 'Blockiert', vPass: 'Freigegeben', vPassNotes: 'Mit Hinweisen',
+            vNeedsCheck: 'Prüfen', vIncomplete: 'Unvollständig', vDone: 'Fertig {done}/{total}',
+            issuesRemain: '{n} Funde', issuesZero: '0 Funde', issuesTooltip: '{h} Hoch · {m} Mittel · {l} Niedrig',
+            sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}N',
+            pollRunTip: 'Fortschritt jetzt aktualisieren', clearRunTip: 'Fortschritt ausblenden & auf Runde 1 setzen',
+            copyPath: 'Kopieren', toastPathCopied: 'Berichtspfad kopiert',
+            toastRunCleared: 'Fortschritt zurückgesetzt — nächster Lauf startet in Runde 1'
           }
         }
 
@@ -2373,6 +2845,10 @@
         var RESET_XS_ICON =
           '<svg class="reset-btn-icon" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
           '<path d="M2.6 5.6A4.7 4.7 0 1 1 3.7 10.2"/><path d="M2.4 2.7v3h3"/></svg>'
+
+        var REFRESH_XS_ICON =
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3.5H10"/></svg>'
 
         var state = {
           snapshot: null,
@@ -3150,6 +3626,329 @@
           return Math.min(MAX_REVIEW_ROUNDS, Math.max(MIN_REVIEW_ROUNDS, Math.round(n)))
         }
 
+        function formatElapsed(startMs, endMs) {
+          if (!startMs || !Number.isFinite(startMs)) return ''
+          var sec = Math.max(0, Math.floor(((endMs || Date.now()) - startMs) / 1000))
+          var m = Math.floor(sec / 60)
+          var s = sec % 60
+          if (m >= 60) {
+            var h = Math.floor(m / 60)
+            var rm = m % 60
+            return h + ':' + String(rm).padStart(2, '0') + ':' + String(s).padStart(2, '0')
+          }
+          return m + ':' + String(s).padStart(2, '0')
+        }
+
+        function formatCompactReportDir(dir) {
+          if (!dir) return ''
+          var normalized = String(dir).replace(/\\/g, '/')
+          var parts = normalized.split('/').filter(Boolean)
+          if (parts.length <= 2) return normalized
+          var runPart = parts[parts.length - 1]
+          var projPart = parts[parts.length - 2].replace(/-[0-9a-f]{16}$/i, '')
+          var shortRun = runPart.length > 18 ? runPart.slice(0, 15) + '…' : runPart
+          return projPart + ' / ' + shortRun
+        }
+
+        function computeAgentProgress(x) {
+          if (x.status === 'failed') return { ratio: 1, label: T('stFailed'), tone: 'err', isLive: false }
+          if (x.status === 'cancelled') return { ratio: 1, label: T('stCancelled'), tone: 'err', isLive: false }
+          if (x.stage === 'reportReady') {
+            var f = x.findings
+            var tone = 'pass'
+            if (f && f.parsed) {
+              if (f.high > 0) tone = 'blocked'
+              else if (f.medium > 0 || f.total > 0) tone = 'warn'
+            } else if (f && f.verdict === 'blocked') {
+              tone = 'blocked'
+            }
+            return { ratio: 1, label: T('stReport'), tone: tone, isLive: false }
+          }
+          if (x.stage === 'queued' || x.status === 'pending') return { ratio: 0.1, label: T('stPending'), tone: 'live', isLive: true }
+          if (x.stage === 'submitting') return { ratio: 0.25, label: T('stStarting'), tone: 'live', isLive: true }
+          if (x.stage === 'sessionCreated' || x.stage === 'terminalCreated') return { ratio: 0.38, label: T('stStarting'), tone: 'live', isLive: true }
+          if (x.stage === 'promptDelivered') {
+            if (x.liveState === 'done') return { ratio: 0.85, label: T('stFinalizing'), tone: 'live', isLive: true }
+            if (x.liveState === 'waiting' || x.liveState === 'blocked') return { ratio: 0.68, label: T('stWaiting'), tone: 'warn', isLive: true }
+            return { ratio: 0.58, label: T('stReviewing'), tone: 'live', isLive: true }
+          }
+          return { ratio: 0.45, label: T('stUnknown'), tone: 'warn', isLive: true }
+        }
+
+        function computeRunOverview(lr) {
+          var round = Number.isSafeInteger(lr.round) && lr.round >= 1 ? lr.round : 1
+          var maxRounds = lr.maxRounds || DEFAULT_MAX_REVIEW_ROUNDS
+          var launched = Array.isArray(lr.launched) ? lr.launched : []
+          var doneCount = 0
+          var failedCount = 0
+          var activeCount = 0
+          var ratioSum = 0
+          var high = 0
+          var medium = 0
+          var low = 0
+          var info = 0
+          var parsedCount = 0
+          var anyBlockedVerdict = false
+
+          for (var i = 0; i < launched.length; i++) {
+            var x = launched[i]
+            var prog = computeAgentProgress(x)
+            ratioSum += prog.ratio
+            if (x.stage === 'reportReady') doneCount++
+            else if (x.status === 'failed' || x.status === 'cancelled') failedCount++
+            else activeCount++
+            if (x.findings && x.findings.parsed) {
+              parsedCount++
+              high += x.findings.high || 0
+              medium += x.findings.medium || 0
+              low += x.findings.low || 0
+              info += x.findings.info || 0
+              if (x.findings.verdict === 'blocked') anyBlockedVerdict = true
+            } else if (x.findings && x.findings.verdict === 'blocked') {
+              anyBlockedVerdict = true
+            }
+          }
+
+          var blocking = high + medium
+          var lowTotal = low + info
+          var totalIssues = blocking + lowTotal
+          var avgRatio = launched.length > 0 ? Math.max(0.08, Math.min(1, ratioSum / launched.length)) : 0.08
+          var allowAutoPass = Boolean(lr.allowPassAtMaxRoundsWithoutMediumOrHigh)
+          var verdictLabel = ''
+          var verdictClass = ''
+          var barClass = ''
+          var needsNextRound = false
+
+          if (activeCount > 0) {
+            verdictLabel = T('vReviewing', { done: doneCount, total: launched.length })
+            verdictClass = 'is-running'
+          } else if (failedCount > 0 || doneCount < launched.length) {
+            verdictLabel = T('vIncomplete')
+            verdictClass = 'is-blocked'
+            barClass = 'is-blocked'
+            needsNextRound = true
+          } else if (anyBlockedVerdict || blocking > 0) {
+            verdictLabel = T('vBlocked')
+            verdictClass = 'is-blocked'
+            barClass = 'is-blocked'
+            needsNextRound = true
+          } else if (parsedCount > 0 && lowTotal > 0) {
+            if (round >= maxRounds && allowAutoPass) {
+              verdictLabel = T('vPassNotes')
+              verdictClass = 'is-warn'
+              barClass = 'is-warn'
+            } else {
+              verdictLabel = T('vNeedsCheck')
+              verdictClass = 'is-warn'
+              barClass = 'is-warn'
+              needsNextRound = true
+            }
+          } else if (parsedCount > 0 && totalIssues === 0) {
+            verdictLabel = T('vPass')
+            verdictClass = 'is-pass'
+            barClass = 'is-pass'
+          } else {
+            verdictLabel = T('vDone', { done: doneCount, total: launched.length })
+            verdictClass = 'is-pass'
+            barClass = 'is-pass'
+          }
+
+          return {
+            round: round,
+            maxRounds: maxRounds,
+            doneCount: doneCount,
+            failedCount: failedCount,
+            activeCount: activeCount,
+            avgRatio: avgRatio,
+            high: high,
+            medium: medium,
+            lowTotal: lowTotal,
+            blocking: blocking,
+            totalIssues: totalIssues,
+            parsedCount: parsedCount,
+            verdictLabel: verdictLabel,
+            verdictClass: verdictClass,
+            barClass: barClass,
+            needsNextRound: needsNextRound
+          }
+        }
+
+        function renderRunProgressHtml(lr, ov) {
+          var launched = Array.isArray(lr.launched) ? lr.launched : []
+          var metricHtml = ''
+          if (ov.activeCount > 0) {
+            var runStart = lr.startedAt || (launched[0] && launched[0].startedAt)
+            metricHtml = runStart
+              ? '<span class="run-total-metric run-elapsed" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
+              : ''
+          } else if (ov.parsedCount > 0) {
+            var tipText = T('issuesTooltip', { h: ov.high, m: ov.medium, l: ov.lowTotal })
+            if (ov.totalIssues === 0) {
+              metricHtml = '<span class="run-total-metric is-pass" title="' + esc(tipText) + '">' + esc(T('issuesZero')) + '</span>'
+            } else {
+              metricHtml =
+                '<span class="run-total-metric' +
+                (ov.blocking > 0 ? ' is-blocked' : '') +
+                '" title="' +
+                esc(tipText) +
+                '">' +
+                esc(T('issuesRemain', { n: ov.totalIssues })) +
+                '</span>'
+            }
+          }
+
+          var headActionHtml =
+            ov.activeCount > 0
+              ? '<button type="button" class="run-head-btn" data-action="poll-run" title="' +
+                esc(T('pollRunTip')) +
+                '" aria-label="' +
+                esc(T('pollRunTip')) +
+                '">' +
+                REFRESH_XS_ICON +
+                '</button>'
+              : '<button type="button" class="run-head-btn" data-action="clear-run" title="' +
+                esc(T('clearRunTip')) +
+                '" aria-label="' +
+                esc(T('clearRunTip')) +
+                '">' +
+                CLOSE_XS_ICON +
+                '</button>'
+
+          var rowsHtml = launched
+            .map(function (x) {
+              var iconSpec = ICONS[x.agent] || ICONS.codex
+              var iconCls = iconSpec.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+              var prog = computeAgentProgress(x)
+              var settings = x.effective && (x.effective.model || x.effective.effort) ? x.effective : (x.requested || {})
+              var modelShort = settings.model ? String(settings.model).split('/').pop() : ''
+              var modelLine = [modelShort, settings.effort ? formatEffortShort(settings.effort) : ''].filter(Boolean).join(' · ')
+              var barToneClass =
+                prog.tone === 'blocked' || prog.tone === 'err'
+                  ? ' is-blocked'
+                  : prog.tone === 'pass'
+                    ? ' is-pass'
+                    : prog.tone === 'warn'
+                      ? ' is-warn'
+                      : ''
+
+              var statusHtml = ''
+              if (x.stage === 'reportReady' && x.findings && x.findings.parsed) {
+                var f = x.findings
+                var fLow = (f.low || 0) + (f.info || 0)
+                if (f.total === 0) {
+                  statusHtml = '<span class="sev-pill is-pass">' + esc(T('issuesZero')) + '</span>'
+                } else {
+                  var pills = []
+                  if (f.high > 0) pills.push('<span class="sev-pill is-high">' + esc(T('sevHigh', { n: f.high })) + '</span>')
+                  if (f.medium > 0) pills.push('<span class="sev-pill is-med">' + esc(T('sevMed', { n: f.medium })) + '</span>')
+                  if (fLow > 0) pills.push('<span class="sev-pill is-low">' + esc(T('sevLow', { n: fLow })) + '</span>')
+                  statusHtml = pills.join('')
+                }
+              } else if (x.stage === 'reportReady') {
+                statusHtml = '<span class="run-stage-tag is-done">' + esc(prog.label) + '</span>'
+              } else if (prog.tone === 'err') {
+                statusHtml = '<span class="run-stage-tag is-err">' + esc(prog.label) + '</span>'
+              } else {
+                var elap = x.startedAt
+                  ? '<span class="run-elapsed" data-elapsed-start="' + esc(x.startedAt) + '">' + esc(formatElapsed(x.startedAt)) + '</span>'
+                  : ''
+                statusHtml =
+                  '<span class="run-stage-tag' +
+                  (prog.tone === 'live' ? ' is-live' : '') +
+                  '">' +
+                  (prog.isLive ? '<span class="live-pulse-dot" aria-hidden="true"></span>' : '') +
+                  esc(prog.label) +
+                  '</span>' +
+                  elap
+              }
+
+              return (
+                '<div class="run-agent-row" data-progress-agent="' +
+                esc(x.agent) +
+                '">' +
+                '<div class="run-agent-top">' +
+                '<div class="run-agent-id">' +
+                '<span class="' +
+                iconCls +
+                '" aria-hidden="true">' +
+                iconSpec.html +
+                '</span>' +
+                '<div class="run-agent-meta">' +
+                '<span class="run-agent-name">' +
+                esc(AGENT_LABELS[x.agent] || x.agent) +
+                '</span>' +
+                (modelLine
+                  ? '<span class="run-agent-model" title="' + esc(modelLine) + '">' + esc(modelLine) + '</span>'
+                  : '') +
+                '</div>' +
+                '</div>' +
+                '<div class="run-agent-status">' +
+                statusHtml +
+                '</div>' +
+                '</div>' +
+                '<div class="run-agent-bar-track" aria-hidden="true">' +
+                '<div class="run-bar-fill' +
+                barToneClass +
+                '" style="transform:scaleX(' +
+                prog.ratio.toFixed(3) +
+                ')"></div>' +
+                '</div>' +
+                (x.error
+                  ? '<span class="run-agent-err" title="' + esc(x.error) + '">' + esc(x.error) + '</span>'
+                  : '') +
+                '</div>'
+              )
+            })
+            .join('')
+
+          var footHtml = lr.reportDir
+            ? '<div class="run-progress-foot">' +
+              '<span class="run-report-dir" title="' +
+              esc(lr.reportDir) +
+              '">' +
+              esc(formatCompactReportDir(lr.reportDir)) +
+              '</span>' +
+              '<button type="button" class="run-copy-path-btn" data-action="copy-report-dir" title="' +
+              esc(lr.reportDir) +
+              '">' +
+              esc(T('copyPath')) +
+              '</button>' +
+              '</div>'
+            : ''
+
+          return (
+            '<div class="run-progress" aria-live="polite">' +
+            '<div class="run-progress-head">' +
+            '<div class="run-progress-left">' +
+            '<span class="run-round-pill">' +
+            esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) +
+            '</span>' +
+            '<span class="run-verdict-badge ' +
+            ov.verdictClass +
+            '">' +
+            esc(ov.verdictLabel) +
+            '</span>' +
+            '</div>' +
+            '<div class="run-progress-right">' +
+            metricHtml +
+            headActionHtml +
+            '</div>' +
+            '</div>' +
+            '<div class="run-bar-track" aria-hidden="true">' +
+            '<div class="run-bar-fill' +
+            (ov.barClass ? ' ' + ov.barClass : '') +
+            '" style="transform:scaleX(' +
+            ov.avgRatio.toFixed(3) +
+            ')"></div>' +
+            '</div>' +
+            '<div class="run-agent-list">' +
+            rowsHtml +
+            '</div>' +
+            footHtml +
+            '</div>'
+          )
+        }
+
         function renderReviewPolicySectionHtml(snap) {
           var rounds = getMaxReviewRounds(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
@@ -3179,29 +3978,16 @@
             })
             .join('')
 
+          var runOverview = state.lastLaunch ? computeRunOverview(state.lastLaunch) : null
           var launchBtnLabel = state.launching
             ? T('starting')
             : requestUncertain
               ? T('checkStatus')
-              : T('startReview', { n: reviewers.length })
+              : runOverview && runOverview.needsNextRound
+                ? T('startRound', { r: runOverview.round + 1, n: reviewers.length })
+                : T('startReview', { n: reviewers.length })
           var launchDisabled = state.launching || pendingWrites || restoringRun || (reviewers.length === 0 && !requestUncertain)
-          var receiptHtml = ''
-          if (state.lastLaunch) {
-            var lr = state.lastLaunch
-            var labels = {
-              pending: T('stPending'),
-              accepted: T('stAccepted'),
-              unknown: T('stUnknown'),
-              failed: T('stFailed'),
-              cancelled: T('stCancelled')
-            }
-            receiptHtml = '<div class="policy-desc" aria-live="polite">' + lr.launched.map(function (x) {
-              var result = x.stage === 'reportReady' ? T('stReport') : labels[x.status]
-              var settings = x.effective || {}
-              return esc((AGENT_LABELS[x.agent] || x.agent) + ' · ' + result + (settings.model ? ' · ' + settings.model : '') +
-                (settings.effort ? ' / ' + settings.effort : '') + (x.error ? ' · ' + x.error : '') + (x.status === 'unknown' && x.operationId ? ' · ' + x.operationId : ''))
-            }).join('<br>') + '<br><span title="' + esc(lr.reportDir) + '">' + esc(lr.reportDir) + '</span></div>'
-          }
+          var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
           return (
@@ -3462,6 +4248,7 @@
           if (scrollY > 0) {
             window.scrollTo(0, scrollY)
           }
+          syncProgressTimers()
         }
 
         var drag = null
@@ -3471,6 +4258,69 @@
         var reuseRequestId = false
         var restoringRun = true
         var suppressNextClick = false
+        var pollTimer = null
+        var elapsedTimer = null
+        var pollInFlight = false
+
+        function runLiveSignature(run) {
+          if (!run || !Array.isArray(run.launched)) return ''
+          return run.launched
+            .map(function (x) {
+              var f = x.findings
+              return [
+                x.agent,
+                x.status,
+                x.stage,
+                x.liveState || '',
+                x.liveUpdatedAt || 0,
+                f && f.parsed ? [f.verdict, f.high, f.medium, f.low, f.info].join(',') : ''
+              ].join(':')
+            })
+            .join('|')
+        }
+
+        function stopProgressTimers() {
+          if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+          if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+        }
+
+        function tickElapsedNodes() {
+          if (!appEl) return
+          var nodes = appEl.querySelectorAll('.run-elapsed[data-elapsed-start]')
+          for (var i = 0; i < nodes.length; i++) {
+            var start = Number(nodes[i].getAttribute('data-elapsed-start'))
+            if (Number.isFinite(start) && start > 0) {
+              nodes[i].textContent = formatElapsed(start)
+            }
+          }
+        }
+
+        function pollActiveRun() {
+          if (pollInFlight || !requestId || !requestUncertain || state.launching || drag || !window.orca || !window.orca.plugin) return
+          if (document.visibilityState !== 'visible') return
+          pollInFlight = true
+          window.orca.plugin
+            .request('cr.getRunStatus', { clientRequestId: requestId })
+            .then(function (res) {
+              if (res) receiveRun(res)
+            })
+            .catch(function () {})
+            .finally(function () {
+              pollInFlight = false
+            })
+        }
+
+        function syncProgressTimers() {
+          var active = Boolean(state.lastLaunch && requestId && requestUncertain && !state.launching && document.visibilityState === 'visible')
+          if (!active) {
+            stopProgressTimers()
+            return
+          }
+          if (!pollTimer) pollTimer = setInterval(pollActiveRun, 3000)
+          if (!elapsedTimer) elapsedTimer = setInterval(tickElapsedNodes, 1000)
+        }
+
+        document.addEventListener('visibilitychange', syncProgressTimers)
 
         function prefersReducedMotion() {
           return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -3973,7 +4823,11 @@
         }
 
         function receiveRun(run) {
-          if (!run || run.clientRequestId !== requestId || state.lastLaunch && state.lastLaunch.runId === run.runId && run.revision <= state.lastLaunch.revision) return
+          if (!run || run.clientRequestId !== requestId) return
+          if (state.lastLaunch && state.lastLaunch.runId === run.runId) {
+            if (run.revision < state.lastLaunch.revision) return
+            if (run.revision === state.lastLaunch.revision && runLiveSignature(run) === runLiveSignature(state.lastLaunch)) return
+          }
           state.lastLaunch = run
           requestUncertain = run.launched.some(function (x) { return x.stage === 'sessionRequired' || x.status === 'unknown' || x.status === 'pending' || x.status === 'accepted' && x.stage !== 'reportReady' })
           if (!drag) render()
@@ -4067,6 +4921,51 @@
               return
             }
             submitOrCheck(snap)
+            return
+          }
+
+          if (action === 'poll-run') {
+            if (state.launching || !requestId) return
+            pollActiveRun()
+            return
+          }
+
+          if (action === 'clear-run') {
+            if (state.launching) return
+            window.orca.plugin
+              .request('cr.clearLatestRun')
+              .then(function () {
+                stopProgressTimers()
+                state.lastLaunch = null
+                requestId = null
+                requestUncertain = false
+                reuseRequestId = false
+                render()
+                showToast(T('toastRunCleared'), false)
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'copy-report-dir') {
+            var dirPath = state.lastLaunch && state.lastLaunch.reportDir
+            if (!dirPath) return
+            function fallbackCopyDir() {
+              var field = document.createElement('textarea')
+              field.value = dirPath
+              field.setAttribute('aria-label', T('copyPath'))
+              target.closest('.run-progress').appendChild(field)
+              field.select()
+              var copied = false
+              try { copied = document.execCommand('copy') } catch (_) {}
+              if (copied) { field.remove(); target.focus() }
+              if (copied) showToast(T('toastPathCopied'), false)
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(dirPath).then(function () { showToast(T('toastPathCopied'), false) }).catch(fallbackCopyDir)
+            } else fallbackCopyDir()
             return
           }
 

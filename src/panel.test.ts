@@ -77,6 +77,10 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('data-action="reset-reviewers"'))
   assert.ok(html.includes('data-action="toggle-reviewer"'))
   assert.ok(html.includes('data-action="run-review"'))
+  assert.ok(html.includes('data-action="clear-run"'))
+  assert.ok(html.includes('data-action="poll-run"'))
+  assert.ok(html.includes('data-action="copy-report-dir"'))
+  assert.ok(html.includes('cr.clearLatestRun'))
   assert.equal(html.includes('data-action="copy-cr-cmd"'), false, 'manual Copy /cr button should be removed')
   assert.ok(html.includes('data-action="step-max-rounds"'))
   assert.ok(html.includes('setPointerCapture'))
@@ -127,6 +131,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         calls.push({method,input});
         if (method === 'cr.getState') return Promise.resolve(copy(fixture));
         if (method === 'cr.getRunStatus' || method === 'cr.getLatestRun') return Promise.resolve(null);
+        if (method === 'cr.clearLatestRun') return Promise.resolve({ cleared: true });
         return new Promise((ok,no) => {pending[method] = {ok,no}});
       }}};
       Object.defineProperty(navigator,'clipboard',{value:{writeText: s => {window.copied = s;return Promise.resolve()}}});
@@ -163,9 +168,13 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('run-review').click();await tick();
         const submit=latest('cr.runReview').input;
         check(submit.expectedRevision===4 && !('reviewers' in submit) && submit.focus===text,'启动采用确认版本');
-        const run={runId:'run',revision:2,clientRequestId:submit.clientRequestId,project:'项目',reportDir:'报告',launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',effective:{model:text}}]};
+        const run={runId:'run',revision:2,round:1,maxRounds:3,startedAt:Date.now()-12000,allowPassAtMaxRoundsWithoutMediumOrHigh:true,clientRequestId:submit.clientRequestId,project:'项目',reportDir:'/tmp/reports/demo/20261201-run',launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-12000,effective:{model:text}},{agent:'antigravity',status:'accepted',stage:'reportReady',effective:{model:'gemini-4-carbon',effort:'high'},findings:{parsed:true,verdict:'blocked',high:0,medium:2,low:3,info:0,blocking:2,total:5}}]};
         events['cr.runChanged'](run); pending['cr.runReview'].ok({...run,revision:1,launched:[]});await tick();
         check(!act('command-syntax') && !act('copy-cr-cmd'), '移除聊天指令与手动复制 /cr 按钮');
+        check(Boolean(q('.run-progress')) && q('.run-round-pill').textContent.includes('1 / 3') && Boolean(q('.live-pulse-dot')) && Boolean(act('poll-run')),'展示评审轮次与实时进度');
+        // Same-revision liveState update from working -> done shows Finalizing without needing a revision bump
+        events['cr.runChanged']({...run,launched:[{...run.launched[0],liveState:'done',liveUpdatedAt:Date.now()},run.launched[1]]});
+        check(q('[data-progress-agent="codex"]').textContent.includes('Finalizing'),'同版本实时状态更新为整理报告');
         const panel=q('.disclosure-panel');check(panel.inert,'折叠 inert');
         const hidden=panel.querySelector('button');hidden.focus();check(document.activeElement!==hidden,'隐藏控件焦点');
         act('toggle-other').click();check(!panel.inert,'展开');act('toggle-other').click();
@@ -198,8 +207,14 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.config.reviewPolicy.maxRounds=4;fixture.revision=9;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         const vendorLabels = () => [...q('[data-action="select-devin-vendor"]').options].map(o => o.textContent);
         check(document.documentElement.lang==='en' && vendorLabels().includes('Other') && !vendorLabels().includes('其他'),'英文界面无中文其他泄露');
-        // Settle the in-flight run first, then test Reset to 0 selected reviewers and re-selecting
-        events['cr.runChanged']({...run,revision:3,launched:[{agent:'codex',status:'accepted',stage:'reportReady'}]});
+        // Settle the in-flight run with findings, verify blocked verdict + issue counts + Round 2 CTA, then clear and test Reset
+        events['cr.runChanged']({...run,revision:3,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},run.launched[1]]});
+        check(q('.run-verdict-badge.is-blocked').textContent==='Blocked' && q('.run-total-metric').textContent.includes('11 issues'),'汇总阻塞结论与剩余问题总数');
+        check(q('[data-progress-agent="codex"]').textContent.includes('2H') && q('[data-progress-agent="codex"]').textContent.includes('4M'),'展示单代理严重度计数');
+        check(act('run-review').textContent.includes('Round 2'),'有未决问题时主按钮提示第 2 轮');
+        act('copy-report-dir').click();check(window.copied===run.reportDir,'一键复制报告目录');
+        act('clear-run').click();await tick();
+        check(!q('.run-progress') && act('run-review').textContent.includes('Start Review (3)'),'清除进度后回到首轮文案');
         check(!act('reset-reviewers').disabled && !act('run-review').disabled && all('.reviewer-chip').length===3,'重置前有 3 个已选代理且可发起');
         act('reset-reviewers').click();await tick();
         const resetCall = latest('cr.setReviewers').input;
