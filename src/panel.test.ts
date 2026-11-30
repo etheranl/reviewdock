@@ -84,12 +84,19 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("cr.getState"))
   assert.ok(html.includes("cr.stateChanged"))
 
-  // Official brand logos embedded locally (no external CDN/proxy image URLs)
+  // Official brand logos loaded locally (zero external URLs, zero inline Base64 blobs)
   assert.ok(html.includes('fill="#D97757"'), 'Claude official starburst SVG must be embedded')
   assert.ok(html.includes('M9.205 8.658v-2.26'), 'Codex/OpenAI official swirl SVG must be embedded')
   assert.ok(html.includes('M165.29 165.29 H517.36'), 'Pi official logo SVG must be embedded')
   assert.ok(html.includes('M384 416H128V96H384V416Z'), 'OpenCode official logo SVG must be embedded')
-  assert.equal((html.match(/data:image\/png;base64,/g) || []).length, 4, 'Devin/Antigravity/Cursor/MiMo official PNG logos must be embedded locally')
+  assert.equal(/data:image\/[^;]+;base64,/i.test(html), false, 'panel HTML should not embed Base64 image blobs')
+  for (const agent of ['devin', 'antigravity', 'cursor', 'mimo-code']) {
+    const logoRel = `./logos/${agent}.png`
+    assert.ok(html.includes(`src="${logoRel}"`), `panel HTML must reference ${logoRel}`)
+    const logoPath = path.resolve(process.cwd(), 'panel', 'logos', `${agent}.png`)
+    const bytes = fs.readFileSync(logoPath)
+    assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${logoPath} must be a valid PNG`)
+  }
 })
 
 test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', () => {
@@ -107,7 +114,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
       { vendor: 'Other', models: [{ family: 'Nemotron 3.5', efforts: [{ id: 'nemotron-3-5', label: 'Default' }] }] }
     ]
     const snapshot = { config, catalog, launchCapabilities, revision: 1, uiLocale: 'en', configPath: '测试目录' }
-    const csp = "default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+    const csp = "default-src 'self'; connect-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'"
     const bridge = `<script>
       window.fixture = ${JSON.stringify(snapshot).replace(/</g,'\\u003c')};
       const events = {}, calls = [], pending = {}, errors = [];
@@ -197,6 +204,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));
     </script>`
+    fs.cpSync(path.resolve(process.cwd(), 'panel', 'logos'), path.join(dir, 'logos'), { recursive: true })
     const page = readPanelHtml().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="' + csp + '">')
       .replace('<script>', bridge + '<script>').replace('</body>', scenario + '</body>')
     fs.writeFileSync(path.join(dir,'frame.html'),page)

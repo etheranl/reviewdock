@@ -2,6 +2,11 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.2] - 2026-12-01
+
+### Changed
+- **Eliminated Inline Base64 Payloads in Panel HTML**: Extracted the four embedded agent logo PNGs (`devin`, `antigravity`, `cursor`, `mimo-code`) into static local assets under `panel/logos/` loaded via relative `./logos/*.png` paths, and wrapped inline SVG path strings across readable short lines for cleaner source auditability.
+
 ## [1.0.1] - 2026-12-01
 
 ### Changed
