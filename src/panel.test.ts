@@ -92,11 +92,11 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal((html.match(/data:image\/png;base64,/g) || []).length, 4, 'Devin/Antigravity/Cursor/MiMo official PNG logos must be embedded locally')
 })
 
-test('真实 Chromium 在宿主 CSP 和 330px 下处理并发、输入法、拖动和键盘', () => {
+test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-dom-'))
   try {
     const chrome = process.env.CR_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome'].find(p => fs.existsSync(p))
-    assert.ok(chrome, '需要本机 Chromium 或 CR_TEST_CHROME')
+    assert.ok(chrome, 'Local Chromium or CR_TEST_CHROME is required')
     const config = createDefaultConfig()
     const special = '模型<&"\'>' 
     config.agents.codex = { model: special }

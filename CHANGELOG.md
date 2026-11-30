@@ -2,6 +2,16 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.1] - 2026-12-01
+
+### Changed
+- **English-First Baseline with Active Client-Locale Alignment**:
+  - Converted the bundled `/cr` skill (`skills/cr/SKILL.md`), review specs (`spec-<agent>.md`), default config presets (`Fast` / `Balanced` / `Deep`), and worker error messages to clean English by default.
+  - Review specs and command palette responses now dynamically follow Orca's active `uiLanguage` across all 11 supported languages (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`), instructing review agents to write reports in the user's Orca client language.
+- **Documentation & Marketplace Polish**:
+  - Made root `README.md` English-only and added dedicated localized READMEs for all 11 supported Orca UI languages under `docs/`.
+  - Replaced the local-only `cp skills/cr/SKILL.md` snippet with a working `curl` one-liner, lifted dark/light screenshots higher up, tightened marketplace copy, and added the Orca Plugin Directory link.
+
 ## [1.0.0] - 2026-11-30
 
 ### Added

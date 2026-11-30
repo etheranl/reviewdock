@@ -16,6 +16,7 @@
     <a href="README.de.md">Deutsch</a>
   </p>
   <p>
+    <a href="https://orca.dev/plugins/etheranl/reviewdock">Orca プラグインページ</a> ·
     <a href="../CHANGELOG.md">変更履歴</a> ·
     <a href="../LICENSE">MIT ライセンス</a>
   </p>
@@ -24,94 +25,30 @@
 
 ---
 
-**ReviewDock** は、[Orca](https://orca.dev) 向けのローカルファーストなサイドバー＆ステータスバー型コードレビュー・ワークベンチです。8 種類の AI エージェントから 1〜N 個のレビュアーを選び、モデル・推論強度・最大ラウンド数ゲートを一元管理して、フォーカス中のワークスペースに対する並列・読み取り専用レビューをワンクリックで開始できます。外部通信・プロキシ・テレメトリは一切不要で、Orca の標準 UI 言語とテーマにネイティブ連動します。
+**ReviewDock** は、[Orca](https://orca.dev) 向けのローカルファーストなコードレビュー・ワークベンチです。8 種類の AI エージェントから 1〜N 個を選び、モデル・推論強度・最大ラウンド数ゲートを一元管理して、フォーカス中のワークスペースに対する並列読み取り専用レビューをワンクリックで開始できます。外部通信・プロキシ・テレメトリ不要で、Orca の UI 言語とテーマに自動連動します。
 
 ## クイックスタート
 
 1. **ReviewDock をインストール**：
-   ```bash
-   orca plugin install etheranl/reviewdock
-   ```
-   *(コード実行を伴うプラグインを初回有効化する際、Orca は要求権限一覧と確認用の `--approve <fingerprint>` コマンドを表示します。)*
-2. **パネルを開く**：Orca のステータスバーにある `ReviewDock` をクリックします（またはコマンドパレットで `ReviewDock: Toggle Panel` を実行）。
-3. **レビュー構成を選ぶ**：プリセット（`高速` / `バランス` / `詳細`）を選ぶか、各エージェントのモデル・推論強度・参加レビュアーを個別に調整します。
+   - **CLI**：
+     ```bash
+     orca plugin install etheranl/reviewdock
+     ```
+   - **Orca UI**：**Settings → Plugins → Add plugin → From a Git URL…** で `https://github.com/etheranl/reviewdock` を指定（または [Orca プラグインページ](https://orca.dev/plugins/etheranl/reviewdock) から導入）。
+   *(コード実行プラグイン初回有効化時、Orca は権限一覧と `--approve <fingerprint>` 確認コマンドを表示します。)*
+2. **パネルを開く**：ステータスバーの `ReviewDock` をクリック（またはコマンドパレットで `ReviewDock: Toggle Panel`）。
+3. **構成を選ぶ**：プリセット（`高速` / `バランス` / `詳細`）またはエージェント別のモデル・推論強度・担当を選択。
 4. **レビューを開始**：
-   - **レビュー開始**：フォーカス中のワークスペースに対して単発の読み取り専用レビューを即時実行します。
-   - **/cr をコピー**：プロジェクトチャットに貼り付ける（同梱の [`skills/cr/SKILL.md`](../skills/cr/SKILL.md) を導入）ことで、Codex 協調セッションを含む複数ラウンドの **レビュー → 修正 → 再検証** ループを実行できます。
+   - **レビュー開始**：フォーカス中のワークスペースに対して単発の読み取り専用レビューを即時開始します。
+   - **/cr をコピー**：プロジェクトチャットへ貼り付け（[`skills/cr/SKILL.md`](../skills/cr/SKILL.md) 導入時）、Codex 協調セッションを含む複数ラウンドの **レビュー → 修正 → 再検証** ループを実行します。
 
 ## 主な機能
 
-- **複数選択による合同レビュー**：単一エージェントでも、2〜3 個以上のエージェント（例：`Codex + Antigravity + Devin`）を同時並列でも実行でき、各レポートを `~/.orca/cr-reports/` に独立保存します。
-- **8 大 AI エージェントとローカルカタログ自動検出**：
-  - **Codex**、**Devin**（プロバイダー → モデル系列 → 推論強度の 3 段階選択、Fusion 不使用の単一モデル、新規ターミナル向け **新規ターミナルに自動適用** の `DEVIN_MODEL` フック対応）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode** に対応。
-  - macOS / Linux / Windows でローカルの Orca（`agent-model-catalog.db`）および Devin Desktop キャッシュを自動読込し、取得不可時は内蔵カタログへフォールバックします。
-- **Orca 標準言語に自動追従（11 言語完全対応）**：
-  - Orca の `profile-state.db` から `uiLanguage`（`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`）を自動検出し、サイドバーとステータスバーのツールチップを言語混在なしでローカライズします。
-  - Orca が `system` 設定の場合は OS ロケールにフォールバックし、環境変数 `REVIEWDOCK_UI_LOCALE=<locale>` で手動上書きも可能です。
-- **プリセットとネイティブ品質の UI**：
-  - ワンクリックの **高速 / バランス / 詳細** プリセットで全 8 エージェントを一括同期しつつ、`~/.orca/cr-models.json` 内のカスタムプリセットも保持します。
-  - カードヘッダーのドラッグ＆ドロップ（またはグリップ上での `↑` / `↓` / `←` / `→` キー操作）で並び替えや **主要エージェント** / **その他のエージェント** 間の移動が可能です。
-  - Orca のダーク / ライト `--orca-*` トークン、`prefers-reduced-motion`、`prefers-reduced-transparency` にネイティブ対応します。
-- **最大ラウンド数クオリティゲート**：
-  - `maxRounds`（`1〜20` 回）と **上限到達で自動承認** を独立して設定できます。
-  - 未解決の **Medium / High** 指摘がある場合はラウンド数にかかわらず常にブロックします。上限到達時に中高リスク指摘がなければ、自動承認オン時は低優先度メモのみ一覧表示して通過、オフ時は低優先度も修正または確認が必要です。
-- **ローカルファーストな安全性と堅牢性**：
-  - **厳格なワークスペース隔離**：フォーカス中のローカルワークスペースと realpath/シンボリックリンク境界を検証し、`/`・`$HOME`・`/tmp`・`/var/folders`・Bot Home を遮断します（Git worktree と非 Git フォルダ双方に対応）。
-  - **冪等な起動レジストリと衝突回避レポート**：エージェントごとの起動状態を永続化して再試行時の重複起動を防ぎ、各実行を専用ディレクトリに保存します。
-  - **フェイルクローズな設定保存**：`~/.orca/cr-models.json` は排他 `.lock` ファイル + SHA-256 照合 + アトミック置換で書き込み、破損ファイルを無断上書きしません。
-  - **完全オフライン・プロキシ不使用**：外部 CDN・テレメトリ・`*_BASE_URL` や OAuth 中継の注入は一切ありません。
-
-## 対応エージェントと起動機能
-
-| エージェント | 直接起動チャネル | モデル | 推論強度 | 速度オプション | 備考 |
-| --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | チャット `/cr` セッション | ✅ | ✅ | — | プロジェクトチャット協調セッション経由；パネルから `/cr をコピー` 可能 |
-| **Devin** | 制御付き `devin -p` CLI | ✅ | モデル ID 経由 | ✅ | ワークスペース信頼を維持；新規ターミナル向け `DEVIN_MODEL` フック対応 |
-| **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | ローカル Orca カタログから自動検出 |
-| **Claude** | `orca agent launch` | ✅ | ✅ | バリアント ID 経由 | 単独 Fast モードは Claude クライアント設定に準拠 |
-| **Cursor** | `orca agent launch` | ✅ | — | ✅ | `auto` および明示モデル ID に対応 |
-| **Pi** | `orca agent launch` | ✅ | ✅ | ✅ | 推論強度を Pi の `--thinking` に自動変換 |
-| **OpenCode** | `orca agent launch` | ✅ | — | ✅ | `default` または明示モデル ID を使用 |
-| **MiMo Code** | `orca agent launch` | — | — | — | モデル・速度は MiMo Code クライアント設定に準拠 |
-
-## コマンドと `/cr` マルチラウンドスキル
-
-Orca コマンドパレットで `ReviewDock` を検索してください：
-- `ReviewDock: Toggle Panel` — サイドバーパネルを開閉（ステータスバークリックと同じ）
-- `ReviewDock: Start Workspace Review` — フォーカス中のワークスペースで読み取り専用レビューを開始
-- `ReviewDock: Cycle Review Preset` — プリセット（高速 / バランス / 詳細）を切り替え
-- `ReviewDock: Refresh Model Catalog` — ローカルの Orca / Devin モデル一覧と言語設定を再読込
-
-複数ラウンドの `/cr` チャット連携（Codex 起動や `--panel-run` 継続を含む）を有効にする場合：
-```bash
-mkdir -p ~/.agents/skills/cr
-cp skills/cr/SKILL.md ~/.agents/skills/cr/SKILL.md
-```
-
-## 設定ファイルと環境変数
-
-| パス / 変数 | 用途 |
-| --- | --- |
-| `~/.orca/cr-models.json` | ReviewDock の永続設定（レビュアー構成、各エージェントのモデル/推論/速度、プリセット、並び順、ラウンドゲート方針）。旧ローカライズ済みプロバイダー名も自動正規化されます。 |
-| `~/.orca/cr-reports/<project>/<runId>/` | 各実行ごとの専用ディレクトリ（`run-meta.json`、仕様書 `spec-<agent>.md`、Markdown レポート `<agent>-review.md`）。 |
-| `REVIEWDOCK_UI_LOCALE` | Orca の UI 言語に追従せず固定言語にしたい場合の任意環境変数（例：`ja`, `en`, `zh`, `ko`, `de`）。 |
-
-## 権限とプライバシー
-
-ReviewDock は Orca の `trusted-worker` プラグインとして最小限の 2 権限のみを要求します：
-- `workspace:read` — フォーカス中のワークスペース識別子とローカル一覧を読み取り、正確な対象プロジェクトでレビューを実行するため。
-- `workspace:write` — ステータスバークリック時に Orca 右サイドバーを開閉するため。
-
-Devin カード内の **新規ターミナルに自動適用** を有効にしても、公式 `devin` 起動時に `DEVIN_MODEL` を渡すだけで、グローバル設定の変更やプロキシ注入は行いません。
-
-## FAQ
-
-- **なぜ Codex はプロジェクトチャットへの `/cr` 貼り付けを求めるのですか？**  
-  Codex レビューはプロジェクトチャットの協調セッション上で動作し、修正・再確認・履歴をワークスペースに紐づけます。ReviewDock が実行ディレクトリを準備し、ワンクリックで正確な `/cr` コマンドをコピーします。
-- **パネルの表示言語を切り替えるには？**  
-  **Orca 設定 → 言語** の 11 言語に自動連動します。切替後、パネル右上の更新アイコンをクリック（またはパネルを再オープン）すると即座に反映されます。
-- **Orca や Devin に新しく追加したモデルが表示されません。**  
-  パネル右上の更新アイコン（または `ReviewDock: Refresh Model Catalog`）を実行してローカルキャッシュを再スキャンしてください。
+- **複数エージェントの並列レビュー**：単一または複数エージェント（例：Codex + Antigravity + Devin）で同一差分を並列監査し、独立した Markdown レポートを `~/.orca/cr-reports/` に保存します。
+- **8 大 AI エージェント & ローカルカタログ検出**：**Codex**、**Devin**（プロバイダー → モデル系列 → 推論強度の 3 段階単一モデル、任意 `DEVIN_MODEL` フック）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode** に対応し、macOS / Linux / Windows でローカルキャッシュを自動読込します。
+- **英語ベース＆Orca 11 言語自動追従**：既定は英語ベースで、Orca の `uiLanguage`（`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`）に応じてパネル・ステータスバー・コマンド出力・生成レポート言語を自動同期します（`REVIEWDOCK_UI_LOCALE` で上書き可能）。
+- **最大ラウンド数ゲート**：`maxRounds`（`1〜20`）と **上限到達で自動承認** を独立設定。未解決の **Medium / High** は常にブロックし、上限到達時に中高問題がなければ自動承認オン時は低優先度メモのみ表示して通過します。
+- **ネイティブ UI & ローカル安全設計**：Orca ダーク/ライト `--orca-*` トークン準拠、ドラッグ＆キーボード並替え（`↑`/`↓`/`←`/`→`）、厳格なローカルワークスペース隔離、冪等な起動追跡、`.lock` + SHA-256 による fail-closed 設定保存。外部 CDN・テレメトリ・プロキシ一切なし。
 
 ## スクリーンショット
 
@@ -120,19 +57,64 @@ Devin カード内の **新規ターミナルに自動適用** を有効にし�
   <img src="../assets/screenshot-light.png" alt="ReviewDock ライトテーマ" width="49%" />
 </p>
 
+## 対応エージェントと起動機能
+
+| エージェント | 直接起動チャネル | モデル | 推論強度 | 速度オプション | 備考 |
+| --- | --- | :---: | :---: | :---: | --- |
+| **Codex** | チャット `/cr` セッション | ✅ | ✅ | — | プロジェクトチャット協調セッション経由；パネルから `/cr をコピー` |
+| **Devin** | 制御付き `devin -p` CLI | ✅ | モデル ID 経由 | ✅ | ワークスペース信頼維持；任意 `DEVIN_MODEL` フック |
+| **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | ローカル Orca カタログから検出 |
+| **Claude** | `orca agent launch` | ✅ | ✅ | バリアント ID 経由 | 単独 Fast は Claude クライアント設定準拠 |
+| **Cursor** | `orca agent launch` | ✅ | — | ✅ | `auto` および明示モデル ID 対応 |
+| **Pi** | `orca agent launch` | ✅ | ✅ | ✅ | 推論強度を `--thinking` に自動変換 |
+| **OpenCode** | `orca agent launch` | ✅ | — | ✅ | `default` または明示モデル ID |
+| **MiMo Code** | `orca agent launch` | — | — | — | モデル・速度はクライアント設定準拠 |
+
+## コマンドと任意 `/cr` スキル
+
+コマンドパレットで **ReviewDock** を検索：
+- `ReviewDock: Toggle Panel` — パネル開閉（ステータスバークリックと共通）
+- `ReviewDock: Start Workspace Review` — フォーカス中のワークスペースで読み取り専用レビュー開始
+- `ReviewDock: Cycle Review Preset` — プリセット切替（高速 / バランス / 詳細）
+- `ReviewDock: Refresh Model Catalog` — ローカルキャッシュと言語設定を再読込
+
+任意の `/cr` マルチラウンドスキルをワンライナーで導入（リポジトリの clone 不要）：
+```bash
+mkdir -p ~/.agents/skills/cr
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+```
+
+## 設定ファイルと環境変数
+
+| パス / 変数 | 用途 |
+| --- | --- |
+| `~/.orca/cr-models.json` | ReviewDock 永続設定（レビュアー、モデル/推論/速度、プリセット、並び順、ラウンド方針）。 |
+| `~/.orca/cr-reports/<project>/<runId>/` | 実行ごとの独立ディレクトリ（`run-meta.json`、`spec-<agent>.md`、`<agent>-review.md`）。 |
+| `REVIEWDOCK_UI_LOCALE` | 任意環境変数（例：`ja`, `en`, `zh`, `ko`, `de`）で固定言語を指定。 |
+
+## 権限とプライバシー
+
+Orca `trusted-worker` プラグインとして最小限の 2 権限のみ要求します：
+- `workspace:read` — フォーカス中のローカルワークスペースを正確に特定するため。
+- `workspace:write` — ステータスバークリック時に右サイドバーを開閉するため。
+
+Devin の **新規ターミナルに自動適用** は公式 `devin` 起動時に `DEVIN_MODEL` を渡すのみで、グローバル設定変更やプロキシ注入は行いません。
+
+## FAQ
+
+- **なぜ Codex はチャットへの `/cr` 貼り付けを求めるのですか？**  
+  修正・再検証・履歴をワークスペースに紐づける協調チャットセッションで動作するためです。パネルからワンクリックで正確なコマンドをコピーできます。
+- **パネルとレポートの言語を切り替えるには？**  
+  英語を既定基準とし、**Orca 設定 → 言語** の 11 言語に自動追従します。切替後に右上の更新アイコンを押すかパネルを開き直してください。
+- **新しく追加したモデルが表示されません。**  
+  右上の更新アイコン（または `ReviewDock: Refresh Model Catalog`）でローカルキャッシュを再スキャンしてください。
+
 ## 開発とテスト
 
 ```bash
-# マニフェスト・権限・アイコン・カバー・スクリーンショットを検証
-orca plugin validate .
-
-# 隔離テストスイートを実行（Worker・カタログ・多言語・Runner・実 Chromium CSP DOM テスト）
-orca plugin test .
-
-# 開発中のライブリロード
-orca plugin dev watch .
-
-# コミット済み HEAD からカタログ公開エントリを生成
+orca plugin validate .          # マニフェスト・権限・アセット検証
+orca plugin test .              # 隔離テスト実行（実 Chromium CSP DOM テスト含む）
+orca plugin dev watch .         # 開発中ライブリロード
 orca plugin release-entry . --json
 ```
 

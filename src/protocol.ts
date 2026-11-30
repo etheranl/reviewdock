@@ -69,7 +69,7 @@ export type CrConfig = {
   /** Ordered list of 1..N agents selected to run CR (supports multi-agent joint CR) */
   reviewers: AgentId[]
   agentOrder: AgentId[]
-  /** Ordered subset of agents pinned to the top visible "主力代理" area */
+  /** Ordered subset of agents pinned to the top visible "Primary Agents" area */
   primaryAgents: AgentId[]
   activePreset: string
   devinLaunchHook: boolean

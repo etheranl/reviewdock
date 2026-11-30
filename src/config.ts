@@ -89,8 +89,8 @@ export function createDefaultConfig(): CrConfig {
     },
     presets: {
       fast: {
-        label: '快速 CR',
-        description: '轻量快审、省额度',
+        label: 'Fast',
+        description: 'Quick & light',
         agents: {
           codex: { model: 'gpt-6.2-sol', effort: 'medium' },
           devin: { vendor: 'Claude', family: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5-medium', fast: false },
@@ -103,8 +103,8 @@ export function createDefaultConfig(): CrConfig {
         }
       },
       balanced: {
-        label: '均衡 CR',
-        description: '日常主力推荐',
+        label: 'Balanced',
+        description: 'Daily driver',
         agents: {
           codex: { model: 'gpt-6.2-astra', effort: 'high' },
           devin: { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-high', fast: false },
@@ -117,8 +117,8 @@ export function createDefaultConfig(): CrConfig {
         }
       },
       deep: {
-        label: '深度 CR',
-        description: '核心改动高强度',
+        label: 'Deep',
+        description: 'Thorough audit',
         agents: {
           codex: { model: 'gpt-6.2-astra', effort: 'ultra' },
           devin: { vendor: 'Claude', family: 'Claude Opus 5.5', model: 'claude-opus-5-5-xhigh', fast: false },
@@ -348,22 +348,22 @@ export function readConfigFile(configPath = getConfigPath()): { config: CrConfig
       return { config: createDefaultConfig(), etag: 'missing' }
     }
     const data = JSON.parse(raw)
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('配置顶层必须是对象')
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Config root must be a JSON object')
     for (const key of ['agents', 'presets', 'reviewPolicy']) {
-      if (key in data && (!data[key] || typeof data[key] !== 'object' || Array.isArray(data[key]))) throw Error(key + ' 格式错误')
+      if (key in data && (!data[key] || typeof data[key] !== 'object' || Array.isArray(data[key]))) throw Error(`Invalid format for "${key}"`)
     }
-    if (data.reviewers !== undefined && (!Array.isArray(data.reviewers) || !data.reviewers.every(isAgentId))) throw Error('评审列表含有未识别的代理，请核实原列表')
-    if (!data.reviewers?.length && data.defaultAgent !== undefined && !isAgentId(data.defaultAgent)) throw Error('默认代理不可用，请明确选择替补')
-    if (data.revision !== undefined && (!Number.isSafeInteger(data.revision) || data.revision < 0)) throw Error('配置版本号无效')
+    if (data.reviewers !== undefined && (!Array.isArray(data.reviewers) || !data.reviewers.every(isAgentId))) throw Error('Reviewers list contains an unrecognized agent; check the config file')
+    if (!data.reviewers?.length && data.defaultAgent !== undefined && !isAgentId(data.defaultAgent)) throw Error('Default agent is unavailable; explicitly select a replacement')
+    if (data.revision !== undefined && (!Number.isSafeInteger(data.revision) || data.revision < 0)) throw Error('Invalid config revision number')
     for (const [id, value] of Object.entries(asRecord(data.agents))) {
       if (!isAgentId(id)) continue
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(id + ' 代理配置损坏')
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(`Corrupted agent config for "${id}"`)
       const entry = asRecord(value)
-      if ('model' in entry && (typeof entry.model !== 'string' || !entry.model.trim())) throw Error(id + ' 模型配置损坏')
+      if ('model' in entry && (typeof entry.model !== 'string' || !entry.model.trim())) throw Error(`Corrupted model config for "${id}"`)
     }
     return { config: normalizeConfig(data), etag: createHash('sha256').update(raw).digest('hex') }
   } catch (err) {
-    throw Error('无法读取配置 ' + configPath + '。请修复 JSON 或读取权限后刷新。原件已保留。' + String(err))
+    throw Error(`Unable to read config ${configPath}. Fix the JSON or file permissions and refresh; the original file was preserved. ${String(err)}`)
   }
 }
 
@@ -372,14 +372,14 @@ export function writeConfig(config: CrConfig, expectedEtag: string, configPath =
   const lock = configPath + '.lock'
   let fd: number
   try { fd = fs.openSync(lock, 'wx', 0o600) } catch (err) {
-    throw Error('无法取得配置写锁。请确认其他写入者已结束后刷新。' + String(err))
+    throw Error(`Could not acquire config write lock. Wait for other writers to finish and refresh. ${String(err)}`)
   }
   const temp = configPath + '.tmp-' + randomUUID()
   try {
     const next = { ...config, revision: Math.max(Date.now() * 1000, config.revision + 1) }
     const raw = JSON.stringify(next, null, 2) + '\n'
     fs.writeFileSync(temp, raw, { flag: 'wx', mode: 0o600 })
-    if (readConfigFile(configPath).etag !== expectedEtag) throw Error('配置已由其他入口更新。请刷新后重试。')
+    if (readConfigFile(configPath).etag !== expectedEtag) throw Error('Config was modified externally. Refresh and retry.')
     fs.renameSync(temp, configPath)
     return { config: next, etag: createHash('sha256').update(raw).digest('hex') }
   } finally {

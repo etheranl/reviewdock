@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "reviewdock",
   "name": "ReviewDock",
-  "version": "1.0.0",
-  "description": "Multi-agent code review workbench for Orca. Configure 8 AI agents, enforce max-round quality gates, follow Orca's 11 UI languages, and run parallel read-only audits locally.",
+  "version": "1.0.1",
+  "description": "Multi-agent code review workbench for Orca. Run parallel read-only audits across 8 AI agents with custom models, effort controls, and round gates.",
   "author": {
     "name": "etheranl",
     "url": "https://github.com/etheranl"

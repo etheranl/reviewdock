@@ -13,7 +13,8 @@ import * as main from './worker'
 async function isolated(job: (dir: string) => Promise<void>) {
   const dir = fs.mkdtempSync(path.join(process.cwd(), '.cr-fixture-'))
   const vars = { CR_MODEL_SWITCHER_CONFIG_PATH: path.join(dir, 'config.json'), CR_MODEL_SWITCHER_REPORTS_DIR: path.join(dir, '报告'),
-    CR_MODEL_SWITCHER_SKIP_DISCOVERY: '1', CR_MODEL_SWITCHER_ORCA_BIN: path.join(dir, 'orca'), GIT_CEILING_DIRECTORIES: process.cwd() }
+    CR_MODEL_SWITCHER_SKIP_DISCOVERY: '1', CR_MODEL_SWITCHER_ORCA_BIN: path.join(dir, 'orca'), GIT_CEILING_DIRECTORIES: process.cwd(),
+    REVIEWDOCK_UI_LOCALE: 'en' }
   const old = new Map(Object.keys(vars).map(k => [k, process.env[k]]))
   Object.assign(process.env, vars)
   try { await job(dir) } finally {
@@ -28,7 +29,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 const reply = (outcome = 'journaled') => JSON.stringify({ ok: true, result: {
   outcome: { kind: 'structured', handle: 'orca_session_id:fixture' }, prompt: { outcome }, operationId: 'operation-1', dispatchId: 'dispatch-1' } })
 
-test('精确焦点、同名同分支、远端、截断与身份消失', async () => isolated(async dir => {
+test('workspace focus resolution, ambiguity, remote hosts, truncation, and path containment', async () => isolated(async dir => {
   const base = { id: 'folder:fixture', name: '同名', kind: 'folder' as const, branch: 'main', path: dir, hostId: 'local' }
   const rows = [{ ...base, id: 'remote', hostId: 'ssh:remote' }, { ...base, id: 'id:git', kind: 'worktree' as const }, base]
   const ctx = { workspaceId: base.id, displayName: '同名', branch: 'main' }
@@ -90,11 +91,18 @@ print(open(${JSON.stringify(show)} if args[1]=='show' else ${JSON.stringify(meta
   assert.equal(reused.runId, res.runId)
   assert.equal((await worker.request('cr.getRunStatus', { clientRequestId: secondKey }))!.runId, res.runId)
   assert.equal((await worker.request('cr.getLatestRun'))!.runId, res.runId)
-  assert.match(String(await worker.command('reviewdock.runReview')), new RegExp(res.runId))
+  const cmdOut = String(await worker.command('reviewdock.runReview'))
+  assert.match(cmdOut, new RegExp(res.runId))
+  assert.match(cmdOut, /^Started /)
+  assert.match(String(await worker.command('reviewdock.cyclePreset')), /ReviewDock switched to "Deep"/)
+  assert.match(String(await worker.command('reviewdock.refreshCatalog')), /Refreshed model catalogs/)
+  process.env.REVIEWDOCK_UI_LOCALE = 'zh'
+  assert.match(String(await worker.command('reviewdock.cyclePreset')), /ReviewDock 已切换为「快速 CR」/)
+  assert.match(String(await worker.command('reviewdock.refreshCatalog')), /已刷新模型目录/)
   await worker.deactivate()
 }))
 
-test('全部八个代理的冻结请求、官方参数数组、回执与并发派发', async () => isolated(async dir => {
+test('all 8 agents frozen requests, official CLI arg arrays, receipts, and parallel dispatch', async () => isolated(async dir => {
   const config = createDefaultConfig()
   config.reviewers = [...DEFAULT_AGENT_ORDER]
   config.agents.codex = { model: 'chosen', effort: 'high', serviceTier: 'priority', fast: true }
@@ -105,12 +113,12 @@ test('全部八个代理的冻结请求、官方参数数组、回执与并发�
   config.agents.pi = { model: 'provider/m', effort: 'high' }
   config.agents.antigravity = { model: 'no-effort', effort: 'high' }
   const catalog = discoverCatalog(true)
-  catalog.agents.antigravity = [{ id: 'no-effort', label: '无档位', efforts: [] }]
+  catalog.agents.antigravity = [{ id: 'no-effort', label: 'No effort', efforts: [] }]
   const calls: { bin: string; args: string[]; cwd: string }[] = []
   let release!: () => void
   const gate = new Promise<void>(ok => { release = ok })
   const run = runMultiAgentReview({ config, catalog, workspace: workspace(dir), clientRequestId: randomUUID(),
-    execute: async (bin,args,cwd) => { calls.push({ bin,args,cwd }); await gate; return { stdout: bin === 'devin' ? '完整报告' : reply(), stderr: '' } } })
+    execute: async (bin,args,cwd) => { calls.push({ bin,args,cwd }); await gate; return { stdout: bin === 'devin' ? 'Full report' : reply(), stderr: '' } } })
   assert.deepEqual(run.launched.map(x => x.status), Array(8).fill('pending'))
   await tick()
   assert.equal(calls.length, 7)
@@ -122,7 +130,7 @@ test('全部八个代理的冻结请求、官方参数数组、回执与并发�
     if (bin === 'devin') assert.deepEqual(args, ['-p', '--permission-mode', 'auto', '--model', 'swe-high-lightning', '--prompt-file', path.join(run.reportDir, 'spec-devin.md')])
     else {
       const agent = args[args.indexOf('--agent') + 1]
-      assert.deepEqual(args, ['agent', 'launch', '--environment', 'local', '--worktree', 'folder:fixture', '--agent', agent, ...argsByAgent[agent], '--prompt', '请读取并执行只读评审说明文件 ' + path.join(run.reportDir, 'spec-' + agent + '.md'), '--json'])
+      assert.deepEqual(args, ['agent', 'launch', '--environment', 'local', '--worktree', 'folder:fixture', '--agent', agent, ...argsByAgent[agent], '--prompt', 'Read and execute the read-only review spec file at ' + path.join(run.reportDir, 'spec-' + agent + '.md'), '--json'])
     }
   }
   release(); await tick()
@@ -146,7 +154,7 @@ test('全部八个代理的冻结请求、官方参数数组、回执与并发�
   assert.equal(parseLaunchReceipt('invalid').status, 'unknown')
   const codex = done.launched.find(x => x.agent === 'codex')!
   assert.deepEqual(codex.chatLaunch!.args, ['start','--project-dir',fs.realpathSync(dir),'--worktree','folder:fixture','--project','中文项目',
-    '--target','项目','--change','中文项目 项目源码与配置变更','--spec-file',path.join(run.reportDir,'spec-codex.md'),'--model','chosen','--effort','high','--json'])
+    '--target','项目','--change','中文项目 source and configuration changes','--spec-file',path.join(run.reportDir,'spec-codex.md'),'--model','chosen','--effort','high','--json'])
   const session = { ok: true, policyVersion: 2, cwd: fs.realpathSync(dir), selector: 'folder:fixture', model: 'changed', effort: 'high',
     dispatchId: 'ctx_fixture', codexThreadId: 'thread_fixture', titleVerification: { ok: true } }
   const file = path.join(run.reportDir,'codex-chat-receipt.json')
@@ -160,14 +168,14 @@ test('全部八个代理的冻结请求、官方参数数组、回执与并发�
   assert.equal(terminal.stage, 'terminalCreated'); assert.equal(terminal.launchRef, 'term_1'); assert.equal(terminal.status, 'unknown')
 }))
 
-test('同秒碰撞、幂等、取消、部分失败、超时和报告写入失败', async () => isolated(async dir => {
+test('same-second collisions, idempotency, cancellation, partial failures, timeouts, and report write protection', async () => isolated(async dir => {
   const config = createDefaultConfig(), catalog = discoverCatalog(true)
   config.reviewers = ['devin', 'claude']
   let submissions = 0
   const options = { config, catalog, workspace: workspace(dir), clientRequestId: randomUUID(), now: new Date(0),
     execute: async (bin: string) => { submissions++
-      if (bin === 'devin') throw Object.assign(Error('登录失败'), { code: 1, stderr: 'Not logged in' })
-      throw Object.assign(Error('超时'), { killed: true, stdout: '{"ok":false,"error":{"details":{"operationId":"orig","recoveryCommand":"query orig"}}}' })
+      if (bin === 'devin') throw Object.assign(Error('auth failed'), { code: 1, stderr: 'Not logged in' })
+      throw Object.assign(Error('timeout'), { killed: true, stdout: '{"ok":false,"error":{"details":{"operationId":"orig","recoveryCommand":"query orig"}}}' })
     } }
   const one = runMultiAgentReview({ ...options, uuid: () => 'collision' })
   assert.equal(runMultiAgentReview(options).runId, one.runId)
@@ -189,13 +197,13 @@ test('同秒碰撞、幂等、取消、部分失败、超时和报告写入失�
   let finish!: () => void
   const wait = new Promise<void>(ok => { finish = ok })
   const third = runMultiAgentReview({ ...options, clientRequestId: randomUUID(), signal: afterSubmit.signal,
-    execute: async bin => { await wait; return { stdout: bin === 'devin' ? '新报告' : reply('not-delivered'), stderr: '' } } })
+    execute: async bin => { await wait; return { stdout: bin === 'devin' ? 'new report' : reply('not-delivered'), stderr: '' } } })
   await tick(); afterSubmit.abort()
-  fs.writeFileSync(third.launched[0].reportPath, '原报告')
+  fs.writeFileSync(third.launched[0].reportPath, 'existing report')
   finish(); await tick()
   const thirdStatus = getRunStatus(third.clientRequestId)!
-  assert.match(thirdStatus.launched[0].error!, /报告写入失败/)
-  assert.equal(fs.readFileSync(third.launched[0].reportPath, 'utf8'), '原报告')
+  assert.match(thirdStatus.launched[0].error!, /Failed to write report/)
+  assert.equal(fs.readFileSync(third.launched[0].reportPath, 'utf8'), 'existing report')
   const stale = JSON.parse(fs.readFileSync(path.join(two.reportDir, 'run-meta.json'),'utf8'))
   Object.assign(stale, { ownerPid: 2147483646, dispatchSettled: false })
   Object.assign(stale.launched[0], { status: 'pending', stage: 'queued' })
@@ -205,7 +213,7 @@ test('同秒碰撞、幂等、取消、部分失败、超时和报告写入失�
   assert.deepEqual(restarted.launched.map(x => x.status), ['cancelled','unknown'])
   assert.equal(submissions,2)
   assert.equal(thirdStatus.launched[1].status, 'unknown'); assert.equal(thirdStatus.launched[1].launchRef, 'orca_session_id:fixture')
-  fs.writeFileSync(third.launched[1].reportPath, '完整报告')
+  fs.writeFileSync(third.launched[1].reportPath, 'full report')
   assert.equal(getRunStatus(third.clientRequestId)!.launched[1].stage, 'reportReady')
   const other = path.join(dir,'另一个项目')
   fs.mkdirSync(other)
@@ -218,9 +226,12 @@ test('同秒碰撞、幂等、取消、部分失败、超时和报告写入失�
   assert.throws(() => runMultiAgentReview({ ...options, clientRequestId: randomUUID() }))
 }))
 
-test('配置损坏、权限、锁冲突和自定义预设往返', async () => isolated(async dir => {
+test('corrupted config fail-closed, permissions, lock contention, and custom preset round-trip', async () => isolated(async dir => {
   const file = process.env.CR_MODEL_SWITCHER_CONFIG_PATH!
   const config = createDefaultConfig()
+  assert.equal(config.presets.fast.label, 'Fast')
+  assert.equal(config.presets.balanced.label, 'Balanced')
+  assert.equal(config.presets.deep.label, 'Deep')
   config.presets['另一套预设'] = structuredClone(config.presets.fast)
   config.presets['另一套预设'].agents.pi = { model: 'special/pi' }
   config.presets.deep.label = '自定义深度'
@@ -262,23 +273,27 @@ test('配置损坏、权限、锁冲突和自定义预设往返', async () => is
   assert.throws(() => readConfigFile())
 }))
 
-test('Git 多提交、工作树、非 Git 基础范围及门禁情景', async () => isolated(async dir => {
+test('Git multi-commit, working tree, non-Git scope, locale-aware report language, and round gate', async () => isolated(async dir => {
   const project = path.join(dir, '项目'); fs.mkdirSync(project)
   const git = (...args: string[]) => execFileSync('git', ['-C', project, ...args], { encoding: 'utf8' }).trim()
   const config = createDefaultConfig()
   config.reviewPolicy = { maxRounds: 1, allowPassAtMaxRoundsWithoutMediumOrHigh: false }
-  const options = { config, catalog: discoverCatalog(true), workspace: workspace(project), focus: '重点不覆盖范围' }
+  const options = { config, catalog: discoverCatalog(true), workspace: workspace(project), focus: 'focus does not replace baseline' }
   const spec = (run: CrReviewLaunchResult) => fs.readFileSync(path.join(run.reportDir, 'spec-codex.md'), 'utf8')
-  const launch = () => runMultiAgentReview({ ...options, clientRequestId: randomUUID() })
-  assert.match(spec(launch()), /项目源码、配置和测试/)
+  const launch = (uiLocale?: 'en' | 'zh' | 'ja') => runMultiAgentReview({ ...options, uiLocale, clientRequestId: randomUUID() })
+  const nonGitSpec = spec(launch())
+  assert.match(nonGitSpec, /Review project source code, configuration, and tests/)
+  assert.match(nonGitSpec, /Write the report in English/)
+  assert.match(spec(launch('zh')), /Write the report in Simplified Chinese \(简体中文\)/)
+  assert.match(spec(launch('ja')), /Write the report in Japanese \(日本語\)/)
   git('init', '-b', 'main')
-  const commit = (msg: string) => { git('-c','user.name=测试','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','--allow-empty','-m',msg) }
-  commit('基线'); const base = git('rev-parse','HEAD'); git('switch','-qc','feature'); commit('一'); commit('二')
+  const commit = (msg: string) => { git('-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','--allow-empty','-m',msg) }
+  commit('base'); const base = git('rev-parse','HEAD'); git('switch','-qc','feature'); commit('one'); commit('two')
   const head = git('rev-parse','HEAD')
   assert.ok(spec(launch()).includes(base + '..' + head))
-  fs.writeFileSync(path.join(project,'dirty.txt'), '变更')
+  fs.writeFileSync(path.join(project,'dirty.txt'), 'change')
   const md = spec(launch())
-  for (const s of ['?? dirty.txt','基础评审范围','补充审阅重点','重点不覆盖范围','明确确认']) assert.ok(md.includes(s))
+  for (const s of ['?? dirty.txt','## Baseline Review Scope','## Additional Focus Notes','focus does not replace baseline','explicitly confirmed by the user']) assert.ok(md.includes(s))
   await tick()
   for (const allow of [false,true]) for (const round of [1,2,3]) for (const maxRounds of [1,2]) {
     const p = { maxRounds, allowPassAtMaxRoundsWithoutMediumOrHigh: allow }
@@ -289,7 +304,7 @@ test('Git 多提交、工作树、非 Git 基础范围及门禁情景', async ()
   }
 }))
 
-test('目录逐条容错、来源和总读取上限', async () => isolated(async dir => {
+test('catalog fault tolerance, source tags, and read budget ceiling', async () => isolated(async dir => {
   delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
   const orca = path.join(dir, 'orca'); const devin = path.join(dir, 'Devin/User/acp-messages')
   fs.mkdirSync(orca); fs.mkdirSync(devin, { recursive: true })
@@ -305,7 +320,7 @@ test('目录逐条容错、来源和总读取上限', async () => isolated(async
   assert.equal(discoverCatalog(false,dir,0).sources.pi, 'builtin')
 }))
 
-test('语言列表与 Orca 11 种界面语言对齐，默认读取 Orca profile-state.db 且兼容旧中文配置', async () => isolated(async dir => {
+test('11 Orca UI locales alignment, profile-state.db detection, and legacy vendor normalization', async () => isolated(async dir => {
   assert.deepEqual([...SUPPORTED_UI_LOCALES], ['en', 'zh', 'zh-Hant', 'ko', 'ja', 'es', 'fr', 'pt', 'ru', 'tr', 'de'])
   assert.equal(normalizeUiLocale('zh-TW'), 'zh-Hant')
   assert.equal(normalizeUiLocale('zh-HK'), 'zh-Hant')
@@ -345,46 +360,49 @@ test('语言列表与 Orca 11 种界面语言对齐，默认读取 Orca profile-
   assert.ok(formatStatusSummary(loaded, 'ja').tooltip.includes('Devin: その他 /'))
 }))
 
-test('内置 /cr 技能门禁一致，主线对齐、压缩和变基合入保留可核对证据', async () => isolated(async dir => {
+test('bundled English /cr skill gate parity and verifiable Git merge/squash/rebase evidence', async () => isolated(async dir => {
   const bundledSkill = fs.readFileSync(path.resolve(process.cwd(), 'skills', 'cr', 'SKILL.md'), 'utf8')
-  assert.match(bundledSkill, /首轮计为第 1 轮/)
-  assert.match(bundledSkill, /缺报告时保持未完成/)
-  assert.match(bundledSkill, /未决 Medium \/ High.*阻断/)
-  assert.match(bundledSkill, /达到或超过.*`maxRounds`/)
-  assert.match(bundledSkill, /allowPassAtMaxRoundsWithoutMediumOrHigh.*`true`[\s\S]*列出低优项[\s\S]*`false`[\s\S]*清零或由用户明确确认/)
-  assert.match(bundledSkill, /`expected`[\s\S]*`actual`[\s\S]*`failed`[\s\S]*保留其他已完成代理的报告[\s\S]*明确授权/)
-  const git = (...args: string[]) => execFileSync('git',['-C',dir,'-c','user.name=测试','-c','user.email=test@example.invalid','-c','commit.gpgsign=false',...args],
+  assert.equal(/[\u4e00-\u9fff]/.test(bundledSkill), false, 'bundled SKILL.md should stay pure English as default baseline')
+  assert.match(bundledSkill, /Default baseline.*English/i)
+  assert.match(bundledSkill, /Follow the active Orca client language/i)
+  assert.match(bundledSkill, /first pass counts as round 1/i)
+  assert.match(bundledSkill, /Missing reports keep the run incomplete/i)
+  assert.match(bundledSkill, /unresolved Medium \/ High finding always blocks/i)
+  assert.match(bundledSkill, /reaching or exceeding `maxRounds`/i)
+  assert.match(bundledSkill, /allowPassAtMaxRoundsWithoutMediumOrHigh[\s\S]*`true`[\s\S]*Low \/ Info[\s\S]*`false`[\s\S]*explicitly confirmed by the user/i)
+  assert.match(bundledSkill, /`expected`[\s\S]*`actual`[\s\S]*`failed`[\s\S]*preserve completed reports[\s\S]*explicit user authorization/i)
+  const git = (...args: string[]) => execFileSync('git',['-C',dir,'-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false',...args],
     { encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_EDITOR:'true',GIT_SEQUENCE_EDITOR:'true'} }).trim()
   const write = (p:string,value:string) => fs.writeFileSync(path.join(dir,p),value+'\n')
-  git('init','-b','main');write('内容','基线');git('add','.');git('commit','-m','基线')
+  git('init','-b','main');write('内容','基线');git('add','.');git('commit','-m','base')
   const base=git('rev-parse','HEAD')
-  git('switch','-c','feature');write('内容','功能一');git('commit','-am','第一项');write('第二项','功能二');git('add','.');git('commit','-m','第二项')
+  git('switch','-c','feature');write('内容','功能一');git('commit','-am','first');write('第二项','功能二');git('add','.');git('commit','-m','second')
   const source=git('rev-parse','HEAD'), reviewedTree=git('rev-parse','HEAD^{tree}')
   const patch=(a:string,b:string)=>git('diff','--full-index','--binary',a,b)
   const reviewed=patch(base,source)
-  git('switch','main');git('merge','--squash','feature');git('commit','-m','压缩合入')
+  git('switch','main');git('merge','--squash','feature');git('commit','-m','squash merge')
   const target=git('rev-parse','HEAD')
   assert.throws(()=>git('merge-base','--is-ancestor',source,target))
   assert.equal(git('rev-parse','HEAD^{tree}'),reviewedTree)
   assert.equal(patch(base,target),reviewed)
-  git('switch','-c','rebased',base);write('旁支','上游');git('add','.');git('commit','-m','上游')
+  git('switch','-c','rebased',base);write('旁支','上游');git('add','.');git('commit','-m','upstream')
   const updated=git('rev-parse','HEAD')
   for (const commit of git('rev-list','--reverse',base+'..'+source).split('\n')) git('cherry-pick',commit)
   assert.throws(()=>git('merge-base','--is-ancestor',source,'HEAD'))
   assert.equal(patch(updated,'HEAD'),reviewed)
-  git('switch','feature');write('遗留','新增');git('add','.');git('commit','-m','合入后新增')
+  git('switch','feature');write('遗留','新增');git('add','.');git('commit','-m','post-merge')
   assert.notEqual(git('rev-parse','HEAD'),source)
-  git('switch','-c','冲突基线',base);write('内容','主线新内容');git('commit','-am','主线更新')
+  git('switch','-c','conflict-base',base);write('内容','主线新内容');git('commit','-am','mainline update')
   const conflictBase=git('rev-parse','HEAD')
-  git('switch','-c','复核',source)
+  git('switch','-c','recheck',source)
   assert.throws(()=>git('rebase',conflictBase))
   write('内容','解决冲突后的新内容');git('add','内容');git('-c','core.editor=true','rebase','--continue')
   assert.notEqual(git('rev-parse','HEAD^{tree}'),reviewedTree)
   assert.notEqual(patch(conflictBase,'HEAD'),reviewed)
-  git('switch','冲突基线');git('merge','--ff-only','复核');git('merge-base','--is-ancestor','复核','HEAD')
+  git('switch','conflict-base');git('merge','--ff-only','recheck');git('merge-base','--is-ancestor','recheck','HEAD')
 }))
 
-test('点名代理、已授权替补、未获授权和缺报告', async () => isolated(async dir => {
+test('explicit reviewers, authorized substitutes, unauthorized replacement rejection, and missing reports', async () => isolated(async dir => {
   const options = { workspace: workspace(dir), config: createDefaultConfig(), catalog: discoverCatalog(true),
     execute: async () => ({ stdout: reply(), stderr: '' }) }
   const explicit = runMultiAgentReview({ ...options, clientRequestId: randomUUID(), selection: { reviewers: ['codex','pi'] } })
@@ -392,17 +410,17 @@ test('点名代理、已授权替补、未获授权和缺报告', async () => is
   const incomplete = getRunStatus(explicit.clientRequestId)!
   assert.equal(incomplete.selectionSource,'explicit')
   assert.deepEqual(incomplete.expected,['codex','pi']);assert.deepEqual(incomplete.actual,['pi']);assert.deepEqual(incomplete.failed,['codex'])
-  fs.writeFileSync(incomplete.launched[1].reportPath,'保留原报告')
+  fs.writeFileSync(incomplete.launched[1].reportPath,'existing report')
   assert.equal(getRunStatus(explicit.clientRequestId)!.reportsComplete,false)
-  const substitute = { expected: 'codex' as const, actual: 'pi' as const, authorization: '本次明确指定 Pi 为替补' }
+  const substitute = { expected: 'codex' as const, actual: 'pi' as const, authorization: 'Explicitly authorized Pi as substitute' }
   const next = runMultiAgentReview({ ...options, clientRequestId: randomUUID(), selection: { authorizedSubstitutes:[substitute] } })
   await tick()
   const r=getRunStatus(next.clientRequestId)!
   assert.equal(r.selectionSource,'authorizedSubstitute');assert.deepEqual(r.expected,['codex']);assert.deepEqual(r.actual,['pi'])
   assert.deepEqual(r.authorizedSubstitutes,[substitute])
   assert.throws(()=>runMultiAgentReview({ ...options,clientRequestId:randomUUID(),selection:{authorizedSubstitutes:[{...substitute,authorization:''}]} }))
-  assert.equal(fs.readFileSync(incomplete.launched[1].reportPath,'utf8'),'保留原报告')
-  fs.writeFileSync(r.launched[0].reportPath,'替补报告')
+  assert.equal(fs.readFileSync(incomplete.launched[1].reportPath,'utf8'),'existing report')
+  fs.writeFileSync(r.launched[0].reportPath,'substitute report')
   assert.equal(getRunStatus(next.clientRequestId)!.reportsComplete,true)
   fs.unlinkSync(r.launched[0].reportPath)
   assert.equal(getRunStatus(next.clientRequestId)!.reportsComplete,false)

@@ -22,6 +22,130 @@ const execFileAsync = promisify(execFile)
 const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
 const DEFAULT_PROBE_TIMEOUT_MS = 140
 
+type WorkerStrings = {
+  statusErrorText: string
+  statusErrorTooltip: string
+  presetLabels: Record<'fast' | 'balanced' | 'deep', string>
+  startedReview: (agents: string, dir: string, hasCodex: boolean) => string
+  switchedPreset: (label: string) => string
+  refreshedCatalog: (devinCount: number, codexCount: number) => string
+}
+
+const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
+  en: {
+    statusErrorText: 'ReviewDock error',
+    statusErrorTooltip: 'Open ReviewDock panel for details',
+    presetLabels: { fast: 'Fast', balanced: 'Balanced', deep: 'Deep' },
+    startedReview: (a, dir, codex) =>
+      `Started ${a}. Report directory: ${dir}` + (codex ? '. Click Copy /cr in the panel to run Codex in project chat.' : ''),
+    switchedPreset: (label) => `ReviewDock switched to "${label}"`,
+    refreshedCatalog: (d, c) => `Refreshed model catalogs (${d} Devin families, ${c} Codex models)`
+  },
+  zh: {
+    statusErrorText: 'ReviewDock 读取失败',
+    statusErrorTooltip: '打开面板查看原因',
+    presetLabels: { fast: '快速 CR', balanced: '均衡 CR', deep: '深度 CR' },
+    startedReview: (a, dir, codex) =>
+      `已启动 ${a}。报告目录：${dir}` + (codex ? '。请点面板「复制 /cr」到项目聊天补跑 Codex。' : ''),
+    switchedPreset: (label) => `ReviewDock 已切换为「${label}」`,
+    refreshedCatalog: (d, c) => `已刷新模型目录（Devin ${d} 个模型系列，Codex ${c} 个模型）`
+  },
+  'zh-Hant': {
+    statusErrorText: 'ReviewDock 讀取失敗',
+    statusErrorTooltip: '開啟面板查看原因',
+    presetLabels: { fast: '快速 CR', balanced: '均衡 CR', deep: '深度 CR' },
+    startedReview: (a, dir, codex) =>
+      `已啟動 ${a}。報告目錄：${dir}` + (codex ? '。請點面板「複製 /cr」到專案聊天補跑 Codex。' : ''),
+    switchedPreset: (label) => `ReviewDock 已切換為「${label}」`,
+    refreshedCatalog: (d, c) => `已重新整理模型目錄（Devin ${d} 個模型系列，Codex ${c} 個模型）`
+  },
+  ja: {
+    statusErrorText: 'ReviewDock エラー',
+    statusErrorTooltip: 'パネルを開いて詳細を確認してください',
+    presetLabels: { fast: '高速', balanced: 'バランス', deep: '詳細' },
+    startedReview: (a, dir, codex) =>
+      `${a} を起動しました。レポート出力先: ${dir}` + (codex ? '。パネルの「/cr をコピー」からプロジェクトチャットで Codex を実行してください。' : ''),
+    switchedPreset: (label) => `ReviewDock を「${label}」に切り替えました`,
+    refreshedCatalog: (d, c) => `モデル一覧を更新しました（Devin ${d} シリーズ、Codex ${c} モデル）`
+  },
+  ko: {
+    statusErrorText: 'ReviewDock 오류',
+    statusErrorTooltip: '패널을 열어 세부 정보를 확인하세요',
+    presetLabels: { fast: '빠름', balanced: '균형', deep: '정밀' },
+    startedReview: (a, dir, codex) =>
+      `${a} 시작됨. 리포트 경로: ${dir}` + (codex ? '. 패널에서 /cr 복사를 눌러 프로젝트 채팅에서 Codex를 실행하세요.' : ''),
+    switchedPreset: (label) => `ReviewDock 프리셋을 "${label}"(으)로 전환했습니다`,
+    refreshedCatalog: (d, c) => `모델 목록 새로고침 완료 (Devin ${d}개 제품군, Codex ${c}개 모델)`
+  },
+  es: {
+    statusErrorText: 'Error de ReviewDock',
+    statusErrorTooltip: 'Abre el panel de ReviewDock para ver detalles',
+    presetLabels: { fast: 'Rápido', balanced: 'Equilibrado', deep: 'Profundo' },
+    startedReview: (a, dir, codex) =>
+      `Iniciado: ${a}. Directorio de informes: ${dir}` + (codex ? '. Pulsa Copiar /cr en el panel para iniciar Codex en el chat.' : ''),
+    switchedPreset: (label) => `ReviewDock cambió a "${label}"`,
+    refreshedCatalog: (d, c) => `Catálogos actualizados (${d} familias Devin, ${c} modelos Codex)`
+  },
+  fr: {
+    statusErrorText: 'Erreur ReviewDock',
+    statusErrorTooltip: 'Ouvrez le panneau ReviewDock pour plus de détails',
+    presetLabels: { fast: 'Rapide', balanced: 'Équilibré', deep: 'Approfondi' },
+    startedReview: (a, dir, codex) =>
+      `Lancé : ${a}. Dossier des rapports : ${dir}` + (codex ? '. Cliquez sur Copier /cr pour lancer Codex dans le chat du projet.' : ''),
+    switchedPreset: (label) => `ReviewDock basculé sur « ${label} »`,
+    refreshedCatalog: (d, c) => `Catalogues actualisés (${d} familles Devin, ${c} modèles Codex)`
+  },
+  pt: {
+    statusErrorText: 'Erro no ReviewDock',
+    statusErrorTooltip: 'Abra o painel ReviewDock para ver detalhes',
+    presetLabels: { fast: 'Rápido', balanced: 'Equilibrado', deep: 'Profundo' },
+    startedReview: (a, dir, codex) =>
+      `Iniciado: ${a}. Diretório de relatórios: ${dir}` + (codex ? '. Clique em Copiar /cr no painel para executar o Codex no chat.' : ''),
+    switchedPreset: (label) => `ReviewDock alternado para "${label}"`,
+    refreshedCatalog: (d, c) => `Catálogos atualizados (${d} famílias Devin, ${c} modelos Codex)`
+  },
+  ru: {
+    statusErrorText: 'Ошибка ReviewDock',
+    statusErrorTooltip: 'Откройте панель ReviewDock для подробностей',
+    presetLabels: { fast: 'Быстро', balanced: 'Баланс', deep: 'Глубоко' },
+    startedReview: (a, dir, codex) =>
+      `Запущено: ${a}. Каталог отчётов: ${dir}` + (codex ? '. Нажмите «Копировать /cr» в панели, чтобы запустить Codex в чате.' : ''),
+    switchedPreset: (label) => `ReviewDock переключён на «${label}»`,
+    refreshedCatalog: (d, c) => `Каталоги обновлены (Devin: ${d}, Codex: ${c})`
+  },
+  tr: {
+    statusErrorText: 'ReviewDock hatası',
+    statusErrorTooltip: 'Ayrıntılar için ReviewDock panelini açın',
+    presetLabels: { fast: 'Hızlı', balanced: 'Dengeli', deep: 'Derin' },
+    startedReview: (a, dir, codex) =>
+      `Başlatıldı: ${a}. Rapor dizini: ${dir}` + (codex ? '. Proje sohbetinde Codex çalıştırmak için panelde /cr Kopyala düğmesine tıklayın.' : ''),
+    switchedPreset: (label) => `ReviewDock "${label}" ön ayarına geçirildi`,
+    refreshedCatalog: (d, c) => `Model katalogları yenilendi (${d} Devin ailesi, ${c} Codex modeli)`
+  },
+  de: {
+    statusErrorText: 'ReviewDock-Fehler',
+    statusErrorTooltip: 'ReviewDock-Panel für Details öffnen',
+    presetLabels: { fast: 'Schnell', balanced: 'Ausgewogen', deep: 'Gründlich' },
+    startedReview: (a, dir, codex) =>
+      `Gestartet: ${a}. Berichtsverzeichnis: ${dir}` + (codex ? '. Klicke im Panel auf /cr kopieren, um Codex im Projekt-Chat zu starten.' : ''),
+    switchedPreset: (label) => `ReviewDock auf „${label}“ umgestellt`,
+    refreshedCatalog: (d, c) => `Modellkataloge aktualisiert (${d} Devin-Serien, ${c} Codex-Modelle)`
+  }
+}
+
+const DEFAULT_PRESET_LABELS: Record<'fast' | 'balanced' | 'deep', readonly string[]> = {
+  fast: ['Fast', '快速 CR'],
+  balanced: ['Balanced', '均衡 CR'],
+  deep: ['Deep', '深度 CR']
+}
+
+function localizedPresetLabel(id: 'fast' | 'balanced' | 'deep', rawLabel: string, locale: SupportedUiLocale): string {
+  if (DEFAULT_PRESET_LABELS[id].includes(rawLabel)) {
+    return (WORKER_I18N[locale] ?? WORKER_I18N.en).presetLabels[id]
+  }
+  return rawLabel
+}
+
 function resolveProbeTimeoutMs(): number {
   const raw = process.env.CR_MODEL_SWITCHER_PROBE_TIMEOUT_MS?.trim()
   if (!raw) return DEFAULT_PROBE_TIMEOUT_MS
@@ -34,16 +158,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   let revision = Date.now() * 1000
   let cachedCatalog: CrCatalog = discoverCatalog()
   let uiLocale: SupportedUiLocale = detectOrcaUiLocale()
+  const strings = () => WORKER_I18N[uiLocale] ?? WORKER_I18N.en
   const reload = (requireSame = false) => {
     const file = readConfigFile()
-    if (requireSame && saved && saved.etag !== file.etag) throw Error('配置已在其他入口变更。请刷新后重试。')
+    if (requireSame && saved && saved.etag !== file.etag) throw Error('Config was modified elsewhere. Refresh and retry.')
     if (!saved || saved.etag !== file.etag) revision = Math.max(revision + 1, file.config.revision)
     saved = file
     return file.config
   }
   const forEdit = (expectedRevision?: number) => {
     const current = reload(true)
-    if (expectedRevision !== undefined && revision !== expectedRevision) throw Error('配置版本已变更。请刷新后重试。')
+    if (expectedRevision !== undefined && revision !== expectedRevision) throw Error('Config revision changed. Refresh and retry.')
     return current
   }
   const snapshot = (): CrStateSnapshot => ({
@@ -51,12 +176,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   const syncStatusBar = async (): Promise<void> => {
-    const isZh = uiLocale === 'zh' || uiLocale === 'zh-Hant'
+    const dict = strings()
     const { text, tooltip } = saved
       ? formatStatusSummary(saved.config, uiLocale)
       : {
-          text: isZh ? 'ReviewDock 读取失败' : 'ReviewDock error',
-          tooltip: isZh ? '打开面板查看原因' : 'Open ReviewDock panel for details'
+          text: dict.statusErrorText,
+          tooltip: dict.statusErrorTooltip
         }
     try {
       await orca.host.call('statusBar.update', {
@@ -79,7 +204,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return snap
   }
 
-  try { reload() } catch { /* 面板读取时返回具体错误。 */ }
+  try { reload() } catch { /* Detailed error will be surfaced when the panel reads state. */ }
   void syncStatusBar()
 
   orca.panels.handle('cr.getState', async () => {
@@ -145,7 +270,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('cr.applyPreset', async ({ expectedRevision, preset }) => {
     const current = forEdit(expectedRevision)
-    if (!Object.hasOwn(current.presets, preset)) throw Error("预设不存在")
+    if (!Object.hasOwn(current.presets, preset)) throw Error('Preset does not exist')
     const entry = current.presets[preset]
     return persistAndBroadcast({
       ...current,
@@ -211,13 +336,13 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('cr.setAgentLayout', async ({ agent, group, before, expectedRevision }) => {
     const current = reload(true)
-    if (revision !== expectedRevision) throw Error('布局已变更。请刷新后重试。')
-    if (!current.agentOrder.includes(agent) || !['primary', 'secondary'].includes(group)) throw Error('无效移动')
+    if (revision !== expectedRevision) throw Error('Agent layout changed. Refresh and retry.')
+    if (!current.agentOrder.includes(agent) || !['primary', 'secondary'].includes(group)) throw Error('Invalid agent move')
     const primary = current.primaryAgents.filter(id => id !== agent)
     const secondary = current.agentOrder.filter(id => id !== agent && !current.primaryAgents.includes(id))
     const target = group === 'primary' ? primary : secondary
     const at = before === null ? target.length : target.indexOf(before)
-    if (at < 0) throw Error('目标位置已变更')
+    if (at < 0) throw Error('Target position changed')
     target.splice(at, 0, agent)
     const layout = normalizeAgentLayout(primary, [...primary, ...secondary])
     const nextRev = normalizeReviewers(current.reviewers, layout.agentOrder, current.defaultAgent)
@@ -232,7 +357,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function focusedWorkspace() {
     const ctx = await orca.host.call('workspace.readContext')
-    if (!ctx) throw Error('请先聚焦目标项目工作区')
+    if (!ctx) throw Error('Focus a target project workspace first')
     return selectWorkspace(ctx, await orca.host.call('workspace.list'))
   }
   orca.panels.handle('cr.getLatestRun', async () => latestWorkspaceRun(await focusedWorkspace()))
@@ -242,7 +367,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (previous) return previous
     const workspace = await verifyWorkspace(await focusedWorkspace())
     const current = reload(true)
-    if (input.expectedRevision !== revision) throw Error('配置版本已变更。请刷新后启动。')
+    if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
+    uiLocale = detectOrcaUiLocale()
     if (!commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
       const last = latestWorkspaceRun(workspace)
       const equivalent = last && last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
@@ -253,7 +379,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           r.status === 'accepted' && r.stage !== 'reportReady')) return reuseRunRequest(input.clientRequestId, last)
     }
     return runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      focus: input.focus, signal, selection: commandSelection, notify: run => orca.panels.post('cr.runChanged', run) })
+      uiLocale, focus: input.focus, signal, selection: commandSelection, notify: run => orca.panels.post('cr.runChanged', run) })
   }
   orca.panels.handle('cr.runReview', (input, context) => executeReview(input, context.signal))
   orca.panels.handle('cr.getRunStatus', ({ clientRequestId }) => getRunStatus(clientRequestId))
@@ -370,14 +496,20 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.commands.register('reviewdock.runReview', async (args, context) => {
     reload()
+    uiLocale = detectOrcaUiLocale()
     const selection: ReviewerSelection = args && typeof args === 'object' ? args : {}
     const run = await executeReview({ clientRequestId: randomUUID(), expectedRevision: revision }, context.signal, selection)
-    return '已启动 ' + run.launched.map(r => r.agent).join('、') + '。报告目录：' + run.reportDir +
-      (run.launched.some(r => r.agent === 'codex') ? '。请点面板「复制 /cr」到项目聊天补跑 Codex。' : '')
+    const sep = uiLocale === 'zh' || uiLocale === 'zh-Hant' ? '、' : ', '
+    return strings().startedReview(
+      run.launched.map(r => r.agent).join(sep),
+      run.reportDir,
+      run.launched.some(r => r.agent === 'codex')
+    )
   })
 
   orca.commands.register('reviewdock.cyclePreset', async () => {
     const current = reload()
+    uiLocale = detectOrcaUiLocale()
     const idx = PRESET_CYCLE.indexOf(current.activePreset as 'fast' | 'balanced' | 'deep')
     const nextPreset = PRESET_CYCLE[(idx + 1) % PRESET_CYCLE.length]
     const entry = current.presets[nextPreset]
@@ -396,16 +528,18 @@ export default function activate(orca: OrcaWorkerApi): void {
         opencode: { ...entry.agents.opencode }
       }
     })
-    return `ReviewDock 已切换为「${entry.label}」`
+    return strings().switchedPreset(localizedPresetLabel(nextPreset, entry.label, uiLocale))
   })
 
   orca.commands.register('reviewdock.refreshCatalog', async () => {
     cachedCatalog = discoverCatalog()
+    uiLocale = detectOrcaUiLocale()
     revision++
     const snap = snapshot()
     orca.panels.post('cr.stateChanged', snap)
+    await syncStatusBar()
     const devinCount = cachedCatalog.devinVendors.reduce((acc, v) => acc + v.models.length, 0)
-    return `已刷新模型目录（Devin ${devinCount} 个模型系列，Codex ${cachedCatalog.agents.codex.length} 个模型）`
+    return strings().refreshedCatalog(devinCount, cachedCatalog.agents.codex.length)
   })
 
   orca.hooks.on('agent.launch.before', (event, next) => {

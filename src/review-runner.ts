@@ -5,9 +5,35 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { DEFAULT_AGENT_ORDER, inferSpeedFromModelId } from './config'
-import type { AgentId, CrCatalog, CrConfig, CrReviewAgentLaunchResult as AgentResult, CrReviewLaunchResult as Run, CrReviewPolicy, ReviewerSelection, LaunchCapability, LaunchSettings } from './protocol'
+import type {
+  AgentId,
+  CrCatalog,
+  CrConfig,
+  CrReviewAgentLaunchResult as AgentResult,
+  CrReviewLaunchResult as Run,
+  CrReviewPolicy,
+  LaunchCapability,
+  LaunchSettings,
+  ReviewerSelection,
+  SupportedUiLocale
+} from './protocol'
 
 const exec = promisify(execFile)
+
+export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
+  en: 'English',
+  zh: 'Simplified Chinese (简体中文)',
+  'zh-Hant': 'Traditional Chinese (繁體中文)',
+  ko: 'Korean (한국어)',
+  ja: 'Japanese (日本語)',
+  es: 'Spanish (Español)',
+  fr: 'French (Français)',
+  pt: 'Portuguese (Português)',
+  ru: 'Russian (Русский)',
+  tr: 'Turkish (Türkçe)',
+  de: 'German (Deutsch)'
+}
+
 export type FocusedWorkspaceInfo = {
   workspaceId: string; path: string; displayName: string; project: string; branch: string
   kind: 'folder' | 'worktree'; hostId: string
@@ -30,17 +56,17 @@ function sameFile(a: fs.Stats, b: fs.Stats) { return a.dev === b.dev && a.ino ==
 
 export function validateProjectReviewPath(raw: string, botHomes: string[] = []): { ok: true; resolved: string } | { ok: false; reason: string } {
   try {
-    if (!path.isAbsolute(raw)) throw Error('请选择绝对目录')
+    if (!path.isAbsolute(raw)) throw Error('Target path must be an absolute directory')
     const resolved = fs.realpathSync(raw)
     const target = fs.statSync(resolved)
-    if (!target.isDirectory()) throw Error('目标必须是目录')
+    if (!target.isDirectory()) throw Error('Target path must be a directory')
     const home = os.homedir()
-    if (sameFile(target, fs.statSync(home)) || resolved === path.parse(resolved).root) throw Error('请选择具体项目目录')
+    if (sameFile(target, fs.statSync(home)) || resolved === path.parse(resolved).root) throw Error('Select a specific project directory')
     const blocked = ['/tmp', '/var/tmp', '/var/folders', path.join(home, '.orca/bots'), path.join(home, '.codex'), path.join(home, 'orca/workspaces'), ...botHomes]
     const roots = blocked.map(p => fs.statSync(p, { throwIfNoEntry: false })).filter((s): s is fs.Stats => !!s)
     for (let p = resolved; p !== path.dirname(p); p = path.dirname(p)) {
       const parent = fs.statSync(p)
-      if (roots.some(root => sameFile(root, parent))) throw Error('目标位于临时目录、内部工作区或 Bot Home')
+      if (roots.some(root => sameFile(root, parent))) throw Error('Target lies inside a temporary directory, internal workspace, or Bot Home')
     }
     return { ok: true, resolved }
   } catch (err) { return { ok: false, reason: String(err) } }
@@ -50,9 +76,9 @@ type WorkspaceRow = { id: string; name: string; path: string; kind: 'folder' | '
 export function selectWorkspace(ctx: { workspaceId?: string; displayName: string; branch: string }, list: { workspaces: WorkspaceRow[]; truncated: boolean }): FocusedWorkspaceInfo {
   const matches = list.workspaces.filter(w => ctx.workspaceId ? w.id === ctx.workspaceId :
     ctx.displayName && w.name === ctx.displayName && (w.branch || '') === ctx.branch)
-  if (list.truncated || matches.length !== 1) throw Error('无法唯一确认焦点工作区。请重新选择项目。')
+  if (list.truncated || matches.length !== 1) throw Error('Could not uniquely identify the focused workspace. Please select a project again.')
   const w = matches[0]
-  if (!w.id || !w.path || (w.hostId !== 'local' && !(w.hostId === null && w.kind === 'folder'))) throw Error('请选择本地项目工作区')
+  if (!w.id || !w.path || (w.hostId !== 'local' && !(w.hostId === null && w.kind === 'folder'))) throw Error('Please select a local project workspace')
   return { workspaceId: w.id, hostId: 'local', kind: w.kind, path: w.path, displayName: w.name, project: w.project || w.name, branch: w.branch || '' }
 }
 
@@ -62,23 +88,23 @@ export async function verifyWorkspace(w: FocusedWorkspaceInfo): Promise<FocusedW
   const query = async (args: string[]) => {
     const out = await exec(cli, ['worktree', ...args, '--environment', 'local', '--json'], { timeout: 8000, maxBuffer: 16 * 1024 * 1024 })
     const reply = JSON.parse(out.stdout)
-    if (reply.ok !== true) throw Error('Orca 无法核实工作区')
+    if (reply.ok !== true) throw Error('Orca could not verify the target workspace')
     return reply.result
   }
   const [show, list] = await Promise.all([query(['show', '--worktree', w.workspaceId]), query(['ps', '--limit', '1000'])])
   const actual = show.worktree
-  if (list.truncated || !Array.isArray(list.worktrees) || !actual?.id || actual.hostId !== 'local') throw Error('工作区元数据不完整或主机不匹配')
+  if (list.truncated || !Array.isArray(list.worktrees) || !actual?.id || actual.hostId !== 'local') throw Error('Workspace metadata is incomplete or host does not match')
   const rows: MetaRow[] = list.worktrees
   const match = rows.filter(r => r.worktreeId === actual.id && r.hostId === w.hostId)
   const identityMatches = w.workspaceId.startsWith('identity:') ? match[0]?.address?.worktree === w.workspaceId :
     actual.id === w.workspaceId.replace(/^id:/, '')
-  if (!identityMatches) throw Error('宿主返回了其他工作区的身份')
+  if (!identityMatches) throw Error('Host returned a different workspace identity')
   const bot = (r: MetaRow) => r.botHome === true || !!r.bot || r.workspaceKind === 'folder-workspace' && r.repo === 'Bots'
-  if (match.length !== 1 || match[0].workspaceKind !== (w.kind === 'folder' ? 'folder-workspace' : 'git') || bot(match[0])) throw Error('工作区身份已变更或属于 Bot Home')
+  if (match.length !== 1 || match[0].workspaceKind !== (w.kind === 'folder' ? 'folder-workspace' : 'git') || bot(match[0])) throw Error('Workspace identity changed or points to a Bot Home')
   const valid = validateProjectReviewPath(w.path, rows.filter(r => r.hostId === 'local' && bot(r)).map(r => r.path))
   if (!valid.ok) throw Error(valid.reason)
   for (const candidate of [actual.path, match[0].path]) {
-    if (!path.isAbsolute(candidate) || !sameFile(fs.statSync(valid.resolved), fs.statSync(candidate))) throw Error('工作区目录已变更')
+    if (!path.isAbsolute(candidate) || !sameFile(fs.statSync(valid.resolved), fs.statSync(candidate))) throw Error('Workspace directory changed during verification')
   }
   return { ...w, path: valid.resolved }
 }
@@ -94,28 +120,49 @@ function gitScope(dir: string) {
   const git = (...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, ...args], { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   try { git('rev-parse', '--git-dir') } catch (err) {
     if (!String((err as { stderr?: string }).stderr).includes('not a git repository')) throw err
-    return '审阅目录 ' + dir + ' 内的项目源码、配置和测试。跳过生成物、依赖缓存和指向目录外的软链接。'
+    return `Review project source code, configuration, and tests inside ${dir}. Skip generated artifacts, dependency caches, and symlinks pointing outside the directory.`
   }
   const ref = (...args: string[]) => { try { return git(...args) } catch { return '' } }
   const head = ref('rev-parse', '--verify', 'HEAD')
   const refs = [ref('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), 'origin/main', 'main', 'origin/master', 'master']
   const baseline = head && refs.find(name => name && ref('rev-parse', '--verify', name + '^{commit}'))
   const base = baseline ? git('merge-base', head, baseline) : ''
-  return ['当前 HEAD ' + (head || '尚无提交'), base ? '主干基线 ' + baseline + '，共同祖先 ' + base + '。审阅 ' + base + '..' + head + ' 全部提交及净差异。' : '未发现主干基线，审阅当前分支全部可达提交。',
-    '纳入已暂存、未暂存和未跟踪的项目文件。', git('status', '--short')].join('\n')
+  return [
+    `Current HEAD: ${head || 'no commits yet'}`,
+    base
+      ? `Baseline: ${baseline} (merge-base ${base}). Review all commits and the net diff in ${base}..${head}.`
+      : 'No mainline baseline detected; review all reachable commits on the current branch.',
+    'Include staged, unstaged, and untracked project files.',
+    git('status', '--short')
+  ].join('\n')
 }
 
-export function buildReviewSpecMarkdown(agent: AgentId, run: Run, scope: string, report: string) {
-  return ['# ' + agent + ' 独立只读评审', '项目目录 ' + run.workspacePath, '预期代理 ' + run.expected.join('、'),
-    '## 基础评审范围', scope, '## 补充审阅重点', run.focus || '无',
-    '禁止修改项目、提交、推送或切换分支。报告使用中文，列出结论、严重度、位置和复核方法。',
-    '各轮未决 Medium / High 均阻断。缺少预期报告时保持未完成，替换代理须有用户明确授权。',
-    '最大轮数 ' + run.maxRounds + ' 轮。' + (roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes' ? '达到或超过上限且无中高危时可放行，列出剩余 Low / Info。' : '达到或超过上限仍须问题清零或由用户明确确认。'),
-    agent === 'devin' ? '将完整报告输出到标准输出。父进程保存报告。' : '先写同目录临时文件，完整写入后以独占硬链接发布到 ' + report + '。目标已存在时保留原件。', ''].join('\n\n')
+export function buildReviewSpecMarkdown(agent: AgentId, run: Run, scope: string, report: string, uiLocale: SupportedUiLocale = 'en') {
+  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  return [
+    `# ${agent} Independent Read-Only Code Review`,
+    `Project directory: ${run.workspacePath}`,
+    `Expected reviewers: ${run.expected.join(', ')}`,
+    '## Baseline Review Scope',
+    scope,
+    '## Additional Focus Notes',
+    run.focus || 'None',
+    `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`,
+    'Any unresolved Medium / High finding blocks every round. Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
+    `Max rounds: ${run.maxRounds}. ` + (
+      roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes'
+        ? 'At or above the round limit with no unresolved Medium / High findings, pass without blocking and list remaining Low / Info items.'
+        : 'At or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.'
+    ),
+    agent === 'devin'
+      ? 'Write the complete report to stdout. The parent process saves the report file.'
+      : `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
+    ''
+  ].join('\n\n')
 }
 
 function segment(value: string) {
-  if (!value.trim() || value === '.' || value === '..' || /[/\\\x00-\x1f]/.test(value)) throw Error('非法路径分段')
+  if (!value.trim() || value === '.' || value === '..' || /[/\\\x00-\x1f]/.test(value)) throw Error('Invalid path segment')
   return value
 }
 const digest = (v: string) => createHash('sha256').update(v).digest('hex')
@@ -125,13 +172,13 @@ function safeDir(parent: string, name: string, create: boolean) {
   if (create) {
     try { fs.mkdirSync(dir, { mode: 0o700, recursive: false }) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   }
-  if (!fs.lstatSync(dir).isDirectory() || fs.realpathSync(dir) !== dir) throw Error('报告目录含有软链或目录无效')
+  if (!fs.lstatSync(dir).isDirectory() || fs.realpathSync(dir) !== dir) throw Error('Report directory contains a symlink or is invalid')
   return dir
 }
 function rootDir(create: boolean) {
   const base = reportsRoot()
   if (create) fs.mkdirSync(base, { recursive: true, mode: 0o700 })
-  if (!fs.lstatSync(base).isDirectory()) throw Error('报告根目录不能是软链')
+  if (!fs.lstatSync(base).isDirectory()) throw Error('Report root directory cannot be a symlink')
   return fs.realpathSync(base)
 }
 function workspaceKey(w: FocusedWorkspaceInfo) {
@@ -150,11 +197,11 @@ export function latestWorkspaceRun(w: FocusedWorkspaceInfo): Run | null {
 }
 
 function requestKey(id: string) {
-  if (!/^[a-zA-Z0-9_-]{12,100}$/.test(id)) throw Error('请求标识格式错误')
+  if (!/^[a-zA-Z0-9_-]{12,100}$/.test(id)) throw Error('Invalid request identifier format')
   return digest(id) + '.json'
 }
 function readJson(file: string) {
-  if (!fs.lstatSync(file).isFile()) throw Error('运行记录不是普通文件')
+  if (!fs.lstatSync(file).isFile()) throw Error('Run record is not a regular file')
   return JSON.parse(fs.readFileSync(file, 'utf8'))
 }
 function summarize(run: Run) {
@@ -170,13 +217,13 @@ export function getRunStatus(clientRequestId: string): Run | null {
   catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null; throw err }
   const dir = safeDir(safeDir(rootDir(false), index.projectKey, false), index.runId, false)
   const run: Run = readJson(path.join(dir, 'run-meta.json'))
-  if (run.clientRequestId !== index.clientRequestId || run.reportDir !== dir || run.runId !== index.runId) throw Error('运行记录校验失败')
+  if (run.clientRequestId !== index.clientRequestId || run.reportDir !== dir || run.runId !== index.runId) throw Error('Run record verification failed')
   let stopped = false
   if (!run.dispatchSettled) {
     try { process.kill(run.ownerPid, 0) } catch (err) { stopped = (err as NodeJS.ErrnoException).code === 'ESRCH' }
     if (!stopped) return run
   }
-  // 派发者已结束写入。此后的查询仅核对已有证据，禁止重新启动代理。
+  // Dispatcher has finished writing; subsequent queries only reconcile existing evidence without re-launching agents.
   const lock = path.join(dir, '.status.lock')
   let fd: number
   try { fd = fs.openSync(lock, 'wx', 0o600) } catch (err) {
@@ -189,7 +236,7 @@ export function getRunStatus(clientRequestId: string): Run | null {
     for (const item of current.launched) {
       if (stopped && item.status === 'pending') {
         item.status = 'cancelled'
-        item.error = '插件进程在提交前退出'
+        item.error = 'Plugin worker exited before submitting this reviewer'
         changed = true
       }
       if (stopped && item.status === 'unknown') {
@@ -214,11 +261,11 @@ export function getRunStatus(clientRequestId: string): Run | null {
           Object.assign(item, { status: verified ? 'accepted' : 'unknown', stage: verified ? 'promptDelivered' : 'submitting',
             effective: { ...(receipt.model ? { model: receipt.model } : {}), ...(receipt.effort ? { effort: receipt.effort } : {}) },
             dispatchId: receipt.dispatchId, launchRef: receipt.codexThreadId,
-            error: verified ? undefined : '聊天回执与冻结参数或工作区不符。请核查原派发。' })
+            error: verified ? undefined : 'Chat receipt does not match frozen settings or workspace. Check the original dispatch.' })
           changed = true
           if (!verified) continue
         } else if (item.status === 'failed' && fs.lstatSync(path.join(dir, 'codex-chat.claim'), { throwIfNoEntry: false })) {
-          Object.assign(item, { status: 'unknown', stage: 'submitting', error: '协调会话已领取。请查询原派发。' })
+          Object.assign(item, { status: 'unknown', stage: 'submitting', error: 'Coordinator session claimed this run. Check the original dispatch.' })
           changed = true
         } else continue
       }
@@ -247,12 +294,12 @@ export function reuseRunRequest(clientRequestId: string, previous: Run) {
   try { fs.linkSync(path.join(index, requestKey(previous.clientRequestId)), path.join(index, requestKey(clientRequestId))) }
   catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   const registered = getRunStatus(clientRequestId)
-  if (!registered) throw Error('未找到已登记的请求')
+  if (!registered) throw Error('Registered request not found')
   return registered
 }
 
 function saveRun(run: Run) {
-  if (fs.realpathSync(run.reportDir) !== run.reportDir) throw Error('报告目录身份已变更')
+  if (fs.realpathSync(run.reportDir) !== run.reportDir) throw Error('Report directory identity changed')
   summarize(run)
   run.revision++
   const meta = path.join(run.reportDir, 'run-meta.json')
@@ -274,7 +321,7 @@ function launchSettings(agent: AgentId, config: CrConfig, catalog: CrCatalog): L
 
 export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'agent'): Partial<AgentResult> {
   let data
-  try { data = JSON.parse(raw) } catch { return { status: 'unknown', error: '回执不是有效 JSON' } }
+  try { data = JSON.parse(raw) } catch { return { status: 'unknown', error: 'Launch receipt is not valid JSON' } }
   const res = data?.result
   const details = data?.error?.details || data?.error?.data || {}
   const launchRef = route === 'terminal' ? res?.terminal?.handle : res?.outcome?.handle
@@ -285,8 +332,8 @@ export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'a
     stage: accepted ? 'promptDelivered' : !launchRef ? 'submitting' : res?.outcome?.kind === 'structured' ? 'sessionCreated' : 'terminalCreated',
     ...(typeof launchRef === 'string' ? { launchRef } : {}),
     operationId: res?.operationId || details.operationId, dispatchId: res?.dispatchId || details.dispatchId,
-    recovery: details.recoveryCommand || (accepted ? undefined : '核对原工作区、运行记录和报告。请勿重新派发。'),
-    ...(accepted ? {} : { error: data?.error?.message || '未确认提示送达' })
+    recovery: details.recoveryCommand || (accepted ? undefined : 'Inspect the original workspace, run record, and report. Do not re-dispatch.'),
+    ...(accepted ? {} : { error: data?.error?.message || 'Prompt delivery was not confirmed' })
   }
 }
 
@@ -294,6 +341,7 @@ type Execute = (bin: string, args: string[], cwd: string) => Promise<{ stdout: s
 const execute: Execute = (bin, args, cwd) => exec(bin, args, { cwd, timeout: bin === 'devin' ? 1800000 : 120000, maxBuffer: 8 * 1024 * 1024 })
 type StartOptions = {
   workspace: FocusedWorkspaceInfo; config: CrConfig; catalog: CrCatalog; clientRequestId: string
+  uiLocale?: SupportedUiLocale
   selection?: ReviewerSelection
   focus?: string; signal?: AbortSignal; notify?: (run: Run) => void
   execute?: Execute; now?: Date; uuid?: () => string
@@ -306,7 +354,7 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   if (settings.model) args.push('--model', settings.model)
   if (settings.effort) args.push('--effort', settings.effort)
   if (devin) args.push('--prompt-file', spec)
-  else args.push('--prompt', '请读取并执行只读评审说明文件 ' + spec, '--json')
+  else args.push('--prompt', 'Read and execute the read-only review spec file at ' + spec, '--json')
   const bin = devin ? 'devin' : resolveOrcaCliBin()
   type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
   let stdout = '', stderr = '', failure: ProcessFailure | undefined
@@ -321,35 +369,36 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
     const knownFailure = failure.code === 'ENOENT' || devin && !timedOut && code !== undefined ||
       !timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef
     return { ...receipt, exitCode: code, status: knownFailure ? 'failed' : 'unknown', stage: devin && code !== undefined ? 'cliExited' : receipt.stage,
-      error: devin && /not logged in|unauthenticated|authentication required/i.test(stdout + stderr) ? '请在终端执行 devin auth login' : (stderr || failure.message).slice(0, 1000),
+      error: devin && /not logged in|unauthenticated|authentication required/i.test(stdout + stderr) ? 'Run `devin auth login` in your terminal' : (stderr || failure.message).slice(0, 1000),
       recovery: receipt.recovery || evidence } as Partial<AgentResult>
   }
   if (!devin) return { ...receipt, exitCode: 0 }
-  if (!stdout.trim()) return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Devin 未输出报告' }
+  if (!stdout.trim()) return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Devin returned an empty report' }
   try { fs.writeFileSync(item.reportPath, stdout, { flag: 'wx', mode: 0o600 }) }
-  catch (err) { return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: '报告写入失败。' + String(err), recovery: evidence } }
+  catch (err) { return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Failed to write report: ' + String(err), recovery: evidence } }
   return { status: 'accepted' as const, stage: 'reportReady' as const, exitCode: 0 }
 }
 
 export function runMultiAgentReview(options: StartOptions): Run {
   const { workspace: w, clientRequestId, signal } = options
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
   const config = structuredClone(options.config)
   const existing = getRunStatus(clientRequestId)
   if (existing) return existing
   const valid = validateProjectReviewPath(w.path)
-  if (!valid.ok || w.hostId !== 'local') throw Error('项目校验失败。' + (valid.ok ? '主机错误' : valid.reason))
+  if (!valid.ok || w.hostId !== 'local') throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
   const expected = options.selection?.reviewers ?? config.reviewers
   const authorizedSubstitutes = options.selection?.authorizedSubstitutes ?? []
   if (!Array.isArray(expected) || !expected.length || expected.some(id => !DEFAULT_AGENT_ORDER.includes(id)) ||
-      new Set(expected).size !== expected.length) throw Error('评审代理列表无效')
+      new Set(expected).size !== expected.length) throw Error('Invalid reviewer lineup')
   const replacements = new Map<AgentId, AgentId>()
   for (const sub of authorizedSubstitutes) {
     if (!expected.includes(sub.expected) || !DEFAULT_AGENT_ORDER.includes(sub.actual) || typeof sub.authorization !== 'string' ||
-        !sub.authorization.trim() || sub.actual === sub.expected || replacements.has(sub.expected)) throw Error('替补需要明确的代理和用户授权')
+        !sub.authorization.trim() || sub.actual === sub.expected || replacements.has(sub.expected)) throw Error('Substitutes require explicit agents and user authorization')
     replacements.set(sub.expected, sub.actual)
   }
   const selected = expected.map(agent => replacements.get(agent) ?? agent)
-  if (new Set(selected).size !== selected.length) throw Error('替补不能重复占用其他代理名额')
+  if (new Set(selected).size !== selected.length) throw Error('Substitutes cannot duplicate another selected reviewer')
   const name = segment(w.project)
   const hash = workspaceKey(w).slice(0, 16)
   const projectKey = name.normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 40) + '-' + hash
@@ -373,7 +422,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     if (agent === 'codex') {
       const settings = launchSettings(agent, config, options.catalog)
       const args = ['start', '--project-dir', valid.resolved, '--worktree', w.workspaceId, '--project', name,
-        '--target', w.branch || w.displayName, '--change', options.focus?.trim() || name + ' 项目源码与配置变更',
+        '--target', w.branch || w.displayName, '--change', options.focus?.trim() || name + ' source and configuration changes',
         '--spec-file', path.join(dir, 'spec-codex.md'), '--model', settings.model || 'default', '--effort', settings.effort || '', '--json']
       item.chatLaunch = { args, settings }
     }
@@ -384,7 +433,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     ...config.reviewPolicy, selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured', authorizedSubstitutes, expected: [...expected], actual: [], failed: [], reportsComplete: false, launched }
   const meta = path.join(dir, 'run-meta.json')
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
-  for (const item of launched) writeNew(path.join(dir, 'spec-' + item.agent + '.md'), buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath))
+  for (const item of launched) writeNew(path.join(dir, 'spec-' + item.agent + '.md'), buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale))
   writeNew(meta, JSON.stringify(run, null, 2))
   const locator = path.join(dir, 'request.json')
   writeNew(locator, JSON.stringify({ projectKey, runId, clientRequestId }))
@@ -393,7 +442,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
     fs.rmSync(dir, { recursive: true })
     const winner = getRunStatus(clientRequestId)
-    if (!winner) throw Error('无法核实并发登记')
+    if (!winner) throw Error('Failed to verify concurrent request registration')
     return winner
   }
   const pointer = path.join(pointers, workspaceKey(w) + '.json')
@@ -405,7 +454,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     fs.rmSync(pointerTemp, { force: true })
     for (const item of launched) {
       item.status = 'cancelled'
-      item.error = '工作区运行索引写入失败，派发前已停止。' + String(err)
+      item.error = 'Failed to update workspace run pointer; dispatch aborted. ' + String(err)
     }
     run.dispatchSettled = true
     saveRun(run)
@@ -421,7 +470,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
       try {
         if (signal?.aborted) item.status = 'cancelled'
         else if (item.agent === 'codex') {
-          Object.assign(item, { status: 'failed', stage: 'sessionRequired', error: '请在目标工作区已绑定的聊天中粘贴复制的 Codex 指令。' })
+          Object.assign(item, { status: 'failed', stage: 'sessionRequired', error: 'Paste the copied /cr command in the focused workspace chat to launch Codex.' })
         } else {
           item.effective = launchSettings(item.agent, config, options.catalog)
           item.status = 'unknown'
@@ -435,7 +484,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
         item.status = 'unknown'
       } finally {
         run.dispatchSettled = --remaining === 0
-        try { save() } catch (saveError) { console.error('无法更新运行记录', run.runId, saveError) }
+        try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
       }
     })
   }
