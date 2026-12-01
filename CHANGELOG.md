@@ -2,6 +2,14 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.7] - 2026-12-01
+
+### Changed
+- **Per-Reviewer Self-Fix Queue & Mutual Cross-Review**:
+  - Updated multi-agent **Direct fix & re-review** mode so that after parallel read-only audit reports finish, **each reviewer who discovered issues fixes its own findings sequentially** (one at a time, reading its own `<agent>-review.md` plus any prior `fix-summary-<peer>.md` for context to prevent concurrent edit conflicts), instead of assigning all fixes only to `reviewers[0]`.
+  - Automatically hands back to **every other reviewer who has peer fixes to verify** (`originReviewers.filter(a => completedFixers.some(f => f !== a))`): if only one reviewer found & fixed issues, only the peer(s) cross-review; if multiple reviewers fixed their own findings, they mutually cross-review each other's fixes in Round `N + 1`.
+  - Updated the progress card to display per-reviewer self-fix queue status (`Self-fix · <agent>` with active/queued/done states) and synced copy across all 11 Orca UI languages, `/cr` skill, and all 11 READMEs.
+
 ## [1.0.6] - 2026-12-01
 
 ### Added

@@ -2312,19 +2312,22 @@
             directFix: 'Direct fix & re-review',
             directFixOff: 'Read-only audit; never edits project files',
             directFixSingle: 'Single reviewer fixes & verifies directly (no commit)',
-            directFixMulti: 'Read-only audit → {fixer} fixes → peers cross-review',
+            directFixMulti: 'Read-only audit → each fixes own issues in turn → peers cross-review',
             modeDirectFixSingle: 'Audit · direct fix',
             modeDirectFixMulti: 'Fix · cross-review',
             toastDirectFixOn: 'Enabled direct fix & cross-review (no git commit)',
             toastDirectFixOff: 'Switched back to strict read-only review',
             vFixing: 'Fixing ({fixer})',
+            vFixingQueue: 'Fixing {fixer} ({idx}/{total})',
             vFixFailed: 'Fix failed',
-            fixRowTitle: 'Fix · {fixer}',
-            fixRowSub: 'Handing back to {peers}',
+            fixRowTitle: 'Self-fix · {fixer}',
+            fixRowSub: 'Fixing own findings · peers: {peers}',
+            fixRowQueued: 'Queued to fix own findings',
+            fixRowDone: 'Own findings fixed',
             stFixing: 'Fixing',
             stFixApplied: 'Handing back',
             crossReviewBadge: 'Cross-review',
-            crossReviewTip: 'Verifying fixes applied by {fixer}'
+            crossReviewTip: 'Cross-reviewing fixes applied by {fixer}'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -2378,19 +2381,22 @@
             directFix: '允许直接修复并复审',
             directFixOff: '严格只读评审，不修改任何项目文件',
             directFixSingle: '单代理直接修复并验证，不自动提交',
-            directFixMulti: '先只读评审 → {fixer} 串行修复 → 交回交叉复审',
+            directFixMulti: '先只读评审 → 各自依次修复自己发现的问题 → 其他评审复审',
             modeDirectFixSingle: '审阅 · 直接修复',
-            modeDirectFixMulti: '修复 · 交叉复审',
-            toastDirectFixOn: '已开启直接修复并交回交叉复审（不自动提交）',
+            modeDirectFixMulti: '自修 · 交叉复审',
+            toastDirectFixOn: '已开启各自修复并交回交叉复审（不自动提交）',
             toastDirectFixOff: '已切回严格只读评审模式',
-            vFixing: '{fixer} 修复中',
+            vFixing: '{fixer} 自修中',
+            vFixingQueue: '{fixer} 自修中 ({idx}/{total})',
             vFixFailed: '修复未完成',
-            fixRowTitle: '串行修复 · {fixer}',
-            fixRowSub: '修完自动交回 {peers} 复审',
+            fixRowTitle: '自修 · {fixer}',
+            fixRowSub: '修复自身问题 · {peers} 复审',
+            fixRowQueued: '排队等待修复自己发现的问题',
+            fixRowDone: '已修复自己发现的问题',
             stFixing: '修复中',
             stFixApplied: '交回复审中',
             crossReviewBadge: '交叉复审',
-            crossReviewTip: '独立复核 {fixer} 的修复改动'
+            crossReviewTip: '交叉复核 {fixer} 的修复改动'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -2444,19 +2450,22 @@
             directFix: '允許直接修復並複審',
             directFixOff: '嚴格唯讀評審，不修改任何專案檔案',
             directFixSingle: '單代理直接修復並驗證，不自動提交',
-            directFixMulti: '先唯讀評審 → {fixer} 序列修復 → 交回交叉複審',
+            directFixMulti: '先唯讀評審 → 各自依序修復自己發現的問題 → 其他評審複審',
             modeDirectFixSingle: '審閱 · 直接修復',
-            modeDirectFixMulti: '修復 · 交叉複審',
-            toastDirectFixOn: '已開啟直接修復並交回交叉複審（不自動提交）',
+            modeDirectFixMulti: '自修 · 交叉複審',
+            toastDirectFixOn: '已開啟各自修復並交回交叉複審（不自動提交）',
             toastDirectFixOff: '已切回嚴格唯讀評審模式',
-            vFixing: '{fixer} 修復中',
+            vFixing: '{fixer} 自修中',
+            vFixingQueue: '{fixer} 自修中 ({idx}/{total})',
             vFixFailed: '修復未完成',
-            fixRowTitle: '序列修復 · {fixer}',
-            fixRowSub: '修完自動交回 {peers} 複審',
+            fixRowTitle: '自修 · {fixer}',
+            fixRowSub: '修復自身問題 · {peers} 複審',
+            fixRowQueued: '排隊等待修復自己發現的問題',
+            fixRowDone: '已修復自己發現的問題',
             stFixing: '修復中',
             stFixApplied: '交回複審中',
             crossReviewBadge: '交叉複審',
-            crossReviewTip: '獨立複核 {fixer} 的修復改動'
+            crossReviewTip: '交叉複核 {fixer} 的修復改動'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -2510,19 +2519,22 @@
             directFix: '直接修正と再レビュー',
             directFixOff: '厳格な読み取り専用（ファイルは編集しません）',
             directFixSingle: '単独エージェントが直接修正・検証（自動コミットなし）',
-            directFixMulti: '読み取り監査 → {fixer} が修正 → 他エージェントへ再レビュー返却',
+            directFixMulti: '読み取り監査 → 各自の発見を順に自己修正 → 他担当が再レビュー',
             modeDirectFixSingle: '監査 · 直接修正',
-            modeDirectFixMulti: '修正 · 相互再レビュー',
-            toastDirectFixOn: '直接修正と相互再レビューを有効にしました（コミットなし）',
+            modeDirectFixMulti: '自己修正 · 相互再レビュー',
+            toastDirectFixOn: '各自の自己修正と相互再レビューを有効にしました（コミットなし）',
             toastDirectFixOff: '厳格な読み取り専用レビューに戻しました',
             vFixing: '{fixer} 修正中',
+            vFixingQueue: '{fixer} 修正中 ({idx}/{total})',
             vFixFailed: '修正失敗',
-            fixRowTitle: '修正 · {fixer}',
-            fixRowSub: '完了後に {peers} へ再レビュー返却',
+            fixRowTitle: '自己修正 · {fixer}',
+            fixRowSub: '自身の指摘を修正 · 次の再レビュー: {peers}',
+            fixRowQueued: '自身の指摘の修正待ち',
+            fixRowDone: '自身の指摘を修正済み',
             stFixing: '修正中',
             stFixApplied: '返却中',
             crossReviewBadge: '相互再レビュー',
-            crossReviewTip: '{fixer} の修正内容を独立検証'
+            crossReviewTip: '{fixer} の修正内容を相互検証'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -2576,19 +2588,22 @@
             directFix: '직접 수정 및 재리뷰',
             directFixOff: '엄격한 읽기 전용 리뷰 (파일 수정 없음)',
             directFixSingle: '단일 리뷰어가 직접 수정·검증 (자동 커밋 안 함)',
-            directFixMulti: '읽기 전용 리뷰 → {fixer} 순차 수정 → 교차 재리뷰 전달',
+            directFixMulti: '읽기 전용 리뷰 → 각자 발견한 이슈 순차 자가수정 → 교차 재리뷰',
             modeDirectFixSingle: '리뷰 · 직접 수정',
-            modeDirectFixMulti: '수정 · 교차 재리뷰',
-            toastDirectFixOn: '직접 수정 및 교차 재리뷰를 켰습니다 (자동 커밋 없음)',
+            modeDirectFixMulti: '자가수정 · 교차 재리뷰',
+            toastDirectFixOn: '각자 수정 및 교차 재리뷰를 켰습니다 (자동 커밋 없음)',
             toastDirectFixOff: '엄격한 읽기 전용 모드로 전환했습니다',
             vFixing: '{fixer} 수정 중',
+            vFixingQueue: '{fixer} 수정 중 ({idx}/{total})',
             vFixFailed: '수정 실패',
-            fixRowTitle: '순차 수정 · {fixer}',
-            fixRowSub: '완료 시 {peers}에 재리뷰 전달',
+            fixRowTitle: '자가수정 · {fixer}',
+            fixRowSub: '본인 발견 이슈 수정 · 재리뷰: {peers}',
+            fixRowQueued: '본인 발견 이슈 수정 대기 중',
+            fixRowDone: '본인 발견 이슈 수정 완료',
             stFixing: '수정 중',
             stFixApplied: '전달 중',
             crossReviewBadge: '교차 재리뷰',
-            crossReviewTip: '{fixer}의 수정 내역을 독립 검증'
+            crossReviewTip: '{fixer}의 수정 내역을 교차 검증'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2642,15 +2657,18 @@
             directFix: 'Corregir y re-revisar',
             directFixOff: 'Auditoría de solo lectura; no edita archivos',
             directFixSingle: 'Un revisor corrige y verifica directo (sin commit)',
-            directFixMulti: 'Solo lectura → {fixer} corrige → pares re-revisan',
+            directFixMulti: 'Solo lectura → cada uno corrige sus hallazgos por turno → pares re-revisan',
             modeDirectFixSingle: 'Auditoría · corrección',
             modeDirectFixMulti: 'Corrección · cruzada',
             toastDirectFixOn: 'Corrección directa y revisión cruzada activadas (sin commit)',
             toastDirectFixOff: 'Modo estricto de solo lectura restaurado',
             vFixing: 'Corrigiendo ({fixer})',
+            vFixingQueue: 'Corrigiendo {fixer} ({idx}/{total})',
             vFixFailed: 'Fallo al corregir',
-            fixRowTitle: 'Corrección · {fixer}',
-            fixRowSub: 'Devolviendo a {peers}',
+            fixRowTitle: 'Autocorrección · {fixer}',
+            fixRowSub: 'Corrigiendo sus hallazgos · pares: {peers}',
+            fixRowQueued: 'En cola para corregir sus hallazgos',
+            fixRowDone: 'Hallazgos propios corregidos',
             stFixing: 'Corrigiendo',
             stFixApplied: 'Devolviendo',
             crossReviewBadge: 'Revisión cruzada',
@@ -2708,15 +2726,18 @@
             directFix: 'Corriger et re-réviser',
             directFixOff: 'Audit strict en lecture seule ; aucune édition',
             directFixSingle: 'Un réviseur corrige et vérifie directement (sans commit)',
-            directFixMulti: 'Audit lecture seule → {fixer} corrige → revue croisée',
+            directFixMulti: 'Audit lecture seule → chacun corrige ses points à tour de rôle → revue croisée',
             modeDirectFixSingle: 'Audit · correction',
             modeDirectFixMulti: 'Correction · croisée',
             toastDirectFixOn: 'Correction directe et revue croisée activées (sans commit)',
             toastDirectFixOff: 'Retour au mode lecture seule strict',
             vFixing: 'Correction ({fixer})',
+            vFixingQueue: 'Correction {fixer} ({idx}/{total})',
             vFixFailed: 'Échec correction',
-            fixRowTitle: 'Correction · {fixer}',
-            fixRowSub: 'Renvoi automatique à {peers}',
+            fixRowTitle: 'Auto-fix · {fixer}',
+            fixRowSub: 'Corrige ses points · pairs : {peers}',
+            fixRowQueued: 'En file pour corriger ses points',
+            fixRowDone: 'Ses points sont corrigés',
             stFixing: 'Correction',
             stFixApplied: 'Renvoi',
             crossReviewBadge: 'Revue croisée',
@@ -2774,15 +2795,18 @@
             directFix: 'Corrigir e re-revisar',
             directFixOff: 'Auditoria somente leitura; nunca edita arquivos',
             directFixSingle: 'Revisor único corrige e verifica direto (sem commit)',
-            directFixMulti: 'Somente leitura → {fixer} corrige → pares re-revisam',
+            directFixMulti: 'Somente leitura → cada um corrige seus achados por vez → pares re-revisam',
             modeDirectFixSingle: 'Auditoria · correção',
             modeDirectFixMulti: 'Correção · cruzada',
             toastDirectFixOn: 'Correção direta e revisão cruzada ativadas (sem commit)',
             toastDirectFixOff: 'Modo somente leitura estrito restaurado',
             vFixing: 'Corrigindo ({fixer})',
+            vFixingQueue: 'Corrigindo {fixer} ({idx}/{total})',
             vFixFailed: 'Falha ao corrigir',
-            fixRowTitle: 'Correção · {fixer}',
-            fixRowSub: 'Devolvendo para {peers}',
+            fixRowTitle: 'Autocorreção · {fixer}',
+            fixRowSub: 'Corrigindo seus achados · pares: {peers}',
+            fixRowQueued: 'Na fila para corrigir seus achados',
+            fixRowDone: 'Achados próprios corrigidos',
             stFixing: 'Corrigindo',
             stFixApplied: 'Devolvendo',
             crossReviewBadge: 'Revisão cruzada',
@@ -2840,15 +2864,18 @@
             directFix: 'Исправлять и перепроверять',
             directFixOff: 'Только чтение; файлы проекта не изменяются',
             directFixSingle: 'Один агент сам исправляет и проверяет (без коммита)',
-            directFixMulti: 'Только чтение → {fixer} чинит → перекрёстное ревью',
+            directFixMulti: 'Только чтение → каждый по очереди правит свои находки → перекрёстное ревью',
             modeDirectFixSingle: 'Аудит · правки',
             modeDirectFixMulti: 'Правки · кросс-ревью',
             toastDirectFixOn: 'Включены прямые правки и перекрёстное ревью (без коммита)',
             toastDirectFixOff: 'Возвращён строгий режим только чтения',
             vFixing: 'Правки ({fixer})',
+            vFixingQueue: 'Правки {fixer} ({idx}/{total})',
             vFixFailed: 'Ошибка правок',
-            fixRowTitle: 'Правки · {fixer}',
-            fixRowSub: 'Передача на проверку: {peers}',
+            fixRowTitle: 'Самоправка · {fixer}',
+            fixRowSub: 'Исправляет свои находки · далее: {peers}',
+            fixRowQueued: 'В очереди на исправление своих находок',
+            fixRowDone: 'Свои находки исправлены',
             stFixing: 'Правка',
             stFixApplied: 'Передача',
             crossReviewBadge: 'Кросс-ревью',
@@ -2906,15 +2933,18 @@
             directFix: 'Doğrudan düzelt ve yeniden incele',
             directFixOff: 'Salt okunur denetim; dosyaları asla değiştirmez',
             directFixSingle: 'Tek inceleyici doğrudan düzeltir ve doğrular (commit yok)',
-            directFixMulti: 'Salt okunur → {fixer} düzeltir → eşler çapraz inceler',
+            directFixMulti: 'Salt okunur → her biri kendi bulgusunu sırayla düzeltir → eşler çapraz inceler',
             modeDirectFixSingle: 'Denetim · düzeltme',
             modeDirectFixMulti: 'Düzeltme · çapraz',
             toastDirectFixOn: 'Doğrudan düzeltme ve çapraz inceleme açıldı (commit yok)',
             toastDirectFixOff: 'Katı salt okunur incelemeye dönüldü',
             vFixing: 'Düzeltiliyor ({fixer})',
+            vFixingQueue: '{fixer} düzeltiyor ({idx}/{total})',
             vFixFailed: 'Düzeltme başarısız',
-            fixRowTitle: 'Düzeltme · {fixer}',
-            fixRowSub: '{peers} yeniden incelemesine devrediliyor',
+            fixRowTitle: 'Öz düzeltme · {fixer}',
+            fixRowSub: 'Kendi bulgularını düzeltiyor · eşler: {peers}',
+            fixRowQueued: 'Kendi bulgularını düzeltmek için sırada',
+            fixRowDone: 'Kendi bulguları düzeltildi',
             stFixing: 'Düzeltiyor',
             stFixApplied: 'Devrediliyor',
             crossReviewBadge: 'Çapraz inceleme',
@@ -2972,15 +3002,18 @@
             directFix: 'Direkt beheben & erneut prüfen',
             directFixOff: 'Nur-Lese-Prüfung; verändert keine Projektdateien',
             directFixSingle: 'Einzelner Prüfer behebt & verifiziert direkt (kein Commit)',
-            directFixMulti: 'Nur-Lese-Audit → {fixer} behebt → Peers prüfen erneut',
+            directFixMulti: 'Nur-Lese-Audit → jeder behebt eigene Funde der Reihe nach → Peers prüfen erneut',
             modeDirectFixSingle: 'Prüfung · Direktfix',
             modeDirectFixMulti: 'Fix · Gegenprüfung',
             toastDirectFixOn: 'Direkte Korrektur & Gegenprüfung aktiviert (kein Commit)',
             toastDirectFixOff: 'Zurück zum strikten Nur-Lese-Modus',
             vFixing: 'Behebt ({fixer})',
+            vFixingQueue: 'Behebt {fixer} ({idx}/{total})',
             vFixFailed: 'Fix fehlgeschlagen',
-            fixRowTitle: 'Fix · {fixer}',
-            fixRowSub: 'Übergabe an {peers}',
+            fixRowTitle: 'Selbst-Fix · {fixer}',
+            fixRowSub: 'Behebt eigene Funde · Peers: {peers}',
+            fixRowQueued: 'In Warteschlange für eigene Funde',
+            fixRowDone: 'Eigene Funde behoben',
             stFixing: 'Behebt',
             stFixApplied: 'Übergabe',
             crossReviewBadge: 'Gegenprüfung',
@@ -4046,6 +4079,15 @@
               verdictLabel = T('vStopping')
               verdictClass = 'is-warn'
               barClass = 'is-warn'
+            } else if (Array.isArray(fix.queue) && fix.queue.length > 1) {
+              var activeQIdx = fix.queue.findIndex(function (s) { return s.phase === 'fixing' })
+              var displayIdx = activeQIdx >= 0 ? activeQIdx + 1 : fix.queue.filter(function (s) { return s.phase === 'fixed' }).length
+              verdictLabel = T('vFixingQueue', {
+                fixer: AGENT_LABELS[fix.fixer] || fix.fixer,
+                idx: Math.max(1, displayIdx),
+                total: fix.queue.length
+              })
+              verdictClass = 'is-running'
             } else {
               verdictLabel = T('vFixing', { fixer: AGENT_LABELS[fix.fixer] || fix.fixer })
               verdictClass = 'is-running'
@@ -4238,51 +4280,105 @@
           var fixRowHtml = ''
           if (lr.fixHandoff) {
             var fx = lr.fixHandoff
-            var fxIcon = ICONS[fx.fixer] || ICONS.codex
-            var fxIconCls = fxIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
-            var fxFixerName = AGENT_LABELS[fx.fixer] || fx.fixer
             var fxSep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
-            var fxPeers = (fx.reReviewers || []).map(function (id) { return AGENT_LABELS[id] || id }).join(fxSep)
-            var fxRatio = fx.phase === 'fixing' ? (fx.liveState === 'done' ? 0.85 : 0.62) : fx.phase === 'fixApplied' ? 0.92 : 1
-            var fxBarCls = fx.phase === 'failed' || fx.phase === 'stopped' ? ' is-blocked' : fx.phase === 'reReviewTriggered' ? ' is-pass' : ''
-            var fxStatusHtml = ''
-            if (fx.phase === 'fixing') {
-              var fxTag = fx.liveState === 'done' ? T('stFinalizing') : T('stFixing')
-              var fxElap = fx.startedAt
-                ? '<span class="run-elapsed" data-elapsed-start="' + esc(fx.startedAt) + '">' + esc(formatElapsed(fx.startedAt)) + '</span>'
-                : ''
-              fxStatusHtml = '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(fxTag) + '</span>' + fxElap
-            } else if (fx.phase === 'fixApplied') {
-              fxStatusHtml = '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(T('stFixApplied')) + '</span>'
-            } else if (fx.phase === 'failed') {
-              fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stFailed')) + '</span>'
-            } else if (fx.phase === 'stopped') {
-              fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
-            } else {
-              fxStatusHtml = '<span class="run-stage-tag is-done">' + esc(T('stReport')) + '</span>'
-            }
-            fixRowHtml =
-              '<div class="run-agent-row is-fix-row" data-fix-handoff="' + esc(fx.phase) + '">' +
-              '<div class="run-agent-top">' +
-              '<div class="run-agent-id">' +
-              '<span class="' + fxIconCls + '" aria-hidden="true">' + fxIcon.html + '</span>' +
-              '<div class="run-agent-meta">' +
-              '<span class="run-agent-name">' + esc(T('fixRowTitle', { fixer: fxFixerName })) + '</span>' +
-              (fxPeers ? '<span class="run-agent-model" title="' + esc(T('fixRowSub', { peers: fxPeers })) + '">' + esc(T('fixRowSub', { peers: fxPeers })) + '</span>' : '') +
-              '</div>' +
-              '</div>' +
-              '<div class="run-agent-status">' + fxStatusHtml + '</div>' +
-              '</div>' +
-              '<div class="run-agent-bar-track" aria-hidden="true">' +
-              '<div class="run-bar-fill' + fxBarCls + '" style="transform:scaleX(' + fxRatio.toFixed(3) + ')"></div>' +
-              '</div>' +
-              (fx.error ? '<span class="run-agent-err" title="' + esc(fx.error) + '">' + esc(fx.error) + '</span>' : '') +
-              '</div>'
+            var fxSteps =
+              Array.isArray(fx.queue) && fx.queue.length > 0
+                ? fx.queue
+                : [
+                    {
+                      agent: fx.fixer,
+                      phase: fx.phase === 'fixApplied' || fx.phase === 'reReviewTriggered' ? 'fixed' : fx.phase,
+                      startedAt: fx.startedAt,
+                      liveState: fx.liveState,
+                      error: fx.error
+                    }
+                  ]
+            fixRowHtml = fxSteps
+              .map(function (step, idx) {
+                var fxIcon = ICONS[step.agent] || ICONS.codex
+                var fxIconCls = fxIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+                var fxFixerName = AGENT_LABELS[step.agent] || step.agent
+                var peerIds = (fx.reReviewers || []).filter(function (id) { return id !== step.agent })
+                var fxPeers = (peerIds.length > 0 ? peerIds : fx.reReviewers || [])
+                  .map(function (id) { return AGENT_LABELS[id] || id })
+                  .join(fxSep)
+                var fxRatio =
+                  step.phase === 'queued'
+                    ? 0.12
+                    : step.phase === 'fixing'
+                      ? step.liveState === 'done'
+                        ? 0.85
+                        : 0.62
+                      : 1
+                var fxBarCls =
+                  step.phase === 'failed' || step.phase === 'stopped'
+                    ? ' is-blocked'
+                    : step.phase === 'fixed'
+                      ? ' is-pass'
+                      : ''
+                var fxSubText =
+                  step.phase === 'queued'
+                    ? T('fixRowQueued')
+                    : step.phase === 'fixed'
+                      ? T('fixRowDone')
+                      : fxPeers
+                        ? T('fixRowSub', { peers: fxPeers })
+                        : ''
+                var fxStatusHtml = ''
+                if (step.phase === 'fixing') {
+                  var fxTag = step.liveState === 'done' ? T('stFinalizing') : T('stFixing')
+                  var fxElap = step.startedAt
+                    ? '<span class="run-elapsed" data-elapsed-start="' + esc(step.startedAt) + '">' + esc(formatElapsed(step.startedAt)) + '</span>'
+                    : ''
+                  fxStatusHtml = '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(fxTag) + '</span>' + fxElap
+                } else if (step.phase === 'queued') {
+                  fxStatusHtml = '<span class="run-stage-tag">' + esc(T('stPending')) + '</span>'
+                } else if (step.phase === 'failed') {
+                  fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stFailed')) + '</span>'
+                } else if (step.phase === 'stopped') {
+                  fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
+                } else {
+                  fxStatusHtml = '<span class="run-stage-tag is-done">' + esc(fx.phase === 'fixApplied' ? T('stFixApplied') : T('stReport')) + '</span>'
+                }
+                return (
+                  '<div class="run-agent-row' +
+                  (idx === 0 ? ' is-fix-row' : '') +
+                  '" data-fix-handoff="' +
+                  esc(step.phase) +
+                  '" data-fix-agent="' +
+                  esc(step.agent) +
+                  '">' +
+                  '<div class="run-agent-top">' +
+                  '<div class="run-agent-id">' +
+                  '<span class="' + fxIconCls + '" aria-hidden="true">' + fxIcon.html + '</span>' +
+                  '<div class="run-agent-meta">' +
+                  '<span class="run-agent-name">' + esc(T('fixRowTitle', { fixer: fxFixerName })) + '</span>' +
+                  (fxSubText ? '<span class="run-agent-model" title="' + esc(fxSubText) + '">' + esc(fxSubText) + '</span>' : '') +
+                  '</div>' +
+                  '</div>' +
+                  '<div class="run-agent-status">' + fxStatusHtml + '</div>' +
+                  '</div>' +
+                  '<div class="run-agent-bar-track" aria-hidden="true">' +
+                  '<div class="run-bar-fill' + fxBarCls + '" style="transform:scaleX(' + fxRatio.toFixed(3) + ')"></div>' +
+                  '</div>' +
+                  (step.error ? '<span class="run-agent-err" title="' + esc(step.error) + '">' + esc(step.error) + '</span>' : '') +
+                  '</div>'
+                )
+              })
+              .join('')
           }
 
-          var crossBadgeHtml = lr.fixedBy
+          var crossFixers =
+            Array.isArray(lr.fixedByAgents) && lr.fixedByAgents.length > 0
+              ? lr.fixedByAgents
+              : lr.fixedBy
+                ? [lr.fixedBy]
+                : []
+          var crossSep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+          var crossFixerNames = crossFixers.map(function (id) { return AGENT_LABELS[id] || id }).join(crossSep)
+          var crossBadgeHtml = crossFixers.length > 0
             ? '<span class="run-fix-badge" title="' +
-              esc(T('crossReviewTip', { fixer: AGENT_LABELS[lr.fixedBy] || lr.fixedBy })) +
+              esc(T('crossReviewTip', { fixer: crossFixerNames })) +
               '">' +
               esc(T('crossReviewBadge')) +
               '</span>'
@@ -4394,11 +4490,10 @@
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var allowDirectFix = Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
-          var leadFixerName = reviewers.length > 0 ? (AGENT_LABELS[reviewers[0]] || reviewers[0]) : 'Codex'
           var directFixDesc = !allowDirectFix
             ? T('directFixOff')
             : reviewers.length >= 2
-              ? T('directFixMulti', { fixer: leadFixerName })
+              ? T('directFixMulti')
               : T('directFixSingle')
           var modeMetaLabel = !allowDirectFix
             ? T('singleLoop')
@@ -4701,13 +4796,17 @@
         function runLiveSignature(run) {
           if (!run || !Array.isArray(run.launched)) return ''
           var fx = run.fixHandoff
+          var fxQueueSig = fx && Array.isArray(fx.queue)
+            ? fx.queue.map(function (s) { return [s.agent, s.phase, s.liveState || '', s.liveUpdatedAt || 0, s.error || ''].join('/') }).join(';')
+            : ''
           var head = [
             run.runId || '',
             run.round || 1,
             run.fixedBy || '',
+            Array.isArray(run.fixedByAgents) ? run.fixedByAgents.join(',') : '',
             run.stopRequestedAt || 0,
             Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : '',
-            fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.liveUpdatedAt || 0, fx.nextRunId || '', fx.error || ''].join('~') : ''
+            fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.liveUpdatedAt || 0, fx.nextRunId || '', fx.error || '', fxQueueSig].join('~') : ''
           ].join('#')
           var rows = run.launched
             .map(function (x) {

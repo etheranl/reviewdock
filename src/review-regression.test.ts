@@ -821,29 +821,30 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   await tick()
   const r1CodexSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-codex.md'), 'utf8')
   const r1AgSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-antigravity.md'), 'utf8')
-  assert.ok(r1CodexSpec.includes('Do not modify project files') && r1CodexSpec.includes('lead fixer (codex)'))
+  assert.ok(r1CodexSpec.includes('Do not modify project files') && r1CodexSpec.includes('fix its own findings sequentially'))
   assert.ok(r1AgSpec.includes('Do not modify project files'))
   assert.equal(launchedCalls.length, 2)
 
-  // Round 1 reports arrive with blocking defects
+  // Both Codex AND Antigravity find blocking defects -> queue = ['codex', 'antigravity']
   fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":2,"medium":1,"low":0,"info":0} -->\n')
   fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":1,"info":0} -->\n')
 
-  // Advance loop -> claims .fix-handoff.claim and launches lead fixer (codex) ONCE
-  const fixing = (await advanceAutoFixLoop({ run: r1, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
-  assert.equal(fixing.fixHandoff?.phase, 'fixing')
-  assert.equal(fixing.fixHandoff?.fixer, 'codex')
-  assert.deepEqual(fixing.fixHandoff?.reReviewers, ['antigravity'])
-  assert.equal(fixing.fixHandoff?.launchRef, 'orca_session_id:loop-3')
+  // Step 0: Advance loop -> builds queue ['codex', 'antigravity'] and launches codex FIRST to fix ONLY codex's own findings
+  const fixing0 = (await advanceAutoFixLoop({ run: r1, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
+  assert.equal(fixing0.fixHandoff?.phase, 'fixing')
+  assert.equal(fixing0.fixHandoff?.fixer, 'codex')
+  assert.deepEqual(fixing0.fixHandoff?.queue?.map(s => [s.agent, s.phase]), [['codex', 'fixing'], ['antigravity', 'queued']])
+  assert.deepEqual(fixing0.fixHandoff?.reReviewers, ['codex', 'antigravity'])
+  assert.equal(fixing0.fixHandoff?.launchRef, 'orca_session_id:loop-3')
   assert.equal(launchedCalls.length, 3)
   assert.ok(launchedCalls[2].args.includes('codex') && launchedCalls[2].args.join(' ').includes('[CR Fix R1]'))
-  const fixSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-fix-codex.md'), 'utf8')
-  assert.ok(fixSpec.includes(r1.launched[0].reportPath) && fixSpec.includes(r1.launched[1].reportPath))
-  assert.ok(fixSpec.includes('Never run `git commit`, `git push`'))
+  const codexFixSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-fix-codex.md'), 'utf8')
+  assert.ok(codexFixSpec.includes(r1.launched[0].reportPath) && !codexFixSpec.includes(r1.launched[1].reportPath))
+  assert.ok(codexFixSpec.includes('Never run `git commit`, `git push`'))
 
-  // Re-running advanceAutoFixLoop while fixer is running is idempotent (no double dispatch)
-  const stillFixing = (await advanceAutoFixLoop({ run: fixing, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
-  assert.equal(stillFixing.fixHandoff?.phase, 'fixing')
+  // Re-running advanceAutoFixLoop while codex is still fixing is idempotent (no double dispatch)
+  const stillFixing0 = (await advanceAutoFixLoop({ run: fixing0, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
+  assert.equal(stillFixing0.fixHandoff?.phase, 'fixing')
   assert.equal(launchedCalls.length, 3)
 
   // Parse fix summary helper
@@ -852,10 +853,21 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   })
   assert.equal(parseFixSummaryMarkdown('Status: blocked — cannot fix without schema migration').status, 'blocked')
 
-  // Fixer publishes fix-summary.md -> advanceAutoFixLoop automatically launches Round 2 cross-review on peer (antigravity ONLY!)
-  fs.writeFileSync(fixing.fixHandoff!.reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":3,"testsPassed":true} -->\nFixed all issues.\n')
+  // Codex publishes fix-summary-codex.md -> advanceAutoFixLoop automatically launches step 1 (antigravity fixes ONLY antigravity's own findings, with codex's fix summary as context!)
+  fs.writeFileSync(fixing0.fixHandoff!.queue![0].reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":2,"testsPassed":true} -->\nCodex fixed its own findings.\n')
+  const fixing1 = (await advanceAutoFixLoop({ run: fixing0, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
+  assert.equal(fixing1.fixHandoff?.phase, 'fixing')
+  assert.equal(fixing1.fixHandoff?.fixer, 'antigravity')
+  assert.deepEqual(fixing1.fixHandoff?.queue?.map(s => [s.agent, s.phase]), [['codex', 'fixed'], ['antigravity', 'fixing']])
+  assert.equal(launchedCalls.length, 4)
+  assert.ok(launchedCalls[3].args.includes('antigravity') && launchedCalls[3].args.join(' ').includes('[CR Fix R1]'))
+  const agFixSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-fix-antigravity.md'), 'utf8')
+  assert.ok(agFixSpec.includes(r1.launched[1].reportPath) && agFixSpec.includes('Earlier Fixes Already Applied') && agFixSpec.includes('fix-summary-codex.md'))
+
+  // Antigravity publishes fix-summary-antigravity.md -> BOTH reviewers cross-review EACH OTHER's fixes in Round 2!
+  fs.writeFileSync(fixing1.fixHandoff!.queue![1].reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nAntigravity fixed its own findings.\n')
   const r2 = (await advanceAutoFixLoop({
-    run: fixing,
+    run: fixing1,
     workspace: ws,
     config: multiCfg,
     catalog,
@@ -866,24 +878,61 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   await tick()
   assert.equal(r2.round, 2)
   assert.equal(r2.fixedBy, 'codex')
+  assert.deepEqual(r2.fixedByAgents, ['codex', 'antigravity'])
   assert.equal(r2.previousRunId, r1.runId)
-  assert.deepEqual(r2.expected, ['antigravity'])
+  assert.deepEqual(r2.expected, ['codex', 'antigravity'])
   assert.deepEqual(r2.originReviewers, ['codex', 'antigravity'])
-  assert.equal(launchedCalls.length, 4)
-  assert.ok(launchedCalls[3].args.includes('antigravity') && launchedCalls[3].args.join(' ').includes('independent cross-review spec'))
-  const r2Spec = fs.readFileSync(path.join(r2.reportDir, 'spec-antigravity.md'), 'utf8')
-  assert.ok(r2Spec.includes('Cross-Review Handoff Context') && r2Spec.includes('Fixes applied by: codex') && r2Spec.includes('Do not modify project files'))
+  assert.equal(launchedCalls.length, 6)
+  // Codex cross-reviews Antigravity's fix; Antigravity cross-reviews Codex's fix!
+  const r2CodexSpec = fs.readFileSync(path.join(r2.reportDir, 'spec-codex.md'), 'utf8')
+  const r2AgSpec = fs.readFileSync(path.join(r2.reportDir, 'spec-antigravity.md'), 'utf8')
+  assert.ok(r2CodexSpec.includes('Peer fixes to cross-review (applied by other reviewers): antigravity') && r2CodexSpec.includes('fix-summary-antigravity.md') && r2CodexSpec.includes('Do not modify project files'))
+  assert.ok(r2AgSpec.includes('Peer fixes to cross-review (applied by other reviewers): codex') && r2AgSpec.includes('fix-summary-codex.md') && r2AgSpec.includes('Do not modify project files'))
   assert.equal(getRunStatus(r1.clientRequestId)?.fixHandoff?.phase, 'reReviewTriggered')
   assert.equal(latestWorkspaceRun(ws, 3)?.runId, r2.runId)
 
   // Round 2 passes cleanly -> loop terminates with zero additional fixers
   fs.writeFileSync(r2.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nAll clear.\n')
+  fs.writeFileSync(r2.launched[1].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nAll clear.\n')
   const r2Settled = (await advanceAutoFixLoop({ run: r2, workspace: ws, config: multiCfg, catalog, execute: execMock }))!
   assert.equal(r2Settled.reportsComplete, true)
   assert.equal(r2Settled.fixHandoff, undefined)
-  assert.equal(launchedCalls.length, 4)
+  assert.equal(launchedCalls.length, 6)
 
-  // 3. Stop during active fix phase messages fixer session and marks fixHandoff stopped (never triggers Round 2)
+  // 3. Asymmetric case: ONLY the second reviewer (antigravity) finds issues while codex passes ->
+  //    ONLY antigravity self-fixes, then ONLY codex cross-reviews in Round 2!
+  const rAsym = runMultiAgentReview({
+    workspace: ws,
+    config: multiCfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    resetRound: true,
+    now: new Date('2026-12-01T10:30:00.000Z'),
+    execute: execMock
+  })
+  await tick()
+  fs.writeFileSync(rAsym.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean.\n')
+  fs.writeFileSync(rAsym.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug.\n')
+  const asymFix = (await advanceAutoFixLoop({ run: rAsym, workspace: ws, config: multiCfg, catalog, uiLocale: 'en', execute: execMock }))!
+  assert.equal(asymFix.fixHandoff?.fixer, 'antigravity')
+  assert.deepEqual(asymFix.fixHandoff?.queue?.map(s => s.agent), ['antigravity'])
+  assert.deepEqual(asymFix.fixHandoff?.reReviewers, ['codex'])
+  fs.writeFileSync(asymFix.fixHandoff!.reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed.\n')
+  const asymR2 = (await advanceAutoFixLoop({
+    run: asymFix,
+    workspace: ws,
+    config: multiCfg,
+    catalog,
+    uiLocale: 'en',
+    now: new Date('2026-12-01T10:40:00.000Z'),
+    execute: execMock
+  }))!
+  await tick()
+  assert.equal(asymR2.round, 2)
+  assert.deepEqual(asymR2.expected, ['codex'])
+  assert.deepEqual(asymR2.fixedByAgents, ['antigravity'])
+
+  // 4. Stop during active fix phase messages active fixer and cancels remaining queued fixers (never triggers Round 2)
   const rStop = runMultiAgentReview({
     workspace: ws,
     config: multiCfg,
@@ -895,11 +944,12 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   })
   await tick()
   fs.writeFileSync(rStop.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
-  fs.writeFileSync(rStop.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(rStop.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n')
   const rStopFixing = (await advanceAutoFixLoop({ run: rStop, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
   assert.equal(rStopFixing.fixHandoff?.phase, 'fixing')
   const stoppedFix = await stopActiveReview({ run: rStopFixing, uiLocale: 'zh', execute: execMock })
   assert.deepEqual(stoppedFix.notified, ['codex'])
   assert.equal(stoppedFix.run.fixHandoff?.phase, 'stopped')
+  assert.deepEqual(stoppedFix.run.fixHandoff?.queue?.map(s => s.phase), ['stopped', 'stopped'])
   assert.ok(stoppedFix.run.stopRequestedAt)
 }))

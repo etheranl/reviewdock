@@ -29,7 +29,7 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
      - `false`: do not auto-pass; require remaining low-priority items to be resolved or explicitly confirmed by the user;
    - `reviewPolicy.allowDirectFixAndReReview` (default `false`):
      - `false`: strictly read-only audit; reviewers must never modify project files;
-     - `true`: **never auto-commit, push, or switch branches**. With **1 reviewer**, the reviewer may fix confirmed issues directly, run verification, and re-check its own diff before reporting remaining findings. With **2+ reviewers**, keep parallel audit rounds strictly read-only to avoid write conflicts, then run **1 sequential lead fixer** (`reviewers[0]`) to apply fixes and verify before automatically handing back to peer reviewers for Round `N + 1` cross-review.
+     - `true`: **never auto-commit, push, or switch branches**. With **1 reviewer**, the reviewer may fix confirmed issues directly, run verification, and re-check its own diff before reporting remaining findings. With **2+ reviewers**, keep parallel audit rounds strictly read-only to avoid write conflicts; after audit reports finish, **each reviewer who found issues fixes its own findings sequentially** (one at a time, outputting `fix-summary-<agent>.md`), and then peer reviewers automatically cross-review each other's fixes in Round `N + 1`.
 3. **Lineup Precedence & Substitution Policy**:
    - Precedence: **explicitly named reviewers** > **configured `reviewers`** > **explicitly user-authorized substitutes**.
    - Track and report all three sets in the run summary and reports: `expected`, `actual`, and `failed`.

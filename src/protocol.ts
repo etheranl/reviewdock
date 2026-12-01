@@ -126,10 +126,28 @@ export type CrReviewAgentLaunchResult = {
   reportSize?: number
 }
 export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'failed' | 'stopped'
+export type FixStepPhase = 'queued' | 'fixing' | 'fixed' | 'failed' | 'stopped'
+
+export type CrFixStep = {
+  agent: AgentId
+  phase: FixStepPhase
+  reportPath: string
+  startedAt?: number
+  completedAt?: number
+  launchRef?: string
+  dispatchId?: string
+  operationId?: string
+  liveState?: LiveAgentState
+  liveUpdatedAt?: number
+  filesChanged?: number
+  testsPassed?: boolean
+  error?: string
+}
 
 export type CrFixHandoffState = {
   mode: 'singleDirectFix' | 'multiAgentCrossReview'
   fixer: AgentId
+  queue?: CrFixStep[]
   reReviewers: AgentId[]
   phase: FixHandoffPhase
   startedAt: number
@@ -171,6 +189,7 @@ export type CrReviewLaunchResult = {
   allowDirectFixAndReReview?: boolean
   originReviewers?: AgentId[]
   fixedBy?: AgentId
+  fixedByAgents?: AgentId[]
   previousRunId?: string
   fixHandoff?: CrFixHandoffState
   selectionSource: 'configured' | 'explicit' | 'authorizedSubstitute'
