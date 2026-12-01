@@ -44,7 +44,7 @@
 
 ## Principais recursos
 
-- **Motor headless multiagente sem abas (ativado por padrão)**: executa auditorias paralelas somente leitura via CLIs oficiais locais em sandboxes do sistema (`codex exec -s read-only`, `agy --mode plan`, `claude -p --permission-mode plan`, `cursor-agent --mode plan`, `devin -p --permission-mode auto`, `opencode`, `pi`, `mimo`) com **0 abas do Orca**, streaming ao vivo, parada instantânea em **Parar** e fallback automático para abas gerenciadas com fechamento automático.
+- **Auditorias paralelas multiagente com fechamento automático de abas (ativado por padrão)**: inicia todos os 8 agentes (incluindo **Codex** e **Devin**) nos terminais gerenciados nativos do Orca (`orca agent launch --surface terminal`), preservando login, permissões e confiança do workspace, e fecha automaticamente as abas ao finalizar os relatórios.
 - **Deduplicação entre agentes e salto para linha**: analisa JSON estruturado `reviewdock-findings` (com fallback Markdown), mescla achados repetidos com selo de consenso (`2x`) e abre `file:line` diretamente no editor do Orca com um clique.
 - **8 agentes de IA com descoberta local**: suporta **Codex**, **Devin** (seletor em 3 etapas Provedor → Família → Nível sem Fusion, hook opcional `DEVIN_MODEL`), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code** e **OpenCode**, lendo caches locais no macOS, Linux e Windows.
 - **Inglês como base, segue os 11 idiomas do Orca**: usa inglês por padrão e acompanha automaticamente `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) no painel, barra de status, comandos e idioma dos relatórios gerados (`REVIEWDOCK_UI_LOCALE` suportado).

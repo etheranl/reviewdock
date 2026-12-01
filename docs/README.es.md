@@ -44,7 +44,7 @@
 
 ## Características principales
 
-- **Motor headless multiagente sin pestañas (activado por defecto)**: ejecuta auditorías paralelas de solo lectura mediante las CLI oficiales locales en sandboxes del sistema (`codex exec -s read-only`, `agy --mode plan`, `claude -p --permission-mode plan`, `cursor-agent --mode plan`, `devin -p --permission-mode auto`, `opencode`, `pi`, `mimo`) con **0 pestañas de Orca**, actividad en tiempo real, detención instantánea con **Detener** y respaldo automático a pestañas gestionadas con autocierre.
+- **Auditorías paralelas multiagente con cierre automático de pestañas (activado por defecto)**: lanza los 8 agentes (incluidos **Codex** y **Devin**) a través de los terminales gestionados nativos de Orca (`orca agent launch --surface terminal`), respetando inicio de sesión, permisos y confianza del espacio de trabajo de serie, y cierra las pestañas al guardar los informes.
 - **Deduplicación de hallazgos entre agentes y salto a línea**: analiza JSON estructurado `reviewdock-findings` (con respaldo Markdown), fusiona hallazgos duplicados con insignia de consenso (`2x`) y permite abrir `file:line` directamente en el editor de Orca con un clic.
 - **8 agentes de IA con descubrimiento local**: admite **Codex**, **Devin** (selector de 3 pasos Proveedor → Familia → Nivel sin Fusion, hook opcional `DEVIN_MODEL`), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code** y **OpenCode**, leyendo cachés locales en macOS, Linux y Windows.
 - **Inglés como base, sigue los 11 idiomas de Orca**: usa inglés por defecto y sigue automáticamente `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) en panel, barra de estado, comandos e informes generados; admite `REVIEWDOCK_UI_LOCALE`.

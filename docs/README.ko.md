@@ -44,7 +44,7 @@
 
 ## 주요 기능
 
-- **탭 0개 헤드리스 멀티 에이전트 엔진 (기본 켜짐)**: 공식 로컬 CLI를 OS 읽기 전용 샌드박스에서 백그라운드 병렬 실행(`codex exec -s read-only`, `agy --mode plan`, `claude -p --permission-mode plan`, `cursor-agent --mode plan`, `devin -p --permission-mode auto`, `opencode`, `pi`, `mimo`)해 **Orca 탭을 전혀 열지 않으며**, 실시간 스트림 진행 표시·즉시 중지 및 CLI 부재 시 자동 닫기 관리 탭 폴백을 지원합니다.
+- **병렬 멀티 에이전트 감사 및 완료 후 탭 자동 닫기 (기본 켜짐)**: **Codex**·**Devin**을 포함한 8개 에이전트 모두를 Orca 네이티브 관리 터미널(`orca agent launch --surface terminal`)로 병렬 실행하여 각 에이전트의 로그인·권한·워크스페이스 신뢰를 그대로 유지하고, 리포트 저장 후 열린 탭을 자동으로 닫습니다.
 - **에이전트 간 구조화 결함 중복 제거 및 코드 줄 바로가기**: 구조화 `reviewdock-findings` JSON(Markdown 폴백 포함)을 파싱해 중복 결함을 병합하고 합의 배지(`2x`)를 표시하며, 사이드바에서 `file:line`을 클릭해 Orca 편집기의 해당 줄로 바로 이동합니다.
 - **8개 AI 에이전트 & 로컬 카탈로그 탐색**: **Codex**, **Devin**(공급업체 → 제품군 → 추론 강도 3단계 단일 모델, 선택적 `DEVIN_MODEL` 훅), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code**, **OpenCode** 지원 및 macOS/Linux/Windows 로컬 캐시 자동 스캔.
 - **영어 기준, Orca 11개 언어 자동 추종**: 영어를 기본 기준으로 삼고 Orca의 `uiLanguage`(`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`)에 맞춰 패널·상태 표시줄·명령 응답·생성 리포트 언어를 자동 동기화합니다(`REVIEWDOCK_UI_LOCALE`로 고정 가능).

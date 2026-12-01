@@ -44,7 +44,7 @@
 
 ## 核心特性
 
-- **零标签页无头多代理引擎（默认开启）**：直接通过官方本地 CLI 在系统只读沙箱中后台并行评审（`codex exec -s read-only`、`agy --mode plan`、`claude -p --permission-mode plan`、`cursor-agent --mode plan`、`devin -p --permission-mode auto`、`opencode`、`pi`、`mimo`），**0 个多余 Orca 标签页**，实时解析流式动态并在点 **停止** 时秒级中止且保留已捕缺陷；本地 CLI 缺失或关闭无头开关时自动回退至结案即自动关闭的 Orca 托管终端。
+- **多代理并行评审与自动关闭标签页（默认开启）**：通过 Orca 原生托管终端（`orca agent launch --surface terminal`）统一并行启动全部 8 大代理（含 **Codex** 与 **Devin**，保留各代理原生登录、权限与工作区信任），审阅/自修完成后自动落盘精炼纪要并关闭打开的审阅标签页。
 - **跨代理结构化缺陷去重与点击直跳代码行**：自动解析 `reviewdock-findings` 结构化清单（并兼容 Markdown 回退），按文件、邻近行号与标题相似度跨代理去重并标注多代理共识（`2x`），侧边栏直接点击 `file:line` 标签即可跳转至 Orca 编辑器对应代码行。
 - **8 大 AI 代理，本地目录自动发现**：支持 **Codex**、**Devin**（供应商 → 模型系列 → 思考强度三段式单模型，可选 `DEVIN_MODEL` 新终端 Hook）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 自动读取本机缓存。
 - **英文基准，原生跟随 Orca 11 种语言**：默认以英文为基准，并自动跟随 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切换面板、状态栏、命令返回和生成的评审报告语言；支持 `REVIEWDOCK_UI_LOCALE` 手动覆盖。

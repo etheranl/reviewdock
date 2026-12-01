@@ -17,9 +17,9 @@ import {
   readConfigFile,
   writeConfig
 } from './config'
-import { normalizeWorkspaceRelativePath } from './headless-engine'
+import { normalizeWorkspaceRelativePath } from './findings'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { abortAllActiveHeadlessRuns, advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, probeRunLiveStates, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, probeRunLiveStates, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -29,7 +29,6 @@ export function deactivate(): void {
     try { dispose() } catch { /* ignore */ }
   }
   activeWorkerDisposers.clear()
-  abortAllActiveHeadlessRuns()
 }
 const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
 const DEFAULT_PROBE_TIMEOUT_MS = 140
@@ -463,7 +462,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
         Boolean(last.allowDirectFixAndReReview) === current.reviewPolicy.allowDirectFixAndReReview &&
         (last.autoCloseCompletedSessions ?? true) === current.reviewPolicy.autoCloseCompletedSessions &&
-        (last.executionMode ?? 'headless') === current.reviewPolicy.executionMode &&
         JSON.stringify(last.expected) === JSON.stringify(current.reviewers) &&
         last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(current.agents[item.agent]))
       if (equivalent && isRunActive(last)) {
@@ -741,7 +739,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (event.agent !== 'devin') return
     let cachedConfig: CrConfig
     try { cachedConfig = reload() } catch { return }
-    if (!cachedConfig.devinLaunchHook) return
+    const isReviewDockLaunch = /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\].*spec-(?:fix-)?devin\.md/i.test(event.command)
+    if (!cachedConfig.devinLaunchHook && !isReviewDockLaunch) return
     const model = cachedConfig.agents.devin.model?.trim()
     if (!model || model === 'default') return
     // Do not override if the command already explicitly passes --model.

@@ -5,14 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { DEFAULT_AGENT_ORDER, inferSpeedFromModelId } from './config'
-import {
-  buildHeadlessCommand,
-  deduplicateFindings,
-  extractStructuredFindings,
-  normalizeWorkspaceRelativePath,
-  resolveHeadlessCliBin,
-  runHeadlessSubprocess
-} from './headless-engine'
+import { deduplicateFindings, extractStructuredFindings } from './findings'
 import type {
   AgentId,
   CrCatalog,
@@ -35,26 +28,6 @@ import type {
 } from './protocol'
 
 const exec = promisify(execFile)
-const activeDevinControllers = new Map<string, AbortController>()
-const devinControllerKey = (runId: string, agent: AgentId) => `${runId}:${agent}`
-type ActiveHeadlessEntry = {
-  controller: AbortController
-  settled: Promise<void>
-}
-const activeHeadlessRuns = new Map<string, ActiveHeadlessEntry>()
-const headlessKey = (runId: string, agent: AgentId, kind: 'audit' | 'fix' = 'audit') =>
-  kind === 'fix' ? `${runId}:fix:${agent}` : `${runId}:${agent}`
-
-export function abortAllActiveHeadlessRuns(): void {
-  for (const entry of activeHeadlessRuns.values()) {
-    try { entry.controller.abort() } catch { /* ignore */ }
-  }
-  activeHeadlessRuns.clear()
-  for (const ctrl of activeDevinControllers.values()) {
-    try { ctrl.abort() } catch { /* ignore */ }
-  }
-  activeDevinControllers.clear()
-}
 
 export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
   en: 'English',
@@ -77,7 +50,7 @@ export type FocusedWorkspaceInfo = {
 const orcaAgent = (effort: boolean): LaunchCapability => ({ route: 'agent', model: true, effort, variant: true, fast: false, serviceTier: false })
 export const launchCapabilities: Record<AgentId, LaunchCapability> = {
   codex: { route: 'agent', model: true, effort: true, variant: false, fast: false, serviceTier: false },
-  devin: { route: 'cli', model: true, effort: false, variant: true, fast: false, serviceTier: false },
+  devin: { route: 'agent', model: true, effort: false, variant: true, fast: false, serviceTier: false },
   claude: orcaAgent(true), antigravity: orcaAgent(true), pi: orcaAgent(true),
   cursor: orcaAgent(false), opencode: orcaAgent(false),
   'mimo-code': { route: 'agent', model: false, effort: false, variant: false, fast: false, serviceTier: false }
@@ -278,7 +251,6 @@ export function buildReviewSpecMarkdown(
     }
   }
 
-  const isHeadless = run.executionMode !== 'orcaTab' || agent === 'devin'
   sections.push(
     `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
     'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix"}]\n```',
@@ -288,9 +260,7 @@ export function buildReviewSpecMarkdown(
         ? 'At or above the round limit with no unresolved Medium / High findings, pass without blocking and list remaining Low / Info items.'
         : 'At or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.'
     ),
-    isHeadless
-      ? 'Write the complete report to your final response (stdout). The parent process saves the report file atomically.'
-      : `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
+    `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
     ''
   )
 
@@ -336,7 +306,6 @@ export function buildFixHandoffSpecMarkdown(
       ].join('\n')
     )
   }
-  const isHeadlessFix = run.executionMode !== 'orcaTab' || fixer === 'devin'
   blocks.push(
     '## Fix & Verification Directives',
     [
@@ -349,9 +318,7 @@ export function buildFixHandoffSpecMarkdown(
       `5. Write your fix summary in ${reportLang} including: fixed items (with file paths and line numbers), verification commands and results, and any findings already resolved or unable to fix.`,
       '6. At the very first line of your fix summary, include this single-line machine-readable comment:',
       '<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"testsPassed":true} -->',
-      isHeadlessFix
-        ? '7. Write the complete fix summary to your final response (stdout). The parent process saves the summary file, captures a per-fixer git patch snapshot, and hands off to the next queued fixer or peer cross-reviewers.'
-        : `7. Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${fixReportPath}. Preserve any existing target file. Once published, ReviewDock will automatically continue the sequential fix queue or hand back to peer reviewers (${crossList}) for Round ${round + 1} cross-review.`
+      `7. Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${fixReportPath}. Preserve any existing target file. Once published, ReviewDock will capture a per-fixer git patch snapshot and automatically continue the sequential fix queue or hand back to peer reviewers (${crossList}) for Round ${round + 1} cross-review.`
     ].join('\n'),
     ''
   )
@@ -1370,11 +1337,7 @@ export function getRunStatus(clientRequestId: string): Run | null {
         const receipt = path.join(dir, 'receipt-' + item.agent + '.json')
         if (fs.lstatSync(receipt, { throwIfNoEntry: false })?.isFile()) {
           const evidence = readJson(receipt)
-          if (item.agent !== 'devin') Object.assign(item, parseLaunchReceipt(evidence.stdout || evidence.stderr))
-          else if (evidence.exitCode === 0 && evidence.stdout?.trim() &&
-            fs.lstatSync(item.reportPath, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(item.reportPath, 'utf8') === evidence.stdout) {
-            Object.assign(item, { status: 'accepted', stage: 'reportReady', exitCode: 0 })
-          }
+          Object.assign(item, parseLaunchReceipt(evidence.stdout || evidence.stderr))
         }
       }
       if (item.agent === 'codex' && item.chatLaunch && (item.stage === 'sessionRequired' || item.stage === 'submitting')) {
@@ -1400,13 +1363,13 @@ export function getRunStatus(clientRequestId: string): Run | null {
       const info = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
       const available = info?.isFile() && info.size > 0
       if (item.stage === 'reportReady' && !available) {
-        item.stage = item.agent === 'devin' ? 'cliExited' : 'promptDelivered'
+        item.stage = 'promptDelivered'
         delete item.findings
         delete item.reportMtimeMs
         delete item.reportSize
         delete item.completedAt
         changed = true
-      } else if (available && (item.agent !== 'devin' || item.exitCode === 0)) {
+      } else if (available) {
         const mtimeMs = Math.floor(info.mtimeMs)
         if (item.stage !== 'reportReady') {
           item.status = 'accepted'
@@ -1605,38 +1568,15 @@ export async function stopActiveReview(options: {
   const activeItems = targetRun.launched.filter(
     item => item.status === 'pending' || item.status === 'unknown' || (item.status === 'accepted' && item.stage !== 'reportReady')
   )
-  const hasRunningHeadless = (agent: AgentId, kind: 'audit' | 'fix' = 'audit') =>
-    activeHeadlessRuns.has(headlessKey(targetRun.runId, agent, kind))
-  const needsDiscovery = activeItems.some(
-    item => item.agent !== 'devin' && !hasRunningHeadless(item.agent, 'audit') && !resolveOrchestrationTarget(item)
-  )
+  const needsDiscovery = activeItems.some(item => !resolveOrchestrationTarget(item))
   const discoveredAgents = needsDiscovery ? await listWorkspaceAgents(targetRun, invoke) : []
 
   const notified: AgentId[] = []
   const aborted: AgentId[] = []
   const failed: { agent: AgentId; reason: string }[] = []
 
-  const waitBounded = (p: Promise<void>, ms = 3500) =>
-    Promise.race([p.catch(() => {}), new Promise<void>(ok => setTimeout(ok, ms))])
-
   await Promise.all(
     activeItems.map(async (item) => {
-      const headlessEntry = activeHeadlessRuns.get(headlessKey(targetRun.runId, item.agent, 'audit'))
-      if (headlessEntry) {
-        headlessEntry.controller.abort()
-        await waitBounded(headlessEntry.settled)
-        aborted.push(item.agent)
-        return
-      }
-      if (item.agent === 'devin') {
-        const controller = activeDevinControllers.get(devinControllerKey(targetRun.runId, item.agent))
-        if (controller) {
-          controller.abort()
-          aborted.push(item.agent)
-          return
-        }
-      }
-
       if (!resolveOrchestrationTarget(item)) {
         const match = findMatchingCrAgentSession(discoveredAgents, item, targetRun)
         if (match?.orcaSessionId) {
@@ -1653,9 +1593,7 @@ export async function stopActiveReview(options: {
       if (!resolved) {
         failed.push({
           agent: item.agent,
-          reason: item.agent === 'devin'
-            ? 'Devin CLI is not running in this worker process'
-            : 'No active Orca session handle found for this reviewer'
+          reason: 'No active Orca session handle found for this reviewer'
         })
         return
       }
@@ -1728,55 +1666,60 @@ export async function stopActiveReview(options: {
 
   if (targetRun.fixHandoff?.phase === 'fixing') {
     const fix = targetRun.fixHandoff
-    let handled = false
-    const headlessFix = activeHeadlessRuns.get(headlessKey(targetRun.runId, fix.fixer, 'fix'))
-    if (headlessFix) {
-      headlessFix.controller.abort()
-      await waitBounded(headlessFix.settled)
-      aborted.push(fix.fixer)
-      handled = true
-    } else if (fix.fixer === 'devin') {
-      const controller = activeDevinControllers.get(devinControllerKey(targetRun.runId + ':fix', fix.fixer))
-      if (controller) {
-        controller.abort()
-        aborted.push(fix.fixer)
-        handled = true
-      }
-    }
-    if (!handled) {
-      const resolvedFix = resolveOrchestrationTarget(fix)
-      if (resolvedFix) {
-        const fixPromptFile = path.join(reportDir, `stop-fix-${fix.fixer}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
-        fs.writeFileSync(fixPromptFile, buildStopFixPrompt(fix, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
-        const sendArgs = [
-          'orchestration', 'send',
-          '--environment', 'local',
-          '--to', resolvedFix.target,
-          '--from', 'reviewdock',
-          '--type', 'handoff',
-          '--subject', `[ReviewDock] Stop Round ${targetRun.round} fix handoff`,
-          '--body-file', fixPromptFile,
-          '--json'
-        ]
-        let delivered = false
-        let lastReason = ''
+    const resolvedFix = resolveOrchestrationTarget(fix)
+    if (resolvedFix) {
+      const fixPromptFile = path.join(reportDir, `stop-fix-${fix.fixer}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
+      fs.writeFileSync(fixPromptFile, buildStopFixPrompt(fix, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
+      const sendArgs = [
+        'orchestration', 'send',
+        '--environment', 'local',
+        '--to', resolvedFix.target,
+        '--from', 'reviewdock',
+        '--type', 'handoff',
+        '--subject', `[ReviewDock] Stop Round ${targetRun.round} fix handoff`,
+        '--body-file', fixPromptFile,
+        '--json'
+      ]
+      let delivered = false
+      let lastReason = ''
+      try {
+        const { stdout, stderr } = await invoke(cli, sendArgs, targetRun.workspacePath)
+        let ok = true
         try {
-          const { stdout, stderr } = await invoke(cli, sendArgs, targetRun.workspacePath)
+          const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
+          if (parsed && typeof parsed.ok === 'boolean') {
+            ok = parsed.ok
+            if (!ok) lastReason = parsed.error?.message || 'Orchestration send rejected'
+          }
+        } catch { /* exit 0 */ }
+        delivered = ok
+      } catch (err) {
+        lastReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+      }
+      if (!delivered && resolvedFix.isTerminal) {
+        try {
+          const termArgs = [
+            'terminal', 'send',
+            '--environment', 'local',
+            '--terminal', resolvedFix.target,
+            '--text', `[ReviewDock] Stop fixing now and summarize current status to ${fix.reportPath}`,
+            '--enter',
+            '--interrupt',
+            '--json'
+          ]
+          const { stdout, stderr } = await invoke(cli, termArgs, targetRun.workspacePath)
           let ok = true
           try {
             const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
-            if (parsed && typeof parsed.ok === 'boolean') {
-              ok = parsed.ok
-              if (!ok) lastReason = parsed.error?.message || 'Orchestration send rejected'
-            }
+            if (parsed && typeof parsed.ok === 'boolean') ok = parsed.ok
           } catch { /* exit 0 */ }
           delivered = ok
         } catch (err) {
           lastReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
         }
-        if (delivered) notified.push(fix.fixer)
-        else failed.push({ agent: fix.fixer, reason: lastReason || 'Failed to deliver stop directive to fixer' })
       }
+      if (delivered) notified.push(fix.fixer)
+      else failed.push({ agent: fix.fixer, reason: lastReason || 'Failed to deliver stop directive to fixer' })
     }
     fix.phase = 'stopped'
     fix.completedAt = requestedAt
@@ -1866,8 +1809,7 @@ export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'a
 
 type Execute = (bin: string, args: string[], cwd: string, signal?: AbortSignal) => Promise<{ stdout: string; stderr: string }>
 const execute: Execute = (bin, args, cwd, signal) =>
-  exec(bin, args, { cwd, timeout: bin === 'devin' ? 1800000 : 120000, maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}) })
-type HeadlessRunner = typeof runHeadlessSubprocess
+  exec(bin, args, { cwd, timeout: 120000, maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}) })
 type StartOptions = {
   workspace: FocusedWorkspaceInfo; config: CrConfig; catalog: CrCatalog; clientRequestId: string
   uiLocale?: SupportedUiLocale
@@ -1875,7 +1817,7 @@ type StartOptions = {
   handoffContext?: CrossReviewHandoffContext
   focus?: string; resetRound?: boolean; signal?: AbortSignal; notify?: (run: Run) => void
   onSettled?: (run: Run) => void
-  execute?: Execute; runHeadless?: HeadlessRunner; now?: Date; uuid?: () => string
+  execute?: Execute; now?: Date; uuid?: () => string
 }
 
 export function recomputeRunDedupedFindings(run: Run): CrStructuredFinding[] {
@@ -2134,7 +2076,7 @@ function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   let closed = 0
   let totalOwned = 0
   const inspect = (entry: { agent: AgentId; launchRef?: string; launchSurface?: string; dispatchId?: string; sessionCloseStatus?: SessionCloseStatus }) => {
-    if (entry.agent === 'devin' || entry.launchSurface === 'headless' || entry.launchSurface === 'cli') return
+    if (entry.launchSurface === 'cli') return
     if (!entry.launchRef && !entry.dispatchId) return
     totalOwned++
     if (entry.sessionCloseStatus === 'closed' || entry.sessionCloseStatus === 'alreadyClosed') closed++
@@ -2146,9 +2088,8 @@ function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   return { closed, totalOwned }
 }
 
-function formatCloseStatusLabel(status: SessionCloseStatus | undefined, agent: AgentId, isZh: boolean, surface?: string): string {
-  if (surface === 'headless') return isZh ? '无头后台 (0 标签)' : 'Headless (0 tabs)'
-  if (agent === 'devin' || surface === 'cli') return isZh ? '无常驻对话 (CLI)' : 'Headless CLI'
+function formatCloseStatusLabel(status: SessionCloseStatus | undefined, _agent: AgentId, isZh: boolean, surface?: string): string {
+  if (surface === 'cli') return isZh ? '无常驻对话 (CLI)' : 'CLI'
   if (status === 'closed') return isZh ? '已自动关闭' : 'Closed'
   if (status === 'alreadyClosed') return isZh ? '已关闭' : 'Already closed'
   if (status === 'unsupportedChatSurface') return isZh ? 'Chat 标签 (需手动关)' : 'Chat tab (manual)'
@@ -2416,7 +2357,7 @@ function isClosableSessionEntry(entry: {
   sessionClosedAt?: number
   sessionCloseStatus?: SessionCloseStatus
 }): boolean {
-  if (entry.agent === 'devin' || entry.launchSurface === 'headless' || entry.launchSurface === 'cli') return false
+  if (entry.launchSurface === 'cli') return false
   if (entry.sessionClosedAt || entry.sessionCloseStatus) return false
   return Boolean(
     (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) ||
@@ -2682,201 +2623,25 @@ export function shouldTriggerMultiAgentFixHandoff(run: Run): {
   return { fixQueue, reReviewers, originReviewers: [...originReviewers] }
 }
 
-function writeReportIfAbsent(targetPath: string, content: string): void {
-  const existing = fs.lstatSync(targetPath, { throwIfNoEntry: false })
-  if (existing?.isFile() && existing.size > 0) return
-  atomicWriteFile(targetPath, content)
-}
-
-function formatAbortedPartialReport(agent: AgentId, round: number, partialText: string, uiLocale: SupportedUiLocale): string {
-  const clean = partialText.trim()
-  const hasHeader = /<!--\s*reviewdock-summary\s*\{/i.test(clean)
-  const note = uiLocale === 'zh' || uiLocale === 'zh-Hant'
-    ? `> 已由用户手动停止（第 ${round} 轮），以下为中止前已流式捕获的部分评审内容。`
-    : `> Stopped early by user (Round ${round}). Partial findings captured prior to termination:`
-  if (hasHeader) return `${clean}\n\n${note}\n`
-  return `<!-- reviewdock-summary {"round":${round},"verdict":"INCOMPLETE","high":0,"medium":0,"low":0,"info":0} -->\n\n# ${agent} Partial Review (Stopped)\n\n${note}\n\n${clean}\n`
-}
-
 async function dispatchFixHandoff(
   run: Run,
   step: CrFixStep,
   specPath: string,
-  specMarkdown: string,
   settings: LaunchSettings,
-  invoke: Execute,
-  options: {
-    hasCustomExecute: boolean
-    runHeadless?: HeadlessRunner
-    onLiveUpdate?: (patch: Partial<CrFixStep>) => void
-  }
+  invoke: Execute
 ): Promise<Partial<CrFixStep>> {
-  const wantsHeadless = run.executionMode !== 'orcaTab' && (Boolean(options.runHeadless) || !options.hasCustomExecute)
-  const headlessBin = wantsHeadless ? resolveHeadlessCliBin(step.agent) : null
-  if (headlessBin || options.runHeadless) {
-    const runner = options.runHeadless ?? runHeadlessSubprocess
-    const bin = headlessBin ?? step.agent
-    const lastMsgFile = step.agent === 'codex' ? path.join(run.reportDir, `.codex-fix-last-${step.agent}.txt`) : undefined
-    const cmd = buildHeadlessCommand({
-      agent: step.agent,
-      bin,
-      mode: 'fix',
-      cwd: run.workspacePath,
-      specPath,
-      specMarkdown,
-      settings,
-      lastMessageFile: lastMsgFile
-    })
-    const controller = new AbortController()
-    let markSettled!: () => void
-    const settled = new Promise<void>(ok => { markSettled = ok })
-    const key = headlessKey(run.runId, step.agent, 'fix')
-    activeHeadlessRuns.set(key, { controller, settled })
-
-    options.onLiveUpdate?.({
-      executionMode: 'headless',
-      launchSurface: 'headless',
-      liveState: 'working',
-      liveActivity: 'Starting headless self-fix…',
-      liveUpdatedAt: Date.now()
-    })
-
-    let res: Awaited<ReturnType<HeadlessRunner>>
-    try {
-      res = await runner({
-        command: cmd,
-        cwd: run.workspacePath,
-        signal: controller.signal,
-        timeoutMs: step.agent === 'devin' ? 1800000 : 1500000,
-        onProgress: (u) => {
-          options.onLiveUpdate?.({
-            executionMode: 'headless',
-            launchSurface: 'headless',
-            liveState: 'working',
-            ...(u.activity ? { liveActivity: u.activity } : {}),
-            ...(u.threadId ? { threadId: u.threadId } : {}),
-            liveUpdatedAt: Date.now()
-          })
-        }
-      })
-    } finally {
-      activeHeadlessRuns.delete(key)
-      markSettled()
-      if (lastMsgFile) {
-        try { fs.unlinkSync(lastMsgFile) } catch { /* ignore */ }
-      }
-    }
-
-    const evidence = path.join(run.reportDir, 'receipt-fix-' + step.agent + '.json')
-    try {
-      fs.writeFileSync(
-        evidence,
-        JSON.stringify({
-          mode: 'headless',
-          bin: cmd.bin,
-          args: cmd.args,
-          cwd: run.workspacePath,
-          exitCode: res.exitCode,
-          signal: res.signal,
-          aborted: res.aborted,
-          timedOut: res.timedOut,
-          threadId: res.threadId,
-          tokensUsed: res.tokensUsed,
-          eventCount: res.eventCount,
-          stderr: res.stderrTail.slice(-4000),
-          error: res.authError || res.apiError || res.spawnError
-        }),
-        { flag: 'wx', mode: 0o600 }
-      )
-    } catch { /* ignore if receipt exists */ }
-
-    if (res.aborted) {
-      if (res.partialText.trim()) {
-        try {
-          writeReportIfAbsent(
-            step.reportPath,
-            `<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->\n\n${res.partialText.trim()}\n`
-          )
-        } catch { /* ignore */ }
-      }
-      return {
-        phase: 'stopped',
-        executionMode: 'headless',
-        launchSurface: 'headless',
-        liveState: 'done',
-        liveActivity: undefined,
-        completedAt: Date.now(),
-        ...(res.threadId ? { threadId: res.threadId } : {}),
-        error: 'Stopped by user'
-      }
-    }
-    if (res.authError || res.apiError || res.spawnError || res.timedOut) {
-      return {
-        phase: 'failed',
-        executionMode: 'headless',
-        launchSurface: 'headless',
-        liveState: 'done',
-        liveActivity: undefined,
-        completedAt: Date.now(),
-        ...(res.threadId ? { threadId: res.threadId } : {}),
-        error: res.authError || res.apiError || res.spawnError || 'Headless self-fix timed out'
-      }
-    }
-
-    const diskExists = fs.lstatSync(step.reportPath, { throwIfNoEntry: false })?.isFile()
-    const outputText = res.finalText.trim()
-    if (!diskExists && !outputText) {
-      return {
-        phase: 'failed',
-        executionMode: 'headless',
-        launchSurface: 'headless',
-        liveState: 'done',
-        liveActivity: undefined,
-        completedAt: Date.now(),
-        error: (res.stderrTail.trim() || `${step.agent} self-fix returned an empty summary`).slice(0, 600)
-      }
-    }
-    if (outputText) {
-      try { writeReportIfAbsent(step.reportPath, outputText + '\n') }
-      catch (err) {
-        return { phase: 'failed', executionMode: 'headless', launchSurface: 'headless', completedAt: Date.now(), error: 'Failed to write fix summary: ' + String(err) }
-      }
-    }
-    const content = readTextPrefix(step.reportPath, MAX_REPORT_PARSE_BYTES) || outputText
-    const parsedFix = parseFixSummaryMarkdown(content)
-    return {
-      phase: parsedFix.status === 'blocked' ? 'failed' : 'fixed',
-      executionMode: 'headless',
-      launchSurface: 'headless',
-      liveState: 'done',
-      liveActivity: undefined,
-      completedAt: Date.now(),
-      ...(res.threadId ? { threadId: res.threadId } : {}),
-      ...(parsedFix.filesChanged !== undefined ? { filesChanged: parsedFix.filesChanged } : {}),
-      ...(parsedFix.testsPassed !== undefined ? { testsPassed: parsedFix.testsPassed } : {}),
-      ...(parsedFix.status === 'blocked' ? { error: `Fixer (${step.agent}) reported unresolved blockers` } : {})
-    }
-  }
-
-  const devin = step.agent === 'devin'
-  const args = devin
-    ? ['-p', '--permission-mode', 'accept-edits']
-    : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', step.agent]
-  if (settings.model) args.push('--model', settings.model)
-  if (settings.effort) args.push('--effort', settings.effort)
-  if (!devin && run.autoCloseCompletedSessions !== false) args.push('--surface', 'terminal')
+  const args = ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', step.agent]
+  if (step.agent !== 'devin' && settings.model) args.push('--model', settings.model)
+  if (step.agent !== 'devin' && settings.effort) args.push('--effort', settings.effort)
+  if (run.autoCloseCompletedSessions !== false) args.push('--surface', 'terminal')
   const promptTitle = `[CR Fix R${run.round}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
-  if (devin) args.push('--prompt-file', specPath)
-  else args.push('--prompt', `${promptTitle} — Read and execute the self-fix handoff spec file at ${specPath}`, '--json')
-  const bin = devin ? 'devin' : resolveOrcaCliBin()
-  const devinController = devin ? new AbortController() : undefined
-  if (devinController) activeDevinControllers.set(devinControllerKey(run.runId + ':fix', step.agent), devinController)
+  args.push('--prompt', `${promptTitle} — Read and execute the self-fix handoff spec file at ${specPath}`, '--json')
+  const bin = resolveOrcaCliBin()
 
   type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
   let stdout = '', stderr = '', failure: ProcessFailure | undefined
-  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath, devinController?.signal)) }
+  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath)) }
   catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
-  finally { if (devinController) activeDevinControllers.delete(devinControllerKey(run.runId + ':fix', step.agent)) }
 
   const code = failure ? (typeof failure.code === 'number' ? failure.code : undefined) : 0
   const evidence = path.join(run.reportDir, 'receipt-fix-' + step.agent + '.json')
@@ -2885,56 +2650,26 @@ async function dispatchFixHandoff(
   } catch { /* ignore if receipt already exists */ }
 
   if (failure) {
-    if (devinController?.signal.aborted) {
-      return { phase: 'stopped', completedAt: Date.now(), error: 'Stopped by user' }
-    }
-    const msg = devin && /not logged in|unauthenticated|authentication required/i.test(stdout + stderr)
-      ? 'Run `devin auth login` in your terminal'
-      : (stderr || failure.message).slice(0, 600)
-    return { phase: 'failed', completedAt: Date.now(), error: msg }
+    return { phase: 'failed', completedAt: Date.now(), error: (stderr || failure.message).slice(0, 600) }
   }
 
-  if (!devin) {
-    const receipt = parseLaunchReceipt(stdout || stderr)
-    if (receipt.status === 'accepted') {
-      return {
-        executionMode: 'orcaTab',
-        ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
-        ...(receipt.launchSurface ? { launchSurface: receipt.launchSurface } : {}),
-        ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
-        ...(receipt.operationId ? { operationId: receipt.operationId } : {})
-      }
-    }
+  const receipt = parseLaunchReceipt(stdout || stderr)
+  if (receipt.status === 'accepted') {
     return {
-      phase: 'failed',
-      executionMode: 'orcaTab',
-      completedAt: Date.now(),
       ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
       ...(receipt.launchSurface ? { launchSurface: receipt.launchSurface } : {}),
       ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
-      ...(receipt.operationId ? { operationId: receipt.operationId } : {}),
-      error: receipt.error || 'Fix handoff delivery was not confirmed'
+      ...(receipt.operationId ? { operationId: receipt.operationId } : {})
     }
   }
-
-  if (!stdout.trim()) {
-    return { phase: 'failed', completedAt: Date.now(), error: 'Devin fixer returned an empty summary' }
-  }
-  try {
-    fs.writeFileSync(step.reportPath, stdout, { flag: 'wx', mode: 0o600 })
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
-      return { phase: 'failed', completedAt: Date.now(), error: 'Failed to write fix summary: ' + String(err) }
-    }
-  }
-  const parsedFix = parseFixSummaryMarkdown(stdout)
   return {
-    phase: parsedFix.status === 'blocked' ? 'failed' : 'fixed',
-    launchSurface: 'cli',
+    phase: 'failed',
     completedAt: Date.now(),
-    ...(parsedFix.filesChanged !== undefined ? { filesChanged: parsedFix.filesChanged } : {}),
-    ...(parsedFix.testsPassed !== undefined ? { testsPassed: parsedFix.testsPassed } : {}),
-    ...(parsedFix.status === 'blocked' ? { error: `Fixer (${step.agent}) reported unresolved blockers` } : {})
+    ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
+    ...(receipt.launchSurface ? { launchSurface: receipt.launchSurface } : {}),
+    ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
+    ...(receipt.operationId ? { operationId: receipt.operationId } : {}),
+    error: receipt.error || 'Fix handoff delivery was not confirmed'
   }
 }
 
@@ -2945,8 +2680,6 @@ async function launchQueuedFixStep(
   catalog: CrCatalog,
   uiLocale: SupportedUiLocale,
   invoke: Execute,
-  hasCustomExecute: boolean,
-  runHeadless?: HeadlessRunner,
   notify?: (run: Run) => void
 ): Promise<Run> {
   const fix = current.fixHandoff!
@@ -2977,19 +2710,7 @@ async function launchQueuedFixStep(
   notify?.(structuredClone(current))
 
   const settings = launchSettings(step.agent, config, catalog)
-  const patch = await dispatchFixHandoff(current, step, specPath, specMarkdown, settings, invoke, {
-    hasCustomExecute,
-    runHeadless,
-    onLiveUpdate: (livePatch) => {
-      Object.assign(step, livePatch)
-      if (livePatch.liveState) fix.liveState = livePatch.liveState
-      if (livePatch.liveUpdatedAt) fix.liveUpdatedAt = livePatch.liveUpdatedAt
-      try {
-        saveRun(current)
-        notify?.(structuredClone(current))
-      } catch { /* ignore transient save contention */ }
-    }
-  })
+  const patch = await dispatchFixHandoff(current, step, specPath, settings, invoke)
   const reloaded = getRunStatus(current.clientRequestId) ?? current
   if (reloaded.fixHandoff && reloaded.fixHandoff.phase !== 'stopped') {
     const reloadedStep = reloaded.fixHandoff.queue?.[stepIdx]
@@ -3029,7 +2750,6 @@ export async function advanceAutoFixLoop(options: {
   catalog: CrCatalog
   uiLocale?: SupportedUiLocale
   execute?: Execute
-  runHeadless?: HeadlessRunner
   notify?: (run: Run) => void
   onSettled?: (run: Run) => void
   now?: Date
@@ -3039,7 +2759,6 @@ export async function advanceAutoFixLoop(options: {
   if (!run || !run.allowDirectFixAndReReview || run.clientRequestId.startsWith('external-')) return run
   const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
   const invoke = options.execute ?? execute
-  const hasCustomExecute = Boolean(options.execute)
   const current = (await finalizeRunLifecycle({ run, uiLocale, execute: invoke, notify: options.notify })) ?? getRunStatus(run.clientRequestId)
   if (!current || current.stopRequestedAt) return current
 
@@ -3071,13 +2790,7 @@ export async function advanceAutoFixLoop(options: {
       startedAt: nowMs,
       reportPath: queue[0].reportPath
     }
-    const afterStep0 = await launchQueuedFixStep(current, 0, config, catalog, uiLocale, invoke, hasCustomExecute, options.runHeadless, options.notify)
-    // If step 0 completed synchronously (headless or Devin), advance immediately to next queued fixer or Round R+1!
-    if (afterStep0.fixHandoff?.phase === 'fixApplied' ||
-        (afterStep0.fixHandoff?.phase === 'fixing' && !afterStep0.fixHandoff.queue?.some(s => s.phase === 'fixing') && afterStep0.fixHandoff.queue?.some(s => s.phase === 'queued'))) {
-      return advanceAutoFixLoop({ ...options, run: afterStep0 })
-    }
-    return afterStep0
+    return launchQueuedFixStep(current, 0, config, catalog, uiLocale, invoke, options.notify)
   }
 
   // Transition 2: Current fixer finished 'fixed' and more reviewers remain queued -> launch next self-fixer sequentially
@@ -3092,12 +2805,7 @@ export async function advanceAutoFixLoop(options: {
         if ((err as NodeJS.ErrnoException).code === 'EEXIST') return current
         throw err
       }
-      const afterNext = await launchQueuedFixStep(current, nextIdx, config, catalog, uiLocale, invoke, hasCustomExecute, options.runHeadless, options.notify)
-      if (afterNext.fixHandoff?.phase === 'fixApplied' ||
-          (afterNext.fixHandoff?.phase === 'fixing' && !afterNext.fixHandoff.queue?.some(s => s.phase === 'fixing') && afterNext.fixHandoff.queue?.some(s => s.phase === 'queued'))) {
-        return advanceAutoFixLoop({ ...options, run: afterNext })
-      }
-      return afterNext
+      return launchQueuedFixStep(current, nextIdx, config, catalog, uiLocale, invoke, options.notify)
     }
   }
 
@@ -3142,8 +2850,7 @@ export async function advanceAutoFixLoop(options: {
           maxRounds: current.maxRounds,
           allowPassAtMaxRoundsWithoutMediumOrHigh: current.allowPassAtMaxRoundsWithoutMediumOrHigh,
           allowDirectFixAndReReview: true,
-          autoCloseCompletedSessions: current.autoCloseCompletedSessions ?? config.reviewPolicy.autoCloseCompletedSessions,
-          executionMode: current.executionMode ?? config.reviewPolicy.executionMode
+          autoCloseCompletedSessions: current.autoCloseCompletedSessions ?? config.reviewPolicy.autoCloseCompletedSessions
         }
       },
       catalog,
@@ -3163,7 +2870,6 @@ export async function advanceAutoFixLoop(options: {
         nextRound: current.round + 1
       },
       ...(options.execute ? { execute: options.execute } : {}),
-      ...(options.runHeadless ? { runHeadless: options.runHeadless } : {}),
       notify: options.notify,
       onSettled: options.onSettled,
       now: options.now,
@@ -3190,215 +2896,15 @@ async function dispatch(
   item: AgentResult,
   run: Run,
   settings: LaunchSettings,
-  invoke: Execute,
-  options: {
-    hasCustomExecute: boolean
-    runHeadless?: HeadlessRunner
-    uiLocale: SupportedUiLocale
-    onLiveUpdate?: (patch: Partial<AgentResult>) => void
-  }
+  invoke: Execute
 ) {
   const spec = path.join(run.reportDir, 'spec-' + item.agent + '.md')
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
   const isSingleDirectFix = Boolean(run.allowDirectFixAndReReview && originLineup.length === 1 && !run.fixedBy)
-  const wantsHeadless = run.executionMode !== 'orcaTab' && (Boolean(options.runHeadless) || !options.hasCustomExecute)
-  const headlessBin = wantsHeadless ? resolveHeadlessCliBin(item.agent) : null
-
-  if (headlessBin || options.runHeadless) {
-    const runner = options.runHeadless ?? runHeadlessSubprocess
-    const bin = headlessBin ?? item.agent
-    const specMarkdown = fs.readFileSync(spec, 'utf8')
-    const lastMsgFile = item.agent === 'codex' ? path.join(run.reportDir, `.codex-last-${item.agent}.txt`) : undefined
-    const cmd = buildHeadlessCommand({
-      agent: item.agent,
-      bin,
-      mode: isSingleDirectFix ? 'fix' : 'audit',
-      cwd: run.workspacePath,
-      specPath: spec,
-      specMarkdown,
-      settings,
-      lastMessageFile: lastMsgFile
-    })
-    const controller = new AbortController()
-    let markSettled!: () => void
-    const settled = new Promise<void>(ok => { markSettled = ok })
-    const key = headlessKey(run.runId, item.agent, 'audit')
-    activeHeadlessRuns.set(key, { controller, settled })
-
-    options.onLiveUpdate?.({
-      status: 'accepted',
-      stage: 'promptDelivered',
-      executionMode: 'headless',
-      launchSurface: 'headless',
-      liveState: 'working',
-      liveActivity: isSingleDirectFix ? 'Auditing & fixing…' : 'Auditing in read-only sandbox…',
-      liveUpdatedAt: Date.now()
-    })
-
-    let res: Awaited<ReturnType<HeadlessRunner>>
-    try {
-      res = await runner({
-        command: cmd,
-        cwd: run.workspacePath,
-        signal: controller.signal,
-        timeoutMs: item.agent === 'devin' ? 1800000 : 1500000,
-        onProgress: (u) => {
-          options.onLiveUpdate?.({
-            status: 'accepted',
-            stage: 'promptDelivered',
-            executionMode: 'headless',
-            launchSurface: 'headless',
-            liveState: 'working',
-            ...(u.activity ? { liveActivity: u.activity } : {}),
-            ...(u.threadId ? { threadId: u.threadId } : {}),
-            ...(u.tokensUsed !== undefined ? { tokensUsed: u.tokensUsed } : {}),
-            streamEventCount: u.eventCount,
-            liveUpdatedAt: Date.now()
-          })
-        }
-      })
-    } finally {
-      activeHeadlessRuns.delete(key)
-      markSettled()
-      if (lastMsgFile) {
-        try { fs.unlinkSync(lastMsgFile) } catch { /* ignore */ }
-      }
-    }
-
-    const evidence = path.join(run.reportDir, 'receipt-' + item.agent + '.json')
-    try {
-      fs.writeFileSync(
-        evidence,
-        JSON.stringify({
-          mode: 'headless',
-          bin: cmd.bin,
-          args: cmd.args,
-          cwd: run.workspacePath,
-          exitCode: res.exitCode,
-          signal: res.signal,
-          aborted: res.aborted,
-          timedOut: res.timedOut,
-          threadId: res.threadId,
-          tokensUsed: res.tokensUsed,
-          eventCount: res.eventCount,
-          stderr: res.stderrTail.slice(-4000),
-          error: res.authError || res.apiError || res.spawnError
-        }),
-        { flag: 'wx', mode: 0o600 }
-      )
-    } catch { /* ignore */ }
-
-    if (res.aborted) {
-      if (res.partialText.trim()) {
-        try {
-          const partialReport = formatAbortedPartialReport(item.agent, run.round, res.partialText, options.uiLocale)
-          writeReportIfAbsent(item.reportPath, partialReport)
-          const stat = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
-          return {
-            status: 'accepted' as const,
-            stage: 'reportReady' as const,
-            executionMode: 'headless' as const,
-            launchSurface: 'headless' as const,
-            liveState: 'done' as const,
-            liveActivity: undefined,
-            exitCode: res.exitCode ?? undefined,
-            completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
-            reportMtimeMs: stat ? Math.floor(stat.mtimeMs) : undefined,
-            reportSize: stat?.size,
-            findings: parseReviewReportSummary(partialReport),
-            ...(res.threadId ? { threadId: res.threadId } : {}),
-            ...(res.tokensUsed !== undefined ? { tokensUsed: res.tokensUsed } : {}),
-            streamEventCount: res.eventCount
-          }
-        } catch { /* fall through to cancelled */ }
-      }
-      return {
-        status: 'cancelled' as const,
-        stage: 'cliExited' as const,
-        executionMode: 'headless' as const,
-        launchSurface: 'headless' as const,
-        liveState: 'done' as const,
-        liveActivity: undefined,
-        exitCode: res.exitCode ?? undefined,
-        completedAt: Date.now(),
-        error: 'Stopped by user'
-      }
-    }
-
-    if (res.authError || res.apiError || res.spawnError || res.timedOut) {
-      return {
-        status: 'failed' as const,
-        stage: 'cliExited' as const,
-        executionMode: 'headless' as const,
-        launchSurface: 'headless' as const,
-        liveState: 'done' as const,
-        liveActivity: undefined,
-        exitCode: res.exitCode ?? undefined,
-        completedAt: Date.now(),
-        ...(res.threadId ? { threadId: res.threadId } : {}),
-        error: res.authError || res.apiError || res.spawnError || 'Headless review timed out',
-        recovery: evidence
-      }
-    }
-
-    const diskExists = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })?.isFile()
-    const outputText = res.finalText.trim()
-    if (!diskExists && !outputText) {
-      return {
-        status: 'failed' as const,
-        stage: 'cliExited' as const,
-        executionMode: 'headless' as const,
-        launchSurface: 'headless' as const,
-        liveState: 'done' as const,
-        liveActivity: undefined,
-        exitCode: res.exitCode ?? undefined,
-        completedAt: Date.now(),
-        error: (res.stderrTail.trim() || `${item.agent} returned an empty review report`).slice(0, 1000),
-        recovery: evidence
-      }
-    }
-
-    if (outputText) {
-      try { writeReportIfAbsent(item.reportPath, outputText + '\n') }
-      catch (err) {
-        return {
-          status: 'failed' as const,
-          stage: 'cliExited' as const,
-          executionMode: 'headless' as const,
-          launchSurface: 'headless' as const,
-          liveState: 'done' as const,
-          liveActivity: undefined,
-          exitCode: res.exitCode ?? 0,
-          error: 'Failed to write report: ' + String(err),
-          recovery: evidence
-        }
-      }
-    }
-    const stat = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
-    const savedContent = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) || outputText
-    return {
-      status: 'accepted' as const,
-      stage: 'reportReady' as const,
-      executionMode: 'headless' as const,
-      launchSurface: 'headless' as const,
-      liveState: 'done' as const,
-      liveActivity: undefined,
-      exitCode: res.exitCode ?? 0,
-      completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
-      reportMtimeMs: stat ? Math.floor(stat.mtimeMs) : undefined,
-      reportSize: stat?.size,
-      findings: parseReviewReportSummary(savedContent),
-      ...(res.threadId ? { threadId: res.threadId } : {}),
-      ...(res.tokensUsed !== undefined ? { tokensUsed: res.tokensUsed } : {}),
-      streamEventCount: res.eventCount
-    }
-  }
-
-  const devin = item.agent === 'devin'
-  const args = devin ? ['-p', '--permission-mode', isSingleDirectFix ? 'accept-edits' : 'auto'] : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', item.agent]
-  if (settings.model) args.push('--model', settings.model)
-  if (settings.effort) args.push('--effort', settings.effort)
-  if (!devin && run.autoCloseCompletedSessions !== false) args.push('--surface', 'terminal')
+  const args = ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', item.agent]
+  if (item.agent !== 'devin' && settings.model) args.push('--model', settings.model)
+  if (item.agent !== 'devin' && settings.effort) args.push('--effort', settings.effort)
+  if (run.autoCloseCompletedSessions !== false) args.push('--surface', 'terminal')
   const roundTag = run.round > 1 ? ` R${run.round}` : ''
   const promptTitle = `[CR${roundTag}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
   const promptBody = isSingleDirectFix
@@ -3406,47 +2912,25 @@ async function dispatch(
     : run.fixedBy
       ? `${promptTitle} — Read and execute the independent cross-review spec file at ${spec}`
       : `${promptTitle} — Read and execute the read-only review spec file at ${spec}`
-  if (devin) args.push('--prompt-file', spec)
-  else args.push('--prompt', promptBody, '--json')
-  const bin = devin ? 'devin' : resolveOrcaCliBin()
-  const devinController = devin ? new AbortController() : undefined
-  if (devinController) activeDevinControllers.set(devinControllerKey(run.runId, item.agent), devinController)
+  args.push('--prompt', promptBody, '--json')
+  const bin = resolveOrcaCliBin()
   type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
   let stdout = '', stderr = '', failure: ProcessFailure | undefined
-  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath, devinController?.signal)) }
+  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath)) }
   catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
-  finally { if (devinController) activeDevinControllers.delete(devinControllerKey(run.runId, item.agent)) }
   const code = failure ? (typeof failure.code === 'number' ? failure.code : undefined) : 0
   const evidence = path.join(run.reportDir, 'receipt-' + item.agent + '.json')
   fs.writeFileSync(evidence, JSON.stringify({ bin, args, cwd: run.workspacePath, stdout, stderr, exitCode: code, error: failure?.message }), { flag: 'wx', mode: 0o600 })
   const receipt = parseLaunchReceipt(stdout || stderr)
   if (failure) {
-    if (devinController?.signal.aborted) {
-      return { status: 'cancelled' as const, stage: 'cliExited' as const, exitCode: code, error: 'Stopped by user' }
-    }
     const timedOut = failure.killed || failure.signal || failure.code === 'ETIMEDOUT' || failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-    const knownFailure = failure.code === 'ENOENT' || devin && !timedOut && code !== undefined ||
+    const knownFailure = failure.code === 'ENOENT' ||
       !timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef
-    return { ...receipt, exitCode: code, status: knownFailure ? 'failed' : 'unknown', stage: devin && code !== undefined ? 'cliExited' : receipt.stage,
-      error: devin && /not logged in|unauthenticated|authentication required/i.test(stdout + stderr) ? 'Run `devin auth login` in your terminal' : (stderr || failure.message).slice(0, 1000),
+    return { ...receipt, exitCode: code, status: knownFailure ? 'failed' : 'unknown', stage: receipt.stage,
+      error: (stderr || failure.message).slice(0, 1000),
       recovery: receipt.recovery || evidence } as Partial<AgentResult>
   }
-  if (!devin) return { ...receipt, executionMode: 'orcaTab' as const, exitCode: 0 }
-  if (!stdout.trim()) return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Devin returned an empty report' }
-  try { fs.writeFileSync(item.reportPath, stdout, { flag: 'wx', mode: 0o600 }) }
-  catch (err) { return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Failed to write report: ' + String(err), recovery: evidence } }
-  const stat = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
-  return {
-    status: 'accepted' as const,
-    stage: 'reportReady' as const,
-    executionMode: 'headless' as const,
-    launchSurface: 'cli' as const,
-    exitCode: 0,
-    completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
-    reportMtimeMs: stat ? Math.floor(stat.mtimeMs) : undefined,
-    reportSize: stat?.size,
-    findings: parseReviewReportSummary(stdout)
-  }
+  return { ...receipt, exitCode: 0 }
 }
 
 export function runMultiAgentReview(options: StartOptions): Run {
@@ -3555,15 +3039,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
           item.stage = 'submitting'
           item.recovery = path.join(dir, 'receipt-' + item.agent + '.json')
           save()
-          const patch = await dispatch(item, run, item.effective, options.execute || execute, {
-            hasCustomExecute: Boolean(options.execute),
-            runHeadless: options.runHeadless,
-            uiLocale,
-            onLiveUpdate: (livePatch) => {
-              Object.assign(item, livePatch)
-              try { save() } catch { /* ignore transient save contention */ }
-            }
-          })
+          const patch = await dispatch(item, run, item.effective, options.execute || execute)
           Object.assign(item, patch)
           if (item.stage === 'reportReady') {
             recomputeRunDedupedFindings(run)

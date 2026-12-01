@@ -55,8 +55,6 @@ export type CrPresetEntry = {
   } & Record<StandardAgentId, AgentModelChoice>
 }
 
-export type CrExecutionMode = 'headless' | 'orcaTab'
-
 export type CrReviewPolicy = {
   /** Maximum back-and-forth CR rounds per single requirement (1..20, default 3) */
   maxRounds: number
@@ -66,8 +64,6 @@ export type CrReviewPolicy = {
   allowDirectFixAndReReview: boolean
   /** Close opened review/fix tabs automatically once reports & concise summary docs are saved (default true). */
   autoCloseCompletedSessions: boolean
-  /** Execution engine: 'headless' runs zero-tab sandboxed CLI subprocesses with streaming events & auto-fallback; 'orcaTab' opens managed Orca tabs. Default 'headless'. */
-  executionMode: CrExecutionMode
 }
 
 export type CrConfig = {
@@ -131,9 +127,7 @@ export type CrReviewAgentLaunchResult = {
   chatLaunch?: { args: string[]; settings: LaunchSettings }
   reportPath: string
   launchRef?: string
-  launchSurface?: 'headless' | 'terminal' | 'chat' | 'cli'
-  executionMode?: CrExecutionMode
-  threadId?: string
+  launchSurface?: 'terminal' | 'chat' | 'cli'
   dispatchId?: string
   operationId?: string
   exitCode?: number
@@ -143,9 +137,6 @@ export type CrReviewAgentLaunchResult = {
   completedAt?: number
   liveState?: LiveAgentState
   liveUpdatedAt?: number
-  liveActivity?: string
-  streamEventCount?: number
-  tokensUsed?: number
   findings?: ReportFindingsSummary
   reportMtimeMs?: number
   reportSize?: number
@@ -163,14 +154,11 @@ export type CrFixStep = {
   startedAt?: number
   completedAt?: number
   launchRef?: string
-  launchSurface?: 'headless' | 'terminal' | 'chat' | 'cli'
-  executionMode?: CrExecutionMode
-  threadId?: string
+  launchSurface?: 'terminal' | 'chat' | 'cli'
   dispatchId?: string
   operationId?: string
   liveState?: LiveAgentState
   liveUpdatedAt?: number
-  liveActivity?: string
   filesChanged?: number
   testsPassed?: boolean
   patchPath?: string
@@ -226,7 +214,6 @@ export type CrReviewLaunchResult = {
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   allowDirectFixAndReReview?: boolean
   autoCloseCompletedSessions?: boolean
-  executionMode?: CrExecutionMode
   originReviewers?: AgentId[]
   fixedBy?: AgentId
   fixedByAgents?: AgentId[]
@@ -363,7 +350,6 @@ declare module 'orca' {
         allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
         allowDirectFixAndReReview?: boolean
         autoCloseCompletedSessions?: boolean
-        executionMode?: CrExecutionMode
       }
       output: CrStateSnapshot
     }

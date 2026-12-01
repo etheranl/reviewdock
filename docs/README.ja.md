@@ -44,7 +44,7 @@
 
 ## 主な機能
 
-- **0タブ・ヘッドレス並列レビューエンジン（既定オン）**：公式ローカル CLI を OS 読み取り専用サンドボックス内でバックグラウンド並列実行（`codex exec -s read-only`、`agy --mode plan`、`claude -p --permission-mode plan`、`cursor-agent --mode plan`、`devin -p --permission-mode auto`、`opencode`、`pi`、`mimo`）。**Orca タブを 0 枚しか開かず**、リアルタイム JSONL ストリーム進捗表示・即時停止に対応し、CLI 不在時やオフ時は自動クローズ付き Orca タブへフォールバックします。
+- **並列マルチエージェント監査＆完了後タブ自動クローズ（既定オン）**：**Codex**・**Devin** を含む全 8 エージェントを Orca ネイティブの管理ターミナル（`orca agent launch --surface terminal`）で統一起動し（各 CLI の認証・権限・ワークスペース信頼をそのまま維持）、レポート保存後に開いたタブを自動クローズします。
 - **エージェント横断の重複排除＆行ジャンプ**：構造化 `reviewdock-findings` JSON（Markdown フォールバック対応）を解析し、複数エージェント間の重複指摘を統合して合意バッジ（`2x`）を表示。サイドバーの `file:line` クリックで Orca エディタの該当行へ直接ジャンプできます。
 - **8 大 AI エージェント & ローカルカタログ検出**：**Codex**、**Devin**（プロバイダー → モデル系列 → 推論強度の 3 段階単一モデル、任意 `DEVIN_MODEL` フック）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode** に対応し、macOS / Linux / Windows でローカルキャッシュを自動読込します。
 - **英語ベース＆Orca 11 言語自動追従**：既定は英語ベースで、Orca の `uiLanguage`（`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`）に応じてパネル・ステータスバー・コマンド出力・生成レポート言語を自動同期します（`REVIEWDOCK_UI_LOCALE` で上書き可能）。

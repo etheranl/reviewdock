@@ -44,7 +44,7 @@
 
 ## Hauptfunktionen
 
-- **Headless-Multi-Agent-Engine ohne Tabs (standardmäßig an)**: startet offizielle lokale CLIs parallel in schreibgeschützten OS-Sandboxen (`codex exec -s read-only`, `agy --mode plan`, `claude -p --permission-mode plan`, `cursor-agent --mode plan`, `devin -p --permission-mode auto`, `opencode`, `pi`, `mimo`) mit **0 Orca-Tabs**, Live-Streaming-Aktivität, sofortigem Abbruch bei **Stopp** und automatischem Fallback auf sich selbst schließende Orca-Tabs.
+- **Parallele Multi-Agent-Audits mit automatischem Tab-Schließen (standardmäßig an)**: startet alle 8 Agenten (inkl. **Codex** und **Devin**) einheitlich über Orcas native verwaltete Terminals (`orca agent launch --surface terminal`), respektiert Login, Berechtigungen und Workspace-Vertrauen nativ und schließt geöffnete Review-/Fix-Tabs nach Abschluss automatisch.
 - **Agentenübergreifende Befund-Deduplizierung & Dateisprung**: parst strukturierte `reviewdock-findings`-JSON-Blöcke (mit Markdown-Fallback), führt doppelte Befunde mit Konsens-Badge (`2x`) zusammen und springt per Klick auf `file:line` direkt zur Zeile im Orca-Editor.
 - **8 KI-Agenten, lokale Katalogerkennung**: unterstützt **Codex**, **Devin** (dreistufige Auswahl ohne Fusion, optionaler `DEVIN_MODEL`-Hook), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code** und **OpenCode** über lokale Caches auf macOS, Linux und Windows.
 - **Englisch als Basis, folgt allen 11 Orca-Sprachen**: nutzt Englisch als Standardbasis und passt Panel, Statusleiste, Befehle und erzeugte Berichtssprache automatisch an Orcas `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) an (`REVIEWDOCK_UI_LOCALE` unterstützt).

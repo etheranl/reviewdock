@@ -44,7 +44,7 @@
 
 ## Temel Özellikler
 
-- **Sekmesiz Başsız Çok Ajanlı Motor (varsayılan açık)**: resmi yerel CLI'ları işletim sistemi salt okunur korumalı alanlarında arka planda paralel çalıştırır (`codex exec -s read-only`, `agy --mode plan`, `claude -p --permission-mode plan`, `cursor-agent --mode plan`, `devin -p --permission-mode auto`, `opencode`, `pi`, `mimo`); **0 Orca sekmesi** açar, canlı akış durumunu gösterir, **Durdur** ile anında sonlandırır ve CLI yoksa otomatik kapanan yönetilen sekmelere düşer.
+- **Otomatik Sekme Kapatmalı Paralel Çok Ajanlı Denetimler (varsayılan açık)**: **Codex** ve **Devin** dahil 8 ajanın tamamını Orca'nın yerleşik yönetilen terminalleriyle (`orca agent launch --surface terminal`) başlatır, oturum/izin/çalışma alanı güvenini korur ve raporlar kaydedilince sekmeleri otomatik kapatır.
 - **Ajanlar Arası Bulgu Tekilleştirme ve Satıra Atlama**: yapılandırılmış `reviewdock-findings` JSON bloğunu (Markdown yedekli) ayrıştırır, ortak bulguları konsensüs rozetiyle (`2x`) birleştirir ve `file:line` tıklamasıyla Orca düzenleyicisinde doğrudan ilgili satıra atlar.
 - **8 Yapay Zeka Ajanı, Yerel Katalog Keşfi**: **Codex**, **Devin** (Fusion olmadan 3 aşamalı seçici, isteğe bağlı `DEVIN_MODEL` kancası), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code** ve **OpenCode** desteği; macOS, Linux ve Windows yerel önbelleklerini otomatik tarar.
 - **İngilizce Taban, Orca'nın 11 Dilini İzler**: varsayılan olarak İngilizce çalışır ve Orca'nın `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) ayarına göre paneli, durum çubuğunu, komutları ve oluşturulan rapor dilini otomatik uyarlar (`REVIEWDOCK_UI_LOCALE` ile sabitlenebilir).

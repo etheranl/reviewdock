@@ -44,7 +44,7 @@
 
 ## Fonctionnalités clés
 
-- **Moteur headless multi-agents sans onglet (activé par défaut)** : exécute les audits parallèles en lecture seule via les CLI officielles locales dans des bacs à sable système (`codex exec -s read-only`, `agy --mode plan`, `claude -p --permission-mode plan`, `cursor-agent --mode plan`, `devin -p --permission-mode auto`, `opencode`, `pi`, `mimo`) avec **0 onglet Orca**, flux d'activité en direct, arrêt immédiat via **Arrêter** et repli automatique vers des onglets gérés à fermeture auto.
+- **Audits parallèles multi-agents avec fermeture auto des onglets (activé par défaut)** : lance les 8 agents (dont **Codex** et **Devin**) via les terminaux gérés natifs d'Orca (`orca agent launch --surface terminal`), en préservant authentification, permissions et confiance du dépôt, puis ferme automatiquement les onglets une fois les rapports enregistrés.
 - **Déduplication inter-agents et saut direct à la ligne** : analyse le bloc JSON `reviewdock-findings` (avec repli Markdown), fusionne les doublons entre réviseurs avec badge de consensus (`2x`) et ouvre directement `file:line` dans l'éditeur Orca d'un clic.
 - **8 agents IA avec découverte locale** : prend en charge **Codex**, **Devin** (sélecteur en 3 étapes Fournisseur → Famille → Effort sans Fusion, hook `DEVIN_MODEL` en option), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code** et **OpenCode** via les caches locaux sur macOS, Linux et Windows.
 - **Anglais par défaut, suit les 11 langues d'Orca** : utilise l'anglais comme référence et suit automatiquement `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) pour le panneau, la barre d'état, les commandes et la langue des rapports générés (`REVIEWDOCK_UI_LOCALE` pris en charge).
