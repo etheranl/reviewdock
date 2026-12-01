@@ -62,6 +62,8 @@ export type CrReviewPolicy = {
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   /** Allow reviewer(s) to fix confirmed issues (single-agent direct fix, or multi-agent sequential fixer + automatic peer cross-review). Default false (read-only). */
   allowDirectFixAndReReview: boolean
+  /** Close opened review/fix tabs automatically once reports & concise summary docs are saved (default true). */
+  autoCloseCompletedSessions: boolean
 }
 
 export type CrConfig = {
@@ -103,6 +105,7 @@ export type ReportFindingsSummary = {
   total: number
   round?: number
 }
+export type SessionCloseStatus = 'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed'
 export type CrReviewAgentLaunchResult = {
   agent: AgentId
   status: ReviewState
@@ -112,6 +115,7 @@ export type CrReviewAgentLaunchResult = {
   chatLaunch?: { args: string[]; settings: LaunchSettings }
   reportPath: string
   launchRef?: string
+  launchSurface?: 'terminal' | 'chat' | 'cli'
   dispatchId?: string
   operationId?: string
   exitCode?: number
@@ -124,6 +128,9 @@ export type CrReviewAgentLaunchResult = {
   findings?: ReportFindingsSummary
   reportMtimeMs?: number
   reportSize?: number
+  sessionClosedAt?: number
+  sessionCloseStatus?: SessionCloseStatus
+  sessionCloseError?: string
 }
 export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'failed' | 'stopped'
 export type FixStepPhase = 'queued' | 'fixing' | 'fixed' | 'failed' | 'stopped'
@@ -135,6 +142,7 @@ export type CrFixStep = {
   startedAt?: number
   completedAt?: number
   launchRef?: string
+  launchSurface?: 'terminal' | 'chat' | 'cli'
   dispatchId?: string
   operationId?: string
   liveState?: LiveAgentState
@@ -142,6 +150,9 @@ export type CrFixStep = {
   filesChanged?: number
   testsPassed?: boolean
   error?: string
+  sessionClosedAt?: number
+  sessionCloseStatus?: SessionCloseStatus
+  sessionCloseError?: string
 }
 
 export type CrFixHandoffState = {
@@ -187,11 +198,17 @@ export type CrReviewLaunchResult = {
   maxRounds: number
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   allowDirectFixAndReReview?: boolean
+  autoCloseCompletedSessions?: boolean
   originReviewers?: AgentId[]
   fixedBy?: AgentId
   fixedByAgents?: AgentId[]
   previousRunId?: string
   fixHandoff?: CrFixHandoffState
+  summaryDocPath?: string
+  historyDocPath?: string
+  summaryUpdatedAt?: number
+  sessionsClosedCount?: number
+  sessionsClosedAt?: number
   selectionSource: 'configured' | 'explicit' | 'authorizedSubstitute'
   authorizedSubstitutes: NonNullable<ReviewerSelection["authorizedSubstitutes"]>
   expected: AgentId[]
@@ -316,6 +333,7 @@ declare module 'orca' {
         maxRounds?: number
         allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
         allowDirectFixAndReReview?: boolean
+        autoCloseCompletedSessions?: boolean
       }
       output: CrStateSnapshot
     }

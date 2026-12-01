@@ -30,6 +30,9 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
    - `reviewPolicy.allowDirectFixAndReReview` (default `false`):
      - `false`: strictly read-only audit; reviewers must never modify project files;
      - `true`: **never auto-commit, push, or switch branches**. With **1 reviewer**, the reviewer may fix confirmed issues directly, run verification, and re-check its own diff before reporting remaining findings. With **2+ reviewers**, keep parallel audit rounds strictly read-only to avoid write conflicts; after audit reports finish, **each reviewer who found issues fixes its own findings sequentially** (one at a time, outputting `fix-summary-<agent>.md`), and then peer reviewers automatically cross-review each other's fixes in Round `N + 1`.
+   - `reviewPolicy.autoCloseCompletedSessions` (default `true`):
+     - `true`: after each round's reports and concise summary documents (`review-summary.md`, `LATEST-SUMMARY.md`, `HISTORY.md`) are verified on disk, automatically close/release the review and self-fix sessions opened for that round (`orca orchestration worker-release --dispatch <id>` for supervised workers, `orca terminal close --terminal <handle> --tab` for managed terminals) so finished tabs do not accumulate;
+     - `false`: keep opened review tabs open while still writing the persistent summary documents.
 3. **Lineup Precedence & Substitution Policy**:
    - Precedence: **explicitly named reviewers** > **configured `reviewers`** > **explicitly user-authorized substitutes**.
    - Track and report all three sets in the run summary and reports: `expected`, `actual`, and `failed`.
@@ -53,7 +56,10 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
   - If `allowPassAtMaxRoundsWithoutMediumOrHigh` is `true`: pass without blocking and clearly list remaining Low / Info notes for the user's reference (`PASS_WITH_NOTES`).
   - If `allowPassAtMaxRoundsWithoutMediumOrHigh` is `false`: do not auto-pass; require all remaining items to be resolved or explicitly confirmed by the user.
 
-## 4. Aggregation & Reporting
+## 4. Aggregation, Persistent Summary & Session Cleanup
 
-- For multi-agent joint reviews, aggregate findings across all reviewers, deduplicate overlapping issues, label severity (`High` / `Medium` / `Low` / `Info`) with exact file paths and line numbers, and include the path to each independent report.
-- Always state the explicit gate verdict (`PASS` / `PASS_WITH_NOTES` / `NEEDS_FIX` / `INCOMPLETE`) along with `round / maxRounds`.
+- For every completed round (and after any self-fix steps finish), persist a **concise, high-signal** summary document (`~/.orca/cr-reports/<project>/<runId>/review-summary.md`) and update the project's rolling ledger (`~/.orca/cr-reports/<project>/HISTORY.md` + `LATEST-SUMMARY.md`) — without dirtying the project's Git working tree — recording the round, verdict, deduplicated High/Medium/Low findings with file paths, self-fix outcomes, and links to every individual report (`<agent>-review.md`, `fix-summary-<agent>.md`).
+- **Close finished review conversations right after persisting documentation** (whenever `reviewPolicy.autoCloseCompletedSessions` is not `false`):
+  - Always launch coordinator-managed reviewers via `orca orchestration worker-start` **without `--keep-open`** (never bare `orca agent launch` from a chat coordinator).
+  - Once reports and `review-summary.md` are verified on disk, immediately release every settled reviewer/fixer worker with `orca orchestration worker-release --environment local --dispatch <dispatch_id> --json` (and archive settled Codex review sessions via `codex_cr_session.py archive` where applicable).
+- Always report the explicit gate verdict (`PASS` / `PASS_WITH_NOTES` / `NEEDS_FIX` / `INCOMPLETE`), `round / maxRounds`, and the paths to `review-summary.md` and individual reports.

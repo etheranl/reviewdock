@@ -1065,6 +1065,20 @@
         min-width: 0;
       }
 
+      .run-foot-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      .run-closed-meta {
+        font-size: 10px;
+        color: var(--status-ok);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
       .run-report-dir {
         font-size: 10px;
         color: var(--muted-fg);
@@ -2324,6 +2338,14 @@
             fixRowSub: 'Fixing own findings · peers: {peers}',
             fixRowQueued: 'Queued to fix own findings',
             fixRowDone: 'Own findings fixed',
+            autoClose: 'Auto-close tabs & save summary',
+            autoCloseOn: 'Close opened review tabs when settled; write review-summary.md & HISTORY.md',
+            autoCloseOff: 'Keep review tabs open; still save review-summary.md & HISTORY.md',
+            toastAutoCloseOn: 'Auto-close completed review tabs enabled',
+            toastAutoCloseOff: 'Review tabs will stay open after completion',
+            copySummary: 'Summary',
+            toastSummaryCopied: 'Summary document path copied',
+            sessionsClosedTag: '{n} closed',
             stFixing: 'Fixing',
             stFixApplied: 'Handing back',
             crossReviewBadge: 'Cross-review',
@@ -2393,6 +2415,14 @@
             fixRowSub: '修复自身问题 · {peers} 复审',
             fixRowQueued: '排队等待修复自己发现的问题',
             fixRowDone: '已修复自己发现的问题',
+            autoClose: '审阅后关闭对话并存档纪要',
+            autoCloseOn: '审阅/修复完成后自动关闭所开对话，并生成 review-summary.md 与 HISTORY.md',
+            autoCloseOff: '保留审阅对话标签；仍自动保存 review-summary.md 与 HISTORY.md',
+            toastAutoCloseOn: '已开启：审阅完成后自动关闭对话并保存纪要',
+            toastAutoCloseOff: '已关闭自动关窗：审阅完成后保留对话标签',
+            copySummary: '纪要',
+            toastSummaryCopied: '已复制审阅纪要路径',
+            sessionsClosedTag: '已关 {n} 对话',
             stFixing: '修复中',
             stFixApplied: '交回复审中',
             crossReviewBadge: '交叉复审',
@@ -2462,6 +2492,14 @@
             fixRowSub: '修復自身問題 · {peers} 複審',
             fixRowQueued: '排隊等待修復自己發現的問題',
             fixRowDone: '已修復自己發現的問題',
+            autoClose: '審閱後關閉對話並存檔紀要',
+            autoCloseOn: '審閱/修復完成後自動關閉所開對話，並寫入 review-summary.md 與 HISTORY.md',
+            autoCloseOff: '保留審閱對話分頁；仍自動儲存 review-summary.md 與 HISTORY.md',
+            toastAutoCloseOn: '已開啟：審閱完成後自動關閉對話並儲存紀要',
+            toastAutoCloseOff: '已關閉自動關窗：審閱完成後保留對話分頁',
+            copySummary: '紀要',
+            toastSummaryCopied: '已複製審閱紀要路徑',
+            sessionsClosedTag: '已關 {n} 對話',
             stFixing: '修復中',
             stFixApplied: '交回複審中',
             crossReviewBadge: '交叉複審',
@@ -2531,6 +2569,14 @@
             fixRowSub: '自身の指摘を修正 · 次の再レビュー: {peers}',
             fixRowQueued: '自身の指摘の修正待ち',
             fixRowDone: '自身の指摘を修正済み',
+            autoClose: '完了後にタブを閉じて要約保存',
+            autoCloseOn: 'レビュー/修正完了後に開いたタブを自動クローズし review-summary.md と HISTORY.md を保存',
+            autoCloseOff: 'レビュータブを残す（review-summary.md と HISTORY.md は自動保存）',
+            toastAutoCloseOn: '完了後の自動タブクローズを有効化しました',
+            toastAutoCloseOff: '完了後もレビュータブを残します',
+            copySummary: '要約',
+            toastSummaryCopied: '要約ドキュメントのパスをコピーしました',
+            sessionsClosedTag: '{n}件終了',
             stFixing: '修正中',
             stFixApplied: '返却中',
             crossReviewBadge: '相互再レビュー',
@@ -2600,6 +2646,14 @@
             fixRowSub: '본인 발견 이슈 수정 · 재리뷰: {peers}',
             fixRowQueued: '본인 발견 이슈 수정 대기 중',
             fixRowDone: '본인 발견 이슈 수정 완료',
+            autoClose: '완료 후 탭 자동 닫기 및 요약 저장',
+            autoCloseOn: '리뷰/수정 완료 시 연 탭을 닫고 review-summary.md 및 HISTORY.md 저장',
+            autoCloseOff: '리뷰 탭 유지(review-summary.md 및 HISTORY.md는 계속 저장)',
+            toastAutoCloseOn: '완료 후 리뷰 탭 자동 닫기가 켜졌습니다',
+            toastAutoCloseOff: '완료 후에도 리뷰 탭을 유지합니다',
+            copySummary: '요약',
+            toastSummaryCopied: '요약 문서 경로가 복사되었습니다',
+            sessionsClosedTag: '{n}개 닫힘',
             stFixing: '수정 중',
             stFixApplied: '전달 중',
             crossReviewBadge: '교차 재리뷰',
@@ -2669,6 +2723,14 @@
             fixRowSub: 'Corrigiendo sus hallazgos · pares: {peers}',
             fixRowQueued: 'En cola para corregir sus hallazgos',
             fixRowDone: 'Hallazgos propios corregidos',
+            autoClose: 'Cerrar pestañas y guardar resumen',
+            autoCloseOn: 'Cerrar pestañas al finalizar y guardar review-summary.md y HISTORY.md',
+            autoCloseOff: 'Mantener pestañas abiertas; seguir guardando review-summary.md y HISTORY.md',
+            toastAutoCloseOn: 'Cierre automático de pestañas activado',
+            toastAutoCloseOff: 'Las pestañas de revisión permanecerán abiertas',
+            copySummary: 'Resumen',
+            toastSummaryCopied: 'Ruta del resumen copiada',
+            sessionsClosedTag: '{n} cerr.',
             stFixing: 'Corrigiendo',
             stFixApplied: 'Devolviendo',
             crossReviewBadge: 'Revisión cruzada',
@@ -2738,6 +2800,14 @@
             fixRowSub: 'Corrige ses points · pairs : {peers}',
             fixRowQueued: 'En file pour corriger ses points',
             fixRowDone: 'Ses points sont corrigés',
+            autoClose: 'Fermer les onglets et archiver',
+            autoCloseOn: 'Fermer les onglets à la fin et écrire review-summary.md et HISTORY.md',
+            autoCloseOff: 'Garder les onglets ouverts ; écrire quand même review-summary.md et HISTORY.md',
+            toastAutoCloseOn: 'Fermeture auto des onglets de revue activée',
+            toastAutoCloseOff: 'Les onglets de revue resteront ouverts',
+            copySummary: 'Résumé',
+            toastSummaryCopied: 'Chemin du résumé copié',
+            sessionsClosedTag: '{n} fermés',
             stFixing: 'Correction',
             stFixApplied: 'Renvoi',
             crossReviewBadge: 'Revue croisée',
@@ -2807,6 +2877,14 @@
             fixRowSub: 'Corrigindo seus achados · pares: {peers}',
             fixRowQueued: 'Na fila para corrigir seus achados',
             fixRowDone: 'Achados próprios corrigidos',
+            autoClose: 'Fechar abas e salvar resumo',
+            autoCloseOn: 'Fechar abas ao concluir e gravar review-summary.md e HISTORY.md',
+            autoCloseOff: 'Manter abas abertas; continuar salvando review-summary.md e HISTORY.md',
+            toastAutoCloseOn: 'Fechamento automático de abas ativado',
+            toastAutoCloseOff: 'As abas de revisão permanecerão abertas',
+            copySummary: 'Resumo',
+            toastSummaryCopied: 'Caminho do resumo copiado',
+            sessionsClosedTag: '{n} fech.',
             stFixing: 'Corrigindo',
             stFixApplied: 'Devolvendo',
             crossReviewBadge: 'Revisão cruzada',
@@ -2876,6 +2954,14 @@
             fixRowSub: 'Исправляет свои находки · далее: {peers}',
             fixRowQueued: 'В очереди на исправление своих находок',
             fixRowDone: 'Свои находки исправлены',
+            autoClose: 'Закрывать вкладки и сохранять сводку',
+            autoCloseOn: 'Закрывать вкладки после ревью и сохранять review-summary.md и HISTORY.md',
+            autoCloseOff: 'Оставлять вкладки открытыми; сводки review-summary.md и HISTORY.md сохраняются',
+            toastAutoCloseOn: 'Автозакрытие вкладок ревью включено',
+            toastAutoCloseOff: 'Вкладки ревью останутся открытыми',
+            copySummary: 'Сводка',
+            toastSummaryCopied: 'Путь к сводке скопирован',
+            sessionsClosedTag: 'закр. {n}',
             stFixing: 'Правка',
             stFixApplied: 'Передача',
             crossReviewBadge: 'Кросс-ревью',
@@ -2945,6 +3031,14 @@
             fixRowSub: 'Kendi bulgularını düzeltiyor · eşler: {peers}',
             fixRowQueued: 'Kendi bulgularını düzeltmek için sırada',
             fixRowDone: 'Kendi bulguları düzeltildi',
+            autoClose: 'Sekmeleri kapat ve özeti kaydet',
+            autoCloseOn: 'Bitince inceleme sekmelerini kapat; review-summary.md ve HISTORY.md yaz',
+            autoCloseOff: 'İnceleme sekmelerini açık tut; review-summary.md ve HISTORY.md yine kaydedilir',
+            toastAutoCloseOn: 'Tamamlanan inceleme sekmelerini otomatik kapatma açıldı',
+            toastAutoCloseOff: 'İnceleme sekmeleri tamamlandıktan sonra açık kalacak',
+            copySummary: 'Özet',
+            toastSummaryCopied: 'Özet belge yolu kopyalandı',
+            sessionsClosedTag: '{n} kapandı',
             stFixing: 'Düzeltiyor',
             stFixApplied: 'Devrediliyor',
             crossReviewBadge: 'Çapraz inceleme',
@@ -3014,6 +3108,14 @@
             fixRowSub: 'Behebt eigene Funde · Peers: {peers}',
             fixRowQueued: 'In Warteschlange für eigene Funde',
             fixRowDone: 'Eigene Funde behoben',
+            autoClose: 'Tabs schließen & Zusammenfassung speichern',
+            autoCloseOn: 'Review-Tabs nach Abschluss schließen; review-summary.md & HISTORY.md schreiben',
+            autoCloseOff: 'Review-Tabs offen lassen; review-summary.md & HISTORY.md dennoch speichern',
+            toastAutoCloseOn: 'Automatisches Schließen der Review-Tabs aktiviert',
+            toastAutoCloseOff: 'Review-Tabs bleiben nach Abschluss offen',
+            copySummary: 'Doku',
+            toastSummaryCopied: 'Pfad zur Zusammenfassung kopiert',
+            sessionsClosedTag: '{n} zu',
             stFixing: 'Behebt',
             stFixApplied: 'Übergabe',
             crossReviewBadge: 'Gegenprüfung',
@@ -4384,6 +4486,17 @@
               '</span>'
             : ''
 
+          var closedCount = Number(lr.sessionsClosedCount || 0)
+          var closedMetaHtml = closedCount > 0
+            ? '<span class="run-closed-meta">' + esc(T('sessionsClosedTag', { n: closedCount })) + '</span>'
+            : ''
+          var summaryBtnHtml = lr.summaryDocPath
+            ? '<button type="button" class="run-copy-path-btn" data-action="copy-summary-doc" title="' +
+              esc(lr.summaryDocPath) +
+              '">' +
+              esc(T('copySummary')) +
+              '</button>'
+            : ''
           var footHtml = lr.reportDir
             ? '<div class="run-progress-foot">' +
               '<span class="run-report-dir" title="' +
@@ -4391,11 +4504,15 @@
               '">' +
               esc(formatCompactReportDir(lr.reportDir)) +
               '</span>' +
+              closedMetaHtml +
+              '<span class="run-foot-actions">' +
+              summaryBtnHtml +
               '<button type="button" class="run-copy-path-btn" data-action="copy-report-dir" title="' +
               esc(lr.reportDir) +
               '">' +
               esc(T('copyPath')) +
               '</button>' +
+              '</span>' +
               '</div>'
             : ''
 
@@ -4490,6 +4607,7 @@
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var allowDirectFix = Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
+          var autoCloseSessions = snap.config.reviewPolicy.autoCloseCompletedSessions !== false
           var directFixDesc = !allowDirectFix
             ? T('directFixOff')
             : reviewers.length >= 2
@@ -4622,6 +4740,23 @@
             (allowDirectFix ? 'true' : 'false') +
             '" aria-label="' +
             esc(T('directFix')) +
+            '">' +
+            '<span class="switch-knob" aria-hidden="true"></span>' +
+            '</button>' +
+            '</div>' +
+            '<div class="policy-toggle-row">' +
+            '<div class="policy-toggle-meta">' +
+            '<span class="policy-toggle-title">' +
+            esc(T('autoClose')) +
+            '</span>' +
+            '<span class="policy-desc">' +
+            esc(autoCloseSessions ? T('autoCloseOn') : T('autoCloseOff')) +
+            '</span>' +
+            '</div>' +
+            '<button type="button" class="switch-btn" role="switch" data-action="auto-close-sessions" aria-checked="' +
+            (autoCloseSessions ? 'true' : 'false') +
+            '" aria-label="' +
+            esc(T('autoClose')) +
             '">' +
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
@@ -4806,6 +4941,8 @@
             Array.isArray(run.fixedByAgents) ? run.fixedByAgents.join(',') : '',
             run.stopRequestedAt || 0,
             Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : '',
+            run.summaryUpdatedAt || 0,
+            run.sessionsClosedCount || 0,
             fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.liveUpdatedAt || 0, fx.nextRunId || '', fx.error || '', fxQueueSig].join('~') : ''
           ].join('#')
           var rows = run.launched
@@ -5582,6 +5719,26 @@
             return
           }
 
+          if (action === 'copy-summary-doc') {
+            var sumPath = state.lastLaunch && state.lastLaunch.summaryDocPath
+            if (!sumPath) return
+            function fallbackCopySummary() {
+              var field = document.createElement('textarea')
+              field.value = sumPath
+              field.setAttribute('aria-label', T('copySummary'))
+              target.closest('.run-progress').appendChild(field)
+              field.select()
+              var copied = false
+              try { copied = document.execCommand('copy') } catch (_) {}
+              if (copied) { field.remove(); target.focus() }
+              if (copied) showToast(T('toastSummaryCopied'), false)
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(sumPath).then(function () { showToast(T('toastSummaryCopied'), false) }).catch(fallbackCopySummary)
+            } else fallbackCopySummary()
+            return
+          }
+
           if (action === 'copy-report-dir') {
             var dirPath = state.lastLaunch && state.lastLaunch.reportDir
             if (!dirPath) return
@@ -5710,6 +5867,18 @@
             changeConfig('cr.setReviewPolicy', { allowDirectFixAndReReview: nextDirectFix })
               .then(function (next) {
                 applySnapshot(next, nextDirectFix ? T('toastDirectFixOn') : T('toastDirectFixOff'))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'auto-close-sessions') {
+            var nextAutoClose = snap.config.reviewPolicy.autoCloseCompletedSessions === false
+            changeConfig('cr.setReviewPolicy', { autoCloseCompletedSessions: nextAutoClose })
+              .then(function (next) {
+                applySnapshot(next, nextAutoClose ? T('toastAutoCloseOn') : T('toastAutoCloseOff'))
               })
               .catch(function (err) {
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)

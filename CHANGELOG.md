@@ -2,6 +2,18 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.0.8] - 2026-12-01
+
+### Added
+- **Auto-Close Completed Review Sessions (`autoCloseCompletedSessions`, default on)**:
+  - Launches panel-initiated review and self-fix agents on Orca's closable managed terminal surface (`--surface terminal`, without stealing focus) while keeping full `--model` and `--effort` support, and automatically closes every opened tab (`orca terminal close --terminal <handle> --tab` / `orca orchestration worker-release --dispatch <id>`) once its report and summary document are safely saved on disk.
+  - Added an **Auto-close tabs & save summary** policy switch across all 11 Orca UI languages (on by default; toggling off keeps tabs open while still writing persistent summaries).
+  - Updated the background run watcher to monitor every ReviewDock-initiated run (read-only, direct-fix, or stopped) until final reports land, summaries are written, and owned tabs are closed.
+- **Right-Sized Persistent Review Documentation**:
+  - Automatically generates a concise per-run summary (`review-summary.md`) with verdict, round, lineup accounting, bounded key defect highlights per reviewer, self-fix outcomes, session cleanup counts, and relative links to full reports.
+  - Maintains per-project `LATEST-SUMMARY.md` and an idempotent rolling `HISTORY.md` ledger (newest first, capped to 50 runs) under `~/.orca/cr-reports/<projectKey>/` without polluting the target Git working tree, plus a one-click **Summary** path copy action and closed-tab indicator in the progress footer.
+  - Updated the bundled `/cr` skill and localized READMEs to require concise summary persistence and immediate worker release after each review round settles.
+
 ## [1.0.7] - 2026-12-01
 
 ### Changed

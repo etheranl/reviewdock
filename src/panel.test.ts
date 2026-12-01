@@ -86,6 +86,8 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(html.includes('data-action="copy-cr-cmd"'), false, 'manual Copy /cr button should be removed')
   assert.ok(html.includes('data-action="step-max-rounds"'))
   assert.ok(html.includes('data-action="allow-direct-fix"'))
+  assert.ok(html.includes('data-action="auto-close-sessions"'))
+  assert.ok(html.includes('data-action="copy-summary-doc"'))
   assert.ok(html.includes('setPointerCapture'))
   assert.ok(html.includes('is-drop-target'))
   assert.ok(html.includes("cr.pingVisibility"))
@@ -225,6 +227,10 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('allow-direct-fix').click();check(latest('cr.setReviewPolicy').input.allowDirectFixAndReReview===true && !('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'开启直接修复开关且保留其他策略');
         fixture.config.reviewPolicy.allowDirectFixAndReReview=true;fixture.revision=10;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         check(act('allow-direct-fix').getAttribute('aria-checked')==='true' && document.body.textContent.includes('peers cross-review'),'多代理开启直接修复显示交叉复审提示');
+        check(act('auto-close-sessions').getAttribute('aria-checked')==='true','自动关闭审阅对话开关默认开启');
+        act('auto-close-sessions').click();check(latest('cr.setReviewPolicy').input.autoCloseCompletedSessions===false && !('allowDirectFixAndReReview' in latest('cr.setReviewPolicy').input),'切换自动关闭对话开关且保留其他策略');
+        fixture.config.reviewPolicy.autoCloseCompletedSessions=false;fixture.revision=11;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
+        check(act('auto-close-sessions').getAttribute('aria-checked')==='false','自动关闭开关回执更新');
         const vendorLabels = () => [...q('[data-action="select-devin-vendor"]').options].map(o => o.textContent);
         check(document.documentElement.lang==='en' && vendorLabels().includes('Other') && !vendorLabels().includes('其他'),'英文界面无中文其他泄露');
         // Test per-reviewer self-fix queue display (Codex fixing, Antigravity queued) and automatic linked Round 2 mutual cross-review switch via cr.runChanged
@@ -232,10 +238,12 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(all('[data-fix-agent]').length===2 && q('.run-verdict-badge.is-running').textContent.includes('Fixing Codex (1/2)') && Boolean(act('stop-review')),'展示多代理自修队列与修复中停止按钮');
         events['cr.runChanged']({...run,runId:'run-cross-r2',previousRunId:run.runId,fixedBy:'codex',fixedByAgents:['codex','antigravity'],clientRequestId:'rereview-cross-abcdef1234',revision:1,round:2,maxRounds:4,allowDirectFixAndReReview:true,launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-1000,effective:{model:text}},{agent:'antigravity',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-1000,effective:{model:'gemini-4-carbon'}}]});
         check(q('.run-round-pill').textContent.includes('2 / 4') && q('.run-fix-badge').textContent==='Cross-review' && q('.run-fix-badge').title.includes('Codex, Antigravity'),'通过 previousRunId 自动切至第 2 轮互审交叉复审');
-        // Restore Round 1 settled run with findings, verify blocked verdict + issue counts + Round 2 CTA, then clear and test Reset
-        window.nextLatestRun={...run,revision:4,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},run.launched[1]]};
+        // Restore Round 1 settled run with findings + saved summary doc & closed sessions, verify footer Summary copy + closed badge, then clear and test Reset
+        window.nextLatestRun={...run,revision:4,summaryDocPath:run.reportDir+'/review-summary.md',summaryUpdatedAt:Date.now(),sessionsClosedCount:2,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},run.launched[1]]};
         act('poll-run').click();await tick();window.nextLatestRun=null;
         check(q('.run-verdict-badge.is-blocked').textContent==='Blocked' && q('.run-total-metric').textContent.includes('11 issues'),'汇总阻塞结论与剩余问题总数');
+        check(q('.run-closed-meta').textContent.includes('2 closed') && Boolean(act('copy-summary-doc')),'展示已关闭对话计数与一键复制纪要按钮');
+        act('copy-summary-doc').click();check(window.copied===run.reportDir+'/review-summary.md','一键复制审阅纪要路径');
         check(q('[data-progress-agent="codex"]').textContent.includes('2H') && q('[data-progress-agent="codex"]').textContent.includes('4M'),'展示单代理严重度计数');
         check(act('run-review').textContent.includes('Round 2'),'有未决问题时主按钮提示第 2 轮');
         act('copy-report-dir').click();check(window.copied===run.reportDir,'一键复制报告目录');
@@ -249,20 +257,20 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         const clearCallsBefore = calls.filter(c=>c.method==='cr.clearLatestRun').length;
         act('reset-reviewers').click();await tick();
         const resetCall = latest('cr.setReviewers').input;
-        check(Array.isArray(resetCall.reviewers) && resetCall.reviewers.length===0 && resetCall.expectedRevision===10,'重置发送空数组');
-        fixture.config.reviewers=[];fixture.revision=11;pending['cr.setReviewers'].ok(copy(fixture));await tick();
+        check(Array.isArray(resetCall.reviewers) && resetCall.reviewers.length===0 && resetCall.expectedRevision===11,'重置发送空数组');
+        fixture.config.reviewers=[];fixture.revision=12;pending['cr.setReviewers'].ok(copy(fixture));await tick();
         check(calls.filter(c=>c.method==='cr.clearLatestRun').length===clearCallsBefore+1,'重置同步调用 cr.clearLatestRun');
         check(!q('.run-progress') && !act('stop-review') && all('.reviewer-chip').length===0 && Boolean(q('.selected-empty-hint')) && Boolean(q('.active-dot.is-idle')),'重置同时清空已选代理与当前审阅状态');
         check(act('reset-reviewers').disabled && act('run-review').disabled,'空状态禁用重置与发起按钮');
         check(q('#active-summary').textContent.includes('No reviewer selected'),'英文顶栏空状态');
-        fixture.uiLocale='zh';broadcast(12);
+        fixture.uiLocale='zh';broadcast(13);
         check(document.documentElement.lang==='zh' && vendorLabels().includes('其他') && q('#primary-list').closest('section').querySelector('.section-label').textContent==='主力代理','跟随 Orca 中文设置');
         check(act('reset-reviewers').textContent.includes('重置') && q('#active-summary').textContent.includes('未选中代理'),'中文重置与空状态文案');
-        fixture.uiLocale='ja';broadcast(13);
+        fixture.uiLocale='ja';broadcast(14);
         check(document.documentElement.lang==='ja' && vendorLabels().includes('その他') && q('#primary-list').closest('section').querySelector('.section-label').textContent==='主要エージェント','支持 Orca 日语对齐');
         check(act('reset-reviewers').textContent.includes('リセット') && q('#active-summary').textContent.includes('未選択'),'日语重置与空状态文案');
         q('.agent-card [data-action="toggle-reviewer"][data-agent="antigravity"]').click();await tick();
-        fixture.config.reviewers=['antigravity'];fixture.revision=14;pending['cr.toggleReviewer'].ok(copy(fixture));await tick();
+        fixture.config.reviewers=['antigravity'];fixture.revision=15;pending['cr.toggleReviewer'].ok(copy(fixture));await tick();
         check(all('.reviewer-chip').length===1 && !act('reset-reviewers').disabled && !act('run-review').disabled,'重新添加代理恢复可用');
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }

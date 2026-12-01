@@ -21,6 +21,7 @@ import type {
   ReportFindingsSummary,
   ReviewerSelection,
   ReviewVerdict,
+  SessionCloseStatus,
   SupportedUiLocale
 } from './protocol'
 
@@ -595,6 +596,9 @@ type ListedOrcaAgent = {
   state?: string
   worktreeId?: string
   hostId?: string
+  terminalHandle?: string
+  handle?: string
+  paneKey?: string
   title?: string
   lastAssistantMessage?: string | null
   updatedAt?: number
@@ -1103,8 +1107,19 @@ export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
   if (activeItems.length === 0 && !activeFix) return run
   const cli = resolveOrcaCliBin()
   const enriched = structuredClone(run)
-  const needsDiscovery = enriched.launched.some(x => x.status === 'accepted' && x.stage !== 'reportReady' && !extractOrcaSessionArg(x.launchRef))
+  const needsDiscovery =
+    enriched.launched.some(x => x.status === 'accepted' && x.stage !== 'reportReady' && !extractOrcaSessionArg(x.launchRef)) ||
+    Boolean(activeFix && !extractOrcaSessionArg(activeFix.queue?.find(s => s.phase === 'fixing')?.launchRef || activeFix.launchRef))
   const discoveredAgents = needsDiscovery ? await listWorkspaceAgents(enriched) : []
+
+  const matchTerminalInDiscovered = (ref: string, agent: AgentId): ListedOrcaAgent | null => {
+    const clean = ref.trim()
+    const exact = discoveredAgents.find(
+      a => a && a.agent === agent && (a.terminalHandle === clean || a.handle === clean || (typeof a.paneKey === 'string' && a.paneKey.includes(clean)))
+    )
+    if (exact) return exact
+    return discoveredAgents.find(a => a && a.agent === agent && a.kind === 'terminal' && CR_SESSION_TITLE_RE.test(a.title || '')) ?? null
+  }
 
   const probeSession = async (sessionArg: string): Promise<{ state?: LiveAgentState; updatedAt?: number } | null> => {
     try {
@@ -1135,6 +1150,17 @@ export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
       if (item.status !== 'accepted' || item.stage === 'reportReady') return
       const sessionArg = extractOrcaSessionArg(item.launchRef)
       if (!sessionArg) {
+        if (typeof item.launchRef === 'string' && /^term_/.test(item.launchRef.trim())) {
+          const termMatch = matchTerminalInDiscovered(item.launchRef, item.agent)
+          if (termMatch) {
+            const state = normalizeLiveAgentState(termMatch.state)
+            if (state) item.liveState = state
+            if (typeof termMatch.updatedAt === 'number' && Number.isFinite(termMatch.updatedAt)) {
+              item.liveUpdatedAt = termMatch.updatedAt
+            }
+          }
+          return
+        }
         const match = findMatchingCrAgentSession(discoveredAgents, item, enriched)
         if (match?.orcaSessionId) {
           item.launchRef = 'orca_session_id:' + match.orcaSessionId
@@ -1155,8 +1181,25 @@ export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
     (async () => {
       if (!enriched.fixHandoff || enriched.fixHandoff.phase !== 'fixing') return
       const activeStep = enriched.fixHandoff.queue?.find(s => s.phase === 'fixing')
-      const sessionArg = extractOrcaSessionArg(activeStep?.launchRef || enriched.fixHandoff.launchRef)
-      if (!sessionArg) return
+      const ref = activeStep?.launchRef || enriched.fixHandoff.launchRef
+      const sessionArg = extractOrcaSessionArg(ref)
+      if (!sessionArg) {
+        if (typeof ref === 'string' && /^term_/.test(ref.trim())) {
+          const termMatch = matchTerminalInDiscovered(ref, activeStep?.agent || enriched.fixHandoff.fixer)
+          if (termMatch) {
+            const state = normalizeLiveAgentState(termMatch.state)
+            if (state) {
+              enriched.fixHandoff.liveState = state
+              if (activeStep) activeStep.liveState = state
+            }
+            if (typeof termMatch.updatedAt === 'number' && Number.isFinite(termMatch.updatedAt)) {
+              enriched.fixHandoff.liveUpdatedAt = termMatch.updatedAt
+              if (activeStep) activeStep.liveUpdatedAt = termMatch.updatedAt
+            }
+          }
+        }
+        return
+      }
       const res = await probeSession(sessionArg)
       if (res?.state) {
         enriched.fixHandoff.liveState = res.state
@@ -1730,10 +1773,18 @@ export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'a
   const launchRef = route === 'terminal' ? res?.terminal?.handle : res?.outcome?.handle
   const delivered = ['journaled', 'handed-to-terminal'].includes(res?.prompt?.outcome)
   const accepted = data?.ok === true && typeof launchRef === 'string' && !!launchRef && route === 'agent' && delivered
+  const outcomeKind = res?.outcome?.kind
+  const launchSurface: 'terminal' | 'chat' | undefined =
+    route === 'terminal' || outcomeKind === 'terminal' || (typeof launchRef === 'string' && /^term_/.test(launchRef))
+      ? 'terminal'
+      : outcomeKind === 'structured' || (typeof launchRef === 'string' && /^(?:structured-agent-session-|orca_session_id:)/.test(launchRef))
+        ? 'chat'
+        : undefined
   return {
     status: accepted ? 'accepted' : 'unknown',
-    stage: accepted ? 'promptDelivered' : !launchRef ? 'submitting' : res?.outcome?.kind === 'structured' ? 'sessionCreated' : 'terminalCreated',
+    stage: accepted ? 'promptDelivered' : !launchRef ? 'submitting' : outcomeKind === 'structured' ? 'sessionCreated' : 'terminalCreated',
     ...(typeof launchRef === 'string' ? { launchRef } : {}),
+    ...(launchSurface ? { launchSurface } : {}),
     operationId: res?.operationId || details.operationId, dispatchId: res?.dispatchId || details.dispatchId,
     recovery: details.recoveryCommand || (accepted ? undefined : 'Inspect the original workspace, run record, and report. Do not re-dispatch.'),
     ...(accepted ? {} : { error: data?.error?.message || 'Prompt delivery was not confirmed' })
@@ -1758,6 +1809,595 @@ export function isRunActive(run: Run | null): boolean {
   return run.launched.some(
     x => x.stage === 'sessionRequired' || x.status === 'pending' || x.status === 'unknown' || (x.status === 'accepted' && x.stage !== 'reportReady')
   )
+}
+
+const HISTORY_MAX_ENTRIES = 50
+const SUMMARY_MAX_HIGHLIGHTS_PER_REPORT = 8
+const SUMMARY_MAX_HIGHLIGHTS_PER_FIX = 6
+const SUMMARY_LINE_MAX_CHARS = 160
+
+function atomicWriteFile(filePath: string, content: string): void {
+  const dir = path.dirname(filePath)
+  if (fs.realpathSync(dir) !== dir) throw Error('Target directory contains a symlink or is invalid')
+  const tmp = `${filePath}.${randomUUID()}`
+  fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 })
+  fs.renameSync(tmp, filePath)
+}
+
+function truncateInline(text: string, maxLen = SUMMARY_LINE_MAX_CHARS): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxLen) return clean
+  return clean.slice(0, Math.max(1, maxLen - 1)).trimEnd() + '…'
+}
+
+function extractConciseReportHighlights(markdown: string, maxItems = SUMMARY_MAX_HIGHLIGHTS_PER_REPORT): string[] {
+  const stripped = markdown.replace(/^<!--\s*reviewdock-(?:fix-)?summary[\s\S]*?-->\s*/i, '')
+  const lines = stripped.split(/\r?\n/)
+  const priority: string[] = []
+  const fallback: string[] = []
+  const seen = new Set<string>()
+  let inFence = false
+
+  const severityOrFindingRe = /\b(high|medium|low|critical|blocker|p0|p1|p2|bug|defect|regression|fix|fixed|changed|tests?|verified)\b|高危|中危|低危|严重|阻塞|缺陷|问题|修复|改动|验证|测试/i
+  const filePathRe = /(?:^|[\s(`])[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|rb|c|cc|cpp|h|hpp|cs|php|html|css|scss|json|yaml|yml|toml|sql|sh|md)(?::\d+)?/i
+
+  const pushUnique = (bucket: string[], raw: string) => {
+    const cleaned = truncateInline(
+      raw
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[-*+]\s+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/^\[[ xX]\]\s+/, '')
+    )
+    if (!cleaned || cleaned.length < 4) return
+    if (/^[-|:=\s]+$/.test(cleaned)) return
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    bucket.push(cleaned)
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence || !trimmed || /^---+$/.test(trimmed) || /^\|?[\s:-]+\|/.test(trimmed)) continue
+    const isBulletOrHeading = /^(?:#{2,4}\s+|[-*+]\s+|\d+[.)]\s+)/.test(trimmed)
+    if (isBulletOrHeading && (severityOrFindingRe.test(trimmed) || filePathRe.test(trimmed))) {
+      pushUnique(priority, trimmed)
+      if (priority.length >= maxItems) break
+    } else if (!trimmed.startsWith('#') && !trimmed.startsWith('|') && fallback.length < 3) {
+      pushUnique(fallback, trimmed)
+    }
+  }
+  return (priority.length > 0 ? priority : fallback).slice(0, maxItems)
+}
+
+function computeRunSummaryVerdict(run: Run): {
+  verdict: 'PASS' | 'PASS_WITH_NOTES' | 'BLOCKED' | 'STOPPED' | 'INCOMPLETE'
+  high: number
+  medium: number
+  low: number
+  info: number
+  blocking: number
+  total: number
+} {
+  let high = 0
+  let medium = 0
+  let low = 0
+  let info = 0
+  let anyBlocked = false
+  for (const item of run.launched) {
+    const f = item.findings
+    if (!f) continue
+    if (f.verdict === 'blocked') anyBlocked = true
+    if (f.parsed) {
+      high += f.high
+      medium += f.medium
+      low += f.low
+      info += f.info
+    }
+  }
+  const blocking = high + medium
+  const total = high + medium + low + info
+  let verdict: 'PASS' | 'PASS_WITH_NOTES' | 'BLOCKED' | 'STOPPED' | 'INCOMPLETE'
+  if (run.stopRequestedAt && !run.reportsComplete) {
+    verdict = 'STOPPED'
+  } else if (!run.reportsComplete || run.failed.length > 0) {
+    verdict = 'INCOMPLETE'
+  } else if (anyBlocked || blocking > 0) {
+    verdict = 'BLOCKED'
+  } else if (low > 0) {
+    verdict = roundGate(run, run.round, 0, low, true) === 'passWithNotes' ? 'PASS_WITH_NOTES' : 'BLOCKED'
+  } else if (info > 0) {
+    verdict = 'PASS_WITH_NOTES'
+  } else {
+    verdict = 'PASS'
+  }
+  return { verdict, high, medium, low, info, blocking, total }
+}
+
+function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
+  let closed = 0
+  let totalOwned = 0
+  const inspect = (entry: { agent: AgentId; launchRef?: string; dispatchId?: string; sessionCloseStatus?: SessionCloseStatus }) => {
+    if (entry.agent === 'devin') return
+    if (!entry.launchRef && !entry.dispatchId) return
+    totalOwned++
+    if (entry.sessionCloseStatus === 'closed' || entry.sessionCloseStatus === 'alreadyClosed') closed++
+  }
+  for (const item of run.launched) inspect(item)
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    for (const step of run.fixHandoff.queue) inspect(step)
+  }
+  return { closed, totalOwned }
+}
+
+function formatCloseStatusLabel(status: SessionCloseStatus | undefined, agent: AgentId, isZh: boolean): string {
+  if (agent === 'devin') return isZh ? '无常驻对话 (CLI)' : 'Headless CLI'
+  if (status === 'closed') return isZh ? '已自动关闭' : 'Closed'
+  if (status === 'alreadyClosed') return isZh ? '已关闭' : 'Already closed'
+  if (status === 'unsupportedChatSurface') return isZh ? 'Chat 标签 (需手动关)' : 'Chat tab (manual)'
+  if (status === 'failed') return isZh ? '关闭失败' : 'Close failed'
+  return isZh ? '保持打开' : 'Open'
+}
+
+export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 'en'): string {
+  const isZh = uiLocale === 'zh' || uiLocale === 'zh-Hant'
+  const stats = computeRunSummaryVerdict(run)
+  const sessions = countClosedSessions(run)
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const modeLabel = run.fixedBy
+    ? (isZh ? '交叉复审' : 'Peer cross-review')
+    : run.allowDirectFixAndReReview
+      ? (originLineup.length > 1
+        ? (isZh ? '只读评审 → 各自串行自修 → 交叉复审' : 'Read-only audit → Sequential self-fix → Cross-review')
+        : (isZh ? '单代理直接修复并自检' : 'Single-agent direct fix & self-check'))
+      : (isZh ? '严格只读评审' : 'Read-only audit')
+
+  const headerJson = JSON.stringify({
+    runId: run.runId,
+    round: run.round,
+    maxRounds: run.maxRounds,
+    verdict: stats.verdict,
+    high: stats.high,
+    medium: stats.medium,
+    low: stats.low,
+    info: stats.info,
+    sessionsClosed: sessions.closed
+  })
+
+  const lines: string[] = [
+    `<!-- reviewdock-run-summary ${headerJson} -->`,
+    isZh
+      ? `# 代码评审纪要 · ${run.project}（第 ${run.round} / ${run.maxRounds} 轮）`
+      : `# Code Review Summary · ${run.project} (Round ${run.round} / ${run.maxRounds})`,
+    '',
+    isZh ? '## 概要' : '## Overview',
+    '',
+    isZh ? '| 项目 | 内容 |' : '| Field | Value |',
+    '| --- | --- |',
+    `| ${isZh ? '结论' : 'Verdict'} | **${stats.verdict}** (${stats.high}H / ${stats.medium}M / ${stats.low}L / ${stats.info}I) |`,
+    `| ${isZh ? '分支 / 工作区' : 'Branch / Workspace'} | \`${run.branch || '(detached)'}\` · \`${run.workspacePath}\` |`,
+    `| ${isZh ? '模式' : 'Mode'} | ${modeLabel} |`,
+    `| ${isZh ? '轮次 / 运行 ID' : 'Round / Run ID'} | ${run.round} / ${run.maxRounds} · \`${run.runId}\` |`,
+    `| ${isZh ? '代理核算' : 'Lineup'} | expected: \`${run.expected.join(', ')}\` · actual: \`${run.actual.join(', ') || '-'}\`${run.failed.length ? ` · failed: \`${run.failed.join(', ')}\`` : ''} |`,
+    `| ${isZh ? '对话清理' : 'Session Cleanup'} | ${sessions.totalOwned > 0 ? `${sessions.closed} / ${sessions.totalOwned}` : (isZh ? '无需关闭' : 'None needed')} |`
+  ]
+  if (run.focus) {
+    lines.push(`| ${isZh ? '补充重点' : 'Focus'} | ${truncateInline(run.focus, 200)} |`)
+  }
+  if (run.stopRequestedAt) {
+    lines.push(`| ${isZh ? '手动停止' : 'Stopped'} | ${new Date(run.stopRequestedAt).toISOString()} |`)
+  }
+
+  lines.push(
+    '',
+    isZh ? '## 各代理评审结果' : '## Reviewer Results',
+    '',
+    isZh
+      ? '| 代理 | 模型 / 强度 | 结论 | H / M / L / I | 对话状态 | 详细报告 |'
+      : '| Reviewer | Model / Effort | Verdict | H / M / L / I | Session | Full Report |',
+    '| --- | --- | --- | --- | --- | --- |'
+  )
+  for (const item of run.launched) {
+    const modelStr = [item.effective.model || item.requested.model || 'default', item.effective.effort || item.requested.effort].filter(Boolean).join(' · ')
+    const f = item.findings
+    const verdictStr = item.stage === 'reportReady' ? (f?.verdict?.toUpperCase() || 'REPORT') : item.status.toUpperCase()
+    const countsStr = f?.parsed ? `${f.high} / ${f.medium} / ${f.low} / ${f.info}` : '-'
+    const closeStr = formatCloseStatusLabel(item.sessionCloseStatus, item.agent, isZh)
+    const relReport = path.basename(item.reportPath)
+    lines.push(`| \`${item.agent}\` | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
+  }
+
+  lines.push('', isZh ? '## 关键缺陷与结论摘录' : '## Key Findings Digest', '')
+  for (const item of run.launched) {
+    const raw = item.stage === 'reportReady' ? readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) : ''
+    const highlights = raw ? extractConciseReportHighlights(raw, SUMMARY_MAX_HIGHLIGHTS_PER_REPORT) : []
+    lines.push(`### ${item.agent}`)
+    if (highlights.length > 0) {
+      for (const h of highlights) lines.push(`- ${h}`)
+    } else if (item.error) {
+      lines.push(`- ${isZh ? '失败/备注' : 'Note'}: ${truncateInline(item.error, 200)}`)
+    } else if (item.stage === 'reportReady') {
+      lines.push(isZh ? '- 无阻塞问题（详见完整报告）。' : '- No blocking issues noted (see full report).')
+    } else {
+      lines.push(isZh ? '- 报告未落盘。' : '- Report not available.')
+    }
+    lines.push('')
+  }
+
+  if (run.fixHandoff) {
+    const steps: CrFixStep[] = Array.isArray(run.fixHandoff.queue) && run.fixHandoff.queue.length > 0
+      ? run.fixHandoff.queue
+      : [{
+          agent: run.fixHandoff.fixer,
+          phase: run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' ? 'fixed' : run.fixHandoff.phase === 'failed' ? 'failed' : run.fixHandoff.phase === 'stopped' ? 'stopped' : 'fixing',
+          reportPath: run.fixHandoff.reportPath,
+          filesChanged: run.fixHandoff.filesChanged,
+          testsPassed: run.fixHandoff.testsPassed,
+          error: run.fixHandoff.error
+        }]
+    lines.push(isZh ? '## 自修记录与复审衔接' : '## Self-Fix & Cross-Review Handoff', '')
+    for (const step of steps) {
+      const relFix = path.basename(step.reportPath)
+      const metaParts = [
+        `status=${step.phase}`,
+        step.filesChanged !== undefined ? `files=${step.filesChanged}` : '',
+        step.testsPassed !== undefined ? `tests=${step.testsPassed ? 'pass' : 'fail'}` : '',
+        `${isZh ? '对话' : 'session'}=${formatCloseStatusLabel(step.sessionCloseStatus, step.agent, isZh)}`
+      ].filter(Boolean).join(' · ')
+      lines.push(`### ${step.agent} (${metaParts}) · [\`${relFix}\`](./${relFix})`)
+      const rawFix = readTextPrefix(step.reportPath, MAX_REPORT_PARSE_BYTES)
+      const fixHighlights = rawFix ? extractConciseReportHighlights(rawFix, SUMMARY_MAX_HIGHLIGHTS_PER_FIX) : []
+      if (fixHighlights.length > 0) {
+        for (const h of fixHighlights) lines.push(`- ${h}`)
+      } else if (step.error) {
+        lines.push(`- ${truncateInline(step.error, 200)}`)
+      } else {
+        lines.push(isZh ? '- 暂无修复摘录。' : '- No fix summary recorded yet.')
+      }
+      lines.push('')
+    }
+    if (run.fixHandoff.nextRunId) {
+      lines.push(
+        isZh
+          ? `- **下一轮交叉复审**：[\`${run.fixHandoff.nextRunId}\`](../${run.fixHandoff.nextRunId}/review-summary.md)`
+          : `- **Next Cross-Review Round**: [\`${run.fixHandoff.nextRunId}\`](../${run.fixHandoff.nextRunId}/review-summary.md)`,
+        ''
+      )
+    }
+  }
+
+  lines.push(isZh ? '## 归档索引' : '## Artifacts', '')
+  lines.push(`- ${isZh ? '运行元数据' : 'Run metadata'}: [\`run-meta.json\`](./run-meta.json)`)
+  lines.push(`- ${isZh ? '项目评审历史' : 'Project review history'}: [\`HISTORY.md\`](../HISTORY.md)`)
+  lines.push('')
+  return lines.join('\n')
+}
+
+function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): string {
+  const isZh = uiLocale === 'zh' || uiLocale === 'zh-Hant'
+  const stats = computeRunSummaryVerdict(run)
+  const sessions = countClosedSessions(run)
+  const iso = new Date(run.completedAt || run.startedAt || Date.now()).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const startMarker = `<!-- reviewdock-run:${run.runId} -->`
+  const endMarker = `<!-- /reviewdock-run:${run.runId} -->`
+
+  const topHighlights: string[] = []
+  for (const item of run.launched) {
+    if (topHighlights.length >= 4) break
+    if (item.stage !== 'reportReady') continue
+    const hs = extractConciseReportHighlights(readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES), 2)
+    for (const h of hs) {
+      topHighlights.push(`\`${item.agent}\`: ${h}`)
+      if (topHighlights.length >= 4) break
+    }
+  }
+
+  const lines: string[] = [
+    startMarker,
+    `## ${iso} · ${isZh ? `第 ${run.round}/${run.maxRounds} 轮` : `Round ${run.round}/${run.maxRounds}`} · ${stats.verdict} (${stats.high}H / ${stats.medium}M / ${stats.low}L)`,
+    `- **${isZh ? '分支' : 'Branch'}**: \`${run.branch || '(detached)'}\` · **${isZh ? '代理' : 'Reviewers'}**: \`${run.expected.join(', ')}\` · **${isZh ? '对话关闭' : 'Closed'}**: ${sessions.closed}/${sessions.totalOwned} · [${isZh ? '完整纪要' : 'Summary'}](./${run.runId}/review-summary.md)`
+  ]
+  if (run.focus) {
+    lines.push(`- **${isZh ? '重点' : 'Focus'}**: ${truncateInline(run.focus, 140)}`)
+  }
+  for (const h of topHighlights) {
+    lines.push(`- ${h}`)
+  }
+  if (run.fixHandoff?.queue?.length) {
+    const fixSummary = run.fixHandoff.queue
+      .map(s => `${s.agent}:${s.phase}${s.filesChanged !== undefined ? `(${s.filesChanged}f)` : ''}`)
+      .join(', ')
+    lines.push(`- **${isZh ? '自修' : 'Self-fix'}**: ${fixSummary}${run.fixHandoff.nextRunId ? ` → \`${run.fixHandoff.nextRunId}\`` : ''}`)
+  }
+  lines.push(endMarker)
+  return lines.join('\n')
+}
+
+function upsertProjectHistoryMarkdown(bucketDir: string, run: Run, uiLocale: SupportedUiLocale): string {
+  const historyPath = path.join(bucketDir, 'HISTORY.md')
+  const isZh = uiLocale === 'zh' || uiLocale === 'zh-Hant'
+  const header = isZh
+    ? `# ReviewDock 评审记录 · ${run.project}\n\n> 审阅完成后自动汇总各轮关键发现、修复结果与报告索引；审阅对话关闭后仍可在此完整回溯上下文。\n\n`
+    : `# ReviewDock History · ${run.project}\n\n> Concise rolling ledger of review rounds, key findings, self-fix outcomes, and report links so closing review tabs never loses context.\n\n`
+
+  const newEntry = buildHistoryEntryMarkdown(run, uiLocale)
+  const existingBlocks: Array<{ runId: string; text: string }> = []
+  try {
+    const info = fs.lstatSync(historyPath, { throwIfNoEntry: false })
+    if (info?.isFile()) {
+      const existing = fs.readFileSync(historyPath, 'utf8')
+      const re = /<!-- reviewdock-run:([^\s>]+) -->[\s\S]*?<!-- \/reviewdock-run:\1 -->/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(existing)) !== null) {
+        if (m[1] !== run.runId) existingBlocks.push({ runId: m[1], text: m[0] })
+      }
+    }
+  } catch {
+    // Recreate cleanly if unreadable
+  }
+
+  const combined = [newEntry, ...existingBlocks.map(b => b.text)].slice(0, HISTORY_MAX_ENTRIES)
+  atomicWriteFile(historyPath, header + combined.join('\n\n') + '\n')
+  return historyPath
+}
+
+export function writeRunSummaryArtifacts(run: Run, uiLocale: SupportedUiLocale = 'en'): {
+  summaryDocPath: string
+  historyDocPath: string
+  updatedAt: number
+} {
+  const reportDir = assertReportDirInsideRoot(run.reportDir)
+  const bucketDir = path.dirname(reportDir)
+  assertReportDirInsideRoot(bucketDir)
+  const markdown = buildRunSummaryMarkdown(run, uiLocale)
+  const summaryDocPath = path.join(reportDir, 'review-summary.md')
+  atomicWriteFile(summaryDocPath, markdown)
+  const latestSummaryPath = path.join(bucketDir, 'LATEST-SUMMARY.md')
+  atomicWriteFile(latestSummaryPath, markdown)
+  const historyDocPath = upsertProjectHistoryMarkdown(bucketDir, run, uiLocale)
+  return { summaryDocPath, historyDocPath, updatedAt: Date.now() }
+}
+
+function isClosableSessionEntry(entry: {
+  agent: AgentId
+  launchRef?: string
+  dispatchId?: string
+  sessionClosedAt?: number
+  sessionCloseStatus?: SessionCloseStatus
+}): boolean {
+  if (entry.agent === 'devin') return false
+  if (entry.sessionClosedAt || entry.sessionCloseStatus) return false
+  return Boolean(
+    (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) ||
+    (typeof entry.launchRef === 'string' && entry.launchRef.trim())
+  )
+}
+
+async function closeManagedSession(
+  entry: { agent: AgentId; launchRef?: string; dispatchId?: string },
+  cwd: string,
+  invoke: Execute
+): Promise<{ status: SessionCloseStatus; error?: string }> {
+  const cli = resolveOrcaCliBin()
+  if (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) {
+    const cleanDispatch = entry.dispatchId.trim().replace(/^dispatch:/, '')
+    if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
+      try {
+        const { stdout, stderr } = await invoke(
+          cli,
+          ['orchestration', 'worker-release', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
+          cwd
+        )
+        const text = (stdout || stderr || '').trim()
+        if (/already_released/i.test(text)) return { status: 'alreadyClosed' }
+        try {
+          const parsed = JSON.parse(text) as { ok?: boolean; error?: { message?: string } }
+          if (parsed && parsed.ok === false) {
+            const msg = parsed.error?.message || 'worker-release rejected'
+            if (/already|not found|unknown/i.test(msg)) return { status: 'alreadyClosed' }
+            return { status: 'failed', error: msg.slice(0, 300) }
+          }
+        } catch {
+          // Non-JSON exit 0 counts as closed
+        }
+        return { status: 'closed' }
+      } catch (err) {
+        const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+        if (/already_released|already closed|not found/i.test(msg)) return { status: 'alreadyClosed' }
+        return { status: 'failed', error: msg }
+      }
+    }
+  }
+
+  const ref = typeof entry.launchRef === 'string' ? entry.launchRef.trim() : ''
+  if (/^term_[a-zA-Z0-9._-]+$/.test(ref)) {
+    try {
+      const { stdout, stderr } = await invoke(
+        cli,
+        ['terminal', 'close', '--environment', 'local', '--terminal', ref, '--tab', '--json'],
+        cwd
+      )
+      const text = (stdout || stderr || '').trim()
+      try {
+        const parsed = JSON.parse(text) as { ok?: boolean; error?: { code?: string; message?: string } }
+        if (parsed && parsed.ok === false) {
+          const msg = `${parsed.error?.code || ''} ${parsed.error?.message || ''}`.trim()
+          if (/not_found|not found|already|closed|unknown/i.test(msg)) return { status: 'alreadyClosed' }
+          return { status: 'failed', error: msg.slice(0, 300) }
+        }
+      } catch {
+        // Non-JSON exit 0 counts as closed
+      }
+      return { status: 'closed' }
+    } catch (err) {
+      const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+      if (/not_found|not found|already|closed|unknown/i.test(msg)) return { status: 'alreadyClosed' }
+      return { status: 'failed', error: msg }
+    }
+  }
+
+  if (/^(?:structured-agent-session-|orca_session_id:)/.test(ref)) {
+    return { status: 'unsupportedChatSurface' }
+  }
+  return { status: 'failed', error: 'No closable Orca handle recorded for this session' }
+}
+
+function latestEvidenceTimestamp(run: Run): number {
+  let maxTs = 0
+  for (const item of run.launched) {
+    if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') {
+      maxTs = Math.max(maxTs, item.reportMtimeMs || 0, item.completedAt || 0)
+    }
+  }
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    for (const step of run.fixHandoff.queue) {
+      if (step.phase === 'fixed' || step.phase === 'failed' || step.phase === 'stopped') {
+        maxTs = Math.max(maxTs, step.completedAt || 0)
+      }
+    }
+  } else if (run.fixHandoff?.completedAt) {
+    maxTs = Math.max(maxTs, run.fixHandoff.completedAt)
+  }
+  return maxTs
+}
+
+function auditRoundSettledForFinalization(run: Run): boolean {
+  if (!run.dispatchSettled) return false
+  if (run.reportsComplete) return true
+  const allTerminal = run.launched.every(
+    x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled'
+  )
+  return allTerminal && run.launched.length > 0
+}
+
+export function needsPostReviewFinalization(run: Run | null): boolean {
+  if (!run || run.clientRequestId.startsWith('external-') || !run.dispatchSettled) return false
+  const auditSettled = auditRoundSettledForFinalization(run)
+  const hasStopReadyReport = Boolean(run.stopRequestedAt && run.launched.some(x => x.stage === 'reportReady'))
+  const hasSettledFixStep = Boolean(
+    run.fixHandoff?.queue?.some(s => s.phase === 'fixed' || s.phase === 'failed') ||
+    (run.fixHandoff && !run.fixHandoff.queue?.length && (run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' || run.fixHandoff.phase === 'failed'))
+  )
+  if (!auditSettled && !hasStopReadyReport && !hasSettledFixStep) return false
+
+  const evidenceTs = latestEvidenceTimestamp(run)
+  if (!run.summaryDocPath || (evidenceTs > 0 && evidenceTs > (run.summaryUpdatedAt || 0))) {
+    return true
+  }
+
+  if (run.autoCloseCompletedSessions !== false) {
+    for (const item of run.launched) {
+      const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
+      if (itemDone && (auditSettled || (run.stopRequestedAt && item.stage === 'reportReady')) && isClosableSessionEntry(item)) {
+        return true
+      }
+    }
+    if (Array.isArray(run.fixHandoff?.queue)) {
+      for (const step of run.fixHandoff.queue) {
+        if ((step.phase === 'fixed' || step.phase === 'failed') && isClosableSessionEntry(step)) {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+export async function finalizeRunLifecycle(options: {
+  run: Run | null
+  uiLocale?: SupportedUiLocale
+  execute?: Execute
+  notify?: (run: Run) => void
+}): Promise<Run | null> {
+  const { run } = options
+  if (!run || run.clientRequestId.startsWith('external-')) return run
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const invoke = options.execute ?? execute
+  const current = getRunStatus(run.clientRequestId)
+  if (!current || !needsPostReviewFinalization(current)) return current
+
+  const reportDir = assertReportDirInsideRoot(current.reportDir)
+  const lock = path.join(reportDir, '.finalize.lock')
+  let fd: number
+  try {
+    fd = fs.openSync(lock, 'wx', 0o600)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return current
+    throw err
+  }
+
+  try {
+    const fresh = getRunStatus(current.clientRequestId) ?? current
+    if (!needsPostReviewFinalization(fresh)) return fresh
+
+    // Step 1: Always persist concise review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing any tab!
+    const docs = writeRunSummaryArtifacts(fresh, uiLocale)
+    fresh.summaryDocPath = docs.summaryDocPath
+    fresh.historyDocPath = docs.historyDocPath
+    fresh.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(fresh))
+
+    // Step 2: Close completed owned review/fix sessions once reports & summary docs are durably saved on disk.
+    let closedAnything = false
+    if (fresh.autoCloseCompletedSessions !== false) {
+      const auditSettled = auditRoundSettledForFinalization(fresh)
+      const tasks: Promise<void>[] = []
+
+      for (const item of fresh.launched) {
+        const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
+        if (itemDone && (auditSettled || (fresh.stopRequestedAt && item.stage === 'reportReady')) && isClosableSessionEntry(item)) {
+          tasks.push(
+            closeManagedSession(item, fresh.workspacePath, invoke).then((res) => {
+              item.sessionCloseStatus = res.status
+              item.sessionClosedAt = Date.now()
+              if (res.error) item.sessionCloseError = res.error
+              closedAnything = true
+            })
+          )
+        }
+      }
+
+      if (Array.isArray(fresh.fixHandoff?.queue)) {
+        for (const step of fresh.fixHandoff.queue) {
+          if ((step.phase === 'fixed' || step.phase === 'failed') && isClosableSessionEntry(step)) {
+            tasks.push(
+              closeManagedSession(step, fresh.workspacePath, invoke).then((res) => {
+                step.sessionCloseStatus = res.status
+                step.sessionClosedAt = Date.now()
+                if (res.error) step.sessionCloseError = res.error
+                closedAnything = true
+              })
+            )
+          }
+        }
+      }
+
+      if (tasks.length > 0) {
+        await Promise.all(tasks)
+      }
+    }
+
+    const counts = countClosedSessions(fresh)
+    fresh.sessionsClosedCount = counts.closed
+    if (closedAnything && counts.closed > 0) {
+      fresh.sessionsClosedAt = Date.now()
+      const refreshedDocs = writeRunSummaryArtifacts(fresh, uiLocale)
+      fresh.summaryDocPath = refreshedDocs.summaryDocPath
+      fresh.historyDocPath = refreshedDocs.historyDocPath
+      fresh.summaryUpdatedAt = Math.max(refreshedDocs.updatedAt, latestEvidenceTimestamp(fresh))
+    }
+
+    saveRun(fresh)
+    options.notify?.(structuredClone(fresh))
+    return fresh
+  } finally {
+    fs.closeSync(fd)
+    try { fs.unlinkSync(lock) } catch { /* ignore */ }
+  }
 }
 
 function itemNeedsSelfFix(item: AgentResult, run: Run): boolean {
@@ -1808,6 +2448,7 @@ async function dispatchFixHandoff(
     : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', step.agent]
   if (settings.model) args.push('--model', settings.model)
   if (settings.effort) args.push('--effort', settings.effort)
+  if (!devin && run.autoCloseCompletedSessions !== false) args.push('--surface', 'terminal')
   const promptTitle = `[CR Fix R${run.round}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
   if (devin) args.push('--prompt-file', specPath)
   else args.push('--prompt', `${promptTitle} — Read and execute the self-fix handoff spec file at ${specPath}`, '--json')
@@ -1842,6 +2483,7 @@ async function dispatchFixHandoff(
     if (receipt.status === 'accepted') {
       return {
         ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
+        ...(receipt.launchSurface ? { launchSurface: receipt.launchSurface } : {}),
         ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
         ...(receipt.operationId ? { operationId: receipt.operationId } : {})
       }
@@ -1850,6 +2492,7 @@ async function dispatchFixHandoff(
       phase: 'failed',
       completedAt: Date.now(),
       ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
+      ...(receipt.launchSurface ? { launchSurface: receipt.launchSurface } : {}),
       ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
       ...(receipt.operationId ? { operationId: receipt.operationId } : {}),
       error: receipt.error || 'Fix handoff delivery was not confirmed'
@@ -1869,6 +2512,7 @@ async function dispatchFixHandoff(
   const parsedFix = parseFixSummaryMarkdown(stdout)
   return {
     phase: parsedFix.status === 'blocked' ? 'failed' : 'fixed',
+    launchSurface: 'cli',
     completedAt: Date.now(),
     ...(parsedFix.filesChanged !== undefined ? { filesChanged: parsedFix.filesChanged } : {}),
     ...(parsedFix.testsPassed !== undefined ? { testsPassed: parsedFix.testsPassed } : {}),
@@ -1958,7 +2602,7 @@ export async function advanceAutoFixLoop(options: {
   if (!run || !run.allowDirectFixAndReReview || run.clientRequestId.startsWith('external-')) return run
   const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
   const invoke = options.execute ?? execute
-  const current = getRunStatus(run.clientRequestId)
+  const current = (await finalizeRunLifecycle({ run, uiLocale, execute: invoke, notify: options.notify })) ?? getRunStatus(run.clientRequestId)
   if (!current || current.stopRequestedAt) return current
 
   // Transition 1: Multi-agent audit settled -> build per-reviewer self-fix queue & launch step 0
@@ -2059,7 +2703,8 @@ export async function advanceAutoFixLoop(options: {
         reviewPolicy: {
           maxRounds: current.maxRounds,
           allowPassAtMaxRoundsWithoutMediumOrHigh: current.allowPassAtMaxRoundsWithoutMediumOrHigh,
-          allowDirectFixAndReReview: true
+          allowDirectFixAndReReview: true,
+          autoCloseCompletedSessions: current.autoCloseCompletedSessions ?? config.reviewPolicy.autoCloseCompletedSessions
         }
       },
       catalog,
@@ -2088,6 +2733,10 @@ export async function advanceAutoFixLoop(options: {
     current.fixHandoff.nextRunId = nextRun.runId
     current.fixHandoff.nextClientRequestId = nextRun.clientRequestId
     current.completedAt = current.fixHandoff.completedAt ?? Date.now()
+    const finalDocs = writeRunSummaryArtifacts(current, uiLocale)
+    current.summaryDocPath = finalDocs.summaryDocPath
+    current.historyDocPath = finalDocs.historyDocPath
+    current.summaryUpdatedAt = Math.max(finalDocs.updatedAt, latestEvidenceTimestamp(current))
     saveRun(current)
     options.notify?.(structuredClone(nextRun))
     return nextRun
@@ -2102,6 +2751,7 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   const args = devin ? ['-p', '--permission-mode', 'auto'] : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', item.agent]
   if (settings.model) args.push('--model', settings.model)
   if (settings.effort) args.push('--effort', settings.effort)
+  if (!devin && run.autoCloseCompletedSessions !== false) args.push('--surface', 'terminal')
   const roundTag = run.round > 1 ? ` R${run.round}` : ''
   const promptTitle = `[CR${roundTag}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
@@ -2144,6 +2794,7 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   return {
     status: 'accepted' as const,
     stage: 'reportReady' as const,
+    launchSurface: 'cli' as const,
     exitCode: 0,
     completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
     reportMtimeMs: stat ? Math.floor(stat.mtimeMs) : undefined,

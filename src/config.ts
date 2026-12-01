@@ -76,7 +76,8 @@ export function createDefaultConfig(): CrConfig {
     reviewPolicy: {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
-      allowDirectFixAndReReview: false
+      allowDirectFixAndReReview: false,
+      autoCloseCompletedSessions: true
     },
     agents: {
       codex: { model: 'gpt-6.2-astra', effort: 'high' },
@@ -208,7 +209,8 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
     return {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
-      allowDirectFixAndReReview: false
+      allowDirectFixAndReReview: false,
+      autoCloseCompletedSessions: true
     }
   }
   const rec = raw as Record<string, unknown>
@@ -224,10 +226,15 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
     typeof rec.allowDirectFixAndReReview === 'boolean'
       ? rec.allowDirectFixAndReReview
       : false
+  const autoCloseCompletedSessions =
+    typeof rec.autoCloseCompletedSessions === 'boolean'
+      ? rec.autoCloseCompletedSessions
+      : true
   return {
     maxRounds: clamped,
     allowPassAtMaxRoundsWithoutMediumOrHigh: allowPass,
-    allowDirectFixAndReReview: allowDirectFix
+    allowDirectFixAndReReview: allowDirectFix,
+    autoCloseCompletedSessions
   }
 }
 

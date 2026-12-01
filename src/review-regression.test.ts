@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { advanceAutoFixLoop, clearWorkspaceRun, getRunStatus, latestWorkspaceRun, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
 
@@ -137,7 +137,7 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
     if (bin === 'devin') assert.deepEqual(args, ['-p', '--permission-mode', 'auto', '--model', 'swe-high-lightning', '--prompt-file', path.join(run.reportDir, 'spec-devin.md')])
     else {
       const agent = args[args.indexOf('--agent') + 1]
-      assert.deepEqual(args, ['agent', 'launch', '--environment', 'local', '--worktree', 'folder:fixture', '--agent', agent, ...argsByAgent[agent], '--prompt', '[CR] 中文项目 — Read and execute the read-only review spec file at ' + path.join(run.reportDir, 'spec-' + agent + '.md'), '--json'])
+      assert.deepEqual(args, ['agent', 'launch', '--environment', 'local', '--worktree', 'folder:fixture', '--agent', agent, ...argsByAgent[agent], '--surface', 'terminal', '--prompt', '[CR] 中文项目 — Read and execute the read-only review spec file at ' + path.join(run.reportDir, 'spec-' + agent + '.md'), '--json'])
     }
   }
   release(); await tick()
@@ -789,11 +789,16 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   multiCfg.reviewPolicy.maxRounds = 3
   multiCfg.reviewPolicy.allowDirectFixAndReReview = true
   const launchedCalls: { bin: string; args: string[] }[] = []
+  const agentLaunches = () => launchedCalls.filter(c => c.args[0] === 'agent' && c.args[1] === 'launch')
+  const closeCalls = () => launchedCalls.filter(c => (c.args[0] === 'terminal' && c.args[1] === 'close') || (c.args[0] === 'orchestration' && c.args[1] === 'worker-release'))
   let sessionSeq = 0
   const execMock = async (bin: string, args: string[]) => {
     launchedCalls.push({ bin, args })
-    if (args[0] === 'orchestration' && args[1] === 'send') {
-      return { stdout: JSON.stringify({ ok: true, result: { delivered: true } }), stderr: '' }
+    if (args[0] === 'orchestration' && (args[1] === 'send' || args[1] === 'worker-release')) {
+      return { stdout: JSON.stringify({ ok: true, result: { delivered: true, released: true } }), stderr: '' }
+    }
+    if (args[0] === 'terminal' && args[1] === 'close') {
+      return { stdout: JSON.stringify({ ok: true, result: { closed: true } }), stderr: '' }
     }
     const id = `orca_session_id:loop-${++sessionSeq}`
     return {
@@ -823,21 +828,22 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   const r1AgSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-antigravity.md'), 'utf8')
   assert.ok(r1CodexSpec.includes('Do not modify project files') && r1CodexSpec.includes('fix its own findings sequentially'))
   assert.ok(r1AgSpec.includes('Do not modify project files'))
-  assert.equal(launchedCalls.length, 2)
+  assert.equal(agentLaunches().length, 2)
 
   // Both Codex AND Antigravity find blocking defects -> queue = ['codex', 'antigravity']
   fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":2,"medium":1,"low":0,"info":0} -->\n')
   fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":1,"info":0} -->\n')
 
-  // Step 0: Advance loop -> builds queue ['codex', 'antigravity'] and launches codex FIRST to fix ONLY codex's own findings
+  // Step 0: Advance loop -> persists summary doc, closes Round 1 audit sessions, builds queue ['codex', 'antigravity'], and launches codex FIRST
   const fixing0 = (await advanceAutoFixLoop({ run: r1, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
   assert.equal(fixing0.fixHandoff?.phase, 'fixing')
   assert.equal(fixing0.fixHandoff?.fixer, 'codex')
   assert.deepEqual(fixing0.fixHandoff?.queue?.map(s => [s.agent, s.phase]), [['codex', 'fixing'], ['antigravity', 'queued']])
   assert.deepEqual(fixing0.fixHandoff?.reReviewers, ['codex', 'antigravity'])
   assert.equal(fixing0.fixHandoff?.launchRef, 'orca_session_id:loop-3')
-  assert.equal(launchedCalls.length, 3)
-  assert.ok(launchedCalls[2].args.includes('codex') && launchedCalls[2].args.join(' ').includes('[CR Fix R1]'))
+  assert.equal(agentLaunches().length, 3)
+  assert.equal(closeCalls().length, 2)
+  assert.ok(agentLaunches()[2].args.includes('codex') && agentLaunches()[2].args.join(' ').includes('[CR Fix R1]'))
   const codexFixSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-fix-codex.md'), 'utf8')
   assert.ok(codexFixSpec.includes(r1.launched[0].reportPath) && !codexFixSpec.includes(r1.launched[1].reportPath))
   assert.ok(codexFixSpec.includes('Never run `git commit`, `git push`'))
@@ -845,7 +851,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   // Re-running advanceAutoFixLoop while codex is still fixing is idempotent (no double dispatch)
   const stillFixing0 = (await advanceAutoFixLoop({ run: fixing0, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
   assert.equal(stillFixing0.fixHandoff?.phase, 'fixing')
-  assert.equal(launchedCalls.length, 3)
+  assert.equal(agentLaunches().length, 3)
 
   // Parse fix summary helper
   assert.deepEqual(parseFixSummaryMarkdown('<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":3,"testsPassed":true} -->\nDone'), {
@@ -853,18 +859,19 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   })
   assert.equal(parseFixSummaryMarkdown('Status: blocked — cannot fix without schema migration').status, 'blocked')
 
-  // Codex publishes fix-summary-codex.md -> advanceAutoFixLoop automatically launches step 1 (antigravity fixes ONLY antigravity's own findings, with codex's fix summary as context!)
+  // Codex publishes fix-summary-codex.md -> closes codex fix tab and launches step 1 (antigravity fixes ONLY antigravity's own findings, with codex's fix summary as context!)
   fs.writeFileSync(fixing0.fixHandoff!.queue![0].reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":2,"testsPassed":true} -->\nCodex fixed its own findings.\n')
   const fixing1 = (await advanceAutoFixLoop({ run: fixing0, workspace: ws, config: multiCfg, catalog, uiLocale: 'zh', execute: execMock }))!
   assert.equal(fixing1.fixHandoff?.phase, 'fixing')
   assert.equal(fixing1.fixHandoff?.fixer, 'antigravity')
   assert.deepEqual(fixing1.fixHandoff?.queue?.map(s => [s.agent, s.phase]), [['codex', 'fixed'], ['antigravity', 'fixing']])
-  assert.equal(launchedCalls.length, 4)
-  assert.ok(launchedCalls[3].args.includes('antigravity') && launchedCalls[3].args.join(' ').includes('[CR Fix R1]'))
+  assert.equal(agentLaunches().length, 4)
+  assert.equal(closeCalls().length, 3)
+  assert.ok(agentLaunches()[3].args.includes('antigravity') && agentLaunches()[3].args.join(' ').includes('[CR Fix R1]'))
   const agFixSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-fix-antigravity.md'), 'utf8')
   assert.ok(agFixSpec.includes(r1.launched[1].reportPath) && agFixSpec.includes('Earlier Fixes Already Applied') && agFixSpec.includes('fix-summary-codex.md'))
 
-  // Antigravity publishes fix-summary-antigravity.md -> BOTH reviewers cross-review EACH OTHER's fixes in Round 2!
+  // Antigravity publishes fix-summary-antigravity.md -> closes antigravity fix tab & launches Round 2 mutual cross-review!
   fs.writeFileSync(fixing1.fixHandoff!.queue![1].reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nAntigravity fixed its own findings.\n')
   const r2 = (await advanceAutoFixLoop({
     run: fixing1,
@@ -882,7 +889,8 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   assert.equal(r2.previousRunId, r1.runId)
   assert.deepEqual(r2.expected, ['codex', 'antigravity'])
   assert.deepEqual(r2.originReviewers, ['codex', 'antigravity'])
-  assert.equal(launchedCalls.length, 6)
+  assert.equal(agentLaunches().length, 6)
+  assert.equal(closeCalls().length, 4)
   // Codex cross-reviews Antigravity's fix; Antigravity cross-reviews Codex's fix!
   const r2CodexSpec = fs.readFileSync(path.join(r2.reportDir, 'spec-codex.md'), 'utf8')
   const r2AgSpec = fs.readFileSync(path.join(r2.reportDir, 'spec-antigravity.md'), 'utf8')
@@ -891,13 +899,16 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   assert.equal(getRunStatus(r1.clientRequestId)?.fixHandoff?.phase, 'reReviewTriggered')
   assert.equal(latestWorkspaceRun(ws, 3)?.runId, r2.runId)
 
-  // Round 2 passes cleanly -> loop terminates with zero additional fixers
+  // Round 2 passes cleanly -> writes Round 2 summary doc, closes Round 2 tabs, and terminates with zero additional fixers
   fs.writeFileSync(r2.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nAll clear.\n')
   fs.writeFileSync(r2.launched[1].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nAll clear.\n')
   const r2Settled = (await advanceAutoFixLoop({ run: r2, workspace: ws, config: multiCfg, catalog, execute: execMock }))!
   assert.equal(r2Settled.reportsComplete, true)
   assert.equal(r2Settled.fixHandoff, undefined)
-  assert.equal(launchedCalls.length, 6)
+  assert.equal(agentLaunches().length, 6)
+  assert.equal(closeCalls().length, 6)
+  assert.ok(r2Settled.summaryDocPath && fs.existsSync(r2Settled.summaryDocPath))
+  assert.ok(r2Settled.historyDocPath && fs.existsSync(r2Settled.historyDocPath))
 
   // 3. Asymmetric case: ONLY the second reviewer (antigravity) finds issues while codex passes ->
   //    ONLY antigravity self-fixes, then ONLY codex cross-reviews in Round 2!
@@ -952,4 +963,173 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   assert.equal(stoppedFix.run.fixHandoff?.phase, 'stopped')
   assert.deepEqual(stoppedFix.run.fixHandoff?.queue?.map(s => s.phase), ['stopped', 'stopped'])
   assert.ok(stoppedFix.run.stopRequestedAt)
+}))
+
+test('post-review concise summary docs, idempotent HISTORY ledger, and safe terminal/chat session auto-close', async () => isolated(async dir => {
+  const catalog = discoverCatalog(true)
+  const proj = path.join(dir, 'proj')
+  fs.mkdirSync(proj)
+  const ws = workspace(proj)
+  assert.equal(createDefaultConfig().reviewPolicy.autoCloseCompletedSessions, true)
+
+  // 1. Default autoCloseCompletedSessions: true -> launches with --surface terminal, writes review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing term_* tabs!
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  const events: string[] = []
+  let termSeq = 0
+  const execMock = async (_bin: string, args: string[]) => {
+    if (args[0] === 'agent' && args[1] === 'launch') {
+      assert.ok(args.includes('--surface') && args[args.indexOf('--surface') + 1] === 'terminal')
+      const handle = `term_review_${++termSeq}`
+      events.push(`launch:${handle}`)
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            outcome: { kind: 'terminal', handle },
+            prompt: { outcome: 'handed-to-terminal' },
+            operationId: `op-${termSeq}`
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'terminal' && args[1] === 'close') {
+      const target = args[args.indexOf('--terminal') + 1]
+      assert.ok(args.includes('--tab'))
+      // Summary doc MUST already exist on disk before any tab is closed!
+      assert.ok(fs.existsSync(path.join(run1.reportDir, 'review-summary.md')), 'review-summary.md must be saved before closing tabs')
+      events.push(`close:${target}`)
+      return { stdout: JSON.stringify({ ok: true, result: { closed: true } }), stderr: '' }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  const run1 = runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    uiLocale: 'zh',
+    now: new Date('2026-12-01T12:00:00.000Z'),
+    execute: execMock
+  })
+  await tick()
+  assert.equal(needsPostReviewFinalization(getRunStatus(run1.clientRequestId)), false)
+  assert.equal(events.filter(e => e.startsWith('close:')).length, 0)
+
+  fs.writeFileSync(
+    run1.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->\n\n- **[High]** `src/auth.ts:42` Missing signature check on callback\n- **[Medium]** `src/cache.ts:18` Unbounded map growth under burst\n'
+  )
+  fs.writeFileSync(
+    run1.launched[1].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n\n- **[Low]** `src/ui.ts:10` Minor copy typo\n'
+  )
+  assert.equal(needsPostReviewFinalization(getRunStatus(run1.clientRequestId)), true)
+
+  const settled = (await finalizeRunLifecycle({ run: run1, uiLocale: 'zh', execute: execMock }))!
+  assert.equal(settled.sessionsClosedCount, 2)
+  assert.ok(settled.sessionsClosedAt)
+  assert.deepEqual(settled.launched.map(x => x.sessionCloseStatus), ['closed', 'closed'])
+  assert.deepEqual(events.filter(e => e.startsWith('close:')).sort(), ['close:term_review_1', 'close:term_review_2'])
+  assert.equal(needsPostReviewFinalization(settled), false)
+
+  // Verify concise persistent docs exist & contain key findings + report links without dirtying project dir
+  const summaryPath = settled.summaryDocPath!
+  const historyPath = settled.historyDocPath!
+  const latestSummaryPath = path.join(path.dirname(settled.reportDir), 'LATEST-SUMMARY.md')
+  assert.ok(fs.existsSync(summaryPath) && fs.existsSync(historyPath) && fs.existsSync(latestSummaryPath))
+  const summaryMd = fs.readFileSync(summaryPath, 'utf8')
+  assert.ok(summaryMd.includes('reviewdock-run-summary') && summaryMd.includes('src/auth.ts:42') && summaryMd.includes('codex-review.md') && summaryMd.includes('2 / 2'))
+  const historyMd = fs.readFileSync(historyPath, 'utf8')
+  assert.equal((historyMd.match(new RegExp(`reviewdock-run:${run1.runId}`, 'g')) || []).length, 2) // start + end marker once
+  assert.ok(historyMd.includes('src/auth.ts:42'))
+  assert.deepEqual(fs.readdirSync(proj), [], 'Target workspace directory must stay 100% clean')
+
+  // Idempotent second call closes nothing and does not duplicate HISTORY.md
+  const again = (await finalizeRunLifecycle({ run: settled, uiLocale: 'zh', execute: execMock }))!
+  assert.equal(events.filter(e => e.startsWith('close:')).length, 2)
+  assert.equal((fs.readFileSync(historyPath, 'utf8').match(new RegExp(`reviewdock-run:${run1.runId}`, 'g')) || []).length, 2)
+  assert.equal(again.sessionsClosedCount, 2)
+
+  // 2. Opt-out autoCloseCompletedSessions: false omits --surface terminal and keeps tabs open while still writing review-summary.md
+  const keepCfg = createDefaultConfig()
+  keepCfg.reviewers = ['codex']
+  keepCfg.reviewPolicy.autoCloseCompletedSessions = false
+  const keepCalls: string[][] = []
+  const run2 = runMultiAgentReview({
+    workspace: ws,
+    config: keepCfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    now: new Date('2026-12-01T12:10:00.000Z'),
+    execute: async (_bin, args) => {
+      keepCalls.push(args)
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            outcome: { kind: 'structured', handle: 'structured-agent-session-keep1234' },
+            prompt: { outcome: 'journaled' },
+            operationId: 'op-keep'
+          }
+        }),
+        stderr: ''
+      }
+    }
+  })
+  await tick()
+  assert.equal(keepCalls[0].includes('--surface'), false)
+  fs.writeFileSync(run2.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nLGTM\n')
+  const settledKeep = (await finalizeRunLifecycle({
+    run: run2,
+    uiLocale: 'en',
+    execute: async (_bin, args) => {
+      keepCalls.push(args)
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+  }))!
+  assert.equal(keepCalls.length, 1, 'Must not invoke terminal close when autoCloseCompletedSessions is false')
+  assert.ok(settledKeep.summaryDocPath && fs.existsSync(settledKeep.summaryDocPath))
+  assert.equal(settledKeep.sessionsClosedCount, 0)
+
+  // 3. Chat-only legacy handle with autoCloseCompletedSessions: true marks unsupportedChatSurface honestly without calling terminal close
+  const chatCalls: string[][] = []
+  const chatCfg = createDefaultConfig()
+  chatCfg.reviewers = ['codex']
+  const run3 = runMultiAgentReview({
+    workspace: ws,
+    config: chatCfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    now: new Date('2026-12-01T12:20:00.000Z'),
+    execute: async (_bin, args) => {
+      chatCalls.push(args)
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            outcome: { kind: 'structured', handle: 'structured-agent-session-legacy99' },
+            prompt: { outcome: 'journaled' },
+            operationId: 'op-chat'
+          }
+        }),
+        stderr: ''
+      }
+    }
+  })
+  await tick()
+  fs.writeFileSync(run3.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+  const settledChat = (await finalizeRunLifecycle({
+    run: run3,
+    uiLocale: 'en',
+    execute: async (_bin, args) => {
+      chatCalls.push(args)
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+  }))!
+  assert.equal(chatCalls.length, 1, 'Never call terminal close on an unsupervised structured chat handle')
+  assert.equal(settledChat.launched[0].sessionCloseStatus, 'unsupportedChatSurface')
+  assert.equal(settledChat.sessionsClosedCount, 0)
 }))
