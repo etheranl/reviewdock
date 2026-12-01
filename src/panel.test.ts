@@ -230,12 +230,18 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('copy-report-dir').click();check(window.copied===run.reportDir,'一键复制报告目录');
         act('clear-run').click();await tick();
         check(!q('.run-progress') && act('run-review').textContent.includes('Start Review (3)'),'清除进度后回到首轮文案');
-        check(!act('reset-reviewers').disabled && !act('run-review').disabled && all('.reviewer-chip').length===3,'重置前有 3 个已选代理且可发起');
+        // Bring back an active run via visibilitychange auto-sync before clicking Reset -> Reset must clear BOTH selected reviewers AND active review progress!
+        window.nextLatestRun={...run,runId:'run-before-reset',clientRequestId:'external-reset-123456',revision:1796094300000,round:2,maxRounds:4};
+        document.dispatchEvent(new Event('visibilitychange'));await tick();
+        check(Boolean(q('.run-progress')) && Boolean(act('stop-review')),'重置前存在运行中的审阅进度');
+        check(!act('reset-reviewers').disabled && all('.reviewer-chip').length===3,'重置前有 3 个已选代理');
+        const clearCallsBefore = calls.filter(c=>c.method==='cr.clearLatestRun').length;
         act('reset-reviewers').click();await tick();
         const resetCall = latest('cr.setReviewers').input;
         check(Array.isArray(resetCall.reviewers) && resetCall.reviewers.length===0 && resetCall.expectedRevision===9,'重置发送空数组');
         fixture.config.reviewers=[];fixture.revision=10;pending['cr.setReviewers'].ok(copy(fixture));await tick();
-        check(all('.reviewer-chip').length===0 && Boolean(q('.selected-empty-hint')) && Boolean(q('.active-dot.is-idle')),'清空后展示空状态');
+        check(calls.filter(c=>c.method==='cr.clearLatestRun').length===clearCallsBefore+1,'重置同步调用 cr.clearLatestRun');
+        check(!q('.run-progress') && !act('stop-review') && all('.reviewer-chip').length===0 && Boolean(q('.selected-empty-hint')) && Boolean(q('.active-dot.is-idle')),'重置同时清空已选代理与当前审阅状态');
         check(act('reset-reviewers').disabled && act('run-review').disabled,'空状态禁用重置与发起按钮');
         check(q('#active-summary').textContent.includes('No reviewer selected'),'英文顶栏空状态');
         fixture.uiLocale='zh';broadcast(11);

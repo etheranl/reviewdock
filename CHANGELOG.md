@@ -14,6 +14,7 @@ All notable changes to **ReviewDock** are documented in this file.
 - **Live Round 2+ Auto-Sync Across Panel & `/cr` Chat Runs**:
   - `latestWorkspaceRun()` now scans the workspace's report bucket in addition to the `.workspaces` pointer, automatically discovering newer Round 2+ runs created via `/cr` chat workflows (even without `run-meta.json`) without letting `.status.lock` touches skew directory timestamps.
   - Updated `clearWorkspaceRun()` to store a `clearedAt` watermark instead of deleting the pointer, so clearing hides finished rounds cleanly while still discovering brand-new rounds created afterwards.
+  - Clicking **Reset** now also resets the current review status (`cr.clearLatestRun`) and invalidates stale in-flight polls alongside clearing selected reviewers.
   - Upgraded panel polling to refresh via `cr.getLatestRun` gently while visible (3s active / 6s idle + immediate sync on visibility change and refresh), allowing Round 2+ progress and findings to appear automatically in the sidebar without manual intervention.
 
 ## [1.0.5] - 2026-12-01
