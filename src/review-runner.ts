@@ -1911,6 +1911,77 @@ function assertReportDirInsideRoot(reportDir: string): string {
   return resolved
 }
 
+function resolveRegularFileInsideReportDir(reportDir: string, candidate: string | undefined): string | null {
+  if (!candidate || typeof candidate !== 'string') return null
+  try {
+    const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
+    if (!st?.isFile()) return null
+    const resolved = fs.realpathSync(candidate)
+    if (resolved !== path.resolve(candidate)) return null
+    const rel = path.relative(reportDir, resolved)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+    return resolved
+  } catch {
+    return null
+  }
+}
+
+export function resolveReportOpenTarget(
+  run: Run,
+  options: { kind: 'summary' | 'report' | 'dir' | 'agent' | 'fix'; agent?: AgentId }
+): { ok: true; path: string } | { ok: false; error: string } {
+  let reportDir: string
+  try {
+    reportDir = assertReportDirInsideRoot(run.reportDir)
+  } catch (err) {
+    return { ok: false, error: String((err as Error)?.message || err) }
+  }
+
+  if (options.kind === 'dir') {
+    return { ok: true, path: reportDir }
+  }
+
+  if (options.kind === 'agent') {
+    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+      return { ok: false, error: 'Invalid reviewer agent' }
+    }
+    const item = run.launched.find(x => x.agent === options.agent)
+    const target = resolveRegularFileInsideReportDir(reportDir, item?.reportPath || path.join(reportDir, `${options.agent}-review.md`))
+    return target ? { ok: true, path: target } : { ok: false, error: 'Report file is not ready yet' }
+  }
+
+  if (options.kind === 'fix') {
+    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+      return { ok: false, error: 'Invalid fixer agent' }
+    }
+    const step = run.fixHandoff?.queue?.find(s => s.agent === options.agent)
+    const fallbackPath = run.fixHandoff?.fixer === options.agent ? run.fixHandoff.reportPath : path.join(reportDir, `fix-summary-${options.agent}.md`)
+    const target = resolveRegularFileInsideReportDir(reportDir, step?.reportPath || fallbackPath)
+    return target ? { ok: true, path: target } : { ok: false, error: 'Fix summary file is not ready yet' }
+  }
+
+  if (options.kind === 'summary') {
+    const summaryFile = resolveRegularFileInsideReportDir(reportDir, run.summaryDocPath || path.join(reportDir, 'review-summary.md'))
+    if (summaryFile) return { ok: true, path: summaryFile }
+    for (const item of run.launched) {
+      const f = resolveRegularFileInsideReportDir(reportDir, item.reportPath)
+      if (f) return { ok: true, path: f }
+    }
+    return { ok: true, path: reportDir }
+  }
+
+  // kind === 'report': if exactly one reviewer report file exists, open it directly; otherwise open the run report directory.
+  const readyReports: string[] = []
+  for (const item of run.launched) {
+    const f = resolveRegularFileInsideReportDir(reportDir, item.reportPath)
+    if (f) readyReports.push(f)
+  }
+  if (readyReports.length === 1) {
+    return { ok: true, path: readyReports[0] }
+  }
+  return { ok: true, path: reportDir }
+}
+
 export async function stopActiveReview(options: {
   run: Run
   uiLocale?: SupportedUiLocale

@@ -377,6 +377,10 @@ declare module 'orca' {
       input: { file: string; line?: number }
       output: { opened: boolean; path?: string; error?: string }
     }
+    'cr.openReport': {
+      input: { kind: 'summary' | 'report' | 'dir' | 'agent' | 'fix'; clientRequestId?: string; agent?: AgentId }
+      output: { opened: boolean; path?: string; error?: string }
+    }
     'cr.revertFixPatch': {
       input: { clientRequestId: string; agent: AgentId }
       output: { reverted: boolean; run: CrReviewLaunchResult; error?: string }

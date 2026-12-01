@@ -2291,3 +2291,90 @@ test('devin round-2 self-fix: stop during fixApplied/reReviewTriggered settles s
   assert.equal(fs.readFileSync(beforeFile, 'utf8').trim(), fakeTree, 'Failed git diff must keep the before-snapshot for retry')
   assert.equal(dStatus.fixHandoff?.queue?.[0].patchPath, undefined)
 }))
+
+test('cr.openReport opens summary, single/multi reports, agent & fix reports directly and blocks symlink escapes', async () => isolated(async dir => {
+  const proj = path.join(dir, 'open-report-proj')
+  fs.mkdirSync(proj)
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+
+  const openLog = path.join(dir, 'opened-paths.log')
+  const openStub = path.join(dir, 'open-stub.sh')
+  fs.writeFileSync(openStub, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${openLog}"\n`, { mode: 0o755 })
+  const prevOpenCmd = process.env.CR_MODEL_SWITCHER_OPEN_CMD
+  process.env.CR_MODEL_SWITCHER_OPEN_CMD = openStub
+
+  try {
+    const stubExec = async (_bin: string, args: string[]) => {
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: { outcome: { kind: 'terminal', handle: 'term_open_1' }, prompt: { outcome: 'handed-to-terminal' } }
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+    const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: stubExec })
+    await tick()
+
+    // Write only codex report first -> kind:'report' opens the single ready report file directly
+    fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nCodex ok\n')
+    const host = mockHost()
+    host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+    host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'folder', branch: '', path: proj, hostId: 'local' }], truncated: false })
+    const worker = await mountWorker(main, { host })
+
+    const singleReport = await worker.request('cr.openReport', { kind: 'report', clientRequestId: run.clientRequestId })
+    assert.equal(singleReport.opened, true)
+    assert.equal(singleReport.path, run.launched[0].reportPath)
+
+    // Write devin report + summary + fix summary -> kind:'summary' opens review-summary.md, kind:'report' opens reportDir, kind:'agent'/'fix' open exact files
+    fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nDevin ok\n')
+    const settled = (await finalizeRunLifecycle({ run: getRunStatus(run.clientRequestId)!, uiLocale: 'zh', execute: stubExec }))!
+    const fixPath = path.join(settled.reportDir, 'fix-summary-codex.md')
+    fs.writeFileSync(fixPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed\n')
+
+    const sumRes = await worker.request('cr.openReport', { kind: 'summary', clientRequestId: run.clientRequestId })
+    assert.equal(sumRes.opened, true)
+    assert.equal(sumRes.path, settled.summaryDocPath)
+
+    const multiReport = await worker.request('cr.openReport', { kind: 'report', clientRequestId: run.clientRequestId })
+    assert.equal(multiReport.opened, true)
+    assert.equal(multiReport.path, settled.reportDir)
+
+    const agentRes = await worker.request('cr.openReport', { kind: 'agent', agent: 'devin', clientRequestId: run.clientRequestId })
+    assert.equal(agentRes.opened, true)
+    assert.equal(agentRes.path, run.launched[1].reportPath)
+
+    const fixRes = await worker.request('cr.openReport', { kind: 'fix', agent: 'codex', clientRequestId: run.clientRequestId })
+    assert.equal(fixRes.opened, true)
+    assert.equal(fixRes.path, fixPath)
+
+    // Symlink escape inside reportDir must be strictly refused
+    const outsideSecret = path.join(dir, 'outside-secret.txt')
+    fs.writeFileSync(outsideSecret, 'do not open\n')
+    fs.unlinkSync(run.launched[1].reportPath)
+    fs.symlinkSync(outsideSecret, run.launched[1].reportPath)
+    const symlinkRes = await worker.request('cr.openReport', { kind: 'agent', agent: 'devin', clientRequestId: run.clientRequestId })
+    assert.equal(symlinkRes.opened, false)
+
+    const openedLines = fs.readFileSync(openLog, 'utf8').trim().split('\n')
+    assert.deepEqual(openedLines, [
+      run.launched[0].reportPath,
+      settled.summaryDocPath,
+      settled.reportDir,
+      run.launched[1].reportPath,
+      fixPath
+    ])
+    assert.deepEqual(worker.refusals, [])
+    await worker.deactivate()
+  } finally {
+    if (prevOpenCmd === undefined) delete process.env.CR_MODEL_SWITCHER_OPEN_CMD
+    else process.env.CR_MODEL_SWITCHER_OPEN_CMD = prevOpenCmd
+  }
+}))

@@ -1233,6 +1233,43 @@
         min-width: 0;
         flex: 1 1 auto;
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        background: transparent;
+        border: 0;
+        padding: 0;
+        text-align: left;
+        cursor: pointer;
+        transition: color 140ms var(--ease-out);
+      }
+
+      .run-agent-open-btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex: 1 1 auto;
+        border: 0;
+        background: transparent;
+        padding: 0;
+        margin: 0;
+        text-align: left;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        border-radius: 5px;
+        transition: opacity 140ms var(--ease-out);
+      }
+
+      .run-agent-open-btn:active {
+        opacity: 0.72;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .run-report-dir:hover {
+          color: var(--fg);
+        }
+        .run-agent-open-btn:hover .run-agent-name {
+          color: var(--primary);
+        }
       }
 
       .run-copy-path-btn {
@@ -2460,7 +2497,7 @@
             issuesRemain: '{n} issues', issuesZero: '0 issues', issuesTooltip: '{h} High · {m} Medium · {l} Low',
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}L',
             pollRunTip: 'Refresh live review progress', clearRunTip: 'Clear progress & reset to Round 1',
-            copyPath: 'Copy', toastPathCopied: 'Copied report directory path',
+            openReport: 'Reports', openReportTip: 'Open review report', openReportDirTip: 'Open report folder', toastReportOpened: 'Opened report', toastOpenReportFailed: 'Unable to open report: {err}',
             toastRunCleared: 'Progress cleared — next review starts at Round 1',
             stopReview: 'Stop', stopping: 'Stopping…',
             stopReviewTip: 'Tell all active agents to stop here and list all defects found so far',
@@ -2488,8 +2525,8 @@
             autoCloseOff: 'Keep review tabs open; still save review-summary.md & HISTORY.md',
             toastAutoCloseOn: 'Auto-close completed review tabs enabled',
             toastAutoCloseOff: 'Review tabs will stay open after completion',
-            copySummary: 'Summary',
-            toastSummaryCopied: 'Summary document path copied',
+            openSummary: 'Summary',
+            openSummaryTip: 'Open summary report',
             sessionsClosedTag: '{n} closed',
             coordReusedTag: 'Current chat',
             coordOrcaTag: 'Orca orchestrated',
@@ -2553,7 +2590,7 @@
             issuesRemain: '剩余 {n} 项', issuesZero: '0 问题', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低优',
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
             pollRunTip: '立即刷新评审进度', clearRunTip: '清除进度并重置为第 1 轮',
-            copyPath: '复制', toastPathCopied: '已复制报告目录路径',
+            openReport: '报告', openReportTip: '打开审阅报告', openReportDirTip: '打开报告目录', toastReportOpened: '已打开报告', toastOpenReportFailed: '无法打开报告：{err}',
             toastRunCleared: '已重置进度，下次评审将从第 1 轮开始',
             stopReview: '停止', stopping: '正在停止…',
             stopReviewTip: '通知所有运行中的代理到此为止，立即列出目前发现的全部缺陷',
@@ -2581,8 +2618,8 @@
             autoCloseOff: '保留审阅对话标签；仍自动保存 review-summary.md 与 HISTORY.md',
             toastAutoCloseOn: '已开启：审阅完成后自动关闭对话并保存纪要',
             toastAutoCloseOff: '已关闭自动关窗：审阅完成后保留对话标签',
-            copySummary: '纪要',
-            toastSummaryCopied: '已复制审阅纪要路径',
+            openSummary: '纪要',
+            openSummaryTip: '打开审阅纪要',
             sessionsClosedTag: '已关 {n} 对话',
             coordReusedTag: '当前对话调度',
             coordOrcaTag: 'Orca 调度',
@@ -2646,7 +2683,7 @@
             issuesRemain: '剩餘 {n} 項', issuesZero: '0 問題', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低優',
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
             pollRunTip: '立即重新整理評審進度', clearRunTip: '清除進度並重設為第 1 輪',
-            copyPath: '複製', toastPathCopied: '已複製報告目錄路徑',
+            openReport: '報告', openReportTip: '開啟審閱報告', openReportDirTip: '開啟報告目錄', toastReportOpened: '已開啟報告', toastOpenReportFailed: '無法開啟報告：{err}',
             toastRunCleared: '已重設進度，下次評審將從第 1 輪開始',
             stopReview: '停止', stopping: '正在停止…',
             stopReviewTip: '通知所有執行中的代理到此為止，立即列出目前發現的全部缺陷',
@@ -2674,8 +2711,8 @@
             autoCloseOff: '保留審閱對話分頁；仍自動儲存 review-summary.md 與 HISTORY.md',
             toastAutoCloseOn: '已開啟：審閱完成後自動關閉對話並儲存紀要',
             toastAutoCloseOff: '已關閉自動關窗：審閱完成後保留對話分頁',
-            copySummary: '紀要',
-            toastSummaryCopied: '已複製審閱紀要路徑',
+            openSummary: '紀要',
+            openSummaryTip: '開啟審閱紀要',
             sessionsClosedTag: '已關 {n} 對話',
             coordReusedTag: '目前對話排程',
             coordOrcaTag: 'Orca 排程',
@@ -2739,7 +2776,7 @@
             issuesRemain: '残り {n} 件', issuesZero: '問題 0 件', issuesTooltip: '高 {h} · 中 {m} · 低 {l}',
             sevHigh: '高 {n}', sevMed: '中 {n}', sevLow: '低 {n}',
             pollRunTip: '進捗を今すぐ更新', clearRunTip: '進捗を閉じて第 1 回へリセット',
-            copyPath: 'コピー', toastPathCopied: 'レポート出力先をコピーしました',
+            openReport: 'レポート', openReportTip: 'レビューレポートを開く', openReportDirTip: 'レポートフォルダを開く', toastReportOpened: 'レポートを開きました', toastOpenReportFailed: 'レポートを開けません: {err}',
             toastRunCleared: '進捗をリセットしました（次回は第 1 回から開始）',
             stopReview: '停止', stopping: '停止中…',
             stopReviewTip: '実行中の全エージェントに終了を伝え、現時点の指摘をすべて一覧化',
@@ -2767,8 +2804,8 @@
             autoCloseOff: 'レビュータブを残す（review-summary.md と HISTORY.md は自動保存）',
             toastAutoCloseOn: '完了後の自動タブクローズを有効化しました',
             toastAutoCloseOff: '完了後もレビュータブを残します',
-            copySummary: '要約',
-            toastSummaryCopied: '要約ドキュメントのパスをコピーしました',
+            openSummary: '要約',
+            openSummaryTip: '要約レポートを開く',
             sessionsClosedTag: '{n}件終了',
             coordReusedTag: '現在の会話で実行',
             coordOrcaTag: 'Orca オーケストレーション',
@@ -2832,7 +2869,7 @@
             issuesRemain: '남은 이슈 {n}건', issuesZero: '이슈 0건', issuesTooltip: '높음 {h} · 중간 {m} · 낮음 {l}',
             sevHigh: '고 {n}', sevMed: '중 {n}', sevLow: '저 {n}',
             pollRunTip: '지금 진행 상황 새로고침', clearRunTip: '진행 닫기 및 1라운드로 초기화',
-            copyPath: '복사', toastPathCopied: '리포트 경로가 복사되었습니다',
+            openReport: '리포트', openReportTip: '리뷰 리포트 열기', openReportDirTip: '리포트 폴더 열기', toastReportOpened: '리포트를 열었습니다', toastOpenReportFailed: '리포트를 열 수 없습니다: {err}',
             toastRunCleared: '진행을 초기화했습니다 — 다음 리뷰는 1라운드부터 시작',
             stopReview: '중지', stopping: '중지 중…',
             stopReviewTip: '실행 중인 모든 에이전트에 여기서 중지하고 현재까지 발견한 결함을 모두 나열하도록 지시',
@@ -2860,8 +2897,8 @@
             autoCloseOff: '리뷰 탭 유지(review-summary.md 및 HISTORY.md는 계속 저장)',
             toastAutoCloseOn: '완료 후 리뷰 탭 자동 닫기가 켜졌습니다',
             toastAutoCloseOff: '완료 후에도 리뷰 탭을 유지합니다',
-            copySummary: '요약',
-            toastSummaryCopied: '요약 문서 경로가 복사되었습니다',
+            openSummary: '요약',
+            openSummaryTip: '요약 리포트 열기',
             sessionsClosedTag: '{n}개 닫힘',
             coordReusedTag: '현재 대화 조율',
             coordOrcaTag: 'Orca 오케스트레이션',
@@ -2925,7 +2962,7 @@
             issuesRemain: '{n} hallazgos', issuesZero: '0 hallazgos', issuesTooltip: '{h} Altos · {m} Medios · {l} Bajos',
             sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Actualizar progreso ahora', clearRunTip: 'Cerrar progreso y reiniciar a Ronda 1',
-            copyPath: 'Copiar', toastPathCopied: 'Ruta de informes copiada',
+            openReport: 'Informes', openReportTip: 'Abrir informe de revisión', openReportDirTip: 'Abrir carpeta de informes', toastReportOpened: 'Informe abierto', toastOpenReportFailed: 'No se pudo abrir el informe: {err}',
             toastRunCleared: 'Progreso borrado — la próxima revisión inicia en Ronda 1',
             stopReview: 'Detener', stopping: 'Deteniendo…',
             stopReviewTip: 'Indicar a todos los agentes activos que paren aquí y listen todos los defectos hallados',
@@ -2953,8 +2990,8 @@
             autoCloseOff: 'Mantener pestañas abiertas; seguir guardando review-summary.md y HISTORY.md',
             toastAutoCloseOn: 'Cierre automático de pestañas activado',
             toastAutoCloseOff: 'Las pestañas de revisión permanecerán abiertas',
-            copySummary: 'Resumen',
-            toastSummaryCopied: 'Ruta del resumen copiada',
+            openSummary: 'Resumen',
+            openSummaryTip: 'Abrir informe de resumen',
             sessionsClosedTag: '{n} cerr.',
             coordReusedTag: 'Chat actual',
             coordOrcaTag: 'Orquestado Orca',
@@ -3018,7 +3055,7 @@
             issuesRemain: '{n} points', issuesZero: '0 point', issuesTooltip: '{h} Haut · {m} Moyen · {l} Bas',
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Actualiser la progression', clearRunTip: 'Effacer et réinitialiser au Tour 1',
-            copyPath: 'Copier', toastPathCopied: 'Chemin des rapports copié',
+            openReport: 'Rapports', openReportTip: 'Ouvrir le rapport de revue', openReportDirTip: 'Ouvrir le dossier des rapports', toastReportOpened: 'Rapport ouvert', toastOpenReportFailed: 'Impossible d’ouvrir le rapport : {err}',
             toastRunCleared: 'Progression effacée — prochain lancement au Tour 1',
             stopReview: 'Arrêter', stopping: 'Arrêt…',
             stopReviewTip: 'Demander aux agents actifs de s’arrêter ici et de lister tous les défauts trouvés',
@@ -3046,8 +3083,8 @@
             autoCloseOff: 'Garder les onglets ouverts ; écrire quand même review-summary.md et HISTORY.md',
             toastAutoCloseOn: 'Fermeture auto des onglets de revue activée',
             toastAutoCloseOff: 'Les onglets de revue resteront ouverts',
-            copySummary: 'Résumé',
-            toastSummaryCopied: 'Chemin du résumé copié',
+            openSummary: 'Résumé',
+            openSummaryTip: 'Ouvrir la synthèse',
             sessionsClosedTag: '{n} fermés',
             coordReusedTag: 'Chat actuel',
             coordOrcaTag: 'Orchestré Orca',
@@ -3111,7 +3148,7 @@
             issuesRemain: '{n} itens', issuesZero: '0 itens', issuesTooltip: '{h} Altos · {m} Médios · {l} Baixos',
             sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Atualizar progresso agora', clearRunTip: 'Limpar progresso e reiniciar na Rodada 1',
-            copyPath: 'Copiar', toastPathCopied: 'Caminho dos relatórios copiado',
+            openReport: 'Relatórios', openReportTip: 'Abrir relatório de revisão', openReportDirTip: 'Abrir pasta de relatórios', toastReportOpened: 'Relatório aberto', toastOpenReportFailed: 'Não foi possível abrir o relatório: {err}',
             toastRunCleared: 'Progresso limpo — próxima revisão começa na Rodada 1',
             stopReview: 'Parar', stopping: 'Parando…',
             stopReviewTip: 'Pedir aos agentes ativos que parem aqui e listem todos os defeitos encontrados até agora',
@@ -3139,8 +3176,8 @@
             autoCloseOff: 'Manter abas abertas; continuar salvando review-summary.md e HISTORY.md',
             toastAutoCloseOn: 'Fechamento automático de abas ativado',
             toastAutoCloseOff: 'As abas de revisão permanecerão abertas',
-            copySummary: 'Resumo',
-            toastSummaryCopied: 'Caminho do resumo copiado',
+            openSummary: 'Resumo',
+            openSummaryTip: 'Abrir relatório de resumo',
             sessionsClosedTag: '{n} fech.',
             coordReusedTag: 'Chat atual',
             coordOrcaTag: 'Orquestrado Orca',
@@ -3204,7 +3241,7 @@
             issuesRemain: 'Проблем: {n}', issuesZero: '0 проблем', issuesTooltip: 'Выс.: {h} · Сред.: {m} · Низ.: {l}',
             sevHigh: '{n}В', sevMed: '{n}С', sevLow: '{n}Н',
             pollRunTip: 'Обновить прогресс сейчас', clearRunTip: 'Скрыть прогресс и сбросить к раунду 1',
-            copyPath: 'Копировать', toastPathCopied: 'Путь к отчётам скопирован',
+            openReport: 'Отчёты', openReportTip: 'Открыть отчёт ревью', openReportDirTip: 'Открыть папку отчётов', toastReportOpened: 'Отчёт открыт', toastOpenReportFailed: 'Не удалось открыть отчёт: {err}',
             toastRunCleared: 'Прогресс сброшен — следующий запуск начнётся с раунда 1',
             stopReview: 'Стоп', stopping: 'Остановка…',
             stopReviewTip: 'Попросить активных агентов остановиться и перечислить все найденные к этому моменту дефекты',
@@ -3232,8 +3269,8 @@
             autoCloseOff: 'Оставлять вкладки открытыми; сводки review-summary.md и HISTORY.md сохраняются',
             toastAutoCloseOn: 'Автозакрытие вкладок ревью включено',
             toastAutoCloseOff: 'Вкладки ревью останутся открытыми',
-            copySummary: 'Сводка',
-            toastSummaryCopied: 'Путь к сводке скопирован',
+            openSummary: 'Сводка',
+            openSummaryTip: 'Открыть сводку ревью',
             sessionsClosedTag: 'закр. {n}',
             coordReusedTag: 'Текущий чат',
             coordOrcaTag: 'Оркестрация Orca',
@@ -3297,7 +3334,7 @@
             issuesRemain: '{n} sorun', issuesZero: '0 sorun', issuesTooltip: '{h} Yüksek · {m} Orta · {l} Düşük',
             sevHigh: '{n}Y', sevMed: '{n}O', sevLow: '{n}D',
             pollRunTip: 'Canlı ilerlemeyi şimdi yenile', clearRunTip: 'İlerlemeyi temizle ve 1. Tura sıfırla',
-            copyPath: 'Kopyala', toastPathCopied: 'Rapor dizini kopyalandı',
+            openReport: 'Raporlar', openReportTip: 'İnceleme raporunu aç', openReportDirTip: 'Rapor klasörünü aç', toastReportOpened: 'Rapor açıldı', toastOpenReportFailed: 'Rapor açılamadı: {err}',
             toastRunCleared: 'İlerleme temizlendi — sonraki inceleme 1. Turdan başlar',
             stopReview: 'Durdur', stopping: 'Durduruluyor…',
             stopReviewTip: 'Aktif tüm ajanlara burada durmalarını ve şu ana kadar bulunan tüm kusurları listelemelerini söyle',
@@ -3325,8 +3362,8 @@
             autoCloseOff: 'İnceleme sekmelerini açık tut; review-summary.md ve HISTORY.md yine kaydedilir',
             toastAutoCloseOn: 'Tamamlanan inceleme sekmelerini otomatik kapatma açıldı',
             toastAutoCloseOff: 'İnceleme sekmeleri tamamlandıktan sonra açık kalacak',
-            copySummary: 'Özet',
-            toastSummaryCopied: 'Özet belge yolu kopyalandı',
+            openSummary: 'Özet',
+            openSummaryTip: 'Özet raporu aç',
             sessionsClosedTag: '{n} kapandı',
             coordReusedTag: 'Mevcut sohbet',
             coordOrcaTag: 'Orca orkestrasyonu',
@@ -3390,7 +3427,7 @@
             issuesRemain: '{n} Funde', issuesZero: '0 Funde', issuesTooltip: '{h} Hoch · {m} Mittel · {l} Niedrig',
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}N',
             pollRunTip: 'Fortschritt jetzt aktualisieren', clearRunTip: 'Fortschritt ausblenden & auf Runde 1 setzen',
-            copyPath: 'Kopieren', toastPathCopied: 'Berichtspfad kopiert',
+            openReport: 'Berichte', openReportTip: 'Review-Bericht öffnen', openReportDirTip: 'Berichtsordner öffnen', toastReportOpened: 'Bericht geöffnet', toastOpenReportFailed: 'Bericht konnte nicht geöffnet werden: {err}',
             toastRunCleared: 'Fortschritt zurückgesetzt — nächster Lauf startet in Runde 1',
             stopReview: 'Stoppen', stopping: 'Wird gestoppt…',
             stopReviewTip: 'Alle aktiven Agenten anweisen, hier zu stoppen und alle bisher gefundenen Mängel aufzulisten',
@@ -3418,8 +3455,8 @@
             autoCloseOff: 'Review-Tabs offen lassen; review-summary.md & HISTORY.md dennoch speichern',
             toastAutoCloseOn: 'Automatisches Schließen der Review-Tabs aktiviert',
             toastAutoCloseOff: 'Review-Tabs bleiben nach Abschluss offen',
-            copySummary: 'Doku',
-            toastSummaryCopied: 'Pfad zur Zusammenfassung kopiert',
+            openSummary: 'Doku',
+            openSummaryTip: 'Zusammenfassung öffnen',
             sessionsClosedTag: '{n} zu',
             coordReusedTag: 'Aktiver Chat',
             coordOrcaTag: 'Orca-Orchestrierung',
@@ -4663,12 +4700,7 @@
                   elap
               }
 
-              return (
-                '<div class="run-agent-row" data-progress-agent="' +
-                esc(x.agent) +
-                '">' +
-                '<div class="run-agent-top">' +
-                '<div class="run-agent-id">' +
+              var agentIdInnerHtml =
                 '<span class="' +
                 iconCls +
                 '" aria-hidden="true">' +
@@ -4681,8 +4713,24 @@
                 (modelLine
                   ? '<span class="run-agent-model" title="' + esc(modelLine) + '">' + esc(modelLine) + '</span>'
                   : '') +
-                '</div>' +
-                '</div>' +
+                '</div>'
+              var agentIdHtml =
+                x.stage === 'reportReady'
+                  ? '<button type="button" class="run-agent-open-btn" data-action="open-agent-report" data-agent="' +
+                    esc(x.agent) +
+                    '" title="' +
+                    esc(T('openReportTip') + ' — ' + (x.reportPath || '')) +
+                    '">' +
+                    agentIdInnerHtml +
+                    '</button>'
+                  : '<div class="run-agent-id">' + agentIdInnerHtml + '</div>'
+
+              return (
+                '<div class="run-agent-row" data-progress-agent="' +
+                esc(x.agent) +
+                '">' +
+                '<div class="run-agent-top">' +
+                agentIdHtml +
                 '<div class="run-agent-status">' +
                 statusHtml +
                 '</div>' +
@@ -4782,6 +4830,22 @@
                     patchActionHtml +
                     '<span class="run-stage-tag is-done">' + esc(fx.phase === 'fixApplied' ? T('stFixApplied') : T('stFixed')) + '</span>'
                 }
+                var fxIdInnerHtml =
+                  '<span class="' + fxIconCls + '" aria-hidden="true">' + fxIcon.html + '</span>' +
+                  '<div class="run-agent-meta">' +
+                  '<span class="run-agent-name">' + esc(T('fixRowTitle', { fixer: fxFixerName })) + '</span>' +
+                  (fxSubText ? '<span class="run-agent-model" title="' + esc(fxSubText) + '">' + esc(fxSubText) + '</span>' : '') +
+                  '</div>'
+                var fxIdHtml =
+                  step.phase === 'fixed' || step.phase === 'failed'
+                    ? '<button type="button" class="run-agent-open-btn" data-action="open-fix-report" data-agent="' +
+                      esc(step.agent) +
+                      '" title="' +
+                      esc(T('openReportTip') + ' — ' + (step.reportPath || '')) +
+                      '">' +
+                      fxIdInnerHtml +
+                      '</button>'
+                    : '<div class="run-agent-id">' + fxIdInnerHtml + '</div>'
                 return (
                   '<div class="run-agent-row' +
                   (idx === 0 ? ' is-fix-row' : '') +
@@ -4791,13 +4855,7 @@
                   esc(step.agent) +
                   '">' +
                   '<div class="run-agent-top">' +
-                  '<div class="run-agent-id">' +
-                  '<span class="' + fxIconCls + '" aria-hidden="true">' + fxIcon.html + '</span>' +
-                  '<div class="run-agent-meta">' +
-                  '<span class="run-agent-name">' + esc(T('fixRowTitle', { fixer: fxFixerName })) + '</span>' +
-                  (fxSubText ? '<span class="run-agent-model" title="' + esc(fxSubText) + '">' + esc(fxSubText) + '</span>' : '') +
-                  '</div>' +
-                  '</div>' +
+                  fxIdHtml +
                   '<div class="run-agent-status">' + fxStatusHtml + '</div>' +
                   '</div>' +
                   '<div class="run-agent-bar-track" aria-hidden="true">' +
@@ -4897,26 +4955,26 @@
           }
           var closedMetaHtml = coordMetaHtml
           var summaryBtnHtml = lr.summaryDocPath
-            ? '<button type="button" class="run-copy-path-btn" data-action="copy-summary-doc" title="' +
-              esc(lr.summaryDocPath) +
+            ? '<button type="button" class="run-copy-path-btn" data-action="open-summary-doc" title="' +
+              esc(T('openSummaryTip') + ' — ' + lr.summaryDocPath) +
               '">' +
-              esc(T('copySummary')) +
+              esc(T('openSummary')) +
               '</button>'
             : ''
           var footHtml = lr.reportDir
             ? '<div class="run-progress-foot">' +
-              '<span class="run-report-dir" title="' +
-              esc(lr.reportDir) +
+              '<button type="button" class="run-report-dir" data-action="open-report-dir" title="' +
+              esc(T('openReportDirTip') + ' — ' + lr.reportDir) +
               '">' +
               esc(formatCompactReportDir(lr.reportDir)) +
-              '</span>' +
+              '</button>' +
               closedMetaHtml +
               '<span class="run-foot-actions">' +
               summaryBtnHtml +
-              '<button type="button" class="run-copy-path-btn" data-action="copy-report-dir" title="' +
-              esc(lr.reportDir) +
+              '<button type="button" class="run-copy-path-btn" data-action="open-report" title="' +
+              esc(T('openReportTip') + ' — ' + lr.reportDir) +
               '">' +
-              esc(T('copyPath')) +
+              esc(T('openReport')) +
               '</button>' +
               '</span>' +
               '</div>'
@@ -6137,43 +6195,40 @@
             return
           }
 
-          if (action === 'copy-summary-doc') {
-            var sumPath = state.lastLaunch && state.lastLaunch.summaryDocPath
-            if (!sumPath) return
-            function fallbackCopySummary() {
-              var field = document.createElement('textarea')
-              field.value = sumPath
-              field.setAttribute('aria-label', T('copySummary'))
-              target.closest('.run-progress').appendChild(field)
-              field.select()
-              var copied = false
-              try { copied = document.execCommand('copy') } catch (_) {}
-              if (copied) { field.remove(); target.focus() }
-              if (copied) showToast(T('toastSummaryCopied'), false)
-            }
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(sumPath).then(function () { showToast(T('toastSummaryCopied'), false) }).catch(fallbackCopySummary)
-            } else fallbackCopySummary()
-            return
-          }
-
-          if (action === 'copy-report-dir') {
-            var dirPath = state.lastLaunch && state.lastLaunch.reportDir
-            if (!dirPath) return
-            function fallbackCopyDir() {
-              var field = document.createElement('textarea')
-              field.value = dirPath
-              field.setAttribute('aria-label', T('copyPath'))
-              target.closest('.run-progress').appendChild(field)
-              field.select()
-              var copied = false
-              try { copied = document.execCommand('copy') } catch (_) {}
-              if (copied) { field.remove(); target.focus() }
-              if (copied) showToast(T('toastPathCopied'), false)
-            }
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(dirPath).then(function () { showToast(T('toastPathCopied'), false) }).catch(fallbackCopyDir)
-            } else fallbackCopyDir()
+          if (
+            action === 'open-summary-doc' ||
+            action === 'open-report' ||
+            action === 'open-report-dir' ||
+            action === 'open-agent-report' ||
+            action === 'open-fix-report'
+          ) {
+            var reqId = state.lastLaunch && state.lastLaunch.clientRequestId
+            var openKind =
+              action === 'open-summary-doc'
+                ? 'summary'
+                : action === 'open-report'
+                  ? 'report'
+                  : action === 'open-report-dir'
+                    ? 'dir'
+                    : action === 'open-agent-report'
+                      ? 'agent'
+                      : 'fix'
+            var targetAgent = target.getAttribute('data-agent') || undefined
+            var payload = { kind: openKind }
+            if (reqId) payload.clientRequestId = reqId
+            if (targetAgent) payload.agent = targetAgent
+            orca.plugin
+              .request('cr.openReport', payload)
+              .then(function (res) {
+                if (res && res.opened) {
+                  showToast(T('toastReportOpened'), false)
+                } else {
+                  showToast(T('toastOpenReportFailed', { err: (res && res.error) || T('unknownError') }), true)
+                }
+              })
+              .catch(function (err) {
+                showToast(T('toastOpenReportFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
             return
           }
 

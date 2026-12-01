@@ -81,7 +81,14 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('data-action="stop-review"'))
   assert.ok(html.includes('data-action="clear-run"'))
   assert.ok(html.includes('data-action="poll-run"'))
-  assert.ok(html.includes('data-action="copy-report-dir"'))
+  assert.ok(html.includes('data-action="open-report"'))
+  assert.ok(html.includes('data-action="open-report-dir"'))
+  assert.ok(html.includes('data-action="open-summary-doc"'))
+  assert.ok(html.includes('data-action="open-agent-report"'))
+  assert.ok(html.includes('data-action="open-fix-report"'))
+  assert.ok(html.includes('cr.openReport'))
+  assert.equal(html.includes('data-action="copy-report-dir"'), false, 'footer Copy button should open report directly instead of copying path')
+  assert.equal(html.includes('data-action="copy-summary-doc"'), false, 'footer Summary button should open summary report directly instead of copying path')
   assert.ok(html.includes('cr.clearLatestRun'))
   assert.equal(html.includes('data-action="copy-cr-cmd"'), false, 'manual Copy /cr button should be removed')
   assert.ok(html.includes('data-action="step-max-rounds"'))
@@ -92,7 +99,6 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('data-action="revert-fix-patch"'))
   assert.ok(html.includes('cr.openFindingFile'))
   assert.ok(html.includes('cr.revertFixPatch'))
-  assert.ok(html.includes('data-action="copy-summary-doc"'))
   assert.ok(html.includes('setPointerCapture'))
   assert.ok(html.includes('is-drop-target'))
   assert.ok(html.includes("cr.pingVisibility"))
@@ -260,16 +266,27 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         window.nextLatestRun={...run,revision:5,summaryDocPath:run.reportDir+'/review-summary.md',summaryUpdatedAt:Date.now(),sessionsClosedCount:2,dedupedFindings:sampleFindings,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},run.launched[1]]};
         act('poll-run').click();await tick();window.nextLatestRun=null;
         check(q('.run-verdict-badge.is-blocked').textContent==='Blocked' && q('.run-total-metric').textContent.includes('11 issues'),'汇总阻塞结论与剩余问题总数');
-        check(q('.run-closed-meta').textContent.includes('2 closed') && Boolean(act('copy-summary-doc')),'展示已关闭对话计数与一键复制纪要按钮');
+        check(q('.run-closed-meta').textContent.includes('2 closed') && Boolean(act('open-summary-doc')) && Boolean(act('open-report')),'展示已关闭对话计数与直接打开纪要/报告按钮');
         check(all('.run-finding-row').length===4 && q('.run-finding-consensus').textContent==='2x' && act('toggle-findings-list').textContent.includes('5'),'去重缺陷列表默认折叠展示 4 条与 2x 共识徽章');
         act('toggle-findings-list').click();check(all('.run-finding-row').length===5,'点击展开全部去重缺陷');
         q('[data-action="open-finding-file"][data-file="src/auth.ts"]').click();await tick();
         check(latest('cr.openFindingFile').input.file==='src/auth.ts' && latest('cr.openFindingFile').input.line===42,'点击文件行号调用 cr.openFindingFile');
         pending['cr.openFindingFile'].ok({opened:true,path:'src/auth.ts'});await tick();
-        act('copy-summary-doc').click();check(window.copied===run.reportDir+'/review-summary.md','一键复制审阅纪要路径');
+        act('open-summary-doc').click();await tick();
+        check(latest('cr.openReport').input.kind==='summary' && latest('cr.openReport').input.clientRequestId===run.clientRequestId,'点击纪要直接调用 cr.openReport(summary)');
+        pending['cr.openReport'].ok({opened:true,path:run.reportDir+'/review-summary.md'});await tick();
         check(q('[data-progress-agent="codex"]').textContent.includes('2H') && q('[data-progress-agent="codex"]').textContent.includes('4M'),'展示单代理严重度计数');
+        q('[data-action="open-agent-report"][data-agent="codex"]').click();await tick();
+        check(latest('cr.openReport').input.kind==='agent' && latest('cr.openReport').input.agent==='codex','点击已完成代理行直接打开其审阅报告');
+        pending['cr.openReport'].ok({opened:true,path:run.reportDir+'/codex-review.md'});await tick();
         check(act('run-review').textContent.includes('Round 2'),'有未决问题时主按钮提示第 2 轮');
-        act('copy-report-dir').click();check(window.copied===run.reportDir,'一键复制报告目录');
+        act('open-report').click();await tick();
+        check(latest('cr.openReport').input.kind==='report','点击报告按钮直接调用 cr.openReport(report)');
+        pending['cr.openReport'].ok({opened:true,path:run.reportDir});await tick();
+        act('open-report-dir').click();await tick();
+        check(latest('cr.openReport').input.kind==='dir','点击底部目录标签直接调用 cr.openReport(dir)');
+        pending['cr.openReport'].ok({opened:true,path:run.reportDir});await tick();
+        check(!window.copied,'纪要与报告按钮不再写入剪贴板复制路径');
         act('clear-run').click();await tick();
         check(!q('.run-progress') && act('run-review').textContent.includes('Start Review (3)'),'清除进度后回到首轮文案');
         // Bring back an active run via visibilitychange auto-sync before clicking Reset -> Reset must clear BOTH selected reviewers AND active review progress!
