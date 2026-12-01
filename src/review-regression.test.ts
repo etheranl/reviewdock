@@ -1,12 +1,13 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { advanceAutoFixLoop, buildCoordinatorSpecMarkdown, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, buildCoordinatorSpecMarkdown, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
@@ -1502,4 +1503,791 @@ test('focused conversation reuse, native Orca Orchestration dispatch, incrementa
   const workerStopCalls = calls2.filter(a => a[0] === 'orchestration' && a[1] === 'worker-stop')
   assert.equal(workerStopCalls.length, 2)
   assert.ok(buildCoordinatorSpecMarkdown(status2, cfg, catalog, 'en').includes('worker-start'))
+}))
+
+test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop paths, CJK dedup, and docs parity', async () => isolated(async dir => {
+  const proj = path.join(dir, 'orch-guard-proj')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(proj, 'src', 'x.ts'), 'export const x = 1\n')
+  fs.writeFileSync(path.join(proj, 'src', 'y.ts'), 'export const y = 2\n')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['config', 'user.name', 'Tester'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['add', '.'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: proj, stdio: 'ignore' })
+
+  const ws = { workspaceId: 'wt-guard', path: proj, displayName: 'GuardProj', project: 'GuardProj', branch: 'main', kind: 'worktree' as const, hostId: 'local' }
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin', 'claude']
+  cfg.defaultAgent = 'codex'
+  cfg.reviewPolicy.maxRounds = 3
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.autoCloseCompletedSessions = true
+
+  const calls: string[][] = []
+  const execFallbackTermCoord = async (_bin: string, args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'launch') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { outcome: { kind: 'terminal', handle: 'term_coord_fallback' }, prompt: { outcome: 'delivered' }, operationId: 'op-c1' }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  // Medium 4: Baseline cursor is captured immediately at run creation before any polling race
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'zh', execute: execFallbackTermCoord })
+  assert.ok(fs.existsSync(path.join(run.reportDir, '.fix-tree-cursor.txt')), 'Baseline tree cursor must exist immediately on orchestrated direct-fix start')
+  await tick()
+
+  // Low 5 & High 2 spec checks: Coordinator brief aligns Low gate wording & Round R+1 report-dir convention
+  const specMd = buildCoordinatorSpecMarkdown(getRunStatus(run.clientRequestId)!, cfg, catalog, 'en')
+  assert.ok(specMd.includes('unresolved Low issues'), 'Coordinator spec must include unresolved Low findings when round < maxRounds')
+  assert.ok(specMd.includes('<UTC-compact-timestamp>-r2'), 'Coordinator spec must document deterministic Round R+1 bucket directory convention')
+
+  fs.writeFileSync(path.join(run.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_g_codex', terminal: 'structworker_1', mode: 'structured' } }))
+  fs.writeFileSync(path.join(run.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_g_devin', terminal: 'term_g_devin', mode: 'terminal' } }))
+  fs.writeFileSync(path.join(run.reportDir, 'dispatch-claude.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_g_claude', terminal: 'structworker_3', mode: 'structured' } }))
+
+  // Round 1 reports land: codex (High), devin (Low -> needs fix at R1/3), claude (PASS -> no self-fix needed)
+  // Also simulate codex modifying src/x.ts BEFORE the first getRunStatus poll to prove pre-captured cursor catches the diff!
+  fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->\n')
+  fs.writeFileSync(run.launched[2].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(path.join(proj, 'src', 'x.ts'), 'export const x = 100\n')
+
+  // High 1: Mid-run finalization right after R1 reports land MUST pre-init fixHandoff, release ONLY claude, keep codex/devin workers alive, and keep fallback coordinator open!
+  const midSettled = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execFallbackTermCoord }))!
+  assert.equal(midSettled.fixHandoff?.phase, 'fixing')
+  assert.equal(midSettled.fixHandoff?.fixer, 'codex')
+  assert.deepEqual(midSettled.fixHandoff?.queue?.map(s => `${s.agent}:${s.phase}`), ['codex:fixing', 'devin:queued'])
+  const releasedAtAudit = calls.filter(a => a[0] === 'orchestration' && a[1] === 'worker-release').map(a => a[a.indexOf('--dispatch') + 1])
+  assert.deepEqual(releasedAtAudit, ['ctx_g_claude'], 'Only clean reviewer without pending self-fix may be released right after R1 audit')
+  assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Fallback coordinator MUST NOT close while self-fix is pending/active')
+
+  // Codex finishes self-fix -> patch captured despite pre-poll edit, devin advances to fixing
+  fs.writeFileSync(path.join(run.reportDir, 'fix-summary-codex.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed x.ts\n')
+  const afterCodex = getRunStatus(run.clientRequestId)!
+  const codexStep = afterCodex.fixHandoff?.queue?.find(s => s.agent === 'codex')!
+  assert.ok(codexStep.patchPath && fs.existsSync(codexStep.patchPath), 'Pre-captured cursor must preserve first fixer patch even under pre-poll edits')
+  assert.equal(afterCodex.fixHandoff?.fixer, 'devin')
+  assert.deepEqual(afterCodex.fixHandoff?.queue?.map(s => `${s.agent}:${s.phase}`), ['codex:fixed', 'devin:fixing'])
+  const midQueueSnapshot = structuredClone(afterCodex)
+
+  // Devin finishes self-fix -> phase becomes fixApplied while awaiting R2 cross-review; coordinator still stays open!
+  fs.writeFileSync(path.join(proj, 'src', 'y.ts'), 'export const y = 200\n')
+  fs.writeFileSync(path.join(run.reportDir, 'fix-summary-devin.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed y.ts\n')
+  const afterBothFixed = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execFallbackTermCoord }))!
+  assert.equal(afterBothFixed.fixHandoff?.phase, 'fixApplied')
+  assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Fallback coordinator MUST stay open during fixApplied handoff to R2')
+
+  // High 2: Coordinator creates Round 2 cross-review directory in bucket -> Round 1 transitions to reReviewTriggered and isRunActive converges to false!
+  const r2Dir = path.join(path.dirname(run.reportDir), '20990101T000000Z-r2')
+  fs.mkdirSync(r2Dir, { recursive: true })
+  fs.writeFileSync(
+    path.join(r2Dir, 'spec-claude.md'),
+    `# claude Cross-Review (Round 2 / 3)\n\nProject directory: ${proj}\nExpected reviewers: claude\n`
+  )
+  const r1AfterR2Start = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execFallbackTermCoord }))!
+  assert.equal(r1AfterR2Start.fixHandoff?.phase, 'reReviewTriggered')
+  assert.equal(r1AfterR2Start.fixHandoff?.nextRunId, '20990101T000000Z-r2')
+  assert.equal(isRunActive(r1AfterR2Start), false, 'Round 1 must converge to inactive once Round 2 directory exists')
+  assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Fallback coordinator stays open while Round 2 is still running')
+
+  // Round 2 cross-review report lands clean PASS -> Fallback coordinator now closes cleanly!
+  fs.writeFileSync(path.join(r2Dir, 'claude-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean!\n')
+  const r1Final = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execFallbackTermCoord }))!
+  assert.equal(r1Final.coordinator?.closeStatus, 'closed')
+  assert.equal(calls.some(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_fallback')), true)
+  fs.rmSync(r2Dir, { recursive: true, force: true })
+
+  // Medium 3 (part A): Stopping during queued step 2 resolves devin's dispatchId from launched and calls worker-stop
+  const stopProbeCalls: string[][] = []
+  const stopProbeRes = await stopActiveReview({
+    run: midQueueSnapshot,
+    uiLocale: 'zh',
+    execute: async (_b, args) => { stopProbeCalls.push(args); return { stdout: JSON.stringify({ ok: true }), stderr: '' } }
+  })
+  assert.ok(stopProbeRes.aborted.includes('devin'), 'Stopping mid-queue self-fix must worker-stop active queued fixer')
+  assert.equal(stopProbeCalls.some(a => a[0] === 'orchestration' && a[1] === 'worker-stop' && a.includes('ctx_g_devin')), true)
+
+  // Single-fixer orchestrated run with no peer cross-reviewers converges straight to 'completed' (never stuck at fixApplied)
+  const singleCfg = structuredClone(cfg)
+  singleCfg.reviewers = ['codex']
+  const singleRun = runMultiAgentReview({
+    workspace: ws,
+    dispatchMode: 'orchestrated',
+    config: singleCfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    resetRound: true,
+    execute: execFallbackTermCoord
+  })
+  await tick()
+  fs.writeFileSync(singleRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(path.join(singleRun.reportDir, 'fix-summary-codex.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nDone\n')
+  const singleSettled = getRunStatus(singleRun.clientRequestId)!
+  assert.equal(singleSettled.fixHandoff?.phase, 'completed')
+  assert.equal(isRunActive(singleSettled), false)
+
+  // Medium 3 (part B): Structured chat coordinator (`orca_session_id:...`) receives `orchestration send` on Stop, and records failures if rejected
+  const chatStopCalls: string[][] = []
+  const chatCoordRun = structuredClone(singleSettled)
+  chatCoordRun.launched[0].stage = 'promptDelivered'
+  chatCoordRun.launched[0].status = 'accepted'
+  delete chatCoordRun.launched[0].dispatchId
+  delete chatCoordRun.launched[0].launchRef
+  delete chatCoordRun.fixHandoff
+  chatCoordRun.coordinator = {
+    strategy: 'launched-session',
+    reusedExisting: false,
+    agent: 'codex',
+    handle: 'orca_session_id:coord-structured-77',
+    launchSurface: 'chat',
+    specPath: path.join(singleRun.reportDir, 'coordinator-spec.md')
+  }
+  const chatStopOk = await stopActiveReview({
+    run: chatCoordRun,
+    uiLocale: 'zh',
+    execute: async (_b, args) => { chatStopCalls.push(args); return { stdout: JSON.stringify({ ok: true }), stderr: '' } }
+  })
+  assert.deepEqual(chatStopOk.notified, ['codex'])
+  assert.equal(chatStopCalls.some(a => a[0] === 'orchestration' && a[1] === 'send' && a.includes('orca_session_id:coord-structured-77')), true)
+
+  const chatStopFail = await stopActiveReview({
+    run: chatCoordRun,
+    uiLocale: 'zh',
+    execute: async (_b, args) => {
+      if (args[0] === 'agent' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      return { stdout: JSON.stringify({ ok: false, error: { message: 'session offline' } }), stderr: '' }
+    }
+  })
+  assert.equal(chatStopFail.failed.length, 1)
+  assert.equal(chatStopFail.failed[0].agent, 'codex')
+
+  // Low 6: CJK title tokenization & cross-agent fuzzy deduplication without spaces
+  const cjkA = extractStructuredFindings(
+    '```reviewdock-findings\n[{"severity":"high","file":"src/review-runner.ts","line":10,"title":"自动关闭会话（auto-close）：过早释放待自修子代理会话"}]\n```',
+    'antigravity',
+    proj
+  )
+  const cjkB = extractStructuredFindings(
+    '```reviewdock-findings\n[{"severity":"medium","file":"src/review-runner.ts","line":88,"title":"自动关闭会话机制提前释放待自修子代理会话"},{"severity":"low","file":"src/review-runner.ts","line":200,"title":"增量补丁回滚路径缺少目录边界校验"}]\n```',
+    'devin',
+    proj
+  )
+  const cjkMerged = deduplicateFindings([...cjkA, ...cjkB])
+  assert.equal(cjkMerged.length, 2, 'Semantically matching CJK titles on non-adjacent lines must merge while unrelated CJK findings stay distinct')
+  assert.deepEqual(cjkMerged[0].sources.sort(), ['antigravity', 'devin'])
+  assert.equal(cjkMerged[0].severity, 'high')
+
+  // Low 7: All 10 localized READMEs match root README Devin orchestration & automatic DEVIN_MODEL hook docs
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const docsDir = path.join(repoRoot, 'docs')
+  const docFiles = fs.readdirSync(docsDir).filter(f => /^README\..+\.md$/.test(f))
+  assert.equal(docFiles.length, 10)
+  for (const f of docFiles) {
+    const content = fs.readFileSync(path.join(docsDir, f), 'utf8')
+    assert.equal(content.includes('devin -p'), false, `${f} must not contain stale devin -p CLI description`)
+    assert.ok(content.includes('agent.launch.before') && content.includes('DEVIN_MODEL'), `${f} must document automatic DEVIN_MODEL hook`)
+  }
+}))
+
+test('devin round-1 self-fix hardening: stale claim recovery, focused-shell rejection, lightweight devin probe, declared-file undo guard, trailing dispatch output, and dedup adjacency gate', async () => isolated(async dir => {
+  const proj = path.join(dir, 'harden-repo')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: proj, encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'tester')
+  git('config', 'user.email', 'tester@example.com')
+  fs.writeFileSync(path.join(proj, 'src', 'a.ts'), 'export const a = 1\n')
+  fs.writeFileSync(path.join(proj, 'src', 'b.ts'), 'export const b = 2\n')
+  git('add', '.')
+  git('commit', '-m', 'init')
+
+  const ws = { workspaceId: 'id:harden::' + proj, path: proj, displayName: 'harden-repo', project: 'harden-repo', branch: 'main', kind: 'worktree' as const, hostId: 'local' }
+  const catalog = discoverCatalog(true)
+
+  // ── M2: a focused PLAIN SHELL whose title happens to contain an agent token must never
+  //        be treated as an agent session or injected with the coordinator prompt ──
+  const launchStub = (handle: string) => JSON.stringify({ ok: true, result: { outcome: { kind: 'structured', handle }, prompt: { outcome: 'journaled' }, operationId: 'op' } })
+  for (const title of ['~/pi', 'cursor', 'claude']) {
+    const calls: string[][] = []
+    const termHandle = 'term_shell_' + title.replace(/[^a-z]/g, '')
+    const execShell = async (_bin: string, args: string[]) => {
+      calls.push(args)
+      if (args[0] === 'terminal' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: {
+          terminals: [{ handle: termHandle, ptyId: 'ps', title, connected: true, writable: true, orphaned: false }],
+          visualLayouts: [{ worktreeId: ws.workspaceId, root: { type: 'terminal', handle: termHandle, active: true } }]
+        } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'claude', state: 'done', orcaSessionId: 'chat-' + title }] } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return { stdout: launchStub('orca_session_id:coord-' + termHandle), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'devin']
+    const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), execute: execShell })
+    await tick()
+    const st = getRunStatus(run.clientRequestId)!
+    assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'send').length, 0, `plain shell titled '${title}' must NEVER receive a coordinator prompt`)
+    assert.equal(calls.filter(a => a[0] === 'agent' && a[1] === 'launch').length, 1, `shell titled '${title}' must fall back to one coordinator launch`)
+    assert.equal(st.coordinator?.strategy, 'launched-session')
+  }
+
+  // M2b: a single terminal-agent entry that does NOT corroborate the sole shell terminal
+  //      (stale/dead handle) must not let the shell be guessed as the agent either.
+  let orchRunForL3: string | undefined
+  {
+    const calls: string[][] = []
+    const execStale = async (_bin: string, args: string[]) => {
+      calls.push(args)
+      if (args[0] === 'terminal' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: {
+          terminals: [{ handle: 'term_user_shell', ptyId: 'pz', title: '~/work', connected: true, writable: true, orphaned: false }],
+          visualLayouts: [{ worktreeId: ws.workspaceId, root: { type: 'terminal', handle: 'term_user_shell', active: true } }]
+        } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'terminal', agent: 'claude', state: 'running', terminalHandle: 'term_dead_agent' }] } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return { stdout: launchStub('orca_session_id:coord-stale'), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'devin']
+    const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), execute: execStale })
+    await tick()
+    assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'send').length, 0, 'uncorroborated agent entry must not let a shell be reused')
+    assert.equal(calls.filter(a => a[0] === 'agent' && a[1] === 'launch').length, 1)
+    orchRunForL3 = run.clientRequestId
+  }
+
+  // M2c (regression guard): a corroborated terminal agent (paneKey -> ptyId) is still reused.
+  {
+    const calls: string[][] = []
+    const execOk = async (_bin: string, args: string[]) => {
+      calls.push(args)
+      if (args[0] === 'terminal' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: {
+          terminals: [{ handle: 'term_real_agent', ptyId: 'pty999', title: 'agent', connected: true, writable: true, orphaned: false }],
+          visualLayouts: [{ worktreeId: ws.workspaceId, root: { type: 'terminal', handle: 'term_real_agent', active: true } }]
+        } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'terminal', agent: 'claude', state: 'running', paneKey: 'pane-pty999-leaf' }] } }), stderr: '' }
+      }
+      if (args[0] === 'terminal' && args[1] === 'send') {
+        return { stdout: JSON.stringify({ ok: true, result: { send: { accepted: true } } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'devin']
+    runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), execute: execOk })
+    await tick()
+    const sendCalls = calls.filter(a => a[0] === 'terminal' && a[1] === 'send')
+    assert.equal(sendCalls.length, 1, 'corroborated agent terminal is still reused')
+    assert.equal(calls.filter(a => a[0] === 'agent' && a[1] === 'launch').length, 0)
+  }
+
+  // ── Direct multi-agent run for M1 / M3 / M4 / L3 ──
+  const multiCfg = createDefaultConfig()
+  multiCfg.reviewers = ['codex', 'devin']
+  multiCfg.reviewPolicy.allowDirectFixAndReReview = true
+  multiCfg.reviewPolicy.maxRounds = 10
+  const calls: string[][] = []
+  let seq = 0
+  const execMock = async (_bin: string, args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'orchestration') {
+      return { stdout: JSON.stringify({ ok: true, result: { delivered: true, released: true, stopped: true } }), stderr: '' }
+    }
+    if (args[0] === 'terminal' && args[1] === 'close') {
+      return { stdout: JSON.stringify({ ok: true, result: { closed: true } }), stderr: '' }
+    }
+    const id = `orca_session_id:hr-${++seq}`
+    return { stdout: JSON.stringify({ ok: true, result: { outcome: { kind: 'structured', handle: id }, prompt: { outcome: 'journaled' }, operationId: `op-${seq}`, dispatchId: `dispatch-${seq}` } }), stderr: '' }
+  }
+
+  const r1 = runMultiAgentReview({ workspace: ws, config: multiCfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execMock })
+  await tick()
+  const launches = () => calls.filter(a => a[0] === 'agent' && a[1] === 'launch')
+  assert.equal(launches().length, 2)
+
+  // M3: lightweight workspace-activity probe stays correct without full reconciliation
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), true)
+  fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n')
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), false, 'devin item must be inactive once its report exists on disk')
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'codex'), false)
+
+  // M1: a live unexpired .fix-handoff.claim blocks the transition; an expired/dead-owner
+  //     claim left by a crashed worker is preempted and the queue proceeds.
+  const synced1 = getRunStatus(r1.clientRequestId)!
+  const planProbe = shouldTriggerMultiAgentFixHandoff(synced1)
+  assert.ok(planProbe, 'fix queue plan must be non-null once both blocking reports are reconciled: ' + JSON.stringify({
+    dispatchSettled: synced1.dispatchSettled,
+    reportsComplete: synced1.reportsComplete,
+    failed: synced1.failed,
+    fixHandoff: Boolean(synced1.fixHandoff),
+    round: synced1.round,
+    maxRounds: synced1.maxRounds,
+    allowDirect: synced1.allowDirectFixAndReReview,
+    stopRequestedAt: synced1.stopRequestedAt,
+    originReviewers: synced1.originReviewers,
+    launched: synced1.launched.map(x => ({ a: x.agent, s: x.stage, st: x.status, v: x.findings?.verdict }))
+  }))
+  const handoffClaim = path.join(r1.reportDir, '.fix-handoff.claim')
+  fs.writeFileSync(handoffClaim, JSON.stringify({ pid: process.pid, at: Date.now(), expiresAt: Date.now() + 60000 }), { flag: 'wx' })
+  const blocked1 = (await advanceAutoFixLoop({ run: r1, workspace: ws, config: multiCfg, catalog, uiLocale: 'en', execute: execMock }))!
+  assert.equal(blocked1.fixHandoff, undefined, 'live unexpired claim must block the handoff transition')
+  fs.writeFileSync(handoffClaim, JSON.stringify({ pid: 99999999, at: Date.now() - 20 * 60 * 1000, expiresAt: Date.now() - 10 * 60 * 1000 }))
+  const fixing0 = (await advanceAutoFixLoop({ run: r1, workspace: ws, config: multiCfg, catalog, uiLocale: 'en', execute: execMock }))!
+  assert.equal(fixing0.fixHandoff?.phase, 'fixing', 'expired claim must be preempted so the fix queue proceeds')
+  assert.equal(fixing0.fixHandoff?.fixer, 'codex')
+  assert.equal(launches().length, 3)
+
+  // Codex fixes src/a.ts only; legacy summary WITHOUT changedFiles still reverts cleanly.
+  fs.writeFileSync(path.join(proj, 'src', 'a.ts'), 'export const a = 42\n')
+  fs.writeFileSync(fixing0.fixHandoff!.queue![0].reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nDone.\n')
+  const fixing1 = (await advanceAutoFixLoop({ run: fixing0, workspace: ws, config: multiCfg, catalog, uiLocale: 'en', execute: execMock }))!
+  assert.equal(fixing1.fixHandoff?.fixer, 'devin')
+  assert.equal(launches().length, 4)
+
+  // Devin declares only src/b.ts but the worktree delta also captured an unrelated user edit.
+  fs.writeFileSync(path.join(proj, 'src', 'b.ts'), 'export const b = 99\n')
+  fs.writeFileSync(path.join(proj, 'user-edit.txt'), 'unrelated user edit\n')
+  fs.writeFileSync(fixing1.fixHandoff!.queue![1].reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/b.ts"],"testsPassed":true} -->\nDone.\n')
+  const applied = getRunStatus(r1.clientRequestId)!
+  const dStep = applied.fixHandoff!.queue!.find(s => s.agent === 'devin')!
+  assert.equal(dStep.phase, 'fixed')
+  assert.deepEqual(dStep.changedFiles, ['src/b.ts'])
+  assert.ok(dStep.patchPath && fs.existsSync(dStep.patchPath))
+  assert.ok(dStep.patchFiles!.includes('src/b.ts') && dStep.patchFiles!.includes('user-edit.txt'))
+
+  // M4: Undo refuses to roll back undeclared unrelated edits.
+  const undoDevin = revertFixerPatch({ clientRequestId: r1.clientRequestId, agent: 'devin' })
+  assert.equal(undoDevin.reverted, false)
+  assert.ok((undoDevin.error || '').includes('user-edit.txt'), 'refusal must name the undeclared file')
+  assert.equal(fs.readFileSync(path.join(proj, 'user-edit.txt'), 'utf8'), 'unrelated user edit\n', 'unrelated edit must NOT be reverted')
+
+  // Legacy path (no declared changedFiles) still reverts cleanly.
+  const cStep = applied.fixHandoff!.queue!.find(s => s.agent === 'codex')!
+  assert.ok(cStep.patchPath && Array.isArray(cStep.patchFiles) && cStep.patchFiles.includes('src/a.ts'))
+  const undoCodex = revertFixerPatch({ clientRequestId: r1.clientRequestId, agent: 'codex' })
+  assert.equal(undoCodex.reverted, true)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'a.ts'), 'utf8'), 'export const a = 1\n')
+
+  // M1: live .rereview.claim blocks Round 2 dispatch; an expired claim is preempted.
+  const rereviewClaim = path.join(r1.reportDir, '.rereview.claim')
+  fs.writeFileSync(rereviewClaim, JSON.stringify({ pid: process.pid, at: Date.now(), expiresAt: Date.now() + 60000 }), { flag: 'wx' })
+  const blockedR = (await advanceAutoFixLoop({ run: applied, workspace: ws, config: multiCfg, catalog, uiLocale: 'en', execute: execMock }))!
+  assert.equal(blockedR.fixHandoff?.phase, 'fixApplied', 'live rereview claim must block re-review dispatch')
+  fs.writeFileSync(rereviewClaim, JSON.stringify({ pid: 99999999, at: Date.now() - 20 * 60 * 1000, expiresAt: Date.now() - 10 * 60 * 1000 }))
+  const r2 = (await advanceAutoFixLoop({ run: blockedR, workspace: ws, config: multiCfg, catalog, uiLocale: 'en', execute: execMock }))!
+  assert.equal(r2.round, blockedR.round + 1, 'expired rereview claim must be preempted so the re-review round launches')
+
+  // L3: dispatch-<agent>.out containing trailing log output still reconciles dispatchId.
+  const orchSt = getRunStatus(orchRunForL3!)!
+  fs.writeFileSync(path.join(orchSt.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_trail_1', runId: 'run_trail', terminal: 'term_x1', mode: 'terminal' } }) + '\nwarning: worker-start emitted a deprecation notice\n')
+  const synced = getRunStatus(orchRunForL3!)!
+  assert.equal(synced.launched.find(x => x.agent === 'codex')?.dispatchId, 'ctx_trail_1', 'dispatch receipt must parse despite trailing output')
+
+  // L1: coordinator spec extracts RUN_ID from orchestration-run.json and binds every worker-start to it.
+  const coordSpec = buildCoordinatorSpecMarkdown(synced, multiCfg, catalog, 'en')
+  assert.ok(coordSpec.includes('"runId"') && coordSpec.includes('sed -En'), 'spec must extract RUN_ID from orchestration-run.json')
+  assert.ok(coordSpec.includes('${RUN_ID:+--run "$RUN_ID"}'), 'every worker-start must bind to the created Orchestration Run')
+
+  // L2: same-file adjacent-line findings only merge when titles share some overlap.
+  const mkFinding = (file: string, line: number, title: string, src: 'codex' | 'devin') => ({
+    id: 'f', severity: 'medium' as const, file, line, title, sources: [src], status: 'open' as const
+  })
+  const distinct = deduplicateFindings([
+    mkFinding('src/a.ts', 10, 'Missing null check in parser', 'codex'),
+    mkFinding('src/a.ts', 12, 'Off-by-one error in tokenizer loop', 'devin')
+  ])
+  assert.equal(distinct.length, 2, 'distinct defects at adjacent lines must NOT merge')
+  const sameDefect = deduplicateFindings([
+    mkFinding('src/a.ts', 10, 'Missing null check in parser', 'codex'),
+    mkFinding('src/a.ts', 12, 'Missing null check in parser entry', 'devin')
+  ])
+  assert.equal(sameDefect.length, 1, 'reworded report of the same defect at adjacent lines still merges')
+
+  // Optional polish: extensionless top-level files resolve only when they exist on disk.
+  fs.writeFileSync(path.join(proj, 'Makefile'), 'all:\n\ttrue\n')
+  const ext = extractStructuredFindings('```reviewdock-findings\n[{"severity":"low","file":"Makefile","line":1,"title":"Missing phony declaration"}]\n```', 'codex', proj)
+  assert.equal(ext[0]?.file, 'Makefile', 'existing extensionless file must be accepted')
+  const ghost = extractStructuredFindings('```reviewdock-findings\n[{"severity":"low","file":"nonexistentfile","line":1,"title":"Bogus path token"}]\n```', 'codex', proj)
+  assert.equal(ghost[0]?.file, undefined, 'nonexistent extensionless token must still be rejected')
+}))
+
+test('antigravity round-2 self-fix: orchestrated Round 2+ external lifecycle/summary/dedup/coordinator close, non-ASCII & deleted-Makefile undo guards, and pre-reconcile/R2 devin hook', async () => isolated(async dir => {
+  const proj = path.join(dir, 'r2-repo')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  fs.mkdirSync(path.join(proj, '文档'), { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: proj, encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'tester')
+  git('config', 'user.email', 'tester@example.com')
+  fs.writeFileSync(path.join(proj, 'src', 'a.ts'), 'export const a = 1\n')
+  fs.writeFileSync(path.join(proj, 'Makefile'), 'build:\n\techo ok\n')
+  git('add', '.')
+  git('commit', '-m', 'init')
+
+  const ws = { workspaceId: 'id:r2::' + proj, path: proj, displayName: 'r2-repo', project: 'r2-repo', branch: 'main', kind: 'worktree' as const, hostId: 'local' }
+  const catalog = discoverCatalog(true)
+
+  // Mock Orca CLI binary for full worker-mounted end-to-end verification (cr.getLatestRun / cr.stopReview / agent.launch.before)
+  const cliLogPath = path.join(dir, 'r2-cli-calls.jsonl')
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_ORCA_BIN!, `#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+with open(${JSON.stringify(cliLogPath)}, 'a', encoding='utf-8') as f:
+  f.write(json.dumps(args) + '\\n')
+if args[:2] == ['terminal', 'list']:
+  print(json.dumps({'ok': True, 'result': {'terminals': [], 'visualLayouts': []}}))
+elif args[:2] == ['agent', 'list']:
+  print(json.dumps({'ok': True, 'result': {'agents': []}}))
+elif args[:2] == ['agent', 'launch']:
+  print(json.dumps({'ok': True, 'result': {'outcome': {'kind': 'terminal', 'handle': 'term_coord_r2e2e'}, 'prompt': {'outcome': 'handed-to-terminal'}, 'operationId': 'op-r2-coord'}}))
+elif args[:2] == ['orchestration', 'worker-show']:
+  print(json.dumps({'ok': True, 'result': {'state': 'running', 'liveness': 'live'}}))
+elif args[:2] == ['orchestration', 'worker-release']:
+  print(json.dumps({'ok': True, 'result': {'released': True}}))
+elif args[:2] == ['orchestration', 'worker-stop']:
+  print(json.dumps({'ok': True, 'result': {'stopped': True}}))
+elif args[:2] == ['terminal', 'close']:
+  print(json.dumps({'ok': True, 'result': {'closed': True}}))
+elif args[:2] == ['terminal', 'send'] or args[:2] == ['orchestration', 'send']:
+  print(json.dumps({'ok': True, 'result': {'delivered': True, 'send': {'accepted': True}}}))
+else:
+  print(json.dumps({'ok': True, 'result': {}}))
+`, { mode: 0o700 })
+  const readCliCalls = (): string[][] =>
+    fs.existsSync(cliLogPath)
+      ? fs.readFileSync(cliLogPath, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+      : []
+
+  const initialFile = readConfigFile()
+  const cfg = initialFile.config
+  cfg.reviewers = ['codex', 'devin']
+  cfg.devinLaunchHook = false
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.autoCloseCompletedSessions = true
+  cfg.reviewPolicy.maxRounds = 4
+  writeConfig(cfg, initialFile.etag)
+
+  const r1StartMs = Date.now() - 120_000
+  const r2RunId = new Date(r1StartMs + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '') + '-r2'
+
+  let resolveDispatch!: () => void
+  const dispatched = new Promise<void>(r => { resolveDispatch = r })
+  const r1 = runMultiAgentReview({
+    workspace: ws,
+    dispatchMode: 'orchestrated',
+    config: cfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    uiLocale: 'zh',
+    now: new Date(r1StartMs),
+    onSettled: () => resolveDispatch()
+  })
+  await dispatched
+  fs.writeFileSync(path.join(r1.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_r1_codex', terminal: 'structworker_r1_c', mode: 'structured' } }))
+  fs.writeFileSync(path.join(r1.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_r1_devin', terminal: 'structworker_r1_d', mode: 'structured' } }))
+
+  // Low 3 (part A): Pre-reconciliation 0-4s window BEFORE getRunStatus() builds fixHandoff in run-meta.json!
+  fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n')
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), false, 'While fixer #0 (codex) has not finished, queued fixer #1 (devin) is not yet active')
+  fs.writeFileSync(path.join(proj, 'src', 'a.ts'), 'export const a = 10\n')
+  fs.writeFileSync(path.join(proj, '文档', '中文说明.md'), '用户并发编辑的中文笔记\n')
+  fs.writeFileSync(
+    path.join(r1.reportDir, 'fix-summary-codex.md'),
+    '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/a.ts"],"testsPassed":true} -->\nFixed a.ts\n'
+  )
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), true, 'Once fixer #0 summary lands on disk, fixer #1 (devin) must immediately be recognized as active even before getRunStatus reconciles')
+
+  // Reconcile after codex fix -> verify non-ASCII path was captured in patchFiles AND blocks Undo!
+  const afterCodex = getRunStatus(r1.clientRequestId)!
+  const codexStep = afterCodex.fixHandoff!.queue!.find(s => s.agent === 'codex')!
+  assert.ok(codexStep.patchFiles?.includes('文档/中文说明.md'), 'patchFiles must include non-ASCII UTF-8 paths')
+
+  // Low 2 (part A): Even if patchFiles cache is absent (legacy patch fallback), parsePatchTouchedFiles unquotes "a/\\346..." and blocks Undo!
+  const rawCodexPatch = fs.readFileSync(codexStep.patchPath!, 'utf8')
+  assert.ok(rawCodexPatch.includes('"a/\\'), 'git diff quotes non-ASCII UTF-8 path in patch header')
+  delete codexStep.patchFiles
+  const rawMeta = JSON.parse(fs.readFileSync(path.join(r1.reportDir, 'run-meta.json'), 'utf8'))
+  delete rawMeta.fixHandoff.queue[0].patchFiles
+  fs.writeFileSync(path.join(r1.reportDir, 'run-meta.json'), JSON.stringify(rawMeta, null, 2))
+
+  const blockedNonAsciiUndo = revertFixerPatch({ clientRequestId: r1.clientRequestId, agent: 'codex' })
+  assert.equal(blockedNonAsciiUndo.reverted, false, 'Must refuse to revert undeclared non-ASCII user file')
+  assert.ok((blockedNonAsciiUndo.error || '').includes('文档/中文说明.md'), 'Error must name the unquoted non-ASCII path')
+  assert.equal(fs.readFileSync(path.join(proj, '文档', '中文说明.md'), 'utf8'), '用户并发编辑的中文笔记\n')
+  // Clean up unrelated user note before Devin's legitimate Makefile deletion fix
+  fs.rmSync(path.join(proj, '文档', '中文说明.md'))
+  // Update cursor to clean baseline before Devin's fix
+  execFileSync('git', ['add', 'src/a.ts'], { cwd: proj })
+  const cleanCursor = execFileSync('git', ['write-tree'], { cwd: proj, encoding: 'utf8' }).trim()
+  execFileSync('git', ['reset'], { cwd: proj })
+  fs.writeFileSync(path.join(r1.reportDir, '.fix-tree-cursor.txt'), cleanCursor + '\n')
+
+  // Low 2 (part B): Devin legitimately deletes top-level extensionless Makefile and declares ["Makefile"] -> Undo restores Makefile!
+  fs.rmSync(path.join(proj, 'Makefile'))
+  fs.writeFileSync(
+    path.join(r1.reportDir, 'fix-summary-devin.md'),
+    '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["Makefile"],"testsPassed":true} -->\nRemoved obsolete Makefile\n'
+  )
+  const afterDevin = getRunStatus(r1.clientRequestId)!
+  assert.equal(afterDevin.fixHandoff?.phase, 'fixApplied')
+  assert.equal(fs.existsSync(path.join(proj, 'Makefile')), false)
+  const undoMakefile = revertFixerPatch({ clientRequestId: r1.clientRequestId, agent: 'devin' })
+  assert.equal(undoMakefile.reverted, true, `Legitimate deletion of declared Makefile must Undo cleanly, got: ${undoMakefile.error}`)
+  assert.equal(fs.readFileSync(path.join(proj, 'Makefile'), 'utf8'), 'build:\n\techo ok\n')
+
+  // Medium 1 & Low 3 (part B): Coordinator creates Round 2 directory `<bucket>/<ts>-r2` WITHOUT run-meta.json!
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'worktree', branch: ws.branch, path: proj, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+
+  const r2Dir = path.join(path.dirname(r1.reportDir), r2RunId)
+  fs.mkdirSync(r2Dir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(r2Dir, 'spec-codex.md'),
+    `# codex Independent Cross-Review (Round 2 / 4)\n\nProject directory: ${proj}\nExpected reviewers: codex, devin\n`
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'spec-devin.md'),
+    `# devin Independent Cross-Review (Round 2 / 4)\n\nProject directory: ${proj}\nExpected reviewers: codex, devin\n`
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'dispatch-codex.out'),
+    JSON.stringify({ ok: true, result: { dispatchId: 'ctx_r2_codex', runId: 'run_r2', terminal: 'structworker_r2_c', mode: 'structured' } })
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'dispatch-devin.out'),
+    JSON.stringify({ ok: true, result: { dispatchId: 'ctx_r2_devin', runId: 'run_r2', terminal: 'structworker_r2_d', mode: 'structured' } })
+  )
+
+  // Low 3 (part B): With devinLaunchHook=false, Round 2 external dir still injects DEVIN_MODEL while devin-review.md is pending!
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), true, 'Round 2 cross-review subdir must mark devin active')
+  const hookedR2 = await worker.hooks.fire('agent.launch.before', {
+    agent: 'devin', workspaceId: ws.workspaceId, workspaceKind: 'worktree', command: 'devin', env: {}
+  })
+  assert.equal(hookedR2.event.env.DEVIN_MODEL, cfg.agents.devin.model, 'Round 2 orchestrated Devin worker must receive DEVIN_MODEL even when devinLaunchHook=false')
+
+  // Poll cr.getLatestRun while Round 2 is in progress -> returns external- Round 2 hydrated with dispatchId & coordinator, while keeping R1 coordinator open!
+  const r2Mid = (await worker.request('cr.getLatestRun'))!
+  assert.equal(r2Mid.runId, r2RunId)
+  assert.ok(r2Mid.clientRequestId.startsWith('external-'))
+  assert.equal(r2Mid.dispatchMode, 'orchestrated')
+  assert.equal(r2Mid.fixedBy, 'codex')
+  assert.equal(r2Mid.launched.find(x => x.agent === 'devin')?.dispatchId, 'ctx_r2_devin')
+  assert.equal(r2Mid.launched.find(x => x.agent === 'devin')?.liveState, 'working')
+  assert.equal(
+    readCliCalls().some(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_r2e2e')),
+    false,
+    'Round 1 fallback coordinator MUST remain open while Round 2 cross-review is still running'
+  )
+
+  // Round 2 reports land clean (PASS + 1 Info finding to verify dedupedFindings on external- runs)
+  fs.writeFileSync(
+    path.join(r2Dir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":0,"info":1} -->\n```reviewdock-findings\n[{"severity":"info","file":"src/a.ts","line":1,"title":"Consider adding JSDoc comment"}]\n```\n'
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'devin-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":0,"info":1} -->\n```reviewdock-findings\n[{"severity":"info","file":"src/a.ts","line":1,"title":"Consider adding JSDoc comment on export"}]\n```\n'
+  )
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), false, 'Once Round 2 devin-review.md lands, devin must become inactive')
+
+  const r2Settled = (await worker.request('cr.getLatestRun'))!
+  assert.equal(r2Settled.reportsComplete, true)
+  assert.equal(r2Settled.dedupedFindings?.length, 1, 'External Round 2 must compute deduplicated findings')
+  assert.deepEqual(r2Settled.dedupedFindings?.[0].sources.sort(), ['codex', 'devin'])
+  assert.ok(r2Settled.summaryDocPath && fs.existsSync(r2Settled.summaryDocPath), 'Round 2 review-summary.md must be persisted')
+
+  const allCallsAfterSettle = readCliCalls()
+  assert.equal(
+    allCallsAfterSettle.filter(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_r2e2e')).length,
+    1,
+    'Round 1 fallback coordinator terminal MUST auto-close via worker.ts once Round 2 settles!'
+  )
+  const releasedDispatches = allCallsAfterSettle
+    .filter(a => a[0] === 'orchestration' && a[1] === 'worker-release')
+    .map(a => a[a.indexOf('--dispatch') + 1])
+  assert.ok(releasedDispatches.includes('ctx_r2_codex') && releasedDispatches.includes('ctx_r2_devin'), 'Settled Round 2 workers must be released')
+
+  const latestSummaryMd = fs.readFileSync(path.join(path.dirname(r1.reportDir), 'LATEST-SUMMARY.md'), 'utf8')
+  assert.ok(latestSummaryMd.includes(r2RunId) && latestSummaryMd.includes('PASS_WITH_NOTES'), 'LATEST-SUMMARY.md must advance to Round 2 instead of staying stuck on Round 1 BLOCKED')
+  const historyMd = fs.readFileSync(path.join(path.dirname(r1.reportDir), 'HISTORY.md'), 'utf8')
+  const idxR2 = historyMd.indexOf(r2RunId)
+  const idxR1 = historyMd.indexOf(r1.runId)
+  assert.ok(idxR2 >= 0 && idxR1 > idxR2, 'HISTORY.md must record Round 2 above Round 1')
+
+  // Subsequent poll must be strictly idempotent (no duplicate closes or releases)
+  const callCountBefore = readCliCalls().length
+  await worker.request('cr.getLatestRun')
+  const extraCloses = readCliCalls()
+    .slice(callCountBefore)
+    .filter(a => (a[0] === 'terminal' && a[1] === 'close') || (a[0] === 'orchestration' && a[1] === 'worker-release'))
+  assert.equal(extraCloses.length, 0, 'Finalized external Round 2 must not re-close or re-release on later polls')
+
+  await worker.deactivate()
+}))
+
+test('devin round-2 self-fix: stop during fixApplied/reReviewTriggered settles stopped, stale convergence bounds, and safe patch-cursor ordering', async () => isolated(async dir => {
+  const proj = path.join(dir, 'stale-conv-proj')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(proj, 'src', 'x.ts'), 'export const x = 1\n')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['config', 'user.name', 'Tester'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['add', '.'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: proj, stdio: 'ignore' })
+
+  const ws = { workspaceId: 'wt-stale', path: proj, displayName: 'StaleProj', project: 'StaleProj', branch: 'main', kind: 'worktree' as const, hostId: 'local' }
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+  cfg.defaultAgent = 'codex'
+  cfg.reviewPolicy.maxRounds = 3
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+
+  const stubExec = async (_bin: string, args: string[]) => {
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'launch') {
+      if (args.includes('wt-direct-stale')) {
+        return { stdout: reply(), stderr: '' }
+      }
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { outcome: { kind: 'terminal', handle: 'term_stale_coord' }, prompt: { outcome: 'delivered' }, operationId: 'op-s1' }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'en', execute: stubExec })
+  await tick()
+  fs.writeFileSync(path.join(run.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_s_codex', terminal: 'term_s_codex', mode: 'terminal' } }))
+  fs.writeFileSync(path.join(run.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_s_devin', terminal: 'term_s_devin', mode: 'terminal' } }))
+  fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->\n')
+  fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+
+  const audit = (await finalizeRunLifecycle({ run, uiLocale: 'en', execute: stubExec }))!
+  assert.equal(audit.fixHandoff?.phase, 'fixing')
+  assert.equal(audit.fixHandoff?.fixer, 'codex')
+
+  // Cursor-ordering regression: a baseline cursor pointing at a nonexistent tree object makes
+  // `git diff` fail — the cursor must be preserved (pre-fix it was advanced before the diff ran,
+  // which would silently roll this fixer's changes into the next fixer's baseline).
+  const cursorFile = path.join(run.reportDir, '.fix-tree-cursor.txt')
+  assert.ok(fs.existsSync(cursorFile))
+  const fakeTree = 'a'.repeat(40)
+  fs.writeFileSync(cursorFile, fakeTree + '\n')
+  fs.writeFileSync(path.join(proj, 'src', 'x.ts'), 'export const x = 100\n')
+  fs.writeFileSync(path.join(run.reportDir, 'fix-summary-codex.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nDone\n')
+  const applied = (await finalizeRunLifecycle({ run, uiLocale: 'en', execute: stubExec }))!
+  assert.equal(applied.fixHandoff?.queue?.[0].phase, 'fixed')
+  assert.equal(applied.fixHandoff?.phase, 'fixApplied')
+  assert.equal(fs.readFileSync(cursorFile, 'utf8').trim(), fakeTree, 'Failed git diff must not advance the baseline cursor')
+  assert.equal(applied.fixHandoff?.queue?.[0].patchPath, undefined, 'Failed diff must not record a phantom patch')
+  assert.equal(isRunActive(applied), true, 'Fresh fixApplied wait still counts as active')
+
+  // Staleness bound: a fixApplied wait older than the convergence bound is abandoned, not active.
+  const staleApplied = structuredClone(applied)
+  staleApplied.fixHandoff!.completedAt = Date.now() - 60 * 60 * 1000
+  assert.equal(isRunActive(staleApplied), false, 'Stale fixApplied wait must not hold isRunActive')
+  assert.equal(isOrchestrationCoordinatorStillBusy(staleApplied), false, 'Stale fixApplied wait must release the fallback coordinator')
+  const freshApplied = structuredClone(applied)
+  freshApplied.fixHandoff!.completedAt = Date.now()
+  assert.equal(isOrchestrationCoordinatorStillBusy(freshApplied), true, 'Fresh fixApplied wait still keeps the coordinator open')
+
+  // reReviewTriggered with no follow-up directory: bounded by the transition timestamp.
+  const staleReReview = structuredClone(applied)
+  staleReReview.fixHandoff!.phase = 'reReviewTriggered'
+  staleReReview.fixHandoff!.completedAt = Date.now() - 60 * 60 * 1000
+  assert.equal(isOrchestrationCoordinatorStillBusy(staleReReview), false, 'Stale reReviewTriggered with missing follow-up must release the coordinator')
+  const freshReReview = structuredClone(staleReReview)
+  freshReReview.fixHandoff!.completedAt = Date.now()
+  assert.equal(isOrchestrationCoordinatorStillBusy(freshReReview), true, 'Fresh reReviewTriggered still waits for the follow-up directory')
+
+  // Abandoned follow-up -rN directory (no run-meta.json, zero file activity beyond the bound)
+  // converges to settled instead of holding the coordinator open forever.
+  const r2Dir = path.join(path.dirname(applied.reportDir), '20990202T000000Z-r2')
+  fs.mkdirSync(r2Dir, { recursive: true })
+  const r2Spec = path.join(r2Dir, 'spec-devin.md')
+  fs.writeFileSync(r2Spec, `# devin Cross-Review (Round 2 / 3)\n\nProject directory: ${proj}\nExpected reviewers: devin\n`)
+  assert.equal(isOrchestrationCoordinatorStillBusy(freshReReview), true, 'Freshly created follow-up dir keeps the coordinator waiting for reports')
+  const staleSec = (Date.now() - 60 * 60 * 1000) / 1000
+  fs.utimesSync(r2Spec, staleSec, staleSec)
+  assert.equal(isOrchestrationCoordinatorStillBusy(freshReReview), false, 'Follow-up dir with no activity beyond the bound must be treated as abandoned')
+  fs.rmSync(r2Dir, { recursive: true, force: true })
+
+  // Stop during fixApplied -> phase settles 'stopped' with completedAt, and the run is inactive.
+  const stopAppliedRes = await stopActiveReview({ run: applied, uiLocale: 'en', execute: stubExec })
+  assert.equal(stopAppliedRes.run.fixHandoff?.phase, 'stopped')
+  assert.ok(stopAppliedRes.run.fixHandoff?.completedAt, 'Stopped fixHandoff must record completedAt')
+  assert.equal(isRunActive(stopAppliedRes.run), false, 'stopRequestedAt runs are never active')
+  const reloadedAfterStop = getRunStatus(applied.clientRequestId)!
+  assert.equal(reloadedAfterStop.fixHandoff?.phase, 'stopped', 'getRunStatus stopInfo path must also settle fixApplied -> stopped')
+  assert.equal(isRunActive(reloadedAfterStop), false)
+  assert.equal(isOrchestrationCoordinatorStillBusy(reloadedAfterStop), false)
+
+  // Stop during reReviewTriggered -> same terminal settlement.
+  const reReviewRun = structuredClone(applied)
+  reReviewRun.fixHandoff!.phase = 'reReviewTriggered'
+  delete reReviewRun.stopRequestedAt
+  const stopReReviewRes = await stopActiveReview({ run: reReviewRun, uiLocale: 'en', execute: stubExec })
+  assert.equal(stopReReviewRes.run.fixHandoff?.phase, 'stopped')
+  assert.equal(isRunActive(stopReReviewRes.run), false)
+
+  // Direct-mode post-fix patch: `.fix-tree-before-<agent>.txt` survives a failed git diff so a
+  // later reconcile can retry (pre-fix the snapshot was deleted before the diff ran).
+  const dWs = { ...ws, workspaceId: 'wt-direct-stale' }
+  const dRun = runMultiAgentReview({ workspace: dWs, dispatchMode: 'direct', config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'en', execute: stubExec })
+  await tick()
+  fs.writeFileSync(dRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->\n')
+  fs.writeFileSync(dRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  const dFixing = (await advanceAutoFixLoop({ run: dRun, workspace: dWs, config: cfg, catalog, uiLocale: 'en', execute: stubExec }))!
+  assert.equal(dFixing.fixHandoff?.phase, 'fixing')
+  assert.equal(dFixing.fixHandoff?.queue?.[0].agent, 'codex')
+  const beforeFile = path.join(dRun.reportDir, '.fix-tree-before-codex.txt')
+  assert.ok(fs.existsSync(beforeFile), 'Direct-mode fixer launch must snapshot the pre-fix tree')
+  fs.writeFileSync(beforeFile, fakeTree + '\n')
+  fs.writeFileSync(path.join(dRun.reportDir, 'fix-summary-codex.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nDone\n')
+  const dStatus = getRunStatus(dRun.clientRequestId)!
+  assert.equal(dStatus.fixHandoff?.queue?.[0].phase, 'fixed')
+  assert.equal(fs.readFileSync(beforeFile, 'utf8').trim(), fakeTree, 'Failed git diff must keep the before-snapshot for retry')
+  assert.equal(dStatus.fixHandoff?.queue?.[0].patchPath, undefined)
 }))

@@ -66,7 +66,7 @@
 | Ajan | Doğrudan Kanal | Model | Akıl Yürütme | Hız | Notlar |
 | --- | --- | :---: | :---: | :---: | --- |
 | **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Yerel Orca kataloğundan bulunur; Fast istemci ayarını izler |
-| **Devin** | Kontrollü `devin -p` CLI | ✅ | Model ID ile | ✅ | Güven korunur; isteğe bağlı `DEVIN_MODEL` kancası |
+| **Devin** | `orca orchestration` / `agent launch` | ✅ | Model ID ile | ✅ | `agent.launch.before` kancasıyla `DEVIN_MODEL` değişkenini otomatik ayarlar |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Yerel Orca kataloğundan keşfedilir |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Varyant ID | Bağımsız hızlı mod istemci ayarını izler |
 | **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | `auto` ve açık model ID desteği |

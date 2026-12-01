@@ -66,7 +66,7 @@
 | Agente | Canal direto | Modelo | Raciocínio | Velocidade | Notas |
 | --- | --- | :---: | :---: | :---: | --- |
 | **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Detectado no catálogo local do Orca; Fast segue o cliente |
-| **Devin** | CLI `devin -p` controlada | ✅ | Via ID modelo | ✅ | Confiança preservada; hook opcional `DEVIN_MODEL` |
+| **Devin** | `orca orchestration` / `agent launch` | ✅ | Via ID modelo | ✅ | Define `DEVIN_MODEL` automaticamente via hook `agent.launch.before` |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Descoberto no catálogo local do Orca |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Via variante | Modo rápido independente segue o cliente |
 | **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | Suporta `auto` e IDs explícitos |

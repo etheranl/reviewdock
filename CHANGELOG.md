@@ -16,6 +16,10 @@ All notable changes to **ReviewDock** are documented in this file.
   - During **Direct fix & re-review** mode, the coordinator continues each reviewer who found blocking issues sequentially (preferring `orca orchestration send --to dispatch:<id>` to keep full review context), and ReviewDock captures each fixer's exact working-tree delta using a throwaway `GIT_INDEX_FILE` (`git write-tree` + `git diff --binary`) into `<reportDir>/fix-<agent>.patch` without touching `.git/index`, refs, or commits.
   - Adds a per-fixer **Undo** button (`cr.revertFixPatch` → `git apply --reverse --check` + `git apply --reverse`, fail-closed on overlapping edits) right on each settled self-fix row and records patch links in `review-summary.md`.
 
+### Hardened
+- **Orchestrated Multi-Round Lifecycle & Stop Settlement**: Hardened Round 2+ external run discovery, managed ancestor stop propagation, stale claim recovery, coordinator session close convergence, and focused-shell rejection (never injecting into plain shells).
+- **Findings Deduplication & Patch Undo Guards**: Added CJK bigram tokenization, adjacent-line title-overlap gating, extensionless workspace file checks (e.g. `Makefile` / `Dockerfile`), non-ASCII & declared-file patch undo guards, safe patch-cursor ordering, and synced Devin launch channel docs across all 11 READMEs.
+
 ## [1.0.8] - 2026-12-01
 
 ### Added

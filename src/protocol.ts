@@ -160,7 +160,7 @@ export type CrReviewAgentLaunchResult = {
   sessionCloseStatus?: SessionCloseStatus
   sessionCloseError?: string
 }
-export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'failed' | 'stopped'
+export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'completed' | 'failed' | 'stopped'
 export type FixStepPhase = 'queued' | 'fixing' | 'fixed' | 'failed' | 'stopped'
 
 export type CrFixStep = {
@@ -179,6 +179,8 @@ export type CrFixStep = {
   testsPassed?: boolean
   patchPath?: string
   patchLines?: number
+  patchFiles?: string[]
+  changedFiles?: string[]
   revertedAt?: number
   error?: string
   sessionClosedAt?: number

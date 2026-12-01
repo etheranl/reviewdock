@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import type { AgentId, CrStructuredFinding, FindingSeverity } from './protocol'
 
 const SEVERITY_RANK: Record<FindingSeverity, number> = {
@@ -31,17 +33,45 @@ export function normalizeWorkspaceRelativePath(rawFile: unknown, workspacePath?:
   }
   clean = clean.replace(/\\/g, '/').replace(/^\.\//, '')
   if (!clean || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.includes('\0') || clean.split('/').some(seg => seg === '..')) return undefined
-  if (!/[./]/.test(clean)) return undefined
+  if (!/[./]/.test(clean)) {
+    // Extensionless single-segment names (Makefile, LICENSE, Dockerfile) are only
+    // accepted when the file actually exists inside the workspace — otherwise the
+    // token is too likely to be prose rather than a path.
+    if (!workspacePath) return undefined
+    try {
+      if (!fs.lstatSync(path.join(workspacePath, clean)).isFile()) return undefined
+    } catch {
+      return undefined
+    }
+  }
   return clean.slice(0, 260)
 }
 
+const EN_STOP_WORDS = /^(the|and|for|with|that|this|from|into|when|not|are|was|were|have|has|can|should|issue|bug|fix|high|medium|low|info)$/
+const CJK_RUN_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g
+
 function tokenizeTitle(text: string): Set<string> {
-  const tokens = text
-    .toLowerCase()
-    .replace(/[`'"()[\]{}:;,./\\|!?*+=-]+/g, ' ')
-    .split(/\s+/)
-    .filter(w => w.length >= 2 && !/^(the|and|for|with|that|this|from|into|when|not|are|was|were|have|has|can|should|issue|bug|fix|high|medium|low|info)$/.test(w))
-  return new Set(tokens)
+  const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, ' ')
+  const out = new Set<string>()
+
+  for (const m of normalized.matchAll(CJK_RUN_RE)) {
+    const run = m[0]
+    if (run.length === 2) {
+      out.add(run)
+    } else if (run.length >= 3) {
+      for (let i = 0; i < run.length - 1; i++) {
+        out.add(run.slice(i, i + 2))
+      }
+    }
+  }
+
+  const nonCjk = normalized.replace(CJK_RUN_RE, ' ').split(/\s+/)
+  for (const w of nonCjk) {
+    if (w.length >= 2 && !EN_STOP_WORDS.test(w)) {
+      out.add(w)
+    }
+  }
+  return out
 }
 
 function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
@@ -181,8 +211,11 @@ export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStruc
     const tokens = tokenizeTitle(f.title)
     const match = merged.find((existing) => {
       if (existing.file && f.file && existing.file === f.file) {
-        if (existing.line && f.line && Math.abs(existing.line - f.line) <= 6) return true
-        if (jaccardSimilarity(existing._tokens, tokens) >= 0.45) return true
+        const sim = jaccardSimilarity(existing._tokens, tokens)
+        // Adjacent lines in the same file only merge when titles share some overlap —
+        // two genuinely different defects next to each other must both be reported.
+        if (existing.line && f.line && Math.abs(existing.line - f.line) <= 6 && sim >= 0.15) return true
+        if (sim >= 0.45) return true
       }
       if (!existing.file || !f.file || existing.file === f.file) {
         if (jaccardSimilarity(existing._tokens, tokens) >= 0.72) return true

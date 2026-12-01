@@ -66,7 +66,7 @@
 | Агент | Прямой запуск | Модель | Уровень | Скорость | Примечания |
 | --- | --- | :---: | :---: | :---: | --- |
 | **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Обнаруживается из локального кэша Orca; Fast следует настройкам клиента |
-| **Devin** | Контролируемый `devin -p` | ✅ | Через ID модели | ✅ | Сохраняет доверие проекта; хук `DEVIN_MODEL` по желанию |
+| **Devin** | `orca orchestration` / `agent launch` | ✅ | Через ID модели | ✅ | Автоматически задаёт `DEVIN_MODEL` через хук `agent.launch.before` |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Из локального каталога Orca |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Через вариант | Быстрый режим следует клиенту Claude |
 | **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | `auto` и явные ID моделей |

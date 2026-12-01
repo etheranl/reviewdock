@@ -66,7 +66,7 @@
 | 代理 | 直接啟動通道 | 模型 | 思考強度 | 速度檔位 | 說明 |
 | --- | --- | :---: | :---: | :---: | --- |
 | **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | 從本機 Orca 目錄自動探索；Fast 檔位跟隨用戶端設定 |
-| **Devin** | 受控 `devin -p` CLI | ✅ | 隨模型 ID | ✅ | 保留工作區信任；可選 `DEVIN_MODEL` 新終端 Hook |
+| **Devin** | `orca orchestration` / `agent launch` | ✅ | 隨模型 ID | ✅ | 透過 `agent.launch.before` Hook 自動設定 `DEVIN_MODEL` |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | 自動讀取本機 Orca 模型目錄 |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | 隨變體 ID | 獨立快速模式沿用 Claude 用戶端設定 |
 | **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | 支援 `auto` 與顯式模型 ID |

@@ -66,7 +66,7 @@
 | 에이전트 | 직접 실행 채널 | 모델 | 추론 강도 | 속도 옵션 | 비고 |
 | --- | --- | :---: | :---: | :---: | --- |
 | **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | 로컬 Orca 카탈로그 자동 감지; Fast 모드는 클라이언트 설정 따름 |
-| **Devin** | 제어된 `devin -p` CLI | ✅ | 모델 ID 기반 | ✅ | 워크스페이스 신뢰 유지; 선택적 `DEVIN_MODEL` 훅 |
+| **Devin** | `orca orchestration` / `agent launch` | ✅ | 모델 ID 기반 | ✅ | `agent.launch.before` 훅으로 `DEVIN_MODEL` 자동 설정 |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | 로컬 Orca 카탈로그에서 자동 탐색 |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | 변형 ID 기반 | 단독 Fast 모드는 Claude 클라이언트 설정 준수 |
 | **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | `auto` 및 명시적 모델 ID 지원 |

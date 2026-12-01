@@ -5,7 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { DEFAULT_AGENT_ORDER, inferSpeedFromModelId } from './config'
-import { deduplicateFindings, extractStructuredFindings } from './findings'
+import { deduplicateFindings, extractStructuredFindings, normalizeWorkspaceRelativePath } from './findings'
 import type {
   AgentId,
   CrCatalog,
@@ -316,7 +316,8 @@ export function buildCoordinatorSpecMarkdown(
     parts.push(
       '--spec-file', shellSingleQuote(specPath),
       '--task-title', shellSingleQuote(`[CR R${round}] ${run.project} (${item.agent})`),
-      '--json'
+      '--json',
+      '${RUN_ID:+--run "$RUN_ID"}'
     )
     launchCmds.push(`${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
   })
@@ -339,6 +340,8 @@ export function buildCoordinatorSpecMarkdown(
       '```sh',
       'ORCA="${ORCA_CLI_COMMAND:-orca}"',
       `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
+      `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+      `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
       ...launchCmds,
       `wait ${waitVars.join(' ')}`,
       '```'
@@ -356,6 +359,12 @@ export function buildCoordinatorSpecMarkdown(
   ]
 
   if (multiFixMode) {
+    const lowRequiresFix = round < run.maxRounds || !run.allowPassAtMaxRoundsWithoutMediumOrHigh
+    const triggerFindingsDesc = lowRequiresFix
+      ? 'blocking (High/Medium) or unresolved Low issues'
+      : 'blocking (High/Medium) issues'
+    const bucketDir = path.dirname(run.reportDir)
+    const nextRound = round + 1
     const fixLines = run.launched.map((item) => {
       const eff = launchSettings(item.agent, config, catalog)
       const fallbackModelFlags = item.agent !== 'devin' && eff.model
@@ -366,13 +375,13 @@ export function buildCoordinatorSpecMarkdown(
     sections.push(
       '## Step 3 — Sequential Self-Fix & Peer Cross-Review (Enabled)',
       [
-        'Direct-fix & cross-review mode is ENABLED. Only if one or more reviewers reported blocking issues in Round ' + round + ':',
-        '1. **Sequential self-fix (own findings only)**: iterate strictly one reviewer at a time (in frozen lineup order) for each reviewer that found blocking issues:',
-        '   - Write that reviewer’s self-fix instructions to `<reportDir>/spec-fix-<agent>.md` instructing it to fix ONLY its own confirmed findings, run relevant tests, never `git commit`/`git push`, include `<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"testsPassed":true} -->` on line 1, and atomically write `<reportDir>/fix-summary-<agent>.md`.',
-        '   - Prefer continuing the original reviewer worker with its existing context via `orca orchestration send --environment local --to dispatch:<dispatchId> --subject "[CR Fix R' + round + '] <agent>" --body-file "<spec-fix-path>" --json` (read `<dispatchId>` from `<reportDir>/dispatch-<agent>.out`). If follow-up delivery fails, fall back to `orca orchestration worker-start --environment local --worktree current --agent <agent> ... --spec-file "<spec-fix-path>" --json`.',
+        `Direct-fix & cross-review mode is ENABLED. Only when Round < ${run.maxRounds} and one or more reviewers reported ${triggerFindingsDesc} in Round ${round}:`,
+        `1. **Sequential self-fix (own findings only)**: iterate strictly one reviewer at a time (in frozen lineup order) for each reviewer that found ${triggerFindingsDesc}:`,
+        '   - Write that reviewer’s self-fix instructions to `<reportDir>/spec-fix-<agent>.md` instructing it to fix ONLY its own confirmed findings, run relevant tests, never `git commit`/`git push`, include `<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true} -->` on line 1 (the `changedFiles` array must list every file the fixer actually modified — ReviewDock refuses to Undo patches that touch undeclared files), and atomically write `<reportDir>/fix-summary-<agent>.md`.',
+        '   - Prefer continuing the original reviewer worker with its existing context via `orca orchestration send --environment local --to dispatch:<dispatchId> --subject "[CR Fix R' + round + '] <agent>" --body-file "<spec-fix-path>" --json` (read `<dispatchId>` from `<reportDir>/dispatch-<agent>.out`). If follow-up delivery fails, fall back to `orca orchestration worker-start --environment local --worktree current --agent <agent> ... --spec-file "<spec-fix-path>" --json` (append `--run "$RUN_ID"` when the Step-1 RUN_ID variable is still set so fixers bind to the same Orchestration Run).',
         '   - Wait for `worker_done` and `<reportDir>/fix-summary-<agent>.md` before dispatching the next fixer so ReviewDock can capture an isolated per-fixer `fix-<agent>.patch` (for one-click Undo) with zero write conflicts.',
         ...fixLines,
-        `2. **Peer cross-review**: once all queued self-fixers finish and Round < ${run.maxRounds}, dispatch the other reviewers (each peer verifies fixes made by the other reviewers) via \`orca orchestration worker-start\` in a fresh read-only cross-review round until clean or Round ${run.maxRounds}.`
+        `2. **Peer cross-review**: once all queued self-fixers finish and Round < ${run.maxRounds}, create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`$(date -u +%Y%m%dT%H%M%SZ)-r${nextRound}\`), write \`spec-<peer>.md\` for each peer reviewer (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, and \`Expected reviewers: <peers>\`) instructing it to verify the other reviewers’ fixes and atomically publish \`<nextReportDir>/<peer>-review.md\` with \`"round":${nextRound}\` on line 1, then dispatch those peer reviewers in parallel via \`orca orchestration worker-start\` until clean or Round ${run.maxRounds}.`
       ].join('\n')
     )
   }
@@ -436,8 +445,8 @@ export function buildFixHandoffSpecMarkdown(
       '3. Run the project’s relevant typecheck, build, and test commands after applying fixes to verify zero regressions.',
       '4. HARD GUARDRAIL: Never run `git commit`, `git push`, `git reset --hard`, or switch branches. Leave all fixes cleanly in the working tree so peer reviewers and the owner can inspect the `git diff`.',
       `5. Write your fix summary in ${reportLang} including: fixed items (with file paths and line numbers), verification commands and results, and any findings already resolved or unable to fix.`,
-      '6. At the very first line of your fix summary, include this single-line machine-readable comment:',
-      '<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"testsPassed":true} -->',
+      '6. At the very first line of your fix summary, include this single-line machine-readable comment (the `changedFiles` array must list every file you actually modified — ReviewDock refuses to Undo patches touching undeclared files):',
+      '<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true} -->',
       `7. Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${fixReportPath}. Preserve any existing target file. Once published, ReviewDock will capture a per-fixer git patch snapshot and automatically continue the sequential fix queue or hand back to peer reviewers (${crossList}) for Round ${round + 1} cross-review.`
     ].join('\n'),
     ''
@@ -449,6 +458,7 @@ export function parseFixSummaryMarkdown(markdown: string): {
   status: 'fixed' | 'blocked'
   filesChanged?: number
   testsPassed?: boolean
+  changedFiles?: string[]
 } {
   const raw = String(markdown || '').trim()
   if (!raw) return { status: 'blocked' }
@@ -461,7 +471,19 @@ export function parseFixSummaryMarkdown(markdown: string): {
         ? obj.filesChanged
         : undefined
       const testsPassed = typeof obj.testsPassed === 'boolean' ? obj.testsPassed : undefined
-      return { status, ...(filesChanged !== undefined ? { filesChanged } : {}), ...(testsPassed !== undefined ? { testsPassed } : {}) }
+      const changedFiles = Array.isArray(obj.changedFiles)
+        ? Array.from(new Set(
+            obj.changedFiles
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map(x => x.trim())
+          )).slice(0, 200)
+        : undefined
+      return {
+        status,
+        ...(filesChanged !== undefined ? { filesChanged } : {}),
+        ...(testsPassed !== undefined ? { testsPassed } : {}),
+        ...(changedFiles !== undefined ? { changedFiles } : {})
+      }
     } catch {
       // Fall through to prose check
     }
@@ -911,6 +933,54 @@ function listCandidateBucketDirs(root: string, w: FocusedWorkspaceInfo): Array<{
   return buckets
 }
 
+type ExternalRunSidecarState = {
+  summaryDocPath?: string
+  historyDocPath?: string
+  summaryUpdatedAt?: number
+  sessionsClosedCount?: number
+  sessionsClosedAt?: number
+  itemClosures?: Partial<Record<AgentId, {
+    sessionClosedAt: number
+    sessionCloseStatus: SessionCloseStatus
+    sessionCloseError?: string
+  }>>
+}
+
+function readExternalRunSidecar(dir: string): ExternalRunSidecarState | null {
+  try {
+    const file = path.join(dir, '.external-state.json')
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!info?.isFile()) return null
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' ? (parsed as ExternalRunSidecarState) : null
+  } catch {
+    return null
+  }
+}
+
+function writeExternalRunSidecar(run: Run): void {
+  const dir = assertReportDirInsideRoot(run.reportDir)
+  const itemClosures: NonNullable<ExternalRunSidecarState['itemClosures']> = {}
+  for (const item of run.launched) {
+    if (item.sessionCloseStatus && item.sessionClosedAt) {
+      itemClosures[item.agent] = {
+        sessionClosedAt: item.sessionClosedAt,
+        sessionCloseStatus: item.sessionCloseStatus,
+        ...(item.sessionCloseError ? { sessionCloseError: item.sessionCloseError } : {})
+      }
+    }
+  }
+  const payload: ExternalRunSidecarState = {
+    ...(run.summaryDocPath ? { summaryDocPath: run.summaryDocPath } : {}),
+    ...(run.historyDocPath ? { historyDocPath: run.historyDocPath } : {}),
+    ...(run.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: run.summaryUpdatedAt } : {}),
+    ...(run.sessionsClosedCount !== undefined ? { sessionsClosedCount: run.sessionsClosedCount } : {}),
+    ...(run.sessionsClosedAt !== undefined ? { sessionsClosedAt: run.sessionsClosedAt } : {}),
+    ...(Object.keys(itemClosures).length > 0 ? { itemClosures } : {})
+  }
+  atomicWriteFile(path.join(dir, '.external-state.json'), JSON.stringify(payload, null, 2) + '\n')
+}
+
 function synthesizeExternalRun(
   dir: string,
   runId: string,
@@ -918,7 +988,8 @@ function synthesizeExternalRun(
   realWorkspace: string,
   requireWorkspaceMatch: boolean,
   fallbackRound: number,
-  defaultMaxRounds: number
+  defaultMaxRounds: number,
+  pointerRun?: Run | null
 ): Run | null {
   let entries: string[]
   try { entries = fs.readdirSync(dir) } catch { return null }
@@ -946,7 +1017,7 @@ function synthesizeExternalRun(
   let round: number | undefined
   let maxRounds: number | undefined
   let focus = ''
-  let allowPassAtMaxRoundsWithoutMediumOrHigh = false
+  let parsedAllowPass: boolean | undefined
 
   for (const [, info] of specAgents) {
     const meta = parseSpecMetadata(readTextPrefix(info.file))
@@ -955,7 +1026,9 @@ function synthesizeExternalRun(
     if (!round && meta.round) round = meta.round
     if (!maxRounds && meta.maxRounds) maxRounds = meta.maxRounds
     if (!focus && meta.focus) focus = meta.focus
-    if (meta.allowPassAtMaxRoundsWithoutMediumOrHigh) allowPassAtMaxRoundsWithoutMediumOrHigh = true
+    if (meta.allowPassAtMaxRoundsWithoutMediumOrHigh !== undefined) {
+      parsedAllowPass = meta.allowPassAtMaxRoundsWithoutMediumOrHigh
+    }
   }
 
   if (requireWorkspaceMatch) {
@@ -988,52 +1061,111 @@ function synthesizeExternalRun(
   }
   const startedAt = idTs ?? (Number.isFinite(minContentTs) ? minContentTs : Date.now())
 
+  let orchestrationRunId: string | undefined
+  const orchRunFile = path.join(dir, 'orchestration-run.json')
+  const orchRunStat = fs.lstatSync(orchRunFile, { throwIfNoEntry: false })
+  if (orchRunStat?.isFile() && orchRunStat.size > 0) {
+    try {
+      const parsed = JSON.parse(readTextPrefix(orchRunFile, 64 * 1024)) as { result?: { runId?: string; id?: string; run?: { id?: string } } }
+      const oid = parsed?.result?.runId || parsed?.result?.id || parsed?.result?.run?.id
+      if (typeof oid === 'string' && oid.trim()) orchestrationRunId = oid.trim()
+    } catch { /* ignore partial file */ }
+  }
+
+  const sidecar = readExternalRunSidecar(dir)
+
   const launched: AgentResult[] = orderedAgents.map((agent) => {
     const specInfo = specAgents.get(agent)
     const repInfo = reportAgents.get(agent)
     const reportPath = path.join(dir, agent + '-review.md')
-    if (repInfo && repInfo.size > 0) {
-      const findings = readReportFindings(reportPath)
-      if (!round && findings?.round) round = findings.round
-      return {
-        agent,
-        status: 'accepted',
-        stage: 'reportReady',
-        requested: {},
-        effective: {},
-        reportPath,
-        startedAt: specInfo?.mtimeMs ?? startedAt,
-        completedAt: repInfo.mtimeMs,
-        reportMtimeMs: repInfo.mtimeMs,
-        reportSize: repInfo.size,
-        ...(findings ? { findings } : {})
+    const item: AgentResult = repInfo && repInfo.size > 0
+      ? (() => {
+          const findings = readReportFindings(reportPath)
+          if (!round && findings?.round) round = findings.round
+          return {
+            agent,
+            status: 'accepted',
+            stage: 'reportReady',
+            requested: {},
+            effective: {},
+            reportPath,
+            startedAt: specInfo?.mtimeMs ?? startedAt,
+            completedAt: repInfo.mtimeMs,
+            reportMtimeMs: repInfo.mtimeMs,
+            reportSize: repInfo.size,
+            ...(findings ? { findings } : {})
+          }
+        })()
+      : {
+          agent,
+          status: 'accepted',
+          stage: 'promptDelivered',
+          requested: {},
+          effective: {},
+          reportPath,
+          startedAt: specInfo?.mtimeMs ?? startedAt
+        }
+
+    const outFile = path.join(dir, `dispatch-${agent}.out`)
+    const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
+    if (outStat?.isFile() && outStat.size > 0) {
+      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 64 * 1024))
+      if (parsedOut) {
+        if (parsedOut.runId && !orchestrationRunId) orchestrationRunId = parsedOut.runId
+        if (parsedOut.dispatchId) item.dispatchId = parsedOut.dispatchId
+        if (parsedOut.handle) item.launchRef = parsedOut.handle
+        if (parsedOut.workerMode) {
+          item.workerMode = parsedOut.workerMode
+          item.launchSurface = parsedOut.workerMode === 'structured' ? 'chat' : 'terminal'
+        }
+        if (parsedOut.ok === false && item.stage !== 'reportReady') {
+          item.status = 'failed'
+          item.error = (parsedOut.error || 'Orca orchestration worker-start failed').slice(0, 600)
+        }
       }
     }
-    return {
-      agent,
-      status: 'accepted',
-      stage: 'promptDelivered',
-      requested: {},
-      effective: {},
-      reportPath,
-      startedAt: specInfo?.mtimeMs ?? startedAt
+
+    const closure = sidecar?.itemClosures?.[agent]
+    if (closure) {
+      item.sessionClosedAt = closure.sessionClosedAt
+      item.sessionCloseStatus = closure.sessionCloseStatus
+      if (closure.sessionCloseError) item.sessionCloseError = closure.sessionCloseError
     }
+    return item
   })
+
+  const effectiveRound = round ?? Math.max(1, fallbackRound)
+  const isOrchestratedFollowUp = Boolean(
+    pointerRun &&
+    path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
+    pointerRun.dispatchMode === 'orchestrated' &&
+    pointerRun.allowDirectFixAndReReview &&
+    pointerRun.fixHandoff &&
+    effectiveRound > pointerRun.round &&
+    startedAt >= (pointerRun.startedAt || 0)
+  )
 
   const stopInfo = readStopRequested(dir)
   if (stopInfo) maxContentTs = Math.max(maxContentTs, stopInfo.requestedAt)
   const readyCount = launched.filter(x => x.stage === 'reportReady').length
-  const completedAt = readyCount === launched.length
-    ? launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || undefined
+  const terminalCount = launched.filter(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled').length
+  const completedAt = terminalCount === launched.length
+    ? launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || startedAt
     : undefined
-  const baseTs = Math.max(startedAt, maxContentTs, completedAt || 0)
+  const baseTs = Math.max(startedAt, maxContentTs, completedAt || 0, sidecar?.summaryUpdatedAt || 0, sidecar?.sessionsClosedAt || 0)
   const revision = Math.max(1, Math.floor(baseTs) * 10 + readyCount + (stopInfo ? 1 : 0))
+
+  const fixedAgents = isOrchestratedFollowUp && pointerRun?.fixHandoff
+    ? (Array.isArray(pointerRun.fixHandoff.queue) && pointerRun.fixHandoff.queue.some(s => s.phase === 'fixed')
+        ? pointerRun.fixHandoff.queue.filter(s => s.phase === 'fixed').map(s => s.agent)
+        : [pointerRun.fixHandoff.fixer])
+    : []
 
   const run: Run = {
     runId,
     revision,
     clientRequestId: 'external-' + digest(dir).slice(0, 24),
-    round: round ?? Math.max(1, fallbackRound),
+    round: effectiveRound,
     startedAt,
     ...(completedAt ? { completedAt } : {}),
     ...(stopInfo ? { stopRequestedAt: stopInfo.requestedAt, stopNotifiedAgents: stopInfo.notifiedAgents } : {}),
@@ -1046,9 +1178,33 @@ function synthesizeExternalRun(
     kind: w.kind,
     branch: w.branch,
     reportDir: dir,
-    focus,
-    maxRounds: maxRounds ?? defaultMaxRounds,
-    allowPassAtMaxRoundsWithoutMediumOrHigh,
+    focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
+    maxRounds: maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : defaultMaxRounds),
+    allowPassAtMaxRoundsWithoutMediumOrHigh:
+      parsedAllowPass ?? (isOrchestratedFollowUp ? pointerRun!.allowPassAtMaxRoundsWithoutMediumOrHigh : false),
+    ...(isOrchestratedFollowUp
+      ? {
+          dispatchMode: 'orchestrated' as const,
+          allowDirectFixAndReReview: pointerRun!.allowDirectFixAndReReview,
+          autoCloseCompletedSessions: pointerRun!.autoCloseCompletedSessions,
+          originReviewers: pointerRun!.originReviewers ? [...pointerRun!.originReviewers] : [...pointerRun!.expected],
+          previousRunId: pointerRun!.runId,
+          ...(fixedAgents.length > 0 ? { fixedBy: fixedAgents[0], fixedByAgents: fixedAgents } : {}),
+          ...(pointerRun!.coordinator
+            ? {
+                coordinator: {
+                  ...pointerRun!.coordinator,
+                  ...(orchestrationRunId ? { orchestrationRunId } : {})
+                }
+              }
+            : {})
+        }
+      : {}),
+    ...(sidecar?.summaryDocPath ? { summaryDocPath: sidecar.summaryDocPath } : {}),
+    ...(sidecar?.historyDocPath ? { historyDocPath: sidecar.historyDocPath } : {}),
+    ...(sidecar?.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: sidecar.summaryUpdatedAt } : {}),
+    ...(sidecar?.sessionsClosedCount !== undefined ? { sessionsClosedCount: sidecar.sessionsClosedCount } : {}),
+    ...(sidecar?.sessionsClosedAt !== undefined ? { sessionsClosedAt: sidecar.sessionsClosedAt } : {}),
     selectionSource: 'configured',
     authorizedSubstitutes: [],
     expected: [...orderedAgents],
@@ -1057,7 +1213,11 @@ function synthesizeExternalRun(
     reportsComplete: false,
     launched
   }
-  return summarize(run)
+  summarize(run)
+  if (run.launched.some(x => x.stage === 'reportReady')) {
+    recomputeRunDedupedFindings(run)
+  }
+  return run
 }
 
 function inspectRunDirSortTimestamp(dir: string, runId: string): { sortTs: number; hasMeta: boolean; valid: boolean } {
@@ -1093,7 +1253,7 @@ function inspectRunDirSortTimestamp(dir: string, runId: string): { sortTs: numbe
   return { sortTs: idTs ?? maxMtime, hasMeta: false, valid: true }
 }
 
-function scanLatestBucketRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3): Run | null {
+function scanLatestBucketRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3, pointerRun?: Run | null): Run | null {
   let root: string
   try { root = rootDir(false) } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -1138,7 +1298,7 @@ function scanLatestBucketRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3): Run
           run = null
         }
       } else {
-        run = synthesizeExternalRun(cand.dir, cand.runId, w, realWorkspace, bucket.unhashed, candidates.length, defaultMaxRounds)
+        run = synthesizeExternalRun(cand.dir, cand.runId, w, realWorkspace, bucket.unhashed, candidates.length, defaultMaxRounds, pointerRun)
       }
       if (!run) continue
       const candidateSortTs = runStartTimestamp(run)
@@ -1428,6 +1588,25 @@ function workspaceKey(w: FocusedWorkspaceInfo) {
   return digest(JSON.stringify([w.hostId, w.kind, w.workspaceId, fs.realpathSync(w.path)]))
 }
 
+export function workspacePointerRun(w: FocusedWorkspaceInfo): Run | null {
+  try {
+    const pointer = readJson(path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json')) as {
+      clientRequestId?: unknown
+      clearedAt?: unknown
+    }
+    if (typeof pointer?.clientRequestId !== 'string') return null
+    const run = getRunStatus(pointer.clientRequestId)
+    if (!run) return null
+    if (typeof pointer?.clearedAt === 'number' && Number.isFinite(pointer.clearedAt) && runActivityTimestamp(run) <= pointer.clearedAt) {
+      return null
+    }
+    return run
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    return null
+  }
+}
+
 export function latestWorkspaceRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3): Run | null {
   let clearedAt = 0
   let pointerRun: Run | null = null
@@ -1445,7 +1624,7 @@ export function latestWorkspaceRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
-  const bucketRun = scanLatestBucketRun(w, defaultMaxRounds)
+  const bucketRun = scanLatestBucketRun(w, defaultMaxRounds, pointerRun)
   const candidates = [pointerRun, bucketRun].filter((r): r is Run => !!r)
   const visible = clearedAt > 0
     ? candidates.filter(r => runActivityTimestamp(r) > clearedAt)
@@ -1579,7 +1758,7 @@ export function getRunStatus(clientRequestId: string): Run | null {
         current.stopNotifiedAgents = stopInfo.notifiedAgents
         changed = true
       }
-      if (current.fixHandoff?.phase === 'fixing') {
+      if (current.fixHandoff && (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied' || current.fixHandoff.phase === 'reReviewTriggered')) {
         current.fixHandoff.phase = 'stopped'
         current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? stopInfo.requestedAt
         if (Array.isArray(current.fixHandoff.queue)) {
@@ -1593,7 +1772,7 @@ export function getRunStatus(clientRequestId: string): Run | null {
         changed = true
       }
     }
-    if (current.fixHandoff && current.fixHandoff.phase === 'fixing') {
+    if (current.dispatchMode !== 'orchestrated' && current.fixHandoff && current.fixHandoff.phase === 'fixing') {
       const activeStep = Array.isArray(current.fixHandoff.queue)
         ? current.fixHandoff.queue.find(s => s.phase === 'fixing')
         : undefined
@@ -1606,6 +1785,7 @@ export function getRunStatus(clientRequestId: string): Run | null {
           activeStep.completedAt = doneAt
           if (parsedFix.filesChanged !== undefined) activeStep.filesChanged = parsedFix.filesChanged
           if (parsedFix.testsPassed !== undefined) activeStep.testsPassed = parsedFix.testsPassed
+          if (parsedFix.changedFiles !== undefined) activeStep.changedFiles = parsedFix.changedFiles
           if (parsedFix.status === 'blocked') {
             activeStep.phase = 'failed'
             activeStep.error = `Fixer (${activeStep.agent}) reported unresolved blockers`
@@ -1752,6 +1932,12 @@ export async function stopActiveReview(options: {
   const notified: AgentId[] = []
   const aborted: AgentId[] = []
   const failed: { agent: AgentId; reason: string }[] = []
+  const deferredToCoordinator: AgentId[] = []
+  const deferredFixersToCoordinator: AgentId[] = []
+  const resolvedCoordinatorTarget =
+    targetRun.dispatchMode === 'orchestrated' && targetRun.coordinator?.handle
+      ? resolveOrchestrationTarget({ launchRef: targetRun.coordinator.handle })
+      : null
 
   await Promise.all(
     activeItems.map(async (item) => {
@@ -1793,8 +1979,8 @@ export async function stopActiveReview(options: {
 
       const resolved = resolveOrchestrationTarget(item)
       if (!resolved) {
-        if (targetRun.dispatchMode === 'orchestrated' && targetRun.coordinator?.handle) {
-          // Will be notified via coordinator below
+        if (resolvedCoordinatorTarget) {
+          deferredToCoordinator.push(item.agent)
           return
         }
         failed.push({
@@ -1870,12 +2056,73 @@ export async function stopActiveReview(options: {
     })
   )
 
-  if (targetRun.fixHandoff?.phase === 'fixing') {
+  if (targetRun.fixHandoff && (targetRun.fixHandoff.phase === 'fixing' || targetRun.fixHandoff.phase === 'fixApplied' || targetRun.fixHandoff.phase === 'reReviewTriggered')) {
     const fix = targetRun.fixHandoff
-    const resolvedFix = resolveOrchestrationTarget(fix)
-    if (resolvedFix) {
-      const fixPromptFile = path.join(reportDir, `stop-fix-${fix.fixer}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
-      fs.writeFileSync(fixPromptFile, buildStopFixPrompt(fix, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
+    const activeFixSteps: Array<{ agent: AgentId; reportPath: string; dispatchId?: string; launchRef?: string }> =
+      Array.isArray(fix.queue) && fix.queue.length > 0
+        ? (() => {
+            const fixingSteps = fix.queue.filter(s => s.phase === 'fixing')
+            if (fixingSteps.length > 0) return fixingSteps
+            const firstQueued = fix.queue.find(s => s.phase === 'queued')
+            return firstQueued ? [firstQueued] : []
+          })()
+        : [{ agent: fix.fixer, reportPath: fix.reportPath, dispatchId: fix.dispatchId, launchRef: fix.launchRef }]
+
+    for (const step of activeFixSteps) {
+      const launchedMatch = targetRun.launched.find(x => x.agent === step.agent)
+      const effDispatchId =
+        step.dispatchId ||
+        (fix.fixer === step.agent ? fix.dispatchId : undefined) ||
+        launchedMatch?.dispatchId
+      const effLaunchRef =
+        step.launchRef ||
+        (fix.fixer === step.agent ? fix.launchRef : undefined) ||
+        launchedMatch?.launchRef
+
+      let stoppedViaWorkerStop = false
+      if (targetRun.dispatchMode === 'orchestrated' && typeof effDispatchId === 'string' && effDispatchId.trim()) {
+        const cleanDispatch = effDispatchId.trim().replace(/^dispatch:/, '')
+        if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
+          if (aborted.includes(step.agent)) {
+            stoppedViaWorkerStop = true
+          } else {
+            try {
+              const { stdout, stderr } = await invoke(
+                cli,
+                ['orchestration', 'worker-stop', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
+                targetRun.workspacePath
+              )
+              let stoppedOk = true
+              try {
+                const parsed = JSON.parse(stdout || stderr) as { ok?: boolean }
+                if (parsed && typeof parsed.ok === 'boolean') stoppedOk = parsed.ok
+              } catch { /* exit 0 */ }
+              if (stoppedOk) {
+                aborted.push(step.agent)
+                stoppedViaWorkerStop = true
+              }
+            } catch {
+              // Fall through to orchestration send / terminal send fallback.
+            }
+          }
+        }
+      }
+
+      if (stoppedViaWorkerStop) continue
+
+      const resolvedFix = resolveOrchestrationTarget({ dispatchId: effDispatchId, launchRef: effLaunchRef })
+      if (!resolvedFix) {
+        if (resolvedCoordinatorTarget) {
+          deferredFixersToCoordinator.push(step.agent)
+        } else if (!failed.some(f => f.agent === step.agent)) {
+          failed.push({ agent: step.agent, reason: 'No active Orca session handle found for this fixer' })
+        }
+        continue
+      }
+
+      const stepFixState: CrFixHandoffState = { ...fix, fixer: step.agent, reportPath: step.reportPath }
+      const fixPromptFile = path.join(reportDir, `stop-fix-${step.agent}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
+      fs.writeFileSync(fixPromptFile, buildStopFixPrompt(stepFixState, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
       const sendArgs = [
         'orchestration', 'send',
         '--environment', 'local',
@@ -1908,7 +2155,7 @@ export async function stopActiveReview(options: {
             'terminal', 'send',
             '--environment', 'local',
             '--terminal', resolvedFix.target,
-            '--text', `[ReviewDock] Stop fixing now and summarize current status to ${fix.reportPath}`,
+            '--text', `[ReviewDock] Stop fixing now and summarize current status to ${step.reportPath}`,
             '--enter',
             '--interrupt',
             '--json'
@@ -1924,9 +2171,13 @@ export async function stopActiveReview(options: {
           lastReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
         }
       }
-      if (delivered) notified.push(fix.fixer)
-      else failed.push({ agent: fix.fixer, reason: lastReason || 'Failed to deliver stop directive to fixer' })
+      if (delivered) {
+        if (!notified.includes(step.agent)) notified.push(step.agent)
+      } else if (!failed.some(f => f.agent === step.agent)) {
+        failed.push({ agent: step.agent, reason: lastReason || 'Failed to deliver stop directive to fixer' })
+      }
     }
+
     fix.phase = 'stopped'
     fix.completedAt = requestedAt
     if (Array.isArray(fix.queue)) {
@@ -1939,30 +2190,54 @@ export async function stopActiveReview(options: {
     }
   }
 
-  if (targetRun.dispatchMode === 'orchestrated' && targetRun.coordinator?.handle && /^term_[a-zA-Z0-9._-]+$/.test(targetRun.coordinator.handle)) {
+  if (resolvedCoordinatorTarget) {
     const coordStopMsg = uiLocale === 'zh'
       ? `[ReviewDock 停止评审 — 第 ${targetRun.round}/${targetRun.maxRounds} 轮] 用户已停止本轮评审，请停止继续调度后续复审/自修，并对已完成的评审结果给出当前汇总。`
       : `[ReviewDock Stop Review — Round ${targetRun.round}/${targetRun.maxRounds}] The user stopped this review round. Stop dispatching any remaining workers or follow-up rounds and summarize all findings collected so far.`
+    let coordDelivered = false
+    let coordReason = ''
     try {
-      const { stdout, stderr } = await invoke(
-        cli,
-        ['terminal', 'send', '--environment', 'local', '--terminal', targetRun.coordinator.handle, '--text', coordStopMsg, '--enter', '--json'],
-        targetRun.workspacePath
-      )
+      const coordArgs = resolvedCoordinatorTarget.isTerminal
+        ? ['terminal', 'send', '--environment', 'local', '--terminal', resolvedCoordinatorTarget.target, '--text', coordStopMsg, '--enter', '--json']
+        : [
+            'orchestration', 'send',
+            '--environment', 'local',
+            '--to', resolvedCoordinatorTarget.target,
+            '--from', 'reviewdock',
+            '--type', 'handoff',
+            '--subject', `[ReviewDock] Stop Round ${targetRun.round} coordinator`,
+            '--body', coordStopMsg,
+            '--json'
+          ]
+      const { stdout, stderr } = await invoke(cli, coordArgs, targetRun.workspacePath)
       let ok = true
       try {
-        const parsed = JSON.parse(stdout || stderr) as { ok?: boolean }
-        if (parsed && typeof parsed.ok === 'boolean') ok = parsed.ok
+        const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
+        if (parsed && typeof parsed.ok === 'boolean') {
+          ok = parsed.ok
+          if (!ok) coordReason = parsed.error?.message || 'Coordinator stop notice rejected'
+        }
       } catch { /* exit 0 */ }
-      if (ok) {
-        for (const item of activeItems) {
-          if (!aborted.includes(item.agent) && !notified.includes(item.agent)) {
-            notified.push(item.agent)
-          }
+      coordDelivered = ok
+    } catch (err) {
+      coordReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+    }
+
+    if (coordDelivered) {
+      for (const agent of [...deferredToCoordinator, ...deferredFixersToCoordinator]) {
+        if (!aborted.includes(agent) && !notified.includes(agent)) notified.push(agent)
+      }
+      for (const item of activeItems) {
+        if (!aborted.includes(item.agent) && !notified.includes(item.agent) && !failed.some(f => f.agent === item.agent)) {
+          notified.push(item.agent)
         }
       }
-    } catch {
-      // Best-effort coordinator stop notice
+    } else {
+      for (const agent of [...deferredToCoordinator, ...deferredFixersToCoordinator]) {
+        if (!aborted.includes(agent) && !notified.includes(agent) && !failed.some(f => f.agent === agent)) {
+          failed.push({ agent, reason: coordReason || 'Failed to deliver stop directive to coordinator' })
+        }
+      }
     }
   }
 
@@ -2102,6 +2377,123 @@ function captureGitWorktreeTree(workspacePath: string, tmpIndexPath: string): st
   }
 }
 
+function unquoteGitPath(raw: string): string {
+  const s = raw.trim()
+  if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) return s
+  const inner = s.slice(1, -1)
+  const bytes: number[] = []
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'))
+      continue
+    }
+    if (i + 1 >= inner.length) {
+      bytes.push(0x5c)
+      break
+    }
+    const oct = inner.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)
+    if (oct) {
+      bytes.push(parseInt(oct[0], 8) & 0xff)
+      i += oct[0].length
+      continue
+    }
+    const next = inner[++i]
+    const escMap: Record<string, number> = {
+      a: 0x07, b: 0x08, t: 0x09, n: 0x0a, v: 0x0b, f: 0x0c, r: 0x0d, '"': 0x22, '\\': 0x5c
+    }
+    if (escMap[next] !== undefined) bytes.push(escMap[next])
+    else bytes.push(...Buffer.from(next, 'utf8'))
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
+function scanQuotedGitToken(line: string, start: number): { token: string; end: number } | null {
+  if (line[start] !== '"') return null
+  let esc = false
+  for (let i = start + 1; i < line.length; i++) {
+    const ch = line[i]
+    if (esc) {
+      esc = false
+    } else if (ch === '\\') {
+      esc = true
+    } else if (ch === '"') {
+      return { token: line.slice(start, i + 1), end: i + 1 }
+    }
+  }
+  return null
+}
+
+function parsePatchTouchedFiles(patch: string): string[] {
+  const out = new Set<string>()
+  const stripPrefix = (p: string, prefix: 'a/' | 'b/') => (p.startsWith(prefix) ? p.slice(2) : p)
+  for (const rawLine of patch.split(/\r?\n/)) {
+    if (!rawLine.startsWith('diff --git ')) continue
+    const rest = rawLine.slice('diff --git '.length)
+    let aPath = ''
+    let bPath = ''
+    if (rest.startsWith('"')) {
+      const left = scanQuotedGitToken(rest, 0)
+      if (!left) continue
+      aPath = stripPrefix(unquoteGitPath(left.token), 'a/')
+      const rightRaw = rest.slice(left.end).trimStart()
+      if (rightRaw.startsWith('"')) {
+        const right = scanQuotedGitToken(rightRaw, 0)
+        if (right) bPath = stripPrefix(unquoteGitPath(right.token), 'b/')
+      } else {
+        bPath = stripPrefix(rightRaw, 'b/')
+      }
+    } else {
+      const quotedRightIdx = rest.indexOf(' "b/')
+      if (quotedRightIdx > 0) {
+        aPath = stripPrefix(rest.slice(0, quotedRightIdx), 'a/')
+        const right = scanQuotedGitToken(rest, quotedRightIdx + 1)
+        if (right) bPath = stripPrefix(unquoteGitPath(right.token), 'b/')
+      } else if (rest.startsWith('a/')) {
+        let matchedEqual = false
+        let searchFrom = 2
+        while (searchFrom < rest.length) {
+          const splitAt = rest.indexOf(' b/', searchFrom)
+          if (splitAt < 0) break
+          const candA = rest.slice(2, splitAt)
+          const candB = rest.slice(splitAt + 3)
+          if (candA === candB) {
+            aPath = candA
+            bPath = candB
+            matchedEqual = true
+            break
+          }
+          searchFrom = splitAt + 3
+        }
+        if (!matchedEqual) {
+          const firstSplit = rest.indexOf(' b/', 2)
+          if (firstSplit > 0) {
+            aPath = rest.slice(2, firstSplit)
+            bPath = rest.slice(firstSplit + 3)
+          }
+        }
+      }
+    }
+    if (bPath) out.add(bPath)
+    if (aPath && aPath !== bPath) out.add(aPath)
+  }
+  return [...out].slice(0, 500)
+}
+
+function readDiffTouchedFilesFromTrees(workspacePath: string, beforeTree: string, afterTree: string): string[] | null {
+  try {
+    const raw = execFileSync(
+      'git',
+      ['--no-optional-locks', '-C', workspacePath, 'diff', '--name-only', '-z', beforeTree, afterTree],
+      { encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    const files = raw.split('\0').filter(Boolean)
+    return files.length > 0 ? Array.from(new Set(files)).slice(0, 500) : null
+  } catch {
+    return null
+  }
+}
+
 function recordPreFixTreeSnapshot(run: Run, fixer: AgentId): void {
   try {
     const dir = assertReportDirInsideRoot(run.reportDir)
@@ -2123,27 +2515,69 @@ function capturePostFixPatch(run: Run, step: CrFixStep): void {
     const beforeInfo = fs.lstatSync(beforeFile, { throwIfNoEntry: false })
     if (!beforeInfo?.isFile()) return
     const beforeTree = fs.readFileSync(beforeFile, 'utf8').trim()
-    try { fs.unlinkSync(beforeFile) } catch { /* ignore */ }
-    if (!/^[0-9a-f]{40,64}$/i.test(beforeTree)) return
+    // Only drop the snapshot once a definitive outcome is reached — a failed diff keeps
+    // the file so a later reconcile can retry instead of silently losing the patch.
+    const dropBeforeFile = () => { try { fs.unlinkSync(beforeFile) } catch { /* ignore */ } }
+    if (!/^[0-9a-f]{40,64}$/i.test(beforeTree)) {
+      dropBeforeFile()
+      return
+    }
 
     const tmpIdx = path.join(dir, `.git-idx-${step.agent}-after-${randomUUID()}`)
     const afterTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
-    if (!afterTree || afterTree === beforeTree) return
+    if (!afterTree) return
+    if (afterTree === beforeTree) {
+      dropBeforeFile()
+      return
+    }
 
     const diff = execFileSync(
       'git',
       ['--no-optional-locks', '-C', run.workspacePath, 'diff', '--binary', beforeTree, afterTree],
       { encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
     )
-    if (!diff.trim()) return
+    if (!diff.trim()) {
+      dropBeforeFile()
+      return
+    }
     const patchPath = path.join(dir, `fix-${step.agent}.patch`)
     atomicWriteFile(patchPath, diff)
+    dropBeforeFile()
     const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
     step.patchPath = patchPath
     step.patchLines = changedLines
+    step.patchFiles = readDiffTouchedFilesFromTrees(run.workspacePath, beforeTree, afterTree) ?? parsePatchTouchedFiles(diff)
   } catch {
     // Non-Git or diff error — keep fix flow resilient.
   }
+}
+
+// Extracts the first balanced JSON object from mixed output — dispatch receipts may
+// contain warnings or log lines before/after the JSON payload.
+function firstBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf('{')
+  if (start < 0) return null
+  let depth = 0
+  let inStr = false
+  let esc = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (ch === '\\') esc = true
+      else if (ch === '"') inStr = false
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+    } else if (ch === '{') {
+      depth++
+    } else if (ch === '}') {
+      depth--
+      if (depth === 0) return text.slice(start, i + 1)
+    }
+  }
+  return null
 }
 
 function parseOrchestrationDispatchOut(raw: string): {
@@ -2156,63 +2590,74 @@ function parseOrchestrationDispatchOut(raw: string): {
 } | null {
   const text = raw.trim()
   if (!text) return null
-  const jsonStart = text.indexOf('{')
-  if (jsonStart < 0) return null
-  try {
-    const parsed = JSON.parse(text.slice(jsonStart)) as {
-      ok?: boolean
-      error?: { message?: string }
-      result?: {
+  const candidates: string[] = []
+  const balanced = firstBalancedJsonObject(text)
+  if (balanced) candidates.push(balanced)
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim()
+    if (t.startsWith('{') && !candidates.includes(t)) candidates.push(t)
+  }
+  if (candidates.length === 0) return null
+  let parsed: {
+    ok?: boolean
+    error?: { message?: string }
+    result?: {
+      dispatchId?: string
+      runId?: string
+      terminal?: string | { handle?: string }
+      handle?: string
+      mode?: string | { mode?: string }
+      dispatch?: { id?: string; runId?: string; assigneeHandle?: string }
+      worker?: {
         dispatchId?: string
-        runId?: string
-        terminal?: string | { handle?: string }
-        handle?: string
-        mode?: string | { mode?: string }
-        dispatch?: { id?: string; runId?: string; assigneeHandle?: string }
-        worker?: {
-          dispatchId?: string
-          agentTerminalHandle?: string
-          startOptions?: { mode?: { mode?: string } }
-        }
+        agentTerminalHandle?: string
+        startOptions?: { mode?: { mode?: string } }
       }
     }
-    const r = parsed.result
-    const dispatchId =
-      (typeof r?.dispatchId === 'string' && r.dispatchId.trim()) ||
-      (typeof r?.dispatch?.id === 'string' && r.dispatch.id.trim()) ||
-      (typeof r?.worker?.dispatchId === 'string' && r.worker.dispatchId.trim()) ||
-      undefined
-    const runId =
-      (typeof r?.runId === 'string' && r.runId.trim()) ||
-      (typeof r?.dispatch?.runId === 'string' && r.dispatch.runId.trim()) ||
-      undefined
-    const handle =
-      (typeof r?.terminal === 'string' && r.terminal.trim()) ||
-      (typeof r?.terminal === 'object' && typeof r.terminal?.handle === 'string' && r.terminal.handle.trim()) ||
-      (typeof r?.handle === 'string' && r.handle.trim()) ||
-      (typeof r?.dispatch?.assigneeHandle === 'string' && r.dispatch.assigneeHandle.trim()) ||
-      (typeof r?.worker?.agentTerminalHandle === 'string' && r.worker.agentTerminalHandle.trim()) ||
-      undefined
-    const rawMode =
-      (typeof r?.mode === 'string' && r.mode) ||
-      (typeof r?.mode === 'object' && typeof r.mode?.mode === 'string' && r.mode.mode) ||
-      r?.worker?.startOptions?.mode?.mode
-    const workerMode: 'structured' | 'terminal' | undefined =
-      rawMode === 'structured' || (handle && handle.startsWith('structworker_'))
-        ? 'structured'
-        : rawMode === 'terminal' || (handle && /^term_/.test(handle))
-          ? 'terminal'
-          : undefined
-    return {
-      ok: parsed.ok,
-      ...(dispatchId ? { dispatchId } : {}),
-      ...(runId ? { runId } : {}),
-      ...(handle ? { handle } : {}),
-      ...(workerMode ? { workerMode } : {}),
-      ...(parsed.ok === false && parsed.error?.message ? { error: parsed.error.message } : {})
+  } | null = null
+  for (const candidate of candidates) {
+    try {
+      parsed = JSON.parse(candidate) as NonNullable<typeof parsed>
+      break
+    } catch {
+      // Try the next candidate
     }
-  } catch {
-    return null
+  }
+  if (!parsed) return null
+  const r = parsed.result
+  const dispatchId =
+    (typeof r?.dispatchId === 'string' && r.dispatchId.trim()) ||
+    (typeof r?.dispatch?.id === 'string' && r.dispatch.id.trim()) ||
+    (typeof r?.worker?.dispatchId === 'string' && r.worker.dispatchId.trim()) ||
+    undefined
+  const runId =
+    (typeof r?.runId === 'string' && r.runId.trim()) ||
+    (typeof r?.dispatch?.runId === 'string' && r.dispatch.runId.trim()) ||
+    undefined
+  const handle =
+    (typeof r?.terminal === 'string' && r.terminal.trim()) ||
+    (typeof r?.terminal === 'object' && typeof r.terminal?.handle === 'string' && r.terminal.handle.trim()) ||
+    (typeof r?.handle === 'string' && r.handle.trim()) ||
+    (typeof r?.dispatch?.assigneeHandle === 'string' && r.dispatch.assigneeHandle.trim()) ||
+    (typeof r?.worker?.agentTerminalHandle === 'string' && r.worker.agentTerminalHandle.trim()) ||
+    undefined
+  const rawMode =
+    (typeof r?.mode === 'string' && r.mode) ||
+    (typeof r?.mode === 'object' && typeof r.mode?.mode === 'string' && r.mode.mode) ||
+    r?.worker?.startOptions?.mode?.mode
+  const workerMode: 'structured' | 'terminal' | undefined =
+    rawMode === 'structured' || (handle && handle.startsWith('structworker_'))
+      ? 'structured'
+      : rawMode === 'terminal' || (handle && /^term_/.test(handle))
+        ? 'terminal'
+        : undefined
+  return {
+    ok: parsed.ok,
+    ...(dispatchId ? { dispatchId } : {}),
+    ...(runId ? { runId } : {}),
+    ...(handle ? { handle } : {}),
+    ...(workerMode ? { workerMode } : {}),
+    ...(parsed.ok === false && parsed.error?.message ? { error: parsed.error.message } : {})
   }
 }
 
@@ -2226,20 +2671,26 @@ function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: string): voi
     if (!/^[0-9a-f]{40,64}$/i.test(beforeTree)) return
     const tmpIdx = path.join(dir, `.git-idx-inc-${step.agent}-${randomUUID()}`)
     const afterTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
-    if (!afterTree) return
-    atomicWriteFile(cursorFile, afterTree + '\n')
-    if (afterTree === beforeTree) return
+    if (!afterTree || afterTree === beforeTree) return
     const diff = execFileSync(
       'git',
       ['--no-optional-locks', '-C', run.workspacePath, 'diff', '--binary', beforeTree, afterTree],
       { encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
     )
-    if (!diff.trim()) return
+    // Only advance the baseline cursor once the diff is known to have succeeded — a
+    // failed diff keeps the old baseline so a later reconcile can retry, instead of
+    // losing this fixer's patch and rolling its changes into the next fixer's patch.
+    if (!diff.trim()) {
+      atomicWriteFile(cursorFile, afterTree + '\n')
+      return
+    }
     const patchPath = path.join(dir, `fix-${step.agent}.patch`)
     atomicWriteFile(patchPath, diff)
+    atomicWriteFile(cursorFile, afterTree + '\n')
     const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
     step.patchPath = patchPath
     step.patchLines = changedLines
+    step.patchFiles = readDiffTouchedFilesFromTrees(run.workspacePath, beforeTree, afterTree) ?? parsePatchTouchedFiles(diff)
   } catch {
     // Non-Git or diff error — keep flow resilient
   }
@@ -2292,8 +2743,8 @@ function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
     }
   }
 
-  // In orchestrated mode with direct-fix enabled, capture a read-only baseline tree once all audit reports land,
-  // then incrementally snapshot per-fixer patches whenever fix-summary-<agent>.md appears on disk.
+  // In orchestrated mode with direct-fix enabled, pre-initialize fixHandoff as soon as Round audit reports land,
+  // snapshot per-fixer patches incrementally when fix-summary-<agent>.md appears, and converge cleanly on terminal/follow-up states.
   if (current.dispatchMode === 'orchestrated' && current.allowDirectFixAndReReview && !current.stopRequestedAt) {
     const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
     if (allReportsReady) {
@@ -2318,25 +2769,36 @@ function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
       }
       detectedFixFiles.sort((a, b) => a.mtimeMs - b.mtimeMs)
 
-      if (detectedFixFiles.length > 0) {
-        if (!current.fixHandoff) {
-          const queueAgents = Array.from(new Set([...fixNeededAgents, ...detectedFixFiles.map(x => x.agent)]))
-          const reReviewers = originReviewers.filter(a => queueAgents.some(f => f !== a))
-          current.fixHandoff = {
-            mode: originReviewers.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
-            fixer: queueAgents[0],
-            queue: queueAgents.map((agent) => ({
-              agent,
-              phase: 'queued',
-              reportPath: path.join(dir, `fix-summary-${agent}.md`)
-            })),
-            reReviewers,
-            phase: 'fixing',
-            startedAt: detectedFixFiles[0].mtimeMs,
-            reportPath: detectedFixFiles[0].path
-          }
-          changed = true
+      const shouldPreInitFix =
+        !current.fixHandoff &&
+        !current.fixedBy &&
+        originReviewers.length >= 2 &&
+        current.round < current.maxRounds &&
+        fixNeededAgents.length > 0
+
+      if (!current.fixHandoff && (shouldPreInitFix || detectedFixFiles.length > 0)) {
+        const queueAgents = Array.from(new Set([...fixNeededAgents, ...detectedFixFiles.map(x => x.agent)]))
+        const reReviewers = originReviewers.filter(a => queueAgents.some(f => f !== a))
+        const maxReportTs = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
+        const startTs = detectedFixFiles[0]?.mtimeMs ?? (maxReportTs || Date.now())
+        current.fixHandoff = {
+          mode: originReviewers.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
+          fixer: queueAgents[0],
+          queue: queueAgents.map((agent, idx) => ({
+            agent,
+            phase: idx === 0 ? 'fixing' : 'queued',
+            reportPath: path.join(dir, `fix-summary-${agent}.md`),
+            ...(idx === 0 ? { startedAt: startTs } : {})
+          })),
+          reReviewers,
+          phase: 'fixing',
+          startedAt: startTs,
+          reportPath: path.join(dir, `fix-summary-${queueAgents[0]}.md`)
         }
+        changed = true
+      }
+
+      if (current.fixHandoff) {
         const queue = current.fixHandoff.queue ?? (current.fixHandoff.queue = [])
         for (const df of detectedFixFiles) {
           let step = queue.find(s => s.agent === df.agent)
@@ -2349,8 +2811,17 @@ function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
             const parsedFix = parseFixSummaryMarkdown(readTextPrefix(df.path, MAX_REPORT_PARSE_BYTES))
             step.completedAt = df.mtimeMs
             step.startedAt = step.startedAt ?? df.mtimeMs
-            if (parsedFix.filesChanged !== undefined) step.filesChanged = parsedFix.filesChanged
-            if (parsedFix.testsPassed !== undefined) step.testsPassed = parsedFix.testsPassed
+            if (parsedFix.filesChanged !== undefined) {
+              step.filesChanged = parsedFix.filesChanged
+              current.fixHandoff.filesChanged = parsedFix.filesChanged
+            }
+            if (parsedFix.testsPassed !== undefined) {
+              step.testsPassed = parsedFix.testsPassed
+              current.fixHandoff.testsPassed = parsedFix.testsPassed
+            }
+            if (parsedFix.changedFiles !== undefined) {
+              step.changedFiles = parsedFix.changedFiles
+            }
             if (parsedFix.status === 'blocked') {
               step.phase = 'failed'
               step.error = `Fixer (${step.agent}) reported unresolved blockers`
@@ -2361,21 +2832,252 @@ function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
             changed = true
           }
         }
+
         const anyFailed = queue.some(s => s.phase === 'failed')
-        const anyQueued = queue.some(s => s.phase === 'queued' || s.phase === 'fixing')
+        if (!anyFailed && !queue.some(s => s.phase === 'fixing')) {
+          const nextQueued = queue.find(s => s.phase === 'queued')
+          if (nextQueued) {
+            nextQueued.phase = 'fixing'
+            nextQueued.startedAt = nextQueued.startedAt ?? Date.now()
+            current.fixHandoff.fixer = nextQueued.agent
+            current.fixHandoff.reportPath = nextQueued.reportPath
+            changed = true
+          }
+        }
+
+        const anyQueuedOrFixing = queue.some(s => s.phase === 'queued' || s.phase === 'fixing')
         if (anyFailed && current.fixHandoff.phase !== 'failed') {
           current.fixHandoff.phase = 'failed'
           current.fixHandoff.completedAt = Date.now()
           changed = true
-        } else if (!anyQueued && queue.length > 0 && current.fixHandoff.phase === 'fixing') {
-          current.fixHandoff.phase = 'fixApplied'
-          current.fixHandoff.completedAt = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
-          changed = true
+        } else if (!anyFailed && !anyQueuedOrFixing && queue.length > 0) {
+          const fixedAgents = queue.filter(s => s.phase === 'fixed').map(s => s.agent)
+          const reReviewers = originReviewers.filter(a => fixedAgents.some(f => f !== a))
+          if (JSON.stringify(current.fixHandoff.reReviewers || []) !== JSON.stringify(reReviewers)) {
+            current.fixHandoff.reReviewers = reReviewers
+            changed = true
+          }
+          const doneTs = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
+          const needsPeerCrossReview = reReviewers.length > 0 && current.round < current.maxRounds
+          if (!needsPeerCrossReview) {
+            if (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied') {
+              current.fixHandoff.phase = 'completed'
+              current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? doneTs
+              changed = true
+            }
+          } else {
+            const followUp = findFollowUpRunInBucket(current, dir)
+            if (followUp) {
+              if (current.fixHandoff.phase !== 'reReviewTriggered' || current.fixHandoff.nextRunId !== followUp.nextRunId) {
+                current.fixHandoff.phase = 'reReviewTriggered'
+                current.fixHandoff.nextRunId = followUp.nextRunId
+                current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? doneTs
+                changed = true
+              }
+            } else if (current.fixHandoff.phase === 'fixing') {
+              current.fixHandoff.phase = 'fixApplied'
+              current.fixHandoff.completedAt = doneTs
+              changed = true
+            }
+          }
         }
       }
     }
   }
   return changed
+}
+
+function findFollowUpRunInBucket(
+  current: Run,
+  dir: string
+): { nextRunId: string; latestRunId: string; allSettled: boolean } | null {
+  const bucketDir = path.dirname(dir)
+  const now = Date.now()
+  let subNames: string[]
+  try {
+    subNames = fs.readdirSync(bucketDir)
+  } catch {
+    return null
+  }
+  const minAfterTs = Math.max(
+    current.startedAt || 0,
+    current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
+  )
+  const followUps: Array<{ runId: string; round: number; sortTs: number; settled: boolean }> = []
+
+  for (const subId of subNames) {
+    if (!subId || subId.startsWith('.') || subId === current.runId) continue
+    const full = path.join(bucketDir, subId)
+    try {
+      const st = fs.lstatSync(full)
+      if (!st.isDirectory() || fs.realpathSync(full) !== full) continue
+    } catch {
+      continue
+    }
+    const info = inspectRunDirSortTimestamp(full, subId)
+    if (!info.valid) continue
+
+    if (info.hasMeta) {
+      try {
+        const meta = readJson(path.join(full, 'run-meta.json')) as Partial<Run>
+        if (meta.workspacePath && current.workspacePath) {
+          try {
+            if (fs.realpathSync(meta.workspacePath) !== fs.realpathSync(current.workspacePath)) continue
+          } catch {
+            continue
+          }
+        }
+        const mRound = typeof meta.round === 'number' && Number.isSafeInteger(meta.round) ? meta.round : 0
+        const isFollowUp =
+          meta.previousRunId === current.runId ||
+          (mRound > current.round && (meta.startedAt || info.sortTs) >= (current.startedAt || 0))
+        if (!isFollowUp) continue
+
+        const launched = Array.isArray(meta.launched) ? meta.launched : []
+        const stopRequested = Boolean(meta.stopRequestedAt || readStopRequested(full))
+        let allTerminal = launched.length > 0
+        let blockingTotal = 0
+        let lowTotal = 0
+        let activityTs = meta.startedAt || 0
+        const metaSt = fs.lstatSync(path.join(full, 'run-meta.json'), { throwIfNoEntry: false })
+        if (metaSt?.isFile()) activityTs = Math.max(activityTs, Math.floor(metaSt.mtimeMs))
+        for (const item of launched) {
+          const repPath = item.reportPath || path.join(full, `${item.agent}-review.md`)
+          const repSt = fs.lstatSync(repPath, { throwIfNoEntry: false })
+          const hasRep = Boolean(repSt?.isFile() && repSt.size > 0)
+          if (!hasRep && item.status !== 'failed' && item.status !== 'cancelled') {
+            allTerminal = false
+          } else if (hasRep) {
+            activityTs = Math.max(activityTs, Math.floor(repSt!.mtimeMs))
+            const f = readReportFindings(repPath)
+            if (f) {
+              blockingTotal += f.blocking
+              lowTotal += f.low
+              if (!f.parsed && f.verdict === 'blocked') blockingTotal += 1
+            }
+          }
+        }
+        const effRound = mRound || current.round + 1
+        const effMaxRounds = typeof meta.maxRounds === 'number' ? meta.maxRounds : current.maxRounds
+        const gate = roundGate(
+          {
+            maxRounds: effMaxRounds,
+            allowPassAtMaxRoundsWithoutMediumOrHigh:
+              meta.allowPassAtMaxRoundsWithoutMediumOrHigh ?? current.allowPassAtMaxRoundsWithoutMediumOrHigh
+          },
+          effRound,
+          blockingTotal,
+          lowTotal,
+          allTerminal
+        )
+        const needsMoreCycles =
+          Boolean(meta.allowDirectFixAndReReview ?? current.allowDirectFixAndReReview) &&
+          !stopRequested &&
+          effRound < effMaxRounds &&
+          (gate === 'blocked' || gate === 'pending')
+        // An abandoned follow-up (no file activity beyond the convergence bound) counts
+        // as settled so it cannot hold the ancestor coordinator open forever.
+        const settled = stopRequested || (allTerminal && !needsMoreCycles) || orchestratedWaitStale(activityTs, now)
+        followUps.push({ runId: subId, round: effRound, sortTs: meta.startedAt || info.sortTs, settled })
+      } catch {
+        continue
+      }
+      continue
+    }
+
+    // Coordinator-created cross-review directory without run-meta.json
+    let entries: string[] = []
+    try { entries = fs.readdirSync(full) } catch { continue }
+    const specAgents = new Set<AgentId>()
+    const reportAgents = new Set<AgentId>()
+    let parsedRound: number | undefined
+    let parsedMaxRounds: number | undefined
+    let parsedExpected: AgentId[] | undefined
+    let activityTs = 0
+    for (const name of entries) {
+      const entrySt = fs.lstatSync(path.join(full, name), { throwIfNoEntry: false })
+      if (entrySt?.isFile()) activityTs = Math.max(activityTs, Math.floor(entrySt.mtimeMs))
+      const sm = name.match(/^spec-([a-z0-9-]+)\.md$/)
+      if (sm && DEFAULT_AGENT_ORDER.includes(sm[1] as AgentId)) {
+        const agent = sm[1] as AgentId
+        specAgents.add(agent)
+        const specMeta = parseSpecMetadata(readTextPrefix(path.join(full, name)))
+        if (!parsedRound && specMeta.round) parsedRound = specMeta.round
+        if (!parsedMaxRounds && specMeta.maxRounds) parsedMaxRounds = specMeta.maxRounds
+        if (!parsedExpected && specMeta.expected) parsedExpected = specMeta.expected
+        continue
+      }
+      const rm = name.match(/^([a-z0-9-]+)-review\.md$/)
+      if (rm && DEFAULT_AGENT_ORDER.includes(rm[1] as AgentId)) {
+        const repFile = path.join(full, name)
+        if (entrySt?.isFile() && entrySt.size > 0) {
+          reportAgents.add(rm[1] as AgentId)
+          if (!parsedRound) {
+            const rf = readReportFindings(repFile)
+            if (rf?.round) parsedRound = rf.round
+          }
+        }
+      }
+    }
+    if (specAgents.size === 0 && reportAgents.size === 0) continue
+    if (!parsedRound) {
+      const dirRoundMatch = subId.match(/(?:^|[-_])r(\d+)(?:$|[-_])/i)
+      if (dirRoundMatch) parsedRound = Number(dirRoundMatch[1])
+    }
+    const isFollowUp =
+      (typeof parsedRound === 'number' && parsedRound > current.round) ||
+      (!parsedRound && minAfterTs > 0 && info.sortTs > minAfterTs)
+    if (!isFollowUp) continue
+
+    const effRound = parsedRound ?? current.round + 1
+    const effMaxRounds = parsedMaxRounds ?? current.maxRounds
+    const expectedList = parsedExpected && parsedExpected.length > 0
+      ? parsedExpected
+      : Array.from(new Set([...specAgents, ...reportAgents]))
+    const stopRequested = Boolean(readStopRequested(full))
+    const allReportsHere = expectedList.length > 0 && expectedList.every(a => reportAgents.has(a))
+    let blockingTotal = 0
+    let lowTotal = 0
+    if (allReportsHere) {
+      for (const a of expectedList) {
+        const f = readReportFindings(path.join(full, `${a}-review.md`))
+        if (f) {
+          blockingTotal += f.blocking
+          lowTotal += f.low
+          if (!f.parsed && f.verdict === 'blocked') blockingTotal += 1
+        }
+      }
+    }
+    const gate = roundGate(
+      {
+        maxRounds: effMaxRounds,
+        allowPassAtMaxRoundsWithoutMediumOrHigh: current.allowPassAtMaxRoundsWithoutMediumOrHigh
+      },
+      effRound,
+      blockingTotal,
+      lowTotal,
+      allReportsHere
+    )
+    const needsMoreCycles =
+      Boolean(current.allowDirectFixAndReReview) &&
+      !stopRequested &&
+      effRound < effMaxRounds &&
+      (gate === 'blocked' || gate === 'pending')
+    // An abandoned coordinator-created directory (no file activity beyond the
+    // convergence bound) counts as settled so it cannot hold the run open forever.
+    const settled = stopRequested || (allReportsHere && !needsMoreCycles) || orchestratedWaitStale(activityTs, now)
+    followUps.push({ runId: subId, round: effRound, sortTs: info.sortTs, settled })
+  }
+
+  if (followUps.length === 0) return null
+  followUps.sort((a, b) => a.round - b.round || a.sortTs - b.sortTs || a.runId.localeCompare(b.runId))
+  const first = followUps[0]
+  const latest = followUps[followUps.length - 1]
+  return {
+    nextRunId: first.runId,
+    latestRunId: latest.runId,
+    allSettled: latest.settled
+  }
 }
 
 export function revertFixerPatch(options: {
@@ -2397,6 +3099,59 @@ export function revertFixerPatch(options: {
   const rel = path.relative(reportDir, resolvedPatch)
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !fs.lstatSync(resolvedPatch).isFile()) {
     throw Error('Patch file path is invalid or outside the report directory')
+  }
+
+  // Fail closed when the fixer declared its changed files: the captured patch is a
+  // whole-worktree delta, so reverting paths the fixer never declared would silently
+  // roll back unrelated edits (user changes, other tools) made during the fix window.
+  const normalizeDeclaredFixPath = (raw: unknown): string | undefined => {
+    const norm = normalizeWorkspaceRelativePath(raw, run.workspacePath)
+    if (norm) return norm
+    if (typeof raw !== 'string') return undefined
+    let clean = raw.trim().replace(/^`+|`+$/g, '').replace(/^["']+|["']+$/g, '')
+    if (run.workspacePath) {
+      const ws = run.workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
+      const normalized = clean.replace(/\\/g, '/')
+      if (normalized.startsWith(ws + '/')) clean = normalized.slice(ws.length + 1)
+    }
+    clean = clean.replace(/\\/g, '/').replace(/^\.\//, '')
+    // Allow declared top-level extensionless filenames (Makefile, Dockerfile, LICENSE) even
+    // when the fixer deleted that file so it no longer exists on disk at Undo time.
+    if (/^[A-Za-z0-9_@-]{1,120}$/.test(clean)) return clean
+    return undefined
+  }
+  const declaredFiles = Array.isArray(step.changedFiles)
+    ? Array.from(new Set(
+        step.changedFiles
+          .map(f => normalizeDeclaredFixPath(f))
+          .filter((x): x is string => Boolean(x))
+      ))
+    : undefined
+  if (declaredFiles) {
+    let repoPrefix = ''
+    try {
+      const repoRoot = execFileSync('git', ['--no-optional-locks', '-C', run.workspacePath, 'rev-parse', '--show-toplevel'], {
+        encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe']
+      }).trim()
+      if (repoRoot) repoPrefix = path.relative(repoRoot, fs.realpathSync(run.workspacePath)).replace(/\\/g, '/')
+    } catch {
+      // Not a git workspace — compare raw paths only.
+    }
+    const patchFiles = Array.isArray(step.patchFiles) && step.patchFiles.length > 0
+      ? step.patchFiles
+      : parsePatchTouchedFiles(fs.readFileSync(resolvedPatch, 'utf8'))
+    const unrelated = patchFiles.filter(p => {
+      const wsRel = repoPrefix && p.startsWith(repoPrefix + '/') ? p.slice(repoPrefix.length + 1) : p
+      return !declaredFiles.includes(wsRel) && !declaredFiles.includes(p)
+    })
+    if (unrelated.length > 0) {
+      const shown = unrelated.slice(0, 6).join(', ')
+      return {
+        reverted: false,
+        run,
+        error: `Refusing to revert: the patch also touches ${unrelated.length} file(s) the fixer did not declare (${shown}${unrelated.length > 6 ? ', …' : ''}), which may be unrelated concurrent edits`
+      }
+    }
   }
   try {
     execFileSync('git', ['--no-optional-locks', '-C', run.workspacePath, 'apply', '--reverse', '--check', resolvedPatch], {
@@ -2422,9 +3177,24 @@ export function revertFixerPatch(options: {
   return { reverted: true, run }
 }
 
+// Upper bound for orchestrated convergence waits that depend on an external actor
+// (the coordinator creating the next-round directory, or a follow-up round producing
+// reports). 'fixing' phases are deliberately NOT bounded — a live fixer may still be
+// working — but once every fixer has finished, the coordinator's remaining actions are
+// quick, so a wait with zero new activity beyond this window is treated as abandoned.
+const ORCHESTRATED_CONVERGENCE_STALE_MS = 45 * 60 * 1000
+
+function orchestratedWaitStale(sinceTs: number | undefined | null, now = Date.now()): boolean {
+  return typeof sinceTs === 'number' && sinceTs > 0 && now - sinceTs > ORCHESTRATED_CONVERGENCE_STALE_MS
+}
+
 export function isRunActive(run: Run | null): boolean {
   if (!run) return false
-  if (run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) return true
+  if (run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) {
+    if (run.stopRequestedAt) return false
+    if (run.fixHandoff.phase === 'fixApplied' && orchestratedWaitStale(run.fixHandoff.completedAt || run.fixHandoff.startedAt)) return false
+    return true
+  }
   return run.launched.some(
     x => x.stage === 'sessionRequired' || x.status === 'pending' || x.status === 'unknown' || (x.status === 'accepted' && x.stage !== 'reportReady')
   )
@@ -2438,34 +3208,127 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
     if (!st?.isDirectory()) return false
     const now = Date.now()
     const MAX_AGE_MS = 2 * 60 * 60 * 1000
+    const fileReady = (p?: string): boolean => {
+      if (!p) return false
+      try {
+        const info = fs.lstatSync(p)
+        return info.isFile() && info.size > 0
+      } catch {
+        return false
+      }
+    }
     for (const file of fs.readdirSync(pointersDir)) {
       if (!file.endsWith('.json')) continue
       try {
         const ptr = readJson(path.join(pointersDir, file)) as { clientRequestId?: unknown }
         if (typeof ptr?.clientRequestId !== 'string') continue
-        const run = getRunStatus(ptr.clientRequestId)
-        if (!run || run.workspaceId !== workspaceId) continue
+        // Cheap metadata-only read — deliberately NOT getRunStatus(): this runs inside the
+        // agent.launch.before hook where full reconciliation would fire synchronous
+        // execFileSync git tree/diff work and stall the whole plugin worker event loop.
+        const index = readJson(path.join(safeDir(rootDir(false), '.requests', false), requestKey(ptr.clientRequestId))) as {
+          clientRequestId?: unknown; projectKey?: unknown; runId?: unknown
+        }
+        if (typeof index?.projectKey !== 'string' || typeof index?.runId !== 'string') continue
+        const dir = safeDir(safeDir(rootDir(false), index.projectKey, false), index.runId, false)
+        const run = readJson(path.join(dir, 'run-meta.json')) as Run
+        if (run.clientRequestId !== index.clientRequestId || run.reportDir !== dir) continue
+        if (run.workspaceId !== workspaceId) continue
         if (run.stopRequestedAt) continue
         if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        let ownerDead = false
+        if (!run.dispatchSettled && typeof run.ownerPid === 'number') {
+          try {
+            process.kill(run.ownerPid, 0)
+          } catch (killErr) {
+            ownerDead = (killErr as NodeJS.ErrnoException).code === 'ESRCH'
+          }
+        }
         const item = run.launched.find(x => x.agent === agent)
         const itemActive = Boolean(
           item &&
           item.stage !== 'reportReady' &&
           item.status !== 'failed' &&
-          item.status !== 'cancelled'
+          item.status !== 'cancelled' &&
+          !(ownerDead && (item.status === 'pending' || item.status === 'unknown')) &&
+          !fileReady(item.reportPath)
         )
-        const fixerActive = Boolean(
-          run.fixHandoff &&
-          run.fixHandoff.phase === 'fixing' &&
-          (run.fixHandoff.fixer === agent || run.fixHandoff.queue?.some(s => s.agent === agent && s.phase === 'fixing'))
-        )
+        const fixerActive = (() => {
+          if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
+            if (run.fixHandoff.fixer === agent && !fileReady(run.fixHandoff.reportPath)) return true
+            if (Array.isArray(run.fixHandoff.queue)) {
+              const idx = run.fixHandoff.queue.findIndex(s => s.agent === agent)
+              if (idx >= 0) {
+                const step = run.fixHandoff.queue[idx]
+                if (!fileReady(step.reportPath)) {
+                  if (step.phase === 'fixing') return true
+                  if (
+                    step.phase === 'queued' &&
+                    run.fixHandoff.queue.slice(0, idx).every(prev =>
+                      prev.phase === 'fixed' || (prev.phase === 'fixing' && fileReady(prev.reportPath))
+                    )
+                  ) {
+                    return true
+                  }
+                }
+              }
+            }
+          }
+          // Pre-reconciliation window right after Round 1 audit reports land on disk before the 4s status tick initializes fixHandoff.
+          if (
+            !run.fixHandoff &&
+            run.dispatchMode === 'orchestrated' &&
+            run.allowDirectFixAndReReview &&
+            run.round < run.maxRounds &&
+            (run.originReviewers?.length ?? run.expected.length) >= 2 &&
+            run.launched.length > 0 &&
+            run.launched.every(x => x.stage === 'reportReady' || fileReady(x.reportPath))
+          ) {
+            const ownIdx = run.launched.findIndex(x => x.agent === agent)
+            if (ownIdx >= 0 && !fileReady(path.join(dir, `fix-summary-${agent}.md`))) {
+              const ownItem = run.launched[ownIdx]
+              const ownFindings = ownItem.findings ?? readReportFindings(ownItem.reportPath)
+              if (ownFindings && itemNeedsSelfFix({ ...ownItem, findings: ownFindings }, run)) {
+                const earlierAllDone = run.launched.slice(0, ownIdx).every(prev => {
+                  const pf = prev.findings ?? readReportFindings(prev.reportPath)
+                  if (!pf || !itemNeedsSelfFix({ ...prev, findings: pf }, run)) return true
+                  return fileReady(path.join(dir, `fix-summary-${prev.agent}.md`))
+                })
+                if (earlierAllDone) return true
+              }
+            }
+          }
+          return false
+        })()
+        const followUpActive = (() => {
+          if (run.dispatchMode !== 'orchestrated' || !run.allowDirectFixAndReReview) return false
+          const bucketDir = path.dirname(dir)
+          let subNames: string[]
+          try { subNames = fs.readdirSync(bucketDir) } catch { return false }
+          for (const subId of subNames) {
+            if (!subId || subId.startsWith('.') || subId === run.runId) continue
+            const subDir = path.join(bucketDir, subId)
+            try {
+              if (!fs.lstatSync(subDir).isDirectory()) continue
+            } catch {
+              continue
+            }
+            if (readStopRequested(subDir)) continue
+            const subSpec = path.join(subDir, `spec-${agent}.md`)
+            const subFixSpec = path.join(subDir, `spec-fix-${agent}.md`)
+            const idTs = parseRunIdTimestamp(subId)
+            if (idTs && (idTs < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
+            if (fileReady(subSpec) && !fileReady(path.join(subDir, `${agent}-review.md`))) return true
+            if (fileReady(subFixSpec) && !fileReady(path.join(subDir, `fix-summary-${agent}.md`))) return true
+          }
+          return false
+        })()
         const coordStarting = Boolean(
           run.coordinator &&
           !run.coordinator.reusedExisting &&
           run.coordinator.agent === agent &&
           !run.coordinator.deliveredAt
         )
-        if (itemActive || fixerActive || coordStarting) return true
+        if (itemActive || fixerActive || followUpActive || coordStarting) return true
       } catch {
         // Skip unreadable or stale pointer entries
       }
@@ -2597,7 +3460,7 @@ function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   if (Array.isArray(run.fixHandoff?.queue)) {
     for (const step of run.fixHandoff.queue) inspect(step)
   }
-  if (run.coordinator && !run.coordinator.reusedExisting && run.coordinator.handle) {
+  if (!run.clientRequestId.startsWith('external-') && run.coordinator && !run.coordinator.reusedExisting && run.coordinator.handle) {
     totalOwned++
     if (run.coordinator.closeStatus === 'closed' || run.coordinator.closeStatus === 'alreadyClosed') closed++
   }
@@ -2730,7 +3593,7 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
       ? run.fixHandoff.queue
       : [{
           agent: run.fixHandoff.fixer,
-          phase: run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' ? 'fixed' : run.fixHandoff.phase === 'failed' ? 'failed' : run.fixHandoff.phase === 'stopped' ? 'stopped' : 'fixing',
+          phase: run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' || run.fixHandoff.phase === 'completed' ? 'fixed' : run.fixHandoff.phase === 'failed' ? 'failed' : run.fixHandoff.phase === 'stopped' ? 'stopped' : 'fixing',
           reportPath: run.fixHandoff.reportPath,
           filesChanged: run.fixHandoff.filesChanged,
           testsPassed: run.fixHandoff.testsPassed,
@@ -2770,7 +3633,9 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
   }
 
   lines.push(isZh ? '## 归档索引' : '## Artifacts', '')
-  lines.push(`- ${isZh ? '运行元数据' : 'Run metadata'}: [\`run-meta.json\`](./run-meta.json)`)
+  if (!run.clientRequestId.startsWith('external-')) {
+    lines.push(`- ${isZh ? '运行元数据' : 'Run metadata'}: [\`run-meta.json\`](./run-meta.json)`)
+  }
   lines.push(`- ${isZh ? '项目评审历史' : 'Project review history'}: [\`HISTORY.md\`](../HISTORY.md)`)
   lines.push('')
   return lines.join('\n')
@@ -2990,13 +3855,150 @@ function auditRoundSettledForFinalization(run: Run): boolean {
   return allTerminal && run.launched.length > 0
 }
 
+function isReviewerPendingOrRunningSelfFix(run: Run, agent: AgentId): boolean {
+  if (run.stopRequestedAt) return false
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    const step = run.fixHandoff.queue.find(s => s.agent === agent)
+    if (step && (step.phase === 'queued' || step.phase === 'fixing')) return true
+  } else if (run.fixHandoff?.phase === 'fixing' && run.fixHandoff.fixer === agent) {
+    return true
+  }
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  if (
+    run.dispatchMode === 'orchestrated' &&
+    run.allowDirectFixAndReReview &&
+    !run.fixHandoff &&
+    originLineup.length >= 2 &&
+    run.round < run.maxRounds
+  ) {
+    const item = run.launched.find(x => x.agent === agent)
+    if (item && itemNeedsSelfFix(item, run)) {
+      const fixDoneStat = fs.lstatSync(path.join(run.reportDir, `fix-summary-${agent}.md`), { throwIfNoEntry: false })
+      if (!(fixDoneStat?.isFile() && fixDoneStat.size > 0)) return true
+    }
+  }
+  return false
+}
+
+export function isOrchestrationCoordinatorStillBusy(run: Run): boolean {
+  if (run.stopRequestedAt) return false
+  if (!auditRoundSettledForFinalization(run)) return true
+  if (run.fixHandoff) {
+    if (run.fixHandoff.phase === 'fixing') return true
+    // 'fixApplied' only waits on the coordinator to create the next-round directory —
+    // a quick action, so a wait beyond the convergence bound means it is abandoned.
+    if (run.fixHandoff.phase === 'fixApplied') return !orchestratedWaitStale(run.fixHandoff.completedAt || run.fixHandoff.startedAt)
+    if (run.fixHandoff.phase === 'reReviewTriggered') {
+      const followUp = findFollowUpRunInBucket(run, run.reportDir)
+      // A vanished follow-up directory is only worth waiting on within the bound.
+      if (!followUp) return !orchestratedWaitStale(run.fixHandoff.completedAt || run.fixHandoff.startedAt)
+      if (!followUp.allSettled) return true
+    }
+  } else {
+    const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+    if (
+      run.dispatchMode === 'orchestrated' &&
+      run.allowDirectFixAndReReview &&
+      !run.fixedBy &&
+      originLineup.length >= 2 &&
+      run.round < run.maxRounds &&
+      run.launched.some(x => itemNeedsSelfFix(x, run))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+export function markManagedAncestorStopped(
+  pointerRun: Run | null,
+  externalRun: Run,
+  notified: AgentId[],
+  aborted: AgentId[]
+): Run | null {
+  if (!pointerRun || pointerRun.stopRequestedAt) return pointerRun
+  if (path.dirname(pointerRun.reportDir) !== path.dirname(externalRun.reportDir)) return pointerRun
+  if (pointerRun.dispatchMode !== 'orchestrated' || !pointerRun.allowDirectFixAndReReview || !pointerRun.fixHandoff) {
+    return pointerRun
+  }
+  const dir = assertReportDirInsideRoot(pointerRun.reportDir)
+  writeStopRequested(dir, externalRun.stopRequestedAt || Date.now(), notified, aborted)
+  return getRunStatus(pointerRun.clientRequestId) ?? pointerRun
+}
+
+function refreshExternalRunState(run: Run): Run {
+  const dir = assertReportDirInsideRoot(run.reportDir)
+  const cloned = structuredClone(run)
+  const sidecar = readExternalRunSidecar(dir)
+  for (const item of cloned.launched) {
+    const repStat = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
+    if (repStat?.isFile() && repStat.size > 0) {
+      const mtimeMs = Math.floor(repStat.mtimeMs)
+      item.status = 'accepted'
+      item.stage = 'reportReady'
+      item.completedAt = item.completedAt ?? mtimeMs
+      if (!item.findings || item.reportMtimeMs !== mtimeMs || item.reportSize !== repStat.size) {
+        const findings = readReportFindings(item.reportPath)
+        if (findings) item.findings = findings
+        item.reportMtimeMs = mtimeMs
+        item.reportSize = repStat.size
+      }
+    }
+    const outFile = path.join(dir, `dispatch-${item.agent}.out`)
+    const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
+    if (outStat?.isFile() && outStat.size > 0) {
+      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 64 * 1024))
+      if (parsedOut) {
+        if (parsedOut.dispatchId) item.dispatchId = parsedOut.dispatchId
+        if (parsedOut.handle) item.launchRef = parsedOut.handle
+        if (parsedOut.workerMode) {
+          item.workerMode = parsedOut.workerMode
+          item.launchSurface = parsedOut.workerMode === 'structured' ? 'chat' : 'terminal'
+        }
+        if (parsedOut.ok === false && item.stage !== 'reportReady') {
+          item.status = 'failed'
+          item.error = (parsedOut.error || 'Orca orchestration worker-start failed').slice(0, 600)
+        }
+      }
+    }
+    const closure = sidecar?.itemClosures?.[item.agent]
+    if (closure) {
+      item.sessionClosedAt = closure.sessionClosedAt
+      item.sessionCloseStatus = closure.sessionCloseStatus
+      if (closure.sessionCloseError) item.sessionCloseError = closure.sessionCloseError
+    }
+  }
+  const stopInfo = readStopRequested(dir)
+  if (stopInfo) {
+    cloned.stopRequestedAt = stopInfo.requestedAt
+    cloned.stopNotifiedAgents = stopInfo.notifiedAgents
+  }
+  if (sidecar) {
+    if (sidecar.summaryDocPath) cloned.summaryDocPath = sidecar.summaryDocPath
+    if (sidecar.historyDocPath) cloned.historyDocPath = sidecar.historyDocPath
+    if (sidecar.summaryUpdatedAt !== undefined) cloned.summaryUpdatedAt = sidecar.summaryUpdatedAt
+    if (sidecar.sessionsClosedCount !== undefined) cloned.sessionsClosedCount = sidecar.sessionsClosedCount
+    if (sidecar.sessionsClosedAt !== undefined) cloned.sessionsClosedAt = sidecar.sessionsClosedAt
+  }
+  const allTerm = cloned.launched.length > 0 && cloned.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
+  if (allTerm && !cloned.completedAt) {
+    cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || cloned.startedAt || Date.now()
+  }
+  summarize(cloned)
+  if (cloned.launched.some(x => x.stage === 'reportReady')) {
+    recomputeRunDedupedFindings(cloned)
+  }
+  return cloned
+}
+
 export function needsPostReviewFinalization(run: Run | null): boolean {
-  if (!run || run.clientRequestId.startsWith('external-') || !run.dispatchSettled) return false
+  if (!run || !run.dispatchSettled) return false
+  const isExternal = run.clientRequestId.startsWith('external-')
   const auditSettled = auditRoundSettledForFinalization(run)
   const hasStopReadyReport = Boolean(run.stopRequestedAt && run.launched.some(x => x.stage === 'reportReady'))
   const hasSettledFixStep = Boolean(
     run.fixHandoff?.queue?.some(s => s.phase === 'fixed' || s.phase === 'failed') ||
-    (run.fixHandoff && !run.fixHandoff.queue?.length && (run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' || run.fixHandoff.phase === 'failed'))
+    (run.fixHandoff && !run.fixHandoff.queue?.length && (run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' || run.fixHandoff.phase === 'completed' || run.fixHandoff.phase === 'failed' || run.fixHandoff.phase === 'stopped'))
   )
   if (!auditSettled && !hasStopReadyReport && !hasSettledFixStep) return false
 
@@ -3008,7 +4010,12 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
   if (run.autoCloseCompletedSessions !== false) {
     for (const item of run.launched) {
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
-      if (itemDone && (auditSettled || (run.stopRequestedAt && item.stage === 'reportReady')) && isClosableSessionEntry(item)) {
+      if (
+        itemDone &&
+        (auditSettled || (run.stopRequestedAt && item.stage === 'reportReady')) &&
+        !isReviewerPendingOrRunningSelfFix(run, item.agent) &&
+        isClosableSessionEntry(item)
+      ) {
         return true
       }
     }
@@ -3020,8 +4027,16 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
       }
     }
     const coord = run.coordinator
-    const fixStillActive = Boolean(run.fixHandoff && (run.fixHandoff.phase === 'fixing'))
-    if (coord && !coord.reusedExisting && coord.handle && !coord.closedAt && !coord.closeStatus && auditSettled && !fixStillActive) {
+    if (
+      !isExternal &&
+      coord &&
+      !coord.reusedExisting &&
+      coord.handle &&
+      !coord.closedAt &&
+      !coord.closeStatus &&
+      (auditSettled || Boolean(run.stopRequestedAt)) &&
+      !isOrchestrationCoordinatorStillBusy(run)
+    ) {
       return true
     }
   }
@@ -3035,10 +4050,11 @@ export async function finalizeRunLifecycle(options: {
   notify?: (run: Run) => void
 }): Promise<Run | null> {
   const { run } = options
-  if (!run || run.clientRequestId.startsWith('external-')) return run
+  if (!run) return run
+  const isExternal = run.clientRequestId.startsWith('external-')
   const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
   const invoke = options.execute ?? execute
-  const current = getRunStatus(run.clientRequestId)
+  const current = isExternal ? refreshExternalRunState(run) : getRunStatus(run.clientRequestId)
   if (!current || !needsPostReviewFinalization(current)) return current
 
   const reportDir = assertReportDirInsideRoot(current.reportDir)
@@ -3052,7 +4068,7 @@ export async function finalizeRunLifecycle(options: {
   }
 
   try {
-    const fresh = getRunStatus(current.clientRequestId) ?? current
+    const fresh = isExternal ? refreshExternalRunState(current) : (getRunStatus(current.clientRequestId) ?? current)
     if (!needsPostReviewFinalization(fresh)) return fresh
 
     // Step 1: Always recompute deduplicated findings & persist concise review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing any tab!
@@ -3070,7 +4086,12 @@ export async function finalizeRunLifecycle(options: {
 
       for (const item of fresh.launched) {
         const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
-        if (itemDone && (auditSettled || (fresh.stopRequestedAt && item.stage === 'reportReady')) && isClosableSessionEntry(item)) {
+        if (
+          itemDone &&
+          (auditSettled || (fresh.stopRequestedAt && item.stage === 'reportReady')) &&
+          !isReviewerPendingOrRunningSelfFix(fresh, item.agent) &&
+          isClosableSessionEntry(item)
+        ) {
           tasks.push(
             closeManagedSession(item, fresh.workspacePath, invoke).then((res) => {
               item.sessionCloseStatus = res.status
@@ -3099,8 +4120,16 @@ export async function finalizeRunLifecycle(options: {
 
       // Close a fallback coordinator session launched by ReviewDock once settled; NEVER close a reused user conversation!
       const coord = fresh.coordinator
-      const fixStillActive = Boolean(fresh.fixHandoff && fresh.fixHandoff.phase === 'fixing')
-      if (coord && !coord.reusedExisting && coord.handle && !coord.closedAt && !coord.closeStatus && auditSettled && !fixStillActive) {
+      if (
+        !isExternal &&
+        coord &&
+        !coord.reusedExisting &&
+        coord.handle &&
+        !coord.closedAt &&
+        !coord.closeStatus &&
+        (auditSettled || Boolean(fresh.stopRequestedAt)) &&
+        !isOrchestrationCoordinatorStillBusy(fresh)
+      ) {
         tasks.push(
           closeManagedSession({ agent: coord.agent || fresh.expected[0], launchRef: coord.handle }, fresh.workspacePath, invoke).then((res) => {
             coord.closeStatus = res.status
@@ -3125,7 +4154,11 @@ export async function finalizeRunLifecycle(options: {
       fresh.summaryUpdatedAt = Math.max(refreshedDocs.updatedAt, latestEvidenceTimestamp(fresh))
     }
 
-    saveRun(fresh)
+    if (isExternal) {
+      writeExternalRunSidecar(fresh)
+    } else {
+      saveRun(fresh)
+    }
     options.notify?.(structuredClone(fresh))
     return fresh
   } finally {
@@ -3237,7 +4270,9 @@ async function launchQueuedFixStep(
     .map(s => ({ agent: s.agent, reportPath: s.reportPath }))
   const specPath = path.join(current.reportDir, `spec-fix-${step.agent}.md`)
   const specMarkdown = buildFixHandoffSpecMarkdown(step.agent, current, fix.reReviewers, step.reportPath, uiLocale, priorFixReports)
-  fs.writeFileSync(specPath, specMarkdown, { flag: 'wx', mode: 0o600 })
+  // Overwrite deliberately: the step claim above guarantees a single owner, and a spec
+  // file orphaned by a crashed previous attempt must not deadlock the queue again.
+  fs.writeFileSync(specPath, specMarkdown, { mode: 0o600 })
 
   // Capture a non-invasive git tree snapshot before this fixer edits files so we can save fix-<agent>.patch afterwards.
   recordPreFixTreeSnapshot(current, step.agent)
@@ -3289,6 +4324,50 @@ async function launchQueuedFixStep(
   return reloaded
 }
 
+const RUN_CLAIM_STALE_MS = 10 * 60 * 1000
+
+// Acquires an exclusive claim file for a fix-loop transition. If a previous claim
+// exists but its owner crashed before persisting the corresponding run state, it is
+// only preempted once it is expired, unparseable, or written by a dead process —
+// a live, unexpired claim always wins so two concurrent ticks can never double-dispatch.
+function tryAcquireRunClaim(claimPath: string, payload: Record<string, unknown>, staleMs = RUN_CLAIM_STALE_MS): boolean {
+  const body = () => {
+    const now = Date.now()
+    return JSON.stringify({ ...payload, pid: process.pid, at: now, expiresAt: now + staleMs })
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(claimPath, body(), { flag: 'wx', mode: 0o600 })
+      return true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+    if (attempt > 0) return false
+    let preempt = false
+    try {
+      const prev = JSON.parse(fs.readFileSync(claimPath, 'utf8')) as { pid?: unknown; at?: unknown; expiresAt?: unknown }
+      const now = Date.now()
+      if (typeof prev.expiresAt === 'number') {
+        preempt = now > prev.expiresAt
+      } else {
+        preempt = now - (typeof prev.at === 'number' ? prev.at : 0) > staleMs
+      }
+      if (!preempt && typeof prev.pid === 'number' && prev.pid !== process.pid) {
+        try {
+          process.kill(prev.pid, 0)
+        } catch (killErr) {
+          preempt = (killErr as NodeJS.ErrnoException).code === 'ESRCH'
+        }
+      }
+    } catch {
+      preempt = true
+    }
+    if (!preempt) return false
+    try { fs.unlinkSync(claimPath) } catch { return false }
+  }
+  return false
+}
+
 export async function advanceAutoFixLoop(options: {
   run: Run | null
   workspace: FocusedWorkspaceInfo
@@ -3314,12 +4393,7 @@ export async function advanceAutoFixLoop(options: {
   const plan = shouldTriggerMultiAgentFixHandoff(current)
   if (plan) {
     const claimPath = path.join(current.reportDir, '.fix-handoff.claim')
-    try {
-      fs.writeFileSync(claimPath, JSON.stringify({ fixQueue: plan.fixQueue, at: Date.now() }), { flag: 'wx', mode: 0o600 })
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return current
-      throw err
-    }
+    if (!tryAcquireRunClaim(claimPath, { fixQueue: plan.fixQueue })) return current
 
     const nowMs = Date.now()
     const queue: CrFixStep[] = plan.fixQueue.map((agent, idx) => ({
@@ -3347,12 +4421,7 @@ export async function advanceAutoFixLoop(options: {
     const nextIdx = current.fixHandoff.queue.findIndex(s => s.phase === 'queued')
     if (!activeExists && nextIdx >= 0) {
       const stepClaim = path.join(current.reportDir, `.fix-handoff-step-${nextIdx}.claim`)
-      try {
-        fs.writeFileSync(stepClaim, JSON.stringify({ fixer: current.fixHandoff.queue[nextIdx].agent, at: Date.now() }), { flag: 'wx', mode: 0o600 })
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'EEXIST') return current
-        throw err
-      }
+      if (!tryAcquireRunClaim(stepClaim, { fixer: current.fixHandoff.queue[nextIdx].agent, step: nextIdx })) return current
       return launchQueuedFixStep(current, nextIdx, config, catalog, uiLocale, invoke, options.notify)
     }
   }
@@ -3360,16 +4429,11 @@ export async function advanceAutoFixLoop(options: {
   // Transition 3: All queued self-fixers finished -> automatically launch Round R+1 peer cross-review!
   if (current.fixHandoff && current.fixHandoff.phase === 'fixApplied' && !current.stopRequestedAt) {
     const claimPath = path.join(current.reportDir, '.rereview.claim')
-    try {
-      fs.writeFileSync(claimPath, JSON.stringify({ nextRound: current.round + 1, at: Date.now() }), { flag: 'wx', mode: 0o600 })
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
-        if (current.fixHandoff.nextClientRequestId) {
-          return getRunStatus(current.fixHandoff.nextClientRequestId) ?? current
-        }
-        return current
+    if (!tryAcquireRunClaim(claimPath, { nextRound: current.round + 1 })) {
+      if (current.fixHandoff.nextClientRequestId) {
+        return getRunStatus(current.fixHandoff.nextClientRequestId) ?? current
       }
-      throw err
+      return current
     }
 
     const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
@@ -3503,58 +4567,70 @@ function inferKnownAgentId(raw?: string): AgentId | undefined {
   return undefined
 }
 
-async function detectFocusedAgentTerminal(run: Run, invoke: Execute): Promise<FocusedAgentDetection> {
+async function detectFocusedAgentTerminal(run: Run, invoke: Execute, needNativeChat = true): Promise<FocusedAgentDetection> {
   const cli = resolveOrcaCliBin()
   let terminals: TerminalListEntry[] = []
   let activeHandle: string | undefined
   let agents: ListedOrcaAgent[] = []
 
-  try {
-    const { stdout } = await invoke(
-      cli,
-      ['terminal', 'list', '--worktree', run.workspaceId, '--include-visual-layouts', '--environment', 'local', '--json'],
-      run.workspacePath
-    )
-    const parsed = JSON.parse(stdout) as {
-      ok?: boolean
-      result?: {
-        terminals?: TerminalListEntry[]
-        visualLayouts?: Array<{ worktreeId?: string; root?: unknown }>
-      }
-    }
-    if (parsed?.ok === true && parsed.result) {
-      if (Array.isArray(parsed.result.terminals)) {
-        terminals = parsed.result.terminals.filter(t =>
-          typeof t.handle === 'string' &&
-          /^term_[a-zA-Z0-9._-]+$/.test(t.handle) &&
-          t.connected !== false &&
-          t.writable !== false &&
-          !t.orphaned
-        )
-      }
-      if (Array.isArray(parsed.result.visualLayouts)) {
-        const layout = parsed.result.visualLayouts.find(v => v.worktreeId === run.workspaceId) || parsed.result.visualLayouts[0]
-        if (layout?.root) {
-          activeHandle = findActiveHandleInLayout(layout.root)
+  const loadTerminals = async () => {
+    try {
+      const { stdout } = await invoke(
+        cli,
+        ['terminal', 'list', '--worktree', run.workspaceId, '--include-visual-layouts', '--environment', 'local', '--json'],
+        run.workspacePath
+      )
+      const parsed = JSON.parse(stdout) as {
+        ok?: boolean
+        result?: {
+          terminals?: TerminalListEntry[]
+          visualLayouts?: Array<{ worktreeId?: string; root?: unknown }>
         }
       }
+      if (parsed?.ok === true && parsed.result) {
+        if (Array.isArray(parsed.result.terminals)) {
+          terminals = parsed.result.terminals.filter(t =>
+            typeof t.handle === 'string' &&
+            /^term_[a-zA-Z0-9._-]+$/.test(t.handle) &&
+            t.connected !== false &&
+            t.writable !== false &&
+            !t.orphaned
+          )
+        }
+        if (Array.isArray(parsed.result.visualLayouts)) {
+          const layout = parsed.result.visualLayouts.find(v => v.worktreeId === run.workspaceId) || parsed.result.visualLayouts[0]
+          if (layout?.root) {
+            activeHandle = findActiveHandleInLayout(layout.root)
+          }
+        }
+      }
+    } catch {
+      // Ignore probe errors and fall back gracefully.
     }
-  } catch {
-    // Ignore probe errors and fall back gracefully.
   }
 
-  try {
-    const { stdout } = await invoke(
-      cli,
-      ['agent', 'list', '--worktree', run.workspaceId, '--environment', 'local', '--json'],
-      run.workspacePath
-    )
-    const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[] } }
-    if (parsed?.ok === true && Array.isArray(parsed.result?.agents)) {
-      agents = parsed.result.agents
+  const loadAgents = async () => {
+    try {
+      const { stdout } = await invoke(
+        cli,
+        ['agent', 'list', '--worktree', run.workspaceId, '--environment', 'local', '--json'],
+        run.workspacePath
+      )
+      const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[] } }
+      if (parsed?.ok === true && Array.isArray(parsed.result?.agents)) {
+        agents = parsed.result.agents
+      }
+    } catch {
+      // Ignore probe errors.
     }
-  } catch {
-    // Ignore probe errors.
+  }
+
+  if (needNativeChat) {
+    await Promise.all([loadTerminals(), loadAgents()])
+  } else {
+    await loadTerminals()
+    if (terminals.length === 0) return { found: false, hasNativeChat: false }
+    await loadAgents()
   }
 
   const hasNativeChat = agents.some(a => a.kind === 'chat')
@@ -3562,21 +4638,16 @@ async function detectFocusedAgentTerminal(run: Run, invoke: Execute): Promise<Fo
   if (terminals.length === 0) return { found: false, hasNativeChat }
 
   const matchAgentForTerminal = (term: TerminalListEntry): AgentId | undefined => {
+    // Only terminals corroborated by `orca agent list` may be treated as agent sessions.
+    // A plain shell whose title merely contains an agent token (`~/pi`, `cursor`, …)
+    // must NEVER receive a coordinator prompt — title heuristics only disambiguate the
+    // agent id on terminals already proven to belong to an agent.
     const direct = terminalAgents.find(a =>
       a.terminalHandle === term.handle ||
       a.handle === term.handle ||
       (term.ptyId && typeof a.paneKey === 'string' && a.paneKey.includes(term.ptyId))
     )
     if (direct) return inferKnownAgentId(direct.agent) || inferKnownAgentId(direct.title) || 'codex'
-    if (terminalAgents.length === 1 && terminals.length === 1) {
-      return inferKnownAgentId(terminalAgents[0].agent) || inferKnownAgentId(terminalAgents[0].title) || 'codex'
-    }
-    // Check title only for explicit agent names (never match plain shells like `~`, `zsh`, `bash`)
-    const title = (term.title || '').trim()
-    if (title && !/^(?:~|\/|zsh|bash|fish|sh|pwsh|powershell|cmd)$/i.test(title)) {
-      const fromTitle = inferKnownAgentId(title)
-      if (fromTitle) return fromTitle
-    }
     return undefined
   }
 
@@ -3591,10 +4662,19 @@ async function detectFocusedAgentTerminal(run: Run, invoke: Execute): Promise<Fo
   }
 
   // Fallback: if no native chat is open and there is a single unambiguous running terminal agent, reuse it.
+  // The candidate handle must still be corroborated — the agent's own term_ handle must be
+  // present in the live terminal list, or its paneKey must match a live terminal's ptyId.
+  // Guessing that the sole remaining terminal belongs to this agent would risk injecting
+  // the coordinator prompt into a plain user shell.
   if (!hasNativeChat && terminalAgents.length === 1) {
     const ta = terminalAgents[0]
-    const handle = [ta.terminalHandle, ta.handle].find(h => typeof h === 'string' && /^term_[a-zA-Z0-9._-]+$/.test(h)) ||
-      (terminals.length === 1 ? terminals[0].handle : undefined)
+    const handle = [ta.terminalHandle, ta.handle].find(h =>
+      typeof h === 'string' && /^term_[a-zA-Z0-9._-]+$/.test(h) && terminals.some(t => t.handle === h)
+    ) || (
+      typeof ta.paneKey === 'string' && ta.paneKey
+        ? terminals.find(t => t.ptyId && ta.paneKey!.includes(t.ptyId))?.handle
+        : undefined
+    )
     if (handle) {
       return {
         found: true,
@@ -3617,7 +4697,7 @@ async function dispatchOrchestratedRun(
   invoke: Execute
 ): Promise<{ handled: boolean }> {
   const bin = resolveOrcaCliBin()
-  const focused = await detectFocusedAgentTerminal(run, invoke)
+  const focused = await detectFocusedAgentTerminal(run, invoke, modeOption === 'orchestrated' || run.launched.length >= 2)
   const shouldOrchestrate = modeOption === 'orchestrated' || focused.found || run.launched.length >= 2
   if (!shouldOrchestrate) return { handled: false }
 
@@ -3849,6 +4929,13 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const meta = path.join(dir, 'run-meta.json')
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
   for (const item of launched) writeNew(path.join(dir, 'spec-' + item.agent + '.md'), buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext))
+  if (run.allowDirectFixAndReReview && (options.dispatchMode ?? 'auto') !== 'direct') {
+    try {
+      const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
+      const baseTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
+      if (baseTree) atomicWriteFile(path.join(dir, '.fix-tree-cursor.txt'), baseTree + '\n')
+    } catch { /* non-git */ }
+  }
   writeNew(meta, JSON.stringify(run, null, 2))
   const locator = path.join(dir, 'request.json')
   writeNew(locator, JSON.stringify({ projectKey, runId, clientRequestId }))
