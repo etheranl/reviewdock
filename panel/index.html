@@ -2491,6 +2491,11 @@
             copySummary: 'Summary',
             toastSummaryCopied: 'Summary document path copied',
             sessionsClosedTag: '{n} closed',
+            coordReusedTag: 'Current chat',
+            coordOrcaTag: 'Orca orchestrated',
+            coordReusedTip: 'Reused your focused conversation to dispatch all reviewers via Orca Orchestration (0 extra tabs)',
+            coordOrcaTip: 'Dispatched via a single Orca coordinator session using Orca Orchestration (workers auto-release on completion)',
+            coordNativeChatFallbackTip: 'Native chat panes cannot receive external injection yet — opened 1 Orca coordinator to orchestrate all reviewers in background',
             findingsTitle: 'Deduplicated findings ({n})',
             findingsShowAll: 'Show all ({n})',
             findingsCollapse: 'Collapse',
@@ -2579,6 +2584,11 @@
             copySummary: '纪要',
             toastSummaryCopied: '已复制审阅纪要路径',
             sessionsClosedTag: '已关 {n} 对话',
+            coordReusedTag: '当前对话调度',
+            coordOrcaTag: 'Orca 调度',
+            coordReusedTip: '已复用当前聚焦对话并通过 Orca Orchestration 调度全部评审（0 新增标签，审完自动回收）',
+            coordOrcaTip: '已通过单个 Orca 主控会话经 Orca Orchestration 调度全部评审（子评审审完自动释放）',
+            coordNativeChatFallbackTip: '当前聚焦的原生 Chat 暂不支持外部直接注入，已自动开启 1 个主控会话经 Orca Orchestration 调度全员',
             findingsTitle: '去重缺陷（{n}）',
             findingsShowAll: '展开全部（{n}）',
             findingsCollapse: '收起',
@@ -2667,6 +2677,11 @@
             copySummary: '紀要',
             toastSummaryCopied: '已複製審閱紀要路徑',
             sessionsClosedTag: '已關 {n} 對話',
+            coordReusedTag: '目前對話排程',
+            coordOrcaTag: 'Orca 排程',
+            coordReusedTip: '已復用目前聚焦對話並透過 Orca Orchestration 排程全部評審（0 新增分頁，審完自動回收）',
+            coordOrcaTip: '已透過單一 Orca 主控會話經 Orca Orchestration 排程全部評審（子評審完畢自動釋放）',
+            coordNativeChatFallbackTip: '目前聚焦的原生 Chat 暫不支援外部直接注入，已自動開啟 1 個主控會話經 Orca 排程全員',
             findingsTitle: '去重缺陷（{n}）',
             findingsShowAll: '展開全部（{n}）',
             findingsCollapse: '收起',
@@ -2755,6 +2770,11 @@
             copySummary: '要約',
             toastSummaryCopied: '要約ドキュメントのパスをコピーしました',
             sessionsClosedTag: '{n}件終了',
+            coordReusedTag: '現在の会話で実行',
+            coordOrcaTag: 'Orca オーケストレーション',
+            coordReusedTip: 'フォーカス中の会話を再利用し Orca Orchestration で全レビュアーを起動しました（新規タブ0件）',
+            coordOrcaTip: '単一の Orca コーディネーターから Orca Orchestration で並列実行します（完了後自動解放）',
+            coordNativeChatFallbackTip: 'ネイティブチャットは外部注入未対応のため、1つの Orca コーディネーター経由で全レビュアーを起動しました',
             findingsTitle: '重複統合済み指摘（{n}）',
             findingsShowAll: 'すべて表示（{n}）',
             findingsCollapse: '折りたたむ',
@@ -2843,6 +2863,11 @@
             copySummary: '요약',
             toastSummaryCopied: '요약 문서 경로가 복사되었습니다',
             sessionsClosedTag: '{n}개 닫힘',
+            coordReusedTag: '현재 대화 조율',
+            coordOrcaTag: 'Orca 오케스트레이션',
+            coordReusedTip: '현재 포커스된 대화를 재사용해 Orca Orchestration으로 모든 리뷰어를 호출했습니다 (새 탭 0개)',
+            coordOrcaTip: '단일 Orca 코디네이터가 Orca Orchestration으로 리뷰어를 실행합니다 (완료 시 자동 해제)',
+            coordNativeChatFallbackTip: '네이티브 채팅은 외부 주입을 지원하지 않아 단일 Orca 코디네이터로 리뷰어를 실행했습니다',
             findingsTitle: '중복 병합 이슈 ({n})',
             findingsShowAll: '모두 보기 ({n})',
             findingsCollapse: '접기',
@@ -2931,6 +2956,11 @@
             copySummary: 'Resumen',
             toastSummaryCopied: 'Ruta del resumen copiada',
             sessionsClosedTag: '{n} cerr.',
+            coordReusedTag: 'Chat actual',
+            coordOrcaTag: 'Orquestado Orca',
+            coordReusedTip: 'Se reutilizó tu conversación activa para despachar revisores vía Orca Orchestration (0 pestañas extra)',
+            coordOrcaTip: 'Despachado con un único coordinador Orca vía Orca Orchestration (liberación automática al terminar)',
+            coordNativeChatFallbackTip: 'El chat nativo aún no admite inyección externa; se abrió 1 coordinador Orca para orquestar a todos',
             findingsTitle: 'Hallazgos deduplicados ({n})',
             findingsShowAll: 'Ver todos ({n})',
             findingsCollapse: 'Ocultar',
@@ -3019,6 +3049,11 @@
             copySummary: 'Résumé',
             toastSummaryCopied: 'Chemin du résumé copié',
             sessionsClosedTag: '{n} fermés',
+            coordReusedTag: 'Chat actuel',
+            coordOrcaTag: 'Orchestré Orca',
+            coordReusedTip: 'Conversation active réutilisée via Orca Orchestration (0 onglet supplémentaire)',
+            coordOrcaTip: 'Orchestré par un seul coordinateur Orca (libération automatique des workers)',
+            coordNativeChatFallbackTip: 'Le chat natif ne permet pas encore l’injection externe ; 1 coordinateur Orca a été lancé',
             findingsTitle: 'Points dédoublonnés ({n})',
             findingsShowAll: 'Tout afficher ({n})',
             findingsCollapse: 'Réduire',
@@ -3107,6 +3142,11 @@
             copySummary: 'Resumo',
             toastSummaryCopied: 'Caminho do resumo copiado',
             sessionsClosedTag: '{n} fech.',
+            coordReusedTag: 'Chat atual',
+            coordOrcaTag: 'Orquestrado Orca',
+            coordReusedTip: 'Conversa ativa reutilizada via Orca Orchestration (0 abas extras)',
+            coordOrcaTip: 'Orquestrado por um único coordenador Orca (liberação automática ao concluir)',
+            coordNativeChatFallbackTip: 'Chat nativo ainda não aceita injeção externa; 1 coordenador Orca foi aberto para orquestrar todos',
             findingsTitle: 'Achados deduplicados ({n})',
             findingsShowAll: 'Mostrar todos ({n})',
             findingsCollapse: 'Recolher',
@@ -3195,6 +3235,11 @@
             copySummary: 'Сводка',
             toastSummaryCopied: 'Путь к сводке скопирован',
             sessionsClosedTag: 'закр. {n}',
+            coordReusedTag: 'Текущий чат',
+            coordOrcaTag: 'Оркестрация Orca',
+            coordReusedTip: 'Использован активный диалог для запуска ревьюеров через Orca Orchestration (0 новых вкладок)',
+            coordOrcaTip: 'Запущено через единый координатор Orca Orchestration (воркеры освобождаются автоматически)',
+            coordNativeChatFallbackTip: 'Нативный чат пока не поддерживает внешнюю отправку; открыт 1 координатор Orca',
             findingsTitle: 'Объединённые находки ({n})',
             findingsShowAll: 'Показать все ({n})',
             findingsCollapse: 'Свернуть',
@@ -3283,6 +3328,11 @@
             copySummary: 'Özet',
             toastSummaryCopied: 'Özet belge yolu kopyalandı',
             sessionsClosedTag: '{n} kapandı',
+            coordReusedTag: 'Mevcut sohbet',
+            coordOrcaTag: 'Orca orkestrasyonu',
+            coordReusedTip: 'Odaktaki sohbet yeniden kullanılarak tüm inceleyiciler Orca Orchestration ile başlatıldı (0 yeni sekme)',
+            coordOrcaTip: 'Tek bir Orca koordinatörü ile Orca Orchestration üzerinden yürütülür (bitince otomatik serbest kalır)',
+            coordNativeChatFallbackTip: 'Yerel sohbet henüz harici enjeksiyonu desteklemiyor; 1 Orca koordinatörü açıldı',
             findingsTitle: 'Tekilleştirilmiş bulgular ({n})',
             findingsShowAll: 'Tümünü göster ({n})',
             findingsCollapse: 'Daralt',
@@ -3371,6 +3421,11 @@
             copySummary: 'Doku',
             toastSummaryCopied: 'Pfad zur Zusammenfassung kopiert',
             sessionsClosedTag: '{n} zu',
+            coordReusedTag: 'Aktiver Chat',
+            coordOrcaTag: 'Orca-Orchestrierung',
+            coordReusedTip: 'Aktive Unterhaltung wiederverwendet, alle Reviewer über Orca Orchestration gestartet (0 neue Tabs)',
+            coordOrcaTip: 'Über einen einzelnen Orca-Koordinator via Orca Orchestration gestartet (automatische Freigabe)',
+            coordNativeChatFallbackTip: 'Native Chats unterstützen noch keine externe Eingabe; 1 Orca-Koordinator wurde geöffnet',
             findingsTitle: 'Deduplizierte Funde ({n})',
             findingsShowAll: 'Alle anzeigen ({n})',
             findingsCollapse: 'Einklappen',
@@ -4382,8 +4437,8 @@
           if (x.stage === 'submitting') return { ratio: 0.25, label: T('stStarting'), tone: 'live', isLive: true }
           if (x.stage === 'sessionCreated' || x.stage === 'terminalCreated') return { ratio: 0.38, label: T('stStarting'), tone: 'live', isLive: true }
           if (x.stage === 'promptDelivered') {
+            if (x.waitingOnHuman || x.liveState === 'waiting' || x.liveState === 'blocked') return { ratio: 0.68, label: T('stWaiting'), tone: 'warn', isLive: true }
             if (x.liveState === 'done') return { ratio: 0.85, label: T('stFinalizing'), tone: 'live', isLive: true }
-            if (x.liveState === 'waiting' || x.liveState === 'blocked') return { ratio: 0.68, label: T('stWaiting'), tone: 'warn', isLive: true }
             return { ratio: 0.58, label: T('stReviewing'), tone: 'live', isLive: true }
           }
           return { ratio: 0.45, label: T('stUnknown'), tone: 'warn', isLive: true }
@@ -4827,9 +4882,20 @@
             : ''
 
           var closedCount = Number(lr.sessionsClosedCount || 0)
-          var closedMetaHtml = closedCount > 0
-            ? '<span class="run-closed-meta">' + esc(T('sessionsClosedTag', { n: closedCount })) + '</span>'
-            : ''
+          var coordMetaHtml = ''
+          if (closedCount > 0) {
+            coordMetaHtml = '<span class="run-closed-meta">' + esc(T('sessionsClosedTag', { n: closedCount })) + '</span>'
+          } else if (lr.coordinator) {
+            var isReused = Boolean(lr.coordinator.reusedExisting)
+            var coordTag = isReused ? T('coordReusedTag') : T('coordOrcaTag')
+            var coordTip = isReused
+              ? T('coordReusedTip')
+              : lr.coordinator.note === 'native-chat-fallback'
+                ? T('coordNativeChatFallbackTip')
+                : T('coordOrcaTip')
+            coordMetaHtml = '<span class="run-closed-meta" title="' + esc(coordTip) + '">' + esc(coordTag) + '</span>'
+          }
+          var closedMetaHtml = coordMetaHtml
           var summaryBtnHtml = lr.summaryDocPath
             ? '<button type="button" class="run-copy-path-btn" data-action="copy-summary-doc" title="' +
               esc(lr.summaryDocPath) +

@@ -2,17 +2,18 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
-## [1.1.0] - 2026-12-01
+## [1.1.0] - 2026-12-02
 
 ### Added
-- **Unified Orca Managed-Terminal Launch for All 8 Agents (Including Devin)**:
-  - Launches **all 8 agents** — including **Devin** — through Orca's native `orca agent launch --surface terminal` channel so every reviewer runs inside the user's own Orca environment and TTY (respecting workspace trust and permission prompts naturally, with zero headless permission/trust crashes).
-  - Automatically injects the selected `DEVIN_MODEL` via ReviewDock's `agent.launch.before` hook for ReviewDock-initiated Devin runs, and auto-closes all completed review/fix tabs (including Devin) once reports and summary documents settle.
+- **Focused Conversation Reuse & Native Orca Orchestration Dispatch**:
+  - Clicking **Start Review** now prioritizes reusing your currently focused running agent conversation in the workspace (0 extra tabs!) and dispatches all frozen reviewers in parallel natively through **Orca Orchestration** (`orca orchestration run-create` + `orca orchestration worker-start`) — honoring each user's Orca Chat/CLI preference and letting Orca auto-release every finished reviewer worker cleanly.
+  - When no injectable focused agent terminal is active (such as an empty workspace or a native Chat tab), multi-agent reviews fall back smoothly to launching a **single** Orca coordinator session (respecting Chat/CLI preferences) that fans out all reviewers via Orca Orchestration, while single-agent reviews launch directly.
+  - Automatically tracks `orchestration-run.json` and per-reviewer `dispatch-<agent>.out` receipts in the sidebar, surfaces `waitingOnHuman` prompts via `worker-show`, stops supervised workers cleanly via `orca orchestration worker-stop`, preserves reused user conversations untouched on cleanup, and automatically injects `DEVIN_MODEL` via `agent.launch.before` whenever Devin participates in an active ReviewDock run.
 - **Cross-Agent Structured Findings Deduplication & Clickable File:Line Navigation**:
   - Instructs reviewers to emit a fenced `reviewdock-findings` JSON block (with resilient Markdown defect fallback), deduplicates overlapping findings across multiple reviewers by file path, line proximity, and title similarity, escalates merged severities, and annotates multi-agent consensus (`2x`, `3x`).
   - Renders a compact, collapsible **Deduplicated findings** list inside the progress card with clickable `file:line` chips (`cr.openFindingFile`, strictly containment-checked inside the focused workspace and opening directly at the target line in Orca's editor) and embeds the deduplicated findings table into `review-summary.md`.
 - **Per-Fixer Git Patch Snapshots & One-Click Undo**:
-  - During **Direct fix & re-review** mode, captures each fixer's exact working-tree delta using a throwaway `GIT_INDEX_FILE` (`git write-tree` + `git diff --binary`) into `<reportDir>/fix-<agent>.patch` without touching `.git/index`, refs, or commits.
+  - During **Direct fix & re-review** mode, the coordinator continues each reviewer who found blocking issues sequentially (preferring `orca orchestration send --to dispatch:<id>` to keep full review context), and ReviewDock captures each fixer's exact working-tree delta using a throwaway `GIT_INDEX_FILE` (`git write-tree` + `git diff --binary`) into `<reportDir>/fix-<agent>.patch` without touching `.git/index`, refs, or commits.
   - Adds a per-fixer **Undo** button (`cr.revertFixPatch` → `git apply --reverse --check` + `git apply --reverse`, fail-closed on overlapping edits) right on each settled self-fix row and records patch links in `review-summary.md`.
 
 ## [1.0.8] - 2026-12-01

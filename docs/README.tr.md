@@ -44,7 +44,7 @@
 
 ## Temel Özellikler
 
-- **Otomatik Sekme Kapatmalı Paralel Çok Ajanlı Denetimler (varsayılan açık)**: **Codex** ve **Devin** dahil 8 ajanın tamamını Orca'nın yerleşik yönetilen terminalleriyle (`orca agent launch --surface terminal`) başlatır, oturum/izin/çalışma alanı güvenini korur ve raporlar kaydedilince sekmeleri otomatik kapatır.
+- **Odaktaki Sohbeti Yeniden Kullanma & Yerel Orca Orkestrasyonu**: Odaktaki aktif ajan sohbetinizi (0 ek sekme) yeniden kullanır ve **Codex** ile **Devin** dâhil 8 inceleyiciyi **Orca Orchestration** (`orca orchestration worker-start`) üzerinden paralel başlatır. Orca biten işçileri otomatik serbest bırakır, sohbetiniz korunur (odak terminal yoksa tek Orca koordinatörüne otomatik geçiş).
 - **Ajanlar Arası Bulgu Tekilleştirme ve Satıra Atlama**: yapılandırılmış `reviewdock-findings` JSON bloğunu (Markdown yedekli) ayrıştırır, ortak bulguları konsensüs rozetiyle (`2x`) birleştirir ve `file:line` tıklamasıyla Orca düzenleyicisinde doğrudan ilgili satıra atlar.
 - **8 Yapay Zeka Ajanı, Yerel Katalog Keşfi**: **Codex**, **Devin** (Fusion olmadan 3 aşamalı seçici, isteğe bağlı `DEVIN_MODEL` kancası), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code** ve **OpenCode** desteği; macOS, Linux ve Windows yerel önbelleklerini otomatik tarar.
 - **İngilizce Taban, Orca'nın 11 Dilini İzler**: varsayılan olarak İngilizce çalışır ve Orca'nın `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) ayarına göre paneli, durum çubuğunu, komutları ve oluşturulan rapor dilini otomatik uyarlar (`REVIEWDOCK_UI_LOCALE` ile sabitlenebilir).
@@ -65,14 +65,14 @@
 
 | Ajan | Doğrudan Kanal | Model | Akıl Yürütme | Hız | Notlar |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca agent launch` | ✅ | ✅ | — | Yerel Orca kataloğundan bulunur; Fast istemci ayarını izler |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Yerel Orca kataloğundan bulunur; Fast istemci ayarını izler |
 | **Devin** | Kontrollü `devin -p` CLI | ✅ | Model ID ile | ✅ | Güven korunur; isteğe bağlı `DEVIN_MODEL` kancası |
-| **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Yerel Orca kataloğundan keşfedilir |
-| **Claude** | `orca agent launch` | ✅ | ✅ | Varyant ID | Bağımsız hızlı mod istemci ayarını izler |
-| **Cursor** | `orca agent launch` | ✅ | — | ✅ | `auto` ve açık model ID desteği |
-| **Pi** | `orca agent launch` | ✅ | ✅ | ✅ | Düzeyi `--thinking` parametresine eşler |
-| **OpenCode** | `orca agent launch` | ✅ | — | ✅ | `default` veya açık model ID |
-| **MiMo Code** | `orca agent launch` | — | — | — | Model ve hız istemci ayarını izler |
+| **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Yerel Orca kataloğundan keşfedilir |
+| **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Varyant ID | Bağımsız hızlı mod istemci ayarını izler |
+| **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | `auto` ve açık model ID desteği |
+| **Pi** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Düzeyi `--thinking` parametresine eşler |
+| **OpenCode** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | `default` veya açık model ID |
+| **MiMo Code** | `orca orchestration` / `agent launch` | — | — | — | Model ve hız istemci ayarını izler |
 
 ## Komutlar ve İsteğe Bağlı `/cr` Becerisi
 

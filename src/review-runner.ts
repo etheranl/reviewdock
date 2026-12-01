@@ -10,6 +10,7 @@ import type {
   AgentId,
   CrCatalog,
   CrConfig,
+  CrCoordinatorInfo,
   CrFixHandoffState,
   CrFixStep,
   CrReviewAgentLaunchResult as AgentResult,
@@ -261,10 +262,129 @@ export function buildReviewSpecMarkdown(
         : 'At or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.'
     ),
     `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
+    `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
     ''
   )
 
   return sections.join('\n\n')
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`
+}
+
+export function buildCoordinatorSpecMarkdown(
+  run: Run,
+  config: CrConfig,
+  catalog: CrCatalog,
+  uiLocale: SupportedUiLocale = 'en'
+): string {
+  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const isZh = uiLocale === 'zh' || uiLocale === 'zh-Hant'
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const multiFixMode = Boolean(run.allowDirectFixAndReReview && originLineup.length >= 2 && !run.fixedBy)
+  const runMetaFile = path.join(run.reportDir, 'orchestration-run.json')
+  const objective = `[CR R${round}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
+
+  const reviewerRows: string[] = []
+  const launchCmds: string[] = []
+  const waitVars: string[] = []
+
+  run.launched.forEach((item, idx) => {
+    const eff = launchSettings(item.agent, config, catalog)
+    const specPath = path.join(run.reportDir, `spec-${item.agent}.md`)
+    const outPath = path.join(run.reportDir, `dispatch-${item.agent}.out`)
+    const errPath = path.join(run.reportDir, `dispatch-${item.agent}.err`)
+    const pVar = `p${idx + 1}`
+    waitVars.push(`"$${pVar}"`)
+    const modelNote = eff.model
+      ? (item.agent === 'devin' ? `${eff.model} (injected via ReviewDock agent.launch.before hook)` : `${eff.model}${eff.effort ? ' · ' + eff.effort : ''}`)
+      : 'default'
+    reviewerRows.push(`- \`${item.agent}\`: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
+
+    const parts = [
+      `"$ORCA"`, 'orchestration', 'worker-start',
+      '--environment', 'local',
+      '--worktree', 'current',
+      '--agent', item.agent
+    ]
+    if (item.agent !== 'devin' && eff.model) {
+      parts.push('--model', shellSingleQuote(eff.model))
+      if (eff.effort) parts.push('--effort', shellSingleQuote(eff.effort))
+    }
+    parts.push(
+      '--spec-file', shellSingleQuote(specPath),
+      '--task-title', shellSingleQuote(`[CR R${round}] ${run.project} (${item.agent})`),
+      '--json'
+    )
+    launchCmds.push(`${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
+  })
+
+  const sections: string[] = [
+    `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${run.maxRounds}`,
+    `Project: ${run.project} (${run.branch || 'detached'})`,
+    `Workspace: ${run.workspacePath}`,
+    `Report directory: ${run.reportDir}`,
+    `Report language: ${reportLang}`,
+    ...(run.focus ? [`Additional review focus: ${run.focus}`] : []),
+    '## Frozen Reviewer Lineup (Do NOT Substitute Silently)',
+    reviewerRows.join('\n'),
+    '## Step 1 — Dispatch All Reviewers In Parallel Via Orca Orchestration',
+    [
+      'Run the single parallel command below to create an Orca Orchestration Run and dispatch every frozen reviewer natively through Orca:',
+      '- Orca automatically runs each reviewer using the user’s Orca Chat/CLI preference (background structured chat or managed terminal) and automatically releases finished workers when done (zero leftover tabs).',
+      '- Saving each receipt to `dispatch-<agent>.out` lets the ReviewDock sidebar display live progress, deduplicated findings, clickable `file:line` jumps, and one-click `Stop` / `Undo`.',
+      '- After starting all workers, **end your turn immediately** and wait for Orca to wake you with each `worker_done` report (never poll or sleep).',
+      '```sh',
+      'ORCA="${ORCA_CLI_COMMAND:-orca}"',
+      `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
+      ...launchCmds,
+      `wait ${waitVars.join(' ')}`,
+      '```'
+    ].join('\n'),
+    '## Step 2 — Collect All Reports & Verify Completeness',
+    [
+      '1. Wait until every reviewer has sent `worker_done` (or escalated) and verify that every expected `<agent>-review.md` report file exists and is non-empty.',
+      '2. Never fabricate a missing report or silently replace an unavailable reviewer with another agent; if any reviewer fails, report its exact error and keep the run incomplete.',
+      '3. Round gate: unresolved Medium/High findings block every round. ' + (
+        roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes'
+          ? `At Round >= ${run.maxRounds} with zero unresolved Medium/High findings, pass with notes and list remaining Low/Info items.`
+          : `At Round >= ${run.maxRounds}, remaining items still require fixes or explicit user confirmation.`
+      )
+    ].join('\n')
+  ]
+
+  if (multiFixMode) {
+    const fixLines = run.launched.map((item) => {
+      const eff = launchSettings(item.agent, config, catalog)
+      const fallbackModelFlags = item.agent !== 'devin' && eff.model
+        ? ` --model ${shellSingleQuote(eff.model)}${eff.effort ? ' --effort ' + shellSingleQuote(eff.effort) : ''}`
+        : ''
+      return `- \`${item.agent}\`: fix spec \`${path.join(run.reportDir, `spec-fix-${item.agent}.md`)}\`, fix summary \`${path.join(run.reportDir, `fix-summary-${item.agent}.md`)}\` (fallback launch flags:${fallbackModelFlags || ' default'})`
+    })
+    sections.push(
+      '## Step 3 — Sequential Self-Fix & Peer Cross-Review (Enabled)',
+      [
+        'Direct-fix & cross-review mode is ENABLED. Only if one or more reviewers reported blocking issues in Round ' + round + ':',
+        '1. **Sequential self-fix (own findings only)**: iterate strictly one reviewer at a time (in frozen lineup order) for each reviewer that found blocking issues:',
+        '   - Write that reviewer’s self-fix instructions to `<reportDir>/spec-fix-<agent>.md` instructing it to fix ONLY its own confirmed findings, run relevant tests, never `git commit`/`git push`, include `<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"testsPassed":true} -->` on line 1, and atomically write `<reportDir>/fix-summary-<agent>.md`.',
+        '   - Prefer continuing the original reviewer worker with its existing context via `orca orchestration send --environment local --to dispatch:<dispatchId> --subject "[CR Fix R' + round + '] <agent>" --body-file "<spec-fix-path>" --json` (read `<dispatchId>` from `<reportDir>/dispatch-<agent>.out`). If follow-up delivery fails, fall back to `orca orchestration worker-start --environment local --worktree current --agent <agent> ... --spec-file "<spec-fix-path>" --json`.',
+        '   - Wait for `worker_done` and `<reportDir>/fix-summary-<agent>.md` before dispatching the next fixer so ReviewDock can capture an isolated per-fixer `fix-<agent>.patch` (for one-click Undo) with zero write conflicts.',
+        ...fixLines,
+        `2. **Peer cross-review**: once all queued self-fixers finish and Round < ${run.maxRounds}, dispatch the other reviewers (each peer verifies fixes made by the other reviewers) via \`orca orchestration worker-start\` in a fresh read-only cross-review round until clean or Round ${run.maxRounds}.`
+      ].join('\n')
+    )
+  }
+
+  sections.push(
+    isZh ? '## 结案汇报' : '## Final Report To User',
+    isZh
+      ? `全部评审${multiFixMode ? '（及自修复审）' : ''}完成后，直接在当前对话向用户汇报精炼总结（各评审结论、去重后的高/中/低危缺陷与文件行号、修复与验证结果），并附上 ReviewDock 自动保存的精炼纪要路径 \`${path.join(run.reportDir, 'review-summary.md')}\`。严禁自动执行 \`git commit\` 或 \`git push\`。`
+      : `Once all reviews${multiFixMode ? ' (and any self-fix / peer cross-review rounds)' : ''} finish, report a concise summary directly in this conversation (per-reviewer verdicts, deduplicated findings with file:line locations, fixes & verification results) and point to ReviewDock’s summary doc at \`${path.join(run.reportDir, 'review-summary.md')}\`. Never run \`git commit\` or \`git push\`.`
+  )
+
+  return sections.join('\n\n') + '\n'
 }
 
 export function buildFixHandoffSpecMarkdown(
@@ -1160,9 +1280,64 @@ export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
     }
   }
 
+  const probeOrchestrationWorker = async (dispatchId: string): Promise<{
+    state?: LiveAgentState
+    waitingOnHuman?: boolean
+    released?: boolean
+  } | null> => {
+    const clean = dispatchId.trim().replace(/^dispatch:/, '')
+    if (!/^[a-zA-Z0-9._:-]+$/.test(clean)) return null
+    try {
+      const { stdout } = await exec(cli, ['orchestration', 'worker-show', '--dispatch', clean, '--environment', 'local', '--json'], {
+        timeout: 1500,
+        maxBuffer: 2 * 1024 * 1024
+      })
+      const parsed = JSON.parse(stdout) as {
+        ok?: boolean
+        result?: {
+          state?: string
+          liveness?: string
+          terminalState?: string
+          waitingOnHuman?: unknown
+          observation?: { agentWait?: unknown }
+        }
+      }
+      if (parsed?.ok !== true || !parsed.result) return null
+      const r = parsed.result
+      const waitingOnHuman = Boolean(
+        (typeof r.waitingOnHuman === 'boolean' && r.waitingOnHuman) ||
+        (typeof r.waitingOnHuman === 'string' && !/^(no|none|false|unknown)$/i.test(r.waitingOnHuman)) ||
+        (r.observation && r.observation.agentWait)
+      )
+      const released = r.terminalState === 'released'
+      let state: LiveAgentState | undefined
+      if (waitingOnHuman) state = 'waiting'
+      else if (r.state === 'succeeded' || r.state === 'failed' || r.state === 'stopped' || r.liveness === 'exited') state = 'done'
+      else if (r.state === 'running' || r.state === 'ready' || r.state === 'starting' || r.liveness === 'live') state = 'working'
+      return { state, waitingOnHuman, released }
+    } catch {
+      return null
+    }
+  }
+
   await Promise.all([
     ...enriched.launched.map(async (item) => {
       if (item.status !== 'accepted' || item.stage === 'reportReady') return
+      if (typeof item.dispatchId === 'string' && item.dispatchId.trim()) {
+        const wres = await probeOrchestrationWorker(item.dispatchId)
+        if (wres) {
+          if (wres.state) {
+            item.liveState = wres.state
+            item.liveUpdatedAt = Date.now()
+          }
+          item.waitingOnHuman = Boolean(wres.waitingOnHuman)
+          if (wres.released && !item.sessionCloseStatus) {
+            item.sessionCloseStatus = 'alreadyClosed'
+            item.sessionClosedAt = item.sessionClosedAt ?? Date.now()
+          }
+          return
+        }
+      }
       const sessionArg = extractOrcaSessionArg(item.launchRef)
       if (!sessionArg) {
         if (typeof item.launchRef === 'string' && /^term_/.test(item.launchRef.trim())) {
@@ -1389,6 +1564,9 @@ export function getRunStatus(clientRequestId: string): Run | null {
         }
       }
     }
+    if (reconcileOrchestrationArtifacts(current, dir)) {
+      changed = true
+    }
     const stopInfo = readStopRequested(dir)
     if (stopInfo) {
       if (current.stopRequestedAt !== stopInfo.requestedAt) {
@@ -1577,6 +1755,30 @@ export async function stopActiveReview(options: {
 
   await Promise.all(
     activeItems.map(async (item) => {
+      if (typeof item.dispatchId === 'string' && item.dispatchId.trim()) {
+        const cleanDispatch = item.dispatchId.trim().replace(/^dispatch:/, '')
+        if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
+          try {
+            const { stdout, stderr } = await invoke(
+              cli,
+              ['orchestration', 'worker-stop', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
+              targetRun.workspacePath
+            )
+            let ok = true
+            try {
+              const parsed = JSON.parse(stdout || stderr) as { ok?: boolean }
+              if (parsed && typeof parsed.ok === 'boolean') ok = parsed.ok
+            } catch { /* non-JSON exit 0 */ }
+            if (ok) {
+              aborted.push(item.agent)
+              return
+            }
+          } catch {
+            // Fall through to orchestration send / terminal send fallback.
+          }
+        }
+      }
+
       if (!resolveOrchestrationTarget(item)) {
         const match = findMatchingCrAgentSession(discoveredAgents, item, targetRun)
         if (match?.orcaSessionId) {
@@ -1591,6 +1793,10 @@ export async function stopActiveReview(options: {
 
       const resolved = resolveOrchestrationTarget(item)
       if (!resolved) {
+        if (targetRun.dispatchMode === 'orchestrated' && targetRun.coordinator?.handle) {
+          // Will be notified via coordinator below
+          return
+        }
         failed.push({
           agent: item.agent,
           reason: 'No active Orca session handle found for this reviewer'
@@ -1733,6 +1939,33 @@ export async function stopActiveReview(options: {
     }
   }
 
+  if (targetRun.dispatchMode === 'orchestrated' && targetRun.coordinator?.handle && /^term_[a-zA-Z0-9._-]+$/.test(targetRun.coordinator.handle)) {
+    const coordStopMsg = uiLocale === 'zh'
+      ? `[ReviewDock 停止评审 — 第 ${targetRun.round}/${targetRun.maxRounds} 轮] 用户已停止本轮评审，请停止继续调度后续复审/自修，并对已完成的评审结果给出当前汇总。`
+      : `[ReviewDock Stop Review — Round ${targetRun.round}/${targetRun.maxRounds}] The user stopped this review round. Stop dispatching any remaining workers or follow-up rounds and summarize all findings collected so far.`
+    try {
+      const { stdout, stderr } = await invoke(
+        cli,
+        ['terminal', 'send', '--environment', 'local', '--terminal', targetRun.coordinator.handle, '--text', coordStopMsg, '--enter', '--json'],
+        targetRun.workspacePath
+      )
+      let ok = true
+      try {
+        const parsed = JSON.parse(stdout || stderr) as { ok?: boolean }
+        if (parsed && typeof parsed.ok === 'boolean') ok = parsed.ok
+      } catch { /* exit 0 */ }
+      if (ok) {
+        for (const item of activeItems) {
+          if (!aborted.includes(item.agent) && !notified.includes(item.agent)) {
+            notified.push(item.agent)
+          }
+        }
+      }
+    } catch {
+      // Best-effort coordinator stop notice
+    }
+  }
+
   const mergedNotified = Array.from(new Set([...(targetRun.stopNotifiedAgents || []), ...notified]))
   writeStopRequested(reportDir, requestedAt, mergedNotified, aborted)
 
@@ -1813,6 +2046,7 @@ const execute: Execute = (bin, args, cwd, signal) =>
 type StartOptions = {
   workspace: FocusedWorkspaceInfo; config: CrConfig; catalog: CrCatalog; clientRequestId: string
   uiLocale?: SupportedUiLocale
+  dispatchMode?: 'auto' | 'orchestrated' | 'direct'
   selection?: ReviewerSelection
   handoffContext?: CrossReviewHandoffContext
   focus?: string; resetRound?: boolean; signal?: AbortSignal; notify?: (run: Run) => void
@@ -1912,6 +2146,238 @@ function capturePostFixPatch(run: Run, step: CrFixStep): void {
   }
 }
 
+function parseOrchestrationDispatchOut(raw: string): {
+  ok?: boolean
+  dispatchId?: string
+  runId?: string
+  handle?: string
+  workerMode?: 'structured' | 'terminal'
+  error?: string
+} | null {
+  const text = raw.trim()
+  if (!text) return null
+  const jsonStart = text.indexOf('{')
+  if (jsonStart < 0) return null
+  try {
+    const parsed = JSON.parse(text.slice(jsonStart)) as {
+      ok?: boolean
+      error?: { message?: string }
+      result?: {
+        dispatchId?: string
+        runId?: string
+        terminal?: string | { handle?: string }
+        handle?: string
+        mode?: string | { mode?: string }
+        dispatch?: { id?: string; runId?: string; assigneeHandle?: string }
+        worker?: {
+          dispatchId?: string
+          agentTerminalHandle?: string
+          startOptions?: { mode?: { mode?: string } }
+        }
+      }
+    }
+    const r = parsed.result
+    const dispatchId =
+      (typeof r?.dispatchId === 'string' && r.dispatchId.trim()) ||
+      (typeof r?.dispatch?.id === 'string' && r.dispatch.id.trim()) ||
+      (typeof r?.worker?.dispatchId === 'string' && r.worker.dispatchId.trim()) ||
+      undefined
+    const runId =
+      (typeof r?.runId === 'string' && r.runId.trim()) ||
+      (typeof r?.dispatch?.runId === 'string' && r.dispatch.runId.trim()) ||
+      undefined
+    const handle =
+      (typeof r?.terminal === 'string' && r.terminal.trim()) ||
+      (typeof r?.terminal === 'object' && typeof r.terminal?.handle === 'string' && r.terminal.handle.trim()) ||
+      (typeof r?.handle === 'string' && r.handle.trim()) ||
+      (typeof r?.dispatch?.assigneeHandle === 'string' && r.dispatch.assigneeHandle.trim()) ||
+      (typeof r?.worker?.agentTerminalHandle === 'string' && r.worker.agentTerminalHandle.trim()) ||
+      undefined
+    const rawMode =
+      (typeof r?.mode === 'string' && r.mode) ||
+      (typeof r?.mode === 'object' && typeof r.mode?.mode === 'string' && r.mode.mode) ||
+      r?.worker?.startOptions?.mode?.mode
+    const workerMode: 'structured' | 'terminal' | undefined =
+      rawMode === 'structured' || (handle && handle.startsWith('structworker_'))
+        ? 'structured'
+        : rawMode === 'terminal' || (handle && /^term_/.test(handle))
+          ? 'terminal'
+          : undefined
+    return {
+      ok: parsed.ok,
+      ...(dispatchId ? { dispatchId } : {}),
+      ...(runId ? { runId } : {}),
+      ...(handle ? { handle } : {}),
+      ...(workerMode ? { workerMode } : {}),
+      ...(parsed.ok === false && parsed.error?.message ? { error: parsed.error.message } : {})
+    }
+  } catch {
+    return null
+  }
+}
+
+function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: string): void {
+  if (step.patchPath) return
+  try {
+    const cursorFile = path.join(dir, '.fix-tree-cursor.txt')
+    const cursorInfo = fs.lstatSync(cursorFile, { throwIfNoEntry: false })
+    if (!cursorInfo?.isFile()) return
+    const beforeTree = fs.readFileSync(cursorFile, 'utf8').trim()
+    if (!/^[0-9a-f]{40,64}$/i.test(beforeTree)) return
+    const tmpIdx = path.join(dir, `.git-idx-inc-${step.agent}-${randomUUID()}`)
+    const afterTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
+    if (!afterTree) return
+    atomicWriteFile(cursorFile, afterTree + '\n')
+    if (afterTree === beforeTree) return
+    const diff = execFileSync(
+      'git',
+      ['--no-optional-locks', '-C', run.workspacePath, 'diff', '--binary', beforeTree, afterTree],
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    if (!diff.trim()) return
+    const patchPath = path.join(dir, `fix-${step.agent}.patch`)
+    atomicWriteFile(patchPath, diff)
+    const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
+    step.patchPath = patchPath
+    step.patchLines = changedLines
+  } catch {
+    // Non-Git or diff error — keep flow resilient
+  }
+}
+
+function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
+  let changed = false
+  if (current.coordinator && !current.coordinator.orchestrationRunId) {
+    const runFile = path.join(dir, 'orchestration-run.json')
+    const info = fs.lstatSync(runFile, { throwIfNoEntry: false })
+    if (info?.isFile() && info.size > 0) {
+      try {
+        const parsed = JSON.parse(readTextPrefix(runFile, 64 * 1024)) as { result?: { runId?: string; id?: string; run?: { id?: string } } }
+        const oid = parsed?.result?.runId || parsed?.result?.id || parsed?.result?.run?.id
+        if (typeof oid === 'string' && oid.trim()) {
+          current.coordinator.orchestrationRunId = oid.trim()
+          changed = true
+        }
+      } catch { /* ignore partial file */ }
+    }
+  }
+
+  for (const item of current.launched) {
+    const outFile = path.join(dir, `dispatch-${item.agent}.out`)
+    const info = fs.lstatSync(outFile, { throwIfNoEntry: false })
+    if (!info?.isFile() || info.size === 0) continue
+    const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 64 * 1024))
+    if (!parsed) continue
+    if (parsed.runId && current.coordinator && !current.coordinator.orchestrationRunId) {
+      current.coordinator.orchestrationRunId = parsed.runId
+      changed = true
+    }
+    if (parsed.dispatchId && item.dispatchId !== parsed.dispatchId) {
+      item.dispatchId = parsed.dispatchId
+      changed = true
+    }
+    if (parsed.handle && item.launchRef !== parsed.handle) {
+      item.launchRef = parsed.handle
+      changed = true
+    }
+    if (parsed.workerMode && item.workerMode !== parsed.workerMode) {
+      item.workerMode = parsed.workerMode
+      item.launchSurface = parsed.workerMode === 'structured' ? 'chat' : 'terminal'
+      changed = true
+    }
+    if (parsed.ok === false && item.stage !== 'reportReady' && item.status !== 'failed') {
+      item.status = 'failed'
+      item.error = (parsed.error || 'Orca orchestration worker-start failed').slice(0, 600)
+      changed = true
+    }
+  }
+
+  // In orchestrated mode with direct-fix enabled, capture a read-only baseline tree once all audit reports land,
+  // then incrementally snapshot per-fixer patches whenever fix-summary-<agent>.md appears on disk.
+  if (current.dispatchMode === 'orchestrated' && current.allowDirectFixAndReReview && !current.stopRequestedAt) {
+    const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
+    if (allReportsReady) {
+      const cursorFile = path.join(dir, '.fix-tree-cursor.txt')
+      if (!fs.lstatSync(cursorFile, { throwIfNoEntry: false })?.isFile()) {
+        try {
+          const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
+          const baseTree = captureGitWorktreeTree(current.workspacePath, tmpIdx)
+          if (baseTree) atomicWriteFile(cursorFile, baseTree + '\n')
+        } catch { /* non-git */ }
+      }
+
+      const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
+      const fixNeededAgents = current.launched.filter(item => itemNeedsSelfFix(item, current)).map(item => item.agent)
+      const detectedFixFiles: Array<{ agent: AgentId; path: string; mtimeMs: number }> = []
+      for (const item of current.launched) {
+        const fpath = path.join(dir, `fix-summary-${item.agent}.md`)
+        const st = fs.lstatSync(fpath, { throwIfNoEntry: false })
+        if (st?.isFile() && st.size > 0) {
+          detectedFixFiles.push({ agent: item.agent, path: fpath, mtimeMs: Math.floor(st.mtimeMs) })
+        }
+      }
+      detectedFixFiles.sort((a, b) => a.mtimeMs - b.mtimeMs)
+
+      if (detectedFixFiles.length > 0) {
+        if (!current.fixHandoff) {
+          const queueAgents = Array.from(new Set([...fixNeededAgents, ...detectedFixFiles.map(x => x.agent)]))
+          const reReviewers = originReviewers.filter(a => queueAgents.some(f => f !== a))
+          current.fixHandoff = {
+            mode: originReviewers.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
+            fixer: queueAgents[0],
+            queue: queueAgents.map((agent) => ({
+              agent,
+              phase: 'queued',
+              reportPath: path.join(dir, `fix-summary-${agent}.md`)
+            })),
+            reReviewers,
+            phase: 'fixing',
+            startedAt: detectedFixFiles[0].mtimeMs,
+            reportPath: detectedFixFiles[0].path
+          }
+          changed = true
+        }
+        const queue = current.fixHandoff.queue ?? (current.fixHandoff.queue = [])
+        for (const df of detectedFixFiles) {
+          let step = queue.find(s => s.agent === df.agent)
+          if (!step) {
+            step = { agent: df.agent, phase: 'queued', reportPath: df.path }
+            queue.push(step)
+            changed = true
+          }
+          if (step.phase !== 'fixed' && step.phase !== 'failed') {
+            const parsedFix = parseFixSummaryMarkdown(readTextPrefix(df.path, MAX_REPORT_PARSE_BYTES))
+            step.completedAt = df.mtimeMs
+            step.startedAt = step.startedAt ?? df.mtimeMs
+            if (parsedFix.filesChanged !== undefined) step.filesChanged = parsedFix.filesChanged
+            if (parsedFix.testsPassed !== undefined) step.testsPassed = parsedFix.testsPassed
+            if (parsedFix.status === 'blocked') {
+              step.phase = 'failed'
+              step.error = `Fixer (${step.agent}) reported unresolved blockers`
+            } else {
+              step.phase = 'fixed'
+              captureIncrementalFixPatch(current, step, dir)
+            }
+            changed = true
+          }
+        }
+        const anyFailed = queue.some(s => s.phase === 'failed')
+        const anyQueued = queue.some(s => s.phase === 'queued' || s.phase === 'fixing')
+        if (anyFailed && current.fixHandoff.phase !== 'failed') {
+          current.fixHandoff.phase = 'failed'
+          current.fixHandoff.completedAt = Date.now()
+          changed = true
+        } else if (!anyQueued && queue.length > 0 && current.fixHandoff.phase === 'fixing') {
+          current.fixHandoff.phase = 'fixApplied'
+          current.fixHandoff.completedAt = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
+          changed = true
+        }
+      }
+    }
+  }
+  return changed
+}
+
 export function revertFixerPatch(options: {
   clientRequestId: string
   agent: AgentId
@@ -1962,6 +2428,52 @@ export function isRunActive(run: Run | null): boolean {
   return run.launched.some(
     x => x.stage === 'sessionRequired' || x.status === 'pending' || x.status === 'unknown' || (x.status === 'accepted' && x.stage !== 'reportReady')
   )
+}
+
+export function hasActiveReviewForAgent(workspaceId: string | null | undefined, agent: AgentId): boolean {
+  if (!workspaceId) return false
+  try {
+    const pointersDir = path.join(rootDir(false), '.workspaces')
+    const st = fs.lstatSync(pointersDir, { throwIfNoEntry: false })
+    if (!st?.isDirectory()) return false
+    const now = Date.now()
+    const MAX_AGE_MS = 2 * 60 * 60 * 1000
+    for (const file of fs.readdirSync(pointersDir)) {
+      if (!file.endsWith('.json')) continue
+      try {
+        const ptr = readJson(path.join(pointersDir, file)) as { clientRequestId?: unknown }
+        if (typeof ptr?.clientRequestId !== 'string') continue
+        const run = getRunStatus(ptr.clientRequestId)
+        if (!run || run.workspaceId !== workspaceId) continue
+        if (run.stopRequestedAt) continue
+        if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        const item = run.launched.find(x => x.agent === agent)
+        const itemActive = Boolean(
+          item &&
+          item.stage !== 'reportReady' &&
+          item.status !== 'failed' &&
+          item.status !== 'cancelled'
+        )
+        const fixerActive = Boolean(
+          run.fixHandoff &&
+          run.fixHandoff.phase === 'fixing' &&
+          (run.fixHandoff.fixer === agent || run.fixHandoff.queue?.some(s => s.agent === agent && s.phase === 'fixing'))
+        )
+        const coordStarting = Boolean(
+          run.coordinator &&
+          !run.coordinator.reusedExisting &&
+          run.coordinator.agent === agent &&
+          !run.coordinator.deliveredAt
+        )
+        if (itemActive || fixerActive || coordStarting) return true
+      } catch {
+        // Skip unreadable or stale pointer entries
+      }
+    }
+  } catch {
+    // Reports dir may not exist yet
+  }
+  return false
 }
 
 const HISTORY_MAX_ENTRIES = 50
@@ -2085,6 +2597,10 @@ function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   if (Array.isArray(run.fixHandoff?.queue)) {
     for (const step of run.fixHandoff.queue) inspect(step)
   }
+  if (run.coordinator && !run.coordinator.reusedExisting && run.coordinator.handle) {
+    totalOwned++
+    if (run.coordinator.closeStatus === 'closed' || run.coordinator.closeStatus === 'alreadyClosed') closed++
+  }
   return { closed, totalOwned }
 }
 
@@ -2139,6 +2655,12 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
     `| ${isZh ? '代理核算' : 'Lineup'} | expected: \`${run.expected.join(', ')}\` · actual: \`${run.actual.join(', ') || '-'}\`${run.failed.length ? ` · failed: \`${run.failed.join(', ')}\`` : ''} |`,
     `| ${isZh ? '对话清理' : 'Session Cleanup'} | ${sessions.totalOwned > 0 ? `${sessions.closed} / ${sessions.totalOwned}` : (isZh ? '无需关闭' : 'None needed')} |`
   ]
+  if (run.coordinator) {
+    const coordLabel = run.coordinator.reusedExisting
+      ? (isZh ? `复用当前对话 (${run.coordinator.agent || 'terminal'}) → Orca Orchestration` : `Reused focused chat (${run.coordinator.agent || 'terminal'}) → Orca Orchestration`)
+      : (isZh ? `单主控会话 (${run.coordinator.agent || 'agent'}) → Orca Orchestration` : `Single coordinator (${run.coordinator.agent || 'agent'}) → Orca Orchestration`)
+    lines.push(`| ${isZh ? '调度方式' : 'Orchestration'} | ${coordLabel}${run.coordinator.orchestrationRunId ? ` · \`${run.coordinator.orchestrationRunId}\`` : ''} |`)
+  }
   if (run.focus) {
     lines.push(`| ${isZh ? '补充重点' : 'Focus'} | ${truncateInline(run.focus, 200)} |`)
   }
@@ -2288,6 +2810,12 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     `## ${iso} · ${isZh ? `第 ${run.round}/${run.maxRounds} 轮` : `Round ${run.round}/${run.maxRounds}`} · ${stats.verdict} (${stats.high}H / ${stats.medium}M / ${stats.low}L)`,
     `- **${isZh ? '分支' : 'Branch'}**: \`${run.branch || '(detached)'}\` · **${isZh ? '代理' : 'Reviewers'}**: \`${run.expected.join(', ')}\` · **${isZh ? '对话关闭' : 'Closed'}**: ${sessions.closed}/${sessions.totalOwned} · [${isZh ? '完整纪要' : 'Summary'}](./${run.runId}/review-summary.md)`
   ]
+  if (run.coordinator) {
+    const coordLabel = run.coordinator.reusedExisting
+      ? (isZh ? `复用当前对话 (${run.coordinator.agent || 'terminal'}) → Orca Orchestration` : `Reused focused chat (${run.coordinator.agent || 'terminal'}) → Orca Orchestration`)
+      : (isZh ? `单主控会话 (${run.coordinator.agent || 'agent'}) → Orca Orchestration` : `Single coordinator (${run.coordinator.agent || 'agent'}) → Orca Orchestration`)
+    lines.push(`- **${isZh ? '调度' : 'Orchestration'}**: ${coordLabel}${run.coordinator.orchestrationRunId ? ` · \`${run.coordinator.orchestrationRunId}\`` : ''}`)
+  }
   if (run.focus) {
     lines.push(`- **${isZh ? '重点' : 'Focus'}**: ${truncateInline(run.focus, 140)}`)
   }
@@ -2491,6 +3019,11 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
         }
       }
     }
+    const coord = run.coordinator
+    const fixStillActive = Boolean(run.fixHandoff && (run.fixHandoff.phase === 'fixing'))
+    if (coord && !coord.reusedExisting && coord.handle && !coord.closedAt && !coord.closeStatus && auditSettled && !fixStillActive) {
+      return true
+    }
   }
   return false
 }
@@ -2562,6 +3095,19 @@ export async function finalizeRunLifecycle(options: {
             )
           }
         }
+      }
+
+      // Close a fallback coordinator session launched by ReviewDock once settled; NEVER close a reused user conversation!
+      const coord = fresh.coordinator
+      const fixStillActive = Boolean(fresh.fixHandoff && fresh.fixHandoff.phase === 'fixing')
+      if (coord && !coord.reusedExisting && coord.handle && !coord.closedAt && !coord.closeStatus && auditSettled && !fixStillActive) {
+        tasks.push(
+          closeManagedSession({ agent: coord.agent || fresh.expected[0], launchRef: coord.handle }, fresh.workspacePath, invoke).then((res) => {
+            coord.closeStatus = res.status
+            coord.closedAt = Date.now()
+            closedAnything = true
+          })
+        )
       }
 
       if (tasks.length > 0) {
@@ -2761,6 +3307,8 @@ export async function advanceAutoFixLoop(options: {
   const invoke = options.execute ?? execute
   const current = (await finalizeRunLifecycle({ run, uiLocale, execute: invoke, notify: options.notify })) ?? getRunStatus(run.clientRequestId)
   if (!current || current.stopRequestedAt) return current
+  // In orchestrated mode, the coordinator session drives sequential self-fix (via `orca orchestration send`) and peer cross-review.
+  if (current.dispatchMode === 'orchestrated') return current
 
   // Transition 1: Multi-agent audit settled -> build per-reviewer self-fix queue & launch step 0
   const plan = shouldTriggerMultiAgentFixHandoff(current)
@@ -2844,6 +3392,7 @@ export async function advanceAutoFixLoop(options: {
     const nextClientRequestId = 'rereview-' + digest(`${current.runId}:r${current.round + 1}`).slice(0, 24)
     const nextRun = runMultiAgentReview({
       workspace,
+      dispatchMode: 'direct',
       config: {
         ...config,
         reviewPolicy: {
@@ -2890,6 +3439,308 @@ export async function advanceAutoFixLoop(options: {
   }
 
   return current
+}
+
+type TerminalListEntry = {
+  handle?: string
+  ptyId?: string
+  worktreeId?: string
+  tabId?: string
+  leafId?: string
+  title?: string
+  connected?: boolean
+  writable?: boolean
+  orphaned?: boolean
+  preview?: string
+}
+
+type FocusedAgentDetection = {
+  found: boolean
+  handle?: string
+  agent?: AgentId
+  hasNativeChat: boolean
+}
+
+function findActiveHandleInLayout(node: unknown, activeTabId?: string, activeLeafId?: string): string | undefined {
+  if (!node || typeof node !== 'object') return undefined
+  const n = node as Record<string, unknown>
+  if (n.type === 'terminal' && typeof n.handle === 'string') {
+    if (n.active === true) return n.handle
+    if (activeLeafId && n.leafId === activeLeafId) return n.handle
+    if (activeTabId && n.tabId === activeTabId && !activeLeafId) return n.handle
+    return undefined
+  }
+  if (Array.isArray(n.tabs)) {
+    const targetTabId = typeof n.activeTabId === 'string' ? n.activeTabId : activeTabId
+    const tabs = n.tabs as Array<Record<string, unknown>>
+    const activeTab = (targetTabId ? tabs.find(t => t.tabId === targetTabId) : undefined) || tabs[0]
+    if (activeTab) {
+      const leafId = typeof activeTab.activeLeafId === 'string' ? activeTab.activeLeafId : activeLeafId
+      const hit = findActiveHandleInLayout(activeTab.panes, typeof activeTab.tabId === 'string' ? activeTab.tabId : targetTabId, leafId)
+      if (hit) return hit
+    }
+  }
+  if (Array.isArray(n.children)) {
+    for (const child of n.children) {
+      const hit = findActiveHandleInLayout(child, activeTabId, activeLeafId)
+      if (hit) return hit
+    }
+  }
+  if (n.root) return findActiveHandleInLayout(n.root, activeTabId, activeLeafId)
+  if (n.panes) return findActiveHandleInLayout(n.panes, activeTabId, activeLeafId)
+  return undefined
+}
+
+function inferKnownAgentId(raw?: string): AgentId | undefined {
+  if (!raw) return undefined
+  const lower = raw.toLowerCase()
+  for (const id of DEFAULT_AGENT_ORDER) {
+    if (lower === id || new RegExp(`(?:^|[^a-z0-9-])${id.replace('-', '[-\\s]?')}(?:$|[^a-z0-9-])`).test(lower)) {
+      return id
+    }
+  }
+  if (/\bagy\b/.test(lower)) return 'antigravity'
+  return undefined
+}
+
+async function detectFocusedAgentTerminal(run: Run, invoke: Execute): Promise<FocusedAgentDetection> {
+  const cli = resolveOrcaCliBin()
+  let terminals: TerminalListEntry[] = []
+  let activeHandle: string | undefined
+  let agents: ListedOrcaAgent[] = []
+
+  try {
+    const { stdout } = await invoke(
+      cli,
+      ['terminal', 'list', '--worktree', run.workspaceId, '--include-visual-layouts', '--environment', 'local', '--json'],
+      run.workspacePath
+    )
+    const parsed = JSON.parse(stdout) as {
+      ok?: boolean
+      result?: {
+        terminals?: TerminalListEntry[]
+        visualLayouts?: Array<{ worktreeId?: string; root?: unknown }>
+      }
+    }
+    if (parsed?.ok === true && parsed.result) {
+      if (Array.isArray(parsed.result.terminals)) {
+        terminals = parsed.result.terminals.filter(t =>
+          typeof t.handle === 'string' &&
+          /^term_[a-zA-Z0-9._-]+$/.test(t.handle) &&
+          t.connected !== false &&
+          t.writable !== false &&
+          !t.orphaned
+        )
+      }
+      if (Array.isArray(parsed.result.visualLayouts)) {
+        const layout = parsed.result.visualLayouts.find(v => v.worktreeId === run.workspaceId) || parsed.result.visualLayouts[0]
+        if (layout?.root) {
+          activeHandle = findActiveHandleInLayout(layout.root)
+        }
+      }
+    }
+  } catch {
+    // Ignore probe errors and fall back gracefully.
+  }
+
+  try {
+    const { stdout } = await invoke(
+      cli,
+      ['agent', 'list', '--worktree', run.workspaceId, '--environment', 'local', '--json'],
+      run.workspacePath
+    )
+    const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[] } }
+    if (parsed?.ok === true && Array.isArray(parsed.result?.agents)) {
+      agents = parsed.result.agents
+    }
+  } catch {
+    // Ignore probe errors.
+  }
+
+  const hasNativeChat = agents.some(a => a.kind === 'chat')
+  const terminalAgents = agents.filter(a => a.kind === 'terminal')
+  if (terminals.length === 0) return { found: false, hasNativeChat }
+
+  const matchAgentForTerminal = (term: TerminalListEntry): AgentId | undefined => {
+    const direct = terminalAgents.find(a =>
+      a.terminalHandle === term.handle ||
+      a.handle === term.handle ||
+      (term.ptyId && typeof a.paneKey === 'string' && a.paneKey.includes(term.ptyId))
+    )
+    if (direct) return inferKnownAgentId(direct.agent) || inferKnownAgentId(direct.title) || 'codex'
+    if (terminalAgents.length === 1 && terminals.length === 1) {
+      return inferKnownAgentId(terminalAgents[0].agent) || inferKnownAgentId(terminalAgents[0].title) || 'codex'
+    }
+    // Check title only for explicit agent names (never match plain shells like `~`, `zsh`, `bash`)
+    const title = (term.title || '').trim()
+    if (title && !/^(?:~|\/|zsh|bash|fish|sh|pwsh|powershell|cmd)$/i.test(title)) {
+      const fromTitle = inferKnownAgentId(title)
+      if (fromTitle) return fromTitle
+    }
+    return undefined
+  }
+
+  if (activeHandle) {
+    const activeTerm = terminals.find(t => t.handle === activeHandle)
+    if (activeTerm) {
+      const matchedAgent = matchAgentForTerminal(activeTerm)
+      if (matchedAgent) {
+        return { found: true, handle: activeHandle, agent: matchedAgent, hasNativeChat }
+      }
+    }
+  }
+
+  // Fallback: if no native chat is open and there is a single unambiguous running terminal agent, reuse it.
+  if (!hasNativeChat && terminalAgents.length === 1) {
+    const ta = terminalAgents[0]
+    const handle = [ta.terminalHandle, ta.handle].find(h => typeof h === 'string' && /^term_[a-zA-Z0-9._-]+$/.test(h)) ||
+      (terminals.length === 1 ? terminals[0].handle : undefined)
+    if (handle) {
+      return {
+        found: true,
+        handle,
+        agent: inferKnownAgentId(ta.agent) || inferKnownAgentId(ta.title) || 'codex',
+        hasNativeChat
+      }
+    }
+  }
+
+  return { found: false, hasNativeChat }
+}
+
+async function dispatchOrchestratedRun(
+  run: Run,
+  config: CrConfig,
+  catalog: CrCatalog,
+  uiLocale: SupportedUiLocale,
+  modeOption: 'auto' | 'orchestrated',
+  invoke: Execute
+): Promise<{ handled: boolean }> {
+  const bin = resolveOrcaCliBin()
+  const focused = await detectFocusedAgentTerminal(run, invoke)
+  const shouldOrchestrate = modeOption === 'orchestrated' || focused.found || run.launched.length >= 2
+  if (!shouldOrchestrate) return { handled: false }
+
+  const coordSpecPath = path.join(run.reportDir, 'coordinator-spec.md')
+  fs.writeFileSync(coordSpecPath, buildCoordinatorSpecMarkdown(run, config, catalog, uiLocale), { flag: 'wx', mode: 0o600 })
+  const roundTag = run.round > 1 ? ` R${run.round}` : ''
+  const promptTitle = `[CR${roundTag}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
+  const coordPrompt = `${promptTitle} — Read and execute the ReviewDock orchestration coordinator brief at ${coordSpecPath}`
+
+  type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
+
+  // Strategy 1: Reuse the user's currently focused running agent terminal (zero extra tabs!).
+  if (focused.found && focused.handle) {
+    const sendArgs = [
+      'terminal', 'send',
+      '--environment', 'local',
+      '--terminal', focused.handle,
+      '--text', coordPrompt,
+      '--enter',
+      '--wait-submit', '10',
+      '--json'
+    ]
+    let stdout = '', stderr = '', failure: ProcessFailure | undefined
+    try { ({ stdout, stderr } = await invoke(bin, sendArgs, run.workspacePath)) }
+    catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+    const evidence = path.join(run.reportDir, 'receipt-coordinator.json')
+    try {
+      fs.writeFileSync(evidence, JSON.stringify({ strategy: 'focused-terminal', bin, args: sendArgs, cwd: run.workspacePath, stdout, stderr, error: failure?.message }), { flag: 'wx', mode: 0o600 })
+    } catch { /* ignore */ }
+
+    let accepted = !failure
+    if (accepted && (stdout || stderr).trim()) {
+      try {
+        const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; result?: { send?: { accepted?: boolean } } }
+        if (parsed && parsed.ok === false) accepted = false
+        if (parsed?.result?.send && parsed.result.send.accepted === false) accepted = false
+      } catch { /* non-JSON exit 0 */ }
+    }
+    if (accepted) {
+      const nowMs = Date.now()
+      run.dispatchMode = 'orchestrated'
+      run.coordinator = {
+        strategy: 'focused-terminal',
+        reusedExisting: true,
+        ...(focused.agent ? { agent: focused.agent } : {}),
+        handle: focused.handle,
+        launchSurface: 'terminal',
+        specPath: coordSpecPath,
+        deliveredAt: nowMs
+      }
+      for (const item of run.launched) {
+        item.effective = launchSettings(item.agent, config, catalog)
+        item.status = 'accepted'
+        item.stage = 'promptDelivered'
+        item.recovery = evidence
+      }
+      return { handled: true }
+    }
+    // Focused terminal send failed (e.g. pane closed mid-click): fall back cleanly below.
+    if (modeOption === 'auto' && run.launched.length === 1) {
+      return { handled: false }
+    }
+  }
+
+  // Strategy 2: Fallback to launching ONE Orca coordinator session (honoring user's Chat/CLI setting) that fans out all reviewers via Orca Orchestration.
+  const coordinatorAgent: AgentId = run.launched[0].agent
+  const coordSettings = launchSettings(coordinatorAgent, config, catalog)
+  const launchArgs = ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', coordinatorAgent]
+  if (coordinatorAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
+  if (coordinatorAgent !== 'devin' && coordSettings.effort) launchArgs.push('--effort', coordSettings.effort)
+  launchArgs.push('--prompt', coordPrompt, '--json')
+
+  let stdout = '', stderr = '', failure: ProcessFailure | undefined
+  try { ({ stdout, stderr } = await invoke(bin, launchArgs, run.workspacePath)) }
+  catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+
+  const evidenceName = fs.existsSync(path.join(run.reportDir, 'receipt-coordinator.json'))
+    ? 'receipt-coordinator-fallback.json'
+    : 'receipt-coordinator.json'
+  const evidence = path.join(run.reportDir, evidenceName)
+  try {
+    fs.writeFileSync(evidence, JSON.stringify({ strategy: 'launched-session', bin, args: launchArgs, cwd: run.workspacePath, stdout, stderr, error: failure?.message }), { flag: 'wx', mode: 0o600 })
+  } catch { /* ignore */ }
+
+  const receipt = parseLaunchReceipt(stdout || stderr)
+  const nowMs = Date.now()
+  run.dispatchMode = 'orchestrated'
+  run.coordinator = {
+    strategy: 'launched-session',
+    reusedExisting: false,
+    agent: coordinatorAgent,
+    ...(receipt.launchRef ? { handle: receipt.launchRef } : {}),
+    ...(receipt.launchSurface === 'chat' || receipt.launchSurface === 'terminal' ? { launchSurface: receipt.launchSurface } : {}),
+    specPath: coordSpecPath,
+    ...(receipt.status === 'accepted' ? { deliveredAt: nowMs } : {}),
+    ...(focused.hasNativeChat ? { note: 'native-chat-fallback' } : {})
+  }
+
+  if (failure) {
+    const timedOut = failure.killed || failure.signal || failure.code === 'ETIMEDOUT' || failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    const knownFailure = failure.code === 'ENOENT' ||
+      (!timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef)
+    const errText = (stderr || failure.message).slice(0, 1000)
+    for (const item of run.launched) {
+      item.effective = launchSettings(item.agent, config, catalog)
+      item.status = knownFailure ? 'failed' : 'unknown'
+      item.stage = receipt.stage || 'submitting'
+      item.error = errText
+      item.recovery = receipt.recovery || evidence
+      if (receipt.operationId) item.operationId = receipt.operationId
+    }
+    return { handled: true }
+  }
+
+  for (const item of run.launched) {
+    item.effective = launchSettings(item.agent, config, catalog)
+    item.status = receipt.status ?? 'unknown'
+    item.stage = receipt.status === 'accepted' ? 'promptDelivered' : (receipt.stage || 'submitting')
+    if (receipt.operationId) item.operationId = receipt.operationId
+    if (receipt.error && receipt.status !== 'accepted') item.error = receipt.error
+    item.recovery = receipt.recovery || evidence
+  }
+  return { handled: true }
 }
 
 async function dispatch(
@@ -3024,41 +3875,86 @@ export function runMultiAgentReview(options: StartOptions): Run {
     saveRun(run)
     return run
   }
-  let remaining = launched.length
+  const modeOption = options.dispatchMode ?? 'auto'
   const save = () => {
     saveRun(run)
     options.notify?.(structuredClone(run))
   }
-  for (const item of launched) {
-    setImmediate(async () => {
-      try {
-        if (signal?.aborted) item.status = 'cancelled'
-        else {
-          item.effective = launchSettings(item.agent, config, options.catalog)
+
+  const runDirectDispatch = () => {
+    run.dispatchMode = 'direct'
+    let remaining = launched.length
+    for (const item of launched) {
+      setImmediate(async () => {
+        try {
+          if (signal?.aborted) item.status = 'cancelled'
+          else {
+            item.effective = launchSettings(item.agent, config, options.catalog)
+            item.status = 'unknown'
+            item.stage = 'submitting'
+            item.recovery = path.join(dir, 'receipt-' + item.agent + '.json')
+            save()
+            const patch = await dispatch(item, run, item.effective, options.execute || execute)
+            Object.assign(item, patch)
+            if (item.stage === 'reportReady') {
+              recomputeRunDedupedFindings(run)
+            }
+          }
+        } catch (err) {
+          item.error = String(err)
           item.status = 'unknown'
-          item.stage = 'submitting'
-          item.recovery = path.join(dir, 'receipt-' + item.agent + '.json')
-          save()
-          const patch = await dispatch(item, run, item.effective, options.execute || execute)
-          Object.assign(item, patch)
-          if (item.stage === 'reportReady') {
-            recomputeRunDedupedFindings(run)
+        } finally {
+          run.dispatchSettled = --remaining === 0
+          if (run.dispatchSettled) recomputeRunDedupedFindings(run)
+          if (fs.existsSync(run.reportDir)) {
+            try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+            if (run.dispatchSettled) {
+              try { options.onSettled?.(structuredClone(run)) } catch { /* ignore */ }
+            }
           }
         }
-      } catch (err) {
+      })
+    }
+  }
+
+  if (modeOption === 'direct') {
+    runDirectDispatch()
+    return structuredClone(run)
+  }
+
+  setImmediate(async () => {
+    if (signal?.aborted) {
+      for (const item of launched) item.status = 'cancelled'
+      run.dispatchSettled = true
+      if (fs.existsSync(run.reportDir)) {
+        try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+        try { options.onSettled?.(structuredClone(run)) } catch { /* ignore */ }
+      }
+      return
+    }
+    try {
+      const outcome = await dispatchOrchestratedRun(run, config, options.catalog, uiLocale, modeOption, options.execute || execute)
+      if (!outcome.handled) {
+        runDirectDispatch()
+        return
+      }
+      run.dispatchSettled = true
+      recomputeRunDedupedFindings(run)
+      if (fs.existsSync(run.reportDir)) {
+        try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+        try { options.onSettled?.(structuredClone(run)) } catch { /* ignore */ }
+      }
+    } catch (err) {
+      for (const item of launched) {
         item.error = String(err)
         item.status = 'unknown'
-      } finally {
-        run.dispatchSettled = --remaining === 0
-        if (run.dispatchSettled) recomputeRunDedupedFindings(run)
-        if (fs.existsSync(run.reportDir)) {
-          try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
-          if (run.dispatchSettled) {
-            try { options.onSettled?.(structuredClone(run)) } catch { /* ignore */ }
-          }
-        }
       }
-    })
-  }
+      run.dispatchSettled = true
+      if (fs.existsSync(run.reportDir)) {
+        try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+        try { options.onSettled?.(structuredClone(run)) } catch { /* ignore */ }
+      }
+    }
+  })
   return structuredClone(run)
 }

@@ -44,7 +44,7 @@
 
 ## 核心特性
 
-- **多代理并行评审与自动关闭标签页（默认开启）**：通过 Orca 原生托管终端（`orca agent launch --surface terminal`）统一并行启动全部 8 大代理（含 **Codex** 与 **Devin**，保留各代理原生登录、权限与工作区信任），审阅/自修完成后自动落盘精炼纪要并关闭打开的审阅标签页。
+- **复用当前对话 + Orca 原生编排调度（自动回收）**：优先直接复用你当前聚焦的运行中对话窗口（0 新增标签），并通过 **Orca Orchestration**（`orca orchestration worker-start`）原生并行调度全部 8 大评审代理（含 **Codex** 与 **Devin**）；审完由 Orca 自动释放子评审会话并保留你当前对话。若当前工作区无聚焦终端或处于原生 Chat 视图，则自动回退为仅开启 1 个主控会话统一调度全员。
 - **跨代理结构化缺陷去重与点击直跳代码行**：自动解析 `reviewdock-findings` 结构化清单（并兼容 Markdown 回退），按文件、邻近行号与标题相似度跨代理去重并标注多代理共识（`2x`），侧边栏直接点击 `file:line` 标签即可跳转至 Orca 编辑器对应代码行。
 - **8 大 AI 代理，本地目录自动发现**：支持 **Codex**、**Devin**（供应商 → 模型系列 → 思考强度三段式单模型，可选 `DEVIN_MODEL` 新终端 Hook）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 自动读取本机缓存。
 - **英文基准，原生跟随 Orca 11 种语言**：默认以英文为基准，并自动跟随 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切换面板、状态栏、命令返回和生成的评审报告语言；支持 `REVIEWDOCK_UI_LOCALE` 手动覆盖。
@@ -65,14 +65,14 @@
 
 | 代理 | 直接启动通道 | 模型 | 思考强度 | 速度档位 | 说明 |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca agent launch` | ✅ | ✅ | — | 从本机 Orca 目录自动发现；Fast 档位跟随客户端设置 |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | 从本机 Orca 目录自动发现；Fast 档位跟随客户端设置 |
 | **Devin** | 受控 `devin -p` CLI | ✅ | 随模型 ID | ✅ | 保留工作区信任；可选 `DEVIN_MODEL` 新终端 Hook |
-| **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | 自动读取本机 Orca 模型目录 |
-| **Claude** | `orca agent launch` | ✅ | ✅ | 随变体 ID | 独立快速模式沿用 Claude 客户端设置 |
-| **Cursor** | `orca agent launch` | ✅ | — | ✅ | 支持 `auto` 及显式模型 ID |
-| **Pi** | `orca agent launch` | ✅ | ✅ | ✅ | 思考强度自动映射为 Pi `--thinking` |
-| **OpenCode** | `orca agent launch` | ✅ | — | ✅ | 支持 `default` 或显式模型 ID |
-| **MiMo Code** | `orca agent launch` | — | — | — | 模型与速度档位沿用 MiMo Code 客户端设置 |
+| **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | 自动读取本机 Orca 模型目录 |
+| **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | 随变体 ID | 独立快速模式沿用 Claude 客户端设置 |
+| **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | 支持 `auto` 及显式模型 ID |
+| **Pi** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | 思考强度自动映射为 Pi `--thinking` |
+| **OpenCode** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | 支持 `default` 或显式模型 ID |
+| **MiMo Code** | `orca orchestration` / `agent launch` | — | — | — | 模型与速度档位沿用 MiMo Code 客户端设置 |
 
 ## 命令面板与可选 `/cr` 多轮技能
 

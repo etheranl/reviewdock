@@ -44,7 +44,7 @@
 
 ## 主な機能
 
-- **並列マルチエージェント監査＆完了後タブ自動クローズ（既定オン）**：**Codex**・**Devin** を含む全 8 エージェントを Orca ネイティブの管理ターミナル（`orca agent launch --surface terminal`）で統一起動し（各 CLI の認証・権限・ワークスペース信頼をそのまま維持）、レポート保存後に開いたタブを自動クローズします。
+- **フォーカス中会話の再利用＆Orca ネイティブ編成（完了後自動解放）**：フォーカス中の実行エージェント会話を再利用（新規タブ 0 件）し、**Orca Orchestration**（`orca orchestration worker-start`）経由で **Codex**・**Devin** を含む全 8 レビュアーをネイティブ並列起動。完了したレビュアーは Orca が自動解放し、あなたの会話はそのまま残ります（フォーカス中ターミナルがない場合は単一の Orca コーディネーターへ自動フォールバック）。
 - **エージェント横断の重複排除＆行ジャンプ**：構造化 `reviewdock-findings` JSON（Markdown フォールバック対応）を解析し、複数エージェント間の重複指摘を統合して合意バッジ（`2x`）を表示。サイドバーの `file:line` クリックで Orca エディタの該当行へ直接ジャンプできます。
 - **8 大 AI エージェント & ローカルカタログ検出**：**Codex**、**Devin**（プロバイダー → モデル系列 → 推論強度の 3 段階単一モデル、任意 `DEVIN_MODEL` フック）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode** に対応し、macOS / Linux / Windows でローカルキャッシュを自動読込します。
 - **英語ベース＆Orca 11 言語自動追従**：既定は英語ベースで、Orca の `uiLanguage`（`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`）に応じてパネル・ステータスバー・コマンド出力・生成レポート言語を自動同期します（`REVIEWDOCK_UI_LOCALE` で上書き可能）。
@@ -65,14 +65,14 @@
 
 | エージェント | 直接起動チャネル | モデル | 推論強度 | 速度オプション | 備考 |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca agent launch` | ✅ | ✅ | — | ローカル Orca カタログから自動取得；Fast はクライアント設定に準拠 |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | ローカル Orca カタログから自動取得；Fast はクライアント設定に準拠 |
 | **Devin** | 制御付き `devin -p` CLI | ✅ | モデル ID 経由 | ✅ | ワークスペース信頼維持；任意 `DEVIN_MODEL` フック |
-| **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | ローカル Orca カタログから検出 |
-| **Claude** | `orca agent launch` | ✅ | ✅ | バリアント ID 経由 | 単独 Fast は Claude クライアント設定準拠 |
-| **Cursor** | `orca agent launch` | ✅ | — | ✅ | `auto` および明示モデル ID 対応 |
-| **Pi** | `orca agent launch` | ✅ | ✅ | ✅ | 推論強度を `--thinking` に自動変換 |
-| **OpenCode** | `orca agent launch` | ✅ | — | ✅ | `default` または明示モデル ID |
-| **MiMo Code** | `orca agent launch` | — | — | — | モデル・速度はクライアント設定準拠 |
+| **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | ローカル Orca カタログから検出 |
+| **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | バリアント ID 経由 | 単独 Fast は Claude クライアント設定準拠 |
+| **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | `auto` および明示モデル ID 対応 |
+| **Pi** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | 推論強度を `--thinking` に自動変換 |
+| **OpenCode** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | `default` または明示モデル ID |
+| **MiMo Code** | `orca orchestration` / `agent launch` | — | — | — | モデル・速度はクライアント設定準拠 |
 
 ## コマンドと任意 `/cr` スキル
 

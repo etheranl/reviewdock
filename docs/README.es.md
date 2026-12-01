@@ -44,7 +44,7 @@
 
 ## Características principales
 
-- **Auditorías paralelas multiagente con cierre automático de pestañas (activado por defecto)**: lanza los 8 agentes (incluidos **Codex** y **Devin**) a través de los terminales gestionados nativos de Orca (`orca agent launch --surface terminal`), respetando inicio de sesión, permisos y confianza del espacio de trabajo de serie, y cierra las pestañas al guardar los informes.
+- **Reutilización del chat activo y orquestación nativa de Orca**: Reutiliza tu conversación activa de agente (0 pestañas extra) y despacha a los 8 revisores (incluidos **Codex** y **Devin**) de forma nativa mediante **Orca Orchestration** (`orca orchestration worker-start`). Orca libera automáticamente cada worker al terminar y mantiene intacta tu conversación (con respaldo automático a un único coordinador Orca).
 - **Deduplicación de hallazgos entre agentes y salto a línea**: analiza JSON estructurado `reviewdock-findings` (con respaldo Markdown), fusiona hallazgos duplicados con insignia de consenso (`2x`) y permite abrir `file:line` directamente en el editor de Orca con un clic.
 - **8 agentes de IA con descubrimiento local**: admite **Codex**, **Devin** (selector de 3 pasos Proveedor → Familia → Nivel sin Fusion, hook opcional `DEVIN_MODEL`), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code** y **OpenCode**, leyendo cachés locales en macOS, Linux y Windows.
 - **Inglés como base, sigue los 11 idiomas de Orca**: usa inglés por defecto y sigue automáticamente `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) en panel, barra de estado, comandos e informes generados; admite `REVIEWDOCK_UI_LOCALE`.
@@ -65,14 +65,14 @@
 
 | Agente | Canal directo | Modelo | Razonamiento | Velocidad | Notas |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca agent launch` | ✅ | ✅ | — | Descubierto desde el catálogo local de Orca; Fast sigue al cliente |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Descubierto desde el catálogo local de Orca; Fast sigue al cliente |
 | **Devin** | CLI `devin -p` controlada | ✅ | Vía ID modelo | ✅ | Preserva confianza del proyecto; hook opcional `DEVIN_MODEL` |
-| **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Detectado en catálogo local de Orca |
-| **Claude** | `orca agent launch` | ✅ | ✅ | Vía variante | Modo rápido independiente sigue el cliente |
-| **Cursor** | `orca agent launch` | ✅ | — | ✅ | Admite `auto` e IDs explícitos |
-| **Pi** | `orca agent launch` | ✅ | ✅ | ✅ | Mapea el nivel a `--thinking` |
-| **OpenCode** | `orca agent launch` | ✅ | — | ✅ | Usa `default` o ID explícito |
-| **MiMo Code** | `orca agent launch` | — | — | — | Modelo y velocidad definidos en el cliente |
+| **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Detectado en catálogo local de Orca |
+| **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Vía variante | Modo rápido independiente sigue el cliente |
+| **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | Admite `auto` e IDs explícitos |
+| **Pi** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Mapea el nivel a `--thinking` |
+| **OpenCode** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | Usa `default` o ID explícito |
+| **MiMo Code** | `orca orchestration` / `agent launch` | — | — | — | Modelo y velocidad definidos en el cliente |
 
 ## Comandos y habilidad opcional `/cr`
 

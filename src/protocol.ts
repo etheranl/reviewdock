@@ -118,6 +118,20 @@ export type CrStructuredFinding = {
 }
 
 export type SessionCloseStatus = 'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed'
+export type CoordinatorStrategy = 'focused-terminal' | 'launched-session'
+export type CrCoordinatorInfo = {
+  strategy: CoordinatorStrategy
+  reusedExisting: boolean
+  agent?: AgentId
+  handle?: string
+  launchSurface?: 'terminal' | 'chat'
+  specPath: string
+  orchestrationRunId?: string
+  deliveredAt?: number
+  closedAt?: number
+  closeStatus?: SessionCloseStatus
+  note?: string
+}
 export type CrReviewAgentLaunchResult = {
   agent: AgentId
   status: ReviewState
@@ -128,6 +142,8 @@ export type CrReviewAgentLaunchResult = {
   reportPath: string
   launchRef?: string
   launchSurface?: 'terminal' | 'chat' | 'cli'
+  workerMode?: 'structured' | 'terminal'
+  waitingOnHuman?: boolean
   dispatchId?: string
   operationId?: string
   exitCode?: number
@@ -214,6 +230,8 @@ export type CrReviewLaunchResult = {
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   allowDirectFixAndReReview?: boolean
   autoCloseCompletedSessions?: boolean
+  dispatchMode?: 'orchestrated' | 'direct'
+  coordinator?: CrCoordinatorInfo
   originReviewers?: AgentId[]
   fixedBy?: AgentId
   fixedByAgents?: AgentId[]

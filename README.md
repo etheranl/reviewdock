@@ -44,13 +44,13 @@
 
 ## Key Features
 
-- **Parallel Multi-Agent Audits with Auto-Closing Managed Tabs**: Launch 1–N reviewers (all 8 agents including **Codex** and **Devin**) directly through Orca's native managed terminal surface (`orca agent launch --surface terminal`) — respecting each agent's own login, permissions, and workspace trust out of the box — and automatically close every opened review/fix tab once reports settle.
+- **Focused Conversation Reuse & Native Orca Orchestration**: Reuses your currently focused running agent conversation (0 extra tabs!) — or falls back to a single Orca coordinator when no injectable terminal is focused — to dispatch all 8 reviewers (including **Codex** and **Devin**) natively via **Orca Orchestration** (`orca orchestration worker-start`). Orca respects your Chat/CLI preferences and automatically releases finished reviewer workers, while keeping your own conversation intact.
 - **Cross-Agent Deduplicated Findings & Click-to-Jump**: Parses structured `reviewdock-findings` JSON (with Markdown fallback), merges duplicate issues across reviewers with consensus badges (`2x`), and lets you click any `file:line` chip in the sidebar to jump straight to that line in Orca's editor.
 - **8 AI Agents, Local Catalog Discovery**: Supports **Codex**, **Devin** (Vendor → Family → Reasoning Effort three-stage picker, single-model without Fusion, automatic `DEVIN_MODEL` hook), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code**, and **OpenCode** — automatically reading local Orca and Devin caches across macOS, Linux, and Windows.
 - **English Baseline, Follows Orca's 11 Languages**: Defaults to English and automatically follows Orca's `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`) for the sidebar, status bar, commands, and generated review reports. Supports `REVIEWDOCK_UI_LOCALE=<locale>` overrides.
 - **Max-Rounds Quality Gate**: Set `maxRounds` (`1–20`) and toggle **Auto-pass at limit** independently. Unresolved **Medium / High** findings always block; at the round limit without Medium / High issues, auto-pass lists remaining low notes instead of blocking.
-- **Live Progress, Auto-Sync & Stop Control**: Tracks per-agent status, round counts (`Round r / maxRounds`), and parsed `High / Medium / Low` issue totals across both sidebar launches and `/cr` chat rounds. Click **Stop** mid-run to instruct all active reviewers to halt and immediately list every defect found so far; click **Reset** to clear both selected reviewers and active review status.
-- **Opt-In Direct Fix, Cross-Review & One-Click Patch Undo (Default Off)**: Keep reviews strictly read-only by default, or enable **Direct fix & re-review** (never auto-commits, pushes, or switches branches). Single-agent mode fixes and verifies directly; multi-agent mode audits read-only in parallel, lets each reviewer who found issues fix its own findings sequentially (`fix-summary-<agent>.md`), captures a clean per-fixer `fix-<agent>.patch` snapshot with a one-click **Undo** button, and hands back to peer reviewers for Round `N + 1` cross-review.
+- **Live Progress, Auto-Sync & Stop Control**: Tracks per-agent status, Orca worker `waitingOnHuman` states, round counts (`Round r / maxRounds`), and parsed `High / Medium / Low` issue totals across both sidebar launches and `/cr` chat rounds. Click **Stop** mid-run to cleanly stop supervised workers via `orca orchestration worker-stop` and halt follow-up rounds; click **Reset** to clear both selected reviewers and active review status.
+- **Opt-In Direct Fix, Context-Preserving Self-Fix & One-Click Patch Undo (Default Off)**: Keep reviews strictly read-only by default, or enable **Direct fix & re-review** (never auto-commits, pushes, or switches branches). In multi-agent mode, the coordinator continues each reviewer who found blocking issues sequentially (preferring `orca orchestration send --to dispatch:<id>` to preserve review context), ReviewDock captures an isolated per-fixer `fix-<agent>.patch` snapshot with a one-click **Undo** button, and peer reviewers run Round `N + 1` independent cross-review.
 - **Concise Persistent History Docs**: Automatically persists a concise per-run `review-summary.md`, `LATEST-SUMMARY.md`, and rolling 50-run `HISTORY.md` under `~/.orca/cr-reports/` (never dirtying your Git working tree) so review context is never lost after tabs auto-close.
 - **Native UI & Local-First Safety**: Adapts to Orca dark/light `--orca-*` tokens, supports drag-and-drop and keyboard reordering (`↑`/`↓`/`←`/`→`), enforces strict local workspace isolation, tracks launches idempotently, and writes `~/.orca/cr-models.json` with exclusive `.lock` + SHA-256 compare-and-swap (fail-closed on corruption). Zero CDNs, zero telemetry, zero proxies.
 
@@ -63,16 +63,16 @@
 
 ## Supported Agents & Launch Capabilities
 
-| Agent | Direct Launch Channel | Model | Reasoning Effort | Speed Variant | Notes |
+| Agent | Orca Dispatch Channel | Model | Reasoning Effort | Speed Variant | Notes |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca agent launch` | ✅ | ✅ | — | Discovered from local Orca catalog; Fast tier follows client settings |
-| **Devin** | `orca agent launch` | ✅ | Via model ID | ✅ | Sets `DEVIN_MODEL` via hook; respects Orca TTY & workspace trust |
-| **Antigravity** | `orca agent launch` | ✅ | ✅ | ✅ | Discovered from local Orca catalog |
-| **Claude** | `orca agent launch` | ✅ | ✅ | Via variant ID | Standalone Fast mode follows Claude client settings |
-| **Cursor** | `orca agent launch` | ✅ | — | ✅ | Supports `auto` and explicit model IDs |
-| **Pi** | `orca agent launch` | ✅ | ✅ | ✅ | Maps effort to Pi `--thinking` |
-| **OpenCode** | `orca agent launch` | ✅ | — | ✅ | Uses `default` or explicit model ID |
-| **MiMo Code** | `orca agent launch` | — | — | — | Model & speed follow MiMo Code client settings |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Discovered from local Orca catalog; Fast tier follows client settings |
+| **Devin** | `orca orchestration` / `agent launch` | ✅ | Via model ID | ✅ | Sets `DEVIN_MODEL` automatically via `agent.launch.before` hook |
+| **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Discovered from local Orca catalog |
+| **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Via variant ID | Standalone Fast mode follows Claude client settings |
+| **Cursor** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | Supports `auto` and explicit model IDs |
+| **Pi** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Maps effort to Pi `--thinking` |
+| **OpenCode** | `orca orchestration` / `agent launch` | ✅ | — | ✅ | Uses `default` or explicit model ID |
+| **MiMo Code** | `orca orchestration` / `agent launch` | — | — | — | Model & speed follow MiMo Code client settings |
 
 ## Commands & Optional `/cr` Multi-Round Skill
 

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, buildCoordinatorSpecMarkdown, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
@@ -124,7 +124,7 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
   const calls: { bin: string; args: string[]; cwd: string }[] = []
   let release!: () => void
   const gate = new Promise<void>(ok => { release = ok })
-  const run = runMultiAgentReview({ config, catalog, workspace: workspace(dir), clientRequestId: randomUUID(),
+  const run = runMultiAgentReview({ config, catalog, workspace: workspace(dir), clientRequestId: randomUUID(), dispatchMode: 'direct',
     execute: async (bin,args,cwd) => { calls.push({ bin,args,cwd }); await gate; return { stdout: reply(), stderr: '' } } })
   assert.deepEqual(run.launched.map(x => x.status), Array(8).fill('pending'))
   await tick()
@@ -170,7 +170,7 @@ test('same-second collisions, idempotency, cancellation, partial failures, timeo
   const config = createDefaultConfig(), catalog = discoverCatalog(true)
   config.reviewers = ['devin', 'claude']
   let submissions = 0
-  const options = { config, catalog, workspace: workspace(dir), clientRequestId: randomUUID(), now: new Date(0),
+  const options = { config, catalog, workspace: workspace(dir), clientRequestId: randomUUID(), now: new Date(0), dispatchMode: 'direct' as const,
     execute: async (_bin: string, args: string[]) => { submissions++
       const agentIdx = args.indexOf('--agent')
       const targetAgent = agentIdx >= 0 ? args[agentIdx + 1] : ''
@@ -422,7 +422,7 @@ test('bundled English /cr skill gate parity and verifiable Git merge/squash/reba
 test('explicit reviewers, authorized substitutes, unauthorized replacement rejection, and missing reports', async () => isolated(async dir => {
   const emptyConfig = createDefaultConfig()
   emptyConfig.reviewers = []
-  const options = { workspace: workspace(dir), config: createDefaultConfig(), catalog: discoverCatalog(true),
+  const options = { workspace: workspace(dir), config: createDefaultConfig(), catalog: discoverCatalog(true), dispatchMode: 'direct' as const,
     execute: async (_bin: string, args: string[]) => {
       if (args.includes('codex')) throw Object.assign(Error('unavailable'), { code: 'ENOENT' })
       return { stdout: reply(), stderr: '' }
@@ -518,7 +518,7 @@ test('report findings parser, multi-round progression, live agent state hydratio
     prompts.push(args[args.indexOf('--prompt') + 1] || '')
     return { stdout: reply(), stderr: '' }
   }
-  const r1 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), execute: execOk })
+  const r1 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
   assert.equal(r1.round, 1)
   await tick()
   fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":2,"low":0,"info":0} -->\n')
@@ -528,7 +528,7 @@ test('report findings parser, multi-round progression, live agent state hydratio
   assert.equal(r1Done.launched[0].findings?.medium, 2)
   assert.equal(r1Done.launched[0].findings?.blocking, 3)
 
-  const r2 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), execute: execOk })
+  const r2 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
   assert.equal(r2.round, 2)
   await tick()
   assert.ok(prompts[1].startsWith('[CR R2] '))
@@ -538,7 +538,7 @@ test('report findings parser, multi-round progression, live agent state hydratio
   assert.equal(r2Done.launched[0].findings?.total, 0)
 
   // After clean pass, next review automatically starts back at Round 1
-  const r3 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), execute: execOk })
+  const r3 = runMultiAgentReview({ workspace: ws, config, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
   assert.equal(r3.round, 1)
   await tick()
   assert.equal(clearWorkspaceRun(ws), true)
@@ -772,6 +772,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
     config: singleCfg,
     catalog,
     clientRequestId: randomUUID(),
+    dispatchMode: 'direct',
     now: new Date('2026-12-01T09:00:00.000Z'),
     execute: async (_bin, args) => {
       singleCalls.push(args)
@@ -826,6 +827,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
     config: multiCfg,
     catalog,
     clientRequestId: randomUUID(),
+    dispatchMode: 'direct',
     now: new Date('2026-12-01T10:00:00.000Z'),
     execute: execMock
   })
@@ -923,6 +925,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
     config: multiCfg,
     catalog,
     clientRequestId: randomUUID(),
+    dispatchMode: 'direct',
     resetRound: true,
     now: new Date('2026-12-01T10:30:00.000Z'),
     execute: execMock
@@ -955,6 +958,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
     config: multiCfg,
     catalog,
     clientRequestId: randomUUID(),
+    dispatchMode: 'direct',
     resetRound: true,
     now: new Date('2026-12-01T11:00:00.000Z'),
     execute: execMock
@@ -1016,6 +1020,7 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
     config: cfg,
     catalog,
     clientRequestId: randomUUID(),
+    dispatchMode: 'direct',
     uiLocale: 'zh',
     now: new Date('2026-12-01T12:00:00.000Z'),
     execute: execMock
@@ -1069,6 +1074,7 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
     config: keepCfg,
     catalog,
     clientRequestId: randomUUID(),
+    dispatchMode: 'direct',
     now: new Date('2026-12-01T12:10:00.000Z'),
     execute: async (_bin, args) => {
       keepCalls.push(args)
@@ -1109,6 +1115,7 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
     config: chatCfg,
     catalog,
     clientRequestId: randomUUID(),
+    dispatchMode: 'direct',
     now: new Date('2026-12-01T12:20:00.000Z'),
     execute: async (_bin, args) => {
       chatCalls.push(args)
@@ -1196,7 +1203,7 @@ test('v1.1.0 unified managed-terminal launch (incl. Devin), cross-agent dedup, p
     return { stdout: JSON.stringify({ ok: true }), stderr: '' }
   }
 
-  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), execute: mockExec })
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: mockExec })
   await tick()
   assert.equal(recordedCalls.length, 2)
   for (const args of recordedCalls) {
@@ -1284,4 +1291,215 @@ test('v1.1.0 unified managed-terminal launch (incl. Devin), cross-agent dedup, p
   assert.equal(host.callsOf('editor.open').length, 1)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
+}))
+
+test('focused conversation reuse, native Orca Orchestration dispatch, incremental patch undo, and Devin active-run hook', async () => isolated(async dir => {
+  const proj = path.join(dir, 'orch-repo')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: proj, encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'tester')
+  git('config', 'user.email', 'tester@example.com')
+  fs.writeFileSync(path.join(proj, 'src', 'a.ts'), 'export const a = 1\n')
+  fs.writeFileSync(path.join(proj, 'src', 'b.ts'), 'export const b = 2\n')
+  git('add', '.')
+  git('commit', '-m', 'init')
+  fs.writeFileSync(path.join(proj, 'dirty.txt'), 'user dirty file\n')
+
+  const ws = { workspaceId: 'id:orch::' + proj, path: proj, displayName: 'orch-repo', project: 'orch-repo', branch: 'main', kind: 'worktree' as const, hostId: 'local' }
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+  cfg.agents.codex = { model: 'gpt-6.2-astra', effort: 'high' }
+  cfg.agents.devin = { vendor: 'Claude', family: 'Claude Opus 5.5', model: 'claude-opus-5-5-xhigh', fast: false }
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.autoCloseCompletedSessions = true
+
+  // 1. Focused running agent terminal -> reuses focused conversation (0 `agent launch` calls!), sends coordinator-spec.md via `terminal send`
+  const calls1: string[][] = []
+  const execFocused = async (_bin: string, args: string[]) => {
+    calls1.push(args)
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            terminals: [
+              { handle: 'term_shell_bg', ptyId: 'p0', title: '~', connected: true, writable: true, orphaned: false },
+              { handle: 'term_focused_claude', ptyId: 'p1', title: 'Claude', connected: true, writable: true, orphaned: false }
+            ],
+            visualLayouts: [{
+              worktreeId: ws.workspaceId,
+              root: {
+                type: 'group',
+                activeTabId: 'tab2',
+                tabs: [
+                  { tabId: 'tab1', activeLeafId: 'l1', panes: { type: 'terminal', handle: 'term_shell_bg', tabId: 'tab1', leafId: 'l1', active: false } },
+                  { tabId: 'tab2', activeLeafId: 'l2', panes: { type: 'terminal', handle: 'term_focused_claude', tabId: 'tab2', leafId: 'l2', active: true } }
+                ]
+              }
+            }]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            agents: [{ kind: 'terminal', agent: 'claude', state: 'done', terminalHandle: 'term_focused_claude', paneKey: 'p1' }]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'terminal' && args[1] === 'send') {
+      return { stdout: JSON.stringify({ ok: true, result: { send: { accepted: true } } }), stderr: '' }
+    }
+    if (args[0] === 'orchestration' && args[1] === 'worker-release') {
+      return { stdout: JSON.stringify({ ok: true, result: { state: 'already_released' } }), stderr: '' }
+    }
+    if (args[0] === 'orchestration' && args[1] === 'worker-stop') {
+      return { stdout: JSON.stringify({ ok: true, result: { stopped: true } }), stderr: '' }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  const run1 = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'zh', execute: execFocused })
+  await tick()
+  const status1 = getRunStatus(run1.clientRequestId)!
+  assert.equal(status1.dispatchMode, 'orchestrated')
+  assert.equal(status1.coordinator?.strategy, 'focused-terminal')
+  assert.equal(status1.coordinator?.reusedExisting, true)
+  assert.equal(status1.coordinator?.handle, 'term_focused_claude')
+  assert.equal(status1.coordinator?.agent, 'claude')
+  assert.equal(calls1.filter(a => a[0] === 'agent' && a[1] === 'launch').length, 0, 'Must open ZERO new tabs when reusing focused agent terminal')
+  const sendCalls = calls1.filter(a => a[0] === 'terminal' && a[1] === 'send')
+  assert.equal(sendCalls.length, 1)
+  assert.equal(sendCalls[0][sendCalls[0].indexOf('--terminal') + 1], 'term_focused_claude')
+  assert.ok(sendCalls[0][sendCalls[0].indexOf('--text') + 1].includes('coordinator-spec.md'))
+
+  // Coordinator spec contains native Orca Orchestration commands for every frozen reviewer
+  const coordSpec = fs.readFileSync(status1.coordinator!.specPath, 'utf8')
+  assert.ok(coordSpec.includes('orchestration run-create'))
+  assert.ok(coordSpec.includes("orchestration worker-start --environment local --worktree current --agent codex --model 'gpt-6.2-astra' --effort 'high'"))
+  assert.ok(coordSpec.includes('orchestration worker-start --environment local --worktree current --agent devin --spec-file'))
+  assert.ok(!coordSpec.includes('--agent devin --model'), 'Devin orchestration launch omits --model flag and relies on agent.launch.before hook')
+  assert.ok(coordSpec.includes('orca orchestration send --environment local --to dispatch:<dispatchId>'))
+
+  // Devin active-run hook fires even when worker-start command is bare `devin` (without spec-devin.md in argv)
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), true)
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'worktree', branch: ws.branch, path: proj, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+  await worker.request('cr.setDevinLaunchHook', { enabled: false })
+  const hookedDevin = await worker.hooks.fire('agent.launch.before', {
+    agent: 'devin', workspaceId: ws.workspaceId, workspaceKind: 'worktree', command: 'devin', env: {}
+  })
+  assert.ok(hookedDevin.event.env.DEVIN_MODEL, 'Active ReviewDock run in workspace must auto-inject DEVIN_MODEL for orchestrated Devin worker')
+  await worker.deactivate()
+
+  // Simulate coordinator writing orchestration-run.json & dispatch-<agent>.out receipts -> sidebar reconciles dispatchId & workerMode
+  fs.writeFileSync(path.join(status1.reportDir, 'orchestration-run.json'), JSON.stringify({ ok: true, result: { runId: 'run_orch_999' } }))
+  fs.writeFileSync(path.join(status1.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_codex_1', runId: 'run_orch_999', terminal: 'structworker_aaa', mode: 'structured' } }))
+  fs.writeFileSync(path.join(status1.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_devin_2', runId: 'run_orch_999', terminal: 'term_devin_bbb', mode: 'terminal' } }))
+  const synced1 = getRunStatus(run1.clientRequestId)!
+  assert.equal(synced1.coordinator?.orchestrationRunId, 'run_orch_999')
+  assert.equal(synced1.launched[0].dispatchId, 'ctx_codex_1')
+  assert.equal(synced1.launched[0].workerMode, 'structured')
+  assert.equal(synced1.launched[1].dispatchId, 'ctx_devin_2')
+  assert.equal(synced1.launched[1].workerMode, 'terminal')
+
+  // Simulate both audit reports landing -> baseline cursor saved -> sequential self-fix summaries produce isolated patches
+  fs.writeFileSync(synced1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src/a.ts","line":1,"title":"Bad value in a.ts"}]\n```\n')
+  fs.writeFileSync(synced1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"src/b.ts","line":1,"title":"Bad value in b.ts"}]\n```\n')
+  const audited1 = getRunStatus(run1.clientRequestId)!
+  assert.equal(audited1.reportsComplete, true)
+  assert.ok(fs.existsSync(path.join(audited1.reportDir, '.fix-tree-cursor.txt')))
+
+  // Codex fixes src/a.ts -> incremental fix-codex.patch captured
+  fs.writeFileSync(path.join(proj, 'src', 'a.ts'), 'export const a = 42\n')
+  fs.writeFileSync(path.join(audited1.reportDir, 'fix-summary-codex.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed a.ts\n')
+  const afterCodexFix = getRunStatus(run1.clientRequestId)!
+  const cStep = afterCodexFix.fixHandoff?.queue?.find(s => s.agent === 'codex')!
+  assert.equal(cStep.phase, 'fixed')
+  assert.ok(cStep.patchPath && fs.existsSync(cStep.patchPath))
+
+  // Devin fixes src/b.ts -> independent incremental fix-devin.patch captured
+  fs.writeFileSync(path.join(proj, 'src', 'b.ts'), 'export const b = 99\n')
+  fs.writeFileSync(path.join(audited1.reportDir, 'fix-summary-devin.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed b.ts\n')
+  const afterDevinFix = getRunStatus(run1.clientRequestId)!
+  const dStep = afterDevinFix.fixHandoff?.queue?.find(s => s.agent === 'devin')!
+  assert.equal(dStep.phase, 'fixed')
+  assert.ok(dStep.patchPath && fs.existsSync(dStep.patchPath))
+  assert.equal(afterDevinFix.fixHandoff?.phase, 'fixApplied')
+
+  // Undoing ONLY Codex reverts src/a.ts while keeping Devin's src/b.ts and user's dirty.txt intact!
+  const undoCodex = revertFixerPatch({ clientRequestId: run1.clientRequestId, agent: 'codex', uiLocale: 'zh' })
+  assert.equal(undoCodex.reverted, true)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'a.ts'), 'utf8'), 'export const a = 1\n')
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'b.ts'), 'utf8'), 'export const b = 99\n')
+  assert.equal(fs.readFileSync(path.join(proj, 'dirty.txt'), 'utf8'), 'user dirty file\n')
+
+  // Finalization releases supervised workers and MUST NEVER close the user's reused focused terminal!
+  const closed1 = (await finalizeRunLifecycle({ run: undoCodex.run, uiLocale: 'zh', execute: execFocused }))!
+  assert.equal(calls1.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Must NEVER close reused user conversation')
+  assert.equal(calls1.filter(a => a[0] === 'orchestration' && a[1] === 'worker-release').length, 2)
+  assert.equal(closed1.sessionsClosedCount, 2)
+  const summary1 = fs.readFileSync(closed1.summaryDocPath!, 'utf8')
+  assert.ok(summary1.includes('复用当前对话') && summary1.includes('run_orch_999'))
+
+  // 2. Plain empty shell (`~`) + native Chat open -> NEVER injects into empty shell; falls back to ONE Orca coordinator session honoring Chat/CLI preference
+  const calls2: string[][] = []
+  const execChatFallback = async (_bin: string, args: string[]) => {
+    calls2.push(args)
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            terminals: [{ handle: 'term_plain_zsh', ptyId: 'pz', title: '~', connected: true, writable: true, orphaned: false }],
+            visualLayouts: [{ worktreeId: ws.workspaceId, root: { type: 'terminal', handle: 'term_plain_zsh', active: true } }]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return {
+        stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: 'chat-123' }] } }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'launch') {
+      return { stdout: JSON.stringify({ ok: true, result: { outcome: { kind: 'structured', handle: 'orca_session_id:coord-chat-1' }, prompt: { outcome: 'journaled' }, operationId: 'op-coord' } }), stderr: '' }
+    }
+    if (args[0] === 'orchestration' && args[1] === 'worker-stop') {
+      return { stdout: JSON.stringify({ ok: true, result: { stopped: true } }), stderr: '' }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+  const run2 = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), resetRound: true, execute: execChatFallback })
+  await tick()
+  const status2 = getRunStatus(run2.clientRequestId)!
+  assert.equal(calls2.filter(a => a[0] === 'terminal' && a[1] === 'send').length, 0, 'Must NEVER send prompt into a plain empty shell')
+  const launches2 = calls2.filter(a => a[0] === 'agent' && a[1] === 'launch')
+  assert.equal(launches2.length, 1, 'Multi-agent fallback opens exactly ONE coordinator session')
+  assert.equal(launches2[0].includes('--surface'), false, 'Coordinator launch respects user Chat/CLI preference without forcing --surface terminal')
+  assert.equal(status2.coordinator?.strategy, 'launched-session')
+  assert.equal(status2.coordinator?.reusedExisting, false)
+  assert.equal(status2.coordinator?.note, 'native-chat-fallback')
+
+  // 3. Stopping an orchestrated run with bound dispatchIds calls `orca orchestration worker-stop` cleanly
+  fs.writeFileSync(path.join(status2.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_stop_1', terminal: 'structworker_s1', mode: 'structured' } }))
+  fs.writeFileSync(path.join(status2.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_stop_2', terminal: 'term_s2', mode: 'terminal' } }))
+  const readyToStop = getRunStatus(run2.clientRequestId)!
+  const stopRes = await stopActiveReview({ run: readyToStop, uiLocale: 'en', execute: execChatFallback })
+  assert.deepEqual(stopRes.aborted.sort(), ['codex', 'devin'])
+  const workerStopCalls = calls2.filter(a => a[0] === 'orchestration' && a[1] === 'worker-stop')
+  assert.equal(workerStopCalls.length, 2)
+  assert.ok(buildCoordinatorSpecMarkdown(status2, cfg, catalog, 'en').includes('worker-start'))
 }))

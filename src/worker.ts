@@ -19,7 +19,7 @@ import {
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, probeRunLiveStates, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, probeRunLiveStates, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -739,7 +739,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (event.agent !== 'devin') return
     let cachedConfig: CrConfig
     try { cachedConfig = reload() } catch { return }
-    const isReviewDockLaunch = /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\].*spec-(?:fix-)?devin\.md/i.test(event.command)
+    const isReviewDockLaunch =
+      /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\].*(?:spec-(?:fix-)?devin|coordinator-spec)\.md/i.test(event.command) ||
+      hasActiveReviewForAgent(event.workspaceId, 'devin')
     if (!cachedConfig.devinLaunchHook && !isReviewDockLaunch) return
     const model = cachedConfig.agents.devin.model?.trim()
     if (!model || model === 'default') return
