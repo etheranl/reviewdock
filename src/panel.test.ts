@@ -86,7 +86,12 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(html.includes('data-action="copy-cr-cmd"'), false, 'manual Copy /cr button should be removed')
   assert.ok(html.includes('data-action="step-max-rounds"'))
   assert.ok(html.includes('data-action="allow-direct-fix"'))
-  assert.ok(html.includes('data-action="auto-close-sessions"'))
+  assert.ok(html.includes('data-action="toggle-headless"'))
+  assert.ok(html.includes('data-action="open-finding-file"'))
+  assert.ok(html.includes('data-action="toggle-findings-list"'))
+  assert.ok(html.includes('data-action="revert-fix-patch"'))
+  assert.ok(html.includes('cr.openFindingFile'))
+  assert.ok(html.includes('cr.revertFixPatch'))
   assert.ok(html.includes('data-action="copy-summary-doc"'))
   assert.ok(html.includes('setPointerCapture'))
   assert.ok(html.includes('is-drop-target'))
@@ -227,22 +232,40 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('allow-direct-fix').click();check(latest('cr.setReviewPolicy').input.allowDirectFixAndReReview===true && !('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'开启直接修复开关且保留其他策略');
         fixture.config.reviewPolicy.allowDirectFixAndReReview=true;fixture.revision=10;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         check(act('allow-direct-fix').getAttribute('aria-checked')==='true' && document.body.textContent.includes('peers cross-review'),'多代理开启直接修复显示交叉复审提示');
-        check(act('auto-close-sessions').getAttribute('aria-checked')==='true','自动关闭审阅对话开关默认开启');
-        act('auto-close-sessions').click();check(latest('cr.setReviewPolicy').input.autoCloseCompletedSessions===false && !('allowDirectFixAndReReview' in latest('cr.setReviewPolicy').input),'切换自动关闭对话开关且保留其他策略');
-        fixture.config.reviewPolicy.autoCloseCompletedSessions=false;fixture.revision=11;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
-        check(act('auto-close-sessions').getAttribute('aria-checked')==='false','自动关闭开关回执更新');
+        check(act('toggle-headless').getAttribute('aria-checked')==='true','无头后台评审开关默认开启');
+        act('toggle-headless').click();check(latest('cr.setReviewPolicy').input.executionMode==='orcaTab' && !('allowDirectFixAndReReview' in latest('cr.setReviewPolicy').input),'切换无头模式开关且保留其他策略');
+        fixture.config.reviewPolicy.executionMode='orcaTab';fixture.revision=11;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
+        check(act('toggle-headless').getAttribute('aria-checked')==='false','无头模式开关回执更新');
         const vendorLabels = () => [...q('[data-action="select-devin-vendor"]').options].map(o => o.textContent);
         check(document.documentElement.lang==='en' && vendorLabels().includes('Other') && !vendorLabels().includes('其他'),'英文界面无中文其他泄露');
-        // Test per-reviewer self-fix queue display (Codex fixing, Antigravity queued) and automatic linked Round 2 mutual cross-review switch via cr.runChanged
-        events['cr.runChanged']({...run,revision:3,allowDirectFixAndReReview:true,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},run.launched[1]],fixHandoff:{mode:'multiAgentCrossReview',fixer:'codex',queue:[{agent:'codex',phase:'fixing',startedAt:Date.now()-4000,reportPath:'/tmp/reports/demo/fix-summary-codex.md'},{agent:'antigravity',phase:'queued',reportPath:'/tmp/reports/demo/fix-summary-antigravity.md'}],reReviewers:['codex','antigravity'],phase:'fixing',startedAt:Date.now()-4000,reportPath:'/tmp/reports/demo/fix-summary-codex.md'}});
-        check(all('[data-fix-agent]').length===2 && q('.run-verdict-badge.is-running').textContent.includes('Fixing Codex (1/2)') && Boolean(act('stop-review')),'展示多代理自修队列与修复中停止按钮');
-        events['cr.runChanged']({...run,runId:'run-cross-r2',previousRunId:run.runId,fixedBy:'codex',fixedByAgents:['codex','antigravity'],clientRequestId:'rereview-cross-abcdef1234',revision:1,round:2,maxRounds:4,allowDirectFixAndReReview:true,launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-1000,effective:{model:text}},{agent:'antigravity',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-1000,effective:{model:'gemini-4-carbon'}}]});
-        check(q('.run-round-pill').textContent.includes('2 / 4') && q('.run-fix-badge').textContent==='Cross-review' && q('.run-fix-badge').title.includes('Codex, Antigravity'),'通过 previousRunId 自动切至第 2 轮互审交叉复审');
-        // Restore Round 1 settled run with findings + saved summary doc & closed sessions, verify footer Summary copy + closed badge, then clear and test Reset
-        window.nextLatestRun={...run,revision:4,summaryDocPath:run.reportDir+'/review-summary.md',summaryUpdatedAt:Date.now(),sessionsClosedCount:2,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},run.launched[1]]};
+        // Test per-reviewer self-fix queue with liveActivity, completed fixer Undo patch button, and linked Round 2 cross-review switch
+        events['cr.runChanged']({...run,revision:3,executionMode:'headless',allowDirectFixAndReReview:true,launched:[{agent:'codex',status:'accepted',stage:'reportReady',launchSurface:'headless',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},{...run.launched[1],launchSurface:'headless'}],fixHandoff:{mode:'multiAgentCrossReview',fixer:'antigravity',queue:[{agent:'codex',phase:'fixed',startedAt:Date.now()-9000,finishedAt:Date.now()-4000,reportPath:'/tmp/reports/demo/fix-summary-codex.md',patchPath:'/tmp/reports/demo/fix-codex.patch',patchLines:12},{agent:'antigravity',phase:'fixing',startedAt:Date.now()-4000,liveActivity:'Running vitest auth.spec.ts',reportPath:'/tmp/reports/demo/fix-summary-antigravity.md'}],reReviewers:['codex','antigravity'],phase:'fixing',startedAt:Date.now()-4000,reportPath:'/tmp/reports/demo/fix-summary-antigravity.md'}});
+        check(all('[data-fix-agent]').length===2 && q('.run-verdict-badge.is-running').textContent.includes('Fixing Antigravity (2/2)') && q('[data-fix-agent="antigravity"]').textContent.includes('Running vitest auth.spec.ts') && Boolean(act('revert-fix-patch')) && Boolean(act('stop-review')),'展示多代理自修队列、流式 liveActivity 与单代理 Undo Patch 按钮');
+        // Click Undo patch -> calls cr.revertFixPatch and updates row to Reverted
+        act('revert-fix-patch').click();await tick();
+        check(latest('cr.revertFixPatch').input.agent==='codex','点击撤销调用 cr.revertFixPatch');
+        const revertedRun={...run,revision:4,executionMode:'headless',allowDirectFixAndReReview:true,launched:[{agent:'codex',status:'accepted',stage:'reportReady',launchSurface:'headless',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},{...run.launched[1],launchSurface:'headless'}],fixHandoff:{mode:'multiAgentCrossReview',fixer:'antigravity',queue:[{agent:'codex',phase:'fixed',startedAt:Date.now()-9000,finishedAt:Date.now()-4000,reportPath:'/tmp/reports/demo/fix-summary-codex.md',patchPath:'/tmp/reports/demo/fix-codex.patch',patchLines:12,revertedAt:Date.now()},{agent:'antigravity',phase:'fixing',startedAt:Date.now()-4000,liveActivity:'Running vitest auth.spec.ts',reportPath:'/tmp/reports/demo/fix-summary-antigravity.md'}],reReviewers:['codex','antigravity'],phase:'fixing',startedAt:Date.now()-4000,reportPath:'/tmp/reports/demo/fix-summary-antigravity.md'}};
+        pending['cr.revertFixPatch'].ok({reverted:true,run:revertedRun});await tick();
+        check(q('[data-fix-agent="codex"] .run-reverted-tag').textContent==='Reverted','撤销后显示 Reverted 状态');
+        events['cr.runChanged']({...run,runId:'run-cross-r2',previousRunId:run.runId,fixedBy:'codex',fixedByAgents:['codex','antigravity'],clientRequestId:'rereview-cross-abcdef1234',revision:1,round:2,maxRounds:4,executionMode:'headless',allowDirectFixAndReReview:true,launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',launchSurface:'headless',liveState:'working',liveActivity:'Inspecting src/auth.ts',startedAt:Date.now()-1000,effective:{model:text}},{agent:'antigravity',status:'accepted',stage:'promptDelivered',launchSurface:'headless',liveState:'working',startedAt:Date.now()-1000,effective:{model:'gemini-4-carbon'}}]});
+        check(q('.run-round-pill').textContent.includes('2 / 4') && q('.run-fix-badge').textContent==='Cross-review' && q('[data-progress-agent="codex"]').textContent.includes('Inspecting src/auth.ts'),'通过 previousRunId 自动切至第 2 轮互审交叉复审并展示 liveActivity');
+        // Restore Round 1 settled headless run with deduplicated findings (5 items -> collapsed to 4 + Show all), 0 tabs badge, clickable file:line jump, and Summary copy
+        const sampleFindings=[
+          {id:'f1',severity:'high',file:'src/auth.ts',line:42,title:'Missing session expiry verification',sources:['codex','antigravity']},
+          {id:'f2',severity:'medium',file:'src/db.ts',line:18,title:'Unbounded query limit',sources:['codex']},
+          {id:'f3',severity:'medium',file:'src/api.ts',line:90,title:'Unchecked JSON parse',sources:['antigravity']},
+          {id:'f4',severity:'low',file:'src/ui.ts',line:7,title:'Unused import',sources:['codex']},
+          {id:'f5',severity:'low',file:'src/log.ts',line:15,title:'Verbose debug log',sources:['antigravity']}
+        ];
+        window.nextLatestRun={...run,revision:5,executionMode:'headless',summaryDocPath:run.reportDir+'/review-summary.md',summaryUpdatedAt:Date.now(),sessionsClosedCount:0,dedupedFindings:sampleFindings,launched:[{agent:'codex',status:'accepted',stage:'reportReady',launchSurface:'headless',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:2,medium:4,low:0,info:0,blocking:6,total:6}},{...run.launched[1],launchSurface:'headless'}]};
         act('poll-run').click();await tick();window.nextLatestRun=null;
         check(q('.run-verdict-badge.is-blocked').textContent==='Blocked' && q('.run-total-metric').textContent.includes('11 issues'),'汇总阻塞结论与剩余问题总数');
-        check(q('.run-closed-meta').textContent.includes('2 closed') && Boolean(act('copy-summary-doc')),'展示已关闭对话计数与一键复制纪要按钮');
+        check(q('.run-closed-meta').textContent==='0 tabs' && Boolean(act('copy-summary-doc')),'纯无头运行展示 0 tabs 标识与一键复制纪要按钮');
+        check(all('.run-finding-row').length===4 && q('.run-finding-consensus').textContent==='2x' && act('toggle-findings-list').textContent.includes('5'),'去重缺陷列表默认折叠展示 4 条与 2x 共识徽章');
+        act('toggle-findings-list').click();check(all('.run-finding-row').length===5,'点击展开全部去重缺陷');
+        q('[data-action="open-finding-file"][data-file="src/auth.ts"]').click();await tick();
+        check(latest('cr.openFindingFile').input.file==='src/auth.ts' && latest('cr.openFindingFile').input.line===42,'点击文件行号调用 cr.openFindingFile');
+        pending['cr.openFindingFile'].ok({opened:true,path:'src/auth.ts'});await tick();
         act('copy-summary-doc').click();check(window.copied===run.reportDir+'/review-summary.md','一键复制审阅纪要路径');
         check(q('[data-progress-agent="codex"]').textContent.includes('2H') && q('[data-progress-agent="codex"]').textContent.includes('4M'),'展示单代理严重度计数');
         check(act('run-review').textContent.includes('Round 2'),'有未决问题时主按钮提示第 2 轮');

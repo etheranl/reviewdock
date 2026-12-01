@@ -30,8 +30,11 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
    - `reviewPolicy.allowDirectFixAndReReview` (default `false`):
      - `false`: strictly read-only audit; reviewers must never modify project files;
      - `true`: **never auto-commit, push, or switch branches**. With **1 reviewer**, the reviewer may fix confirmed issues directly, run verification, and re-check its own diff before reporting remaining findings. With **2+ reviewers**, keep parallel audit rounds strictly read-only to avoid write conflicts; after audit reports finish, **each reviewer who found issues fixes its own findings sequentially** (one at a time, outputting `fix-summary-<agent>.md`), and then peer reviewers automatically cross-review each other's fixes in Round `N + 1`.
+   - `reviewPolicy.executionMode` (`"headless"` | `"orcaTab"`, default `"headless"`):
+     - `"headless"`: ReviewDock runs official local CLIs in OS-enforced read-only sandboxes (`codex exec -s read-only`, `agy --mode plan`, `claude -p --permission-mode plan`, `cursor-agent --mode plan`, `devin -p --permission-mode auto`, `opencode`, `pi`, `mimo`) with **0 Orca tabs**, live JSONL streaming, deduplicated findings, and automatic fallback to auto-closing Orca managed tabs if a CLI is unavailable;
+     - `"orcaTab"`: launches via Orca managed terminal tabs and auto-closes settled tabs when `autoCloseCompletedSessions` is enabled.
    - `reviewPolicy.autoCloseCompletedSessions` (default `true`):
-     - `true`: after each round's reports and concise summary documents (`review-summary.md`, `LATEST-SUMMARY.md`, `HISTORY.md`) are verified on disk, automatically close/release the review and self-fix sessions opened for that round (`orca orchestration worker-release --dispatch <id>` for supervised workers, `orca terminal close --terminal <handle> --tab` for managed terminals) so finished tabs do not accumulate;
+     - `true`: after each round's reports and concise summary documents (`review-summary.md`, `LATEST-SUMMARY.md`, `HISTORY.md`) are verified on disk, automatically close/release any review and self-fix sessions opened on Orca tabs (`orca orchestration worker-release --dispatch <id>` for supervised workers, `orca terminal close --terminal <handle> --tab` for managed terminals) so finished tabs do not accumulate;
      - `false`: keep opened review tabs open while still writing the persistent summary documents.
 3. **Lineup Precedence & Substitution Policy**:
    - Precedence: **explicitly named reviewers** > **configured `reviewers`** > **explicitly user-authorized substitutes**.
@@ -44,8 +47,11 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 2. Always preserve the full baseline review scope (optional focus notes narrow attention on top of — never replace — the baseline scope):
    - **Git repositories**: record the mainline baseline (`origin/main`, `main`, etc.), `merge-base`, current `HEAD`, all commits and net diff in `merge-base..HEAD`, plus staged, unstaged, and untracked changes.
    - **Non-Git directories**: review project source code, configuration, and tests inside the target directory while skipping dependency caches, build artifacts, and symlinks pointing outside the directory.
-3. Save each reviewer's independent persistent Markdown report under `~/.orca/cr-reports/<project>/<runId>/<agent>-review.md` without overwriting existing runs, and instruct each reviewer to put a single-line machine-readable header on line 1 so **ReviewDock** updates live round progress and issue counts accurately:
-   `<!-- reviewdock-summary {"round":1,"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`
+3. Save each reviewer's independent persistent Markdown report under `~/.orca/cr-reports/<project>/<runId>/<agent>-review.md` without overwriting existing runs, and instruct each reviewer to include:
+   - Line 1 machine-readable header so **ReviewDock** updates live round progress and issue counts accurately:
+     `<!-- reviewdock-summary {"round":1,"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`
+   - A fenced ` ```reviewdock-findings ` JSON array (`[{"severity":"high|medium|low|info","file":"relative/path.ts","line":42,"title":"..."}]`) so ReviewDock can deduplicate overlapping findings across reviewers and enable one-click `file:line` editor jumps.
+   - In direct-fix mode, ReviewDock captures an isolated `fix-<agent>.patch` snapshot per fixer (via throwaway `GIT_INDEX_FILE`, never touching `.git/index` or commits) so any agent's edits can be reversed cleanly with one click.
 
 ## 3. Round Counting & Quality Gate
 

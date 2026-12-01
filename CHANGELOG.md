@@ -2,6 +2,20 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.1.0] - 2026-12-01
+
+### Added
+- **Zero-Tab Headless Multi-Agent Engine (`executionMode: "headless"`, default on)**:
+  - Runs parallel read-only audits directly via official local agent CLIs in OS-enforced read-only sandboxes (`codex exec -s read-only --ephemeral --json`, `agy --mode plan --output-format stream-json`, `claude -p --permission-mode plan --output-format stream-json`, `cursor-agent --mode plan --output-format stream-json`, `devin -p --permission-mode auto`, `opencode run --format json`, `pi -p --no-session --mode json`, `mimo run --format json`) with **zero Orca tabs opened** and zero conversation clutter.
+  - Parses real-time JSONL streams to surface live per-agent activity in the sidebar, detects auth errors clearly without silent substitution, aborts cleanly on **Stop** (`AbortController`) while flushing partial captured findings to disk, cleans up active child processes on plugin deactivate, and automatically falls back to Orca's managed terminal tabs (`--surface terminal` with auto-close) if a local CLI is unavailable or when switched to Orca tab mode.
+  - Replaced the session-cleanup toggle with a concise **Headless background review (0 tabs)** switch across all 11 Orca UI languages and added a subtle `0 tabs` footer indicator for pure headless runs.
+- **Cross-Agent Structured Findings Deduplication & Clickable File:Line Navigation**:
+  - Instructs reviewers to emit a fenced `reviewdock-findings` JSON block (with resilient Markdown defect fallback), deduplicates overlapping findings across multiple reviewers by file path, line proximity, and title similarity, escalates merged severities, and annotates multi-agent consensus (`2x`, `3x`).
+  - Renders a compact, collapsible **Deduplicated findings** list inside the progress card with clickable `file:line` chips (`cr.openFindingFile`, strictly containment-checked inside the focused workspace and opening directly at the target line in Orca's editor) and embeds the deduplicated findings table into `review-summary.md`.
+- **Per-Fixer Git Patch Snapshots & One-Click Undo**:
+  - During **Direct fix & re-review** mode, captures each fixer's exact working-tree delta using a throwaway `GIT_INDEX_FILE` (`git write-tree` + `git diff --binary`) into `<reportDir>/fix-<agent>.patch` without touching `.git/index`, refs, or commits.
+  - Adds a per-fixer **Undo** button (`cr.revertFixPatch` → `git apply --reverse --check` + `git apply --reverse`, fail-closed on overlapping edits) right on each settled self-fix row and records patch links in `review-summary.md`.
+
 ## [1.0.8] - 2026-12-01
 
 ### Added

@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { detectOrcaUiLocale, discoverCatalog } from './catalog'
@@ -15,10 +17,20 @@ import {
   readConfigFile,
   writeConfig
 } from './config'
+import { normalizeWorkspaceRelativePath } from './headless-engine'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, probeRunLiveStates, reuseRunRequest, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace } from './review-runner'
+import { abortAllActiveHeadlessRuns, advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, probeRunLiveStates, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace } from './review-runner'
 
 const execFileAsync = promisify(execFile)
+const activeWorkerDisposers = new Set<() => void>()
+
+export function deactivate(): void {
+  for (const dispose of activeWorkerDisposers) {
+    try { dispose() } catch { /* ignore */ }
+  }
+  activeWorkerDisposers.clear()
+  abortAllActiveHeadlessRuns()
+}
 const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
 const DEFAULT_PROBE_TIMEOUT_MS = 140
 
@@ -345,6 +357,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   const currentMaxRounds = () => saved?.config.reviewPolicy.maxRounds ?? 3
   const runWatchers = new Map<string, ReturnType<typeof setInterval>>()
+  activeWorkerDisposers.add(() => {
+    for (const timer of runWatchers.values()) clearInterval(timer)
+    runWatchers.clear()
+  })
 
   function stopRunWatcher(workspaceId: string) {
     const timer = runWatchers.get(workspaceId)
@@ -376,7 +392,8 @@ export default function activate(orca: OrcaWorkerApi): void {
           config: cfg,
           catalog: cachedCatalog,
           uiLocale,
-          notify: updated => orca.panels.post('cr.runChanged', updated)
+          notify: updated => orca.panels.post('cr.runChanged', updated),
+          onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
         })) ?? current
       }
       if (runNeedsWatching(current)) {
@@ -446,6 +463,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
         Boolean(last.allowDirectFixAndReReview) === current.reviewPolicy.allowDirectFixAndReReview &&
         (last.autoCloseCompletedSessions ?? true) === current.reviewPolicy.autoCloseCompletedSessions &&
+        (last.executionMode ?? 'headless') === current.reviewPolicy.executionMode &&
         JSON.stringify(last.expected) === JSON.stringify(current.reviewers) &&
         last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(current.agents[item.agent]))
       if (equivalent && isRunActive(last)) {
@@ -455,7 +473,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const launched = runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      uiLocale, focus: input.focus, resetRound: input.resetRound, signal, selection: commandSelection, notify: run => orca.panels.post('cr.runChanged', run) })
+      uiLocale, focus: input.focus, resetRound: input.resetRound, signal, selection: commandSelection,
+      notify: run => orca.panels.post('cr.runChanged', run),
+      onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
     ensureRunWatcher(workspace, launched)
     return launched
   }
@@ -517,6 +537,56 @@ export default function activate(orca: OrcaWorkerApi): void {
       ...current,
       reviewPolicy
     })
+  })
+
+  orca.panels.handle('cr.openFindingFile', async ({ file, line }) => {
+    const workspace = await focusedWorkspace()
+    const rel = normalizeWorkspaceRelativePath(file, workspace.path)
+    if (!rel) return { opened: false, error: 'Invalid workspace file path' }
+    let realWs: string
+    let realTarget: string
+    try {
+      realWs = fs.realpathSync(workspace.path)
+      realTarget = fs.realpathSync(path.join(realWs, rel))
+      const checkRel = path.relative(realWs, realTarget)
+      if (!checkRel || checkRel.startsWith('..') || path.isAbsolute(checkRel) || !fs.lstatSync(realTarget).isFile()) {
+        return { opened: false, error: 'File does not exist inside the focused workspace' }
+      }
+    } catch {
+      return { opened: false, error: 'File not found in focused workspace' }
+    }
+
+    const validLine = typeof line === 'number' && Number.isSafeInteger(line) && line >= 1 ? line : undefined
+    if (validLine) {
+      try {
+        const cli = resolveOrcaCliBin()
+        await execFileAsync(
+          cli,
+          ['file', 'open', '--path', rel, '--line', String(validLine), '--worktree', `path:${realWs}`, '--focus', '--environment', 'local', '--json'],
+          { cwd: realWs, timeout: 5000, maxBuffer: 2 * 1024 * 1024 }
+        )
+        return { opened: true, path: rel }
+      } catch {
+        // Fall back to plugin host editor.open below
+      }
+    }
+
+    try {
+      if (orca.host.has('editor.open')) {
+        await orca.host.call('editor.open', { workspaceId: workspace.workspaceId, path: rel })
+        return { opened: true, path: rel }
+      }
+    } catch (err) {
+      return { opened: false, error: String((err as Error)?.message || err) }
+    }
+    return { opened: false, error: 'Editor open is unavailable in this environment' }
+  })
+
+  orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent }) => {
+    uiLocale = detectOrcaUiLocale()
+    const res = revertFixerPatch({ clientRequestId, agent, uiLocale })
+    orca.panels.post('cr.runChanged', res.run)
+    return res
   })
 
   type VisibilityProbe = {

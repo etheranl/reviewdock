@@ -55,6 +55,8 @@ export type CrPresetEntry = {
   } & Record<StandardAgentId, AgentModelChoice>
 }
 
+export type CrExecutionMode = 'headless' | 'orcaTab'
+
 export type CrReviewPolicy = {
   /** Maximum back-and-forth CR rounds per single requirement (1..20, default 3) */
   maxRounds: number
@@ -64,6 +66,8 @@ export type CrReviewPolicy = {
   allowDirectFixAndReReview: boolean
   /** Close opened review/fix tabs automatically once reports & concise summary docs are saved (default true). */
   autoCloseCompletedSessions: boolean
+  /** Execution engine: 'headless' runs zero-tab sandboxed CLI subprocesses with streaming events & auto-fallback; 'orcaTab' opens managed Orca tabs. Default 'headless'. */
+  executionMode: CrExecutionMode
 }
 
 export type CrConfig = {
@@ -105,6 +109,18 @@ export type ReportFindingsSummary = {
   total: number
   round?: number
 }
+export type FindingSeverity = 'high' | 'medium' | 'low' | 'info'
+export type CrStructuredFinding = {
+  id: string
+  severity: FindingSeverity
+  file?: string
+  line?: number
+  title: string
+  detail?: string
+  sources: AgentId[]
+  status: 'open' | 'fixed' | 'resolved'
+}
+
 export type SessionCloseStatus = 'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed'
 export type CrReviewAgentLaunchResult = {
   agent: AgentId
@@ -115,7 +131,9 @@ export type CrReviewAgentLaunchResult = {
   chatLaunch?: { args: string[]; settings: LaunchSettings }
   reportPath: string
   launchRef?: string
-  launchSurface?: 'terminal' | 'chat' | 'cli'
+  launchSurface?: 'headless' | 'terminal' | 'chat' | 'cli'
+  executionMode?: CrExecutionMode
+  threadId?: string
   dispatchId?: string
   operationId?: string
   exitCode?: number
@@ -125,6 +143,9 @@ export type CrReviewAgentLaunchResult = {
   completedAt?: number
   liveState?: LiveAgentState
   liveUpdatedAt?: number
+  liveActivity?: string
+  streamEventCount?: number
+  tokensUsed?: number
   findings?: ReportFindingsSummary
   reportMtimeMs?: number
   reportSize?: number
@@ -142,13 +163,19 @@ export type CrFixStep = {
   startedAt?: number
   completedAt?: number
   launchRef?: string
-  launchSurface?: 'terminal' | 'chat' | 'cli'
+  launchSurface?: 'headless' | 'terminal' | 'chat' | 'cli'
+  executionMode?: CrExecutionMode
+  threadId?: string
   dispatchId?: string
   operationId?: string
   liveState?: LiveAgentState
   liveUpdatedAt?: number
+  liveActivity?: string
   filesChanged?: number
   testsPassed?: boolean
+  patchPath?: string
+  patchLines?: number
+  revertedAt?: number
   error?: string
   sessionClosedAt?: number
   sessionCloseStatus?: SessionCloseStatus
@@ -199,11 +226,13 @@ export type CrReviewLaunchResult = {
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   allowDirectFixAndReReview?: boolean
   autoCloseCompletedSessions?: boolean
+  executionMode?: CrExecutionMode
   originReviewers?: AgentId[]
   fixedBy?: AgentId
   fixedByAgents?: AgentId[]
   previousRunId?: string
   fixHandoff?: CrFixHandoffState
+  dedupedFindings?: CrStructuredFinding[]
   summaryDocPath?: string
   historyDocPath?: string
   summaryUpdatedAt?: number
@@ -334,8 +363,17 @@ declare module 'orca' {
         allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
         allowDirectFixAndReReview?: boolean
         autoCloseCompletedSessions?: boolean
+        executionMode?: CrExecutionMode
       }
       output: CrStateSnapshot
+    }
+    'cr.openFindingFile': {
+      input: { file: string; line?: number }
+      output: { opened: boolean; path?: string; error?: string }
+    }
+    'cr.revertFixPatch': {
+      input: { clientRequestId: string; agent: AgentId }
+      output: { reverted: boolean; run: CrReviewLaunchResult; error?: string }
     }
     'cr.pongVisibility': {
       input: { nonce: string; visible: boolean }

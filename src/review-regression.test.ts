@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { deduplicateFindings, extractStructuredFindings } from './headless-engine'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
 
@@ -82,7 +83,7 @@ else:
   host.respond('workspace.list', { workspaces: rows, truncated: false })
   const worker = await mountWorker(main, { host })
   const before = await worker.request('cr.getState')
-  const confirmed = await worker.request('cr.setReviewPolicy', { maxRounds: 1, allowPassAtMaxRoundsWithoutMediumOrHigh: false })
+  const confirmed = await worker.request('cr.setReviewPolicy', { maxRounds: 1, allowPassAtMaxRoundsWithoutMediumOrHigh: false, executionMode: 'orcaTab' })
   const request = { clientRequestId: randomUUID(), expectedRevision: before.revision }
   await assert.rejects(worker.request('cr.runReview', request))
   const res = await worker.request('cr.runReview', { ...request, expectedRevision: confirmed.revision })
@@ -273,7 +274,7 @@ test('Git multi-commit, working tree, non-Git scope, locale-aware report languag
   const git = (...args: string[]) => execFileSync('git', ['-C', project, ...args], { encoding: 'utf8' }).trim()
   const config = createDefaultConfig()
   config.reviewPolicy = { maxRounds: 1, allowPassAtMaxRoundsWithoutMediumOrHigh: false }
-  const options = { config, catalog: discoverCatalog(true), workspace: workspace(project), focus: 'focus does not replace baseline' }
+  const options = { config, catalog: discoverCatalog(true), workspace: workspace(project), focus: 'focus does not replace baseline', execute: async () => ({ stdout: reply(), stderr: '' }) }
   const spec = (run: CrReviewLaunchResult) => fs.readFileSync(path.join(run.reportDir, 'spec-codex.md'), 'utf8')
   const launch = (uiLocale?: 'en' | 'zh' | 'ja') => runMultiAgentReview({ ...options, uiLocale, clientRequestId: randomUUID() })
   const nonGitSpec = spec(launch())
@@ -1132,4 +1133,297 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
   assert.equal(chatCalls.length, 1, 'Never call terminal close on an unsupervised structured chat handle')
   assert.equal(settledChat.launched[0].sessionCloseStatus, 'unsupportedChatSurface')
   assert.equal(settledChat.sessionsClosedCount, 0)
+}))
+
+test('v1.1.0 headless zero-tab engine, JSONL streaming, cross-agent dedup, stop flush, per-fixer patch undo, and editor file jump', async () => isolated(async dir => {
+  const proj = path.join(dir, 'repo')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', ['-C', proj, ...args], { encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  const commit = (msg: string) => {
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', msg)
+  }
+  fs.writeFileSync(path.join(proj, 'src', 'auth.ts'), 'export function check(tok: string) {\n  return Boolean(tok)\n}\n')
+  fs.writeFileSync(path.join(proj, 'src', 'db.ts'), 'export const limit = 0\n')
+  git('add', '.')
+  commit('init')
+  // Pre-existing unrelated dirty file in working tree (must stay untouched by patch snapshot & undo!)
+  fs.writeFileSync(path.join(proj, 'notes.txt'), 'keep me dirty\n')
+  const ws = { workspaceId: 'id:repo::' + proj, path: proj, displayName: 'demo', project: 'demo', branch: 'main', kind: 'worktree' as const, hostId: 'local' }
+
+  const binDir = path.join(dir, 'fake-bins')
+  fs.mkdirSync(binDir, { mode: 0o700 })
+  const argvLog = path.join(dir, 'headless-argv.jsonl')
+  const orcaLog = path.join(dir, 'orca-calls.jsonl')
+
+  // Fake orca CLI that records any unexpected agent launch calls
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_ORCA_BIN!, `#!/usr/bin/env python3
+import json, sys
+with open(${JSON.stringify(orcaLog)}, 'a') as f:
+  f.write(json.dumps(sys.argv[1:]) + '\\n')
+sys.exit(1)
+`, { mode: 0o700 })
+
+  // Fake codex CLI supporting both audit (-s read-only) and fix (-s workspace-write) + slow stop mode via env
+  const fakeCodex = path.join(binDir, 'codex')
+  fs.writeFileSync(fakeCodex, `#!/usr/bin/env python3
+import json, os, signal, sys, time
+args = sys.argv[1:]
+with open(${JSON.stringify(argvLog)}, 'a') as f:
+  f.write(json.dumps({'cli': 'codex', 'args': args}) + '\\n')
+prompt = sys.stdin.read() if '-' in args else ''
+out_file = args[args.index('-o') + 1] if '-o' in args else None
+if os.environ.get('FAKE_CODEX_SLOW') == '1':
+  print(json.dumps({'type': 'thread.started', 'thread_id': 'th-slow-1'}), flush=True)
+  print(json.dumps({'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'git diff HEAD'}}), flush=True)
+  print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '## Partial Findings\\n- [High] \`src/auth.ts:2\`: Missing token expiry check before abort\\n'}}), flush=True)
+  time.sleep(10)
+  sys.exit(0)
+if '-s' in args and args[args.index('-s') + 1] == 'workspace-write':
+  print(json.dumps({'type': 'thread.started', 'thread_id': 'th-fix-1'}), flush=True)
+  print(json.dumps({'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'apply fix to src/auth.ts'}}), flush=True)
+  with open(os.path.join(os.getcwd(), 'src', 'auth.ts'), 'w', encoding='utf-8') as f:
+    f.write('export function check(tok: string, exp: number) {\\n  return Boolean(tok) && exp > Date.now()\\n}\\n')
+  msg = '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\\n# Fix Summary\\n- Fixed expiry check in src/auth.ts\\n'
+  if out_file:
+    with open(out_file, 'w', encoding='utf-8') as f: f.write(msg)
+  print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': msg}}), flush=True)
+  print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 100, 'output_tokens': 50}}), flush=True)
+  sys.exit(0)
+print(json.dumps({'type': 'thread.started', 'thread_id': 'th-codex-1'}), flush=True)
+print(json.dumps({'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'git status --short'}}), flush=True)
+report = '''<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->
+# Codex Audit
+- [High] \`src/auth.ts:2\`: Missing token expiry verification
+
+\`\`\`reviewdock-findings
+[{"severity":"high","file":"src/auth.ts","line":2,"title":"Missing token expiry verification"}]
+\`\`\`
+'''
+if out_file:
+  with open(out_file, 'w', encoding='utf-8') as f: f.write(report)
+print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': report}}), flush=True)
+print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 200, 'output_tokens': 120}}), flush=True)
+`, { mode: 0o700 })
+
+  // Fake agy (Antigravity) CLI verifying -p comes AFTER --mode plan --output-format stream-json
+  const fakeAgy = path.join(binDir, 'agy')
+  fs.writeFileSync(fakeAgy, `#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+with open(${JSON.stringify(argvLog)}, 'a') as f:
+  f.write(json.dumps({'cli': 'agy', 'args': args}) + '\\n')
+assert '--mode' in args and '-p' in args and args.index('--mode') < args.index('-p'), 'agy flags must precede -p'
+print(json.dumps({'event': 'init', 'session_id': 'agy-sess-1'}), flush=True)
+print(json.dumps({'event': 'step_update', 'step_type': 'tool_use', 'text_delta': 'Reading src/auth.ts'}), flush=True)
+report = '''<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":2,"low":0,"info":0} -->
+# Antigravity Audit
+- [Medium] \`src/auth.ts:3\`: Missing token expiry verification
+- [Medium] \`src/db.ts:1\`: Unbounded query limit default
+
+\`\`\`reviewdock-findings
+[
+  {"severity":"medium","file":"src/auth.ts","line":3,"title":"Missing token expiry verification"},
+  {"severity":"medium","file":"src/db.ts","line":1,"title":"Unbounded query limit default"}
+]
+\`\`\`
+'''
+print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': report, 'usage': {'total_tokens': 350}}}), flush=True)
+`, { mode: 0o700 })
+
+  // Fake claude CLI simulating unauthenticated error JSONL (must fail honestly, never mark reportReady)
+  const fakeClaude = path.join(binDir, 'claude')
+  fs.writeFileSync(fakeClaude, `#!/usr/bin/env python3
+import json, sys
+print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': 'cl-1'}), flush=True)
+print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': True, 'result': 'Not logged in · Please run /login'}), flush=True)
+`, { mode: 0o700 })
+
+  const envBackup = {
+    codex: process.env.CR_MODEL_SWITCHER_CODEX_BIN,
+    agy: process.env.CR_MODEL_SWITCHER_ANTIGRAVITY_BIN,
+    claude: process.env.CR_MODEL_SWITCHER_CLAUDE_BIN,
+    slow: process.env.FAKE_CODEX_SLOW
+  }
+  process.env.CR_MODEL_SWITCHER_CODEX_BIN = fakeCodex
+  process.env.CR_MODEL_SWITCHER_ANTIGRAVITY_BIN = fakeAgy
+  process.env.CR_MODEL_SWITCHER_CLAUDE_BIN = fakeClaude
+
+  try {
+    // 1. Structured findings + Markdown fallback + cross-agent dedup unit check
+    const fromMd = extractStructuredFindings('- **High** `src/auth.ts:10` — Race condition on refresh\n- [Low] `src/db.ts:4`: Unused constant\n', 'codex', proj)
+    assert.equal(fromMd.length, 2)
+    assert.equal(fromMd[0].severity, 'high')
+    assert.equal(fromMd[0].file, 'src/auth.ts')
+    assert.equal(fromMd[0].line, 10)
+    const mergedUnit = deduplicateFindings([
+      ...fromMd,
+      { id: 'x', severity: 'medium', file: 'src/auth.ts', line: 12, title: 'Race condition on refresh', sources: ['antigravity'] }
+    ])
+    assert.equal(mergedUnit.length, 2)
+    assert.deepEqual(mergedUnit[0].sources, ['codex', 'antigravity'])
+    assert.equal(mergedUnit[0].severity, 'high', 'Merging high + medium must escalate/keep high')
+
+    // 2. Parallel headless audit (Codex + Antigravity): zero Orca tabs, liveActivity, dedupedFindings (2x consensus on src/auth.ts)
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'antigravity']
+    cfg.reviewPolicy.executionMode = 'headless'
+    cfg.reviewPolicy.allowDirectFixAndReReview = true
+    const catalog = discoverCatalog(true)
+    const liveSnapshots: CrReviewLaunchResult[] = []
+    let settledResolve!: (r: CrReviewLaunchResult) => void
+    const settledPromise = new Promise<CrReviewLaunchResult>(ok => { settledResolve = ok })
+    const run = runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: randomUUID(),
+      notify: snap => liveSnapshots.push(snap),
+      onSettled: r => settledResolve(r)
+    })
+    assert.equal(run.executionMode, 'headless')
+    const settled = await settledPromise
+    assert.equal(fs.existsSync(orcaLog), false, 'Pure headless review must NOT invoke orca agent launch or open tabs')
+    assert.equal(settled.reportsComplete, true)
+    assert.equal(settled.launched[0].launchSurface, 'headless')
+    assert.equal(settled.launched[1].launchSurface, 'headless')
+    assert.equal(settled.launched[0].threadId, 'th-codex-1')
+    assert.equal(settled.launched[0].tokensUsed, 320)
+    assert.equal(settled.launched[1].threadId, 'agy-sess-1')
+    assert.equal(settled.launched[1].tokensUsed, 350)
+    assert.ok(liveSnapshots.some(s => s.launched.some(x => Boolean(x.liveActivity))), 'Streaming JSONL must emit liveActivity updates')
+    assert.equal(settled.dedupedFindings?.length, 2, 'Overlapping src/auth.ts findings across Codex & Antigravity should merge into 1 + unique src/db.ts')
+    assert.equal(settled.dedupedFindings?.[0].file, 'src/auth.ts')
+    assert.equal(settled.dedupedFindings?.[0].severity, 'high')
+    assert.deepEqual(settled.dedupedFindings?.[0].sources, ['codex', 'antigravity'])
+    assert.equal(settled.dedupedFindings?.[1].file, 'src/db.ts')
+
+    // Verify exact sandbox flags passed to codex & agy
+    const argvRecords = fs.readFileSync(argvLog, 'utf8').trim().split('\n').map(l => JSON.parse(l) as { cli: string; args: string[] })
+    const codexAuditCall = argvRecords.find(r => r.cli === 'codex')!
+    assert.ok(codexAuditCall.args.includes('exec') && codexAuditCall.args.includes('read-only') && codexAuditCall.args.includes('--ephemeral') && codexAuditCall.args.includes('--json'))
+
+    // Finalize docs -> summary contains deduplicated findings table & 0 tabs
+    const finalized = (await finalizeRunLifecycle({ run: settled, uiLocale: 'en' }))!
+    assert.equal(finalized.sessionsClosedCount, 0)
+    const summaryMd = fs.readFileSync(finalized.summaryDocPath!, 'utf8')
+    assert.ok(summaryMd.includes('Deduplicated Findings') && summaryMd.includes('src/auth.ts:2') && summaryMd.includes('codex, antigravity'))
+
+    // 3. Headless self-fix with real Git per-fixer patch snapshot + one-click Undo + unrelated dirty file preservation
+    const singleFixCfg = createDefaultConfig()
+    singleFixCfg.reviewers = ['codex', 'antigravity']
+    singleFixCfg.reviewPolicy.executionMode = 'headless'
+    singleFixCfg.reviewPolicy.allowDirectFixAndReReview = true
+    // Make only codex have findings so single-step queue completes cleanly without triggering agy fix
+    fs.writeFileSync(settled.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nLGTM\n')
+    const refreshedForFix = getRunStatus(settled.clientRequestId)!
+    let fixSettledResolve!: () => void
+    const fixSettledPromise = new Promise<void>(ok => { fixSettledResolve = ok })
+    const startedFix = (await advanceAutoFixLoop({
+      run: refreshedForFix,
+      workspace: ws,
+      config: singleFixCfg,
+      catalog,
+      uiLocale: 'en',
+      onSettled: () => fixSettledResolve()
+    }))!
+    // Headless fixer completes synchronously and immediately triggers Round 2 peer cross-review (Antigravity)!
+    assert.equal(startedFix.round, 2)
+    assert.equal(startedFix.fixedBy, 'codex')
+    assert.equal(startedFix.previousRunId, settled.runId)
+    assert.deepEqual(startedFix.expected, ['antigravity'])
+    await fixSettledPromise
+    const afterFix = getRunStatus(settled.clientRequestId)!
+    assert.equal(afterFix.fixHandoff?.fixer, 'codex')
+    assert.equal(afterFix.fixHandoff?.phase, 'reReviewTriggered')
+    const codexStep = afterFix.fixHandoff?.queue?.find(s => s.agent === 'codex')!
+    assert.equal(codexStep.phase, 'fixed')
+    assert.ok(codexStep.patchPath && fs.existsSync(codexStep.patchPath), 'Per-fixer patch file must be written')
+    assert.ok((codexStep.patchLines ?? 0) > 0)
+    assert.ok(fs.readFileSync(path.join(proj, 'src', 'auth.ts'), 'utf8').includes('exp > Date.now()'))
+    // Real git index must remain clean (no files staged by throwaway GIT_INDEX_FILE snapshot!)
+    assert.equal(git('diff', '--cached', '--name-only'), '', 'Temporary GIT_INDEX_FILE must never mutate real .git/index')
+    assert.equal(fs.readFileSync(path.join(proj, 'notes.txt'), 'utf8'), 'keep me dirty\n')
+
+    // One-click Undo patch cleanly reverses Codex edits while preserving unrelated dirty notes.txt
+    const undoRes = revertFixerPatch({ clientRequestId: settled.clientRequestId, agent: 'codex', uiLocale: 'en' })
+    assert.equal(undoRes.reverted, true)
+    assert.ok(undoRes.run.fixHandoff?.queue?.find(s => s.agent === 'codex')?.revertedAt)
+    assert.equal(fs.readFileSync(path.join(proj, 'src', 'auth.ts'), 'utf8'), 'export function check(tok: string) {\n  return Boolean(tok)\n}\n')
+    assert.equal(fs.readFileSync(path.join(proj, 'notes.txt'), 'utf8'), 'keep me dirty\n')
+
+    // Conflict fail-closed: reversing a patch that no longer applies cleanly refuses without corrupting files
+    const conflictRun = getRunStatus(settled.clientRequestId)!
+    delete conflictRun.fixHandoff!.queue![0].revertedAt
+    fs.writeFileSync(path.join(conflictRun.reportDir, 'run-meta.json'), JSON.stringify(conflictRun, null, 2))
+    const conflictRes = revertFixerPatch({ clientRequestId: settled.clientRequestId, agent: 'codex', uiLocale: 'en' })
+    assert.equal(conflictRes.reverted, false)
+    assert.ok(conflictRes.error)
+
+    // 4. Claude auth error fails honestly via full headless dispatch (never reportReady, never silently substituted)
+    const claudeCfg = createDefaultConfig()
+    claudeCfg.reviewers = ['claude']
+    claudeCfg.reviewPolicy.executionMode = 'headless'
+    let claudeSettled!: (r: CrReviewLaunchResult) => void
+    const claudePromise = new Promise<CrReviewLaunchResult>(ok => { claudeSettled = ok })
+    runMultiAgentReview({
+      workspace: ws,
+      config: claudeCfg,
+      catalog,
+      clientRequestId: randomUUID(),
+      onSettled: r => claudeSettled(r)
+    })
+    const claudeDone = await claudePromise
+    assert.equal(claudeDone.launched[0].status, 'failed')
+    assert.notEqual(claudeDone.launched[0].stage, 'reportReady')
+    assert.match(claudeDone.launched[0].error || '', /not signed in|\/login/i)
+
+    // 5. Instant Stop on slow headless subprocess aborts child and flushes partial findings to report file
+    process.env.FAKE_CODEX_SLOW = '1'
+    const stopCfg = createDefaultConfig()
+    stopCfg.reviewers = ['codex']
+    stopCfg.reviewPolicy.executionMode = 'headless'
+    const slowRun = runMultiAgentReview({
+      workspace: ws,
+      config: stopCfg,
+      catalog,
+      clientRequestId: randomUUID()
+    })
+    // Wait briefly until fake codex emits its partial finding line
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const cur = getRunStatus(slowRun.clientRequestId)
+      if (cur?.launched[0].liveActivity) break
+      await new Promise(ok => setTimeout(ok, 40))
+    }
+    const stopOut = await stopActiveReview({ run: getRunStatus(slowRun.clientRequestId)!, uiLocale: 'en' })
+    assert.deepEqual(stopOut.aborted, ['codex'])
+    const afterStop = getRunStatus(slowRun.clientRequestId)!
+    assert.equal(afterStop.launched[0].stage, 'reportReady')
+    assert.ok(fs.readFileSync(afterStop.launched[0].reportPath, 'utf8').includes('Missing token expiry check before abort'))
+
+    // 6. cr.openFindingFile path containment & host editor.open fallback
+    const host = mockHost()
+    host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+    host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'worktree', branch: ws.branch, path: proj, hostId: 'local' }], truncated: false })
+    host.respond('editor.open', { opened: true })
+    const worker = await mountWorker(main, { host })
+    const bad1 = await worker.request('cr.openFindingFile', { file: '../outside.txt', line: 1 })
+    assert.equal(bad1.opened, false)
+    const bad2 = await worker.request('cr.openFindingFile', { file: '/etc/passwd', line: 1 })
+    assert.equal(bad2.opened, false)
+    const bad3 = await worker.request('cr.openFindingFile', { file: 'src/does-not-exist.ts', line: 5 })
+    assert.equal(bad3.opened, false)
+    const good = await worker.request('cr.openFindingFile', { file: 'src/auth.ts', line: 2 })
+    assert.equal(good.opened, true, good.error || 'expected opened=true')
+    assert.equal(good.path, 'src/auth.ts')
+    assert.equal(host.callsOf('editor.open').length, 1)
+    assert.deepEqual(worker.refusals, [])
+    await worker.deactivate()
+  } finally {
+    if (envBackup.codex === undefined) delete process.env.CR_MODEL_SWITCHER_CODEX_BIN; else process.env.CR_MODEL_SWITCHER_CODEX_BIN = envBackup.codex
+    if (envBackup.agy === undefined) delete process.env.CR_MODEL_SWITCHER_ANTIGRAVITY_BIN; else process.env.CR_MODEL_SWITCHER_ANTIGRAVITY_BIN = envBackup.agy
+    if (envBackup.claude === undefined) delete process.env.CR_MODEL_SWITCHER_CLAUDE_BIN; else process.env.CR_MODEL_SWITCHER_CLAUDE_BIN = envBackup.claude
+    if (envBackup.slow === undefined) delete process.env.FAKE_CODEX_SLOW; else process.env.FAKE_CODEX_SLOW = envBackup.slow
+  }
 }))

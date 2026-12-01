@@ -5,6 +5,14 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { DEFAULT_AGENT_ORDER, inferSpeedFromModelId } from './config'
+import {
+  buildHeadlessCommand,
+  deduplicateFindings,
+  extractStructuredFindings,
+  normalizeWorkspaceRelativePath,
+  resolveHeadlessCliBin,
+  runHeadlessSubprocess
+} from './headless-engine'
 import type {
   AgentId,
   CrCatalog,
@@ -15,6 +23,7 @@ import type {
   CrReviewLaunchResult as Run,
   CrReviewPolicy,
   CrStopReviewResult,
+  CrStructuredFinding,
   LaunchCapability,
   LaunchSettings,
   LiveAgentState,
@@ -28,6 +37,24 @@ import type {
 const exec = promisify(execFile)
 const activeDevinControllers = new Map<string, AbortController>()
 const devinControllerKey = (runId: string, agent: AgentId) => `${runId}:${agent}`
+type ActiveHeadlessEntry = {
+  controller: AbortController
+  settled: Promise<void>
+}
+const activeHeadlessRuns = new Map<string, ActiveHeadlessEntry>()
+const headlessKey = (runId: string, agent: AgentId, kind: 'audit' | 'fix' = 'audit') =>
+  kind === 'fix' ? `${runId}:fix:${agent}` : `${runId}:${agent}`
+
+export function abortAllActiveHeadlessRuns(): void {
+  for (const entry of activeHeadlessRuns.values()) {
+    try { entry.controller.abort() } catch { /* ignore */ }
+  }
+  activeHeadlessRuns.clear()
+  for (const ctrl of activeDevinControllers.values()) {
+    try { ctrl.abort() } catch { /* ignore */ }
+  }
+  activeDevinControllers.clear()
+}
 
 export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
   en: 'English',
@@ -207,6 +234,14 @@ export function buildReviewSpecMarkdown(
         ? `- ${fixerId}: fix summary ${fixRep} (from ${revRep})`
         : `- ${fixerId}: fix summary ${fixRep}`
     })
+    const inlinePeerSummaries: string[] = []
+    for (const fixerId of targetFixers) {
+      const fixRep = handoffContext.fixReportsByAgent?.[fixerId] || handoffContext.fixReportPath
+      const excerpt = fixRep ? readTextPrefix(fixRep, 6 * 1024).trim() : ''
+      if (excerpt) {
+        inlinePeerSummaries.push(`### Fix Summary From ${fixerId}\n${excerpt}`)
+      }
+    }
     sections.push(
       '## Cross-Review Handoff Context',
       [
@@ -215,7 +250,8 @@ export function buildReviewSpecMarkdown(
         ...fixLines,
         'Previous round review reports:',
         ...handoffContext.previousReports.map(p => `- ${p}`),
-        `Independently verify that every finding fixed by ${targetFixers.join(', ')} after Round ${Math.max(1, round - 1)} was properly resolved without introducing regressions in the working tree.`
+        `Independently verify that every finding fixed by ${targetFixers.join(', ')} after Round ${Math.max(1, round - 1)} was properly resolved without introducing regressions in the working tree.`,
+        ...(inlinePeerSummaries.length > 0 ? ['', ...inlinePeerSummaries] : [])
       ].join('\n')
     )
   }
@@ -242,16 +278,18 @@ export function buildReviewSpecMarkdown(
     }
   }
 
+  const isHeadless = run.executionMode !== 'orcaTab' || agent === 'devin'
   sections.push(
     `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+    'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix"}]\n```',
     'Any unresolved Medium / High finding blocks every round. Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
     `Round: ${round} / ${run.maxRounds}. Max rounds: ${run.maxRounds}. ` + (
       roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes'
         ? 'At or above the round limit with no unresolved Medium / High findings, pass without blocking and list remaining Low / Info items.'
         : 'At or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.'
     ),
-    agent === 'devin'
-      ? 'Write the complete report to stdout. The parent process saves the report file.'
+    isHeadless
+      ? 'Write the complete report to your final response (stdout). The parent process saves the report file atomically.'
       : `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
     ''
   )
@@ -273,22 +311,32 @@ export function buildFixHandoffSpecMarkdown(
   const peerReviewers = reReviewers.filter(a => a !== fixer)
   const crossList = (peerReviewers.length > 0 ? peerReviewers : reReviewers).join(', ')
   const lowRequired = round < run.maxRounds || !run.allowPassAtMaxRoundsWithoutMediumOrHigh
+  const ownReportExcerpt = readTextPrefix(ownReport, 12 * 1024).trim()
   const blocks: string[] = [
     `# ${fixer} Self-Fix Handoff — Own Findings Only (Round ${round} / ${run.maxRounds})`,
     `Project directory: ${run.workspacePath}`,
     `Other reviewers awaiting Round ${round + 1} cross-review of your fixes: ${crossList}`,
     '## Your Own Review Report To Fix',
-    `- ${ownReport}`
+    `- ${ownReport}`,
+    ...(ownReportExcerpt ? ['', '### Excerpt Of Your Own Report', ownReportExcerpt] : [])
   ]
   if (priorFixReports.length > 0) {
+    const priorExcerpts = priorFixReports
+      .map(p => {
+        const text = readTextPrefix(p.reportPath, 4 * 1024).trim()
+        return text ? `### Prior Fix Summary (${p.agent})\n${text}` : ''
+      })
+      .filter(Boolean)
     blocks.push(
       '## Earlier Fixes Already Applied In This Round (Context Only)',
       [
         'Read these earlier fix summaries first so you know what was already updated in the working tree — do NOT revert or duplicate already-resolved fixes:',
-        ...priorFixReports.map(p => `- ${p.agent}: ${p.reportPath}`)
+        ...priorFixReports.map(p => `- ${p.agent}: ${p.reportPath}`),
+        ...(priorExcerpts.length > 0 ? ['', ...priorExcerpts] : [])
       ].join('\n')
     )
   }
+  const isHeadlessFix = run.executionMode !== 'orcaTab' || fixer === 'devin'
   blocks.push(
     '## Fix & Verification Directives',
     [
@@ -301,8 +349,8 @@ export function buildFixHandoffSpecMarkdown(
       `5. Write your fix summary in ${reportLang} including: fixed items (with file paths and line numbers), verification commands and results, and any findings already resolved or unable to fix.`,
       '6. At the very first line of your fix summary, include this single-line machine-readable comment:',
       '<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"testsPassed":true} -->',
-      fixer === 'devin'
-        ? '7. Write the complete fix summary to stdout. The parent process saves the summary file and hands off to the next queued fixer or peer cross-reviewers.'
+      isHeadlessFix
+        ? '7. Write the complete fix summary to your final response (stdout). The parent process saves the summary file, captures a per-fixer git patch snapshot, and hands off to the next queued fixer or peer cross-reviewers.'
         : `7. Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${fixReportPath}. Preserve any existing target file. Once published, ReviewDock will automatically continue the sequential fix queue or hand back to peer reviewers (${crossList}) for Round ${round + 1} cross-review.`
     ].join('\n'),
     ''
@@ -1422,6 +1470,7 @@ export function getRunStatus(clientRequestId: string): Run | null {
             activeStep.error = `Fixer (${activeStep.agent}) reported unresolved blockers`
           } else {
             activeStep.phase = 'fixed'
+            capturePostFixPatch(current, activeStep)
           }
         }
         if (parsedFix.filesChanged !== undefined) current.fixHandoff.filesChanged = parsedFix.filesChanged
@@ -1452,6 +1501,10 @@ export function getRunStatus(clientRequestId: string): Run | null {
     }
     if (changed) {
       current.dispatchSettled = true
+      recomputeRunDedupedFindings(current)
+      saveRun(current)
+    } else if (!current.dedupedFindings && current.launched.some(x => x.stage === 'reportReady')) {
+      recomputeRunDedupedFindings(current)
       saveRun(current)
     }
     return current
@@ -1552,15 +1605,29 @@ export async function stopActiveReview(options: {
   const activeItems = targetRun.launched.filter(
     item => item.status === 'pending' || item.status === 'unknown' || (item.status === 'accepted' && item.stage !== 'reportReady')
   )
-  const needsDiscovery = activeItems.some(item => item.agent !== 'devin' && !resolveOrchestrationTarget(item))
+  const hasRunningHeadless = (agent: AgentId, kind: 'audit' | 'fix' = 'audit') =>
+    activeHeadlessRuns.has(headlessKey(targetRun.runId, agent, kind))
+  const needsDiscovery = activeItems.some(
+    item => item.agent !== 'devin' && !hasRunningHeadless(item.agent, 'audit') && !resolveOrchestrationTarget(item)
+  )
   const discoveredAgents = needsDiscovery ? await listWorkspaceAgents(targetRun, invoke) : []
 
   const notified: AgentId[] = []
   const aborted: AgentId[] = []
   const failed: { agent: AgentId; reason: string }[] = []
 
+  const waitBounded = (p: Promise<void>, ms = 3500) =>
+    Promise.race([p.catch(() => {}), new Promise<void>(ok => setTimeout(ok, ms))])
+
   await Promise.all(
     activeItems.map(async (item) => {
+      const headlessEntry = activeHeadlessRuns.get(headlessKey(targetRun.runId, item.agent, 'audit'))
+      if (headlessEntry) {
+        headlessEntry.controller.abort()
+        await waitBounded(headlessEntry.settled)
+        aborted.push(item.agent)
+        return
+      }
       if (item.agent === 'devin') {
         const controller = activeDevinControllers.get(devinControllerKey(targetRun.runId, item.agent))
         if (controller) {
@@ -1662,7 +1729,13 @@ export async function stopActiveReview(options: {
   if (targetRun.fixHandoff?.phase === 'fixing') {
     const fix = targetRun.fixHandoff
     let handled = false
-    if (fix.fixer === 'devin') {
+    const headlessFix = activeHeadlessRuns.get(headlessKey(targetRun.runId, fix.fixer, 'fix'))
+    if (headlessFix) {
+      headlessFix.controller.abort()
+      await waitBounded(headlessFix.settled)
+      aborted.push(fix.fixer)
+      handled = true
+    } else if (fix.fixer === 'devin') {
       const controller = activeDevinControllers.get(devinControllerKey(targetRun.runId + ':fix', fix.fixer))
       if (controller) {
         controller.abort()
@@ -1794,13 +1867,151 @@ export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'a
 type Execute = (bin: string, args: string[], cwd: string, signal?: AbortSignal) => Promise<{ stdout: string; stderr: string }>
 const execute: Execute = (bin, args, cwd, signal) =>
   exec(bin, args, { cwd, timeout: bin === 'devin' ? 1800000 : 120000, maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}) })
+type HeadlessRunner = typeof runHeadlessSubprocess
 type StartOptions = {
   workspace: FocusedWorkspaceInfo; config: CrConfig; catalog: CrCatalog; clientRequestId: string
   uiLocale?: SupportedUiLocale
   selection?: ReviewerSelection
   handoffContext?: CrossReviewHandoffContext
   focus?: string; resetRound?: boolean; signal?: AbortSignal; notify?: (run: Run) => void
-  execute?: Execute; now?: Date; uuid?: () => string
+  onSettled?: (run: Run) => void
+  execute?: Execute; runHeadless?: HeadlessRunner; now?: Date; uuid?: () => string
+}
+
+export function recomputeRunDedupedFindings(run: Run): CrStructuredFinding[] {
+  const all: CrStructuredFinding[] = []
+  for (const item of run.launched) {
+    if (item.stage !== 'reportReady') continue
+    const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
+    if (!raw) continue
+    all.push(...extractStructuredFindings(raw, item.agent, run.workspacePath))
+  }
+  const deduped = deduplicateFindings(all)
+  run.dedupedFindings = deduped
+  return deduped
+}
+
+function captureGitWorktreeTree(workspacePath: string, tmpIndexPath: string): string | null {
+  try {
+    const gitDir = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'rev-parse', '--absolute-git-dir'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim()
+    if (!gitDir) return null
+    const env = { ...process.env, LC_ALL: 'C', GIT_INDEX_FILE: tmpIndexPath }
+    const realIndex = path.join(gitDir, 'index')
+    try {
+      if (fs.lstatSync(realIndex, { throwIfNoEntry: false })?.isFile()) {
+        fs.copyFileSync(realIndex, tmpIndexPath)
+      }
+      execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'add', '-A'], {
+        encoding: 'utf8',
+        timeout: 15000,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      const tree = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'write-tree'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim()
+      return /^[0-9a-f]{40,64}$/i.test(tree) ? tree : null
+    } finally {
+      try { fs.unlinkSync(tmpIndexPath) } catch { /* ignore */ }
+    }
+  } catch {
+    return null
+  }
+}
+
+function recordPreFixTreeSnapshot(run: Run, fixer: AgentId): void {
+  try {
+    const dir = assertReportDirInsideRoot(run.reportDir)
+    const tmpIdx = path.join(dir, `.git-idx-${fixer}-${randomUUID()}`)
+    const tree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
+    if (tree) {
+      atomicWriteFile(path.join(dir, `.fix-tree-before-${fixer}.txt`), tree + '\n')
+    }
+  } catch {
+    // Non-Git directory or unavailable git — skip snapshot gracefully.
+  }
+}
+
+function capturePostFixPatch(run: Run, step: CrFixStep): void {
+  if (step.patchPath) return
+  try {
+    const dir = assertReportDirInsideRoot(run.reportDir)
+    const beforeFile = path.join(dir, `.fix-tree-before-${step.agent}.txt`)
+    const beforeInfo = fs.lstatSync(beforeFile, { throwIfNoEntry: false })
+    if (!beforeInfo?.isFile()) return
+    const beforeTree = fs.readFileSync(beforeFile, 'utf8').trim()
+    try { fs.unlinkSync(beforeFile) } catch { /* ignore */ }
+    if (!/^[0-9a-f]{40,64}$/i.test(beforeTree)) return
+
+    const tmpIdx = path.join(dir, `.git-idx-${step.agent}-after-${randomUUID()}`)
+    const afterTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
+    if (!afterTree || afterTree === beforeTree) return
+
+    const diff = execFileSync(
+      'git',
+      ['--no-optional-locks', '-C', run.workspacePath, 'diff', '--binary', beforeTree, afterTree],
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    if (!diff.trim()) return
+    const patchPath = path.join(dir, `fix-${step.agent}.patch`)
+    atomicWriteFile(patchPath, diff)
+    const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
+    step.patchPath = patchPath
+    step.patchLines = changedLines
+  } catch {
+    // Non-Git or diff error — keep fix flow resilient.
+  }
+}
+
+export function revertFixerPatch(options: {
+  clientRequestId: string
+  agent: AgentId
+  uiLocale?: SupportedUiLocale
+}): { reverted: boolean; run: Run; error?: string } {
+  const run = getRunStatus(options.clientRequestId)
+  if (!run) throw Error('Review run not found')
+  const step = run.fixHandoff?.queue?.find(s => s.agent === options.agent)
+  if (!step || !step.patchPath) {
+    return { reverted: false, run, error: 'No saved patch snapshot found for this fixer' }
+  }
+  if (step.revertedAt) {
+    return { reverted: true, run }
+  }
+  const reportDir = assertReportDirInsideRoot(run.reportDir)
+  const resolvedPatch = fs.realpathSync(step.patchPath)
+  const rel = path.relative(reportDir, resolvedPatch)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !fs.lstatSync(resolvedPatch).isFile()) {
+    throw Error('Patch file path is invalid or outside the report directory')
+  }
+  try {
+    execFileSync('git', ['--no-optional-locks', '-C', run.workspacePath, 'apply', '--reverse', '--check', resolvedPatch], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    execFileSync('git', ['--no-optional-locks', '-C', run.workspacePath, 'apply', '--reverse', resolvedPatch], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch (err) {
+    const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim().slice(0, 400)
+    return { reverted: false, run, error: msg || 'Patch could not be cleanly reversed (working tree may have newer overlapping edits)' }
+  }
+  step.revertedAt = Date.now()
+  const docs = writeRunSummaryArtifacts(run, options.uiLocale ?? 'en')
+  run.summaryDocPath = docs.summaryDocPath
+  run.historyDocPath = docs.historyDocPath
+  run.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(run))
+  saveRun(run)
+  return { reverted: true, run }
 }
 
 export function isRunActive(run: Run | null): boolean {
@@ -1922,8 +2133,8 @@ function computeRunSummaryVerdict(run: Run): {
 function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   let closed = 0
   let totalOwned = 0
-  const inspect = (entry: { agent: AgentId; launchRef?: string; dispatchId?: string; sessionCloseStatus?: SessionCloseStatus }) => {
-    if (entry.agent === 'devin') return
+  const inspect = (entry: { agent: AgentId; launchRef?: string; launchSurface?: string; dispatchId?: string; sessionCloseStatus?: SessionCloseStatus }) => {
+    if (entry.agent === 'devin' || entry.launchSurface === 'headless' || entry.launchSurface === 'cli') return
     if (!entry.launchRef && !entry.dispatchId) return
     totalOwned++
     if (entry.sessionCloseStatus === 'closed' || entry.sessionCloseStatus === 'alreadyClosed') closed++
@@ -1935,8 +2146,9 @@ function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   return { closed, totalOwned }
 }
 
-function formatCloseStatusLabel(status: SessionCloseStatus | undefined, agent: AgentId, isZh: boolean): string {
-  if (agent === 'devin') return isZh ? '无常驻对话 (CLI)' : 'Headless CLI'
+function formatCloseStatusLabel(status: SessionCloseStatus | undefined, agent: AgentId, isZh: boolean, surface?: string): string {
+  if (surface === 'headless') return isZh ? '无头后台 (0 标签)' : 'Headless (0 tabs)'
+  if (agent === 'devin' || surface === 'cli') return isZh ? '无常驻对话 (CLI)' : 'Headless CLI'
   if (status === 'closed') return isZh ? '已自动关闭' : 'Closed'
   if (status === 'alreadyClosed') return isZh ? '已关闭' : 'Already closed'
   if (status === 'unsupportedChatSurface') return isZh ? 'Chat 标签 (需手动关)' : 'Chat tab (manual)'
@@ -2007,26 +2219,47 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
     const f = item.findings
     const verdictStr = item.stage === 'reportReady' ? (f?.verdict?.toUpperCase() || 'REPORT') : item.status.toUpperCase()
     const countsStr = f?.parsed ? `${f.high} / ${f.medium} / ${f.low} / ${f.info}` : '-'
-    const closeStr = formatCloseStatusLabel(item.sessionCloseStatus, item.agent, isZh)
+    const closeStr = formatCloseStatusLabel(item.sessionCloseStatus, item.agent, isZh, item.launchSurface)
     const relReport = path.basename(item.reportPath)
     lines.push(`| \`${item.agent}\` | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
   }
 
-  lines.push('', isZh ? '## 关键缺陷与结论摘录' : '## Key Findings Digest', '')
-  for (const item of run.launched) {
-    const raw = item.stage === 'reportReady' ? readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) : ''
-    const highlights = raw ? extractConciseReportHighlights(raw, SUMMARY_MAX_HIGHLIGHTS_PER_REPORT) : []
-    lines.push(`### ${item.agent}`)
-    if (highlights.length > 0) {
-      for (const h of highlights) lines.push(`- ${h}`)
-    } else if (item.error) {
-      lines.push(`- ${isZh ? '失败/备注' : 'Note'}: ${truncateInline(item.error, 200)}`)
-    } else if (item.stage === 'reportReady') {
-      lines.push(isZh ? '- 无阻塞问题（详见完整报告）。' : '- No blocking issues noted (see full report).')
-    } else {
-      lines.push(isZh ? '- 报告未落盘。' : '- Report not available.')
+  const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
+    ? run.dedupedFindings
+    : recomputeRunDedupedFindings(run)
+  if (deduped.length > 0) {
+    lines.push(
+      '',
+      isZh ? '## 去重缺陷清单' : '## Deduplicated Findings',
+      '',
+      isZh
+        ? '| 级别 | 位置 | 问题 | 检出代理 |'
+        : '| Severity | Location | Issue | Flagged By |',
+      '| --- | --- | --- | --- |'
+    )
+    for (const f of deduped.slice(0, 30)) {
+      const sev = f.severity.toUpperCase()
+      const loc = f.file ? `\`${f.file}${f.line ? ':' + f.line : ''}\`` : '-'
+      const title = truncateInline(f.title, 140).replace(/\|/g, '\\|')
+      lines.push(`| **${sev}** | ${loc} | ${title} | ${f.sources.map(s => `\`${s}\``).join(', ')} |`)
     }
-    lines.push('')
+  } else {
+    lines.push('', isZh ? '## 关键缺陷与结论摘录' : '## Key Findings Digest', '')
+    for (const item of run.launched) {
+      const raw = item.stage === 'reportReady' ? readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) : ''
+      const highlights = raw ? extractConciseReportHighlights(raw, SUMMARY_MAX_HIGHLIGHTS_PER_REPORT) : []
+      lines.push(`### ${item.agent}`)
+      if (highlights.length > 0) {
+        for (const h of highlights) lines.push(`- ${h}`)
+      } else if (item.error) {
+        lines.push(`- ${isZh ? '失败/备注' : 'Note'}: ${truncateInline(item.error, 200)}`)
+      } else if (item.stage === 'reportReady') {
+        lines.push(isZh ? '- 无阻塞问题（详见完整报告）。' : '- No blocking issues noted (see full report).')
+      } else {
+        lines.push(isZh ? '- 报告未落盘。' : '- Report not available.')
+      }
+      lines.push('')
+    }
   }
 
   if (run.fixHandoff) {
@@ -2040,16 +2273,18 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
           testsPassed: run.fixHandoff.testsPassed,
           error: run.fixHandoff.error
         }]
-    lines.push(isZh ? '## 自修记录与复审衔接' : '## Self-Fix & Cross-Review Handoff', '')
+    lines.push('', isZh ? '## 自修记录与复审衔接' : '## Self-Fix & Cross-Review Handoff', '')
     for (const step of steps) {
       const relFix = path.basename(step.reportPath)
+      const relPatch = step.patchPath ? path.basename(step.patchPath) : ''
       const metaParts = [
-        `status=${step.phase}`,
+        `status=${step.revertedAt ? 'reverted' : step.phase}`,
         step.filesChanged !== undefined ? `files=${step.filesChanged}` : '',
         step.testsPassed !== undefined ? `tests=${step.testsPassed ? 'pass' : 'fail'}` : '',
-        `${isZh ? '对话' : 'session'}=${formatCloseStatusLabel(step.sessionCloseStatus, step.agent, isZh)}`
+        `${isZh ? '对话' : 'session'}=${formatCloseStatusLabel(step.sessionCloseStatus, step.agent, isZh, step.launchSurface)}`
       ].filter(Boolean).join(' · ')
-      lines.push(`### ${step.agent} (${metaParts}) · [\`${relFix}\`](./${relFix})`)
+      const patchLink = relPatch ? ` · [\`${relPatch}\`](./${relPatch})` : ''
+      lines.push(`### ${step.agent} (${metaParts}) · [\`${relFix}\`](./${relFix})${patchLink}`)
       const rawFix = readTextPrefix(step.reportPath, MAX_REPORT_PARSE_BYTES)
       const fixHighlights = rawFix ? extractConciseReportHighlights(rawFix, SUMMARY_MAX_HIGHLIGHTS_PER_FIX) : []
       if (fixHighlights.length > 0) {
@@ -2087,13 +2322,23 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   const endMarker = `<!-- /reviewdock-run:${run.runId} -->`
 
   const topHighlights: string[] = []
-  for (const item of run.launched) {
-    if (topHighlights.length >= 4) break
-    if (item.stage !== 'reportReady') continue
-    const hs = extractConciseReportHighlights(readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES), 2)
-    for (const h of hs) {
-      topHighlights.push(`\`${item.agent}\`: ${h}`)
+  const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
+    ? run.dedupedFindings
+    : recomputeRunDedupedFindings(run)
+  if (deduped.length > 0) {
+    for (const f of deduped.slice(0, 4)) {
+      const loc = f.file ? ` \`${f.file}${f.line ? ':' + f.line : ''}\`` : ''
+      topHighlights.push(`**[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 130)} (${f.sources.join('+')})`)
+    }
+  } else {
+    for (const item of run.launched) {
       if (topHighlights.length >= 4) break
+      if (item.stage !== 'reportReady') continue
+      const hs = extractConciseReportHighlights(readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES), 2)
+      for (const h of hs) {
+        topHighlights.push(`\`${item.agent}\`: ${h}`)
+        if (topHighlights.length >= 4) break
+      }
     }
   }
 
@@ -2166,11 +2411,12 @@ export function writeRunSummaryArtifacts(run: Run, uiLocale: SupportedUiLocale =
 function isClosableSessionEntry(entry: {
   agent: AgentId
   launchRef?: string
+  launchSurface?: string
   dispatchId?: string
   sessionClosedAt?: number
   sessionCloseStatus?: SessionCloseStatus
 }): boolean {
-  if (entry.agent === 'devin') return false
+  if (entry.agent === 'devin' || entry.launchSurface === 'headless' || entry.launchSurface === 'cli') return false
   if (entry.sessionClosedAt || entry.sessionCloseStatus) return false
   return Boolean(
     (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) ||
@@ -2335,7 +2581,8 @@ export async function finalizeRunLifecycle(options: {
     const fresh = getRunStatus(current.clientRequestId) ?? current
     if (!needsPostReviewFinalization(fresh)) return fresh
 
-    // Step 1: Always persist concise review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing any tab!
+    // Step 1: Always recompute deduplicated findings & persist concise review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing any tab!
+    recomputeRunDedupedFindings(fresh)
     const docs = writeRunSummaryArtifacts(fresh, uiLocale)
     fresh.summaryDocPath = docs.summaryDocPath
     fresh.historyDocPath = docs.historyDocPath
@@ -2435,16 +2682,185 @@ export function shouldTriggerMultiAgentFixHandoff(run: Run): {
   return { fixQueue, reReviewers, originReviewers: [...originReviewers] }
 }
 
+function writeReportIfAbsent(targetPath: string, content: string): void {
+  const existing = fs.lstatSync(targetPath, { throwIfNoEntry: false })
+  if (existing?.isFile() && existing.size > 0) return
+  atomicWriteFile(targetPath, content)
+}
+
+function formatAbortedPartialReport(agent: AgentId, round: number, partialText: string, uiLocale: SupportedUiLocale): string {
+  const clean = partialText.trim()
+  const hasHeader = /<!--\s*reviewdock-summary\s*\{/i.test(clean)
+  const note = uiLocale === 'zh' || uiLocale === 'zh-Hant'
+    ? `> 已由用户手动停止（第 ${round} 轮），以下为中止前已流式捕获的部分评审内容。`
+    : `> Stopped early by user (Round ${round}). Partial findings captured prior to termination:`
+  if (hasHeader) return `${clean}\n\n${note}\n`
+  return `<!-- reviewdock-summary {"round":${round},"verdict":"INCOMPLETE","high":0,"medium":0,"low":0,"info":0} -->\n\n# ${agent} Partial Review (Stopped)\n\n${note}\n\n${clean}\n`
+}
+
 async function dispatchFixHandoff(
   run: Run,
   step: CrFixStep,
   specPath: string,
+  specMarkdown: string,
   settings: LaunchSettings,
-  invoke: Execute
+  invoke: Execute,
+  options: {
+    hasCustomExecute: boolean
+    runHeadless?: HeadlessRunner
+    onLiveUpdate?: (patch: Partial<CrFixStep>) => void
+  }
 ): Promise<Partial<CrFixStep>> {
+  const wantsHeadless = run.executionMode !== 'orcaTab' && (Boolean(options.runHeadless) || !options.hasCustomExecute)
+  const headlessBin = wantsHeadless ? resolveHeadlessCliBin(step.agent) : null
+  if (headlessBin || options.runHeadless) {
+    const runner = options.runHeadless ?? runHeadlessSubprocess
+    const bin = headlessBin ?? step.agent
+    const lastMsgFile = step.agent === 'codex' ? path.join(run.reportDir, `.codex-fix-last-${step.agent}.txt`) : undefined
+    const cmd = buildHeadlessCommand({
+      agent: step.agent,
+      bin,
+      mode: 'fix',
+      cwd: run.workspacePath,
+      specPath,
+      specMarkdown,
+      settings,
+      lastMessageFile: lastMsgFile
+    })
+    const controller = new AbortController()
+    let markSettled!: () => void
+    const settled = new Promise<void>(ok => { markSettled = ok })
+    const key = headlessKey(run.runId, step.agent, 'fix')
+    activeHeadlessRuns.set(key, { controller, settled })
+
+    options.onLiveUpdate?.({
+      executionMode: 'headless',
+      launchSurface: 'headless',
+      liveState: 'working',
+      liveActivity: 'Starting headless self-fix…',
+      liveUpdatedAt: Date.now()
+    })
+
+    let res: Awaited<ReturnType<HeadlessRunner>>
+    try {
+      res = await runner({
+        command: cmd,
+        cwd: run.workspacePath,
+        signal: controller.signal,
+        timeoutMs: step.agent === 'devin' ? 1800000 : 1500000,
+        onProgress: (u) => {
+          options.onLiveUpdate?.({
+            executionMode: 'headless',
+            launchSurface: 'headless',
+            liveState: 'working',
+            ...(u.activity ? { liveActivity: u.activity } : {}),
+            ...(u.threadId ? { threadId: u.threadId } : {}),
+            liveUpdatedAt: Date.now()
+          })
+        }
+      })
+    } finally {
+      activeHeadlessRuns.delete(key)
+      markSettled()
+      if (lastMsgFile) {
+        try { fs.unlinkSync(lastMsgFile) } catch { /* ignore */ }
+      }
+    }
+
+    const evidence = path.join(run.reportDir, 'receipt-fix-' + step.agent + '.json')
+    try {
+      fs.writeFileSync(
+        evidence,
+        JSON.stringify({
+          mode: 'headless',
+          bin: cmd.bin,
+          args: cmd.args,
+          cwd: run.workspacePath,
+          exitCode: res.exitCode,
+          signal: res.signal,
+          aborted: res.aborted,
+          timedOut: res.timedOut,
+          threadId: res.threadId,
+          tokensUsed: res.tokensUsed,
+          eventCount: res.eventCount,
+          stderr: res.stderrTail.slice(-4000),
+          error: res.authError || res.apiError || res.spawnError
+        }),
+        { flag: 'wx', mode: 0o600 }
+      )
+    } catch { /* ignore if receipt exists */ }
+
+    if (res.aborted) {
+      if (res.partialText.trim()) {
+        try {
+          writeReportIfAbsent(
+            step.reportPath,
+            `<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->\n\n${res.partialText.trim()}\n`
+          )
+        } catch { /* ignore */ }
+      }
+      return {
+        phase: 'stopped',
+        executionMode: 'headless',
+        launchSurface: 'headless',
+        liveState: 'done',
+        liveActivity: undefined,
+        completedAt: Date.now(),
+        ...(res.threadId ? { threadId: res.threadId } : {}),
+        error: 'Stopped by user'
+      }
+    }
+    if (res.authError || res.apiError || res.spawnError || res.timedOut) {
+      return {
+        phase: 'failed',
+        executionMode: 'headless',
+        launchSurface: 'headless',
+        liveState: 'done',
+        liveActivity: undefined,
+        completedAt: Date.now(),
+        ...(res.threadId ? { threadId: res.threadId } : {}),
+        error: res.authError || res.apiError || res.spawnError || 'Headless self-fix timed out'
+      }
+    }
+
+    const diskExists = fs.lstatSync(step.reportPath, { throwIfNoEntry: false })?.isFile()
+    const outputText = res.finalText.trim()
+    if (!diskExists && !outputText) {
+      return {
+        phase: 'failed',
+        executionMode: 'headless',
+        launchSurface: 'headless',
+        liveState: 'done',
+        liveActivity: undefined,
+        completedAt: Date.now(),
+        error: (res.stderrTail.trim() || `${step.agent} self-fix returned an empty summary`).slice(0, 600)
+      }
+    }
+    if (outputText) {
+      try { writeReportIfAbsent(step.reportPath, outputText + '\n') }
+      catch (err) {
+        return { phase: 'failed', executionMode: 'headless', launchSurface: 'headless', completedAt: Date.now(), error: 'Failed to write fix summary: ' + String(err) }
+      }
+    }
+    const content = readTextPrefix(step.reportPath, MAX_REPORT_PARSE_BYTES) || outputText
+    const parsedFix = parseFixSummaryMarkdown(content)
+    return {
+      phase: parsedFix.status === 'blocked' ? 'failed' : 'fixed',
+      executionMode: 'headless',
+      launchSurface: 'headless',
+      liveState: 'done',
+      liveActivity: undefined,
+      completedAt: Date.now(),
+      ...(res.threadId ? { threadId: res.threadId } : {}),
+      ...(parsedFix.filesChanged !== undefined ? { filesChanged: parsedFix.filesChanged } : {}),
+      ...(parsedFix.testsPassed !== undefined ? { testsPassed: parsedFix.testsPassed } : {}),
+      ...(parsedFix.status === 'blocked' ? { error: `Fixer (${step.agent}) reported unresolved blockers` } : {})
+    }
+  }
+
   const devin = step.agent === 'devin'
   const args = devin
-    ? ['-p', '--permission-mode', 'auto']
+    ? ['-p', '--permission-mode', 'accept-edits']
     : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', step.agent]
   if (settings.model) args.push('--model', settings.model)
   if (settings.effort) args.push('--effort', settings.effort)
@@ -2482,6 +2898,7 @@ async function dispatchFixHandoff(
     const receipt = parseLaunchReceipt(stdout || stderr)
     if (receipt.status === 'accepted') {
       return {
+        executionMode: 'orcaTab',
         ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
         ...(receipt.launchSurface ? { launchSurface: receipt.launchSurface } : {}),
         ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
@@ -2490,6 +2907,7 @@ async function dispatchFixHandoff(
     }
     return {
       phase: 'failed',
+      executionMode: 'orcaTab',
       completedAt: Date.now(),
       ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
       ...(receipt.launchSurface ? { launchSurface: receipt.launchSurface } : {}),
@@ -2527,6 +2945,8 @@ async function launchQueuedFixStep(
   catalog: CrCatalog,
   uiLocale: SupportedUiLocale,
   invoke: Execute,
+  hasCustomExecute: boolean,
+  runHeadless?: HeadlessRunner,
   notify?: (run: Run) => void
 ): Promise<Run> {
   const fix = current.fixHandoff!
@@ -2537,11 +2957,11 @@ async function launchQueuedFixStep(
     .filter(s => s.phase === 'fixed')
     .map(s => ({ agent: s.agent, reportPath: s.reportPath }))
   const specPath = path.join(current.reportDir, `spec-fix-${step.agent}.md`)
-  fs.writeFileSync(
-    specPath,
-    buildFixHandoffSpecMarkdown(step.agent, current, fix.reReviewers, step.reportPath, uiLocale, priorFixReports),
-    { flag: 'wx', mode: 0o600 }
-  )
+  const specMarkdown = buildFixHandoffSpecMarkdown(step.agent, current, fix.reReviewers, step.reportPath, uiLocale, priorFixReports)
+  fs.writeFileSync(specPath, specMarkdown, { flag: 'wx', mode: 0o600 })
+
+  // Capture a non-invasive git tree snapshot before this fixer edits files so we can save fix-<agent>.patch afterwards.
+  recordPreFixTreeSnapshot(current, step.agent)
 
   step.phase = 'fixing'
   step.startedAt = step.startedAt ?? Date.now()
@@ -2557,12 +2977,27 @@ async function launchQueuedFixStep(
   notify?.(structuredClone(current))
 
   const settings = launchSettings(step.agent, config, catalog)
-  const patch = await dispatchFixHandoff(current, step, specPath, settings, invoke)
+  const patch = await dispatchFixHandoff(current, step, specPath, specMarkdown, settings, invoke, {
+    hasCustomExecute,
+    runHeadless,
+    onLiveUpdate: (livePatch) => {
+      Object.assign(step, livePatch)
+      if (livePatch.liveState) fix.liveState = livePatch.liveState
+      if (livePatch.liveUpdatedAt) fix.liveUpdatedAt = livePatch.liveUpdatedAt
+      try {
+        saveRun(current)
+        notify?.(structuredClone(current))
+      } catch { /* ignore transient save contention */ }
+    }
+  })
   const reloaded = getRunStatus(current.clientRequestId) ?? current
   if (reloaded.fixHandoff && reloaded.fixHandoff.phase !== 'stopped') {
     const reloadedStep = reloaded.fixHandoff.queue?.[stepIdx]
     if (reloadedStep && reloadedStep.phase !== 'stopped') {
       Object.assign(reloadedStep, patch)
+      if (patch.phase === 'fixed') {
+        capturePostFixPatch(reloaded, reloadedStep)
+      }
     }
     if (patch.launchRef) reloaded.fixHandoff.launchRef = patch.launchRef
     if (patch.dispatchId) reloaded.fixHandoff.dispatchId = patch.dispatchId
@@ -2594,7 +3029,9 @@ export async function advanceAutoFixLoop(options: {
   catalog: CrCatalog
   uiLocale?: SupportedUiLocale
   execute?: Execute
+  runHeadless?: HeadlessRunner
   notify?: (run: Run) => void
+  onSettled?: (run: Run) => void
   now?: Date
   uuid?: () => string
 }): Promise<Run | null> {
@@ -2602,6 +3039,7 @@ export async function advanceAutoFixLoop(options: {
   if (!run || !run.allowDirectFixAndReReview || run.clientRequestId.startsWith('external-')) return run
   const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
   const invoke = options.execute ?? execute
+  const hasCustomExecute = Boolean(options.execute)
   const current = (await finalizeRunLifecycle({ run, uiLocale, execute: invoke, notify: options.notify })) ?? getRunStatus(run.clientRequestId)
   if (!current || current.stopRequestedAt) return current
 
@@ -2633,8 +3071,8 @@ export async function advanceAutoFixLoop(options: {
       startedAt: nowMs,
       reportPath: queue[0].reportPath
     }
-    const afterStep0 = await launchQueuedFixStep(current, 0, config, catalog, uiLocale, invoke, options.notify)
-    // If Devin completed step 0 synchronously, advance immediately to next queued fixer or Round R+1!
+    const afterStep0 = await launchQueuedFixStep(current, 0, config, catalog, uiLocale, invoke, hasCustomExecute, options.runHeadless, options.notify)
+    // If step 0 completed synchronously (headless or Devin), advance immediately to next queued fixer or Round R+1!
     if (afterStep0.fixHandoff?.phase === 'fixApplied' ||
         (afterStep0.fixHandoff?.phase === 'fixing' && !afterStep0.fixHandoff.queue?.some(s => s.phase === 'fixing') && afterStep0.fixHandoff.queue?.some(s => s.phase === 'queued'))) {
       return advanceAutoFixLoop({ ...options, run: afterStep0 })
@@ -2654,7 +3092,7 @@ export async function advanceAutoFixLoop(options: {
         if ((err as NodeJS.ErrnoException).code === 'EEXIST') return current
         throw err
       }
-      const afterNext = await launchQueuedFixStep(current, nextIdx, config, catalog, uiLocale, invoke, options.notify)
+      const afterNext = await launchQueuedFixStep(current, nextIdx, config, catalog, uiLocale, invoke, hasCustomExecute, options.runHeadless, options.notify)
       if (afterNext.fixHandoff?.phase === 'fixApplied' ||
           (afterNext.fixHandoff?.phase === 'fixing' && !afterNext.fixHandoff.queue?.some(s => s.phase === 'fixing') && afterNext.fixHandoff.queue?.some(s => s.phase === 'queued'))) {
         return advanceAutoFixLoop({ ...options, run: afterNext })
@@ -2704,7 +3142,8 @@ export async function advanceAutoFixLoop(options: {
           maxRounds: current.maxRounds,
           allowPassAtMaxRoundsWithoutMediumOrHigh: current.allowPassAtMaxRoundsWithoutMediumOrHigh,
           allowDirectFixAndReReview: true,
-          autoCloseCompletedSessions: current.autoCloseCompletedSessions ?? config.reviewPolicy.autoCloseCompletedSessions
+          autoCloseCompletedSessions: current.autoCloseCompletedSessions ?? config.reviewPolicy.autoCloseCompletedSessions,
+          executionMode: current.executionMode ?? config.reviewPolicy.executionMode
         }
       },
       catalog,
@@ -2723,8 +3162,10 @@ export async function advanceAutoFixLoop(options: {
         originReviewers: [...originReviewers],
         nextRound: current.round + 1
       },
-      execute: invoke,
+      ...(options.execute ? { execute: options.execute } : {}),
+      ...(options.runHeadless ? { runHeadless: options.runHeadless } : {}),
       notify: options.notify,
+      onSettled: options.onSettled,
       now: options.now,
       uuid: options.uuid
     })
@@ -2745,17 +3186,221 @@ export async function advanceAutoFixLoop(options: {
   return current
 }
 
-async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, invoke: Execute) {
+async function dispatch(
+  item: AgentResult,
+  run: Run,
+  settings: LaunchSettings,
+  invoke: Execute,
+  options: {
+    hasCustomExecute: boolean
+    runHeadless?: HeadlessRunner
+    uiLocale: SupportedUiLocale
+    onLiveUpdate?: (patch: Partial<AgentResult>) => void
+  }
+) {
   const spec = path.join(run.reportDir, 'spec-' + item.agent + '.md')
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const isSingleDirectFix = Boolean(run.allowDirectFixAndReReview && originLineup.length === 1 && !run.fixedBy)
+  const wantsHeadless = run.executionMode !== 'orcaTab' && (Boolean(options.runHeadless) || !options.hasCustomExecute)
+  const headlessBin = wantsHeadless ? resolveHeadlessCliBin(item.agent) : null
+
+  if (headlessBin || options.runHeadless) {
+    const runner = options.runHeadless ?? runHeadlessSubprocess
+    const bin = headlessBin ?? item.agent
+    const specMarkdown = fs.readFileSync(spec, 'utf8')
+    const lastMsgFile = item.agent === 'codex' ? path.join(run.reportDir, `.codex-last-${item.agent}.txt`) : undefined
+    const cmd = buildHeadlessCommand({
+      agent: item.agent,
+      bin,
+      mode: isSingleDirectFix ? 'fix' : 'audit',
+      cwd: run.workspacePath,
+      specPath: spec,
+      specMarkdown,
+      settings,
+      lastMessageFile: lastMsgFile
+    })
+    const controller = new AbortController()
+    let markSettled!: () => void
+    const settled = new Promise<void>(ok => { markSettled = ok })
+    const key = headlessKey(run.runId, item.agent, 'audit')
+    activeHeadlessRuns.set(key, { controller, settled })
+
+    options.onLiveUpdate?.({
+      status: 'accepted',
+      stage: 'promptDelivered',
+      executionMode: 'headless',
+      launchSurface: 'headless',
+      liveState: 'working',
+      liveActivity: isSingleDirectFix ? 'Auditing & fixing…' : 'Auditing in read-only sandbox…',
+      liveUpdatedAt: Date.now()
+    })
+
+    let res: Awaited<ReturnType<HeadlessRunner>>
+    try {
+      res = await runner({
+        command: cmd,
+        cwd: run.workspacePath,
+        signal: controller.signal,
+        timeoutMs: item.agent === 'devin' ? 1800000 : 1500000,
+        onProgress: (u) => {
+          options.onLiveUpdate?.({
+            status: 'accepted',
+            stage: 'promptDelivered',
+            executionMode: 'headless',
+            launchSurface: 'headless',
+            liveState: 'working',
+            ...(u.activity ? { liveActivity: u.activity } : {}),
+            ...(u.threadId ? { threadId: u.threadId } : {}),
+            ...(u.tokensUsed !== undefined ? { tokensUsed: u.tokensUsed } : {}),
+            streamEventCount: u.eventCount,
+            liveUpdatedAt: Date.now()
+          })
+        }
+      })
+    } finally {
+      activeHeadlessRuns.delete(key)
+      markSettled()
+      if (lastMsgFile) {
+        try { fs.unlinkSync(lastMsgFile) } catch { /* ignore */ }
+      }
+    }
+
+    const evidence = path.join(run.reportDir, 'receipt-' + item.agent + '.json')
+    try {
+      fs.writeFileSync(
+        evidence,
+        JSON.stringify({
+          mode: 'headless',
+          bin: cmd.bin,
+          args: cmd.args,
+          cwd: run.workspacePath,
+          exitCode: res.exitCode,
+          signal: res.signal,
+          aborted: res.aborted,
+          timedOut: res.timedOut,
+          threadId: res.threadId,
+          tokensUsed: res.tokensUsed,
+          eventCount: res.eventCount,
+          stderr: res.stderrTail.slice(-4000),
+          error: res.authError || res.apiError || res.spawnError
+        }),
+        { flag: 'wx', mode: 0o600 }
+      )
+    } catch { /* ignore */ }
+
+    if (res.aborted) {
+      if (res.partialText.trim()) {
+        try {
+          const partialReport = formatAbortedPartialReport(item.agent, run.round, res.partialText, options.uiLocale)
+          writeReportIfAbsent(item.reportPath, partialReport)
+          const stat = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
+          return {
+            status: 'accepted' as const,
+            stage: 'reportReady' as const,
+            executionMode: 'headless' as const,
+            launchSurface: 'headless' as const,
+            liveState: 'done' as const,
+            liveActivity: undefined,
+            exitCode: res.exitCode ?? undefined,
+            completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
+            reportMtimeMs: stat ? Math.floor(stat.mtimeMs) : undefined,
+            reportSize: stat?.size,
+            findings: parseReviewReportSummary(partialReport),
+            ...(res.threadId ? { threadId: res.threadId } : {}),
+            ...(res.tokensUsed !== undefined ? { tokensUsed: res.tokensUsed } : {}),
+            streamEventCount: res.eventCount
+          }
+        } catch { /* fall through to cancelled */ }
+      }
+      return {
+        status: 'cancelled' as const,
+        stage: 'cliExited' as const,
+        executionMode: 'headless' as const,
+        launchSurface: 'headless' as const,
+        liveState: 'done' as const,
+        liveActivity: undefined,
+        exitCode: res.exitCode ?? undefined,
+        completedAt: Date.now(),
+        error: 'Stopped by user'
+      }
+    }
+
+    if (res.authError || res.apiError || res.spawnError || res.timedOut) {
+      return {
+        status: 'failed' as const,
+        stage: 'cliExited' as const,
+        executionMode: 'headless' as const,
+        launchSurface: 'headless' as const,
+        liveState: 'done' as const,
+        liveActivity: undefined,
+        exitCode: res.exitCode ?? undefined,
+        completedAt: Date.now(),
+        ...(res.threadId ? { threadId: res.threadId } : {}),
+        error: res.authError || res.apiError || res.spawnError || 'Headless review timed out',
+        recovery: evidence
+      }
+    }
+
+    const diskExists = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })?.isFile()
+    const outputText = res.finalText.trim()
+    if (!diskExists && !outputText) {
+      return {
+        status: 'failed' as const,
+        stage: 'cliExited' as const,
+        executionMode: 'headless' as const,
+        launchSurface: 'headless' as const,
+        liveState: 'done' as const,
+        liveActivity: undefined,
+        exitCode: res.exitCode ?? undefined,
+        completedAt: Date.now(),
+        error: (res.stderrTail.trim() || `${item.agent} returned an empty review report`).slice(0, 1000),
+        recovery: evidence
+      }
+    }
+
+    if (outputText) {
+      try { writeReportIfAbsent(item.reportPath, outputText + '\n') }
+      catch (err) {
+        return {
+          status: 'failed' as const,
+          stage: 'cliExited' as const,
+          executionMode: 'headless' as const,
+          launchSurface: 'headless' as const,
+          liveState: 'done' as const,
+          liveActivity: undefined,
+          exitCode: res.exitCode ?? 0,
+          error: 'Failed to write report: ' + String(err),
+          recovery: evidence
+        }
+      }
+    }
+    const stat = fs.lstatSync(item.reportPath, { throwIfNoEntry: false })
+    const savedContent = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) || outputText
+    return {
+      status: 'accepted' as const,
+      stage: 'reportReady' as const,
+      executionMode: 'headless' as const,
+      launchSurface: 'headless' as const,
+      liveState: 'done' as const,
+      liveActivity: undefined,
+      exitCode: res.exitCode ?? 0,
+      completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
+      reportMtimeMs: stat ? Math.floor(stat.mtimeMs) : undefined,
+      reportSize: stat?.size,
+      findings: parseReviewReportSummary(savedContent),
+      ...(res.threadId ? { threadId: res.threadId } : {}),
+      ...(res.tokensUsed !== undefined ? { tokensUsed: res.tokensUsed } : {}),
+      streamEventCount: res.eventCount
+    }
+  }
+
   const devin = item.agent === 'devin'
-  const args = devin ? ['-p', '--permission-mode', 'auto'] : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', item.agent]
+  const args = devin ? ['-p', '--permission-mode', isSingleDirectFix ? 'accept-edits' : 'auto'] : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', item.agent]
   if (settings.model) args.push('--model', settings.model)
   if (settings.effort) args.push('--effort', settings.effort)
   if (!devin && run.autoCloseCompletedSessions !== false) args.push('--surface', 'terminal')
   const roundTag = run.round > 1 ? ` R${run.round}` : ''
   const promptTitle = `[CR${roundTag}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
-  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
-  const isSingleDirectFix = Boolean(run.allowDirectFixAndReReview && originLineup.length === 1 && !run.fixedBy)
   const promptBody = isSingleDirectFix
     ? `${promptTitle} — Read and execute the code review & direct-fix spec file at ${spec}`
     : run.fixedBy
@@ -2786,7 +3431,7 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
       error: devin && /not logged in|unauthenticated|authentication required/i.test(stdout + stderr) ? 'Run `devin auth login` in your terminal' : (stderr || failure.message).slice(0, 1000),
       recovery: receipt.recovery || evidence } as Partial<AgentResult>
   }
-  if (!devin) return { ...receipt, exitCode: 0 }
+  if (!devin) return { ...receipt, executionMode: 'orcaTab' as const, exitCode: 0 }
   if (!stdout.trim()) return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Devin returned an empty report' }
   try { fs.writeFileSync(item.reportPath, stdout, { flag: 'wx', mode: 0o600 }) }
   catch (err) { return { status: 'failed' as const, stage: 'cliExited' as const, exitCode: 0, error: 'Failed to write report: ' + String(err), recovery: evidence } }
@@ -2794,6 +3439,7 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   return {
     status: 'accepted' as const,
     stage: 'reportReady' as const,
+    executionMode: 'headless' as const,
     launchSurface: 'cli' as const,
     exitCode: 0,
     completedAt: stat ? Math.floor(stat.mtimeMs) : Date.now(),
@@ -2909,14 +3555,32 @@ export function runMultiAgentReview(options: StartOptions): Run {
           item.stage = 'submitting'
           item.recovery = path.join(dir, 'receipt-' + item.agent + '.json')
           save()
-          Object.assign(item, await dispatch(item, run, item.effective, options.execute || execute))
+          const patch = await dispatch(item, run, item.effective, options.execute || execute, {
+            hasCustomExecute: Boolean(options.execute),
+            runHeadless: options.runHeadless,
+            uiLocale,
+            onLiveUpdate: (livePatch) => {
+              Object.assign(item, livePatch)
+              try { save() } catch { /* ignore transient save contention */ }
+            }
+          })
+          Object.assign(item, patch)
+          if (item.stage === 'reportReady') {
+            recomputeRunDedupedFindings(run)
+          }
         }
       } catch (err) {
         item.error = String(err)
         item.status = 'unknown'
       } finally {
         run.dispatchSettled = --remaining === 0
-        try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+        if (run.dispatchSettled) recomputeRunDedupedFindings(run)
+        if (fs.existsSync(run.reportDir)) {
+          try { save() } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+          if (run.dispatchSettled) {
+            try { options.onSettled?.(structuredClone(run)) } catch { /* ignore */ }
+          }
+        }
       }
     })
   }

@@ -954,6 +954,11 @@
         font-variant-numeric: tabular-nums;
       }
 
+      .run-agent-model.is-live-activity {
+        color: var(--fg);
+        opacity: 0.78;
+      }
+
       .run-agent-status {
         display: inline-flex;
         align-items: center;
@@ -1077,6 +1082,151 @@
         color: var(--status-ok);
         white-space: nowrap;
         flex-shrink: 0;
+      }
+
+      .run-findings-box {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding-top: 6px;
+        border-top: 1px solid var(--hairline-subtle);
+      }
+
+      .run-findings-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .run-findings-label {
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--muted-fg);
+      }
+
+      .run-findings-toggle {
+        border: 0;
+        background: transparent;
+        color: var(--primary);
+        font-size: 10.5px;
+        font-weight: 500;
+        cursor: pointer;
+        padding: 1px 4px;
+        border-radius: 5px;
+      }
+
+      .run-finding-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        padding: 4px 6px;
+        border-radius: 6px;
+        background: var(--surface-control);
+        min-width: 0;
+      }
+
+      .run-finding-body {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      .run-finding-title {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--fg);
+        overflow-wrap: anywhere;
+      }
+
+      .run-finding-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .run-finding-file-btn {
+        border: 1px solid var(--hairline);
+        background: var(--card);
+        color: var(--primary);
+        font-family: var(--font-mono);
+        font-size: 9.5px;
+        line-height: 1.25;
+        padding: 1px 5px;
+        border-radius: 5px;
+        cursor: pointer;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 140ms var(--ease-out),
+          border-color 140ms var(--ease-out);
+      }
+
+      .run-finding-file-btn:active {
+        transform: scale(0.96);
+      }
+
+      .run-finding-consensus {
+        font-size: 9.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        padding: 1px 4px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+
+      .run-undo-patch-btn {
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-size: 10px;
+        font-weight: 500;
+        padding: 1px 6px;
+        border-radius: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 140ms var(--ease-out),
+          border-color 140ms var(--ease-out);
+      }
+
+      .run-undo-patch-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .run-undo-patch-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .run-reverted-tag {
+        font-size: 10px;
+        color: var(--muted-fg);
+        white-space: nowrap;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .run-finding-file-btn:hover {
+          background: var(--accent-soft);
+          border-color: var(--accent-border);
+        }
+        .run-undo-patch-btn:hover:not(:disabled) {
+          background: var(--surface-control-hover);
+          border-color: var(--hairline-strong);
+        }
+        .run-findings-toggle:hover {
+          background: var(--accent-soft);
+        }
       }
 
       .run-report-dir {
@@ -2346,8 +2496,25 @@
             copySummary: 'Summary',
             toastSummaryCopied: 'Summary document path copied',
             sessionsClosedTag: '{n} closed',
+            headlessMode: 'Headless background review (0 tabs)',
+            headlessModeOn: 'Read-only sandbox subprocesses (0 tabs), deduped findings & summary docs',
+            headlessModeOff: 'Managed Orca tabs; auto-close when settled & save summary docs',
+            toastHeadlessOn: 'Headless background mode enabled (0 tabs)',
+            toastHeadlessOff: 'Switched to managed Orca tabs (auto-close on completion)',
+            headlessZeroTabs: '0 tabs',
+            findingsTitle: 'Deduplicated findings ({n})',
+            findingsShowAll: 'Show all ({n})',
+            findingsCollapse: 'Collapse',
+            openFileTip: 'Open in Orca editor',
+            toastOpenFileFailed: 'Could not open file: {err}',
+            undoPatch: 'Undo',
+            undoPatchTip: 'Reverse this fixer patch cleanly',
+            patchReverted: 'Reverted',
+            toastPatchReverted: 'Reverted patch from {name}',
+            toastPatchRevertFailed: 'Undo failed: {err}',
             stFixing: 'Fixing',
             stFixApplied: 'Handing back',
+            stFixed: 'Fixed',
             crossReviewBadge: 'Cross-review',
             crossReviewTip: 'Cross-reviewing fixes applied by {fixer}'
           },
@@ -2423,8 +2590,25 @@
             copySummary: '纪要',
             toastSummaryCopied: '已复制审阅纪要路径',
             sessionsClosedTag: '已关 {n} 对话',
+            headlessMode: '无头后台评审（0 标签页）',
+            headlessModeOn: '只读沙箱子进程并行运行（0 标签页），去重缺陷并存档纪要',
+            headlessModeOff: '使用 Orca 托管标签页，审阅完成后自动关闭并存档纪要',
+            toastHeadlessOn: '已开启无头后台评审（0 标签页）',
+            toastHeadlessOff: '已切回 Orca 托管标签页（审阅完成后自动关闭）',
+            headlessZeroTabs: '0 标签',
+            findingsTitle: '去重缺陷（{n}）',
+            findingsShowAll: '展开全部（{n}）',
+            findingsCollapse: '收起',
+            openFileTip: '在 Orca 编辑器中打开',
+            toastOpenFileFailed: '无法打开文件：{err}',
+            undoPatch: '撤销',
+            undoPatchTip: '撤销该代理本次自修补丁',
+            patchReverted: '已撤销',
+            toastPatchReverted: '已撤销 {name} 的自修改动',
+            toastPatchRevertFailed: '撤销补丁失败：{err}',
             stFixing: '修复中',
             stFixApplied: '交回复审中',
+            stFixed: '已修复',
             crossReviewBadge: '交叉复审',
             crossReviewTip: '交叉复核 {fixer} 的修复改动'
           },
@@ -2500,8 +2684,25 @@
             copySummary: '紀要',
             toastSummaryCopied: '已複製審閱紀要路徑',
             sessionsClosedTag: '已關 {n} 對話',
+            headlessMode: '無頭背景評審（0 分頁）',
+            headlessModeOn: '唯讀沙箱子程序並行執行（0 分頁），去重缺陷並存檔紀要',
+            headlessModeOff: '使用 Orca 託管分頁，審閱完成後自動關閉並存檔紀要',
+            toastHeadlessOn: '已開啟無頭背景評審（0 分頁）',
+            toastHeadlessOff: '已切回 Orca 託管分頁（審閱完成後自動關閉）',
+            headlessZeroTabs: '0 分頁',
+            findingsTitle: '去重缺陷（{n}）',
+            findingsShowAll: '展開全部（{n}）',
+            findingsCollapse: '收起',
+            openFileTip: '在 Orca 編輯器中開啟',
+            toastOpenFileFailed: '無法開啟檔案：{err}',
+            undoPatch: '復原',
+            undoPatchTip: '復原該代理本次自修補丁',
+            patchReverted: '已復原',
+            toastPatchReverted: '已復原 {name} 的自修改動',
+            toastPatchRevertFailed: '復原補丁失敗：{err}',
             stFixing: '修復中',
             stFixApplied: '交回複審中',
+            stFixed: '已修復',
             crossReviewBadge: '交叉複審',
             crossReviewTip: '交叉複核 {fixer} 的修復改動'
           },
@@ -2577,8 +2778,25 @@
             copySummary: '要約',
             toastSummaryCopied: '要約ドキュメントのパスをコピーしました',
             sessionsClosedTag: '{n}件終了',
+            headlessMode: 'ヘッドレス実行（タブ0件）',
+            headlessModeOn: '読み取り専用サンドボックスで並列実行・重複統合・要約保存',
+            headlessModeOff: 'Orca管理タブで実行し完了後に自動クローズ・要約保存',
+            toastHeadlessOn: 'ヘッドレス実行を有効化しました（タブ0件）',
+            toastHeadlessOff: 'Orca管理タブ実行に切り替えました',
+            headlessZeroTabs: '0タブ',
+            findingsTitle: '重複統合済み指摘（{n}）',
+            findingsShowAll: 'すべて表示（{n}）',
+            findingsCollapse: '折りたたむ',
+            openFileTip: 'Orcaエディタで開く',
+            toastOpenFileFailed: 'ファイルを開けません: {err}',
+            undoPatch: '元に戻す',
+            undoPatchTip: 'この修正パッチを取り消す',
+            patchReverted: '取消済',
+            toastPatchReverted: '{name} の修正パッチを取り消しました',
+            toastPatchRevertFailed: 'パッチ取消失敗: {err}',
             stFixing: '修正中',
             stFixApplied: '返却中',
+            stFixed: '修正済み',
             crossReviewBadge: '相互再レビュー',
             crossReviewTip: '{fixer} の修正内容を相互検証'
           },
@@ -2654,8 +2872,25 @@
             copySummary: '요약',
             toastSummaryCopied: '요약 문서 경로가 복사되었습니다',
             sessionsClosedTag: '{n}개 닫힘',
+            headlessMode: '헤드리스 백그라운드 리뷰 (탭 0개)',
+            headlessModeOn: '읽기 전용 샌드박스 병렬 실행(탭 0개), 중복 병합 및 요약 저장',
+            headlessModeOff: 'Orca 관리 탭으로 실행 후 자동 닫기 및 요약 저장',
+            toastHeadlessOn: '헤드리스 백그라운드 모드가 켜졌습니다 (탭 0개)',
+            toastHeadlessOff: 'Orca 관리 탭 모드로 전환했습니다',
+            headlessZeroTabs: '0탭',
+            findingsTitle: '중복 병합 이슈 ({n})',
+            findingsShowAll: '모두 보기 ({n})',
+            findingsCollapse: '접기',
+            openFileTip: 'Orca 편집기에서 열기',
+            toastOpenFileFailed: '파일을 열 수 없음: {err}',
+            undoPatch: '되돌리기',
+            undoPatchTip: '이 수정 패치 되돌리기',
+            patchReverted: '되돌림',
+            toastPatchReverted: '{name} 수정 패치를 되돌렸습니다',
+            toastPatchRevertFailed: '패치 되돌리기 실패: {err}',
             stFixing: '수정 중',
             stFixApplied: '전달 중',
+            stFixed: '수정됨',
             crossReviewBadge: '교차 재리뷰',
             crossReviewTip: '{fixer}의 수정 내역을 교차 검증'
           },
@@ -2731,8 +2966,25 @@
             copySummary: 'Resumen',
             toastSummaryCopied: 'Ruta del resumen copiada',
             sessionsClosedTag: '{n} cerr.',
+            headlessMode: 'Revisión headless en segundo plano (0 pestañas)',
+            headlessModeOn: 'Subprocesos en sandbox solo lectura (0 pestañas), hallazgos deduplicados y resumen',
+            headlessModeOff: 'Pestañas gestionadas de Orca; cierre automático y resumen al terminar',
+            toastHeadlessOn: 'Modo headless activado (0 pestañas)',
+            toastHeadlessOff: 'Cambiado a pestañas gestionadas de Orca',
+            headlessZeroTabs: '0 pest.',
+            findingsTitle: 'Hallazgos deduplicados ({n})',
+            findingsShowAll: 'Ver todos ({n})',
+            findingsCollapse: 'Ocultar',
+            openFileTip: 'Abrir en editor Orca',
+            toastOpenFileFailed: 'No se pudo abrir: {err}',
+            undoPatch: 'Deshacer',
+            undoPatchTip: 'Revertir el parche de este agente',
+            patchReverted: 'Revertido',
+            toastPatchReverted: 'Parche de {name} revertido',
+            toastPatchRevertFailed: 'Error al revertir: {err}',
             stFixing: 'Corrigiendo',
             stFixApplied: 'Devolviendo',
+            stFixed: 'Corregido',
             crossReviewBadge: 'Revisión cruzada',
             crossReviewTip: 'Verificando correcciones de {fixer}'
           },
@@ -2808,8 +3060,25 @@
             copySummary: 'Résumé',
             toastSummaryCopied: 'Chemin du résumé copié',
             sessionsClosedTag: '{n} fermés',
+            headlessMode: 'Revue headless en arrière-plan (0 onglet)',
+            headlessModeOn: 'Sous-processus lecture seule (0 onglet), dédoublonnage et synthèse',
+            headlessModeOff: 'Onglets Orca gérés ; fermeture auto et synthèse en fin de revue',
+            toastHeadlessOn: 'Mode headless activé (0 onglet)',
+            toastHeadlessOff: 'Basculé vers les onglets Orca gérés',
+            headlessZeroTabs: '0 onglet',
+            findingsTitle: 'Points dédoublonnés ({n})',
+            findingsShowAll: 'Tout afficher ({n})',
+            findingsCollapse: 'Réduire',
+            openFileTip: 'Ouvrir dans l’éditeur Orca',
+            toastOpenFileFailed: 'Ouverture impossible : {err}',
+            undoPatch: 'Annuler',
+            undoPatchTip: 'Annuler le patch de cet agent',
+            patchReverted: 'Annulé',
+            toastPatchReverted: 'Patch de {name} annulé',
+            toastPatchRevertFailed: 'Échec de l’annulation : {err}',
             stFixing: 'Correction',
             stFixApplied: 'Renvoi',
+            stFixed: 'Corrigé',
             crossReviewBadge: 'Revue croisée',
             crossReviewTip: 'Vérification des corrections de {fixer}'
           },
@@ -2885,8 +3154,25 @@
             copySummary: 'Resumo',
             toastSummaryCopied: 'Caminho do resumo copiado',
             sessionsClosedTag: '{n} fech.',
+            headlessMode: 'Revisão headless em segundo plano (0 abas)',
+            headlessModeOn: 'Subprocessos somente leitura (0 abas), deduplicação e resumo',
+            headlessModeOff: 'Abas gerenciadas do Orca; fechamento automático e resumo ao concluir',
+            toastHeadlessOn: 'Modo headless ativado (0 abas)',
+            toastHeadlessOff: 'Alternado para abas gerenciadas do Orca',
+            headlessZeroTabs: '0 abas',
+            findingsTitle: 'Achados deduplicados ({n})',
+            findingsShowAll: 'Mostrar todos ({n})',
+            findingsCollapse: 'Recolher',
+            openFileTip: 'Abrir no editor Orca',
+            toastOpenFileFailed: 'Não foi possível abrir: {err}',
+            undoPatch: 'Desfazer',
+            undoPatchTip: 'Reverter o patch deste agente',
+            patchReverted: 'Revertido',
+            toastPatchReverted: 'Patch de {name} revertido',
+            toastPatchRevertFailed: 'Falha ao reverter: {err}',
             stFixing: 'Corrigindo',
             stFixApplied: 'Devolvendo',
+            stFixed: 'Corrigido',
             crossReviewBadge: 'Revisão cruzada',
             crossReviewTip: 'Verificando correções de {fixer}'
           },
@@ -2962,8 +3248,25 @@
             copySummary: 'Сводка',
             toastSummaryCopied: 'Путь к сводке скопирован',
             sessionsClosedTag: 'закр. {n}',
+            headlessMode: 'Фоновый headless-режим (0 вкладок)',
+            headlessModeOn: 'Подпроцессы в песочнице только чтения (0 вкладок), дедупликация и сводка',
+            headlessModeOff: 'Управляемые вкладки Orca с автозакрытием и сохранением сводки',
+            toastHeadlessOn: 'Фоновый headless-режим включён (0 вкладок)',
+            toastHeadlessOff: 'Переключено на управляемые вкладки Orca',
+            headlessZeroTabs: '0 вкл.',
+            findingsTitle: 'Объединённые находки ({n})',
+            findingsShowAll: 'Показать все ({n})',
+            findingsCollapse: 'Свернуть',
+            openFileTip: 'Открыть в редакторе Orca',
+            toastOpenFileFailed: 'Не удалось открыть файл: {err}',
+            undoPatch: 'Откатить',
+            undoPatchTip: 'Откатить патч этого агента',
+            patchReverted: 'Откачено',
+            toastPatchReverted: 'Патч от {name} откачен',
+            toastPatchRevertFailed: 'Ошибка отката: {err}',
             stFixing: 'Правка',
             stFixApplied: 'Передача',
+            stFixed: 'Исправлено',
             crossReviewBadge: 'Кросс-ревью',
             crossReviewTip: 'Проверка исправлений от {fixer}'
           },
@@ -3039,8 +3342,25 @@
             copySummary: 'Özet',
             toastSummaryCopied: 'Özet belge yolu kopyalandı',
             sessionsClosedTag: '{n} kapandı',
+            headlessMode: 'Arka planda headless inceleme (0 sekme)',
+            headlessModeOn: 'Salt okunur korumalı alt süreçler (0 sekme), tekilleştirme ve özet kaydı',
+            headlessModeOff: 'Yönetilen Orca sekmeleri; bitince otomatik kapatma ve özet kaydı',
+            toastHeadlessOn: 'Headless arka plan modu açıldı (0 sekme)',
+            toastHeadlessOff: 'Yönetilen Orca sekmelerine geçildi',
+            headlessZeroTabs: '0 sekme',
+            findingsTitle: 'Tekilleştirilmiş bulgular ({n})',
+            findingsShowAll: 'Tümünü göster ({n})',
+            findingsCollapse: 'Daralt',
+            openFileTip: 'Orca düzenleyicide aç',
+            toastOpenFileFailed: 'Dosya açılamadı: {err}',
+            undoPatch: 'Geri al',
+            undoPatchTip: 'Bu düzeltme yamasını geri al',
+            patchReverted: 'Geri alındı',
+            toastPatchReverted: '{name} yaması geri alındı',
+            toastPatchRevertFailed: 'Geri alma başarısız: {err}',
             stFixing: 'Düzeltiyor',
             stFixApplied: 'Devrediliyor',
+            stFixed: 'Düzeltildi',
             crossReviewBadge: 'Çapraz inceleme',
             crossReviewTip: '{fixer} tarafından yapılan düzeltmeler doğrulanıyor'
           },
@@ -3116,8 +3436,25 @@
             copySummary: 'Doku',
             toastSummaryCopied: 'Pfad zur Zusammenfassung kopiert',
             sessionsClosedTag: '{n} zu',
+            headlessMode: 'Headless-Hintergrundprüfung (0 Tabs)',
+            headlessModeOn: 'Schreibgeschützte Sandbox-Prozesse (0 Tabs), Deduplizierung & Doku',
+            headlessModeOff: 'Verwaltete Orca-Tabs; automatisches Schließen & Doku nach Abschluss',
+            toastHeadlessOn: 'Headless-Modus aktiviert (0 Tabs)',
+            toastHeadlessOff: 'Auf verwaltete Orca-Tabs umgestellt',
+            headlessZeroTabs: '0 Tabs',
+            findingsTitle: 'Deduplizierte Funde ({n})',
+            findingsShowAll: 'Alle anzeigen ({n})',
+            findingsCollapse: 'Einklappen',
+            openFileTip: 'Im Orca-Editor öffnen',
+            toastOpenFileFailed: 'Datei konnte nicht geöffnet werden: {err}',
+            undoPatch: 'Rückgängig',
+            undoPatchTip: 'Patch dieses Agenten rückgängig machen',
+            patchReverted: 'Zurückgesetzt',
+            toastPatchReverted: 'Patch von {name} rückgängig gemacht',
+            toastPatchRevertFailed: 'Rückgängig fehlgeschlagen: {err}',
             stFixing: 'Behebt',
             stFixApplied: 'Übergabe',
+            stFixed: 'Behoben',
             crossReviewBadge: 'Gegenprüfung',
             crossReviewTip: 'Prüft Korrekturen von {fixer}'
           }
@@ -3301,6 +3638,8 @@
           refreshing: false,
           launching: false,
           stopping: false,
+          findingsExpanded: false,
+          revertingAgent: null,
           reviewFocus: '',
           lastLaunch: null
         }
@@ -4300,6 +4639,9 @@
               var settings = x.effective && (x.effective.model || x.effective.effort) ? x.effective : (x.requested || {})
               var modelShort = settings.model ? String(settings.model).split('/').pop() : ''
               var modelLine = [modelShort, settings.effort ? formatEffortShort(settings.effort) : ''].filter(Boolean).join(' · ')
+              var showLiveActivity = Boolean(prog.isLive && x.liveActivity)
+              var subLine = showLiveActivity ? String(x.liveActivity) : modelLine
+              var subTitle = showLiveActivity ? (modelLine ? modelLine + ' — ' + x.liveActivity : x.liveActivity) : modelLine
               var barToneClass =
                 prog.tone === 'blocked' || prog.tone === 'err'
                   ? ' is-blocked'
@@ -4355,8 +4697,8 @@
                 '<span class="run-agent-name">' +
                 esc(AGENT_LABELS[x.agent] || x.agent) +
                 '</span>' +
-                (modelLine
-                  ? '<span class="run-agent-model" title="' + esc(modelLine) + '">' + esc(modelLine) + '</span>'
+                (subLine
+                  ? '<span class="run-agent-model' + (showLiveActivity ? ' is-live-activity' : '') + '" title="' + esc(subTitle) + '">' + esc(subLine) + '</span>'
                   : '') +
                 '</div>' +
                 '</div>' +
@@ -4418,8 +4760,10 @@
                     : step.phase === 'fixed'
                       ? ' is-pass'
                       : ''
-                var fxSubText =
-                  step.phase === 'queued'
+                var fxLive = Boolean(step.phase === 'fixing' && step.liveActivity)
+                var fxSubText = fxLive
+                  ? String(step.liveActivity)
+                  : step.phase === 'queued'
                     ? T('fixRowQueued')
                     : step.phase === 'fixed'
                       ? T('fixRowDone')
@@ -4440,7 +4784,24 @@
                 } else if (step.phase === 'stopped') {
                   fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
                 } else {
-                  fxStatusHtml = '<span class="run-stage-tag is-done">' + esc(fx.phase === 'fixApplied' ? T('stFixApplied') : T('stReport')) + '</span>'
+                  var patchActionHtml = ''
+                  if (step.revertedAt) {
+                    patchActionHtml = '<span class="run-reverted-tag">' + esc(T('patchReverted')) + '</span>'
+                  } else if (step.patchPath) {
+                    patchActionHtml =
+                      '<button type="button" class="run-undo-patch-btn" data-action="revert-fix-patch" data-agent="' +
+                      esc(step.agent) +
+                      '"' +
+                      (state.revertingAgent === step.agent ? ' disabled' : '') +
+                      ' title="' +
+                      esc(T('undoPatchTip')) +
+                      '">' +
+                      esc(T('undoPatch')) +
+                      '</button>'
+                  }
+                  fxStatusHtml =
+                    patchActionHtml +
+                    '<span class="run-stage-tag is-done">' + esc(fx.phase === 'fixApplied' ? T('stFixApplied') : T('stFixed')) + '</span>'
                 }
                 return (
                   '<div class="run-agent-row' +
@@ -4455,7 +4816,7 @@
                   '<span class="' + fxIconCls + '" aria-hidden="true">' + fxIcon.html + '</span>' +
                   '<div class="run-agent-meta">' +
                   '<span class="run-agent-name">' + esc(T('fixRowTitle', { fixer: fxFixerName })) + '</span>' +
-                  (fxSubText ? '<span class="run-agent-model" title="' + esc(fxSubText) + '">' + esc(fxSubText) + '</span>' : '') +
+                  (fxSubText ? '<span class="run-agent-model' + (fxLive ? ' is-live-activity' : '') + '" title="' + esc(fxSubText) + '">' + esc(fxSubText) + '</span>' : '') +
                   '</div>' +
                   '</div>' +
                   '<div class="run-agent-status">' + fxStatusHtml + '</div>' +
@@ -4468,6 +4829,61 @@
                 )
               })
               .join('')
+          }
+
+          var deduped = Array.isArray(lr.dedupedFindings) ? lr.dedupedFindings : []
+          var findingsHtml = ''
+          if (deduped.length > 0) {
+            var visibleFindings = state.findingsExpanded ? deduped : deduped.slice(0, 4)
+            var sepList = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+            var findingRowsHtml = visibleFindings
+              .map(function (item) {
+                var sevCls = item.severity === 'high' ? 'is-high' : item.severity === 'medium' ? 'is-med' : 'is-low'
+                var sevShort = item.severity === 'high' ? 'H' : item.severity === 'medium' ? 'M' : item.severity === 'low' ? 'L' : 'I'
+                var locLabel = item.file ? (item.line ? item.file + ':' + item.line : item.file) : ''
+                var fileBtnHtml = item.file
+                  ? '<button type="button" class="run-finding-file-btn" data-action="open-finding-file" data-file="' +
+                    esc(item.file) +
+                    '"' +
+                    (item.line ? ' data-line="' + esc(item.line) + '"' : '') +
+                    ' title="' +
+                    esc(T('openFileTip') + ' — ' + locLabel) +
+                    '">' +
+                    esc(locLabel) +
+                    '</button>'
+                  : ''
+                var srcs = Array.isArray(item.sources) ? item.sources : []
+                var srcNames = srcs.map(function (id) { return AGENT_LABELS[id] || id }).join(sepList)
+                var consensusHtml = srcs.length >= 2
+                  ? '<span class="run-finding-consensus" title="' + esc(srcNames) + '">' + esc(srcs.length + 'x') + '</span>'
+                  : ''
+                var metaHtml = fileBtnHtml || consensusHtml
+                  ? '<div class="run-finding-meta">' + fileBtnHtml + consensusHtml + '</div>'
+                  : ''
+                return (
+                  '<div class="run-finding-row" data-finding-id="' + esc(item.id) + '">' +
+                  '<span class="sev-pill ' + sevCls + '">' + esc(sevShort) + '</span>' +
+                  '<div class="run-finding-body">' +
+                  '<span class="run-finding-title">' + esc(item.title) + '</span>' +
+                  metaHtml +
+                  '</div>' +
+                  '</div>'
+                )
+              })
+              .join('')
+            var toggleFindingsHtml = deduped.length > 4
+              ? '<button type="button" class="run-findings-toggle" data-action="toggle-findings-list">' +
+                esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: deduped.length })) +
+                '</button>'
+              : ''
+            findingsHtml =
+              '<div class="run-findings-box">' +
+              '<div class="run-findings-head">' +
+              '<span class="run-findings-label">' + esc(T('findingsTitle', { n: deduped.length })) + '</span>' +
+              toggleFindingsHtml +
+              '</div>' +
+              findingRowsHtml +
+              '</div>'
           }
 
           var crossFixers =
@@ -4487,9 +4903,12 @@
             : ''
 
           var closedCount = Number(lr.sessionsClosedCount || 0)
+          var allHeadless = lr.executionMode === 'headless' && launched.length > 0 && launched.every(function (x) { return x.launchSurface === 'headless' })
           var closedMetaHtml = closedCount > 0
             ? '<span class="run-closed-meta">' + esc(T('sessionsClosedTag', { n: closedCount })) + '</span>'
-            : ''
+            : allHeadless
+              ? '<span class="run-closed-meta">' + esc(T('headlessZeroTabs')) + '</span>'
+              : ''
           var summaryBtnHtml = lr.summaryDocPath
             ? '<button type="button" class="run-copy-path-btn" data-action="copy-summary-doc" title="' +
               esc(lr.summaryDocPath) +
@@ -4546,6 +4965,7 @@
             rowsHtml +
             fixRowHtml +
             '</div>' +
+            findingsHtml +
             footHtml +
             '</div>'
           )
@@ -4607,7 +5027,7 @@
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var allowDirectFix = Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
-          var autoCloseSessions = snap.config.reviewPolicy.autoCloseCompletedSessions !== false
+          var isHeadlessMode = snap.config.reviewPolicy.executionMode !== 'orcaTab'
           var directFixDesc = !allowDirectFix
             ? T('directFixOff')
             : reviewers.length >= 2
@@ -4747,16 +5167,16 @@
             '<div class="policy-toggle-row">' +
             '<div class="policy-toggle-meta">' +
             '<span class="policy-toggle-title">' +
-            esc(T('autoClose')) +
+            esc(T('headlessMode')) +
             '</span>' +
             '<span class="policy-desc">' +
-            esc(autoCloseSessions ? T('autoCloseOn') : T('autoCloseOff')) +
+            esc(isHeadlessMode ? T('headlessModeOn') : T('headlessModeOff')) +
             '</span>' +
             '</div>' +
-            '<button type="button" class="switch-btn" role="switch" data-action="auto-close-sessions" aria-checked="' +
-            (autoCloseSessions ? 'true' : 'false') +
+            '<button type="button" class="switch-btn" role="switch" data-action="toggle-headless" aria-checked="' +
+            (isHeadlessMode ? 'true' : 'false') +
             '" aria-label="' +
-            esc(T('autoClose')) +
+            esc(T('headlessMode')) +
             '">' +
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
@@ -4932,17 +5352,22 @@
           if (!run || !Array.isArray(run.launched)) return ''
           var fx = run.fixHandoff
           var fxQueueSig = fx && Array.isArray(fx.queue)
-            ? fx.queue.map(function (s) { return [s.agent, s.phase, s.liveState || '', s.liveUpdatedAt || 0, s.error || ''].join('/') }).join(';')
+            ? fx.queue.map(function (s) { return [s.agent, s.phase, s.liveState || '', s.liveActivity || '', s.liveUpdatedAt || 0, s.patchPath || '', s.revertedAt || 0, s.error || ''].join('/') }).join(';')
+            : ''
+          var dedupSig = Array.isArray(run.dedupedFindings)
+            ? run.dedupedFindings.map(function (d) { return [d.id, d.severity, (d.sources || []).length].join(':') }).join(',')
             : ''
           var head = [
             run.runId || '',
             run.round || 1,
+            run.executionMode || '',
             run.fixedBy || '',
             Array.isArray(run.fixedByAgents) ? run.fixedByAgents.join(',') : '',
             run.stopRequestedAt || 0,
             Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : '',
             run.summaryUpdatedAt || 0,
             run.sessionsClosedCount || 0,
+            dedupSig,
             fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.liveUpdatedAt || 0, fx.nextRunId || '', fx.error || '', fxQueueSig].join('~') : ''
           ].join('#')
           var rows = run.launched
@@ -4952,7 +5377,10 @@
                 x.agent,
                 x.status,
                 x.stage,
+                x.launchSurface || '',
                 x.liveState || '',
+                x.liveActivity || '',
+                x.streamEventCount || 0,
                 x.liveUpdatedAt || 0,
                 x.reportMtimeMs || 0,
                 f && f.parsed ? [f.verdict, f.high, f.medium, f.low, f.info].join(',') : ''
@@ -5543,6 +5971,8 @@
           if (state.lastLaunch && state.lastLaunch.runId === run.runId) {
             if (run.revision < state.lastLaunch.revision) return
             if (run.revision === state.lastLaunch.revision && runLiveSignature(run) === runLiveSignature(state.lastLaunch)) return
+          } else {
+            state.findingsExpanded = false
           }
           state.lastLaunch = run
           var fixingActive = Boolean(run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
@@ -5622,6 +6052,8 @@
               .then(function () {
                 if (hasRunState) {
                   state.lastLaunch = null
+                  state.findingsExpanded = false
+                  state.revertingAgent = null
                   requestId = null
                   requestUncertain = false
                   reuseRequestId = false
@@ -5707,6 +6139,8 @@
               .request('cr.clearLatestRun')
               .then(function () {
                 state.lastLaunch = null
+                state.findingsExpanded = false
+                state.revertingAgent = null
                 requestId = null
                 requestUncertain = false
                 reuseRequestId = false
@@ -5867,6 +6301,70 @@
             changeConfig('cr.setReviewPolicy', { allowDirectFixAndReReview: nextDirectFix })
               .then(function (next) {
                 applySnapshot(next, nextDirectFix ? T('toastDirectFixOn') : T('toastDirectFixOff'))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'toggle-findings-list') {
+            state.findingsExpanded = !state.findingsExpanded
+            render()
+            return
+          }
+
+          if (action === 'open-finding-file') {
+            var fileTarget = target.getAttribute('data-file')
+            var lineRaw = target.getAttribute('data-line')
+            var lineNum = lineRaw ? Number(lineRaw) : undefined
+            if (!fileTarget) return
+            var openPayload = { file: fileTarget }
+            if (Number.isSafeInteger(lineNum) && lineNum >= 1) openPayload.line = lineNum
+            window.orca.plugin
+              .request('cr.openFindingFile', openPayload)
+              .then(function (res) {
+                if (res && !res.opened) {
+                  showToast(T('toastOpenFileFailed', { err: res.error || T('unknownError') }), true)
+                }
+              })
+              .catch(function (err) {
+                showToast(T('toastOpenFileFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'revert-fix-patch') {
+            var revertAgent = target.getAttribute('data-agent')
+            var reqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
+            if (!revertAgent || !reqId || state.revertingAgent) return
+            state.revertingAgent = revertAgent
+            render()
+            window.orca.plugin
+              .request('cr.revertFixPatch', { clientRequestId: reqId, agent: revertAgent })
+              .then(function (res) {
+                if (res && res.run) receiveRun(res.run, true)
+                if (res && res.reverted) {
+                  showToast(T('toastPatchReverted', { name: AGENT_LABELS[revertAgent] || revertAgent }), false)
+                } else {
+                  showToast(T('toastPatchRevertFailed', { err: (res && res.error) || T('unknownError') }), true)
+                }
+              })
+              .catch(function (err) {
+                showToast(T('toastPatchRevertFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+              .finally(function () {
+                state.revertingAgent = null
+                if (!drag) render()
+              })
+            return
+          }
+
+          if (action === 'toggle-headless') {
+            var nextExecMode = snap.config.reviewPolicy.executionMode === 'orcaTab' ? 'headless' : 'orcaTab'
+            changeConfig('cr.setReviewPolicy', { executionMode: nextExecMode })
+              .then(function (next) {
+                applySnapshot(next, nextExecMode === 'headless' ? T('toastHeadlessOn') : T('toastHeadlessOff'))
               })
               .catch(function (err) {
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
