@@ -892,6 +892,26 @@
         min-width: 0;
       }
 
+      .run-agent-row.is-fix-row {
+        padding-top: 6px;
+        margin-top: 1px;
+        border-top: 1px dashed var(--hairline-subtle);
+      }
+
+      .run-fix-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 5.5px;
+        border-radius: 999px;
+        font-size: 9.5px;
+        font-weight: 600;
+        line-height: 1.3;
+        white-space: nowrap;
+        background: var(--accent-soft);
+        color: var(--primary);
+        border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
+      }
+
       .run-agent-top {
         display: flex;
         align-items: center;
@@ -2288,7 +2308,23 @@
             vStopping: 'Stopping…',
             toastStopped: 'Told {agents} to stop and list current defects',
             toastStoppedFallback: 'Marked review stopped — waiting for agents to finish',
-            toastStopFailed: 'Stop failed: {err}'
+            toastStopFailed: 'Stop failed: {err}',
+            directFix: 'Direct fix & re-review',
+            directFixOff: 'Read-only audit; never edits project files',
+            directFixSingle: 'Single reviewer fixes & verifies directly (no commit)',
+            directFixMulti: 'Read-only audit → {fixer} fixes → peers cross-review',
+            modeDirectFixSingle: 'Audit · direct fix',
+            modeDirectFixMulti: 'Fix · cross-review',
+            toastDirectFixOn: 'Enabled direct fix & cross-review (no git commit)',
+            toastDirectFixOff: 'Switched back to strict read-only review',
+            vFixing: 'Fixing ({fixer})',
+            vFixFailed: 'Fix failed',
+            fixRowTitle: 'Fix · {fixer}',
+            fixRowSub: 'Handing back to {peers}',
+            stFixing: 'Fixing',
+            stFixApplied: 'Handing back',
+            crossReviewBadge: 'Cross-review',
+            crossReviewTip: 'Verifying fixes applied by {fixer}'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -2338,7 +2374,23 @@
             vStopping: '收尾汇总中',
             toastStopped: '已通知 {agents} 到此为止并列出当前缺陷',
             toastStoppedFallback: '已标记停止，等待代理汇总当前结果',
-            toastStopFailed: '停止失败：{err}'
+            toastStopFailed: '停止失败：{err}',
+            directFix: '允许直接修复并复审',
+            directFixOff: '严格只读评审，不修改任何项目文件',
+            directFixSingle: '单代理直接修复并验证，不自动提交',
+            directFixMulti: '先只读评审 → {fixer} 串行修复 → 交回交叉复审',
+            modeDirectFixSingle: '审阅 · 直接修复',
+            modeDirectFixMulti: '修复 · 交叉复审',
+            toastDirectFixOn: '已开启直接修复并交回交叉复审（不自动提交）',
+            toastDirectFixOff: '已切回严格只读评审模式',
+            vFixing: '{fixer} 修复中',
+            vFixFailed: '修复未完成',
+            fixRowTitle: '串行修复 · {fixer}',
+            fixRowSub: '修完自动交回 {peers} 复审',
+            stFixing: '修复中',
+            stFixApplied: '交回复审中',
+            crossReviewBadge: '交叉复审',
+            crossReviewTip: '独立复核 {fixer} 的修复改动'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -2388,7 +2440,23 @@
             vStopping: '收尾彙整中',
             toastStopped: '已通知 {agents} 到此為止並列出目前缺陷',
             toastStoppedFallback: '已標記停止，等待代理彙整目前結果',
-            toastStopFailed: '停止失敗：{err}'
+            toastStopFailed: '停止失敗：{err}',
+            directFix: '允許直接修復並複審',
+            directFixOff: '嚴格唯讀評審，不修改任何專案檔案',
+            directFixSingle: '單代理直接修復並驗證，不自動提交',
+            directFixMulti: '先唯讀評審 → {fixer} 序列修復 → 交回交叉複審',
+            modeDirectFixSingle: '審閱 · 直接修復',
+            modeDirectFixMulti: '修復 · 交叉複審',
+            toastDirectFixOn: '已開啟直接修復並交回交叉複審（不自動提交）',
+            toastDirectFixOff: '已切回嚴格唯讀評審模式',
+            vFixing: '{fixer} 修復中',
+            vFixFailed: '修復未完成',
+            fixRowTitle: '序列修復 · {fixer}',
+            fixRowSub: '修完自動交回 {peers} 複審',
+            stFixing: '修復中',
+            stFixApplied: '交回複審中',
+            crossReviewBadge: '交叉複審',
+            crossReviewTip: '獨立複核 {fixer} 的修復改動'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -2438,7 +2506,23 @@
             vStopping: '終了集計中',
             toastStopped: '{agents} に停止と現時点の指摘一覧出力を指示しました',
             toastStoppedFallback: '停止をマークしました — エージェントの出力を待機中',
-            toastStopFailed: '停止に失敗：{err}'
+            toastStopFailed: '停止に失敗：{err}',
+            directFix: '直接修正と再レビュー',
+            directFixOff: '厳格な読み取り専用（ファイルは編集しません）',
+            directFixSingle: '単独エージェントが直接修正・検証（自動コミットなし）',
+            directFixMulti: '読み取り監査 → {fixer} が修正 → 他エージェントへ再レビュー返却',
+            modeDirectFixSingle: '監査 · 直接修正',
+            modeDirectFixMulti: '修正 · 相互再レビュー',
+            toastDirectFixOn: '直接修正と相互再レビューを有効にしました（コミットなし）',
+            toastDirectFixOff: '厳格な読み取り専用レビューに戻しました',
+            vFixing: '{fixer} 修正中',
+            vFixFailed: '修正失敗',
+            fixRowTitle: '修正 · {fixer}',
+            fixRowSub: '完了後に {peers} へ再レビュー返却',
+            stFixing: '修正中',
+            stFixApplied: '返却中',
+            crossReviewBadge: '相互再レビュー',
+            crossReviewTip: '{fixer} の修正内容を独立検証'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -2488,7 +2572,23 @@
             vStopping: '마무리 중',
             toastStopped: '{agents}에 중지 및 현재 결함 요약을 지시했습니다',
             toastStoppedFallback: '중지 표시됨 — 에이전트 마무리 대기 중',
-            toastStopFailed: '중지 실패: {err}'
+            toastStopFailed: '중지 실패: {err}',
+            directFix: '직접 수정 및 재리뷰',
+            directFixOff: '엄격한 읽기 전용 리뷰 (파일 수정 없음)',
+            directFixSingle: '단일 리뷰어가 직접 수정·검증 (자동 커밋 안 함)',
+            directFixMulti: '읽기 전용 리뷰 → {fixer} 순차 수정 → 교차 재리뷰 전달',
+            modeDirectFixSingle: '리뷰 · 직접 수정',
+            modeDirectFixMulti: '수정 · 교차 재리뷰',
+            toastDirectFixOn: '직접 수정 및 교차 재리뷰를 켰습니다 (자동 커밋 없음)',
+            toastDirectFixOff: '엄격한 읽기 전용 모드로 전환했습니다',
+            vFixing: '{fixer} 수정 중',
+            vFixFailed: '수정 실패',
+            fixRowTitle: '순차 수정 · {fixer}',
+            fixRowSub: '완료 시 {peers}에 재리뷰 전달',
+            stFixing: '수정 중',
+            stFixApplied: '전달 중',
+            crossReviewBadge: '교차 재리뷰',
+            crossReviewTip: '{fixer}의 수정 내역을 독립 검증'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2538,7 +2638,23 @@
             vStopping: 'Finalizando…',
             toastStopped: 'Se indicó a {agents} detenerse y listar los defectos actuales',
             toastStoppedFallback: 'Revisión marcada como detenida — esperando resumen',
-            toastStopFailed: 'Error al detener: {err}'
+            toastStopFailed: 'Error al detener: {err}',
+            directFix: 'Corregir y re-revisar',
+            directFixOff: 'Auditoría de solo lectura; no edita archivos',
+            directFixSingle: 'Un revisor corrige y verifica directo (sin commit)',
+            directFixMulti: 'Solo lectura → {fixer} corrige → pares re-revisan',
+            modeDirectFixSingle: 'Auditoría · corrección',
+            modeDirectFixMulti: 'Corrección · cruzada',
+            toastDirectFixOn: 'Corrección directa y revisión cruzada activadas (sin commit)',
+            toastDirectFixOff: 'Modo estricto de solo lectura restaurado',
+            vFixing: 'Corrigiendo ({fixer})',
+            vFixFailed: 'Fallo al corregir',
+            fixRowTitle: 'Corrección · {fixer}',
+            fixRowSub: 'Devolviendo a {peers}',
+            stFixing: 'Corrigiendo',
+            stFixApplied: 'Devolviendo',
+            crossReviewBadge: 'Revisión cruzada',
+            crossReviewTip: 'Verificando correcciones de {fixer}'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -2588,7 +2704,23 @@
             vStopping: 'Synthèse…',
             toastStopped: '{agents} invités à s’arrêter et lister les défauts actuels',
             toastStoppedFallback: 'Revue marquée arrêtée — en attente des agents',
-            toastStopFailed: 'Échec de l’arrêt : {err}'
+            toastStopFailed: 'Échec de l’arrêt : {err}',
+            directFix: 'Corriger et re-réviser',
+            directFixOff: 'Audit strict en lecture seule ; aucune édition',
+            directFixSingle: 'Un réviseur corrige et vérifie directement (sans commit)',
+            directFixMulti: 'Audit lecture seule → {fixer} corrige → revue croisée',
+            modeDirectFixSingle: 'Audit · correction',
+            modeDirectFixMulti: 'Correction · croisée',
+            toastDirectFixOn: 'Correction directe et revue croisée activées (sans commit)',
+            toastDirectFixOff: 'Retour au mode lecture seule strict',
+            vFixing: 'Correction ({fixer})',
+            vFixFailed: 'Échec correction',
+            fixRowTitle: 'Correction · {fixer}',
+            fixRowSub: 'Renvoi automatique à {peers}',
+            stFixing: 'Correction',
+            stFixApplied: 'Renvoi',
+            crossReviewBadge: 'Revue croisée',
+            crossReviewTip: 'Vérification des corrections de {fixer}'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -2638,7 +2770,23 @@
             vStopping: 'Finalizando…',
             toastStopped: '{agents} notificados para parar e listar os defeitos atuais',
             toastStoppedFallback: 'Revisão marcada como parada — aguardando resumo',
-            toastStopFailed: 'Falha ao parar: {err}'
+            toastStopFailed: 'Falha ao parar: {err}',
+            directFix: 'Corrigir e re-revisar',
+            directFixOff: 'Auditoria somente leitura; nunca edita arquivos',
+            directFixSingle: 'Revisor único corrige e verifica direto (sem commit)',
+            directFixMulti: 'Somente leitura → {fixer} corrige → pares re-revisam',
+            modeDirectFixSingle: 'Auditoria · correção',
+            modeDirectFixMulti: 'Correção · cruzada',
+            toastDirectFixOn: 'Correção direta e revisão cruzada ativadas (sem commit)',
+            toastDirectFixOff: 'Modo somente leitura estrito restaurado',
+            vFixing: 'Corrigindo ({fixer})',
+            vFixFailed: 'Falha ao corrigir',
+            fixRowTitle: 'Correção · {fixer}',
+            fixRowSub: 'Devolvendo para {peers}',
+            stFixing: 'Corrigindo',
+            stFixApplied: 'Devolvendo',
+            crossReviewBadge: 'Revisão cruzada',
+            crossReviewTip: 'Verificando correções de {fixer}'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -2688,7 +2836,23 @@
             vStopping: 'Итоги…',
             toastStopped: 'Агентам ({agents}) отправлена команда остановиться и перечислить дефекты',
             toastStoppedFallback: 'Ревью отмечено остановленным — ждём итогов агентов',
-            toastStopFailed: 'Ошибка остановки: {err}'
+            toastStopFailed: 'Ошибка остановки: {err}',
+            directFix: 'Исправлять и перепроверять',
+            directFixOff: 'Только чтение; файлы проекта не изменяются',
+            directFixSingle: 'Один агент сам исправляет и проверяет (без коммита)',
+            directFixMulti: 'Только чтение → {fixer} чинит → перекрёстное ревью',
+            modeDirectFixSingle: 'Аудит · правки',
+            modeDirectFixMulti: 'Правки · кросс-ревью',
+            toastDirectFixOn: 'Включены прямые правки и перекрёстное ревью (без коммита)',
+            toastDirectFixOff: 'Возвращён строгий режим только чтения',
+            vFixing: 'Правки ({fixer})',
+            vFixFailed: 'Ошибка правок',
+            fixRowTitle: 'Правки · {fixer}',
+            fixRowSub: 'Передача на проверку: {peers}',
+            stFixing: 'Правка',
+            stFixApplied: 'Передача',
+            crossReviewBadge: 'Кросс-ревью',
+            crossReviewTip: 'Проверка исправлений от {fixer}'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -2738,7 +2902,23 @@
             vStopping: 'Özetleniyor…',
             toastStopped: '{agents} durduruldu ve mevcut kusurları listelemesi istendi',
             toastStoppedFallback: 'İnceleme durduruldu olarak işaretlendi — özet bekleniyor',
-            toastStopFailed: 'Durdurulamadı: {err}'
+            toastStopFailed: 'Durdurulamadı: {err}',
+            directFix: 'Doğrudan düzelt ve yeniden incele',
+            directFixOff: 'Salt okunur denetim; dosyaları asla değiştirmez',
+            directFixSingle: 'Tek inceleyici doğrudan düzeltir ve doğrular (commit yok)',
+            directFixMulti: 'Salt okunur → {fixer} düzeltir → eşler çapraz inceler',
+            modeDirectFixSingle: 'Denetim · düzeltme',
+            modeDirectFixMulti: 'Düzeltme · çapraz',
+            toastDirectFixOn: 'Doğrudan düzeltme ve çapraz inceleme açıldı (commit yok)',
+            toastDirectFixOff: 'Katı salt okunur incelemeye dönüldü',
+            vFixing: 'Düzeltiliyor ({fixer})',
+            vFixFailed: 'Düzeltme başarısız',
+            fixRowTitle: 'Düzeltme · {fixer}',
+            fixRowSub: '{peers} yeniden incelemesine devrediliyor',
+            stFixing: 'Düzeltiyor',
+            stFixApplied: 'Devrediliyor',
+            crossReviewBadge: 'Çapraz inceleme',
+            crossReviewTip: '{fixer} tarafından yapılan düzeltmeler doğrulanıyor'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -2788,7 +2968,23 @@
             vStopping: 'Abschluss…',
             toastStopped: '{agents} angewiesen zu stoppen und bisherige Mängel aufzulisten',
             toastStoppedFallback: 'Review als gestoppt markiert — warte auf Zusammenfassung',
-            toastStopFailed: 'Stoppen fehlgeschlagen: {err}'
+            toastStopFailed: 'Stoppen fehlgeschlagen: {err}',
+            directFix: 'Direkt beheben & erneut prüfen',
+            directFixOff: 'Nur-Lese-Prüfung; verändert keine Projektdateien',
+            directFixSingle: 'Einzelner Prüfer behebt & verifiziert direkt (kein Commit)',
+            directFixMulti: 'Nur-Lese-Audit → {fixer} behebt → Peers prüfen erneut',
+            modeDirectFixSingle: 'Prüfung · Direktfix',
+            modeDirectFixMulti: 'Fix · Gegenprüfung',
+            toastDirectFixOn: 'Direkte Korrektur & Gegenprüfung aktiviert (kein Commit)',
+            toastDirectFixOff: 'Zurück zum strikten Nur-Lese-Modus',
+            vFixing: 'Behebt ({fixer})',
+            vFixFailed: 'Fix fehlgeschlagen',
+            fixRowTitle: 'Fix · {fixer}',
+            fixRowSub: 'Übergabe an {peers}',
+            stFixing: 'Behebt',
+            stFixApplied: 'Übergabe',
+            crossReviewBadge: 'Gegenprüfung',
+            crossReviewTip: 'Prüft Korrekturen von {fixer}'
           }
         }
 
@@ -3829,6 +4025,8 @@
           var totalIssues = blocking + lowTotal
           var avgRatio = launched.length > 0 ? Math.max(0.08, Math.min(1, ratioSum / launched.length)) : 0.08
           var allowAutoPass = Boolean(lr.allowPassAtMaxRoundsWithoutMediumOrHigh)
+          var fix = lr.fixHandoff || null
+          var isFixing = Boolean(fix && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
           var verdictLabel = ''
           var verdictClass = ''
           var barClass = ''
@@ -3843,6 +4041,20 @@
               verdictLabel = T('vReviewing', { done: doneCount, total: launched.length })
               verdictClass = 'is-running'
             }
+          } else if (isFixing) {
+            if (lr.stopRequestedAt) {
+              verdictLabel = T('vStopping')
+              verdictClass = 'is-warn'
+              barClass = 'is-warn'
+            } else {
+              verdictLabel = T('vFixing', { fixer: AGENT_LABELS[fix.fixer] || fix.fixer })
+              verdictClass = 'is-running'
+            }
+          } else if (fix && fix.phase === 'failed') {
+            verdictLabel = T('vFixFailed')
+            verdictClass = 'is-blocked'
+            barClass = 'is-blocked'
+            needsNextRound = true
           } else if (failedCount > 0 || doneCount < launched.length) {
             verdictLabel = T('vIncomplete')
             verdictClass = 'is-blocked'
@@ -3880,6 +4092,7 @@
             doneCount: doneCount,
             failedCount: failedCount,
             activeCount: activeCount,
+            isFixing: isFixing,
             avgRatio: avgRatio,
             high: high,
             medium: medium,
@@ -3897,8 +4110,8 @@
         function renderRunProgressHtml(lr, ov) {
           var launched = Array.isArray(lr.launched) ? lr.launched : []
           var metricHtml = ''
-          if (ov.activeCount > 0) {
-            var runStart = lr.startedAt || (launched[0] && launched[0].startedAt)
+          if (ov.activeCount > 0 || ov.isFixing) {
+            var runStart = (ov.isFixing && lr.fixHandoff && lr.fixHandoff.startedAt) || lr.startedAt || (launched[0] && launched[0].startedAt)
             metricHtml = runStart
               ? '<span class="run-total-metric run-elapsed" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
               : ''
@@ -3919,7 +4132,7 @@
           }
 
           var headActionHtml =
-            ov.activeCount > 0
+            ov.activeCount > 0 || ov.isFixing
               ? '<button type="button" class="run-head-btn" data-action="poll-run" title="' +
                 esc(T('pollRunTip')) +
                 '" aria-label="' +
@@ -4022,6 +4235,59 @@
             })
             .join('')
 
+          var fixRowHtml = ''
+          if (lr.fixHandoff) {
+            var fx = lr.fixHandoff
+            var fxIcon = ICONS[fx.fixer] || ICONS.codex
+            var fxIconCls = fxIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+            var fxFixerName = AGENT_LABELS[fx.fixer] || fx.fixer
+            var fxSep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+            var fxPeers = (fx.reReviewers || []).map(function (id) { return AGENT_LABELS[id] || id }).join(fxSep)
+            var fxRatio = fx.phase === 'fixing' ? (fx.liveState === 'done' ? 0.85 : 0.62) : fx.phase === 'fixApplied' ? 0.92 : 1
+            var fxBarCls = fx.phase === 'failed' || fx.phase === 'stopped' ? ' is-blocked' : fx.phase === 'reReviewTriggered' ? ' is-pass' : ''
+            var fxStatusHtml = ''
+            if (fx.phase === 'fixing') {
+              var fxTag = fx.liveState === 'done' ? T('stFinalizing') : T('stFixing')
+              var fxElap = fx.startedAt
+                ? '<span class="run-elapsed" data-elapsed-start="' + esc(fx.startedAt) + '">' + esc(formatElapsed(fx.startedAt)) + '</span>'
+                : ''
+              fxStatusHtml = '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(fxTag) + '</span>' + fxElap
+            } else if (fx.phase === 'fixApplied') {
+              fxStatusHtml = '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(T('stFixApplied')) + '</span>'
+            } else if (fx.phase === 'failed') {
+              fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stFailed')) + '</span>'
+            } else if (fx.phase === 'stopped') {
+              fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
+            } else {
+              fxStatusHtml = '<span class="run-stage-tag is-done">' + esc(T('stReport')) + '</span>'
+            }
+            fixRowHtml =
+              '<div class="run-agent-row is-fix-row" data-fix-handoff="' + esc(fx.phase) + '">' +
+              '<div class="run-agent-top">' +
+              '<div class="run-agent-id">' +
+              '<span class="' + fxIconCls + '" aria-hidden="true">' + fxIcon.html + '</span>' +
+              '<div class="run-agent-meta">' +
+              '<span class="run-agent-name">' + esc(T('fixRowTitle', { fixer: fxFixerName })) + '</span>' +
+              (fxPeers ? '<span class="run-agent-model" title="' + esc(T('fixRowSub', { peers: fxPeers })) + '">' + esc(T('fixRowSub', { peers: fxPeers })) + '</span>' : '') +
+              '</div>' +
+              '</div>' +
+              '<div class="run-agent-status">' + fxStatusHtml + '</div>' +
+              '</div>' +
+              '<div class="run-agent-bar-track" aria-hidden="true">' +
+              '<div class="run-bar-fill' + fxBarCls + '" style="transform:scaleX(' + fxRatio.toFixed(3) + ')"></div>' +
+              '</div>' +
+              (fx.error ? '<span class="run-agent-err" title="' + esc(fx.error) + '">' + esc(fx.error) + '</span>' : '') +
+              '</div>'
+          }
+
+          var crossBadgeHtml = lr.fixedBy
+            ? '<span class="run-fix-badge" title="' +
+              esc(T('crossReviewTip', { fixer: AGENT_LABELS[lr.fixedBy] || lr.fixedBy })) +
+              '">' +
+              esc(T('crossReviewBadge')) +
+              '</span>'
+            : ''
+
           var footHtml = lr.reportDir
             ? '<div class="run-progress-foot">' +
               '<span class="run-report-dir" title="' +
@@ -4044,6 +4310,7 @@
             '<span class="run-round-pill">' +
             esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) +
             '</span>' +
+            crossBadgeHtml +
             '<span class="run-verdict-badge ' +
             ov.verdictClass +
             '">' +
@@ -4064,6 +4331,7 @@
             '</div>' +
             '<div class="run-agent-list">' +
             rowsHtml +
+            fixRowHtml +
             '</div>' +
             footHtml +
             '</div>'
@@ -4125,6 +4393,18 @@
               : ''
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+          var allowDirectFix = Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
+          var leadFixerName = reviewers.length > 0 ? (AGENT_LABELS[reviewers[0]] || reviewers[0]) : 'Codex'
+          var directFixDesc = !allowDirectFix
+            ? T('directFixOff')
+            : reviewers.length >= 2
+              ? T('directFixMulti', { fixer: leadFixerName })
+              : T('directFixSingle')
+          var modeMetaLabel = !allowDirectFix
+            ? T('singleLoop')
+            : reviewers.length >= 2
+              ? T('modeDirectFixMulti')
+              : T('modeDirectFixSingle')
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
           return (
             '<section class="section" aria-label="' +
@@ -4135,7 +4415,7 @@
             esc(T('reviewPolicy')) +
             '</span>' +
             '<span class="section-meta">' +
-            esc(T('singleLoop')) +
+            esc(modeMetaLabel) +
             '</span>' +
             '</div>' +
             '<div class="policy-card">' +
@@ -4230,6 +4510,23 @@
             (allowAutoPass ? 'true' : 'false') +
             '" aria-label="' +
             esc(T('autoPass')) +
+            '">' +
+            '<span class="switch-knob" aria-hidden="true"></span>' +
+            '</button>' +
+            '</div>' +
+            '<div class="policy-toggle-row">' +
+            '<div class="policy-toggle-meta">' +
+            '<span class="policy-toggle-title">' +
+            esc(T('directFix')) +
+            '</span>' +
+            '<span class="policy-desc">' +
+            esc(directFixDesc) +
+            '</span>' +
+            '</div>' +
+            '<button type="button" class="switch-btn" role="switch" data-action="allow-direct-fix" aria-checked="' +
+            (allowDirectFix ? 'true' : 'false') +
+            '" aria-label="' +
+            esc(T('directFix')) +
             '">' +
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
@@ -4403,11 +4700,14 @@
 
         function runLiveSignature(run) {
           if (!run || !Array.isArray(run.launched)) return ''
+          var fx = run.fixHandoff
           var head = [
             run.runId || '',
             run.round || 1,
+            run.fixedBy || '',
             run.stopRequestedAt || 0,
-            Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : ''
+            Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : '',
+            fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.liveUpdatedAt || 0, fx.nextRunId || '', fx.error || ''].join('~') : ''
           ].join('#')
           var rows = run.launched
             .map(function (x) {
@@ -4998,8 +5298,9 @@
 
         function receiveRun(run, allowNewRun) {
           if (!run) return
-          if (!allowNewRun && run.clientRequestId !== requestId) return
-          if (allowNewRun && run.clientRequestId && run.clientRequestId !== requestId) {
+          var isLinkedNextRound = Boolean(state.lastLaunch && run.previousRunId && run.previousRunId === state.lastLaunch.runId)
+          if (!allowNewRun && !isLinkedNextRound && run.clientRequestId !== requestId) return
+          if ((allowNewRun || isLinkedNextRound) && run.clientRequestId && run.clientRequestId !== requestId) {
             requestId = run.clientRequestId
             reuseRequestId = false
           }
@@ -5008,7 +5309,8 @@
             if (run.revision === state.lastLaunch.revision && runLiveSignature(run) === runLiveSignature(state.lastLaunch)) return
           }
           state.lastLaunch = run
-          requestUncertain = run.launched.some(function (x) { return x.stage === 'sessionRequired' || x.status === 'unknown' || x.status === 'pending' || x.status === 'accepted' && x.stage !== 'reportReady' })
+          var fixingActive = Boolean(run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
+          requestUncertain = fixingActive || run.launched.some(function (x) { return x.stage === 'sessionRequired' || x.status === 'unknown' || x.status === 'pending' || x.status === 'accepted' && x.stage !== 'reportReady' })
           if (!drag) render()
         }
         async function submitOrCheck(snap) {
@@ -5297,6 +5599,18 @@
             changeConfig('cr.setReviewPolicy', { allowPassAtMaxRoundsWithoutMediumOrHigh: nextAutoPass })
               .then(function (next) {
                 applySnapshot(next, nextAutoPass ? T('toastAutoPassOn') : T('toastAutoPassOff'))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'allow-direct-fix') {
+            var nextDirectFix = !snap.config.reviewPolicy.allowDirectFixAndReReview
+            changeConfig('cr.setReviewPolicy', { allowDirectFixAndReReview: nextDirectFix })
+              .then(function (next) {
+                applySnapshot(next, nextDirectFix ? T('toastDirectFixOn') : T('toastDirectFixOff'))
               })
               .catch(function (err) {
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)

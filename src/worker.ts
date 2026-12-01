@@ -16,7 +16,7 @@ import {
   writeConfig
 } from './config'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { clearWorkspaceRun, getRunStatus, latestWorkspaceRun, probeRunLiveStates, reuseRunRequest, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, stopActiveReview, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, type FocusedWorkspaceInfo, getRunStatus, isRunActive, latestWorkspaceRun, probeRunLiveStates, reuseRunRequest, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
@@ -344,8 +344,84 @@ export default function activate(orca: OrcaWorkerApi): void {
     return selectWorkspace(ctx, await orca.host.call('workspace.list'))
   }
   const currentMaxRounds = () => saved?.config.reviewPolicy.maxRounds ?? 3
-  orca.panels.handle('cr.getLatestRun', async () => probeRunLiveStates(latestWorkspaceRun(await focusedWorkspace(), currentMaxRounds())))
-  orca.panels.handle('cr.clearLatestRun', async () => ({ cleared: clearWorkspaceRun(await focusedWorkspace()) }))
+  const autoFixWatchers = new Map<string, ReturnType<typeof setInterval>>()
+
+  function stopAutoFixWatcher(workspaceId: string) {
+    const timer = autoFixWatchers.get(workspaceId)
+    if (timer) {
+      clearInterval(timer)
+      autoFixWatchers.delete(workspaceId)
+    }
+  }
+
+  async function tickAutoFixLoop(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): Promise<CrReviewLaunchResult | null> {
+    if (!run || !run.allowDirectFixAndReReview || run.clientRequestId.startsWith('external-')) return run
+    const cfg = saved?.config ?? reload()
+    try {
+      const next = await advanceAutoFixLoop({
+        run,
+        workspace,
+        config: cfg,
+        catalog: cachedCatalog,
+        uiLocale,
+        notify: updated => orca.panels.post('cr.runChanged', updated)
+      })
+      if (next && (isRunActive(next) || shouldTriggerMultiAgentFixHandoff(next))) {
+        ensureAutoFixWatcher(workspace, next)
+      } else {
+        stopAutoFixWatcher(workspace.workspaceId)
+      }
+      return next
+    } catch {
+      return run
+    }
+  }
+
+  function ensureAutoFixWatcher(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null) {
+    if (!run || !run.allowDirectFixAndReReview || run.stopRequestedAt) {
+      stopAutoFixWatcher(workspace.workspaceId)
+      return
+    }
+    const originCount = (run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected).length
+    if (originCount < 2 || (!isRunActive(run) && !shouldTriggerMultiAgentFixHandoff(run))) {
+      stopAutoFixWatcher(workspace.workspaceId)
+      return
+    }
+    if (autoFixWatchers.has(workspace.workspaceId)) return
+    let ticking = false
+    const timer = setInterval(() => {
+      if (ticking) return
+      ticking = true
+      Promise.resolve()
+        .then(async () => {
+          const latest = latestWorkspaceRun(workspace, currentMaxRounds())
+          if (!latest || !latest.allowDirectFixAndReReview || latest.stopRequestedAt) {
+            stopAutoFixWatcher(workspace.workspaceId)
+            return
+          }
+          const advanced = await tickAutoFixLoop(workspace, latest)
+          if (!advanced || advanced.stopRequestedAt || (!isRunActive(advanced) && !shouldTriggerMultiAgentFixHandoff(advanced))) {
+            stopAutoFixWatcher(workspace.workspaceId)
+          }
+        })
+        .catch(() => {})
+        .finally(() => { ticking = false })
+    }, 4000)
+    if (typeof timer.unref === 'function') timer.unref()
+    autoFixWatchers.set(workspace.workspaceId, timer)
+  }
+
+  orca.panels.handle('cr.getLatestRun', async () => {
+    const workspace = await focusedWorkspace()
+    const latest = latestWorkspaceRun(workspace, currentMaxRounds())
+    const advanced = await tickAutoFixLoop(workspace, latest)
+    return probeRunLiveStates(advanced)
+  })
+  orca.panels.handle('cr.clearLatestRun', async () => {
+    const workspace = await focusedWorkspace()
+    stopAutoFixWatcher(workspace.workspaceId)
+    return { cleared: clearWorkspaceRun(workspace) }
+  })
 
   async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
     const previous = input.clientRequestId.startsWith('external-') ? null : getRunStatus(input.clientRequestId)
@@ -358,17 +434,21 @@ export default function activate(orca: OrcaWorkerApi): void {
       const last = latestWorkspaceRun(workspace, current.reviewPolicy.maxRounds)
       const equivalent = last && !last.stopRequestedAt && !last.clientRequestId.startsWith('external-') &&
         last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
-        last.maxRounds === current.reviewPolicy.maxRounds && last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
+        last.maxRounds === current.reviewPolicy.maxRounds &&
+        last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
+        Boolean(last.allowDirectFixAndReReview) === current.reviewPolicy.allowDirectFixAndReReview &&
         JSON.stringify(last.expected) === JSON.stringify(current.reviewers) &&
         last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(current.agents[item.agent]))
-      if (equivalent && last.launched.some(r => r.stage === 'sessionRequired' || r.status === 'pending' || r.status === 'unknown' ||
-          r.status === 'accepted' && r.stage !== 'reportReady')) {
+      if (equivalent && isRunActive(last)) {
         const reused = reuseRunRequest(input.clientRequestId, last)
+        ensureAutoFixWatcher(workspace, reused)
         return (await probeRunLiveStates(reused)) ?? reused
       }
     }
-    return runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
+    const launched = runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
       uiLocale, focus: input.focus, resetRound: input.resetRound, signal, selection: commandSelection, notify: run => orca.panels.post('cr.runChanged', run) })
+    ensureAutoFixWatcher(workspace, launched)
+    return launched
   }
   orca.panels.handle('cr.runReview', (input, context) => executeReview(input, context.signal))
   orca.panels.handle('cr.getRunStatus', async ({ clientRequestId }) => {
@@ -391,6 +471,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       run = latestWorkspaceRun(await focusedWorkspace(), currentMaxRounds())
     }
     if (!run) throw Error('No active review run to stop')
+    stopAutoFixWatcher(run.workspaceId)
     uiLocale = detectOrcaUiLocale()
     const result = await stopActiveReview({ run, uiLocale })
     const hydrated = (await probeRunLiveStates(result.run)) ?? result.run

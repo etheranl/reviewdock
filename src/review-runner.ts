@@ -9,6 +9,7 @@ import type {
   AgentId,
   CrCatalog,
   CrConfig,
+  CrFixHandoffState,
   CrReviewAgentLaunchResult as AgentResult,
   CrReviewLaunchResult as Run,
   CrReviewPolicy,
@@ -115,11 +116,27 @@ export async function verifyWorkspace(w: FocusedWorkspaceInfo): Promise<FocusedW
   return { ...w, path: valid.resolved }
 }
 
-export function roundGate(policy: CrReviewPolicy, round: number, mediumOrHigh: number, low: number, complete: boolean, ownerApproved = false) {
+export function roundGate(
+  policy: Pick<CrReviewPolicy, 'maxRounds' | 'allowPassAtMaxRoundsWithoutMediumOrHigh'>,
+  round: number,
+  mediumOrHigh: number,
+  low: number,
+  complete: boolean,
+  ownerApproved = false
+) {
   if (!complete || mediumOrHigh > 0) return 'blocked'
   if (!low) return 'pass'
   if (round >= policy.maxRounds && (policy.allowPassAtMaxRoundsWithoutMediumOrHigh || ownerApproved)) return 'passWithNotes'
   return 'pending'
+}
+
+export type CrossReviewHandoffContext = {
+  fixedBy: AgentId
+  previousRunId: string
+  previousReports: string[]
+  fixReportPath: string
+  originReviewers: AgentId[]
+  nextRound: number
 }
 
 function gitScope(dir: string) {
@@ -143,18 +160,71 @@ function gitScope(dir: string) {
   ].join('\n')
 }
 
-export function buildReviewSpecMarkdown(agent: AgentId, run: Run, scope: string, report: string, uiLocale: SupportedUiLocale = 'en') {
+export function buildReviewSpecMarkdown(
+  agent: AgentId,
+  run: Run,
+  scope: string,
+  report: string,
+  uiLocale: SupportedUiLocale = 'en',
+  handoffContext?: CrossReviewHandoffContext
+) {
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
-  return [
-    `# ${agent} Independent Read-Only Code Review (Round ${round} / ${run.maxRounds})`,
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const isSingleDirectFix = Boolean(run.allowDirectFixAndReReview && originLineup.length === 1 && !run.fixedBy)
+  const isMultiCrossReview = Boolean(run.allowDirectFixAndReReview && originLineup.length >= 2)
+  const title = isSingleDirectFix
+    ? `# ${agent} Code Review & Direct Fix (Round ${round} / ${run.maxRounds})`
+    : run.fixedBy
+      ? `# ${agent} Independent Cross-Review After Fix (Round ${round} / ${run.maxRounds})`
+      : `# ${agent} Independent Read-Only Code Review (Round ${round} / ${run.maxRounds})`
+
+  const sections: string[] = [
+    title,
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
     '## Baseline Review Scope',
     scope,
     '## Additional Focus Notes',
-    run.focus || 'None',
-    `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`,
+    run.focus || 'None'
+  ]
+
+  if (handoffContext) {
+    sections.push(
+      '## Cross-Review Handoff Context',
+      [
+        `Fixes applied by: ${handoffContext.fixedBy}`,
+        `Fix summary report: ${handoffContext.fixReportPath}`,
+        'Previous round review reports:',
+        ...handoffContext.previousReports.map(p => `- ${p}`),
+        `Independently verify that every blocking finding from Round ${Math.max(1, round - 1)} was properly fixed by ${handoffContext.fixedBy} and check the updated working tree for regressions.`
+      ].join('\n')
+    )
+  }
+
+  if (isSingleDirectFix) {
+    sections.push(
+      [
+        '## Direct Fix & Verification Mode (Single Reviewer)',
+        '1. First audit all changes in the baseline review scope.',
+        '2. Directly fix confirmed blocking issues (High / Medium, plus Low issues when required by the round gate) inside the project workspace, then run relevant typechecks, builds, and tests to verify.',
+        '3. HARD GUARDRAIL: Never run `git commit`, `git push`, `git reset --hard`, or switch branches. Leave all edits cleanly in the working tree so the owner can review the `git diff`.',
+        '4. Re-review your own net diff for regressions before writing the final report.',
+        `5. Write the report in ${reportLang} (matching the active Orca client language). Include sections for Applied Fixes (files/lines), Verification Results, and Remaining Issues. The summary counts on line 1 must reflect ONLY unresolved issues remaining AFTER your fixes.`
+      ].join('\n')
+    )
+  } else {
+    sections.push(
+      `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`
+    )
+    if (isMultiCrossReview && !run.fixedBy) {
+      sections.push(
+        `Direct-fix & cross-review mode is ENABLED for this multi-agent lineup: stay strictly read-only during this parallel audit to avoid concurrent write conflicts. Once all peer reports land, the designated lead fixer (${originLineup[0]}) will apply fixes sequentially and hand back to peer reviewers for Round ${Math.min(round + 1, run.maxRounds)} cross-review.`
+      )
+    }
+  }
+
+  sections.push(
     `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
     'Any unresolved Medium / High finding blocks every round. Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
     `Round: ${round} / ${run.maxRounds}. Max rounds: ${run.maxRounds}. ` + (
@@ -166,7 +236,73 @@ export function buildReviewSpecMarkdown(agent: AgentId, run: Run, scope: string,
       ? 'Write the complete report to stdout. The parent process saves the report file.'
       : `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
     ''
+  )
+
+  return sections.join('\n\n')
+}
+
+export function buildFixHandoffSpecMarkdown(
+  fixer: AgentId,
+  run: Run,
+  reReviewers: AgentId[],
+  fixReportPath: string,
+  uiLocale: SupportedUiLocale = 'en'
+): string {
+  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const reportPaths = run.launched.map(x => x.reportPath)
+  const lowRequired = round < run.maxRounds || !run.allowPassAtMaxRoundsWithoutMediumOrHigh
+  return [
+    `# ${fixer} Sequential Fix Handoff (Round ${round} / ${run.maxRounds})`,
+    `Project directory: ${run.workspacePath}`,
+    `Peer reviewers awaiting Round ${round + 1} cross-review: ${reReviewers.join(', ')}`,
+    '## Round Review Reports To Address',
+    reportPaths.map(p => `- ${p}`).join('\n'),
+    '## Fix & Verification Directives',
+    [
+      '1. Read ALL review reports listed above and deduplicate overlapping findings.',
+      lowRequired
+        ? '2. Directly fix all confirmed High, Medium, and actionable Low findings inside the project workspace.'
+        : '2. Directly fix all confirmed High and Medium blocking findings inside the project workspace (Low/Info notes may be fixed if safe or noted clearly).',
+      '3. Run the project’s relevant typecheck, build, and test commands after applying fixes to verify zero regressions.',
+      '4. HARD GUARDRAIL: Never run `git commit`, `git push`, `git reset --hard`, or switch branches. Leave all fixes cleanly in the working tree so peer reviewers and the owner can inspect the `git diff`.',
+      `5. Write your fix summary in ${reportLang} including: fixed items (with file paths and line numbers), verification commands and results, and any findings intentionally deferred or unable to fix.`,
+      '6. At the very first line of your fix summary, include this single-line machine-readable comment:',
+      '<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"testsPassed":true} -->',
+      fixer === 'devin'
+        ? '7. Write the complete fix summary to stdout. The parent process saves the summary file and hands back to peer reviewers.'
+        : `7. Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${fixReportPath}. Preserve any existing target file. Once published, ReviewDock will automatically hand back the updated working tree to ${reReviewers.join(', ')} for Round ${round + 1} cross-review.`
+    ].join('\n'),
+    ''
   ].join('\n\n')
+}
+
+export function parseFixSummaryMarkdown(markdown: string): {
+  status: 'fixed' | 'blocked'
+  filesChanged?: number
+  testsPassed?: boolean
+} {
+  const raw = String(markdown || '').trim()
+  if (!raw) return { status: 'blocked' }
+  const match = raw.match(/<!--\s*reviewdock-fix-summary\s*(\{[\s\S]*?\})\s*-->/i)
+  if (match) {
+    try {
+      const obj = JSON.parse(match[1]) as Record<string, unknown>
+      const status = typeof obj.status === 'string' && /blocked|failed|unable/i.test(obj.status) ? 'blocked' : 'fixed'
+      const filesChanged = typeof obj.filesChanged === 'number' && Number.isSafeInteger(obj.filesChanged) && obj.filesChanged >= 0
+        ? obj.filesChanged
+        : undefined
+      const testsPassed = typeof obj.testsPassed === 'boolean' ? obj.testsPassed : undefined
+      return { status, ...(filesChanged !== undefined ? { filesChanged } : {}), ...(testsPassed !== undefined ? { testsPassed } : {}) }
+    } catch {
+      // Fall through to prose check
+    }
+  }
+  const head = raw.split(/\r?\n/).slice(0, 20).join('\n').replace(/[*_`]/g, '')
+  if (/(?:status\s*[:：]\s*blocked|unable\s+to\s+fix|cannot\s+fix|无法修复|無法修復)/i.test(head)) {
+    return { status: 'blocked' }
+  }
+  return { status: 'fixed' }
 }
 
 const MAX_REPORT_PARSE_BYTES = 256 * 1024
@@ -931,14 +1067,39 @@ function findMatchingCrAgentSession(agents: ListedOrcaAgent[], item: AgentResult
 export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
   if (!run) return null
   const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady')
-  if (activeItems.length === 0) return run
+  const activeFix = run.fixHandoff?.phase === 'fixing' ? run.fixHandoff : null
+  if (activeItems.length === 0 && !activeFix) return run
   const cli = resolveOrcaCliBin()
   const enriched = structuredClone(run)
   const needsDiscovery = enriched.launched.some(x => x.status === 'accepted' && x.stage !== 'reportReady' && !extractOrcaSessionArg(x.launchRef))
   const discoveredAgents = needsDiscovery ? await listWorkspaceAgents(enriched) : []
 
-  await Promise.all(
-    enriched.launched.map(async (item) => {
+  const probeSession = async (sessionArg: string): Promise<{ state?: LiveAgentState; updatedAt?: number } | null> => {
+    try {
+      const { stdout } = await exec(cli, ['agent', 'show', sessionArg, '--environment', 'local', '--json'], {
+        timeout: 1500,
+        maxBuffer: 2 * 1024 * 1024
+      })
+      const parsed = JSON.parse(stdout) as {
+        ok?: boolean
+        result?: {
+          state?: string
+          updatedAt?: number
+          places?: Array<{ state?: string; updatedAt?: number }>
+        }
+      }
+      if (parsed?.ok !== true || !parsed.result) return null
+      const place = Array.isArray(parsed.result.places) && parsed.result.places.length > 0 ? parsed.result.places[0] : parsed.result
+      const state = normalizeLiveAgentState(place?.state) ?? undefined
+      const updatedAt = typeof place?.updatedAt === 'number' && Number.isFinite(place.updatedAt) ? place.updatedAt : undefined
+      return { state, updatedAt }
+    } catch {
+      return null
+    }
+  }
+
+  await Promise.all([
+    ...enriched.launched.map(async (item) => {
       if (item.status !== 'accepted' || item.stage === 'reportReady') return
       const sessionArg = extractOrcaSessionArg(item.launchRef)
       if (!sessionArg) {
@@ -953,33 +1114,23 @@ export async function probeRunLiveStates(run: Run | null): Promise<Run | null> {
         }
         return
       }
-      try {
-        const { stdout } = await exec(cli, ['agent', 'show', sessionArg, '--environment', 'local', '--json'], {
-          timeout: 1500,
-          maxBuffer: 2 * 1024 * 1024
-        })
-        const parsed = JSON.parse(stdout) as {
-          ok?: boolean
-          result?: {
-            state?: string
-            updatedAt?: number
-            places?: Array<{ state?: string; updatedAt?: number }>
-          }
-        }
-        if (parsed?.ok !== true || !parsed.result) return
-        const place = Array.isArray(parsed.result.places) && parsed.result.places.length > 0 ? parsed.result.places[0] : parsed.result
-        const state = normalizeLiveAgentState(place?.state)
-        if (state) {
-          item.liveState = state
-          if (typeof place?.updatedAt === 'number' && Number.isFinite(place.updatedAt)) {
-            item.liveUpdatedAt = place.updatedAt
-          }
-        }
-      } catch {
-        // Best-effort probe; never fail status queries when CLI is slow or unavailable.
+      const res = await probeSession(sessionArg)
+      if (res?.state) {
+        item.liveState = res.state
+        if (res.updatedAt !== undefined) item.liveUpdatedAt = res.updatedAt
       }
-    })
-  )
+    }),
+    (async () => {
+      if (!enriched.fixHandoff || enriched.fixHandoff.phase !== 'fixing') return
+      const sessionArg = extractOrcaSessionArg(enriched.fixHandoff.launchRef)
+      if (!sessionArg) return
+      const res = await probeSession(sessionArg)
+      if (res?.state) {
+        enriched.fixHandoff.liveState = res.state
+        if (res.updatedAt !== undefined) enriched.fixHandoff.liveUpdatedAt = res.updatedAt
+      }
+    })()
+  ])
   return enriched
 }
 
@@ -1159,10 +1310,32 @@ export function getRunStatus(clientRequestId: string): Run | null {
         current.stopNotifiedAgents = stopInfo.notifiedAgents
         changed = true
       }
+      if (current.fixHandoff?.phase === 'fixing') {
+        current.fixHandoff.phase = 'stopped'
+        current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? stopInfo.requestedAt
+        changed = true
+      }
     }
-    const allTerminal = current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
+    if (current.fixHandoff && current.fixHandoff.phase === 'fixing') {
+      const fixInfo = fs.lstatSync(current.fixHandoff.reportPath, { throwIfNoEntry: false })
+      if (fixInfo?.isFile() && fixInfo.size > 0) {
+        const parsedFix = parseFixSummaryMarkdown(readTextPrefix(current.fixHandoff.reportPath, MAX_REPORT_PARSE_BYTES))
+        current.fixHandoff.completedAt = Math.floor(fixInfo.mtimeMs)
+        if (parsedFix.filesChanged !== undefined) current.fixHandoff.filesChanged = parsedFix.filesChanged
+        if (parsedFix.testsPassed !== undefined) current.fixHandoff.testsPassed = parsedFix.testsPassed
+        if (parsedFix.status === 'blocked') {
+          current.fixHandoff.phase = 'failed'
+          current.fixHandoff.error = 'Fixer reported unresolved blockers in fix-summary.md'
+        } else {
+          current.fixHandoff.phase = 'fixApplied'
+        }
+        changed = true
+      }
+    }
+    const fixInProgress = current.fixHandoff?.phase === 'fixing' || current.fixHandoff?.phase === 'fixApplied'
+    const allTerminal = !fixInProgress && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
     if (allTerminal && !current.completedAt) {
-      const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0)
+      const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), current.fixHandoff?.completedAt || 0)
       current.completedAt = maxDone || Date.now()
       changed = true
     } else if (!allTerminal && current.completedAt) {
@@ -1214,7 +1387,27 @@ function buildStopSingleLinePrompt(item: AgentResult, run: Run, uiLocale: Suppor
   return `[ReviewDock Stop Review — Round ${round}/${run.maxRounds}] Stop inspecting additional files immediately. Conclude right here, list all defects found so far grouped by High/Medium/Low/Info with file paths and line numbers, include <!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> on line 1, and write the report to ${item.reportPath}`
 }
 
-function resolveOrchestrationTarget(item: AgentResult): { target: string; isTerminal: boolean } | null {
+function buildStopFixPrompt(fix: CrFixHandoffState, run: Run, uiLocale: SupportedUiLocale = 'en'): string {
+  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  if (uiLocale === 'zh') {
+    return [
+      `[ReviewDock 停止修复指令 — 第 ${run.round} / ${run.maxRounds} 轮]`,
+      '用户已手动停止自动修复闭环。请**立即停止**继续编辑文件或扩大改动，保持工作区当前改动不被提交（禁止 `git commit` / `git push`）。',
+      `请使用 ${reportLang} 立即汇总目前已修改的文件、已验证情况以及尚未修复的剩余缺陷，第一行附：`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `并立即写入：${fix.reportPath}（同时在当前对话中列出所有剩余缺陷）。`
+    ].join('\n\n')
+  }
+  return [
+    `[ReviewDock Stop Fix Directive — Round ${run.round} / ${run.maxRounds}]`,
+    'The user has manually stopped the automatic fix & re-review loop. **Stop editing immediately** — do not make additional changes, commit, or push.',
+    `Write a brief summary in ${reportLang} listing files already modified, verification status, and all remaining defects with this line-1 header:`,
+    '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+    `Publish immediately to: ${fix.reportPath} (and also list remaining defects in this reply).`
+  ].join('\n\n')
+}
+
+function resolveOrchestrationTarget(item: { dispatchId?: string; launchRef?: string }): { target: string; isTerminal: boolean } | null {
   if (typeof item.dispatchId === 'string' && item.dispatchId.trim()) {
     const clean = item.dispatchId.trim().replace(/^dispatch:/, '')
     if (/^[a-zA-Z0-9._:-]+$/.test(clean)) return { target: 'dispatch:' + clean, isTerminal: false }
@@ -1358,6 +1551,56 @@ export async function stopActiveReview(options: {
     })
   )
 
+  if (targetRun.fixHandoff?.phase === 'fixing') {
+    const fix = targetRun.fixHandoff
+    let handled = false
+    if (fix.fixer === 'devin') {
+      const controller = activeDevinControllers.get(devinControllerKey(targetRun.runId + ':fix', fix.fixer))
+      if (controller) {
+        controller.abort()
+        aborted.push(fix.fixer)
+        handled = true
+      }
+    }
+    if (!handled) {
+      const resolvedFix = resolveOrchestrationTarget(fix)
+      if (resolvedFix) {
+        const fixPromptFile = path.join(reportDir, `stop-fix-${fix.fixer}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
+        fs.writeFileSync(fixPromptFile, buildStopFixPrompt(fix, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
+        const sendArgs = [
+          'orchestration', 'send',
+          '--environment', 'local',
+          '--to', resolvedFix.target,
+          '--from', 'reviewdock',
+          '--type', 'handoff',
+          '--subject', `[ReviewDock] Stop Round ${targetRun.round} fix handoff`,
+          '--body-file', fixPromptFile,
+          '--json'
+        ]
+        let delivered = false
+        let lastReason = ''
+        try {
+          const { stdout, stderr } = await invoke(cli, sendArgs, targetRun.workspacePath)
+          let ok = true
+          try {
+            const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
+            if (parsed && typeof parsed.ok === 'boolean') {
+              ok = parsed.ok
+              if (!ok) lastReason = parsed.error?.message || 'Orchestration send rejected'
+            }
+          } catch { /* exit 0 */ }
+          delivered = ok
+        } catch (err) {
+          lastReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+        }
+        if (delivered) notified.push(fix.fixer)
+        else failed.push({ agent: fix.fixer, reason: lastReason || 'Failed to deliver stop directive to fixer' })
+      }
+    }
+    fix.phase = 'stopped'
+    fix.completedAt = requestedAt
+  }
+
   const mergedNotified = Array.from(new Set([...(targetRun.stopNotifiedAgents || []), ...notified]))
   writeStopRequested(reportDir, requestedAt, mergedNotified, aborted)
 
@@ -1431,8 +1674,254 @@ type StartOptions = {
   workspace: FocusedWorkspaceInfo; config: CrConfig; catalog: CrCatalog; clientRequestId: string
   uiLocale?: SupportedUiLocale
   selection?: ReviewerSelection
+  handoffContext?: CrossReviewHandoffContext
   focus?: string; resetRound?: boolean; signal?: AbortSignal; notify?: (run: Run) => void
   execute?: Execute; now?: Date; uuid?: () => string
+}
+
+export function isRunActive(run: Run | null): boolean {
+  if (!run) return false
+  if (run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) return true
+  return run.launched.some(
+    x => x.stage === 'sessionRequired' || x.status === 'pending' || x.status === 'unknown' || (x.status === 'accepted' && x.stage !== 'reportReady')
+  )
+}
+
+export function shouldTriggerMultiAgentFixHandoff(run: Run): {
+  fixer: AgentId
+  reReviewers: AgentId[]
+  originReviewers: AgentId[]
+} | null {
+  if (!run.allowDirectFixAndReReview) return null
+  if (run.stopRequestedAt) return null
+  if (!run.dispatchSettled || !run.reportsComplete || run.failed.length > 0) return null
+  if (run.fixHandoff) return null
+  if (run.round >= run.maxRounds) return null
+  const originReviewers = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  if (originReviewers.length < 2) return null
+
+  let blocking = 0
+  let low = 0
+  let parsedCount = 0
+  let anyBlockedVerdict = false
+  for (const item of run.launched) {
+    if (item.findings?.parsed) {
+      parsedCount++
+      blocking += item.findings.blocking
+      low += item.findings.low
+      if (item.findings.verdict === 'blocked') anyBlockedVerdict = true
+    } else if (item.findings?.verdict === 'blocked') {
+      anyBlockedVerdict = true
+    }
+  }
+  const needsFix = anyBlockedVerdict || blocking > 0 || (parsedCount > 0 && roundGate(run, run.round, blocking, low, true) === 'pending')
+  if (!needsFix) return null
+
+  const fixer = originReviewers[0]
+  const reReviewers = originReviewers.filter(a => a !== fixer)
+  if (reReviewers.length === 0) return null
+  return { fixer, reReviewers, originReviewers: [...originReviewers] }
+}
+
+async function dispatchFixHandoff(
+  run: Run,
+  fix: CrFixHandoffState,
+  specPath: string,
+  settings: LaunchSettings,
+  invoke: Execute
+): Promise<Partial<CrFixHandoffState>> {
+  const devin = fix.fixer === 'devin'
+  const args = devin
+    ? ['-p', '--permission-mode', 'auto']
+    : ['agent', 'launch', '--environment', 'local', '--worktree', run.workspaceId, '--agent', fix.fixer]
+  if (settings.model) args.push('--model', settings.model)
+  if (settings.effort) args.push('--effort', settings.effort)
+  const promptTitle = `[CR Fix R${run.round}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
+  if (devin) args.push('--prompt-file', specPath)
+  else args.push('--prompt', `${promptTitle} — Read and execute the sequential fix handoff spec file at ${specPath}`, '--json')
+  const bin = devin ? 'devin' : resolveOrcaCliBin()
+  const devinController = devin ? new AbortController() : undefined
+  if (devinController) activeDevinControllers.set(devinControllerKey(run.runId + ':fix', fix.fixer), devinController)
+
+  type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
+  let stdout = '', stderr = '', failure: ProcessFailure | undefined
+  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath, devinController?.signal)) }
+  catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+  finally { if (devinController) activeDevinControllers.delete(devinControllerKey(run.runId + ':fix', fix.fixer)) }
+
+  const code = failure ? (typeof failure.code === 'number' ? failure.code : undefined) : 0
+  const evidence = path.join(run.reportDir, 'receipt-fix-' + fix.fixer + '.json')
+  try {
+    fs.writeFileSync(evidence, JSON.stringify({ bin, args, cwd: run.workspacePath, stdout, stderr, exitCode: code, error: failure?.message }), { flag: 'wx', mode: 0o600 })
+  } catch { /* ignore if receipt already exists */ }
+
+  if (failure) {
+    if (devinController?.signal.aborted) {
+      return { phase: 'stopped', completedAt: Date.now(), error: 'Stopped by user' }
+    }
+    const msg = devin && /not logged in|unauthenticated|authentication required/i.test(stdout + stderr)
+      ? 'Run `devin auth login` in your terminal'
+      : (stderr || failure.message).slice(0, 600)
+    return { phase: 'failed', completedAt: Date.now(), error: msg }
+  }
+
+  if (!devin) {
+    const receipt = parseLaunchReceipt(stdout || stderr)
+    if (receipt.status === 'accepted') {
+      return {
+        ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
+        ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
+        ...(receipt.operationId ? { operationId: receipt.operationId } : {})
+      }
+    }
+    return {
+      phase: 'failed',
+      completedAt: Date.now(),
+      ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
+      ...(receipt.dispatchId ? { dispatchId: receipt.dispatchId } : {}),
+      ...(receipt.operationId ? { operationId: receipt.operationId } : {}),
+      error: receipt.error || 'Fix handoff delivery was not confirmed'
+    }
+  }
+
+  if (!stdout.trim()) {
+    return { phase: 'failed', completedAt: Date.now(), error: 'Devin fixer returned an empty summary' }
+  }
+  try {
+    fs.writeFileSync(fix.reportPath, stdout, { flag: 'wx', mode: 0o600 })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+      return { phase: 'failed', completedAt: Date.now(), error: 'Failed to write fix summary: ' + String(err) }
+    }
+  }
+  const parsedFix = parseFixSummaryMarkdown(stdout)
+  return {
+    phase: parsedFix.status === 'blocked' ? 'failed' : 'fixApplied',
+    completedAt: Date.now(),
+    ...(parsedFix.filesChanged !== undefined ? { filesChanged: parsedFix.filesChanged } : {}),
+    ...(parsedFix.testsPassed !== undefined ? { testsPassed: parsedFix.testsPassed } : {}),
+    ...(parsedFix.status === 'blocked' ? { error: 'Fixer reported unresolved blockers in fix-summary.md' } : {})
+  }
+}
+
+export async function advanceAutoFixLoop(options: {
+  run: Run | null
+  workspace: FocusedWorkspaceInfo
+  config: CrConfig
+  catalog: CrCatalog
+  uiLocale?: SupportedUiLocale
+  execute?: Execute
+  notify?: (run: Run) => void
+  now?: Date
+  uuid?: () => string
+}): Promise<Run | null> {
+  const { run, workspace, config, catalog } = options
+  if (!run || !run.allowDirectFixAndReReview || run.clientRequestId.startsWith('external-')) return run
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const invoke = options.execute ?? execute
+  const current = getRunStatus(run.clientRequestId)
+  if (!current || current.stopRequestedAt) return current
+
+  // Transition 1: Multi-agent audit settled with blocking/pending findings -> launch sequential fixer once
+  const plan = shouldTriggerMultiAgentFixHandoff(current)
+  if (plan) {
+    const claimPath = path.join(current.reportDir, '.fix-handoff.claim')
+    try {
+      fs.writeFileSync(claimPath, JSON.stringify({ fixer: plan.fixer, at: Date.now() }), { flag: 'wx', mode: 0o600 })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return current
+      throw err
+    }
+
+    const fixReportPath = path.join(current.reportDir, 'fix-summary.md')
+    const specPath = path.join(current.reportDir, `spec-fix-${plan.fixer}.md`)
+    fs.writeFileSync(specPath, buildFixHandoffSpecMarkdown(plan.fixer, current, plan.reReviewers, fixReportPath, uiLocale), { flag: 'wx', mode: 0o600 })
+
+    const fixState: CrFixHandoffState = {
+      mode: 'multiAgentCrossReview',
+      fixer: plan.fixer,
+      reReviewers: plan.reReviewers,
+      phase: 'fixing',
+      startedAt: Date.now(),
+      reportPath: fixReportPath
+    }
+    current.originReviewers = plan.originReviewers
+    current.fixHandoff = fixState
+    delete current.completedAt
+    saveRun(current)
+    options.notify?.(structuredClone(current))
+
+    const settings = launchSettings(plan.fixer, config, catalog)
+    const patch = await dispatchFixHandoff(current, fixState, specPath, settings, invoke)
+    const reloaded = getRunStatus(current.clientRequestId) ?? current
+    if (reloaded.fixHandoff && reloaded.fixHandoff.phase !== 'stopped') {
+      Object.assign(reloaded.fixHandoff, patch)
+      if (reloaded.fixHandoff.phase === 'failed' || reloaded.fixHandoff.phase === 'stopped') {
+        reloaded.completedAt = reloaded.fixHandoff.completedAt ?? Date.now()
+      }
+      saveRun(reloaded)
+      options.notify?.(structuredClone(reloaded))
+    }
+    if (reloaded.fixHandoff?.phase !== 'fixApplied') return reloaded
+    // If Devin completed synchronously in the same call, fall through immediately to Transition 2!
+    return advanceAutoFixLoop({ ...options, run: reloaded })
+  }
+
+  // Transition 2: Fix summary landed -> automatically launch Round R+1 cross-review with peer reviewers
+  if (current.fixHandoff && current.fixHandoff.phase === 'fixApplied' && !current.stopRequestedAt) {
+    const claimPath = path.join(current.reportDir, '.rereview.claim')
+    try {
+      fs.writeFileSync(claimPath, JSON.stringify({ nextRound: current.round + 1, at: Date.now() }), { flag: 'wx', mode: 0o600 })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+        if (current.fixHandoff.nextClientRequestId) {
+          return getRunStatus(current.fixHandoff.nextClientRequestId) ?? current
+        }
+        return current
+      }
+      throw err
+    }
+
+    const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
+    const nextClientRequestId = 'rereview-' + digest(`${current.runId}:r${current.round + 1}`).slice(0, 24)
+    const nextRun = runMultiAgentReview({
+      workspace,
+      config: {
+        ...config,
+        reviewPolicy: {
+          maxRounds: current.maxRounds,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: current.allowPassAtMaxRoundsWithoutMediumOrHigh,
+          allowDirectFixAndReReview: true
+        }
+      },
+      catalog,
+      clientRequestId: nextClientRequestId,
+      uiLocale,
+      focus: current.focus,
+      selection: { reviewers: current.fixHandoff.reReviewers },
+      handoffContext: {
+        fixedBy: current.fixHandoff.fixer,
+        previousRunId: current.runId,
+        previousReports: current.launched.map(x => x.reportPath),
+        fixReportPath: current.fixHandoff.reportPath,
+        originReviewers: [...originReviewers],
+        nextRound: current.round + 1
+      },
+      execute: invoke,
+      notify: options.notify,
+      now: options.now,
+      uuid: options.uuid
+    })
+    current.fixHandoff.phase = 'reReviewTriggered'
+    current.fixHandoff.nextRunId = nextRun.runId
+    current.fixHandoff.nextClientRequestId = nextRun.clientRequestId
+    current.completedAt = current.fixHandoff.completedAt ?? Date.now()
+    saveRun(current)
+    options.notify?.(structuredClone(nextRun))
+    return nextRun
+  }
+
+  return current
 }
 
 async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, invoke: Execute) {
@@ -1443,8 +1932,15 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
   if (settings.effort) args.push('--effort', settings.effort)
   const roundTag = run.round > 1 ? ` R${run.round}` : ''
   const promptTitle = `[CR${roundTag}] ${run.project}${run.branch ? ' (' + run.branch + ')' : ''}`
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const isSingleDirectFix = Boolean(run.allowDirectFixAndReReview && originLineup.length === 1 && !run.fixedBy)
+  const promptBody = isSingleDirectFix
+    ? `${promptTitle} — Read and execute the code review & direct-fix spec file at ${spec}`
+    : run.fixedBy
+      ? `${promptTitle} — Read and execute the independent cross-review spec file at ${spec}`
+      : `${promptTitle} — Read and execute the read-only review spec file at ${spec}`
   if (devin) args.push('--prompt-file', spec)
-  else args.push('--prompt', `${promptTitle} — Read and execute the read-only review spec file at ${spec}`, '--json')
+  else args.push('--prompt', promptBody, '--json')
   const bin = devin ? 'devin' : resolveOrcaCliBin()
   const devinController = devin ? new AbortController() : undefined
   if (devinController) activeDevinControllers.set(devinControllerKey(run.runId, item.agent), devinController)
@@ -1485,7 +1981,7 @@ async function dispatch(item: AgentResult, run: Run, settings: LaunchSettings, i
 }
 
 export function runMultiAgentReview(options: StartOptions): Run {
-  const { workspace: w, clientRequestId, signal } = options
+  const { workspace: w, clientRequestId, signal, handoffContext } = options
   const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
   const config = structuredClone(options.config)
   const existing = getRunStatus(clientRequestId)
@@ -1513,7 +2009,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const nowDate = options.now || new Date()
   const nowMs = nowDate.getTime()
   const previousRun = latestWorkspaceRun(w, config.reviewPolicy.maxRounds)
-  const round = resolveNextRound(previousRun, w, nowMs, options.resetRound)
+  const round = handoffContext?.nextRound ?? resolveNextRound(previousRun, w, nowMs, options.resetRound)
   const root = rootDir(true)
   const index = safeDir(root, '.requests', true)
   const pointers = safeDir(root, '.workspaces', true)
@@ -1536,12 +2032,15 @@ export function runMultiAgentReview(options: StartOptions): Run {
     startedAt: nowMs,
     reportPath: path.join(dir, agent + '-review.md')
   }))
+  const originReviewers = handoffContext?.originReviewers ? [...handoffContext.originReviewers] : [...selected]
   const run: Run = { runId, revision: 1, clientRequestId, round, startedAt: nowMs, reportDir: dir, project: name, workspaceId: w.workspaceId,
     workspacePath: valid.resolved, dispatchSettled: false, ownerPid: process.pid, hostId: w.hostId, kind: w.kind, branch: w.branch, focus: options.focus?.trim() || '',
-    ...config.reviewPolicy, selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured', authorizedSubstitutes, expected: [...expected], actual: [], failed: [], reportsComplete: false, launched }
+    ...config.reviewPolicy, originReviewers,
+    ...(handoffContext ? { fixedBy: handoffContext.fixedBy, previousRunId: handoffContext.previousRunId } : {}),
+    selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured', authorizedSubstitutes, expected: [...expected], actual: [], failed: [], reportsComplete: false, launched }
   const meta = path.join(dir, 'run-meta.json')
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
-  for (const item of launched) writeNew(path.join(dir, 'spec-' + item.agent + '.md'), buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale))
+  for (const item of launched) writeNew(path.join(dir, 'spec-' + item.agent + '.md'), buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext))
   writeNew(meta, JSON.stringify(run, null, 2))
   const locator = path.join(dir, 'request.json')
   writeNew(locator, JSON.stringify({ projectKey, runId, clientRequestId }))

@@ -60,6 +60,8 @@ export type CrReviewPolicy = {
   maxRounds: number
   /** When round count reaches maxRounds and no Medium/High bugs remain, do not block; only report remaining low/nit items */
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
+  /** Allow reviewer(s) to fix confirmed issues (single-agent direct fix, or multi-agent sequential fixer + automatic peer cross-review). Default false (read-only). */
+  allowDirectFixAndReReview: boolean
 }
 
 export type CrConfig = {
@@ -123,6 +125,28 @@ export type CrReviewAgentLaunchResult = {
   reportMtimeMs?: number
   reportSize?: number
 }
+export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'failed' | 'stopped'
+
+export type CrFixHandoffState = {
+  mode: 'singleDirectFix' | 'multiAgentCrossReview'
+  fixer: AgentId
+  reReviewers: AgentId[]
+  phase: FixHandoffPhase
+  startedAt: number
+  completedAt?: number
+  launchRef?: string
+  dispatchId?: string
+  operationId?: string
+  liveState?: LiveAgentState
+  liveUpdatedAt?: number
+  reportPath: string
+  filesChanged?: number
+  testsPassed?: boolean
+  nextRunId?: string
+  nextClientRequestId?: string
+  error?: string
+}
+
 export type CrReviewLaunchResult = {
   runId: string
   revision: number
@@ -144,6 +168,11 @@ export type CrReviewLaunchResult = {
   focus: string
   maxRounds: number
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
+  allowDirectFixAndReReview?: boolean
+  originReviewers?: AgentId[]
+  fixedBy?: AgentId
+  previousRunId?: string
+  fixHandoff?: CrFixHandoffState
   selectionSource: 'configured' | 'explicit' | 'authorizedSubstitute'
   authorizedSubstitutes: NonNullable<ReviewerSelection["authorizedSubstitutes"]>
   expected: AgentId[]
@@ -263,7 +292,12 @@ declare module 'orca' {
       output: CrStateSnapshot
     }
     'cr.setReviewPolicy': {
-      input: { expectedRevision?: number; maxRounds?: number; allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean }
+      input: {
+        expectedRevision?: number
+        maxRounds?: number
+        allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+        allowDirectFixAndReReview?: boolean
+      }
       output: CrStateSnapshot
     }
     'cr.pongVisibility': {

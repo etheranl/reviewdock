@@ -5,6 +5,11 @@ All notable changes to **ReviewDock** are documented in this file.
 ## [1.0.6] - 2026-12-01
 
 ### Added
+- **Direct Fix & Cross-Review Handoff (`allowDirectFixAndReReview`, default off)**:
+  - Added an opt-in **Direct fix & re-review** policy switch (strict read-only by default, localized across all 11 Orca UI languages).
+  - **Single-agent mode**: when enabled with 1 selected reviewer, the reviewer audits, fixes confirmed issues directly in the working tree (hard guardrail: never `git commit`, `git push`, `git reset --hard`, or branch switch), runs verification, re-checks its diff, and reports only remaining unresolved items.
+  - **Multi-agent mode**: parallel audit rounds stay strictly read-only to prevent concurrent file write conflicts; once all peer reports arrive with blocking/pending findings below `maxRounds`, ReviewDock automatically claims and dispatches the lead agent (`reviewers[0]`) as a sequential fixer (`fix-summary.md`), then hands the updated working tree back to peer reviewers for Round `N + 1` independent cross-review.
+  - Stopping an active run during the fix phase instructs the fixer to halt edits immediately, leave uncommitted work intact, and cancels automatic re-review hand-back.
 - **Stop Active Review & Summarize Current Defects**:
   - Added a **Stop** control beside **Check Status** whenever a review round is active (localized across all 11 Orca UI languages).
   - Clicking **Stop** sends a targeted read-only handoff directive (`orca orchestration send`, with `orca terminal send --interrupt` fallback for raw terminals and `AbortController` for in-flight Devin CLI runs) telling every active review agent to stop inspecting additional files immediately and list all defects found so far (grouped by severity with file/line references and a machine-readable `<!-- reviewdock-summary ... -->` line) to its report file.

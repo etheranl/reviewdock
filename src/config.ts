@@ -75,7 +75,8 @@ export function createDefaultConfig(): CrConfig {
     devinLaunchHook: true,
     reviewPolicy: {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
-      allowPassAtMaxRoundsWithoutMediumOrHigh: true
+      allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+      allowDirectFixAndReReview: false
     },
     agents: {
       codex: { model: 'gpt-6.2-astra', effort: 'high' },
@@ -206,7 +207,8 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
   if (!raw || typeof raw !== 'object') {
     return {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
-      allowPassAtMaxRoundsWithoutMediumOrHigh: true
+      allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+      allowDirectFixAndReReview: false
     }
   }
   const rec = raw as Record<string, unknown>
@@ -218,9 +220,14 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
     typeof rec.allowPassAtMaxRoundsWithoutMediumOrHigh === 'boolean'
       ? rec.allowPassAtMaxRoundsWithoutMediumOrHigh
       : true
+  const allowDirectFix =
+    typeof rec.allowDirectFixAndReReview === 'boolean'
+      ? rec.allowDirectFixAndReReview
+      : false
   return {
     maxRounds: clamped,
-    allowPassAtMaxRoundsWithoutMediumOrHigh: allowPass
+    allowPassAtMaxRoundsWithoutMediumOrHigh: allowPass,
+    allowDirectFixAndReReview: allowDirectFix
   }
 }
 

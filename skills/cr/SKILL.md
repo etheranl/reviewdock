@@ -26,7 +26,10 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
    - `reviewPolicy.maxRounds` — maximum back-and-forth review rounds per task (`1–20`, default `3`);
    - `reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh`:
      - `true`: when reaching or exceeding `maxRounds` with zero unresolved Medium / High findings, allow passing and list remaining Low / Info notes for reference;
-     - `false`: do not auto-pass; require remaining low-priority items to be resolved or explicitly confirmed by the user.
+     - `false`: do not auto-pass; require remaining low-priority items to be resolved or explicitly confirmed by the user;
+   - `reviewPolicy.allowDirectFixAndReReview` (default `false`):
+     - `false`: strictly read-only audit; reviewers must never modify project files;
+     - `true`: **never auto-commit, push, or switch branches**. With **1 reviewer**, the reviewer may fix confirmed issues directly, run verification, and re-check its own diff before reporting remaining findings. With **2+ reviewers**, keep parallel audit rounds strictly read-only to avoid write conflicts, then run **1 sequential lead fixer** (`reviewers[0]`) to apply fixes and verify before automatically handing back to peer reviewers for Round `N + 1` cross-review.
 3. **Lineup Precedence & Substitution Policy**:
    - Precedence: **explicitly named reviewers** > **configured `reviewers`** > **explicitly user-authorized substitutes**.
    - Track and report all three sets in the run summary and reports: `expected`, `actual`, and `failed`.
@@ -34,7 +37,7 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 
 ## 2. Target Workspace & Review Scope
 
-1. Launch independent **read-only** review agents in the focused workspace (strictly forbidden from editing files, committing, pushing, or switching branches).
+1. Launch independent review agents in the focused workspace: keep parallel audits strictly **read-only** by default (and whenever `reviewPolicy.allowDirectFixAndReReview` is `false` or 2+ reviewers run concurrently). Only allow direct working-tree edits when `allowDirectFixAndReReview` is `true` in single-reviewer mode or during the sequential single-fixer handoff stage — and **always** forbid `git commit`, `git push`, `git reset --hard`, or branch switching.
 2. Always preserve the full baseline review scope (optional focus notes narrow attention on top of — never replace — the baseline scope):
    - **Git repositories**: record the mainline baseline (`origin/main`, `main`, etc.), `merge-base`, current `HEAD`, all commits and net diff in `merge-base..HEAD`, plus staged, unstaged, and untracked changes.
    - **Non-Git directories**: review project source code, configuration, and tests inside the target directory while skipping dependency caches, build artifacts, and symlinks pointing outside the directory.
