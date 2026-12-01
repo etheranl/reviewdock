@@ -148,8 +148,46 @@ export function buildHeadlessCommand(options: {
   }
 
   if (agent === 'antigravity') {
-    const args = ['--mode', mode === 'fix' ? 'auto' : 'plan']
-    if (mode === 'fix') args.push('--dangerously-skip-permissions')
+    const args: string[] = ['--disable-slash-commands']
+    if (mode === 'fix') {
+      const fixSettings = JSON.stringify({
+        permissions: {
+          deny: [
+            'command(git commit)',
+            'command(git push)',
+            'command(git reset)',
+            'command(git checkout)',
+            'command(git switch)'
+          ]
+        }
+      })
+      args.push('--mode', 'auto', '--sandbox', '--settings', fixSettings)
+    } else {
+      const auditSettings = JSON.stringify({
+        permissions: {
+          allow: [
+            'command(git status)',
+            'command(git diff)',
+            'command(git log)',
+            'command(git show)',
+            'command(git rev-parse)',
+            'command(git merge-base)',
+            'command(git branch)',
+            'command(git ls-files)',
+            'command(git grep)',
+            'command(ls)',
+            'command(wc)',
+            'command(rg)',
+            'command(grep)',
+            'command(find)',
+            'command(head)',
+            'command(tail)'
+          ],
+          deny: ['write_file(*)']
+        }
+      })
+      args.push('--settings', auditSettings)
+    }
     args.push('--output-format', 'stream-json')
     if (model) args.push('--model', model)
     if (effort) args.push('--effort', effort)
@@ -165,6 +203,17 @@ export function buildHeadlessCommand(options: {
       '--verbose',
       '--output-format', 'stream-json'
     ]
+    if (mode === 'fix') {
+      args.push(
+        '--disallowedTools',
+        'Bash(git commit *),Bash(git push *),Bash(git reset *),Bash(git checkout *),Bash(git switch *)'
+      )
+    } else {
+      args.push(
+        '--allowedTools',
+        'Read,Glob,Grep,Bash(git status),Bash(git status *),Bash(git diff),Bash(git diff *),Bash(git log),Bash(git log *),Bash(git show *),Bash(git rev-parse *),Bash(git merge-base *),Bash(git branch *),Bash(git ls-files *)'
+      )
+    }
     if (model) args.push('--model', model)
     if (effort) args.push('--effort', effort)
     args.push('--', prompt)
@@ -331,7 +380,12 @@ export function createHeadlessStreamParser(agent: AgentId) {
         state.activity = 'Writing report…'
       } else if (stType && stType !== 'user_input') {
         const toolName = typeof su.tool_name === 'string' ? su.tool_name : ''
-        state.activity = summarizeActivity(toolName ? `Tool: ${toolName}` : stType.replace(/_/g, ' '))
+        const toolInfo = su.tool_info && typeof su.tool_info === 'object' ? (su.tool_info as Record<string, unknown>) : undefined
+        const params = toolInfo?.parameters && typeof toolInfo.parameters === 'object' ? (toolInfo.parameters as Record<string, unknown>) : undefined
+        const cmdLine = typeof params?.CommandLine === 'string' ? params.CommandLine : ''
+        const fileTarget = typeof params?.AbsolutePath === 'string' ? path.basename(params.AbsolutePath) : typeof params?.Path === 'string' ? path.basename(params.Path) : ''
+        const detail = cmdLine ? `Running ${cmdLine}` : fileTarget ? `${toolName || 'Reading'}: ${fileTarget}` : toolName ? `Tool: ${toolName}` : stType.replace(/_/g, ' ')
+        state.activity = summarizeActivity(detail)
       }
       recordUsage(su.usage)
       return

@@ -1206,16 +1206,19 @@ print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 't
 print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 200, 'output_tokens': 120}}), flush=True)
 `, { mode: 0o700 })
 
-  // Fake agy (Antigravity) CLI verifying -p comes AFTER --mode plan --output-format stream-json
+  // Fake agy (Antigravity) CLI verifying ephemeral read-only --settings & flags precede -p
   const fakeAgy = path.join(binDir, 'agy')
   fs.writeFileSync(fakeAgy, `#!/usr/bin/env python3
 import json, sys
 args = sys.argv[1:]
 with open(${JSON.stringify(argvLog)}, 'a') as f:
   f.write(json.dumps({'cli': 'agy', 'args': args}) + '\\n')
-assert '--mode' in args and '-p' in args and args.index('--mode') < args.index('-p'), 'agy flags must precede -p'
+assert '--settings' in args and '-p' in args and args.index('--settings') < args.index('-p'), 'agy flags must precede -p'
+assert '--dangerously-skip-permissions' not in args, 'audit mode must never skip all permissions'
+cfg = json.loads(args[args.index('--settings') + 1])
+assert 'command(git diff)' in cfg['permissions']['allow'] and 'write_file(*)' in cfg['permissions']['deny']
 print(json.dumps({'event': 'init', 'session_id': 'agy-sess-1'}), flush=True)
-print(json.dumps({'event': 'step_update', 'step_type': 'tool_use', 'text_delta': 'Reading src/auth.ts'}), flush=True)
+print(json.dumps({'event': 'step_update', 'step_type': 'tool', 'tool_name': 'run_command', 'tool_info': {'parameters': {'CommandLine': 'git diff HEAD'}}}), flush=True)
 report = '''<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":2,"low":0,"info":0} -->
 # Antigravity Audit
 - [Medium] \`src/auth.ts:3\`: Missing token expiry verification

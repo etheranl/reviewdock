@@ -67,8 +67,8 @@
 | --- | --- | :---: | :---: | :---: | --- |
 | **Codex** | `codex exec -s read-only --ephemeral --json` | ✅ | ✅ | — | Auto-falls back to `orca agent launch`; Fast tier follows client settings |
 | **Devin** | `devin -p --permission-mode auto` | ✅ | Via model ID | ✅ | Preserves workspace trust; optional `DEVIN_MODEL` terminal hook |
-| **Antigravity** | `agy --mode plan --output-format stream-json` | ✅ | ✅ | ✅ | Auto-falls back to `orca agent launch` |
-| **Claude** | `claude -p --permission-mode plan --output-format stream-json` | ✅ | ✅ | Via variant ID | Auto-falls back to `orca agent launch`; Fast mode follows client settings |
+| **Antigravity** | `agy --settings <read-only> --output-format stream-json` | ✅ | ✅ | ✅ | Scoped per-session read-only `git` allow-rules + `write_file(*)` deny; auto-falls back to `orca agent launch` |
+| **Claude** | `claude -p --permission-mode plan --allowedTools <read-only>` | ✅ | ✅ | Via variant ID | Scoped read-only git/file tools; auto-falls back to `orca agent launch`; Fast mode follows client settings |
 | **Cursor** | `cursor-agent --mode plan --output-format stream-json` | ✅ | — | ✅ | Auto-falls back to `orca agent launch`; supports `auto` and explicit IDs |
 | **Pi** | `pi -p --no-session --mode json` | ✅ | ✅ | ✅ | Auto-falls back to `orca agent launch`; maps effort to `--thinking` |
 | **OpenCode** | `opencode run --format json` | ✅ | — | ✅ | Auto-falls back to `orca agent launch`; uses `default` or explicit ID |
