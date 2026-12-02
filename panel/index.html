@@ -590,6 +590,92 @@
         flex-shrink: 0;
       }
 
+      .scope-block {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .scope-seg {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-track);
+      }
+
+      .scope-pill {
+        appearance: none;
+        border: 1px solid transparent;
+        border-radius: calc(var(--radius-control) - 2px);
+        background: transparent;
+        color: var(--muted-fg);
+        font-family: inherit;
+        font-size: 10.5px;
+        font-weight: 500;
+        line-height: 1.25;
+        padding: 4px 3px;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        transition:
+          background-color 140ms var(--ease-out),
+          color 140ms var(--ease-out),
+          box-shadow 140ms var(--ease-out),
+          transform 120ms var(--ease-out);
+      }
+
+      .scope-pill:active {
+        transform: scale(0.97);
+      }
+
+      .scope-pill.is-active {
+        background: var(--surface-thumb);
+        color: var(--fg);
+        font-weight: 600;
+        box-shadow: var(--shadow-thumb);
+      }
+
+      .scope-pill:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+        outline-offset: -1px;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .scope-pill:not(.is-active):hover {
+          color: var(--fg);
+          background: var(--surface-control-hover);
+        }
+      }
+
+      .scope-preview {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        padding: 0 2px;
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+      }
+
+      .scope-preview-text {
+        min-width: 0;
+        flex: 1 1 auto;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .scope-preview.is-warn .scope-preview-text {
+        color: var(--status-warn);
+      }
+
       .focus-input {
         width: 100%;
         min-width: 0;
@@ -1231,7 +1317,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         min-width: 0;
-        flex: 1 1 auto;
+        flex: 1 1 0;
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         background: transparent;
         border: 0;
@@ -2748,7 +2834,7 @@
             jointReview: 'Joint Review', presets: 'Presets', syncsAll: 'Syncs all agents', custom: 'Custom',
             fast: 'Fast', fastSub: 'Quick & light', balanced: 'Balanced', balancedSub: 'Daily driver', deep: 'Deep', deepSub: 'Thorough audit',
             reviewPolicy: 'Review & Policy', singleLoop: 'Parallel · read-only', selected: 'Selected',
-            focusPh: 'Focus notes (optional · defaults to all changes)', focusTip: 'Reviews all branch changes & uncommitted files, or source files for non-Git folders', focusAria: 'Review focus',
+            focusPh: 'Focus notes (optional · e.g. path, module, or concern)', focusTip: 'Optional extra instructions, target paths, or concerns on top of the selected scope', focusAria: 'Review focus',
             startReview: 'Start Review ({n})', starting: 'Starting…', checkStatus: 'Check Status',
             maxRounds: 'Max rounds', roundOne: '{n} round', roundMany: '{n} rounds',
             autoPass: 'Auto-pass at limit', autoPassOn: 'List low notes only if no Medium/High', autoPassOff: 'Low notes also require sign-off',
@@ -2816,11 +2902,11 @@
             openSummary: 'Summary',
             openSummaryTip: 'Open summary report',
             sessionsClosedTag: '{n} closed',
-            coordReusedTag: 'Current chat',
+            coordReusedTag: 'Active chat',
             coordOrcaTag: 'Orca orchestrated',
-            coordReusedTip: 'Reused your focused conversation to dispatch all reviewers via Orca Orchestration (0 extra tabs)',
+            coordReusedTip: 'Reused your active conversation to dispatch all reviewers via Orca Orchestration (0 extra tabs)',
             coordOrcaTip: 'Dispatched via a single Orca coordinator session using Orca Orchestration (workers auto-release on completion)',
-            coordNativeChatFallbackTip: 'Native chat panes cannot receive external injection yet — opened 1 Orca coordinator to orchestrate all reviewers in background',
+            coordNativeChatFallbackTip: 'Could not send directly to active chat (older Orca or closed tab) — opened 1 Orca coordinator to orchestrate all reviewers',
             findingsTitle: 'Deduplicated findings ({n})',
             findingsShowAll: 'Show all ({n})',
             findingsCollapse: 'Collapse',
@@ -2835,13 +2921,28 @@
             stFixApplied: 'Handing back',
             stFixed: 'Fixed',
             crossReviewBadge: 'Cross-review',
-            crossReviewTip: 'Cross-reviewing fixes applied by {fixer}'
+            crossReviewTip: 'Cross-reviewing fixes applied by {fixer}',
+            scopeAria: 'Review scope',
+            scopeAuto: 'Auto',
+            scopeUncommitted: 'Uncommitted',
+            scopeBranch: 'vs Base',
+            scopeLastCommit: 'Last commit',
+            scopePreviewPrefix: 'Scope: ',
+            scopePreviewBranch: '{base}..{head} ({c} commits)',
+            scopePreviewBranchDirty: '{base}..{head} ({c} commits + {u} uncommitted)',
+            scopePreviewBranchClean: '{base}..{head} (0 new commits)',
+            scopePreviewUncommitted: 'Uncommitted ({u} paths)',
+            scopePreviewUncommittedClean: 'Working tree clean (0 uncommitted)',
+            scopePreviewLastCommit: 'Latest commit {range}',
+            scopePreviewNonGit: 'Project source files (non-Git)',
+            scopePreviewEmpty: 'No commits or local changes yet',
+            toastScope: 'Review scope: {label}'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
             fast: '快速 CR', fastSub: '轻量快审、省额度', balanced: '均衡 CR', balancedSub: '日常主力推荐', deep: '深度 CR', deepSub: '核心改动高强度',
             reviewPolicy: '评审与规则', singleLoop: '并发只读评审', selected: '已选评审',
-            focusPh: '补充重点（选填，默认审当前分支全部改动）', focusTip: '默认审当前分支全部改动（含未提交）；非 Git 目录审项目源码', focusAria: '审阅重点',
+            focusPh: '补充重点（选填，例如指定目录、模块或关注点）', focusTip: '可选填写重点模块、路径或专项要求，叠加在上方所选审阅范围之上', focusAria: '审阅重点',
             startReview: '发起评审（{n}）', starting: '正在启动…', checkStatus: '查看进度',
             maxRounds: '最大来回轮数', roundOne: '{n} 轮', roundMany: '{n} 轮',
             autoPass: '达上限自动通过', autoPassOn: '无中高危时仅提示低优项', autoPassOff: '低优项也需修完或手动确认',
@@ -2909,11 +3010,11 @@
             openSummary: '纪要',
             openSummaryTip: '打开审阅纪要',
             sessionsClosedTag: '已关 {n} 对话',
-            coordReusedTag: '当前对话调度',
+            coordReusedTag: '当前对话',
             coordOrcaTag: 'Orca 调度',
-            coordReusedTip: '已复用当前聚焦对话并通过 Orca Orchestration 调度全部评审（0 新增标签，审完自动回收）',
+            coordReusedTip: '已复用当前活跃对话并通过 Orca Orchestration 调度全部评审（0 新增标签，审完自动回收）',
             coordOrcaTip: '已通过单个 Orca 主控会话经 Orca Orchestration 调度全部评审（子评审审完自动释放）',
-            coordNativeChatFallbackTip: '当前聚焦的原生 Chat 暂不支持外部直接注入，已自动开启 1 个主控会话经 Orca Orchestration 调度全员',
+            coordNativeChatFallbackTip: '未能直投原对话（旧版 Orca 或原对话已关闭），已自动开启 1 个主控会话经 Orca Orchestration 调度全员',
             findingsTitle: '去重缺陷（{n}）',
             findingsShowAll: '展开全部（{n}）',
             findingsCollapse: '收起',
@@ -2928,7 +3029,22 @@
             stFixApplied: '交回复审中',
             stFixed: '已修复',
             crossReviewBadge: '交叉复审',
-            crossReviewTip: '交叉复核 {fixer} 的修复改动'
+            crossReviewTip: '交叉复核 {fixer} 的修复改动',
+            scopeAria: '审阅范围',
+            scopeAuto: '自动',
+            scopeUncommitted: '未提交',
+            scopeBranch: '相对主分支',
+            scopeLastCommit: '最近提交',
+            scopePreviewPrefix: '将审：',
+            scopePreviewBranch: '{base}..{head}（{c} 次提交）',
+            scopePreviewBranchDirty: '{base}..{head}（{c} 次提交 + {u} 项未提交）',
+            scopePreviewBranchClean: '{base}..{head}（无新增提交）',
+            scopePreviewUncommitted: '未提交改动（{u} 项）',
+            scopePreviewUncommittedClean: '工作区干净（无未提交改动）',
+            scopePreviewLastCommit: '最近提交 {range}',
+            scopePreviewNonGit: '项目源码（非 Git 目录）',
+            scopePreviewEmpty: '暂无提交或本地改动',
+            toastScope: '审阅范围已切换：{label}'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -3006,7 +3122,7 @@
             coordOrcaTag: 'Orca 排程',
             coordReusedTip: '已復用目前聚焦對話並透過 Orca Orchestration 排程全部評審（0 新增分頁，審完自動回收）',
             coordOrcaTip: '已透過單一 Orca 主控會話經 Orca Orchestration 排程全部評審（子評審完畢自動釋放）',
-            coordNativeChatFallbackTip: '目前聚焦的原生 Chat 暫不支援外部直接注入，已自動開啟 1 個主控會話經 Orca 排程全員',
+            coordNativeChatFallbackTip: '未能直投原對話（舊版 Orca 或原對話已關閉），已自動開啟 1 個主控會話經 Orca 排程全員',
             findingsTitle: '去重缺陷（{n}）',
             findingsShowAll: '展開全部（{n}）',
             findingsCollapse: '收起',
@@ -3021,7 +3137,22 @@
             stFixApplied: '交回複審中',
             stFixed: '已修復',
             crossReviewBadge: '交叉複審',
-            crossReviewTip: '交叉複核 {fixer} 的修復改動'
+            crossReviewTip: '交叉複核 {fixer} 的修復改動',
+            scopeAria: '審閱範圍',
+            scopeAuto: '自動',
+            scopeUncommitted: '未提交',
+            scopeBranch: '相對主分支',
+            scopeLastCommit: '最近提交',
+            scopePreviewPrefix: '將審：',
+            scopePreviewBranch: '{base}..{head}（{c} 次提交）',
+            scopePreviewBranchDirty: '{base}..{head}（{c} 次提交 + {u} 項未提交）',
+            scopePreviewBranchClean: '{base}..{head}（無新增提交）',
+            scopePreviewUncommitted: '未提交改動（{u} 項）',
+            scopePreviewUncommittedClean: '工作區乾淨（無未提交改動）',
+            scopePreviewLastCommit: '最近提交 {range}',
+            scopePreviewNonGit: '專案原始碼（非 Git 目錄）',
+            scopePreviewEmpty: '尚無提交或本機改動',
+            toastScope: '審閱範圍已切換：{label}'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -3099,7 +3230,7 @@
             coordOrcaTag: 'Orca オーケストレーション',
             coordReusedTip: 'フォーカス中の会話を再利用し Orca Orchestration で全レビュアーを起動しました（新規タブ0件）',
             coordOrcaTip: '単一の Orca コーディネーターから Orca Orchestration で並列実行します（完了後自動解放）',
-            coordNativeChatFallbackTip: 'ネイティブチャットは外部注入未対応のため、1つの Orca コーディネーター経由で全レビュアーを起動しました',
+            coordNativeChatFallbackTip: 'アクティブチャットへ直接送信できなかったため、1つの Orca コーディネーター経由で全レビュアーを起動しました',
             findingsTitle: '重複統合済み指摘（{n}）',
             findingsShowAll: 'すべて表示（{n}）',
             findingsCollapse: '折りたたむ',
@@ -3114,7 +3245,22 @@
             stFixApplied: '返却中',
             stFixed: '修正済み',
             crossReviewBadge: '相互再レビュー',
-            crossReviewTip: '{fixer} の修正内容を相互検証'
+            crossReviewTip: '{fixer} の修正内容を相互検証',
+            scopeAria: 'レビュー範囲',
+            scopeAuto: '自動',
+            scopeUncommitted: '未コミット',
+            scopeBranch: 'ブランチ',
+            scopeLastCommit: '最新コミット',
+            scopePreviewPrefix: '対象: ',
+            scopePreviewBranch: '{base}..{head}（{c} コミット）',
+            scopePreviewBranchDirty: '{base}..{head}（{c} コミット + 未コミット {u} 件）',
+            scopePreviewBranchClean: '{base}..{head}（新規コミットなし）',
+            scopePreviewUncommitted: '未コミット変更（{u} 件）',
+            scopePreviewUncommittedClean: '作業ツリーはクリーン（未コミット 0 件）',
+            scopePreviewLastCommit: '最新コミット {range}',
+            scopePreviewNonGit: 'プロジェクトソース（非 Git）',
+            scopePreviewEmpty: 'コミットまたはローカル変更がありません',
+            toastScope: 'レビュー範囲：{label}'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -3192,7 +3338,7 @@
             coordOrcaTag: 'Orca 오케스트레이션',
             coordReusedTip: '현재 포커스된 대화를 재사용해 Orca Orchestration으로 모든 리뷰어를 호출했습니다 (새 탭 0개)',
             coordOrcaTip: '단일 Orca 코디네이터가 Orca Orchestration으로 리뷰어를 실행합니다 (완료 시 자동 해제)',
-            coordNativeChatFallbackTip: '네이티브 채팅은 외부 주입을 지원하지 않아 단일 Orca 코디네이터로 리뷰어를 실행했습니다',
+            coordNativeChatFallbackTip: '활성 채팅으로 직접 전송하지 못해 단일 Orca 코디네이터로 리뷰어를 실행했습니다',
             findingsTitle: '중복 병합 이슈 ({n})',
             findingsShowAll: '모두 보기 ({n})',
             findingsCollapse: '접기',
@@ -3207,7 +3353,22 @@
             stFixApplied: '전달 중',
             stFixed: '수정됨',
             crossReviewBadge: '교차 재리뷰',
-            crossReviewTip: '{fixer}의 수정 내역을 교차 검증'
+            crossReviewTip: '{fixer}의 수정 내역을 교차 검증',
+            scopeAria: '리뷰 범위',
+            scopeAuto: '자동',
+            scopeUncommitted: '미커밋',
+            scopeBranch: '브랜치',
+            scopeLastCommit: '최근 커밋',
+            scopePreviewPrefix: '범위: ',
+            scopePreviewBranch: '{base}..{head} ({c}개 커밋)',
+            scopePreviewBranchDirty: '{base}..{head} ({c}개 커밋 + 미커밋 {u}건)',
+            scopePreviewBranchClean: '{base}..{head} (새 커밋 없음)',
+            scopePreviewUncommitted: '미커밋 변경 ({u}건)',
+            scopePreviewUncommittedClean: '작업 트리 깨끗함 (미커밋 0건)',
+            scopePreviewLastCommit: '최근 커밋 {range}',
+            scopePreviewNonGit: '프로젝트 소스 (비 Git)',
+            scopePreviewEmpty: '커밋 또는 로컬 변경 없음',
+            toastScope: '리뷰 범위: {label}'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -3285,7 +3446,7 @@
             coordOrcaTag: 'Orquestado Orca',
             coordReusedTip: 'Se reutilizó tu conversación activa para despachar revisores vía Orca Orchestration (0 pestañas extra)',
             coordOrcaTip: 'Despachado con un único coordinador Orca vía Orca Orchestration (liberación automática al terminar)',
-            coordNativeChatFallbackTip: 'El chat nativo aún no admite inyección externa; se abrió 1 coordinador Orca para orquestar a todos',
+            coordNativeChatFallbackTip: 'No se pudo enviar al chat activo; se abrió 1 coordinador Orca para orquestar a todos',
             findingsTitle: 'Hallazgos deduplicados ({n})',
             findingsShowAll: 'Ver todos ({n})',
             findingsCollapse: 'Ocultar',
@@ -3300,7 +3461,22 @@
             stFixApplied: 'Devolviendo',
             stFixed: 'Corregido',
             crossReviewBadge: 'Revisión cruzada',
-            crossReviewTip: 'Verificando correcciones de {fixer}'
+            crossReviewTip: 'Verificando correcciones de {fixer}',
+            scopeAria: 'Alcance de revisión',
+            scopeAuto: 'Auto',
+            scopeUncommitted: 'Sin commit',
+            scopeBranch: 'Rama',
+            scopeLastCommit: 'Últ. commit',
+            scopePreviewPrefix: 'Alcance: ',
+            scopePreviewBranch: '{base}..{head} ({c} commits)',
+            scopePreviewBranchDirty: '{base}..{head} ({c} commits + {u} sin commit)',
+            scopePreviewBranchClean: '{base}..{head} (0 commits nuevos)',
+            scopePreviewUncommitted: 'Cambios sin commit ({u} rutas)',
+            scopePreviewUncommittedClean: 'Árbol limpio (0 cambios)',
+            scopePreviewLastCommit: 'Último commit {range}',
+            scopePreviewNonGit: 'Código fuente (sin Git)',
+            scopePreviewEmpty: 'Sin commits ni cambios locales',
+            toastScope: 'Alcance: {label}'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -3378,7 +3554,7 @@
             coordOrcaTag: 'Orchestré Orca',
             coordReusedTip: 'Conversation active réutilisée via Orca Orchestration (0 onglet supplémentaire)',
             coordOrcaTip: 'Orchestré par un seul coordinateur Orca (libération automatique des workers)',
-            coordNativeChatFallbackTip: 'Le chat natif ne permet pas encore l’injection externe ; 1 coordinateur Orca a été lancé',
+            coordNativeChatFallbackTip: 'Envoi direct au chat actif impossible ; 1 coordinateur Orca a été lancé',
             findingsTitle: 'Points dédoublonnés ({n})',
             findingsShowAll: 'Tout afficher ({n})',
             findingsCollapse: 'Réduire',
@@ -3393,7 +3569,22 @@
             stFixApplied: 'Renvoi',
             stFixed: 'Corrigé',
             crossReviewBadge: 'Revue croisée',
-            crossReviewTip: 'Vérification des corrections de {fixer}'
+            crossReviewTip: 'Vérification des corrections de {fixer}',
+            scopeAria: 'Portée de la revue',
+            scopeAuto: 'Auto',
+            scopeUncommitted: 'Non commité',
+            scopeBranch: 'Branche',
+            scopeLastCommit: 'Dern. commit',
+            scopePreviewPrefix: 'Portée : ',
+            scopePreviewBranch: '{base}..{head} ({c} commits)',
+            scopePreviewBranchDirty: '{base}..{head} ({c} commits + {u} non commités)',
+            scopePreviewBranchClean: '{base}..{head} (0 nouveau commit)',
+            scopePreviewUncommitted: 'Modifications non commitées ({u} chemins)',
+            scopePreviewUncommittedClean: 'Arbre propre (0 modification)',
+            scopePreviewLastCommit: 'Dernier commit {range}',
+            scopePreviewNonGit: 'Code source (hors Git)',
+            scopePreviewEmpty: 'Aucun commit ni changement local',
+            toastScope: 'Portée : {label}'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -3471,7 +3662,7 @@
             coordOrcaTag: 'Orquestrado Orca',
             coordReusedTip: 'Conversa ativa reutilizada via Orca Orchestration (0 abas extras)',
             coordOrcaTip: 'Orquestrado por um único coordenador Orca (liberação automática ao concluir)',
-            coordNativeChatFallbackTip: 'Chat nativo ainda não aceita injeção externa; 1 coordenador Orca foi aberto para orquestrar todos',
+            coordNativeChatFallbackTip: 'Não foi possível enviar ao chat ativo; 1 coordenador Orca foi aberto para orquestrar todos',
             findingsTitle: 'Achados deduplicados ({n})',
             findingsShowAll: 'Mostrar todos ({n})',
             findingsCollapse: 'Recolher',
@@ -3486,7 +3677,22 @@
             stFixApplied: 'Devolvendo',
             stFixed: 'Corrigido',
             crossReviewBadge: 'Revisão cruzada',
-            crossReviewTip: 'Verificando correções de {fixer}'
+            crossReviewTip: 'Verificando correções de {fixer}',
+            scopeAria: 'Escopo da revisão',
+            scopeAuto: 'Auto',
+            scopeUncommitted: 'Não commit.',
+            scopeBranch: 'Branch',
+            scopeLastCommit: 'Últ. commit',
+            scopePreviewPrefix: 'Escopo: ',
+            scopePreviewBranch: '{base}..{head} ({c} commits)',
+            scopePreviewBranchDirty: '{base}..{head} ({c} commits + {u} pendentes)',
+            scopePreviewBranchClean: '{base}..{head} (0 commits novos)',
+            scopePreviewUncommitted: 'Alterações pendentes ({u} caminhos)',
+            scopePreviewUncommittedClean: 'Árvore limpa (0 alterações)',
+            scopePreviewLastCommit: 'Último commit {range}',
+            scopePreviewNonGit: 'Código-fonte (sem Git)',
+            scopePreviewEmpty: 'Sem commits ou alterações locais',
+            toastScope: 'Escopo: {label}'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -3564,7 +3770,7 @@
             coordOrcaTag: 'Оркестрация Orca',
             coordReusedTip: 'Использован активный диалог для запуска ревьюеров через Orca Orchestration (0 новых вкладок)',
             coordOrcaTip: 'Запущено через единый координатор Orca Orchestration (воркеры освобождаются автоматически)',
-            coordNativeChatFallbackTip: 'Нативный чат пока не поддерживает внешнюю отправку; открыт 1 координатор Orca',
+            coordNativeChatFallbackTip: 'Не удалось отправить в активный чат; открыт 1 координатор Orca',
             findingsTitle: 'Объединённые находки ({n})',
             findingsShowAll: 'Показать все ({n})',
             findingsCollapse: 'Свернуть',
@@ -3579,7 +3785,22 @@
             stFixApplied: 'Передача',
             stFixed: 'Исправлено',
             crossReviewBadge: 'Кросс-ревью',
-            crossReviewTip: 'Проверка исправлений от {fixer}'
+            crossReviewTip: 'Проверка исправлений от {fixer}',
+            scopeAria: 'Область ревью',
+            scopeAuto: 'Авто',
+            scopeUncommitted: 'Некоммит.',
+            scopeBranch: 'Ветка',
+            scopeLastCommit: 'Посл. коммит',
+            scopePreviewPrefix: 'Область: ',
+            scopePreviewBranch: '{base}..{head} ({c} коммитов)',
+            scopePreviewBranchDirty: '{base}..{head} ({c} коммитов + {u} некоммит.)',
+            scopePreviewBranchClean: '{base}..{head} (0 новых коммитов)',
+            scopePreviewUncommitted: 'Некоммиченные изменения ({u} путей)',
+            scopePreviewUncommittedClean: 'Рабочее дерево чистое (0 изменений)',
+            scopePreviewLastCommit: 'Последний коммит {range}',
+            scopePreviewNonGit: 'Исходный код (без Git)',
+            scopePreviewEmpty: 'Пока нет коммитов или локальных правок',
+            toastScope: 'Область ревью: {label}'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -3657,7 +3878,7 @@
             coordOrcaTag: 'Orca orkestrasyonu',
             coordReusedTip: 'Odaktaki sohbet yeniden kullanılarak tüm inceleyiciler Orca Orchestration ile başlatıldı (0 yeni sekme)',
             coordOrcaTip: 'Tek bir Orca koordinatörü ile Orca Orchestration üzerinden yürütülür (bitince otomatik serbest kalır)',
-            coordNativeChatFallbackTip: 'Yerel sohbet henüz harici enjeksiyonu desteklemiyor; 1 Orca koordinatörü açıldı',
+            coordNativeChatFallbackTip: 'Aktif sohbete doğrudan gönderilemedi; 1 Orca koordinatörü açıldı',
             findingsTitle: 'Tekilleştirilmiş bulgular ({n})',
             findingsShowAll: 'Tümünü göster ({n})',
             findingsCollapse: 'Daralt',
@@ -3672,7 +3893,22 @@
             stFixApplied: 'Devrediliyor',
             stFixed: 'Düzeltildi',
             crossReviewBadge: 'Çapraz inceleme',
-            crossReviewTip: '{fixer} tarafından yapılan düzeltmeler doğrulanıyor'
+            crossReviewTip: '{fixer} tarafından yapılan düzeltmeler doğrulanıyor',
+            scopeAria: 'İnceleme kapsamı',
+            scopeAuto: 'Oto',
+            scopeUncommitted: 'Commit yok',
+            scopeBranch: 'Dal',
+            scopeLastCommit: 'Son commit',
+            scopePreviewPrefix: 'Kapsam: ',
+            scopePreviewBranch: '{base}..{head} ({c} commit)',
+            scopePreviewBranchDirty: '{base}..{head} ({c} commit + {u} bekleyen)',
+            scopePreviewBranchClean: '{base}..{head} (0 yeni commit)',
+            scopePreviewUncommitted: 'Commit edilmemiş ({u} yol)',
+            scopePreviewUncommittedClean: 'Çalışma ağacı temiz (0 değişiklik)',
+            scopePreviewLastCommit: 'Son commit {range}',
+            scopePreviewNonGit: 'Proje kaynak kodu (Git dışı)',
+            scopePreviewEmpty: 'Henüz commit veya yerel değişiklik yok',
+            toastScope: 'İnceleme kapsamı: {label}'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -3750,7 +3986,7 @@
             coordOrcaTag: 'Orca-Orchestrierung',
             coordReusedTip: 'Aktive Unterhaltung wiederverwendet, alle Reviewer über Orca Orchestration gestartet (0 neue Tabs)',
             coordOrcaTip: 'Über einen einzelnen Orca-Koordinator via Orca Orchestration gestartet (automatische Freigabe)',
-            coordNativeChatFallbackTip: 'Native Chats unterstützen noch keine externe Eingabe; 1 Orca-Koordinator wurde geöffnet',
+            coordNativeChatFallbackTip: 'Direktes Senden an den aktiven Chat fehlgeschlagen; 1 Orca-Koordinator wurde geöffnet',
             findingsTitle: 'Deduplizierte Funde ({n})',
             findingsShowAll: 'Alle anzeigen ({n})',
             findingsCollapse: 'Einklappen',
@@ -3765,7 +4001,22 @@
             stFixApplied: 'Übergabe',
             stFixed: 'Behoben',
             crossReviewBadge: 'Gegenprüfung',
-            crossReviewTip: 'Prüft Korrekturen von {fixer}'
+            crossReviewTip: 'Prüft Korrekturen von {fixer}',
+            scopeAria: 'Prüfumfang',
+            scopeAuto: 'Auto',
+            scopeUncommitted: 'Uncommittet',
+            scopeBranch: 'Branch',
+            scopeLastCommit: 'Letzter',
+            scopePreviewPrefix: 'Umfang: ',
+            scopePreviewBranch: '{base}..{head} ({c} Commits)',
+            scopePreviewBranchDirty: '{base}..{head} ({c} Commits + {u} offen)',
+            scopePreviewBranchClean: '{base}..{head} (0 neue Commits)',
+            scopePreviewUncommitted: 'Nicht committet ({u} Pfade)',
+            scopePreviewUncommittedClean: 'Arbeitsbaum sauber (0 Änderungen)',
+            scopePreviewLastCommit: 'Letzter Commit {range}',
+            scopePreviewNonGit: 'Quellcode (kein Git)',
+            scopePreviewEmpty: 'Noch keine Commits oder Änderungen',
+            toastScope: 'Prüfumfang: {label}'
           }
         }
 
@@ -3955,6 +4206,7 @@
           revertingAgent: null,
           reportViewer: null,
           reviewFocus: '',
+          scopePreview: null,
           lastLaunch: null
         }
 
@@ -4719,6 +4971,76 @@
         var PLUS_ICON =
           '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>'
 
+        var REVIEW_SCOPE_OPTIONS = ['auto', 'uncommitted', 'branch', 'last-commit']
+
+        function getReviewScope(config) {
+          var raw = config && config.reviewPolicy && config.reviewPolicy.reviewScope
+          return REVIEW_SCOPE_OPTIONS.indexOf(raw) >= 0 ? raw : 'auto'
+        }
+
+        function getReviewScopeLabel(mode) {
+          if (mode === 'uncommitted') return T('scopeUncommitted')
+          if (mode === 'branch') return T('scopeBranch')
+          if (mode === 'last-commit') return T('scopeLastCommit')
+          return T('scopeAuto')
+        }
+
+        function formatScopePreview(preview) {
+          if (!preview || typeof preview !== 'object') return null
+          var eff = preview.effectiveMode
+          if (eff === 'non-git') {
+            return { text: T('scopePreviewNonGit'), warn: false }
+          }
+          if (eff === 'empty') {
+            return { text: T('scopePreviewEmpty'), warn: true }
+          }
+          if (eff === 'last-commit') {
+            var range = preview.range || preview.headShort || 'HEAD~1..HEAD'
+            return { text: T('scopePreviewLastCommit', { range: range }), warn: false }
+          }
+          if (eff === 'uncommitted') {
+            var u = Number(preview.uncommittedCount || 0)
+            if (u <= 0) {
+              return { text: T('scopePreviewUncommittedClean'), warn: true }
+            }
+            return { text: T('scopePreviewUncommitted', { u: u }), warn: false }
+          }
+          if (eff === 'branch') {
+            var base = preview.baseline || 'main'
+            var head = preview.branch || preview.headShort || 'HEAD'
+            var c = Number(preview.commitCount || 0)
+            var dirty = Number(preview.uncommittedCount || 0)
+            if (c <= 0 && dirty <= 0) {
+              return { text: T('scopePreviewBranchClean', { base: base, head: head }), warn: true }
+            }
+            if (dirty > 0) {
+              return { text: T('scopePreviewBranchDirty', { base: base, head: head, c: c, u: dirty }), warn: false }
+            }
+            return { text: T('scopePreviewBranch', { base: base, head: head, c: c }), warn: false }
+          }
+          return preview.summary ? { text: preview.summary, warn: false } : null
+        }
+
+        var scopePreviewTicket = 0
+        function refreshScopePreview(overrideScope) {
+          if (!window.orca || !window.orca.plugin) return Promise.resolve(null)
+          var ticket = ++scopePreviewTicket
+          var payload = overrideScope ? { scope: overrideScope } : {}
+          return window.orca.plugin
+            .request('cr.getScopePreview', payload)
+            .then(function (preview) {
+              if (ticket !== scopePreviewTicket) return null
+              state.scopePreview = preview && typeof preview === 'object' ? preview : null
+              if (!drag && state.snapshot) render()
+              return state.scopePreview
+            })
+            .catch(function () {
+              if (ticket !== scopePreviewTicket) return null
+              state.scopePreview = null
+              return null
+            })
+        }
+
         function getMaxReviewRounds(config) {
           var raw = config && config.reviewPolicy && config.reviewPolicy.maxRounds
           var n = typeof raw === 'number' ? raw : Number(raw)
@@ -5377,6 +5699,44 @@
             : reviewers.length >= 2
               ? T('modeDirectFixMulti')
               : T('modeDirectFixSingle')
+          var activeScope = getReviewScope(snap.config)
+          var scopePillsHtml = REVIEW_SCOPE_OPTIONS.map(function (mode) {
+            var active = mode === activeScope
+            var label = getReviewScopeLabel(mode)
+            return (
+              '<button type="button" class="scope-pill' +
+              (active ? ' is-active' : '') +
+              '" role="radio" aria-checked="' +
+              (active ? 'true' : 'false') +
+              '" data-action="set-review-scope" data-scope="' +
+              esc(mode) +
+              '" title="' +
+              esc(label) +
+              '">' +
+              esc(label) +
+              '</button>'
+            )
+          }).join('')
+          var formattedScope = formatScopePreview(state.scopePreview)
+          var scopePreviewHtml = formattedScope
+            ? '<div class="scope-preview' +
+              (formattedScope.warn ? ' is-warn' : '') +
+              '" title="' +
+              esc(T('scopePreviewPrefix') + formattedScope.text) +
+              '">' +
+              '<span class="scope-preview-text">' +
+              esc(T('scopePreviewPrefix') + formattedScope.text) +
+              '</span></div>'
+            : ''
+          var scopeBlockHtml =
+            '<div class="scope-block">' +
+            '<div class="scope-seg" role="radiogroup" aria-label="' +
+            esc(T('scopeAria')) +
+            '">' +
+            scopePillsHtml +
+            '</div>' +
+            scopePreviewHtml +
+            '</div>'
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
           return (
             '<section class="section" aria-label="' +
@@ -5418,6 +5778,7 @@
               : '<span class="selected-empty-hint">' + esc(T('noneSelected')) + '</span>') +
             '</div>' +
             '</div>' +
+            scopeBlockHtml +
             '<input type="text" class="focus-input" id="cr-focus-input" value="' +
             esc(state.reviewFocus) +
             '" placeholder="' +
@@ -6759,7 +7120,7 @@
             }
             render()
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
-              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: snap.revision, focus: state.reviewFocus.trim() })
+              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: snap.revision, focus: state.reviewFocus.trim(), scope: getReviewScope(snap.config) })
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
             }
@@ -7013,6 +7374,24 @@
             return
           }
 
+          if (action === 'set-review-scope') {
+            var nextScope = target.getAttribute('data-scope')
+            if (REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
+            if (getReviewScope(snap.config) === nextScope) {
+              refreshScopePreview(nextScope)
+              return
+            }
+            changeConfig('cr.setReviewPolicy', { reviewScope: nextScope })
+              .then(function (next) {
+                applySnapshot(next, T('toastScope', { label: getReviewScopeLabel(nextScope) }))
+                refreshScopePreview(nextScope)
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
           if (action === 'step-max-rounds') {
             var delta = Number(target.getAttribute('data-delta'))
             if (!Number.isFinite(delta) || delta === 0) return
@@ -7261,6 +7640,7 @@
             .then(function (next) {
               applySnapshot(next, T('toastRefreshed'))
               pollLatestRun()
+              refreshScopePreview(getReviewScope(next.config))
             })
             .catch(function (err) {
               showToast(T('toastRefreshFailed', { err: (err && err.message) || T('unknownError') }), true)
@@ -7325,6 +7705,7 @@
             var ticket = ++lookup
             runEpoch++
             restoringRun = true
+            refreshScopePreview(state.snapshot ? getReviewScope(state.snapshot.config) : undefined)
             return window.orca.plugin.request('cr.getLatestRun').then(function (last) {
               if (ticket !== lookup || state.launching) return
               requestId = last ? last.clientRequestId : null
@@ -7345,7 +7726,10 @@
             })
           }
           window.orca.plugin.on('cr.stateChanged', function (next) {
+            var prevScope = state.snapshot ? getReviewScope(state.snapshot.config) : null
+            var nextScope = next && next.config ? getReviewScope(next.config) : null
             applySnapshot(next)
+            if (nextScope && nextScope !== prevScope) refreshScopePreview(nextScope)
           })
 
           window.orca.plugin.on('cr.pingVisibility', function (payload) {
@@ -7374,6 +7758,7 @@
             .request('cr.getState')
             .then(function (next) {
               applySnapshot(next)
+              refreshScopePreview(getReviewScope(next.config))
             })
             .catch(function (err) {
               appEl.className = 'page'

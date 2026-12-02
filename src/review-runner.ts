@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
-import { DEFAULT_AGENT_ORDER, inferSpeedFromModelId } from './config'
+import { DEFAULT_AGENT_ORDER, DEFAULT_REVIEW_SCOPE, inferSpeedFromModelId, isReviewScopeMode } from './config'
 import { deduplicateFindings, extractStructuredFindings, normalizeWorkspaceRelativePath } from './findings'
 import type {
   AgentId,
@@ -18,6 +18,7 @@ import type {
   CrReviewAgentLaunchResult as AgentResult,
   CrReviewLaunchResult as Run,
   CrReviewPolicy,
+  CrScopePreview,
   CrStopReviewResult,
   CrStructuredFinding,
   LaunchCapability,
@@ -25,6 +26,7 @@ import type {
   LiveAgentState,
   ReportFindingsSummary,
   ReviewerSelection,
+  ReviewScopeMode,
   ReviewVerdict,
   SessionCloseStatus,
   SupportedUiLocale
@@ -147,25 +149,225 @@ export type CrossReviewHandoffContext = {
   nextRound: number
 }
 
-function gitScope(dir: string) {
-  const git = (...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, ...args], { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-  try { git('rev-parse', '--git-dir') } catch (err) {
+export type ResolvedGitScope = {
+  preview: CrScopePreview
+  promptText: string
+}
+
+const MAX_STATUS_PREVIEW_LINES = 200
+
+export function resolveGitScope(dir: string, requestedModeRaw: ReviewScopeMode = DEFAULT_REVIEW_SCOPE): ResolvedGitScope {
+  const requestedMode: ReviewScopeMode = isReviewScopeMode(requestedModeRaw) ? requestedModeRaw : DEFAULT_REVIEW_SCOPE
+  const git = (...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, ...args], {
+    encoding: 'utf8',
+    timeout: 3000,
+    env: { ...process.env, LC_ALL: 'C' },
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim()
+
+  try {
+    git('rev-parse', '--git-dir')
+  } catch (err) {
     if (!String((err as { stderr?: string }).stderr).includes('not a git repository')) throw err
-    return `Review project source code, configuration, and tests inside ${dir}. Skip generated artifacts, dependency caches, and symlinks pointing outside the directory.`
+    return {
+      preview: {
+        requestedMode,
+        effectiveMode: 'non-git',
+        isGit: false,
+        uncommittedCount: 0,
+        summary: 'non-git (project source files)'
+      },
+      promptText: `Review project source code, configuration, and tests inside ${dir}. Skip generated artifacts, dependency caches, and symlinks pointing outside the directory.`
+    }
   }
+
   const ref = (...args: string[]) => { try { return git(...args) } catch { return '' } }
   const head = ref('rev-parse', '--verify', 'HEAD')
+  const headShort = head ? head.slice(0, 7) : ''
+  const branch = ref('symbolic-ref', '--short', 'HEAD')
+  const rawStatus = ref('status', '--short')
+  const statusLines = rawStatus ? rawStatus.split(/\r?\n/).filter(Boolean) : []
+  const uncommittedCount = statusLines.length
+  const statusBlock = statusLines.length > MAX_STATUS_PREVIEW_LINES
+    ? statusLines.slice(0, MAX_STATUS_PREVIEW_LINES).join('\n') + `\n... (${statusLines.length - MAX_STATUS_PREVIEW_LINES} more paths)`
+    : statusLines.join('\n')
+
   const refs = [ref('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), 'origin/main', 'main', 'origin/master', 'master']
-  const baseline = head && refs.find(name => name && ref('rev-parse', '--verify', name + '^{commit}'))
-  const base = baseline ? git('merge-base', head, baseline) : ''
-  return [
-    `Current HEAD: ${head || 'no commits yet'}`,
-    base
-      ? `Baseline: ${baseline} (merge-base ${base}). Review all commits and the net diff in ${base}..${head}.`
-      : 'No mainline baseline detected; review all reachable commits on the current branch.',
-    'Include staged, unstaged, and untracked project files.',
-    git('status', '--short')
-  ].join('\n')
+  const baseline = head && refs.find(name => name && ref('rev-parse', '--verify', name + '^{commit}')) || ''
+  const base = baseline ? ref('merge-base', head, baseline) : ''
+  const baseShort = base ? base.slice(0, 7) : ''
+  const aheadCommits = base && head && base !== head
+    ? Math.max(0, Number.parseInt(ref('rev-list', '--count', `${base}..${head}`), 10) || 0)
+    : 0
+  const parent = head ? ref('rev-parse', '--verify', 'HEAD~1^{commit}') : ''
+  const parentShort = parent ? parent.slice(0, 7) : ''
+  const commitSubject = head ? ref('log', '-1', '--format=%s', head).slice(0, 120) : ''
+
+  const makeBranchResult = (autoTag: boolean): ResolvedGitScope => {
+    const modePrefix = autoTag ? 'auto → branch' : 'branch'
+    const hasCommitsAhead = Boolean(base && head && base !== head)
+    const range = hasCommitsAhead ? `${baseShort}..${headShort}` : undefined
+    const lines = [
+      `Scope mode: ${modePrefix} (branch commits vs mainline baseline + working tree)`,
+      `Current HEAD: ${head || 'no commits yet'}${branch ? ` (${branch})` : ''}`,
+      hasCommitsAhead
+        ? `Baseline: ${baseline} (merge-base ${base}). Review all ${aheadCommits || 1} commit(s) and the net diff in ${base}..${head}.`
+        : baseline
+          ? `Baseline: ${baseline} (merge-base ${base} == HEAD). There are 0 committed changes ahead of ${baseline}; review all working-tree changes below.`
+          : 'No mainline baseline detected; review all reachable commits on the current branch.',
+      'Include staged, unstaged, and untracked project files.'
+    ]
+    if (statusBlock) lines.push(statusBlock)
+    const summaryParts: string[] = []
+    if (hasCommitsAhead && baseline) {
+      summaryParts.push(`${baseline}..${branch || 'HEAD'} (${aheadCommits || 1} commit${(aheadCommits || 1) === 1 ? '' : 's'})`)
+    } else if (baseline) {
+      summaryParts.push(`${baseline}..${branch || 'HEAD'} (0 commits)`)
+    } else {
+      summaryParts.push(`${branch || 'HEAD'} (branch)`)
+    }
+    if (uncommittedCount > 0) summaryParts.push(`+${uncommittedCount} uncommitted`)
+    return {
+      preview: {
+        requestedMode,
+        effectiveMode: 'branch',
+        isGit: true,
+        ...(branch ? { branch } : {}),
+        ...(baseline ? { baseline } : {}),
+        ...(headShort ? { headShort } : {}),
+        ...(range ? { range } : {}),
+        uncommittedCount,
+        commitCount: aheadCommits,
+        summary: summaryParts.join(' · ')
+      },
+      promptText: lines.join('\n')
+    }
+  }
+
+  const makeUncommittedResult = (autoTag: boolean): ResolvedGitScope => {
+    const modePrefix = autoTag ? 'auto → uncommitted' : 'uncommitted'
+    const lines = [
+      `Scope mode: ${modePrefix} (working tree changes only)`,
+      `Current HEAD: ${head || 'no commits yet'}${branch ? ` (${branch})` : ''}`,
+      uncommittedCount > 0
+        ? `Review ONLY uncommitted working-tree changes (${uncommittedCount} path(s)): staged (\`git diff --cached\`), unstaged (\`git diff\`), and untracked project files. Do NOT expand scope to already-committed history.`
+        : 'Working tree is currently clean (0 staged, unstaged, or untracked changes). Report cleanly that there are no uncommitted changes unless Additional Focus Notes specify a target.'
+    ]
+    if (statusBlock) lines.push(statusBlock)
+    return {
+      preview: {
+        requestedMode,
+        effectiveMode: 'uncommitted',
+        isGit: true,
+        ...(branch ? { branch } : {}),
+        ...(baseline ? { baseline } : {}),
+        ...(headShort ? { headShort } : {}),
+        uncommittedCount,
+        summary: uncommittedCount > 0 ? `uncommitted (${uncommittedCount} paths)` : 'uncommitted (clean)'
+      },
+      promptText: lines.join('\n')
+    }
+  }
+
+  const makeLastCommitResult = (autoTag: boolean): ResolvedGitScope => {
+    const modePrefix = autoTag ? 'auto → last-commit' : 'last-commit'
+    if (!head) {
+      return {
+        preview: {
+          requestedMode,
+          effectiveMode: 'empty',
+          isGit: true,
+          ...(branch ? { branch } : {}),
+          uncommittedCount,
+          commitCount: 0,
+          summary: 'no commits yet'
+        },
+        promptText: [
+          `Scope mode: ${modePrefix}`,
+          'Current HEAD: no commits yet.',
+          uncommittedCount > 0
+            ? 'Review all staged, unstaged, and untracked project files in the working tree.'
+            : 'Repository has no commits and working tree is clean.',
+          ...(statusBlock ? [statusBlock] : [])
+        ].join('\n')
+      }
+    }
+    if (parent) {
+      const range = `${parentShort}..${headShort}`
+      const lines = [
+        `Scope mode: ${modePrefix} (latest commit only${autoTag ? '; HEAD equals mainline and working tree is clean' : ''})`,
+        `Current HEAD: ${head}${branch ? ` (${branch})` : ''}`,
+        `Target range: ${parent}..${head} (HEAD~1..HEAD${commitSubject ? ` — "${commitSubject}"` : ''}). Review the full net diff of commit ${headShort} (\`git diff ${parent}..${head}\`). All reviewers MUST audit this exact commit range so verdicts stay consistent.`
+      ]
+      if (!autoTag && uncommittedCount > 0) {
+        lines.push(`Note: ${uncommittedCount} uncommitted working-tree path(s) also exist; mention them only if directly impacted or requested in Additional Focus Notes.`)
+      }
+      return {
+        preview: {
+          requestedMode,
+          effectiveMode: 'last-commit',
+          isGit: true,
+          ...(branch ? { branch } : {}),
+          ...(baseline ? { baseline } : {}),
+          headShort,
+          range,
+          uncommittedCount,
+          commitCount: 1,
+          summary: `last-commit ${range}`
+        },
+        promptText: lines.join('\n')
+      }
+    }
+    // Initial commit (no parent)
+    return {
+      preview: {
+        requestedMode,
+        effectiveMode: 'last-commit',
+        isGit: true,
+        ...(branch ? { branch } : {}),
+        ...(baseline ? { baseline } : {}),
+        headShort,
+        range: headShort,
+        uncommittedCount,
+        commitCount: 1,
+        summary: `initial-commit ${headShort}`
+      },
+      promptText: [
+        `Scope mode: ${modePrefix} (initial commit)`,
+        `Current HEAD: ${head}${branch ? ` (${branch})` : ''}`,
+        `Review all files introduced in the initial commit (\`git show --root ${head}\`). All reviewers MUST audit this exact commit so verdicts stay consistent.`
+      ].join('\n')
+    }
+  }
+
+  if (requestedMode === 'uncommitted') return makeUncommittedResult(false)
+  if (requestedMode === 'branch') return makeBranchResult(false)
+  if (requestedMode === 'last-commit') return makeLastCommitResult(false)
+
+  // Smart auto:
+  // 1. Feature branch or local commits ahead of baseline -> branch diff (+ uncommitted)
+  if (base && head && base !== head) return makeBranchResult(true)
+  // 2. Mainline with dirty/untracked files -> uncommitted working tree
+  if (uncommittedCount > 0) return makeUncommittedResult(true)
+  // 3. Mainline with clean working tree and commits -> latest commit (HEAD~1..HEAD)
+  if (head) return makeLastCommitResult(true)
+  // 4. Unborn clean repo -> empty
+  return {
+    preview: {
+      requestedMode: 'auto',
+      effectiveMode: 'empty',
+      isGit: true,
+      ...(branch ? { branch } : {}),
+      uncommittedCount: 0,
+      commitCount: 0,
+      summary: 'empty (no commits or changes)'
+    },
+    promptText: 'Current HEAD: no commits yet. Working tree is clean; review project source files or wait for changes.'
+  }
+}
+
+export function previewWorkspaceScope(dir: string, requestedMode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE): CrScopePreview {
+  return resolveGitScope(dir, requestedMode).preview
 }
 
 export function buildReviewSpecMarkdown(
@@ -328,6 +530,7 @@ export function buildCoordinatorSpecMarkdown(
     `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${run.maxRounds}`,
     `Project: ${run.project} (${run.branch || 'detached'})`,
     `Workspace: ${run.workspacePath}`,
+    ...(run.resolvedScopeSummary ? [`Review scope: ${run.resolvedScopeSummary}`] : []),
     `Report directory: ${run.reportDir}`,
     `Report language: ${reportLang}`,
     ...(run.focus ? [`Additional review focus: ${run.focus}`] : []),
@@ -2360,31 +2563,61 @@ export async function stopActiveReview(options: {
       : `[ReviewDock Stop Review — Round ${targetRun.round}/${targetRun.maxRounds}] The user stopped this review round. Stop dispatching any remaining workers or follow-up rounds and summarize all findings collected so far.`
     let coordDelivered = false
     let coordReason = ''
-    try {
-      const coordArgs = resolvedCoordinatorTarget.isTerminal
-        ? ['terminal', 'send', '--environment', 'local', '--terminal', resolvedCoordinatorTarget.target, '--text', coordStopMsg, '--enter', '--json']
-        : [
-            'orchestration', 'send',
-            '--environment', 'local',
-            '--to', resolvedCoordinatorTarget.target,
-            '--from', 'reviewdock',
-            '--type', 'handoff',
-            '--subject', `[ReviewDock] Stop Round ${targetRun.round} coordinator`,
-            '--body', coordStopMsg,
-            '--json'
-          ]
-      const { stdout, stderr } = await invoke(cli, coordArgs, targetRun.workspacePath)
-      let ok = true
+    const isChatSessionTarget = !resolvedCoordinatorTarget.isTerminal && resolvedCoordinatorTarget.target.startsWith('orca_session_id:')
+    if (isChatSessionTarget) {
       try {
-        const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
-        if (parsed && typeof parsed.ok === 'boolean') {
-          ok = parsed.ok
-          if (!ok) coordReason = parsed.error?.message || 'Coordinator stop notice rejected'
-        }
-      } catch { /* exit 0 */ }
-      coordDelivered = ok
-    } catch (err) {
-      coordReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+        const agentSendArgs = [
+          'agent', 'send',
+          '--environment', 'local',
+          '--id', resolvedCoordinatorTarget.target,
+          '--text', coordStopMsg,
+          '--now',
+          '--json'
+        ]
+        const { stdout, stderr } = await invoke(cli, agentSendArgs, targetRun.workspacePath)
+        let ok = true
+        try {
+          const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; result?: { status?: string; message?: string }; error?: { message?: string } }
+          if (parsed && parsed.ok === false) {
+            ok = false
+            coordReason = parsed.error?.message || 'Agent send rejected'
+          } else if (parsed?.result?.status === 'refused') {
+            ok = false
+            coordReason = parsed.result.message || 'Agent send refused'
+          }
+        } catch { /* exit 0 */ }
+        coordDelivered = ok
+      } catch (err) {
+        coordReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+      }
+    }
+    if (!coordDelivered) {
+      try {
+        const coordArgs = resolvedCoordinatorTarget.isTerminal
+          ? ['terminal', 'send', '--environment', 'local', '--terminal', resolvedCoordinatorTarget.target, '--text', coordStopMsg, '--enter', '--json']
+          : [
+              'orchestration', 'send',
+              '--environment', 'local',
+              '--to', resolvedCoordinatorTarget.target,
+              '--from', 'reviewdock',
+              '--type', 'handoff',
+              '--subject', `[ReviewDock] Stop Round ${targetRun.round} coordinator`,
+              '--body', coordStopMsg,
+              '--json'
+            ]
+        const { stdout, stderr } = await invoke(cli, coordArgs, targetRun.workspacePath)
+        let ok = true
+        try {
+          const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; error?: { message?: string } }
+          if (parsed && typeof parsed.ok === 'boolean') {
+            ok = parsed.ok
+            if (!ok) coordReason = parsed.error?.message || 'Coordinator stop notice rejected'
+          }
+        } catch { /* exit 0 */ }
+        coordDelivered = ok
+      } catch (err) {
+        coordReason = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+      }
     }
 
     if (coordDelivered) {
@@ -2488,7 +2721,7 @@ type StartOptions = {
   dispatchMode?: 'auto' | 'orchestrated' | 'direct'
   selection?: ReviewerSelection
   handoffContext?: CrossReviewHandoffContext
-  focus?: string; resetRound?: boolean; signal?: AbortSignal; notify?: (run: Run) => void
+  focus?: string; scope?: ReviewScopeMode; resetRound?: boolean; signal?: AbortSignal; notify?: (run: Run) => void
   onSettled?: (run: Run) => void
   execute?: Execute; now?: Date; uuid?: () => string
 }
@@ -3683,10 +3916,14 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
     `| ${isZh ? '对话清理' : 'Session Cleanup'} | ${sessions.totalOwned > 0 ? `${sessions.closed} / ${sessions.totalOwned}` : (isZh ? '无需关闭' : 'None needed')} |`
   ]
   if (run.coordinator) {
+    const defaultSurface = run.coordinator.strategy === 'focused-chat' ? 'chat' : 'terminal'
     const coordLabel = run.coordinator.reusedExisting
-      ? (isZh ? `复用当前对话 (${run.coordinator.agent || 'terminal'}) → Orca Orchestration` : `Reused focused chat (${run.coordinator.agent || 'terminal'}) → Orca Orchestration`)
+      ? (isZh ? `复用当前对话 (${run.coordinator.agent || defaultSurface}) → Orca Orchestration` : `Reused active ${defaultSurface} (${run.coordinator.agent || defaultSurface}) → Orca Orchestration`)
       : (isZh ? `单主控会话 (${run.coordinator.agent || 'agent'}) → Orca Orchestration` : `Single coordinator (${run.coordinator.agent || 'agent'}) → Orca Orchestration`)
     lines.push(`| ${isZh ? '调度方式' : 'Orchestration'} | ${coordLabel}${run.coordinator.orchestrationRunId ? ` · \`${run.coordinator.orchestrationRunId}\`` : ''} |`)
+  }
+  if (run.resolvedScopeSummary) {
+    lines.push(`| ${isZh ? '审阅范围' : 'Review Scope'} | \`${truncateInline(run.resolvedScopeSummary, 160)}\` |`)
   }
   if (run.focus) {
     lines.push(`| ${isZh ? '补充重点' : 'Focus'} | ${truncateInline(run.focus, 200)} |`)
@@ -3840,10 +4077,14 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     `- **${isZh ? '分支' : 'Branch'}**: \`${run.branch || '(detached)'}\` · **${isZh ? '代理' : 'Reviewers'}**: \`${run.expected.join(', ')}\` · **${isZh ? '对话关闭' : 'Closed'}**: ${sessions.closed}/${sessions.totalOwned} · [${isZh ? '完整纪要' : 'Summary'}](./${run.runId}/review-summary.md)`
   ]
   if (run.coordinator) {
+    const defaultSurface = run.coordinator.strategy === 'focused-chat' ? 'chat' : 'terminal'
     const coordLabel = run.coordinator.reusedExisting
-      ? (isZh ? `复用当前对话 (${run.coordinator.agent || 'terminal'}) → Orca Orchestration` : `Reused focused chat (${run.coordinator.agent || 'terminal'}) → Orca Orchestration`)
+      ? (isZh ? `复用当前对话 (${run.coordinator.agent || defaultSurface}) → Orca Orchestration` : `Reused active ${defaultSurface} (${run.coordinator.agent || defaultSurface}) → Orca Orchestration`)
       : (isZh ? `单主控会话 (${run.coordinator.agent || 'agent'}) → Orca Orchestration` : `Single coordinator (${run.coordinator.agent || 'agent'}) → Orca Orchestration`)
     lines.push(`- **${isZh ? '调度' : 'Orchestration'}**: ${coordLabel}${run.coordinator.orchestrationRunId ? ` · \`${run.coordinator.orchestrationRunId}\`` : ''}`)
+  }
+  if (run.resolvedScopeSummary) {
+    lines.push(`- **${isZh ? '范围' : 'Scope'}**: \`${truncateInline(run.resolvedScopeSummary, 140)}\``)
   }
   if (run.focus) {
     lines.push(`- **${isZh ? '重点' : 'Focus'}**: ${truncateInline(run.focus, 140)}`)
@@ -4634,6 +4875,7 @@ export async function advanceAutoFixLoop(options: {
       clientRequestId: nextClientRequestId,
       uiLocale,
       focus: current.focus,
+      scope: current.reviewScope,
       selection: { reviewers: reReviewers },
       handoffContext: {
         fixedBy: fixedByAgents[0],
@@ -4682,12 +4924,32 @@ type TerminalListEntry = {
   preview?: string
 }
 
-type FocusedAgentDetection = {
+type WorktreePsAgent = {
+  orcaSessionId?: string
+  parentPaneKey?: string | null
+  state?: string
+  agentType?: string
+  prompt?: string | null
+  taskTitle?: string | null
+  conversationName?: string | null
+  updatedAt?: number
+  activity?: {
+    listed?: boolean
+    sortAt?: number
+    childOf?: string | null
+    title?: string | null
+  } | null
+}
+
+type FocusedConversationDetection = {
   found: boolean
+  surface?: 'chat' | 'terminal'
   handle?: string
   agent?: AgentId
   hasNativeChat: boolean
 }
+
+const SUBWORKER_CR_TITLE_RE = /^\[CR(?:\s+(?:R\d+|Fix))?\]/i
 
 function findActiveHandleInLayout(node: unknown, activeTabId?: string, activeLeafId?: string): string | undefined {
   if (!node || typeof node !== 'object') return undefined
@@ -4731,7 +4993,7 @@ function inferKnownAgentId(raw?: string): AgentId | undefined {
   return undefined
 }
 
-async function detectFocusedAgentTerminal(run: Run, invoke: Execute, needNativeChat = true): Promise<FocusedAgentDetection> {
+async function detectFocusedConversation(run: Run, invoke: Execute): Promise<FocusedConversationDetection> {
   const cli = resolveOrcaCliBin()
   let terminals: TerminalListEntry[] = []
   let activeHandle: string | undefined
@@ -4789,17 +5051,15 @@ async function detectFocusedAgentTerminal(run: Run, invoke: Execute, needNativeC
     }
   }
 
-  if (needNativeChat) {
-    await Promise.all([loadTerminals(), loadAgents()])
-  } else {
-    await loadTerminals()
-    if (terminals.length === 0) return { found: false, hasNativeChat: false }
-    await loadAgents()
-  }
+  await Promise.all([loadTerminals(), loadAgents()])
 
-  const hasNativeChat = agents.some(a => a.kind === 'chat')
+  const chatAgents = agents.filter(a =>
+    a.kind === 'chat' &&
+    typeof a.orcaSessionId === 'string' &&
+    /^[a-zA-Z0-9._:-]+$/.test(a.orcaSessionId.trim())
+  )
+  const hasNativeChat = chatAgents.length > 0
   const terminalAgents = agents.filter(a => a.kind === 'terminal')
-  if (terminals.length === 0) return { found: false, hasNativeChat }
 
   const matchAgentForTerminal = (term: TerminalListEntry): AgentId | undefined => {
     // Only terminals corroborated by `orca agent list` may be treated as agent sessions.
@@ -4815,22 +5075,103 @@ async function detectFocusedAgentTerminal(run: Run, invoke: Execute, needNativeC
     return undefined
   }
 
-  if (activeHandle) {
+  // Priority 1: An actively focused terminal pane proven to be running an agent.
+  if (activeHandle && terminals.length > 0) {
     const activeTerm = terminals.find(t => t.handle === activeHandle)
     if (activeTerm) {
       const matchedAgent = matchAgentForTerminal(activeTerm)
       if (matchedAgent) {
-        return { found: true, handle: activeHandle, agent: matchedAgent, hasNativeChat }
+        return { found: true, surface: 'terminal', handle: activeHandle, agent: matchedAgent, hasNativeChat }
       }
     }
   }
 
-  // Fallback: if no native chat is open and there is a single unambiguous running terminal agent, reuse it.
+  // Priority 2: Reuse the currently open, most recently active top-level native Chat in this workspace (zero extra tabs!).
+  if (hasNativeChat) {
+    const psBySessionId = new Map<string, WorktreePsAgent>()
+    try {
+      const { stdout } = await invoke(
+        cli,
+        ['worktree', 'ps', '--limit', '1000', '--environment', 'local', '--json'],
+        run.workspacePath
+      )
+      const parsed = JSON.parse(stdout) as {
+        ok?: boolean
+        result?: {
+          worktrees?: Array<{
+            worktreeId?: string
+            path?: string
+            address?: { worktree?: string }
+            agents?: WorktreePsAgent[]
+          }>
+        }
+      }
+      if (parsed?.ok === true && Array.isArray(parsed.result?.worktrees)) {
+        const wsRow = parsed.result.worktrees.find(w =>
+          w.worktreeId === run.workspaceId ||
+          w.address?.worktree === run.workspaceId ||
+          (typeof w.path === 'string' && w.path === run.workspacePath)
+        )
+        if (wsRow && Array.isArray(wsRow.agents)) {
+          for (const entry of wsRow.agents) {
+            if (typeof entry.orcaSessionId === 'string' && entry.orcaSessionId.trim()) {
+              psBySessionId.set(entry.orcaSessionId.trim(), entry)
+            }
+          }
+        }
+      }
+    } catch {
+      // Older hosts or test mocks without `worktree ps` still filter by title safely.
+    }
+
+    const candidates = chatAgents
+      .map((chat, idx) => {
+        const sid = chat.orcaSessionId!.trim()
+        const ps = psBySessionId.get(sid)
+        const title = (chat.title || ps?.conversationName || ps?.activity?.title || '').trim()
+        const taskTitle = (ps?.taskTitle || '').trim()
+        const isChildWorker =
+          Boolean(ps?.parentPaneKey) ||
+          Boolean(ps?.activity?.childOf) ||
+          SUBWORKER_CR_TITLE_RE.test(title) ||
+          SUBWORKER_CR_TITLE_RE.test(taskTitle)
+        const isListed = ps?.activity ? ps.activity.listed !== false : true
+        const isCrChat =
+          CR_SESSION_TITLE_RE.test(title) ||
+          Boolean(ps?.prompt && /coordinator-spec\.md|spec-[a-z0-9-]+\.md/i.test(ps.prompt))
+        const updatedAt = Math.max(
+          typeof chat.updatedAt === 'number' && Number.isFinite(chat.updatedAt) ? chat.updatedAt : 0,
+          typeof ps?.updatedAt === 'number' && Number.isFinite(ps.updatedAt) ? ps.updatedAt : 0,
+          typeof ps?.activity?.sortAt === 'number' && Number.isFinite(ps.activity.sortAt) ? ps.activity.sortAt : 0
+        )
+        return { chat, ps, sid, title, isChildWorker, isListed, isCrChat, updatedAt, idx }
+      })
+      .filter(c => !c.isChildWorker)
+      .sort((a, b) => {
+        if (a.isListed !== b.isListed) return a.isListed ? -1 : 1
+        if (a.isCrChat !== b.isCrChat) return a.isCrChat ? 1 : -1
+        if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+        return a.idx - b.idx
+      })
+
+    if (candidates.length > 0) {
+      const chosen = candidates[0]
+      return {
+        found: true,
+        surface: 'chat',
+        handle: 'orca_session_id:' + chosen.sid,
+        agent: inferKnownAgentId(chosen.chat.agent || chosen.ps?.agentType) || inferKnownAgentId(chosen.title) || 'codex',
+        hasNativeChat: true
+      }
+    }
+  }
+
+  // Priority 3: If no native chat is open and there is a single unambiguous running terminal agent, reuse it.
   // The candidate handle must still be corroborated — the agent's own term_ handle must be
   // present in the live terminal list, or its paneKey must match a live terminal's ptyId.
   // Guessing that the sole remaining terminal belongs to this agent would risk injecting
   // the coordinator prompt into a plain user shell.
-  if (!hasNativeChat && terminalAgents.length === 1) {
+  if (!hasNativeChat && terminals.length > 0 && terminalAgents.length === 1) {
     const ta = terminalAgents[0]
     const handle = [ta.terminalHandle, ta.handle].find(h =>
       typeof h === 'string' && /^term_[a-zA-Z0-9._-]+$/.test(h) && terminals.some(t => t.handle === h)
@@ -4842,6 +5183,7 @@ async function detectFocusedAgentTerminal(run: Run, invoke: Execute, needNativeC
     if (handle) {
       return {
         found: true,
+        surface: 'terminal',
         handle,
         agent: inferKnownAgentId(ta.agent) || inferKnownAgentId(ta.title) || 'codex',
         hasNativeChat
@@ -4861,7 +5203,7 @@ async function dispatchOrchestratedRun(
   invoke: Execute
 ): Promise<{ handled: boolean }> {
   const bin = resolveOrcaCliBin()
-  const focused = await detectFocusedAgentTerminal(run, invoke, modeOption === 'orchestrated' || run.launched.length >= 2)
+  const focused = await detectFocusedConversation(run, invoke)
   const shouldOrchestrate = modeOption === 'orchestrated' || focused.found || run.launched.length >= 2
   if (!shouldOrchestrate) return { handled: false }
 
@@ -4873,8 +5215,59 @@ async function dispatchOrchestratedRun(
 
   type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
 
-  // Strategy 1: Reuse the user's currently focused running agent terminal (zero extra tabs!).
-  if (focused.found && focused.handle) {
+  // Strategy 1a: Reuse the user's open, active native Chat via `orca agent send` (zero extra tabs!).
+  if (focused.found && focused.surface === 'chat' && focused.handle) {
+    const sendArgs = [
+      'agent', 'send',
+      '--environment', 'local',
+      '--id', focused.handle,
+      '--text', coordPrompt,
+      '--json'
+    ]
+    let stdout = '', stderr = '', failure: ProcessFailure | undefined
+    try { ({ stdout, stderr } = await invoke(bin, sendArgs, run.workspacePath)) }
+    catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+    const evidence = path.join(run.reportDir, 'receipt-coordinator.json')
+    try {
+      fs.writeFileSync(evidence, JSON.stringify({ strategy: 'focused-chat', bin, args: sendArgs, cwd: run.workspacePath, stdout, stderr, error: failure?.message }), { flag: 'wx', mode: 0o600 })
+    } catch { /* ignore */ }
+
+    let accepted = !failure
+    if (accepted && (stdout || stderr).trim()) {
+      try {
+        const parsed = JSON.parse(stdout || stderr) as { ok?: boolean; result?: { status?: string } }
+        if (parsed && parsed.ok === false) accepted = false
+        if (parsed?.result?.status === 'refused') accepted = false
+      } catch { /* non-JSON exit 0 */ }
+    }
+    if (accepted) {
+      const nowMs = Date.now()
+      run.dispatchMode = 'orchestrated'
+      run.coordinator = {
+        strategy: 'focused-chat',
+        reusedExisting: true,
+        ...(focused.agent ? { agent: focused.agent } : {}),
+        handle: focused.handle,
+        launchSurface: 'chat',
+        specPath: coordSpecPath,
+        deliveredAt: nowMs
+      }
+      for (const item of run.launched) {
+        item.effective = launchSettings(item.agent, config, catalog)
+        item.status = 'accepted'
+        item.stage = 'promptDelivered'
+        item.recovery = evidence
+      }
+      return { handled: true }
+    }
+    // Native chat send failed (e.g. older Orca without `agent send`, or chat closed mid-click): fall back cleanly below.
+    if (modeOption === 'auto' && run.launched.length === 1) {
+      return { handled: false }
+    }
+  }
+
+  // Strategy 1b: Reuse the user's currently focused running agent terminal (zero extra tabs!).
+  if (focused.found && focused.surface === 'terminal' && focused.handle) {
     const sendArgs = [
       'terminal', 'send',
       '--environment', 'local',
@@ -5053,7 +5446,13 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const name = segment(w.project)
   const hash = workspaceKey(w).slice(0, 16)
   const projectKey = sanitizeProjectKey(w.project, hash)
-  const scope = gitScope(valid.resolved)
+  const scopeMode: ReviewScopeMode = isReviewScopeMode(options.scope)
+    ? options.scope
+    : isReviewScopeMode(config.reviewPolicy.reviewScope)
+      ? config.reviewPolicy.reviewScope
+      : DEFAULT_REVIEW_SCOPE
+  const resolvedScope = resolveGitScope(valid.resolved, scopeMode)
+  const scope = resolvedScope.promptText
   const nowDate = options.now || new Date()
   const nowMs = nowDate.getTime()
   const previousRun = latestWorkspaceRun(w, config.reviewPolicy.maxRounds)
@@ -5083,7 +5482,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const originReviewers = handoffContext?.originReviewers ? [...handoffContext.originReviewers] : [...selected]
   const run: Run = { runId, revision: 1, clientRequestId, round, startedAt: nowMs, reportDir: dir, project: name, workspaceId: w.workspaceId,
     workspacePath: valid.resolved, dispatchSettled: false, ownerPid: process.pid, hostId: w.hostId, kind: w.kind, branch: w.branch, focus: options.focus?.trim() || '',
-    ...config.reviewPolicy, originReviewers,
+    ...config.reviewPolicy, reviewScope: scopeMode, resolvedScopeSummary: resolvedScope.preview.summary, originReviewers,
     ...(handoffContext ? {
       fixedBy: handoffContext.fixedBy,
       fixedByAgents: handoffContext.fixedByAgents ?? [handoffContext.fixedBy],

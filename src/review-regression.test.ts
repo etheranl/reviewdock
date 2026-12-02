@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { advanceAutoFixLoop, buildCoordinatorSpecMarkdown, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, probeRunLiveStates, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, buildCoordinatorSpecMarkdown, clearWorkspaceRun, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, previewWorkspaceScope, probeRunLiveStates, resolveGitScope, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
@@ -1453,7 +1453,81 @@ test('focused conversation reuse, native Orca Orchestration dispatch, incrementa
   const summary1 = fs.readFileSync(closed1.summaryDocPath!, 'utf8')
   assert.ok(summary1.includes('复用当前对话') && summary1.includes('run_orch_999'))
 
-  // 2. Plain empty shell (`~`) + native Chat open -> NEVER injects into empty shell; falls back to ONE Orca coordinator session honoring Chat/CLI preference
+  // 2a. Plain empty shell (`~`) + open active native Chat -> NEVER injects into empty shell; reuses the active native Chat via `orca agent send` (0 new tabs!)
+  const calls2a: string[][] = []
+  const execActiveChat = async (_bin: string, args: string[]) => {
+    calls2a.push(args)
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            terminals: [{ handle: 'term_plain_zsh', ptyId: 'pz', title: '~', connected: true, writable: true, orphaned: false }],
+            visualLayouts: [{ worktreeId: ws.workspaceId, root: { type: 'terminal', handle: 'term_plain_zsh', active: true } }]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            agents: [
+              { kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: 'chat-older', title: 'Old thread', updatedAt: 1000 },
+              { kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: 'chat-123', title: 'Current feature chat', updatedAt: 5000 },
+              { kind: 'chat', agent: 'devin', state: 'working', orcaSessionId: 'chat-subworker', title: '[CR R1] repo (devin)', updatedAt: 9000 },
+              { kind: 'chat', agent: 'codex', state: 'done', orcaSessionId: 'chat-old-coord', title: '协调项目代码审查', updatedAt: 8000 }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'worktree' && args[1] === 'ps') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            worktrees: [{
+              worktreeId: ws.workspaceId,
+              path: proj,
+              agents: [
+                { orcaSessionId: 'chat-older', parentPaneKey: null, agentType: 'antigravity', conversationName: 'Old thread', updatedAt: 1000, activity: { listed: true, sortAt: 1000 } },
+                { orcaSessionId: 'chat-123', parentPaneKey: null, agentType: 'antigravity', conversationName: 'Current feature chat', updatedAt: 5000, activity: { listed: true, sortAt: 5000 } },
+                { orcaSessionId: 'chat-subworker', parentPaneKey: 'structured-agent-session-chat-old-coord:1', agentType: 'devin', taskTitle: '[CR R1] repo (devin)', updatedAt: 9000, activity: { listed: true, childOf: 'structured-agent-session-chat-old-coord:1', sortAt: 9000 } },
+                { orcaSessionId: 'chat-old-coord', parentPaneKey: null, agentType: 'codex', conversationName: '协调项目代码审查', updatedAt: 8000, activity: { listed: true, sortAt: 8000 } }
+              ]
+            }]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'agent' && args[1] === 'send') {
+      return {
+        stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { orcaSessionId: 'chat-123', requestId: 'req-chat-1', delivery: 'handed_to_agent' } } }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+  const run2a = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), resetRound: true, execute: execActiveChat })
+  await tick()
+  const status2a = getRunStatus(run2a.clientRequestId)!
+  assert.equal(calls2a.filter(a => a[0] === 'terminal' && a[1] === 'send').length, 0, 'Must NEVER send prompt into a plain empty shell')
+  assert.equal(calls2a.filter(a => a[0] === 'agent' && a[1] === 'launch').length, 0, 'Must open ZERO new tabs when active native Chat is reused')
+  const chatSends = calls2a.filter(a => a[0] === 'agent' && a[1] === 'send')
+  assert.equal(chatSends.length, 1, 'Must send coordinator brief directly to the most recently active non-CR top-level native Chat')
+  assert.equal(chatSends[0][chatSends[0].indexOf('--id') + 1], 'orca_session_id:chat-123')
+  assert.equal(status2a.coordinator?.strategy, 'focused-chat')
+  assert.equal(status2a.coordinator?.reusedExisting, true)
+  assert.equal(status2a.coordinator?.launchSurface, 'chat')
+  assert.equal(status2a.coordinator?.agent, 'antigravity')
+  assert.equal(status2a.coordinator?.handle, 'orca_session_id:chat-123')
+
+  // 2b. Older Orca without `agent send` (refuses/errors) -> NEVER touches empty shell; gracefully falls back to ONE coordinator session
   const calls2: string[][] = []
   const execChatFallback = async (_bin: string, args: string[]) => {
     calls2.push(args)
@@ -1475,6 +1549,12 @@ test('focused conversation reuse, native Orca Orchestration dispatch, incrementa
         stderr: ''
       }
     }
+    if (args[0] === 'agent' && args[1] === 'send') {
+      return {
+        stdout: JSON.stringify({ ok: false, error: { code: 'incompatible_runtime', message: 'Host does not support agent send' } }),
+        stderr: ''
+      }
+    }
     if (args[0] === 'agent' && args[1] === 'launch') {
       return { stdout: JSON.stringify({ ok: true, result: { outcome: { kind: 'structured', handle: 'orca_session_id:coord-chat-1' }, prompt: { outcome: 'journaled' }, operationId: 'op-coord' } }), stderr: '' }
     }
@@ -1488,7 +1568,7 @@ test('focused conversation reuse, native Orca Orchestration dispatch, incrementa
   const status2 = getRunStatus(run2.clientRequestId)!
   assert.equal(calls2.filter(a => a[0] === 'terminal' && a[1] === 'send').length, 0, 'Must NEVER send prompt into a plain empty shell')
   const launches2 = calls2.filter(a => a[0] === 'agent' && a[1] === 'launch')
-  assert.equal(launches2.length, 1, 'Multi-agent fallback opens exactly ONE coordinator session')
+  assert.equal(launches2.length, 1, 'Fallback opens exactly ONE coordinator session when agent send is unsupported')
   assert.equal(launches2[0].includes('--surface'), false, 'Coordinator launch respects user Chat/CLI preference without forcing --surface terminal')
   assert.equal(status2.coordinator?.strategy, 'launched-session')
   assert.equal(status2.coordinator?.reusedExisting, false)
@@ -1660,10 +1740,33 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   const chatStopOk = await stopActiveReview({
     run: chatCoordRun,
     uiLocale: 'zh',
-    execute: async (_b, args) => { chatStopCalls.push(args); return { stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    execute: async (_b, args) => { chatStopCalls.push(args); return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted' } }), stderr: '' } }
   })
   assert.deepEqual(chatStopOk.notified, ['codex'])
-  assert.equal(chatStopCalls.some(a => a[0] === 'orchestration' && a[1] === 'send' && a.includes('orca_session_id:coord-structured-77')), true)
+  assert.equal(
+    chatStopCalls.some(a => a[0] === 'agent' && a[1] === 'send' && a.includes('--now') && a.includes('orca_session_id:coord-structured-77')),
+    true,
+    'Stopping a chat coordinator must prefer `orca agent send --now`'
+  )
+
+  const chatStopFallbackCalls: string[][] = []
+  const chatStopFallback = await stopActiveReview({
+    run: chatCoordRun,
+    uiLocale: 'zh',
+    execute: async (_b, args) => {
+      chatStopFallbackCalls.push(args)
+      if (args[0] === 'agent' && args[1] === 'send') {
+        return { stdout: JSON.stringify({ ok: false, error: { code: 'incompatible_runtime', message: 'older host' } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+  })
+  assert.deepEqual(chatStopFallback.notified, ['codex'])
+  assert.equal(
+    chatStopFallbackCalls.some(a => a[0] === 'orchestration' && a[1] === 'send' && a.includes('orca_session_id:coord-structured-77')),
+    true,
+    'Older Orca without `agent send` must fall back cleanly to `orchestration send`'
+  )
 
   const chatStopFail = await stopActiveReview({
     run: chatCoordRun,
@@ -1734,7 +1837,7 @@ test('devin round-1 self-fix hardening: stale claim recovery, focused-shell reje
         } }), stderr: '' }
       }
       if (args[0] === 'agent' && args[1] === 'list') {
-        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'claude', state: 'done', orcaSessionId: 'chat-' + title }] } }), stderr: '' }
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
       }
       if (args[0] === 'agent' && args[1] === 'launch') {
         return { stdout: launchStub('orca_session_id:coord-' + termHandle), stderr: '' }
@@ -2370,6 +2473,129 @@ test('cr.readReport reads summary, detailed agent reports, fix summaries & histo
   assert.equal(symlinkRes.content, undefined)
   const recheckSum = await worker.request('cr.readReport', { kind: 'summary', clientRequestId: run.clientRequestId })
   assert.equal(recheckSum.docs?.some(d => d.id === 'agent:devin'), false)
+
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+}))
+
+test('4-tier review scope (auto/uncommitted/branch/last-commit), single-reviewer active Chat reuse, and worker cr.getScopePreview', async () => isolated(async dir => {
+  // 1. Non-Git folder -> non-git scope
+  const nonGit = path.join(dir, 'plain-folder')
+  fs.mkdirSync(nonGit)
+  const nonGitScope = previewWorkspaceScope(nonGit, 'auto')
+  assert.equal(nonGitScope.isGit, false)
+  assert.equal(nonGitScope.effectiveMode, 'non-git')
+
+  // 2. Git repo with initial single commit on main -> auto resolves to initial commit
+  const repo = path.join(dir, 'scope-repo')
+  fs.mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'tester')
+  git('config', 'user.email', 'tester@example.com')
+  fs.writeFileSync(path.join(repo, 'a.ts'), 'export const a = 1\n')
+  git('add', '.')
+  git('commit', '-m', 'feat: initial commit')
+  const c1 = git('rev-parse', 'HEAD')
+
+  const initialAuto = resolveGitScope(repo, 'auto')
+  assert.equal(initialAuto.preview.effectiveMode, 'last-commit')
+  assert.equal(initialAuto.preview.headShort, c1.slice(0, 7))
+  assert.ok(initialAuto.promptText.includes('initial commit'))
+
+  // 3. Second commit on main, clean working tree -> auto MUST resolve to HEAD~1..HEAD (never an empty A..A range!)
+  fs.writeFileSync(path.join(repo, 'b.ts'), 'export const b = 2\n')
+  git('add', '.')
+  git('commit', '-m', 'feat: add b.ts')
+  const c2 = git('rev-parse', 'HEAD')
+  const cleanMainAuto = resolveGitScope(repo, 'auto')
+  assert.equal(cleanMainAuto.preview.effectiveMode, 'last-commit')
+  assert.equal(cleanMainAuto.preview.range, `${c1.slice(0, 7)}..${c2.slice(0, 7)}`)
+  assert.ok(cleanMainAuto.promptText.includes(`${c1}..${c2}`), 'clean main auto must pass exact HEAD~1..HEAD range to all reviewers')
+
+  // Explicit uncommitted on clean main reports 0 uncommitted paths
+  const cleanUncommitted = resolveGitScope(repo, 'uncommitted')
+  assert.equal(cleanUncommitted.preview.effectiveMode, 'uncommitted')
+  assert.equal(cleanUncommitted.preview.uncommittedCount, 0)
+
+  // 4. Dirty file on main -> auto resolves to uncommitted working tree
+  fs.writeFileSync(path.join(repo, 'b.ts'), 'export const b = 3\n')
+  const dirtyMainAuto = resolveGitScope(repo, 'auto')
+  assert.equal(dirtyMainAuto.preview.effectiveMode, 'uncommitted')
+  assert.equal(dirtyMainAuto.preview.uncommittedCount, 1)
+  assert.ok(dirtyMainAuto.promptText.includes('auto → uncommitted'))
+
+  // Explicit last-commit while dirty still audits c1..c2
+  const explicitLastCommit = resolveGitScope(repo, 'last-commit')
+  assert.equal(explicitLastCommit.preview.effectiveMode, 'last-commit')
+  assert.equal(explicitLastCommit.preview.range, `${c1.slice(0, 7)}..${c2.slice(0, 7)}`)
+
+  // 5. Feature branch ahead of main + uncommitted file -> auto resolves to branch (commitCount + uncommittedCount)
+  git('checkout', '-b', 'feat/scope-test')
+  git('add', '.')
+  git('commit', '-m', 'feat: update b')
+  fs.writeFileSync(path.join(repo, 'c.ts'), 'export const c = 4\n')
+  const featAuto = resolveGitScope(repo, 'auto')
+  assert.equal(featAuto.preview.effectiveMode, 'branch')
+  assert.equal(featAuto.preview.branch, 'feat/scope-test')
+  assert.equal(featAuto.preview.commitCount, 1)
+  assert.equal(featAuto.preview.uncommittedCount, 1)
+  assert.ok(featAuto.promptText.includes(`${c2}..`))
+
+  // 6. Worker cr.getScopePreview + cr.setReviewPolicy({ reviewScope }) persistence
+  const ws = { workspaceId: 'id:scope::' + repo, path: repo, displayName: 'feat/scope-test', project: 'scope-repo', branch: 'feat/scope-test', kind: 'worktree' as const, hostId: 'local' }
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'worktree', branch: ws.branch, path: repo, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+
+  const pAuto = await worker.request('cr.getScopePreview', {})
+  assert.equal(pAuto.requestedMode, 'auto')
+  assert.equal(pAuto.effectiveMode, 'branch')
+  assert.equal(pAuto.commitCount, 1)
+
+  const updated = await worker.request('cr.setReviewPolicy', { reviewScope: 'last-commit' })
+  assert.equal(updated.config.reviewPolicy.reviewScope, 'last-commit')
+  const pLast = await worker.request('cr.getScopePreview', {})
+  assert.equal(pLast.requestedMode, 'last-commit')
+  assert.equal(pLast.effectiveMode, 'last-commit')
+
+  // 7. Single-reviewer run with open active native Chat reuses it (0 new tabs), persists scope in specs/summary, and NEVER closes the reused Chat
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['devin']
+  cfg.reviewPolicy.reviewScope = 'last-commit'
+  const calls: string[][] = []
+  const execSingleChat = async (_bin: string, args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [] } }), stderr: '' }
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: 'active-chat-single', title: 'My feature work', updatedAt: 9999 }] } }), stderr: '' }
+    }
+    if (args[0] === 'worktree' && args[1] === 'ps') {
+      return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: repo, agents: [{ orcaSessionId: 'active-chat-single', parentPaneKey: null, agentType: 'antigravity', conversationName: 'My feature work', updatedAt: 9999 }] }] } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'send') {
+      return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { orcaSessionId: 'active-chat-single', requestId: 'req-single-1', delivery: 'handed_to_agent' } } }), stderr: '' }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+  const singleChatRun = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'zh', execute: execSingleChat })
+  await tick()
+  const st = getRunStatus(singleChatRun.clientRequestId)!
+  assert.equal(st.reviewScope, 'last-commit')
+  assert.ok(st.resolvedScopeSummary?.startsWith('last-commit '))
+  assert.equal(st.coordinator?.strategy, 'focused-chat')
+  assert.equal(st.coordinator?.reusedExisting, true)
+  assert.equal(st.coordinator?.handle, 'orca_session_id:active-chat-single')
+  assert.equal(calls.filter(a => a[0] === 'agent' && a[1] === 'launch').length, 0, 'Single-reviewer mode must also open 0 tabs when an active native Chat is present')
+  assert.ok(fs.readFileSync(st.coordinator!.specPath, 'utf8').includes('Review scope: last-commit '))
+  assert.ok(fs.readFileSync(path.join(st.reportDir, 'spec-devin.md'), 'utf8').includes('Scope mode: last-commit'))
+
+  fs.writeFileSync(st.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nAll clear.\n')
+  const finalized = (await finalizeRunLifecycle({ run: getRunStatus(singleChatRun.clientRequestId)!, uiLocale: 'zh', execute: execSingleChat }))!
+  assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Must never close reused native Chat')
+  assert.ok(fs.readFileSync(finalized.summaryDocPath!, 'utf8').includes('审阅范围'))
 
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()

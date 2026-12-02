@@ -2,11 +2,17 @@ import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { AgentId, AgentModelChoice, CrConfig, CrReviewPolicy, StandardAgentId, SupportedUiLocale } from './protocol'
+import type { AgentId, AgentModelChoice, CrConfig, CrReviewPolicy, ReviewScopeMode, StandardAgentId, SupportedUiLocale } from './protocol'
 
 export const MIN_REVIEW_ROUNDS = 1
 export const MAX_REVIEW_ROUNDS = 20
 export const DEFAULT_MAX_REVIEW_ROUNDS = 3
+export const DEFAULT_REVIEW_SCOPE: ReviewScopeMode = 'auto'
+export const REVIEW_SCOPE_MODES: readonly ReviewScopeMode[] = ['auto', 'uncommitted', 'branch', 'last-commit']
+
+export function isReviewScopeMode(value: unknown): value is ReviewScopeMode {
+  return typeof value === 'string' && REVIEW_SCOPE_MODES.includes(value as ReviewScopeMode)
+}
 
 export const STANDARD_AGENT_IDS: readonly StandardAgentId[] = [
   'codex',
@@ -77,7 +83,8 @@ export function createDefaultConfig(): CrConfig {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
       allowDirectFixAndReReview: false,
-      autoCloseCompletedSessions: true
+      autoCloseCompletedSessions: true,
+      reviewScope: DEFAULT_REVIEW_SCOPE
     },
     agents: {
       codex: { model: 'gpt-6.2-astra', effort: 'high' },
@@ -210,7 +217,8 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
       allowDirectFixAndReReview: false,
-      autoCloseCompletedSessions: true
+      autoCloseCompletedSessions: true,
+      reviewScope: DEFAULT_REVIEW_SCOPE
     }
   }
   const rec = raw as Record<string, unknown>
@@ -230,11 +238,15 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
     typeof rec.autoCloseCompletedSessions === 'boolean'
       ? rec.autoCloseCompletedSessions
       : true
+  const reviewScope: ReviewScopeMode = isReviewScopeMode(rec.reviewScope)
+    ? rec.reviewScope
+    : DEFAULT_REVIEW_SCOPE
   return {
     maxRounds: clamped,
     allowPassAtMaxRoundsWithoutMediumOrHigh: allowPass,
     allowDirectFixAndReReview: allowDirectFix,
-    autoCloseCompletedSessions
+    autoCloseCompletedSessions,
+    reviewScope
   }
 }
 

@@ -7,10 +7,12 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { detectOrcaUiLocale, discoverCatalog } from './catalog'
 import {
   buildStandardChoice,
+  DEFAULT_REVIEW_SCOPE,
   formatStatusSummary,
   getConfigPath,
   inferSpeedFromModelId,
   isFastSpeedValue,
+  isReviewScopeMode,
   normalizeAgentLayout,
   normalizeReviewers,
   normalizeReviewPolicy,
@@ -18,8 +20,8 @@ import {
   writeConfig
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
-import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, probeRunLiveStates, readRunReportDocument, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace, workspacePointerRun } from './review-runner'
+import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScope, probeRunLiveStates, readRunReportDocument, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -485,17 +487,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { cleared: clearWorkspaceRun(workspace) }
   })
 
-  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
+  orca.panels.handle('cr.getScopePreview', async (input) => {
+    const workspace = await focusedWorkspace()
+    const current = reload()
+    const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
+      ? input!.scope
+      : (current.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
+    return previewWorkspaceScope(workspace.path, requestedScope)
+  })
+
+  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
     const previous = input.clientRequestId.startsWith('external-') ? null : getRunStatus(input.clientRequestId)
     if (previous) return (await probeRunLiveStates(previous)) ?? previous
     const workspace = await verifyWorkspace(await focusedWorkspace())
     const current = reload(true)
     if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
     uiLocale = detectOrcaUiLocale()
+    const requestedScope: ReviewScopeMode = isReviewScopeMode(input.scope)
+      ? input.scope
+      : (current.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
     if (!input.resetRound && !commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
       const last = latestWorkspaceRun(workspace, current.reviewPolicy.maxRounds)
       const equivalent = last && !last.stopRequestedAt && !last.clientRequestId.startsWith('external-') &&
         last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
+        (last.reviewScope ?? DEFAULT_REVIEW_SCOPE) === requestedScope &&
         last.maxRounds === current.reviewPolicy.maxRounds &&
         last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
         Boolean(last.allowDirectFixAndReReview) === current.reviewPolicy.allowDirectFixAndReReview &&
@@ -509,7 +524,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const launched = runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      uiLocale, focus: input.focus, resetRound: input.resetRound, signal, selection: commandSelection,
+      uiLocale, focus: input.focus, scope: requestedScope, resetRound: input.resetRound, signal, selection: commandSelection,
       notify: run => orca.panels.post('cr.runChanged', run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
     ensureRunWatcher(workspace, launched)

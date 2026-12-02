@@ -148,6 +148,12 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
       window.orca = { plugin: { on: (name, fn) => { events[name] = fn }, request: (method, input) => {
         calls.push({method,input});
         if (method === 'cr.getState') return Promise.resolve(copy(fixture));
+        if (method === 'cr.getScopePreview') {
+          const reqScope = (input && input.scope) || (fixture.config.reviewPolicy && fixture.config.reviewPolicy.reviewScope) || 'auto';
+          if (reqScope === 'uncommitted') return Promise.resolve({ requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 3, summary: 'uncommitted (3 paths)' });
+          if (reqScope === 'last-commit') return Promise.resolve({ requestedMode: 'last-commit', effectiveMode: 'last-commit', isGit: true, headShort: 'fd12c7f', range: '9a12b0c..fd12c7f', uncommittedCount: 0, commitCount: 1, summary: 'last-commit 9a12b0c..fd12c7f' });
+          return Promise.resolve({ requestedMode: reqScope, effectiveMode: 'branch', isGit: true, branch: 'feat/demo', baseline: 'origin/main', headShort: 'fd12c7f', range: 'abc1234..fd12c7f', uncommittedCount: 1, commitCount: 2, summary: 'origin/main..feat/demo (2 commits) · +1 uncommitted' });
+        }
         if (method === 'cr.getLatestRun') return Promise.resolve(window.nextLatestRun ? copy(window.nextLatestRun) : null);
         if (method === 'cr.getRunStatus') return Promise.resolve(null);
         if (method === 'cr.clearLatestRun') { window.nextLatestRun = null; return Promise.resolve({ cleared: true }); }
@@ -329,6 +335,26 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         q('.agent-card [data-action="toggle-reviewer"][data-agent="antigravity"]').click();await tick();
         fixture.config.reviewers=['antigravity'];fixture.revision=15;pending['cr.toggleReviewer'].ok(copy(fixture));await tick();
         check(all('.reviewer-chip').length===1 && !act('reset-reviewers').disabled && !act('run-review').disabled,'重新添加代理恢复可用');
+        // 4-tier review scope selector & live preview + footer non-clipping check
+        fixture.uiLocale='en';broadcast(16);await tick();
+        check(all('[data-action="set-review-scope"]').length===4,'展示 4 档审阅范围按钮');
+        check(q('[data-action="set-review-scope"][data-scope="auto"]').classList.contains('is-active'),'默认选中自动范围');
+        check(Boolean(q('.scope-preview')) && q('.scope-preview').textContent.includes('origin/main..feat/demo'),'展示实时范围预览');
+        q('[data-action="set-review-scope"][data-scope="last-commit"]').click();await tick();
+        check(latest('cr.setReviewPolicy').input.reviewScope==='last-commit','切换最近提交范围发送 reviewScope');
+        fixture.config.reviewPolicy.reviewScope='last-commit';fixture.revision=17;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
+        check(q('[data-action="set-review-scope"][data-scope="last-commit"]').classList.contains('is-active'),'最近提交范围激活态');
+        check(q('.scope-preview').textContent.includes('9a12b0c..fd12c7f'),'预览实时更新为最近提交 range');
+        // Footer badge & report buttons never overflow or clip at 330px width
+        const footRun = { ...run, runId: '20261202T134420145Z-very-long-id', reportDir: '/Users/dev/.orca/cr-reports/very-long-project-name-782849272ee3a942/20261202T134420145Z-very-long-id', summaryDocPath: '/Users/dev/.orca/cr-reports/very-long-project-name-782849272ee3a942/20261202T134420145Z-very-long-id/review-summary.md', coordinator: { strategy: 'focused-chat', reusedExisting: true, agent: 'antigravity', handle: 'orca_session_id:chat-1', launchSurface: 'chat', specPath: '/tmp/c.md' } };
+        window.nextLatestRun = footRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
+        const footEl = q('.run-progress-foot');
+        const metaEl = q('.run-closed-meta');
+        const actionsEl = q('.run-foot-actions');
+        check(Boolean(footEl && metaEl && actionsEl), '底栏徽章与报告按钮存在');
+        check(metaEl.textContent.includes('Active chat'), '复用原对话时显示 Active chat');
+        check(actionsEl.getBoundingClientRect().right <= footEl.getBoundingClientRect().right + 1, '330px 下底栏按钮不溢出截断');
+        check(metaEl.getBoundingClientRect().right <= actionsEl.getBoundingClientRect().left + 1, '330px 下复用标签不与按钮重叠');
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));

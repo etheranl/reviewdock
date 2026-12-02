@@ -55,6 +55,21 @@ export type CrPresetEntry = {
   } & Record<StandardAgentId, AgentModelChoice>
 }
 
+export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit'
+
+export type CrScopePreview = {
+  requestedMode: ReviewScopeMode
+  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'non-git' | 'empty'
+  isGit: boolean
+  branch?: string
+  baseline?: string
+  headShort?: string
+  range?: string
+  uncommittedCount: number
+  commitCount?: number
+  summary: string
+}
+
 export type CrReviewPolicy = {
   /** Maximum back-and-forth CR rounds per single requirement (1..20, default 3) */
   maxRounds: number
@@ -64,6 +79,8 @@ export type CrReviewPolicy = {
   allowDirectFixAndReReview: boolean
   /** Close opened review/fix tabs automatically once reports & concise summary docs are saved (default true). */
   autoCloseCompletedSessions: boolean
+  /** Git review scope strategy: smart auto (default), uncommitted working tree, branch vs baseline, or latest commit. */
+  reviewScope?: ReviewScopeMode
 }
 
 export type CrConfig = {
@@ -118,7 +135,7 @@ export type CrStructuredFinding = {
 }
 
 export type SessionCloseStatus = 'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed'
-export type CoordinatorStrategy = 'focused-terminal' | 'launched-session'
+export type CoordinatorStrategy = 'focused-chat' | 'focused-terminal' | 'launched-session'
 export type CrCoordinatorInfo = {
   strategy: CoordinatorStrategy
   reusedExisting: boolean
@@ -228,6 +245,8 @@ export type CrReviewLaunchResult = {
   branch: string
   reportDir: string
   focus: string
+  reviewScope?: ReviewScopeMode
+  resolvedScopeSummary?: string
   maxRounds: number
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   allowDirectFixAndReReview?: boolean
@@ -345,7 +364,8 @@ declare module 'orca' {
     'cr.setDefaultAgent': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
     'cr.setReviewers': { input: { expectedRevision?: number; reviewers: AgentId[] }; output: CrStateSnapshot }
     'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
-    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean }; output: CrReviewLaunchResult }
+    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode }; output: CrReviewLaunchResult }
+    'cr.getScopePreview': { input?: { scope?: ReviewScopeMode }; output: CrScopePreview }
     'cr.stopReview': { input?: { clientRequestId?: string }; output: CrStopReviewResult }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
@@ -389,6 +409,7 @@ declare module 'orca' {
         allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
         allowDirectFixAndReReview?: boolean
         autoCloseCompletedSessions?: boolean
+        reviewScope?: ReviewScopeMode
       }
       output: CrStateSnapshot
     }
