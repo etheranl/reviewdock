@@ -2361,6 +2361,293 @@
         outline-offset: 2px;
         border-radius: 4px;
       }
+
+      /* Built-in Orca Report Reader */
+      .report-viewer {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        background: var(--bg);
+        color: var(--fg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .report-viewer[hidden] {
+        display: none;
+      }
+
+      .report-viewer-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--hairline);
+        background: var(--bg);
+        flex-shrink: 0;
+        min-width: 0;
+      }
+
+      .report-back-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-size: 11px;
+        font-weight: 500;
+        padding: 4px 8px;
+        border-radius: 7px;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          background-color 140ms var(--ease-out),
+          border-color 140ms var(--ease-out),
+          transform 120ms var(--ease-out);
+      }
+
+      .report-back-btn:active {
+        transform: scale(0.96);
+      }
+
+      .report-back-btn svg {
+        width: 12px;
+        height: 12px;
+      }
+
+      .report-viewer-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 11.5px;
+        font-weight: 600;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--fg);
+      }
+
+      .report-viewer-tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 7px 12px;
+        border-bottom: 1px solid var(--hairline-subtle);
+        background: var(--surface-card);
+        overflow-x: auto;
+        flex-shrink: 0;
+        scrollbar-width: none;
+      }
+
+      .report-viewer-tabs::-webkit-scrollbar {
+        display: none;
+      }
+
+      .report-tab-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted-fg);
+        font-size: 11px;
+        font-weight: 500;
+        padding: 3px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition:
+          background-color 140ms var(--ease-out),
+          color 140ms var(--ease-out),
+          border-color 140ms var(--ease-out);
+      }
+
+      .report-tab-btn.is-active {
+        background: var(--accent-soft);
+        color: var(--primary);
+        border-color: var(--accent-border);
+        font-weight: 600;
+      }
+
+      .report-viewer-body {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 12px 14px 28px;
+        min-width: 0;
+      }
+
+      .report-viewer-status {
+        font-size: 12px;
+        color: var(--muted-fg);
+        padding: 20px 6px;
+        text-align: center;
+      }
+
+      .report-viewer-status.is-err {
+        color: var(--status-err);
+      }
+
+      .report-truncated-note {
+        font-size: 10.5px;
+        color: var(--muted-fg);
+        background: var(--surface-control);
+        border: 1px solid var(--hairline);
+        border-radius: 7px;
+        padding: 6px 9px;
+        margin-bottom: 10px;
+      }
+
+      .report-md {
+        font-size: 12px;
+        line-height: 1.58;
+        color: var(--fg);
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+
+      .report-md h1 {
+        font-size: 14.5px;
+        font-weight: 700;
+        line-height: 1.35;
+        margin: 0 0 10px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--hairline-subtle);
+      }
+
+      .report-md h2 {
+        font-size: 13px;
+        font-weight: 650;
+        line-height: 1.35;
+        margin: 14px 0 6px;
+      }
+
+      .report-md h3,
+      .report-md h4 {
+        font-size: 12px;
+        font-weight: 650;
+        line-height: 1.38;
+        margin: 11px 0 4px;
+      }
+
+      .report-md p {
+        margin: 0 0 8px;
+      }
+
+      .report-md ul,
+      .report-md ol {
+        margin: 0 0 8px;
+        padding-left: 18px;
+      }
+
+      .report-md li {
+        margin: 3px 0;
+      }
+
+      .report-md blockquote {
+        margin: 6px 0 8px;
+        padding: 4px 10px;
+        border-left: 2.5px solid var(--accent-border);
+        background: var(--surface-control);
+        color: var(--muted-fg);
+        border-radius: 0 6px 6px 0;
+      }
+
+      .report-md hr {
+        border: 0;
+        border-top: 1px solid var(--hairline-subtle);
+        margin: 10px 0;
+      }
+
+      .report-md code.md-code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+        background: var(--surface-control);
+        border: 1px solid var(--hairline-subtle);
+        padding: 0 4px;
+        border-radius: 4px;
+      }
+
+      .report-md pre.md-pre {
+        margin: 6px 0 10px;
+        padding: 8px 10px;
+        border-radius: 7px;
+        background: var(--surface-control);
+        border: 1px solid var(--hairline);
+        overflow-x: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10.5px;
+        line-height: 1.48;
+        white-space: pre;
+        word-break: normal;
+        overflow-wrap: normal;
+      }
+
+      .report-md .md-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        margin: 6px 0 10px;
+        border: 1px solid var(--hairline);
+        border-radius: 7px;
+      }
+
+      .report-md table.md-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11px;
+        line-height: 1.4;
+      }
+
+      .report-md table.md-table th,
+      .report-md table.md-table td {
+        padding: 5px 8px;
+        text-align: left;
+        border-bottom: 1px solid var(--hairline-subtle);
+        vertical-align: top;
+      }
+
+      .report-md table.md-table th {
+        background: var(--surface-control);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .report-md table.md-table tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .report-md .md-inline-link-btn {
+        border: 0;
+        background: transparent;
+        color: var(--primary);
+        font: inherit;
+        font-weight: 500;
+        padding: 0;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+
+      .report-md .md-findings-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 6px 0 10px;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .report-back-btn:hover {
+          background: var(--surface-control-hover);
+          border-color: var(--hairline-strong);
+        }
+        .report-tab-btn:hover:not(.is-active) {
+          background: var(--surface-control);
+          color: var(--fg);
+        }
+      }
     </style>
   </head>
   <body>
@@ -2407,6 +2694,7 @@
       <div class="skel skel-card"></div>
     </main>
 
+    <div class="report-viewer" id="report-viewer" hidden role="dialog" aria-modal="true" aria-label="Review Report"></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script>
@@ -2497,7 +2785,7 @@
             issuesRemain: '{n} issues', issuesZero: '0 issues', issuesTooltip: '{h} High · {m} Medium · {l} Low',
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}L',
             pollRunTip: 'Refresh live review progress', clearRunTip: 'Clear progress & reset to Round 1',
-            openReport: 'Reports', openReportTip: 'Open review report', openReportDirTip: 'Open report folder', toastReportOpened: 'Opened report', toastOpenReportFailed: 'Unable to open report: {err}',
+            openReport: 'Reports', openReportTip: 'Open review report', openReportDirTip: 'Open review report', readerBack: 'Back', readerLoading: 'Loading report…', readerHistoryTab: 'History', readerFixPrefix: 'Fix · ', readerTruncated: 'Showing the first 180 KB of this report.', readerEmpty: 'Report is empty.', toastOpenReportFailed: 'Unable to open report: {err}',
             toastRunCleared: 'Progress cleared — next review starts at Round 1',
             stopReview: 'Stop', stopping: 'Stopping…',
             stopReviewTip: 'Tell all active agents to stop here and list all defects found so far',
@@ -2590,7 +2878,7 @@
             issuesRemain: '剩余 {n} 项', issuesZero: '0 问题', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低优',
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
             pollRunTip: '立即刷新评审进度', clearRunTip: '清除进度并重置为第 1 轮',
-            openReport: '报告', openReportTip: '打开审阅报告', openReportDirTip: '打开报告目录', toastReportOpened: '已打开报告', toastOpenReportFailed: '无法打开报告：{err}',
+            openReport: '报告', openReportTip: '打开审阅报告', openReportDirTip: '查看审阅报告', readerBack: '返回', readerLoading: '正在读取报告…', readerHistoryTab: '历史', readerFixPrefix: '自修 · ', readerTruncated: '仅展示报告前 180 KB 内容。', readerEmpty: '报告内容为空。', toastOpenReportFailed: '无法打开报告：{err}',
             toastRunCleared: '已重置进度，下次评审将从第 1 轮开始',
             stopReview: '停止', stopping: '正在停止…',
             stopReviewTip: '通知所有运行中的代理到此为止，立即列出目前发现的全部缺陷',
@@ -2683,7 +2971,7 @@
             issuesRemain: '剩餘 {n} 項', issuesZero: '0 問題', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低優',
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
             pollRunTip: '立即重新整理評審進度', clearRunTip: '清除進度並重設為第 1 輪',
-            openReport: '報告', openReportTip: '開啟審閱報告', openReportDirTip: '開啟報告目錄', toastReportOpened: '已開啟報告', toastOpenReportFailed: '無法開啟報告：{err}',
+            openReport: '報告', openReportTip: '開啟審閱報告', openReportDirTip: '檢視審閱報告', readerBack: '返回', readerLoading: '正在讀取報告…', readerHistoryTab: '歷史', readerFixPrefix: '自修 · ', readerTruncated: '僅顯示報告前 180 KB 內容。', readerEmpty: '報告內容為空。', toastOpenReportFailed: '無法開啟報告：{err}',
             toastRunCleared: '已重設進度，下次評審將從第 1 輪開始',
             stopReview: '停止', stopping: '正在停止…',
             stopReviewTip: '通知所有執行中的代理到此為止，立即列出目前發現的全部缺陷',
@@ -2776,7 +3064,7 @@
             issuesRemain: '残り {n} 件', issuesZero: '問題 0 件', issuesTooltip: '高 {h} · 中 {m} · 低 {l}',
             sevHigh: '高 {n}', sevMed: '中 {n}', sevLow: '低 {n}',
             pollRunTip: '進捗を今すぐ更新', clearRunTip: '進捗を閉じて第 1 回へリセット',
-            openReport: 'レポート', openReportTip: 'レビューレポートを開く', openReportDirTip: 'レポートフォルダを開く', toastReportOpened: 'レポートを開きました', toastOpenReportFailed: 'レポートを開けません: {err}',
+            openReport: 'レポート', openReportTip: 'レビューレポートを開く', openReportDirTip: 'レビューレポートを表示', readerBack: '戻る', readerLoading: 'レポートを読み込み中…', readerHistoryTab: '履歴', readerFixPrefix: '修正 · ', readerTruncated: '先頭 180 KB のみを表示しています。', readerEmpty: 'レポートは空です。', toastOpenReportFailed: 'レポートを開けません: {err}',
             toastRunCleared: '進捗をリセットしました（次回は第 1 回から開始）',
             stopReview: '停止', stopping: '停止中…',
             stopReviewTip: '実行中の全エージェントに終了を伝え、現時点の指摘をすべて一覧化',
@@ -2869,7 +3157,7 @@
             issuesRemain: '남은 이슈 {n}건', issuesZero: '이슈 0건', issuesTooltip: '높음 {h} · 중간 {m} · 낮음 {l}',
             sevHigh: '고 {n}', sevMed: '중 {n}', sevLow: '저 {n}',
             pollRunTip: '지금 진행 상황 새로고침', clearRunTip: '진행 닫기 및 1라운드로 초기화',
-            openReport: '리포트', openReportTip: '리뷰 리포트 열기', openReportDirTip: '리포트 폴더 열기', toastReportOpened: '리포트를 열었습니다', toastOpenReportFailed: '리포트를 열 수 없습니다: {err}',
+            openReport: '리포트', openReportTip: '리뷰 리포트 열기', openReportDirTip: '리뷰 리포트 보기', readerBack: '뒤로', readerLoading: '리포트 불러오는 중…', readerHistoryTab: '기록', readerFixPrefix: '수정 · ', readerTruncated: '리포트 앞부분 180 KB만 표시합니다.', readerEmpty: '리포트 내용이 비어 있습니다.', toastOpenReportFailed: '리포트를 열 수 없습니다: {err}',
             toastRunCleared: '진행을 초기화했습니다 — 다음 리뷰는 1라운드부터 시작',
             stopReview: '중지', stopping: '중지 중…',
             stopReviewTip: '실행 중인 모든 에이전트에 여기서 중지하고 현재까지 발견한 결함을 모두 나열하도록 지시',
@@ -2962,7 +3250,7 @@
             issuesRemain: '{n} hallazgos', issuesZero: '0 hallazgos', issuesTooltip: '{h} Altos · {m} Medios · {l} Bajos',
             sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Actualizar progreso ahora', clearRunTip: 'Cerrar progreso y reiniciar a Ronda 1',
-            openReport: 'Informes', openReportTip: 'Abrir informe de revisión', openReportDirTip: 'Abrir carpeta de informes', toastReportOpened: 'Informe abierto', toastOpenReportFailed: 'No se pudo abrir el informe: {err}',
+            openReport: 'Informes', openReportTip: 'Abrir informe de revisión', openReportDirTip: 'Ver informe de revisión', readerBack: 'Volver', readerLoading: 'Cargando informe…', readerHistoryTab: 'Historial', readerFixPrefix: 'Fix · ', readerTruncated: 'Mostrando los primeros 180 KB.', readerEmpty: 'El informe está vacío.', toastOpenReportFailed: 'No se pudo abrir el informe: {err}',
             toastRunCleared: 'Progreso borrado — la próxima revisión inicia en Ronda 1',
             stopReview: 'Detener', stopping: 'Deteniendo…',
             stopReviewTip: 'Indicar a todos los agentes activos que paren aquí y listen todos los defectos hallados',
@@ -3055,7 +3343,7 @@
             issuesRemain: '{n} points', issuesZero: '0 point', issuesTooltip: '{h} Haut · {m} Moyen · {l} Bas',
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Actualiser la progression', clearRunTip: 'Effacer et réinitialiser au Tour 1',
-            openReport: 'Rapports', openReportTip: 'Ouvrir le rapport de revue', openReportDirTip: 'Ouvrir le dossier des rapports', toastReportOpened: 'Rapport ouvert', toastOpenReportFailed: 'Impossible d’ouvrir le rapport : {err}',
+            openReport: 'Rapports', openReportTip: 'Ouvrir le rapport de revue', openReportDirTip: 'Afficher le rapport', readerBack: 'Retour', readerLoading: 'Chargement du rapport…', readerHistoryTab: 'Historique', readerFixPrefix: 'Fix · ', readerTruncated: 'Affichage des 180 premiers Ko.', readerEmpty: 'Le rapport est vide.', toastOpenReportFailed: 'Impossible d’ouvrir le rapport : {err}',
             toastRunCleared: 'Progression effacée — prochain lancement au Tour 1',
             stopReview: 'Arrêter', stopping: 'Arrêt…',
             stopReviewTip: 'Demander aux agents actifs de s’arrêter ici et de lister tous les défauts trouvés',
@@ -3148,7 +3436,7 @@
             issuesRemain: '{n} itens', issuesZero: '0 itens', issuesTooltip: '{h} Altos · {m} Médios · {l} Baixos',
             sevHigh: '{n}A', sevMed: '{n}M', sevLow: '{n}B',
             pollRunTip: 'Atualizar progresso agora', clearRunTip: 'Limpar progresso e reiniciar na Rodada 1',
-            openReport: 'Relatórios', openReportTip: 'Abrir relatório de revisão', openReportDirTip: 'Abrir pasta de relatórios', toastReportOpened: 'Relatório aberto', toastOpenReportFailed: 'Não foi possível abrir o relatório: {err}',
+            openReport: 'Relatórios', openReportTip: 'Abrir relatório de revisão', openReportDirTip: 'Ver relatório de revisão', readerBack: 'Voltar', readerLoading: 'Carregando relatório…', readerHistoryTab: 'Histórico', readerFixPrefix: 'Fix · ', readerTruncated: 'Exibindo os primeiros 180 KB.', readerEmpty: 'O relatório está vazio.', toastOpenReportFailed: 'Não foi possível abrir o relatório: {err}',
             toastRunCleared: 'Progresso limpo — próxima revisão começa na Rodada 1',
             stopReview: 'Parar', stopping: 'Parando…',
             stopReviewTip: 'Pedir aos agentes ativos que parem aqui e listem todos os defeitos encontrados até agora',
@@ -3241,7 +3529,7 @@
             issuesRemain: 'Проблем: {n}', issuesZero: '0 проблем', issuesTooltip: 'Выс.: {h} · Сред.: {m} · Низ.: {l}',
             sevHigh: '{n}В', sevMed: '{n}С', sevLow: '{n}Н',
             pollRunTip: 'Обновить прогресс сейчас', clearRunTip: 'Скрыть прогресс и сбросить к раунду 1',
-            openReport: 'Отчёты', openReportTip: 'Открыть отчёт ревью', openReportDirTip: 'Открыть папку отчётов', toastReportOpened: 'Отчёт открыт', toastOpenReportFailed: 'Не удалось открыть отчёт: {err}',
+            openReport: 'Отчёты', openReportTip: 'Открыть отчёт ревью', openReportDirTip: 'Показать отчёт ревью', readerBack: 'Назад', readerLoading: 'Загрузка отчёта…', readerHistoryTab: 'История', readerFixPrefix: 'Фикс · ', readerTruncated: 'Показаны первые 180 КБ отчёта.', readerEmpty: 'Отчёт пуст.', toastOpenReportFailed: 'Не удалось открыть отчёт: {err}',
             toastRunCleared: 'Прогресс сброшен — следующий запуск начнётся с раунда 1',
             stopReview: 'Стоп', stopping: 'Остановка…',
             stopReviewTip: 'Попросить активных агентов остановиться и перечислить все найденные к этому моменту дефекты',
@@ -3334,7 +3622,7 @@
             issuesRemain: '{n} sorun', issuesZero: '0 sorun', issuesTooltip: '{h} Yüksek · {m} Orta · {l} Düşük',
             sevHigh: '{n}Y', sevMed: '{n}O', sevLow: '{n}D',
             pollRunTip: 'Canlı ilerlemeyi şimdi yenile', clearRunTip: 'İlerlemeyi temizle ve 1. Tura sıfırla',
-            openReport: 'Raporlar', openReportTip: 'İnceleme raporunu aç', openReportDirTip: 'Rapor klasörünü aç', toastReportOpened: 'Rapor açıldı', toastOpenReportFailed: 'Rapor açılamadı: {err}',
+            openReport: 'Raporlar', openReportTip: 'İnceleme raporunu aç', openReportDirTip: 'İnceleme raporunu görüntüle', readerBack: 'Geri', readerLoading: 'Rapor yükleniyor…', readerHistoryTab: 'Geçmiş', readerFixPrefix: 'Düzelt · ', readerTruncated: 'Raporun ilk 180 KB bölümü gösteriliyor.', readerEmpty: 'Rapor boş.', toastOpenReportFailed: 'Rapor açılamadı: {err}',
             toastRunCleared: 'İlerleme temizlendi — sonraki inceleme 1. Turdan başlar',
             stopReview: 'Durdur', stopping: 'Durduruluyor…',
             stopReviewTip: 'Aktif tüm ajanlara burada durmalarını ve şu ana kadar bulunan tüm kusurları listelemelerini söyle',
@@ -3427,7 +3715,7 @@
             issuesRemain: '{n} Funde', issuesZero: '0 Funde', issuesTooltip: '{h} Hoch · {m} Mittel · {l} Niedrig',
             sevHigh: '{n}H', sevMed: '{n}M', sevLow: '{n}N',
             pollRunTip: 'Fortschritt jetzt aktualisieren', clearRunTip: 'Fortschritt ausblenden & auf Runde 1 setzen',
-            openReport: 'Berichte', openReportTip: 'Review-Bericht öffnen', openReportDirTip: 'Berichtsordner öffnen', toastReportOpened: 'Bericht geöffnet', toastOpenReportFailed: 'Bericht konnte nicht geöffnet werden: {err}',
+            openReport: 'Berichte', openReportTip: 'Review-Bericht öffnen', openReportDirTip: 'Review-Bericht anzeigen', readerBack: 'Zurück', readerLoading: 'Bericht wird geladen…', readerHistoryTab: 'Verlauf', readerFixPrefix: 'Fix · ', readerTruncated: 'Erste 180 KB des Berichts werden angezeigt.', readerEmpty: 'Bericht ist leer.', toastOpenReportFailed: 'Bericht konnte nicht geöffnet werden: {err}',
             toastRunCleared: 'Fortschritt zurückgesetzt — nächster Lauf startet in Runde 1',
             stopReview: 'Stoppen', stopping: 'Wird gestoppt…',
             stopReviewTip: 'Alle aktiven Agenten anweisen, hier zu stoppen und alle bisher gefundenen Mängel aufzulisten',
@@ -3653,6 +3941,10 @@
         var STOP_XS_ICON =
           '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.6"/></svg>'
 
+        var BACK_XS_ICON =
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M10 3.5L5.5 8 10 12.5"/></svg>'
+
         var state = {
           snapshot: null,
           otherOpen: false,
@@ -3661,6 +3953,7 @@
           stopping: false,
           findingsExpanded: false,
           revertingAgent: null,
+          reportViewer: null,
           reviewFocus: '',
           lastLaunch: null
         }
@@ -3669,6 +3962,7 @@
         var topbarEl = document.getElementById('topbar')
         var summaryEl = document.getElementById('active-summary')
         var appEl = document.getElementById('app')
+        var reportViewerEl = document.getElementById('report-viewer')
         var refreshBtn = document.getElementById('refresh-btn')
         var toastEl = document.getElementById('toast')
 
@@ -5378,7 +5672,438 @@
             window.scrollTo(0, scrollY)
           }
           syncProgressTimers()
+          renderReportViewer()
         }
+
+        var reportViewerSeq = 0
+
+        function resolveDocLinkTarget(href) {
+          var clean = String(href || '').trim()
+          if (!clean) return null
+          var mAgent = clean.match(/^(?:\.\/)?([a-z0-9-]+)-review\.md$/i)
+          if (mAgent && AGENT_LABELS[mAgent[1]]) {
+            return { kind: 'agent', agent: mAgent[1] }
+          }
+          var mFix = clean.match(/^(?:\.\/)?fix-summary-([a-z0-9-]+)\.md$/i)
+          if (mFix && AGENT_LABELS[mFix[1]]) {
+            return { kind: 'fix', agent: mFix[1] }
+          }
+          if (/^(?:\.\/)?review-summary\.md$/i.test(clean)) return { kind: 'summary' }
+          if (/^(?:\.\.\/|\.\/)?HISTORY\.md$/i.test(clean)) return { kind: 'history' }
+          return null
+        }
+
+        function formatInlineMarkdown(raw) {
+          var out = esc(raw)
+          // Relative report links like [`codex-review.md`](./codex-review.md) -> clickable in-Orca tab switch button
+          out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_m, label, href) {
+            var cleanLabel = String(label).replace(/^`(.+)`$/, '$1')
+            var target = resolveDocLinkTarget(href)
+            if (target) {
+              return (
+                '<button type="button" class="md-inline-link-btn" data-action="switch-report-tab" data-kind="' +
+                esc(target.kind) +
+                '"' +
+                (target.agent ? ' data-agent="' + esc(target.agent) + '"' : '') +
+                '>' +
+                cleanLabel +
+                '</button>'
+              )
+            }
+            return '<strong>' + cleanLabel + '</strong>'
+          })
+          // Inline code spans — turn `path/to/file.ext:42` into clickable jump-to-Orca-editor chips!
+          out = out.replace(/`([^`]+)`/g, function (_m, code) {
+            var fileMatch = String(code).match(/^([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+\.[a-zA-Z0-9]{1,10})(?::(\d{1,6}))?$/)
+            if (fileMatch && !fileMatch[1].startsWith('..') && !fileMatch[1].includes('/../')) {
+              return (
+                '<button type="button" class="run-finding-file-btn" data-action="open-finding-file" data-file="' +
+                esc(fileMatch[1]) +
+                '"' +
+                (fileMatch[2] ? ' data-line="' + esc(fileMatch[2]) + '"' : '') +
+                ' title="' +
+                esc(T('openFileTip') + ' — ' + code) +
+                '">' +
+                code +
+                '</button>'
+              )
+            }
+            return '<code class="md-code">' + code + '</code>'
+          })
+          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          return out
+        }
+
+        function renderFindingsBlockHtml(jsonText) {
+          try {
+            var arr = JSON.parse(jsonText)
+            if (!Array.isArray(arr) || arr.length === 0) return ''
+            return (
+              '<div class="md-findings-list">' +
+              arr
+                .map(function (item) {
+                  if (!item || typeof item !== 'object') return ''
+                  var sev = String(item.severity || 'info').toLowerCase()
+                  var sevCls = sev === 'high' ? 'is-high' : sev === 'medium' ? 'is-med' : 'is-low'
+                  var sevShort = sev === 'high' ? 'H' : sev === 'medium' ? 'M' : sev === 'low' ? 'L' : 'I'
+                  var file = typeof item.file === 'string' ? item.file.trim() : ''
+                  var line = typeof item.line === 'number' && Number.isFinite(item.line) && item.line > 0 ? Math.trunc(item.line) : undefined
+                  var loc = file ? (line ? file + ':' + line : file) : ''
+                  var fileBtn = file
+                    ? '<div class="run-finding-meta"><button type="button" class="run-finding-file-btn" data-action="open-finding-file" data-file="' +
+                      esc(file) +
+                      '"' +
+                      (line ? ' data-line="' + esc(line) + '"' : '') +
+                      ' title="' +
+                      esc(T('openFileTip') + ' — ' + loc) +
+                      '">' +
+                      esc(loc) +
+                      '</button></div>'
+                    : ''
+                  var detail = typeof item.detail === 'string' && item.detail.trim() ? '<div class="run-agent-model">' + esc(item.detail.trim()) + '</div>' : ''
+                  return (
+                    '<div class="run-finding-row">' +
+                    '<span class="sev-pill ' + sevCls + '">' + esc(sevShort) + '</span>' +
+                    '<div class="run-finding-body">' +
+                    '<span class="run-finding-title">' + esc(item.title || '') + '</span>' +
+                    detail +
+                    fileBtn +
+                    '</div></div>'
+                  )
+                })
+                .join('') +
+              '</div>'
+            )
+          } catch (_) {
+            return '<pre class="md-pre"><code>' + esc(jsonText) + '</code></pre>'
+          }
+        }
+
+        function renderReportMarkdown(raw) {
+          var cleaned = String(raw || '')
+            .replace(/<!--\s*\/?reviewdock-[\s\S]*?-->\s*/gi, '')
+            .replace(/\r\n/g, '\n')
+          var lines = cleaned.split('\n')
+          var out = []
+          var i = 0
+
+          function splitTableCells(line) {
+            return line
+              .trim()
+              .replace(/^\|/, '')
+              .replace(/\|$/, '')
+              .split('|')
+              .map(function (c) { return c.trim() })
+          }
+
+          while (i < lines.length) {
+            var line = lines[i]
+            var trimmed = line.trim()
+            if (!trimmed) {
+              i++
+              continue
+            }
+            // Fenced code blocks
+            var fenceMatch = trimmed.match(/^```([a-zA-Z0-9_-]*)/)
+            if (fenceMatch) {
+              var lang = (fenceMatch[1] || '').toLowerCase()
+              i++
+              var codeLines = []
+              while (i < lines.length && !lines[i].trim().startsWith('```')) {
+                codeLines.push(lines[i])
+                i++
+              }
+              if (i < lines.length) i++
+              var body = codeLines.join('\n')
+              if (lang === 'reviewdock-findings') {
+                out.push(renderFindingsBlockHtml(body))
+              } else {
+                out.push('<pre class="md-pre"><code>' + esc(body) + '</code></pre>')
+              }
+              continue
+            }
+            // Headings
+            var hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/)
+            if (hMatch) {
+              var lvl = hMatch[1].length
+              out.push('<h' + lvl + '>' + formatInlineMarkdown(hMatch[2]) + '</h' + lvl + '>')
+              i++
+              continue
+            }
+            // Horizontal rule
+            if (/^([-*_]){3,}$/.test(trimmed)) {
+              out.push('<hr />')
+              i++
+              continue
+            }
+            // Tables
+            if (
+              trimmed.startsWith('|') &&
+              i + 1 < lines.length &&
+              /^\|?[\s:|-]+\|?$/.test(lines[i + 1].trim()) &&
+              lines[i + 1].includes('-')
+            ) {
+              var headers = splitTableCells(trimmed)
+              i += 2
+              var rows = []
+              while (i < lines.length && lines[i].trim().startsWith('|')) {
+                rows.push(splitTableCells(lines[i]))
+                i++
+              }
+              var thead = '<thead><tr>' + headers.map(function (h) { return '<th>' + formatInlineMarkdown(h) + '</th>' }).join('') + '</tr></thead>'
+              var tbody =
+                '<tbody>' +
+                rows
+                  .map(function (r) {
+                    return '<tr>' + headers.map(function (_h, idx) { return '<td>' + formatInlineMarkdown(r[idx] || '') + '</td>' }).join('') + '</tr>'
+                  })
+                  .join('') +
+                '</tbody>'
+              out.push('<div class="md-table-wrap"><table class="md-table">' + thead + tbody + '</table></div>')
+              continue
+            }
+            // Blockquote
+            if (trimmed.startsWith('>')) {
+              var qLines = []
+              while (i < lines.length && lines[i].trim().startsWith('>')) {
+                qLines.push(lines[i].trim().replace(/^>\s?/, ''))
+                i++
+              }
+              out.push('<blockquote>' + qLines.map(formatInlineMarkdown).join('<br />') + '</blockquote>')
+              continue
+            }
+            // Unordered list
+            if (/^[-*+]\s+/.test(trimmed)) {
+              var ulItems = []
+              while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+                ulItems.push('<li>' + formatInlineMarkdown(lines[i].trim().replace(/^[-*+]\s+/, '')) + '</li>')
+                i++
+              }
+              out.push('<ul>' + ulItems.join('') + '</ul>')
+              continue
+            }
+            // Ordered list
+            if (/^\d+[.)]\s+/.test(trimmed)) {
+              var olItems = []
+              while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+                olItems.push('<li>' + formatInlineMarkdown(lines[i].trim().replace(/^\d+[.)]\s+/, '')) + '</li>')
+                i++
+              }
+              out.push('<ol>' + olItems.join('') + '</ol>')
+              continue
+            }
+            // Paragraph
+            var para = [trimmed]
+            i++
+            while (
+              i < lines.length &&
+              lines[i].trim() &&
+              !/^(?:#{1,4}\s|```|>|\||[-*+]\s|\d+[.)]\s|([-*_]){3,}$)/.test(lines[i].trim())
+            ) {
+              para.push(lines[i].trim())
+              i++
+            }
+            out.push('<p>' + para.map(formatInlineMarkdown).join(' ') + '</p>')
+          }
+          if (out.length === 0) {
+            return '<div class="report-viewer-status">' + esc(T('readerEmpty')) + '</div>'
+          }
+          return '<article class="report-md">' + out.join('') + '</article>'
+        }
+
+        function formatReportTabLabel(doc) {
+          if (doc.kind === 'summary') return T('openSummary')
+          if (doc.kind === 'history') return T('readerHistoryTab')
+          if (doc.kind === 'fix') return T('readerFixPrefix') + (AGENT_LABELS[doc.agent] || doc.agent || '')
+          return AGENT_LABELS[doc.agent] || doc.agent || doc.fileName
+        }
+
+        function renderReportViewer() {
+          if (!reportViewerEl) return
+          var rv = state.reportViewer
+          if (!rv) {
+            reportViewerEl.hidden = true
+            reportViewerEl.innerHTML = ''
+            return
+          }
+          reportViewerEl.hidden = false
+          var docs = Array.isArray(rv.docs) ? rv.docs : []
+          var tabsHtml =
+            docs.length > 0
+              ? '<div class="report-viewer-tabs" role="tablist">' +
+                docs
+                  .map(function (doc) {
+                    var active = doc.id === rv.activeId
+                    return (
+                      '<button type="button" role="tab" class="report-tab-btn' +
+                      (active ? ' is-active' : '') +
+                      '" aria-selected="' +
+                      (active ? 'true' : 'false') +
+                      '" data-action="switch-report-tab" data-kind="' +
+                      esc(doc.kind) +
+                      '"' +
+                      (doc.agent ? ' data-agent="' + esc(doc.agent) + '"' : '') +
+                      ' title="' +
+                      esc(doc.fileName) +
+                      '">' +
+                      esc(formatReportTabLabel(doc)) +
+                      '</button>'
+                    )
+                  })
+                  .join('') +
+                '</div>'
+              : ''
+          var bodyHtml = ''
+          if (rv.loading) {
+            bodyHtml = '<div class="report-viewer-status">' + esc(T('readerLoading')) + '</div>'
+          } else if (rv.error) {
+            bodyHtml = '<div class="report-viewer-status is-err">' + esc(rv.error) + '</div>'
+          } else {
+            bodyHtml =
+              (rv.truncated ? '<div class="report-truncated-note">' + esc(T('readerTruncated')) + '</div>' : '') +
+              renderReportMarkdown(rv.content || '')
+          }
+          var titleText = rv.fileName || (rv.kind === 'summary' ? 'review-summary.md' : T('openReport'))
+          reportViewerEl.innerHTML =
+            '<div class="report-viewer-head">' +
+            '<button type="button" class="report-back-btn" data-action="close-report-viewer" aria-label="' +
+            esc(T('readerBack')) +
+            '">' +
+            BACK_XS_ICON +
+            '<span>' +
+            esc(T('readerBack')) +
+            '</span></button>' +
+            '<span class="report-viewer-title" title="' +
+            esc(titleText) +
+            '">' +
+            esc(titleText) +
+            '</span>' +
+            '</div>' +
+            tabsHtml +
+            '<div class="report-viewer-body">' +
+            bodyHtml +
+            '</div>'
+        }
+
+        function closeReportViewer() {
+          reportViewerSeq++
+          if (!state.reportViewer) return
+          state.reportViewer = null
+          renderReportViewer()
+        }
+
+        function openReportViewer(opts) {
+          var reqSeq = ++reportViewerSeq
+          var reqId = (opts && opts.clientRequestId) || (state.lastLaunch && state.lastLaunch.clientRequestId)
+          var payload = { kind: (opts && opts.kind) || 'report' }
+          if (reqId) payload.clientRequestId = reqId
+          if (opts && opts.agent) payload.agent = opts.agent
+          var prevDocs = state.reportViewer && Array.isArray(state.reportViewer.docs) ? state.reportViewer.docs : []
+          var nextActiveId =
+            payload.kind === 'summary'
+              ? 'summary'
+              : payload.kind === 'history'
+                ? 'history'
+                : payload.kind === 'agent' && payload.agent
+                  ? 'agent:' + payload.agent
+                  : payload.kind === 'fix' && payload.agent
+                    ? 'fix:' + payload.agent
+                    : state.reportViewer && state.reportViewer.activeId
+          state.reportViewer = {
+            loading: true,
+            kind: payload.kind,
+            activeId: nextActiveId,
+            fileName: '',
+            docs: prevDocs
+          }
+          renderReportViewer()
+          window.orca.plugin
+            .request('cr.readReport', payload)
+            .then(function (res) {
+              if (reqSeq !== reportViewerSeq) return
+              if (res && res.ok) {
+                state.reportViewer = {
+                  loading: false,
+                  kind: payload.kind,
+                  activeId: res.activeId || nextActiveId,
+                  fileName: res.fileName || '',
+                  content: res.content || '',
+                  truncated: Boolean(res.truncated),
+                  docs: Array.isArray(res.docs) ? res.docs : prevDocs
+                }
+                renderReportViewer()
+              } else {
+                var msg = (res && res.error) || T('unknownError')
+                state.reportViewer = {
+                  loading: false,
+                  kind: payload.kind,
+                  activeId: nextActiveId,
+                  fileName: '',
+                  docs: prevDocs,
+                  error: T('toastOpenReportFailed', { err: msg })
+                }
+                renderReportViewer()
+              }
+            })
+            .catch(function (err) {
+              if (reqSeq !== reportViewerSeq) return
+              var msg = (err && err.message) || T('unknownError')
+              state.reportViewer = {
+                loading: false,
+                kind: payload.kind,
+                activeId: nextActiveId,
+                fileName: '',
+                docs: prevDocs,
+                error: T('toastOpenReportFailed', { err: msg })
+              }
+              renderReportViewer()
+            })
+        }
+
+        if (reportViewerEl) {
+          reportViewerEl.addEventListener('click', function (e) {
+            var target = e.target && e.target.closest ? e.target.closest('[data-action]') : null
+            if (!target) return
+            var action = target.getAttribute('data-action')
+            if (action === 'close-report-viewer') {
+              closeReportViewer()
+              return
+            }
+            if (action === 'switch-report-tab') {
+              var tabKind = target.getAttribute('data-kind') || 'report'
+              var tabAgent = target.getAttribute('data-agent') || undefined
+              openReportViewer({ kind: tabKind, agent: tabAgent })
+              return
+            }
+            if (action === 'open-finding-file') {
+              var file = target.getAttribute('data-file')
+              var rawLine = target.getAttribute('data-line')
+              var lineNum = rawLine ? Number(rawLine) : undefined
+              if (!file) return
+              var fp = { file: file }
+              if (lineNum && Number.isFinite(lineNum) && lineNum >= 1) fp.line = Math.trunc(lineNum)
+              window.orca.plugin
+                .request('cr.openFindingFile', fp)
+                .then(function (res) {
+                  if (res && res.opened) {
+                    showToast(T('toastFileOpened', { file: res.path || file }), false)
+                  } else {
+                    showToast(T('toastFileOpenFailed', { err: (res && res.error) || T('unknownError') }), true)
+                  }
+                })
+                .catch(function (err) {
+                  showToast(T('toastFileOpenFailed', { err: (err && err.message) || T('unknownError') }), true)
+                })
+            }
+          })
+        }
+
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && state.reportViewer) {
+            e.preventDefault()
+            closeReportViewer()
+          }
+        })
 
         var drag = null
         var pendingWrites = 0
@@ -6183,6 +6908,7 @@
                 state.lastLaunch = null
                 state.findingsExpanded = false
                 state.revertingAgent = null
+                closeReportViewer()
                 requestId = null
                 requestUncertain = false
                 reuseRequestId = false
@@ -6202,33 +6928,16 @@
             action === 'open-agent-report' ||
             action === 'open-fix-report'
           ) {
-            var reqId = state.lastLaunch && state.lastLaunch.clientRequestId
             var openKind =
-              action === 'open-summary-doc'
+              action === 'open-summary-doc' || action === 'open-report-dir'
                 ? 'summary'
                 : action === 'open-report'
                   ? 'report'
-                  : action === 'open-report-dir'
-                    ? 'dir'
-                    : action === 'open-agent-report'
-                      ? 'agent'
-                      : 'fix'
+                  : action === 'open-agent-report'
+                    ? 'agent'
+                    : 'fix'
             var targetAgent = target.getAttribute('data-agent') || undefined
-            var payload = { kind: openKind }
-            if (reqId) payload.clientRequestId = reqId
-            if (targetAgent) payload.agent = targetAgent
-            orca.plugin
-              .request('cr.openReport', payload)
-              .then(function (res) {
-                if (res && res.opened) {
-                  showToast(T('toastReportOpened'), false)
-                } else {
-                  showToast(T('toastOpenReportFailed', { err: (res && res.error) || T('unknownError') }), true)
-                }
-              })
-              .catch(function (err) {
-                showToast(T('toastOpenReportFailed', { err: (err && err.message) || T('unknownError') }), true)
-              })
+            openReportViewer({ kind: openKind, agent: targetAgent })
             return
           }
 
@@ -6632,7 +7341,7 @@
             var focusedIdentity
             window.orca.on('workspace.changed', function (event) {
               var id = event.context && (event.context.workspaceId || [event.context.displayName, event.context.branch].join('/'))
-              if (id !== focusedIdentity) { focusedIdentity = id; restoreWorkspace() }
+              if (id !== focusedIdentity) { focusedIdentity = id; closeReportViewer(); restoreWorkspace() }
             })
           }
           window.orca.plugin.on('cr.stateChanged', function (next) {

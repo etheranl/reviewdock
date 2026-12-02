@@ -310,6 +310,25 @@ export type CrCatalog = {
   updatedAt: number
 }
 
+export type CrReportDocKind = 'summary' | 'agent' | 'fix' | 'history'
+export type CrReportDocEntry = {
+  id: string
+  kind: CrReportDocKind
+  agent?: AgentId
+  fileName: string
+  mtimeMs: number
+  size: number
+}
+export type CrReadReportResult = {
+  ok: boolean
+  activeId?: string
+  fileName?: string
+  content?: string
+  truncated?: boolean
+  docs?: CrReportDocEntry[]
+  error?: string
+}
+
 export type CrStateSnapshot = {
   config: CrConfig
   catalog: CrCatalog
@@ -377,9 +396,9 @@ declare module 'orca' {
       input: { file: string; line?: number }
       output: { opened: boolean; path?: string; error?: string }
     }
-    'cr.openReport': {
-      input: { kind: 'summary' | 'report' | 'dir' | 'agent' | 'fix'; clientRequestId?: string; agent?: AgentId }
-      output: { opened: boolean; path?: string; error?: string }
+    'cr.readReport': {
+      input: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: AgentId }
+      output: CrReadReportResult
     }
     'cr.revertFixPatch': {
       input: { clientRequestId: string; agent: AgentId }

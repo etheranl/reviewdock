@@ -2292,89 +2292,85 @@ test('devin round-2 self-fix: stop during fixApplied/reReviewTriggered settles s
   assert.equal(dStatus.fixHandoff?.queue?.[0].patchPath, undefined)
 }))
 
-test('cr.openReport opens summary, single/multi reports, agent & fix reports directly and blocks symlink escapes', async () => isolated(async dir => {
-  const proj = path.join(dir, 'open-report-proj')
+test('cr.readReport reads summary, detailed agent reports, fix summaries & history in-Orca and blocks symlink escapes', async () => isolated(async dir => {
+  const proj = path.join(dir, 'read-report-proj')
   fs.mkdirSync(proj)
   const ws = workspace(proj)
   const catalog = discoverCatalog(true)
   const cfg = createDefaultConfig()
   cfg.reviewers = ['codex', 'devin']
 
-  const openLog = path.join(dir, 'opened-paths.log')
-  const openStub = path.join(dir, 'open-stub.sh')
-  fs.writeFileSync(openStub, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${openLog}"\n`, { mode: 0o755 })
-  const prevOpenCmd = process.env.CR_MODEL_SWITCHER_OPEN_CMD
-  process.env.CR_MODEL_SWITCHER_OPEN_CMD = openStub
-
-  try {
-    const stubExec = async (_bin: string, args: string[]) => {
-      if (args[0] === 'agent' && args[1] === 'launch') {
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            result: { outcome: { kind: 'terminal', handle: 'term_open_1' }, prompt: { outcome: 'handed-to-terminal' } }
-          }),
-          stderr: ''
-        }
+  const stubExec = async (_bin: string, args: string[]) => {
+    if (args[0] === 'agent' && args[1] === 'launch') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { outcome: { kind: 'terminal', handle: 'term_read_1' }, prompt: { outcome: 'handed-to-terminal' } }
+        }),
+        stderr: ''
       }
-      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
     }
-    const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: stubExec })
-    await tick()
-
-    // Write only codex report first -> kind:'report' opens the single ready report file directly
-    fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nCodex ok\n')
-    const host = mockHost()
-    host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
-    host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'folder', branch: '', path: proj, hostId: 'local' }], truncated: false })
-    const worker = await mountWorker(main, { host })
-
-    const singleReport = await worker.request('cr.openReport', { kind: 'report', clientRequestId: run.clientRequestId })
-    assert.equal(singleReport.opened, true)
-    assert.equal(singleReport.path, run.launched[0].reportPath)
-
-    // Write devin report + summary + fix summary -> kind:'summary' opens review-summary.md, kind:'report' opens reportDir, kind:'agent'/'fix' open exact files
-    fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nDevin ok\n')
-    const settled = (await finalizeRunLifecycle({ run: getRunStatus(run.clientRequestId)!, uiLocale: 'zh', execute: stubExec }))!
-    const fixPath = path.join(settled.reportDir, 'fix-summary-codex.md')
-    fs.writeFileSync(fixPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed\n')
-
-    const sumRes = await worker.request('cr.openReport', { kind: 'summary', clientRequestId: run.clientRequestId })
-    assert.equal(sumRes.opened, true)
-    assert.equal(sumRes.path, settled.summaryDocPath)
-
-    const multiReport = await worker.request('cr.openReport', { kind: 'report', clientRequestId: run.clientRequestId })
-    assert.equal(multiReport.opened, true)
-    assert.equal(multiReport.path, settled.reportDir)
-
-    const agentRes = await worker.request('cr.openReport', { kind: 'agent', agent: 'devin', clientRequestId: run.clientRequestId })
-    assert.equal(agentRes.opened, true)
-    assert.equal(agentRes.path, run.launched[1].reportPath)
-
-    const fixRes = await worker.request('cr.openReport', { kind: 'fix', agent: 'codex', clientRequestId: run.clientRequestId })
-    assert.equal(fixRes.opened, true)
-    assert.equal(fixRes.path, fixPath)
-
-    // Symlink escape inside reportDir must be strictly refused
-    const outsideSecret = path.join(dir, 'outside-secret.txt')
-    fs.writeFileSync(outsideSecret, 'do not open\n')
-    fs.unlinkSync(run.launched[1].reportPath)
-    fs.symlinkSync(outsideSecret, run.launched[1].reportPath)
-    const symlinkRes = await worker.request('cr.openReport', { kind: 'agent', agent: 'devin', clientRequestId: run.clientRequestId })
-    assert.equal(symlinkRes.opened, false)
-
-    const openedLines = fs.readFileSync(openLog, 'utf8').trim().split('\n')
-    assert.deepEqual(openedLines, [
-      run.launched[0].reportPath,
-      settled.summaryDocPath,
-      settled.reportDir,
-      run.launched[1].reportPath,
-      fixPath
-    ])
-    assert.deepEqual(worker.refusals, [])
-    await worker.deactivate()
-  } finally {
-    if (prevOpenCmd === undefined) delete process.env.CR_MODEL_SWITCHER_OPEN_CMD
-    else process.env.CR_MODEL_SWITCHER_OPEN_CMD = prevOpenCmd
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
   }
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: stubExec })
+  await tick()
+
+  fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n# Codex Audit\nAll clean.\n')
+  fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n# Devin Audit\nLooks solid.\n')
+  const settled = (await finalizeRunLifecycle({ run: getRunStatus(run.clientRequestId)!, uiLocale: 'zh', execute: stubExec }))!
+  const fixPath = path.join(settled.reportDir, 'fix-summary-codex.md')
+  fs.writeFileSync(fixPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\n# Codex Fix\nDone.\n')
+
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'folder', branch: '', path: proj, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+
+  const sumRes = await worker.request('cr.readReport', { kind: 'summary', clientRequestId: run.clientRequestId })
+  assert.equal(sumRes.ok, true)
+  assert.equal(sumRes.activeId, 'summary')
+  assert.equal(sumRes.fileName, 'review-summary.md')
+  assert.ok(sumRes.content?.includes('代码评审纪要'))
+  assert.deepEqual(sumRes.docs?.map(d => d.id), ['summary', 'agent:codex', 'agent:devin', 'fix:codex', 'history'])
+
+  const reportRes = await worker.request('cr.readReport', { kind: 'report', clientRequestId: run.clientRequestId })
+  assert.equal(reportRes.ok, true)
+  assert.equal(reportRes.activeId, 'agent:codex')
+  assert.ok(reportRes.content?.includes('Codex Audit'))
+
+  const devinRes = await worker.request('cr.readReport', { kind: 'agent', agent: 'devin', clientRequestId: run.clientRequestId })
+  assert.equal(devinRes.ok, true)
+  assert.equal(devinRes.activeId, 'agent:devin')
+  assert.ok(devinRes.content?.includes('Devin Audit'))
+
+  const fixRes = await worker.request('cr.readReport', { kind: 'fix', agent: 'codex', clientRequestId: run.clientRequestId })
+  assert.equal(fixRes.ok, true)
+  assert.equal(fixRes.activeId, 'fix:codex')
+  assert.ok(fixRes.content?.includes('Codex Fix'))
+
+  const histRes = await worker.request('cr.readReport', { kind: 'history', clientRequestId: run.clientRequestId })
+  assert.equal(histRes.ok, true)
+  assert.equal(histRes.activeId, 'history')
+  assert.ok(histRes.content?.includes('ReviewDock'))
+
+  // Oversized report is safely bounded (truncated: true) instead of overflowing IPC payload limits
+  fs.writeFileSync(run.launched[0].reportPath, 'A'.repeat(220 * 1024))
+  const bigRes = await worker.request('cr.readReport', { kind: 'agent', agent: 'codex', clientRequestId: run.clientRequestId })
+  assert.equal(bigRes.ok, true)
+  assert.equal(bigRes.truncated, true)
+  assert.ok((bigRes.content?.length ?? 0) <= 180 * 1024)
+
+  // Symlink escape inside reportDir must be excluded from docs and strictly refused
+  const outsideSecret = path.join(dir, 'outside-secret.txt')
+  fs.writeFileSync(outsideSecret, 'TOP SECRET\n')
+  fs.unlinkSync(run.launched[1].reportPath)
+  fs.symlinkSync(outsideSecret, run.launched[1].reportPath)
+  const symlinkRes = await worker.request('cr.readReport', { kind: 'agent', agent: 'devin', clientRequestId: run.clientRequestId })
+  assert.equal(symlinkRes.ok, false)
+  assert.equal(symlinkRes.content, undefined)
+  const recheckSum = await worker.request('cr.readReport', { kind: 'summary', clientRequestId: run.clientRequestId })
+  assert.equal(recheckSum.docs?.some(d => d.id === 'agent:devin'), false)
+
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
 }))

@@ -13,6 +13,8 @@ import type {
   CrCoordinatorInfo,
   CrFixHandoffState,
   CrFixStep,
+  CrReadReportResult,
+  CrReportDocEntry,
   CrReviewAgentLaunchResult as AgentResult,
   CrReviewLaunchResult as Run,
   CrReviewPolicy,
@@ -1911,75 +1913,166 @@ function assertReportDirInsideRoot(reportDir: string): string {
   return resolved
 }
 
-function resolveRegularFileInsideReportDir(reportDir: string, candidate: string | undefined): string | null {
+const MAX_READER_BYTES = 180 * 1024
+
+function resolveRegularFileInsideDir(baseDir: string, candidate: string | undefined): { path: string; mtimeMs: number; size: number } | null {
   if (!candidate || typeof candidate !== 'string') return null
   try {
     const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
     if (!st?.isFile()) return null
     const resolved = fs.realpathSync(candidate)
     if (resolved !== path.resolve(candidate)) return null
-    const rel = path.relative(reportDir, resolved)
+    const rel = path.relative(baseDir, resolved)
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
-    return resolved
+    return { path: resolved, mtimeMs: Math.floor(st.mtimeMs), size: st.size }
   } catch {
     return null
   }
 }
 
-export function resolveReportOpenTarget(
+function readBoundedUtf8(filePath: string, maxBytes: number): { content: string; truncated: boolean } {
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    const st = fs.fstatSync(fd)
+    const toRead = Math.min(st.size, maxBytes)
+    const buf = Buffer.allocUnsafe(toRead)
+    let offset = 0
+    while (offset < toRead) {
+      const n = fs.readSync(fd, buf, offset, toRead - offset, offset)
+      if (n <= 0) break
+      offset += n
+    }
+    return { content: buf.subarray(0, offset).toString('utf8'), truncated: st.size > maxBytes }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+export function readRunReportDocument(
   run: Run,
-  options: { kind: 'summary' | 'report' | 'dir' | 'agent' | 'fix'; agent?: AgentId }
-): { ok: true; path: string } | { ok: false; error: string } {
+  options: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; agent?: AgentId }
+): CrReadReportResult {
   let reportDir: string
+  let bucketDir: string
   try {
     reportDir = assertReportDirInsideRoot(run.reportDir)
+    bucketDir = assertReportDirInsideRoot(path.dirname(reportDir))
   } catch (err) {
     return { ok: false, error: String((err as Error)?.message || err) }
   }
 
-  if (options.kind === 'dir') {
-    return { ok: true, path: reportDir }
+  type ResolvedDoc = CrReportDocEntry & { fullPath: string }
+  const docs: ResolvedDoc[] = []
+  const seenIds = new Set<string>()
+  const pushDoc = (doc: ResolvedDoc) => {
+    if (seenIds.has(doc.id)) return
+    seenIds.add(doc.id)
+    docs.push(doc)
   }
 
+  const summaryInfo = resolveRegularFileInsideDir(reportDir, run.summaryDocPath || path.join(reportDir, 'review-summary.md'))
+  if (summaryInfo) {
+    pushDoc({
+      id: 'summary',
+      kind: 'summary',
+      fileName: path.basename(summaryInfo.path),
+      mtimeMs: summaryInfo.mtimeMs,
+      size: summaryInfo.size,
+      fullPath: summaryInfo.path
+    })
+  }
+
+  for (const item of run.launched) {
+    const info = resolveRegularFileInsideDir(reportDir, item.reportPath || path.join(reportDir, `${item.agent}-review.md`))
+    if (info) {
+      pushDoc({
+        id: `agent:${item.agent}`,
+        kind: 'agent',
+        agent: item.agent,
+        fileName: path.basename(info.path),
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        fullPath: info.path
+      })
+    }
+  }
+
+  const fixAgents = new Set<AgentId>()
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    for (const step of run.fixHandoff.queue) fixAgents.add(step.agent)
+  } else if (run.fixHandoff?.fixer) {
+    fixAgents.add(run.fixHandoff.fixer)
+  }
+  for (const item of run.launched) fixAgents.add(item.agent)
+  for (const agent of fixAgents) {
+    const step = run.fixHandoff?.queue?.find(s => s.agent === agent)
+    const fallbackPath = run.fixHandoff?.fixer === agent ? run.fixHandoff.reportPath : path.join(reportDir, `fix-summary-${agent}.md`)
+    const info = resolveRegularFileInsideDir(reportDir, step?.reportPath || fallbackPath)
+    if (info) {
+      pushDoc({
+        id: `fix:${agent}`,
+        kind: 'fix',
+        agent,
+        fileName: path.basename(info.path),
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        fullPath: info.path
+      })
+    }
+  }
+
+  const historyInfo = resolveRegularFileInsideDir(bucketDir, run.historyDocPath || path.join(bucketDir, 'HISTORY.md'))
+  if (historyInfo) {
+    pushDoc({
+      id: 'history',
+      kind: 'history',
+      fileName: path.basename(historyInfo.path),
+      mtimeMs: historyInfo.mtimeMs,
+      size: historyInfo.size,
+      fullPath: historyInfo.path
+    })
+  }
+
+  let selected: ResolvedDoc | undefined
   if (options.kind === 'agent') {
     if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
       return { ok: false, error: 'Invalid reviewer agent' }
     }
-    const item = run.launched.find(x => x.agent === options.agent)
-    const target = resolveRegularFileInsideReportDir(reportDir, item?.reportPath || path.join(reportDir, `${options.agent}-review.md`))
-    return target ? { ok: true, path: target } : { ok: false, error: 'Report file is not ready yet' }
-  }
-
-  if (options.kind === 'fix') {
+    selected = docs.find(d => d.id === `agent:${options.agent}`)
+    if (!selected) return { ok: false, error: 'Report file is not ready yet' }
+  } else if (options.kind === 'fix') {
     if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
       return { ok: false, error: 'Invalid fixer agent' }
     }
-    const step = run.fixHandoff?.queue?.find(s => s.agent === options.agent)
-    const fallbackPath = run.fixHandoff?.fixer === options.agent ? run.fixHandoff.reportPath : path.join(reportDir, `fix-summary-${options.agent}.md`)
-    const target = resolveRegularFileInsideReportDir(reportDir, step?.reportPath || fallbackPath)
-    return target ? { ok: true, path: target } : { ok: false, error: 'Fix summary file is not ready yet' }
+    selected = docs.find(d => d.id === `fix:${options.agent}`)
+    if (!selected) return { ok: false, error: 'Fix summary file is not ready yet' }
+  } else if (options.kind === 'history') {
+    selected = docs.find(d => d.id === 'history')
+    if (!selected) return { ok: false, error: 'History document is not available yet' }
+  } else if (options.kind === 'summary') {
+    selected = docs.find(d => d.kind === 'summary') || docs.find(d => d.kind === 'agent') || docs[0]
+  } else {
+    // kind === 'report': open the first reviewer detailed report directly (with tabs for all other reports & summary)
+    selected = docs.find(d => d.kind === 'agent') || docs.find(d => d.kind === 'summary') || docs[0]
   }
 
-  if (options.kind === 'summary') {
-    const summaryFile = resolveRegularFileInsideReportDir(reportDir, run.summaryDocPath || path.join(reportDir, 'review-summary.md'))
-    if (summaryFile) return { ok: true, path: summaryFile }
-    for (const item of run.launched) {
-      const f = resolveRegularFileInsideReportDir(reportDir, item.reportPath)
-      if (f) return { ok: true, path: f }
+  if (!selected) {
+    return { ok: false, error: 'No review report file is ready yet' }
+  }
+
+  try {
+    const { content, truncated } = readBoundedUtf8(selected.fullPath, MAX_READER_BYTES)
+    return {
+      ok: true,
+      activeId: selected.id,
+      fileName: selected.fileName,
+      content,
+      truncated,
+      docs: docs.map(({ fullPath: _ignore, ...entry }) => entry)
     }
-    return { ok: true, path: reportDir }
+  } catch (err) {
+    return { ok: false, error: String((err as Error)?.message || err) }
   }
-
-  // kind === 'report': if exactly one reviewer report file exists, open it directly; otherwise open the run report directory.
-  const readyReports: string[] = []
-  for (const item of run.launched) {
-    const f = resolveRegularFileInsideReportDir(reportDir, item.reportPath)
-    if (f) readyReports.push(f)
-  }
-  if (readyReports.length === 1) {
-    return { ok: true, path: readyReports[0] }
-  }
-  return { ok: true, path: reportDir }
 }
 
 export async function stopActiveReview(options: {

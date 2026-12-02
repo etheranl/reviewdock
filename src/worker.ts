@@ -19,7 +19,7 @@ import {
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, probeRunLiveStates, resolveReportOpenTarget, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, probeRunLiveStates, readRunReportDocument, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -633,24 +633,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { opened: false, error: 'Editor open is unavailable in this environment' }
   })
 
-  async function openLocalReportPath(targetPath: string): Promise<void> {
-    const customCmd = process.env.CR_MODEL_SWITCHER_OPEN_CMD?.trim()
-    if (customCmd) {
-      await execFileAsync(customCmd, [targetPath], { timeout: 5000 })
-      return
-    }
-    if (process.platform === 'darwin') {
-      await execFileAsync('open', [targetPath], { timeout: 5000 })
-      return
-    }
-    if (process.platform === 'win32') {
-      await execFileAsync('explorer.exe', [targetPath], { timeout: 5000 })
-      return
-    }
-    await execFileAsync('xdg-open', [targetPath], { timeout: 5000 })
-  }
-
-  orca.panels.handle('cr.openReport', async ({ kind, clientRequestId, agent }) => {
+  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent }) => {
     let run: CrReviewLaunchResult | null = null
     if (clientRequestId && !clientRequestId.startsWith('external-')) {
       run = getRunStatus(clientRequestId)
@@ -662,15 +645,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         run = null
       }
     }
-    if (!run) return { opened: false, error: 'No review report found for the focused workspace' }
-    const target = resolveReportOpenTarget(run, { kind, agent })
-    if (!target.ok) return { opened: false, error: target.error }
-    try {
-      await openLocalReportPath(target.path)
-      return { opened: true, path: target.path }
-    } catch (err) {
-      return { opened: false, error: String((err as Error)?.message || err) }
-    }
+    if (!run) return { ok: false, error: 'No review report found for the focused workspace' }
+    return readRunReportDocument(run, { kind, agent })
   })
 
   orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent }) => {

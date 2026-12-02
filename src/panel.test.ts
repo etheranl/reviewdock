@@ -86,7 +86,9 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('data-action="open-summary-doc"'))
   assert.ok(html.includes('data-action="open-agent-report"'))
   assert.ok(html.includes('data-action="open-fix-report"'))
-  assert.ok(html.includes('cr.openReport'))
+  assert.ok(html.includes('data-action="close-report-viewer"'))
+  assert.ok(html.includes('data-action="switch-report-tab"'))
+  assert.ok(html.includes('cr.readReport'))
   assert.equal(html.includes('data-action="copy-report-dir"'), false, 'footer Copy button should open report directly instead of copying path')
   assert.equal(html.includes('data-action="copy-summary-doc"'), false, 'footer Summary button should open summary report directly instead of copying path')
   assert.ok(html.includes('cr.clearLatestRun'))
@@ -273,19 +275,34 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(latest('cr.openFindingFile').input.file==='src/auth.ts' && latest('cr.openFindingFile').input.line===42,'点击文件行号调用 cr.openFindingFile');
         pending['cr.openFindingFile'].ok({opened:true,path:'src/auth.ts'});await tick();
         act('open-summary-doc').click();await tick();
-        check(latest('cr.openReport').input.kind==='summary' && latest('cr.openReport').input.clientRequestId===run.clientRequestId,'点击纪要直接调用 cr.openReport(summary)');
-        pending['cr.openReport'].ok({opened:true,path:run.reportDir+'/review-summary.md'});await tick();
+        check(latest('cr.readReport').input.kind==='summary' && latest('cr.readReport').input.clientRequestId===run.clientRequestId,'点击纪要直接调用 cr.readReport(summary) 在 Orca 内打开');
+        const sampleDocs=[{id:'summary',kind:'summary',fileName:'review-summary.md',mtimeMs:1,size:200},{id:'agent:codex',kind:'agent',agent:'codex',fileName:'codex-review.md',mtimeMs:2,size:300},{id:'history',kind:'history',fileName:'HISTORY.md',mtimeMs:3,size:400}];
+        pending['cr.readReport'].ok({ok:true,activeId:'summary',fileName:'review-summary.md',docs:sampleDocs,content:'<!-- reviewdock-run-summary {"verdict":"BLOCKED"} -->\\n# Summary\\n\\n| Reviewer | Report |\\n| --- | --- |\\n| codex | [\`codex-review.md\`](./codex-review.md) |\\n\\n- Check \`src/auth.ts:42\` & <img src=x onerror="window.__xss=1">\\n'});await tick();
+        check(!q('#report-viewer').hidden && q('.report-md').textContent.includes('Summary') && !window.__xss && document.documentElement.scrollWidth<=document.documentElement.clientWidth,'内置报告阅读器在 Orca 面板内安全渲染 Markdown 且 330px 无横向溢出');
+        q('#report-viewer [data-action="open-finding-file"][data-file="src/auth.ts"]').click();await tick();
+        check(latest('cr.openFindingFile').input.file==='src/auth.ts' && latest('cr.openFindingFile').input.line===42,'点击报告正文内的 file:line 直接跳转 Orca 编辑器');
+        pending['cr.openFindingFile'].ok({opened:true,path:'src/auth.ts'});await tick();
+        q('#report-viewer [data-action="switch-report-tab"][data-agent="codex"]').click();await tick();
+        check(latest('cr.readReport').input.kind==='agent' && latest('cr.readReport').input.agent==='codex','点击报告内链接或 Tab 切换至 Codex 详细报告');
+        pending['cr.readReport'].ok({ok:true,activeId:'agent:codex',fileName:'codex-review.md',docs:sampleDocs,content:'# Codex Report\\n\\nAll good.\\n'});await tick();
+        check(q('.report-viewer-title').textContent==='codex-review.md','阅读器切换至 codex-review.md');
+        act('close-report-viewer').click();await tick();
+        check(q('#report-viewer').hidden,'点击返回关闭内置阅读器');
         check(q('[data-progress-agent="codex"]').textContent.includes('2H') && q('[data-progress-agent="codex"]').textContent.includes('4M'),'展示单代理严重度计数');
         q('[data-action="open-agent-report"][data-agent="codex"]').click();await tick();
-        check(latest('cr.openReport').input.kind==='agent' && latest('cr.openReport').input.agent==='codex','点击已完成代理行直接打开其审阅报告');
-        pending['cr.openReport'].ok({opened:true,path:run.reportDir+'/codex-review.md'});await tick();
+        check(latest('cr.readReport').input.kind==='agent' && latest('cr.readReport').input.agent==='codex','点击已完成代理行直接打开其审阅报告');
+        pending['cr.readReport'].ok({ok:true,activeId:'agent:codex',fileName:'codex-review.md',docs:sampleDocs,content:'# Codex Report\\n'});await tick();
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));await tick();
+        check(q('#report-viewer').hidden,'按 Escape 关闭内置阅读器');
         check(act('run-review').textContent.includes('Round 2'),'有未决问题时主按钮提示第 2 轮');
         act('open-report').click();await tick();
-        check(latest('cr.openReport').input.kind==='report','点击报告按钮直接调用 cr.openReport(report)');
-        pending['cr.openReport'].ok({opened:true,path:run.reportDir});await tick();
+        check(latest('cr.readReport').input.kind==='report','点击报告按钮在 Orca 内直接打开详细报告');
+        pending['cr.readReport'].ok({ok:true,activeId:'agent:codex',fileName:'codex-review.md',docs:sampleDocs,content:'# Codex Report\\n'});await tick();
+        act('close-report-viewer').click();await tick();
         act('open-report-dir').click();await tick();
-        check(latest('cr.openReport').input.kind==='dir','点击底部目录标签直接调用 cr.openReport(dir)');
-        pending['cr.openReport'].ok({opened:true,path:run.reportDir});await tick();
+        check(latest('cr.readReport').input.kind==='summary','点击底部目录标签也在 Orca 内直接打开阅读器');
+        pending['cr.readReport'].ok({ok:true,activeId:'summary',fileName:'review-summary.md',docs:sampleDocs,content:'# Summary\\n'});await tick();
+        act('close-report-viewer').click();await tick();
         check(!window.copied,'纪要与报告按钮不再写入剪贴板复制路径');
         act('clear-run').click();await tick();
         check(!q('.run-progress') && act('run-review').textContent.includes('Start Review (3)'),'清除进度后回到首轮文案');
