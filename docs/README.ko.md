@@ -44,7 +44,9 @@
 
 ## 주요 기능
 
-- **포커스된 대화 재사용 & Orca 네이티브 오케스트레이션(자동 해제)**：현재 포커스된 실행 에이전트 대화를 그대로 재사용(새 탭 0개)해 **Orca Orchestration**(`orca orchestration worker-start`)으로 **Codex**·**Devin** 포함 8개 리뷰어를 네이티브 병렬 호출합니다. 완료된 리뷰어는 Orca가 자동 해제하며 기존 대화는 유지됩니다(포커스 터미널이 없으면 단일 Orca 코디네이터로 자동 폴백).
+- **활성 채팅 재사용 & Orca 네이티브 오케스트레이션(새 탭 0개)**：열려 있는 가장 최근의 네이티브 Orca Chat(Orca `1.4.287+` `orca agent send`) 또는 포커스된 에이전트 터미널을 그대로 재사용해 **Orca Orchestration**(`orca orchestration worker-start`)으로 **Codex**·**Devin** 포함 8개 리뷰어를 병렬 실행합니다. 완료된 워커는 자동 해제되며 기존 대화는 유지됩니다(구버전 Orca나 빈 워크스페이스는 단일 코디네이터로 자동 폴백).
+- **4단계 리뷰 범위 선택 및 실시간 미리보기**: **자동**(기본)·**미커밋**·**브랜치**·**최근 커밋**을 선택하고 실제 대상 범위를 즉시 확인할 수 있습니다. 스마트 **자동**은 깨끗한 `main` 브랜치에서도 `HEAD~1..HEAD`를 일관되게 지정해 리뷰어 간 범위 불일치를 방지합니다.
+- **내장 Orca Markdown 리포트 뷰어**: **요약**, **리포트**, 완료된 리뷰어 행을 클릭하면 ReviewDock 패널 안에서 문서 탭(요약·에이전트별·수정·이력)과 `file:line` 에디터 점프로 바로 열람할 수 있습니다.
 - **에이전트 간 구조화 결함 중복 제거 및 코드 줄 바로가기**: 구조화 `reviewdock-findings` JSON(Markdown 폴백 포함)을 파싱해 중복 결함을 병합하고 합의 배지(`2x`)를 표시하며, 사이드바에서 `file:line`을 클릭해 Orca 편집기의 해당 줄로 바로 이동합니다.
 - **8개 AI 에이전트 & 로컬 카탈로그 탐색**: **Codex**, **Devin**(공급업체 → 제품군 → 추론 강도 3단계 단일 모델, 선택적 `DEVIN_MODEL` 훅), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code**, **OpenCode** 지원 및 macOS/Linux/Windows 로컬 캐시 자동 스캔.
 - **영어 기준, Orca 11개 언어 자동 추종**: 영어를 기본 기준으로 삼고 Orca의 `uiLanguage`(`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`)에 맞춰 패널·상태 표시줄·명령 응답·생성 리포트 언어를 자동 동기화합니다(`REVIEWDOCK_UI_LOCALE`로 고정 가능).

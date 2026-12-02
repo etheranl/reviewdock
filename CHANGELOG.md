@@ -2,6 +2,21 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.1.1] - 2026-12-02
+
+### Added
+- **Active Native Orca Chat Reuse (`orca agent send`, 0 Extra Tabs)**:
+  - Upgraded conversation detection (`detectFocusedConversation`) to detect and reuse the currently open, most recently active top-level non-CR native Orca Chat (filtering out background orchestration sub-workers via `orca worktree ps` `parentPaneKey` / `activity.childOf`) via Orca `1.4.287+` `orca agent send --id orca_session_id:<id>` — for both single- and multi-reviewer runs, with zero extra tabs opened and the user's original chat never closed on completion.
+  - Stopping an active run with a reused or launched chat coordinator now prefers `orca agent send --now` to steer and halt immediately, with clean fallback to `orca orchestration send` and `launched-session` on older Orca hosts.
+- **4-Tier Review Scope Selector & Live Preview**:
+  - Added a segmented **Review Scope** control (`Auto` / `Uncommitted` / `vs Base` / `Last commit`, persisted in `reviewPolicy.reviewScope` and localized across all 11 Orca UI languages) plus a live resolved-scope preview (`cr.getScopePreview`) directly inside the panel.
+  - Smart **Auto** mode now resolves deterministically across all reviewers: feature branches / unpushed commits → `merge-base..HEAD` + uncommitted; dirty mainline → uncommitted working tree; clean mainline (`HEAD == baseline`) → exact latest commit range (`HEAD~1..HEAD`), eliminating conflicting reviewer verdicts on clean `main` branches.
+- **Built-In In-Orca Markdown Report Reader**:
+  - Clicking **Summary**, **Reports**, the report path, or any completed reviewer row now opens an Orca-styled Markdown report viewer right inside the ReviewDock panel (`cr.readReport`) with switchable document tabs (`Summary` / per-agent reports / self-fix summaries / `History`), clickable `file:line` editor jump chips, bounded 180 KB reads, strict symlink/path-containment checks, and `Esc` close.
+
+### Fixed
+- **Narrow Sidebar Footer Layout**: Changed `.run-report-dir` to `flex: 1 1 0; min-width: 0` so coordinator status tags (`Active chat` / `Orca orchestrated`) and **Summary** / **Reports** buttons never clip on narrow sidebars.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

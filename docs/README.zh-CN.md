@@ -44,7 +44,9 @@
 
 ## 核心特性
 
-- **复用当前对话 + Orca 原生编排调度（自动回收）**：优先直接复用你当前聚焦的运行中对话窗口（0 新增标签），并通过 **Orca Orchestration**（`orca orchestration worker-start`）原生并行调度全部 8 大评审代理（含 **Codex** 与 **Devin**）；审完由 Orca 自动释放子评审会话并保留你当前对话。若当前工作区无聚焦终端或处于原生 Chat 视图，则自动回退为仅开启 1 个主控会话统一调度全员。
+- **复用当前活跃对话 + Orca 原生编排调度（0 新增标签）**：默认优先复用你当前打开且最活跃的原生 Orca Chat（基于 Orca `1.4.287+` `orca agent send`）或聚焦运行中代理终端，并通过 **Orca Orchestration**（`orca orchestration worker-start`）原生并行调度全部 8 大评审代理（含 **Codex** 与 **Devin**）；审完由 Orca 自动释放子评审会话并保留你的原对话（旧版 Orca 或空工作区自动回退为单开 1 个主控会话）。
+- **4 档审阅范围切换 + 实时范围预览**：在面板发起区提供 **自动**（默认）/ **未提交** / **相对主分支** / **最近提交** 4 档切换与实时解析预览；智能「自动」档在特性分支审 `merge-base..HEAD`、主分支有改动审工作区、主分支干净时统一锁定 `HEAD~1..HEAD`，避免多代理审阅口径不一致。
+- **内置 Orca 风格 Markdown 报告阅读器**：点击 **纪要**、**报告**、报告路径或已完成代理行，直接在 ReviewDock 面板内切换标签阅读 `review-summary.md`、各代理详细报告、自修记录与 `HISTORY.md`，并支持点击 `file:line` 直跳 Orca 编辑器。
 - **跨代理结构化缺陷去重与点击直跳代码行**：自动解析 `reviewdock-findings` 结构化清单（并兼容 Markdown 回退），按文件、邻近行号与标题相似度跨代理去重并标注多代理共识（`2x`），侧边栏直接点击 `file:line` 标签即可跳转至 Orca 编辑器对应代码行。
 - **8 大 AI 代理，本地目录自动发现**：支持 **Codex**、**Devin**（供应商 → 模型系列 → 思考强度三段式单模型，可选 `DEVIN_MODEL` 新终端 Hook）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 自动读取本机缓存。
 - **英文基准，原生跟随 Orca 11 种语言**：默认以英文为基准，并自动跟随 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切换面板、状态栏、命令返回和生成的评审报告语言；支持 `REVIEWDOCK_UI_LOCALE` 手动覆盖。
