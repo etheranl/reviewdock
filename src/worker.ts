@@ -22,7 +22,7 @@ import {
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
 import type { AgentId, CrCatalog, CrConfig, CrFocusRunSessionResult, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -198,8 +198,79 @@ function isTerminalHandle(value: unknown): value is string {
   return typeof value === 'string' && value.trim().startsWith('term_')
 }
 
-function isSessionHandle(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().startsWith('orca_session_id:')
+export function normalizeSessionHandle(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  if (!raw || /\s/.test(raw)) return null
+  if (raw.startsWith('orca_session_id:')) {
+    const id = raw.slice('orca_session_id:'.length)
+    return /^[a-zA-Z0-9._:-]+$/.test(id) ? `orca_session_id:${id}` : null
+  }
+  if (raw.startsWith('structured-agent-session-')) {
+    const rest = raw.slice('structured-agent-session-'.length)
+    const colonIdx = rest.indexOf(':')
+    const id = colonIdx >= 0 ? rest.slice(0, colonIdx) : rest
+    if (!/^[a-zA-Z0-9._-]+$/.test(id)) return null
+    if (colonIdx >= 0) {
+      const paneId = rest.slice(colonIdx + 1)
+      if (!/^[a-zA-Z0-9._:-]+$/.test(paneId)) return null
+    }
+    return `orca_session_id:${id}`
+  }
+  return null
+}
+
+type HostWorkspaceRow = {
+  id: string
+  kind: 'worktree' | 'folder'
+  path: string
+  hostId: string | null
+}
+
+function normalizeHostWorkspaceId(id?: string): string {
+  return typeof id === 'string' ? id.trim().replace(/^id:/, '') : ''
+}
+
+function isLocalWorkspaceRow(row: HostWorkspaceRow): boolean {
+  return row.hostId === 'local' || (row.hostId === null && row.kind === 'folder')
+}
+
+export function resolveHostWorkspaceId(
+  run: Pick<CrReviewLaunchResult, 'workspaceId' | 'workspacePath' | 'kind'>,
+  workspaces?: readonly HostWorkspaceRow[]
+): string | undefined {
+  const rawRunId = typeof run.workspaceId === 'string' ? run.workspaceId.trim() : ''
+  const normalizedRunId = normalizeHostWorkspaceId(rawRunId)
+  const rows = Array.isArray(workspaces) ? workspaces : []
+
+  if (rawRunId) {
+    const byId = rows.find(w => {
+      if (!w?.id) return false
+      return w.id === rawRunId || normalizeHostWorkspaceId(w.id) === normalizedRunId
+    })
+    if (byId?.id) return byId.id
+  }
+
+  if (run.workspacePath) {
+    const localPathMatches = rows.filter(w =>
+      w?.id && isLocalWorkspaceRow(w) && sameLocalWorkspacePath(w.path, run.workspacePath)
+    )
+    if (localPathMatches.length === 1) {
+      return localPathMatches[0].id
+    }
+    if (localPathMatches.length > 1) {
+      const kindMatch = run.kind
+        ? localPathMatches.find(w => w.kind === run.kind)
+        : undefined
+      if (kindMatch?.id) return kindMatch.id
+      return localPathMatches[0].id
+    }
+  }
+
+  if (rawRunId && !rawRunId.startsWith('identity:')) {
+    return rawRunId
+  }
+  return undefined
 }
 
 export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTargets {
@@ -216,9 +287,9 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
         seenTerms.add(id)
         terminals.push({ terminalId: id, role, ...(agent ? { agent } : {}) })
       }
-    } else if (isSessionHandle(raw)) {
-      const handle = raw.trim()
-      if (!seenSessions.has(handle)) {
+    } else {
+      const handle = normalizeSessionHandle(raw)
+      if (handle && !seenSessions.has(handle)) {
         seenSessions.add(handle)
         sessions.push({ handle, role, ...(agent ? { agent } : {}) })
       }
@@ -318,6 +389,53 @@ async function inspectAgentSession(handle: string): Promise<{ title?: string; te
     const termPlace = places.find(p => isTerminalHandle(p?.terminalHandle) || isTerminalHandle(p?.handle))
     const rawTerm = termPlace?.terminalHandle ?? termPlace?.handle ?? parsed.result.terminalHandle ?? parsed.result.handle
     const terminalId = isTerminalHandle(rawTerm) ? rawTerm.trim() : undefined
+    return { ...(title ? { title } : {}), ...(terminalId ? { terminalId } : {}) }
+  } catch {
+    return {}
+  }
+}
+
+async function inspectAgentSessionFromList(handle: string, workspaceSelector?: string): Promise<{ title?: string; terminalId?: string }> {
+  const normalized = normalizeSessionHandle(handle)
+  if (!normalized) return {}
+  const bareId = normalized.replace(/^orca_session_id:/, '')
+  const trimmedSelector = typeof workspaceSelector === 'string' ? workspaceSelector.trim() : ''
+  const selector = trimmedSelector
+    ? (/^(?:id:|identity:|folder:|path:|name:|branch:)/.test(trimmedSelector) ? trimmedSelector : `id:${trimmedSelector}`)
+    : ''
+  try {
+    const cli = resolveOrcaCliBin()
+    const args = selector
+      ? ['agent', 'list', '--worktree', selector, '--environment', 'local', '--json']
+      : ['agent', 'list', '--environment', 'local', '--json']
+    const { stdout } = await execFileAsync(cli, args, { timeout: 1500, maxBuffer: 2 * 1024 * 1024 })
+    const parsed = JSON.parse(stdout) as {
+      ok?: boolean
+      result?: {
+        agents?: Array<{
+          orcaSessionId?: string
+          title?: string
+          terminalHandle?: string
+          handle?: string
+          paneKey?: string
+        }>
+      }
+    }
+    if (parsed?.ok !== true || !Array.isArray(parsed.result?.agents)) return {}
+    const matched = parsed.result.agents.find(a => {
+      if (!a) return false
+      const sid = typeof a.orcaSessionId === 'string' ? a.orcaSessionId.trim() : ''
+      if (sid && (sid === bareId || sid === normalized || normalizeSessionHandle(sid) === normalized)) return true
+      if (normalizeSessionHandle(a.handle) === normalized) return true
+      if (normalizeSessionHandle(a.paneKey) === normalized) return true
+      return false
+    })
+    if (!matched) return {}
+    const title = typeof matched.title === 'string' && matched.title.trim() ? matched.title.trim() : undefined
+    const rawTerm = isTerminalHandle(matched.terminalHandle)
+      ? matched.terminalHandle
+      : (isTerminalHandle(matched.handle) ? matched.handle : undefined)
+    const terminalId = rawTerm ? rawTerm.trim() : undefined
     return { ...(title ? { title } : {}), ...(terminalId ? { terminalId } : {}) }
   } catch {
     return {}
@@ -740,10 +858,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch {
       currentCtx = null
     }
+    let workspaceList: { workspaces: (HostWorkspaceRow & { name: string; project?: string | null; branch: string | null })[]; truncated: boolean } | null = null
+    const readWorkspaceList = async () => {
+      if (workspaceList) return workspaceList
+      if (!orca.host.has('workspace.list')) return null
+      try {
+        workspaceList = await orca.host.call('workspace.list')
+        return workspaceList
+      } catch {
+        return null
+      }
+    }
     if (!run) {
       try {
-        const workspace = await focusedWorkspace()
-        run = latestWorkspaceRun(workspace, currentMaxRounds())
+        const list = await readWorkspaceList()
+        if (currentCtx && list) {
+          const workspace = selectWorkspace(currentCtx, list)
+          run = latestWorkspaceRun(workspace, currentMaxRounds())
+        }
       } catch {
         run = null
       }
@@ -760,16 +892,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     ).length
     const hasReport = Boolean(run.summaryDocPath || (Array.isArray(run.launched) && run.launched.some(item => item.stage === 'reportReady')))
 
-    // 1. Switch workspace if the focused workspace does not match the run's workspace.
+    // 1. Resolve the true host workspaceId via workspace.list before checking sameWorkspace or calling workspace.open.
     let workspaceSwitched = false
+    const listedWorkspaces = await readWorkspaceList()
+    const hostWorkspaceId = resolveHostWorkspaceId(run, listedWorkspaces?.workspaces)
+    const currentWsNorm = normalizeHostWorkspaceId(currentCtx?.workspaceId)
+    const targetWsNorm = normalizeHostWorkspaceId(hostWorkspaceId)
     const sameWorkspace = Boolean(
-      run.workspaceId &&
-      currentCtx?.workspaceId &&
-      currentCtx.workspaceId.replace(/^id:/, '') === run.workspaceId.replace(/^id:/, '')
+      currentWsNorm && (
+        (targetWsNorm && currentWsNorm === targetWsNorm) ||
+        (!targetWsNorm && run.workspaceId && currentWsNorm === normalizeHostWorkspaceId(run.workspaceId))
+      )
     )
-    if (run.workspaceId && !sameWorkspace && orca.host.has('workspace.open')) {
+    if (hostWorkspaceId && !sameWorkspace && orca.host.has('workspace.open')) {
       try {
-        await orca.host.call('workspace.open', { workspaceId: run.workspaceId })
+        await orca.host.call('workspace.open', { workspaceId: hostWorkspaceId })
         workspaceSwitched = true
       } catch {
         // Best-effort workspace switch; continue to terminal focus / chat feedback.
@@ -779,9 +916,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const resolveTerminalTitle = async (terminalId: string): Promise<string | undefined> => {
       const fromCtx = currentCtx?.terminals?.find(t => t.id === terminalId)?.title?.trim()
       if (fromCtx) return fromCtx
-      if (run!.workspaceId && orca.host.has('terminal.list')) {
+      if (hostWorkspaceId && orca.host.has('terminal.list')) {
         try {
-          const listed = await orca.host.call('terminal.list', { workspaceId: run!.workspaceId })
+          const listed = await orca.host.call('terminal.list', { workspaceId: hostWorkspaceId })
           const match = listed?.terminals?.find(t => t.id === terminalId)?.title?.trim()
           if (match) return match
         } catch {
@@ -807,7 +944,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           focused: true,
           surface: 'terminal',
           workspaceSwitched,
-          workspaceId: run!.workspaceId,
+          workspaceId: hostWorkspaceId ?? run!.workspaceId,
           terminalId,
           ...(sessionTitle ? { sessionTitle } : {}),
           targetRole: role,
@@ -831,7 +968,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (focused) return focused
     }
 
-    // 3. Native Chat compatibility (orca_session_id:...): inspect live session metadata for clear feedback.
+    // 3. Native Chat compatibility (orca_session_id:... / structured-agent-session-...): inspect live session metadata for clear feedback.
     const chatCand = targets.sessions[0]
     let sessionTitle: string | undefined
     if (chatCand) {
@@ -841,20 +978,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         const focused = await tryFocusTerminal(info.terminalId, chatCand.role, chatCand.agent, sessionTitle)
         if (focused) return focused
       }
-      if (!sessionTitle && orca.host.has('agents.list')) {
-        try {
-          const listed = await orca.host.call('agents.list', run.workspaceId ? { workspaceId: run.workspaceId } : undefined)
-          const bareId = chatCand.handle.replace(/^orca_session_id:/, '')
-          const matched = (listed?.agents ?? []).find(
-            a => a && (a.sessionId === chatCand.handle || a.sessionId === bareId)
-          )
-          if (matched?.title?.trim()) sessionTitle = matched.title.trim()
-          if (isTerminalHandle(matched?.terminalId)) {
-            const focused = await tryFocusTerminal(matched.terminalId.trim(), chatCand.role, chatCand.agent, sessionTitle)
-            if (focused) return focused
-          }
-        } catch {
-          // Ignore optional host lookup errors.
+      if (!sessionTitle) {
+        const listInfo = await inspectAgentSessionFromList(chatCand.handle, hostWorkspaceId ?? run.workspaceId)
+        if (listInfo.title) sessionTitle = listInfo.title
+        if (listInfo.terminalId) {
+          const focused = await tryFocusTerminal(listInfo.terminalId, chatCand.role, chatCand.agent, sessionTitle)
+          if (focused) return focused
         }
       }
     }
@@ -866,7 +995,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       focused: false,
       surface: chatCand ? 'chat' : (workspaceSwitched ? 'workspace' : 'none'),
       workspaceSwitched,
-      workspaceId: run.workspaceId,
+      workspaceId: hostWorkspaceId ?? run.workspaceId,
       ...(chatCand ? { sessionHandle: chatCand.handle } : {}),
       ...(sessionTitle ? { sessionTitle } : {}),
       ...(targetRole ? { targetRole } : {}),

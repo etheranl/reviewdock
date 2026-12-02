@@ -5662,13 +5662,16 @@ function matchesWorkspaceIdentity(candidateId: string | undefined, targetWorkspa
   return a.replace(/^id:/, '') === b.replace(/^id:/, '')
 }
 
-function sameLocalWorkspacePath(candidatePath: string | undefined, resolvedTargetPath: string): boolean {
-  if (!candidatePath || !path.isAbsolute(candidatePath)) return false
-  try {
-    return fs.realpathSync(candidatePath) === resolvedTargetPath
-  } catch {
-    return path.resolve(candidatePath) === resolvedTargetPath
+export function sameLocalWorkspacePath(candidatePath: string | undefined, targetPath: string | undefined): boolean {
+  if (!candidatePath || !targetPath || !path.isAbsolute(candidatePath) || !path.isAbsolute(targetPath)) return false
+  const normalize = (p: string) => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      return path.resolve(p)
+    }
   }
+  return normalize(candidatePath) === normalize(targetPath)
 }
 
 function findActiveHandleInLayout(node: unknown, activeTabId?: string, activeLeafId?: string): string | undefined {

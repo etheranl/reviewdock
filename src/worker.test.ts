@@ -938,3 +938,279 @@ test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_i
   }
 })
 
+test('normalizes structured-agent-session handles and resolves identity workspaceId via workspace.list in cr.focusRunSession', async () => {
+  // 1. normalizeSessionHandle unit checks
+  assert.equal(
+    main.normalizeSessionHandle('orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48'),
+    'orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48'
+  )
+  assert.equal(
+    main.normalizeSessionHandle('  structured-agent-session-dcd53ea2-3da1-45f3-9829-755c4b438a48  '),
+    'orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48'
+  )
+  assert.equal(
+    main.normalizeSessionHandle('structured-agent-session-dcd53ea2-3da1-45f3-9829-755c4b438a48:pane-42'),
+    'orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48'
+  )
+  assert.equal(main.normalizeSessionHandle('orca_session_id:'), null)
+  assert.equal(main.normalizeSessionHandle('structured-agent-session-'), null)
+  assert.equal(main.normalizeSessionHandle('structured-agent-session-:pane-42'), null)
+  assert.equal(main.normalizeSessionHandle('structured-agent-session-dcd53ea2:'), null)
+  assert.equal(main.normalizeSessionHandle('structured-agent-session-abc def'), null)
+  assert.equal(main.normalizeSessionHandle('term_12345'), null)
+  assert.equal(main.normalizeSessionHandle('structworker_12345'), null)
+  assert.equal(main.normalizeSessionHandle(null), null)
+
+  const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-focus-edge-test-')))
+  const repoPath = path.join(tmpDir, 'repo-demo')
+  const otherRepoPath = path.join(tmpDir, 'repo-other')
+  fs.mkdirSync(repoPath, { mode: 0o700 })
+  fs.mkdirSync(otherRepoPath, { mode: 0o700 })
+
+  const baseRun = (overrides: Partial<CrReviewLaunchResult>): CrReviewLaunchResult => ({
+    runId: 'run-focus-edge-1',
+    revision: 2,
+    clientRequestId: 'req_focus_edge_0001',
+    round: 1,
+    maxRounds: 3,
+    project: 'repo-demo',
+    workspacePath: repoPath,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    workspaceId: 'identity:wt2:local:be931b24-1a44-4ce7-9a06-5e61b14cf571',
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'feat/edge',
+    reportDir: '',
+    focus: '',
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['antigravity'],
+    actual: ['antigravity'],
+    failed: [],
+    reportsComplete: false,
+    launched: [
+      {
+        agent: 'antigravity',
+        status: 'accepted',
+        stage: 'promptDelivered',
+        liveState: 'working',
+        reportPath: 'antigravity-review.md',
+        requested: { model: 'm' },
+        effective: { model: 'm' }
+      }
+    ],
+    ...overrides
+  })
+
+  // 2. collectRunFocusTargets normalizes structured-agent-session-* (with/without :paneId) and deduplicates
+  const collected = main.collectRunFocusTargets(baseRun({
+    coordinator: {
+      strategy: 'launched-session',
+      reusedExisting: false,
+      agent: 'antigravity',
+      handle: 'structured-agent-session-dcd53ea2-3da1-45f3-9829-755c4b438a48:pane-coord',
+      launchSurface: 'chat',
+      specPath: 'coordinator-spec.md'
+    },
+    launched: [
+      {
+        agent: 'antigravity',
+        status: 'accepted',
+        stage: 'promptDelivered',
+        liveState: 'working',
+        reportPath: 'antigravity-review.md',
+        requested: { model: 'm' },
+        effective: { model: 'm' },
+        launchRef: 'orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48'
+      },
+      {
+        agent: 'codex',
+        status: 'accepted',
+        stage: 'promptDelivered',
+        liveState: 'working',
+        reportPath: 'codex-review.md',
+        requested: { model: 'm' },
+        effective: { model: 'm' },
+        launchRef: 'structured-agent-session-11111111-2222-3333-4444-555555555555'
+      }
+    ]
+  }))
+  assert.deepEqual(collected.terminals, [])
+  assert.deepEqual(collected.sessions.map(x => [x.handle, x.role]), [
+    ['orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48', 'coordinator'],
+    ['orca_session_id:11111111-2222-3333-4444-555555555555', 'reviewer']
+  ])
+
+  const tmpCfg = path.join(tmpDir, 'cr-models.json')
+  const tmpReports = path.join(tmpDir, 'reports')
+  const reqDir = path.join(tmpReports, '.requests')
+  const projDir = path.join(tmpReports, 'repo-demo')
+  fs.mkdirSync(tmpReports, { mode: 0o700 })
+  fs.mkdirSync(reqDir, { mode: 0o700 })
+  fs.mkdirSync(projDir, { mode: 0o700 })
+
+  const persistRun = (run: CrReviewLaunchResult) => {
+    const runDir = path.join(projDir, run.runId)
+    fs.mkdirSync(runDir, { mode: 0o700 })
+    const launched = run.launched.map(item => ({
+      ...item,
+      reportPath: path.isAbsolute(item.reportPath) ? item.reportPath : path.join(runDir, item.reportPath)
+    }))
+    const savedRun: CrReviewLaunchResult = { ...run, reportDir: runDir, launched }
+    fs.writeFileSync(path.join(runDir, 'run-meta.json'), JSON.stringify(savedRun, null, 2), { mode: 0o600 })
+    const reqHash = createHash('sha256').update(savedRun.clientRequestId).digest('hex') + '.json'
+    fs.writeFileSync(path.join(reqDir, reqHash), JSON.stringify({ projectKey: 'repo-demo', runId: savedRun.runId, clientRequestId: savedRun.clientRequestId }), { mode: 0o600 })
+    return savedRun
+  }
+
+  const fakeCli = path.join(tmpDir, 'fake-orca-show-edge.sh')
+  const cliLog = path.join(tmpDir, 'cli-calls.log')
+  fs.writeFileSync(
+    fakeCli,
+    [
+      '#!/usr/bin/env python3',
+      'import json,sys',
+      'args=sys.argv[1:]',
+      `with open(${JSON.stringify(cliLog)}, "a") as fh: fh.write(json.dumps(args) + "\\n")`,
+      'if args[:3]==["agent","show","orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48"]:',
+      '  print(json.dumps({"ok":True,"result":{"orcaSessionId":"dcd53ea2-3da1-45f3-9829-755c4b438a48","kind":"chat","places":[{"title":"Launched Coordinator Chat","kind":"chat","state":"working"}]}}))',
+      'elif args[:2]==["agent","list"]:',
+      '  print(json.dumps({"ok":True,"result":{"agents":[{"orcaSessionId":"e1e2e3e4-3da1-45f3-9829-755c4b438a48","title":"Agent List Fallback Chat","kind":"chat","state":"working"}]}}))',
+      'else:',
+      '  print(json.dumps({"ok":False}))'
+    ].join('\n') + '\n',
+    { mode: 0o755 }
+  )
+
+  const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+  const prevOrcaBin = process.env.CR_MODEL_SWITCHER_ORCA_BIN
+  process.env.CR_MODEL_SWITCHER_CONFIG_PATH = tmpCfg
+  process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+  process.env.CR_MODEL_SWITCHER_REPORTS_DIR = tmpReports
+  process.env.CR_MODEL_SWITCHER_ORCA_BIN = fakeCli
+
+  try {
+    // Run 1: bare structured-agent-session-<uuid> + identity:wt2 workspaceId
+    persistRun(baseRun({
+      runId: 'run-launched-session-bare',
+      clientRequestId: 'req_focus_launched_bare_01',
+      coordinator: {
+        strategy: 'launched-session',
+        reusedExisting: false,
+        agent: 'antigravity',
+        handle: 'structured-agent-session-dcd53ea2-3da1-45f3-9829-755c4b438a48',
+        launchSurface: 'chat',
+        specPath: 'coordinator-spec.md'
+      }
+    }))
+    // Run 2: structured-agent-session-<uuid>:<paneId> falling back to agents.list title
+    persistRun(baseRun({
+      runId: 'run-launched-session-pane',
+      clientRequestId: 'req_focus_launched_pane_02',
+      coordinator: {
+        strategy: 'launched-session',
+        reusedExisting: false,
+        agent: 'antigravity',
+        handle: 'structured-agent-session-e1e2e3e4-3da1-45f3-9829-755c4b438a48:pane-99',
+        launchSurface: 'chat',
+        specPath: 'coordinator-spec.md'
+      }
+    }))
+    // Run 3: structured-agent-session-<uuid>:<paneId> resolved via inspectAgentSession
+    persistRun(baseRun({
+      runId: 'run-launched-session-pane-show',
+      clientRequestId: 'req_focus_launched_pane_03',
+      coordinator: {
+        strategy: 'launched-session',
+        reusedExisting: false,
+        agent: 'antigravity',
+        handle: 'structured-agent-session-dcd53ea2-3da1-45f3-9829-755c4b438a48:ce721b51-pane',
+        launchSurface: 'chat',
+        specPath: 'coordinator-spec.md'
+      }
+    }))
+
+    const hostWsId = `repo-1::${repoPath}`
+    const otherWsId = `repo-other::${otherRepoPath}`
+    const host = mockHost()
+    host.respond('workspace.list', {
+      workspaces: [
+        { id: `ssh-box::${repoPath}`, kind: 'worktree', name: 'remote-demo', path: repoPath, branch: 'feat/edge', hostId: 'ssh:box' },
+        { id: hostWsId, kind: 'worktree', name: 'repo-demo', path: repoPath, branch: 'feat/edge', hostId: 'local' },
+        { id: otherWsId, kind: 'worktree', name: 'repo-other', path: otherRepoPath, branch: 'main', hostId: 'local' }
+      ],
+      truncated: false
+    })
+    host.respond('workspace.readContext', { workspaceId: hostWsId, branch: 'feat/edge', displayName: 'repo-demo', terminals: [] })
+    host.respond('workspace.open', { opened: true })
+
+    const worker = await mountWorker(main, { host })
+
+    // Case A: Same workspace (identity:wt2 resolves to hostWsId matching currentCtx.workspaceId) -> NO workspace.open, title from inspectAgentSession
+    const resSame = await worker.request('cr.focusRunSession', { clientRequestId: 'req_focus_launched_bare_01' })
+    assert.equal(resSame.ok, true)
+    assert.equal(resSame.focused, false)
+    assert.equal(resSame.surface, 'chat')
+    assert.equal(resSame.workspaceSwitched, false)
+    assert.equal(resSame.workspaceId, hostWsId)
+    assert.equal(resSame.sessionHandle, 'orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48')
+    assert.equal(resSame.sessionTitle, 'Launched Coordinator Chat')
+    assert.equal(resSame.targetRole, 'coordinator')
+    assert.equal(resSame.targetAgent, 'antigravity')
+    assert.deepEqual(host.callsOf('workspace.open'), [])
+
+    // Case B: Different workspace + :paneId handle + agent list fallback -> workspace.open receives hostWsId (NOT identity:wt2:...)
+    host.respond('workspace.readContext', { workspaceId: otherWsId, branch: 'main', displayName: 'repo-other', terminals: [] })
+    const resCrossFallback = await worker.request('cr.focusRunSession', { clientRequestId: 'req_focus_launched_pane_02' })
+    assert.equal(resCrossFallback.ok, true)
+    assert.equal(resCrossFallback.focused, false)
+    assert.equal(resCrossFallback.surface, 'chat')
+    assert.equal(resCrossFallback.workspaceSwitched, true)
+    assert.equal(resCrossFallback.workspaceId, hostWsId)
+    assert.equal(resCrossFallback.sessionHandle, 'orca_session_id:e1e2e3e4-3da1-45f3-9829-755c4b438a48')
+    assert.equal(resCrossFallback.sessionTitle, 'Agent List Fallback Chat')
+    assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: hostWsId }])
+    const loggedCalls = fs.readFileSync(cliLog, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[])
+    assert.ok(
+      loggedCalls.some(args => args[0] === 'agent' && args[1] === 'list' && args[2] === '--worktree' && args[3] === `id:${hostWsId}`),
+      'fallback agent list must target the resolved host workspace selector'
+    )
+
+    // Case C: Different workspace + :paneId handle resolved via inspectAgentSession
+    const resCrossShow = await worker.request('cr.focusRunSession', { clientRequestId: 'req_focus_launched_pane_03' })
+    assert.equal(resCrossShow.ok, true)
+    assert.equal(resCrossShow.surface, 'chat')
+    assert.equal(resCrossShow.workspaceSwitched, true)
+    assert.equal(resCrossShow.sessionHandle, 'orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48')
+    assert.equal(resCrossShow.sessionTitle, 'Launched Coordinator Chat')
+    assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: hostWsId }, { workspaceId: hostWsId }])
+
+    // Case D: workspace.list returns no match for identity:wt2:... -> MUST NOT pass raw identity:... to workspace.open
+    host.respond('workspace.list', { workspaces: [], truncated: false })
+    const resUnresolved = await worker.request('cr.focusRunSession', { clientRequestId: 'req_focus_launched_bare_01' })
+    assert.equal(resUnresolved.ok, true)
+    assert.equal(resUnresolved.surface, 'chat')
+    assert.equal(resUnresolved.workspaceSwitched, false)
+    assert.equal(resUnresolved.sessionHandle, 'orca_session_id:dcd53ea2-3da1-45f3-9829-755c4b438a48')
+    assert.equal(resUnresolved.sessionTitle, 'Launched Coordinator Chat')
+    assert.equal(host.callsOf('workspace.open').length, 2)
+
+    assert.deepEqual(worker.refusals, [])
+    await worker.deactivate()
+  } finally {
+    if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+    else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+    if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
+    if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
+    else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
