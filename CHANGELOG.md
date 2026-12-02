@@ -2,6 +2,22 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.1.2] - 2026-12-03
+
+### Added
+- **Anti-Ping-Pong Convergence Guardrails (Single-Author Fixes + 3 Hard Gates)**:
+  - **Single-Author Fixes Across All Rounds**: In orchestrated **Direct fix & re-review** mode, **only the coordinator / original conversation agent** applies minimal surgical fixes across every round (`R1..RN`), keeping all background reviewer workers strictly read-only and releasing them immediately after their audit reports land — eliminating A↔B multi-agent edit ping-pong while preserving isolated `fix-<agent>.patch` snapshots and one-click **Undo**.
+  - **Objective Severity Rubric & High/Medium-Only Gate**: Only objective `High / Medium` defects backed by a concrete trigger path and failure consequence trigger fixes and follow-up rounds; `Low / Info` items stay advisory and never trigger auto-fix or extra rounds.
+  - **Round 2+ Strict Convergence Lock**: Round 2+ and cross-review specs lock verification to whether prior `High / Medium` fixes succeeded and whether the patch introduced new objective `High / Medium` regressions — prohibiting scope expansion onto untouched code or blocking on style/design preferences.
+  - **Oscillation & Non-Convergence Circuit Breaker**: Added `evaluateConvergenceHalt` (`convergenceHalted`) to halt auto-fix immediately when `Round R >= 2` fails to strictly reduce blocking (`High + Medium`) count or re-flags files patched in `Round R - 1`, displaying a localized `Paused · decide` warning badge across all 11 Orca UI languages (with hover breakdown of rounds, blocking delta, and oscillating file paths) plus a halt notice in `review-summary.md` for human decision.
+
+### Hardened
+- **Delivery Receipt Safety & Scope Token Integrity**:
+  - Preserves active runs when `agent send` / `terminal send` delivery outcomes are uncertain (timeout, truncated output, or mismatched handle), replays idempotently with `requestId`, recovers late receipts, respects `AbortSignal`, and only falls back on explicit refusals.
+  - Added async workspace scope preview (`previewWorkspaceScopeAsync`), local project path validation on `cr.getScopePreview`, launch-time `expectedScopeToken` staleness checks (`REVIEW_SCOPE_CHANGED`), cross-round scope inheritance, radiogroup arrow-key navigation with roving `tabindex`, `--status-warn` scope indicators, post-settle scope preview auto-refresh, and hardened `id:` worktree matching / CR session exclusion.
+- **Single-Author Worker Release & Single-Reviewer Convergence**:
+  - Releases background read-only audit workers immediately even when the coordinator uses the same agent type, and converges forced single-reviewer non-reused orchestrated runs cleanly without stalling in `fixApplied`.
+
 ## [1.1.1] - 2026-12-02
 
 ### Added
