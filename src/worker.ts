@@ -21,7 +21,7 @@ import {
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
 import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScope, probeRunLiveStates, readRunReportDocument, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -489,14 +489,18 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('cr.getScopePreview', async (input) => {
     const workspace = await focusedWorkspace()
+    const valid = validateProjectReviewPath(workspace.path)
+    if (!valid.ok || workspace.hostId !== 'local') {
+      throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
+    }
     const current = reload()
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
       ? input!.scope
       : (current.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
-    return previewWorkspaceScope(workspace.path, requestedScope)
+    return previewWorkspaceScopeAsync(valid.resolved, requestedScope, workspace.workspaceId)
   })
 
-  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
+  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
     const previous = input.clientRequestId.startsWith('external-') ? null : getRunStatus(input.clientRequestId)
     if (previous) return (await probeRunLiveStates(previous)) ?? previous
     const workspace = await verifyWorkspace(await focusedWorkspace())
@@ -506,11 +510,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input.scope)
       ? input.scope
       : (current.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
+    const resolvedScope = await resolveGitScopeAsync(workspace.path, requestedScope, workspace.workspaceId)
+    if (input.expectedScopeToken !== undefined && input.expectedScopeToken !== resolvedScope.preview.scopeToken) {
+      throw Error('REVIEW_SCOPE_CHANGED')
+    }
     if (!input.resetRound && !commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
       const last = latestWorkspaceRun(workspace, current.reviewPolicy.maxRounds)
+      // 命令入口未传 expectedScopeToken 时仍需核对实时解析出的 scopeToken，避免新提交产生后误复用旧范围活跃运行。
       const equivalent = last && !last.stopRequestedAt && !last.clientRequestId.startsWith('external-') &&
         last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
         (last.reviewScope ?? DEFAULT_REVIEW_SCOPE) === requestedScope &&
+        (!last.scopeToken || last.scopeToken === resolvedScope.preview.scopeToken) &&
         last.maxRounds === current.reviewPolicy.maxRounds &&
         last.allowPassAtMaxRoundsWithoutMediumOrHigh === current.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
         Boolean(last.allowDirectFixAndReReview) === current.reviewPolicy.allowDirectFixAndReReview &&
@@ -524,7 +534,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const launched = runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      uiLocale, focus: input.focus, scope: requestedScope, resetRound: input.resetRound, signal, selection: commandSelection,
+      uiLocale, focus: input.focus, scope: requestedScope, resolvedScope, resetRound: input.resetRound, signal, selection: commandSelection,
       notify: run => orca.panels.post('cr.runChanged', run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
     ensureRunWatcher(workspace, launched)

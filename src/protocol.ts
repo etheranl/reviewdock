@@ -58,6 +58,7 @@ export type CrPresetEntry = {
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit'
 
 export type CrScopePreview = {
+  scopeToken?: string
   requestedMode: ReviewScopeMode
   effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'non-git' | 'empty'
   isGit: boolean
@@ -143,6 +144,8 @@ export type CrCoordinatorInfo = {
   handle?: string
   launchSurface?: 'terminal' | 'chat'
   specPath: string
+  sendRequestId?: string
+  sendDelivery?: string
   orchestrationRunId?: string
   deliveredAt?: number
   closedAt?: number
@@ -207,6 +210,7 @@ export type CrFixStep = {
 
 export type CrFixHandoffState = {
   mode: 'singleDirectFix' | 'multiAgentCrossReview'
+  owner?: 'originalSession' | 'reviewers'
   fixer: AgentId
   queue?: CrFixStep[]
   reReviewers: AgentId[]
@@ -224,6 +228,14 @@ export type CrFixHandoffState = {
   nextRunId?: string
   nextClientRequestId?: string
   error?: string
+}
+
+export type CrConvergenceHalt = {
+  reason: 'non-converging' | 'oscillation'
+  previousRound: number
+  previousBlocking: number
+  currentBlocking: number
+  files?: string[]
 }
 
 export type CrReviewLaunchResult = {
@@ -247,6 +259,7 @@ export type CrReviewLaunchResult = {
   focus: string
   reviewScope?: ReviewScopeMode
   resolvedScopeSummary?: string
+  scopeToken?: string
   maxRounds: number
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   allowDirectFixAndReReview?: boolean
@@ -258,6 +271,7 @@ export type CrReviewLaunchResult = {
   fixedByAgents?: AgentId[]
   previousRunId?: string
   fixHandoff?: CrFixHandoffState
+  convergenceHalted?: CrConvergenceHalt
   dedupedFindings?: CrStructuredFinding[]
   summaryDocPath?: string
   historyDocPath?: string
@@ -364,7 +378,7 @@ declare module 'orca' {
     'cr.setDefaultAgent': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
     'cr.setReviewers': { input: { expectedRevision?: number; reviewers: AgentId[] }; output: CrStateSnapshot }
     'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
-    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode }; output: CrReviewLaunchResult }
+    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
     'cr.getScopePreview': { input?: { scope?: ReviewScopeMode }; output: CrScopePreview }
     'cr.stopReview': { input?: { clientRequestId?: string }; output: CrStopReviewResult }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }

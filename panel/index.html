@@ -50,6 +50,7 @@
         --selected-pill-bg: #f4f4f6;
         --selected-pill-fg: #111114;
         --status-ok: #10b981;
+        --status-warn: var(--orca-warning, #f59e0b);
         --status-err: #f87171;
         --fast-color: #f59e0b;
         --fast-soft: color-mix(in srgb, #f59e0b 14%, transparent);
@@ -77,6 +78,7 @@
         --selected-pill-bg: #18181b;
         --selected-pill-fg: #fafafa;
         --status-ok: #059669;
+        --status-warn: var(--orca-warning, #d97706);
         --status-err: #dc2626;
         --fast-color: #d97706;
         --fast-soft: color-mix(in srgb, #f59e0b 12%, transparent);
@@ -2882,7 +2884,7 @@
             directFix: 'Direct fix & re-review',
             directFixOff: 'Read-only audit; never edits project files',
             directFixSingle: 'Single reviewer fixes & verifies directly (no commit)',
-            directFixMulti: 'Read-only audit → each fixes own issues in turn → peers cross-review',
+            directFixMulti: 'Active chat applies minimal High/Medium fixes → peers verify regressions only',
             modeDirectFixSingle: 'Audit · direct fix',
             modeDirectFixMulti: 'Fix · cross-review',
             toastDirectFixOn: 'Enabled direct fix & cross-review (no git commit)',
@@ -2894,6 +2896,11 @@
             fixRowSub: 'Fixing own findings · peers: {peers}',
             fixRowQueued: 'Queued to fix own findings',
             fixRowDone: 'Own findings fixed',
+            fixOrigRowTitle: 'Active chat fix · {fixer}',
+            fixOrigRowSub: 'Fixing confirmed High/Medium · verify: {peers}',
+            fixOrigRowDone: 'Minimal fixes applied',
+            vHalted: 'Paused · decide',
+            vHaltedTip: 'Blocking issues did not drop (R{prev}: {pb} → R{cur}: {cb}) — auto-fix paused for human decision',
             autoClose: 'Auto-close tabs & save summary',
             autoCloseOn: 'Close opened review tabs when settled; write review-summary.md & HISTORY.md',
             autoCloseOff: 'Keep review tabs open; still save review-summary.md & HISTORY.md',
@@ -2935,7 +2942,12 @@
             scopePreviewUncommittedClean: 'Working tree clean (0 uncommitted)',
             scopePreviewLastCommit: 'Latest commit {range}',
             scopePreviewNonGit: 'Project source files (non-Git)',
-            scopePreviewEmpty: 'No commits or local changes yet',
+            scopePreviewEmpty: "No commits to review",
+            scopePreviewReachable: "All {c} commits reachable from {head}",
+            scopeNoAncestor: "No common ancestor with the baseline in local history.",
+            scopeMissingHistory: "The parent commit is missing. Load more history to review this commit.",
+            scopeReadFailed: "Could not read the review scope. Refresh to retry.",
+            scopeChanged: "The review scope changed. Check the updated preview before starting.",
             toastScope: 'Review scope: {label}'
           },
           zh: {
@@ -2990,7 +3002,7 @@
             directFix: '允许直接修复并复审',
             directFixOff: '严格只读评审，不修改任何项目文件',
             directFixSingle: '单代理直接修复并验证，不自动提交',
-            directFixMulti: '先只读评审 → 各自依次修复自己发现的问题 → 其他评审复审',
+            directFixMulti: '原对话统一最小化修复中高危 → 其他代理只读回归复核（防拉锯）',
             modeDirectFixSingle: '审阅 · 直接修复',
             modeDirectFixMulti: '自修 · 交叉复审',
             toastDirectFixOn: '已开启各自修复并交回交叉复审（不自动提交）',
@@ -3002,6 +3014,11 @@
             fixRowSub: '修复自身问题 · {peers} 复审',
             fixRowQueued: '排队等待修复自己发现的问题',
             fixRowDone: '已修复自己发现的问题',
+            fixOrigRowTitle: '原对话修复 · {fixer}',
+            fixOrigRowSub: '统一修复中高危问题 · {peers} 回归复核',
+            fixOrigRowDone: '已完成本轮最小化修复',
+            vHalted: '已熔断 · 需裁决',
+            vHaltedTip: '中高危未下降（第 {prev} 轮 {pb} → 第 {cur} 轮 {cb}），已停止自动修复，请人工裁决',
             autoClose: '审阅后关闭对话并存档纪要',
             autoCloseOn: '审阅/修复完成后自动关闭所开对话，并生成 review-summary.md 与 HISTORY.md',
             autoCloseOff: '保留审阅对话标签；仍自动保存 review-summary.md 与 HISTORY.md',
@@ -3043,14 +3060,19 @@
             scopePreviewUncommittedClean: '工作区干净（无未提交改动）',
             scopePreviewLastCommit: '最近提交 {range}',
             scopePreviewNonGit: '项目源码（非 Git 目录）',
-            scopePreviewEmpty: '暂无提交或本地改动',
+            scopePreviewEmpty: "暂无可审阅的提交",
+            scopePreviewReachable: "{head} 的全部可达提交（{c} 个）",
+            scopeNoAncestor: "本地历史中找不到与基线的共同祖先。",
+            scopeMissingHistory: "本地缺少父提交。请补全历史后再审阅。",
+            scopeReadFailed: "无法读取审阅范围。请刷新后重试。",
+            scopeChanged: "审阅范围已变化。请查看新预览后再启动。",
             toastScope: '审阅范围已切换：{label}'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
             fast: '快速 CR', fastSub: '輕量快審、省額度', balanced: '均衡 CR', balancedSub: '日常主力推薦', deep: '深度 CR', deepSub: '核心改動高強度',
             reviewPolicy: '評審與規則', singleLoop: '併發唯讀評審', selected: '已選評審',
-            focusPh: '補充重點（選填，預設審目前分支全部改動）', focusTip: '預設審目前分支全部改動（含未提交）；非 Git 目錄審專案原始碼', focusAria: '審閱重點',
+            focusPh: "補充重點（選填，例如路徑或模組）", focusTip: "補充所選範圍內要檢查的路徑、模組或問題。", focusAria: '審閱重點',
             startReview: '發起評審（{n}）', starting: '正在啟動…', checkStatus: '查看進度',
             maxRounds: '最大來回輪數', roundOne: '{n} 輪', roundMany: '{n} 輪',
             autoPass: '達上限自動通過', autoPassOn: '無中高危時僅提示低優項', autoPassOff: '低優項也須修完或手動確認',
@@ -3098,7 +3120,7 @@
             directFix: '允許直接修復並複審',
             directFixOff: '嚴格唯讀評審，不修改任何專案檔案',
             directFixSingle: '單代理直接修復並驗證，不自動提交',
-            directFixMulti: '先唯讀評審 → 各自依序修復自己發現的問題 → 其他評審複審',
+            directFixMulti: '原對話統一最小化修復中高危 → 其他代理唯讀回歸複核（防拉鋸）',
             modeDirectFixSingle: '審閱 · 直接修復',
             modeDirectFixMulti: '自修 · 交叉複審',
             toastDirectFixOn: '已開啟各自修復並交回交叉複審（不自動提交）',
@@ -3110,6 +3132,11 @@
             fixRowSub: '修復自身問題 · {peers} 複審',
             fixRowQueued: '排隊等待修復自己發現的問題',
             fixRowDone: '已修復自己發現的問題',
+            fixOrigRowTitle: '原對話修復 · {fixer}',
+            fixOrigRowSub: '統一修復中高危問題 · {peers} 回歸複核',
+            fixOrigRowDone: '已完成本輪最小化修復',
+            vHalted: '已熔斷 · 需裁決',
+            vHaltedTip: '中高危未下降（第 {prev} 輪 {pb} → 第 {cur} 輪 {cb}），已停止自動修復，請人工裁決',
             autoClose: '審閱後關閉對話並存檔紀要',
             autoCloseOn: '審閱/修復完成後自動關閉所開對話，並寫入 review-summary.md 與 HISTORY.md',
             autoCloseOff: '保留審閱對話分頁；仍自動儲存 review-summary.md 與 HISTORY.md',
@@ -3151,14 +3178,19 @@
             scopePreviewUncommittedClean: '工作區乾淨（無未提交改動）',
             scopePreviewLastCommit: '最近提交 {range}',
             scopePreviewNonGit: '專案原始碼（非 Git 目錄）',
-            scopePreviewEmpty: '尚無提交或本機改動',
+            scopePreviewEmpty: "目前沒有可審閱的提交",
+            scopePreviewReachable: "{head} 的所有可達提交（{c} 個）",
+            scopeNoAncestor: "本機歷史中找不到與基線的共同祖先。",
+            scopeMissingHistory: "本機缺少父提交。請補齊歷史後再審閱。",
+            scopeReadFailed: "無法讀取審閱範圍。請重新整理後再試。",
+            scopeChanged: "審閱範圍已變更。請查看新預覽後再啟動。",
             toastScope: '審閱範圍已切換：{label}'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
             fast: '高速', fastSub: '軽量・省コスト', balanced: 'バランス', balancedSub: '日常向け', deep: '詳細', deepSub: '徹底レビュー',
             reviewPolicy: 'レビューとルール', singleLoop: '並列・読み取り専用', selected: '選択中',
-            focusPh: '重点メモ（任意・既定は全変更）', focusTip: '現在のブランチの全変更および未コミット差分をレビュー', focusAria: 'レビュー観点',
+            focusPh: "重点メモ（任意、パスやモジュールなど）", focusTip: "選択した範囲で重点的に確認するパスや項目を指定します。", focusAria: 'レビュー観点',
             startReview: 'レビュー開始 ({n})', starting: '起動中…', checkStatus: '状況確認',
             maxRounds: '最大ラウンド数', roundOne: '{n} 回', roundMany: '{n} 回',
             autoPass: '上限到達で自動承認', autoPassOn: '中・高問題がなければ低優先度のみ表示', autoPassOff: '低優先度も修正または確認が必要',
@@ -3206,7 +3238,7 @@
             directFix: '直接修正と再レビュー',
             directFixOff: '厳格な読み取り専用（ファイルは編集しません）',
             directFixSingle: '単独エージェントが直接修正・検証（自動コミットなし）',
-            directFixMulti: '読み取り監査 → 各自の発見を順に自己修正 → 他担当が再レビュー',
+            directFixMulti: '元チャットが中高リスクを最小修正 → 他担当は回帰のみ検証（往復防止）',
             modeDirectFixSingle: '監査 · 直接修正',
             modeDirectFixMulti: '自己修正 · 相互再レビュー',
             toastDirectFixOn: '各自の自己修正と相互再レビューを有効にしました（コミットなし）',
@@ -3218,6 +3250,11 @@
             fixRowSub: '自身の指摘を修正 · 次の再レビュー: {peers}',
             fixRowQueued: '自身の指摘の修正待ち',
             fixRowDone: '自身の指摘を修正済み',
+            fixOrigRowTitle: '元チャット修正 · {fixer}',
+            fixOrigRowSub: '確定した中/高リスクを修正 · 検証: {peers}',
+            fixOrigRowDone: '最小修正を適用済み',
+            vHalted: '停止 · 要判断',
+            vHaltedTip: '中/高リスクが減少せず（R{prev}: {pb} → R{cur}: {cb}）自動修正を停止しました',
             autoClose: '完了後にタブを閉じて要約保存',
             autoCloseOn: 'レビュー/修正完了後に開いたタブを自動クローズし review-summary.md と HISTORY.md を保存',
             autoCloseOff: 'レビュータブを残す（review-summary.md と HISTORY.md は自動保存）',
@@ -3259,14 +3296,19 @@
             scopePreviewUncommittedClean: '作業ツリーはクリーン（未コミット 0 件）',
             scopePreviewLastCommit: '最新コミット {range}',
             scopePreviewNonGit: 'プロジェクトソース（非 Git）',
-            scopePreviewEmpty: 'コミットまたはローカル変更がありません',
+            scopePreviewEmpty: "レビュー対象のコミットがありません",
+            scopePreviewReachable: "{head} から到達できる全 {c} コミット",
+            scopeNoAncestor: "ローカル履歴に基準ブランチとの共通の祖先がありません。",
+            scopeMissingHistory: "親コミットがありません。履歴を取得してからレビューしてください。",
+            scopeReadFailed: "レビュー範囲を取得できません。更新して再試行してください。",
+            scopeChanged: "レビュー範囲が変わりました。最新のプレビューを確認してから開始してください。",
             toastScope: 'レビュー範囲：{label}'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
             fast: '빠름', fastSub: '가볍고 신속함', balanced: '균형', balancedSub: '일상 추천', deep: '정밀', deepSub: '심층 감사',
             reviewPolicy: '리뷰 및 규칙', singleLoop: '병렬 · 읽기 전용', selected: '선택됨',
-            focusPh: '중점 메모 (선택 · 기본은 전체 변경사항)', focusTip: '현재 브랜치의 모든 변경사항과 미커밋 파일 리뷰', focusAria: '리뷰 중점',
+            focusPh: "검토 메모 (선택 사항, 경로 또는 모듈 등)", focusTip: "선택한 범위에서 중점적으로 검토할 경로나 항목을 지정합니다.", focusAria: '리뷰 중점',
             startReview: '리뷰 시작 ({n})', starting: '시작 중…', checkStatus: '상태 확인',
             maxRounds: '최대 라운드', roundOne: '{n}회', roundMany: '{n}회',
             autoPass: '상한 도달 시 자동 통과', autoPassOn: '중/고위험 이슈가 없으면 저위험만 안내', autoPassOff: '저위험 항목도 해결 또는 승인 필요',
@@ -3314,7 +3356,7 @@
             directFix: '직접 수정 및 재리뷰',
             directFixOff: '엄격한 읽기 전용 리뷰 (파일 수정 없음)',
             directFixSingle: '단일 리뷰어가 직접 수정·검증 (자동 커밋 안 함)',
-            directFixMulti: '읽기 전용 리뷰 → 각자 발견한 이슈 순차 자가수정 → 교차 재리뷰',
+            directFixMulti: '원래 대화가 중/고위험만 최소 수정 → 다른 리뷰어는 회귀만 검증(핑퐁 방지)',
             modeDirectFixSingle: '리뷰 · 직접 수정',
             modeDirectFixMulti: '자가수정 · 교차 재리뷰',
             toastDirectFixOn: '각자 수정 및 교차 재리뷰를 켰습니다 (자동 커밋 없음)',
@@ -3326,6 +3368,11 @@
             fixRowSub: '본인 발견 이슈 수정 · 재리뷰: {peers}',
             fixRowQueued: '본인 발견 이슈 수정 대기 중',
             fixRowDone: '본인 발견 이슈 수정 완료',
+            fixOrigRowTitle: '원래 대화 수정 · {fixer}',
+            fixOrigRowSub: '확정된 중/고위험 수정 · 검증: {peers}',
+            fixOrigRowDone: '최소 수정 적용 완료',
+            vHalted: '중단 · 결정 필요',
+            vHaltedTip: '중/고위험이 줄지 않아(R{prev}: {pb} → R{cur}: {cb}) 자동 수정을 중단했습니다',
             autoClose: '완료 후 탭 자동 닫기 및 요약 저장',
             autoCloseOn: '리뷰/수정 완료 시 연 탭을 닫고 review-summary.md 및 HISTORY.md 저장',
             autoCloseOff: '리뷰 탭 유지(review-summary.md 및 HISTORY.md는 계속 저장)',
@@ -3367,14 +3414,19 @@
             scopePreviewUncommittedClean: '작업 트리 깨끗함 (미커밋 0건)',
             scopePreviewLastCommit: '최근 커밋 {range}',
             scopePreviewNonGit: '프로젝트 소스 (비 Git)',
-            scopePreviewEmpty: '커밋 또는 로컬 변경 없음',
+            scopePreviewEmpty: "검토할 커밋이 없습니다",
+            scopePreviewReachable: "{head}에서 도달 가능한 전체 커밋 {c}개",
+            scopeNoAncestor: "로컬 기록에 기준 브랜치와의 공통 조상이 없습니다.",
+            scopeMissingHistory: "부모 커밋이 없습니다. 기록을 더 가져온 후 검토하세요.",
+            scopeReadFailed: "검토 범위를 읽을 수 없습니다. 새로 고침 후 다시 시도하세요.",
+            scopeChanged: "검토 범위가 변경되었습니다. 새 미리보기를 확인한 후 시작하세요.",
             toastScope: '리뷰 범위: {label}'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
             fast: 'Rápido', fastSub: 'Ligero', balanced: 'Equilibrado', balancedSub: 'Uso diario', deep: 'Profundo', deepSub: 'Auditoría total',
             reviewPolicy: 'Revisión y reglas', singleLoop: 'Paralelo · solo lectura', selected: 'Seleccionados',
-            focusPh: 'Notas de enfoque (opcional · todos los cambios)', focusTip: 'Revisa todos los cambios de la rama y archivos sin confirmar', focusAria: 'Enfoque de revisión',
+            focusPh: "Notas opcionales (p. ej., ruta o módulo)", focusTip: "Indica qué revisar con más detalle dentro del alcance seleccionado.", focusAria: 'Enfoque de revisión',
             startReview: 'Iniciar revisión ({n})', starting: 'Iniciando…', checkStatus: 'Ver estado',
             maxRounds: 'Rondas máx.', roundOne: '{n} ronda', roundMany: '{n} rondas',
             autoPass: 'Aprobar al límite', autoPassOn: 'Solo listar notas bajas sin Medium/High', autoPassOff: 'Notas bajas requieren confirmación',
@@ -3422,7 +3474,7 @@
             directFix: 'Corregir y re-revisar',
             directFixOff: 'Auditoría de solo lectura; no edita archivos',
             directFixSingle: 'Un revisor corrige y verifica directo (sin commit)',
-            directFixMulti: 'Solo lectura → cada uno corrige sus hallazgos por turno → pares re-revisan',
+            directFixMulti: 'El chat activo aplica parches mínimos Medio/Alto → pares verifican regresiones',
             modeDirectFixSingle: 'Auditoría · corrección',
             modeDirectFixMulti: 'Corrección · cruzada',
             toastDirectFixOn: 'Corrección directa y revisión cruzada activadas (sin commit)',
@@ -3434,6 +3486,11 @@
             fixRowSub: 'Corrigiendo sus hallazgos · pares: {peers}',
             fixRowQueued: 'En cola para corregir sus hallazgos',
             fixRowDone: 'Hallazgos propios corregidos',
+            fixOrigRowTitle: 'Chat activo · {fixer}',
+            fixOrigRowSub: 'Corrigiendo Medio/Alto · verifica: {peers}',
+            fixOrigRowDone: 'Parche mínimo aplicado',
+            vHalted: 'Pausado · decidir',
+            vHaltedTip: 'Los bloqueantes no bajaron (R{prev}: {pb} → R{cur}: {cb}) — se requiere decisión humana',
             autoClose: 'Cerrar pestañas y guardar resumen',
             autoCloseOn: 'Cerrar pestañas al finalizar y guardar review-summary.md y HISTORY.md',
             autoCloseOff: 'Mantener pestañas abiertas; seguir guardando review-summary.md y HISTORY.md',
@@ -3475,14 +3532,19 @@
             scopePreviewUncommittedClean: 'Árbol limpio (0 cambios)',
             scopePreviewLastCommit: 'Último commit {range}',
             scopePreviewNonGit: 'Código fuente (sin Git)',
-            scopePreviewEmpty: 'Sin commits ni cambios locales',
+            scopePreviewEmpty: "No hay commits que revisar",
+            scopePreviewReachable: "Los {c} commits alcanzables desde {head}",
+            scopeNoAncestor: "El historial local no contiene un ancestro común con la base.",
+            scopeMissingHistory: "Falta el commit padre. Obtén más historial antes de revisar.",
+            scopeReadFailed: "No se pudo leer el alcance. Actualiza para volver a intentarlo.",
+            scopeChanged: "El alcance ha cambiado. Comprueba la vista previa antes de iniciar la revisión.",
             toastScope: 'Alcance: {label}'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
             fast: 'Rapide', fastSub: 'Léger', balanced: 'Équilibré', balancedSub: 'Quotidien', deep: 'Approfondi', deepSub: 'Audit complet',
             reviewPolicy: 'Revue et règles', singleLoop: 'Parallèle · lecture seule', selected: 'Sélectionnés',
-            focusPh: 'Focus (optionnel · tous les changements)', focusTip: 'Examine tous les changements de la branche et fichiers non validés', focusAria: 'Focus de revue',
+            focusPh: "Points à examiner (facultatif, par exemple un chemin)", focusTip: "Précisez les chemins ou les points à examiner dans le périmètre choisi.", focusAria: 'Focus de revue',
             startReview: 'Lancer ({n})', starting: 'Démarrage…', checkStatus: 'Vérifier',
             maxRounds: 'Tours max', roundOne: '{n} tour', roundMany: '{n} tours',
             autoPass: 'Valider à la limite', autoPassOn: 'Afficher les notes mineures sans Medium/High', autoPassOff: 'Notes mineures à valider manuellement',
@@ -3530,7 +3592,7 @@
             directFix: 'Corriger et re-réviser',
             directFixOff: 'Audit strict en lecture seule ; aucune édition',
             directFixSingle: 'Un réviseur corrige et vérifie directement (sans commit)',
-            directFixMulti: 'Audit lecture seule → chacun corrige ses points à tour de rôle → revue croisée',
+            directFixMulti: 'Le chat actif applique des correctifs minimes Moyen/Haut → revue de régression seule',
             modeDirectFixSingle: 'Audit · correction',
             modeDirectFixMulti: 'Correction · croisée',
             toastDirectFixOn: 'Correction directe et revue croisée activées (sans commit)',
@@ -3542,6 +3604,11 @@
             fixRowSub: 'Corrige ses points · pairs : {peers}',
             fixRowQueued: 'En file pour corriger ses points',
             fixRowDone: 'Ses points sont corrigés',
+            fixOrigRowTitle: 'Chat actif · {fixer}',
+            fixOrigRowSub: 'Corrige Moyen/Haut · vérif. : {peers}',
+            fixOrigRowDone: 'Correctif minimal appliqué',
+            vHalted: 'Pause · arbitrage',
+            vHaltedTip: 'Les bloquants n’ont pas diminué (T{prev} : {pb} → T{cur} : {cb}) — décision humaine requise',
             autoClose: 'Fermer les onglets et archiver',
             autoCloseOn: 'Fermer les onglets à la fin et écrire review-summary.md et HISTORY.md',
             autoCloseOff: 'Garder les onglets ouverts ; écrire quand même review-summary.md et HISTORY.md',
@@ -3583,14 +3650,19 @@
             scopePreviewUncommittedClean: 'Arbre propre (0 modification)',
             scopePreviewLastCommit: 'Dernier commit {range}',
             scopePreviewNonGit: 'Code source (hors Git)',
-            scopePreviewEmpty: 'Aucun commit ni changement local',
+            scopePreviewEmpty: "Aucun commit à examiner",
+            scopePreviewReachable: "Les {c} commits accessibles depuis {head}",
+            scopeNoAncestor: "Aucun ancêtre commun avec la base dans l’historique local.",
+            scopeMissingHistory: "Le commit parent manque. Récupérez son historique avant la revue.",
+            scopeReadFailed: "Impossible de lire le périmètre. Actualisez pour réessayer.",
+            scopeChanged: "Le périmètre a changé. Vérifiez le nouvel aperçu avant de lancer la revue.",
             toastScope: 'Portée : {label}'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
             fast: 'Rápido', fastSub: 'Leve', balanced: 'Equilibrado', balancedSub: 'Uso diário', deep: 'Profundo', deepSub: 'Auditoria completa',
             reviewPolicy: 'Revisão e regras', singleLoop: 'Paralelo · somente leitura', selected: 'Selecionados',
-            focusPh: 'Notas de foco (opcional · todas as mudanças)', focusTip: 'Revisa todas as alterações da branch e arquivos não commitados', focusAria: 'Foco da revisão',
+            focusPh: "Notas opcionais (por exemplo, caminho ou módulo)", focusTip: "Indique o que examinar com mais atenção no escopo selecionado.", focusAria: 'Foco da revisão',
             startReview: 'Iniciar ({n})', starting: 'Iniciando…', checkStatus: 'Ver status',
             maxRounds: 'Máx. rodadas', roundOne: '{n} rodada', roundMany: '{n} rodadas',
             autoPass: 'Aprovar no limite', autoPassOn: 'Listar notas baixas sem Medium/High', autoPassOff: 'Notas baixas exigem confirmação',
@@ -3638,7 +3710,7 @@
             directFix: 'Corrigir e re-revisar',
             directFixOff: 'Auditoria somente leitura; nunca edita arquivos',
             directFixSingle: 'Revisor único corrige e verifica direto (sem commit)',
-            directFixMulti: 'Somente leitura → cada um corrige seus achados por vez → pares re-revisam',
+            directFixMulti: 'Chat ativo aplica correções mínimas Médio/Alto → pares verificam só regressões',
             modeDirectFixSingle: 'Auditoria · correção',
             modeDirectFixMulti: 'Correção · cruzada',
             toastDirectFixOn: 'Correção direta e revisão cruzada ativadas (sem commit)',
@@ -3650,6 +3722,11 @@
             fixRowSub: 'Corrigindo seus achados · pares: {peers}',
             fixRowQueued: 'Na fila para corrigir seus achados',
             fixRowDone: 'Achados próprios corrigidos',
+            fixOrigRowTitle: 'Chat ativo · {fixer}',
+            fixOrigRowSub: 'Corrigindo Médio/Alto · verifica: {peers}',
+            fixOrigRowDone: 'Correção mínima aplicada',
+            vHalted: 'Pausado · decidir',
+            vHaltedTip: 'Bloqueios não diminuíram (R{prev}: {pb} → R{cur}: {cb}) — decisão humana necessária',
             autoClose: 'Fechar abas e salvar resumo',
             autoCloseOn: 'Fechar abas ao concluir e gravar review-summary.md e HISTORY.md',
             autoCloseOff: 'Manter abas abertas; continuar salvando review-summary.md e HISTORY.md',
@@ -3691,14 +3768,19 @@
             scopePreviewUncommittedClean: 'Árvore limpa (0 alterações)',
             scopePreviewLastCommit: 'Último commit {range}',
             scopePreviewNonGit: 'Código-fonte (sem Git)',
-            scopePreviewEmpty: 'Sem commits ou alterações locais',
+            scopePreviewEmpty: "Nenhum commit para revisar",
+            scopePreviewReachable: "Todos os {c} commits alcançáveis a partir de {head}",
+            scopeNoAncestor: "O histórico local não contém um ancestral comum com a base.",
+            scopeMissingHistory: "O commit pai está ausente. Obtenha o histórico antes da revisão.",
+            scopeReadFailed: "Não foi possível ler o escopo. Atualize para tentar novamente.",
+            scopeChanged: "O escopo mudou. Confira a nova prévia antes de iniciar a revisão.",
             toastScope: 'Escopo: {label}'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
             fast: 'Быстро', fastSub: 'Лёгкое ревью', balanced: 'Баланс', balancedSub: 'На каждый день', deep: 'Глубоко', deepSub: 'Полный аудит',
             reviewPolicy: 'Ревью и правила', singleLoop: 'Параллельно · только чтение', selected: 'Выбрано',
-            focusPh: 'Фокус проверки (необяз. · все изменения)', focusTip: 'Проверяет все изменения ветки и незакоммиченные файлы', focusAria: 'Фокус ревью',
+            focusPh: "Примечания (необязательно, например путь или модуль)", focusTip: "Укажите, что проверить подробнее в выбранной области.", focusAria: 'Фокус ревью',
             startReview: 'Запустить ({n})', starting: 'Запуск…', checkStatus: 'Статус',
             maxRounds: 'Макс. раундов', roundOne: '{n} раунд', roundMany: '{n} раунд.',
             autoPass: 'Пропуск на лимите', autoPassOn: 'Показать низкие замечания без Medium/High', autoPassOff: 'Низкие замечания тоже требуют решения',
@@ -3746,7 +3828,7 @@
             directFix: 'Исправлять и перепроверять',
             directFixOff: 'Только чтение; файлы проекта не изменяются',
             directFixSingle: 'Один агент сам исправляет и проверяет (без коммита)',
-            directFixMulti: 'Только чтение → каждый по очереди правит свои находки → перекрёстное ревью',
+            directFixMulti: 'Активный чат минимально правит Средн./Высок. → остальные проверяют только регрессии',
             modeDirectFixSingle: 'Аудит · правки',
             modeDirectFixMulti: 'Правки · кросс-ревью',
             toastDirectFixOn: 'Включены прямые правки и перекрёстное ревью (без коммита)',
@@ -3758,6 +3840,11 @@
             fixRowSub: 'Исправляет свои находки · далее: {peers}',
             fixRowQueued: 'В очереди на исправление своих находок',
             fixRowDone: 'Свои находки исправлены',
+            fixOrigRowTitle: 'Активный чат · {fixer}',
+            fixOrigRowSub: 'Правит Средн./Высок. · проверка: {peers}',
+            fixOrigRowDone: 'Минимальный патч применён',
+            vHalted: 'Пауза · решение',
+            vHaltedTip: 'Число блокеров не снизилось (Р{prev}: {pb} → Р{cur}: {cb}) — требуется решение человека',
             autoClose: 'Закрывать вкладки и сохранять сводку',
             autoCloseOn: 'Закрывать вкладки после ревью и сохранять review-summary.md и HISTORY.md',
             autoCloseOff: 'Оставлять вкладки открытыми; сводки review-summary.md и HISTORY.md сохраняются',
@@ -3799,14 +3886,19 @@
             scopePreviewUncommittedClean: 'Рабочее дерево чистое (0 изменений)',
             scopePreviewLastCommit: 'Последний коммит {range}',
             scopePreviewNonGit: 'Исходный код (без Git)',
-            scopePreviewEmpty: 'Пока нет коммитов или локальных правок',
+            scopePreviewEmpty: "Нет коммитов для проверки",
+            scopePreviewReachable: "Все коммиты, доступные из {head} ({c})",
+            scopeNoAncestor: "В локальной истории нет общего предка с базовой веткой.",
+            scopeMissingHistory: "Нет родительского коммита. Загрузите историю перед проверкой.",
+            scopeReadFailed: "Не удалось определить область проверки. Обновите панель и повторите попытку.",
+            scopeChanged: "Область проверки изменилась. Перед запуском проверьте обновлённый диапазон.",
             toastScope: 'Область ревью: {label}'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
             fast: 'Hızlı', fastSub: 'Hafif tarama', balanced: 'Dengeli', balancedSub: 'Günlük kullanım', deep: 'Derin', deepSub: 'Kapsamlı denetim',
             reviewPolicy: 'İnceleme ve Kurallar', singleLoop: 'Paralel · salt okunur', selected: 'Seçili',
-            focusPh: 'Odak notları (isteğe bağlı · tüm değişiklikler)', focusTip: 'Daldaki tüm değişiklikleri ve kaydedilmemiş dosyaları inceler', focusAria: 'İnceleme odağı',
+            focusPh: "İsteğe bağlı not (örneğin yol veya modül)", focusTip: "Seçilen kapsamda öncelikle incelenecek yolları veya konuları belirtin.", focusAria: 'İnceleme odağı',
             startReview: 'Başlat ({n})', starting: 'Başlatılıyor…', checkStatus: 'Durumu Gör',
             maxRounds: 'Maks. tur', roundOne: '{n} tur', roundMany: '{n} tur',
             autoPass: 'Limitte otomatik geç', autoPassOn: 'Medium/High yoksa düşük notları listele', autoPassOff: 'Düşük notlar için de onay gerekir',
@@ -3854,7 +3946,7 @@
             directFix: 'Doğrudan düzelt ve yeniden incele',
             directFixOff: 'Salt okunur denetim; dosyaları asla değiştirmez',
             directFixSingle: 'Tek inceleyici doğrudan düzeltir ve doğrular (commit yok)',
-            directFixMulti: 'Salt okunur → her biri kendi bulgusunu sırayla düzeltir → eşler çapraz inceler',
+            directFixMulti: 'Aktif sohbet Orta/Yüksek bulguları minimal düzeltir → diğerleri yalnız gerileme kontrol eder',
             modeDirectFixSingle: 'Denetim · düzeltme',
             modeDirectFixMulti: 'Düzeltme · çapraz',
             toastDirectFixOn: 'Doğrudan düzeltme ve çapraz inceleme açıldı (commit yok)',
@@ -3866,6 +3958,11 @@
             fixRowSub: 'Kendi bulgularını düzeltiyor · eşler: {peers}',
             fixRowQueued: 'Kendi bulgularını düzeltmek için sırada',
             fixRowDone: 'Kendi bulguları düzeltildi',
+            fixOrigRowTitle: 'Aktif sohbet · {fixer}',
+            fixOrigRowSub: 'Orta/Yüksek düzeltiliyor · doğrulama: {peers}',
+            fixOrigRowDone: 'Minimal düzeltme uygulandı',
+            vHalted: 'Duraklatıldı · karar',
+            vHaltedTip: 'Engelleyici bulgular azalmadı (T{prev}: {pb} → T{cur}: {cb}) — insan kararı gerekli',
             autoClose: 'Sekmeleri kapat ve özeti kaydet',
             autoCloseOn: 'Bitince inceleme sekmelerini kapat; review-summary.md ve HISTORY.md yaz',
             autoCloseOff: 'İnceleme sekmelerini açık tut; review-summary.md ve HISTORY.md yine kaydedilir',
@@ -3907,14 +4004,19 @@
             scopePreviewUncommittedClean: 'Çalışma ağacı temiz (0 değişiklik)',
             scopePreviewLastCommit: 'Son commit {range}',
             scopePreviewNonGit: 'Proje kaynak kodu (Git dışı)',
-            scopePreviewEmpty: 'Henüz commit veya yerel değişiklik yok',
+            scopePreviewEmpty: "İncelenecek commit yok",
+            scopePreviewReachable: "{head} üzerinden erişilebilen {c} commitin tümü",
+            scopeNoAncestor: "Yerel geçmişte temel dal ile ortak ata yok.",
+            scopeMissingHistory: "Üst commit eksik. İnceleme için geçmişi indirin.",
+            scopeReadFailed: "İnceleme kapsamı okunamadı. Yenileyip tekrar deneyin.",
+            scopeChanged: "İnceleme kapsamı değişti. Başlatmadan önce güncel önizlemeyi kontrol edin.",
             toastScope: 'İnceleme kapsamı: {label}'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
             fast: 'Schnell', fastSub: 'Leicht & zügig', balanced: 'Ausgewogen', balancedSub: 'Alltagstauglich', deep: 'Gründlich', deepSub: 'Tiefe Prüfung',
             reviewPolicy: 'Review & Regeln', singleLoop: 'Parallel · schreibgeschützt', selected: 'Gewählt',
-            focusPh: 'Fokus-Hinweise (optional · alle Änderungen)', focusTip: 'Prüft alle Branch-Änderungen & uncommittete Dateien', focusAria: 'Review-Fokus',
+            focusPh: "Optionale Hinweise (z. B. Pfad oder Modul)", focusTip: "Gib an, was im gewählten Umfang genauer geprüft werden soll.", focusAria: 'Review-Fokus',
             startReview: 'Review starten ({n})', starting: 'Wird gestartet…', checkStatus: 'Status prüfen',
             maxRounds: 'Max. Runden', roundOne: '{n} Runde', roundMany: '{n} Runden',
             autoPass: 'Am Limit freigeben', autoPassOn: 'Ohne Medium/High nur Low-Hinweise zeigen', autoPassOff: 'Low-Hinweise erfordern ebenfalls Freigabe',
@@ -3962,7 +4064,7 @@
             directFix: 'Direkt beheben & erneut prüfen',
             directFixOff: 'Nur-Lese-Prüfung; verändert keine Projektdateien',
             directFixSingle: 'Einzelner Prüfer behebt & verifiziert direkt (kein Commit)',
-            directFixMulti: 'Nur-Lese-Audit → jeder behebt eigene Funde der Reihe nach → Peers prüfen erneut',
+            directFixMulti: 'Aktiver Chat behebt Mittel/Hoch minimal → andere prüfen nur Regressionen (Anti-Ping-Pong)',
             modeDirectFixSingle: 'Prüfung · Direktfix',
             modeDirectFixMulti: 'Fix · Gegenprüfung',
             toastDirectFixOn: 'Direkte Korrektur & Gegenprüfung aktiviert (kein Commit)',
@@ -3974,6 +4076,11 @@
             fixRowSub: 'Behebt eigene Funde · Peers: {peers}',
             fixRowQueued: 'In Warteschlange für eigene Funde',
             fixRowDone: 'Eigene Funde behoben',
+            fixOrigRowTitle: 'Aktiver Chat · {fixer}',
+            fixOrigRowSub: 'Behebt Mittel/Hoch · Prüfung: {peers}',
+            fixOrigRowDone: 'Minimaler Fix angewendet',
+            vHalted: 'Pausiert · entscheiden',
+            vHaltedTip: 'Blocker sind nicht gesunken (R{prev}: {pb} → R{cur}: {cb}) — menschliche Entscheidung nötig',
             autoClose: 'Tabs schließen & Zusammenfassung speichern',
             autoCloseOn: 'Review-Tabs nach Abschluss schließen; review-summary.md & HISTORY.md schreiben',
             autoCloseOff: 'Review-Tabs offen lassen; review-summary.md & HISTORY.md dennoch speichern',
@@ -4015,7 +4122,12 @@
             scopePreviewUncommittedClean: 'Arbeitsbaum sauber (0 Änderungen)',
             scopePreviewLastCommit: 'Letzter Commit {range}',
             scopePreviewNonGit: 'Quellcode (kein Git)',
-            scopePreviewEmpty: 'Noch keine Commits oder Änderungen',
+            scopePreviewEmpty: "Keine Commits zur Prüfung",
+            scopePreviewReachable: "Alle {c} von {head} erreichbaren Commits",
+            scopeNoAncestor: "Im lokalen Verlauf fehlt ein gemeinsamer Vorfahr mit der Basis.",
+            scopeMissingHistory: "Der übergeordnete Commit fehlt. Lade vor der Prüfung mehr Verlauf.",
+            scopeReadFailed: "Prüfumfang konnte nicht gelesen werden. Aktualisiere die Ansicht und versuche es erneut.",
+            scopeChanged: "Der Prüfumfang hat sich geändert. Prüfe vor dem Start die neue Vorschau.",
             toastScope: 'Prüfumfang: {label}'
           }
         }
@@ -4207,6 +4319,7 @@
           reportViewer: null,
           reviewFocus: '',
           scopePreview: null,
+          scopeError: '',
           lastLaunch: null
         }
 
@@ -5006,10 +5119,15 @@
             return { text: T('scopePreviewUncommitted', { u: u }), warn: false }
           }
           if (eff === 'branch') {
-            var base = preview.baseline || 'main'
+            var base = preview.baseline
             var head = preview.branch || preview.headShort || 'HEAD'
             var c = Number(preview.commitCount || 0)
             var dirty = Number(preview.uncommittedCount || 0)
+            if (!base) {
+              var text = T('scopePreviewReachable', { head: head, c: c })
+              if (dirty > 0) text += ' · ' + T('scopePreviewUncommitted', { u: dirty })
+              return { text: text, warn: false }
+            }
             if (c <= 0 && dirty <= 0) {
               return { text: T('scopePreviewBranchClean', { base: base, head: head }), warn: true }
             }
@@ -5030,13 +5148,19 @@
             .request('cr.getScopePreview', payload)
             .then(function (preview) {
               if (ticket !== scopePreviewTicket) return null
+              if (state.snapshot && preview && preview.requestedMode !== getReviewScope(state.snapshot.config)) return null
+              state.scopeError = ''
               state.scopePreview = preview && typeof preview === 'object' ? preview : null
               if (!drag && state.snapshot) render()
               return state.scopePreview
             })
-            .catch(function () {
+            .catch(function (err) {
               if (ticket !== scopePreviewTicket) return null
               state.scopePreview = null
+              var message = String(err && err.message || err)
+              state.scopeError = T(/no common ancestor/.test(message) ? 'scopeNoAncestor' :
+                /parent of the latest commit is unavailable/.test(message) ? 'scopeMissingHistory' : 'scopeReadFailed')
+              if (!drag && state.snapshot) render()
               return null
             })
         }
@@ -5140,6 +5264,7 @@
           var isFixing = Boolean(fix && !lr.stopRequestedAt && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
           var verdictLabel = ''
           var verdictClass = ''
+          var verdictTip = ''
           var barClass = ''
           var needsNextRound = false
 
@@ -5180,6 +5305,20 @@
             verdictClass = 'is-blocked'
             barClass = 'is-blocked'
             needsNextRound = true
+          } else if (lr.convergenceHalted) {
+            verdictLabel = T('vHalted')
+            verdictClass = 'is-warn'
+            barClass = 'is-warn'
+            verdictTip = T('vHaltedTip', {
+              prev: lr.convergenceHalted.previousRound,
+              pb: lr.convergenceHalted.previousBlocking,
+              cur: round,
+              cb: lr.convergenceHalted.currentBlocking
+            })
+            if (Array.isArray(lr.convergenceHalted.files) && lr.convergenceHalted.files.length > 0) {
+              verdictTip += ' · ' + lr.convergenceHalted.files.slice(0, 3).join(', ')
+            }
+            needsNextRound = false
           } else if (anyBlockedVerdict || blocking > 0) {
             verdictLabel = T('vBlocked')
             verdictClass = 'is-blocked'
@@ -5221,6 +5360,7 @@
             totalIssues: totalIssues,
             parsedCount: parsedCount,
             verdictLabel: verdictLabel,
+            verdictTip: verdictTip,
             verdictClass: verdictClass,
             barClass: barClass,
             needsNextRound: needsNextRound
@@ -5405,13 +5545,14 @@
                     : step.phase === 'fixed'
                       ? ' is-pass'
                       : ''
+                var isOrigSessionFix = fx.owner === 'originalSession'
                 var fxSubText =
                   step.phase === 'queued'
                     ? T('fixRowQueued')
                     : step.phase === 'fixed'
-                      ? T('fixRowDone')
+                      ? T(isOrigSessionFix ? 'fixOrigRowDone' : 'fixRowDone')
                       : fxPeers
-                        ? T('fixRowSub', { peers: fxPeers })
+                        ? T(isOrigSessionFix ? 'fixOrigRowSub' : 'fixRowSub', { peers: fxPeers })
                         : ''
                 var fxStatusHtml = ''
                 if (step.phase === 'fixing') {
@@ -5449,7 +5590,7 @@
                 var fxIdInnerHtml =
                   '<span class="' + fxIconCls + '" aria-hidden="true">' + fxIcon.html + '</span>' +
                   '<div class="run-agent-meta">' +
-                  '<span class="run-agent-name">' + esc(T('fixRowTitle', { fixer: fxFixerName })) + '</span>' +
+                  '<span class="run-agent-name">' + esc(T(isOrigSessionFix ? 'fixOrigRowTitle' : 'fixRowTitle', { fixer: fxFixerName })) + '</span>' +
                   (fxSubText ? '<span class="run-agent-model" title="' + esc(fxSubText) + '">' + esc(fxSubText) + '</span>' : '') +
                   '</div>'
                 var fxIdHtml =
@@ -5606,7 +5747,9 @@
             crossBadgeHtml +
             '<span class="run-verdict-badge ' +
             ov.verdictClass +
-            '">' +
+            '"' +
+            (ov.verdictTip ? ' title="' + esc(ov.verdictTip) + '"' : '') +
+            '>' +
             esc(ov.verdictLabel) +
             '</span>' +
             '</div>' +
@@ -5669,7 +5812,10 @@
               : runOverview && runOverview.needsNextRound
                 ? T('startRound', { r: runOverview.round + 1, n: reviewers.length })
                 : T('startReview', { n: reviewers.length })
-          var launchDisabled = state.launching || state.stopping || pendingWrites || restoringRun || (reviewers.length === 0 && !requestUncertain)
+          var preview = state.scopePreview
+          var scopeReady = preview && preview.scopeToken && preview.requestedMode === getReviewScope(snap.config) &&
+            !(preview.requestedMode === 'last-commit' && preview.effectiveMode === 'empty')
+          var launchDisabled = state.launching || state.stopping || pendingWrites || restoringRun || (!requestUncertain && (reviewers.length === 0 || !scopeReady))
           var stopBtnHtml =
             requestUncertain && state.lastLaunch
               ? '<button type="button" class="launch-stop-btn" data-action="stop-review"' +
@@ -5708,6 +5854,8 @@
               (active ? ' is-active' : '') +
               '" role="radio" aria-checked="' +
               (active ? 'true' : 'false') +
+              '" tabindex="' +
+              (active ? '0' : '-1') +
               '" data-action="set-review-scope" data-scope="' +
               esc(mode) +
               '" title="' +
@@ -5717,7 +5865,8 @@
               '</button>'
             )
           }).join('')
-          var formattedScope = formatScopePreview(state.scopePreview)
+          var formattedScope = state.scopeError ? { text: state.scopeError, warn: true } :
+            (preview && preview.requestedMode === activeScope ? formatScopePreview(preview) : null)
           var scopePreviewHtml = formattedScope
             ? '<div class="scope-preview' +
               (formattedScope.warn ? ' is-warn' : '') +
@@ -6026,9 +6175,29 @@
             while (anchor.nextSibling) anchor.nextSibling.remove()
             anchor.before.apply(anchor, source.slice(0, index))
             anchor.after.apply(anchor, source.slice(index + 1))
-            if (anchor.id !== 'cr-focus-input') updateAroundInput(anchor, source[index])
+            if (anchor.id === 'cr-focus-input') {
+              // 切换语言时保留输入值、光标及输入法组词。
+              var field = source[index]
+              anchor.placeholder = field.placeholder
+              anchor.title = field.title
+              anchor.setAttribute('aria-label', field.getAttribute('aria-label'))
+            } else {
+              updateAroundInput(anchor, source[index])
+            }
           }
+          var activeScopeFocus =
+            document.activeElement &&
+            document.activeElement.getAttribute &&
+            document.activeElement.getAttribute('data-action') === 'set-review-scope'
+              ? document.activeElement.getAttribute('data-scope')
+              : null
           updateAroundInput(appEl, nextPage)
+          if (activeScopeFocus) {
+            var restoredRadio =
+              appEl.querySelector('[data-action="set-review-scope"][data-scope="' + activeScopeFocus + '"]') ||
+              appEl.querySelector('[data-action="set-review-scope"].is-active')
+            if (restoredRadio) restoredRadio.focus()
+          }
           if (scrollY > 0) {
             window.scrollTo(0, scrollY)
           }
@@ -6585,7 +6754,10 @@
 
         document.addEventListener('visibilitychange', function () {
           syncProgressTimers()
-          if (document.visibilityState === 'visible') pollLatestRun()
+          if (document.visibilityState === 'visible') {
+            pollLatestRun()
+            if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
+          }
         })
 
         function prefersReducedMotion() {
@@ -6907,7 +7079,50 @@
             .then(function () { showToast(message, false) })
             .catch(function (err) { showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true) })
         }
+        function selectReviewScope(snap, nextScope, focusRadio) {
+          if (!snap || REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
+          var focusTarget = function (scopeVal) {
+            if (!focusRadio) return
+            var pill = appEl.querySelector('[data-action="set-review-scope"][data-scope="' + scopeVal + '"]')
+            if (pill) pill.focus()
+          }
+          if (getReviewScope(snap.config) === nextScope) {
+            focusTarget(nextScope)
+            refreshScopePreview(nextScope)
+            return
+          }
+          focusTarget(nextScope)
+          changeConfig('cr.setReviewPolicy', { reviewScope: nextScope })
+            .then(function (next) {
+              applySnapshot(next, T('toastScope', { label: getReviewScopeLabel(nextScope) }))
+              focusTarget(getReviewScope(state.snapshot.config))
+              refreshScopePreview(getReviewScope(state.snapshot.config))
+            })
+            .catch(function (err) {
+              showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+            })
+        }
         appEl.addEventListener('keydown', function (ev) {
+          var scopePill = ev.target.closest('[data-action="set-review-scope"]')
+          if (scopePill && /^(?:Arrow(?:Up|Down|Left|Right)|Home|End)$/.test(ev.key)) {
+            if (!state.snapshot || pendingWrites) return
+            ev.preventDefault()
+            var curScope = scopePill.getAttribute('data-scope') || getReviewScope(state.snapshot.config)
+            var curIdx = REVIEW_SCOPE_OPTIONS.indexOf(curScope)
+            if (curIdx < 0) curIdx = 0
+            var nextIdx = curIdx
+            if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') {
+              nextIdx = (curIdx + 1) % REVIEW_SCOPE_OPTIONS.length
+            } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') {
+              nextIdx = (curIdx - 1 + REVIEW_SCOPE_OPTIONS.length) % REVIEW_SCOPE_OPTIONS.length
+            } else if (ev.key === 'Home') {
+              nextIdx = 0
+            } else if (ev.key === 'End') {
+              nextIdx = REVIEW_SCOPE_OPTIONS.length - 1
+            }
+            selectReviewScope(state.snapshot, REVIEW_SCOPE_OPTIONS[nextIdx], true)
+            return
+          }
           var grip = ev.target.closest('.drag-grip')
           if (!grip || !/^Arrow(Up|Down|Left|Right)$/.test(ev.key)) return
           ev.preventDefault()
@@ -7102,9 +7317,30 @@
           } else {
             state.findingsExpanded = false
           }
+          var prevUncertain = requestUncertain
+          var prevPatchSig =
+            state.lastLaunch && state.lastLaunch.fixHandoff
+              ? JSON.stringify(
+                  (state.lastLaunch.fixHandoff.queue || []).map(function (s) {
+                    return [s.agent, s.phase, s.patchPath || '', s.revertedAt || 0]
+                  })
+                )
+              : ''
           state.lastLaunch = run
           var fixingActive = Boolean(run.fixHandoff && !run.stopRequestedAt && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
           requestUncertain = fixingActive || run.launched.some(function (x) { return x.stage === 'sessionRequired' || x.status === 'unknown' || x.status === 'pending' || x.status === 'accepted' && x.stage !== 'reportReady' })
+          var nextPatchSig =
+            run.fixHandoff
+              ? JSON.stringify(
+                  (run.fixHandoff.queue || []).map(function (s) {
+                    return [s.agent, s.phase, s.patchPath || '', s.revertedAt || 0]
+                  })
+                )
+              : ''
+          // 评审运行收敛或自修补丁落地后自动刷新审阅范围预览，保持 scopeToken 与工作区同步。
+          if (!state.launching && state.snapshot && ((prevUncertain && !requestUncertain) || (nextPatchSig && nextPatchSig !== prevPatchSig))) {
+            refreshScopePreview(getReviewScope(state.snapshot.config))
+          }
           if (!drag) render()
         }
         async function submitOrCheck(snap) {
@@ -7120,13 +7356,19 @@
             }
             render()
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
-              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: snap.revision, focus: state.reviewFocus.trim(), scope: getReviewScope(snap.config) })
+              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: snap.revision, focus: state.reviewFocus.trim(), scope: getReviewScope(snap.config), expectedScopeToken: state.scopePreview.scopeToken })
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
             }
             if (result) { requestId = result.clientRequestId; receiveRun(result, true) }
             else { requestUncertain = false; reuseRequestId = true; showToast(T('toastNoStatusRetry'), true) }
           } catch (err) {
+            if (!queryOnly && /REVIEW_SCOPE_CHANGED/.test(String(err && err.message || err))) {
+              requestUncertain = false
+              await refreshScopePreview(getReviewScope(snap.config))
+              showToast(T('scopeChanged'), true)
+              return
+            }
             requestUncertain = true
             try {
               var prior = await window.orca.plugin.request('cr.getRunStatus', { clientRequestId: requestId })
@@ -7134,6 +7376,7 @@
               else if (!queryOnly && err && err.code === 'action_failed') {
                 requestUncertain = false
                 applySnapshot(await window.orca.plugin.request('cr.getState'))
+                await refreshScopePreview(getReviewScope(state.snapshot.config))
               }
             } catch (_) {}
             showToast((err && err.message) || T('toastStatusUnconfirmed'), true)
@@ -7375,20 +7618,7 @@
           }
 
           if (action === 'set-review-scope') {
-            var nextScope = target.getAttribute('data-scope')
-            if (REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
-            if (getReviewScope(snap.config) === nextScope) {
-              refreshScopePreview(nextScope)
-              return
-            }
-            changeConfig('cr.setReviewPolicy', { reviewScope: nextScope })
-              .then(function (next) {
-                applySnapshot(next, T('toastScope', { label: getReviewScopeLabel(nextScope) }))
-                refreshScopePreview(nextScope)
-              })
-              .catch(function (err) {
-                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
-              })
+            selectReviewScope(snap, target.getAttribute('data-scope'), false)
             return
           }
 
@@ -7472,6 +7702,7 @@
               .then(function (res) {
                 if (res && res.run) receiveRun(res.run, true)
                 if (res && res.reverted) {
+                  if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
                   showToast(T('toastPatchReverted', { name: AGENT_LABELS[revertAgent] || revertAgent }), false)
                 } else {
                   showToast(T('toastPatchRevertFailed', { err: (res && res.error) || T('unknownError') }), true)
@@ -7705,6 +7936,8 @@
             var ticket = ++lookup
             runEpoch++
             restoringRun = true
+            state.scopePreview = null
+            state.scopeError = ''
             refreshScopePreview(state.snapshot ? getReviewScope(state.snapshot.config) : undefined)
             return window.orca.plugin.request('cr.getLatestRun').then(function (last) {
               if (ticket !== lookup || state.launching) return
@@ -7729,7 +7962,7 @@
             var prevScope = state.snapshot ? getReviewScope(state.snapshot.config) : null
             var nextScope = next && next.config ? getReviewScope(next.config) : null
             applySnapshot(next)
-            if (nextScope && nextScope !== prevScope) refreshScopePreview(nextScope)
+            if (nextScope && nextScope !== prevScope && next === state.snapshot) refreshScopePreview(nextScope)
           })
 
           window.orca.plugin.on('cr.pingVisibility', function (payload) {

@@ -45,6 +45,7 @@ test('panel/index.html enforces design-engineering craft, motion, and accessibil
   assert.ok(css.includes('prefers-reduced-transparency: reduce'), 'must handle prefers-reduced-transparency')
   assert.ok(css.includes('@media (hover: hover) and (pointer: fine)'), 'hover styles must be pointer-gated')
   assert.ok(css.includes('--orca-background'), 'must bind to native Orca theme tokens')
+  assert.ok(css.includes('--status-warn:'), 'must define --status-warn token for scope warning states')
   assert.ok(css.includes('html.light'), 'must tune both dark and light Orca themes')
   assert.ok(css.includes('tabular-nums'), 'must use tabular-nums for counts and specs')
 })
@@ -150,9 +151,11 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         if (method === 'cr.getState') return Promise.resolve(copy(fixture));
         if (method === 'cr.getScopePreview') {
           const reqScope = (input && input.scope) || (fixture.config.reviewPolicy && fixture.config.reviewPolicy.reviewScope) || 'auto';
-          if (reqScope === 'uncommitted') return Promise.resolve({ requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 3, summary: 'uncommitted (3 paths)' });
-          if (reqScope === 'last-commit') return Promise.resolve({ requestedMode: 'last-commit', effectiveMode: 'last-commit', isGit: true, headShort: 'fd12c7f', range: '9a12b0c..fd12c7f', uncommittedCount: 0, commitCount: 1, summary: 'last-commit 9a12b0c..fd12c7f' });
-          return Promise.resolve({ requestedMode: reqScope, effectiveMode: 'branch', isGit: true, branch: 'feat/demo', baseline: 'origin/main', headShort: 'fd12c7f', range: 'abc1234..fd12c7f', uncommittedCount: 1, commitCount: 2, summary: 'origin/main..feat/demo (2 commits) · +1 uncommitted' });
+          if (window.noBase && reqScope === 'branch') return Promise.resolve({ scopeToken: 'trunk', requestedMode: reqScope, effectiveMode: 'branch', branch: 'trunk', commitCount: 4, uncommittedCount: 0 });
+          if (window.cleanUncommitted && reqScope === 'uncommitted') return Promise.resolve({ scopeToken: 'scope-clean', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 0, summary: 'uncommitted (clean)' });
+          if (reqScope === 'uncommitted') return Promise.resolve({ scopeToken: 'scope-dirty', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: window.dirtyCount || 3, summary: 'uncommitted (3 paths)' });
+          if (reqScope === 'last-commit') return Promise.resolve({ scopeToken: window.changedRange || 'scope-commit', requestedMode: 'last-commit', effectiveMode: 'last-commit', isGit: true, headShort: 'fd12c7f', range: window.changedRange || '9a12b0c..fd12c7f', uncommittedCount: 0, commitCount: 1, summary: 'last-commit 9a12b0c..fd12c7f' });
+          return Promise.resolve({ scopeToken: 'scope-auto', requestedMode: reqScope, effectiveMode: 'branch', isGit: true, branch: 'feat/demo', baseline: 'origin/main', headShort: 'fd12c7f', range: 'abc1234..fd12c7f', uncommittedCount: 1, commitCount: 2, summary: 'origin/main..feat/demo (2 commits) · +1 uncommitted' });
         }
         if (method === 'cr.getLatestRun') return Promise.resolve(window.nextLatestRun ? copy(window.nextLatestRun) : null);
         if (method === 'cr.getRunStatus') return Promise.resolve(null);
@@ -345,6 +348,51 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.config.reviewPolicy.reviewScope='last-commit';fixture.revision=17;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         check(q('[data-action="set-review-scope"][data-scope="last-commit"]').classList.contains('is-active'),'最近提交范围激活态');
         check(q('.scope-preview').textContent.includes('9a12b0c..fd12c7f'),'预览实时更新为最近提交 range');
+        act('run-review').click();await tick();
+        check(latest('cr.runReview').input.expectedScopeToken==='scope-commit','启动携带当前显示范围的标识');
+        window.changedRange='fd12c7f..cc12345';
+        const submissions=calls.filter(c=>c.method==='cr.runReview').length;
+        pending['cr.runReview'].no({code:'action_failed',message:'REVIEW_SCOPE_CHANGED'});await tick();
+        check(q('.scope-preview').textContent.includes(window.changedRange),'过期范围先更新预览');
+        check(calls.filter(c=>c.method==='cr.runReview').length===submissions,'范围变化后不会自动再次启动');
+        window.noBase=true;
+        q('[data-action="set-review-scope"][data-scope="branch"]').click();await tick();
+        fixture.config.reviewPolicy.reviewScope='branch';fixture.revision=18;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
+        check(q('.scope-preview').textContent.includes('4 commits reachable from trunk') && !q('.scope-preview').textContent.includes('main..'),'无基线预览显示可达提交');
+        // 核验 radiogroup 方向键切换、roving tabindex、--status-warn 警告色与运行收敛自动刷新预览
+        const normalPreviewColor = getComputedStyle(q('.scope-preview-text')).color;
+        const branchPill = q('[data-action="set-review-scope"][data-scope="branch"]');
+        check(branchPill.tabIndex === 0 && q('[data-action="set-review-scope"][data-scope="auto"]').tabIndex === -1, '单选组仅激活项 tabIndex 为 0');
+        window.cleanUncommitted = true;
+        branchPill.focus();
+        branchPill.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+        await tick();
+        check(latest('cr.setReviewPolicy').input.reviewScope === 'uncommitted', 'ArrowLeft 切换到上一审阅范围');
+        fixture.config.reviewPolicy.reviewScope = 'uncommitted';
+        fixture.revision = 19;
+        pending['cr.setReviewPolicy'].ok(copy(fixture));
+        await tick();
+        const uncommittedPill = q('[data-action="set-review-scope"][data-scope="uncommitted"]');
+        check(document.activeElement === uncommittedPill && uncommittedPill.tabIndex === 0, '方向键切换后焦点与 tabIndex 保留在新单选项');
+        check(q('.scope-preview').classList.contains('is-warn') && getComputedStyle(q('.scope-preview-text')).color !== normalPreviewColor, '--status-warn 警告色真实生效');
+        window.cleanUncommitted = false;
+        window.dirtyCount = 5;
+        const activeReqId = latest('cr.runReview').input.clientRequestId;
+        const previewCallsBeforeSettle = calls.filter(c => c.method === 'cr.getScopePreview').length;
+        events['cr.runChanged']({ ...run, clientRequestId: activeReqId, runId: 'run-settle-1', revision: 1, launched: [{ ...run.launched[0], status: 'accepted', stage: 'promptDelivered' }] });
+        await tick();
+        events['cr.runChanged']({ ...run, clientRequestId: activeReqId, runId: 'run-settle-1', revision: 2, reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        await tick();
+        check(calls.filter(c => c.method === 'cr.getScopePreview').length > previewCallsBeforeSettle && q('.scope-preview').textContent.includes('5 paths'), '运行收敛后自动刷新范围预览');
+        act('clear-run').click();
+        await tick();
+        const selectedScopeHints = {'zh-Hant':'所選範圍',ja:'選択した範囲',ko:'선택한 범위',es:'alcance seleccionado',fr:'périmètre choisi',pt:'escopo selecionado',ru:'выбранной области',tr:'Seçilen kapsamda',de:'gewählten Umfang'};
+        let localeRevision=19;
+        for (const [lang,hint] of Object.entries(selectedScopeHints)) {
+          fixture.uiLocale=lang;broadcast(++localeRevision);await tick();
+          check(q('#cr-focus-input').title.includes(hint),'重点提示适用已选范围 '+lang);
+        }
+        fixture.uiLocale='en';broadcast(++localeRevision);await tick();
         // Footer badge & report buttons never overflow or clip at 330px width
         const footRun = { ...run, runId: '20261202T134420145Z-very-long-id', reportDir: '/Users/dev/.orca/cr-reports/very-long-project-name-782849272ee3a942/20261202T134420145Z-very-long-id', summaryDocPath: '/Users/dev/.orca/cr-reports/very-long-project-name-782849272ee3a942/20261202T134420145Z-very-long-id/review-summary.md', coordinator: { strategy: 'focused-chat', reusedExisting: true, agent: 'antigravity', handle: 'orca_session_id:chat-1', launchSurface: 'chat', specPath: '/tmp/c.md' } };
         window.nextLatestRun = footRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
@@ -355,6 +403,15 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(metaEl.textContent.includes('Active chat'), '复用原对话时显示 Active chat');
         check(actionsEl.getBoundingClientRect().right <= footEl.getBoundingClientRect().right + 1, '330px 下底栏按钮不溢出截断');
         check(metaEl.getBoundingClientRect().right <= actionsEl.getBoundingClientRect().left + 1, '330px 下复用标签不与按钮重叠');
+        // Convergence circuit breaker renders warning verdict badge with tooltip in EN & ZH without overflow
+        const haltedRun = { ...footRun, runId: 'run-halted-r2', clientRequestId: 'run-halted-r2-client', round: 2, maxRounds: 4, reportsComplete: true, launched: [{ ...run.launched[0], stage: 'reportReady', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 0, info: 0, blocking: 2, total: 2 } }, run.launched[1]], convergenceHalted: { reason: 'oscillation', previousRound: 1, previousBlocking: 2, currentBlocking: 2, files: ['src/a.ts'] } };
+        window.nextLatestRun = haltedRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
+        const haltBadgeEn = q('.run-verdict-badge.is-warn');
+        check(Boolean(haltBadgeEn) && haltBadgeEn.textContent === 'Paused · decide' && haltBadgeEn.title.includes('2') && haltBadgeEn.title.includes('src/a.ts'), '英文界面展示震荡熔断徽章与提示');
+        fixture.uiLocale = 'zh'; broadcast(++localeRevision); await tick();
+        const haltBadgeZh = q('.run-verdict-badge.is-warn');
+        check(Boolean(haltBadgeZh) && haltBadgeZh.textContent === '已熔断 · 需裁决' && haltBadgeZh.title.includes('src/a.ts'), '中文界面展示震荡熔断徽章与提示');
+        fixture.uiLocale = 'en'; broadcast(++localeRevision); await tick();
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));
