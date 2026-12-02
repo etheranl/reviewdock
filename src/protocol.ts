@@ -179,6 +179,9 @@ export type CrReviewAgentLaunchResult = {
   sessionClosedAt?: number
   sessionCloseStatus?: SessionCloseStatus
   sessionCloseError?: string
+  sessionCloseDeferredAt?: number
+  sessionCloseLastAttemptAt?: number
+  sessionCloseAttempts?: number
 }
 export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'completed' | 'failed' | 'stopped'
 export type FixStepPhase = 'queued' | 'fixing' | 'fixed' | 'failed' | 'stopped'
@@ -206,6 +209,9 @@ export type CrFixStep = {
   sessionClosedAt?: number
   sessionCloseStatus?: SessionCloseStatus
   sessionCloseError?: string
+  sessionCloseDeferredAt?: number
+  sessionCloseLastAttemptAt?: number
+  sessionCloseAttempts?: number
 }
 
 export type CrFixHandoffState = {
@@ -294,6 +300,25 @@ export type CrStopReviewResult = {
   failed: { agent: AgentId; reason: string }[]
 }
 
+export type CrFocusRunSessionResult = {
+  ok: boolean
+  focused: boolean
+  surface?: 'terminal' | 'chat' | 'workspace' | 'none'
+  workspaceSwitched?: boolean
+  workspaceId?: string
+  terminalId?: string
+  sessionHandle?: string
+  sessionTitle?: string
+  targetRole?: 'coordinator' | 'reviewer' | 'fixer'
+  targetAgent?: AgentId
+  round?: number
+  maxRounds?: number
+  completedCount?: number
+  totalCount?: number
+  hasReport?: boolean
+  reason?: string
+}
+
 export type CatalogModel = {
   id: string
   label: string
@@ -366,6 +391,7 @@ export type CrStateSnapshot = {
   config: CrConfig
   catalog: CrCatalog
   configPath: string
+  pluginVersion: string
   revision: number
   uiLocale: SupportedUiLocale
   launchCapabilities: Record<AgentId, LaunchCapability>
@@ -384,6 +410,7 @@ declare module 'orca' {
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
+    'cr.focusRunSession': { input?: { clientRequestId?: string }; output: CrFocusRunSessionResult }
     'cr.applyPreset': { input: { expectedRevision?: number; preset: string }; output: CrStateSnapshot }
     'cr.setAgentModel': {
       input: {

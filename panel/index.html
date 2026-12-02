@@ -167,6 +167,26 @@
         line-height: 1.2;
         letter-spacing: -0.025em;
         white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .app-version {
+        display: inline-block;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.2;
+        letter-spacing: 0.005em;
+        color: var(--muted-fg);
+        font-variant-numeric: tabular-nums;
+        margin-top: 2px;
+      }
+
+      .app-version[hidden] {
+        display: none;
       }
 
       .brand-mark {
@@ -816,6 +836,24 @@
         border-radius: 10px;
         background: var(--surface-track);
         border: 1px solid var(--hairline-subtle);
+        min-width: 0;
+        transition:
+          border-color 220ms var(--ease-out),
+          box-shadow 220ms var(--ease-out);
+      }
+
+      .run-progress.is-spotlight {
+        border-color: var(--accent-border);
+        box-shadow: 0 0 0 2px var(--accent-soft);
+      }
+
+      .run-session-note {
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         min-width: 0;
       }
 
@@ -2407,6 +2445,7 @@
         .reset-reviewers-btn,
         .run-head-btn,
         .run-copy-path-btn,
+        .run-progress,
         .run-bar-fill,
         .disclosure-trigger {
           transition-property: opacity, background-color, color, border-color;
@@ -2754,6 +2793,7 @@
               <path d="M9.65 12.15L11.2 13.7L14.55 10.25" stroke="var(--bg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <h1 class="app-title">ReviewDock</h1>
+            <span class="app-version" id="app-version" hidden></span>
           </div>
           <div class="active-summary" id="active-summary">
             <span class="active-dot" aria-hidden="true"></span>
@@ -2902,9 +2942,9 @@
             vHalted: 'Paused · decide',
             vHaltedTip: 'Blocking issues did not drop (R{prev}: {pb} → R{cur}: {cb}) — auto-fix paused for human decision',
             autoClose: 'Auto-close tabs & save summary',
-            autoCloseOn: 'Close opened review tabs when settled; write review-summary.md & HISTORY.md',
+            autoCloseOn: 'Close other review sessions when settled; keep 1 coordinator chat for results & save summary',
             autoCloseOff: 'Keep review tabs open; still save review-summary.md & HISTORY.md',
-            toastAutoCloseOn: 'Auto-close completed review tabs enabled',
+            toastAutoCloseOn: 'Enabled: close other review sessions and keep coordinator chat for results',
             toastAutoCloseOff: 'Review tabs will stay open after completion',
             openSummary: 'Summary',
             openSummaryTip: 'Open summary report',
@@ -2948,7 +2988,13 @@
             scopeMissingHistory: "The parent commit is missing. Load more history to review this commit.",
             scopeReadFailed: "Could not read the review scope. Refresh to retry.",
             scopeChanged: "The review scope changed. Check the updated preview before starting.",
-            toastScope: 'Review scope: {label}'
+            toastScope: 'Review scope: {label}',
+            pluginVersionTitle: 'ReviewDock version {version}',
+            toastFocusedSession: 'Focused {target}',
+            toastStatusChat: 'Round {r}/{max} · {done}/{total} done · Chat: {title}',
+            toastStatusProgress: 'Round {r}/{max} · {done}/{total} done',
+            toastStatusProgressAgent: 'Round {r}/{max} · {done}/{total} done · {agent}',
+            activeChatTitleLabel: 'Coordinator chat: {title}'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -3020,9 +3066,9 @@
             vHalted: '已熔断 · 需裁决',
             vHaltedTip: '中高危未下降（第 {prev} 轮 {pb} → 第 {cur} 轮 {cb}），已停止自动修复，请人工裁决',
             autoClose: '审阅后关闭对话并存档纪要',
-            autoCloseOn: '审阅/修复完成后自动关闭所开对话，并生成 review-summary.md 与 HISTORY.md',
+            autoCloseOn: '关闭其他评审对话，保留主控对话展示结果，并存档 review-summary.md 与 HISTORY.md',
             autoCloseOff: '保留审阅对话标签；仍自动保存 review-summary.md 与 HISTORY.md',
-            toastAutoCloseOn: '已开启：审阅完成后自动关闭对话并保存纪要',
+            toastAutoCloseOn: '已开启：审阅完成后关闭其他评审对话，保留主控对话展示结果',
             toastAutoCloseOff: '已关闭自动关窗：审阅完成后保留对话标签',
             openSummary: '纪要',
             openSummaryTip: '打开审阅纪要',
@@ -3066,7 +3112,13 @@
             scopeMissingHistory: "本地缺少父提交。请补全历史后再审阅。",
             scopeReadFailed: "无法读取审阅范围。请刷新后重试。",
             scopeChanged: "审阅范围已变化。请查看新预览后再启动。",
-            toastScope: '审阅范围已切换：{label}'
+            toastScope: '审阅范围已切换：{label}',
+            pluginVersionTitle: 'ReviewDock 版本 {version}',
+            toastFocusedSession: '已切换至 {target}',
+            toastStatusChat: '第 {r}/{max} 轮 · {done}/{total} 已完成 · 主控：{title}',
+            toastStatusProgress: '第 {r}/{max} 轮 · {done}/{total} 已完成',
+            toastStatusProgressAgent: '第 {r}/{max} 轮 · {done}/{total} 已完成 · {agent}',
+            activeChatTitleLabel: '主控对话：{title}'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -3138,9 +3190,9 @@
             vHalted: '已熔斷 · 需裁決',
             vHaltedTip: '中高危未下降（第 {prev} 輪 {pb} → 第 {cur} 輪 {cb}），已停止自動修復，請人工裁決',
             autoClose: '審閱後關閉對話並存檔紀要',
-            autoCloseOn: '審閱/修復完成後自動關閉所開對話，並寫入 review-summary.md 與 HISTORY.md',
+            autoCloseOn: '關閉其他評審對話，保留主控對話展示結果，並存檔 review-summary.md 與 HISTORY.md',
             autoCloseOff: '保留審閱對話分頁；仍自動儲存 review-summary.md 與 HISTORY.md',
-            toastAutoCloseOn: '已開啟：審閱完成後自動關閉對話並儲存紀要',
+            toastAutoCloseOn: '已開啟：審閱完成後關閉其他評審對話，保留主控對話展示結果',
             toastAutoCloseOff: '已關閉自動關窗：審閱完成後保留對話分頁',
             openSummary: '紀要',
             openSummaryTip: '開啟審閱紀要',
@@ -3184,7 +3236,13 @@
             scopeMissingHistory: "本機缺少父提交。請補齊歷史後再審閱。",
             scopeReadFailed: "無法讀取審閱範圍。請重新整理後再試。",
             scopeChanged: "審閱範圍已變更。請查看新預覽後再啟動。",
-            toastScope: '審閱範圍已切換：{label}'
+            toastScope: '審閱範圍已切換：{label}',
+            pluginVersionTitle: 'ReviewDock 版本 {version}',
+            toastFocusedSession: '已切換至 {target}',
+            toastStatusChat: '第 {r}/{max} 輪 · {done}/{total} 已完成 · 主控：{title}',
+            toastStatusProgress: '第 {r}/{max} 輪 · {done}/{total} 已完成',
+            toastStatusProgressAgent: '第 {r}/{max} 輪 · {done}/{total} 已完成 · {agent}',
+            activeChatTitleLabel: '主控對話：{title}'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -3256,9 +3314,9 @@
             vHalted: '停止 · 要判断',
             vHaltedTip: '中/高リスクが減少せず（R{prev}: {pb} → R{cur}: {cb}）自動修正を停止しました',
             autoClose: '完了後にタブを閉じて要約保存',
-            autoCloseOn: 'レビュー/修正完了後に開いたタブを自動クローズし review-summary.md と HISTORY.md を保存',
+            autoCloseOn: '完了後に他のレビュー会話を閉じ、結果表示用のメイン会話を1つ残して review-summary.md と HISTORY.md を保存',
             autoCloseOff: 'レビュータブを残す（review-summary.md と HISTORY.md は自動保存）',
-            toastAutoCloseOn: '完了後の自動タブクローズを有効化しました',
+            toastAutoCloseOn: '有効化しました：他のレビュー会話を閉じ、メイン会話を残します',
             toastAutoCloseOff: '完了後もレビュータブを残します',
             openSummary: '要約',
             openSummaryTip: '要約レポートを開く',
@@ -3302,7 +3360,13 @@
             scopeMissingHistory: "親コミットがありません。履歴を取得してからレビューしてください。",
             scopeReadFailed: "レビュー範囲を取得できません。更新して再試行してください。",
             scopeChanged: "レビュー範囲が変わりました。最新のプレビューを確認してから開始してください。",
-            toastScope: 'レビュー範囲：{label}'
+            toastScope: 'レビュー範囲：{label}',
+            pluginVersionTitle: 'ReviewDock バージョン {version}',
+            toastFocusedSession: '{target} に移動しました',
+            toastStatusChat: '第 {r}/{max} 回 · {done}/{total} 完了 · チャット：{title}',
+            toastStatusProgress: '第 {r}/{max} 回 · {done}/{total} 完了',
+            toastStatusProgressAgent: '第 {r}/{max} 回 · {done}/{total} 完了 · {agent}',
+            activeChatTitleLabel: '進行中チャット：{title}'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -3374,9 +3438,9 @@
             vHalted: '중단 · 결정 필요',
             vHaltedTip: '중/고위험이 줄지 않아(R{prev}: {pb} → R{cur}: {cb}) 자동 수정을 중단했습니다',
             autoClose: '완료 후 탭 자동 닫기 및 요약 저장',
-            autoCloseOn: '리뷰/수정 완료 시 연 탭을 닫고 review-summary.md 및 HISTORY.md 저장',
+            autoCloseOn: '완료 후 다른 리뷰 대화를 닫고 결과 확인용 메인 대화 1개 유지 · review-summary.md 및 HISTORY.md 저장',
             autoCloseOff: '리뷰 탭 유지(review-summary.md 및 HISTORY.md는 계속 저장)',
-            toastAutoCloseOn: '완료 후 리뷰 탭 자동 닫기가 켜졌습니다',
+            toastAutoCloseOn: '활성화됨: 다른 리뷰 대화를 닫고 메인 대화를 유지합니다',
             toastAutoCloseOff: '완료 후에도 리뷰 탭을 유지합니다',
             openSummary: '요약',
             openSummaryTip: '요약 리포트 열기',
@@ -3420,7 +3484,13 @@
             scopeMissingHistory: "부모 커밋이 없습니다. 기록을 더 가져온 후 검토하세요.",
             scopeReadFailed: "검토 범위를 읽을 수 없습니다. 새로 고침 후 다시 시도하세요.",
             scopeChanged: "검토 범위가 변경되었습니다. 새 미리보기를 확인한 후 시작하세요.",
-            toastScope: '리뷰 범위: {label}'
+            toastScope: '리뷰 범위: {label}',
+            pluginVersionTitle: 'ReviewDock 버전 {version}',
+            toastFocusedSession: '{target}(으)로 이동했습니다',
+            toastStatusChat: '{r}/{max} 라운드 · {done}/{total} 완료 · 채팅: {title}',
+            toastStatusProgress: '{r}/{max} 라운드 · {done}/{total} 완료',
+            toastStatusProgressAgent: '{r}/{max} 라운드 · {done}/{total} 완료 · {agent}',
+            activeChatTitleLabel: '코디네이터 채팅: {title}'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -3492,9 +3562,9 @@
             vHalted: 'Pausado · decidir',
             vHaltedTip: 'Los bloqueantes no bajaron (R{prev}: {pb} → R{cur}: {cb}) — se requiere decisión humana',
             autoClose: 'Cerrar pestañas y guardar resumen',
-            autoCloseOn: 'Cerrar pestañas al finalizar y guardar review-summary.md y HISTORY.md',
+            autoCloseOn: 'Cerrar las demás sesiones al finalizar y mantener 1 chat coordinador para ver el resultado; guardar resumen',
             autoCloseOff: 'Mantener pestañas abiertas; seguir guardando review-summary.md y HISTORY.md',
-            toastAutoCloseOn: 'Cierre automático de pestañas activado',
+            toastAutoCloseOn: 'Activado: cerrar otras sesiones y mantener el chat coordinador con el resultado',
             toastAutoCloseOff: 'Las pestañas de revisión permanecerán abiertas',
             openSummary: 'Resumen',
             openSummaryTip: 'Abrir informe de resumen',
@@ -3538,7 +3608,13 @@
             scopeMissingHistory: "Falta el commit padre. Obtén más historial antes de revisar.",
             scopeReadFailed: "No se pudo leer el alcance. Actualiza para volver a intentarlo.",
             scopeChanged: "El alcance ha cambiado. Comprueba la vista previa antes de iniciar la revisión.",
-            toastScope: 'Alcance: {label}'
+            toastScope: 'Alcance: {label}',
+            pluginVersionTitle: 'Versión de ReviewDock {version}',
+            toastFocusedSession: 'Enfocado en {target}',
+            toastStatusChat: 'Ronda {r}/{max} · {done}/{total} listos · Chat: {title}',
+            toastStatusProgress: 'Ronda {r}/{max} · {done}/{total} listos',
+            toastStatusProgressAgent: 'Ronda {r}/{max} · {done}/{total} listos · {agent}',
+            activeChatTitleLabel: 'Chat coordinador: {title}'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -3610,9 +3686,9 @@
             vHalted: 'Pause · arbitrage',
             vHaltedTip: 'Les bloquants n’ont pas diminué (T{prev} : {pb} → T{cur} : {cb}) — décision humaine requise',
             autoClose: 'Fermer les onglets et archiver',
-            autoCloseOn: 'Fermer les onglets à la fin et écrire review-summary.md et HISTORY.md',
+            autoCloseOn: 'Fermer les autres sessions à la fin et garder 1 chat coordinateur pour le résultat ; enregistrer le résumé',
             autoCloseOff: 'Garder les onglets ouverts ; écrire quand même review-summary.md et HISTORY.md',
-            toastAutoCloseOn: 'Fermeture auto des onglets de revue activée',
+            toastAutoCloseOn: 'Activé : fermer les autres sessions et garder le chat coordinateur pour le résultat',
             toastAutoCloseOff: 'Les onglets de revue resteront ouverts',
             openSummary: 'Résumé',
             openSummaryTip: 'Ouvrir la synthèse',
@@ -3656,7 +3732,13 @@
             scopeMissingHistory: "Le commit parent manque. Récupérez son historique avant la revue.",
             scopeReadFailed: "Impossible de lire le périmètre. Actualisez pour réessayer.",
             scopeChanged: "Le périmètre a changé. Vérifiez le nouvel aperçu avant de lancer la revue.",
-            toastScope: 'Portée : {label}'
+            toastScope: 'Portée : {label}',
+            pluginVersionTitle: 'Version de ReviewDock {version}',
+            toastFocusedSession: 'Basculé vers {target}',
+            toastStatusChat: 'Tour {r}/{max} · {done}/{total} prêts · Chat : {title}',
+            toastStatusProgress: 'Tour {r}/{max} · {done}/{total} prêts',
+            toastStatusProgressAgent: 'Tour {r}/{max} · {done}/{total} prêts · {agent}',
+            activeChatTitleLabel: 'Chat coordinateur : {title}'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -3728,9 +3810,9 @@
             vHalted: 'Pausado · decidir',
             vHaltedTip: 'Bloqueios não diminuíram (R{prev}: {pb} → R{cur}: {cb}) — decisão humana necessária',
             autoClose: 'Fechar abas e salvar resumo',
-            autoCloseOn: 'Fechar abas ao concluir e gravar review-summary.md e HISTORY.md',
+            autoCloseOn: 'Fechar as demais sessões ao concluir e manter 1 chat coordenador para o resultado; salvar resumo',
             autoCloseOff: 'Manter abas abertas; continuar salvando review-summary.md e HISTORY.md',
-            toastAutoCloseOn: 'Fechamento automático de abas ativado',
+            toastAutoCloseOn: 'Ativado: fechar outras sessões e manter o chat coordenador para o resultado',
             toastAutoCloseOff: 'As abas de revisão permanecerão abertas',
             openSummary: 'Resumo',
             openSummaryTip: 'Abrir relatório de resumo',
@@ -3774,7 +3856,13 @@
             scopeMissingHistory: "O commit pai está ausente. Obtenha o histórico antes da revisão.",
             scopeReadFailed: "Não foi possível ler o escopo. Atualize para tentar novamente.",
             scopeChanged: "O escopo mudou. Confira a nova prévia antes de iniciar a revisão.",
-            toastScope: 'Escopo: {label}'
+            toastScope: 'Escopo: {label}',
+            pluginVersionTitle: 'Versão do ReviewDock {version}',
+            toastFocusedSession: 'Focado em {target}',
+            toastStatusChat: 'Rodada {r}/{max} · {done}/{total} prontos · Chat: {title}',
+            toastStatusProgress: 'Rodada {r}/{max} · {done}/{total} prontos',
+            toastStatusProgressAgent: 'Rodada {r}/{max} · {done}/{total} prontos · {agent}',
+            activeChatTitleLabel: 'Chat coordenador: {title}'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -3846,9 +3934,9 @@
             vHalted: 'Пауза · решение',
             vHaltedTip: 'Число блокеров не снизилось (Р{prev}: {pb} → Р{cur}: {cb}) — требуется решение человека',
             autoClose: 'Закрывать вкладки и сохранять сводку',
-            autoCloseOn: 'Закрывать вкладки после ревью и сохранять review-summary.md и HISTORY.md',
+            autoCloseOn: 'Закрывать остальные сессии после ревью, оставляя 1 чат координатора для итогов; сохранять сводку',
             autoCloseOff: 'Оставлять вкладки открытыми; сводки review-summary.md и HISTORY.md сохраняются',
-            toastAutoCloseOn: 'Автозакрытие вкладок ревью включено',
+            toastAutoCloseOn: 'Включено: закрывать остальные сессии и оставлять чат координатора для итогов',
             toastAutoCloseOff: 'Вкладки ревью останутся открытыми',
             openSummary: 'Сводка',
             openSummaryTip: 'Открыть сводку ревью',
@@ -3892,7 +3980,13 @@
             scopeMissingHistory: "Нет родительского коммита. Загрузите историю перед проверкой.",
             scopeReadFailed: "Не удалось определить область проверки. Обновите панель и повторите попытку.",
             scopeChanged: "Область проверки изменилась. Перед запуском проверьте обновлённый диапазон.",
-            toastScope: 'Область ревью: {label}'
+            toastScope: 'Область ревью: {label}',
+            pluginVersionTitle: 'Версия ReviewDock {version}',
+            toastFocusedSession: 'Переключено на {target}',
+            toastStatusChat: 'Раунд {r}/{max} · готово {done}/{total} · Чат: {title}',
+            toastStatusProgress: 'Раунд {r}/{max} · готово {done}/{total}',
+            toastStatusProgressAgent: 'Раунд {r}/{max} · готово {done}/{total} · {agent}',
+            activeChatTitleLabel: 'Чат координатора: {title}'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -3964,9 +4058,9 @@
             vHalted: 'Duraklatıldı · karar',
             vHaltedTip: 'Engelleyici bulgular azalmadı (T{prev}: {pb} → T{cur}: {cb}) — insan kararı gerekli',
             autoClose: 'Sekmeleri kapat ve özeti kaydet',
-            autoCloseOn: 'Bitince inceleme sekmelerini kapat; review-summary.md ve HISTORY.md yaz',
+            autoCloseOn: 'Bitince diğer inceleme oturumlarını kapat, sonuç için 1 koordinatör sohbetini tut ve özeti kaydet',
             autoCloseOff: 'İnceleme sekmelerini açık tut; review-summary.md ve HISTORY.md yine kaydedilir',
-            toastAutoCloseOn: 'Tamamlanan inceleme sekmelerini otomatik kapatma açıldı',
+            toastAutoCloseOn: 'Açıldı: diğer inceleme oturumları kapatılır, sonuç için koordinatör sohbeti kalır',
             toastAutoCloseOff: 'İnceleme sekmeleri tamamlandıktan sonra açık kalacak',
             openSummary: 'Özet',
             openSummaryTip: 'Özet raporu aç',
@@ -4010,7 +4104,13 @@
             scopeMissingHistory: "Üst commit eksik. İnceleme için geçmişi indirin.",
             scopeReadFailed: "İnceleme kapsamı okunamadı. Yenileyip tekrar deneyin.",
             scopeChanged: "İnceleme kapsamı değişti. Başlatmadan önce güncel önizlemeyi kontrol edin.",
-            toastScope: 'İnceleme kapsamı: {label}'
+            toastScope: 'İnceleme kapsamı: {label}',
+            pluginVersionTitle: 'ReviewDock sürümü {version}',
+            toastFocusedSession: '{target} oturumuna geçildi',
+            toastStatusChat: 'Tur {r}/{max} · {done}/{total} tamam · Sohbet: {title}',
+            toastStatusProgress: 'Tur {r}/{max} · {done}/{total} tamam',
+            toastStatusProgressAgent: 'Tur {r}/{max} · {done}/{total} tamam · {agent}',
+            activeChatTitleLabel: 'Koordinatör sohbeti: {title}'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -4082,9 +4182,9 @@
             vHalted: 'Pausiert · entscheiden',
             vHaltedTip: 'Blocker sind nicht gesunken (R{prev}: {pb} → R{cur}: {cb}) — menschliche Entscheidung nötig',
             autoClose: 'Tabs schließen & Zusammenfassung speichern',
-            autoCloseOn: 'Review-Tabs nach Abschluss schließen; review-summary.md & HISTORY.md schreiben',
+            autoCloseOn: 'Andere Review-Sitzungen nach Abschluss schließen, 1 Koordinator-Chat fürs Ergebnis behalten & Zusammenfassung speichern',
             autoCloseOff: 'Review-Tabs offen lassen; review-summary.md & HISTORY.md dennoch speichern',
-            toastAutoCloseOn: 'Automatisches Schließen der Review-Tabs aktiviert',
+            toastAutoCloseOn: 'Aktiviert: andere Review-Sitzungen schließen und Koordinator-Chat fürs Ergebnis behalten',
             toastAutoCloseOff: 'Review-Tabs bleiben nach Abschluss offen',
             openSummary: 'Doku',
             openSummaryTip: 'Zusammenfassung öffnen',
@@ -4128,7 +4228,13 @@
             scopeMissingHistory: "Der übergeordnete Commit fehlt. Lade vor der Prüfung mehr Verlauf.",
             scopeReadFailed: "Prüfumfang konnte nicht gelesen werden. Aktualisiere die Ansicht und versuche es erneut.",
             scopeChanged: "Der Prüfumfang hat sich geändert. Prüfe vor dem Start die neue Vorschau.",
-            toastScope: 'Prüfumfang: {label}'
+            toastScope: 'Prüfumfang: {label}',
+            pluginVersionTitle: 'ReviewDock-Version {version}',
+            toastFocusedSession: 'Zu {target} gewechselt',
+            toastStatusChat: 'Runde {r}/{max} · {done}/{total} fertig · Chat: {title}',
+            toastStatusProgress: 'Runde {r}/{max} · {done}/{total} fertig',
+            toastStatusProgressAgent: 'Runde {r}/{max} · {done}/{total} fertig · {agent}',
+            activeChatTitleLabel: 'Koordinator-Chat: {title}'
           }
         }
 
@@ -4320,11 +4426,15 @@
           reviewFocus: '',
           scopePreview: null,
           scopeError: '',
-          lastLaunch: null
+          lastLaunch: null,
+          progressSpotlight: false,
+          sessionFocusHint: null
         }
 
         var toastTimer = null
+        var spotlightTimer = null
         var topbarEl = document.getElementById('topbar')
+        var versionEl = document.getElementById('app-version')
         var summaryEl = document.getElementById('active-summary')
         var appEl = document.getElementById('app')
         var reportViewerEl = document.getElementById('report-viewer')
@@ -4494,7 +4604,7 @@
           }
         }
 
-        function showToast(text, isError) {
+        function showToast(text, isError, durationMs) {
           if (!toastEl || !text) return
           toastEl.textContent = text
           toastEl.classList.toggle('is-error', Boolean(isError))
@@ -4502,7 +4612,51 @@
           if (toastTimer) clearTimeout(toastTimer)
           toastTimer = setTimeout(function () {
             toastEl.classList.remove('is-visible')
-          }, isError ? 3200 : 2100)
+          }, typeof durationMs === 'number' && durationMs > 0 ? durationMs : (isError ? 3200 : 2100))
+        }
+
+        function triggerProgressSpotlight() {
+          state.progressSpotlight = true
+          if (spotlightTimer) clearTimeout(spotlightTimer)
+          spotlightTimer = setTimeout(function () {
+            state.progressSpotlight = false
+            var el = appEl && appEl.querySelector('.run-progress')
+            if (el) el.classList.remove('is-spotlight')
+          }, 1400)
+        }
+
+        function resolveFocusTargetLabel(focusRes) {
+          if (focusRes && typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim()) {
+            return focusRes.sessionTitle.trim()
+          }
+          if (focusRes && focusRes.targetAgent) {
+            return AGENT_LABELS[focusRes.targetAgent] || focusRes.targetAgent
+          }
+          return 'ReviewDock'
+        }
+
+        function buildCheckStatusToast(run, focusRes) {
+          if (focusRes && focusRes.focused && focusRes.surface === 'terminal') {
+            return T('toastFocusedSession', { target: resolveFocusTargetLabel(focusRes) })
+          }
+          var ov = computeRunOverview(run)
+          var r = (focusRes && typeof focusRes.round === 'number' && focusRes.round >= 1) ? focusRes.round : ov.round
+          var max = (focusRes && typeof focusRes.maxRounds === 'number' && focusRes.maxRounds >= 1) ? focusRes.maxRounds : ov.maxRounds
+          var done = (focusRes && typeof focusRes.completedCount === 'number') ? focusRes.completedCount : ov.done
+          var total = (focusRes && typeof focusRes.totalCount === 'number') ? focusRes.totalCount : ov.total
+          if (focusRes && typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim()) {
+            return T('toastStatusChat', { r: r, max: max, done: done, total: total, title: focusRes.sessionTitle.trim() })
+          }
+          if (focusRes && focusRes.targetAgent) {
+            return T('toastStatusProgressAgent', {
+              r: r,
+              max: max,
+              done: done,
+              total: total,
+              agent: AGENT_LABELS[focusRes.targetAgent] || focusRes.targetAgent
+            })
+          }
+          return T('toastStatusProgress', { r: r, max: max, done: done, total: total })
         }
 
         function getSelectedReviewers(config) {
@@ -4519,6 +4673,28 @@
             return out
           }
           return AGENT_META[config.defaultAgent] ? [config.defaultAgent] : []
+        }
+
+        function normalizePluginVersion(raw) {
+          if (typeof raw !== 'string') return ''
+          return raw.trim().replace(/^v+/i, '')
+        }
+
+        function renderPluginVersion(snap) {
+          if (!versionEl) return
+          var version = normalizePluginVersion(snap && snap.pluginVersion)
+          if (!version) {
+            versionEl.textContent = ''
+            versionEl.removeAttribute('title')
+            versionEl.removeAttribute('aria-label')
+            versionEl.hidden = true
+            return
+          }
+          var tip = T('pluginVersionTitle', { version: version })
+          versionEl.textContent = 'v' + version
+          versionEl.title = tip
+          versionEl.setAttribute('aria-label', tip)
+          versionEl.hidden = false
         }
 
         function renderHeaderSummary(snap) {
@@ -5737,8 +5913,19 @@
               '</div>'
             : ''
 
+          var sessionNoteHtml =
+            state.sessionFocusHint && state.sessionFocusHint.runId === lr.runId && state.sessionFocusHint.title
+              ? '<div class="run-session-note" title="' +
+                esc(T('activeChatTitleLabel', { title: state.sessionFocusHint.title })) +
+                '">' +
+                esc(T('activeChatTitleLabel', { title: state.sessionFocusHint.title })) +
+                '</div>'
+              : ''
+
           return (
-            '<div class="run-progress" aria-live="polite">' +
+            '<div class="run-progress' +
+            (state.progressSpotlight ? ' is-spotlight' : '') +
+            '" aria-live="polite">' +
             '<div class="run-progress-head">' +
             '<div class="run-progress-left">' +
             '<span class="run-round-pill">' +
@@ -5770,6 +5957,7 @@
             fixRowHtml +
             '</div>' +
             findingsHtml +
+            sessionNoteHtml +
             footHtml +
             '</div>'
           )
@@ -5805,7 +5993,7 @@
             .join('')
 
           var runOverview = state.lastLaunch ? computeRunOverview(state.lastLaunch) : null
-          var launchBtnLabel = state.launching
+          var launchBtnLabel = state.launching && !requestUncertain
             ? T('starting')
             : requestUncertain
               ? T('checkStatus')
@@ -6047,6 +6235,7 @@
           if (drag) finishDrag(true)
 
           var scrollY = window.scrollY
+          renderPluginVersion(snap)
           renderHeaderSummary(snap)
 
           var lists = resolveAgentLists(snap.config)
@@ -7316,6 +7505,7 @@
             if (run.revision === state.lastLaunch.revision && runLiveSignature(run) === runLiveSignature(state.lastLaunch)) return
           } else {
             state.findingsExpanded = false
+            state.sessionFocusHint = null
           }
           var prevUncertain = requestUncertain
           var prevPatchSig =
@@ -7345,6 +7535,7 @@
         }
         async function submitOrCheck(snap) {
           var queryOnly = requestUncertain
+          var shouldScrollProgress = false
           state.launching = true
           runEpoch++
           try {
@@ -7353,6 +7544,8 @@
                 Array.from(crypto.getRandomValues(new Uint8Array(16)), function (v) { return v.toString(16).padStart(2, '0') }).join('')
               reuseRequestId = false
               state.lastLaunch = null
+              state.sessionFocusHint = null
+              state.progressSpotlight = false
             }
             render()
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
@@ -7360,7 +7553,27 @@
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
             }
-            if (result) { requestId = result.clientRequestId; receiveRun(result, true) }
+            if (result) {
+              requestId = result.clientRequestId
+              receiveRun(result, true)
+              if (queryOnly) {
+                var focusRes = null
+                try {
+                  focusRes = await window.orca.plugin.request('cr.focusRunSession', { clientRequestId: result.clientRequestId })
+                } catch (_) {
+                  focusRes = null
+                }
+                var focusedTerminal = Boolean(focusRes && focusRes.focused && focusRes.surface === 'terminal')
+                if (!focusedTerminal) {
+                  if (focusRes && typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim()) {
+                    state.sessionFocusHint = { runId: result.runId, title: focusRes.sessionTitle.trim() }
+                  }
+                  triggerProgressSpotlight()
+                  shouldScrollProgress = true
+                }
+                showToast(buildCheckStatusToast(result, focusRes), false, focusedTerminal ? 2400 : 3400)
+              }
+            }
             else { requestUncertain = false; reuseRequestId = true; showToast(T('toastNoStatusRetry'), true) }
           } catch (err) {
             if (!queryOnly && /REVIEW_SCOPE_CHANGED/.test(String(err && err.message || err))) {
@@ -7380,7 +7593,16 @@
               }
             } catch (_) {}
             showToast((err && err.message) || T('toastStatusUnconfirmed'), true)
-          } finally { state.launching = false; if (!drag) render() }
+          } finally {
+            state.launching = false
+            if (!drag) render()
+            if (shouldScrollProgress) {
+              var progressEl = appEl && appEl.querySelector('.run-progress')
+              if (progressEl && typeof progressEl.scrollIntoView === 'function') {
+                progressEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' })
+              }
+            }
+          }
         }
 
         function onActionClick(target) {
@@ -7425,6 +7647,8 @@
                   state.lastLaunch = null
                   state.findingsExpanded = false
                   state.revertingAgent = null
+                  state.sessionFocusHint = null
+                  state.progressSpotlight = false
                   requestId = null
                   requestUncertain = false
                   reuseRequestId = false
@@ -7512,6 +7736,8 @@
                 state.lastLaunch = null
                 state.findingsExpanded = false
                 state.revertingAgent = null
+                state.sessionFocusHint = null
+                state.progressSpotlight = false
                 closeReportViewer()
                 requestId = null
                 requestUncertain = false
@@ -7943,6 +8169,8 @@
               if (ticket !== lookup || state.launching) return
               requestId = last ? last.clientRequestId : null
               state.lastLaunch = null
+              state.sessionFocusHint = null
+              state.progressSpotlight = false
               requestUncertain = false
               reuseRequestId = false
               if (last) receiveRun(last)

@@ -783,7 +783,10 @@ export function buildCoordinatorSpecMarkdown(
         roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes'
           ? `At Round >= ${run.maxRounds} with zero unresolved Medium/High findings, pass with notes and list remaining Low/Info items.`
           : `At Round >= ${run.maxRounds}, remaining items still require fixes or explicit user confirmation.`
-      )
+      ),
+      ...(run.autoCloseCompletedSessions !== false
+        ? ['4. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).']
+        : [])
     ].join('\n')
   ]
 
@@ -1366,9 +1369,12 @@ type ExternalRunSidecarState = {
   sessionsClosedCount?: number
   sessionsClosedAt?: number
   itemClosures?: Partial<Record<AgentId, {
-    sessionClosedAt: number
-    sessionCloseStatus: SessionCloseStatus
+    sessionClosedAt?: number
+    sessionCloseStatus?: SessionCloseStatus
     sessionCloseError?: string
+    sessionCloseDeferredAt?: number
+    sessionCloseLastAttemptAt?: number
+    sessionCloseAttempts?: number
   }>>
 }
 
@@ -1388,11 +1394,14 @@ function writeExternalRunSidecar(run: Run): void {
   const dir = assertReportDirInsideRoot(run.reportDir)
   const itemClosures: NonNullable<ExternalRunSidecarState['itemClosures']> = {}
   for (const item of run.launched) {
-    if (item.sessionCloseStatus && item.sessionClosedAt) {
+    if (item.sessionCloseStatus || item.sessionCloseDeferredAt || item.sessionCloseAttempts) {
       itemClosures[item.agent] = {
-        sessionClosedAt: item.sessionClosedAt,
-        sessionCloseStatus: item.sessionCloseStatus,
-        ...(item.sessionCloseError ? { sessionCloseError: item.sessionCloseError } : {})
+        ...(item.sessionClosedAt !== undefined ? { sessionClosedAt: item.sessionClosedAt } : {}),
+        ...(item.sessionCloseStatus ? { sessionCloseStatus: item.sessionCloseStatus } : {}),
+        ...(item.sessionCloseError ? { sessionCloseError: item.sessionCloseError } : {}),
+        ...(item.sessionCloseDeferredAt !== undefined ? { sessionCloseDeferredAt: item.sessionCloseDeferredAt } : {}),
+        ...(item.sessionCloseLastAttemptAt !== undefined ? { sessionCloseLastAttemptAt: item.sessionCloseLastAttemptAt } : {}),
+        ...(item.sessionCloseAttempts !== undefined ? { sessionCloseAttempts: item.sessionCloseAttempts } : {})
       }
     }
   }
@@ -1535,7 +1544,7 @@ function synthesizeExternalRun(
     const outFile = path.join(dir, `dispatch-${agent}.out`)
     const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (outStat?.isFile() && outStat.size > 0) {
-      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 64 * 1024))
+      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
       if (parsedOut) {
         if (parsedOut.runId && !orchestrationRunId) orchestrationRunId = parsedOut.runId
         if (parsedOut.dispatchId) item.dispatchId = parsedOut.dispatchId
@@ -1553,9 +1562,12 @@ function synthesizeExternalRun(
 
     const closure = sidecar?.itemClosures?.[agent]
     if (closure) {
-      item.sessionClosedAt = closure.sessionClosedAt
-      item.sessionCloseStatus = closure.sessionCloseStatus
+      if (closure.sessionClosedAt !== undefined) item.sessionClosedAt = closure.sessionClosedAt
+      if (closure.sessionCloseStatus) item.sessionCloseStatus = closure.sessionCloseStatus
       if (closure.sessionCloseError) item.sessionCloseError = closure.sessionCloseError
+      if (closure.sessionCloseDeferredAt !== undefined) item.sessionCloseDeferredAt = closure.sessionCloseDeferredAt
+      if (closure.sessionCloseLastAttemptAt !== undefined) item.sessionCloseLastAttemptAt = closure.sessionCloseLastAttemptAt
+      if (closure.sessionCloseAttempts !== undefined) item.sessionCloseAttempts = closure.sessionCloseAttempts
     }
     return item
   })
@@ -3229,7 +3241,7 @@ function firstBalancedJsonObject(text: string): string | null {
   return null
 }
 
-function parseOrchestrationDispatchOut(raw: string): {
+export function parseOrchestrationDispatchOut(raw: string): {
   ok?: boolean
   dispatchId?: string
   runId?: string
@@ -3240,73 +3252,145 @@ function parseOrchestrationDispatchOut(raw: string): {
   const text = raw.trim()
   if (!text) return null
   const candidates: string[] = []
+  if (text.startsWith('{') && text.endsWith('}')) candidates.push(text)
   const balanced = firstBalancedJsonObject(text)
-  if (balanced) candidates.push(balanced)
+  if (balanced && !candidates.includes(balanced)) candidates.push(balanced)
   for (const line of text.split(/\r?\n/)) {
     const t = line.trim()
     if (t.startsWith('{') && !candidates.includes(t)) candidates.push(t)
   }
   if (candidates.length === 0) return null
-  let parsed: {
-    ok?: boolean
-    error?: { message?: string }
-    result?: {
-      dispatchId?: string
-      runId?: string
-      terminal?: string | { handle?: string }
-      handle?: string
-      mode?: string | { mode?: string }
-      dispatch?: { id?: string; runId?: string; assigneeHandle?: string }
-      worker?: {
-        dispatchId?: string
-        agentTerminalHandle?: string
-        startOptions?: { mode?: { mode?: string } }
-      }
+
+  type DispatchPayloadScope = {
+    dispatchId?: unknown
+    runId?: unknown
+    terminal?: unknown
+    handle?: unknown
+    assigneeHandle?: unknown
+    orcaSessionId?: unknown
+    assigneeOrcaSessionId?: unknown
+    mode?: unknown
+    dispatch?: { id?: unknown; runId?: unknown; assigneeHandle?: unknown }
+    worker?: {
+      dispatchId?: unknown
+      agentTerminalHandle?: unknown
+      startOptions?: { mode?: { mode?: unknown } }
     }
-  } | null = null
+  }
+  type ParsedDispatchOut = DispatchPayloadScope & {
+    ok?: boolean
+    error?: string | { message?: string }
+    result?: DispatchPayloadScope
+    startResponse?: DispatchPayloadScope & {
+      ok?: boolean
+      error?: string | { message?: string }
+      result?: DispatchPayloadScope
+    }
+  }
+
+  let parsed: ParsedDispatchOut | null = null
   for (const candidate of candidates) {
     try {
-      parsed = JSON.parse(candidate) as NonNullable<typeof parsed>
-      break
+      const obj = JSON.parse(candidate)
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        parsed = obj as ParsedDispatchOut
+        break
+      }
     } catch {
       // Try the next candidate
     }
   }
   if (!parsed) return null
-  const r = parsed.result
-  const dispatchId =
-    (typeof r?.dispatchId === 'string' && r.dispatchId.trim()) ||
-    (typeof r?.dispatch?.id === 'string' && r.dispatch.id.trim()) ||
-    (typeof r?.worker?.dispatchId === 'string' && r.worker.dispatchId.trim()) ||
-    undefined
-  const runId =
-    (typeof r?.runId === 'string' && r.runId.trim()) ||
-    (typeof r?.dispatch?.runId === 'string' && r.dispatch.runId.trim()) ||
-    undefined
-  const handle =
-    (typeof r?.terminal === 'string' && r.terminal.trim()) ||
-    (typeof r?.terminal === 'object' && typeof r.terminal?.handle === 'string' && r.terminal.handle.trim()) ||
-    (typeof r?.handle === 'string' && r.handle.trim()) ||
-    (typeof r?.dispatch?.assigneeHandle === 'string' && r.dispatch.assigneeHandle.trim()) ||
-    (typeof r?.worker?.agentTerminalHandle === 'string' && r.worker.agentTerminalHandle.trim()) ||
-    undefined
-  const rawMode =
-    (typeof r?.mode === 'string' && r.mode) ||
-    (typeof r?.mode === 'object' && typeof r.mode?.mode === 'string' && r.mode.mode) ||
-    r?.worker?.startOptions?.mode?.mode
+
+  const scopes: DispatchPayloadScope[] = [
+    parsed.result,
+    parsed.startResponse?.result,
+    parsed.startResponse,
+    parsed
+  ].filter((s): s is DispatchPayloadScope => Boolean(s && typeof s === 'object'))
+
+  const pickNonEmpty = (...values: unknown[]): string | undefined => {
+    for (const v of values) {
+      if (typeof v === 'string' && v.trim()) return v.trim()
+    }
+    return undefined
+  }
+
+  let dispatchId: string | undefined
+  let runId: string | undefined
+  let handle: string | undefined
+  let sessionIdFallback: string | undefined
+  let rawMode: string | undefined
+
+  for (const scope of scopes) {
+    if (!dispatchId) {
+      dispatchId = pickNonEmpty(scope.dispatchId, scope.dispatch?.id, scope.worker?.dispatchId)
+    }
+    if (!runId) {
+      runId = pickNonEmpty(scope.runId, scope.dispatch?.runId)
+    }
+    if (!handle) {
+      const termObjHandle =
+        scope.terminal && typeof scope.terminal === 'object'
+          ? (scope.terminal as { handle?: unknown }).handle
+          : undefined
+      handle = pickNonEmpty(
+        typeof scope.terminal === 'string' ? scope.terminal : undefined,
+        termObjHandle,
+        scope.handle,
+        scope.dispatch?.assigneeHandle,
+        scope.worker?.agentTerminalHandle,
+        scope.assigneeHandle
+      )
+    }
+    if (!sessionIdFallback) {
+      sessionIdFallback = pickNonEmpty(scope.orcaSessionId, scope.assigneeOrcaSessionId)
+    }
+    if (!rawMode) {
+      const modeObj =
+        scope.mode && typeof scope.mode === 'object'
+          ? (scope.mode as { mode?: unknown }).mode
+          : undefined
+      rawMode = pickNonEmpty(
+        typeof scope.mode === 'string' ? scope.mode : undefined,
+        modeObj,
+        scope.worker?.startOptions?.mode?.mode
+      )
+    }
+  }
+
+  if (!handle && sessionIdFallback) {
+    handle = /^(?:orca_session_id:|structured-agent-session-|structworker_|term_)/.test(sessionIdFallback)
+      ? sessionIdFallback
+      : `orca_session_id:${sessionIdFallback}`
+  }
+
   const workerMode: 'structured' | 'terminal' | undefined =
-    rawMode === 'structured' || (handle && handle.startsWith('structworker_'))
+    rawMode === 'structured' || (handle && /^(?:structworker_|orca_session_id:|structured-agent-session-)/.test(handle))
       ? 'structured'
       : rawMode === 'terminal' || (handle && /^term_/.test(handle))
         ? 'terminal'
         : undefined
+
+  const extractError = (err: unknown): string | undefined => {
+    if (typeof err === 'string' && err.trim()) return err.trim()
+    if (err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string') {
+      const msg = ((err as { message: string }).message).trim()
+      if (msg) return msg
+    }
+    return undefined
+  }
+  const errorMsg = parsed.ok === false
+    ? (extractError(parsed.error) || extractError(parsed.startResponse?.error))
+    : undefined
+
   return {
     ok: parsed.ok,
     ...(dispatchId ? { dispatchId } : {}),
     ...(runId ? { runId } : {}),
     ...(handle ? { handle } : {}),
     ...(workerMode ? { workerMode } : {}),
-    ...(parsed.ok === false && parsed.error?.message ? { error: parsed.error.message } : {})
+    ...(errorMsg ? { error: errorMsg } : {})
   }
 }
 
@@ -3366,7 +3450,7 @@ function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
     const outFile = path.join(dir, `dispatch-${item.agent}.out`)
     const info = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (!info?.isFile() || info.size === 0) continue
-    const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 64 * 1024))
+    const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
     if (!parsed) continue
     if (parsed.runId && current.coordinator && !current.coordinator.orchestrationRunId) {
       current.coordinator.orchestrationRunId = parsed.runId
@@ -4141,11 +4225,31 @@ function computeRunSummaryVerdict(run: Run): {
   return { verdict, high, medium, low, info, blocking, total }
 }
 
+function isPrimaryResultSession(
+  run: Run,
+  entry: { launchRef?: string; dispatchId?: string }
+): boolean {
+  if (run.coordinator?.handle && entry.launchRef && entry.launchRef.trim() === run.coordinator.handle.trim()) {
+    return true
+  }
+  if (
+    !run.coordinator &&
+    run.dispatchMode !== 'orchestrated' &&
+    !run.clientRequestId.startsWith('external-') &&
+    run.launched.length === 1 &&
+    !entry.dispatchId
+  ) {
+    return true
+  }
+  return false
+}
+
 function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   let closed = 0
   let totalOwned = 0
   const inspect = (entry: { agent: AgentId; launchRef?: string; launchSurface?: string; dispatchId?: string; sessionCloseStatus?: SessionCloseStatus }) => {
     if (entry.launchSurface === 'cli') return
+    if (isPrimaryResultSession(run, entry)) return
     if (!entry.launchRef && !entry.dispatchId) return
     totalOwned++
     if (entry.sessionCloseStatus === 'closed' || entry.sessionCloseStatus === 'alreadyClosed') closed++
@@ -4154,10 +4258,8 @@ function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   if (Array.isArray(run.fixHandoff?.queue)) {
     for (const step of run.fixHandoff.queue) inspect(step)
   }
-  if (!run.clientRequestId.startsWith('external-') && run.coordinator && !run.coordinator.reusedExisting && run.coordinator.handle) {
-    totalOwned++
-    if (run.coordinator.closeStatus === 'closed' || run.coordinator.closeStatus === 'alreadyClosed') closed++
-  }
+  // Coordinator conversation is always kept open to display the final review result,
+  // so it is never counted among closable worker sessions.
   return { closed, totalOwned }
 }
 
@@ -4454,6 +4556,51 @@ export function writeRunSummaryArtifacts(run: Run, uiLocale: SupportedUiLocale =
   return { summaryDocPath, historyDocPath, updatedAt: Date.now() }
 }
 
+const DEFAULT_WORKER_RELEASE_SETTLE_GRACE_MS = 45_000
+const DEFAULT_WORKER_RELEASE_RETRY_BACKOFF_MS = 2_500
+const MAX_WORKER_RELEASE_ATTEMPTS = 20
+
+function isWorkerNotYetSettledMessage(text: string): boolean {
+  return /dispatch_inactive|only a settled worker can release|\bis (?:ready|running|starting|dispatched)\b|release_pending/i.test(text)
+}
+
+function classifyWorkerReleaseText(text: string): { status: SessionCloseStatus | 'pending'; error?: string } {
+  if (/already_released/i.test(text)) return { status: 'alreadyClosed' }
+  try {
+    const parsed = JSON.parse(text) as {
+      ok?: boolean
+      error?: { code?: string; message?: string } | string
+      result?: { state?: string; status?: string; releaseState?: string; terminalState?: string }
+      state?: string
+      status?: string
+      releaseState?: string
+    }
+    if (parsed && parsed.ok === false) {
+      const msg = typeof parsed.error === 'string'
+        ? parsed.error.trim()
+        : `${parsed.error?.code || ''} ${parsed.error?.message || ''}`.trim() || 'worker-release rejected'
+      if (/already_released|already closed|not found/i.test(msg)) return { status: 'alreadyClosed' }
+      if (isWorkerNotYetSettledMessage(msg)) return { status: 'pending', error: msg.slice(0, 300) }
+      return { status: 'failed', error: msg.slice(0, 300) }
+    }
+    const states = [
+      parsed?.result?.releaseState,
+      parsed?.result?.terminalState,
+      parsed?.result?.state,
+      parsed?.result?.status,
+      parsed?.releaseState,
+      parsed?.state,
+      parsed?.status
+    ].filter((s): s is string => typeof s === 'string')
+    if (states.some(s => /already_released/i.test(s))) return { status: 'alreadyClosed' }
+    if (states.some(s => /release_pending/i.test(s))) return { status: 'pending', error: 'worker-release pending' }
+    return { status: 'closed' }
+  } catch {
+    if (/release_pending/i.test(text)) return { status: 'pending', error: text.slice(0, 300) }
+    return { status: 'closed' }
+  }
+}
+
 function isClosableSessionEntry(entry: {
   agent: AgentId
   launchRef?: string
@@ -4461,9 +4608,11 @@ function isClosableSessionEntry(entry: {
   dispatchId?: string
   sessionClosedAt?: number
   sessionCloseStatus?: SessionCloseStatus
+  sessionCloseAttempts?: number
 }): boolean {
   if (entry.launchSurface === 'cli') return false
   if (entry.sessionClosedAt || entry.sessionCloseStatus) return false
+  if ((entry.sessionCloseAttempts ?? 0) >= MAX_WORKER_RELEASE_ATTEMPTS) return false
   return Boolean(
     (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) ||
     (typeof entry.launchRef === 'string' && entry.launchRef.trim())
@@ -4471,43 +4620,75 @@ function isClosableSessionEntry(entry: {
 }
 
 async function closeManagedSession(
-  entry: { agent: AgentId; launchRef?: string; dispatchId?: string },
+  entry: {
+    agent: AgentId
+    launchRef?: string
+    dispatchId?: string
+    sessionCloseDeferredAt?: number
+    sessionCloseAttempts?: number
+  },
   cwd: string,
-  invoke: Execute
-): Promise<{ status: SessionCloseStatus; error?: string }> {
+  invoke: Execute,
+  opts?: { now?: number; settleGraceMs?: number }
+): Promise<{ status: SessionCloseStatus | 'pending'; error?: string }> {
   const cli = resolveOrcaCliBin()
-  if (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) {
-    const cleanDispatch = entry.dispatchId.trim().replace(/^dispatch:/, '')
-    if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
-      try {
-        const { stdout, stderr } = await invoke(
-          cli,
-          ['orchestration', 'worker-release', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
-          cwd
-        )
-        const text = (stdout || stderr || '').trim()
-        if (/already_released/i.test(text)) return { status: 'alreadyClosed' }
-        try {
-          const parsed = JSON.parse(text) as { ok?: boolean; error?: { message?: string } }
-          if (parsed && parsed.ok === false) {
-            const msg = parsed.error?.message || 'worker-release rejected'
-            if (/already|not found|unknown/i.test(msg)) return { status: 'alreadyClosed' }
-            return { status: 'failed', error: msg.slice(0, 300) }
-          }
-        } catch {
-          // Non-JSON exit 0 counts as closed
-        }
-        return { status: 'closed' }
-      } catch (err) {
-        const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
-        if (/already_released|already closed|not found/i.test(msg)) return { status: 'alreadyClosed' }
-        return { status: 'failed', error: msg }
-      }
+  const now = opts?.now ?? Date.now()
+  const settleGraceMs = opts?.settleGraceMs ?? DEFAULT_WORKER_RELEASE_SETTLE_GRACE_MS
+  const ref = typeof entry.launchRef === 'string' ? entry.launchRef.trim() : ''
+  const hasTermRef = /^term_[a-zA-Z0-9._-]+$/.test(ref)
+
+  const runWorkerRelease = async (cleanDispatch: string): Promise<{ status: SessionCloseStatus | 'pending'; error?: string }> => {
+    try {
+      const { stdout, stderr } = await invoke(
+        cli,
+        ['orchestration', 'worker-release', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
+        cwd
+      )
+      return classifyWorkerReleaseText((stdout || stderr || '').trim())
+    } catch (err) {
+      const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+      if (/already_released|already closed|not found/i.test(msg)) return { status: 'alreadyClosed' }
+      if (isWorkerNotYetSettledMessage(msg)) return { status: 'pending', error: msg }
+      return { status: 'failed', error: msg }
     }
   }
 
-  const ref = typeof entry.launchRef === 'string' ? entry.launchRef.trim() : ''
-  if (/^term_[a-zA-Z0-9._-]+$/.test(ref)) {
+  if (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) {
+    const cleanDispatch = entry.dispatchId.trim().replace(/^dispatch:/, '')
+    if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
+      const first = await runWorkerRelease(cleanDispatch)
+      if (first.status !== 'pending') return first
+
+      const deferredSince = entry.sessionCloseDeferredAt ?? now
+      const nextAttempts = (entry.sessionCloseAttempts ?? 0) + 1
+      if (now - deferredSince < settleGraceMs && nextAttempts < MAX_WORKER_RELEASE_ATTEMPTS) {
+        return first
+      }
+
+      // Grace period elapsed while the completed sub-reviewer remained ready/active:
+      // stop the settled-report worker first, then release it cleanly.
+      try {
+        await invoke(
+          cli,
+          ['orchestration', 'worker-stop', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
+          cwd
+        )
+      } catch {
+        // Ignore stop errors and still attempt release / terminal fallback.
+      }
+      const second = await runWorkerRelease(cleanDispatch)
+      if (second.status === 'closed' || second.status === 'alreadyClosed') return second
+      if (!hasTermRef) {
+        if (nextAttempts >= MAX_WORKER_RELEASE_ATTEMPTS) {
+          return { status: 'failed', error: second.error || first.error }
+        }
+        return second
+      }
+      // Fall through to safe terminal close below when a term_* handle exists.
+    }
+  }
+
+  if (hasTermRef) {
     try {
       const { stdout, stderr } = await invoke(
         cli,
@@ -4666,7 +4847,7 @@ function refreshExternalRunState(run: Run): Run {
     const outFile = path.join(dir, `dispatch-${item.agent}.out`)
     const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (outStat?.isFile() && outStat.size > 0) {
-      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 64 * 1024))
+      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
       if (parsedOut) {
         if (parsedOut.dispatchId) item.dispatchId = parsedOut.dispatchId
         if (parsedOut.handle) item.launchRef = parsedOut.handle
@@ -4682,9 +4863,12 @@ function refreshExternalRunState(run: Run): Run {
     }
     const closure = sidecar?.itemClosures?.[item.agent]
     if (closure) {
-      item.sessionClosedAt = closure.sessionClosedAt
-      item.sessionCloseStatus = closure.sessionCloseStatus
+      if (closure.sessionClosedAt !== undefined) item.sessionClosedAt = closure.sessionClosedAt
+      if (closure.sessionCloseStatus) item.sessionCloseStatus = closure.sessionCloseStatus
       if (closure.sessionCloseError) item.sessionCloseError = closure.sessionCloseError
+      if (closure.sessionCloseDeferredAt !== undefined) item.sessionCloseDeferredAt = closure.sessionCloseDeferredAt
+      if (closure.sessionCloseLastAttemptAt !== undefined) item.sessionCloseLastAttemptAt = closure.sessionCloseLastAttemptAt
+      if (closure.sessionCloseAttempts !== undefined) item.sessionCloseAttempts = closure.sessionCloseAttempts
     }
   }
   const stopInfo = readStopRequested(dir)
@@ -4716,7 +4900,6 @@ function refreshExternalRunState(run: Run): Run {
 
 export function needsPostReviewFinalization(run: Run | null): boolean {
   if (!run || !run.dispatchSettled) return false
-  const isExternal = run.clientRequestId.startsWith('external-')
   const auditSettled = auditRoundSettledForFinalization(run)
   const hasStopReadyReport = Boolean(run.stopRequestedAt && run.launched.some(x => x.stage === 'reportReady'))
   const hasSettledFixStep = Boolean(
@@ -4736,6 +4919,7 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
       if (
         itemDone &&
         (auditSettled || (run.stopRequestedAt && item.stage === 'reportReady')) &&
+        !isPrimaryResultSession(run, item) &&
         !isReviewerPendingOrRunningSelfFix(run, item.agent) &&
         isClosableSessionEntry(item)
       ) {
@@ -4744,24 +4928,13 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
     }
     if (Array.isArray(run.fixHandoff?.queue)) {
       for (const step of run.fixHandoff.queue) {
-        if ((step.phase === 'fixed' || step.phase === 'failed') && isClosableSessionEntry(step)) {
+        if ((step.phase === 'fixed' || step.phase === 'failed') && !isPrimaryResultSession(run, step) && isClosableSessionEntry(step)) {
           return true
         }
       }
     }
-    const coord = run.coordinator
-    if (
-      !isExternal &&
-      coord &&
-      !coord.reusedExisting &&
-      coord.handle &&
-      !coord.closedAt &&
-      !coord.closeStatus &&
-      (auditSettled || Boolean(run.stopRequestedAt)) &&
-      !isOrchestrationCoordinatorStillBusy(run)
-    ) {
-      return true
-    }
+    // Policy: always keep 1 coordinator conversation open to present final review results
+    // (whether reused or newly launched, chat or terminal). Never auto-close run.coordinator.
   }
   return false
 }
@@ -4771,12 +4944,18 @@ export async function finalizeRunLifecycle(options: {
   uiLocale?: SupportedUiLocale
   execute?: Execute
   notify?: (run: Run) => void
+  now?: number
+  settleGraceMs?: number
+  retryBackoffMs?: number
 }): Promise<Run | null> {
   const { run } = options
   if (!run) return run
   const isExternal = run.clientRequestId.startsWith('external-')
   const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
   const invoke = options.execute ?? execute
+  const now = options.now ?? Date.now()
+  const settleGraceMs = options.settleGraceMs ?? DEFAULT_WORKER_RELEASE_SETTLE_GRACE_MS
+  const retryBackoffMs = options.retryBackoffMs ?? DEFAULT_WORKER_RELEASE_RETRY_BACKOFF_MS
   const current = isExternal ? refreshExternalRunState(run) : getRunStatus(run.clientRequestId)
   if (!current || !needsPostReviewFinalization(current)) return current
 
@@ -4794,15 +4973,58 @@ export async function finalizeRunLifecycle(options: {
     const fresh = isExternal ? refreshExternalRunState(current) : (getRunStatus(current.clientRequestId) ?? current)
     if (!needsPostReviewFinalization(fresh)) return fresh
 
-    // Step 1: Always recompute deduplicated findings & persist concise review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing any tab!
-    recomputeRunDedupedFindings(fresh)
-    const docs = writeRunSummaryArtifacts(fresh, uiLocale)
-    fresh.summaryDocPath = docs.summaryDocPath
-    fresh.historyDocPath = docs.historyDocPath
-    fresh.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(fresh))
+    const evidenceTs = latestEvidenceTimestamp(fresh)
+    const needsSummaryWrite = !fresh.summaryDocPath || (evidenceTs > 0 && evidenceTs > (fresh.summaryUpdatedAt || 0))
 
-    // Step 2: Close completed owned review/fix sessions once reports & summary docs are durably saved on disk.
+    // Step 1: Always recompute deduplicated findings & persist concise review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing any tab!
+    let mutated = false
+    if (needsSummaryWrite) {
+      recomputeRunDedupedFindings(fresh)
+      const docs = writeRunSummaryArtifacts(fresh, uiLocale)
+      fresh.summaryDocPath = docs.summaryDocPath
+      fresh.historyDocPath = docs.historyDocPath
+      fresh.summaryUpdatedAt = Math.max(docs.updatedAt, evidenceTs)
+      mutated = true
+    }
+
+    // Step 2: Close all other completed CR review/fix sessions once reports & summary docs are durably saved,
+    // while ALWAYS keeping the 1 coordinator / primary result conversation open.
     let closedAnything = false
+    const inCooldown = (entry: { sessionCloseLastAttemptAt?: number }) =>
+      Boolean(entry.sessionCloseLastAttemptAt && retryBackoffMs > 0 && now - entry.sessionCloseLastAttemptAt < retryBackoffMs)
+
+    const applyCloseOutcome = (
+      entry: {
+        sessionCloseStatus?: SessionCloseStatus
+        sessionClosedAt?: number
+        sessionCloseError?: string
+        sessionCloseDeferredAt?: number
+        sessionCloseLastAttemptAt?: number
+        sessionCloseAttempts?: number
+      },
+      res: { status: SessionCloseStatus | 'pending'; error?: string }
+    ) => {
+      mutated = true
+      if (res.status === 'pending') {
+        entry.sessionCloseDeferredAt = entry.sessionCloseDeferredAt ?? now
+        entry.sessionCloseLastAttemptAt = now
+        entry.sessionCloseAttempts = (entry.sessionCloseAttempts ?? 0) + 1
+        if (res.error) entry.sessionCloseError = res.error
+        return
+      }
+      entry.sessionCloseStatus = res.status
+      entry.sessionClosedAt = now
+      if (res.status === 'closed' || res.status === 'alreadyClosed') {
+        delete entry.sessionCloseError
+        delete entry.sessionCloseDeferredAt
+        delete entry.sessionCloseLastAttemptAt
+        delete entry.sessionCloseAttempts
+        closedAnything = true
+      } else if (res.error) {
+        entry.sessionCloseError = res.error
+      }
+    }
+
     if (fresh.autoCloseCompletedSessions !== false) {
       const auditSettled = auditRoundSettledForFinalization(fresh)
       const tasks: Promise<void>[] = []
@@ -4812,15 +5034,14 @@ export async function finalizeRunLifecycle(options: {
         if (
           itemDone &&
           (auditSettled || (fresh.stopRequestedAt && item.stage === 'reportReady')) &&
+          !isPrimaryResultSession(fresh, item) &&
           !isReviewerPendingOrRunningSelfFix(fresh, item.agent) &&
-          isClosableSessionEntry(item)
+          isClosableSessionEntry(item) &&
+          !inCooldown(item)
         ) {
           tasks.push(
-            closeManagedSession(item, fresh.workspacePath, invoke).then((res) => {
-              item.sessionCloseStatus = res.status
-              item.sessionClosedAt = Date.now()
-              if (res.error) item.sessionCloseError = res.error
-              closedAnything = true
+            closeManagedSession(item, fresh.workspacePath, invoke, { now, settleGraceMs }).then((res) => {
+              applyCloseOutcome(item, res)
             })
           )
         }
@@ -4828,38 +5049,19 @@ export async function finalizeRunLifecycle(options: {
 
       if (Array.isArray(fresh.fixHandoff?.queue)) {
         for (const step of fresh.fixHandoff.queue) {
-          if ((step.phase === 'fixed' || step.phase === 'failed') && isClosableSessionEntry(step)) {
+          if (
+            (step.phase === 'fixed' || step.phase === 'failed') &&
+            !isPrimaryResultSession(fresh, step) &&
+            isClosableSessionEntry(step) &&
+            !inCooldown(step)
+          ) {
             tasks.push(
-              closeManagedSession(step, fresh.workspacePath, invoke).then((res) => {
-                step.sessionCloseStatus = res.status
-                step.sessionClosedAt = Date.now()
-                if (res.error) step.sessionCloseError = res.error
-                closedAnything = true
+              closeManagedSession(step, fresh.workspacePath, invoke, { now, settleGraceMs }).then((res) => {
+                applyCloseOutcome(step, res)
               })
             )
           }
         }
-      }
-
-      // Close a fallback coordinator session launched by ReviewDock once settled; NEVER close a reused user conversation!
-      const coord = fresh.coordinator
-      if (
-        !isExternal &&
-        coord &&
-        !coord.reusedExisting &&
-        coord.handle &&
-        !coord.closedAt &&
-        !coord.closeStatus &&
-        (auditSettled || Boolean(fresh.stopRequestedAt)) &&
-        !isOrchestrationCoordinatorStillBusy(fresh)
-      ) {
-        tasks.push(
-          closeManagedSession({ agent: coord.agent || fresh.expected[0], launchRef: coord.handle }, fresh.workspacePath, invoke).then((res) => {
-            coord.closeStatus = res.status
-            coord.closedAt = Date.now()
-            closedAnything = true
-          })
-        )
       }
 
       if (tasks.length > 0) {
@@ -4867,10 +5069,12 @@ export async function finalizeRunLifecycle(options: {
       }
     }
 
+    if (!mutated) return fresh
+
     const counts = countClosedSessions(fresh)
     fresh.sessionsClosedCount = counts.closed
     if (closedAnything && counts.closed > 0) {
-      fresh.sessionsClosedAt = Date.now()
+      fresh.sessionsClosedAt = now
       const refreshedDocs = writeRunSummaryArtifacts(fresh, uiLocale)
       fresh.summaryDocPath = refreshedDocs.summaryDocPath
       fresh.historyDocPath = refreshedDocs.historyDocPath

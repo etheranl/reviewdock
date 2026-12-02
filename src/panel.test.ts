@@ -10,6 +10,8 @@ import * as vm from 'node:vm'
 import { assert, test } from 'orca/testing'
 
 const panelHtmlPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'panel', 'index.html')
+const manifestPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
+const manifestVersion = String((JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { version?: string }).version || '').trim()
 
 function readPanelHtml(): string {
   return fs.readFileSync(panelHtmlPath, 'utf8')
@@ -76,6 +78,15 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('cr.toggleReviewer'))
   assert.ok(html.includes('cr.runReview'))
   assert.ok(html.includes('cr.stopReview'))
+  assert.ok(html.includes('cr.focusRunSession'))
+  assert.ok(html.includes("checkStatus: 'Check Status'"))
+  assert.ok(html.includes("checkStatus: '查看进度'"))
+  assert.ok(html.includes('keep 1 coordinator chat for results'))
+  assert.ok(html.includes('关闭其他评审对话，保留主控对话展示结果'))
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel']) {
+    const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
+    assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
+  }
   assert.ok(html.includes('data-action="reset-reviewers"'))
   assert.ok(html.includes('data-action="toggle-reviewer"'))
   assert.ok(html.includes('data-action="run-review"'))
@@ -108,6 +119,11 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("cr.pongVisibility"))
   assert.ok(html.includes("cr.getState"))
   assert.ok(html.includes("cr.stateChanged"))
+  assert.ok(html.includes('id="app-version"'))
+  assert.ok(html.includes('pluginVersion'))
+  assert.ok(html.includes('pluginVersionTitle'))
+  assert.ok(manifestVersion.length > 0, 'orca-plugin.json must define version')
+  assert.equal(html.includes(manifestVersion), false, 'panel HTML must not hardcode plugin version')
 
   // Official brand logos loaded locally (zero external URLs, zero inline Base64 blobs)
   assert.ok(html.includes('fill="#D97757"'), 'Claude official starburst SVG must be embedded')
@@ -138,7 +154,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
       ...catalog.devinVendors,
       { vendor: 'Other', models: [{ family: 'Nemotron 3.5', efforts: [{ id: 'nemotron-3-5', label: 'Default' }] }] }
     ]
-    const snapshot = { config, catalog, launchCapabilities, revision: 1, uiLocale: 'en', configPath: '测试目录' }
+    const snapshot = { config, catalog, launchCapabilities, revision: 1, uiLocale: 'en', configPath: '测试目录', pluginVersion: manifestVersion }
     const csp = "default-src 'self'; connect-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'"
     const bridge = `<script>
       window.fixture = ${JSON.stringify(snapshot).replace(/</g,'\\u003c')};
@@ -158,7 +174,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           return Promise.resolve({ scopeToken: 'scope-auto', requestedMode: reqScope, effectiveMode: 'branch', isGit: true, branch: 'feat/demo', baseline: 'origin/main', headShort: 'fd12c7f', range: 'abc1234..fd12c7f', uncommittedCount: 1, commitCount: 2, summary: 'origin/main..feat/demo (2 commits) · +1 uncommitted' });
         }
         if (method === 'cr.getLatestRun') return Promise.resolve(window.nextLatestRun ? copy(window.nextLatestRun) : null);
-        if (method === 'cr.getRunStatus') return Promise.resolve(null);
+        if (method === 'cr.getRunStatus') return Promise.resolve(window.nextRunStatus ? copy(window.nextRunStatus) : null);
         if (method === 'cr.clearLatestRun') { window.nextLatestRun = null; return Promise.resolve({ cleared: true }); }
         return new Promise((ok,no) => {pending[method] = {ok,no}});
       }}};
@@ -176,6 +192,21 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         await tick();
         const text = fixture.config.agents.codex.model;
         check(innerWidth===330 && document.documentElement.scrollWidth===330, '窄面板宽度 '+[innerWidth,document.documentElement.scrollWidth]);
+        const titleEl = q('.app-title');
+        const versionEl = q('#app-version');
+        const refreshEl = q('#refresh-btn');
+        check(Boolean(titleEl && versionEl && refreshEl) && !versionEl.hidden, '顶栏版本号元素可见');
+        check(versionEl.textContent === 'v' + fixture.pluginVersion, '版本号渲染为 v<version>');
+        check(versionEl.title === 'ReviewDock version ' + fixture.pluginVersion && versionEl.getAttribute('aria-label') === versionEl.title, '英文版本号提示文案正确');
+        const titleRect = titleEl.getBoundingClientRect();
+        const verRect = versionEl.getBoundingClientRect();
+        const refreshRect = refreshEl.getBoundingClientRect();
+        check(verRect.width > 0 && verRect.height > 0 && verRect.height <= 22, '版本号单行显示无换行');
+        check(verRect.left >= titleRect.right - 1 && verRect.right <= refreshRect.left + 1, '330px 下版本号紧邻标题且不与刷新按钮重叠');
+        check(Math.abs((titleRect.top + titleRect.height / 2) - (verRect.top + verRect.height / 2)) <= 6, '版本号与主标题同排对齐');
+        document.documentElement.classList.add('light');
+        check(getComputedStyle(versionEl).display !== 'none', '亮色主题下版本号正常显示');
+        document.documentElement.classList.remove('light');
         const model = q('[data-action="select-model"][data-agent="codex"]');
         check(model.value===text && model.title===text && /(目录未收录|unlisted)/.test(model.selectedOptions[0].textContent),'模型及属性往返');
         check(q('[data-preset="deep"] .preset-name').textContent===text,'自定义预设名称');
@@ -200,6 +231,27 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         events['cr.runChanged'](run); pending['cr.runReview'].ok({...run,revision:1,launched:[]});await tick();
         check(!act('command-syntax') && !act('copy-cr-cmd'), '移除聊天指令与手动复制 /cr 按钮');
         check(Boolean(q('.run-progress')) && q('.run-round-pill').textContent.includes('1 / 3') && Boolean(q('.live-pulse-dot')) && Boolean(act('poll-run')) && Boolean(act('stop-review')),'展示评审轮次、实时进度与停止按钮');
+        // Check Status keeps original label, refreshes status, focuses terminal session, and gives clear feedback
+        check(act('run-review').textContent.trim() === 'Check Status', '审阅进行中主按钮保持 Check Status 文案');
+        window.nextRunStatus = run;
+        const runReviewCallsBeforeCheck = calls.filter(c => c.method === 'cr.runReview').length;
+        act('run-review').click(); await tick();
+        check(act('run-review').textContent.trim() === 'Check Status', '点击查看进度期间不闪烁为 Starting');
+        check(calls.filter(c => c.method === 'cr.runReview').length === runReviewCallsBeforeCheck, '点击查看进度不重复发起 cr.runReview');
+        check(latest('cr.getRunStatus').input.clientRequestId === submit.clientRequestId, '点击查看进度先刷新 cr.getRunStatus');
+        check(latest('cr.focusRunSession').input.clientRequestId === submit.clientRequestId, '点击查看进度调用 cr.focusRunSession');
+        pending['cr.focusRunSession'].ok({ ok: true, focused: true, surface: 'terminal', terminalId: 'term_1', sessionTitle: 'Codex Audit', targetRole: 'reviewer', targetAgent: 'codex', round: 1, maxRounds: 3, completedCount: 1, totalCount: 2 });
+        await tick();
+        check(q('#toast').classList.contains('is-visible') && q('#toast').textContent.includes('Focused Codex Audit'), '终端模式聚焦后弹出简洁切换反馈');
+        // Native Chat mode: Check Status highlights progress card, displays coordinator chat title, and shows progress toast without overflow
+        act('run-review').click(); await tick();
+        pending['cr.focusRunSession'].ok({ ok: true, focused: false, surface: 'chat', workspaceSwitched: true, sessionHandle: 'orca_session_id:chat-1', sessionTitle: 'Main Review Thread', targetRole: 'coordinator', targetAgent: 'antigravity', round: 1, maxRounds: 3, completedCount: 1, totalCount: 2, hasReport: true });
+        await tick();
+        check(q('.run-progress').classList.contains('is-spotlight'), '原生 Chat 模式高亮实时进度卡片');
+        check(Boolean(q('.run-session-note')) && q('.run-session-note').textContent.includes('Main Review Thread'), '原生 Chat 模式展示主控对话标题');
+        check(q('#toast').classList.contains('is-visible') && q('#toast').textContent.includes('Round 1/3') && q('#toast').textContent.includes('1/2 done') && q('#toast').textContent.includes('Main Review Thread'), '原生 Chat 模式弹出清晰轮次进度与主控标题反馈');
+        check(document.documentElement.scrollWidth === 330, '主控对话标题行在 330px 窄栏无横向溢出');
+        window.nextRunStatus = null;
         // Click Stop while active -> invokes cr.stopReview and switches verdict badge to Stopping…
         act('stop-review').click();await tick();
         check(latest('cr.stopReview').input.clientRequestId===submit.clientRequestId,'点击停止发送当前运行 ID');
@@ -387,12 +439,54 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('clear-run').click();
         await tick();
         const selectedScopeHints = {'zh-Hant':'所選範圍',ja:'選択した範囲',ko:'선택한 범위',es:'alcance seleccionado',fr:'périmètre choisi',pt:'escopo selecionado',ru:'выбранной области',tr:'Seçilen kapsamda',de:'gewählten Umfang'};
+        const versionLocaleHints = {
+          en: 'ReviewDock version',
+          zh: 'ReviewDock 版本',
+          'zh-Hant': 'ReviewDock 版本',
+          ja: 'ReviewDock バージョン',
+          ko: 'ReviewDock 버전',
+          es: 'Versión de ReviewDock',
+          fr: 'Version de ReviewDock',
+          pt: 'Versão do ReviewDock',
+          ru: 'Версия ReviewDock',
+          tr: 'ReviewDock sürümü',
+          de: 'ReviewDock-Version'
+        };
         let localeRevision=19;
         for (const [lang,hint] of Object.entries(selectedScopeHints)) {
           fixture.uiLocale=lang;broadcast(++localeRevision);await tick();
           check(q('#cr-focus-input').title.includes(hint),'重点提示适用已选范围 '+lang);
+          check(versionEl.title.includes(versionLocaleHints[lang]) && versionEl.title.includes(fixture.pluginVersion) && versionEl.getAttribute('aria-label') === versionEl.title, '版本号提示对齐 11 语 ' + lang);
         }
+        fixture.uiLocale='zh';broadcast(++localeRevision);await tick();
+        check(versionEl.title.includes(versionLocaleHints.zh) && versionEl.textContent === 'v' + fixture.pluginVersion, '中文版本号提示与文本正确');
         fixture.uiLocale='en';broadcast(++localeRevision);await tick();
+        // Missing, empty, whitespace, or bare-v pluginVersion hides badge safely without vundefined
+        const savedVersion = fixture.pluginVersion;
+        for (const badVersion of [undefined, null, '', '   ', 'v']) {
+          fixture.pluginVersion = badVersion;
+          broadcast(++localeRevision);
+          await tick();
+          check(versionEl.hidden && getComputedStyle(versionEl).display === 'none' && versionEl.textContent === '', '版本号缺失或非法时安全隐藏 ' + String(badVersion));
+          check(!versionEl.hasAttribute('title') && !versionEl.hasAttribute('aria-label'), '隐藏时清理版本号提示属性');
+          check(!/vundefined|vnull/i.test(q('#topbar').textContent), '顶栏不出现 vundefined 或 vnull');
+        }
+        // Leading-v version is normalized without double prefix
+        fixture.pluginVersion = 'v' + savedVersion;
+        broadcast(++localeRevision);
+        await tick();
+        check(!versionEl.hidden && versionEl.textContent === 'v' + savedVersion, '带 v 前缀版本不重复渲染 vv');
+        // Extra-long version truncates cleanly inside 330px without wrapping or colliding with refresh button
+        fixture.pluginVersion = '99.99.99-rc.1+very.long.build.identifier.20261203';
+        broadcast(++localeRevision);
+        await tick();
+        const longVerRect = versionEl.getBoundingClientRect();
+        const longRefreshRect = refreshEl.getBoundingClientRect();
+        check(!versionEl.hidden && longVerRect.height <= 22 && longVerRect.right <= longRefreshRect.left + 1 && document.documentElement.scrollWidth === 330, '超长版本号在 330px 窄栏截断不溢出不重叠');
+        fixture.pluginVersion = savedVersion;
+        broadcast(++localeRevision);
+        await tick();
+        check(!versionEl.hidden && versionEl.textContent === 'v' + savedVersion, '恢复真实版本号显示正常');
         // Footer badge & report buttons never overflow or clip at 330px width
         const footRun = { ...run, runId: '20261202T134420145Z-very-long-id', reportDir: '/Users/dev/.orca/cr-reports/very-long-project-name-782849272ee3a942/20261202T134420145Z-very-long-id', summaryDocPath: '/Users/dev/.orca/cr-reports/very-long-project-name-782849272ee3a942/20261202T134420145Z-very-long-id/review-summary.md', coordinator: { strategy: 'focused-chat', reusedExisting: true, agent: 'antigravity', handle: 'orca_session_id:chat-1', launchSurface: 'chat', specPath: '/tmp/c.md' } };
         window.nextLatestRun = footRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
@@ -411,6 +505,17 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.uiLocale = 'zh'; broadcast(++localeRevision); await tick();
         const haltBadgeZh = q('.run-verdict-badge.is-warn');
         check(Boolean(haltBadgeZh) && haltBadgeZh.textContent === '已熔断 · 需裁决' && haltBadgeZh.title.includes('src/a.ts'), '中文界面展示震荡熔断徽章与提示');
+        // Verify ZH Check Status label stays 查看进度 & native chat feedback localizes cleanly in ZH
+        const activeZhRun = { ...run, runId: 'run-zh-check', clientRequestId: 'run-zh-check-client', revision: 1 };
+        window.nextLatestRun = activeZhRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
+        check(act('run-review').textContent.trim() === '查看进度', '中文界面保留查看进度文案');
+        window.nextRunStatus = activeZhRun;
+        act('run-review').click(); await tick();
+        pending['cr.focusRunSession'].ok({ ok: true, focused: false, surface: 'chat', sessionTitle: '主控评审会话', targetRole: 'coordinator', round: 1, maxRounds: 3, completedCount: 1, totalCount: 2 });
+        await tick();
+        check(q('.run-session-note').textContent.includes('主控对话：主控评审会话'), '中文界面展示主控对话标题');
+        check(q('#toast').classList.contains('is-visible') && q('#toast').textContent.includes('第 1/3 轮') && q('#toast').textContent.includes('主控：主控评审会话'), '中文原生 Chat 模式弹出清晰进度反馈');
+        window.nextRunStatus = null; window.nextLatestRun = null;
         fixture.uiLocale = 'en'; broadcast(++localeRevision); await tick();
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }

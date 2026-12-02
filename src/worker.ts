@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { detectOrcaUiLocale, discoverCatalog } from './catalog'
@@ -20,8 +21,8 @@ import {
   writeConfig
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
-import type { AgentId, CrCatalog, CrConfig, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import type { AgentId, CrCatalog, CrConfig, CrFocusRunSessionResult, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -155,11 +156,180 @@ function resolveProbeTimeoutMs(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PROBE_TIMEOUT_MS
 }
 
+export function readPluginVersion(manifestPath?: string): string {
+  const override = manifestPath !== undefined ? manifestPath : process.env.CR_MODEL_SWITCHER_MANIFEST_PATH
+  let candidates: string[]
+  if (override !== undefined) {
+    const trimmedPath = override.trim()
+    if (!trimmedPath) return ''
+    candidates = [trimmedPath]
+  } else {
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    candidates = [
+      path.resolve(here, '..', 'orca-plugin.json'),
+      path.resolve(here, 'orca-plugin.json')
+    ]
+  }
+  for (const candidate of candidates) {
+    try {
+      const raw = fs.readFileSync(candidate, 'utf8')
+      const parsed = JSON.parse(raw) as { version?: unknown }
+      if (typeof parsed?.version === 'string') {
+        const trimmed = parsed.version.trim()
+        if (trimmed) return trimmed
+      }
+    } catch {
+      // Safe fallback: missing or unreadable manifest must never throw.
+    }
+  }
+  return ''
+}
+
+type RunFocusRole = 'coordinator' | 'reviewer' | 'fixer'
+export type RunFocusTerminalCandidate = { terminalId: string; role: RunFocusRole; agent?: AgentId }
+export type RunFocusSessionCandidate = { handle: string; role: RunFocusRole; agent?: AgentId }
+export type RunFocusTargets = {
+  terminals: RunFocusTerminalCandidate[]
+  sessions: RunFocusSessionCandidate[]
+  fallbackTarget?: { role: RunFocusRole; agent?: AgentId }
+}
+
+function isTerminalHandle(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().startsWith('term_')
+}
+
+function isSessionHandle(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().startsWith('orca_session_id:')
+}
+
+export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTargets {
+  const terminals: RunFocusTerminalCandidate[] = []
+  const sessions: RunFocusSessionCandidate[] = []
+  const seenTerms = new Set<string>()
+  const seenSessions = new Set<string>()
+  let fallbackTarget: { role: RunFocusRole; agent?: AgentId } | undefined
+
+  const pushHandle = (raw: unknown, role: RunFocusRole, agent?: AgentId) => {
+    if (isTerminalHandle(raw)) {
+      const id = raw.trim()
+      if (!seenTerms.has(id)) {
+        seenTerms.add(id)
+        terminals.push({ terminalId: id, role, ...(agent ? { agent } : {}) })
+      }
+    } else if (isSessionHandle(raw)) {
+      const handle = raw.trim()
+      if (!seenSessions.has(handle)) {
+        seenSessions.add(handle)
+        sessions.push({ handle, role, ...(agent ? { agent } : {}) })
+      }
+    }
+  }
+
+  // 1. Coordinator handle (open first)
+  if (run.coordinator && !run.coordinator.closedAt && run.coordinator.handle) {
+    pushHandle(run.coordinator.handle, 'coordinator', run.coordinator.agent)
+    if (!fallbackTarget) fallbackTarget = { role: 'coordinator', ...(run.coordinator.agent ? { agent: run.coordinator.agent } : {}) }
+  }
+
+  // 2. Active / incomplete reviewers: liveState === 'working' first, then accepted/pending/unknown
+  const launched = Array.isArray(run.launched) ? run.launched : []
+  const isIncompleteReviewer = (item: CrReviewLaunchResult['launched'][number]) =>
+    item.stage !== 'reportReady' && item.status !== 'failed' && item.status !== 'cancelled' && !item.sessionClosedAt
+
+  for (const item of launched) {
+    if (isIncompleteReviewer(item) && item.liveState === 'working') {
+      pushHandle(item.launchRef, 'reviewer', item.agent)
+      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent }
+    }
+  }
+  for (const item of launched) {
+    if (isIncompleteReviewer(item) && (item.status === 'accepted' || item.status === 'pending' || item.status === 'unknown')) {
+      pushHandle(item.launchRef, 'reviewer', item.agent)
+      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent }
+    }
+  }
+
+  // 3. Active fixer in fixHandoff (queue fixing -> fixHandoff.launchRef -> queue queued)
+  const handoff = run.fixHandoff
+  if (handoff) {
+    const queue = Array.isArray(handoff.queue) ? handoff.queue : []
+    for (const step of queue) {
+      if (step.phase === 'fixing' && !step.sessionClosedAt) {
+        pushHandle(step.launchRef, 'fixer', step.agent)
+        if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: step.agent }
+      }
+    }
+    if ((handoff.phase === 'fixing' || handoff.phase === 'fixApplied') && handoff.launchRef) {
+      pushHandle(handoff.launchRef, 'fixer', handoff.fixer)
+      if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: handoff.fixer }
+    }
+    for (const step of queue) {
+      if (step.phase === 'queued' && !step.sessionClosedAt) {
+        pushHandle(step.launchRef, 'fixer', step.agent)
+        if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: step.agent }
+      }
+    }
+  }
+
+  // 4. Fallback: any remaining open reviewer/fixer/coordinator handle (e.g. just completed)
+  for (const item of launched) {
+    if (!item.sessionClosedAt) {
+      pushHandle(item.launchRef, 'reviewer', item.agent)
+      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent }
+    }
+  }
+  if (handoff?.queue) {
+    for (const step of handoff.queue) {
+      if (!step.sessionClosedAt) pushHandle(step.launchRef, 'fixer', step.agent)
+    }
+  }
+  if (run.coordinator?.handle) {
+    pushHandle(run.coordinator.handle, 'coordinator', run.coordinator.agent)
+  }
+
+  return { terminals, sessions, ...(fallbackTarget ? { fallbackTarget } : {}) }
+}
+
+async function inspectAgentSession(handle: string): Promise<{ title?: string; terminalId?: string }> {
+  const clean = handle.trim()
+  if (!clean) return {}
+  try {
+    const cli = resolveOrcaCliBin()
+    const { stdout } = await execFileAsync(
+      cli,
+      ['agent', 'show', clean, '--environment', 'local', '--json'],
+      { timeout: 1500, maxBuffer: 2 * 1024 * 1024 }
+    )
+    const parsed = JSON.parse(stdout) as {
+      ok?: boolean
+      result?: {
+        title?: string
+        terminalHandle?: string
+        handle?: string
+        places?: Array<{ title?: string; terminalHandle?: string; handle?: string }>
+      }
+    }
+    if (parsed?.ok !== true || !parsed.result) return {}
+    const places = Array.isArray(parsed.result.places) ? parsed.result.places : []
+    const first = places[0] ?? parsed.result
+    const title = typeof first?.title === 'string' && first.title.trim()
+      ? first.title.trim()
+      : (typeof parsed.result.title === 'string' && parsed.result.title.trim() ? parsed.result.title.trim() : undefined)
+    const termPlace = places.find(p => isTerminalHandle(p?.terminalHandle) || isTerminalHandle(p?.handle))
+    const rawTerm = termPlace?.terminalHandle ?? termPlace?.handle ?? parsed.result.terminalHandle ?? parsed.result.handle
+    const terminalId = isTerminalHandle(rawTerm) ? rawTerm.trim() : undefined
+    return { ...(title ? { title } : {}), ...(terminalId ? { terminalId } : {}) }
+  } catch {
+    return {}
+  }
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   let saved: ReturnType<typeof readConfigFile> | undefined
   let revision = Date.now() * 1000
   let cachedCatalog: CrCatalog = discoverCatalog()
   let uiLocale: SupportedUiLocale = detectOrcaUiLocale()
+  const pluginVersion = readPluginVersion()
   const strings = () => WORKER_I18N[uiLocale] ?? WORKER_I18N.en
   const reload = (requireSame = false) => {
     const file = readConfigFile()
@@ -174,7 +344,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return current
   }
   const snapshot = (): CrStateSnapshot => ({
-    config: saved!.config, revision, uiLocale, launchCapabilities, catalog: cachedCatalog, configPath: getConfigPath()
+    config: saved!.config, revision, uiLocale, launchCapabilities, catalog: cachedCatalog, configPath: getConfigPath(), pluginVersion
   })
 
   const syncStatusBar = async (): Promise<void> => {
@@ -382,20 +552,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     return isRunActive(run) || Boolean(shouldTriggerMultiAgentFixHandoff(run)) || needsPostReviewFinalization(run)
   }
 
-  function pointerCoordinatorAwaitingFollowUp(pointerRun: CrReviewLaunchResult | null): boolean {
-    if (!pointerRun || pointerRun.clientRequestId.startsWith('external-')) return false
-    const coord = pointerRun.coordinator
-    if (!coord || coord.reusedExisting || !coord.handle || coord.closedAt || coord.closeStatus) return false
-    if (pointerRun.autoCloseCompletedSessions === false) return false
-    return isOrchestrationCoordinatorStillBusy(pointerRun)
-  }
-
   function workspaceNeedsWatching(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): boolean {
     if (singleRunNeedsWatching(run)) return true
     try {
       const pointerRun = workspacePointerRun(workspace)
       if (pointerRun && pointerRun.reportDir !== run?.reportDir) {
-        if (singleRunNeedsWatching(pointerRun) || pointerCoordinatorAwaitingFollowUp(pointerRun)) return true
+        if (singleRunNeedsWatching(pointerRun)) return true
       }
     } catch {
       // Ignore transient pointer read errors
@@ -562,6 +724,159 @@ export default function activate(orca: OrcaWorkerApi): void {
       // No focused workspace available
     }
     return null
+  })
+  orca.panels.handle('cr.focusRunSession', async (input): Promise<CrFocusRunSessionResult> => {
+    let run: CrReviewLaunchResult | null = null
+    if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
+      try {
+        run = getRunStatus(input.clientRequestId)
+      } catch {
+        run = null
+      }
+    }
+    let currentCtx: { workspaceId?: string; branch: string; displayName: string; terminals: { id: string; title?: string }[] } | null = null
+    try {
+      currentCtx = await orca.host.call('workspace.readContext')
+    } catch {
+      currentCtx = null
+    }
+    if (!run) {
+      try {
+        const workspace = await focusedWorkspace()
+        run = latestWorkspaceRun(workspace, currentMaxRounds())
+      } catch {
+        run = null
+      }
+    }
+    if (!run) {
+      return { ok: false, focused: false, surface: 'none', reason: 'noActiveRun' }
+    }
+
+    const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+    const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : currentMaxRounds()
+    const totalCount = Array.isArray(run.launched) ? run.launched.length : 0
+    const completedCount = (Array.isArray(run.launched) ? run.launched : []).filter(
+      item => item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
+    ).length
+    const hasReport = Boolean(run.summaryDocPath || (Array.isArray(run.launched) && run.launched.some(item => item.stage === 'reportReady')))
+
+    // 1. Switch workspace if the focused workspace does not match the run's workspace.
+    let workspaceSwitched = false
+    const sameWorkspace = Boolean(
+      run.workspaceId &&
+      currentCtx?.workspaceId &&
+      currentCtx.workspaceId.replace(/^id:/, '') === run.workspaceId.replace(/^id:/, '')
+    )
+    if (run.workspaceId && !sameWorkspace && orca.host.has('workspace.open')) {
+      try {
+        await orca.host.call('workspace.open', { workspaceId: run.workspaceId })
+        workspaceSwitched = true
+      } catch {
+        // Best-effort workspace switch; continue to terminal focus / chat feedback.
+      }
+    }
+
+    const resolveTerminalTitle = async (terminalId: string): Promise<string | undefined> => {
+      const fromCtx = currentCtx?.terminals?.find(t => t.id === terminalId)?.title?.trim()
+      if (fromCtx) return fromCtx
+      if (run!.workspaceId && orca.host.has('terminal.list')) {
+        try {
+          const listed = await orca.host.call('terminal.list', { workspaceId: run!.workspaceId })
+          const match = listed?.terminals?.find(t => t.id === terminalId)?.title?.trim()
+          if (match) return match
+        } catch {
+          // Ignore optional title lookup error.
+        }
+      }
+      return undefined
+    }
+
+    const tryFocusTerminal = async (
+      terminalId: string,
+      role: RunFocusRole,
+      agent?: AgentId,
+      knownTitle?: string
+    ): Promise<CrFocusRunSessionResult | null> => {
+      if (!orca.host.has('terminal.focus')) return null
+      try {
+        const res = await orca.host.call('terminal.focus', { terminalId })
+        if (!res?.focused) return null
+        const sessionTitle = knownTitle || await resolveTerminalTitle(terminalId)
+        return {
+          ok: true,
+          focused: true,
+          surface: 'terminal',
+          workspaceSwitched,
+          workspaceId: run!.workspaceId,
+          terminalId,
+          ...(sessionTitle ? { sessionTitle } : {}),
+          targetRole: role,
+          ...(agent ? { targetAgent: agent } : {}),
+          round,
+          maxRounds,
+          completedCount,
+          totalCount,
+          hasReport
+        }
+      } catch {
+        return null
+      }
+    }
+
+    const targets = collectRunFocusTargets(run)
+
+    // 2. Prioritize focusing an active terminal handle (coordinator -> active reviewer -> active fixer).
+    for (const cand of targets.terminals) {
+      const focused = await tryFocusTerminal(cand.terminalId, cand.role, cand.agent)
+      if (focused) return focused
+    }
+
+    // 3. Native Chat compatibility (orca_session_id:...): inspect live session metadata for clear feedback.
+    const chatCand = targets.sessions[0]
+    let sessionTitle: string | undefined
+    if (chatCand) {
+      const info = await inspectAgentSession(chatCand.handle)
+      sessionTitle = info.title
+      if (info.terminalId) {
+        const focused = await tryFocusTerminal(info.terminalId, chatCand.role, chatCand.agent, sessionTitle)
+        if (focused) return focused
+      }
+      if (!sessionTitle && orca.host.has('agents.list')) {
+        try {
+          const listed = await orca.host.call('agents.list', run.workspaceId ? { workspaceId: run.workspaceId } : undefined)
+          const bareId = chatCand.handle.replace(/^orca_session_id:/, '')
+          const matched = (listed?.agents ?? []).find(
+            a => a && (a.sessionId === chatCand.handle || a.sessionId === bareId)
+          )
+          if (matched?.title?.trim()) sessionTitle = matched.title.trim()
+          if (isTerminalHandle(matched?.terminalId)) {
+            const focused = await tryFocusTerminal(matched.terminalId.trim(), chatCand.role, chatCand.agent, sessionTitle)
+            if (focused) return focused
+          }
+        } catch {
+          // Ignore optional host lookup errors.
+        }
+      }
+    }
+
+    const targetRole = chatCand?.role ?? targets.fallbackTarget?.role
+    const targetAgent = chatCand?.agent ?? targets.fallbackTarget?.agent
+    return {
+      ok: true,
+      focused: false,
+      surface: chatCand ? 'chat' : (workspaceSwitched ? 'workspace' : 'none'),
+      workspaceSwitched,
+      workspaceId: run.workspaceId,
+      ...(chatCand ? { sessionHandle: chatCand.handle } : {}),
+      ...(sessionTitle ? { sessionTitle } : {}),
+      ...(targetRole ? { targetRole } : {}),
+      ...(targetAgent ? { targetAgent } : {}),
+      round,
+      maxRounds,
+      completedCount,
+      totalCount,
+      hasReport
+    }
   })
   orca.panels.handle('cr.stopReview', async (input) => {
     let run: CrReviewLaunchResult | null = null

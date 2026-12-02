@@ -1,8 +1,15 @@
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import type { CrReviewLaunchResult } from './protocol'
+import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut } from './review-runner'
 import * as main from './worker'
+
+const manifestPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
+const manifestVersion = String((JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { version?: string }).version || '').trim()
 
 test('reads/writes config, switches presets, persists per-agent speed options, and injects DEVIN_MODEL', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-switcher-test-'))
@@ -17,6 +24,8 @@ test('reads/writes config, switches presets, persists per-agent speed options, a
     const worker = await mountWorker(main, { host })
 
     const initial = await worker.request('cr.getState')
+    assert.ok(manifestVersion.length > 0, 'orca-plugin.json must define a non-empty version')
+    assert.equal(initial.pluginVersion, manifestVersion)
     assert.equal(initial.config.defaultAgent, 'codex')
     assert.equal(initial.config.agents.devin.vendor, 'Claude')
     assert.equal(initial.config.agents.codex.fast, undefined)
@@ -344,5 +353,588 @@ test('parses Devin vendors without Fusion and pairs speed variants onto base eff
     { id: 'nemotron-3-5-lightning-none', label: 'None' },
     { id: 'nemotron-3-5-lightning-high', label: 'High' }
   ])
+})
+
+test('reads pluginVersion dynamically from orca-plugin.json and falls back safely when missing or invalid', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-version-test-'))
+  const tmpCfg = path.join(tmpDir, 'cr-models.json')
+  const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const prevManifest = process.env.CR_MODEL_SWITCHER_MANIFEST_PATH
+  process.env.CR_MODEL_SWITCHER_CONFIG_PATH = tmpCfg
+  process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+  delete process.env.CR_MODEL_SWITCHER_MANIFEST_PATH
+
+  try {
+    assert.equal(main.readPluginVersion(), manifestVersion)
+    assert.equal(main.readPluginVersion(''), '')
+    assert.equal(main.readPluginVersion(path.join(tmpDir, 'missing.json')), '')
+
+    const malformed = path.join(tmpDir, 'malformed.json')
+    fs.writeFileSync(malformed, '{not-json')
+    assert.equal(main.readPluginVersion(malformed), '')
+
+    const emptyVer = path.join(tmpDir, 'empty-version.json')
+    fs.writeFileSync(emptyVer, JSON.stringify({ version: '   ' }))
+    assert.equal(main.readPluginVersion(emptyVer), '')
+
+    const nonStringVer = path.join(tmpDir, 'non-string-version.json')
+    fs.writeFileSync(nonStringVer, JSON.stringify({ version: 123 }))
+    assert.equal(main.readPluginVersion(nonStringVer), '')
+
+    const missingField = path.join(tmpDir, 'no-version.json')
+    fs.writeFileSync(missingField, JSON.stringify({ name: 'ReviewDock' }))
+    assert.equal(main.readPluginVersion(missingField), '')
+
+    const customManifest = path.join(tmpDir, 'custom.json')
+    fs.writeFileSync(customManifest, JSON.stringify({ version: '  9.8.7  ' }))
+    assert.equal(main.readPluginVersion(customManifest), '9.8.7')
+
+    process.env.CR_MODEL_SWITCHER_MANIFEST_PATH = path.join(tmpDir, 'missing.json')
+    const missingWorker = await mountWorker(main, { host: mockHost() })
+    const missingSnap = await missingWorker.request('cr.getState')
+    assert.equal(missingSnap.pluginVersion, '')
+    await missingWorker.deactivate()
+
+    process.env.CR_MODEL_SWITCHER_MANIFEST_PATH = customManifest
+    const customWorker = await mountWorker(main, { host: mockHost() })
+    const customSnap = await customWorker.request('cr.getState')
+    assert.equal(customSnap.pluginVersion, '9.8.7')
+    await customWorker.deactivate()
+  } finally {
+    if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+    else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+    if (prevManifest === undefined) delete process.env.CR_MODEL_SWITCHER_MANIFEST_PATH
+    else process.env.CR_MODEL_SWITCHER_MANIFEST_PATH = prevManifest
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('focuses active terminal or switches workspace and returns native chat metadata for cr.focusRunSession', async () => {
+  const baseRun = (overrides: Partial<CrReviewLaunchResult>): CrReviewLaunchResult => ({
+    runId: 'run-focus-1',
+    revision: 2,
+    clientRequestId: 'req_focus_terminal_0001',
+    round: 1,
+    maxRounds: 3,
+    project: 'demo',
+    workspacePath: '/example/demo',
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    workspaceId: 'ws-review',
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'feat/test',
+    reportDir: '',
+    focus: '',
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['codex', 'antigravity'],
+    actual: ['codex', 'antigravity'],
+    failed: [],
+    reportsComplete: false,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', reportPath: 'codex-review.md', requested: { model: 'm' }, effective: { model: 'm' }, launchRef: 'term_rev_done' },
+      { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', liveState: 'working', reportPath: 'antigravity-review.md', requested: { model: 'm' }, effective: { model: 'm' }, launchRef: 'term_rev_working' }
+    ],
+    ...overrides
+  })
+
+  // Priority unit checks: coordinator term -> working reviewer term -> active fixer term -> native chat
+  const t1 = main.collectRunFocusTargets(baseRun({
+    coordinator: { strategy: 'focused-terminal', reusedExisting: true, agent: 'codex', handle: 'term_coord_1', launchSurface: 'terminal', specPath: 'c.md' },
+    fixHandoff: { mode: 'singleDirectFix', fixer: 'codex', reReviewers: [], phase: 'fixing', startedAt: Date.now(), launchRef: 'term_fixer_1', reportPath: 'f.md' }
+  }))
+  assert.deepEqual(t1.terminals.map(x => [x.terminalId, x.role]), [
+    ['term_coord_1', 'coordinator'],
+    ['term_rev_working', 'reviewer'],
+    ['term_fixer_1', 'fixer'],
+    ['term_rev_done', 'reviewer']
+  ])
+
+  const t2 = main.collectRunFocusTargets(baseRun({
+    coordinator: { strategy: 'focused-chat', reusedExisting: true, agent: 'antigravity', handle: 'orca_session_id:chat-coord', launchSurface: 'chat', specPath: 'c.md' },
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', reportPath: 'codex-review.md', requested: { model: 'm' }, effective: { model: 'm' } },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', reportPath: 'antigravity-review.md', requested: { model: 'm' }, effective: { model: 'm' } }
+    ],
+    fixHandoff: {
+      mode: 'multiAgentCrossReview',
+      fixer: 'codex',
+      reReviewers: ['antigravity'],
+      phase: 'fixing',
+      startedAt: Date.now(),
+      reportPath: 'f.md',
+      queue: [{ agent: 'codex', phase: 'fixing', reportPath: 'f.md', launchRef: 'term_fix_queue' }]
+    }
+  }))
+  assert.deepEqual(t2.terminals.map(x => [x.terminalId, x.role]), [['term_fix_queue', 'fixer']])
+  assert.deepEqual(t2.sessions.map(x => [x.handle, x.role]), [['orca_session_id:chat-coord', 'coordinator']])
+
+  // End-to-end worker tests for terminal focus & native chat fallback
+  const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-focus-test-')))
+  const tmpCfg = path.join(tmpDir, 'cr-models.json')
+  const tmpReports = path.join(tmpDir, 'reports')
+  fs.mkdirSync(tmpReports, { mode: 0o700 })
+  const reqDir = path.join(tmpReports, '.requests')
+  const projDir = path.join(tmpReports, 'demo-proj')
+  fs.mkdirSync(reqDir, { mode: 0o700 })
+  fs.mkdirSync(projDir, { mode: 0o700 })
+
+  const persistRun = (run: CrReviewLaunchResult) => {
+    const runDir = path.join(projDir, run.runId)
+    fs.mkdirSync(runDir, { mode: 0o700 })
+    const launched = run.launched.map(item => {
+      const fullReportPath = path.isAbsolute(item.reportPath) ? item.reportPath : path.join(runDir, item.reportPath)
+      if (item.stage === 'reportReady') {
+        fs.writeFileSync(fullReportPath, '# Review Report\n\nVerdict: PASS\n', { mode: 0o600 })
+      }
+      return { ...item, reportPath: fullReportPath }
+    })
+    const savedRun: CrReviewLaunchResult = { ...run, reportDir: runDir, launched }
+    fs.writeFileSync(path.join(runDir, 'run-meta.json'), JSON.stringify(savedRun, null, 2), { mode: 0o600 })
+    const reqHash = createHash('sha256').update(savedRun.clientRequestId).digest('hex') + '.json'
+    fs.writeFileSync(path.join(reqDir, reqHash), JSON.stringify({ projectKey: 'demo-proj', runId: savedRun.runId, clientRequestId: savedRun.clientRequestId }), { mode: 0o600 })
+    return savedRun
+  }
+
+  const fakeCli = path.join(tmpDir, 'fake-orca-show.sh')
+  fs.writeFileSync(
+    fakeCli,
+    `#!/usr/bin/env python3\nimport json,sys\nargs=sys.argv[1:]\nif args[:2]==['agent','show']:\n  print(json.dumps({'ok':True,'result':{'orcaSessionId':'chat-native-123','kind':'chat','places':[{'title':'Feature Audit Thread','kind':'chat','state':'working'}]}}))\nelse:\n  print(json.dumps({'ok':False}))\n`,
+    { mode: 0o755 }
+  )
+
+  const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+  const prevOrcaBin = process.env.CR_MODEL_SWITCHER_ORCA_BIN
+  process.env.CR_MODEL_SWITCHER_CONFIG_PATH = tmpCfg
+  process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+  process.env.CR_MODEL_SWITCHER_REPORTS_DIR = tmpReports
+  process.env.CR_MODEL_SWITCHER_ORCA_BIN = fakeCli
+
+  try {
+    // Case 1: Coordinator terminal focus + workspace switch from ws-other -> ws-review
+    persistRun(baseRun({
+      runId: 'run-coord-term',
+      clientRequestId: 'req_focus_coord_term_01',
+      coordinator: { strategy: 'focused-terminal', reusedExisting: true, agent: 'codex', handle: 'term_coord_99', launchSurface: 'terminal', specPath: 'c.md' }
+    }))
+    // Case 2: Coordinator is chat, active working reviewer has terminal handle
+    persistRun(baseRun({
+      runId: 'run-rev-term',
+      clientRequestId: 'req_focus_rev_term_02',
+      coordinator: { strategy: 'focused-chat', reusedExisting: true, agent: 'codex', handle: 'orca_session_id:chat-coord-02', launchSurface: 'chat', specPath: 'c.md' }
+    }))
+    // Case 3: Pure Native Chat mode (no term_ handles)
+    persistRun(baseRun({
+      runId: 'run-native-chat',
+      clientRequestId: 'req_focus_native_chat_03',
+      round: 2,
+      maxRounds: 4,
+      summaryDocPath: path.join(projDir, 'run-native-chat', 'review-summary.md'),
+      coordinator: { strategy: 'focused-chat', reusedExisting: true, agent: 'antigravity', handle: 'orca_session_id:chat-native-123', launchSurface: 'chat', specPath: 'c.md' },
+      launched: [
+        { agent: 'codex', status: 'accepted', stage: 'reportReady', reportPath: 'codex-review.md', requested: { model: 'm' }, effective: { model: 'm' } },
+        { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', liveState: 'working', reportPath: 'antigravity-review.md', requested: { model: 'm' }, effective: { model: 'm' }, launchRef: 'orca_session_id:rev-chat-456' }
+      ]
+    }))
+
+    const host = mockHost()
+    host.respond('workspace.readContext', { workspaceId: 'ws-other', branch: 'main', displayName: 'other', terminals: [] })
+    host.respond('workspace.open', { opened: true })
+    host.respond('terminal.focus', { focused: true })
+    host.respond('terminal.list', {
+      terminals: [
+        { id: 'term_coord_99', title: 'ReviewDock Coordinator' },
+        { id: 'term_rev_working', title: 'Antigravity Audit' }
+      ],
+      truncated: false
+    })
+
+    const worker = await mountWorker(main, { host })
+
+    const resCoord = await worker.request('cr.focusRunSession', { clientRequestId: 'req_focus_coord_term_01' })
+    assert.equal(resCoord.ok, true)
+    assert.equal(resCoord.focused, true)
+    assert.equal(resCoord.surface, 'terminal')
+    assert.equal(resCoord.workspaceSwitched, true)
+    assert.equal(resCoord.terminalId, 'term_coord_99')
+    assert.equal(resCoord.sessionTitle, 'ReviewDock Coordinator')
+    assert.equal(resCoord.targetRole, 'coordinator')
+    assert.equal(resCoord.round, 1)
+    assert.equal(resCoord.maxRounds, 3)
+    assert.equal(resCoord.completedCount, 1)
+    assert.equal(resCoord.totalCount, 2)
+    assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'ws-review' }])
+    assert.deepEqual(host.callsOf('terminal.focus'), [{ terminalId: 'term_coord_99' }])
+
+    // Switch focused context to ws-review -> no workspace.open needed, focuses working reviewer terminal
+    host.respond('workspace.readContext', { workspaceId: 'ws-review', branch: 'feat/test', displayName: 'demo', terminals: [] })
+    const resRev = await worker.request('cr.focusRunSession', { clientRequestId: 'req_focus_rev_term_02' })
+    assert.equal(resRev.ok, true)
+    assert.equal(resRev.focused, true)
+    assert.equal(resRev.surface, 'terminal')
+    assert.equal(resRev.workspaceSwitched, false)
+    assert.equal(resRev.terminalId, 'term_rev_working')
+    assert.equal(resRev.sessionTitle, 'Antigravity Audit')
+    assert.equal(resRev.targetRole, 'reviewer')
+    assert.equal(resRev.targetAgent, 'antigravity')
+    assert.equal(host.callsOf('workspace.open').length, 1)
+    assert.deepEqual(host.callsOf('terminal.focus'), [{ terminalId: 'term_coord_99' }, { terminalId: 'term_rev_working' }])
+
+    // Pure Native Chat mode from different workspace -> switches workspace, does NOT call terminal.focus, returns live title & progress
+    host.respond('workspace.readContext', { workspaceId: 'ws-other', branch: 'main', displayName: 'other', terminals: [] })
+    const resChat = await worker.request('cr.focusRunSession', { clientRequestId: 'req_focus_native_chat_03' })
+    assert.equal(resChat.ok, true)
+    assert.equal(resChat.focused, false)
+    assert.equal(resChat.surface, 'chat')
+    assert.equal(resChat.workspaceSwitched, true)
+    assert.equal(resChat.sessionHandle, 'orca_session_id:chat-native-123')
+    assert.equal(resChat.sessionTitle, 'Feature Audit Thread')
+    assert.equal(resChat.targetRole, 'coordinator')
+    assert.equal(resChat.targetAgent, 'antigravity')
+    assert.equal(resChat.round, 2)
+    assert.equal(resChat.maxRounds, 4)
+    assert.equal(resChat.completedCount, 1)
+    assert.equal(resChat.totalCount, 2)
+    assert.equal(resChat.hasReport, true)
+    assert.equal(host.callsOf('workspace.open').length, 2)
+    assert.equal(host.callsOf('terminal.focus').length, 2)
+
+    assert.deepEqual(worker.refusals, [])
+    await worker.deactivate()
+  } finally {
+    if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+    else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+    if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
+    if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
+    else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_inactive, and keeps 1 coordinator/result session open', async () => {
+  // 1. parseOrchestrationDispatchOut unit coverage (native + codex_cr_session.py top-level + nested startResponse + error string)
+  const nativeOut = parseOrchestrationDispatchOut(JSON.stringify({
+    ok: true,
+    result: { dispatchId: 'ctx_native_1', runId: 'run_1', terminal: 'structworker_111', mode: 'structured' }
+  }))
+  assert.deepEqual(nativeOut, { ok: true, dispatchId: 'ctx_native_1', runId: 'run_1', handle: 'structworker_111', workerMode: 'structured' })
+
+  const wrappedTopLevel = parseOrchestrationDispatchOut(JSON.stringify({
+    ok: true,
+    policyVersion: 2,
+    dispatchId: 'ctx_33faf032be09',
+    runId: 'run_2a3c620b387d',
+    terminal: 'structworker_06e42f3e-81e2-4e34-a7ff-a40eb7023d9d',
+    orcaSessionId: '6fe44f91-e624-4cb4-8fb5-33f8e88c442f'
+  }, null, 2))
+  assert.deepEqual(wrappedTopLevel, {
+    ok: true,
+    dispatchId: 'ctx_33faf032be09',
+    runId: 'run_2a3c620b387d',
+    handle: 'structworker_06e42f3e-81e2-4e34-a7ff-a40eb7023d9d',
+    workerMode: 'structured'
+  })
+
+  const wrappedNested = parseOrchestrationDispatchOut(JSON.stringify({
+    ok: true,
+    startResponse: {
+      ok: true,
+      result: { dispatchId: 'ctx_nested_2', runId: 'run_nested_2', terminal: 'term_nested_2', mode: 'terminal' }
+    }
+  }))
+  assert.deepEqual(wrappedNested, {
+    ok: true,
+    dispatchId: 'ctx_nested_2',
+    runId: 'run_nested_2',
+    handle: 'term_nested_2',
+    workerMode: 'terminal'
+  })
+
+  const wrappedSessionOnly = parseOrchestrationDispatchOut(JSON.stringify({
+    ok: true,
+    dispatchId: 'ctx_sess_only',
+    orcaSessionId: 'abc-123'
+  }))
+  assert.deepEqual(wrappedSessionOnly, {
+    ok: true,
+    dispatchId: 'ctx_sess_only',
+    handle: 'orca_session_id:abc-123',
+    workerMode: 'structured'
+  })
+
+  const wrappedErr = parseOrchestrationDispatchOut(JSON.stringify({
+    ok: false,
+    error: 'consumer_fenced: drop --from'
+  }))
+  assert.deepEqual(wrappedErr, { ok: false, error: 'consumer_fenced: drop --from' })
+
+  // 2. End-to-end finalizeRunLifecycle:
+  //    - reads wrapped dispatch-codex.out (top-level dispatchId/terminal)
+  //    - retries dispatch_inactive (is ready; only a settled worker can release) instead of permanently marking failed
+  //    - stops & releases stuck worker after settle grace period
+  //    - keeps newly launched coordinator (reusedExisting: false) open to display results!
+  //    - keeps sole single-agent direct session open!
+  const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-close-policy-')))
+  const tmpReports = path.join(tmpDir, 'reports')
+  fs.mkdirSync(tmpReports, { mode: 0o700 })
+  const reqDir = path.join(tmpReports, '.requests')
+  const projDir = path.join(tmpReports, 'demo-proj')
+  fs.mkdirSync(reqDir, { mode: 0o700 })
+  fs.mkdirSync(projDir, { mode: 0o700 })
+
+  const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+  process.env.CR_MODEL_SWITCHER_REPORTS_DIR = tmpReports
+
+  try {
+    const runDir = path.join(projDir, 'run-close-1')
+    fs.mkdirSync(runDir, { mode: 0o700 })
+    const codexReport = path.join(runDir, 'codex-review.md')
+    const agyReport = path.join(runDir, 'antigravity-review.md')
+    const devinReport = path.join(runDir, 'devin-review.md')
+    fs.writeFileSync(codexReport, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+    fs.writeFileSync(agyReport, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+    fs.writeFileSync(devinReport, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+
+    // Wrapper JSON format for Codex (top-level dispatchId & terminal, NO result wrapper)
+    fs.writeFileSync(path.join(runDir, 'dispatch-codex.out'), JSON.stringify({
+      ok: true,
+      policyVersion: 2,
+      dispatchId: 'ctx_codex_wrapped',
+      runId: 'run_orch_wrapped',
+      terminal: 'structworker_codex_wrapped',
+      orcaSessionId: '6fe44f91-e624-4cb4-8fb5-33f8e88c442f'
+    }, null, 2))
+    fs.writeFileSync(path.join(runDir, 'dispatch-antigravity.out'), JSON.stringify({
+      ok: true,
+      result: { dispatchId: 'ctx_agy_ready_first', runId: 'run_orch_wrapped', terminal: 'structworker_agy_1', mode: 'structured' }
+    }))
+    fs.writeFileSync(path.join(runDir, 'dispatch-devin.out'), JSON.stringify({
+      ok: true,
+      result: { dispatchId: 'ctx_devin_stuck', runId: 'run_orch_wrapped', terminal: 'structworker_devin_1', mode: 'structured' }
+    }))
+
+    const clientId = 'req_close_policy_0001'
+    const run: CrReviewLaunchResult = {
+      runId: 'run-close-1',
+      revision: 1,
+      clientRequestId: clientId,
+      round: 1,
+      maxRounds: 3,
+      project: 'demo',
+      workspacePath: tmpDir,
+      dispatchSettled: true,
+      ownerPid: process.pid,
+      workspaceId: 'ws-demo',
+      hostId: 'local',
+      kind: 'worktree',
+      branch: 'main',
+      reportDir: runDir,
+      focus: '',
+      allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+      autoCloseCompletedSessions: true,
+      dispatchMode: 'orchestrated',
+      coordinator: {
+        strategy: 'launched-session',
+        reusedExisting: false,
+        agent: 'codex',
+        handle: 'term_coord_launched_keep',
+        launchSurface: 'terminal',
+        specPath: path.join(runDir, 'coordinator-spec.md')
+      },
+      selectionSource: 'configured',
+      authorizedSubstitutes: [],
+      expected: ['codex', 'antigravity', 'devin'],
+      actual: ['codex', 'antigravity', 'devin'],
+      failed: [],
+      reportsComplete: true,
+      launched: [
+        { agent: 'codex', status: 'accepted', stage: 'reportReady', reportPath: codexReport, requested: { model: 'm' }, effective: { model: 'm' } },
+        { agent: 'antigravity', status: 'accepted', stage: 'reportReady', reportPath: agyReport, requested: { model: 'm' }, effective: { model: 'm' } },
+        { agent: 'devin', status: 'accepted', stage: 'reportReady', reportPath: devinReport, requested: { model: 'm' }, effective: { model: 'm' } }
+      ]
+    }
+    fs.writeFileSync(path.join(runDir, 'run-meta.json'), JSON.stringify(run, null, 2), { mode: 0o600 })
+    const reqHash = createHash('sha256').update(clientId).digest('hex') + '.json'
+    fs.writeFileSync(path.join(reqDir, reqHash), JSON.stringify({ projectKey: 'demo-proj', runId: run.runId, clientRequestId: clientId }), { mode: 0o600 })
+
+    // Verify getRunStatus parses wrapped dispatch-codex.out immediately
+    const reconciled = getRunStatus(clientId)!
+    assert.equal(reconciled.launched[0].dispatchId, 'ctx_codex_wrapped')
+    assert.equal(reconciled.launched[0].launchRef, 'structworker_codex_wrapped')
+    assert.equal(reconciled.launched[0].workerMode, 'structured')
+
+    const calls: string[][] = []
+    let agyReleaseAttempts = 0
+    let devinStopped = false
+    const mockExec = async (_bin: string, args: string[]) => {
+      calls.push(args)
+      const dispatch = args[args.indexOf('--dispatch') + 1]
+      if (args[0] === 'orchestration' && args[1] === 'worker-stop') {
+        if (dispatch === 'ctx_devin_stuck') devinStopped = true
+        return { stdout: JSON.stringify({ ok: true, result: { stopped: true } }), stderr: '' }
+      }
+      if (args[0] === 'orchestration' && args[1] === 'worker-release') {
+        if (dispatch === 'ctx_codex_wrapped') {
+          return { stdout: JSON.stringify({ ok: true, result: { released: true } }), stderr: '' }
+        }
+        if (dispatch === 'ctx_agy_ready_first') {
+          agyReleaseAttempts++
+          if (agyReleaseAttempts === 1) {
+            return {
+              stdout: JSON.stringify({
+                ok: false,
+                error: {
+                  code: 'dispatch_inactive',
+                  message: 'Dispatch ctx_agy_ready_first is ready; only a settled worker can release. Use worker-stop to cancel an active worker.'
+                }
+              }),
+              stderr: ''
+            }
+          }
+          return { stdout: JSON.stringify({ ok: true, result: { released: true } }), stderr: '' }
+        }
+        if (dispatch === 'ctx_devin_stuck') {
+          if (!devinStopped) {
+            const err = Object.assign(new Error('worker-release failed'), {
+              stderr: 'error: dispatch_inactive: Dispatch ctx_devin_stuck is ready; only a settled worker can release.'
+            })
+            throw err
+          }
+          return { stdout: JSON.stringify({ ok: true, result: { released: true } }), stderr: '' }
+        }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+
+    const t0 = 1_800_000_000_000
+    // Tick 1: Codex closes immediately; Antigravity & Devin hit dispatch_inactive (ready) -> deferred, NOT marked failed!
+    const afterT1 = (await finalizeRunLifecycle({ run: reconciled, uiLocale: 'zh', execute: mockExec, now: t0, settleGraceMs: 45_000, retryBackoffMs: 2_500 }))!
+    assert.equal(afterT1.launched[0].sessionCloseStatus, 'closed', 'Wrapped Codex worker must be released on tick 1')
+    assert.equal(afterT1.launched[1].sessionCloseStatus, undefined, 'Ready Antigravity worker must NOT be permanently marked failed')
+    assert.equal(afterT1.launched[1].sessionClosedAt, undefined)
+    assert.equal(afterT1.launched[1].sessionCloseDeferredAt, t0)
+    assert.equal(afterT1.launched[1].sessionCloseAttempts, 1)
+    assert.equal(afterT1.launched[2].sessionCloseStatus, undefined)
+    assert.equal(afterT1.sessionsClosedCount, 1)
+    assert.equal(needsPostReviewFinalization(afterT1), true, 'Pending deferred workers must keep finalization active')
+    assert.equal(afterT1.coordinator?.closeStatus, undefined, 'Newly launched coordinator must stay open')
+    assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0)
+
+    // Tick 2 (t0 + 4s, past backoff, within grace): Antigravity now settled -> closes cleanly! Devin still ready -> stays deferred (not yet stopped).
+    const afterT2 = (await finalizeRunLifecycle({ run: afterT1, uiLocale: 'zh', execute: mockExec, now: t0 + 4_000, settleGraceMs: 45_000, retryBackoffMs: 2_500 }))!
+    assert.equal(afterT2.launched[1].sessionCloseStatus, 'closed', 'Antigravity must close automatically once settled')
+    assert.equal(afterT2.launched[1].sessionCloseError, undefined)
+    assert.equal(afterT2.launched[1].sessionCloseDeferredAt, undefined)
+    assert.equal(afterT2.launched[2].sessionCloseStatus, undefined)
+    assert.equal(devinStopped, false, 'Must not force worker-stop before grace period expires')
+    assert.equal(afterT2.sessionsClosedCount, 2)
+    assert.equal(needsPostReviewFinalization(afterT2), true)
+
+    // Tick 3 (t0 + 50s, past 45s grace period): Devin still stuck in ready -> worker-stop then worker-release -> closes cleanly!
+    const afterT3 = (await finalizeRunLifecycle({ run: afterT2, uiLocale: 'zh', execute: mockExec, now: t0 + 50_000, settleGraceMs: 45_000, retryBackoffMs: 2_500 }))!
+    assert.equal(devinStopped, true, 'Stuck worker past grace period must be stopped before release')
+    assert.equal(afterT3.launched[2].sessionCloseStatus, 'closed')
+    assert.equal(afterT3.sessionsClosedCount, 3)
+    assert.equal(needsPostReviewFinalization(afterT3), false, 'All 3 sub-reviewers released -> finalization complete')
+    assert.equal(afterT3.coordinator?.closeStatus, undefined, 'Launched coordinator MUST remain open to display final results')
+    assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Coordinator terminal must NEVER be closed')
+
+    // 3. Single-agent direct mode without coordinator keeps its sole result conversation open
+    const singleDir = path.join(projDir, 'run-single-direct')
+    fs.mkdirSync(singleDir, { mode: 0o700 })
+    const singleReport = path.join(singleDir, 'codex-review.md')
+    fs.writeFileSync(singleReport, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+    const singleId = 'req_single_direct_keep_01'
+    const singleRun: CrReviewLaunchResult = {
+      ...run,
+      runId: 'run-single-direct',
+      clientRequestId: singleId,
+      reportDir: singleDir,
+      dispatchMode: 'direct',
+      coordinator: undefined,
+      expected: ['codex'],
+      actual: ['codex'],
+      launched: [
+        { agent: 'codex', status: 'accepted', stage: 'reportReady', launchRef: 'term_single_keep', launchSurface: 'terminal', reportPath: singleReport, requested: { model: 'm' }, effective: { model: 'm' } }
+      ]
+    }
+    fs.writeFileSync(path.join(singleDir, 'run-meta.json'), JSON.stringify(singleRun, null, 2), { mode: 0o600 })
+    const singleHash = createHash('sha256').update(singleId).digest('hex') + '.json'
+    fs.writeFileSync(path.join(reqDir, singleHash), JSON.stringify({ projectKey: 'demo-proj', runId: singleRun.runId, clientRequestId: singleId }), { mode: 0o600 })
+    const singleCalls: string[][] = []
+    const singleSettled = (await finalizeRunLifecycle({
+      run: singleRun,
+      uiLocale: 'zh',
+      execute: async (_b, args) => { singleCalls.push(args); return { stdout: JSON.stringify({ ok: true }), stderr: '' } }
+    }))!
+    assert.equal(singleCalls.length, 0, 'Single-agent direct mode must keep its sole review conversation open')
+    assert.equal(singleSettled.sessionsClosedCount, 0)
+    assert.equal(singleSettled.launched[0].sessionCloseStatus, undefined)
+    assert.ok(singleSettled.summaryDocPath && fs.existsSync(singleSettled.summaryDocPath))
+
+    // 4. External Round 2 run (.external-state.json sidecar) preserves pending dispatch_inactive deferral and succeeds on retry
+    const extDir = path.join(projDir, '20261202T163520Z-r2')
+    fs.mkdirSync(extDir, { mode: 0o700 })
+    const extAgyReport = path.join(extDir, 'antigravity-review.md')
+    fs.writeFileSync(extAgyReport, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nLGTM\n')
+    fs.writeFileSync(path.join(extDir, 'dispatch-antigravity.out'), JSON.stringify({
+      ok: true,
+      result: { dispatchId: 'ctx_ext_r2_agy', runId: 'run_ext_r2', terminal: 'structworker_ext_agy', mode: 'structured' }
+    }))
+    const extRun: CrReviewLaunchResult = {
+      ...run,
+      runId: '20261202T163520Z-r2',
+      clientRequestId: 'external-test-r2-retry-0001',
+      round: 2,
+      reportDir: extDir,
+      expected: ['antigravity'],
+      actual: ['antigravity'],
+      launched: [
+        { agent: 'antigravity', status: 'accepted', stage: 'reportReady', reportPath: extAgyReport, requested: {}, effective: {} }
+      ]
+    }
+    let extAttempt = 0
+    const extExec = async (_b: string, args: string[]) => {
+      if (args[0] === 'orchestration' && args[1] === 'worker-release') {
+        extAttempt++
+        if (extAttempt === 1) {
+          throw Object.assign(new Error('dispatch_inactive'), {
+            stderr: 'error: dispatch_inactive: Dispatch ctx_ext_r2_agy is ready; only a settled worker can release.'
+          })
+        }
+        return { stdout: JSON.stringify({ ok: true, result: { released: true } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+    const extT1 = (await finalizeRunLifecycle({ run: extRun, uiLocale: 'zh', execute: extExec, now: t0, retryBackoffMs: 2_500 }))!
+    assert.equal(extT1.launched[0].sessionCloseStatus, undefined, 'External R2 worker must stay pending on dispatch_inactive')
+    assert.equal(extT1.launched[0].sessionCloseDeferredAt, t0)
+    assert.equal(needsPostReviewFinalization(extT1), true)
+    const sidecarT1 = JSON.parse(fs.readFileSync(path.join(extDir, '.external-state.json'), 'utf8'))
+    assert.equal(sidecarT1.itemClosures?.antigravity?.sessionCloseStatus, undefined)
+    assert.equal(sidecarT1.itemClosures?.antigravity?.sessionCloseDeferredAt, t0)
+
+    const extT2 = (await finalizeRunLifecycle({ run: extRun, uiLocale: 'zh', execute: extExec, now: t0 + 4_000, retryBackoffMs: 2_500 }))!
+    assert.equal(extT2.launched[0].sessionCloseStatus, 'closed', 'External R2 worker must close cleanly on retry after settlement')
+    assert.equal(extT2.sessionsClosedCount, 1)
+    assert.equal(needsPostReviewFinalization(extT2), false)
+    const sidecarT2 = JSON.parse(fs.readFileSync(path.join(extDir, '.external-state.json'), 'utf8'))
+    assert.equal(sidecarT2.itemClosures?.antigravity?.sessionCloseStatus, 'closed')
+    assert.equal(sidecarT2.itemClosures?.antigravity?.sessionCloseError, undefined)
+  } finally {
+    if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 })
 

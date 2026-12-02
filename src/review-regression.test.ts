@@ -1109,10 +1109,10 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
   assert.ok(settledKeep.summaryDocPath && fs.existsSync(settledKeep.summaryDocPath))
   assert.equal(settledKeep.sessionsClosedCount, 0)
 
-  // 3. Chat-only legacy handle with autoCloseCompletedSessions: true marks unsupportedChatSurface honestly without calling terminal close
+  // 3. Multi-agent chat-only legacy handles with autoCloseCompletedSessions: true mark unsupportedChatSurface honestly without calling terminal close
   const chatCalls: string[][] = []
   const chatCfg = createDefaultConfig()
-  chatCfg.reviewers = ['codex']
+  chatCfg.reviewers = ['codex', 'antigravity']
   const run3 = runMultiAgentReview({
     workspace: ws,
     config: chatCfg,
@@ -1126,9 +1126,9 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
         stdout: JSON.stringify({
           ok: true,
           result: {
-            outcome: { kind: 'structured', handle: 'structured-agent-session-legacy99' },
+            outcome: { kind: 'structured', handle: `structured-agent-session-legacy-${chatCalls.length}` },
             prompt: { outcome: 'journaled' },
-            operationId: 'op-chat'
+            operationId: `op-chat-${chatCalls.length}`
           }
         }),
         stderr: ''
@@ -1137,6 +1137,7 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
   })
   await tick()
   fs.writeFileSync(run3.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+  fs.writeFileSync(run3.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   const settledChat = (await finalizeRunLifecycle({
     run: run3,
     uiLocale: 'en',
@@ -1145,8 +1146,8 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
       return { stdout: JSON.stringify({ ok: true }), stderr: '' }
     }
   }))!
-  assert.equal(chatCalls.length, 1, 'Never call terminal close on an unsupervised structured chat handle')
-  assert.equal(settledChat.launched[0].sessionCloseStatus, 'unsupportedChatSurface')
+  assert.equal(chatCalls.length, 2, 'Never call terminal close on an unsupervised structured chat handle')
+  assert.deepEqual(settledChat.launched.map(x => x.sessionCloseStatus), ['unsupportedChatSurface', 'unsupportedChatSurface'])
   assert.equal(settledChat.sessionsClosedCount, 0)
 }))
 
@@ -1686,11 +1687,11 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   assert.equal(isRunActive(r1AfterR2Start), false, 'Round 1 must converge to inactive once Round 2 directory exists')
   assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Fallback coordinator stays open while Round 2 is still running')
 
-  // Round 2 cross-review report lands clean PASS -> Fallback coordinator now closes cleanly!
+  // Round 2 cross-review report lands clean PASS -> Fallback coordinator stays open to display final results!
   fs.writeFileSync(path.join(r2Dir, 'claude-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean!\n')
   const r1Final = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execFallbackTermCoord }))!
-  assert.equal(r1Final.coordinator?.closeStatus, 'closed')
-  assert.equal(calls.some(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_fallback')), true)
+  assert.equal(r1Final.coordinator?.closeStatus, undefined, 'Coordinator conversation must remain open to display final results')
+  assert.equal(calls.some(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_fallback')), false)
   fs.rmSync(r2Dir, { recursive: true, force: true })
 
   // Medium 3 (part A): Stopping during an active queued fixer resolves its dispatchId from launched and calls worker-stop
@@ -2249,8 +2250,8 @@ else:
   const allCallsAfterSettle = readCliCalls()
   assert.equal(
     allCallsAfterSettle.filter(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_r2e2e')).length,
-    1,
-    'Round 1 fallback coordinator terminal MUST auto-close via worker.ts once Round 2 settles!'
+    0,
+    'Round 1 coordinator conversation must stay open to display final results even after Round 2 settles!'
   )
   const releasedDispatches = allCallsAfterSettle
     .filter(a => a[0] === 'orchestration' && a[1] === 'worker-release')
@@ -3181,4 +3182,82 @@ else:
   const cmdRun2 = await worker.request('cr.runReview', { clientRequestId: randomUUID(), expectedRevision: stateSnap.revision })
   assert.notEqual(cmdRun2.runId, cmdRun1.runId, '新提交产生后未传 expectedScopeToken 的入口必须启动新评审而非复用旧范围运行')
   await worker.deactivate()
+}))
+
+test('wrapped dispatch-codex.out parsing, dispatch_inactive worker-release retry, and keeping 1 coordinator session open', async () => isolated(async dir => {
+  const proj = path.join(dir, 'close-policy-repo')
+  fs.mkdirSync(proj, { recursive: true })
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.allowDirectFixAndReReview = false
+  cfg.reviewPolicy.autoCloseCompletedSessions = true
+
+  const calls: string[][] = []
+  let agyAttempts = 0
+  const execMock = async (_bin: string, args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'list') {
+      return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+    }
+    if (args[0] === 'agent' && args[1] === 'launch') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { outcome: { kind: 'terminal', handle: 'term_coord_keep_regression' }, prompt: { outcome: 'delivered' }, operationId: 'op-keep-coord' }
+        }),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'orchestration' && args[1] === 'worker-release') {
+      const dispatch = args[args.indexOf('--dispatch') + 1]
+      if (dispatch === 'ctx_agy_reg_ready') {
+        agyAttempts++
+        if (agyAttempts === 1) {
+          throw Object.assign(new Error('dispatch_inactive'), {
+            stderr: 'error: dispatch_inactive: Dispatch ctx_agy_reg_ready is ready; only a settled worker can release.'
+          })
+        }
+      }
+      return { stdout: JSON.stringify({ ok: true, result: { released: true } }), stderr: '' }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'zh', execute: execMock })
+  await tick()
+
+  // Wrapper JSON format (top-level dispatchId & terminal) for codex + native format for antigravity
+  fs.writeFileSync(path.join(run.reportDir, 'dispatch-codex.out'), JSON.stringify({
+    ok: true,
+    policyVersion: 2,
+    dispatchId: 'ctx_codex_reg_wrapped',
+    runId: 'run_reg_1',
+    terminal: 'structworker_codex_reg',
+    orcaSessionId: '6fe44f91-e624-4cb4-8fb5-33f8e88c442f'
+  }, null, 2))
+  fs.writeFileSync(path.join(run.reportDir, 'dispatch-antigravity.out'), JSON.stringify({
+    ok: true,
+    result: { dispatchId: 'ctx_agy_reg_ready', runId: 'run_reg_1', terminal: 'structworker_agy_reg', mode: 'structured' }
+  }))
+  fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+  fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+
+  const t0 = 1_800_000_000_000
+  const pass1 = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execMock, now: t0, retryBackoffMs: 2_500 }))!
+  assert.equal(pass1.launched[0].dispatchId, 'ctx_codex_reg_wrapped')
+  assert.equal(pass1.launched[0].sessionCloseStatus, 'closed')
+  assert.equal(pass1.launched[1].sessionCloseStatus, undefined)
+  assert.equal(needsPostReviewFinalization(pass1), true)
+
+  const pass2 = (await finalizeRunLifecycle({ run: pass1, uiLocale: 'zh', execute: execMock, now: t0 + 4_000, retryBackoffMs: 2_500 }))!
+  assert.equal(pass2.launched[1].sessionCloseStatus, 'closed')
+  assert.equal(pass2.sessionsClosedCount, 2)
+  assert.equal(pass2.coordinator?.closeStatus, undefined, 'Launched coordinator must remain open to display final results')
+  assert.equal(calls.some(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_keep_regression')), false)
+  assert.equal(needsPostReviewFinalization(pass2), false)
 }))
