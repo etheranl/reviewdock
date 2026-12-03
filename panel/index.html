@@ -1648,6 +1648,172 @@
         min-width: 0;
       }
 
+      .policy-sub-toggle {
+        margin-left: 8px;
+        padding-left: 9px;
+        border-left: 2px solid var(--hairline);
+        transition: opacity 150ms var(--ease-out);
+      }
+
+      .policy-sub-toggle.is-disabled {
+        opacity: 0.52;
+      }
+
+      .fix-plan-preview {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        min-width: 0;
+        padding: 5px 8px;
+        border-radius: 7px;
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-track);
+        font-size: 10.5px;
+        line-height: 1.38;
+        color: var(--muted-fg);
+        overflow-wrap: anywhere;
+      }
+
+      .fix-plan-preview.is-warn {
+        color: var(--status-warn);
+        border-color: color-mix(in srgb, var(--status-warn) 36%, var(--hairline-subtle));
+        background: color-mix(in srgb, var(--status-warn) 8%, transparent);
+      }
+
+      .fix-plan-preview-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--primary);
+        margin-top: 4.5px;
+        flex-shrink: 0;
+      }
+
+      .fix-plan-preview.is-muted .fix-plan-preview-dot {
+        background: var(--muted-fg);
+        opacity: 0.65;
+      }
+
+      .fix-plan-preview.is-warn .fix-plan-preview-dot {
+        background: var(--status-warn);
+      }
+
+      .fix-plan-preview-text {
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      #cr-fix-plan-preview-slot {
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      /* Workspace Profile Status Bar */
+      .ws-profile-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px 6px;
+        min-width: 0;
+        padding: 5px 8px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-card);
+      }
+
+      .ws-profile-info {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        flex: 1 1 110px;
+        overflow: hidden;
+      }
+
+      .ws-profile-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.4;
+        white-space: nowrap;
+        flex-shrink: 0;
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-track);
+        color: var(--muted-fg);
+      }
+
+      .ws-profile-badge.is-workspace {
+        color: var(--accent-fg);
+        background: var(--accent-soft);
+        border-color: var(--accent-border);
+      }
+
+      .ws-profile-badge.is-inherited {
+        color: var(--fg);
+        background: var(--surface-control);
+        border-color: var(--hairline);
+      }
+
+      .ws-profile-name {
+        font-size: 10.5px;
+        color: var(--muted-fg);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ws-profile-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-left: auto;
+        flex-shrink: 0;
+        max-width: 100%;
+      }
+
+      .ws-profile-btn {
+        appearance: none;
+        border: 1px solid var(--hairline-subtle);
+        background: transparent;
+        color: var(--muted-fg);
+        font-family: inherit;
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1.3;
+        padding: 2px 6px;
+        border-radius: 5px;
+        white-space: nowrap;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        transition:
+          color 140ms var(--ease-out),
+          background-color 140ms var(--ease-out),
+          border-color 140ms var(--ease-out),
+          transform 120ms var(--ease-out);
+      }
+
+      .ws-profile-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .ws-profile-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .ws-profile-btn:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+        outline-offset: 1px;
+      }
+
       .policy-toggle-meta {
         display: flex;
         flex-direction: column;
@@ -2301,8 +2467,13 @@
           transform 120ms var(--ease-out);
       }
 
-      .switch-btn:active {
+      .switch-btn:active:not(:disabled) {
         transform: scale(0.95);
+      }
+
+      .switch-btn:disabled {
+        opacity: 0.48;
+        cursor: default;
       }
 
       .switch-btn[aria-checked="true"] {
@@ -2602,7 +2773,8 @@
           border-color: var(--hairline-strong);
         }
 
-        .reset-reviewers-btn:hover:not(:disabled) {
+        .reset-reviewers-btn:hover:not(:disabled),
+        .ws-profile-btn:hover:not(:disabled) {
           color: var(--fg);
           background: var(--surface-control);
           border-color: var(--hairline);
@@ -2637,6 +2809,8 @@
         .launch-stop-btn,
         .reviewer-chip,
         .reset-reviewers-btn,
+        .ws-profile-btn,
+        .policy-sub-toggle,
         .run-head-btn,
         .run-copy-path-btn,
         .run-progress,
@@ -3136,7 +3310,7 @@
             vHalted: 'Paused · decide',
             vHaltedTip: 'Blocking issues did not drop (R{prev}: {pb} → R{cur}: {cb}) — auto-fix paused for human decision',
             autoClose: 'Auto-close sub-review sessions',
-            autoCloseOn: 'Close other review tabs when done, keeping only the coordinator chat (summaries are always saved)',
+            autoCloseOn: 'Close other review tabs when done, keeping only the coordinator chat (Devin removes temp sessions; Codex archives recoverably; summaries always saved)',
             autoCloseOff: 'Keep all review tabs open when done (summaries are still saved automatically)',
             toastAutoCloseOn: 'Enabled: close other review tabs on completion, keeping only the coordinator chat',
             toastAutoCloseOff: 'Disabled: keep all review tabs open on completion (summaries are still saved)',
@@ -3216,7 +3390,27 @@
             toastStoppedCheckpoint: 'Stop marker written — coordinator will stop at the next checkpoint',
             stopCheckpointNote: 'Stop marker written; coordinator will stop at next checkpoint',
             fixHistoryRowTitle: 'R{r} fix · {fixer}',
-            retryRound: 'Retry Round {r} ({n})'
+            retryRound: 'Retry Round {r} ({n})',
+            wsProfileAria: 'Workspace configuration profile',
+            wsSourceWorkspace: 'Workspace',
+            wsSourceInherited: 'Repo inherited',
+            wsSourceGlobal: 'Global default',
+            wsSaveGlobal: 'Set global',
+            wsSaveGlobalTip: 'Save current workspace settings as the global default',
+            wsResetGlobal: 'Reset default',
+            wsResetGlobalTip: 'Clear workspace override and reset to global default',
+            toastWsSavedGlobal: 'Saved current workspace settings as global default',
+            toastWsResetGlobal: 'Reset workspace to global default',
+            fixWithReviewer: 'Fix with reviewer',
+            fixWithReviewerDesc: 'Delegate fixes to a frozen reviewer instead of the current conversation',
+            toastFixWithReviewerOn: 'Enabled: delegate fixes to reviewer',
+            toastFixWithReviewerOff: 'Disabled: current conversation owns fixes',
+            fixPlanOrigin: 'Fixer: current conversation (reviewers stay read-only)',
+            fixPlanReviewerDirect: 'Fixer: {agent} (single-reviewer direct fix, no independent re-review)',
+            fixPlanReviewerPeer: 'Fixer: {agent} (other reviewers verify regressions)',
+            fixPlanPolicyOff: 'Read-only review (never modifies project files)',
+            fixPlanNoOrigin: 'Read-only for this run: no reusable original conversation found',
+            fixPlanNonGit: 'Read-only for this run: non-Git workspace (cannot capture undoable patch)'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -3288,7 +3482,7 @@
             vHalted: '已熔断 · 需裁决',
             vHaltedTip: '中高危未下降（第 {prev} 轮 {pb} → 第 {cur} 轮 {cb}），已停止自动修复，请人工裁决',
             autoClose: '审完关闭子评审对话',
-            autoCloseOn: '审完自动关闭其他评审窗口，仅保留主控对话看结果（纪要始终自动存档）',
+            autoCloseOn: '审完关闭其他评审窗口，仅保留主控对话（Devin 清理临时会话、Codex 可恢复归档，纪要始终自动存档）',
             autoCloseOff: '审完保留全部评审窗口（纪要仍自动存档）',
             toastAutoCloseOn: '已开启：审完关闭其他评审窗口，仅保留主控对话看结果',
             toastAutoCloseOff: '已关闭：审完保留全部评审窗口（纪要仍自动存档）',
@@ -3368,7 +3562,27 @@
             toastStoppedCheckpoint: '已写入停止标记，主控将在下一检查点停止',
             stopCheckpointNote: '已写入停止标记，主控将在下一检查点停止',
             fixHistoryRowTitle: '第 {r} 轮修复 · {fixer}',
-            retryRound: '重试第 {r} 轮（{n}）'
+            retryRound: '重试第 {r} 轮（{n}）',
+            wsProfileAria: '工作区配置状态',
+            wsSourceWorkspace: '当前工作区',
+            wsSourceInherited: '继承同仓配置',
+            wsSourceGlobal: '全局默认',
+            wsSaveGlobal: '设为全局默认',
+            wsSaveGlobalTip: '将当前工作区设置保存为全局默认',
+            wsResetGlobal: '恢复全局默认',
+            wsResetGlobalTip: '清除当前工作区覆盖并恢复全局默认',
+            toastWsSavedGlobal: '已将当前工作区设置设为全局默认',
+            toastWsResetGlobal: '已恢复为全局默认设置',
+            fixWithReviewer: '改由 Reviewer 修复',
+            fixWithReviewerDesc: '改由固定 Reviewer 修复，而非当前对话',
+            toastFixWithReviewerOn: '已开启：改由 Reviewer 修复',
+            toastFixWithReviewerOff: '已关闭：改为由当前对话修复',
+            fixPlanOrigin: '修复者：当前对话（评审全程只读）',
+            fixPlanReviewerDirect: '修复者：{agent}（单评审直修，无独立复核）',
+            fixPlanReviewerPeer: '修复者：{agent}（其余评审回归复核）',
+            fixPlanPolicyOff: '只读审阅（不修改项目文件）',
+            fixPlanNoOrigin: '本次将只读：未找到可复用的原对话',
+            fixPlanNonGit: '本次将只读：非 Git 工作区（无法生成可撤销补丁）'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -3440,7 +3654,7 @@
             vHalted: '已熔斷 · 需裁決',
             vHaltedTip: '中高危未下降（第 {prev} 輪 {pb} → 第 {cur} 輪 {cb}），已停止自動修復，請人工裁決',
             autoClose: '審完關閉子評審對話',
-            autoCloseOn: '審完自動關閉其他評審視窗，僅保留主控對話檢視結果（紀要始終自動存檔）',
+            autoCloseOn: '審完關閉其他評審視窗，僅保留主控對話（Devin 清理暫存工作階段、Codex 可還原封存，紀要始終自動存檔）',
             autoCloseOff: '審完保留全部評審視窗（紀要仍自動存檔）',
             toastAutoCloseOn: '已開啟：審完關閉其他評審視窗，僅保留主控對話檢視結果',
             toastAutoCloseOff: '已關閉：審完保留全部評審視窗（紀要仍自動存檔）',
@@ -3520,7 +3734,27 @@
             toastStoppedCheckpoint: '已寫入停止標記，主控將在下一個檢查點停止',
             stopCheckpointNote: '已寫入停止標記，主控將在下一個檢查點停止',
             fixHistoryRowTitle: '第 {r} 輪修復 · {fixer}',
-            retryRound: '重試第 {r} 輪（{n}）'
+            retryRound: '重試第 {r} 輪（{n}）',
+            wsProfileAria: '工作區設定狀態',
+            wsSourceWorkspace: '目前工作區',
+            wsSourceInherited: '繼承同倉設定',
+            wsSourceGlobal: '全域預設',
+            wsSaveGlobal: '設為全域預設',
+            wsSaveGlobalTip: '將目前工作區設定儲存為全域預設',
+            wsResetGlobal: '恢復全域預設',
+            wsResetGlobalTip: '清除目前工作區覆寫並恢復全域預設',
+            toastWsSavedGlobal: '已將目前工作區設定設為全域預設',
+            toastWsResetGlobal: '已恢復為全域預設設定',
+            fixWithReviewer: '改由 Reviewer 修復',
+            fixWithReviewerDesc: '改由固定 Reviewer 修復，而非目前對話',
+            toastFixWithReviewerOn: '已開啟：改由 Reviewer 修復',
+            toastFixWithReviewerOff: '已關閉：改由目前對話修復',
+            fixPlanOrigin: '修復者：目前對話（評審全程唯讀）',
+            fixPlanReviewerDirect: '修復者：{agent}（單評審直修，無獨立覆核）',
+            fixPlanReviewerPeer: '修復者：{agent}（其餘評審回歸覆核）',
+            fixPlanPolicyOff: '唯讀審閱（不修改專案檔案）',
+            fixPlanNoOrigin: '本次將唯讀：找不到可重用的原對話',
+            fixPlanNonGit: '本次將唯讀：非 Git 工作區（無法產生可撤銷補丁）'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -3592,7 +3826,7 @@
             vHalted: '停止 · 要判断',
             vHaltedTip: '中/高リスクが減少せず（R{prev}: {pb} → R{cur}: {cb}）自動修正を停止しました',
             autoClose: '完了後にサブレビューを閉じる',
-            autoCloseOn: '完了後に他のレビューウィンドウを閉じ、主チャットのみ残す（要約は常に自動保存）',
+            autoCloseOn: '完了後に他のレビューウィンドウを閉じ、主チャットのみ残す（Devinは一時セッションを削除、Codexは復元可能アーカイブ、要約は常に保存）',
             autoCloseOff: '完了後もすべてのレビューウィンドウを残す（要約は自動保存）',
             toastAutoCloseOn: '有効化：完了後に他のレビューウィンドウを閉じ、主チャットのみ残します',
             toastAutoCloseOff: '無効化：完了後もすべてのレビューウィンドウを残します（要約は自動保存）',
@@ -3672,7 +3906,27 @@
             toastStoppedCheckpoint: '停止マーカーを記録しました。進行役は次のチェックポイントで停止します',
             stopCheckpointNote: '停止マーカー記録済み（次のチェックポイントで停止）',
             fixHistoryRowTitle: 'R{r} 修正 · {fixer}',
-            retryRound: '第 {r} ラウンドを再試行 ({n})'
+            retryRound: '第 {r} ラウンドを再試行 ({n})',
+            wsProfileAria: 'ワークスペース設定プロファイル',
+            wsSourceWorkspace: 'このワークスペース',
+            wsSourceInherited: '同一リポ継承',
+            wsSourceGlobal: 'グローバル既定',
+            wsSaveGlobal: '既定に保存',
+            wsSaveGlobalTip: '現在のワークスペース設定をグローバル既定として保存',
+            wsResetGlobal: '既定に戻す',
+            wsResetGlobalTip: 'ワークスペース固有設定を解除しグローバル既定に戻す',
+            toastWsSavedGlobal: '現在のワークスペース設定をグローバル既定に保存しました',
+            toastWsResetGlobal: 'グローバル既定設定に戻しました',
+            fixWithReviewer: 'Reviewer に修正を委任',
+            fixWithReviewerDesc: '現在の会話ではなく固定の Reviewer が修正を担当',
+            toastFixWithReviewerOn: '有効化：Reviewer に修正を委任',
+            toastFixWithReviewerOff: '無効化：現在の会話が修正を担当',
+            fixPlanOrigin: '修正担当：現在の会話（レビュー担当は終始読み取り専用）',
+            fixPlanReviewerDirect: '修正担当：{agent}（単独直接修正・独立再検証なし）',
+            fixPlanReviewerPeer: '修正担当：{agent}（他のレビュー担当が回帰検証）',
+            fixPlanPolicyOff: '読み取り専用レビュー（プロジェクトを変更しません）',
+            fixPlanNoOrigin: '今回は読み取り専用：再利用可能な元会話が見つかりません',
+            fixPlanNonGit: '今回は読み取り専用：非 Git ワークスペース（取り消し用パッチ不可）'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -3744,7 +3998,7 @@
             vHalted: '중단 · 결정 필요',
             vHaltedTip: '중/고위험이 줄지 않아(R{prev}: {pb} → R{cur}: {cb}) 자동 수정을 중단했습니다',
             autoClose: '완료 후 하위 리뷰 창 닫기',
-            autoCloseOn: '완료 시 다른 리뷰 창을 닫고 메인 대화만 유지(요약은 항상 자동 저장)',
+            autoCloseOn: '완료 시 다른 리뷰 창을 닫고 메인 대화만 유지(Devin 임시 세션 삭제, Codex 복구 가능 보관, 요약 항상 저장)',
             autoCloseOff: '완료 후 모든 리뷰 창 유지(요약은 계속 자동 저장)',
             toastAutoCloseOn: '켜짐: 완료 시 다른 리뷰 창을 닫고 메인 대화만 유지',
             toastAutoCloseOff: '꺼짐: 완료 후 모든 리뷰 창 유지(요약은 자동 저장)',
@@ -3824,7 +4078,27 @@
             toastStoppedCheckpoint: '중지 마커를 기록했습니다. 코디네이터가 다음 체크포인트에서 중지합니다',
             stopCheckpointNote: '중지 마커 기록됨 · 다음 체크포인트에서 중지',
             fixHistoryRowTitle: 'R{r} 수정 · {fixer}',
-            retryRound: '{r}라운드 재시도 ({n})'
+            retryRound: '{r}라운드 재시도 ({n})',
+            wsProfileAria: '워크스페이스 설정 프로필',
+            wsSourceWorkspace: '현재 워크스페이스',
+            wsSourceInherited: '동일 저장소 상속',
+            wsSourceGlobal: '전역 기본값',
+            wsSaveGlobal: '전역 기본으로 저장',
+            wsSaveGlobalTip: '현재 워크스페이스 설정을 전역 기본값으로 저장',
+            wsResetGlobal: '기본값 복원',
+            wsResetGlobalTip: '현재 워크스페이스 재정의를 지우고 전역 기본값으로 복원',
+            toastWsSavedGlobal: '현재 워크스페이스 설정을 전역 기본값으로 저장했습니다',
+            toastWsResetGlobal: '전역 기본 설정으로 복원했습니다',
+            fixWithReviewer: 'Reviewer가 수정 담당',
+            fixWithReviewerDesc: '현재 대화 대신 고정된 Reviewer에게 수정 위임',
+            toastFixWithReviewerOn: '활성화: Reviewer에게 수정 위임',
+            toastFixWithReviewerOff: '비활성화: 현재 대화가 수정 담당',
+            fixPlanOrigin: '수정 주체: 현재 대화 (리뷰어는 항상 읽기 전용)',
+            fixPlanReviewerDirect: '수정 주체: {agent} (단독 직접 수정, 독립 재검증 없음)',
+            fixPlanReviewerPeer: '수정 주체: {agent} (다른 리뷰어가 회귀 재검증)',
+            fixPlanPolicyOff: '읽기 전용 리뷰 (프로젝트 파일을 수정하지 않음)',
+            fixPlanNoOrigin: '이번 실행은 읽기 전용: 재사용할 원래 대화를 찾을 수 없음',
+            fixPlanNonGit: '이번 실행은 읽기 전용: 비 Git 워크스페이스 (되돌리기 패치 생성 불가)'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -3896,7 +4170,7 @@
             vHalted: 'Pausado · decidir',
             vHaltedTip: 'Los bloqueantes no bajaron (R{prev}: {pb} → R{cur}: {cb}) — se requiere decisión humana',
             autoClose: 'Cerrar sub-revisiones al terminar',
-            autoCloseOn: 'Cerrar otras ventanas de revisión al terminar y mantener solo el chat coordinador (resumen siempre guardado)',
+            autoCloseOn: 'Cerrar otras ventanas al terminar y mantener solo el chat coordinador (Devin borra sesiones temporales; Codex archiva de forma recuperable; resumen siempre guardado)',
             autoCloseOff: 'Mantener abiertas todas las ventanas de revisión (el resumen sigue guardándose)',
             toastAutoCloseOn: 'Activado: cerrar otras ventanas de revisión y mantener solo el chat coordinador',
             toastAutoCloseOff: 'Desactivado: mantener todas las ventanas de revisión (el resumen sigue guardándose)',
@@ -3976,7 +4250,27 @@
             toastStoppedCheckpoint: 'Marcador de detención guardado; el coordinador se detendrá en el próximo punto de control',
             stopCheckpointNote: 'Marcador guardado; se detendrá en el próximo punto de control',
             fixHistoryRowTitle: 'Fix R{r} · {fixer}',
-            retryRound: 'Reintentar ronda {r} ({n})'
+            retryRound: 'Reintentar ronda {r} ({n})',
+            wsProfileAria: 'Perfil de configuración del espacio de trabajo',
+            wsSourceWorkspace: 'Espacio actual',
+            wsSourceInherited: 'Heredado del repo',
+            wsSourceGlobal: 'Global',
+            wsSaveGlobal: 'Fijar global',
+            wsSaveGlobalTip: 'Guardar los ajustes de este espacio como valor global predeterminado',
+            wsResetGlobal: 'Restaurar global',
+            wsResetGlobalTip: 'Eliminar ajustes propios y restaurar el valor global predeterminado',
+            toastWsSavedGlobal: 'Ajustes de este espacio guardados como valor global',
+            toastWsResetGlobal: 'Restaurado al valor global predeterminado',
+            fixWithReviewer: 'Corregir con Reviewer',
+            fixWithReviewerDesc: 'Delegar correcciones a un revisor fijo en lugar del chat actual',
+            toastFixWithReviewerOn: 'Activado: delegar correcciones a un revisor',
+            toastFixWithReviewerOff: 'Desactivado: el chat actual realiza las correcciones',
+            fixPlanOrigin: 'Corrector: chat actual (revisores en solo lectura)',
+            fixPlanReviewerDirect: 'Corrector: {agent} (corrección directa única, sin re-revisión independiente)',
+            fixPlanReviewerPeer: 'Corrector: {agent} (los demás revisores verifican regresiones)',
+            fixPlanPolicyOff: 'Revisión de solo lectura (no modifica archivos del proyecto)',
+            fixPlanNoOrigin: 'Solo lectura esta vez: no se halló conversación original reutilizable',
+            fixPlanNonGit: 'Solo lectura esta vez: espacio no Git (sin parche reversible)'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -4048,7 +4342,7 @@
             vHalted: 'Pause · arbitrage',
             vHaltedTip: 'Les bloquants n’ont pas diminué (T{prev} : {pb} → T{cur} : {cb}) — décision humaine requise',
             autoClose: 'Fermer les sous-revues à la fin',
-            autoCloseOn: 'Fermer les autres fenêtres de revue et garder seul le chat coordinateur (synthèse toujours archivée)',
+            autoCloseOn: 'Fermer les autres fenêtres et garder seul le chat coordinateur (Devin supprime les sessions temporaires ; Codex archive de manière récupérable ; synthèse toujours archivée)',
             autoCloseOff: 'Garder toutes les fenêtres de revue ouvertes (synthèse toujours archivée)',
             toastAutoCloseOn: 'Activé : fermer les autres fenêtres de revue et garder seul le chat coordinateur',
             toastAutoCloseOff: 'Désactivé : garder toutes les fenêtres de revue ouvertes (synthèse toujours archivée)',
@@ -4128,7 +4422,27 @@
             toastStoppedCheckpoint: 'Marqueur d’arrêt écrit ; le coordinateur s’arrêtera au prochain point de contrôle',
             stopCheckpointNote: 'Marqueur d’arrêt écrit ; arrêt au prochain point de contrôle',
             fixHistoryRowTitle: 'Fix T{r} · {fixer}',
-            retryRound: 'Relancer le tour {r} ({n})'
+            retryRound: 'Relancer le tour {r} ({n})',
+            wsProfileAria: 'Profil de configuration de l’espace de travail',
+            wsSourceWorkspace: 'Espace actuel',
+            wsSourceInherited: 'Hérité du dépôt',
+            wsSourceGlobal: 'Défaut global',
+            wsSaveGlobal: 'Définir global',
+            wsSaveGlobalTip: 'Enregistrer les réglages de cet espace comme valeur globale par défaut',
+            wsResetGlobal: 'Réinitialiser',
+            wsResetGlobalTip: 'Supprimer les réglages propres et revenir au défaut global',
+            toastWsSavedGlobal: 'Réglages de cet espace enregistrés comme défaut global',
+            toastWsResetGlobal: 'Espace réinitialisé sur le défaut global',
+            fixWithReviewer: 'Corriger par Reviewer',
+            fixWithReviewerDesc: 'Déléguer les correctifs à un réviseur dédié au lieu du chat actuel',
+            toastFixWithReviewerOn: 'Activé : correctifs délégués au Reviewer',
+            toastFixWithReviewerOff: 'Désactivé : le chat actuel applique les correctifs',
+            fixPlanOrigin: 'Correcteur : chat actuel (réviseurs en lecture seule)',
+            fixPlanReviewerDirect: 'Correcteur : {agent} (correctif direct unique, sans contre-revue indépendante)',
+            fixPlanReviewerPeer: 'Correcteur : {agent} (les autres réviseurs vérifient les régressions)',
+            fixPlanPolicyOff: 'Revue en lecture seule (ne modifie aucun fichier)',
+            fixPlanNoOrigin: 'Lecture seule cette fois : aucune conversation d’origine réutilisable',
+            fixPlanNonGit: 'Lecture seule cette fois : espace non-Git (patch annulable indisponible)'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -4200,7 +4514,7 @@
             vHalted: 'Pausado · decidir',
             vHaltedTip: 'Bloqueios não diminuíram (R{prev}: {pb} → R{cur}: {cb}) — decisão humana necessária',
             autoClose: 'Fechar sub-revisões ao concluir',
-            autoCloseOn: 'Fechar outras janelas de revisão ao concluir, mantendo só o chat coordenador (resumo sempre salvo)',
+            autoCloseOn: 'Fechar outras janelas ao concluir, mantendo só o chat coordenador (Devin remove sessões temporárias; Codex arquiva de modo recuperável; resumo sempre salvo)',
             autoCloseOff: 'Manter todas as janelas de revisão abertas (resumo continua sendo salvo)',
             toastAutoCloseOn: 'Ativado: fechar outras janelas de revisão e manter só o chat coordenador',
             toastAutoCloseOff: 'Desativado: manter todas as janelas de revisão abertas (resumo continua salvo)',
@@ -4280,7 +4594,27 @@
             toastStoppedCheckpoint: 'Marcador de parada gravado; o coordenador parará no próximo ponto de verificação',
             stopCheckpointNote: 'Marcador gravado; parada no próximo ponto de verificação',
             fixHistoryRowTitle: 'Fix R{r} · {fixer}',
-            retryRound: 'Tentar rodada {r} ({n})'
+            retryRound: 'Tentar rodada {r} ({n})',
+            wsProfileAria: 'Perfil de configuração do workspace',
+            wsSourceWorkspace: 'Workspace atual',
+            wsSourceInherited: 'Herdado do repo',
+            wsSourceGlobal: 'Padrão global',
+            wsSaveGlobal: 'Definir global',
+            wsSaveGlobalTip: 'Salvar configurações deste workspace como padrão global',
+            wsResetGlobal: 'Restaurar padrão',
+            wsResetGlobalTip: 'Remover personalização e restaurar o padrão global',
+            toastWsSavedGlobal: 'Configurações do workspace salvas como padrão global',
+            toastWsResetGlobal: 'Workspace restaurado ao padrão global',
+            fixWithReviewer: 'Corrigir com Reviewer',
+            fixWithReviewerDesc: 'Delegar correções a um revisor fixo em vez do chat atual',
+            toastFixWithReviewerOn: 'Ativado: delegar correções ao Reviewer',
+            toastFixWithReviewerOff: 'Desativado: o chat atual aplica as correções',
+            fixPlanOrigin: 'Corretor: chat atual (revisores somente leitura)',
+            fixPlanReviewerDirect: 'Corretor: {agent} (correção direta única, sem reavaliação independente)',
+            fixPlanReviewerPeer: 'Corretor: {agent} (outros revisores verificam regressões)',
+            fixPlanPolicyOff: 'Revisão somente leitura (não modifica arquivos do projeto)',
+            fixPlanNoOrigin: 'Somente leitura desta vez: nenhuma conversa original reutilizável encontrada',
+            fixPlanNonGit: 'Somente leitura desta vez: workspace não-Git (sem patch reversível)'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -4352,7 +4686,7 @@
             vHalted: 'Пауза · решение',
             vHaltedTip: 'Число блокеров не снизилось (Р{prev}: {pb} → Р{cur}: {cb}) — требуется решение человека',
             autoClose: 'Закрывать дочерние ревью',
-            autoCloseOn: 'Закрывать остальные окна ревью после завершения, оставляя только чат координатора (сводка сохраняется всегда)',
+            autoCloseOn: 'Закрывать остальные окна ревью, оставляя только чат координатора (Devin удаляет временные сессии, Codex обратимо архивирует, сводка всегда сохраняется)',
             autoCloseOff: 'Оставлять все окна ревью открытыми (сводка всё равно сохраняется)',
             toastAutoCloseOn: 'Включено: закрывать остальные окна ревью и оставлять только чат координатора',
             toastAutoCloseOff: 'Выключено: оставлять все окна ревью открытыми (сводка сохраняется)',
@@ -4432,7 +4766,27 @@
             toastStoppedCheckpoint: 'Маркер остановки записан — координатор остановится на следующей контрольной точке',
             stopCheckpointNote: 'Маркер записан; остановка на следующей контрольной точке',
             fixHistoryRowTitle: 'Исправление Р{r} · {fixer}',
-            retryRound: 'Повторить раунд {r} ({n})'
+            retryRound: 'Повторить раунд {r} ({n})',
+            wsProfileAria: 'Профиль настроек рабочего пространства',
+            wsSourceWorkspace: 'Текущий проект',
+            wsSourceInherited: 'Из репозитория',
+            wsSourceGlobal: 'Глобальные',
+            wsSaveGlobal: 'Как глобальные',
+            wsSaveGlobalTip: 'Сохранить настройки этого рабочего пространства как глобальные по умолчанию',
+            wsResetGlobal: 'Сбросить',
+            wsResetGlobalTip: 'Очистить настройки рабочего пространства и вернуть глобальные',
+            toastWsSavedGlobal: 'Настройки рабочего пространства сохранены как глобальные',
+            toastWsResetGlobal: 'Восстановлены глобальные настройки по умолчанию',
+            fixWithReviewer: 'Исправлять через Reviewer',
+            fixWithReviewerDesc: 'Передать исправления выделенному ревьюеру вместо текущего чата',
+            toastFixWithReviewerOn: 'Включено: исправления делегируются ревьюеру',
+            toastFixWithReviewerOff: 'Отключено: исправления выполняет текущий чат',
+            fixPlanOrigin: 'Исправляет: текущий чат (ревьюеры только для чтения)',
+            fixPlanReviewerDirect: 'Исправляет: {agent} (прямое исправление без независимой перепроверки)',
+            fixPlanReviewerPeer: 'Исправляет: {agent} (остальные ревьюеры проверяют регрессии)',
+            fixPlanPolicyOff: 'Ревью только для чтения (файлы проекта не изменяются)',
+            fixPlanNoOrigin: 'Только чтение в этом запуске: не найден исходный чат для повторного использования',
+            fixPlanNonGit: 'Только чтение в этом запуске: не Git-репозиторий (нельзя создать откатываемый патч)'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -4504,7 +4858,7 @@
             vHalted: 'Duraklatıldı · karar',
             vHaltedTip: 'Engelleyici bulgular azalmadı (T{prev}: {pb} → T{cur}: {cb}) — insan kararı gerekli',
             autoClose: 'Alt inceleme pencerelerini kapat',
-            autoCloseOn: 'Bitince diğer inceleme pencerelerini kapat, yalnız ana sohbet kalsın (özet her zaman kaydedilir)',
+            autoCloseOn: 'Bitince diğer inceleme pencerelerini kapat, yalnız ana sohbet kalsın (Devin geçici oturumları siler, Codex geri alınabilir arşivler, özet her zaman kaydedilir)',
             autoCloseOff: 'Bitince tüm inceleme pencerelerini açık tut (özet yine otomatik kaydedilir)',
             toastAutoCloseOn: 'Açık: bitince diğer inceleme pencereleri kapatılır, yalnız ana sohbet kalır',
             toastAutoCloseOff: 'Kapalı: bitince tüm inceleme pencereleri açık kalır (özet yine kaydedilir)',
@@ -4584,7 +4938,27 @@
             toastStoppedCheckpoint: 'Durdurma işareti yazıldı — koordinatör sonraki kontrol noktasında duracak',
             stopCheckpointNote: 'Durdurma işareti yazıldı; sonraki noktada duracak',
             fixHistoryRowTitle: 'T{r} düzeltme · {fixer}',
-            retryRound: 'Tur {r} tekrar ({n})'
+            retryRound: 'Tur {r} tekrar ({n})',
+            wsProfileAria: 'Çalışma alanı ayar profili',
+            wsSourceWorkspace: 'Çalışma alanı',
+            wsSourceInherited: 'Depodan miras',
+            wsSourceGlobal: 'Genel varsayılan',
+            wsSaveGlobal: 'Genel yap',
+            wsSaveGlobalTip: 'Bu çalışma alanı ayarlarını genel varsayılan olarak kaydet',
+            wsResetGlobal: 'Varsayılana dön',
+            wsResetGlobalTip: 'Çalışma alanı özel ayarlarını temizle ve genel varsayılana dön',
+            toastWsSavedGlobal: 'Çalışma alanı ayarları genel varsayılan olarak kaydedildi',
+            toastWsResetGlobal: 'Genel varsayılan ayarlara dönüldü',
+            fixWithReviewer: 'Reviewer ile düzelt',
+            fixWithReviewerDesc: 'Düzeltmeleri mevcut sohbet yerine sabit bir Reviewer ajanına devret',
+            toastFixWithReviewerOn: 'Etkin: düzeltmeler Reviewer ajanına devredildi',
+            toastFixWithReviewerOff: 'Devre dışı: düzeltmeleri mevcut sohbet yapar',
+            fixPlanOrigin: 'Düzelten: mevcut sohbet (inceleyiciler salt okunur kalır)',
+            fixPlanReviewerDirect: 'Düzelten: {agent} (tek inceleyici doğrudan düzeltme, bağımsız yeniden inceleme yok)',
+            fixPlanReviewerPeer: 'Düzelten: {agent} (diğer inceleyiciler regresyonları doğrular)',
+            fixPlanPolicyOff: 'Salt okunur inceleme (proje dosyalarını değiştirmez)',
+            fixPlanNoOrigin: 'Bu tur salt okunur: yeniden kullanılabilir kaynak sohbet bulunamadı',
+            fixPlanNonGit: 'Bu tur salt okunur: Git dışı çalışma alanı (geri alınabilir yama oluşturulamaz)'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -4656,7 +5030,7 @@
             vHalted: 'Pausiert · entscheiden',
             vHaltedTip: 'Blocker sind nicht gesunken (R{prev}: {pb} → R{cur}: {cb}) — menschliche Entscheidung nötig',
             autoClose: 'Unter-Reviews nach Abschluss schließen',
-            autoCloseOn: 'Andere Review-Fenster nach Abschluss schließen, nur Haupt-Chat behalten (Zusammenfassung wird immer archiviert)',
+            autoCloseOn: 'Andere Review-Fenster schließen, nur Haupt-Chat behalten (Devin löscht temporäre Sitzungen; Codex archiviert wiederherstellbar; Zusammenfassung wird immer archiviert)',
             autoCloseOff: 'Alle Review-Fenster nach Abschluss offen lassen (Zusammenfassung wird weiter archiviert)',
             toastAutoCloseOn: 'Aktiviert: andere Review-Fenster schließen, nur Haupt-Chat behalten',
             toastAutoCloseOff: 'Deaktiviert: alle Review-Fenster offen lassen (Zusammenfassung wird weiter archiviert)',
@@ -4736,7 +5110,27 @@
             toastStoppedCheckpoint: 'Stopp-Markierung geschrieben — Koordinator stoppt am nächsten Prüfpunkt',
             stopCheckpointNote: 'Stopp-Markierung geschrieben; Stopp am nächsten Prüfpunkt',
             fixHistoryRowTitle: 'R{r}-Fix · {fixer}',
-            retryRound: 'Runde {r} wiederholen ({n})'
+            retryRound: 'Runde {r} wiederholen ({n})',
+            wsProfileAria: 'Arbeitsbereich-Konfigurationsprofil',
+            wsSourceWorkspace: 'Arbeitsbereich',
+            wsSourceInherited: 'Repo geerbt',
+            wsSourceGlobal: 'Globaler Standard',
+            wsSaveGlobal: 'Als Standard',
+            wsSaveGlobalTip: 'Aktuelle Arbeitsbereich-Einstellungen als globalen Standard speichern',
+            wsResetGlobal: 'Zurücksetzen',
+            wsResetGlobalTip: 'Arbeitsbereich-Abweichung löschen und auf globalen Standard zurücksetzen',
+            toastWsSavedGlobal: 'Arbeitsbereich-Einstellungen als globalen Standard gespeichert',
+            toastWsResetGlobal: 'Auf globalen Standard zurückgesetzt',
+            fixWithReviewer: 'Durch Reviewer beheben',
+            fixWithReviewerDesc: 'Fixes an einen festgelegten Reviewer statt an den aktuellen Chat delegieren',
+            toastFixWithReviewerOn: 'Aktiviert: Fixes an Reviewer delegieren',
+            toastFixWithReviewerOff: 'Deaktiviert: aktueller Chat behebt Probleme',
+            fixPlanOrigin: 'Fix-Ausführender: aktueller Chat (Prüfer bleiben schreibgeschützt)',
+            fixPlanReviewerDirect: 'Fix-Ausführender: {agent} (Einzelprüfer-Direktfix, keine unabhängige Nachprüfung)',
+            fixPlanReviewerPeer: 'Fix-Ausführender: {agent} (andere Prüfer verifizieren Regressionen)',
+            fixPlanPolicyOff: 'Schreibgeschütztes Review (ändert keine Projektdateien)',
+            fixPlanNoOrigin: 'Dieser Lauf bleibt schreibgeschützt: kein wiederverwendbarer Ursprungs-Chat gefunden',
+            fixPlanNonGit: 'Dieser Lauf bleibt schreibgeschützt: kein Git-Arbeitsbereich (kein rückgängig machbarer Patch)'
           }
         }
 
@@ -4938,6 +5332,12 @@
 
         var toastTimer = null
         var spotlightTimer = null
+        var focusSaveTimer = null
+        var focusComposing = false
+        var savingWorkspaceFocus = false
+        var lastFocusWorkspaceKey = null
+        var lastSavedWorkspaceFocus = ''
+        var FOCUS_SAVE_DEBOUNCE_MS = 450
         var topbarEl = document.getElementById('topbar')
         var versionEl = document.getElementById('app-version')
         var summaryEl = document.getElementById('active-summary')
@@ -6898,6 +7298,164 @@
           )
         }
 
+        function getAutoFixEnabled(config) {
+          var rp = config && config.reviewPolicy
+          if (!rp) return true
+          return typeof rp.autoFixAndReReview === 'boolean'
+            ? rp.autoFixAndReReview
+            : Boolean(rp.allowDirectFixAndReReview)
+        }
+
+        function getFixWithReviewerEnabled(config) {
+          return Boolean(config && config.reviewPolicy && config.reviewPolicy.fixWithReviewer)
+        }
+
+        function renderWorkspaceProfileBarHtml(snap) {
+          var wp = (snap && snap.workspaceProfile) || { source: 'global', hasOverride: false, focus: '' }
+          var source = wp.source === 'workspace' || wp.source === 'repo-inherited' ? wp.source : 'global'
+          var badgeLabel =
+            source === 'workspace'
+              ? T('wsSourceWorkspace')
+              : source === 'repo-inherited'
+                ? T('wsSourceInherited')
+                : T('wsSourceGlobal')
+          var badgeCls =
+            source === 'workspace'
+              ? 'ws-profile-badge is-workspace'
+              : source === 'repo-inherited'
+                ? 'ws-profile-badge is-inherited'
+                : 'ws-profile-badge'
+          var displayName = typeof wp.displayName === 'string' ? wp.displayName.trim() : ''
+          var showActions = source === 'workspace' || source === 'repo-inherited'
+          var actionsDisabled = pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : ''
+          return (
+            '<div class="ws-profile-bar" data-ws-profile-source="' +
+            esc(source) +
+            '" role="region" aria-label="' +
+            esc(T('wsProfileAria')) +
+            '">' +
+            '<div class="ws-profile-info">' +
+            '<span class="' +
+            badgeCls +
+            '">' +
+            esc(badgeLabel) +
+            '</span>' +
+            (displayName
+              ? '<span class="ws-profile-name" title="' + esc(displayName) + '">' + esc(displayName) + '</span>'
+              : '') +
+            '</div>' +
+            (showActions
+              ? '<div class="ws-profile-actions">' +
+                '<button type="button" class="ws-profile-btn" data-action="save-workspace-global"' +
+                actionsDisabled +
+                ' title="' +
+                esc(T('wsSaveGlobalTip')) +
+                '">' +
+                esc(T('wsSaveGlobal')) +
+                '</button>' +
+                '<button type="button" class="ws-profile-btn" data-action="reset-workspace-profile"' +
+                actionsDisabled +
+                ' title="' +
+                esc(T('wsResetGlobalTip')) +
+                '">' +
+                esc(T('wsResetGlobal')) +
+                '</button>' +
+                '</div>'
+              : '') +
+            '</div>'
+          )
+        }
+
+        function resolveDisplayedFixPlan(snap) {
+          var autoFix = getAutoFixEnabled(snap.config)
+          var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
+          var reviewers = getSelectedReviewers(snap.config)
+          var serverPlan = state.scopePreview && state.scopePreview.fixPlanPreview
+          if (
+            serverPlan &&
+            typeof serverPlan === 'object' &&
+            Boolean(serverPlan.autoFixRequested) === autoFix &&
+            Boolean(serverPlan.fixWithReviewerRequested) === fixWithReviewer &&
+            (serverPlan.executor !== 'reviewer' || !reviewers.length || serverPlan.agent === reviewers[0])
+          ) {
+            return serverPlan
+          }
+          if (!autoFix) {
+            return {
+              executor: 'none',
+              reason: 'policy-off',
+              autoFixRequested: false,
+              fixWithReviewerRequested: fixWithReviewer,
+              hasIndependentReReview: false
+            }
+          }
+          if (state.scopePreview && state.scopePreview.isGit === false) {
+            return {
+              executor: 'none',
+              reason: 'non-git',
+              autoFixRequested: true,
+              fixWithReviewerRequested: fixWithReviewer,
+              hasIndependentReReview: false
+            }
+          }
+          if (fixWithReviewer && reviewers.length > 0) {
+            return {
+              executor: 'reviewer',
+              agent: reviewers[0],
+              reason: reviewers.length === 1 ? 'single-reviewer-direct' : 'ok',
+              autoFixRequested: true,
+              fixWithReviewerRequested: true,
+              hasIndependentReReview: reviewers.length > 1
+            }
+          }
+          return {
+            executor: 'origin',
+            reason: 'ok',
+            autoFixRequested: true,
+            fixWithReviewerRequested: false,
+            hasIndependentReReview: reviewers.length > 0
+          }
+        }
+
+        function renderFixPlanPreviewInnerHtml(snap) {
+          var plan = resolveDisplayedFixPlan(snap)
+          var text = ''
+          var toneCls = ''
+          if (plan.executor === 'origin') {
+            text = T('fixPlanOrigin')
+          } else if (plan.executor === 'reviewer') {
+            var agentLabel = AGENT_LABELS[plan.agent] || plan.agent || ''
+            if (plan.reason === 'single-reviewer-direct' || !plan.hasIndependentReReview) {
+              text = T('fixPlanReviewerDirect', { agent: agentLabel })
+            } else {
+              text = T('fixPlanReviewerPeer', { agent: agentLabel })
+            }
+          } else if (plan.reason === 'no-origin-session') {
+            text = T('fixPlanNoOrigin')
+            toneCls = ' is-warn'
+          } else if (plan.reason === 'non-git') {
+            text = T('fixPlanNonGit')
+            toneCls = ' is-warn'
+          } else {
+            text = T('fixPlanPolicyOff')
+            toneCls = ' is-muted'
+          }
+          return (
+            '<div class="fix-plan-preview' +
+            toneCls +
+            '" data-fix-plan-executor="' +
+            esc(plan.executor) +
+            '" data-fix-plan-reason="' +
+            esc(plan.reason || '') +
+            '">' +
+            '<span class="fix-plan-preview-dot" aria-hidden="true"></span>' +
+            '<span class="fix-plan-preview-text">' +
+            esc(text) +
+            '</span>' +
+            '</div>'
+          )
+        }
+
         function updateRunProgressInPlace(includeScope) {
           var snap = state.snapshot
           if (!snap) return
@@ -6930,6 +7488,13 @@
               var nextScopeHtml = renderScopePreviewInnerHtml(snap)
               if (scopeSlot.innerHTML !== nextScopeHtml) {
                 scopeSlot.innerHTML = nextScopeHtml
+              }
+            }
+            var fixPlanSlot = document.getElementById('cr-fix-plan-preview-slot')
+            if (fixPlanSlot) {
+              var nextFixPlanHtml = renderFixPlanPreviewInnerHtml(snap)
+              if (fixPlanSlot.innerHTML !== nextFixPlanHtml) {
+                fixPlanSlot.innerHTML = nextFixPlanHtml
               }
             }
           }
@@ -6976,10 +7541,8 @@
           var launchActionsInnerHtml = renderLaunchActionsInnerHtml(snap, runOverview)
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
-          var allowDirectFix =
-            typeof snap.config.reviewPolicy.autoFixAndReReview === 'boolean'
-              ? snap.config.reviewPolicy.autoFixAndReReview
-              : Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
+          var allowDirectFix = getAutoFixEnabled(snap.config)
+          var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var autoCloseSessions = snap.config.reviewPolicy.autoCloseCompletedSessions !== false
           var directFixDesc = !allowDirectFix
             ? T('directFixOff')
@@ -6991,6 +7554,7 @@
             : reviewers.length >= 2
               ? T('modeDirectFixMulti')
               : T('modeDirectFixSingle')
+          var fixPlanPreviewHtml = renderFixPlanPreviewInnerHtml(snap)
           var activeScope = getReviewScope(snap.config)
           var scopePillsHtml = REVIEW_SCOPE_OPTIONS.map(function (mode) {
             var active = mode === activeScope
@@ -7144,6 +7708,30 @@
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
             '</div>' +
+            '<div class="policy-toggle-row policy-sub-toggle' +
+            (allowDirectFix ? '' : ' is-disabled') +
+            '">' +
+            '<div class="policy-toggle-meta">' +
+            '<span class="policy-toggle-title">' +
+            esc(T('fixWithReviewer')) +
+            '</span>' +
+            '<span class="policy-desc">' +
+            esc(T('fixWithReviewerDesc')) +
+            '</span>' +
+            '</div>' +
+            '<button type="button" class="switch-btn" role="switch" data-action="fix-with-reviewer" aria-checked="' +
+            (fixWithReviewer ? 'true' : 'false') +
+            '" aria-label="' +
+            esc(T('fixWithReviewer')) +
+            '"' +
+            (allowDirectFix ? '' : ' disabled') +
+            '>' +
+            '<span class="switch-knob" aria-hidden="true"></span>' +
+            '</button>' +
+            '</div>' +
+            '<div id="cr-fix-plan-preview-slot">' +
+            fixPlanPreviewHtml +
+            '</div>' +
             '<div class="policy-toggle-row">' +
             '<div class="policy-toggle-meta">' +
             '<span class="policy-toggle-title">' +
@@ -7222,6 +7810,7 @@
           appEl.className = 'page'
           var nextPage = document.createElement('div')
           nextPage.innerHTML =
+            renderWorkspaceProfileBarHtml(snap) +
             renderPresetSectionHtml(snap) +
             renderReviewPolicySectionHtml(snap) +
             '<section class="section" aria-label="' +
@@ -7975,19 +8564,82 @@
           return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
         }
 
+        function clearFocusSaveTimer() {
+          if (focusSaveTimer) {
+            clearTimeout(focusSaveTimer)
+            focusSaveTimer = null
+          }
+        }
+
+        function flushWorkspaceFocusSave() {
+          clearFocusSaveTimer()
+          if (focusComposing || savingWorkspaceFocus || pendingWrites > 0 || state.launching) return
+          var snap = state.snapshot
+          var wp = snap && snap.workspaceProfile
+          if (!wp || !wp.workspaceKey) return
+          var targetKey = wp.workspaceKey
+          var nextFocus = String(state.reviewFocus || '')
+          if (nextFocus === lastSavedWorkspaceFocus) return
+          savingWorkspaceFocus = true
+          window.orca.plugin
+            .request('cr.setWorkspaceFocus', { expectedRevision: snap.revision, focus: nextFocus })
+            .then(function (next) {
+              if (next && next.workspaceProfile && next.workspaceProfile.workspaceKey === targetKey) {
+                lastSavedWorkspaceFocus = typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : nextFocus
+              }
+              if (next) applySnapshot(next)
+            })
+            .catch(function () {})
+            .finally(function () {
+              savingWorkspaceFocus = false
+              if (
+                !focusComposing &&
+                state.snapshot &&
+                state.snapshot.workspaceProfile &&
+                state.snapshot.workspaceProfile.workspaceKey === targetKey &&
+                String(state.reviewFocus || '') !== lastSavedWorkspaceFocus
+              ) {
+                scheduleWorkspaceFocusSave()
+              }
+            })
+        }
+
+        function scheduleWorkspaceFocusSave() {
+          clearFocusSaveTimer()
+          if (focusComposing) return
+          var snap = state.snapshot
+          if (!snap || !snap.workspaceProfile || !snap.workspaceProfile.workspaceKey) return
+          focusSaveTimer = setTimeout(function () {
+            focusSaveTimer = null
+            flushWorkspaceFocusSave()
+          }, FOCUS_SAVE_DEBOUNCE_MS)
+        }
+
         function applySnapshot(next, toastMsg) {
           if (!next || !Number.isSafeInteger(next.revision)) return
           if (state.snapshot && next.revision <= state.snapshot.revision) {
             if (toastMsg && next.revision === state.snapshot.revision) showToast(toastMsg, false)
             return
           }
-          var prevWsKey = state.snapshot && state.snapshot.workspaceProfile ? state.snapshot.workspaceProfile.workspaceKey : null
+          var hadPrev = Boolean(state.snapshot)
+          var prevWsKey = lastFocusWorkspaceKey
           var nextWsKey = next.workspaceProfile ? next.workspaceProfile.workspaceKey : null
           var nextWsFocus = next.workspaceProfile && typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : ''
           var focusInputEl = document.getElementById('cr-focus-input')
           var isEditingFocus = Boolean(focusInputEl && document.activeElement === focusInputEl)
-          if (!isEditingFocus && (!state.snapshot || prevWsKey !== nextWsKey)) {
-            state.reviewFocus = nextWsFocus
+          var wsChanged = hadPrev && prevWsKey !== nextWsKey
+          if (wsChanged) {
+            clearFocusSaveTimer()
+          }
+          lastFocusWorkspaceKey = nextWsKey
+          lastSavedWorkspaceFocus = nextWsFocus
+          if (!focusComposing && (wsChanged || (!isEditingFocus && !focusSaveTimer && (!hadPrev || nextWsFocus !== state.reviewFocus)))) {
+            if (wsChanged || !hadPrev || next.workspaceProfile) {
+              state.reviewFocus = nextWsFocus
+              if (focusInputEl && focusInputEl.value !== nextWsFocus) {
+                focusInputEl.value = nextWsFocus
+              }
+            }
           }
           if (drag) finishDrag(true)
           state.snapshot = next
@@ -8646,6 +9298,38 @@
           if (!snap) return
           var action = target.getAttribute('data-action')
 
+          if (action === 'save-workspace-global') {
+            if (pendingWrites > 0 || state.launching || state.stopping) return
+            changeConfig('cr.saveWorkspaceAsGlobalDefault', {})
+              .then(function (next) {
+                applySnapshot(next, T('toastWsSavedGlobal'))
+                refreshScopePreview(getReviewScope(next.config))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'reset-workspace-profile') {
+            if (pendingWrites > 0 || state.launching || state.stopping) return
+            clearFocusSaveTimer()
+            changeConfig('cr.resetWorkspaceProfile', { scope: 'global' })
+              .then(function (next) {
+                var nextFocus = next.workspaceProfile && typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : ''
+                state.reviewFocus = nextFocus
+                lastSavedWorkspaceFocus = nextFocus
+                var fi = document.getElementById('cr-focus-input')
+                if (fi) fi.value = nextFocus
+                applySnapshot(next, T('toastWsResetGlobal'))
+                refreshScopePreview(getReviewScope(next.config))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
           if (action === 'apply-preset') {
             var preset = target.getAttribute('data-preset')
             if (!preset) return
@@ -8694,6 +9378,7 @@
                   state.stopping = false
                   render()
                 }
+                if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
                 showToast(T('toastReset'), false)
               })
               .catch(function (err) {
@@ -8710,6 +9395,7 @@
                 var nextRev = getSelectedReviewers(next.config)
                 var added = nextRev.indexOf(revAgent) >= 0
                 var name = AGENT_LABELS[revAgent] || revAgent
+                refreshScopePreview(getReviewScope(next.config))
                 showToast(
                   added
                     ? T('toastAdded', { name: name, n: nextRev.length })
@@ -8827,6 +9513,7 @@
             changeConfig('cr.setDefaultAgent', { agent: agent })
               .then(function (next) {
                 applySnapshot(next, T('toastDefaultSet', { name: AGENT_LABELS[agent] || agent }))
+                refreshScopePreview(getReviewScope(next.config))
               })
               .catch(function (err) {
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
@@ -8930,10 +9617,7 @@
           }
 
           if (action === 'allow-direct-fix') {
-            var curAutoFix =
-              typeof snap.config.reviewPolicy.autoFixAndReReview === 'boolean'
-                ? snap.config.reviewPolicy.autoFixAndReReview
-                : Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
+            var curAutoFix = getAutoFixEnabled(snap.config)
             var nextDirectFix = !curAutoFix
             changeConfig('cr.setReviewPolicy', {
               autoFixAndReReview: nextDirectFix,
@@ -8941,6 +9625,23 @@
             })
               .then(function (next) {
                 applySnapshot(next, nextDirectFix ? T('toastDirectFixOn') : T('toastDirectFixOff'))
+                refreshScopePreview(getReviewScope(next.config))
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
+          if (action === 'fix-with-reviewer') {
+            if (!getAutoFixEnabled(snap.config) || target.disabled) return
+            var nextFixWithReviewer = !getFixWithReviewerEnabled(snap.config)
+            changeConfig('cr.setReviewPolicy', {
+              fixWithReviewer: nextFixWithReviewer
+            })
+              .then(function (next) {
+                applySnapshot(next, nextFixWithReviewer ? T('toastFixWithReviewerOn') : T('toastFixWithReviewerOff'))
+                refreshScopePreview(getReviewScope(next.config))
               })
               .catch(function (err) {
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
@@ -9196,10 +9897,37 @@
           }
         })
 
+        appEl.addEventListener('compositionstart', function (ev) {
+          var target = ev.target
+          if (target && target.id === 'cr-focus-input') {
+            focusComposing = true
+            clearFocusSaveTimer()
+          }
+        })
+
+        appEl.addEventListener('compositionend', function (ev) {
+          var target = ev.target
+          if (target && target.id === 'cr-focus-input') {
+            focusComposing = false
+            state.reviewFocus = target.value || ''
+            scheduleWorkspaceFocusSave()
+          }
+        })
+
         appEl.addEventListener('input', function (ev) {
           var target = ev.target
           if (target && target.id === 'cr-focus-input') {
             state.reviewFocus = target.value || ''
+            if (ev.isComposing || focusComposing) return
+            scheduleWorkspaceFocusSave()
+          }
+        })
+
+        appEl.addEventListener('focusout', function (ev) {
+          var target = ev.target
+          if (target && target.id === 'cr-focus-input') {
+            if (focusComposing) return
+            flushWorkspaceFocusSave()
           }
         })
 
@@ -9313,10 +10041,29 @@
             })
           }
           window.orca.plugin.on('cr.stateChanged', function (next) {
-            var prevScope = state.snapshot ? getReviewScope(state.snapshot.config) : null
+            var prevSnap = state.snapshot
+            var prevScope = prevSnap ? getReviewScope(prevSnap.config) : null
             var nextScope = next && next.config ? getReviewScope(next.config) : null
+            var prevPlanSig = prevSnap
+              ? [
+                  getAutoFixEnabled(prevSnap.config),
+                  getFixWithReviewerEnabled(prevSnap.config),
+                  getSelectedReviewers(prevSnap.config).join(','),
+                  prevSnap.workspaceProfile ? prevSnap.workspaceProfile.workspaceKey : ''
+                ].join('|')
+              : null
+            var nextPlanSig = next && next.config
+              ? [
+                  getAutoFixEnabled(next.config),
+                  getFixWithReviewerEnabled(next.config),
+                  getSelectedReviewers(next.config).join(','),
+                  next.workspaceProfile ? next.workspaceProfile.workspaceKey : ''
+                ].join('|')
+              : null
             applySnapshot(next)
-            if (nextScope && nextScope !== prevScope && next === state.snapshot) refreshScopePreview(nextScope)
+            if (nextScope && next === state.snapshot && (nextScope !== prevScope || nextPlanSig !== prevPlanSig)) {
+              refreshScopePreview(nextScope)
+            }
           })
 
           window.orca.plugin.on('cr.pingVisibility', function (payload) {

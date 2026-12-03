@@ -45,15 +45,19 @@
 ## 核心特性
 
 - **復用目前活躍對話 + Orca 原生編排調度（0 新增分頁）**：預設優先復用你目前開啟且最活躍的原生 Orca Chat（基於 Orca `1.4.287+` `orca agent send`）或聚焦執行中代理終端，透過 **Orca Orchestration**（`orca orchestration worker-start`）原生並行調度全部 8 大評審代理（含 **Codex** 與 **Devin**）；審完由 Orca 自動釋放子評審並保留原對話（舊版 Orca 或空工作區自動回退為單開 1 個主控會話）。
-- **4 檔審閱範圍切換 + 即時範圍預覽**：提供 **自動**（預設）/ **未提交** / **相對主分支** / **最近提交** 切換與即時解析預覽；智慧「自動」檔在特性分支審 `merge-base..HEAD`、主分支有改動審工作區、主分支乾淨時統一鎖定 `HEAD~1..HEAD`，杜絕各代理口徑分歧。
+- **按專案 / worktree 獨立儲存設定（`workspaceProfiles`）**：自動為每個專案 worktree 獨立儲存評審陣容、模型/思考/速度、預設、評審策略及專屬評審焦點，集中儲存於 `~/.orca/cr-models.json` 絕不污染目標 Git 倉庫。採三層解析（**目前工作區覆寫 → 同倉最新 sibling 繼承（編輯或發起前純唯讀）→ 全域預設**），並提供頂部精簡狀態條一鍵 **設為全域預設** 與 **還原全域預設**。
+- **5 檔審閱範圍切換 + 即時範圍與修復者預判**：提供 **自動**（預設）/ **未提交** / **相對主分支** / **最近提交** / **全倉**（`Full repo`）5 檔切換與即時預覽；智慧「自動」檔在特性分支審 `merge-base..HEAD`、主分支有改動審工作區、主分支乾淨時統一鎖定 `HEAD~1..HEAD`；**全倉**（`Full repo`）同時支援 Git 與非 Git 目錄，自動略過 `.gitignore`、相依套件、建置快取與二進位檔案。
 - **內建 Orca 風格 Markdown 報告閱讀器**：點擊 **紀要**、**報告** 或已完成代理列，直接在 ReviewDock 面板內切換頁籤閱讀 `review-summary.md`、各代理報告、自修紀錄與 `HISTORY.md`，並可點擊 `file:line` 直跳 Orca 編輯器。
 - **跨代理結構化缺陷去重與點擊直跳程式碼行**：自動解析 `reviewdock-findings` 結構化清單（相容 Markdown 回退），跨代理合併重複缺陷並標註共識（`2x`），在側邊欄點擊 `file:line` 即可直跳 Orca 編輯器對應行號。
 - **8 大 AI 代理，本機目錄自動探索**：支援 **Codex**、**Devin**（供應商 → 模型系列 → 思考強度三段式單模型，可選 `DEVIN_MODEL` Hook）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 自動讀取本機快取。
 - **英文基準，原生跟隨 Orca 11 種語言**：預設以英文為基準，並自動跟隨 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切換面板、狀態列、指令回饋與生成的評審報告語言；支援 `REVIEWDOCK_UI_LOCALE` 手動覆蓋。
 - **最大輪數品質門禁**：設定 `maxRounds`（`1–20`）與 **達上限自動通過** 開關。未解決 **Medium / High** 一律阻斷；達上限且無中高危時，開啟自動通過僅列出低優項不再阻斷。
-- **即時進度、跨輪自動同步與一鍵停止**：面板即時呈現各代理串流活動、目前輪次（`第 r / max 輪`）與 `高 / 中 / 低` 缺陷統計，並自動同步面板與聊天 `/cr` 發起的第 2+ 輪評審；執行中可點 **停止** 立即中止並彙整目前已發現的全部缺陷，點 **重設** 同步清空已選代理與目前評審狀態。
-- **可選「直接修復、反拉鋸收斂閘門與 Patch 一鍵復原」（預設關閉）**：預設維持嚴格唯讀；開啟後全程嚴禁自動 `git commit` / `push` / 切分支——編排模式下**全輪次僅由目前原對話 / 主控代理執行最小化修復**（背景評審全程唯讀，徹底杜絕 A↔B 互改拉鋸），僅客觀 **高 / 中危** 缺陷觸發修復（低危/提示永不循環）。從第 2 輪起，評審者核對上輪修復並檢查是否引入回歸。若上輪有阻斷項目，且本輪數量持平或增加，系統會暫停自動修復（`已熔斷 · 需裁決`）。此時若上輪修過的檔案仍有阻斷項目，暫停原因會標為震盪。一鍵 **復原** 需要專案使用 Git，且 ReviewDock 已成功儲存此次修復的修補檔 `fix-<agent>.patch`。
-- **精煉持久評審紀要**：自動於 `~/.orca/cr-reports/` 下寫入精煉彙總 `review-summary.md`、`LATEST-SUMMARY.md` 與專案滾動歷史 `HISTORY.md`（不污染專案 Git 工作區），確保脈絡不遺失。
+- **拆分雙修復開關、即時預判、反拉鋸收斂閘門與角色化補丁一鍵復原**：
+  - **自動修復並複審**（新安裝預設 **開啟**；舊設定若顯式設為 `false` 遷移時保持唯讀）：僅允許**復用的目前原對話**在 Git 工作區做最小外科手術式修復，背景評審全程唯讀。若無可用原對話或非 Git 目錄，執行自動降級為唯讀（絕不默默讓評審代理改碼），並在下方即時顯示修復執行者預判。
+  - 從屬開關 **允許評審代理修復**（預設 **關閉**；主開關關閉時停用但保留既有勾選態）：開啟後固定由首位評審員（`reviewers[0]`）執行修復並由同伴獨立複審（單評審直修自檢閉環）。
+  - 全程嚴禁自動 `git commit` / `push` / 切分支；僅客觀 **高 / 中危** 缺陷觸發修復，第 2 輪起嚴格回歸核對，不收斂或震盪時自動熔斷（`已熔斷 · 需裁決`）；一鍵 **復原 / 重做** 採用角色化修補檔（`fix-origin.patch` / `fix-reviewer-<agent>.patch`，相容舊 `fix-<agent>.patch`）。
+- **停止立即收斂、子 Worker 釋放與嚴格原生工作階段清理**：執行中點擊 **停止** 串行執行 `orca orchestration worker-stop` + `worker-release`（聚焦終端主控附加 `--interrupt`）、有界收斂並擷取中途部分補丁支援復原，並保證停止後半成品報告結論恆為 `STOPPED`（絕不誤判 `PASS`）。開啟 **審完自動關閉子評審工作階段**（預設開）時，釋放子 worker 並以專屬多因子指紋（`spec-<agent>.md`、`taskId` 或非主控 worker UUID）執行原生清理——**Devin** 清理暫時評審工作階段（`rm --force`）、**Codex** 僅執行可復原歸檔（`codex archive <uuid>`），主控與使用者工作階段無條件保留；關閉該開關時透傳 `--keep-open` 並跳過全部清理。
+- **精煉持久評審紀要**：自動於 `~/.orca/cr-reports/` 下寫入精煉彙總 `review-summary.md`、`LATEST-SUMMARY.md` 與專案滾動 50 次歷史 `HISTORY.md`（不污染專案 Git 工作區），確保脈絡不遺失。
 - **原生介面與本機安全架構**：深度適配 Orca 淺/深色 `--orca-*` Token，支援拖曳與鍵盤排序（`↑`/`↓`/`←`/`→`），嚴格隔離本機工作區路徑、冪等登記啟動狀態，並以排他 `.lock` + SHA-256 原子寫入 `~/.orca/cr-models.json`（損毀時 fail-closed 保留原檔）。零 CDN、零遙測、零反代。
 
 ## 介面預覽
@@ -94,8 +98,9 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 | 路徑 / 環境變數 | 說明 |
 | --- | --- |
-| `~/.orca/cr-models.json` | ReviewDock 持久化設定（評審陣容、模型/思考/速度、預設、配置與輪數門禁）。 |
-| `~/.orca/cr-reports/<project>/<runId>/` | 每次執行的獨立目錄（`run-meta.json`、`spec-<agent>.md`、報告 `<agent>-review.md`）。 |
+| `~/.orca/cr-models.json` | ReviewDock 持久化設定（全域預設、按工作區獨立的 `workspaceProfiles` 與焦點、模型/思考/速度、預設、配置、輪數門禁與修復策略）。 |
+| `~/.orca/cr-reports/<project>/<runId>/` | 每次執行的獨立目錄（`run-meta.json`、`spec-<agent>.md`、報告 `<agent>-review.md`、彙總 `review-summary.md` 與角色化回滾補丁 `fix-origin.patch` / `fix-reviewer-<agent>.patch`，相容舊 `fix-<agent>.patch`）。 |
+| `~/.orca/cr-reports/<project>/HISTORY.md` | 冪等滾動 50 次評審台帳與 `LATEST-SUMMARY.md`（絕不修改專案 Git 倉庫）。 |
 | `REVIEWDOCK_UI_LOCALE` | 可選環境變數（如 `zh-Hant`、`zh`、`en`、`ja`），用於固定指定語言。 |
 
 ## 權限與隱私

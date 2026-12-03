@@ -400,6 +400,16 @@ test('bundled English /cr skill gate parity and verifiable Git merge/squash/reba
   assert.match(bundledSkill, /reaching or exceeding `maxRounds`/i)
   assert.match(bundledSkill, /allowPassAtMaxRoundsWithoutMediumOrHigh[\s\S]*`true`[\s\S]*Low \/ Info[\s\S]*`false`[\s\S]*explicitly confirmed by the user/i)
   assert.match(bundledSkill, /`expected`[\s\S]*`actual`[\s\S]*`failed`[\s\S]*preserve completed reports[\s\S]*explicit user authorization/i)
+  // Wave 2 / v1.3.0 SKILL contract checks: canonical verdicts (no stale NEEDS_FIX), workspaceProfiles, split fix policy, role-named patches, --keep-open
+  assert.equal(/\bNEEDS_FIX\b/.test(bundledSkill), false, 'bundled SKILL.md must not contain stale NEEDS_FIX verdict')
+  assert.match(bundledSkill, /\bworkspaceProfiles\b/)
+  assert.match(bundledSkill, /\bautoFixAndReReview\b[\s\S]*\bfixWithReviewer\b/)
+  assert.match(bundledSkill, /\bfixPlan\b/)
+  assert.match(bundledSkill, /fix-origin\.patch[\s\S]*fix-reviewer-/)
+  assert.match(bundledSkill, /--keep-open/)
+  assert.match(bundledSkill, /\bNEEDS_SIGN_OFF\b[\s\S]*\bSTOPPED\b/)
+  assert.match(bundledSkill, /codex archive/i)
+  assert.match(bundledSkill, /rm --force/)
   const git = (...args: string[]) => execFileSync('git',['-C',dir,'-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false',...args],
     { encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_EDITOR:'true',GIT_SEQUENCE_EDITOR:'true'} }).trim()
   const write = (p:string,value:string) => fs.writeFileSync(path.join(dir,p),value+'\n')
@@ -1803,15 +1813,25 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   assert.deepEqual(cjkMerged[0].sources.sort(), ['antigravity', 'devin'])
   assert.equal(cjkMerged[0].severity, 'high')
 
-  // Low 7: All 10 localized READMEs match root README Devin orchestration & automatic DEVIN_MODEL hook docs
+  // Low 7 + Wave 2: Root README & all 10 localized READMEs stay in sync on 5-tier scope (Full repo), workspaceProfiles, split fix/patch undo, strict cleanup, & DEVIN_MODEL hook
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const docsDir = path.join(repoRoot, 'docs')
   const docFiles = fs.readdirSync(docsDir).filter(f => /^README\..+\.md$/.test(f))
   assert.equal(docFiles.length, 10)
-  for (const f of docFiles) {
-    const content = fs.readFileSync(path.join(docsDir, f), 'utf8')
-    assert.equal(content.includes('devin -p'), false, `${f} must not contain stale devin -p CLI description`)
-    assert.ok(content.includes('agent.launch.before') && content.includes('DEVIN_MODEL'), `${f} must document automatic DEVIN_MODEL hook`)
+  const allReadmeTargets = [
+    { label: 'README.md', fullPath: path.join(repoRoot, 'README.md') },
+    ...docFiles.map(f => ({ label: `docs/${f}`, fullPath: path.join(docsDir, f) }))
+  ]
+  const stale4TierRe = /\b4-Tier\b|4\s*档|4\s*檔|4\s*段階|4단계|4-stufiger|4\s*niveles|4\s*niveaux|4\s*níveis|4\s*режима|4\s*Kademeli/i
+  for (const target of allReadmeTargets) {
+    const content = fs.readFileSync(target.fullPath, 'utf8')
+    assert.equal(content.includes('devin -p'), false, `${target.label} must not contain stale devin -p CLI description`)
+    assert.equal(stale4TierRe.test(content), false, `${target.label} must not contain stale 4-tier review scope wording`)
+    assert.ok(content.includes('agent.launch.before') && content.includes('DEVIN_MODEL'), `${target.label} must document automatic DEVIN_MODEL hook`)
+    assert.ok(content.includes('Full repo'), `${target.label} must document Full repo scope`)
+    assert.ok(content.includes('workspaceProfiles'), `${target.label} must document per-worktree workspaceProfiles`)
+    assert.ok(content.includes('fix-origin.patch') && content.includes('fix-reviewer-'), `${target.label} must document role-named patch snapshots`)
+    assert.ok(content.includes('rm --force') && content.includes('codex archive') && content.includes('--keep-open') && content.includes('STOPPED'), `${target.label} must document strict native cleanup, --keep-open, and STOPPED verdict`)
   }
 }))
 

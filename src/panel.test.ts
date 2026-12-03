@@ -87,12 +87,21 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('cr.focusRunSession'))
   assert.ok(html.includes("checkStatus: 'Check Status'"))
   assert.ok(html.includes("checkStatus: '查看进度'"))
-  assert.ok(html.includes('keeping only the coordinator chat (summaries are always saved)'))
-  assert.ok(html.includes('审完自动关闭其他评审窗口，仅保留主控对话看结果（纪要始终自动存档）'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed']) {
+  assert.ok(html.includes('Close other review tabs when done, keeping only the coordinator chat (Devin removes temp sessions; Codex archives recoverably; summaries always saved)'))
+  assert.ok(html.includes('审完关闭其他评审窗口，仅保留主控对话（Devin 清理临时会话、Codex 可恢复归档，纪要始终自动存档）'))
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
+  assert.ok(html.includes('data-action="save-workspace-global"'))
+  assert.ok(html.includes('data-action="reset-workspace-profile"'))
+  assert.ok(html.includes('data-action="fix-with-reviewer"'))
+  assert.ok(html.includes('data-ws-profile-source'))
+  assert.ok(html.includes('id="cr-fix-plan-preview-slot"'))
+  assert.ok(html.includes('data-fix-plan-executor'))
+  assert.ok(html.includes('cr.setWorkspaceFocus'))
+  assert.ok(html.includes('cr.saveWorkspaceAsGlobalDefault'))
+  assert.ok(html.includes('cr.resetWorkspaceProfile'))
   assert.ok(html.includes('data-action="reset-reviewers"'))
   assert.ok(html.includes('data-action="toggle-reviewer"'))
   assert.ok(html.includes('data-action="run-review"'))
@@ -163,11 +172,26 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     'maxRounds', 'autoPass', 'autoPassOn', 'autoPassOff',
     'directFix', 'directFixOff', 'directFixSingle', 'directFixMulti',
     'modeDirectFixSingle', 'modeDirectFixMulti', 'toastDirectFixOn', 'toastDirectFixOff',
-    'autoClose', 'autoCloseOn', 'autoCloseOff', 'toastAutoCloseOn', 'toastAutoCloseOff'
+    'autoClose', 'autoCloseOn', 'autoCloseOff', 'toastAutoCloseOn', 'toastAutoCloseOff',
+    'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal',
+    'wsSaveGlobal', 'wsSaveGlobalTip', 'wsResetGlobal', 'wsResetGlobalTip',
+    'toastWsSavedGlobal', 'toastWsResetGlobal',
+    'fixWithReviewer', 'fixWithReviewerDesc', 'toastFixWithReviewerOn', 'toastFixWithReviewerOff',
+    'fixPlanOrigin', 'fixPlanReviewerDirect', 'fixPlanReviewerPeer',
+    'fixPlanPolicyOff', 'fixPlanNoOrigin', 'fixPlanNonGit'
   ]
+  const enKeys = Object.keys(i18nEval.en).sort()
+  assert.ok(enKeys.length >= 250, `expected full en locale dictionary, got ${enKeys.length} keys`)
+  for (const key of enKeys) {
+    assert.equal(/[\u4e00-\u9fff]/.test(i18nEval.en[key]), false, `en.${key} must not leak CJK characters`)
+  }
   for (const loc of allLocales) {
     const dict = i18nEval[loc]
     assert.ok(dict, `missing locale ${loc}`)
+    assert.deepEqual(Object.keys(dict).sort(), enKeys, `${loc} must match en key set exactly (0 missing / 0 extra)`)
+    for (const key of enKeys) {
+      assert.ok(typeof dict[key] === 'string' && dict[key].trim().length > 0, `${loc}.${key} must be non-empty`)
+    }
     for (const key of requiredScopeKeys) {
       assert.ok(typeof dict[key] === 'string' && dict[key].trim().length > 0, `${loc}.${key} must be non-empty`)
     }
@@ -197,10 +221,16 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.toastDirectFixOn, '已开启自动修复并复审（发现中高危时自动修复，不自动提交）')
   assert.equal(i18nEval.zh.toastDirectFixOff, '已切回只读评审模式')
   assert.equal(i18nEval.zh.autoClose, '审完关闭子评审对话')
-  assert.equal(i18nEval.zh.autoCloseOn, '审完自动关闭其他评审窗口，仅保留主控对话看结果（纪要始终自动存档）')
+  assert.equal(i18nEval.zh.autoCloseOn, '审完关闭其他评审窗口，仅保留主控对话（Devin 清理临时会话、Codex 可恢复归档，纪要始终自动存档）')
   assert.equal(i18nEval.zh.autoCloseOff, '审完保留全部评审窗口（纪要仍自动存档）')
   assert.equal(i18nEval.zh.toastAutoCloseOn, '已开启：审完关闭其他评审窗口，仅保留主控对话看结果')
   assert.equal(i18nEval.zh.toastAutoCloseOff, '已关闭：审完保留全部评审窗口（纪要仍自动存档）')
+  assert.equal(i18nEval.zh.wsSourceWorkspace, '当前工作区')
+  assert.equal(i18nEval.zh.wsSourceInherited, '继承同仓配置')
+  assert.equal(i18nEval.zh.wsSourceGlobal, '全局默认')
+  assert.equal(i18nEval.zh.wsSaveGlobal, '设为全局默认')
+  assert.equal(i18nEval.zh.wsResetGlobal, '恢复全局默认')
+  assert.equal(i18nEval.zh.fixWithReviewer, '改由 Reviewer 修复')
 })
 
 test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', (t) => {
@@ -246,12 +276,13 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         if (method === 'cr.getScopePreview') {
           if (window.scopePreviewError) return Promise.reject(window.scopePreviewError);
           const reqScope = (input && input.scope) || (fixture.config.reviewPolicy && fixture.config.reviewPolicy.reviewScope) || 'auto';
-          if (reqScope === 'full-repo') return Promise.resolve({ scopeToken: 'scope-full-repo', requestedMode: 'full-repo', effectiveMode: 'full-repo', isGit: !window.nonGitFullRepo, uncommittedCount: 0, summary: window.nonGitFullRepo ? 'full-repo (non-git)' : 'full-repo (main@fd12c7f)' });
-          if (window.noBase && reqScope === 'branch') return Promise.resolve({ scopeToken: 'trunk', requestedMode: reqScope, effectiveMode: 'branch', branch: 'trunk', commitCount: 4, uncommittedCount: 0 });
-          if (window.cleanUncommitted && reqScope === 'uncommitted') return Promise.resolve({ scopeToken: 'scope-clean', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 0, summary: 'uncommitted (clean)' });
-          if (reqScope === 'uncommitted') return Promise.resolve({ scopeToken: 'scope-dirty', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: window.dirtyCount || 3, summary: 'uncommitted (3 paths)' });
-          if (reqScope === 'last-commit') return Promise.resolve({ scopeToken: window.changedRange || 'scope-commit', requestedMode: 'last-commit', effectiveMode: 'last-commit', isGit: true, headShort: 'fd12c7f', range: window.changedRange || '9a12b0c..fd12c7f', uncommittedCount: 0, commitCount: 1, summary: 'last-commit 9a12b0c..fd12c7f' });
-          return Promise.resolve({ scopeToken: 'scope-auto', requestedMode: reqScope, effectiveMode: 'branch', isGit: true, branch: 'feat/demo', baseline: 'origin/main', headShort: 'fd12c7f', range: 'abc1234..fd12c7f', uncommittedCount: 1, commitCount: 2, summary: 'origin/main..feat/demo (2 commits) · +1 uncommitted' });
+          const withFixPlan = res => window.nextFixPlanPreview ? { ...res, fixPlanPreview: copy(window.nextFixPlanPreview) } : res;
+          if (reqScope === 'full-repo') return Promise.resolve(withFixPlan({ scopeToken: 'scope-full-repo', requestedMode: 'full-repo', effectiveMode: 'full-repo', isGit: !window.nonGitFullRepo, uncommittedCount: 0, summary: window.nonGitFullRepo ? 'full-repo (non-git)' : 'full-repo (main@fd12c7f)' }));
+          if (window.noBase && reqScope === 'branch') return Promise.resolve(withFixPlan({ scopeToken: 'trunk', requestedMode: reqScope, effectiveMode: 'branch', branch: 'trunk', commitCount: 4, uncommittedCount: 0 }));
+          if (window.cleanUncommitted && reqScope === 'uncommitted') return Promise.resolve(withFixPlan({ scopeToken: 'scope-clean', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 0, summary: 'uncommitted (clean)' }));
+          if (reqScope === 'uncommitted') return Promise.resolve(withFixPlan({ scopeToken: 'scope-dirty', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: window.dirtyCount || 3, summary: 'uncommitted (3 paths)' }));
+          if (reqScope === 'last-commit') return Promise.resolve(withFixPlan({ scopeToken: window.changedRange || 'scope-commit', requestedMode: 'last-commit', effectiveMode: 'last-commit', isGit: true, headShort: 'fd12c7f', range: window.changedRange || '9a12b0c..fd12c7f', uncommittedCount: 0, commitCount: 1, summary: 'last-commit 9a12b0c..fd12c7f' }));
+          return Promise.resolve(withFixPlan({ scopeToken: 'scope-auto', requestedMode: reqScope, effectiveMode: 'branch', isGit: true, branch: 'feat/demo', baseline: 'origin/main', headShort: 'fd12c7f', range: 'abc1234..fd12c7f', uncommittedCount: 1, commitCount: 2, summary: 'origin/main..feat/demo (2 commits) · +1 uncommitted' }));
         }
         if (method === 'cr.getLatestRun') return Promise.resolve(window.nextLatestRun ? copy(window.nextLatestRun) : null);
         if (method === 'cr.getRunStatus') return Promise.resolve(window.nextRunStatus ? copy(window.nextRunStatus) : null);
@@ -747,6 +778,142 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         window.scopePreviewError = null;
         await triggerScopeRefresh();
         check(!q('.scope-preview').classList.contains('is-error') && !q('.scope-preview-detail'), '恢复正常后清除错误态');
+
+        // Wave 2: Workspace Profile Bar (global / repo-inherited / workspace + RPC), per-worktree focus sync/debounce/IME guard, split fix toggles & 6-state fixPlanPreview
+        const waitMs = ms => new Promise(ok => setTimeout(ok, ms));
+        // 1. Workspace Profile Bar 3 states + RPC actions
+        fixture.uiLocale = 'en';
+        fixture.workspaceProfile = { workspaceKey: 'ws:alpha', displayName: 'Project Alpha', source: 'global', hasOverride: false, focus: '' };
+        broadcast(++localeRevision); await tick();
+        check(q('.ws-profile-bar').dataset.wsProfileSource === 'global' && q('.ws-profile-badge').textContent === 'Global default' && !act('save-workspace-global') && !act('reset-workspace-profile'), 'global 来源展示全局默认徽章且隐藏双操作按钮');
+        fixture.workspaceProfile = { workspaceKey: 'ws:alpha', displayName: 'Project Alpha', source: 'repo-inherited', hasOverride: false, focus: '' };
+        broadcast(++localeRevision); await tick();
+        check(q('.ws-profile-bar').dataset.wsProfileSource === 'repo-inherited' && q('.ws-profile-badge').textContent === 'Repo inherited' && Boolean(act('save-workspace-global')) && Boolean(act('reset-workspace-profile')), 'repo-inherited 来源展示继承同仓徽章与双操作按钮');
+        fixture.workspaceProfile = { workspaceKey: 'ws:alpha', displayName: 'very-long-workspace-name-for-330px-narrow-sidebar-truncation', source: 'workspace', hasOverride: true, focus: 'Check auth token expiry' };
+        broadcast(++localeRevision); await tick();
+        check(q('.ws-profile-bar').dataset.wsProfileSource === 'workspace' && q('.ws-profile-badge').textContent === 'Workspace' && q('#cr-focus-input').value === 'Check auth token expiry' && document.documentElement.scrollWidth === 330, 'workspace 来源展示独立设置徽章、同步工作区焦点且超长名称在 330px 零横向溢出');
+        // Click Set global -> cr.saveWorkspaceAsGlobalDefault
+        act('save-workspace-global').click(); await tick();
+        check(latest('cr.saveWorkspaceAsGlobalDefault').input.expectedRevision === localeRevision, '点击设为全局默认调用 cr.saveWorkspaceAsGlobalDefault 并携带 expectedRevision');
+        fixture.workspaceProfile = { workspaceKey: 'ws:alpha', displayName: 'Project Alpha', source: 'global', hasOverride: false, focus: 'Check auth token expiry' };
+        fixture.revision = ++localeRevision;
+        pending['cr.saveWorkspaceAsGlobalDefault'].ok(copy(fixture)); await tick();
+        check(q('.ws-profile-bar').dataset.wsProfileSource === 'global' && q('#toast').textContent.includes('Saved current workspace settings as global default'), '设为全局默认回执更新状态并弹反馈');
+        // Click Reset default -> cr.resetWorkspaceProfile({ scope: 'global' })
+        fixture.workspaceProfile = { workspaceKey: 'ws:alpha', displayName: 'Project Alpha', source: 'workspace', hasOverride: true, focus: 'Temp focus to reset' };
+        broadcast(++localeRevision); await tick();
+        act('reset-workspace-profile').click(); await tick();
+        const resetWsCall = latest('cr.resetWorkspaceProfile').input;
+        check(resetWsCall.scope === 'global' && resetWsCall.expectedRevision === localeRevision, '点击恢复全局默认调用 cr.resetWorkspaceProfile(scope=global)');
+        fixture.workspaceProfile = { workspaceKey: 'ws:alpha', displayName: 'Project Alpha', source: 'global', hasOverride: false, focus: '' };
+        fixture.revision = ++localeRevision;
+        pending['cr.resetWorkspaceProfile'].ok(copy(fixture)); await tick();
+        check(q('.ws-profile-bar').dataset.wsProfileSource === 'global' && q('#cr-focus-input').value === '' && q('#toast').textContent.includes('Reset workspace to global default'), '恢复全局默认清空独立焦点并弹反馈');
+
+        // 2. Per-worktree focus cross-switch sync, IME composition guard, 450ms debounce & focusout flush
+        const focusEl = q('#cr-focus-input');
+        focusEl.focus();
+        const focusSaveCount0 = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        fixture.workspaceProfile = { workspaceKey: 'ws:beta', displayName: 'Project Beta', source: 'workspace', hasOverride: true, focus: 'Beta persisted focus' };
+        broadcast(++localeRevision); await tick();
+        check(q('#cr-focus-input').value === 'Beta persisted focus' && calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusSaveCount0, '聚焦输入框时切换工作区立刻同步新工作区焦点且不误写回旧工作区');
+        // IME composing must NEVER fire cr.setWorkspaceFocus even after debounce window
+        const focusEl2 = q('#cr-focus-input');
+        focusEl2.focus();
+        focusEl2.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '测' }));
+        focusEl2.value = '测试拼音组合中';
+        focusEl2.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+        await waitMs(520);
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusSaveCount0, 'IME 组合输入期间超过防抖阈值仍绝不触发 cr.setWorkspaceFocus');
+        // Composition end + 450ms debounce persists focus
+        focusEl2.value = 'Beta security audit';
+        focusEl2.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+        await waitMs(520);
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusSaveCount0 + 1, 'IME 结束且经过 450ms 防抖后自动调用 cr.setWorkspaceFocus');
+        check(latest('cr.setWorkspaceFocus').input.focus === 'Beta security audit' && latest('cr.setWorkspaceFocus').input.expectedRevision === localeRevision, '防抖保存携带最新焦点与 expectedRevision');
+        fixture.workspaceProfile = { ...fixture.workspaceProfile, focus: 'Beta security audit' };
+        fixture.revision = ++localeRevision;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture)); await tick();
+        // Normal input + immediate focusout flushes without waiting for debounce
+        focusEl2.value = 'Beta blur save';
+        focusEl2.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusEl2.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusSaveCount0 + 2 && latest('cr.setWorkspaceFocus').input.focus === 'Beta blur save', '失焦 focusout 立即落盘最新焦点');
+        fixture.workspaceProfile = { ...fixture.workspaceProfile, focus: 'Beta blur save' };
+        fixture.revision = ++localeRevision;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture)); await tick();
+
+        // 3. Split fix toggles (autoFixAndReReview + subordinate fixWithReviewer) & 6-state fixPlanPreview
+        // Currently autoFixAndReReview is false (disabled earlier) -> fix-with-reviewer must be disabled
+        window.nonGitFullRepo = false;
+        fixture.config.reviewPolicy.reviewScope = 'auto';
+        fixture.config.reviewers = ['codex', 'antigravity'];
+        broadcast(++localeRevision); await tick();
+        check(act('allow-direct-fix').getAttribute('aria-checked') === 'false' && act('fix-with-reviewer').disabled && q('.policy-sub-toggle').classList.contains('is-disabled'), '主修复开关关闭时子开关置灰禁用');
+        const policyCallsBeforeDisabledClick = calls.filter(c => c.method === 'cr.setReviewPolicy').length;
+        act('fix-with-reviewer').click(); await tick();
+        check(calls.filter(c => c.method === 'cr.setReviewPolicy').length === policyCallsBeforeDisabledClick, '禁用态下点击子开关不发送 RPC');
+        // State 6: policy-off
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'none' && q('.fix-plan-preview').dataset.fixPlanReason === 'policy-off' && q('.fix-plan-preview').classList.contains('is-muted') && q('.fix-plan-preview').textContent.includes('Read-only review'), 'fixPlanPreview 态 6：policy-off 展示只读灰态');
+        // Enable master toggle -> sub-toggle becomes enabled (still false)
+        window.nextFixPlanPreview = { executor: 'origin', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true };
+        act('allow-direct-fix').click(); await tick();
+        check(latest('cr.setReviewPolicy').input.autoFixAndReReview === true && latest('cr.setReviewPolicy').input.allowDirectFixAndReReview === true, '开启主修复开关同步发送双字段');
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.revision = ++localeRevision;
+        pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
+        check(act('allow-direct-fix').getAttribute('aria-checked') === 'true' && !act('fix-with-reviewer').disabled && act('fix-with-reviewer').getAttribute('aria-checked') === 'false', '主开关开启后子开关解锁且保持原关闭态');
+        // State 1: origin
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'origin' && q('.fix-plan-preview').textContent.includes('current conversation') && !q('.fix-plan-preview').classList.contains('is-warn'), 'fixPlanPreview 态 1：origin 由当前原对话修复');
+        // Enable fix-with-reviewer -> State 2: reviewer peer re-review
+        window.nextFixPlanPreview = { executor: 'reviewer', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true };
+        act('fix-with-reviewer').click(); await tick();
+        check(latest('cr.setReviewPolicy').input.fixWithReviewer === true, '点击子开关发送 fixWithReviewer=true');
+        fixture.config.reviewPolicy.fixWithReviewer = true;
+        fixture.revision = ++localeRevision;
+        pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
+        check(act('fix-with-reviewer').getAttribute('aria-checked') === 'true' && q('#toast').textContent.includes('delegate fixes to reviewer'), '开启子开关更新回执并弹反馈');
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer' && q('.fix-plan-preview').dataset.fixPlanReason === 'ok' && q('.fix-plan-preview').textContent.includes('Codex') && q('.fix-plan-preview').textContent.includes('verify regressions'), 'fixPlanPreview 态 2：多评审员下首位评审员修复 + 同伴独立复审');
+        // State 3: single-reviewer-direct
+        fixture.config.reviewers = ['antigravity'];
+        window.nextFixPlanPreview = { executor: 'reviewer', agent: 'antigravity', reason: 'single-reviewer-direct', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
+        broadcast(++localeRevision); await tick(); await tick();
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer' && q('.fix-plan-preview').dataset.fixPlanReason === 'single-reviewer-direct' && q('.fix-plan-preview').textContent.includes('Antigravity') && q('.fix-plan-preview').textContent.includes('direct fix'), 'fixPlanPreview 态 3：单评审员直修自检闭环');
+        // Disable master toggle while fixWithReviewer is true -> sub-toggle is disabled BUT preserves aria-checked="true"
+        window.nextFixPlanPreview = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: true, hasIndependentReReview: false };
+        act('allow-direct-fix').click(); await tick();
+        fixture.config.reviewPolicy.autoFixAndReReview = false;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = false;
+        fixture.revision = ++localeRevision;
+        pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
+        check(act('fix-with-reviewer').disabled && act('fix-with-reviewer').getAttribute('aria-checked') === 'true', '主开关关闭后子开关置灰但完整保留原勾选态 aria-checked=true');
+        // Re-enable master toggle -> sub-toggle returns enabled and STILL checked
+        act('allow-direct-fix').click(); await tick();
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.revision = ++localeRevision;
+        pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
+        check(!act('fix-with-reviewer').disabled && act('fix-with-reviewer').getAttribute('aria-checked') === 'true', '重新开启主开关后子开关恢复可用并保持已存勾选态');
+        // State 4: no-origin-session warning
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        window.nextFixPlanPreview = { executor: 'none', reason: 'no-origin-session', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false };
+        broadcast(++localeRevision); await tick(); await tick();
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'none' && q('.fix-plan-preview').dataset.fixPlanReason === 'no-origin-session' && q('.fix-plan-preview').classList.contains('is-warn') && q('.fix-plan-preview').textContent.includes('no reusable original conversation'), 'fixPlanPreview 态 4：无原对话降级只读警告态');
+        // State 5: non-git warning
+        window.nextFixPlanPreview = { executor: 'none', reason: 'non-git', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false };
+        await triggerScopeRefresh();
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'none' && q('.fix-plan-preview').dataset.fixPlanReason === 'non-git' && q('.fix-plan-preview').classList.contains('is-warn') && q('.fix-plan-preview').textContent.includes('non-Git workspace'), 'fixPlanPreview 态 5：非 Git 目录降级只读警告态');
+
+        // 4. All 11 locales 330px zero-horizontal-overflow check with Workspace Profile Bar buttons + fixPlanPreview warning visible
+        fixture.workspaceProfile = { workspaceKey: 'ws:beta', displayName: 'long-project-name-check-330px', source: 'workspace', hasOverride: true, focus: 'Beta blur save' };
+        for (const lang of all11Locales) {
+          fixture.uiLocale = lang;
+          broadcast(++localeRevision); await tick(); await tick();
+          check(document.documentElement.scrollWidth === 330, 'Wave 2 完整 UI 在 330px 零横向溢出 ' + lang + ' (' + document.documentElement.scrollWidth + ')');
+        }
+        window.nextFixPlanPreview = null;
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));
