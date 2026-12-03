@@ -165,7 +165,32 @@ test('reads/writes config, switches presets, persists per-agent speed options, a
     assert.equal(persisted.reviewPolicy.maxRounds, 4)
     assert.equal(persisted.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh, true)
 
-    // Hook injects DEVIN_MODEL for devin without explicit --model
+    // L7: By default (devinLaunchHook: false), ordinary non-review Devin sessions are NOT modified.
+    assert.equal(persisted.devinLaunchHook, false)
+    const ordinaryDevin = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: 'w1',
+      workspaceKind: 'worktree',
+      command: 'devin --permission-mode bypass',
+      env: {}
+    })
+    assert.equal(ordinaryDevin.kind, 'continue')
+    assert.deepEqual(ordinaryDevin.event.env, {})
+
+    // ReviewDock-initiated Devin review ALWAYS receives DEVIN_MODEL even when devinLaunchHook is false.
+    const reviewDevin = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: 'w1',
+      workspaceKind: 'worktree',
+      command: 'devin -- "[CR] proj — Read /tmp/spec-devin.md"',
+      env: {}
+    })
+    assert.equal(reviewDevin.kind, 'continue')
+    assert.equal(reviewDevin.event.env.DEVIN_MODEL, 'claude-opus-5-5-xhigh')
+    assert.deepEqual(Object.keys(reviewDevin.event.env), ['DEVIN_MODEL'])
+
+    // When user explicitly enables devinLaunchHook, ordinary Devin launches also inject DEVIN_MODEL (and nothing else).
+    await worker.request('cr.setDevinLaunchHook', { enabled: true })
     const hooked = await worker.hooks.fire('agent.launch.before', {
       agent: 'devin',
       workspaceId: 'w1',
@@ -850,7 +875,6 @@ test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_i
     assert.equal(afterT1.launched[2].sessionCloseStatus, undefined)
     assert.equal(afterT1.sessionsClosedCount, 1)
     assert.equal(needsPostReviewFinalization(afterT1), true, 'Pending deferred workers must keep finalization active')
-    assert.equal(afterT1.coordinator?.closeStatus, undefined, 'Newly launched coordinator must stay open')
     assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0)
 
     // Tick 2 (t0 + 4s, past backoff, within grace): Antigravity now settled -> closes cleanly! Devin still ready -> stays deferred (not yet stopped).
@@ -869,7 +893,6 @@ test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_i
     assert.equal(afterT3.launched[2].sessionCloseStatus, 'closed')
     assert.equal(afterT3.sessionsClosedCount, 3)
     assert.equal(needsPostReviewFinalization(afterT3), false, 'All 3 sub-reviewers released -> finalization complete')
-    assert.equal(afterT3.coordinator?.closeStatus, undefined, 'Launched coordinator MUST remain open to display final results')
     assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Coordinator terminal must NEVER be closed')
 
     // 3. Single-agent direct mode without coordinator keeps its sole result conversation open

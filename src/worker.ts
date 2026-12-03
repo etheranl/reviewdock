@@ -12,8 +12,10 @@ import {
   formatStatusSummary,
   getConfigPath,
   inferSpeedFromModelId,
+  isAgentId,
   isFastSpeedValue,
   isReviewScopeMode,
+  isStandardAgentId,
   normalizeAgentLayout,
   normalizeReviewers,
   normalizeReviewPolicy,
@@ -23,10 +25,64 @@ import {
 import { normalizeWorkspaceRelativePath } from './findings'
 import { releaseAllProcessLocks } from './lock'
 import type { AgentId, CrCatalog, CrConfig, CrFocusRunSessionResult, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
+
+// L6: Cross-platform CLI execution helper handling Windows .cmd/.bat wrappers safely.
+function execOrcaCli(
+  cli: string,
+  args: string[],
+  options: { cwd?: string; timeout?: number; maxBuffer?: number } = {}
+): Promise<{ stdout: string; stderr: string }> {
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(cli)) {
+    const comspec = process.env.ComSpec?.trim() || 'cmd.exe'
+    return execFileAsync(comspec, ['/d', '/s', '/c', cli, ...args], { ...options, windowsHide: true })
+  }
+  return execFileAsync(cli, args, { ...options, windowsHide: true })
+}
+
+// L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates so overlapping
+// panel (3s) and watcher (4s) polls do not duplicate Orca CLI spawns.
+const DEFAULT_LIVE_PROBE_CACHE_TTL_MS = 2200
+
+function resolveLiveProbeCacheTtlMs(): number {
+  const raw = process.env.CR_MODEL_SWITCHER_LIVE_PROBE_TTL_MS?.trim()
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10)
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  }
+  return DEFAULT_LIVE_PROBE_CACHE_TTL_MS
+}
+
+// L4: Strict runtime input validators for panel config-mutating RPC handlers.
+function assertAgentId(value: unknown, label = 'agent'): AgentId {
+  if (!isAgentId(value)) throw Error(`Invalid ${label}: expected a supported AgentId`)
+  return value
+}
+
+function assertStandardAgentId(value: unknown): Exclude<AgentId, 'devin'> {
+  if (!isStandardAgentId(value)) throw Error('Invalid agent: expected a supported non-Devin AgentId')
+  return value
+}
+
+function assertNonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw Error(`Invalid ${label}: expected a non-empty string`)
+  return value.trim()
+}
+
+function assertOptionalString(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw Error(`Invalid ${label}: expected a string`)
+  return value
+}
+
+function assertOptionalBoolean(value: unknown, label: string): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') throw Error(`Invalid ${label}: expected a boolean`)
+  return value
+}
 
 export function deactivate(): void {
   for (const dispose of activeWorkerDisposers) {
@@ -300,7 +356,7 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
   }
 
   // 1. Coordinator handle (open first)
-  if (run.coordinator && !run.coordinator.closedAt && run.coordinator.handle) {
+  if (run.coordinator && run.coordinator.handle) {
     pushHandle(run.coordinator.handle, 'coordinator', run.coordinator.agent)
     if (!fallbackTarget) fallbackTarget = { role: 'coordinator', ...(run.coordinator.agent ? { agent: run.coordinator.agent } : {}) }
   }
@@ -369,7 +425,7 @@ async function inspectAgentSession(handle: string): Promise<{ title?: string; te
   if (!clean) return {}
   try {
     const cli = resolveOrcaCliBin()
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execOrcaCli(
       cli,
       ['agent', 'show', clean, '--environment', 'local', '--json'],
       { timeout: 1500, maxBuffer: 2 * 1024 * 1024 }
@@ -411,7 +467,7 @@ async function inspectAgentSessionFromList(handle: string, workspaceSelector?: s
     const args = selector
       ? ['agent', 'list', '--worktree', selector, '--environment', 'local', '--json']
       : ['agent', 'list', '--environment', 'local', '--json']
-    const { stdout } = await execFileAsync(cli, args, { timeout: 1500, maxBuffer: 2 * 1024 * 1024 })
+    const { stdout } = await execOrcaCli(cli, args, { timeout: 1500, maxBuffer: 2 * 1024 * 1024 })
     const parsed = JSON.parse(stdout) as {
       ok?: boolean
       result?: {
@@ -522,8 +578,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     return snap
   })
 
-  orca.panels.handle('cr.setDefaultAgent', async ({ expectedRevision, agent }) => {
-    const current = forEdit(expectedRevision)
+  orca.panels.handle('cr.setDefaultAgent', async (input) => {
+    const agent = assertAgentId(input?.agent)
+    const current = forEdit(input?.expectedRevision)
     return persistAndBroadcast({
       ...current,
       defaultAgent: agent,
@@ -531,9 +588,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('cr.setReviewers', async ({ expectedRevision, reviewers }) => {
-    const current = forEdit(expectedRevision)
-    const next = normalizeReviewers(reviewers, current.agentOrder, current.defaultAgent)
+  orca.panels.handle('cr.setReviewers', async (input) => {
+    if (!Array.isArray(input?.reviewers)) throw Error('Invalid reviewers: expected an array of AgentId')
+    const validated = input.reviewers.map(id => assertAgentId(id, 'reviewer'))
+    const current = forEdit(input?.expectedRevision)
+    const next = normalizeReviewers(validated, current.agentOrder, current.defaultAgent)
     return persistAndBroadcast({
       ...current,
       reviewers: next.reviewers,
@@ -541,8 +600,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('cr.toggleReviewer', async ({ expectedRevision, agent }) => {
-    const current = forEdit(expectedRevision)
+  orca.panels.handle('cr.toggleReviewer', async (input) => {
+    const agent = assertAgentId(input?.agent)
+    const current = forEdit(input?.expectedRevision)
     const existing = current.reviewers
     const candidate: AgentId[] = existing.includes(agent)
       ? existing.filter((id) => id !== agent)
@@ -555,13 +615,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('cr.applyPreset', async ({ expectedRevision, preset }) => {
-    const current = forEdit(expectedRevision)
+  orca.panels.handle('cr.applyPreset', async (input) => {
+    const preset = assertNonEmptyString(input?.preset, 'preset')
+    const current = forEdit(input?.expectedRevision)
     if (!Object.hasOwn(current.presets, preset)) throw Error('Preset does not exist')
-    const entry = current.presets[preset]
+    const entry = current.presets[preset as keyof CrConfig['presets']]
     return persistAndBroadcast({
       ...current,
-      activePreset: preset,
+      activePreset: preset as 'fast' | 'balanced' | 'deep',
       agents: {
         ...current.agents,
         codex: { ...entry.agents.codex },
@@ -576,8 +637,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('cr.setAgentModel', async ({ expectedRevision, agent, model, effort, speed, fast, serviceTier }) => {
-    const current = forEdit(expectedRevision)
+  orca.panels.handle('cr.setAgentModel', async (input) => {
+    const agent = assertStandardAgentId(input?.agent)
+    const model = assertNonEmptyString(input?.model, 'model')
+    const effort = assertOptionalString(input?.effort, 'effort')
+    const speed = assertOptionalString(input?.speed, 'speed')
+    const fast = assertOptionalBoolean(input?.fast, 'fast')
+    const serviceTier = assertOptionalString(input?.serviceTier, 'serviceTier')
+    const current = forEdit(input?.expectedRevision)
     const nextChoice = buildStandardChoice({ model, effort, speed, fast, serviceTier })
     return persistAndBroadcast({
       ...current,
@@ -589,8 +656,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('cr.setDevinModel', async ({ expectedRevision, vendor, family, model, speed, fast }) => {
-    const current = forEdit(expectedRevision)
+  orca.panels.handle('cr.setDevinModel', async (input) => {
+    const vendor = assertNonEmptyString(input?.vendor, 'vendor')
+    const family = assertNonEmptyString(input?.family, 'family')
+    const model = assertNonEmptyString(input?.model, 'model')
+    const speed = assertOptionalString(input?.speed, 'speed')
+    const fast = assertOptionalBoolean(input?.fast, 'fast')
+    const current = forEdit(input?.expectedRevision)
     const rawSpeed = speed?.trim().toLowerCase()
     const resolvedSpeed =
       rawSpeed && rawSpeed !== 'standard' && rawSpeed !== 'default'
@@ -613,18 +685,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('cr.setDevinLaunchHook', async ({ expectedRevision, enabled }) => {
-    const current = forEdit(expectedRevision)
+  orca.panels.handle('cr.setDevinLaunchHook', async (input) => {
+    if (typeof input?.enabled !== 'boolean') throw Error('Invalid enabled flag: expected a boolean')
+    const current = forEdit(input?.expectedRevision)
     return persistAndBroadcast({
       ...current,
-      devinLaunchHook: enabled
+      devinLaunchHook: input.enabled
     })
   })
 
-  orca.panels.handle('cr.setAgentLayout', async ({ agent, group, before, expectedRevision }) => {
+  orca.panels.handle('cr.setAgentLayout', async (input) => {
+    const agent = assertAgentId(input?.agent)
+    const group = input?.group
+    if (group !== 'primary' && group !== 'secondary') throw Error('Invalid agent move')
+    const before = input?.before
+    if (before !== null && !isAgentId(before)) throw Error('Invalid target position')
     const current = reload(true)
-    if (revision !== expectedRevision) throw Error('Agent layout changed. Refresh and retry.')
-    if (!current.agentOrder.includes(agent) || !['primary', 'secondary'].includes(group)) throw Error('Invalid agent move')
+    if (revision !== input?.expectedRevision) throw Error('Agent layout changed. Refresh and retry.')
+    if (!current.agentOrder.includes(agent)) throw Error('Invalid agent move')
     const primary = current.primaryAgents.filter(id => id !== agent)
     const secondary = current.agentOrder.filter(id => id !== agent && !current.primaryAgents.includes(id))
     const target = group === 'primary' ? primary : secondary
@@ -649,10 +727,64 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   const currentMaxRounds = () => saved?.config.reviewPolicy.maxRounds ?? 3
   const runWatchers = new Map<string, ReturnType<typeof setInterval>>()
+  // L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates.
+  const liveProbeCache = new Map<string, { key: string; expiresAt: number; value: CrReviewLaunchResult }>()
+  const liveProbeInFlight = new Map<string, Promise<CrReviewLaunchResult | null>>()
   activeWorkerDisposers.add(() => {
     for (const timer of runWatchers.values()) clearInterval(timer)
     runWatchers.clear()
+    liveProbeCache.clear()
+    liveProbeInFlight.clear()
   })
+
+  function buildLiveProbeCacheKey(run: CrReviewLaunchResult): string {
+    return `${run.runId}:${run.revision}:${run.stopRequestedAt || 0}:${run.stalledAt || 0}:${run.fixHandoff?.phase || ''}`
+  }
+
+  function invalidateLiveProbeCache(runId?: string): void {
+    if (!runId) {
+      liveProbeCache.clear()
+      return
+    }
+    liveProbeCache.delete(runId)
+  }
+
+  async function probeRunLiveStatesCached(run: CrReviewLaunchResult | null, bypassCache = false): Promise<CrReviewLaunchResult | null> {
+    if (!run) return null
+    const ttlMs = resolveLiveProbeCacheTtlMs()
+    const cacheKey = buildLiveProbeCacheKey(run)
+    const now = Date.now()
+    if (!bypassCache && ttlMs > 0) {
+      const hit = liveProbeCache.get(run.runId)
+      if (hit && hit.key === cacheKey && now < hit.expiresAt) {
+        return structuredClone(hit.value)
+      }
+      const inFlight = liveProbeInFlight.get(cacheKey)
+      if (inFlight) {
+        const res = await inFlight
+        return res ? structuredClone(res) : null
+      }
+    }
+    const promise = probeRunLiveStates(run)
+      .then((probed) => {
+        if (probed && ttlMs > 0) {
+          liveProbeCache.set(run.runId, {
+            key: cacheKey,
+            expiresAt: Date.now() + ttlMs,
+            value: structuredClone(probed)
+          })
+        }
+        return probed
+      })
+      .finally(() => {
+        if (liveProbeInFlight.get(cacheKey) === promise) {
+          liveProbeInFlight.delete(cacheKey)
+        }
+      })
+    if (ttlMs > 0) liveProbeInFlight.set(cacheKey, promise)
+    const result = await promise
+    return result ? structuredClone(result) : null
+  }
 
   function stopRunWatcher(workspaceId: string) {
     const timer = runWatchers.get(workspaceId)
@@ -670,7 +802,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const recent = !run.startedAt || Date.now() - run.startedAt <= EXTERNAL_WATCH_MAX_AGE_MS
       return (recent && isRunActive(run)) || needsPostReviewFinalization(run)
     }
-    return isRunActive(run) || Boolean(shouldTriggerMultiAgentFixHandoff(run)) || needsPostReviewFinalization(run)
+    return isRunActive(run) || needsPostReviewFinalization(run)
   }
 
   function workspaceNeedsWatching(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): boolean {
@@ -687,7 +819,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function tickRunLifecycle(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): Promise<CrReviewLaunchResult | null> {
-    const cfg = saved?.config ?? reload()
     let current: CrReviewLaunchResult | null = run
     try {
       const pointerRun = workspacePointerRun(workspace)
@@ -707,17 +838,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         uiLocale,
         notify: updated => orca.panels.post('cr.runChanged', updated)
       })) ?? current
-      if (current && !current.clientRequestId.startsWith('external-') && current.allowDirectFixAndReReview && !current.stopRequestedAt) {
-        current = (await advanceAutoFixLoop({
-          run: current,
-          workspace,
-          config: cfg,
-          catalog: cachedCatalog,
-          uiLocale,
-          notify: updated => orca.panels.post('cr.runChanged', updated),
-          onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
-        })) ?? current
-      }
       if (workspaceNeedsWatching(workspace, current)) {
         ensureRunWatcher(workspace, current)
       } else {
@@ -762,11 +882,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = await focusedWorkspace()
     const latest = latestWorkspaceRun(workspace, currentMaxRounds())
     const advanced = await tickRunLifecycle(workspace, latest)
-    return probeRunLiveStates(advanced)
+    return probeRunLiveStatesCached(advanced)
   })
   orca.panels.handle('cr.clearLatestRun', async () => {
     const workspace = await focusedWorkspace()
     stopRunWatcher(workspace.workspaceId)
+    invalidateLiveProbeCache()
     return { cleared: clearWorkspaceRun(workspace) }
   })
 
@@ -785,7 +906,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
     const previous = input.clientRequestId.startsWith('external-') ? null : getRunStatus(input.clientRequestId)
-    if (previous) return (await probeRunLiveStates(previous)) ?? previous
+    if (previous) return (await probeRunLiveStatesCached(previous)) ?? previous
     const workspace = await verifyWorkspace(await focusedWorkspace())
     const current = reload(true)
     if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
@@ -813,7 +934,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (equivalent && isRunActive(last)) {
         const reused = reuseRunRequest(input.clientRequestId, last)
         ensureRunWatcher(workspace, reused)
-        return (await probeRunLiveStates(reused)) ?? reused
+        return (await probeRunLiveStatesCached(reused)) ?? reused
       }
     }
     const launched = runMultiAgentReview({ config: current, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
@@ -832,14 +953,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         uiLocale,
         notify: updated => orca.panels.post('cr.runChanged', updated)
       })) ?? direct
-      return probeRunLiveStates(finalized)
+      return probeRunLiveStatesCached(finalized)
     }
     try {
       const workspace = await focusedWorkspace()
       const latest = latestWorkspaceRun(workspace, currentMaxRounds())
       if (latest && latest.clientRequestId === clientRequestId) {
         const advanced = await tickRunLifecycle(workspace, latest)
-        return probeRunLiveStates(advanced)
+        return probeRunLiveStatesCached(advanced)
       }
     } catch {
       // No focused workspace available
@@ -1048,12 +1169,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     } else {
       stopRunWatcher(finalized.workspaceId)
     }
-    const hydrated = (await probeRunLiveStates(finalized)) ?? finalized
+    invalidateLiveProbeCache(finalized.runId)
+    const hydrated = (await probeRunLiveStatesCached(finalized, true)) ?? finalized
     orca.panels.post('cr.runChanged', hydrated)
     return { ...result, run: hydrated }
   })
 
   orca.panels.handle('cr.setReviewPolicy', async (policy) => {
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+      throw Error('Invalid review policy payload')
+    }
+    if (policy.maxRounds !== undefined && (typeof policy.maxRounds !== 'number' || !Number.isFinite(policy.maxRounds))) {
+      throw Error('Invalid maxRounds: expected a finite number')
+    }
+    assertOptionalBoolean(policy.allowPassAtMaxRoundsWithoutMediumOrHigh, 'allowPassAtMaxRoundsWithoutMediumOrHigh')
+    assertOptionalBoolean(policy.allowDirectFixAndReReview, 'allowDirectFixAndReReview')
+    assertOptionalBoolean(policy.autoCloseCompletedSessions, 'autoCloseCompletedSessions')
+    if (policy.reviewScope !== undefined && !isReviewScopeMode(policy.reviewScope)) {
+      throw Error('Invalid reviewScope')
+    }
     const current = forEdit(policy.expectedRevision)
     const reviewPolicy = normalizeReviewPolicy({ ...current.reviewPolicy, ...policy })
     return persistAndBroadcast({
@@ -1094,7 +1228,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (validLine) {
       try {
         const cli = resolveOrcaCliBin()
-        await execFileAsync(
+        await execOrcaCli(
           cli,
           ['file', 'open', '--path', rel, '--line', String(validLine), '--worktree', `path:${realWs}`, '--focus', '--environment', 'local', '--json'],
           { cwd: realWs, timeout: 5000, maxBuffer: 2 * 1024 * 1024 }
@@ -1205,7 +1339,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (override) return override
     if (cachedPluginKey) return cachedPluginKey
     try {
-      const { stdout } = await execFileAsync(
+      const { stdout } = await execOrcaCli(
         cli,
         ['plugin', 'list', '--environment', 'local', '--json'],
         { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }
@@ -1248,7 +1382,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       const cli = resolveOrcaCliBin()
       const pluginKey = await resolveOwnPluginKey(cli)
-      await execFileAsync(
+      await execOrcaCli(
         cli,
         ['plugin', 'open', pluginKey, '--panel', 'reviewdock', '--environment', 'local', '--json'],
         { timeout: 5000 }
@@ -1305,6 +1439,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     return strings().refreshedCatalog(devinCount, cachedCatalog.agents.codex.length)
   })
 
+  // L7: Scope DEVIN_MODEL injection to ReviewDock-initiated Devin reviews or workspaces with an active
+  // ReviewDock Devin run by default (DEFAULT_CONFIG.devinLaunchHook === false), so ordinary non-review
+  // Devin sessions are untouched unless the user explicitly enables the global devinLaunchHook toggle.
   orca.hooks.on('agent.launch.before', (event, next) => {
     if (event.agent !== 'devin') return
     let cachedConfig: CrConfig

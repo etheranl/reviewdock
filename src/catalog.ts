@@ -98,10 +98,18 @@ export function cleanEffortLabel(familyName: string, fullLabel: string): string 
   return s || 'Default'
 }
 
+let sqliteMissingForPath: string | null = null
+
 function querySqliteJson(dbPath: string, sql: string, deadline: number): string | null {
   try {
+    const envPath = process.env.PATH ?? ''
+    if (sqliteMissingForPath === envPath) return null
     if (Date.now() >= deadline || !fs.existsSync(dbPath)) return null
-    const uri = `file:${dbPath}?mode=ro`
+    // L6: Cross-platform read-only SQLite URI (normalize Windows backslashes) + graceful fallback if sqlite3 CLI is absent.
+    const normalizedPath = process.platform === 'win32'
+      ? '/' + dbPath.replace(/\\/g, '/').replace(/^\/+/, '')
+      : dbPath
+    const uri = `file:${normalizedPath}?mode=ro`
     const out = execFileSync('sqlite3', ['-cmd', '.timeout 1000', uri, sql], {
       encoding: 'utf8',
       timeout: Math.max(1, deadline - Date.now()),
@@ -109,7 +117,10 @@ function querySqliteJson(dbPath: string, sql: string, deadline: number): string 
       stdio: ['ignore', 'pipe', 'ignore']
     })
     return out
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      sqliteMissingForPath = process.env.PATH ?? ''
+    }
     return null
   }
 }

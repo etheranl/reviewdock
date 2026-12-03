@@ -50,6 +50,12 @@ test('panel/index.html enforces design-engineering craft, motion, and accessibil
   assert.ok(css.includes('--status-warn:'), 'must define --status-warn token for scope warning states')
   assert.ok(css.includes('html.light'), 'must tune both dark and light Orca themes')
   assert.ok(css.includes('tabular-nums'), 'must use tabular-nums for counts and specs')
+
+  // L14: Keep 1-second .run-elapsed timers outside aria-live regions; announce only verdict badge changes.
+  assert.equal(/<main\s+id="app"[^>]*aria-live=/i.test(html), false, '#app root must not set aria-live (contains 1s timers)')
+  assert.equal(/class="run-progress[^"]*"\s+aria-live=/i.test(html), false, '.run-progress wrapper must not set aria-live')
+  assert.ok(html.includes('run-verdict-badge ') && html.includes('role="status" aria-live="polite"'), '.run-verdict-badge must announce status changes politely')
+  assert.ok(html.includes('class="run-elapsed" aria-live="off"') && html.includes('class="run-total-metric run-elapsed" aria-live="off"'), '.run-elapsed timers must explicitly disable aria-live')
 })
 
 test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standalone speed, and visibility bridge', () => {
@@ -196,11 +202,26 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.toastAutoCloseOff, '已关闭：审完保留全部评审窗口（纪要仍自动存档）')
 })
 
-test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', () => {
+test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', (t) => {
+  const chrome = process.env.CR_TEST_CHROME || [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+  ].find(p => fs.existsSync(p))
+  if (!chrome) {
+    if (process.env.CR_TEST_REQUIRE_CHROME === '1') {
+      assert.ok(chrome, 'Local Chromium or CR_TEST_CHROME is required when CR_TEST_REQUIRE_CHROME=1')
+    }
+    if (typeof (t as { skip?: (msg?: string) => void } | undefined)?.skip === 'function') {
+      ;(t as { skip: (msg?: string) => void }).skip('Local Chromium or CR_TEST_CHROME not found; skipping headless DOM check')
+    }
+    return
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-dom-'))
   try {
-    const chrome = process.env.CR_TEST_CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome'].find(p => fs.existsSync(p))
-    assert.ok(chrome, 'Local Chromium or CR_TEST_CHROME is required')
     const config = createDefaultConfig()
     const special = '模型<&"\'>' 
     config.agents.codex = { model: special }
@@ -288,6 +309,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         events['cr.runChanged'](run); pending['cr.runReview'].ok({...run,revision:1,launched:[]});await tick();
         check(!act('command-syntax') && !act('copy-cr-cmd'), '移除聊天指令与手动复制 /cr 按钮');
         check(Boolean(q('.run-progress')) && q('.run-round-pill').textContent.includes('1 / 3') && Boolean(q('.live-pulse-dot')) && Boolean(act('poll-run')) && Boolean(act('stop-review')),'展示评审轮次、实时进度与停止按钮');
+        check(q('#app').getAttribute('aria-live') === null && q('.run-progress').getAttribute('aria-live') === null && q('.run-verdict-badge').getAttribute('aria-live') === 'polite' && all('.run-elapsed').every(el => el.getAttribute('aria-live') === 'off'), 'L14：计时器不触发 aria-live 读屏轰炸，仅结论徽章声明 aria-live=polite');
         // Check Status keeps original label, refreshes status, focuses terminal session, and gives clear feedback
         check(act('run-review').textContent.trim() === 'Check Status', '审阅进行中主按钮保持 Check Status 文案');
         window.nextRunStatus = run;

@@ -2977,7 +2977,7 @@
       </div>
     </header>
 
-    <main id="app" class="loading-view" aria-live="polite">
+    <main id="app" class="loading-view">
       <div class="skel skel-bar"></div>
       <div class="skel skel-card"></div>
       <div class="skel skel-card"></div>
@@ -5886,7 +5886,7 @@
           var avgRatio = launched.length > 0 ? Math.max(0.08, Math.min(1, ratioSum / launched.length)) : 0.08
           var allowAutoPass = Boolean(lr.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var fix = lr.fixHandoff || null
-          var isFixing = Boolean(fix && !lr.stopRequestedAt && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
+          var isFixing = Boolean(fix && !lr.stopRequestedAt && !lr.stalledAt && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
 
           // Authoritative gate consumption (M2): prefer backend lr.gate (flat CrRunGate), with exact client mirror for legacy mocks.
           var gate = lr.gate && lr.gate.verdict ? lr.gate : null
@@ -5899,7 +5899,10 @@
             var fbVerdict = 'PASS'
             var fbReason = 'clean'
             var fbNeedsNext = false
-            if (activeCount > 0 || lr.dispatchSettled === false) {
+            if (lr.stalledAt && !fbComplete) {
+              fbVerdict = 'INCOMPLETE'
+              fbReason = 'stalled'
+            } else if (activeCount > 0 || lr.dispatchSettled === false) {
               fbVerdict = 'IN_PROGRESS'
               fbReason = fbUserStopped ? 'stopped' : 'active'
             } else if (isFixing) {
@@ -6086,7 +6089,7 @@
           if (ov.activeCount > 0 || ov.isFixing) {
             var runStart = (ov.isFixing && lr.fixHandoff && lr.fixHandoff.startedAt) || lr.startedAt || (launched[0] && launched[0].startedAt)
             metricHtml = runStart
-              ? '<span class="run-total-metric run-elapsed" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
+              ? '<span class="run-total-metric run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
               : ''
           } else if (ov.parsedCount > 0) {
             var tipText = T('issuesTooltip', { h: ov.high, m: ov.medium, l: ov.lowTotal })
@@ -6157,7 +6160,7 @@
                 statusHtml = '<span class="run-stage-tag is-err">' + esc(prog.label) + '</span>'
               } else {
                 var elap = x.startedAt
-                  ? '<span class="run-elapsed" data-elapsed-start="' + esc(x.startedAt) + '">' + esc(formatElapsed(x.startedAt)) + '</span>'
+                  ? '<span class="run-elapsed" aria-live="off" data-elapsed-start="' + esc(x.startedAt) + '">' + esc(formatElapsed(x.startedAt)) + '</span>'
                   : ''
                 statusHtml =
                   '<span class="run-stage-tag' +
@@ -6378,7 +6381,7 @@
                 if (step.phase === 'fixing') {
                   var fxTag = step.liveState === 'done' ? T('stFinalizing') : T('stFixing')
                   var fxElap = step.startedAt
-                    ? '<span class="run-elapsed" data-elapsed-start="' + esc(step.startedAt) + '">' + esc(formatElapsed(step.startedAt)) + '</span>'
+                    ? '<span class="run-elapsed" aria-live="off" data-elapsed-start="' + esc(step.startedAt) + '">' + esc(formatElapsed(step.startedAt)) + '</span>'
                     : ''
                   fxStatusHtml = '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(fxTag) + '</span>' + fxElap
                 } else if (step.phase === 'queued') {
@@ -6633,7 +6636,7 @@
           return (
             '<div class="run-progress' +
             (state.progressSpotlight ? ' is-spotlight' : '') +
-            '" aria-live="polite">' +
+            '">' +
             '<div class="run-progress-head">' +
             '<div class="run-progress-left">' +
             '<span class="run-round-pill">' +
@@ -6642,7 +6645,7 @@
             crossBadgeHtml +
             '<span class="run-verdict-badge ' +
             ov.verdictClass +
-            '"' +
+            '" role="status" aria-live="polite" aria-atomic="true"' +
             (ov.verdictTip ? ' title="' + esc(ov.verdictTip) + '"' : '') +
             '>' +
             esc(ov.verdictLabel) +
@@ -8397,8 +8400,8 @@
                 )
               : ''
           state.lastLaunch = run
-          var fixingActive = Boolean(run.fixHandoff && !run.stopRequestedAt && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
-          requestUncertain = fixingActive || run.launched.some(function (x) { return x.stage === 'sessionRequired' || x.status === 'unknown' || x.status === 'pending' || x.status === 'accepted' && x.stage !== 'reportReady' })
+          var fixingActive = Boolean(run.fixHandoff && !run.stopRequestedAt && !run.stalledAt && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
+          requestUncertain = !run.stalledAt && (fixingActive || run.launched.some(function (x) { return x.status === 'unknown' || x.status === 'pending' || (x.status === 'accepted' && x.stage !== 'reportReady') }))
           var nextPatchSig =
             run.fixHandoff
               ? JSON.stringify(

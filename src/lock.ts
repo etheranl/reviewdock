@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+export const PROCESS_INSTANCE_ID = randomUUID()
+export const PROCESS_STARTED_AT = Date.now()
+
 export type LockMetadata = {
   pid: number
+  instanceId?: string
+  ownerStartedAt?: number
   token: string
   createdAt: number
   expiresAt: number
@@ -28,6 +33,49 @@ export function isProcessAlive(pid: number): boolean {
     if (code === 'ESRCH') return false
     return true
   }
+}
+
+/**
+ * L8: Hardened owner-liveness check combining process instance UUID, process start time,
+ * OS PID check, and an upper-bound timeout so recycled PIDs or EPERM can never stall a run forever.
+ */
+export function isOwnerInstanceAlive(
+  owner: {
+    pid?: number
+    instanceId?: string
+    ownerStartedAt?: number
+    startedAt?: number
+    maxAgeMs?: number
+  },
+  now = Date.now()
+): boolean {
+  if (
+    typeof owner.startedAt === 'number' &&
+    Number.isFinite(owner.startedAt) &&
+    typeof owner.maxAgeMs === 'number' &&
+    Number.isFinite(owner.maxAgeMs) &&
+    owner.maxAgeMs >= 0 &&
+    now - owner.startedAt > owner.maxAgeMs
+  ) {
+    return false
+  }
+  if (owner.instanceId && owner.pid === process.pid) {
+    if (owner.instanceId === PROCESS_INSTANCE_ID) return true
+    // Same PID as current process but a different instance UUID proves the old worker crashed and PID was recycled.
+    return false
+  }
+  if (
+    owner.pid === process.pid &&
+    typeof owner.ownerStartedAt === 'number' &&
+    Number.isFinite(owner.ownerStartedAt) &&
+    owner.ownerStartedAt < PROCESS_STARTED_AT - 1000
+  ) {
+    return false
+  }
+  if (typeof owner.pid !== 'number' || !Number.isSafeInteger(owner.pid) || owner.pid <= 0) {
+    return false
+  }
+  return isProcessAlive(owner.pid)
 }
 
 function sameStats(a: fs.Stats, b: fs.Stats): boolean {
@@ -77,12 +125,16 @@ function inspectExistingLock(lockPath: string, fallbackTtlMs: number, now: numbe
   }
 
   const pid = typeof parsed.pid === 'number' && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 ? parsed.pid : undefined
+  const instanceId = typeof parsed.instanceId === 'string' && parsed.instanceId.trim() ? parsed.instanceId.trim() : undefined
+  const ownerStartedAt = typeof parsed.ownerStartedAt === 'number' && Number.isFinite(parsed.ownerStartedAt) ? parsed.ownerStartedAt : undefined
   const token = typeof parsed.token === 'string' && parsed.token.trim() ? parsed.token.trim() : undefined
   const createdAt = typeof parsed.createdAt === 'number' && Number.isFinite(parsed.createdAt) ? parsed.createdAt : undefined
   const expiresAt = typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt) ? parsed.expiresAt : undefined
 
   const meta: Partial<LockMetadata> = {
     ...(pid !== undefined ? { pid } : {}),
+    ...(instanceId ? { instanceId } : {}),
+    ...(ownerStartedAt !== undefined ? { ownerStartedAt } : {}),
     ...(token ? { token } : {}),
     ...(createdAt !== undefined ? { createdAt } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {})
@@ -97,7 +149,7 @@ function inspectExistingLock(lockPath: string, fallbackTtlMs: number, now: numbe
     return { stale: true, stat, meta }
   }
 
-  if (pid !== undefined && !isProcessAlive(pid)) {
+  if (pid !== undefined && !isOwnerInstanceAlive({ pid, instanceId, ownerStartedAt }, now)) {
     return { stale: true, stat, meta }
   }
 
@@ -127,7 +179,15 @@ export function tryAcquireExclusiveLock(lockPath: string, ttlMs: number): Acquir
   for (let attempt = 0; attempt < 3; attempt++) {
     const createdAt = Date.now()
     const expiresAt = createdAt + safeTtlMs
-    const payload = JSON.stringify({ pid: process.pid, token, createdAt, expiresAt }) + '\n'
+    const payload =
+      JSON.stringify({
+        pid: process.pid,
+        instanceId: PROCESS_INSTANCE_ID,
+        ownerStartedAt: PROCESS_STARTED_AT,
+        token,
+        createdAt,
+        expiresAt
+      }) + '\n'
     const linked = tryAtomicLinkLock(lockPath, payload)
     if (linked.ok) {
       let released = false
@@ -135,6 +195,8 @@ export function tryAcquireExclusiveLock(lockPath: string, ttlMs: number): Acquir
         lockPath,
         token,
         pid: process.pid,
+        instanceId: PROCESS_INSTANCE_ID,
+        ownerStartedAt: PROCESS_STARTED_AT,
         createdAt,
         expiresAt,
         release: () => {

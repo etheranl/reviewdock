@@ -1,0 +1,1059 @@
+import type { SessionCloseStatus, SupportedUiLocale } from './protocol'
+
+export type ReviewDocStrings = {
+  closeStatus: Record<'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed' | 'open', string>
+  modes: {
+    crossReview: string
+    singleAuthorFix: string
+    multiFix: string
+    singleDirectFix: string
+    readOnly: string
+  }
+  summaryTitle: (project: string, round: number, maxRounds: number) => string
+  overviewHeading: string
+  fieldHeader: string
+  valueHeader: string
+  verdictField: string
+  branchWorkspaceField: string
+  modeField: string
+  roundRunIdField: string
+  lineupField: string
+  sessionCleanupField: string
+  noneNeeded: string
+  orchestrationField: string
+  reusedCoordinator: (agent: string, surface: string) => string
+  singleCoordinator: (agent: string) => string
+  reviewScopeField: string
+  focusField: string
+  stoppedField: string
+  convergenceHaltField: string
+  convergenceHaltText: (oscillation: boolean, prevRound: number, prevBlocking: number, round: number, curBlocking: number, filesNote: string) => string
+  reviewerResultsHeading: string
+  reviewerTableHeader: string
+  dedupedFindingsHeading: string
+  dedupedTableHeader: string
+  keyDigestHeading: string
+  noteLabel: string
+  noBlockingIssues: string
+  reportNotAvailable: string
+  selfFixHeading: string
+  sessionLabel: string
+  noFixSummaryYet: string
+  nextCrossReviewLabel: (runId: string) => string
+  artifactsHeading: string
+  runMetadataLabel: string
+  projectHistoryLabel: string
+  historyHeader: (project: string) => string
+  historyRoundLabel: (round: number, maxRounds: number) => string
+  historyBranchLabel: string
+  historyReviewersLabel: string
+  historyClosedLabel: string
+  historySummaryLinkLabel: string
+  historyOrchestrationLabel: string
+  historyScopeLabel: string
+  historyFocusLabel: string
+  historySelfFixLabel: string
+  stopReviewHeading: (round: number, maxRounds: number) => string
+  stopReviewBody: (reportLang: string, round: number, reportPath: string) => string[]
+  stopSingleLine: (round: number, maxRounds: number, reportPath: string) => string
+  stopFixHeading: (round: number, maxRounds: number) => string
+  stopFixBody: (reportLang: string, reportPath: string) => string[]
+  coordStopNotice: (round: number, maxRounds: number, stopFilePath: string) => string
+  convergenceHaltNotice: (round: number, maxRounds: number, oscillation: boolean, prevRound: number, prevBlocking: number, curBlocking: number, filesNote: string, stopFilePath: string) => string
+  coordFinalHeading: string
+  coordFinalBody: (hasFix: boolean, summaryPath: string) => string
+}
+
+export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
+  en: {
+    closeStatus: {
+      closed: 'Closed',
+      alreadyClosed: 'Already closed',
+      unsupportedChatSurface: 'Chat tab (manual)',
+      failed: 'Close failed',
+      open: 'Open'
+    },
+    modes: {
+      crossReview: 'Peer cross-review',
+      singleAuthorFix: 'Single-author minimal fix → regression-only verification',
+      multiFix: 'Read-only audit → High/Medium fix → Regression verification',
+      singleDirectFix: 'Single-agent direct fix & self-check',
+      readOnly: 'Read-only audit'
+    },
+    summaryTitle: (p, r, m) => `# Code Review Summary · ${p} (Round ${r} / ${m})`,
+    overviewHeading: '## Overview',
+    fieldHeader: 'Field',
+    valueHeader: 'Value',
+    verdictField: 'Verdict',
+    branchWorkspaceField: 'Branch / Workspace',
+    modeField: 'Mode',
+    roundRunIdField: 'Round / Run ID',
+    lineupField: 'Lineup',
+    sessionCleanupField: 'Session Cleanup',
+    noneNeeded: 'None needed',
+    orchestrationField: 'Orchestration',
+    reusedCoordinator: (agent, surface) => `Reused active ${surface} (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `Single coordinator (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'Review Scope',
+    focusField: 'Focus',
+    stoppedField: 'Stopped',
+    convergenceHaltField: 'Convergence Halt',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? 'Oscillation detected' : 'Blocking count did not decrease'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); auto-fix paused for human decision`,
+    reviewerResultsHeading: '## Reviewer Results',
+    reviewerTableHeader: '| Reviewer | Model / Effort | Verdict | H / M / L / I | Session | Full Report |',
+    dedupedFindingsHeading: '## Deduplicated Findings',
+    dedupedTableHeader: '| Severity | Location | Issue | Flagged By |',
+    keyDigestHeading: '## Key Findings Digest',
+    noteLabel: 'Note',
+    noBlockingIssues: '- No blocking issues noted (see full report).',
+    reportNotAvailable: '- Report not available.',
+    selfFixHeading: '## Self-Fix & Cross-Review Handoff',
+    sessionLabel: 'session',
+    noFixSummaryYet: '- No fix summary recorded yet.',
+    nextCrossReviewLabel: (id) => `- **Next Cross-Review Round**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## Artifacts',
+    runMetadataLabel: 'Run metadata',
+    projectHistoryLabel: 'Project review history',
+    historyHeader: (p) => `# ReviewDock History · ${p}\n\n> Concise rolling ledger of review rounds, key findings, self-fix outcomes, and report links so closing review tabs never loses context.\n\n`,
+    historyRoundLabel: (r, m) => `Round ${r}/${m}`,
+    historyBranchLabel: 'Branch',
+    historyReviewersLabel: 'Reviewers',
+    historyClosedLabel: 'Closed',
+    historySummaryLinkLabel: 'Summary',
+    historyOrchestrationLabel: 'Orchestration',
+    historyScopeLabel: 'Scope',
+    historyFocusLabel: 'Focus',
+    historySelfFixLabel: 'Self-fix',
+    stopReviewHeading: (r, m) => `[ReviewDock Stop Review Directive — Round ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'The user has manually stopped this code review round. **Stop immediately** — do not inspect additional files, run more commands, or expand the review.',
+      'Conclude right here and immediately list **all defects found so far**:',
+      '- Group every defect by severity (High / Medium / Low / Info) with exact file paths, line numbers, root cause, and suggested fix;',
+      '- If no defects have been found so far, explicitly state what you checked and report 0 findings;',
+      '- Remain strictly read-only and do not modify any project files.',
+      `Write the report in ${lang} and include this single-line machine-readable summary comment on line 1:`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `Publish this final summary report immediately to: ${rp} (and also list all defects found so far in this reply).`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock Stop Review — Round ${r}/${m}] Stop inspecting additional files immediately. Conclude right here, list all defects found so far grouped by High/Medium/Low/Info with file paths and line numbers, include <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> on line 1, and write the report to ${rp}`,
+    stopFixHeading: (r, m) => `[ReviewDock Stop Fix Directive — Round ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'The user has manually stopped the automatic fix & re-review loop. **Stop editing immediately** — do not make additional changes, commit, or push.',
+      `Write a brief summary in ${lang} listing files already modified, verification status, and all remaining defects with this line-1 header:`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `Publish immediately to: ${rp} (and also list remaining defects in this reply).`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock Stop Review — Round ${r}/${m}] Written ${sf}. Stop immediately: do NOT modify any project files, stop dispatching workers or follow-up rounds, and summarize only the findings collected so far.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock Convergence Halt — Round ${r}/${m}] ${osc ? 'Oscillation detected' : 'Blocking count did not decrease'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). Written ${sf}. Stop auto-fixing immediately, do NOT modify any project files, and escalate the remaining blockers/conflict to the user for human decision.`,
+    coordFinalHeading: '## Final Report To User',
+    coordFinalBody: (hasFix, sp) =>
+      `Once all reviews${hasFix ? ' (and any single-author fix / verification rounds)' : ''} finish, report a concise summary directly in this conversation (per-reviewer verdicts, deduplicated findings with file:line locations, fixes & verification results, and any circuit-breaker halt or reviewer disagreement needing human decision) and point to ReviewDock’s summary doc at \`${sp}\`. Never run \`git commit\` or \`git push\`.`
+  },
+
+  zh: {
+    closeStatus: {
+      closed: '已自动关闭',
+      alreadyClosed: '已关闭',
+      unsupportedChatSurface: 'Chat 标签 (需手动关)',
+      failed: '关闭失败',
+      open: '保持打开'
+    },
+    modes: {
+      crossReview: '交叉复审',
+      singleAuthorFix: '原对话单点修复 → 严格回归复核',
+      multiFix: '只读评审 → 高中危最小修复 → 回归复核',
+      singleDirectFix: '单代理直接修复并自检',
+      readOnly: '严格只读评审'
+    },
+    summaryTitle: (p, r, m) => `# 代码评审纪要 · ${p}（第 ${r} / ${m} 轮）`,
+    overviewHeading: '## 概要',
+    fieldHeader: '项目',
+    valueHeader: '内容',
+    verdictField: '结论',
+    branchWorkspaceField: '分支 / 工作区',
+    modeField: '模式',
+    roundRunIdField: '轮次 / 运行 ID',
+    lineupField: '代理核算',
+    sessionCleanupField: '对话清理',
+    noneNeeded: '无需关闭',
+    orchestrationField: '调度方式',
+    reusedCoordinator: (agent) => `复用当前对话 (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `单主控会话 (${agent}) → Orca Orchestration`,
+    reviewScopeField: '审阅范围',
+    focusField: '补充重点',
+    stoppedField: '手动停止',
+    convergenceHaltField: '收敛熔断',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? '同文件震荡' : '连续两轮中高危未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），已停止自动修复并交由人工裁决`,
+    reviewerResultsHeading: '## 各代理评审结果',
+    reviewerTableHeader: '| 代理 | 模型 / 强度 | 结论 | H / M / L / I | 对话状态 | 详细报告 |',
+    dedupedFindingsHeading: '## 去重缺陷清单',
+    dedupedTableHeader: '| 级别 | 位置 | 问题 | 检出代理 |',
+    keyDigestHeading: '## 关键缺陷与结论摘录',
+    noteLabel: '失败/备注',
+    noBlockingIssues: '- 无阻塞问题（详见完整报告）。',
+    reportNotAvailable: '- 报告未落盘。',
+    selfFixHeading: '## 自修记录与复审衔接',
+    sessionLabel: '对话',
+    noFixSummaryYet: '- 暂无修复摘录。',
+    nextCrossReviewLabel: (id) => `- **下一轮交叉复审**：[\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## 归档索引',
+    runMetadataLabel: '运行元数据',
+    projectHistoryLabel: '项目评审历史',
+    historyHeader: (p) => `# ReviewDock 评审记录 · ${p}\n\n> 审阅完成后自动汇总各轮关键发现、修复结果与报告索引；审阅对话关闭后仍可在此完整回溯上下文。\n\n`,
+    historyRoundLabel: (r, m) => `第 ${r}/${m} 轮`,
+    historyBranchLabel: '分支',
+    historyReviewersLabel: '代理',
+    historyClosedLabel: '对话关闭',
+    historySummaryLinkLabel: '完整纪要',
+    historyOrchestrationLabel: '调度',
+    historyScopeLabel: '范围',
+    historyFocusLabel: '重点',
+    historySelfFixLabel: '自修',
+    stopReviewHeading: (r, m) => `[ReviewDock 停止评审指令 — 第 ${r} / ${m} 轮]`,
+    stopReviewBody: (lang, r, rp) => [
+      '用户已手动停止本轮代码评审。请**立即停止**继续阅读更多文件、执行命令或扩展分析。',
+      '请到此为止，把你**目前为止已经发现的所有缺陷**立即完整列出并汇总：',
+      '- 按严重度（High / Medium / Low / Info）分组，写明每项缺陷的精确文件路径、行号、问题描述与修复建议；',
+      '- 如目前尚未发现明确缺陷，也请明确说明已检查范围及当前 0 项发现；',
+      '- 保持只读，不要修改任何项目文件。',
+      `请使用 ${lang} 输出，并在报告第一行附上单行机器可读汇总注释：`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `请立即将这份收尾报告原子发布到：${rp}（并在当前对话中也完整列出全部已发现缺陷）。`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock 停止评审 — 第 ${r}/${m} 轮] 请立即停止继续分析，到此为止，按 High/Medium/Low/Info 列出目前发现的全部缺陷（含文件路径与行号），在第一行附上 <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> 并发布到 ${rp}`,
+    stopFixHeading: (r, m) => `[ReviewDock 停止修复指令 — 第 ${r} / ${m} 轮]`,
+    stopFixBody: (lang, rp) => [
+      '用户已手动停止自动修复闭环。请**立即停止**继续编辑文件或扩大改动，保持工作区当前改动不被提交（禁止 `git commit` / `git push`）。',
+      `请使用 ${lang} 立即汇总目前已修改的文件、已验证情况以及尚未修复的剩余缺陷，第一行附：`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `并立即写入：${rp}（同时在当前对话中列出所有剩余缺陷）。`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock 停止评审 — 第 ${r}/${m} 轮] 已写入 ${sf}。请立即停手：不要再修改任何项目文件，停止继续调度评审员或后续轮次，仅汇总目前已完成的结果。`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock 收敛熔断 — 第 ${r}/${m} 轮] 已检测到${osc ? '同文件震荡' : '连续两轮中高危缺陷未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），并已原子写入 ${sf}。请立即停止自动修复、严禁继续修改项目文件，并将当前未决阻断项与冲突交由用户人工裁决。`,
+    coordFinalHeading: '## 结案汇报',
+    coordFinalBody: (hasFix, sp) =>
+      `全部评审${hasFix ? '（及修复复核）' : ''}完成后，直接在当前对话向用户汇报精炼总结（各评审结论、去重后的高/中/低危缺陷与文件行号、修复与验证结果；若触发震荡熔断或评审分歧请并排列出交由用户裁决），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。严禁自动执行 \`git commit\` 或 \`git push\`。`
+  },
+
+  'zh-Hant': {
+    closeStatus: {
+      closed: '已自動關閉',
+      alreadyClosed: '已關閉',
+      unsupportedChatSurface: 'Chat 分頁（需手動關閉）',
+      failed: '關閉失敗',
+      open: '保持開啟'
+    },
+    modes: {
+      crossReview: '交叉複審',
+      singleAuthorFix: '原對話單點修復 → 嚴格回歸複核',
+      multiFix: '唯讀評審 → 高中危最小修復 → 回歸複核',
+      singleDirectFix: '單代理直接修復並自檢',
+      readOnly: '嚴格唯讀評審'
+    },
+    summaryTitle: (p, r, m) => `# 程式碼評審紀要 · ${p}（第 ${r} / ${m} 輪）`,
+    overviewHeading: '## 概要',
+    fieldHeader: '項目',
+    valueHeader: '內容',
+    verdictField: '結論',
+    branchWorkspaceField: '分支 / 工作區',
+    modeField: '模式',
+    roundRunIdField: '輪次 / 執行 ID',
+    lineupField: '代理核算',
+    sessionCleanupField: '對話清理',
+    noneNeeded: '無需關閉',
+    orchestrationField: '排程方式',
+    reusedCoordinator: (agent) => `複用目前對話 (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `單主控工作階段 (${agent}) → Orca Orchestration`,
+    reviewScopeField: '審閱範圍',
+    focusField: '補充重點',
+    stoppedField: '手動停止',
+    convergenceHaltField: '收斂熔斷',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? '同檔案震盪' : '連續兩輪中高危未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），已停止自動修復並交由人工裁決`,
+    reviewerResultsHeading: '## 各代理評審結果',
+    reviewerTableHeader: '| 代理 | 模型 / 強度 | 結論 | H / M / L / I | 對話狀態 | 詳細報告 |',
+    dedupedFindingsHeading: '## 去重缺陷清單',
+    dedupedTableHeader: '| 級別 | 位置 | 問題 | 檢出代理 |',
+    keyDigestHeading: '## 關鍵缺陷與結論摘錄',
+    noteLabel: '失敗/備註',
+    noBlockingIssues: '- 無阻塞問題（詳見完整報告）。',
+    reportNotAvailable: '- 報告尚未寫入。',
+    selfFixHeading: '## 自修紀錄與複審銜接',
+    sessionLabel: '對話',
+    noFixSummaryYet: '- 暫無修復摘錄。',
+    nextCrossReviewLabel: (id) => `- **下一輪交叉複審**：[\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## 歸檔索引',
+    runMetadataLabel: '執行中繼資料',
+    projectHistoryLabel: '專案評審歷史',
+    historyHeader: (p) => `# ReviewDock 評審紀錄 · ${p}\n\n> 審閱完成後自動彙整各輪關鍵發現、修復結果與報告索引；評審對話關閉後仍可在此完整回溯上下文。\n\n`,
+    historyRoundLabel: (r, m) => `第 ${r}/${m} 輪`,
+    historyBranchLabel: '分支',
+    historyReviewersLabel: '代理',
+    historyClosedLabel: '對話關閉',
+    historySummaryLinkLabel: '完整紀要',
+    historyOrchestrationLabel: '排程',
+    historyScopeLabel: '範圍',
+    historyFocusLabel: '重點',
+    historySelfFixLabel: '自修',
+    stopReviewHeading: (r, m) => `[ReviewDock 停止評審指令 — 第 ${r} / ${m} 輪]`,
+    stopReviewBody: (lang, r, rp) => [
+      '使用者已手動停止本輪程式碼評審。請**立即停止**繼續閱讀更多檔案、執行指令或擴大分析。',
+      '請到此為止，將你**目前為止已發現的所有缺陷**立即完整列出並彙整：',
+      '- 按嚴重度（High / Medium / Low / Info）分組，寫明每項缺陷的精確檔案路徑、行號、問題描述與修復建議；',
+      '- 如目前尚未發現明確缺陷，也請明確說明已檢查範圍及目前 0 項發現；',
+      '- 保持唯讀，切勿修改任何專案檔案。',
+      `請使用 ${lang} 輸出，並在報告第一行附上單行機器可讀彙整註解：`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `請立即將這份收尾報告原子發佈至：${rp}（並在目前對話中也完整列出全部已發現缺陷）。`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock 停止評審 — 第 ${r}/${m} 輪] 請立即停止繼續分析，到此為止，按 High/Medium/Low/Info 列出目前發現的全部缺陷（含檔案路徑與行號），在第一行附上 <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> 並發佈至 ${rp}`,
+    stopFixHeading: (r, m) => `[ReviewDock 停止修復指令 — 第 ${r} / ${m} 輪]`,
+    stopFixBody: (lang, rp) => [
+      '使用者已手動停止自動修復閉環。請**立即停止**繼續編輯檔案或擴大改動，保持工作區目前改動不被提交（禁止 `git commit` / `git push`）。',
+      `請使用 ${lang} 立即彙整目前已修改的檔案、已驗證情況以及尚未修復的剩餘缺陷，第一行附：`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `並立即寫入：${rp}（同時在目前對話中列出所有剩餘缺陷）。`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock 停止評審 — 第 ${r}/${m} 輪] 已寫入 ${sf}。請立即停手：切勿再修改任何專案檔案，停止繼續排程評審員或後續輪次，僅彙整目前已完成之結果。`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock 收斂熔斷 — 第 ${r}/${m} 輪] 已偵測到${osc ? '同檔案震盪' : '連續兩輪中高危缺陷未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），並已原子寫入 ${sf}。請立即停止自動修復、嚴禁繼續修改專案檔案，並將目前未決阻斷項與衝突交由使用者人工裁決。`,
+    coordFinalHeading: '## 結案彙報',
+    coordFinalBody: (hasFix, sp) =>
+      `全部評審${hasFix ? '（及修復複核）' : ''}完成後，直接在目前對話向使用者彙報精煉總結（各評審結論、去重後的高/中/低危缺陷與檔案行號、修復與驗證結果；若觸發震盪熔斷或評審分歧請並列交由使用者裁決），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。嚴禁自動執行 \`git commit\` 或 \`git push\`。`
+  },
+
+  ja: {
+    closeStatus: {
+      closed: '自動終了',
+      alreadyClosed: '終了済み',
+      unsupportedChatSurface: 'チャットタブ（手動）',
+      failed: '終了失敗',
+      open: '継続中'
+    },
+    modes: {
+      crossReview: '相互クロスレビュー',
+      singleAuthorFix: '単一修正 → 回帰限定検証',
+      multiFix: '読み取り専用監査 → High/Medium 修正 → 回帰検証',
+      singleDirectFix: '単一エージェント直接修正・自己検証',
+      readOnly: '読み取り専用監査'
+    },
+    summaryTitle: (p, r, m) => `# コードレビュー要約 · ${p}（ラウンド ${r} / ${m}）`,
+    overviewHeading: '## 概要',
+    fieldHeader: '項目',
+    valueHeader: '内容',
+    verdictField: '判定',
+    branchWorkspaceField: 'ブランチ / ワークスペース',
+    modeField: 'モード',
+    roundRunIdField: 'ラウンド / 実行 ID',
+    lineupField: 'レビュアー構成',
+    sessionCleanupField: 'セッション整理',
+    noneNeeded: '不要',
+    orchestrationField: 'オーケストレーション',
+    reusedCoordinator: (agent, surface) => `既存 ${surface} 再利用 (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `単一コーディネーター (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'レビュー範囲',
+    focusField: '重点項目',
+    stoppedField: '手動停止',
+    convergenceHaltField: '収束サーキットブレーカー',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? '同一ファイルの振動を検出' : 'ブロッキング件数が減少せず'}（R${pr}: ${pb} → R${r}: ${cb}${fn}）。自動修正を停止し人間の判断へ引き継ぎました`,
+    reviewerResultsHeading: '## レビュアー別結果',
+    reviewerTableHeader: '| レビュアー | モデル / 強度 | 判定 | H / M / L / I | セッション | 詳細レポート |',
+    dedupedFindingsHeading: '## 重複排除済み指摘一覧',
+    dedupedTableHeader: '| 重要度 | 場所 | 指摘内容 | 検出元 |',
+    keyDigestHeading: '## 主な指摘・結論ダイジェスト',
+    noteLabel: '備考',
+    noBlockingIssues: '- ブロッキング問題はありません（詳細レポート参照）。',
+    reportNotAvailable: '- レポート未出力。',
+    selfFixHeading: '## 自動修正およびクロスレビュー引き継ぎ',
+    sessionLabel: 'セッション',
+    noFixSummaryYet: '- 修正要約はまだ記録されていません。',
+    nextCrossReviewLabel: (id) => `- **次のクロスレビュー**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## アーカイブ索引',
+    runMetadataLabel: '実行メタデータ',
+    projectHistoryLabel: 'プロジェクトレビュー履歴',
+    historyHeader: (p) => `# ReviewDock 履歴 · ${p}\n\n> 各ラウンドの主要指摘・修正結果・レポート索引を自動記録します。レビュータブを閉じても文脈を保持します。\n\n`,
+    historyRoundLabel: (r, m) => `ラウンド ${r}/${m}`,
+    historyBranchLabel: 'ブランチ',
+    historyReviewersLabel: 'レビュアー',
+    historyClosedLabel: '終了済み',
+    historySummaryLinkLabel: '要約',
+    historyOrchestrationLabel: '実行方式',
+    historyScopeLabel: '範囲',
+    historyFocusLabel: '重点',
+    historySelfFixLabel: '自動修正',
+    stopReviewHeading: (r, m) => `[ReviewDock レビュー停止指示 — ラウンド ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'ユーザーがこのコードレビューを手動停止しました。**直ちに停止**し、追加のファイル調査やコマンド実行を行わないでください。',
+      'ここで終了し、**現時点で発見したすべての指摘**を直ちにまとめて出力してください：',
+      '- 重要度（High / Medium / Low / Info）別に、ファイルパス・行番号・原因・修正案を記載してください；',
+      '- まだ問題が見つかっていない場合は、確認範囲と 0 件である旨を明記してください；',
+      '- 読み取り専用を維持し、プロジェクトファイルは変更しないでください。',
+      `${lang} で作成し、1 行目に機械可読サマリーコメントを含めてください：`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `この最終レポートを直ちに ${rp} へ出力してください（この返信内にも全指摘を記載）。`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock レビュー停止 — ラウンド ${r}/${m}] 追加調査を直ちに中止し、これまでの全指摘を High/Medium/Low/Info 別（ファイル・行番号付き）でまとめ、1行目に <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> を付けて ${rp} に出力してください`,
+    stopFixHeading: (r, m) => `[ReviewDock 修正停止指示 — ラウンド ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'ユーザーが自動修正ループを手動停止しました。**直ちに編集を停止**し、`git commit` / `git push` を行わないでください。',
+      `${lang} で変更済みファイル・検証状況・残存課題を簡潔にまとめ、1 行目に次を記載してください：`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `直ちに ${rp} へ出力してください。`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock レビュー停止 — ラウンド ${r}/${m}] ${sf} を書き込みました。直ちに停止し、ファイル変更や後続ラウンド起動を行わず、収集済みの結果のみ要約してください。`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock 収束停止 — ラウンド ${r}/${m}] ${osc ? '同一ファイルの振動を検出' : 'ブロッキング件数が減少せず'}（R${pr}: ${pb} -> R${r}: ${cb}${fn}）。${sf} を書き込みました。自動修正を直ちに停止し、人間の判断へエスカレーションしてください。`,
+    coordFinalHeading: '## 最終報告',
+    coordFinalBody: (hasFix, sp) =>
+      `すべてのレビュー${hasFix ? '（および修正・再検証）' : ''}が完了したら、各レビュアーの判定・重複排除済み指摘（file:line 付き）・修正検証結果・人間の判断が必要な衝突を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。\`git commit\` や \`git push\` は絶対に実行しないでください。`
+  },
+
+  ko: {
+    closeStatus: {
+      closed: '자동 종료됨',
+      alreadyClosed: '이미 종료됨',
+      unsupportedChatSurface: '채팅 탭(수동)',
+      failed: '종료 실패',
+      open: '열림'
+    },
+    modes: {
+      crossReview: '교차 재검토',
+      singleAuthorFix: '단일 작성자 최소 수정 → 회귀 전용 검증',
+      multiFix: '읽기 전용 리뷰 → High/Medium 수정 → 회귀 검증',
+      singleDirectFix: '단일 에이전트 직접 수정 및 자체 검증',
+      readOnly: '읽기 전용 리뷰'
+    },
+    summaryTitle: (p, r, m) => `# 코드 리뷰 요약 · ${p} (라운드 ${r} / ${m})`,
+    overviewHeading: '## 개요',
+    fieldHeader: '항목',
+    valueHeader: '내용',
+    verdictField: '판정',
+    branchWorkspaceField: '브랜치 / 워크스페이스',
+    modeField: '모드',
+    roundRunIdField: '라운드 / 실행 ID',
+    lineupField: '리뷰어 구성',
+    sessionCleanupField: '세션 정리',
+    noneNeeded: '필요 없음',
+    orchestrationField: '오케스트레이션',
+    reusedCoordinator: (agent, surface) => `활성 ${surface} 재사용 (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `단일 코디네이터 (${agent}) → Orca Orchestration`,
+    reviewScopeField: '리뷰 범위',
+    focusField: '추가 중점',
+    stoppedField: '수동 중지',
+    convergenceHaltField: '수렴 차단기',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? '동일 파일 진동 감지' : '차단 결함 수 미감소'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); 자동 수정을 중지하고 사용자 결정을 요청합니다`,
+    reviewerResultsHeading: '## 리뷰어별 결과',
+    reviewerTableHeader: '| 리뷰어 | 모델 / 강도 | 판정 | H / M / L / I | 세션 | 상세 리포트 |',
+    dedupedFindingsHeading: '## 중복 제거 결함 목록',
+    dedupedTableHeader: '| 심각도 | 위치 | 내용 | 검출 리뷰어 |',
+    keyDigestHeading: '## 주요 결함 및 결론 요약',
+    noteLabel: '참고',
+    noBlockingIssues: '- 차단 결함 없음(상세 리포트 참조).',
+    reportNotAvailable: '- 리포트가 아직 생성되지 않았습니다.',
+    selfFixHeading: '## 자동 수정 및 교차 검증 기록',
+    sessionLabel: '세션',
+    noFixSummaryYet: '- 기록된 수정 요약이 아직 없습니다.',
+    nextCrossReviewLabel: (id) => `- **다음 교차 리뷰 라운드**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## 아카이브 인덱스',
+    runMetadataLabel: '실행 메타데이터',
+    projectHistoryLabel: '프로젝트 리뷰 이력',
+    historyHeader: (p) => `# ReviewDock 이력 · ${p}\n\n> 각 라운드의 핵심 발견, 수정 결과, 리포트 링크를 자동 기록합니다.\n\n`,
+    historyRoundLabel: (r, m) => `라운드 ${r}/${m}`,
+    historyBranchLabel: '브랜치',
+    historyReviewersLabel: '리뷰어',
+    historyClosedLabel: '종료됨',
+    historySummaryLinkLabel: '요약',
+    historyOrchestrationLabel: '조율',
+    historyScopeLabel: '범위',
+    historyFocusLabel: '중점',
+    historySelfFixLabel: '자동 수정',
+    stopReviewHeading: (r, m) => `[ReviewDock 리뷰 중지 지시 — 라운드 ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      '사용자가 이번 코드 리뷰 라운드를 수동으로 중지했습니다. **즉시 중지**하고 추가 파일 탐색이나 명령 실행을 멈추세요.',
+      '여기서 마무리하고 **지금까지 발견한 모든 결함**을 즉시 정리해 보고하세요:',
+      '- 심각도(High / Medium / Low / Info)별로 파일 경로, 줄 번호, 원인, 수정 제안을 명시하세요;',
+      '- 발견된 결함이 없다면 점검 범위와 0건임을 명확히 기재하세요;',
+      '- 읽기 전용을 유지하고 프로젝트 파일을 수정하지 마세요.',
+      `${lang}로 작성하고 첫 줄에 기계 판독용 요약 주석을 포함하세요:`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `이 최종 요약 리포트를 즉시 ${rp}에 저장하세요.`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock 리뷰 중지 — 라운드 ${r}/${m}] 추가 분석을 즉시 중단하고 현재까지 발견한 모든 결함을 High/Medium/Low/Info(파일·줄 번호 포함)로 정리하여 첫 줄에 <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->를 포함해 ${rp}에 작성하세요`,
+    stopFixHeading: (r, m) => `[ReviewDock 수정 중지 지시 — 라운드 ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      '사용자가 자동 수정 루프를 수동으로 중지했습니다. **즉시 편집을 중지**하고 커밋/푸시하지 마세요.',
+      `${lang}로 수정된 파일, 검증 상태, 남은 결함을 요약하고 첫 줄에 다음 헤더를 넣으세요:`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `즉시 ${rp}에 저장하세요.`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock 리뷰 중지 — 라운드 ${r}/${m}] ${sf} 기록됨. 즉시 중단하고 파일 수정이나 후속 라운드 배치를 멈춘 뒤 현재 결과만 요약하세요.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock 수렴 중단 — 라운드 ${r}/${m}] ${osc ? '동일 파일 진동 감지' : '차단 결함 미감소'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} 기록됨. 자동 수정을 즉시 중단하고 사용자 판단을 요청하세요.`,
+    coordFinalHeading: '## 최종 보고',
+    coordFinalBody: (hasFix, sp) =>
+      `모든 리뷰${hasFix ? '(및 수정·회귀 검증)' : ''}가 끝나면 리뷰어별 판정, 중복 제거된 결함(file:line), 수정·검증 결과 및 사용자 판단이 필요한 항목을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. \`git commit\`이나 \`git push\`는 실행하지 마세요.`
+  },
+
+  es: {
+    closeStatus: {
+      closed: 'Cerrada',
+      alreadyClosed: 'Ya cerrada',
+      unsupportedChatSurface: 'Pestaña de chat (manual)',
+      failed: 'Error al cerrar',
+      open: 'Abierta'
+    },
+    modes: {
+      crossReview: 'Revisión cruzada entre pares',
+      singleAuthorFix: 'Corrección mínima de autor único → verificación de regresión',
+      multiFix: 'Auditoría de solo lectura → Corrección High/Medium → Verificación de regresión',
+      singleDirectFix: 'Corrección directa y autoverificación de un agente',
+      readOnly: 'Auditoría de solo lectura'
+    },
+    summaryTitle: (p, r, m) => `# Resumen de Revisión de Código · ${p} (Ronda ${r} / ${m})`,
+    overviewHeading: '## Resumen General',
+    fieldHeader: 'Campo',
+    valueHeader: 'Valor',
+    verdictField: 'Veredicto',
+    branchWorkspaceField: 'Rama / Espacio de trabajo',
+    modeField: 'Modo',
+    roundRunIdField: 'Ronda / ID de ejecución',
+    lineupField: 'Revisores',
+    sessionCleanupField: 'Limpieza de sesiones',
+    noneNeeded: 'No requerida',
+    orchestrationField: 'Orquestación',
+    reusedCoordinator: (agent, surface) => `${surface} activo reutilizado (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `Coordinador único (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'Alcance de revisión',
+    focusField: 'Enfoque',
+    stoppedField: 'Detenido manualmente',
+    convergenceHaltField: 'Corte por convergencia',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? 'Oscilación detectada' : 'Los bloqueos no disminuyeron'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); corrección automática pausada para decisión humana`,
+    reviewerResultsHeading: '## Resultados por Revisor',
+    reviewerTableHeader: '| Revisor | Modelo / Esfuerzo | Veredicto | H / M / L / I | Sesión | Informe Completo |',
+    dedupedFindingsHeading: '## Hallazgos Deduplicados',
+    dedupedTableHeader: '| Severidad | Ubicación | Problema | Detectado por |',
+    keyDigestHeading: '## Resumen de Hallazgos Clave',
+    noteLabel: 'Nota',
+    noBlockingIssues: '- Sin problemas bloqueantes (ver informe completo).',
+    reportNotAvailable: '- Informe no disponible.',
+    selfFixHeading: '## Correcciones Automáticas y Re-revisión',
+    sessionLabel: 'sesión',
+    noFixSummaryYet: '- Aún no hay resumen de corrección.',
+    nextCrossReviewLabel: (id) => `- **Siguiente ronda de revisión cruzada**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## Artefactos',
+    runMetadataLabel: 'Metadatos de ejecución',
+    projectHistoryLabel: 'Historial de revisiones del proyecto',
+    historyHeader: (p) => `# Historial de ReviewDock · ${p}\n\n> Registro conciso de rondas, hallazgos clave, correcciones y enlaces a informes.\n\n`,
+    historyRoundLabel: (r, m) => `Ronda ${r}/${m}`,
+    historyBranchLabel: 'Rama',
+    historyReviewersLabel: 'Revisores',
+    historyClosedLabel: 'Cerradas',
+    historySummaryLinkLabel: 'Resumen',
+    historyOrchestrationLabel: 'Orquestación',
+    historyScopeLabel: 'Alcance',
+    historyFocusLabel: 'Enfoque',
+    historySelfFixLabel: 'Corrección',
+    stopReviewHeading: (r, m) => `[ReviewDock Directiva de Detención — Ronda ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'El usuario ha detenido manualmente esta ronda de revisión. **Detente inmediatamente** — no inspecciones más archivos ni ejecutes más comandos.',
+      'Concluye aquí y enumera inmediatamente **todos los defectos encontrados hasta ahora**:',
+      '- Agrupa cada defecto por severidad (High / Medium / Low / Info) con archivo, línea, causa y solución sugerida;',
+      '- Si no encontraste defectos, indica el alcance revisado y reporta 0 hallazgos;',
+      '- Mantente estrictamente en solo lectura sin modificar archivos.',
+      `Redacta el informe en ${lang} e incluye este comentario JSON en la línea 1:`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `Publica este informe final inmediatamente en: ${rp}.`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock Detener Revisión — Ronda ${r}/${m}] Detén el análisis inmediatamente, lista los defectos encontrados por High/Medium/Low/Info con archivo y línea, incluye <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> en la línea 1 y escribe en ${rp}`,
+    stopFixHeading: (r, m) => `[ReviewDock Directiva de Detención de Corrección — Ronda ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'El usuario ha detenido manualmente el ciclo de corrección automática. **Detén las ediciones inmediatamente** y no hagas commit ni push.',
+      `Redacta un breve resumen en ${lang} con archivos modificados, verificación y defectos restantes con esta línea 1:`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `Publica inmediatamente en: ${rp}.`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock Detener Revisión — Ronda ${r}/${m}] Se escribió ${sf}. Detente de inmediato: no modifiques archivos ni lances nuevas rondas, y resume solo lo recopilado hasta ahora.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock Corte de Convergencia — Ronda ${r}/${m}] ${osc ? 'Oscilación detectada' : 'Bloqueos sin reducción'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). Se escribió ${sf}. Detén las correcciones automáticas y escala al usuario.`,
+    coordFinalHeading: '## Informe Final al Usuario',
+    coordFinalBody: (hasFix, sp) =>
+      `Una vez terminadas todas las revisiones${hasFix ? ' (y las rondas de corrección/verificación)' : ''}, presenta un resumen conciso aquí (veredictos, hallazgos deduplicados con file:line, correcciones y conflictos pendientes de decisión humana) y enlaza \`${sp}\`. Nunca ejecutes \`git commit\` ni \`git push\`.`
+  },
+
+  fr: {
+    closeStatus: {
+      closed: 'Fermée',
+      alreadyClosed: 'Déjà fermée',
+      unsupportedChatSurface: 'Onglet chat (manuel)',
+      failed: 'Échec fermeture',
+      open: 'Ouverte'
+    },
+    modes: {
+      crossReview: 'Revue croisée entre pairs',
+      singleAuthorFix: 'Correctif minimal auteur unique → vérification de régression',
+      multiFix: 'Audit lecture seule → Correctif High/Medium → Vérification de régression',
+      singleDirectFix: 'Correctif direct et auto-vérification mono-agent',
+      readOnly: 'Audit en lecture seule'
+    },
+    summaryTitle: (p, r, m) => `# Résumé de Revue de Code · ${p} (Tour ${r} / ${m})`,
+    overviewHeading: '## Aperçu',
+    fieldHeader: 'Champ',
+    valueHeader: 'Valeur',
+    verdictField: 'Verdict',
+    branchWorkspaceField: 'Branche / Espace de travail',
+    modeField: 'Mode',
+    roundRunIdField: 'Tour / ID d’exécution',
+    lineupField: 'Relecteurs',
+    sessionCleanupField: 'Nettoyage des sessions',
+    noneNeeded: 'Aucun requis',
+    orchestrationField: 'Orchestration',
+    reusedCoordinator: (agent, surface) => `${surface} actif réutilisé (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `Coordinateur unique (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'Périmètre',
+    focusField: 'Focus',
+    stoppedField: 'Arrêté manuellement',
+    convergenceHaltField: 'Arrêt de convergence',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? 'Oscillation détectée' : 'Le nombre de blocages n’a pas diminué'} (R${pr}: ${pb} → R${r}: ${cb}${fn}) ; correction auto suspendue pour décision humaine`,
+    reviewerResultsHeading: '## Résultats par Relecteur',
+    reviewerTableHeader: '| Relecteur | Modèle / Effort | Verdict | H / M / L / I | Session | Rapport Complet |',
+    dedupedFindingsHeading: '## Anomalies Dédupliquées',
+    dedupedTableHeader: '| Sévérité | Emplacement | Problème | Signalé par |',
+    keyDigestHeading: '## Synthèse des Points Clés',
+    noteLabel: 'Note',
+    noBlockingIssues: '- Aucun problème bloquant (voir le rapport complet).',
+    reportNotAvailable: '- Rapport non disponible.',
+    selfFixHeading: '## Correctifs Automatiques et Revue Croisée',
+    sessionLabel: 'session',
+    noFixSummaryYet: '- Aucun résumé de correctif enregistré.',
+    nextCrossReviewLabel: (id) => `- **Tour de revue croisée suivant** : [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## Artefacts',
+    runMetadataLabel: 'Métadonnées d’exécution',
+    projectHistoryLabel: 'Historique des revues du projet',
+    historyHeader: (p) => `# Historique ReviewDock · ${p}\n\n> Journal concis des tours de revue, constats clés, correctifs et liens vers les rapports.\n\n`,
+    historyRoundLabel: (r, m) => `Tour ${r}/${m}`,
+    historyBranchLabel: 'Branche',
+    historyReviewersLabel: 'Relecteurs',
+    historyClosedLabel: 'Fermées',
+    historySummaryLinkLabel: 'Résumé',
+    historyOrchestrationLabel: 'Orchestration',
+    historyScopeLabel: 'Périmètre',
+    historyFocusLabel: 'Focus',
+    historySelfFixLabel: 'Correctif',
+    stopReviewHeading: (r, m) => `[ReviewDock Directive d’Arrêt — Tour ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'L’utilisateur a arrêté manuellement ce tour de revue. **Arrêtez immédiatement** — n’inspectez plus de fichiers et n’exécutez plus de commandes.',
+      'Concluez ici et listez immédiatement **tous les défauts trouvés jusqu’ici** :',
+      '- Regroupez par sévérité (High / Medium / Low / Info) avec chemin, ligne, cause et correction proposée ;',
+      '- Si aucun défaut n’a été trouvé, indiquez ce qui a été vérifié et 0 constat ;',
+      '- Restez strictement en lecture seule.',
+      `Rédigez le rapport en ${lang} avec ce commentaire JSON en ligne 1 :`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `Publiez immédiatement dans : ${rp}.`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock Arrêt Revue — Tour ${r}/${m}] Arrêtez immédiatement l’analyse, listez tous les défauts trouvés par High/Medium/Low/Info avec fichier et ligne, ajoutez <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> en ligne 1 et écrivez dans ${rp}`,
+    stopFixHeading: (r, m) => `[ReviewDock Arrêt Correctif — Tour ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'L’utilisateur a arrêté la boucle de correction automatique. **Arrêtez toute modification immédiatement** sans commit ni push.',
+      `Rédigez un bref résumé en ${lang} (fichiers modifiés, tests, défauts restants) avec en ligne 1 :`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `Publiez immédiatement dans : ${rp}.`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock Arrêt Revue — Tour ${r}/${m}] ${sf} écrit. Arrêtez immédiatement : ne modifiez aucun fichier, ne lancez plus de tours et résumez uniquement les résultats déjà collectés.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock Arrêt Convergence — Tour ${r}/${m}] ${osc ? 'Oscillation détectée' : 'Blocages non réduits'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} écrit. Arrêtez la correction auto et demandez une décision humaine.`,
+    coordFinalHeading: '## Rapport Final Utilisateur',
+    coordFinalBody: (hasFix, sp) =>
+      `Une fois toutes les revues${hasFix ? ' (et tours de correction/vérification)' : ''} terminées, présentez une synthèse concise ici (verdicts, constats dédupliqués avec file:line, correctifs et arbitrages humains requis) et pointez vers \`${sp}\`. N’exécutez jamais \`git commit\` ni \`git push\`.`
+  },
+
+  pt: {
+    closeStatus: {
+      closed: 'Fechada',
+      alreadyClosed: 'Já fechada',
+      unsupportedChatSurface: 'Aba de chat (manual)',
+      failed: 'Falha ao fechar',
+      open: 'Aberta'
+    },
+    modes: {
+      crossReview: 'Revisão cruzada entre pares',
+      singleAuthorFix: 'Correção mínima de autor único → verificação de regressão',
+      multiFix: 'Auditoria somente leitura → Correção High/Medium → Verificação de regressão',
+      singleDirectFix: 'Correção direta e autoverificação de agente único',
+      readOnly: 'Auditoria somente leitura'
+    },
+    summaryTitle: (p, r, m) => `# Resumo da Revisão de Código · ${p} (Rodada ${r} / ${m})`,
+    overviewHeading: '## Visão Geral',
+    fieldHeader: 'Campo',
+    valueHeader: 'Valor',
+    verdictField: 'Veredito',
+    branchWorkspaceField: 'Branch / Workspace',
+    modeField: 'Modo',
+    roundRunIdField: 'Rodada / ID de execução',
+    lineupField: 'Revisores',
+    sessionCleanupField: 'Limpeza de sessões',
+    noneNeeded: 'Nenhuma necessária',
+    orchestrationField: 'Orquestração',
+    reusedCoordinator: (agent, surface) => `${surface} ativo reutilizado (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `Coordenador único (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'Escopo da revisão',
+    focusField: 'Foco',
+    stoppedField: 'Parado manualmente',
+    convergenceHaltField: 'Interrupção por convergência',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? 'Oscilação detectada' : 'Bloqueios não diminuíram'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); correção automática pausada para decisão humana`,
+    reviewerResultsHeading: '## Resultados por Revisor',
+    reviewerTableHeader: '| Revisor | Modelo / Esforço | Veredito | H / M / L / I | Sessão | Relatório Completo |',
+    dedupedFindingsHeading: '## Achados Deduplicados',
+    dedupedTableHeader: '| Severidade | Local | Problema | Detectado por |',
+    keyDigestHeading: '## Resumo de Achados Principais',
+    noteLabel: 'Nota',
+    noBlockingIssues: '- Sem problemas bloqueantes (veja o relatório completo).',
+    reportNotAvailable: '- Relatório indisponível.',
+    selfFixHeading: '## Correções Automáticas e Revisão Cruzada',
+    sessionLabel: 'sessão',
+    noFixSummaryYet: '- Nenhum resumo de correção registrado ainda.',
+    nextCrossReviewLabel: (id) => `- **Próxima rodada de revisão cruzada**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## Artefatos',
+    runMetadataLabel: 'Metadados da execução',
+    projectHistoryLabel: 'Histórico de revisões do projeto',
+    historyHeader: (p) => `# Histórico ReviewDock · ${p}\n\n> Registro contínuo das rodadas de revisão, achados principais, correções e links de relatórios.\n\n`,
+    historyRoundLabel: (r, m) => `Rodada ${r}/${m}`,
+    historyBranchLabel: 'Branch',
+    historyReviewersLabel: 'Revisores',
+    historyClosedLabel: 'Fechadas',
+    historySummaryLinkLabel: 'Resumo',
+    historyOrchestrationLabel: 'Orquestração',
+    historyScopeLabel: 'Escopo',
+    historyFocusLabel: 'Foco',
+    historySelfFixLabel: 'Correção',
+    stopReviewHeading: (r, m) => `[ReviewDock Diretiva de Parada — Rodada ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'O usuário interrompeu manualmente esta rodada de revisão. **Pare imediatamente** — não inspecione mais arquivos nem execute comandos.',
+      'Conclua agora e liste imediatamente **todos os defeitos encontrados até o momento**:',
+      '- Agrupe por severidade (High / Medium / Low / Info) com arquivo, linha, causa e correção sugerida;',
+      '- Se nenhum defeito foi encontrado, informe o que foi checado e reporte 0 achados;',
+      '- Permaneça somente leitura sem modificar arquivos.',
+      `Escreva em ${lang} e inclua este comentário JSON na linha 1:`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `Publique imediatamente em: ${rp}.`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock Parar Revisão — Rodada ${r}/${m}] Pare a análise imediatamente, liste os defeitos encontrados por High/Medium/Low/Info com arquivo e linha, inclua <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> na linha 1 e salve em ${rp}`,
+    stopFixHeading: (r, m) => `[ReviewDock Diretiva de Parada de Correção — Rodada ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'O usuário interrompeu o loop automático de correção. **Pare de editar imediatamente** e não faça commit nem push.',
+      `Escreva um breve resumo em ${lang} listando arquivos modificados, testes e defeitos restantes com linha 1:`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `Publique imediatamente em: ${rp}.`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock Parar Revisão — Rodada ${r}/${m}] ${sf} gravado. Pare imediatamente: não altere arquivos nem inicie novas rodadas, apenas resuma o coletado até agora.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock Interrupção de Convergência — Rodada ${r}/${m}] ${osc ? 'Oscilação detectada' : 'Bloqueios não diminuíram'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} gravado. Pare a correção automática e escale ao usuário.`,
+    coordFinalHeading: '## Relatório Final ao Usuário',
+    coordFinalBody: (hasFix, sp) =>
+      `Quando todas as revisões${hasFix ? ' (e rodadas de correção/verificação)' : ''} terminarem, apresente um resumo conciso aqui (vereditos, achados deduplicados com file:line, correções e decisões humanas pendentes) e indique \`${sp}\`. Nunca execute \`git commit\` ou \`git push\`.`
+  },
+
+  ru: {
+    closeStatus: {
+      closed: 'Закрыта',
+      alreadyClosed: 'Уже закрыта',
+      unsupportedChatSurface: 'Вкладка чата (вручную)',
+      failed: 'Ошибка закрытия',
+      open: 'Открыта'
+    },
+    modes: {
+      crossReview: 'Перекрёстная проверка',
+      singleAuthorFix: 'Минимальное исправление одним автором → регрессионная проверка',
+      multiFix: 'Аудит только для чтения → исправление High/Medium → регрессионная проверка',
+      singleDirectFix: 'Прямое исправление и самопроверка одним агентом',
+      readOnly: 'Аудит только для чтения'
+    },
+    summaryTitle: (p, r, m) => `# Сводка код-ревью · ${p} (Раунд ${r} / ${m})`,
+    overviewHeading: '## Обзор',
+    fieldHeader: 'Поле',
+    valueHeader: 'Значение',
+    verdictField: 'Вердикт',
+    branchWorkspaceField: 'Ветка / Рабочая область',
+    modeField: 'Режим',
+    roundRunIdField: 'Раунд / ID запуска',
+    lineupField: 'Состав ревьюеров',
+    sessionCleanupField: 'Очистка сессий',
+    noneNeeded: 'Не требуется',
+    orchestrationField: 'Оркестрация',
+    reusedCoordinator: (agent, surface) => `Повторное использование ${surface} (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `Единый координатор (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'Область проверки',
+    focusField: 'Фокус',
+    stoppedField: 'Остановлено вручную',
+    convergenceHaltField: 'Остановка по сходимости',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? 'Обнаружены колебания по файлам' : 'Число блокирующих дефектов не снизилось'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); автоисправление остановлено для решения пользователя`,
+    reviewerResultsHeading: '## Результаты по ревьюерам',
+    reviewerTableHeader: '| Ревьюер | Модель / Усилие | Вердикт | H / M / L / I | Сессия | Полный отчёт |',
+    dedupedFindingsHeading: '## Дедуплицированные замечания',
+    dedupedTableHeader: '| Важность | Расположение | Проблема | Обнаружил |',
+    keyDigestHeading: '## Ключевые замечания',
+    noteLabel: 'Примечание',
+    noBlockingIssues: '- Блокирующих проблем не отмечено (см. полный отчёт).',
+    reportNotAvailable: '- Отчёт недоступен.',
+    selfFixHeading: '## Автоисправления и перекрёстная проверка',
+    sessionLabel: 'сессия',
+    noFixSummaryYet: '- Сводка исправлений ещё не записана.',
+    nextCrossReviewLabel: (id) => `- **Следующий раунд перекрёстной проверки**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## Артефакты',
+    runMetadataLabel: 'Метаданные запуска',
+    projectHistoryLabel: 'История ревью проекта',
+    historyHeader: (p) => `# История ReviewDock · ${p}\n\n> Краткий журнал раундов ревью, ключевых замечаний, исправлений и ссылок на отчёты.\n\n`,
+    historyRoundLabel: (r, m) => `Раунд ${r}/${m}`,
+    historyBranchLabel: 'Ветка',
+    historyReviewersLabel: 'Ревьюеры',
+    historyClosedLabel: 'Закрыто',
+    historySummaryLinkLabel: 'Сводка',
+    historyOrchestrationLabel: 'Оркестрация',
+    historyScopeLabel: 'Область',
+    historyFocusLabel: 'Фокус',
+    historySelfFixLabel: 'Автоисправление',
+    stopReviewHeading: (r, m) => `[ReviewDock Команда остановки ревью — Раунд ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'Пользователь вручную остановил текущий раунд ревью. **Немедленно остановитесь** — не читайте дополнительные файлы и не запускайте команды.',
+      'Завершите проверку здесь и перечислите **все дефекты, найденные на данный момент**:',
+      '- Сгруппируйте по серьёзности (High / Medium / Low / Info) с путями, строками, причиной и исправлением;',
+      '- Если дефектов нет, укажите проверенную область и 0 замечаний;',
+      '- Оставайтесь строго в режиме чтения без изменения файлов.',
+      `Напишите отчёт на языке ${lang} и добавьте в 1-й строке JSON-комментарий:`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `Немедленно запишите итоговый отчёт в: ${rp}.`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock Остановка ревью — Раунд ${r}/${m}] Немедленно прекратите анализ, перечислите найденные дефекты по High/Medium/Low/Info с файлом и строкой, добавьте <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> в первую строку и сохраните в ${rp}`,
+    stopFixHeading: (r, m) => `[ReviewDock Команда остановки исправлений — Раунд ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'Пользователь остановил цикл автоисправлений. **Немедленно прекратите редактирование** и не делайте commit/push.',
+      `Напишите краткую сводку на ${lang} (изменённые файлы, статус тестов, оставшиеся дефекты) со строкой 1:`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `Немедленно запишите в: ${rp}.`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock Остановка ревью — Раунд ${r}/${m}] Записан ${sf}. Немедленно остановитесь: не изменяйте файлы, не запускайте новые раунды и подведите итог только по собранным данным.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock Остановка сходимости — Раунд ${r}/${m}] ${osc ? 'Обнаружены колебания' : 'Блокеры не снизились'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). Записан ${sf}. Немедленно остановите автоисправление и передайте решение пользователю.`,
+    coordFinalHeading: '## Итоговый отчёт пользователю',
+    coordFinalBody: (hasFix, sp) =>
+      `После завершения всех проверок${hasFix ? ' (и раундов исправления/регрессии)' : ''} представьте краткий итог в этом чате (вердикты, дедуплицированные дефекты с file:line, исправления и спорные вопросы для решения пользователя) и укажите путь \`${sp}\`. Никогда не выполняйте \`git commit\` или \`git push\`.`
+  },
+
+  tr: {
+    closeStatus: {
+      closed: 'Kapatıldı',
+      alreadyClosed: 'Zaten kapalı',
+      unsupportedChatSurface: 'Sohbet sekmesi (manuel)',
+      failed: 'Kapatma başarısız',
+      open: 'Açık'
+    },
+    modes: {
+      crossReview: 'Eşler arası çapraz inceleme',
+      singleAuthorFix: 'Tek yazar minimal düzeltme → regresyon doğrulaması',
+      multiFix: 'Salt okunur denetim → High/Medium düzeltme → Regresyon doğrulaması',
+      singleDirectFix: 'Tek ajan doğrudan düzeltme ve öz kontrol',
+      readOnly: 'Salt okunur denetim'
+    },
+    summaryTitle: (p, r, m) => `# Kod İnceleme Özeti · ${p} (Tur ${r} / ${m})`,
+    overviewHeading: '## Genel Bakış',
+    fieldHeader: 'Alan',
+    valueHeader: 'Değer',
+    verdictField: 'Karar',
+    branchWorkspaceField: 'Dal / Çalışma Alanı',
+    modeField: 'Mod',
+    roundRunIdField: 'Tur / Çalıştırma ID',
+    lineupField: 'İnceleyiciler',
+    sessionCleanupField: 'Oturum Temizliği',
+    noneNeeded: 'Gerekli değil',
+    orchestrationField: 'Orkestrasyon',
+    reusedCoordinator: (agent, surface) => `Etkin ${surface} yeniden kullanıldı (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `Tek koordinatör (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'İnceleme Kapsamı',
+    focusField: 'Odak',
+    stoppedField: 'Manuel durduruldu',
+    convergenceHaltField: 'Yakınsama Kesici',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? 'Dosya salınımı algılandı' : 'Engelleyici sayısı azalmadı'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); otomatik düzeltme insan kararı için duraklatıldı`,
+    reviewerResultsHeading: '## İnceleyici Sonuçları',
+    reviewerTableHeader: '| İnceleyici | Model / Efor | Karar | H / M / L / I | Oturum | Tam Rapor |',
+    dedupedFindingsHeading: '## Tekilleştirilmiş Bulgular',
+    dedupedTableHeader: '| Önem | Konum | Sorun | Bildiren |',
+    keyDigestHeading: '## Temel Bulgular Özeti',
+    noteLabel: 'Not',
+    noBlockingIssues: '- Engelleyici sorun bildirilmedi (tam rapora bakın).',
+    reportNotAvailable: '- Rapor henüz hazır değil.',
+    selfFixHeading: '## Otomatik Düzeltme ve Çapraz İnceleme',
+    sessionLabel: 'oturum',
+    noFixSummaryYet: '- Henüz düzeltme özeti kaydedilmedi.',
+    nextCrossReviewLabel: (id) => `- **Sonraki Çapraz İnceleme Turu**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## Arşiv',
+    runMetadataLabel: 'Çalıştırma üst verileri',
+    projectHistoryLabel: 'Proje inceleme geçmişi',
+    historyHeader: (p) => `# ReviewDock Geçmişi · ${p}\n\n> İnceleme turları, temel bulgular, düzeltmeler ve rapor bağlantılarının özlü kaydı.\n\n`,
+    historyRoundLabel: (r, m) => `Tur ${r}/${m}`,
+    historyBranchLabel: 'Dal',
+    historyReviewersLabel: 'İnceleyiciler',
+    historyClosedLabel: 'Kapatılan',
+    historySummaryLinkLabel: 'Özet',
+    historyOrchestrationLabel: 'Orkestrasyon',
+    historyScopeLabel: 'Kapsam',
+    historyFocusLabel: 'Odak',
+    historySelfFixLabel: 'Düzeltme',
+    stopReviewHeading: (r, m) => `[ReviewDock İnceleme Durdurma Talimatı — Tur ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'Kullanıcı bu kod inceleme turunu manuel olarak durdurdu. **Hemen durun** — ek dosya okumayın veya komut çalıştırmayın.',
+      'Burada sonlandırın ve **şimdiye kadar bulunan tüm kusurları** hemen listeleyin:',
+      '- Önem derecesine göre (High / Medium / Low / Info) dosya yolu, satır, kök neden ve çözüm önerisiyle gruplayın;',
+      '- Kusur bulunmadıysa kontrol edilen kapsamı ve 0 bulgu olduğunu belirtin;',
+      '- Salt okunur kalın ve hiçbir proje dosyasını değiştirmeyin.',
+      `Raporu ${lang} dilinde yazın ve 1. satıra bu JSON özet yorumunu ekleyin:`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `Bu son raporu hemen şuraya yazın: ${rp}.`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock İncelemeyi Durdur — Tur ${r}/${m}] Analizi hemen durdurun, şimdiye kadar bulunan kusurları High/Medium/Low/Info (dosya ve satır ile) listeleyin, 1. satıra <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> ekleyin ve ${rp} konumuna yazın`,
+    stopFixHeading: (r, m) => `[ReviewDock Düzeltme Durdurma Talimatı — Tur ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'Kullanıcı otomatik düzeltme döngüsünü durdurdu. **Düzenlemeyi hemen bırakın**, commit veya push yapmayın.',
+      `${lang} dilinde değiştirilen dosyaları, test durumunu ve kalan kusurları 1. satır başlığıyla özetleyin:`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `Hemen şuraya yazın: ${rp}.`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock İncelemeyi Durdur — Tur ${r}/${m}] ${sf} yazıldı. Hemen durun: dosya değiştirmeyin, yeni tur başlatmayın ve yalnızca toplanan sonuçları özetleyin.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock Yakınsama Durdurma — Tur ${r}/${m}] ${osc ? 'Salınım algılandı' : 'Engelleyiciler azalmadı'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} yazıldı. Otomatik düzeltmeyi hemen durdurun ve kullanıcı kararına sunun.`,
+    coordFinalHeading: '## Kullanıcıya Son Rapor',
+    coordFinalBody: (hasFix, sp) =>
+      `Tüm incelemeler${hasFix ? ' (ve düzeltme/doğrulama turları)' : ''} tamamlandığında burada özlü bir özet paylaşın (kararlar, file:line ile tekilleştirilmiş bulgular, düzeltmeler ve insan kararı gereken çakışmalar) ve \`${sp}\` belgesini gösterin. Asla \`git commit\` veya \`git push\` çalıştırmayın.`
+  },
+
+  de: {
+    closeStatus: {
+      closed: 'Geschlossen',
+      alreadyClosed: 'Bereits geschlossen',
+      unsupportedChatSurface: 'Chat-Tab (manuell)',
+      failed: 'Schließen fehlgeschlagen',
+      open: 'Offen'
+    },
+    modes: {
+      crossReview: 'Gegenseitiges Cross-Review',
+      singleAuthorFix: 'Minimaler Fix durch Einzelautor → Regressionsprüfung',
+      multiFix: 'Nur-Lese-Audit → High/Medium-Fix → Regressionsprüfung',
+      singleDirectFix: 'Direktfix & Selbstprüfung durch Einzelagent',
+      readOnly: 'Nur-Lese-Audit'
+    },
+    summaryTitle: (p, r, m) => `# Code-Review-Zusammenfassung · ${p} (Runde ${r} / ${m})`,
+    overviewHeading: '## Übersicht',
+    fieldHeader: 'Feld',
+    valueHeader: 'Wert',
+    verdictField: 'Urteil',
+    branchWorkspaceField: 'Branch / Arbeitsbereich',
+    modeField: 'Modus',
+    roundRunIdField: 'Runde / Lauf-ID',
+    lineupField: 'Prüfer',
+    sessionCleanupField: 'Sitzungsbereinigung',
+    noneNeeded: 'Nicht erforderlich',
+    orchestrationField: 'Orchestrierung',
+    reusedCoordinator: (agent, surface) => `Aktive ${surface} wiederverwendet (${agent}) → Orca Orchestration`,
+    singleCoordinator: (agent) => `Einzelkoordinator (${agent}) → Orca Orchestration`,
+    reviewScopeField: 'Prüfumfang',
+    focusField: 'Fokus',
+    stoppedField: 'Manuell gestoppt',
+    convergenceHaltField: 'Konvergenz-Stopp',
+    convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
+      `${osc ? 'Oszillation erkannt' : 'Blocker-Anzahl nicht gesunken'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); Auto-Fix für menschliche Entscheidung pausiert`,
+    reviewerResultsHeading: '## Ergebnisse pro Prüfer',
+    reviewerTableHeader: '| Prüfer | Modell / Aufwand | Urteil | H / M / L / I | Sitzung | Vollständiger Bericht |',
+    dedupedFindingsHeading: '## Deduplizierte Befunde',
+    dedupedTableHeader: '| Schweregrad | Ort | Problem | Gemeldet von |',
+    keyDigestHeading: '## Wichtige Befunde im Überblick',
+    noteLabel: 'Hinweis',
+    noBlockingIssues: '- Keine blockierenden Probleme festgestellt (siehe vollständigen Bericht).',
+    reportNotAvailable: '- Bericht nicht verfügbar.',
+    selfFixHeading: '## Auto-Fix & Cross-Review-Übergabe',
+    sessionLabel: 'Sitzung',
+    noFixSummaryYet: '- Noch keine Fix-Zusammenfassung vorhanden.',
+    nextCrossReviewLabel: (id) => `- **Nächste Cross-Review-Runde**: [\`${id}\`](../${id}/review-summary.md)`,
+    artifactsHeading: '## Artefakte',
+    runMetadataLabel: 'Lauf-Metadaten',
+    projectHistoryLabel: 'Projekt-Review-Verlauf',
+    historyHeader: (p) => `# ReviewDock-Verlauf · ${p}\n\n> Kompaktes Protokoll aller Review-Runden, Kernbefunde, Fixes und Berichtslinks.\n\n`,
+    historyRoundLabel: (r, m) => `Runde ${r}/${m}`,
+    historyBranchLabel: 'Branch',
+    historyReviewersLabel: 'Prüfer',
+    historyClosedLabel: 'Geschlossen',
+    historySummaryLinkLabel: 'Zusammenfassung',
+    historyOrchestrationLabel: 'Orchestrierung',
+    historyScopeLabel: 'Umfang',
+    historyFocusLabel: 'Fokus',
+    historySelfFixLabel: 'Auto-Fix',
+    stopReviewHeading: (r, m) => `[ReviewDock Review-Stopp-Anweisung — Runde ${r} / ${m}]`,
+    stopReviewBody: (lang, r, rp) => [
+      'Der Benutzer hat diese Code-Review-Runde manuell gestoppt. **Sofort anhalten** — keine weiteren Dateien prüfen oder Befehle ausführen.',
+      'Beende die Prüfung hier und liste sofort **alle bisher gefundenen Mängel** auf:',
+      '- Nach Schweregrad (High / Medium / Low / Info) mit Dateipfad, Zeile, Ursache und Lösungsvorschlag gruppieren;',
+      '- Falls keine Mängel gefunden wurden, den geprüften Umfang und 0 Befunde klar angeben;',
+      '- Strikt schreibgeschützt bleiben und keine Projektdateien ändern.',
+      `Verfasse den Bericht auf ${lang} mit diesem einzeiligen JSON-Kommentar in Zeile 1:`,
+      `<!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      `Veröffentliche den Abschlussbericht sofort unter: ${rp}.`
+    ],
+    stopSingleLine: (r, m, rp) =>
+      `[ReviewDock Review stoppen — Runde ${r}/${m}] Analyse sofort beenden, alle bisher gefundenen Mängel nach High/Medium/Low/Info (mit Datei und Zeile) auflisten, <!-- reviewdock-summary {"round":${r},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} --> in Zeile 1 einfügen und nach ${rp} schreiben`,
+    stopFixHeading: (r, m) => `[ReviewDock Fix-Stopp-Anweisung — Runde ${r} / ${m}]`,
+    stopFixBody: (lang, rp) => [
+      'Der Benutzer hat die automatische Fix-Schleife manuell gestoppt. **Bearbeitung sofort einstellen** — kein commit oder push.',
+      `Erstelle eine kurze Zusammenfassung auf ${lang} (geänderte Dateien, Tests, offene Mängel) mit Zeile 1:`,
+      '<!-- reviewdock-fix-summary {"status":"blocked","filesChanged":0,"testsPassed":false} -->',
+      `Sofort veröffentlichen unter: ${rp}.`
+    ],
+    coordStopNotice: (r, m, sf) =>
+      `[ReviewDock Review stoppen — Runde ${r}/${m}] ${sf} geschrieben. Sofort anhalten: keine Dateien ändern, keine Folgerunden starten und nur bisherige Ergebnisse zusammenfassen.`,
+    convergenceHaltNotice: (r, m, osc, pr, pb, cb, fn, sf) =>
+      `[ReviewDock Konvergenz-Stopp — Runde ${r}/${m}] ${osc ? 'Oszillation erkannt' : 'Blocker nicht reduziert'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} geschrieben. Auto-Fix sofort stoppen und dem Benutzer zur Entscheidung vorlegen.`,
+    coordFinalHeading: '## Abschlussbericht an den Benutzer',
+    coordFinalBody: (hasFix, sp) =>
+      `Sobald alle Reviews${hasFix ? ' (und Fix-/Verifikationsrunden)' : ''} abgeschlossen sind, gib hier eine knappe Zusammenfassung aus (Urteile, deduplizierte Befunde mit file:line, Fixes sowie Konflikte für eine menschliche Entscheidung) und verweise auf \`${sp}\`. Führe niemals \`git commit\` oder \`git push\` aus.`
+  }
+}
+
+export function reviewDocStrings(locale: SupportedUiLocale = 'en'): ReviewDocStrings {
+  return REVIEW_DOC_I18N[locale] ?? REVIEW_DOC_I18N.en
+}
+
+export function localizedCloseStatus(status: SessionCloseStatus | undefined, locale: SupportedUiLocale = 'en'): string {
+  const dict = reviewDocStrings(locale).closeStatus
+  if (status === 'closed') return dict.closed
+  if (status === 'alreadyClosed') return dict.alreadyClosed
+  if (status === 'unsupportedChatSurface') return dict.unsupportedChatSurface
+  if (status === 'failed') return dict.failed
+  return dict.open
+}

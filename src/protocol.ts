@@ -1,4 +1,4 @@
-// The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
+// The panel <-> worker contract, declared once: panel/index.html and src/worker.ts share this schema.
 
 export type StandardAgentId =
   | 'codex'
@@ -107,7 +107,7 @@ export type ReviewerSelection = {
   authorizedSubstitutes?: { expected: AgentId; actual: AgentId; authorization: string }[]
 }
 
-export type LaunchCapability = { route: 'chat' | 'agent' | 'cli'; model: boolean; effort: boolean; variant: boolean; fast: false; serviceTier: false }
+export type LaunchCapability = { route: 'chat' | 'agent'; model: boolean; effort: boolean; variant: boolean; fast: false; serviceTier: false }
 export type LaunchSettings = Partial<AgentModelChoice>
 export type ReviewState = 'pending' | 'accepted' | 'unknown' | 'failed' | 'cancelled'
 export type ReviewVerdict = 'pass' | 'passWithNotes' | 'blocked' | 'incomplete' | 'unknown'
@@ -148,20 +148,19 @@ export type CrCoordinatorInfo = {
   sendDelivery?: string
   orchestrationRunId?: string
   deliveredAt?: number
-  closedAt?: number
-  closeStatus?: SessionCloseStatus
   note?: string
 }
 export type CrReviewAgentLaunchResult = {
   agent: AgentId
   status: ReviewState
-  stage: 'queued' | 'submitting' | 'sessionRequired' | 'sessionCreated' | 'terminalCreated' | 'promptDelivered' | 'cliExited' | 'reportReady'
+  stage: 'queued' | 'submitting' | 'sessionCreated' | 'terminalCreated' | 'promptDelivered' | 'cliExited' | 'reportReady'
   requested: LaunchSettings
   effective: LaunchSettings
-  chatLaunch?: { args: string[]; settings: LaunchSettings }
+  /** L7: true only when receipt or report explicitly verified the effective model; false when inferred from requested settings. */
+  effectiveVerified?: boolean
   reportPath: string
   launchRef?: string
-  launchSurface?: 'terminal' | 'chat' | 'cli'
+  launchSurface?: 'terminal' | 'chat'
   workerMode?: 'structured' | 'terminal'
   waitingOnHuman?: boolean
   dispatchId?: string
@@ -200,6 +199,7 @@ export type CrGateReason =
   | 'active'
   | 'fixing'
   | 'stopped'
+  | 'stalled'
   | 'incomplete'
   | 'fixFailed'
   | 'fixHalted'
@@ -234,7 +234,7 @@ export type CrFixStep = {
   startedAt?: number
   completedAt?: number
   launchRef?: string
-  launchSurface?: 'terminal' | 'chat' | 'cli'
+  launchSurface?: 'terminal' | 'chat'
   dispatchId?: string
   operationId?: string
   liveState?: LiveAgentState
@@ -319,6 +319,8 @@ export type CrReviewLaunchResult = {
   round: number
   startedAt?: number
   completedAt?: number
+  stalledAt?: number
+  stalledReason?: string
   stopRequestedAt?: number
   stopReason?: 'user' | 'convergence_halted'
   stopCoordinatorDelivery?: StopCoordinatorDelivery
@@ -328,6 +330,8 @@ export type CrReviewLaunchResult = {
   workspacePath: string
   dispatchSettled: boolean
   ownerPid: number
+  ownerInstanceId?: string
+  ownerStartedAt?: number
   workspaceId: string
   hostId: string
   kind: 'folder' | 'worktree'

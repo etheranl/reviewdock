@@ -79,7 +79,8 @@ export function createDefaultConfig(): CrConfig {
     agentOrder: [...DEFAULT_AGENT_ORDER],
     primaryAgents: [...DEFAULT_PRIMARY_AGENTS],
     activePreset: 'balanced',
-    devinLaunchHook: true,
+    // L7: Default off so ordinary non-review Devin sessions are never modified unless explicitly opted in.
+    devinLaunchHook: false,
     reviewPolicy: {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
@@ -144,8 +145,12 @@ export function createDefaultConfig(): CrConfig {
   }
 }
 
-function isAgentId(value: unknown): value is AgentId {
+export function isAgentId(value: unknown): value is AgentId {
   return typeof value === 'string' && DEFAULT_AGENT_ORDER.includes(value as AgentId)
+}
+
+export function isStandardAgentId(value: unknown): value is StandardAgentId {
+  return typeof value === 'string' && STANDARD_AGENT_IDS.includes(value as StandardAgentId)
 }
 
 function dedupeAgentIds(raw: unknown): AgentId[] {
@@ -331,9 +336,114 @@ function normalizeChoices(raw: unknown, defaults: CrConfig['agents']): CrConfig[
   return agents
 }
 
+const KNOWN_CONFIG_TOP_KEYS = new Set<string>([
+  'revision',
+  'version',
+  'defaultAgent',
+  'reviewers',
+  'agentOrder',
+  'primaryAgents',
+  'activePreset',
+  'devinLaunchHook',
+  'reviewPolicy',
+  'agents',
+  'presets'
+])
+
+const FORBIDDEN_EXTRA_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
+
+/**
+ * L4: Shared strict runtime schema validator used by BOTH readConfigFile and writeConfig
+ * so worker writes can never persist a self-locking config rejected on subsequent reads.
+ */
+export function validateConfigObject(data: unknown): asserts data is Record<string, unknown> {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw Error('Config root must be a JSON object')
+  }
+  const obj = data as Record<string, unknown>
+  for (const key of ['agents', 'presets', 'reviewPolicy']) {
+    if (key in obj && (!obj[key] || typeof obj[key] !== 'object' || Array.isArray(obj[key]))) {
+      throw Error(`Invalid format for "${key}"`)
+    }
+  }
+  if (obj.reviewers !== undefined && (!Array.isArray(obj.reviewers) || !obj.reviewers.every(isAgentId))) {
+    throw Error('Reviewers list contains an unrecognized agent; check the config file')
+  }
+  if (!Array.isArray(obj.reviewers) || obj.reviewers.length === 0) {
+    if (obj.defaultAgent !== undefined && !isAgentId(obj.defaultAgent)) {
+      throw Error('Default agent is unavailable; explicitly select a replacement')
+    }
+  } else if (obj.defaultAgent !== undefined && !isAgentId(obj.defaultAgent)) {
+    throw Error('Default agent is unrecognized')
+  }
+  if (obj.revision !== undefined && (!Number.isSafeInteger(obj.revision) || (obj.revision as number) < 0)) {
+    throw Error('Invalid config revision number')
+  }
+  if (obj.version !== undefined && (typeof obj.version !== 'number' || !Number.isFinite(obj.version) || obj.version < 1)) {
+    throw Error('Invalid config version number')
+  }
+  if (obj.devinLaunchHook !== undefined && typeof obj.devinLaunchHook !== 'boolean') {
+    throw Error('Invalid devinLaunchHook flag')
+  }
+  for (const layoutKey of ['primaryAgents', 'agentOrder'] as const) {
+    const val = obj[layoutKey]
+    if (val !== undefined && (!Array.isArray(val) || !val.every(isAgentId))) {
+      throw Error(`Invalid agent list for "${layoutKey}"`)
+    }
+  }
+  for (const [id, value] of Object.entries(asRecord(obj.agents))) {
+    if (!isAgentId(id)) continue
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw Error(`Corrupted agent config for "${id}"`)
+    }
+    const entry = asRecord(value)
+    if ('model' in entry && (typeof entry.model !== 'string' || !entry.model.trim())) {
+      throw Error(`Corrupted model config for "${id}"`)
+    }
+    if ('effort' in entry && entry.effort !== undefined && typeof entry.effort !== 'string') {
+      throw Error(`Corrupted effort config for "${id}"`)
+    }
+    if ('speed' in entry && entry.speed !== undefined && typeof entry.speed !== 'string') {
+      throw Error(`Corrupted speed config for "${id}"`)
+    }
+    if ('fast' in entry && entry.fast !== undefined && typeof entry.fast !== 'boolean') {
+      throw Error(`Corrupted fast flag for "${id}"`)
+    }
+    if (id === 'devin') {
+      if ('vendor' in entry && (typeof entry.vendor !== 'string' || !entry.vendor.trim())) {
+        throw Error('Corrupted vendor config for "devin"')
+      }
+      if ('family' in entry && (typeof entry.family !== 'string' || !entry.family.trim())) {
+        throw Error('Corrupted family config for "devin"')
+      }
+    }
+  }
+  for (const [presetKey, presetVal] of Object.entries(asRecord(obj.presets))) {
+    if (!presetVal || typeof presetVal !== 'object' || Array.isArray(presetVal)) {
+      throw Error(`Corrupted preset "${presetKey}"`)
+    }
+    const presetRec = asRecord(presetVal)
+    if (presetRec.agents !== undefined) {
+      if (!presetRec.agents || typeof presetRec.agents !== 'object' || Array.isArray(presetRec.agents)) {
+        throw Error(`Corrupted agents map in preset "${presetKey}"`)
+      }
+      for (const [id, value] of Object.entries(asRecord(presetRec.agents))) {
+        if (!isAgentId(id)) continue
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          throw Error(`Corrupted agent config for "${id}" in preset "${presetKey}"`)
+        }
+        const entry = asRecord(value)
+        if ('model' in entry && (typeof entry.model !== 'string' || !entry.model.trim())) {
+          throw Error(`Corrupted model config for "${id}" in preset "${presetKey}"`)
+        }
+      }
+    }
+  }
+}
+
 export function normalizeConfig(raw: unknown): CrConfig {
   const fallback = createDefaultConfig()
-  if (!raw || typeof raw !== 'object') return fallback
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback
   const obj = raw as Record<string, unknown>
 
   const defaultAgent = isAgentId(obj.defaultAgent) ? obj.defaultAgent : fallback.defaultAgent
@@ -356,8 +466,23 @@ export function normalizeConfig(raw: unknown): CrConfig {
   const reviewerState = normalizeReviewers(obj.reviewers, layout.agentOrder, defaultAgent)
   const reviewPolicy = normalizeReviewPolicy(obj.reviewPolicy)
 
+  // L13: Preserve valid schema version (>= 1) and any unknown top-level extension fields for forward compatibility.
+  const preservedVersion =
+    typeof obj.version === 'number' && Number.isFinite(obj.version) && obj.version >= 1
+      ? obj.version
+      : fallback.version
+
+  const unknownExtras: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (!KNOWN_CONFIG_TOP_KEYS.has(k) && !FORBIDDEN_EXTRA_KEYS.has(k)) {
+      unknownExtras[k] = v
+    }
+  }
+
   return {
+    ...unknownExtras,
     ...fallback,
+    version: preservedVersion,
     revision: Number.isSafeInteger(obj.revision) && Number(obj.revision) >= 0 ? Number(obj.revision) : 0,
     presets,
     defaultAgent: reviewerState.defaultAgent,
@@ -368,7 +493,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     devinLaunchHook,
     reviewPolicy,
     agents
-  }
+  } as CrConfig
 }
 
 export function readConfigFile(configPath = getConfigPath()): { config: CrConfig; etag: string } {
@@ -381,19 +506,7 @@ export function readConfigFile(configPath = getConfigPath()): { config: CrConfig
       return { config: createDefaultConfig(), etag: 'missing' }
     }
     const data = JSON.parse(raw)
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Config root must be a JSON object')
-    for (const key of ['agents', 'presets', 'reviewPolicy']) {
-      if (key in data && (!data[key] || typeof data[key] !== 'object' || Array.isArray(data[key]))) throw Error(`Invalid format for "${key}"`)
-    }
-    if (data.reviewers !== undefined && (!Array.isArray(data.reviewers) || !data.reviewers.every(isAgentId))) throw Error('Reviewers list contains an unrecognized agent; check the config file')
-    if (!data.reviewers?.length && data.defaultAgent !== undefined && !isAgentId(data.defaultAgent)) throw Error('Default agent is unavailable; explicitly select a replacement')
-    if (data.revision !== undefined && (!Number.isSafeInteger(data.revision) || data.revision < 0)) throw Error('Invalid config revision number')
-    for (const [id, value] of Object.entries(asRecord(data.agents))) {
-      if (!isAgentId(id)) continue
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error(`Corrupted agent config for "${id}"`)
-      const entry = asRecord(value)
-      if ('model' in entry && (typeof entry.model !== 'string' || !entry.model.trim())) throw Error(`Corrupted model config for "${id}"`)
-    }
+    validateConfigObject(data)
     return { config: normalizeConfig(data), etag: createHash('sha256').update(raw).digest('hex') }
   } catch (err) {
     throw Error(`Unable to read config ${configPath}. Fix the JSON or file permissions and refresh; the original file was preserved. ${String(err)}`)
@@ -403,6 +516,9 @@ export function readConfigFile(configPath = getConfigPath()): { config: CrConfig
 export const CONFIG_LOCK_TTL_MS = 15_000
 
 export function writeConfig(config: CrConfig, expectedEtag: string, configPath = getConfigPath()) {
+  const next = { ...config, revision: Math.max(Date.now() * 1000, config.revision + 1) }
+  // L4: Enforce the exact same schema check before touching disk so invalid writes fail closed.
+  validateConfigObject(next)
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
   const lockPath = configPath + '.lock'
   const lock = tryAcquireExclusiveLock(lockPath, CONFIG_LOCK_TTL_MS)
@@ -411,7 +527,6 @@ export function writeConfig(config: CrConfig, expectedEtag: string, configPath =
   }
   const temp = configPath + '.tmp-' + randomUUID()
   try {
-    const next = { ...config, revision: Math.max(Date.now() * 1000, config.revision + 1) }
     const raw = JSON.stringify(next, null, 2) + '\n'
     fs.writeFileSync(temp, raw, { flag: 'wx', mode: 0o600 })
     if (readConfigFile(configPath).etag !== expectedEtag) throw Error('Config was modified externally. Refresh and retry.')
