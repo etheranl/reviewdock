@@ -20,6 +20,7 @@ const VALID_PHASES = new Set<CrCoordinatorState['phase']>([
   'verifying',
   'completed',
   'halted',
+  'stopped',
   'skipped'
 ])
 
@@ -123,6 +124,12 @@ function validateDispatchEntry(raw: unknown): CrCoordinatorDispatchEntry | null 
       return null
     }
     entry.dispatchId = obj.dispatchId.trim().slice(0, 200)
+  }
+  if (obj.taskId !== undefined) {
+    if (typeof obj.taskId !== 'string' || !obj.taskId.trim() || /[\s\x00-\x1f]/.test(obj.taskId.trim())) {
+      return null
+    }
+    entry.taskId = obj.taskId.trim().slice(0, 200)
   }
   if (obj.handle !== undefined) {
     if (typeof obj.handle !== 'string' || !obj.handle.trim() || /[\x00-\x1f]/.test(obj.handle)) {

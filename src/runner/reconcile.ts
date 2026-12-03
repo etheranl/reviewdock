@@ -158,12 +158,141 @@ function buildDecisionFromCoordinatorState(
   }
 }
 
+export function readOrchestrationRunIdFromFile(dir: string): string | undefined {
+  const runFile = path.join(dir, 'orchestration-run.json')
+  const info = fs.lstatSync(runFile, { throwIfNoEntry: false })
+  if (!info?.isFile() || info.size === 0) return undefined
+  try {
+    const parsed = JSON.parse(readTextPrefix(runFile, 64 * 1024)) as {
+      runId?: unknown
+      id?: unknown
+      result?: { runId?: unknown; id?: unknown; run?: { id?: unknown } }
+    }
+    const candidates = [
+      parsed?.result?.runId,
+      parsed?.result?.id,
+      parsed?.result?.run?.id,
+      parsed?.runId,
+      parsed?.id
+    ]
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim() && /^[a-zA-Z0-9._:-]+$/.test(c.trim())) {
+        return c.trim()
+      }
+    }
+  } catch {
+    // Ignore partial/malformed file
+  }
+  return undefined
+}
+
+/**
+ * Refresh latest orchestration dispatch evidence (`coordinator-state.json`, `orchestration-run.json`,
+ * `dispatch-<agent>.out`) into `current` WITHOUT mutating review status/stage or fixHandoff.
+ * Used at the entry of `stopActiveReview` so freshly spawned workers' dispatchIds / orchestrationRunId
+ * are visible immediately when Stop is clicked seconds after launch.
+ */
+export function refreshDispatchEvidenceFromDisk(
+  current: Run,
+  dir: string
+): { changed: boolean; orchestrationRunId?: string } {
+  let changed = false
+  let discoveredOrchRunId = current.coordinator?.orchestrationRunId
+  const coordState = readCoordinatorState(dir)
+  const stateDispatchMap = new Map(
+    (coordState?.dispatches ?? []).map(entry => [entry.agent, entry] as const)
+  )
+
+  if (coordState && stateDispatchMap.size > 0) {
+    for (const entry of stateDispatchMap.values()) {
+      if (!discoveredOrchRunId && entry.orchestrationRunId) {
+        discoveredOrchRunId = entry.orchestrationRunId
+      }
+    }
+    for (const item of current.launched) {
+      const entry = stateDispatchMap.get(item.agent)
+      if (!entry) continue
+      if (entry.orchestrationRunId && current.coordinator && !current.coordinator.orchestrationRunId) {
+        current.coordinator.orchestrationRunId = entry.orchestrationRunId
+        changed = true
+      }
+      if (entry.dispatchId && !item.dispatchId) {
+        item.dispatchId = entry.dispatchId
+        changed = true
+      }
+      if (entry.taskId && !item.taskId) {
+        item.taskId = entry.taskId
+        changed = true
+      }
+      if (entry.handle && !item.launchRef) {
+        item.launchRef = entry.handle
+        changed = true
+      }
+      if (entry.workerMode && !item.workerMode) {
+        item.workerMode = entry.workerMode
+        item.launchSurface = entry.workerMode === 'structured' ? 'chat' : 'terminal'
+        changed = true
+      }
+    }
+  }
+
+  if (!discoveredOrchRunId || (current.coordinator && !current.coordinator.orchestrationRunId)) {
+    const fileRunId = readOrchestrationRunIdFromFile(dir)
+    if (fileRunId) {
+      if (!discoveredOrchRunId) discoveredOrchRunId = fileRunId
+      if (current.coordinator && !current.coordinator.orchestrationRunId) {
+        current.coordinator.orchestrationRunId = fileRunId
+        changed = true
+      }
+    }
+  }
+
+  for (const item of current.launched) {
+    const stateEntry = stateDispatchMap.get(item.agent)
+    const outFile = path.join(dir, `dispatch-${item.agent}.out`)
+    const info = fs.lstatSync(outFile, { throwIfNoEntry: false })
+    if (!info?.isFile() || info.size === 0) continue
+    const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
+    if (!parsed) continue
+    if (parsed.runId) {
+      if (!discoveredOrchRunId) discoveredOrchRunId = parsed.runId
+      if (current.coordinator && !current.coordinator.orchestrationRunId) {
+        current.coordinator.orchestrationRunId = parsed.runId
+        changed = true
+      }
+    }
+    if (!stateEntry?.dispatchId && parsed.dispatchId && !item.dispatchId) {
+      item.dispatchId = parsed.dispatchId
+      changed = true
+    }
+    if (!stateEntry?.taskId && parsed.taskId && !item.taskId) {
+      item.taskId = parsed.taskId
+      changed = true
+    }
+    if (!stateEntry?.handle && parsed.handle && !item.launchRef) {
+      item.launchRef = parsed.handle
+      changed = true
+    }
+    if (!stateEntry?.workerMode && parsed.workerMode && !item.workerMode) {
+      item.workerMode = parsed.workerMode
+      item.launchSurface = parsed.workerMode === 'structured' ? 'chat' : 'terminal'
+      changed = true
+    }
+  }
+
+  return { changed, ...(discoveredOrchRunId ? { orchestrationRunId: discoveredOrchRunId } : {}) }
+}
+
 export function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
   let changed = false
   const coordState = readCoordinatorState(dir)
   const stateDispatchMap = new Map(
     (coordState?.dispatches ?? []).map(entry => [entry.agent, entry] as const)
   )
+  const isCoordinatedStrategy =
+    current.coordinator?.strategy === 'focused-chat' ||
+    current.coordinator?.strategy === 'focused-terminal' ||
+    current.coordinator?.strategy === 'launched-session'
 
   // 1. Consume structured coordinator-state.json dispatch records FIRST.
   if (coordState && stateDispatchMap.size > 0) {
@@ -178,8 +307,12 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         item.dispatchId = entry.dispatchId
         changed = true
       }
+      if (entry.taskId && item.taskId !== entry.taskId) {
+        item.taskId = entry.taskId
+        changed = true
+      }
       if (
-        (current.coordinator?.strategy === 'focused-chat' || current.coordinator?.strategy === 'focused-terminal') &&
+        isCoordinatedStrategy &&
         entry.status !== 'failed' &&
         (entry.dispatchId || entry.status === 'dispatched' || entry.status === 'completed') &&
         (item.status === 'unknown' || item.status === 'pending')
@@ -198,7 +331,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         item.launchSurface = entry.workerMode === 'structured' ? 'chat' : 'terminal'
         changed = true
       }
-      if (entry.status === 'failed' && item.stage !== 'reportReady' && item.status !== 'failed') {
+      if (entry.status === 'failed' && item.stage !== 'reportReady' && item.status !== 'failed' && item.status !== 'cancelled') {
         item.status = 'failed'
         item.error = (entry.error || 'Orca orchestration worker-start failed').slice(0, 600)
         changed = true
@@ -208,17 +341,10 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
 
   // 2. Fallback / supplement from orchestration-run.json and dispatch-<agent>.out.
   if (current.coordinator && !current.coordinator.orchestrationRunId) {
-    const runFile = path.join(dir, 'orchestration-run.json')
-    const info = fs.lstatSync(runFile, { throwIfNoEntry: false })
-    if (info?.isFile() && info.size > 0) {
-      try {
-        const parsed = JSON.parse(readTextPrefix(runFile, 64 * 1024)) as { result?: { runId?: string; id?: string; run?: { id?: string } } }
-        const oid = parsed?.result?.runId || parsed?.result?.id || parsed?.result?.run?.id
-        if (typeof oid === 'string' && oid.trim()) {
-          current.coordinator.orchestrationRunId = oid.trim()
-          changed = true
-        }
-      } catch { /* ignore partial file */ }
+    const fileRunId = readOrchestrationRunIdFromFile(dir)
+    if (fileRunId) {
+      current.coordinator.orchestrationRunId = fileRunId
+      changed = true
     }
   }
 
@@ -237,9 +363,13 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       item.dispatchId = parsed.dispatchId
       changed = true
     }
+    if (!stateEntry?.taskId && parsed.taskId && item.taskId !== parsed.taskId) {
+      item.taskId = parsed.taskId
+      changed = true
+    }
     if (
       !stateEntry?.status &&
-      (current.coordinator?.strategy === 'focused-chat' || current.coordinator?.strategy === 'focused-terminal') &&
+      isCoordinatedStrategy &&
       parsed.ok === true &&
       parsed.dispatchId &&
       (item.status === 'unknown' || item.status === 'pending')
@@ -258,7 +388,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       item.launchSurface = parsed.workerMode === 'structured' ? 'chat' : 'terminal'
       changed = true
     }
-    if (!stateEntry?.status && parsed.ok === false && item.stage !== 'reportReady' && item.status !== 'failed') {
+    if (!stateEntry?.status && parsed.ok === false && item.stage !== 'reportReady' && item.status !== 'failed' && item.status !== 'cancelled') {
       item.status = 'failed'
       item.error = (parsed.error || 'Orca orchestration worker-start failed').slice(0, 600)
       changed = true
@@ -856,7 +986,18 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         changed = true
       }
     }
-    const stopInfo = readStopRequested(dir)
+    const diskStopInfo = readStopRequested(dir)
+    const stopInfo = diskStopInfo ?? (
+      current.stopRequestedAt && current.stopReason !== 'convergence_halted'
+        ? {
+            requestedAt: current.stopRequestedAt,
+            notifiedAgents: current.stopNotifiedAgents || [],
+            ...(current.stopReason ? { reason: current.stopReason } : {}),
+            ...(current.stopCoordinatorDelivery ? { coordinatorDelivery: current.stopCoordinatorDelivery } : {}),
+            ...(current.stopCoordinatorError ? { coordinatorError: current.stopCoordinatorError } : {})
+          }
+        : null
+    )
     if (stopInfo) {
       if (stopInfo.reason && current.stopReason !== stopInfo.reason) {
         current.stopReason = stopInfo.reason
@@ -896,29 +1037,24 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         }
       } else {
         const checkpointOnly = stopInfo.coordinatorDelivery === 'checkpointOnly'
-        if (current.coordinator?.strategy === 'focused-chat') {
-          for (const item of current.launched) {
-            if (!item.dispatchId) {
-              // When coordinator stop delivery failed (checkpointOnly), never prematurely fabricate 'cancelled' for already-accepted running items.
-              const canCancel = checkpointOnly
-                ? item.status === 'pending'
-                : (item.status === 'pending' || item.status === 'unknown' || (item.status === 'accepted' && item.stage !== 'reportReady'))
-              if (canCancel) {
-                item.status = 'cancelled'
-                item.completedAt = stopInfo.requestedAt
-                changed = true
-              }
-            }
-          }
-        } else if (current.coordinator?.strategy === 'focused-terminal') {
-          for (const item of current.launched) {
-            if (!item.dispatchId && (item.status === 'pending' || item.status === 'unknown')) {
-              item.status = 'cancelled'
-              item.completedAt = stopInfo.requestedAt
-              changed = true
-            }
-          }
-        }
+        const abortedSet = new Set<AgentId>(stopInfo.abortedAgents ?? [])
+        const coordState = readCoordinatorState(dir)
+        const coordHalted = Boolean(
+          coordState &&
+          (coordState.phase === 'halted' || coordState.phase === 'stopped' || coordState.decision === 'halted')
+        )
+        const activeCoordDispatchAgents = new Set<AgentId>(
+          (coordState?.dispatches ?? [])
+            .filter(d => d.status === 'dispatched')
+            .map(d => d.agent)
+        )
+        const strategy = current.coordinator?.strategy
+        const isCoordinatedStrategy =
+          strategy === 'focused-chat' ||
+          strategy === 'focused-terminal' ||
+          strategy === 'launched-session'
+        const isDirectStrategy = !current.coordinator || current.dispatchMode === 'direct'
+
         if (current.stopRequestedAt !== stopInfo.requestedAt) {
           current.stopRequestedAt = stopInfo.requestedAt
           changed = true
@@ -929,8 +1065,50 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
           current.stopNotifiedAgents = stopInfo.notifiedAgents
           changed = true
         }
+
+        for (const item of current.launched) {
+          if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') {
+            continue
+          }
+          if (!checkpointOnly) {
+            const hitAborted = abortedSet.has(item.agent)
+            const undispatchedCoordinated =
+              !item.dispatchId &&
+              isCoordinatedStrategy &&
+              (item.status === 'pending' || item.status === 'unknown' || item.status === 'accepted')
+            const undispatchedDirect =
+              !item.dispatchId &&
+              isDirectStrategy &&
+              (item.status === 'pending' || item.status === 'unknown' || !item.launchRef)
+            const haltedByCoordinatorState =
+              coordHalted &&
+              Boolean(current.stopRequestedAt) &&
+              !activeCoordDispatchAgents.has(item.agent)
+            if (hitAborted || undispatchedCoordinated || undispatchedDirect || haltedByCoordinatorState) {
+              item.status = 'cancelled'
+              item.completedAt = item.completedAt ?? stopInfo.requestedAt
+              changed = true
+            }
+          } else {
+            // When coordinator stop delivery failed (checkpointOnly), never prematurely fabricate 'cancelled'
+            // for already-accepted running items unless they were explicitly stopped via worker-stop or the
+            // coordinator itself confirmed halted/stopped in coordinator-state.json.
+            const hitAborted = abortedSet.has(item.agent)
+            const queuedOnly = !item.dispatchId && item.status === 'pending'
+            const haltedByCoordinatorState =
+              coordHalted &&
+              Boolean(current.stopRequestedAt) &&
+              !activeCoordDispatchAgents.has(item.agent)
+            if (hitAborted || queuedOnly || haltedByCoordinatorState) {
+              item.status = 'cancelled'
+              item.completedAt = item.completedAt ?? stopInfo.requestedAt
+              changed = true
+            }
+          }
+        }
+
         if (
-          !checkpointOnly &&
+          (!checkpointOnly || coordHalted) &&
           current.fixHandoff &&
           (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied' || current.fixHandoff.phase === 'reReviewTriggered')
         ) {
@@ -1308,12 +1486,13 @@ export function reconcileExternalRunState(run: Run): Run {
     const stateDispatch = stateDispatchMap.get(item.agent)
     if (stateDispatch) {
       if (stateDispatch.dispatchId) item.dispatchId = stateDispatch.dispatchId
+      if (stateDispatch.taskId) item.taskId = stateDispatch.taskId
       if (stateDispatch.handle) item.launchRef = stateDispatch.handle
       if (stateDispatch.workerMode) {
         item.workerMode = stateDispatch.workerMode
         item.launchSurface = stateDispatch.workerMode === 'structured' ? 'chat' : 'terminal'
       }
-      if (stateDispatch.status === 'failed' && item.stage !== 'reportReady') {
+      if (stateDispatch.status === 'failed' && item.stage !== 'reportReady' && item.status !== 'cancelled') {
         item.status = 'failed'
         item.error = (stateDispatch.error || 'Orca orchestration worker-start failed').slice(0, 600)
       }
@@ -1325,12 +1504,13 @@ export function reconcileExternalRunState(run: Run): Run {
       const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
       if (parsedOut) {
         if (!stateDispatch?.dispatchId && parsedOut.dispatchId) item.dispatchId = parsedOut.dispatchId
+        if (!stateDispatch?.taskId && parsedOut.taskId) item.taskId = parsedOut.taskId
         if (!stateDispatch?.handle && parsedOut.handle) item.launchRef = parsedOut.handle
         if (!stateDispatch?.workerMode && parsedOut.workerMode) {
           item.workerMode = parsedOut.workerMode
           item.launchSurface = parsedOut.workerMode === 'structured' ? 'chat' : 'terminal'
         }
-        if (!stateDispatch?.status && parsedOut.ok === false && item.stage !== 'reportReady') {
+        if (!stateDispatch?.status && parsedOut.ok === false && item.stage !== 'reportReady' && item.status !== 'cancelled') {
           item.status = 'failed'
           item.error = (parsedOut.error || 'Orca orchestration worker-start failed').slice(0, 600)
         }
@@ -1344,6 +1524,10 @@ export function reconcileExternalRunState(run: Run): Run {
       if (closure.sessionCloseDeferredAt !== undefined) item.sessionCloseDeferredAt = closure.sessionCloseDeferredAt
       if (closure.sessionCloseLastAttemptAt !== undefined) item.sessionCloseLastAttemptAt = closure.sessionCloseLastAttemptAt
       if (closure.sessionCloseAttempts !== undefined) item.sessionCloseAttempts = closure.sessionCloseAttempts
+      if (closure.nativeSessionCleanStatus) item.nativeSessionCleanStatus = closure.nativeSessionCleanStatus
+      if (closure.nativeSessionCleanedAt !== undefined) item.nativeSessionCleanedAt = closure.nativeSessionCleanedAt
+      if (Array.isArray(closure.nativeSessionIds)) item.nativeSessionIds = [...closure.nativeSessionIds]
+      if (closure.nativeSessionCleanError) item.nativeSessionCleanError = closure.nativeSessionCleanError
     }
   }
   const stopInfo = readStopRequested(dir)
@@ -1353,6 +1537,25 @@ export function reconcileExternalRunState(run: Run): Run {
     if (stopInfo.reason) cloned.stopReason = stopInfo.reason
     if (stopInfo.coordinatorDelivery) cloned.stopCoordinatorDelivery = stopInfo.coordinatorDelivery
     if (stopInfo.coordinatorError) cloned.stopCoordinatorError = stopInfo.coordinatorError
+    if (stopInfo.reason !== 'convergence_halted') {
+      const abortedSet = new Set<AgentId>(stopInfo.abortedAgents ?? [])
+      const coordHalted = Boolean(
+        coordState &&
+        (coordState.phase === 'halted' || coordState.phase === 'stopped' || coordState.decision === 'halted')
+      )
+      const activeCoordDispatchAgents = new Set<AgentId>(
+        (coordState?.dispatches ?? [])
+          .filter(d => d.status === 'dispatched')
+          .map(d => d.agent)
+      )
+      for (const item of cloned.launched) {
+        if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
+        if (abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))) {
+          item.status = 'cancelled'
+          item.completedAt = item.completedAt ?? stopInfo.requestedAt
+        }
+      }
+    }
   }
   if (sidecar) {
     if (sidecar.summaryDocPath) cloned.summaryDocPath = sidecar.summaryDocPath

@@ -104,6 +104,16 @@ export {
 } from './runner/finalize'
 
 export {
+  cleanupNativeClientSessionForItem,
+  extractOrcaSessionUuid,
+  hasPersistedReviewSummary,
+  isItemEligibleForNativeSessionCleanup,
+  resolveCodexBin,
+  resolveDevinBin,
+  resolveSqlite3Bin
+} from './runner/native-session-cleanup'
+
+export {
   hasActiveReviewForAgent,
   runMultiAgentReview,
   selectWorkspace,

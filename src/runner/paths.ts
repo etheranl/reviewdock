@@ -539,14 +539,24 @@ export function writeExternalRunSidecar(run: Run): void {
   const dir = assertReportDirInsideRoot(run.reportDir)
   const itemClosures: NonNullable<ExternalRunSidecarState['itemClosures']> = {}
   for (const item of run.launched) {
-    if (item.sessionCloseStatus || item.sessionCloseDeferredAt || item.sessionCloseAttempts) {
+    if (
+      item.sessionCloseStatus ||
+      item.sessionCloseDeferredAt ||
+      item.sessionCloseAttempts ||
+      item.nativeSessionCleanStatus ||
+      item.nativeSessionCleanedAt !== undefined
+    ) {
       itemClosures[item.agent] = {
         ...(item.sessionClosedAt !== undefined ? { sessionClosedAt: item.sessionClosedAt } : {}),
         ...(item.sessionCloseStatus ? { sessionCloseStatus: item.sessionCloseStatus } : {}),
         ...(item.sessionCloseError ? { sessionCloseError: item.sessionCloseError } : {}),
         ...(item.sessionCloseDeferredAt !== undefined ? { sessionCloseDeferredAt: item.sessionCloseDeferredAt } : {}),
         ...(item.sessionCloseLastAttemptAt !== undefined ? { sessionCloseLastAttemptAt: item.sessionCloseLastAttemptAt } : {}),
-        ...(item.sessionCloseAttempts !== undefined ? { sessionCloseAttempts: item.sessionCloseAttempts } : {})
+        ...(item.sessionCloseAttempts !== undefined ? { sessionCloseAttempts: item.sessionCloseAttempts } : {}),
+        ...(item.nativeSessionCleanStatus ? { nativeSessionCleanStatus: item.nativeSessionCleanStatus } : {}),
+        ...(item.nativeSessionCleanedAt !== undefined ? { nativeSessionCleanedAt: item.nativeSessionCleanedAt } : {}),
+        ...(Array.isArray(item.nativeSessionIds) && item.nativeSessionIds.length > 0 ? { nativeSessionIds: [...item.nativeSessionIds] } : {}),
+        ...(item.nativeSessionCleanError ? { nativeSessionCleanError: item.nativeSessionCleanError } : {})
       }
     }
   }

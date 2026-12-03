@@ -1,0 +1,627 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import type { NativeSessionCleanStatus } from '../protocol'
+import { execCli, readTextPrefix, sameLocalWorkspacePath } from './paths'
+import { isPrimaryResultSession } from './summary'
+import type { AgentResult, Execute, Run } from './types'
+
+const SAFE_DEVIN_SESSION_ID_RE = /^[a-zA-Z0-9._-]+$/
+const STRICT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const SAFE_TASK_ID_RE = /^[a-zA-Z0-9._:-]{6,200}$/
+const MAX_CODEX_SCAN_FILES = 100
+const MAX_CODEX_ROLLOUT_BYTES = 128 * 1024
+const MAX_CODEX_DAY_SPAN = 14
+const NATIVE_CLI_TIMEOUT_MS = 15_000
+const NATIVE_CLI_MAX_BUFFER = 4 * 1024 * 1024
+
+export type NativeSessionCleanupOutcome = {
+  status: NativeSessionCleanStatus
+  cleanedAt: number
+  sessionIds?: string[]
+  error?: string
+}
+
+export type NativeSessionCleanupOptions = {
+  now?: number
+  env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
+  execute?: Execute
+  pendingSelfFix?: boolean
+}
+
+function findBinInPath(
+  names: string[],
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  existsSync: (p: string) => boolean
+): string | null {
+  const rawPath = platform === 'win32' ? (env.PATH || env.Path || '') : (env.PATH || '')
+  const sep = platform === 'win32' ? ';' : ':'
+  const pathMod = platform === 'win32' ? path.win32 : path.posix
+  const dirs = rawPath.split(sep).map(s => s.trim()).filter(Boolean)
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = pathMod.join(dir, name)
+      if (existsSync(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+function resolveExplicitOrNamedBin(
+  explicit: string | undefined,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  existsSync: (p: string) => boolean
+): string | null | undefined {
+  if (!explicit) return undefined
+  const trimmed = explicit.trim()
+  if (!trimmed) return undefined
+  if (trimmed.includes('/') || trimmed.includes('\\')) {
+    return existsSync(trimmed) ? trimmed : null
+  }
+  const names = platform === 'win32' && !/\.(?:exe|cmd|bat)$/i.test(trimmed)
+    ? [trimmed, `${trimmed}.exe`, `${trimmed}.cmd`, `${trimmed}.bat`]
+    : [trimmed]
+  return findBinInPath(names, platform, env, existsSync)
+}
+
+export function resolveDevinBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  existsSync: (p: string) => boolean = fs.existsSync
+): string | null {
+  const fromEnv = resolveExplicitOrNamedBin(env.REVIEWDOCK_DEVIN_BIN, platform, env, existsSync)
+  if (fromEnv !== undefined) return fromEnv
+
+  const names = platform === 'win32' ? ['devin.exe', 'devin.cmd', 'devin.bat', 'devin'] : ['devin']
+  const fromPath = findBinInPath(names, platform, env, existsSync)
+  if (fromPath) return fromPath
+
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
+  const localCandidates = platform === 'win32'
+    ? [path.win32.join(home, '.local', 'bin', 'devin.exe'), path.win32.join(home, '.local', 'bin', 'devin.cmd')]
+    : [path.posix.join(home, '.local', 'bin', 'devin')]
+  for (const candidate of localCandidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+export function resolveCodexBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  existsSync: (p: string) => boolean = fs.existsSync
+): string | null {
+  const fromEnv = resolveExplicitOrNamedBin(env.REVIEWDOCK_CODEX_BIN, platform, env, existsSync)
+  if (fromEnv !== undefined) return fromEnv
+
+  const names = platform === 'win32' ? ['codex.exe', 'codex.cmd', 'codex.bat', 'codex'] : ['codex']
+  const fromPath = findBinInPath(names, platform, env, existsSync)
+  if (fromPath) return fromPath
+
+  if (platform === 'darwin') {
+    const brewBin = '/opt/homebrew/bin/codex'
+    if (existsSync(brewBin)) return brewBin
+  }
+  return null
+}
+
+export function resolveSqlite3Bin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  existsSync: (p: string) => boolean = fs.existsSync
+): string | null {
+  const fromEnv = resolveExplicitOrNamedBin(env.REVIEWDOCK_SQLITE3_BIN, platform, env, existsSync)
+  if (fromEnv !== undefined) return fromEnv
+
+  const names = platform === 'win32' ? ['sqlite3.exe', 'sqlite3'] : ['sqlite3']
+  const fromPath = findBinInPath(names, platform, env, existsSync)
+  if (fromPath) return fromPath
+
+  if (platform !== 'win32' && existsSync('/usr/bin/sqlite3')) {
+    return '/usr/bin/sqlite3'
+  }
+  return null
+}
+
+export function extractOrcaSessionUuid(handle?: string): string | null {
+  if (!handle || typeof handle !== 'string') return null
+  const trimmed = handle.trim()
+  if (!trimmed) return null
+  const prefixes = [
+    /^orca_session_id:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[:\s]|$)/i,
+    /^structured-agent-session-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[:\s]|$)/i,
+    /^structworker_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[:\s]|$)/i
+  ]
+  for (const re of prefixes) {
+    const m = trimmed.match(re)
+    if (m?.[1] && STRICT_UUID_RE.test(m[1])) {
+      return m[1].toLowerCase()
+    }
+  }
+  if (STRICT_UUID_RE.test(trimmed)) return trimmed.toLowerCase()
+  return null
+}
+
+export function hasPersistedReviewSummary(run: Pick<Run, 'reportDir' | 'summaryDocPath'>): boolean {
+  const candidates: string[] = []
+  if (typeof run.summaryDocPath === 'string' && run.summaryDocPath.trim()) {
+    candidates.push(run.summaryDocPath.trim())
+  }
+  if (typeof run.reportDir === 'string' && run.reportDir.trim()) {
+    candidates.push(path.join(run.reportDir.trim(), 'review-summary.md'))
+  }
+  for (const filePath of candidates) {
+    try {
+      const st = fs.lstatSync(filePath, { throwIfNoEntry: false })
+      if (st?.isFile() && st.size > 0) return true
+    } catch {
+      // Ignore unreadable path
+    }
+  }
+  return false
+}
+
+function isSameAsCoordinatorHandle(run: Run, item: Pick<AgentResult, 'launchRef'>): boolean {
+  const coordHandle = run.coordinator?.handle?.trim()
+  const itemHandle = item.launchRef?.trim()
+  if (!coordHandle || !itemHandle) return false
+  if (coordHandle === itemHandle) return true
+  const coordUuid = extractOrcaSessionUuid(coordHandle)
+  const itemUuid = extractOrcaSessionUuid(itemHandle)
+  return Boolean(coordUuid && itemUuid && coordUuid === itemUuid)
+}
+
+export function isItemEligibleForNativeSessionCleanup(
+  run: Run,
+  item: AgentResult,
+  opts?: { pendingSelfFix?: boolean }
+): boolean {
+  if (run.autoCloseCompletedSessions === false) return false
+  if (item.agent !== 'devin' && item.agent !== 'codex') return false
+  if (item.nativeSessionCleanedAt !== undefined) return false
+  if (isPrimaryResultSession(run, item)) return false
+  if (isSameAsCoordinatorHandle(run, item)) return false
+
+  const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
+  if (userStopped && (item.status === 'cancelled' || item.status === 'failed')) {
+    return true
+  }
+  if (item.stage !== 'reportReady') return false
+  if (opts?.pendingSelfFix) return false
+  return hasPersistedReviewSummary(run)
+}
+
+type StrongFingerprints = {
+  all: string[]
+  workerExclusive: string[]
+  coordSessionUuid: string | null
+  coordSpecPath: string | null
+}
+
+function collectStrongFingerprints(run: Run, item: AgentResult): StrongFingerprints {
+  const all = new Set<string>()
+  const workerExclusive = new Set<string>()
+  const coordSessionUuid = extractOrcaSessionUuid(run.coordinator?.handle)
+  const coordSpecPath = run.coordinator?.specPath?.trim() || null
+
+  const addPathFingerprint = (raw: string | undefined, exclusive: boolean) => {
+    if (!raw || typeof raw !== 'string') return
+    const trimmed = raw.trim()
+    if (trimmed.length < 8) return
+    all.add(trimmed)
+    if (exclusive) workerExclusive.add(trimmed)
+    const resolved = path.resolve(trimmed)
+    if (resolved.length >= 8) {
+      all.add(resolved)
+      if (exclusive) workerExclusive.add(resolved)
+    }
+    try {
+      const real = fs.realpathSync(trimmed)
+      if (real.length >= 8) {
+        all.add(real)
+        if (exclusive) workerExclusive.add(real)
+      }
+    } catch {
+      // File may not exist yet (e.g. stopped before writing report)
+    }
+  }
+
+  addPathFingerprint(run.reportDir, false)
+  addPathFingerprint(item.reportPath, false)
+
+  if (typeof item.taskId === 'string') {
+    const cleanTask = item.taskId.trim()
+    if (SAFE_TASK_ID_RE.test(cleanTask)) {
+      all.add(cleanTask)
+      workerExclusive.add(cleanTask)
+    }
+  }
+
+  const itemSessionUuid = extractOrcaSessionUuid(item.launchRef)
+  if (itemSessionUuid && itemSessionUuid !== coordSessionUuid) {
+    all.add(itemSessionUuid)
+    workerExclusive.add(itemSessionUuid)
+  }
+
+  return {
+    all: Array.from(all),
+    workerExclusive: Array.from(workerExclusive),
+    coordSessionUuid,
+    coordSpecPath
+  }
+}
+
+function textContainsToken(haystack: string, token: string): boolean {
+  if (!token) return false
+  if (haystack.includes(token)) return true
+  // Also match JSON-escaped paths (e.g. Windows backslashes inside JSON strings).
+  const jsonEscaped = JSON.stringify(token).slice(1, -1)
+  if (jsonEscaped !== token && haystack.includes(jsonEscaped)) return true
+  if (STRICT_UUID_RE.test(token) && haystack.toLowerCase().includes(token.toLowerCase())) return true
+  return false
+}
+
+function matchesWorkerFingerprints(haystack: string, fp: StrongFingerprints): boolean {
+  if (!haystack || fp.all.length === 0) return false
+  // Coordinator Protection: never touch the coordinator's own native session even when
+  // the coordinator runs the same agent type and mentions `run.reportDir` / `coordinator-spec.md`.
+  if (fp.coordSessionUuid && textContainsToken(haystack, fp.coordSessionUuid)) {
+    return false
+  }
+  const hasExclusiveMatch = fp.workerExclusive.some(tok => textContainsToken(haystack, tok))
+  const looksLikeCoordinatorPrompt =
+    (fp.coordSpecPath ? textContainsToken(haystack, fp.coordSpecPath) : false) ||
+    haystack.includes('coordinator-spec.md')
+  if (looksLikeCoordinatorPrompt && !hasExclusiveMatch) {
+    return false
+  }
+  return fp.all.some(tok => textContainsToken(haystack, tok))
+}
+
+function defaultInvoke(env: NodeJS.ProcessEnv): Execute {
+  return (bin, args, cwd, signal) =>
+    execCli(bin, args, {
+      cwd,
+      timeout: NATIVE_CLI_TIMEOUT_MS,
+      maxBuffer: NATIVE_CLI_MAX_BUFFER,
+      env,
+      ...(signal ? { signal } : {})
+    })
+}
+
+async function querySqliteReadOnlyJson(
+  sqlite3Bin: string,
+  dbPath: string,
+  sql: string,
+  cwd: string,
+  invoke: Execute
+): Promise<Array<Record<string, unknown>> | null> {
+  try {
+    const { stdout } = await invoke(sqlite3Bin, ['-readonly', '-json', dbPath, sql], cwd)
+    const trimmed = stdout.trim()
+    if (!trimmed) return []
+    const parsed = JSON.parse(trimmed) as unknown
+    return Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : []
+  } catch {
+    return null
+  }
+}
+
+async function cleanupDevinNativeSessions(
+  run: Run,
+  fp: StrongFingerprints,
+  now: number,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  invoke: Execute
+): Promise<NativeSessionCleanupOutcome> {
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
+  const dbPath =
+    env.REVIEWDOCK_DEVIN_SESSIONS_DB?.trim() ||
+    path.join(home, '.local', 'share', 'devin', 'cli', 'sessions.db')
+
+  // Never create an empty DB file when sessions.db does not exist.
+  const dbStat = fs.statSync(dbPath, { throwIfNoEntry: false })
+  if (!dbStat?.isFile()) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+
+  const sqlite3Bin = resolveSqlite3Bin(platform, env)
+  const devinBin = resolveDevinBin(platform, env)
+  if (!sqlite3Bin || !devinBin) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+
+  const startedAtMs = typeof run.startedAt === 'number' && Number.isFinite(run.startedAt) && run.startedAt > 0
+    ? run.startedAt
+    : now
+  const minCreatedAtSec = Math.max(0, Math.floor(startedAtMs / 1000) - 10)
+
+  const sessionRows = await querySqliteReadOnlyJson(
+    sqlite3Bin,
+    dbPath,
+    `SELECT id, working_directory, created_at FROM sessions WHERE created_at >= ${minCreatedAtSec} ORDER BY created_at DESC LIMIT 200;`,
+    run.workspacePath,
+    invoke
+  )
+  if (sessionRows === null) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+
+  const matchedIds: string[] = []
+  for (const row of sessionRows) {
+    const rawId = typeof row.id === 'string' ? row.id.trim() : ''
+    const rawDir = typeof row.working_directory === 'string' ? row.working_directory.trim() : ''
+    const createdAt = typeof row.created_at === 'number' ? row.created_at : Number(row.created_at)
+    if (!rawId || !SAFE_DEVIN_SESSION_ID_RE.test(rawId)) continue
+    if (!Number.isFinite(createdAt) || createdAt < minCreatedAtSec) continue
+    if (!sameLocalWorkspacePath(rawDir, run.workspacePath)) continue
+
+    const parts: string[] = []
+    const msgRows = await querySqliteReadOnlyJson(
+      sqlite3Bin,
+      dbPath,
+      `SELECT substr(chat_message, 1, 65536) AS content FROM message_nodes WHERE session_id = '${rawId}' ORDER BY row_id ASC LIMIT 30;`,
+      run.workspacePath,
+      invoke
+    )
+    if (msgRows) {
+      for (const m of msgRows) {
+        if (typeof m.content === 'string' && m.content) parts.push(m.content)
+      }
+    }
+    const promptRows = await querySqliteReadOnlyJson(
+      sqlite3Bin,
+      dbPath,
+      `SELECT substr(content, 1, 65536) AS content FROM prompt_history WHERE session_id = '${rawId}' ORDER BY id ASC LIMIT 30;`,
+      run.workspacePath,
+      invoke
+    )
+    if (promptRows) {
+      for (const p of promptRows) {
+        if (typeof p.content === 'string' && p.content) parts.push(p.content)
+      }
+    }
+
+    const haystack = parts.join('\n')
+    if (matchesWorkerFingerprints(haystack, fp)) {
+      if (!matchedIds.includes(rawId)) matchedIds.push(rawId)
+    }
+  }
+
+  if (matchedIds.length === 0) {
+    return { status: 'notFound', cleanedAt: now }
+  }
+
+  const deletedIds: string[] = []
+  const errors: string[] = []
+  for (const sessionId of matchedIds) {
+    try {
+      await invoke(devinBin, ['rm', '--force', sessionId], run.workspacePath)
+      deletedIds.push(sessionId)
+    } catch (err) {
+      const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim()
+      if (/not\s+found|no\s+such\s+session|does\s+not\s+exist/i.test(msg)) {
+        deletedIds.push(sessionId)
+      } else {
+        errors.push(`${sessionId}: ${msg.slice(0, 200)}`)
+      }
+    }
+  }
+
+  if (errors.length === 0) {
+    return { status: 'deleted', cleanedAt: now, sessionIds: deletedIds }
+  }
+  return {
+    status: 'failed',
+    cleanedAt: now,
+    ...(deletedIds.length > 0 ? { sessionIds: deletedIds } : {}),
+    error: errors.join('; ').slice(0, 400)
+  }
+}
+
+function listUtcDateSegments(startMs: number, endMs: number): Array<{ yyyy: string; mm: string; dd: string }> {
+  const safeEnd = Math.max(startMs, endMs)
+  const clampedStart = Math.max(startMs, safeEnd - MAX_CODEX_DAY_SPAN * 86_400_000)
+  const seen = new Set<string>()
+  const days: Array<{ yyyy: string; mm: string; dd: string }> = []
+
+  const addDay = (ms: number) => {
+    const d = new Date(ms)
+    if (Number.isNaN(d.getTime())) return
+    const yyyy = String(d.getUTCFullYear()).padStart(4, '0')
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0')
+    const dd = String(d.getUTCDate()).padStart(2, '0')
+    const key = `${yyyy}/${mm}/${dd}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      days.push({ yyyy, mm, dd })
+    }
+  }
+
+  addDay(startMs)
+  const startDayUtc = Date.UTC(
+    new Date(clampedStart).getUTCFullYear(),
+    new Date(clampedStart).getUTCMonth(),
+    new Date(clampedStart).getUTCDate()
+  )
+  const endDayUtc = Date.UTC(
+    new Date(safeEnd).getUTCFullYear(),
+    new Date(safeEnd).getUTCMonth(),
+    new Date(safeEnd).getUTCDate()
+  )
+  for (let ts = startDayUtc; ts <= endDayUtc; ts += 86_400_000) {
+    addDay(ts)
+  }
+  return days
+}
+
+function parseCodexSessionMetaLine(firstLine: string): { sessionId: string; timestampMs?: number } | null {
+  try {
+    const obj = JSON.parse(firstLine) as {
+      type?: unknown
+      timestamp?: unknown
+      session_id?: unknown
+      payload?: {
+        session_id?: unknown
+        id?: unknown
+        timestamp?: unknown
+      }
+    }
+    if (!obj || typeof obj !== 'object') return null
+    if (obj.type !== 'session_meta') return null
+    const rawId = [obj.payload?.session_id, obj.payload?.id, obj.session_id].find(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0
+    )
+    if (!rawId) return null
+    const cleanId = rawId.trim().toLowerCase()
+    if (!STRICT_UUID_RE.test(cleanId)) return null
+
+    let timestampMs: number | undefined
+    const rawTs = obj.payload?.timestamp ?? obj.timestamp
+    if (typeof rawTs === 'string' && rawTs.trim()) {
+      const parsed = Date.parse(rawTs.trim())
+      if (Number.isFinite(parsed)) timestampMs = parsed
+    } else if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
+      timestampMs = rawTs < 1e12 ? rawTs * 1000 : rawTs
+    }
+    return { sessionId: cleanId, ...(timestampMs !== undefined ? { timestampMs } : {}) }
+  } catch {
+    return null
+  }
+}
+
+async function archiveCodexNativeSessions(
+  run: Run,
+  fp: StrongFingerprints,
+  now: number,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  invoke: Execute
+): Promise<NativeSessionCleanupOutcome> {
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
+  const codexHome = env.CODEX_HOME?.trim() || path.join(home, '.codex')
+  const sessionsRoot = path.join(codexHome, 'sessions')
+  const rootStat = fs.statSync(sessionsRoot, { throwIfNoEntry: false })
+  if (!rootStat?.isDirectory()) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+
+  const codexBin = resolveCodexBin(platform, env)
+  if (!codexBin) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+
+  const startedAtMs = typeof run.startedAt === 'number' && Number.isFinite(run.startedAt) && run.startedAt > 0
+    ? run.startedAt
+    : now
+  const minMs = startedAtMs - 60_000
+  const maxMs = Math.max(now, startedAtMs) + 60_000
+  const utcDays = listUtcDateSegments(minMs, maxMs)
+
+  const candidates: Array<{ filePath: string; mtimeMs: number }> = []
+  for (const day of utcDays) {
+    const dayDir = path.join(sessionsRoot, day.yyyy, day.mm, day.dd)
+    let names: string[]
+    try {
+      names = fs.readdirSync(dayDir)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      if (!name.endsWith('.jsonl')) continue
+      const fullPath = path.join(dayDir, name)
+      const st = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+      if (!st?.isFile() || st.size === 0) continue
+      candidates.push({ filePath: fullPath, mtimeMs: Math.floor(st.mtimeMs) })
+    }
+  }
+
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || b.filePath.localeCompare(a.filePath))
+  const bounded = candidates.slice(0, MAX_CODEX_SCAN_FILES)
+
+  const matchedIds: string[] = []
+  for (const entry of bounded) {
+    const prefix = readTextPrefix(entry.filePath, MAX_CODEX_ROLLOUT_BYTES)
+    if (!prefix) continue
+    const nl = prefix.indexOf('\n')
+    const firstLine = (nl >= 0 ? prefix.slice(0, nl) : prefix).trim()
+    if (!firstLine) continue
+    const meta = parseCodexSessionMetaLine(firstLine)
+    if (!meta) continue
+    if (meta.timestampMs !== undefined && meta.timestampMs < minMs) continue
+    if (matchesWorkerFingerprints(prefix, fp)) {
+      if (!matchedIds.includes(meta.sessionId)) matchedIds.push(meta.sessionId)
+    }
+  }
+
+  if (matchedIds.length === 0) {
+    return { status: 'notFound', cleanedAt: now }
+  }
+
+  // Safety invariant: NEVER invoke `codex delete`. Always use official recoverable `codex archive <uuid>`.
+  const archivedIds: string[] = []
+  const errors: string[] = []
+  for (const sessionId of matchedIds) {
+    try {
+      await invoke(codexBin, ['archive', sessionId], run.workspacePath)
+      archivedIds.push(sessionId)
+    } catch (err) {
+      const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim()
+      if (/already\s+archived/i.test(msg)) {
+        archivedIds.push(sessionId)
+      } else {
+        errors.push(`${sessionId}: ${msg.slice(0, 200)}`)
+      }
+    }
+  }
+
+  if (errors.length === 0) {
+    return { status: 'archived', cleanedAt: now, sessionIds: archivedIds }
+  }
+  return {
+    status: 'failed',
+    cleanedAt: now,
+    ...(archivedIds.length > 0 ? { sessionIds: archivedIds } : {}),
+    error: errors.join('; ').slice(0, 400)
+  }
+}
+
+export async function cleanupNativeClientSessionForItem(
+  run: Run,
+  item: AgentResult,
+  options?: NativeSessionCleanupOptions
+): Promise<NativeSessionCleanupOutcome> {
+  const now = options?.now ?? Date.now()
+  const env = options?.env ?? process.env
+  const platform = options?.platform ?? process.platform
+
+  if (!isItemEligibleForNativeSessionCleanup(run, item, { pendingSelfFix: options?.pendingSelfFix })) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+
+  const fp = collectStrongFingerprints(run, item)
+  if (fp.all.length === 0) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+
+  const invoke = options?.execute ?? defaultInvoke(env)
+  try {
+    if (item.agent === 'devin') {
+      return await cleanupDevinNativeSessions(run, fp, now, env, platform, invoke)
+    }
+    if (item.agent === 'codex') {
+      return await archiveCodexNativeSessions(run, fp, now, env, platform, invoke)
+    }
+    return { status: 'skipped', cleanedAt: now }
+  } catch (err) {
+    return {
+      status: 'failed',
+      cleanedAt: now,
+      error: String((err as Error)?.message || err).slice(0, 300)
+    }
+  }
+}

@@ -510,6 +510,7 @@ export function synthesizeExternalRun(
     const stateDispatch = dispatchesByAgent.get(agent)
     if (stateDispatch) {
       if (stateDispatch.dispatchId) item.dispatchId = stateDispatch.dispatchId
+      if (stateDispatch.taskId) item.taskId = stateDispatch.taskId
       if (stateDispatch.handle) item.launchRef = stateDispatch.handle
       if (stateDispatch.workerMode) {
         item.workerMode = stateDispatch.workerMode
@@ -529,6 +530,7 @@ export function synthesizeExternalRun(
       if (parsedOut) {
         if (parsedOut.runId && !orchestrationRunId) orchestrationRunId = parsedOut.runId
         if (!item.dispatchId && parsedOut.dispatchId) item.dispatchId = parsedOut.dispatchId
+        if (!item.taskId && parsedOut.taskId) item.taskId = parsedOut.taskId
         if (!item.launchRef && parsedOut.handle) item.launchRef = parsedOut.handle
         if (!item.workerMode && parsedOut.workerMode) {
           item.workerMode = parsedOut.workerMode
@@ -549,6 +551,10 @@ export function synthesizeExternalRun(
       if (closure.sessionCloseDeferredAt !== undefined) item.sessionCloseDeferredAt = closure.sessionCloseDeferredAt
       if (closure.sessionCloseLastAttemptAt !== undefined) item.sessionCloseLastAttemptAt = closure.sessionCloseLastAttemptAt
       if (closure.sessionCloseAttempts !== undefined) item.sessionCloseAttempts = closure.sessionCloseAttempts
+      if (closure.nativeSessionCleanStatus) item.nativeSessionCleanStatus = closure.nativeSessionCleanStatus
+      if (closure.nativeSessionCleanedAt !== undefined) item.nativeSessionCleanedAt = closure.nativeSessionCleanedAt
+      if (Array.isArray(closure.nativeSessionIds)) item.nativeSessionIds = [...closure.nativeSessionIds]
+      if (closure.nativeSessionCleanError) item.nativeSessionCleanError = closure.nativeSessionCleanError
     }
     return item
   })
@@ -565,7 +571,28 @@ export function synthesizeExternalRun(
   )
 
   const stopInfo = readStopRequested(dir)
-  if (stopInfo) maxContentTs = Math.max(maxContentTs, stopInfo.requestedAt)
+  if (stopInfo) {
+    maxContentTs = Math.max(maxContentTs, stopInfo.requestedAt)
+    if (stopInfo.reason !== 'convergence_halted') {
+      const abortedSet = new Set<AgentId>(stopInfo.abortedAgents ?? [])
+      const coordHalted = Boolean(
+        coordState &&
+        (coordState.phase === 'halted' || coordState.phase === 'stopped' || coordState.decision === 'halted')
+      )
+      const activeCoordDispatchAgents = new Set<AgentId>(
+        (coordState?.dispatches ?? [])
+          .filter(d => d.status === 'dispatched')
+          .map(d => d.agent)
+      )
+      for (const item of launched) {
+        if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
+        if (abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))) {
+          item.status = 'cancelled'
+          item.completedAt = item.completedAt ?? stopInfo.requestedAt
+        }
+      }
+    }
+  }
   const readyCount = launched.filter(x => x.stage === 'reportReady').length
   const terminalCount = launched.filter(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled').length
   const completedAt = terminalCount === launched.length

@@ -104,7 +104,7 @@ export function evaluateGate(run: Pick<
   if (run.stalledAt && !reportsComplete) {
     return make('INCOMPLETE', 'stalled', false, round)
   }
-  if (activeCount > 0 || run.dispatchSettled === false) {
+  if (activeCount > 0 || (run.dispatchSettled === false && !userStopped)) {
     return make('IN_PROGRESS', userStopped ? 'stopped' : 'active', false, round)
   }
   if (isFixing) {

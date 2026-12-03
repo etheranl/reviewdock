@@ -709,6 +709,7 @@ function firstBalancedJsonObject(text: string): string | null {
 export function parseOrchestrationDispatchOut(raw: string): {
   ok?: boolean
   dispatchId?: string
+  taskId?: string
   runId?: string
   handle?: string
   workerMode?: 'structured' | 'terminal'
@@ -728,6 +729,7 @@ export function parseOrchestrationDispatchOut(raw: string): {
 
   type DispatchPayloadScope = {
     dispatchId?: unknown
+    taskId?: unknown
     runId?: unknown
     terminal?: unknown
     handle?: unknown
@@ -735,9 +737,11 @@ export function parseOrchestrationDispatchOut(raw: string): {
     orcaSessionId?: unknown
     assigneeOrcaSessionId?: unknown
     mode?: unknown
-    dispatch?: { id?: unknown; runId?: unknown; assigneeHandle?: unknown }
+    task?: { id?: unknown }
+    dispatch?: { id?: unknown; runId?: unknown; taskId?: unknown; assigneeHandle?: unknown }
     worker?: {
       dispatchId?: unknown
+      taskId?: unknown
       agentTerminalHandle?: unknown
       startOptions?: { mode?: { mode?: unknown } }
     }
@@ -782,6 +786,7 @@ export function parseOrchestrationDispatchOut(raw: string): {
   }
 
   let dispatchId: string | undefined
+  let taskId: string | undefined
   let runId: string | undefined
   let handle: string | undefined
   let sessionIdFallback: string | undefined
@@ -790,6 +795,9 @@ export function parseOrchestrationDispatchOut(raw: string): {
   for (const scope of scopes) {
     if (!dispatchId) {
       dispatchId = pickNonEmpty(scope.dispatchId, scope.dispatch?.id, scope.worker?.dispatchId)
+    }
+    if (!taskId) {
+      taskId = pickNonEmpty(scope.taskId, scope.task?.id, scope.dispatch?.taskId, scope.worker?.taskId)
     }
     if (!runId) {
       runId = pickNonEmpty(scope.runId, scope.dispatch?.runId)
@@ -852,6 +860,7 @@ export function parseOrchestrationDispatchOut(raw: string): {
   return {
     ok: parsed.ok,
     ...(dispatchId ? { dispatchId } : {}),
+    ...(taskId ? { taskId } : {}),
     ...(runId ? { runId } : {}),
     ...(handle ? { handle } : {}),
     ...(workerMode ? { workerMode } : {}),

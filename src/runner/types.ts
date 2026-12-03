@@ -8,6 +8,7 @@ import type {
   CrReviewLaunchResult,
   CrScopePreview,
   FixDecisionStatus,
+  NativeSessionCleanStatus,
   ReviewerSelection,
   ReviewScopeMode,
   SessionCloseStatus,
@@ -133,6 +134,10 @@ export type ExternalRunSidecarState = {
     sessionCloseDeferredAt?: number
     sessionCloseLastAttemptAt?: number
     sessionCloseAttempts?: number
+    nativeSessionCleanStatus?: NativeSessionCleanStatus
+    nativeSessionCleanedAt?: number
+    nativeSessionIds?: string[]
+    nativeSessionCleanError?: string
   }>>
 }
 

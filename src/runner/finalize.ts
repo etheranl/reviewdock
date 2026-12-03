@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { DEFAULT_AGENT_ORDER } from '../config'
 import { tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
   CrFixHandoffState,
   CrStopReviewResult,
   LiveAgentState,
+  NativeSessionCleanStatus,
   SessionCloseStatus,
   StopCoordinatorDelivery,
   SupportedUiLocale
@@ -14,9 +16,16 @@ import type {
 import { reviewDocStrings } from '../review-i18n'
 import { itemNeedsSelfFix, summarize } from './gate'
 import {
+  cleanupNativeClientSessionForItem,
+  extractOrcaSessionUuid,
+  isItemEligibleForNativeSessionCleanup,
+  type NativeSessionCleanupOutcome
+} from './native-session-cleanup'
+import {
   assertReportDirInsideRoot,
   execute,
   FINALIZE_LOCK_TTL_MS,
+  readJson,
   readStopRequested,
   REPORT_LANGUAGE_NAMES,
   resolveOrcaCliBin,
@@ -27,6 +36,7 @@ import { isReportActivelyBeingWritten, recomputeRunDedupedFindings } from './rep
 import {
   reconcileExternalRunState,
   reconcileRunStatus,
+  refreshDispatchEvidenceFromDisk,
   resolveOrchestrationTarget
 } from './reconcile'
 import { mutateRunMeta } from './run-store'
@@ -68,6 +78,231 @@ function buildStopFixPrompt(fix: CrFixHandoffState, run: Run, uiLocale: Supporte
   ].join('\n\n')
 }
 
+type CloseOutcome = { status: SessionCloseStatus | 'pending'; error?: string }
+
+type ListedOrchestrationWorker = {
+  dispatchId?: string
+  id?: string
+  taskId?: string
+  state?: string
+  liveness?: string
+  agent?: string
+  terminal?: string
+  handle?: string
+  assigneeHandle?: string
+  orcaSessionId?: string
+  terminalState?: string
+}
+
+const SAFE_ORCA_ID_RE = /^[a-zA-Z0-9._:-]+$/
+const MAX_WORKER_LIST_PAGES = 5
+
+function normalizeDispatchId(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const clean = raw.trim().replace(/^dispatch:/, '')
+  if (!clean || !SAFE_ORCA_ID_RE.test(clean)) return null
+  return clean
+}
+
+function inferAgentIdFromWorkerField(raw: string | undefined): AgentId | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined
+  const lower = raw.trim().toLowerCase()
+  const base = lower.split('/')[0]?.trim() || lower
+  if (DEFAULT_AGENT_ORDER.includes(base as AgentId)) return base as AgentId
+  for (const id of DEFAULT_AGENT_ORDER) {
+    if (lower === id || lower.startsWith(`${id}/`) || lower.startsWith(`${id}:`)) return id
+  }
+  return undefined
+}
+
+function isCoordinatorSelfWorker(worker: ListedOrchestrationWorker, run: Run): boolean {
+  const coordHandle = run.coordinator?.handle?.trim()
+  if (!coordHandle) return false
+  const coordUuid = extractOrcaSessionUuid(coordHandle)
+  const candidates = [worker.terminal, worker.handle, worker.assigneeHandle, worker.orcaSessionId]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map(v => v.trim())
+  for (const cand of candidates) {
+    if (cand === coordHandle) return true
+    if (coordHandle === `orca_session_id:${cand}` || `orca_session_id:${coordHandle}` === cand) return true
+    if (coordUuid) {
+      const candUuid = extractOrcaSessionUuid(cand)
+      if (candUuid && candUuid === coordUuid) return true
+    }
+  }
+  return false
+}
+
+async function runWorkerReleaseOnce(
+  cli: string,
+  cleanDispatch: string,
+  cwd: string,
+  invoke: Execute
+): Promise<CloseOutcome> {
+  try {
+    const { stdout, stderr } = await invoke(
+      cli,
+      ['orchestration', 'worker-release', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
+      cwd
+    )
+    return classifyWorkerReleaseText((stdout || stderr || '').trim())
+  } catch (err) {
+    const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+    if (/already_released|already closed|not found/i.test(msg)) return { status: 'alreadyClosed' }
+    if (isWorkerNotYetSettledMessage(msg)) return { status: 'pending', error: msg }
+    return { status: 'failed', error: msg }
+  }
+}
+
+async function runWorkerStopOnce(
+  cli: string,
+  cleanDispatch: string,
+  cwd: string,
+  invoke: Execute
+): Promise<{ stopped: boolean; error?: string }> {
+  try {
+    const { stdout, stderr } = await invoke(
+      cli,
+      ['orchestration', 'worker-stop', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
+      cwd
+    )
+    const text = (stdout || stderr || '').trim()
+    let ok = true
+    let errMsg = ''
+    try {
+      const parsed = JSON.parse(text) as { ok?: boolean; error?: string | { code?: string; message?: string } }
+      if (parsed && typeof parsed.ok === 'boolean') {
+        ok = parsed.ok
+        if (!ok) {
+          errMsg = typeof parsed.error === 'string'
+            ? parsed.error
+            : `${parsed.error?.code || ''} ${parsed.error?.message || ''}`.trim()
+        }
+      }
+    } catch {
+      // Non-JSON exit 0 counts as stopped
+    }
+    if (!ok && /already_stopped|already_released|already\s+exited|not_found|not\s+found/i.test(errMsg)) {
+      return { stopped: true }
+    }
+    return ok ? { stopped: true } : { stopped: false, error: errMsg.slice(0, 300) }
+  } catch (err) {
+    const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
+    if (/already_stopped|already_released|already\s+exited|not_found|not\s+found/i.test(msg)) {
+      return { stopped: true }
+    }
+    return { stopped: false, error: msg }
+  }
+}
+
+async function listRunOrchestrationWorkers(
+  cli: string,
+  orchestrationRunId: string,
+  cwd: string,
+  invoke: Execute
+): Promise<ListedOrchestrationWorker[]> {
+  const all: ListedOrchestrationWorker[] = []
+  const seenCursors = new Set<string>()
+  let cursor: string | undefined
+  for (let page = 0; page < MAX_WORKER_LIST_PAGES; page++) {
+    const args = ['orchestration', 'worker-list', '--environment', 'local', '--run', orchestrationRunId, '--json']
+    if (cursor) args.push('--cursor', cursor)
+    let stdout = ''
+    let stderr = ''
+    try {
+      ;({ stdout, stderr } = await invoke(cli, args, cwd))
+    } catch {
+      break
+    }
+    let parsed: {
+      ok?: boolean
+      workers?: ListedOrchestrationWorker[]
+      nextCursor?: string
+      result?: {
+        workers?: ListedOrchestrationWorker[]
+        items?: ListedOrchestrationWorker[]
+        nextCursor?: string
+      }
+    } | null = null
+    try {
+      parsed = JSON.parse((stdout || stderr || '').trim())
+    } catch {
+      break
+    }
+    if (!parsed || parsed.ok === false) break
+    const rows = Array.isArray(parsed.result?.workers)
+      ? parsed.result.workers
+      : Array.isArray(parsed.result?.items)
+        ? parsed.result.items
+        : Array.isArray(parsed.workers)
+          ? parsed.workers
+          : []
+    for (const row of rows) {
+      if (row && typeof row === 'object') all.push(row)
+    }
+    const nextCursor = typeof parsed.result?.nextCursor === 'string'
+      ? parsed.result.nextCursor.trim()
+      : (typeof parsed.nextCursor === 'string' ? parsed.nextCursor.trim() : '')
+    if (!nextCursor || seenCursors.has(nextCursor)) break
+    seenCursors.add(nextCursor)
+    cursor = nextCursor
+  }
+  return all
+}
+
+function applyCloseOutcomeToEntry(
+  entry: {
+    sessionCloseStatus?: SessionCloseStatus
+    sessionClosedAt?: number
+    sessionCloseError?: string
+    sessionCloseDeferredAt?: number
+    sessionCloseLastAttemptAt?: number
+    sessionCloseAttempts?: number
+  },
+  res: CloseOutcome,
+  now: number
+): boolean {
+  if (res.status === 'pending') {
+    entry.sessionCloseDeferredAt = entry.sessionCloseDeferredAt ?? now
+    entry.sessionCloseLastAttemptAt = now
+    entry.sessionCloseAttempts = (entry.sessionCloseAttempts ?? 0) + 1
+    if (res.error) entry.sessionCloseError = res.error
+    return false
+  }
+  entry.sessionCloseStatus = res.status
+  entry.sessionClosedAt = now
+  if (res.status === 'closed' || res.status === 'alreadyClosed') {
+    delete entry.sessionCloseError
+    delete entry.sessionCloseDeferredAt
+    delete entry.sessionCloseLastAttemptAt
+    delete entry.sessionCloseAttempts
+    return true
+  }
+  if (res.error) entry.sessionCloseError = res.error
+  return false
+}
+
+function applyNativeCleanOutcomeToEntry(
+  entry: {
+    nativeSessionCleanStatus?: NativeSessionCleanStatus
+    nativeSessionCleanedAt?: number
+    nativeSessionIds?: string[]
+    nativeSessionCleanError?: string
+  },
+  outcome: NativeSessionCleanupOutcome
+): void {
+  entry.nativeSessionCleanStatus = outcome.status
+  entry.nativeSessionCleanedAt = outcome.cleanedAt
+  if (Array.isArray(outcome.sessionIds) && outcome.sessionIds.length > 0) {
+    entry.nativeSessionIds = [...outcome.sessionIds]
+  }
+  if (outcome.error) {
+    entry.nativeSessionCleanError = outcome.error
+  } else {
+    delete entry.nativeSessionCleanError
+  }
+}
+
 export async function stopActiveReview(options: {
   run: Run
   uiLocale?: SupportedUiLocale
@@ -79,6 +314,43 @@ export async function stopActiveReview(options: {
   const reportDir = assertReportDirInsideRoot(targetRun.reportDir)
   const requestedAt = Date.now()
   const cli = resolveOrcaCliBin()
+  const metaPath = path.join(reportDir, 'run-meta.json')
+  const isManagedRun = fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile() && !targetRun.clientRequestId.startsWith('external-')
+
+  // 1. Refresh latest dispatch evidence from disk (`coordinator-state.json`, `orchestration-run.json`,
+  //    `dispatch-*.out`, and missing dispatch metadata in `run-meta.json`) before stopping so freshly
+  //    spawned workers' dispatchIds / orchestrationRunId are never missed when Stop is clicked early.
+  const refreshedDisk = refreshDispatchEvidenceFromDisk(targetRun, reportDir)
+  let orchestrationRunId = targetRun.coordinator?.orchestrationRunId || refreshedDisk.orchestrationRunId
+  if (isManagedRun) {
+    try {
+      const diskMeta = readJson(metaPath) as Run
+      if (diskMeta && diskMeta.runId === targetRun.runId) {
+        if (!orchestrationRunId && diskMeta.coordinator?.orchestrationRunId) {
+          orchestrationRunId = diskMeta.coordinator.orchestrationRunId
+        }
+        if (targetRun.coordinator && !targetRun.coordinator.orchestrationRunId && diskMeta.coordinator?.orchestrationRunId) {
+          targetRun.coordinator.orchestrationRunId = diskMeta.coordinator.orchestrationRunId
+        }
+        if (targetRun.coordinator && !targetRun.coordinator.handle && diskMeta.coordinator?.handle) {
+          targetRun.coordinator.handle = diskMeta.coordinator.handle
+        }
+        for (const item of targetRun.launched) {
+          const dItem = diskMeta.launched?.find(x => x.agent === item.agent)
+          if (!dItem) continue
+          if (!item.dispatchId && dItem.dispatchId) item.dispatchId = dItem.dispatchId
+          if (!item.taskId && dItem.taskId) item.taskId = dItem.taskId
+          if (!item.launchRef && dItem.launchRef) item.launchRef = dItem.launchRef
+          if (!item.workerMode && dItem.workerMode) {
+            item.workerMode = dItem.workerMode
+            item.launchSurface = dItem.launchSurface ?? (dItem.workerMode === 'structured' ? 'chat' : 'terminal')
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable run-meta.json snapshot
+    }
+  }
 
   const activeItems = targetRun.launched.filter(
     item => item.status === 'pending' || item.status === 'unknown' || (item.status === 'accepted' && item.stage !== 'reportReady')
@@ -94,40 +366,54 @@ export async function stopActiveReview(options: {
   const failed: { agent: AgentId; reason: string }[] = []
   const deferredToCoordinator: AgentId[] = []
   const deferredFixersToCoordinator: AgentId[] = []
+  const dispatchCleanupState = new Map<string, { stopped: boolean; release?: CloseOutcome }>()
+  const itemReleaseOutcomes = new Map<AgentId, CloseOutcome>()
+  const fixStepReleaseOutcomes = new Map<AgentId, CloseOutcome>()
   const resolvedCoordinatorTarget =
     targetRun.dispatchMode === 'orchestrated' && targetRun.coordinator?.handle
       ? resolveOrchestrationTarget({ launchRef: targetRun.coordinator.handle })
       : null
 
+  const stopAndReleaseDispatch = async (
+    cleanDispatch: string,
+    opts?: { skipStopIfAlreadyExited?: boolean }
+  ): Promise<{ stopped: boolean; release?: CloseOutcome }> => {
+    const existing = dispatchCleanupState.get(cleanDispatch)
+    if (existing?.stopped && (existing.release?.status === 'closed' || existing.release?.status === 'alreadyClosed')) {
+      return existing
+    }
+    let stopped = existing?.stopped ?? false
+    if (!stopped && !opts?.skipStopIfAlreadyExited) {
+      const stopRes = await runWorkerStopOnce(cli, cleanDispatch, targetRun.workspacePath, invoke)
+      stopped = stopRes.stopped
+    } else if (opts?.skipStopIfAlreadyExited) {
+      stopped = true
+    }
+    if (!stopped) {
+      dispatchCleanupState.set(cleanDispatch, { stopped: false })
+      return { stopped: false }
+    }
+    const release = await runWorkerReleaseOnce(cli, cleanDispatch, targetRun.workspacePath, invoke)
+    const state = { stopped: true, release }
+    dispatchCleanupState.set(cleanDispatch, state)
+    return state
+  }
+
   await Promise.all(
     activeItems.map(async (item) => {
-      // 共用聊天中已派发的子评审直接 worker-stop；尚未回传 dispatchId 的归入主控停止通知队列（M9）。
+      // 共用聊天中已派发的子评审直接 worker-stop + worker-release；尚未回传 dispatchId 的归入主控停止通知队列（M9）。
       if (sharedChat && !item.dispatchId) {
         if (resolvedCoordinatorTarget) deferredToCoordinator.push(item.agent)
         return
       }
       if (awaitingDispatch && !item.dispatchId) return
-      if (typeof item.dispatchId === 'string' && item.dispatchId.trim()) {
-        const cleanDispatch = item.dispatchId.trim().replace(/^dispatch:/, '')
-        if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
-          try {
-            const { stdout, stderr } = await invoke(
-              cli,
-              ['orchestration', 'worker-stop', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
-              targetRun.workspacePath
-            )
-            let ok = true
-            try {
-              const parsed = JSON.parse(stdout || stderr) as { ok?: boolean }
-              if (parsed && typeof parsed.ok === 'boolean') ok = parsed.ok
-            } catch { /* non-JSON exit 0 */ }
-            if (ok) {
-              aborted.push(item.agent)
-              return
-            }
-          } catch {
-            // Fall through to orchestration send / terminal send fallback.
-          }
+      const cleanDispatch = normalizeDispatchId(item.dispatchId)
+      if (cleanDispatch) {
+        const res = await stopAndReleaseDispatch(cleanDispatch)
+        if (res.stopped) {
+          if (!aborted.includes(item.agent)) aborted.push(item.agent)
+          if (res.release) itemReleaseOutcomes.set(item.agent, res.release)
+          return
         }
       }
 
@@ -243,30 +529,18 @@ export async function stopActiveReview(options: {
         continue
       }
       let stoppedViaWorkerStop = false
-      if (targetRun.dispatchMode === 'orchestrated' && typeof effDispatchId === 'string' && effDispatchId.trim()) {
-        const cleanDispatch = effDispatchId.trim().replace(/^dispatch:/, '')
-        if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
-          if (aborted.includes(step.agent)) {
+      const cleanDispatch = targetRun.dispatchMode === 'orchestrated' ? normalizeDispatchId(effDispatchId) : null
+      if (cleanDispatch) {
+        if (aborted.includes(step.agent) && dispatchCleanupState.get(cleanDispatch)?.stopped) {
+          stoppedViaWorkerStop = true
+          const existingRelease = dispatchCleanupState.get(cleanDispatch)?.release
+          if (existingRelease) fixStepReleaseOutcomes.set(step.agent, existingRelease)
+        } else {
+          const res = await stopAndReleaseDispatch(cleanDispatch)
+          if (res.stopped) {
+            if (!aborted.includes(step.agent)) aborted.push(step.agent)
+            if (res.release) fixStepReleaseOutcomes.set(step.agent, res.release)
             stoppedViaWorkerStop = true
-          } else {
-            try {
-              const { stdout, stderr } = await invoke(
-                cli,
-                ['orchestration', 'worker-stop', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
-                targetRun.workspacePath
-              )
-              let stoppedOk = true
-              try {
-                const parsed = JSON.parse(stdout || stderr) as { ok?: boolean }
-                if (parsed && typeof parsed.ok === 'boolean') stoppedOk = parsed.ok
-              } catch { /* exit 0 */ }
-              if (stoppedOk) {
-                aborted.push(step.agent)
-                stoppedViaWorkerStop = true
-              }
-            } catch {
-              // Fall through to orchestration send / terminal send fallback.
-            }
           }
         }
       }
@@ -338,6 +612,54 @@ export async function stopActiveReview(options: {
         if (!notified.includes(step.agent)) notified.push(step.agent)
       } else if (!failed.some(f => f.agent === step.agent)) {
         failed.push({ agent: step.agent, reason: lastReason || 'Failed to deliver stop directive to fixer' })
+      }
+    }
+  }
+
+  // 3. Run-level sweep via `orca orchestration worker-list --run <orchestrationRunId>` to catch
+  //    straggler sub-workers whose `dispatch-<agent>.out` was not yet reconciled into run-meta.json,
+  //    or already-exited workers still sitting in `reclaimable` / `active` state.
+  if (orchestrationRunId && SAFE_ORCA_ID_RE.test(orchestrationRunId)) {
+    const runWorkers = await listRunOrchestrationWorkers(cli, orchestrationRunId, targetRun.workspacePath, invoke)
+    for (const worker of runWorkers) {
+      if (worker.terminalState === 'released') continue
+      if (isCoordinatorSelfWorker(worker, targetRun)) continue
+      const cleanDispatch = normalizeDispatchId(worker.dispatchId || worker.id)
+      if (!cleanDispatch) continue
+
+      const already = dispatchCleanupState.get(cleanDispatch)
+      if (already?.release && (already.release.status === 'closed' || already.release.status === 'alreadyClosed')) {
+        continue
+      }
+      const skipStop = worker.liveness === 'exited'
+      const sweepRes = await stopAndReleaseDispatch(cleanDispatch, { skipStopIfAlreadyExited: skipStop })
+
+      const inferredAgent = inferAgentIdFromWorkerField(worker.agent)
+      const matchedItem =
+        targetRun.launched.find(x => normalizeDispatchId(x.dispatchId) === cleanDispatch) ??
+        (inferredAgent
+          ? targetRun.launched.find(x => x.agent === inferredAgent && !x.dispatchId && !isPrimaryResultSession(targetRun, x))
+          : undefined)
+
+      if (matchedItem && !isPrimaryResultSession(targetRun, matchedItem)) {
+        if (!matchedItem.dispatchId) matchedItem.dispatchId = cleanDispatch
+        if (!matchedItem.taskId && typeof worker.taskId === 'string' && worker.taskId.trim()) {
+          matchedItem.taskId = worker.taskId.trim()
+        }
+        const wHandle = worker.terminal || worker.handle || worker.assigneeHandle
+        if (!matchedItem.launchRef && typeof wHandle === 'string' && wHandle.trim()) {
+          matchedItem.launchRef = wHandle.trim()
+        }
+        if (sweepRes.release) {
+          itemReleaseOutcomes.set(matchedItem.agent, sweepRes.release)
+        }
+        if (sweepRes.stopped && matchedItem.stage !== 'reportReady') {
+          if (!aborted.includes(matchedItem.agent)) aborted.push(matchedItem.agent)
+          const failIdx = failed.findIndex(f => f.agent === matchedItem.agent)
+          if (failIdx >= 0) failed.splice(failIdx, 1)
+          const defIdx = deferredToCoordinator.indexOf(matchedItem.agent)
+          if (defIdx >= 0) deferredToCoordinator.splice(defIdx, 1)
+        }
       }
     }
   }
@@ -478,14 +800,127 @@ export async function stopActiveReview(options: {
   if (coordinatorDelivery) targetRun.stopCoordinatorDelivery = coordinatorDelivery
   if (coordinatorError) targetRun.stopCoordinatorError = coordinatorError
 
-  const metaPath = path.join(reportDir, 'run-meta.json')
   let updatedRun: Run = targetRun
-  if (fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile() && !targetRun.clientRequestId.startsWith('external-')) {
+  if (isManagedRun) {
     const refreshed = reconcileRunStatus(targetRun.clientRequestId)
     if (refreshed) updatedRun = refreshed
   } else {
     updatedRun.revision = Math.max(updatedRun.revision + 1, Math.floor(requestedAt) * 10 + 1)
+    for (const item of updatedRun.launched) {
+      if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
+      if (aborted.includes(item.agent)) {
+        item.status = 'cancelled'
+        item.completedAt = item.completedAt ?? requestedAt
+      }
+    }
     summarize(updatedRun)
+  }
+
+  // Hydrate freshly discovered dispatch/task/handle metadata onto `updatedRun` before native cleanup
+  // so strong fingerprints (`taskId`, Orca session UUID) discovered by disk refresh / worker-list sweep are available.
+  let hydratedNewDispatchMeta = false
+  if (orchestrationRunId && updatedRun.coordinator && !updatedRun.coordinator.orchestrationRunId) {
+    updatedRun.coordinator.orchestrationRunId = orchestrationRunId
+    hydratedNewDispatchMeta = true
+  }
+  for (const srcItem of targetRun.launched) {
+    const dstItem = updatedRun.launched.find(x => x.agent === srcItem.agent)
+    if (!dstItem) continue
+    if (!dstItem.dispatchId && srcItem.dispatchId) {
+      dstItem.dispatchId = srcItem.dispatchId
+      hydratedNewDispatchMeta = true
+    }
+    if (!dstItem.taskId && srcItem.taskId) {
+      dstItem.taskId = srcItem.taskId
+      hydratedNewDispatchMeta = true
+    }
+    if (!dstItem.launchRef && srcItem.launchRef) {
+      dstItem.launchRef = srcItem.launchRef
+      hydratedNewDispatchMeta = true
+    }
+  }
+
+  // 4. Native client session cleanup for stopped Devin / Codex sub-reviewers (Scheme A),
+  //    strictly respecting `autoCloseCompletedSessions !== false` and never touching the coordinator.
+  const nativeCleanOutcomes = new Map<AgentId, NativeSessionCleanupOutcome>()
+  if (updatedRun.autoCloseCompletedSessions !== false) {
+    const cleanupTargets = updatedRun.launched.filter(item => isItemEligibleForNativeSessionCleanup(updatedRun, item))
+    if (cleanupTargets.length > 0) {
+      await Promise.all(
+        cleanupTargets.map(async (item) => {
+          const outcome = await cleanupNativeClientSessionForItem(updatedRun, structuredClone(item), { now: requestedAt })
+          nativeCleanOutcomes.set(item.agent, outcome)
+        })
+      )
+    }
+  }
+
+  // 5. Persist refreshed dispatch metadata, worker-release outcomes, and native cleanup results.
+  const hasStopMetadataToPersist =
+    hydratedNewDispatchMeta ||
+    itemReleaseOutcomes.size > 0 ||
+    fixStepReleaseOutcomes.size > 0 ||
+    nativeCleanOutcomes.size > 0
+
+  const mergeStopOutcomes = (target: Run): void => {
+    let closedAnything = false
+    if (orchestrationRunId && target.coordinator && !target.coordinator.orchestrationRunId) {
+      target.coordinator.orchestrationRunId = orchestrationRunId
+    }
+    for (const srcItem of targetRun.launched) {
+      const dstItem = target.launched.find(x => x.agent === srcItem.agent)
+      if (!dstItem) continue
+      if (!dstItem.dispatchId && srcItem.dispatchId) dstItem.dispatchId = srcItem.dispatchId
+      if (!dstItem.taskId && srcItem.taskId) dstItem.taskId = srcItem.taskId
+      if (!dstItem.launchRef && srcItem.launchRef) dstItem.launchRef = srcItem.launchRef
+    }
+    for (const [agent, outcome] of itemReleaseOutcomes.entries()) {
+      const dstItem = target.launched.find(x => x.agent === agent)
+      if (dstItem && !isPrimaryResultSession(target, dstItem)) {
+        if (applyCloseOutcomeToEntry(dstItem, outcome, requestedAt)) closedAnything = true
+      }
+    }
+    if (Array.isArray(target.fixHandoff?.queue)) {
+      for (const [agent, outcome] of fixStepReleaseOutcomes.entries()) {
+        const dstStep = target.fixHandoff.queue.find(s => s.agent === agent)
+        if (dstStep && !isPrimaryResultSession(target, dstStep)) {
+          if (applyCloseOutcomeToEntry(dstStep, outcome, requestedAt)) closedAnything = true
+        }
+      }
+    }
+    for (const [agent, outcome] of nativeCleanOutcomes.entries()) {
+      const dstItem = target.launched.find(x => x.agent === agent)
+      if (dstItem && dstItem.nativeSessionCleanedAt === undefined) {
+        applyNativeCleanOutcomeToEntry(dstItem, outcome)
+      }
+    }
+    const counts = countClosedSessions(target)
+    target.sessionsClosedCount = counts.closed
+    if (closedAnything && counts.closed > 0) {
+      target.sessionsClosedAt = requestedAt
+    }
+  }
+
+  if (hasStopMetadataToPersist) {
+    if (isManagedRun) {
+      try {
+        updatedRun = mutateRunMeta(reportDir, (disk) => {
+          mergeStopOutcomes(disk)
+          return true
+        })
+      } catch {
+        mergeStopOutcomes(updatedRun)
+        summarize(updatedRun)
+      }
+    } else {
+      mergeStopOutcomes(updatedRun)
+      summarize(updatedRun)
+      try {
+        writeExternalRunSidecar(updatedRun)
+      } catch {
+        // Ignore sidecar write error for synthetic/non-persisted runs
+      }
+    }
   }
 
   return {
@@ -569,59 +1004,38 @@ async function closeManagedSession(
   },
   cwd: string,
   invoke: Execute,
-  opts?: { now?: number; settleGraceMs?: number }
-): Promise<{ status: SessionCloseStatus | 'pending'; error?: string }> {
+  opts?: { now?: number; settleGraceMs?: number; forceImmediateStop?: boolean }
+): Promise<CloseOutcome> {
   const cli = resolveOrcaCliBin()
   const now = opts?.now ?? Date.now()
   const settleGraceMs = opts?.settleGraceMs ?? DEFAULT_WORKER_RELEASE_SETTLE_GRACE_MS
+  const forceImmediateStop = Boolean(opts?.forceImmediateStop)
   const ref = typeof entry.launchRef === 'string' ? entry.launchRef.trim() : ''
   const hasTermRef = /^term_[a-zA-Z0-9._-]+$/.test(ref)
 
-  const runWorkerRelease = async (cleanDispatch: string): Promise<{ status: SessionCloseStatus | 'pending'; error?: string }> => {
-    try {
-      const { stdout, stderr } = await invoke(
-        cli,
-        ['orchestration', 'worker-release', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
-        cwd
-      )
-      return classifyWorkerReleaseText((stdout || stderr || '').trim())
-    } catch (err) {
-      const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).slice(0, 300)
-      if (/already_released|already closed|not found/i.test(msg)) return { status: 'alreadyClosed' }
-      if (isWorkerNotYetSettledMessage(msg)) return { status: 'pending', error: msg }
-      return { status: 'failed', error: msg }
-    }
-  }
-
   if (typeof entry.dispatchId === 'string' && entry.dispatchId.trim()) {
-    const cleanDispatch = entry.dispatchId.trim().replace(/^dispatch:/, '')
-    if (/^[a-zA-Z0-9._:-]+$/.test(cleanDispatch)) {
-      const first = await runWorkerRelease(cleanDispatch)
+    const cleanDispatch = normalizeDispatchId(entry.dispatchId)
+    if (cleanDispatch) {
+      const first = await runWorkerReleaseOnce(cli, cleanDispatch, cwd, invoke)
       if (first.status !== 'pending') return first
 
-      const deferredSince = entry.sessionCloseDeferredAt ?? now
       const nextAttempts = (entry.sessionCloseAttempts ?? 0) + 1
-      if (now - deferredSince < settleGraceMs && nextAttempts < MAX_WORKER_RELEASE_ATTEMPTS) {
-        return first
+      if (!forceImmediateStop) {
+        const deferredSince = entry.sessionCloseDeferredAt ?? now
+        if (now - deferredSince < settleGraceMs && nextAttempts < MAX_WORKER_RELEASE_ATTEMPTS) {
+          return first
+        }
+
+        // L3 + L-3: Defer force worker-stop while the reviewer's report file is still being actively streamed.
+        if (isReportActivelyBeingWritten(entry.reportPath, now, entry)) {
+          return { status: 'pending', error: 'Report file is still actively being written; deferring worker-stop' }
+        }
       }
 
-      // L3 + L-3: Defer force worker-stop while the reviewer's report file is still being actively streamed.
-      if (isReportActivelyBeingWritten(entry.reportPath, now, entry)) {
-        return { status: 'pending', error: 'Report file is still actively being written; deferring worker-stop' }
-      }
-
-      // Grace period elapsed while the completed sub-reviewer remained ready/active:
-      // stop the settled-report worker first, then release it cleanly.
-      try {
-        await invoke(
-          cli,
-          ['orchestration', 'worker-stop', '--environment', 'local', '--dispatch', cleanDispatch, '--json'],
-          cwd
-        )
-      } catch {
-        // Ignore stop errors and still attempt release / terminal fallback.
-      }
-      const second = await runWorkerRelease(cleanDispatch)
+      // Grace period elapsed (or user explicitly stopped the review with forceImmediateStop):
+      // stop the worker first, then release it cleanly without waiting 45s.
+      await runWorkerStopOnce(cli, cleanDispatch, cwd, invoke)
+      const second = await runWorkerReleaseOnce(cli, cleanDispatch, cwd, invoke)
       if (second.status === 'closed' || second.status === 'alreadyClosed') return second
       if (!hasTermRef) {
         if (nextAttempts >= MAX_WORKER_RELEASE_ATTEMPTS) {
@@ -816,12 +1230,15 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
   if (!run || !run.dispatchSettled) return false
   if (needsConvergenceHaltNotice(run)) return true
   const auditSettled = auditRoundSettledForFinalization(run)
-  const hasStopReadyReport = Boolean(run.stopRequestedAt && run.launched.some(x => x.stage === 'reportReady'))
+  const hasStopTerminalItem = Boolean(
+    run.stopRequestedAt &&
+    run.launched.some(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
+  )
   const hasSettledFixStep = Boolean(
-    run.fixHandoff?.queue?.some(s => s.phase === 'fixed' || s.phase === 'skipped' || s.phase === 'halted' || s.phase === 'failed') ||
+    run.fixHandoff?.queue?.some(s => s.phase === 'fixed' || s.phase === 'skipped' || s.phase === 'halted' || s.phase === 'failed' || s.phase === 'stopped') ||
     (run.fixHandoff && !run.fixHandoff.queue?.length && (run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' || run.fixHandoff.phase === 'completed' || run.fixHandoff.phase === 'skipped' || run.fixHandoff.phase === 'halted' || run.fixHandoff.phase === 'failed' || run.fixHandoff.phase === 'stopped'))
   )
-  if (!auditSettled && !hasStopReadyReport && !hasSettledFixStep) return false
+  if (!auditSettled && !hasStopTerminalItem && !hasSettledFixStep) return false
 
   const evidenceTs = latestEvidenceTimestamp(run)
   if (!run.summaryDocPath || (evidenceTs > 0 && evidenceTs > (run.summaryUpdatedAt || 0))) {
@@ -831,19 +1248,23 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
   if (run.autoCloseCompletedSessions !== false) {
     for (const item of run.launched) {
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
+      const pendingSelfFix = isReviewerPendingOrRunningSelfFix(run, item.agent)
       if (
         itemDone &&
-        (auditSettled || (run.stopRequestedAt && item.stage === 'reportReady')) &&
+        (auditSettled || Boolean(run.stopRequestedAt)) &&
         !isPrimaryResultSession(run, item) &&
-        !isReviewerPendingOrRunningSelfFix(run, item.agent) &&
+        !pendingSelfFix &&
         isClosableSessionEntry(item)
       ) {
+        return true
+      }
+      if (isItemEligibleForNativeSessionCleanup(run, item, { pendingSelfFix })) {
         return true
       }
     }
     if (Array.isArray(run.fixHandoff?.queue)) {
       for (const step of run.fixHandoff.queue) {
-        if ((step.phase === 'fixed' || step.phase === 'skipped' || step.phase === 'halted' || step.phase === 'failed') && !isPrimaryResultSession(run, step) && isClosableSessionEntry(step)) {
+        if ((step.phase === 'fixed' || step.phase === 'skipped' || step.phase === 'halted' || step.phase === 'failed' || step.phase === 'stopped') && !isPrimaryResultSession(run, step) && isClosableSessionEntry(step)) {
           return true
         }
       }
@@ -911,15 +1332,20 @@ export async function finalizeRunLifecycle(options: {
       }
     }
 
-    // Step 2: Run async CLI operations (close completed worker sessions + mechanical convergence halt coordinator notice)
-    // WITHOUT holding `.status.lock` and WITHOUT directly writing the stale pre-await `fresh` snapshot back afterwards (M4).
-    type CloseOutcome = { status: SessionCloseStatus | 'pending'; error?: string }
+    // Step 2: Run async CLI operations (close completed worker sessions + native Devin/Codex cleanup
+    // + mechanical convergence halt coordinator notice) WITHOUT holding `.status.lock` and WITHOUT
+    // directly writing the stale pre-await `fresh` snapshot back afterwards (M4).
     const itemCloseOutcomes = new Map<AgentId, CloseOutcome>()
     const fixStepCloseOutcomes = new Map<AgentId, CloseOutcome>()
+    const nativeCleanOutcomes = new Map<AgentId, NativeSessionCleanupOutcome>()
     let haltNotifyOutcome: { notifiedAt?: number; notifyError?: string } | undefined
 
-    const inCooldown = (entry: { sessionCloseLastAttemptAt?: number }) =>
-      Boolean(entry.sessionCloseLastAttemptAt && retryBackoffMs > 0 && now - entry.sessionCloseLastAttemptAt < retryBackoffMs)
+    const forceImmediateStop = Boolean(fresh.stopRequestedAt)
+    const inCooldown = (entry: { sessionCloseLastAttemptAt?: number }) => {
+      if (!entry.sessionCloseLastAttemptAt || retryBackoffMs <= 0) return false
+      if (fresh.stopRequestedAt && entry.sessionCloseLastAttemptAt < fresh.stopRequestedAt) return false
+      return now - entry.sessionCloseLastAttemptAt < retryBackoffMs
+    }
 
     const tasks: Promise<void>[] = []
 
@@ -936,22 +1362,41 @@ export async function finalizeRunLifecycle(options: {
 
     if (fresh.autoCloseCompletedSessions !== false) {
       const auditSettled = auditRoundSettledForFinalization(fresh)
+      const freshSnapshot = structuredClone(fresh)
 
       for (const item of fresh.launched) {
         const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
-        if (
+        const pendingSelfFix = isReviewerPendingOrRunningSelfFix(fresh, item.agent)
+        const shouldCloseSession = Boolean(
           itemDone &&
-          (auditSettled || (fresh.stopRequestedAt && item.stage === 'reportReady')) &&
+          (auditSettled || Boolean(fresh.stopRequestedAt)) &&
           !isPrimaryResultSession(fresh, item) &&
-          !isReviewerPendingOrRunningSelfFix(fresh, item.agent) &&
+          !pendingSelfFix &&
           isClosableSessionEntry(item) &&
           !inCooldown(item)
-        ) {
+        )
+        const shouldCleanNative = isItemEligibleForNativeSessionCleanup(fresh, item, { pendingSelfFix })
+        if (shouldCloseSession || shouldCleanNative) {
           const itemCopy = structuredClone(item)
           tasks.push(
-            closeManagedSession(itemCopy, fresh.workspacePath, invoke, { now, settleGraceMs }).then((res) => {
-              itemCloseOutcomes.set(item.agent, res)
-            })
+            (async () => {
+              let closeRes: CloseOutcome | undefined
+              if (shouldCloseSession) {
+                closeRes = await closeManagedSession(itemCopy, fresh.workspacePath, invoke, {
+                  now,
+                  settleGraceMs,
+                  forceImmediateStop
+                })
+                itemCloseOutcomes.set(item.agent, closeRes)
+              }
+              if (shouldCleanNative && closeRes?.status !== 'pending') {
+                const nativeRes = await cleanupNativeClientSessionForItem(freshSnapshot, itemCopy, {
+                  now,
+                  pendingSelfFix
+                })
+                nativeCleanOutcomes.set(item.agent, nativeRes)
+              }
+            })()
           )
         }
       }
@@ -959,14 +1404,18 @@ export async function finalizeRunLifecycle(options: {
       if (Array.isArray(fresh.fixHandoff?.queue)) {
         for (const step of fresh.fixHandoff.queue) {
           if (
-            (step.phase === 'fixed' || step.phase === 'skipped' || step.phase === 'halted' || step.phase === 'failed') &&
+            (step.phase === 'fixed' || step.phase === 'skipped' || step.phase === 'halted' || step.phase === 'failed' || step.phase === 'stopped') &&
             !isPrimaryResultSession(fresh, step) &&
             isClosableSessionEntry(step) &&
             !inCooldown(step)
           ) {
             const stepCopy = structuredClone(step)
             tasks.push(
-              closeManagedSession(stepCopy, fresh.workspacePath, invoke, { now, settleGraceMs }).then((res) => {
+              closeManagedSession(stepCopy, fresh.workspacePath, invoke, {
+                now,
+                settleGraceMs,
+                forceImmediateStop
+              }).then((res) => {
                 fixStepCloseOutcomes.set(step.agent, res)
               })
             )
@@ -979,40 +1428,13 @@ export async function finalizeRunLifecycle(options: {
       await Promise.all(tasks)
     }
 
-    const hasPostAwaitChanges = itemCloseOutcomes.size > 0 || fixStepCloseOutcomes.size > 0 || Boolean(haltNotifyOutcome)
+    const hasPostAwaitChanges =
+      itemCloseOutcomes.size > 0 ||
+      fixStepCloseOutcomes.size > 0 ||
+      nativeCleanOutcomes.size > 0 ||
+      Boolean(haltNotifyOutcome)
     if (!preAwaitSummaryWritten && !hasPostAwaitChanges) {
       return fresh
-    }
-
-    const applyCloseToEntry = (
-      entry: {
-        sessionCloseStatus?: SessionCloseStatus
-        sessionClosedAt?: number
-        sessionCloseError?: string
-        sessionCloseDeferredAt?: number
-        sessionCloseLastAttemptAt?: number
-        sessionCloseAttempts?: number
-      },
-      res: CloseOutcome
-    ): boolean => {
-      if (res.status === 'pending') {
-        entry.sessionCloseDeferredAt = entry.sessionCloseDeferredAt ?? now
-        entry.sessionCloseLastAttemptAt = now
-        entry.sessionCloseAttempts = (entry.sessionCloseAttempts ?? 0) + 1
-        if (res.error) entry.sessionCloseError = res.error
-        return false
-      }
-      entry.sessionCloseStatus = res.status
-      entry.sessionClosedAt = now
-      if (res.status === 'closed' || res.status === 'alreadyClosed') {
-        delete entry.sessionCloseError
-        delete entry.sessionCloseDeferredAt
-        delete entry.sessionCloseLastAttemptAt
-        delete entry.sessionCloseAttempts
-        return true
-      }
-      if (res.error) entry.sessionCloseError = res.error
-      return false
     }
 
     const mergePostAwaitIntoRun = (target: Run): void => {
@@ -1020,15 +1442,21 @@ export async function finalizeRunLifecycle(options: {
       for (const [agent, outcome] of itemCloseOutcomes.entries()) {
         const targetItem = target.launched.find(x => x.agent === agent)
         if (targetItem) {
-          if (applyCloseToEntry(targetItem, outcome)) closedAnything = true
+          if (applyCloseOutcomeToEntry(targetItem, outcome, now)) closedAnything = true
         }
       }
       if (Array.isArray(target.fixHandoff?.queue)) {
         for (const [agent, outcome] of fixStepCloseOutcomes.entries()) {
           const targetStep = target.fixHandoff.queue.find(s => s.agent === agent)
           if (targetStep) {
-            if (applyCloseToEntry(targetStep, outcome)) closedAnything = true
+            if (applyCloseOutcomeToEntry(targetStep, outcome, now)) closedAnything = true
           }
+        }
+      }
+      for (const [agent, outcome] of nativeCleanOutcomes.entries()) {
+        const targetItem = target.launched.find(x => x.agent === agent)
+        if (targetItem && targetItem.nativeSessionCleanedAt === undefined) {
+          applyNativeCleanOutcomeToEntry(targetItem, outcome)
         }
       }
       if (haltNotifyOutcome && target.convergenceHalted) {

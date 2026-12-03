@@ -136,6 +136,7 @@ export type CrStructuredFinding = {
 }
 
 export type SessionCloseStatus = 'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed'
+export type NativeSessionCleanStatus = 'deleted' | 'archived' | 'notFound' | 'skipped' | 'failed'
 export type CoordinatorStrategy = 'focused-chat' | 'focused-terminal' | 'launched-session'
 export type CrCoordinatorInfo = {
   strategy: CoordinatorStrategy
@@ -154,6 +155,7 @@ export type CrCoordinatorInfo = {
 export type CrCoordinatorDispatchEntry = {
   agent: AgentId
   dispatchId?: string
+  taskId?: string
   handle?: string
   workerMode?: 'structured' | 'terminal'
   orchestrationRunId?: string
@@ -168,7 +170,7 @@ export type CrCoordinatorState = {
   maxRounds: number
   projectDir: string
   previousRunId?: string
-  phase: 'dispatching' | 'collecting' | 'triaging' | 'fixing' | 'verifying' | 'completed' | 'halted' | 'skipped'
+  phase: 'dispatching' | 'collecting' | 'triaging' | 'fixing' | 'verifying' | 'completed' | 'halted' | 'stopped' | 'skipped'
   decision?: FixDecisionStatus
   reason?: string
   expectedReviewers: AgentId[]
@@ -191,6 +193,7 @@ export type CrReviewAgentLaunchResult = {
   workerMode?: 'structured' | 'terminal'
   waitingOnHuman?: boolean
   dispatchId?: string
+  taskId?: string
   operationId?: string
   exitCode?: number
   error?: string
@@ -209,6 +212,10 @@ export type CrReviewAgentLaunchResult = {
   sessionCloseDeferredAt?: number
   sessionCloseLastAttemptAt?: number
   sessionCloseAttempts?: number
+  nativeSessionCleanStatus?: NativeSessionCleanStatus
+  nativeSessionCleanedAt?: number
+  nativeSessionIds?: string[]
+  nativeSessionCleanError?: string
 }
 export type FixDecisionStatus = 'fixed' | 'skipped' | 'halted' | 'blocked'
 export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'completed' | 'skipped' | 'halted' | 'failed' | 'stopped'
