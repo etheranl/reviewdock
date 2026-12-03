@@ -243,12 +243,14 @@ export function applyMechanicalConvergenceHalt(current: Run, dir: string, haltCh
       ? `Oscillation detected on ${(mergedHalt.files || []).slice(0, 3).join(', ') || 'patched files'} (R${mergedHalt.previousRound}: ${mergedHalt.previousBlocking} -> R${current.round}: ${mergedHalt.currentBlocking})`
       : `Blocking count did not decrease (R${mergedHalt.previousRound}: ${mergedHalt.previousBlocking} -> R${current.round}: ${mergedHalt.currentBlocking})`
     current.fixHandoff.phase = 'halted'
+    current.fixHandoff.haltSource = 'convergence'
     current.fixHandoff.reason = haltReason
     current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? now
     if (Array.isArray(current.fixHandoff.queue)) {
       for (const step of current.fixHandoff.queue) {
         if (step.phase === 'fixing' || step.phase === 'queued') {
           step.phase = 'halted'
+          step.haltSource = 'convergence'
           step.reason = haltReason
           step.completedAt = step.completedAt ?? now
         }

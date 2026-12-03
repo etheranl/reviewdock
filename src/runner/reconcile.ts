@@ -30,9 +30,11 @@ import {
   resolveDispatchMaxAgeMs,
   resolveFixIdleGraceMs,
   resolveFixStaleMs,
+  resolveLiveWorkingWindowMs,
   resolveManagedRunIdleStallMs,
   resolveManagedRunMaxAgeMs,
   resolveOrcaCliBin,
+  resolveProbeFreshnessMs,
   rootDir,
   runActivityTimestamp,
   safeDir,
@@ -51,7 +53,6 @@ import {
   recomputeRunDedupedFindings
 } from './report-parse'
 import { collectCycleFixHistory, mutateRunMeta, saveRun } from './run-store'
-import { isSingleAuthorCoordinatorFix } from './spec'
 import type { CoordinatorDecisionRecord, Execute, ListedOrcaAgent, Run } from './types'
 
 export function normalizeLiveAgentState(raw: unknown): LiveAgentState | null {
@@ -129,10 +130,13 @@ function buildDecisionFromCoordinatorState(
   let filesChanged: number | undefined
   let testsPassed: boolean | undefined
   let changedFiles: string[] | undefined
-  if (stateFixSummaryPath) {
-    const st = fs.lstatSync(stateFixSummaryPath, { throwIfNoEntry: false })
+  const fixSummaryCandidate =
+    stateFixSummaryPath ??
+    (defaultAgent ? path.join(dir, `fix-summary-${defaultAgent}.md`) : null)
+  if (fixSummaryCandidate) {
+    const st = fs.lstatSync(fixSummaryCandidate, { throwIfNoEntry: false })
     if (st?.isFile() && st.size > 0) {
-      const parsedFix = parseFixSummaryMarkdown(readTextPrefix(stateFixSummaryPath, MAX_REPORT_PARSE_BYTES))
+      const parsedFix = parseFixSummaryMarkdown(readTextPrefix(fixSummaryCandidate, MAX_REPORT_PARSE_BYTES))
       filesChanged = parsedFix.filesChanged
       testsPassed = parsedFix.testsPassed
       changedFiles = parsedFix.changedFiles
@@ -270,7 +274,6 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
     if (allReportsReady) {
       const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
       const fixNeededAgents = current.launched.filter(item => itemNeedsSelfFix(item, current)).map(item => item.agent)
-      const singleAuthorFix = isSingleAuthorCoordinatorFix(current)
       const candidateFixAgents: AgentId[] = []
       if (current.coordinator?.agent) {
         candidateFixAgents.push(current.coordinator.agent)
@@ -288,7 +291,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       }
 
       // Consume coordinator-state.json decision & fixSummaryPath FIRST, then fall back to coordinator-decision.json.
-      const stateInfo = buildDecisionFromCoordinatorState(dir, current.round, current.coordinator?.agent)
+      const stateInfo = buildDecisionFromCoordinatorState(dir, current.round, current.coordinator?.agent || originReviewers[0])
       if (stateInfo.stateFixSummaryPath) {
         const already = detectedFixFiles.some(df => path.resolve(df.path) === path.resolve(stateInfo.stateFixSummaryPath!))
         if (!already) {
@@ -337,23 +340,20 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       const shouldPreInitFix =
         !current.fixHandoff &&
         !current.convergenceHalted &&
-        (singleAuthorFix || (!current.fixedBy && originReviewers.length >= 2)) &&
         current.round < current.maxRounds &&
         fixNeededAgents.length > 0
 
       if (!current.fixHandoff && (shouldPreInitFix || detectedFixFiles.length > 0 || Boolean(decision))) {
         const authorAgent: AgentId = decision?.agent || current.coordinator?.agent || originReviewers[0]
-        const queueAgents = singleAuthorFix
-          ? Array.from(new Set([authorAgent, ...detectedFixFiles.map(x => x.agent)]))
-          : Array.from(new Set([...fixNeededAgents, ...detectedFixFiles.map(x => x.agent)]))
+        const queueAgents = Array.from(new Set([authorAgent, ...detectedFixFiles.map(x => x.agent)]))
         const peerReReviewers = originReviewers.filter(a => queueAgents.some(f => f !== a))
         const canSelfReVerify = Boolean(current.coordinator?.reusedExisting) || originReviewers.length >= 2
-        const reReviewers = peerReReviewers.length > 0 ? peerReReviewers : (singleAuthorFix && canSelfReVerify) ? [...originReviewers] : []
+        const reReviewers = peerReReviewers.length > 0 ? peerReReviewers : canSelfReVerify ? [...originReviewers] : []
         const maxReportTs = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
         const startTs = detectedFixFiles[0]?.mtimeMs ?? decision?.mtimeMs ?? (maxReportTs || Date.now())
         current.fixHandoff = {
           mode: originReviewers.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
-          owner: singleAuthorFix ? 'originalSession' : 'reviewers',
+          owner: 'originalSession',
           fixer: queueAgents[0],
           queue: queueAgents.map((agent, idx) => ({
             agent,
@@ -371,6 +371,24 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
 
       if (current.fixHandoff) {
         const queue = current.fixHandoff.queue ?? (current.fixHandoff.queue = [])
+        const handoffWatchdogHalted = Boolean(
+          !current.convergenceHalted &&
+          current.fixHandoff.phase === 'halted' &&
+          current.fixHandoff.haltSource === 'watchdog'
+        )
+        const clearWatchdogState = () => {
+          if (current.fixHandoff?.haltSource === 'watchdog') {
+            delete current.fixHandoff.haltSource
+            delete current.fixHandoff.reason
+          }
+          if (current.fixHandoff) {
+            delete current.fixHandoff.idleSince
+            delete current.fixHandoff.idleCheckedAt
+          }
+          if (current.stalledAt !== undefined) delete current.stalledAt
+          if (current.stalledReason !== undefined) delete current.stalledReason
+        }
+
         for (const df of detectedFixFiles) {
           let step = queue.find(s => s.agent === df.agent)
           if (!step) {
@@ -378,8 +396,21 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
             queue.push(step)
             changed = true
           }
-          if (step.phase !== 'fixed' && step.phase !== 'skipped' && step.phase !== 'halted' && step.phase !== 'failed') {
+          const stepWatchdogHalted = Boolean(
+            !current.convergenceHalted &&
+            step.phase === 'halted' &&
+            (step.haltSource === 'watchdog' || handoffWatchdogHalted)
+          )
+          if (
+            stepWatchdogHalted ||
+            (step.phase !== 'fixed' && step.phase !== 'skipped' && step.phase !== 'halted' && step.phase !== 'failed')
+          ) {
             const parsedFix = parseFixSummaryMarkdown(readTextPrefix(df.path, MAX_REPORT_PARSE_BYTES))
+            if (stepWatchdogHalted) {
+              delete step.haltSource
+              delete step.reason
+              clearWatchdogState()
+            }
             step.completedAt = df.mtimeMs
             step.startedAt = step.startedAt ?? df.mtimeMs
             if (parsedFix.reason) step.reason = parsedFix.reason
@@ -399,6 +430,8 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
               current.fixHandoff.reason = parsedFix.reason ?? current.fixHandoff.reason
             } else if (parsedFix.status === 'halted') {
               step.phase = 'halted'
+              step.haltSource = 'coordinator'
+              current.fixHandoff.haltSource = 'coordinator'
               current.fixHandoff.reason = parsedFix.reason ?? current.fixHandoff.reason
             } else if (parsedFix.status === 'blocked') {
               step.phase = 'failed'
@@ -408,13 +441,53 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
               captureIncrementalFixPatch(current, step, dir)
             }
             changed = true
+          } else if (step.phase === 'fixed') {
+            const needsMetaBackfill =
+              !Array.isArray(step.changedFiles) ||
+              step.changedFiles.length === 0 ||
+              step.filesChanged === undefined ||
+              step.testsPassed === undefined
+            if (needsMetaBackfill) {
+              const parsedFix = parseFixSummaryMarkdown(readTextPrefix(df.path, MAX_REPORT_PARSE_BYTES))
+              if (parsedFix.changedFiles && parsedFix.changedFiles.length > 0 && (!step.changedFiles || step.changedFiles.length === 0)) {
+                step.changedFiles = parsedFix.changedFiles
+                changed = true
+              }
+              if (parsedFix.filesChanged !== undefined && step.filesChanged === undefined) {
+                step.filesChanged = parsedFix.filesChanged
+                current.fixHandoff.filesChanged = parsedFix.filesChanged
+                changed = true
+              }
+              if (parsedFix.testsPassed !== undefined && step.testsPassed === undefined) {
+                step.testsPassed = parsedFix.testsPassed
+                current.fixHandoff.testsPassed = parsedFix.testsPassed
+                changed = true
+              }
+              if (parsedFix.reason && !step.reason) {
+                step.reason = parsedFix.reason
+                changed = true
+              }
+            }
+            if (!step.patchPath) {
+              captureIncrementalFixPatch(current, step, dir)
+              if (step.patchPath) changed = true
+            }
           }
         }
 
-        // M3 + Wave 3: Support standalone coordinator-state.json or coordinator-decision.json when no fix-summary-<agent>.md was written.
-        if (decision && (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied')) {
+        // M3 + Wave 3 + R2-M2: Support standalone coordinator-state.json or coordinator-decision.json
+        // (and allow recovering from watchdog-triggered halt when a real coordinator decision lands).
+        const canApplyDecision =
+          current.fixHandoff.phase === 'fixing' ||
+          current.fixHandoff.phase === 'fixApplied' ||
+          handoffWatchdogHalted
+        if (decision && canApplyDecision) {
           const targetAgent = decision.agent || current.fixHandoff.fixer
-          let step = queue.find(s => s.agent === targetAgent) || queue.find(s => s.phase === 'fixing') || queue[0]
+          let step =
+            queue.find(s => s.agent === targetAgent) ||
+            queue.find(s => s.phase === 'fixing') ||
+            (handoffWatchdogHalted ? queue.find(s => s.phase === 'halted' && (s.haltSource === 'watchdog' || handoffWatchdogHalted)) : undefined) ||
+            queue[0]
           if (!step) {
             step = { agent: targetAgent, phase: 'fixing', reportPath: path.join(dir, `fix-summary-${targetAgent}.md`) }
             queue.push(step)
@@ -422,57 +495,118 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           }
           if (decision.decision === 'skipped' || decision.decision === 'halted' || decision.decision === 'blocked') {
             const targetPhase = decision.decision === 'blocked' ? 'failed' : decision.decision
-            if (step.phase !== targetPhase) {
+            const wasWatchdog = handoffWatchdogHalted || step.haltSource === 'watchdog'
+            if (wasWatchdog) {
+              delete step.haltSource
+              delete step.reason
+              clearWatchdogState()
+            }
+            if (step.phase !== targetPhase || wasWatchdog) {
               step.phase = targetPhase
               step.completedAt = decision.mtimeMs
+              if (targetPhase === 'halted') step.haltSource = 'coordinator'
               if (decision.reason) step.reason = decision.reason
               if (targetPhase === 'failed') step.error = decision.reason || `Coordinator (${step.agent}) reported unresolved blockers`
               changed = true
             }
-            if (current.fixHandoff.phase !== targetPhase) {
+            if (current.fixHandoff.phase !== targetPhase || wasWatchdog) {
               current.fixHandoff.phase = targetPhase
               current.fixHandoff.completedAt = decision.mtimeMs
+              if (targetPhase === 'halted') current.fixHandoff.haltSource = 'coordinator'
               if (decision.reason) current.fixHandoff.reason = decision.reason
               if (targetPhase === 'failed') current.fixHandoff.error = decision.reason || 'Coordinator reported unresolved blockers'
               delete current.fixHandoff.idleSince
+              delete current.fixHandoff.idleCheckedAt
               changed = true
             }
-          } else if (decision.decision === 'fixed' && step.phase !== 'fixed') {
-            step.phase = 'fixed'
-            step.completedAt = decision.mtimeMs
-            if (decision.filesChanged !== undefined) {
-              step.filesChanged = decision.filesChanged
-              current.fixHandoff.filesChanged = decision.filesChanged
+          } else if (decision.decision === 'fixed') {
+            const stepWatchdogHalted = Boolean(
+              !current.convergenceHalted &&
+              step.phase === 'halted' &&
+              (step.haltSource === 'watchdog' || handoffWatchdogHalted)
+            )
+            if (step.phase !== 'fixed' || stepWatchdogHalted) {
+              if (stepWatchdogHalted) {
+                delete step.haltSource
+                delete step.reason
+                clearWatchdogState()
+              }
+              step.phase = 'fixed'
+              step.completedAt = decision.mtimeMs
+              if (decision.filesChanged !== undefined) {
+                step.filesChanged = decision.filesChanged
+                current.fixHandoff.filesChanged = decision.filesChanged
+              }
+              if (decision.testsPassed !== undefined) {
+                step.testsPassed = decision.testsPassed
+                current.fixHandoff.testsPassed = decision.testsPassed
+              }
+              if (decision.changedFiles !== undefined) step.changedFiles = decision.changedFiles
+              captureIncrementalFixPatch(current, step, dir)
+              delete current.fixHandoff.idleSince
+              delete current.fixHandoff.idleCheckedAt
+              changed = true
+            } else {
+              // R2-M1: Backfill missing declared files / metrics / patch when step was already projected as fixed.
+              if (decision.changedFiles && decision.changedFiles.length > 0 && (!step.changedFiles || step.changedFiles.length === 0)) {
+                step.changedFiles = decision.changedFiles
+                changed = true
+              }
+              if (decision.filesChanged !== undefined && step.filesChanged === undefined) {
+                step.filesChanged = decision.filesChanged
+                current.fixHandoff.filesChanged = decision.filesChanged
+                changed = true
+              }
+              if (decision.testsPassed !== undefined && step.testsPassed === undefined) {
+                step.testsPassed = decision.testsPassed
+                current.fixHandoff.testsPassed = decision.testsPassed
+                changed = true
+              }
+              if (!step.patchPath) {
+                captureIncrementalFixPatch(current, step, dir)
+                if (step.patchPath) changed = true
+              }
             }
-            if (decision.testsPassed !== undefined) {
-              step.testsPassed = decision.testsPassed
-              current.fixHandoff.testsPassed = decision.testsPassed
-            }
-            if (decision.changedFiles !== undefined) step.changedFiles = decision.changedFiles
-            captureIncrementalFixPatch(current, step, dir)
-            delete current.fixHandoff.idleSince
-            changed = true
           }
         }
 
-        // M3: Idle / inactivity watchdog for fixing phase so it can never spin forever.
+        // M3 + R2-M2: Idle / inactivity watchdog for fixing phase with probe-freshness & live-working guards.
         if (current.fixHandoff.phase === 'fixing' && detectedFixFiles.length === 0 && !decision) {
           const nowMs = Date.now()
           const idleGraceMs = resolveFixIdleGraceMs()
           const staleMs = resolveFixStaleMs()
-          const idleTimedOut = Boolean(current.fixHandoff.idleSince && nowMs - current.fixHandoff.idleSince >= idleGraceMs)
+          const probeFreshMs = resolveProbeFreshnessMs(idleGraceMs)
+          const liveWorkingWindowMs = resolveLiveWorkingWindowMs()
+          const idleProbeFresh = Boolean(
+            current.fixHandoff.idleCheckedAt !== undefined &&
+            nowMs - current.fixHandoff.idleCheckedAt <= probeFreshMs
+          )
+          const idleTimedOut = Boolean(
+            current.fixHandoff.idleSince !== undefined &&
+            idleProbeFresh &&
+            current.fixHandoff.liveState !== 'working' &&
+            nowMs - current.fixHandoff.idleSince >= idleGraceMs
+          )
+          const fixProbeAt = Math.max(current.fixHandoff.liveUpdatedAt || 0, current.fixHandoff.idleCheckedAt || 0)
+          const fixerActivelyWorking = Boolean(
+            current.fixHandoff.liveState === 'working' &&
+            fixProbeAt > 0 &&
+            nowMs - fixProbeAt <= liveWorkingWindowMs
+          )
           const lastActivity = Math.max(current.fixHandoff.startedAt || 0, latestDirFileActivityMs(dir))
-          const staleTimedOut = Boolean(lastActivity > 0 && nowMs - lastActivity >= staleMs)
+          const staleTimedOut = Boolean(!fixerActivelyWorking && lastActivity > 0 && nowMs - lastActivity >= staleMs)
           if (idleTimedOut || staleTimedOut) {
             const reason = idleTimedOut
               ? 'Coordinator session became idle without writing a fix summary or decision; awaiting human confirmation'
               : 'Auto-fix timed out with no file activity; awaiting human confirmation'
             current.fixHandoff.phase = 'halted'
+            current.fixHandoff.haltSource = 'watchdog'
             current.fixHandoff.reason = reason
             current.fixHandoff.completedAt = nowMs
             for (const step of queue) {
               if (step.phase === 'fixing' || step.phase === 'queued') {
                 step.phase = 'halted'
+                step.haltSource = 'watchdog'
                 step.reason = reason
                 step.completedAt = nowMs
               }
@@ -484,36 +618,31 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         const anyFailed = queue.some(s => s.phase === 'failed')
         const anyHalted = queue.some(s => s.phase === 'halted')
         const allSkipped = queue.length > 0 && queue.every(s => s.phase === 'skipped')
-        if (!anyFailed && !anyHalted && !allSkipped && !queue.some(s => s.phase === 'fixing')) {
-          const nextQueued = queue.find(s => s.phase === 'queued')
-          if (nextQueued) {
-            nextQueued.phase = 'fixing'
-            nextQueued.startedAt = nextQueued.startedAt ?? Date.now()
-            current.fixHandoff.fixer = nextQueued.agent
-            current.fixHandoff.reportPath = nextQueued.reportPath
-            changed = true
-          }
-        }
-
         const anyQueuedOrFixing = queue.some(s => s.phase === 'queued' || s.phase === 'fixing')
         if (anyFailed && current.fixHandoff.phase !== 'failed') {
           current.fixHandoff.phase = 'failed'
           current.fixHandoff.completedAt = Date.now()
+          delete current.fixHandoff.haltSource
           delete current.fixHandoff.idleSince
+          delete current.fixHandoff.idleCheckedAt
           changed = true
         } else if (anyHalted && current.fixHandoff.phase !== 'halted') {
           const haltedStep = queue.find(s => s.phase === 'halted')
           current.fixHandoff.phase = 'halted'
+          if (haltedStep?.haltSource) current.fixHandoff.haltSource = haltedStep.haltSource
           current.fixHandoff.completedAt = haltedStep?.completedAt ?? Date.now()
           if (haltedStep?.reason && !current.fixHandoff.reason) current.fixHandoff.reason = haltedStep.reason
           delete current.fixHandoff.idleSince
+          delete current.fixHandoff.idleCheckedAt
           changed = true
         } else if (allSkipped && current.fixHandoff.phase !== 'skipped') {
           const skippedStep = queue.find(s => s.phase === 'skipped')
           current.fixHandoff.phase = 'skipped'
           current.fixHandoff.completedAt = skippedStep?.completedAt ?? Date.now()
+          delete current.fixHandoff.haltSource
           if (skippedStep?.reason && !current.fixHandoff.reason) current.fixHandoff.reason = skippedStep.reason
           delete current.fixHandoff.idleSince
+          delete current.fixHandoff.idleCheckedAt
           changed = true
         } else if (!anyFailed && !anyHalted && !allSkipped && !anyQueuedOrFixing && queue.length > 0) {
           const fixedAgents = queue.filter(s => s.phase === 'fixed').map(s => s.agent)
@@ -522,7 +651,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           const reReviewers =
             peerReReviewers.length > 0
               ? peerReReviewers
-              : current.fixHandoff.owner === 'originalSession' && fixedAgents.length > 0 && canSelfReVerify
+              : fixedAgents.length > 0 && canSelfReVerify
                 ? [...originReviewers]
                 : []
           if (JSON.stringify(current.fixHandoff.reReviewers || []) !== JSON.stringify(reReviewers)) {
@@ -531,11 +660,12 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           }
           const doneTs = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
           const needsPeerCrossReview = reReviewers.length > 0 && current.round < current.maxRounds
+          const recoveringWatchdogHalt = current.fixHandoff.phase === 'halted' && current.fixHandoff.haltSource !== 'coordinator' && current.fixHandoff.haltSource !== 'convergence'
           if (!needsPeerCrossReview) {
-            if (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied') {
+            if (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied' || recoveringWatchdogHalt) {
               current.fixHandoff.phase = 'completed'
-              current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? doneTs
-              delete current.fixHandoff.idleSince
+              current.fixHandoff.completedAt = recoveringWatchdogHalt ? doneTs : (current.fixHandoff.completedAt ?? doneTs)
+              clearWatchdogState()
               changed = true
             }
           } else {
@@ -544,14 +674,14 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
               if (current.fixHandoff.phase !== 'reReviewTriggered' || current.fixHandoff.nextRunId !== followUp.nextRunId) {
                 current.fixHandoff.phase = 'reReviewTriggered'
                 current.fixHandoff.nextRunId = followUp.nextRunId
-                current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? doneTs
-                delete current.fixHandoff.idleSince
+                current.fixHandoff.completedAt = recoveringWatchdogHalt ? doneTs : (current.fixHandoff.completedAt ?? doneTs)
+                clearWatchdogState()
                 changed = true
               }
-            } else if (current.fixHandoff.phase === 'fixing') {
+            } else if (current.fixHandoff.phase === 'fixing' || recoveringWatchdogHalt) {
               current.fixHandoff.phase = 'fixApplied'
               current.fixHandoff.completedAt = doneTs
-              delete current.fixHandoff.idleSince
+              clearWatchdogState()
               changed = true
             }
           }
@@ -681,7 +811,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     if (reconcileOrchestrationArtifacts(current, dir)) {
       changed = true
     }
-    // Single-reviewer direct dispatch direct-fix patch snapshot (M8): capture worktree diff from start cursor when report lands.
+    // Single-reviewer direct dispatch direct-fix patch snapshot (M8 + L-1):
+    // capture worktree diff once per report mtime so zero-edit runs never re-run synchronous git add/write-tree on every poll.
     if (
       current.dispatchMode === 'direct' &&
       current.allowDirectFixAndReReview &&
@@ -693,30 +824,34 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       current.launched[0].stage === 'reportReady'
     ) {
       const singleItem = current.launched[0]
-      const fixMeta = extractDirectFixDeclaredFiles(singleItem.reportPath, dir, singleItem.agent)
-      const tempStep: CrFixStep = {
-        agent: singleItem.agent,
-        phase: 'fixed',
-        reportPath: fixMeta.fixReportPath,
-        startedAt: singleItem.startedAt ?? current.startedAt,
-        completedAt: singleItem.completedAt ?? singleItem.reportMtimeMs ?? nowMs,
-        ...(fixMeta.filesChanged !== undefined ? { filesChanged: fixMeta.filesChanged } : {}),
-        ...(fixMeta.testsPassed !== undefined ? { testsPassed: fixMeta.testsPassed } : {}),
-        ...(fixMeta.changedFiles !== undefined ? { changedFiles: fixMeta.changedFiles } : {})
-      }
-      captureIncrementalFixPatch(current, tempStep, dir)
-      if (tempStep.patchPath) {
-        current.fixHandoff = {
-          mode: 'singleDirectFix',
-          fixer: singleItem.agent,
-          queue: [tempStep],
-          reReviewers: [],
-          phase: 'completed',
-          startedAt: tempStep.startedAt ?? nowMs,
-          completedAt: tempStep.completedAt,
-          reportPath: tempStep.reportPath,
-          ...(tempStep.filesChanged !== undefined ? { filesChanged: tempStep.filesChanged } : {}),
-          ...(tempStep.testsPassed !== undefined ? { testsPassed: tempStep.testsPassed } : {})
+      const reportTs = singleItem.reportMtimeMs ?? singleItem.completedAt ?? 0
+      if (!current.directFixPatchCheckedAt || reportTs > current.directFixPatchCheckedAt) {
+        const fixMeta = extractDirectFixDeclaredFiles(singleItem.reportPath, dir, singleItem.agent)
+        const tempStep: CrFixStep = {
+          agent: singleItem.agent,
+          phase: 'fixed',
+          reportPath: fixMeta.fixReportPath,
+          startedAt: singleItem.startedAt ?? current.startedAt,
+          completedAt: singleItem.completedAt ?? singleItem.reportMtimeMs ?? nowMs,
+          ...(fixMeta.filesChanged !== undefined ? { filesChanged: fixMeta.filesChanged } : {}),
+          ...(fixMeta.testsPassed !== undefined ? { testsPassed: fixMeta.testsPassed } : {}),
+          ...(fixMeta.changedFiles !== undefined ? { changedFiles: fixMeta.changedFiles } : {})
+        }
+        captureIncrementalFixPatch(current, tempStep, dir)
+        current.directFixPatchCheckedAt = Math.max(nowMs, reportTs)
+        if (tempStep.patchPath) {
+          current.fixHandoff = {
+            mode: 'singleDirectFix',
+            fixer: singleItem.agent,
+            queue: [tempStep],
+            reReviewers: [],
+            phase: 'completed',
+            startedAt: tempStep.startedAt ?? nowMs,
+            completedAt: tempStep.completedAt,
+            reportPath: tempStep.reportPath,
+            ...(tempStep.filesChanged !== undefined ? { filesChanged: tempStep.filesChanged } : {}),
+            ...(tempStep.testsPassed !== undefined ? { testsPassed: tempStep.testsPassed } : {})
+          }
         }
         changed = true
       }
@@ -746,11 +881,13 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         }
         if (current.fixHandoff && (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied')) {
           current.fixHandoff.phase = 'halted'
+          current.fixHandoff.haltSource = 'convergence'
           current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? stopInfo.requestedAt
           if (Array.isArray(current.fixHandoff.queue)) {
             for (const step of current.fixHandoff.queue) {
               if (step.phase === 'fixing' || step.phase === 'queued') {
                 step.phase = 'halted'
+                step.haltSource = 'convergence'
                 step.completedAt = step.completedAt ?? stopInfo.requestedAt
               }
             }
@@ -823,7 +960,26 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     } else if (!current.stopRequestedAt && !current.stalledAt && (current.dispatchSettled || stopped)) {
       const maxAgeMs = resolveManagedRunMaxAgeMs()
       const idleStallMs = resolveManagedRunIdleStallMs()
+      const liveWorkingWindowMs = resolveLiveWorkingWindowMs()
       const ageExceeded = Boolean(current.startedAt && nowMs - current.startedAt >= maxAgeMs)
+      const hasActiveWorkingReviewer = current.launched.some(x => {
+        const probeAt = Math.max(x.liveCheckedAt || 0, x.liveUpdatedAt || 0)
+        return (
+          x.status === 'accepted' &&
+          x.stage !== 'reportReady' &&
+          x.liveState === 'working' &&
+          probeAt > 0 &&
+          nowMs - probeAt <= liveWorkingWindowMs
+        )
+      })
+      const fixLiveProbeAt = Math.max(current.fixHandoff?.liveUpdatedAt || 0, current.fixHandoff?.idleCheckedAt || 0)
+      const hasActiveWorkingFixer = Boolean(
+        rawFixActive &&
+        current.fixHandoff?.liveState === 'working' &&
+        fixLiveProbeAt > 0 &&
+        nowMs - fixLiveProbeAt <= liveWorkingWindowMs
+      )
+      const anyLiveWorking = hasActiveWorkingReviewer || hasActiveWorkingFixer
       const lastProgressAt = Math.max(
         current.startedAt || 0,
         current.coordinator?.deliveredAt || 0,
@@ -831,7 +987,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         runActivityTimestamp(current),
         latestDirFileActivityMs(dir)
       )
-      const idleExceeded = Boolean(lastProgressAt > 0 && nowMs - lastProgressAt >= idleStallMs)
+      // L-4: Do not trip inactivity stall while a recent live probe confirms a reviewer or fixer is actively working.
+      const idleExceeded = Boolean(!anyLiveWorking && lastProgressAt > 0 && nowMs - lastProgressAt >= idleStallMs)
       if (ageExceeded || idleExceeded) {
         const stallReason = ageExceeded
           ? 'Review run exceeded maximum active lifetime without completing'
@@ -840,12 +997,14 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         current.stalledReason = stallReason
         if (current.fixHandoff && (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied')) {
           current.fixHandoff.phase = 'halted'
+          current.fixHandoff.haltSource = 'watchdog'
           current.fixHandoff.reason = stallReason
           current.fixHandoff.completedAt = current.fixHandoff.completedAt ?? nowMs
           if (Array.isArray(current.fixHandoff.queue)) {
             for (const step of current.fixHandoff.queue) {
               if (step.phase === 'fixing' || step.phase === 'queued') {
                 step.phase = 'halted'
+                step.haltSource = 'watchdog'
                 step.reason = stallReason
                 step.completedAt = step.completedAt ?? nowMs
               }
@@ -914,7 +1073,7 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
   }
 
   const originReviewers = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
-  const stateInfo = buildDecisionFromCoordinatorState(dir, run.round, run.coordinator?.agent)
+  const stateInfo = buildDecisionFromCoordinatorState(dir, run.round, run.coordinator?.agent || originReviewers[0])
   if (stateInfo.stateFixSummaryPath) {
     const already = detectedFixFiles.some(df => path.resolve(df.path) === path.resolve(stateInfo.stateFixSummaryPath!))
     if (!already) {
@@ -1003,7 +1162,9 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
         run.fixHandoff.completedAt = df.mtimeMs
       } else if (parsedFix.status === 'halted') {
         step.phase = 'halted'
+        step.haltSource = 'coordinator'
         run.fixHandoff.phase = 'halted'
+        run.fixHandoff.haltSource = 'coordinator'
         run.fixHandoff.reason = parsedFix.reason
         run.fixHandoff.completedAt = df.mtimeMs
       } else if (parsedFix.status === 'blocked') {
@@ -1019,43 +1180,96 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
         run.fixHandoff.completedAt = df.mtimeMs
       }
       changed = true
-    } else if (step.phase === 'fixed' && !step.patchPath) {
-      captureIncrementalFixPatch(run, step, dir)
-      if (step.patchPath) changed = true
+    } else if (step.phase === 'fixed') {
+      // R2-M1: Always backfill declared changedFiles / filesChanged / testsPassed from fix-summary-<agent>.md
+      // when step was already projected as 'fixed' by coordinator-state.json (so Undo/Reapply has declaredFiles).
+      const needsMetaBackfill =
+        !Array.isArray(step.changedFiles) ||
+        step.changedFiles.length === 0 ||
+        step.filesChanged === undefined ||
+        step.testsPassed === undefined
+      if (needsMetaBackfill) {
+        const parsedFix = parseFixSummaryMarkdown(readTextPrefix(df.path, MAX_REPORT_PARSE_BYTES))
+        if (parsedFix.changedFiles && parsedFix.changedFiles.length > 0 && (!step.changedFiles || step.changedFiles.length === 0)) {
+          step.changedFiles = parsedFix.changedFiles
+          changed = true
+        }
+        if (parsedFix.filesChanged !== undefined && step.filesChanged === undefined) {
+          step.filesChanged = parsedFix.filesChanged
+          run.fixHandoff.filesChanged = parsedFix.filesChanged
+          changed = true
+        }
+        if (parsedFix.testsPassed !== undefined && step.testsPassed === undefined) {
+          step.testsPassed = parsedFix.testsPassed
+          run.fixHandoff.testsPassed = parsedFix.testsPassed
+          changed = true
+        }
+        if (parsedFix.reason && !step.reason) {
+          step.reason = parsedFix.reason
+          changed = true
+        }
+      }
+      if (!step.patchPath) {
+        captureIncrementalFixPatch(run, step, dir)
+        if (step.patchPath) changed = true
+      }
     }
   }
 
-  if (decision && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) {
+  if (decision && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'completed')) {
     const step = queue.find(s => s.agent === authorAgent) || queue[0]
     if (decision.decision === 'skipped' || decision.decision === 'halted' || decision.decision === 'blocked') {
       const nextPhase = decision.decision === 'blocked' ? 'failed' : decision.decision
       if (step && step.phase !== nextPhase) {
         step.phase = nextPhase
         step.completedAt = decision.mtimeMs
+        if (nextPhase === 'halted') step.haltSource = 'coordinator'
         if (decision.reason) step.reason = decision.reason
         if (nextPhase === 'failed') step.error = decision.reason || `Coordinator (${step.agent}) reported unresolved blockers`
       }
       run.fixHandoff.phase = nextPhase
+      if (nextPhase === 'halted') run.fixHandoff.haltSource = 'coordinator'
       run.fixHandoff.completedAt = decision.mtimeMs
       if (decision.reason) run.fixHandoff.reason = decision.reason
       if (nextPhase === 'failed') run.fixHandoff.error = decision.reason || 'Coordinator reported unresolved blockers'
       changed = true
-    } else if (decision.decision === 'fixed' && step && step.phase !== 'fixed') {
-      step.phase = 'fixed'
-      step.completedAt = decision.mtimeMs
-      if (decision.filesChanged !== undefined) {
-        step.filesChanged = decision.filesChanged
-        run.fixHandoff.filesChanged = decision.filesChanged
+    } else if (decision.decision === 'fixed' && step) {
+      if (step.phase !== 'fixed') {
+        step.phase = 'fixed'
+        step.completedAt = decision.mtimeMs
+        if (decision.filesChanged !== undefined) {
+          step.filesChanged = decision.filesChanged
+          run.fixHandoff.filesChanged = decision.filesChanged
+        }
+        if (decision.testsPassed !== undefined) {
+          step.testsPassed = decision.testsPassed
+          run.fixHandoff.testsPassed = decision.testsPassed
+        }
+        if (decision.changedFiles !== undefined) step.changedFiles = decision.changedFiles
+        captureIncrementalFixPatch(run, step, dir)
+        run.fixHandoff.phase = run.round < run.maxRounds ? 'fixApplied' : 'completed'
+        run.fixHandoff.completedAt = decision.mtimeMs
+        changed = true
+      } else {
+        if (decision.changedFiles && decision.changedFiles.length > 0 && (!step.changedFiles || step.changedFiles.length === 0)) {
+          step.changedFiles = decision.changedFiles
+          changed = true
+        }
+        if (decision.filesChanged !== undefined && step.filesChanged === undefined) {
+          step.filesChanged = decision.filesChanged
+          run.fixHandoff.filesChanged = decision.filesChanged
+          changed = true
+        }
+        if (decision.testsPassed !== undefined && step.testsPassed === undefined) {
+          step.testsPassed = decision.testsPassed
+          run.fixHandoff.testsPassed = decision.testsPassed
+          changed = true
+        }
+        if (!step.patchPath) {
+          captureIncrementalFixPatch(run, step, dir)
+          if (step.patchPath) changed = true
+        }
       }
-      if (decision.testsPassed !== undefined) {
-        step.testsPassed = decision.testsPassed
-        run.fixHandoff.testsPassed = decision.testsPassed
-      }
-      if (decision.changedFiles !== undefined) step.changedFiles = decision.changedFiles
-      captureIncrementalFixPatch(run, step, dir)
-      run.fixHandoff.phase = run.round < run.maxRounds ? 'fixApplied' : 'completed'
-      run.fixHandoff.completedAt = decision.mtimeMs
-      changed = true
     }
   }
 
@@ -1154,7 +1368,8 @@ export function reconcileExternalRunState(run: Run): Run {
     cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || cloned.startedAt || Date.now()
   }
   const parentDir = cloned.previousRunId ? path.join(path.dirname(dir), path.basename(cloned.previousRunId)) : undefined
-  if (reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)) {
+  const fixArtifactsChanged = reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)
+  if (fixArtifactsChanged || (!sidecar?.fixHandoff && cloned.fixHandoff)) {
     try { writeExternalRunSidecar(cloned) } catch { /* ignore */ }
   }
   if (cloned.launched.some(x => x.stage === 'reportReady')) {
@@ -1266,22 +1481,33 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
     }
   }
 
+  const observedReviewerStates = new Map<AgentId, { state: LiveAgentState; updatedAt?: number; checkedAt: number; waitingOnHuman?: boolean; released?: boolean }>()
+
   await Promise.all([
     ...enriched.launched.map(async (item) => {
       if (item.status !== 'accepted' || item.stage === 'reportReady') return
       if (typeof item.dispatchId === 'string' && item.dispatchId.trim()) {
         const wres = await probeOrchestrationWorker(item.dispatchId)
         if (wres) {
+          const probeTs = Date.now()
           if (wres.state) {
             if (item.liveState !== wres.state || !item.liveUpdatedAt) {
-              item.liveUpdatedAt = Date.now()
+              item.liveUpdatedAt = probeTs
             }
             item.liveState = wres.state
+            item.liveCheckedAt = probeTs
+            observedReviewerStates.set(item.agent, {
+              state: wres.state,
+              updatedAt: item.liveUpdatedAt,
+              checkedAt: probeTs,
+              waitingOnHuman: Boolean(wres.waitingOnHuman),
+              released: Boolean(wres.released)
+            })
           }
           item.waitingOnHuman = Boolean(wres.waitingOnHuman)
           if (wres.released && !item.sessionCloseStatus) {
             item.sessionCloseStatus = 'alreadyClosed'
-            item.sessionClosedAt = item.sessionClosedAt ?? Date.now()
+            item.sessionClosedAt = item.sessionClosedAt ?? probeTs
           }
           return
         }
@@ -1292,9 +1518,16 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
           const termMatch = matchTerminalInDiscovered(item.launchRef, item.agent)
           if (termMatch) {
             const state = normalizeLiveAgentState(termMatch.state)
-            if (state) item.liveState = state
-            if (typeof termMatch.updatedAt === 'number' && Number.isFinite(termMatch.updatedAt)) {
-              item.liveUpdatedAt = termMatch.updatedAt
+            const probeTs = Date.now()
+            if (state) {
+              item.liveState = state
+              item.liveCheckedAt = probeTs
+              const updatedAt =
+                typeof termMatch.updatedAt === 'number' && Number.isFinite(termMatch.updatedAt)
+                  ? termMatch.updatedAt
+                  : undefined
+              if (updatedAt !== undefined) item.liveUpdatedAt = updatedAt
+              observedReviewerStates.set(item.agent, { state, ...(updatedAt !== undefined ? { updatedAt } : {}), checkedAt: probeTs })
             }
           }
         }
@@ -1302,8 +1535,15 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
       }
       const res = await probeSession(sessionArg)
       if (res?.state) {
+        const probeTs = Date.now()
         item.liveState = res.state
+        item.liveCheckedAt = probeTs
         if (res.updatedAt !== undefined) item.liveUpdatedAt = res.updatedAt
+        observedReviewerStates.set(item.agent, {
+          state: res.state,
+          ...(res.updatedAt !== undefined ? { updatedAt: res.updatedAt } : {}),
+          checkedAt: probeTs
+        })
       }
     }),
     (async () => {
@@ -1335,19 +1575,24 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
       }
 
       if (observedState) {
+        const nowMs = Date.now()
         enriched.fixHandoff.liveState = observedState
         if (observedUpdatedAt !== undefined) enriched.fixHandoff.liveUpdatedAt = observedUpdatedAt
+        enriched.fixHandoff.idleCheckedAt = nowMs
         if (activeStep) {
           activeStep.liveState = observedState
           if (observedUpdatedAt !== undefined) activeStep.liveUpdatedAt = observedUpdatedAt
         }
 
-        // Idle watchdog for fixing phase (M3): when the coordinator/fixer session becomes idle ('done')
-        // and stays idle beyond the grace window without writing a fix summary or decision file,
-        // automatically downgrade to 'halted' awaiting human confirmation.
+        // Idle watchdog for fixing phase (M3 + R2-M2):
+        // - Always stamp idleCheckedAt & liveState so stale idleSince after a blind gap never falsely trips.
+        // - If a blind gap exceeded probeFreshMs before seeing 'done' again, reset idleSince instead of halting immediately.
+        // - Tag watchdog-induced halts with haltSource='watchdog' so late-arriving fix summaries/decisions can recover cleanly.
         if (!enriched.clientRequestId.startsWith('external-')) {
-          const nowMs = Date.now()
           const idleGraceMs = resolveFixIdleGraceMs()
+          const probeFreshMs = resolveProbeFreshnessMs(idleGraceMs)
+          const liveWorkingWindowMs = resolveLiveWorkingWindowMs()
+          const persistIntervalMs = Math.min(60_000, Math.max(100, Math.floor(liveWorkingWindowMs / 3)))
           if (observedState === 'done') {
             try {
               const updated = mutateRunMeta(enriched.reportDir, (disk) => {
@@ -1357,17 +1602,29 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
                 const hasFixFile = Boolean(fs.lstatSync(checkPath, { throwIfNoEntry: false })?.isFile() && fs.lstatSync(checkPath).size > 0)
                 const stateDecision = buildDecisionFromCoordinatorState(disk.reportDir, disk.round, disk.coordinator?.agent).decision
                 if (hasFixFile || stateDecision || readCoordinatorDecision(disk.reportDir, disk.round)) return false
-                const idleSince = disk.fixHandoff.idleSince ?? nowMs
-                if (disk.fixHandoff.idleSince === undefined) {
-                  disk.fixHandoff.idleSince = idleSince
+                const prevCheckedAt = disk.fixHandoff.idleCheckedAt
+                const hadUnmonitoredGap = Boolean(
+                  disk.fixHandoff.idleSince !== undefined &&
+                  (prevCheckedAt === undefined || nowMs - prevCheckedAt > probeFreshMs)
+                )
+                const idleSince = hadUnmonitoredGap ? nowMs : (disk.fixHandoff.idleSince ?? nowMs)
+                disk.fixHandoff.idleSince = idleSince
+                disk.fixHandoff.idleCheckedAt = nowMs
+                disk.fixHandoff.liveState = 'done'
+                if (observedUpdatedAt !== undefined) disk.fixHandoff.liveUpdatedAt = observedUpdatedAt
+                if (dStep) {
+                  dStep.liveState = 'done'
+                  if (observedUpdatedAt !== undefined) dStep.liveUpdatedAt = observedUpdatedAt
                 }
                 if (nowMs - idleSince >= idleGraceMs) {
                   const reason = 'Coordinator session became idle without writing a fix summary or decision; awaiting human confirmation'
                   disk.fixHandoff.phase = 'halted'
+                  disk.fixHandoff.haltSource = 'watchdog'
                   disk.fixHandoff.reason = reason
                   disk.fixHandoff.completedAt = nowMs
                   if (dStep) {
                     dStep.phase = 'halted'
+                    dStep.haltSource = 'watchdog'
                     dStep.reason = reason
                     dStep.completedAt = nowMs
                   }
@@ -1385,22 +1642,84 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
             } catch {
               // Ignore transient lock/IO errors during live probe watchdog persistence
             }
-          } else if (observedState === 'working' && enriched.fixHandoff.idleSince !== undefined) {
-            try {
-              const updated = mutateRunMeta(enriched.reportDir, (disk) => {
-                if (!disk.fixHandoff || disk.fixHandoff.idleSince === undefined) return false
-                delete disk.fixHandoff.idleSince
-                return true
-              })
-              enriched.revision = updated.revision
-              if (enriched.fixHandoff) delete enriched.fixHandoff.idleSince
-            } catch {
-              // Ignore transient errors
+          } else if (observedState === 'working' || observedState === 'waiting') {
+            const needsPersist =
+              enriched.fixHandoff.idleSince !== undefined ||
+              run.fixHandoff?.liveState !== observedState ||
+              !run.fixHandoff?.idleCheckedAt ||
+              nowMs - run.fixHandoff.idleCheckedAt >= persistIntervalMs
+            if (needsPersist) {
+              try {
+                const updated = mutateRunMeta(enriched.reportDir, (disk) => {
+                  if (!disk.fixHandoff || disk.fixHandoff.phase !== 'fixing') return false
+                  delete disk.fixHandoff.idleSince
+                  disk.fixHandoff.idleCheckedAt = nowMs
+                  disk.fixHandoff.liveState = observedState
+                  if (observedUpdatedAt !== undefined) disk.fixHandoff.liveUpdatedAt = observedUpdatedAt
+                  const dStep = disk.fixHandoff.queue?.find(s => s.phase === 'fixing')
+                  if (dStep) {
+                    dStep.liveState = observedState
+                    if (observedUpdatedAt !== undefined) dStep.liveUpdatedAt = observedUpdatedAt
+                  }
+                  return true
+                })
+                enriched.revision = updated.revision
+                enriched.fixHandoff = updated.fixHandoff
+              } catch {
+                // Ignore transient errors
+              }
             }
           }
         }
       }
     })()
   ])
+
+  // L-4: Throttled persistence of observed live reviewer states so L9 stall watchdog sees active 'working' reviewers.
+  if (!enriched.clientRequestId.startsWith('external-') && observedReviewerStates.size > 0) {
+    const nowMs = Date.now()
+    const liveWorkingWindowMs = resolveLiveWorkingWindowMs()
+    const persistIntervalMs = Math.min(60_000, Math.max(100, Math.floor(liveWorkingWindowMs / 3)))
+    let shouldPersistReviewers = false
+    for (const [agent, obs] of observedReviewerStates.entries()) {
+      const prev = run.launched.find(x => x.agent === agent)
+      if (!prev) continue
+      if (
+        prev.liveState !== obs.state ||
+        !prev.liveCheckedAt ||
+        nowMs - prev.liveCheckedAt >= persistIntervalMs
+      ) {
+        shouldPersistReviewers = true
+        break
+      }
+    }
+    if (shouldPersistReviewers) {
+      try {
+        const updated = mutateRunMeta(enriched.reportDir, (disk) => {
+          let mutated = false
+          for (const [agent, obs] of observedReviewerStates.entries()) {
+            const diskItem = disk.launched.find(x => x.agent === agent)
+            if (!diskItem || diskItem.status !== 'accepted' || diskItem.stage === 'reportReady') continue
+            if (
+              diskItem.liveState !== obs.state ||
+              !diskItem.liveCheckedAt ||
+              nowMs - diskItem.liveCheckedAt >= persistIntervalMs
+            ) {
+              diskItem.liveState = obs.state
+              diskItem.liveCheckedAt = obs.checkedAt
+              if (obs.updatedAt !== undefined) diskItem.liveUpdatedAt = obs.updatedAt
+              if (obs.waitingOnHuman !== undefined) diskItem.waitingOnHuman = obs.waitingOnHuman
+              mutated = true
+            }
+          }
+          return mutated
+        })
+        enriched.revision = updated.revision
+      } catch {
+        // Ignore transient lock contention during throttled live-state persistence
+      }
+    }
+  }
+
   return enriched
 }

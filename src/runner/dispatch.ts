@@ -865,11 +865,9 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
             const subDir = entry.dir
             if (readStopRequested(subDir)) continue
             const subSpec = path.join(subDir, `spec-${agent}.md`)
-            const subFixSpec = path.join(subDir, `spec-fix-${agent}.md`)
             const idTs = parseRunIdTimestamp(subId)
             if (idTs && (idTs < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
             if (fileReady(subSpec) && !fileReady(path.join(subDir, `${agent}-review.md`))) return true
-            if (fileReady(subFixSpec) && !fileReady(path.join(subDir, `fix-summary-${agent}.md`))) return true
           }
           return false
         })()

@@ -58,6 +58,7 @@ async function isolated(fn: (dir: string) => Promise<void> | void) {
   process.env.CR_MODEL_SWITCHER_CONFIG_PATH = path.join(dir, 'cr-models.json')
   process.env.CR_MODEL_SWITCHER_REPORTS_DIR = path.join(dir, 'reports')
   process.env.CR_MODEL_SWITCHER_ORCA_BIN = path.join(dir, 'missing-orca')
+  process.env.CR_MODEL_SWITCHER_REPORT_STABILITY_MS = '0'
   try {
     await fn(dir)
   } finally {
@@ -153,7 +154,10 @@ test('L1: latestWorkspaceRun bounds bucket scan and pruneOldRunsInBucket safely 
   const latest = latestWorkspaceRun(ws, 3)!
   assert.equal(latest.runId, runs[5].runId)
 
-  // Prune with keepMax = 2:
+  // L-7: Default retention is opt-in OFF (0) when REVIEWDOCK_MAX_RUNS_PER_PROJECT is unset.
+  assert.equal(pruneOldRunsInBucket(bucketDir), 0, 'default opt-in-off pruning must preserve all historical runs')
+
+  // Prune with explicit keepMax = 2:
   // - keeps runs[5], runs[4] (in window)
   // - keeps runs[0] (referenced via newest.previousRunId)
   // - keeps runs[1] (still active)
@@ -300,11 +304,18 @@ test('L3: incomplete streaming report is held back until complete or quiet windo
   assert.equal(check1.ready, false)
   assert.equal(check1.activelyStreaming, true)
 
-  // Once report is closed with valid summary header -> immediately reportReady!
+  // L-3: Even with a valid line-1 summary header, a freshly modified report is held back while within quiet window
+  // and reviewer is not confirmed done/closed.
   fs.writeFileSync(
     run.launched[0].reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"a.ts","line":1,"title":"Bug"}]\n```\n'
   )
+  const stillQuiet = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(stillQuiet.launched[0].stage, 'promptDelivered', 'L-3: freshly modified summary-first report must wait quiet window while reviewer is active')
+
+  // Once quiet window elapses (or reviewer exits with liveState=done), report promotes immediately!
+  const settledSec = (Date.now() - 10_000) / 1000
+  fs.utimesSync(run.launched[0].reportPath, settledSec, settledSec)
   const ready = reconcileRunStatus(run.clientRequestId)!
   assert.equal(ready.launched[0].stage, 'reportReady')
   assert.equal(ready.reportsComplete, true)
@@ -317,7 +328,7 @@ test('L3: incomplete streaming report is held back until complete or quiet windo
   const quietCheck = assessReportFileReadiness(prosePath, fs.lstatSync(prosePath), undefined, Date.now())
   assert.equal(quietCheck.ready, true)
 
-  // 45s grace force worker-stop MUST be deferred while report is actively streaming (unclosed block + fresh mtime)
+  // 45s grace force worker-stop MUST be deferred while report is actively streaming (even with line-1 summary header + fresh mtime)
   const multiCfg = createDefaultConfig()
   multiCfg.reviewers = ['codex', 'devin']
   const orchRun = await new Promise<CrReviewLaunchResult>(resolve =>
@@ -338,12 +349,18 @@ test('L3: incomplete streaming report is held back until complete or quiet windo
   )
   fs.writeFileSync(path.join(orchRun.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_grace_codex', mode: 'structured' } }))
   fs.writeFileSync(path.join(orchRun.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_grace_devin', mode: 'structured' } }))
+  const nowMs = Date.now()
+  const priorSec = (nowMs - 60_000) / 1000
   fs.writeFileSync(orchRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   fs.writeFileSync(orchRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+  fs.utimesSync(orchRun.launched[0].reportPath, priorSec, priorSec)
+  fs.utimesSync(orchRun.launched[1].reportPath, priorSec, priorSec)
   const settledOrch = reconcileRunStatus(orchRun.clientRequestId)!
-  // Simulate codex re-opening and actively streaming its report file right as grace expires
-  const nowMs = Date.now()
-  fs.writeFileSync(settledOrch.launched[0].reportPath, '# Updating report\n```reviewdock-findings\n[{"severity":"low"')
+  // Simulate codex re-opening and actively streaming its report file right as grace expires (even with line-1 summary header!)
+  fs.writeFileSync(
+    settledOrch.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n# Updating report...\n'
+  )
   const stopCalls: string[][] = []
   const graceExec = async (_bin: string, args: string[]) => {
     if (args[0] === 'orchestration' && args[1] === 'worker-stop') {

@@ -527,7 +527,6 @@ export function assessReportFileReadiness(
     return { ready: false, activelyStreaming: false }
   }
   const header = inspectReviewSummaryHeader(raw)
-  const fenced = inspectFencedReviewdockFindings(raw)
   const quietMs = resolveReportStabilityQuietMs()
   const ageMs = Math.max(0, nowMs - info.mtimeMs)
   const quietSatisfied = ageMs >= quietMs
@@ -537,42 +536,43 @@ export function assessReportFileReadiness(
     item?.sessionCloseStatus === 'closed'
   )
 
-  // If the reviewer opened a ```reviewdock-findings block and hasn't closed it yet,
-  // hold off while it is still actively streaming (until closed, agent exits, or quiet window elapses).
-  if (fenced.hasUnclosedBlock && !agentFinished && !quietSatisfied) {
+  // L-3: Even when line 1 already contains `<!-- reviewdock-summary ... -->`, a reviewer may still
+  // be streaming the report body and findings block. Hold off while within the quiet stability window
+  // unless the reviewer session is already confirmed done/closed.
+  if (!agentFinished && !quietSatisfied) {
     return { ready: false, activelyStreaming: true }
   }
 
-  const structurallyComplete = header.validSummaryHeader || fenced.hasClosedBlock
-  if (structurallyComplete || agentFinished || quietSatisfied) {
-    return {
-      ready: true,
-      activelyStreaming: false,
-      findings: parseReviewReportSummary(raw),
-      ...(header.reportedModel ? { reportedModel: header.reportedModel } : {}),
-      ...(header.reportedEffort ? { reportedEffort: header.reportedEffort } : {})
-    }
+  return {
+    ready: true,
+    activelyStreaming: false,
+    findings: parseReviewReportSummary(raw),
+    ...(header.reportedModel ? { reportedModel: header.reportedModel } : {}),
+    ...(header.reportedEffort ? { reportedEffort: header.reportedEffort } : {})
   }
-
-  return { ready: false, activelyStreaming: true }
 }
 
-export function isReportActivelyBeingWritten(reportPath: string | undefined, nowMs: number): boolean {
+export function isReportActivelyBeingWritten(
+  reportPath: string | undefined,
+  nowMs: number,
+  item?: Pick<AgentResult, 'liveState' | 'sessionCloseStatus'>
+): boolean {
   if (!reportPath) return false
+  const agentFinished = Boolean(
+    item?.liveState === 'done' ||
+    item?.sessionCloseStatus === 'alreadyClosed' ||
+    item?.sessionCloseStatus === 'closed'
+  )
+  if (agentFinished) return false
   try {
     const st = fs.lstatSync(reportPath, { throwIfNoEntry: false })
     if (!st?.isFile() || st.size === 0) return false
-    const quietMs = Math.max(resolveReportStabilityQuietMs(), 3_000)
-    // Treat files whose mtime is newer than (nowMs - quietMs) — including slight clock skew ahead of nowMs — as recently touched.
-    const recentlyModified = nowMs - st.mtimeMs < quietMs
-    if (!recentlyModified) return false
-    const raw = readTextPrefix(reportPath, MAX_REPORT_PARSE_BYTES)
-    const fenced = inspectFencedReviewdockFindings(raw)
-    if (fenced.hasUnclosedBlock) return true
-    const header = inspectReviewSummaryHeader(raw)
-    // Recently touched file without a complete summary header or closed findings block is actively streaming.
-    if (!header.validSummaryHeader && !fenced.hasClosedBlock) return true
-    return false
+    const quietMs = resolveReportStabilityQuietMs()
+    if (quietMs <= 0) return false
+    // L-3: Mirror assessReportFileReadiness — any report file modified within the quiet window
+    // while the reviewer is not confirmed done/closed is treated as actively streaming
+    // (even if the line-1 summary header was already flushed) to prevent premature 45s force-stop truncation.
+    return nowMs - st.mtimeMs < quietMs
   } catch {
     return false
   }

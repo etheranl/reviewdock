@@ -25,9 +25,10 @@ export const STATUS_LOCK_TTL_MS = 30_000
 export const FINALIZE_LOCK_TTL_MS = 180_000
 export const DEFAULT_FIX_IDLE_GRACE_MS = 2 * 60 * 1000
 export const DEFAULT_FIX_STALE_MS = 30 * 60 * 1000
-// L1: Bound per-poll bucket scans and gently prune old settled run directories.
+export const DEFAULT_LIVE_WORKING_WINDOW_MS = 5 * 60 * 1000
+// L1: Bound per-poll bucket scans; L-7: history pruning is opt-in (0 = disabled by default).
 export const DEFAULT_MAX_BUCKET_SCAN_DIRS = 20
-export const DEFAULT_MAX_RUNS_PER_PROJECT = 60
+export const DEFAULT_MAX_RUNS_PER_PROJECT = 0
 // L2: Relaxed Git scope probing limits for large repositories.
 export const GIT_SCOPE_TIMEOUT_MS = 10_000
 export const GIT_SCOPE_MAX_BUFFER = 16 * 1024 * 1024
@@ -81,6 +82,15 @@ export function resolveManagedRunMaxAgeMs(): number {
 
 export function resolveManagedRunIdleStallMs(): number {
   return resolvePositiveIntEnv('CR_MODEL_SWITCHER_RUN_IDLE_STALL_MS', DEFAULT_MANAGED_RUN_IDLE_STALL_MS, 50)
+}
+
+export function resolveProbeFreshnessMs(idleGraceMs = resolveFixIdleGraceMs()): number {
+  const defaultFreshMs = Math.max(30_000, Math.min(idleGraceMs, 60_000))
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_PROBE_FRESHNESS_MS', defaultFreshMs, 10)
+}
+
+export function resolveLiveWorkingWindowMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_LIVE_WORKING_WINDOW_MS', DEFAULT_LIVE_WORKING_WINDOW_MS, 50)
 }
 
 export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
@@ -151,9 +161,43 @@ export function resolveOrcaCliBin(
   return 'orca'
 }
 
+const WINDOWS_CMD_META_RE = /([()[\]%!^"`<>&|;, ])/g
+
 /**
- * L6: Cross-platform child process execution helper that safely handles Windows `.cmd`/`.bat` wrappers
- * without passing concatenated command strings to a shell.
+ * L-8: Escape a Windows command path for `cmd.exe /d /s /c` with `windowsVerbatimArguments: true`.
+ * Rejects CR/LF/NUL control characters because cmd.exe treats newlines as command separators even when escaped.
+ */
+export function escapeWindowsCmdCommand(command: string): string {
+  if (/[\r\n\0]/.test(command)) {
+    throw Error('Invalid control character in Windows CLI command path')
+  }
+  return command.replace(WINDOWS_CMD_META_RE, '^$1')
+}
+
+/**
+ * L-8: Escape an arbitrary CLI argument for Windows `.cmd`/`.bat` execution via `cmd.exe /d /s /c`
+ * with `windowsVerbatimArguments: true`. Applies Windows CRT quoting first, then caret-escapes
+ * every cmd.exe shell metacharacter including `%`, `!`, `^`, `"`, `&`, `|`, `<`, `>`, `(`, `)`.
+ */
+export function escapeWindowsCmdArg(arg: string): string {
+  if (/[\r\n\0]/.test(arg)) {
+    throw Error('Invalid control character in Windows CLI argument')
+  }
+  const crtQuoted = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"'
+  return crtQuoted.replace(WINDOWS_CMD_META_RE, '^$1')
+}
+
+/**
+ * L-8: Build the single verbatim command string passed to `cmd.exe /d /s /c` for `.cmd`/`.bat` binaries.
+ */
+export function buildWindowsCmdCommandLine(bin: string, args: string[]): string {
+  const parts = [escapeWindowsCmdCommand(bin), ...args.map(escapeWindowsCmdArg)]
+  return '"' + parts.join(' ') + '"'
+}
+
+/**
+ * L6 + L-8: Cross-platform child process execution helper that safely handles Windows `.cmd`/`.bat` wrappers
+ * using strict cmd.exe metacharacter escaping and `windowsVerbatimArguments: true`.
  */
 export function execCli(
   bin: string,
@@ -162,7 +206,12 @@ export function execCli(
 ): Promise<{ stdout: string; stderr: string }> {
   if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
     const comspec = process.env.ComSpec?.trim() || 'cmd.exe'
-    return exec(comspec, ['/d', '/s', '/c', bin, ...args], { ...options, windowsHide: true })
+    const cmdLine = buildWindowsCmdCommandLine(bin, args)
+    return exec(comspec, ['/d', '/s', '/c', cmdLine], {
+      ...options,
+      windowsHide: true,
+      windowsVerbatimArguments: true
+    })
   }
   return exec(bin, args, { ...options, windowsHide: true })
 }

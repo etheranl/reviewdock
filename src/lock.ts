@@ -107,21 +107,24 @@ function inspectExistingLock(lockPath: string, fallbackTtlMs: number, now: numbe
   }
 
   const trimmed = raw.trim()
+  const mtimeAgeMs = now - stat.mtimeMs
+  const mtimeExpired = Number.isFinite(mtimeAgeMs) && mtimeAgeMs >= fallbackTtlMs
   if (!trimmed) {
     // An empty lockfile may belong to a legacy wx-flag holder; only reclaim once its mtime exceeds TTL.
-    const ageMs = now - stat.mtimeMs
-    return { stale: Number.isFinite(ageMs) && ageMs >= fallbackTtlMs, stat }
+    return { stale: mtimeExpired, stat }
   }
 
   let parsed: Record<string, unknown>
   try {
     const obj = JSON.parse(trimmed)
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-      return { stale: true, stat }
+      // L-5: Non-object JSON (e.g. plain-text PID) may belong to a live external holder; respect mtime + TTL.
+      return { stale: mtimeExpired, stat }
     }
     parsed = obj as Record<string, unknown>
   } catch {
-    return { stale: true, stat }
+    // L-5: Non-JSON external lockfile must not be immediately preempted while fresh; respect mtime + TTL.
+    return { stale: mtimeExpired, stat }
   }
 
   const pid = typeof parsed.pid === 'number' && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 ? parsed.pid : undefined
@@ -145,8 +148,11 @@ function inspectExistingLock(lockPath: string, fallbackTtlMs: number, now: numbe
   } else if (createdAt !== undefined) {
     if (now - createdAt > fallbackTtlMs) return { stale: true, stat, meta }
   } else {
-    // Missing timestamp fields -> malformed lock metadata
-    return { stale: true, stat, meta }
+    // L-5: JSON lockfile missing timestamps — reclaim immediately only if PID is proven dead; otherwise respect mtime + TTL.
+    if (pid !== undefined && !isOwnerInstanceAlive({ pid, instanceId, ownerStartedAt }, now)) {
+      return { stale: true, stat, meta }
+    }
+    return { stale: mtimeExpired, stat, meta }
   }
 
   if (pid !== undefined && !isOwnerInstanceAlive({ pid, instanceId, ownerStartedAt }, now)) {
@@ -176,7 +182,7 @@ export function tryAcquireExclusiveLock(lockPath: string, ttlMs: number): Acquir
   const safeTtlMs = Math.max(1000, Math.trunc(ttlMs))
   const token = randomUUID()
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const createdAt = Date.now()
     const expiresAt = createdAt + safeTtlMs
     const payload =
@@ -224,13 +230,16 @@ export function tryAcquireExclusiveLock(lockPath: string, ttlMs: number): Acquir
       throw linked.err
     }
 
-    if (attempt >= 2) return null
+    if (attempt >= 3) return null
 
     const inspection = inspectExistingLock(lockPath, safeTtlMs, createdAt)
     if (!inspection.stale) return null
 
-    // Safely preempt only the exact stale inode we inspected.
+    // L-5: Atomically move the stale lock aside to a unique claim path before unlinking,
+    // then re-verify inode/token/staleness on the claimed file so a racing live winner is never deleted.
     if (inspection.stat) {
+      const claimTmpPath = path.join(path.dirname(lockPath), `.lock-reclaim-${process.pid}-${randomUUID()}`)
+      let renamed = false
       try {
         const currentStat = fs.lstatSync(lockPath, { throwIfNoEntry: false })
         if (!currentStat) continue
@@ -241,11 +250,31 @@ export function tryAcquireExclusiveLock(lockPath: string, ttlMs: number): Acquir
           // Another process already replaced it; re-inspect on next iteration.
           continue
         }
-        fs.unlinkSync(lockPath)
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        fs.renameSync(lockPath, claimTmpPath)
+        renamed = true
+        const claimedStat = fs.lstatSync(claimTmpPath, { throwIfNoEntry: false })
+        const claimedInspection = inspectExistingLock(claimTmpPath, safeTtlMs, Date.now())
+        const sameInode = Boolean(claimedStat && sameStats(claimedStat, inspection.stat))
+        const tokenMatches = !inspection.meta?.token || claimedInspection.meta?.token === inspection.meta.token
+        if (sameInode && tokenMatches && claimedInspection.stale) {
+          try { fs.unlinkSync(claimTmpPath) } catch { /* already gone */ }
+        } else {
+          // A racing process replaced lockPath with a live lock right before rename; restore it immediately.
+          try { fs.linkSync(claimTmpPath, lockPath) } catch { /* another lock already occupies lockPath */ }
+          try { fs.unlinkSync(claimTmpPath) } catch { /* ignore */ }
           return null
         }
+      } catch (err) {
+        if (renamed) {
+          try { fs.unlinkSync(claimTmpPath) } catch { /* ignore */ }
+        }
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          continue
+        }
+        if (err instanceof Error && err.message.startsWith('Refusing to preempt')) {
+          throw err
+        }
+        return null
       }
     }
   }

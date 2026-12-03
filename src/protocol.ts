@@ -199,6 +199,7 @@ export type CrReviewAgentLaunchResult = {
   completedAt?: number
   liveState?: LiveAgentState
   liveUpdatedAt?: number
+  liveCheckedAt?: number
   findings?: ReportFindingsSummary
   reportMtimeMs?: number
   reportSize?: number
@@ -212,6 +213,7 @@ export type CrReviewAgentLaunchResult = {
 export type FixDecisionStatus = 'fixed' | 'skipped' | 'halted' | 'blocked'
 export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'completed' | 'skipped' | 'halted' | 'failed' | 'stopped'
 export type FixStepPhase = 'queued' | 'fixing' | 'fixed' | 'skipped' | 'halted' | 'failed' | 'stopped'
+export type FixHaltSource = 'watchdog' | 'coordinator' | 'convergence'
 
 export type CrGateVerdict =
   | 'IN_PROGRESS'
@@ -273,6 +275,7 @@ export type CrFixStep = {
   patchFiles?: string[]
   changedFiles?: string[]
   reason?: string
+  haltSource?: FixHaltSource
   revertedAt?: number
   error?: string
   sessionClosedAt?: number
@@ -312,6 +315,8 @@ export type CrFixHandoffState = {
   startedAt: number
   completedAt?: number
   idleSince?: number
+  idleCheckedAt?: number
+  haltSource?: FixHaltSource
   launchRef?: string
   dispatchId?: string
   operationId?: string
@@ -321,7 +326,6 @@ export type CrFixHandoffState = {
   filesChanged?: number
   testsPassed?: boolean
   nextRunId?: string
-  nextClientRequestId?: string
   reason?: string
   error?: string
 }
@@ -346,6 +350,7 @@ export type CrReviewLaunchResult = {
   round: number
   startedAt?: number
   completedAt?: number
+  directFixPatchCheckedAt?: number
   stalledAt?: number
   stalledReason?: string
   stopRequestedAt?: number
@@ -512,12 +517,12 @@ declare module 'orca' {
     'cr.setReviewers': { input: { expectedRevision?: number; reviewers: AgentId[] }; output: CrStateSnapshot }
     'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
     'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
-    'cr.getScopePreview': { input?: { scope?: ReviewScopeMode }; output: CrScopePreview }
-    'cr.stopReview': { input?: { clientRequestId?: string }; output: CrStopReviewResult }
+    'cr.getScopePreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrScopePreview }
+    'cr.stopReview': { input: { clientRequestId?: string } | undefined; output: CrStopReviewResult }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
-    'cr.focusRunSession': { input?: { clientRequestId?: string }; output: CrFocusRunSessionResult }
+    'cr.focusRunSession': { input: { clientRequestId?: string } | undefined; output: CrFocusRunSessionResult }
     'cr.applyPreset': { input: { expectedRevision?: number; preset: string }; output: CrStateSnapshot }
     'cr.setAgentModel': {
       input: {

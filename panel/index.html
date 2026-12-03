@@ -6306,11 +6306,13 @@
                 '</button>'
               if (state.pendingUndoKey === rowKey) {
                 var declaredFiles =
-                  Array.isArray(step.changedFiles) && step.changedFiles.length > 0
-                    ? step.changedFiles
-                    : Array.isArray(step.patchFiles)
-                      ? step.patchFiles
-                      : []
+                  Array.isArray(step.declaredFiles) && step.declaredFiles.length > 0
+                    ? step.declaredFiles
+                    : Array.isArray(step.changedFiles) && step.changedFiles.length > 0
+                      ? step.changedFiles
+                      : Array.isArray(step.patchFiles)
+                        ? step.patchFiles
+                        : []
                 confirmHtml = renderUndoConfirmBar(step.agent, targetRunId, targetReportDir, declaredFiles, isBusy)
               }
             }
@@ -6457,12 +6459,28 @@
                 var hFixerName = AGENT_LABELS[entry.agent] || entry.agent
                 var hPatchUi = renderPatchControls(entry, entry.runId, entry.reportDir)
                 var hTagHtml =
-                  entry.phase === 'skipped'
-                    ? '<span class="run-stage-tag is-warn">' + esc(T('stSkipped')) + '</span>'
-                    : entry.phase === 'halted'
-                      ? '<span class="run-stage-tag is-warn">' + esc(T('stHalted')) + '</span>'
-                      : '<span class="run-stage-tag is-done">' + esc(T('stFixed')) + '</span>'
-                var hSub = entry.reason || (Array.isArray(entry.changedFiles) && entry.changedFiles.length > 0 ? entry.changedFiles.slice(0, 2).join(', ') : '')
+                  entry.phase === 'fixing'
+                    ? '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(T('stFixing')) + '</span>'
+                    : entry.phase === 'queued'
+                      ? '<span class="run-stage-tag">' + esc(T('stPending')) + '</span>'
+                      : entry.phase === 'failed'
+                        ? '<span class="run-stage-tag is-err">' + esc(T('stFailed')) + '</span>'
+                        : entry.phase === 'stopped'
+                          ? '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
+                          : entry.phase === 'skipped'
+                            ? '<span class="run-stage-tag is-warn">' + esc(T('stSkipped')) + '</span>'
+                            : entry.phase === 'halted'
+                              ? '<span class="run-stage-tag is-warn">' + esc(T('stHalted')) + '</span>'
+                              : '<span class="run-stage-tag is-done">' + esc(T('stFixed')) + '</span>'
+                var hFiles =
+                  Array.isArray(entry.declaredFiles) && entry.declaredFiles.length > 0
+                    ? entry.declaredFiles
+                    : Array.isArray(entry.changedFiles) && entry.changedFiles.length > 0
+                      ? entry.changedFiles
+                      : Array.isArray(entry.patchFiles) && entry.patchFiles.length > 0
+                        ? entry.patchFiles
+                        : []
+                var hSub = entry.reason || (hFiles.length > 0 ? hFiles.slice(0, 2).join(', ') : '')
                 var hIdInnerHtml =
                   '<span class="' + hIconCls + '" aria-hidden="true">' + hIcon.html + '</span>' +
                   '<div class="run-agent-meta">' +

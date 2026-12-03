@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { detectOrcaUiLocale, discoverCatalog } from './catalog'
 import {
@@ -25,23 +23,9 @@ import {
 import { normalizeWorkspaceRelativePath } from './findings'
 import { releaseAllProcessLocks } from './lock'
 import type { AgentId, CrCatalog, CrConfig, CrFocusRunSessionResult, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
-import { clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
-const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
-
-// L6: Cross-platform CLI execution helper handling Windows .cmd/.bat wrappers safely.
-function execOrcaCli(
-  cli: string,
-  args: string[],
-  options: { cwd?: string; timeout?: number; maxBuffer?: number } = {}
-): Promise<{ stdout: string; stderr: string }> {
-  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(cli)) {
-    const comspec = process.env.ComSpec?.trim() || 'cmd.exe'
-    return execFileAsync(comspec, ['/d', '/s', '/c', cli, ...args], { ...options, windowsHide: true })
-  }
-  return execFileAsync(cli, args, { ...options, windowsHide: true })
-}
 
 // L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates so overlapping
 // panel (3s) and watcher (4s) polls do not duplicate Orca CLI spawns.
@@ -425,7 +409,7 @@ async function inspectAgentSession(handle: string): Promise<{ title?: string; te
   if (!clean) return {}
   try {
     const cli = resolveOrcaCliBin()
-    const { stdout } = await execOrcaCli(
+    const { stdout } = await execCli(
       cli,
       ['agent', 'show', clean, '--environment', 'local', '--json'],
       { timeout: 1500, maxBuffer: 2 * 1024 * 1024 }
@@ -467,7 +451,7 @@ async function inspectAgentSessionFromList(handle: string, workspaceSelector?: s
     const args = selector
       ? ['agent', 'list', '--worktree', selector, '--environment', 'local', '--json']
       : ['agent', 'list', '--environment', 'local', '--json']
-    const { stdout } = await execOrcaCli(cli, args, { timeout: 1500, maxBuffer: 2 * 1024 * 1024 })
+    const { stdout } = await execCli(cli, args, { timeout: 1500, maxBuffer: 2 * 1024 * 1024 })
     const parsed = JSON.parse(stdout) as {
       ok?: boolean
       result?: {
@@ -726,16 +710,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     return selectWorkspace(ctx, await orca.host.call('workspace.list'))
   }
   const currentMaxRounds = () => saved?.config.reviewPolicy.maxRounds ?? 3
-  const runWatchers = new Map<string, ReturnType<typeof setInterval>>()
+  type WatcherMode = 'active' | 'stalled'
+  const runWatchers = new Map<string, { timer: ReturnType<typeof setInterval>; mode: WatcherMode }>()
   // L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates.
   const liveProbeCache = new Map<string, { key: string; expiresAt: number; value: CrReviewLaunchResult }>()
   const liveProbeInFlight = new Map<string, Promise<CrReviewLaunchResult | null>>()
   activeWorkerDisposers.add(() => {
-    for (const timer of runWatchers.values()) clearInterval(timer)
+    for (const entry of runWatchers.values()) clearInterval(entry.timer)
     runWatchers.clear()
     liveProbeCache.clear()
     liveProbeInFlight.clear()
   })
+
+  function resolveWatchIntervalMs(envName: string, fallback: number, min: number): number {
+    const raw = process.env[envName]?.trim()
+    if (raw) {
+      const parsed = Number.parseInt(raw, 10)
+      if (Number.isFinite(parsed) && parsed >= min) return parsed
+    }
+    return fallback
+  }
 
   function buildLiveProbeCacheKey(run: CrReviewLaunchResult): string {
     return `${run.runId}:${run.revision}:${run.stopRequestedAt || 0}:${run.stalledAt || 0}:${run.fixHandoff?.phase || ''}`
@@ -768,8 +762,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const promise = probeRunLiveStates(run)
       .then((probed) => {
         if (probed && ttlMs > 0) {
+          // Key cached snapshot by the post-probe revision so throttled liveState persistence doesn't bust the next immediate poll.
           liveProbeCache.set(run.runId, {
-            key: cacheKey,
+            key: buildLiveProbeCacheKey(probed),
             expiresAt: Date.now() + ttlMs,
             value: structuredClone(probed)
           })
@@ -787,14 +782,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   function stopRunWatcher(workspaceId: string) {
-    const timer = runWatchers.get(workspaceId)
-    if (timer) {
-      clearInterval(timer)
+    const entry = runWatchers.get(workspaceId)
+    if (entry) {
+      clearInterval(entry.timer)
       runWatchers.delete(workspaceId)
     }
   }
 
   const EXTERNAL_WATCH_MAX_AGE_MS = 2 * 60 * 60 * 1000
+  const DEFAULT_ACTIVE_WATCH_INTERVAL_MS = 4_000
+  const DEFAULT_STALLED_WATCH_INTERVAL_MS = 30_000
+  const DEFAULT_STALLED_WATCH_MAX_DURATION_MS = 6 * 60 * 60 * 1000
 
   function singleRunNeedsWatching(run: CrReviewLaunchResult | null): boolean {
     if (!run) return false
@@ -805,17 +803,36 @@ export default function activate(orca: OrcaWorkerApi): void {
     return isRunActive(run) || needsPostReviewFinalization(run)
   }
 
-  function workspaceNeedsWatching(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): boolean {
-    if (singleRunNeedsWatching(run)) return true
+  function singleRunWatchMode(run: CrReviewLaunchResult | null): WatcherMode | 'none' {
+    if (!run) return 'none'
+    if (singleRunNeedsWatching(run)) return 'active'
+    // L-4: Keep a low-frequency background watcher on stalled managed runs so late-landing reports
+    // still auto-finalize even while the ReviewDock panel is hidden.
+    if (!run.clientRequestId.startsWith('external-') && run.stalledAt && !run.stopRequestedAt) {
+      const maxStalledWatchMs = resolveWatchIntervalMs('CR_MODEL_SWITCHER_STALLED_WATCH_MAX_MS', DEFAULT_STALLED_WATCH_MAX_DURATION_MS, 100)
+      if (Date.now() - run.stalledAt <= maxStalledWatchMs) return 'stalled'
+    }
+    return 'none'
+  }
+
+  function workspaceWatchMode(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): WatcherMode | 'none' {
+    let mode = singleRunWatchMode(run)
+    if (mode === 'active') return 'active'
     try {
       const pointerRun = workspacePointerRun(workspace)
       if (pointerRun && pointerRun.reportDir !== run?.reportDir) {
-        if (singleRunNeedsWatching(pointerRun)) return true
+        const ptrMode = singleRunWatchMode(pointerRun)
+        if (ptrMode === 'active') return 'active'
+        if (ptrMode === 'stalled') mode = 'stalled'
       }
     } catch {
       // Ignore transient pointer read errors
     }
-    return false
+    return mode
+  }
+
+  function workspaceNeedsWatching(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): boolean {
+    return workspaceWatchMode(workspace, run) !== 'none'
   }
 
   async function tickRunLifecycle(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): Promise<CrReviewLaunchResult | null> {
@@ -853,11 +870,18 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   function ensureRunWatcher(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null) {
-    if (!workspaceNeedsWatching(workspace, run)) {
+    const mode = workspaceWatchMode(workspace, run)
+    if (mode === 'none') {
       stopRunWatcher(workspace.workspaceId)
       return
     }
-    if (runWatchers.has(workspace.workspaceId)) return
+    const existing = runWatchers.get(workspace.workspaceId)
+    if (existing && existing.mode === mode) return
+    if (existing) stopRunWatcher(workspace.workspaceId)
+    const intervalMs =
+      mode === 'active'
+        ? resolveWatchIntervalMs('CR_MODEL_SWITCHER_ACTIVE_WATCH_MS', DEFAULT_ACTIVE_WATCH_INTERVAL_MS, 20)
+        : resolveWatchIntervalMs('CR_MODEL_SWITCHER_STALLED_WATCH_MS', DEFAULT_STALLED_WATCH_INTERVAL_MS, 40)
     let ticking = false
     const timer = setInterval(() => {
       if (ticking) return
@@ -865,20 +889,38 @@ export default function activate(orca: OrcaWorkerApi): void {
       Promise.resolve()
         .then(async () => {
           const latest = latestWorkspaceRun(workspace, currentMaxRounds())
-          if (!workspaceNeedsWatching(workspace, latest)) {
+          if (workspaceWatchMode(workspace, latest) === 'none') {
             stopRunWatcher(workspace.workspaceId)
             return
           }
-          const advanced = await tickRunLifecycle(workspace, latest)
-          if (!workspaceNeedsWatching(workspace, advanced)) {
+          let advanced = await tickRunLifecycle(workspace, latest)
+          // R2-M2 + L-4: Keep liveState & idleCheckedAt fresh even when the ReviewDock panel is hidden.
+          if (
+            mode === 'active' &&
+            advanced &&
+            (advanced.fixHandoff?.phase === 'fixing' ||
+              advanced.launched.some(x => x.status === 'accepted' && x.stage !== 'reportReady'))
+          ) {
+            const probed = await probeRunLiveStatesCached(advanced)
+            if (probed) {
+              if (probed.revision !== advanced.revision) {
+                orca.panels.post('cr.runChanged', probed)
+              }
+              advanced = probed
+            }
+          }
+          const nextMode = workspaceWatchMode(workspace, advanced)
+          if (nextMode === 'none') {
             stopRunWatcher(workspace.workspaceId)
+          } else if (nextMode !== mode) {
+            ensureRunWatcher(workspace, advanced)
           }
         })
         .catch(() => {})
         .finally(() => { ticking = false })
-    }, 4000)
+    }, intervalMs)
     if (typeof timer.unref === 'function') timer.unref()
-    runWatchers.set(workspace.workspaceId, timer)
+    runWatchers.set(workspace.workspaceId, { timer, mode })
   }
 
   orca.panels.handle('cr.getLatestRun', async () => {
@@ -937,7 +979,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         (last.autoCloseCompletedSessions ?? true) === current.reviewPolicy.autoCloseCompletedSessions &&
         JSON.stringify(last.expected) === JSON.stringify(current.reviewers) &&
         last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(current.agents[item.agent]))
-      if (equivalent && isRunActive(last)) {
+      if (last && equivalent && isRunActive(last)) {
         const reused = reuseRunRequest(input.clientRequestId, last)
         ensureRunWatcher(workspace, reused)
         return (await probeRunLiveStatesCached(reused)) ?? reused
@@ -1239,7 +1281,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (validLine) {
       try {
         const cli = resolveOrcaCliBin()
-        await execOrcaCli(
+        await execCli(
           cli,
           ['file', 'open', '--path', rel, '--line', String(validLine), '--worktree', `path:${realWs}`, '--focus', '--environment', 'local', '--json'],
           { cwd: realWs, timeout: 5000, maxBuffer: 2 * 1024 * 1024 }
@@ -1350,7 +1392,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (override) return override
     if (cachedPluginKey) return cachedPluginKey
     try {
-      const { stdout } = await execOrcaCli(
+      const { stdout } = await execCli(
         cli,
         ['plugin', 'list', '--environment', 'local', '--json'],
         { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }
@@ -1393,7 +1435,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       const cli = resolveOrcaCliBin()
       const pluginKey = await resolveOwnPluginKey(cli)
-      await execOrcaCli(
+      await execCli(
         cli,
         ['plugin', 'open', pluginKey, '--panel', 'reviewdock', '--environment', 'local', '--json'],
         { timeout: 5000 }

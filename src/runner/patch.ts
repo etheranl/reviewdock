@@ -491,8 +491,32 @@ export function revertFixerPatch(options: {
     return { reverted: false, run: activeRun, error: msg || 'Patch could not be cleanly reversed (working tree may have newer overlapping edits)' }
   }
 
-  const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, Date.now(), options.uiLocale ?? 'en')
-  return { reverted: true, run: updatedRun }
+  try {
+    const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, Date.now(), options.uiLocale ?? 'en')
+    return { reverted: true, run: updatedRun }
+  } catch (persistErr) {
+    const persistMsg = String((persistErr as Error)?.message || persistErr).trim().slice(0, 300)
+    // L-6: Roll back the working-tree git apply if metadata persistence failed so disk & UI never drift apart.
+    try {
+      execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', resolvedPatch], {
+        encoding: 'utf8',
+        timeout: 10000,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      return {
+        reverted: false,
+        run: activeRun,
+        error: `Failed to persist revert metadata (${persistMsg}); working tree patch was automatically restored.`
+      }
+    } catch (rollbackErr) {
+      const rollbackMsg = String((rollbackErr as { stderr?: string; message?: string })?.stderr || (rollbackErr as Error)?.message || rollbackErr).trim().slice(0, 300)
+      return {
+        reverted: false,
+        run: activeRun,
+        error: `Failed to persist revert metadata (${persistMsg}) and automatic rollback failed (${rollbackMsg}). The patch is already reversed in your working tree; re-apply manually with: git apply "${resolvedPatch}"`
+      }
+    }
+  }
 }
 
 export function reapplyFixerPatch(options: {
@@ -544,6 +568,30 @@ export function reapplyFixerPatch(options: {
     return { reapplied: false, run: activeRun, error: msg || 'Patch could not be cleanly reapplied (working tree may have conflicting edits)' }
   }
 
-  const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, undefined, options.uiLocale ?? 'en')
-  return { reapplied: true, run: updatedRun }
+  try {
+    const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, undefined, options.uiLocale ?? 'en')
+    return { reapplied: true, run: updatedRun }
+  } catch (persistErr) {
+    const persistMsg = String((persistErr as Error)?.message || persistErr).trim().slice(0, 300)
+    // L-6: Roll back the working-tree git apply if metadata persistence failed so disk & UI never drift apart.
+    try {
+      execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--reverse', resolvedPatch], {
+        encoding: 'utf8',
+        timeout: 10000,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      return {
+        reapplied: false,
+        run: activeRun,
+        error: `Failed to persist reapply metadata (${persistMsg}); working tree patch was automatically rolled back.`
+      }
+    } catch (rollbackErr) {
+      const rollbackMsg = String((rollbackErr as { stderr?: string; message?: string })?.stderr || (rollbackErr as Error)?.message || rollbackErr).trim().slice(0, 300)
+      return {
+        reapplied: false,
+        run: activeRun,
+        error: `Failed to persist reapply metadata (${persistMsg}) and automatic rollback failed (${rollbackMsg}). The patch is already applied in your working tree; revert manually with: git apply --reverse "${resolvedPatch}"`
+      }
+    }
+  }
 }

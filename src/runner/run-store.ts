@@ -17,6 +17,7 @@ import {
   digest,
   inspectRunDirSortTimestamp,
   listCandidateBucketDirs,
+  MAX_REPORT_PARSE_BYTES,
   parseRunIdTimestamp,
   readExternalRunSidecar,
   readJson,
@@ -36,6 +37,7 @@ import {
   workspaceKey
 } from './paths'
 import {
+  parseFixSummaryMarkdown,
   parseOrchestrationDispatchOut,
   parseSpecMetadata,
   readReportFindings,
@@ -72,12 +74,37 @@ export function saveRun(run: Run, expectedRevision?: number): void {
   fs.renameSync(tmp, meta)
 }
 
+const LOCK_RETRY_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4))
+
+function syncSleepMs(ms: number): void {
+  const safeMs = Math.max(1, Math.trunc(ms))
+  try {
+    Atomics.wait(LOCK_RETRY_SLEEP_BUF, 0, 0, safeMs)
+  } catch {
+    const deadline = Date.now() + safeMs
+    while (Date.now() < deadline) { /* bounded fallback wait */ }
+  }
+}
+
 export function mutateRunMeta(
   reportDir: string,
-  mutator: (disk: Run) => Run | boolean | void
+  mutator: (disk: Run) => Run | boolean | void,
+  options?: { maxAttempts?: number; maxWaitMs?: number }
 ): Run {
   const dir = assertReportDirInsideRoot(reportDir)
-  const lock = tryAcquireExclusiveLock(path.join(dir, '.status.lock'), STATUS_LOCK_TTL_MS)
+  const lockPath = path.join(dir, '.status.lock')
+  // L-6: Bounded short retry on transient `.status.lock` contention (default <= 250ms total).
+  const maxAttempts = Math.max(1, Math.trunc(options?.maxAttempts ?? 6))
+  const maxWaitMs = Math.max(0, Math.trunc(options?.maxWaitMs ?? 250))
+  const startedAt = Date.now()
+  let lock = tryAcquireExclusiveLock(lockPath, STATUS_LOCK_TTL_MS)
+  for (let attempt = 1; !lock && attempt < maxAttempts; attempt++) {
+    const elapsed = Date.now() - startedAt
+    if (elapsed >= maxWaitMs) break
+    const waitMs = Math.min(20 * attempt, maxWaitMs - elapsed)
+    if (waitMs > 0) syncSleepMs(waitMs)
+    lock = tryAcquireExclusiveLock(lockPath, STATUS_LOCK_TTL_MS)
+  }
   if (!lock) {
     throw Error('Could not acquire run status lock for metadata mutation')
   }
@@ -557,7 +584,24 @@ export function synthesizeExternalRun(
   let projectedFixHandoff: CrFixHandoffState | undefined = sidecar?.fixHandoff ? structuredClone(sidecar.fixHandoff) : undefined
   if (!projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
     const fixerAgent: AgentId = pointerRun?.coordinator?.agent || orderedAgents[0]
-    const resolvedFixPath = resolveCoordinatorFixSummaryPath(dir, coordState.fixSummaryPath) || path.join(dir, `fix-summary-${fixerAgent}.md`)
+    const explicitFixPath = resolveCoordinatorFixSummaryPath(dir, coordState.fixSummaryPath)
+    const candidateFixPaths = [
+      ...(explicitFixPath ? [explicitFixPath] : []),
+      path.join(dir, `fix-summary-${fixerAgent}.md`),
+      ...orderedAgents.filter(a => a !== fixerAgent).map(a => path.join(dir, `fix-summary-${a}.md`))
+    ]
+    let resolvedFixPath = explicitFixPath || path.join(dir, `fix-summary-${fixerAgent}.md`)
+    let parsedFix: ReturnType<typeof parseFixSummaryMarkdown> | undefined
+    for (const candidate of candidateFixPaths) {
+      const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
+      if (st?.isFile() && st.size > 0) {
+        resolvedFixPath = candidate
+        // R2-M1: Hydrate declared changedFiles/filesChanged/testsPassed from fix-summary-<agent>.md on disk
+        // so Undo/Reapply never fail closed on external rounds projected from coordinator-state.json.
+        parsedFix = parseFixSummaryMarkdown(readTextPrefix(candidate, MAX_REPORT_PARSE_BYTES))
+        break
+      }
+    }
     const phaseMap: Record<string, CrFixHandoffState['phase']> = {
       fixed: effectiveRound < (maxRounds ?? defaultMaxRounds) ? 'fixApplied' : 'completed',
       skipped: 'skipped',
@@ -586,6 +630,7 @@ export function synthesizeExternalRun(
           : coordState.phase === 'halted'
             ? 'halted'
             : 'fixing'
+    const effReason = coordState.reason || parsedFix?.reason
     projectedFixHandoff = {
       mode: orderedAgents.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
       owner: 'originalSession',
@@ -596,14 +641,21 @@ export function synthesizeExternalRun(
         reportPath: resolvedFixPath,
         startedAt: coordState.updatedAt,
         ...(stepPhase !== 'fixing' ? { completedAt: coordState.updatedAt } : {}),
-        ...(coordState.reason ? { reason: coordState.reason } : {})
+        ...(stepPhase === 'halted' ? { haltSource: 'coordinator' as const } : {}),
+        ...(parsedFix?.filesChanged !== undefined ? { filesChanged: parsedFix.filesChanged } : {}),
+        ...(parsedFix?.testsPassed !== undefined ? { testsPassed: parsedFix.testsPassed } : {}),
+        ...(parsedFix?.changedFiles !== undefined ? { changedFiles: parsedFix.changedFiles } : {}),
+        ...(effReason ? { reason: effReason } : {})
       }],
       reReviewers: orderedAgents.filter(a => a !== fixerAgent),
       phase: handoffPhase,
       startedAt: coordState.updatedAt,
       ...(handoffPhase !== 'fixing' ? { completedAt: coordState.updatedAt } : {}),
+      ...(handoffPhase === 'halted' ? { haltSource: 'coordinator' as const } : {}),
       reportPath: resolvedFixPath,
-      ...(coordState.reason ? { reason: coordState.reason } : {})
+      ...(parsedFix?.filesChanged !== undefined ? { filesChanged: parsedFix.filesChanged } : {}),
+      ...(parsedFix?.testsPassed !== undefined ? { testsPassed: parsedFix.testsPassed } : {}),
+      ...(effReason ? { reason: effReason } : {})
     }
   }
 

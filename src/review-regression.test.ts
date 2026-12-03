@@ -17,6 +17,7 @@ async function isolated(job: (dir: string) => Promise<void>) {
   const dir = fs.mkdtempSync(path.join(process.cwd(), '.cr-fixture-'))
   const vars = { CR_MODEL_SWITCHER_CONFIG_PATH: path.join(dir, 'config.json'), CR_MODEL_SWITCHER_REPORTS_DIR: path.join(dir, '报告'),
     CR_MODEL_SWITCHER_SKIP_DISCOVERY: '1', CR_MODEL_SWITCHER_ORCA_BIN: path.join(dir, 'orca'), GIT_CEILING_DIRECTORIES: process.cwd(),
+    CR_MODEL_SWITCHER_REPORT_STABILITY_MS: '0',
     REVIEWDOCK_UI_LOCALE: 'en' }
   const old = new Map(Object.keys(vars).map(k => [k, process.env[k]]))
   Object.assign(process.env, vars)
@@ -3781,10 +3782,14 @@ test('M5: stale-recoverable exclusive locks (.status.lock, .finalize.lock, cr-mo
   assert.ok(afterDead, 'Dead PID lock must be reclaimed immediately')
   afterDead.release()
 
-  // Corrupted non-JSON lock is preempted
+  // L-5: Fresh non-JSON external lockfile is NOT immediately preempted (protects plain-text PID locks);
+  // once its mtime exceeds fallback TTL it is reclaimed safely.
   fs.writeFileSync(lockFile, '{corrupt-lock-json')
+  assert.equal(tryAcquireExclusiveLock(lockFile, 60_000), null, 'Fresh non-JSON lock must respect TTL before reclamation')
+  const staleSec = (Date.now() - 120_000) / 1000
+  fs.utimesSync(lockFile, staleSec, staleSec)
   const afterCorrupt = tryAcquireExclusiveLock(lockFile, 60_000)
-  assert.ok(afterCorrupt, 'Corrupted JSON lock must be reclaimed')
+  assert.ok(afterCorrupt, 'Expired non-JSON lock past TTL must be reclaimed')
   afterCorrupt.release()
 
   // 2. Config lock (`cr-models.json.lock`), `.status.lock`, and `.finalize.lock` all recover from stale/dead locks

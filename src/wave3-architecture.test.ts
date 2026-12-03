@@ -44,13 +44,15 @@ async function isolated(fn: (dir: string) => Promise<void> | void) {
     CR_MODEL_SWITCHER_ORCA_CACHE_DIR: process.env.CR_MODEL_SWITCHER_ORCA_CACHE_DIR,
     CR_MODEL_SWITCHER_DEVIN_CONFIG: process.env.CR_MODEL_SWITCHER_DEVIN_CONFIG,
     CR_MODEL_SWITCHER_ORCA_BIN: process.env.CR_MODEL_SWITCHER_ORCA_BIN,
-    CR_MODEL_SWITCHER_LIVE_PROBE_TTL_MS: process.env.CR_MODEL_SWITCHER_LIVE_PROBE_TTL_MS
+    CR_MODEL_SWITCHER_LIVE_PROBE_TTL_MS: process.env.CR_MODEL_SWITCHER_LIVE_PROBE_TTL_MS,
+    CR_MODEL_SWITCHER_REPORT_STABILITY_MS: process.env.CR_MODEL_SWITCHER_REPORT_STABILITY_MS
   }
   process.env.CR_MODEL_SWITCHER_CONFIG_PATH = path.join(base, 'cr-models.json')
   process.env.CR_MODEL_SWITCHER_REPORTS_DIR = path.join(base, 'reports')
   process.env.CR_MODEL_SWITCHER_ORCA_CACHE_DIR = path.join(base, 'orca-cache')
   process.env.CR_MODEL_SWITCHER_DEVIN_CONFIG = path.join(base, 'devin-config.json')
   process.env.CR_MODEL_SWITCHER_LIVE_PROBE_TTL_MS = '0'
+  process.env.CR_MODEL_SWITCHER_REPORT_STABILITY_MS = '0'
   try {
     await fn(base)
   } finally {

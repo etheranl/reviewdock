@@ -6,6 +6,7 @@ import type {
   AgentId,
   CrFixHandoffState,
   CrStopReviewResult,
+  LiveAgentState,
   SessionCloseStatus,
   StopCoordinatorDelivery,
   SupportedUiLocale
@@ -52,9 +53,10 @@ export function buildStopReviewPrompt(item: AgentResult, run: Run, uiLocale: Sup
   ].join('\n\n')
 }
 
-function buildStopSingleLinePrompt(item: AgentResult, run: Run, uiLocale: SupportedUiLocale = 'en'): string {
-  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
-  return reviewDocStrings(uiLocale).stopSingleLine(run.round, reportLang, item.reportPath)
+export function buildStopSingleLinePrompt(item: AgentResult, run: Run, uiLocale: SupportedUiLocale = 'en'): string {
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
+  return reviewDocStrings(uiLocale).stopSingleLine(round, maxRounds, item.reportPath)
 }
 
 function buildStopFixPrompt(fix: CrFixHandoffState, run: Run, uiLocale: SupportedUiLocale = 'en'): string {
@@ -560,6 +562,8 @@ async function closeManagedSession(
     launchRef?: string
     dispatchId?: string
     reportPath?: string
+    liveState?: LiveAgentState
+    sessionCloseStatus?: SessionCloseStatus
     sessionCloseDeferredAt?: number
     sessionCloseAttempts?: number
   },
@@ -601,8 +605,8 @@ async function closeManagedSession(
         return first
       }
 
-      // L3: Defer force worker-stop while the reviewer's report file is still being actively streamed.
-      if (isReportActivelyBeingWritten(entry.reportPath, now)) {
+      // L3 + L-3: Defer force worker-stop while the reviewer's report file is still being actively streamed.
+      if (isReportActivelyBeingWritten(entry.reportPath, now, entry)) {
         return { status: 'pending', error: 'Report file is still actively being written; deferring worker-stop' }
       }
 
