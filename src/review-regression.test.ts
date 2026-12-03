@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { advanceAutoFixLoop, buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, clearWorkspaceRun, evaluateConvergenceHalt, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, previewWorkspaceScope, previewWorkspaceScopeAsync, probeRunLiveStates, resolveGitScope, resolveGitScopeAsync, revertFixerPatch, roundGate, runMultiAgentReview, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { advanceAutoFixLoop, buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, clearWorkspaceRun, evaluateConvergenceHalt, evaluateGate, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isOrchestrationCoordinatorStillBusy, isRunActive, latestWorkspaceRun, mutateRunMeta, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, previewWorkspaceScope, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, resolveGitScope, resolveGitScopeAsync, resolveNextRound, revertFixerPatch, roundGate, runMultiAgentReview, RunRevisionConflictError, saveRun, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { getActiveProcessLockCount, isProcessAlive, tryAcquireExclusiveLock } from './lock'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
@@ -301,7 +302,8 @@ test('Git multi-commit, working tree, non-Git scope, locale-aware report languag
   await tick()
   for (const allow of [false,true]) for (const round of [1,2,3]) for (const maxRounds of [1,2]) {
     const p = { maxRounds, allowPassAtMaxRoundsWithoutMediumOrHigh: allow }
-    assert.equal(roundGate(p, round, 0, 1, true), allow && round >= maxRounds ? 'passWithNotes' : 'pending')
+    // M2: Low/Info findings are advisory-only — never BLOCKED or 'pending'; at maxRounds with allow=false require human sign-off.
+    assert.equal(roundGate(p, round, 0, 1, true), !allow && round >= maxRounds ? 'needsSignOff' : 'passWithNotes')
     assert.equal(roundGate(p, round, 1, 0, true, true), 'blocked')
     assert.equal(roundGate(p, round, 0, 0, false), 'blocked')
     assert.equal(roundGate(p, round, 0, 0, true), 'pass')
@@ -1244,9 +1246,9 @@ test('v1.1.0 unified managed-terminal launch (incl. Devin), cross-agent dedup, p
   const fixingRun = (await advanceAutoFixLoop({ run: settled, workspace: ws, config: cfg, catalog, uiLocale: 'en', execute: mockExec }))!
   assert.equal(fixingRun.fixHandoff?.fixer, 'codex')
   assert.equal(fixingRun.fixHandoff?.phase, 'fixing')
-  // Simulate Codex terminal editing src/auth.ts and writing fix-summary-codex.md
+  // Simulate Codex terminal editing src/auth.ts and writing fix-summary-codex.md with declared changedFiles (M7 fail-closed guard)
   fs.writeFileSync(path.join(proj, 'src', 'auth.ts'), 'export function check(tok: string, exp: number) {\n  return Boolean(tok) && exp > Date.now()\n}\n')
-  fs.writeFileSync(fixingRun.fixHandoff!.reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nFixed expiry check.\n')
+  fs.writeFileSync(fixingRun.fixHandoff!.reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/auth.ts"],"testsPassed":true} -->\nFixed expiry check.\n')
   const afterFix = getRunStatus(run.clientRequestId)!
   const codexStep = afterFix.fixHandoff?.queue?.find(s => s.agent === 'codex')!
   assert.equal(codexStep.phase, 'fixed')
@@ -1915,7 +1917,7 @@ test('devin round-1 self-fix hardening: stale claim recovery, focused-shell reje
         } }), stderr: '' }
       }
       if (args[0] === 'agent' && args[1] === 'list') {
-        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'terminal', agent: 'claude', state: 'running', paneKey: 'pane-pty999-leaf' }] } }), stderr: '' }
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'terminal', agent: 'claude', state: 'idle', paneKey: 'pane-pty999-leaf' }] } }), stderr: '' }
       }
       if (args[0] === 'terminal' && args[1] === 'send') {
         return { stdout: JSON.stringify({ ok: true, result: { send: { accepted: true } } }), stderr: '' }
@@ -2012,12 +2014,13 @@ test('devin round-1 self-fix hardening: stale claim recovery, focused-shell reje
   assert.ok((undoDevin.error || '').includes('user-edit.txt'), 'refusal must name the undeclared file')
   assert.equal(fs.readFileSync(path.join(proj, 'user-edit.txt'), 'utf8'), 'unrelated user edit\n', 'unrelated edit must NOT be reverted')
 
-  // Legacy path (no declared changedFiles) still reverts cleanly.
+  // M7 fail-closed: summary WITHOUT changedFiles refuses Undo so undeclared files can never be reverted silently.
   const cStep = applied.fixHandoff!.queue!.find(s => s.agent === 'codex')!
   assert.ok(cStep.patchPath && Array.isArray(cStep.patchFiles) && cStep.patchFiles.includes('src/a.ts'))
   const undoCodex = revertFixerPatch({ clientRequestId: r1.clientRequestId, agent: 'codex' })
-  assert.equal(undoCodex.reverted, true)
-  assert.equal(fs.readFileSync(path.join(proj, 'src', 'a.ts'), 'utf8'), 'export const a = 1\n')
+  assert.equal(undoCodex.reverted, false)
+  assert.match(undoCodex.error || '', /changedFiles|fail-closed/i)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'a.ts'), 'utf8'), 'export const a = 42\n')
 
   // M1: live .rereview.claim blocks Round 2 dispatch; an expired claim is preempted.
   const rereviewClaim = path.join(r1.reportDir, '.rereview.claim')
@@ -2682,8 +2685,21 @@ test('聊天投递结果未知时保留运行，只有明确回执才能确认�
     assert.equal(calls.filter(args => args[1] === 'launch').length, 1)
   }
   const stopCalls: string[][] = []
-  const stopped = await stopActiveReview({ run: recovered.run, execute: async (_bin, args) => { stopCalls.push(args); return output({}) } })
-  assert.deepEqual(stopCalls, [])
+  const stopped = await stopActiveReview({
+    run: recovered.run,
+    execute: async (_bin, args) => {
+      stopCalls.push(args)
+      return output({ status: 'accepted', receipt: { requestId: 'stop-req-1', orcaSessionId: 'chat-0', delivery: 'immediate' } })
+    }
+  })
+  // M9: Stopping a reused native Chat coordinator actively sends an immediate `--now` stop instruction referencing stop-requested.json.
+  assert.equal(stopCalls.length, 1)
+  assert.equal(stopCalls[0][0], 'agent')
+  assert.equal(stopCalls[0][1], 'send')
+  assert.ok(stopCalls[0].includes('--now'))
+  assert.ok(stopCalls[0].some(arg => arg.includes('stop-requested.json')))
+  assert.equal(stopped.coordinatorNotified, true)
+  assert.equal(stopped.coordinatorDelivery, 'delivered')
   assert.ok(stopped.run.stopRequestedAt)
   assert.deepEqual(stopped.failed, [])
   assert.equal(stopped.run.launched[0].status, 'cancelled')
@@ -2821,12 +2837,29 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   assert.equal(agyFixDoc.activeId, 'fix:antigravity')
   await worker.deactivate()
 
-  // 2. Round 2 with multi-reviewers (`codex` + `devin`) -> STILL single-author (`antigravity`) + Round 2+ Strict Convergence Lock!
+  // 2. Round 2 with multi-reviewers (`codex` + `devin`) via regression handoffContext -> STILL single-author (`antigravity`) + Round 2+ Strict Convergence Lock!
   const multiCfg = createDefaultConfig()
   multiCfg.reviewers = ['codex', 'devin']
   multiCfg.reviewPolicy.maxRounds = 4
   multiCfg.reviewPolicy.allowDirectFixAndReReview = true
-  const r2Run = runMultiAgentReview({ workspace: ws, config: multiCfg, catalog, clientRequestId: randomUUID(), uiLocale: 'zh', execute: execActiveAntigravity })
+  const r2Run = runMultiAgentReview({
+    workspace: ws,
+    config: multiCfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    uiLocale: 'zh',
+    handoffContext: {
+      nextRound: 2,
+      previousRunId: singleR1.runId,
+      fixedBy: 'antigravity',
+      fixedByAgents: ['antigravity'],
+      fixReportPath: path.join(singleR1.reportDir, 'fix-summary-antigravity.md'),
+      fixReportPaths: [path.join(singleR1.reportDir, 'fix-summary-antigravity.md')],
+      previousReports: [singleR1.launched[0].reportPath],
+      originReviewers: ['codex']
+    },
+    execute: execActiveAntigravity
+  })
   await tick()
   const r2St = getRunStatus(r2Run.clientRequestId)!
   assert.equal(r2St.round, 2)
@@ -2851,7 +2884,24 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   assert.equal(afterR2Agy.fixHandoff?.phase, 'fixApplied')
 
   // 3. Round 3: Oscillation & Non-Convergence Circuit Breaker!
-  const r3Run = runMultiAgentReview({ workspace: ws, config: multiCfg, catalog, clientRequestId: randomUUID(), uiLocale: 'zh', execute: execActiveAntigravity })
+  const r3Run = runMultiAgentReview({
+    workspace: ws,
+    config: multiCfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    uiLocale: 'zh',
+    handoffContext: {
+      nextRound: 3,
+      previousRunId: r2Run.runId,
+      fixedBy: 'antigravity',
+      fixedByAgents: ['antigravity'],
+      fixReportPath: path.join(r2St.reportDir, 'fix-summary-antigravity.md'),
+      fixReportPaths: [path.join(r2St.reportDir, 'fix-summary-antigravity.md')],
+      previousReports: r2St.launched.map(x => x.reportPath),
+      originReviewers: ['codex', 'devin']
+    },
+    execute: execActiveAntigravity
+  })
   await tick()
   const r3St = getRunStatus(r3Run.clientRequestId)!
   assert.equal(r3St.round, 3)
@@ -2940,7 +2990,7 @@ test('antigravity 首轮自修：终端回执重放与取消信号、工作区�
           })
         }
         if (cmd === 'agent list') {
-          return output({ agents: [{ kind: 'terminal', agent: 'claude', state: 'working', terminalHandle: 'term_agent_1' }] })
+          return output({ agents: [{ kind: 'terminal', agent: 'claude', state: 'done', terminalHandle: 'term_agent_1' }] })
         }
         if (cmd === 'terminal send') return termReply(args)
         if (cmd === 'agent launch') return { stdout: reply(), stderr: '' }
@@ -3441,4 +3491,810 @@ else:
   assert.equal(round2CoordSpec.includes('## Full-Repository Review Scope'), false)
 
   await worker.deactivate()
+}))
+
+test('M1: resolveNextRound keeps round on incomplete/failed/stopped, resets on scope change, caps at maxRounds, and gates Convergence Lock', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm1-proj')
+  fs.mkdirSync(proj)
+  const git = (...args: string[]) => execFileSync('git', ['-C', proj, ...args], { encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  const commit = (msg: string) =>
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', msg)
+  fs.writeFileSync(path.join(proj, 'app.ts'), 'export const v = 1\n')
+  git('add', '.')
+  commit('init')
+  git('switch', '-qc', 'feat/m1')
+  fs.writeFileSync(path.join(proj, 'app.ts'), 'export const v = 2\n')
+  git('add', '.')
+  commit('feat change')
+
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex']
+  cfg.reviewPolicy.maxRounds = 3
+
+  // 1. Direct unit checks on resolveNextRound
+  const now = Date.now()
+  const baseRun = (over: Partial<CrReviewLaunchResult>): CrReviewLaunchResult => ({
+    runId: 'run-m1-base',
+    revision: 1,
+    clientRequestId: 'req-m1-base',
+    round: 1,
+    startedAt: now - 5000,
+    reportDir: path.join(dir, '报告', 'bucket', 'run-m1-base'),
+    project: 'm1',
+    workspaceId: ws.workspaceId,
+    workspacePath: proj,
+    hostId: 'local',
+    kind: 'folder',
+    branch: ws.branch,
+    focus: '',
+    maxRounds: 3,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    reviewScope: 'auto',
+    scopeToken: 'tok-A',
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['codex'],
+    actual: ['codex'],
+    failed: [],
+    reportsComplete: true,
+    launched: [
+      {
+        agent: 'codex',
+        requested: { model: 'gpt-5.4' },
+        effective: { model: 'gpt-5.4' },
+        stage: 'reportReady',
+        status: 'accepted',
+        reportPath: path.join(dir, '报告', 'bucket', 'run-m1-base', 'codex-review.md'),
+        findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 }
+      }
+    ],
+    ...over
+  })
+
+  // Incomplete / failed / stopped must NEVER jump to Round 2
+  assert.equal(resolveNextRound(baseRun({ reportsComplete: false }), ws, now, false, { scopeToken: 'tok-A', reviewScope: 'auto', maxRounds: 3 }), 1)
+  assert.equal(resolveNextRound(baseRun({ failed: ['codex'] }), ws, now, false, { scopeToken: 'tok-A', reviewScope: 'auto', maxRounds: 3 }), 1)
+  assert.equal(resolveNextRound(baseRun({ round: 2, stopRequestedAt: now - 1000 }), ws, now, false, { scopeToken: 'tok-A', reviewScope: 'auto', maxRounds: 3 }), 2)
+
+  // ScopeToken or reviewScope change resets to Round 1
+  assert.equal(resolveNextRound(baseRun({ round: 2 }), ws, now, false, { scopeToken: 'tok-B', reviewScope: 'auto', maxRounds: 3 }), 1)
+  assert.equal(resolveNextRound(baseRun({ round: 2 }), ws, now, false, { scopeToken: 'tok-A', reviewScope: 'full-repo', maxRounds: 3 }), 1)
+
+  // Same scope with blocking findings increments round and caps strictly at maxRounds (never Round 4 / 3)
+  assert.equal(resolveNextRound(baseRun({ round: 1 }), ws, now, false, { scopeToken: 'tok-A', reviewScope: 'auto', maxRounds: 3 }), 2)
+  assert.equal(resolveNextRound(baseRun({ round: 3 }), ws, now, false, { scopeToken: 'tok-A', reviewScope: 'auto', maxRounds: 3 }), 3)
+
+  // 2. End-to-end: failed Round 1 retry stays Round 1 and omits Convergence Lock; confirmed same-scope Round 2 includes Previous Round Context + Convergence Lock
+  const execOk = async () => ({ stdout: reply(), stderr: '' })
+  const r1Fail = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: async () => { throw Error('agent offline') } })
+  await tick()
+  const r1Retry = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
+  await tick()
+  assert.equal(r1Retry.round, 1, 'Retry after failed Round 1 must remain Round 1')
+  const retrySpec = fs.readFileSync(path.join(r1Retry.reportDir, 'spec-codex.md'), 'utf8')
+  assert.equal(retrySpec.includes('Round 2+ Convergence Lock'), false, 'Retry without prior context must NOT inject Convergence Lock')
+
+  // Manual buildReviewSpecMarkdown for round=2 WITHOUT handoffContext or previousReports must NOT inject Convergence Lock
+  const noCtxSpec = buildReviewSpecMarkdown('codex', { ...r1Retry, round: 2 }, 'scope', path.join(r1Retry.reportDir, 'codex-review.md'), 'en')
+  assert.equal(noCtxSpec.includes('Round 2+ Convergence Lock'), false, 'Round 2 without handoffContext or prior report refs must NOT inject Convergence Lock')
+
+  // Complete Round 1 with High finding -> same-scope Round 2 injects Previous Round Context + Convergence Lock
+  fs.writeFileSync(r1Retry.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug\n')
+  const r1Done = getRunStatus(r1Retry.clientRequestId)!
+  assert.equal(r1Done.reportsComplete, true)
+  const r2SameScope = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
+  await tick()
+  assert.equal(r2SameScope.round, 2)
+  const r2Spec = fs.readFileSync(path.join(r2SameScope.reportDir, 'spec-codex.md'), 'utf8')
+  assert.ok(r2Spec.includes('## Previous Round Context'))
+  assert.ok(r2Spec.includes(r1Retry.launched[0].reportPath))
+  assert.ok(r2Spec.includes('Round 2+ Convergence Lock'))
+
+  // New user commit changes scopeToken -> resets to Round 1 without Convergence Lock
+  fs.writeFileSync(r2SameScope.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug\n')
+  getRunStatus(r2SameScope.clientRequestId)
+  fs.writeFileSync(path.join(proj, 'app.ts'), 'export const v = 3\n')
+  git('add', '.')
+  commit('new unrelated work')
+  const rNewWork = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
+  await tick()
+  assert.equal(rNewWork.round, 1, 'New commit changing scopeToken must reset to Round 1')
+  const newWorkSpec = fs.readFileSync(path.join(rNewWork.reportDir, 'spec-codex.md'), 'utf8')
+  assert.equal(newWorkSpec.includes('Round 2+ Convergence Lock'), false)
+  assert.equal(r1Fail.round, 1)
+}))
+
+test('M2: evaluateGate unifies roundGate, summary docs, HISTORY, and cycle continuation without blocking on Low/Info', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm2-proj')
+  fs.mkdirSync(proj)
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const execOk = async () => ({ stdout: reply(), stderr: '' })
+
+  // Case 1: Round 1 with ONLY Low findings (maxRounds=3, allowPass=false) -> PASS_WITH_NOTES everywhere, NEVER BLOCKED, NEVER Round 2
+  const cfgLow = createDefaultConfig()
+  cfgLow.reviewers = ['codex']
+  cfgLow.reviewPolicy = { maxRounds: 3, allowPassAtMaxRoundsWithoutMediumOrHigh: false, allowDirectFixAndReReview: false, autoCloseCompletedSessions: false }
+  const runLow = runMultiAgentReview({ workspace: ws, config: cfgLow, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
+  await tick()
+  fs.writeFileSync(runLow.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":2,"info":0} -->\nMinor naming suggestions.\n')
+  const settledLow = (await finalizeRunLifecycle({ run: getRunStatus(runLow.clientRequestId)!, uiLocale: 'en', execute: execOk }))!
+  assert.equal(settledLow.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(settledLow.gate?.needsNextRound, false)
+  assert.equal(evaluateGate(settledLow).verdict, 'PASS_WITH_NOTES')
+  assert.equal(roundGate(cfgLow.reviewPolicy, 1, 0, 2, true), 'passWithNotes')
+  const lowSummary = fs.readFileSync(settledLow.summaryDocPath!, 'utf8')
+  const lowHistory = fs.readFileSync(settledLow.historyDocPath!, 'utf8')
+  const latestSummary = fs.readFileSync(path.join(path.dirname(settledLow.reportDir), 'LATEST-SUMMARY.md'), 'utf8')
+  assert.ok(lowSummary.includes('PASS_WITH_NOTES') && !lowSummary.includes('BLOCKED'), 'Low-only summary must NEVER say BLOCKED')
+  assert.ok(latestSummary.includes('PASS_WITH_NOTES') && !latestSummary.includes('BLOCKED'))
+  assert.ok(lowHistory.includes('PASS_WITH_NOTES') && !lowHistory.includes('BLOCKED'))
+  assert.equal(resolveNextRound(settledLow, ws, Date.now(), false, { scopeToken: settledLow.scopeToken, reviewScope: settledLow.reviewScope, maxRounds: 3 }), 1)
+
+  // Case 2: At maxRounds with Low > 0 and allowPass=false -> NEEDS_SIGN_OFF (still NOT BLOCKED)
+  const gateSignOff = evaluateGate({ ...settledLow, round: 3, maxRounds: 3, allowPassAtMaxRoundsWithoutMediumOrHigh: false })
+  assert.equal(gateSignOff.verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(gateSignOff.needsNextRound, false)
+  assert.equal(roundGate({ maxRounds: 3, allowPassAtMaxRoundsWithoutMediumOrHigh: false }, 3, 0, 2, true), 'needsSignOff')
+
+  // Case 3: Info-only findings -> PASS_WITH_NOTES even at maxRounds with allowPass=false
+  const runInfo = runMultiAgentReview({ workspace: ws, config: cfgLow, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execOk })
+  await tick()
+  fs.writeFileSync(runInfo.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":3} -->\nFYI notes.\n')
+  const stInfo = getRunStatus(runInfo.clientRequestId)!
+  assert.equal(stInfo.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(stInfo.gate?.needsNextRound, false)
+  assert.equal(evaluateGate({ ...stInfo, round: 3, maxRounds: 3, allowPassAtMaxRoundsWithoutMediumOrHigh: false }).verdict, 'PASS_WITH_NOTES')
+  assert.equal(resolveNextRound(stInfo, ws, Date.now(), false, { scopeToken: stInfo.scopeToken, reviewScope: stInfo.reviewScope, maxRounds: 3 }), 1)
+
+  // Case 4: All-zero -> PASS; High/Medium > 0 -> BLOCKED; stopped -> STOPPED; incomplete -> INCOMPLETE
+  assert.equal(evaluateGate({ ...stInfo, launched: [{ ...stInfo.launched[0], findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }] }).verdict, 'PASS')
+  assert.equal(evaluateGate({ ...stInfo, launched: [{ ...stInfo.launched[0], findings: { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1 } }] }).verdict, 'BLOCKED')
+  assert.equal(evaluateGate({ ...stInfo, stopRequestedAt: Date.now(), launched: [{ ...stInfo.launched[0], stage: 'promptDelivered', status: 'cancelled' }] }).verdict, 'STOPPED')
+  assert.equal(evaluateGate({ ...stInfo, reportsComplete: false, launched: [{ ...stInfo.launched[0], status: 'failed', stage: 'cliExited' }] }).verdict, 'INCOMPLETE')
+}))
+
+test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and mechanical convergence-halt stop enforcement', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm3-proj')
+  fs.mkdirSync(proj)
+  const git = (...args: string[]) => execFileSync('git', ['-C', proj, ...args], { encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  fs.writeFileSync(path.join(proj, 'src.ts'), 'export const x = 1\n')
+  git('add', '.')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init')
+
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.maxRounds = 3
+
+  const sentToChat: string[][] = []
+  const execChat = async (_bin: string, args: string[]) => {
+    const cmd = args.slice(0, 2).join(' ')
+    if (cmd === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (cmd === 'agent list') {
+      return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: 'm3-chat-1', title: 'Main Chat' }] } }), stderr: '' }
+    }
+    if (cmd === 'worktree ps') {
+      return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [{ orcaSessionId: 'm3-chat-1', activity: { listed: true } }] }] } }), stderr: '' }
+    }
+    if (cmd === 'agent send') {
+      sentToChat.push(args)
+      return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'r-chat', orcaSessionId: 'm3-chat-1', delivery: 'immediate' } } }), stderr: '' }
+    }
+    if (cmd === 'agent show') {
+      return { stdout: JSON.stringify({ ok: true, result: { state: 'idle', places: [{ state: 'idle' }] } }), stderr: '' }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  // 1. Coordinator writes fix-summary with status: "skipped" -> fixHandoff converges immediately
+  const rSkip = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'en', execute: execChat })
+  await tick()
+  const rSkipMeta = getRunStatus(rSkip.clientRequestId)!
+  const coordSpecText = fs.readFileSync(rSkipMeta.coordinator!.specPath, 'utf8')
+  assert.ok(coordSpecText.includes('coordinator-decision.json'), 'Coordinator spec must document mandatory skipped/halted persistence')
+  fs.writeFileSync(rSkip.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nFalse positive\n')
+  fs.writeFileSync(rSkip.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  const fixingSkip = getRunStatus(rSkip.clientRequestId)!
+  assert.equal(fixingSkip.fixHandoff?.phase, 'fixing')
+  fs.writeFileSync(
+    path.join(rSkip.reportDir, 'fix-summary-antigravity.md'),
+    '<!-- reviewdock-fix-summary {"status":"skipped","reason":"All reported items were false positives","filesChanged":0} -->\nVerified safe.\n'
+  )
+  const settledSkip = getRunStatus(rSkip.clientRequestId)!
+  assert.equal(settledSkip.fixHandoff?.phase, 'skipped')
+  assert.equal(settledSkip.fixHandoff?.reason, 'All reported items were false positives')
+  assert.ok(settledSkip.fixHandoff?.completedAt)
+  assert.equal(isRunActive(settledSkip), false)
+
+  // 2. Coordinator writes coordinator-decision.json with decision: "halted"
+  const rDec = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), resetRound: true, uiLocale: 'en', execute: execChat })
+  await tick()
+  fs.writeFileSync(rDec.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nConflict A\n')
+  fs.writeFileSync(rDec.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nConflict B\n')
+  assert.equal(getRunStatus(rDec.clientRequestId)!.fixHandoff?.phase, 'fixing')
+  fs.writeFileSync(
+    path.join(rDec.reportDir, 'coordinator-decision.json'),
+    JSON.stringify({ decision: 'halted', reason: 'Reviewers gave conflicting design instructions', round: 1 })
+  )
+  const settledDec = getRunStatus(rDec.clientRequestId)!
+  assert.equal(settledDec.fixHandoff?.phase, 'halted')
+  assert.equal(settledDec.fixHandoff?.reason, 'Reviewers gave conflicting design instructions')
+  assert.equal(isRunActive(settledDec), false)
+
+  // 3. Fixing idle watchdog auto-downgrades silent idle coordinator to 'halted'
+  const prevGrace = process.env.CR_MODEL_SWITCHER_FIX_IDLE_GRACE_MS
+  process.env.CR_MODEL_SWITCHER_FIX_IDLE_GRACE_MS = '15'
+  try {
+    const rIdle = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), resetRound: true, uiLocale: 'en', execute: execChat })
+    await tick()
+    fs.writeFileSync(rIdle.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug\n')
+    fs.writeFileSync(rIdle.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+    const stIdle1 = getRunStatus(rIdle.clientRequestId)!
+    assert.equal(stIdle1.fixHandoff?.phase, 'fixing')
+    const probed1 = (await probeRunLiveStates(stIdle1, execChat))!
+    assert.ok(probed1.fixHandoff?.idleSince, 'First idle probe must stamp idleSince')
+    await new Promise(r => setTimeout(r, 30))
+    const probed2 = (await probeRunLiveStates(probed1, execChat))!
+    assert.equal(probed2.fixHandoff?.phase, 'halted', 'Idle watchdog must auto-downgrade silent fixing phase to halted')
+    assert.equal(isRunActive(probed2), false)
+  } finally {
+    if (prevGrace === undefined) delete process.env.CR_MODEL_SWITCHER_FIX_IDLE_GRACE_MS
+    else process.env.CR_MODEL_SWITCHER_FIX_IDLE_GRACE_MS = prevGrace
+  }
+
+  // 4. Mechanical convergence-halt enforcement: writes stop-requested.json AND notifies coordinator
+  const rPrev = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), resetRound: true, uiLocale: 'en', execute: execChat })
+  await tick()
+  fs.writeFileSync(rPrev.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src.ts","line":1,"title":"Bug 1"}]\n```\n')
+  fs.writeFileSync(rPrev.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  getRunStatus(rPrev.clientRequestId)
+  fs.writeFileSync(path.join(proj, 'src.ts'), 'export const x = 2\n')
+  fs.writeFileSync(path.join(rPrev.reportDir, 'fix-summary-antigravity.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src.ts"]} -->\nFixed\n')
+  getRunStatus(rPrev.clientRequestId)
+
+  sentToChat.length = 0
+  const rOsc = runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    uiLocale: 'en',
+    handoffContext: {
+      nextRound: 2,
+      previousRunId: rPrev.runId,
+      fixedBy: 'antigravity',
+      fixedByAgents: ['antigravity'],
+      fixReportPath: path.join(rPrev.reportDir, 'fix-summary-antigravity.md'),
+      fixReportPaths: [path.join(rPrev.reportDir, 'fix-summary-antigravity.md')],
+      previousReports: rPrev.launched.map(x => x.reportPath),
+      originReviewers: ['codex', 'devin']
+    },
+    execute: execChat
+  })
+  await tick()
+  sentToChat.length = 0
+  fs.writeFileSync(rOsc.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src.ts","line":1,"title":"Oscillating bug"}]\n```\n')
+  fs.writeFileSync(rOsc.launched[1].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  const haltedRun = getRunStatus(rOsc.clientRequestId)!
+  assert.equal(haltedRun.convergenceHalted?.reason, 'oscillation')
+  assert.equal(haltedRun.stopReason, 'convergence_halted')
+  const stopJsonPath = path.join(rOsc.reportDir, 'stop-requested.json')
+  assert.ok(fs.existsSync(stopJsonPath), 'Convergence halt must mechanically write stop-requested.json')
+  const stopMarker = JSON.parse(fs.readFileSync(stopJsonPath, 'utf8'))
+  assert.equal(stopMarker.reason, 'convergence_halted')
+
+  const finalizedHalt = (await finalizeRunLifecycle({ run: haltedRun, uiLocale: 'en', execute: execChat }))!
+  assert.ok(finalizedHalt.convergenceHalted?.notifiedAt, 'finalizeRunLifecycle must notify coordinator about convergence halt')
+  assert.ok(sentToChat.some(args => args.includes('--now') && args.some(t => t.includes('stop-requested.json'))))
+}))
+
+test('M4: saveRun CAS rejects stale revisions and finalizeRunLifecycle merges post-await outcomes without clobbering concurrent mutations', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm4-proj')
+  fs.mkdirSync(proj)
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+  cfg.reviewPolicy.autoCloseCompletedSessions = true
+
+  let seq = 0
+  const execLaunch = async () => ({
+    stdout: JSON.stringify({
+      ok: true,
+      result: { outcome: { kind: 'terminal', handle: `term_m4_${++seq}` }, prompt: { outcome: 'delivered' }, operationId: `op-${seq}` }
+    }),
+    stderr: ''
+  })
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: execLaunch })
+  await tick()
+  fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nIssue 1\n')
+  fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  const fresh = getRunStatus(run.clientRequestId)!
+
+  // 1. Direct CAS check: saveRun rejects stale expectedRevision
+  const staleRev = fresh.revision - 1
+  assert.throws(
+    () => saveRun({ ...fresh, revision: fresh.revision + 1 }, staleRev),
+    (err: unknown) => err instanceof RunRevisionConflictError
+  )
+
+  // 2. Concurrent mutation during finalizeRunLifecycle's await window is preserved (never clobbered)
+  let injectedConcurrentMutation = false
+  const finalized = (await finalizeRunLifecycle({
+    run: fresh,
+    uiLocale: 'en',
+    execute: async (_bin, args) => {
+      if (!injectedConcurrentMutation && args[0] === 'terminal' && args[1] === 'close') {
+        injectedConcurrentMutation = true
+        // Simulate concurrent reconciliation / Undo / stop writing non-derivable fields while close CLI is awaiting
+        mutateRunMeta(fresh.reportDir, (disk) => {
+          disk.stopRequestedAt = 1770000123456
+          disk.fixHandoff = {
+            mode: 'multiAgentCrossReview',
+            fixer: 'codex',
+            reReviewers: ['devin'],
+            phase: 'completed',
+            startedAt: 1770000100000,
+            completedAt: 1770000120000,
+            reportPath: path.join(fresh.reportDir, 'fix-summary-codex.md'),
+            queue: [
+              {
+                agent: 'codex',
+                phase: 'fixed',
+                reportPath: path.join(fresh.reportDir, 'fix-summary-codex.md'),
+                patchPath: path.join(fresh.reportDir, 'fix-codex.patch'),
+                changedFiles: ['src/app.ts'],
+                revertedAt: 1770000122222
+              }
+            ]
+          }
+          return true
+        })
+      }
+      return { stdout: JSON.stringify({ ok: true, result: { closed: true } }), stderr: '' }
+    }
+  }))!
+
+  assert.equal(injectedConcurrentMutation, true)
+  const onDisk = JSON.parse(fs.readFileSync(path.join(fresh.reportDir, 'run-meta.json'), 'utf8')) as CrReviewLaunchResult
+  assert.equal(finalized.sessionsClosedCount, 2)
+  assert.equal(onDisk.sessionsClosedCount, 2)
+  assert.equal(onDisk.stopRequestedAt, 1770000123456, 'Concurrent stopRequestedAt must survive finalizeRunLifecycle')
+  assert.equal(onDisk.fixHandoff?.queue?.[0]?.patchPath, path.join(fresh.reportDir, 'fix-codex.patch'), 'Concurrent patchPath must survive finalizeRunLifecycle')
+  assert.equal(onDisk.fixHandoff?.queue?.[0]?.revertedAt, 1770000122222, 'Concurrent revertedAt must survive finalizeRunLifecycle')
+}))
+
+test('M5: stale-recoverable exclusive locks (.status.lock, .finalize.lock, cr-models.json.lock) and worker.deactivate() lock cleanup', async () => isolated(async dir => {
+  assert.equal(isProcessAlive(process.pid), true)
+  assert.equal(isProcessAlive(99999999), false)
+
+  // 1. Direct lock protocol tests: live lock blocks; expired / dead-PID / corrupt JSON locks are reclaimed
+  const lockFile = path.join(dir, 'test.lock')
+  const held = tryAcquireExclusiveLock(lockFile, 60_000)
+  assert.ok(held)
+  assert.equal(tryAcquireExclusiveLock(lockFile, 60_000), null, 'Live unexpired lock must refuse concurrent acquisition')
+  const meta = JSON.parse(fs.readFileSync(lockFile, 'utf8'))
+  assert.equal(meta.pid, process.pid)
+  assert.ok(typeof meta.token === 'string' && meta.expiresAt > meta.createdAt)
+  held.release()
+  assert.equal(fs.existsSync(lockFile), false)
+
+  // Expired TTL lock is preempted
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, token: 'old', createdAt: Date.now() - 20000, expiresAt: Date.now() - 1000 }))
+  const afterExpired = tryAcquireExclusiveLock(lockFile, 60_000)
+  assert.ok(afterExpired, 'Expired TTL lock must be reclaimed')
+  afterExpired.release()
+
+  // Dead PID (ESRCH) lock is preempted even if expiresAt is in the future
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: 99999999, token: 'dead', createdAt: Date.now(), expiresAt: Date.now() + 60_000 }))
+  const afterDead = tryAcquireExclusiveLock(lockFile, 60_000)
+  assert.ok(afterDead, 'Dead PID lock must be reclaimed immediately')
+  afterDead.release()
+
+  // Corrupted non-JSON lock is preempted
+  fs.writeFileSync(lockFile, '{corrupt-lock-json')
+  const afterCorrupt = tryAcquireExclusiveLock(lockFile, 60_000)
+  assert.ok(afterCorrupt, 'Corrupted JSON lock must be reclaimed')
+  afterCorrupt.release()
+
+  // 2. Config lock (`cr-models.json.lock`), `.status.lock`, and `.finalize.lock` all recover from stale/dead locks
+  const cfgPath = process.env.CR_MODEL_SWITCHER_CONFIG_PATH!
+  const cfg = createDefaultConfig()
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg))
+  const beforeCfg = readConfigFile()
+  fs.writeFileSync(cfgPath + '.lock', JSON.stringify({ pid: 99999999, token: 'stale-cfg', createdAt: Date.now(), expiresAt: Date.now() + 60_000 }))
+  const savedCfg = writeConfig({ ...cfg, reviewPolicy: { ...cfg.reviewPolicy, maxRounds: 4 } }, beforeCfg.etag)
+  assert.equal(savedCfg.config.reviewPolicy.maxRounds, 4, 'writeConfig must recover stale cr-models.json.lock')
+  assert.equal(fs.existsSync(cfgPath + '.lock'), false)
+
+  const proj = path.join(dir, 'm5-proj')
+  fs.mkdirSync(proj)
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: async () => ({ stdout: reply(), stderr: '' }) })
+  await tick()
+  fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  // Plant stale dead-PID `.status.lock` and expired `.finalize.lock`
+  fs.writeFileSync(path.join(run.reportDir, '.status.lock'), JSON.stringify({ pid: 99999999, token: 'dead-st', createdAt: Date.now(), expiresAt: Date.now() + 60_000 }))
+  fs.writeFileSync(path.join(run.reportDir, '.finalize.lock'), JSON.stringify({ pid: process.pid, token: 'exp-fin', createdAt: Date.now() - 120_000, expiresAt: Date.now() - 1000 }))
+  const st = getRunStatus(run.clientRequestId)!
+  assert.equal(st.reportsComplete, true, 'getRunStatus must recover stale .status.lock')
+  const fin = (await finalizeRunLifecycle({ run: st, uiLocale: 'en', execute: async () => ({ stdout: JSON.stringify({ ok: true }), stderr: '' }) }))!
+  assert.ok(fin.summaryDocPath && fs.existsSync(fin.summaryDocPath), 'finalizeRunLifecycle must recover stale .finalize.lock')
+
+  // 3. worker.deactivate() releases any active process locks
+  const worker = await mountWorker(main, { host: mockHost() })
+  const leakedLockPath = path.join(dir, 'worker-held.lock')
+  const leakedLock = tryAcquireExclusiveLock(leakedLockPath, 60_000)
+  assert.ok(leakedLock)
+  assert.ok(getActiveProcessLockCount() >= 1)
+  await worker.deactivate()
+  assert.equal(getActiveProcessLockCount(), 0, 'worker.deactivate() must release all process-held exclusive locks')
+  assert.equal(fs.existsSync(leakedLockPath), false)
+}))
+
+test('M6: terminal reuse strictly requires idle or done state across Priority 1 and Priority 3, falling back on busy/unknown states', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm6-proj')
+  fs.mkdirSync(proj)
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+
+  for (const stateVal of ['working', 'waiting', 'permission', 'running', undefined] as const) {
+    // Test both Priority 1 (active focused terminal) and Priority 3 (single non-focused terminal)
+    for (const focused of [true, false]) {
+      const calls: string[][] = []
+      const execBusy = async (_bin: string, args: string[]) => {
+        calls.push(args)
+        const cmd = args.slice(0, 2).join(' ')
+        if (cmd === 'terminal list') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                terminals: [{ handle: 'term_busy_1', ptyId: 'pty_busy_1', title: 'codex', connected: true, writable: true, orphaned: false }],
+                visualLayouts: focused
+                  ? [{ worktreeId: ws.workspaceId, root: { type: 'terminal', handle: 'term_busy_1', active: true } }]
+                  : []
+              }
+            }),
+            stderr: ''
+          }
+        }
+        if (cmd === 'agent list') {
+          const agentEntry: Record<string, unknown> = { kind: 'terminal', agent: 'claude', terminalHandle: 'term_busy_1' }
+          if (stateVal !== undefined) agentEntry.state = stateVal
+          return { stdout: JSON.stringify({ ok: true, result: { agents: [agentEntry] } }), stderr: '' }
+        }
+        if (cmd === 'agent launch') return { stdout: reply(), stderr: '' }
+        return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+      }
+      const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), execute: execBusy })
+      await tick()
+      const st = getRunStatus(run.clientRequestId)!
+      assert.equal(calls.some(a => a[0] === 'terminal' && a[1] === 'send'), false, `state=${String(stateVal)} focused=${focused} must NEVER inject into busy/unknown terminal`)
+      assert.equal(st.coordinator?.strategy, 'launched-session', `state=${String(stateVal)} focused=${focused} must fall back to launching a new coordinator session`)
+    }
+  }
+
+  // Explicitly 'done' and 'idle' terminals ARE safely reused
+  for (const okState of ['done', 'idle'] as const) {
+    const calls: string[][] = []
+    const execReady = async (_bin: string, args: string[]) => {
+      calls.push(args)
+      const cmd = args.slice(0, 2).join(' ')
+      if (cmd === 'terminal list') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [{ handle: 'term_ready_1', ptyId: 'pty_ready_1', title: 'codex', connected: true, writable: true, orphaned: false }],
+              visualLayouts: [{ worktreeId: ws.workspaceId, root: { type: 'terminal', handle: 'term_ready_1', active: true } }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (cmd === 'agent list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'terminal', agent: 'claude', state: okState, terminalHandle: 'term_ready_1' }] } }), stderr: '' }
+      }
+      if (cmd === 'terminal send') {
+        return { stdout: JSON.stringify({ ok: true, result: { send: { accepted: true, terminal: 'term_ready_1', requestId: 'req-ok' } } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+    const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), execute: execReady })
+    await tick()
+    const st = getRunStatus(run.clientRequestId)!
+    assert.equal(st.coordinator?.strategy, 'focused-terminal', `state=${okState} must reuse terminal`)
+    assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'send').length, 1)
+  }
+}))
+
+test('M7: fail-closed Undo without changedFiles, pre-fix baseline re-snapshot excluding audit-window edits, and Reapply patch round-trip', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm7-proj')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', ['-C', proj, ...args], { encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  fs.writeFileSync(path.join(proj, 'src', 'fixme.ts'), 'export const bug = true\n')
+  fs.writeFileSync(path.join(proj, 'src', 'user.ts'), 'export const user = 1\n')
+  git('add', '.')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init')
+
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.autoCloseCompletedSessions = false
+
+  const execChat = async (_bin: string, args: string[]) => {
+    const cmd = args.slice(0, 2).join(' ')
+    if (cmd === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (cmd === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: 'm7-chat', title: 'Main' }] } }), stderr: '' }
+    if (cmd === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [{ orcaSessionId: 'm7-chat', activity: { listed: true } }] }] } }), stderr: '' }
+    if (cmd === 'agent send') return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'm7-r', orcaSessionId: 'm7-chat', delivery: 'immediate' } } }), stderr: '' }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  // 1. Pre-fix baseline re-snapshot excludes user edits made during the audit window!
+  const run = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'en', execute: execChat })
+  await tick()
+  // User edits src/user.ts while reviewers are still auditing (before reports land)
+  fs.writeFileSync(path.join(proj, 'src', 'user.ts'), 'export const user = 2 // edited during audit window\n')
+  // Both audit reports land -> first getRunStatus initializes fixing phase and re-snapshots pre-fix baseline!
+  fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nFix src/fixme.ts\n')
+  fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  const fixing = getRunStatus(run.clientRequestId)!
+  assert.equal(fixing.fixHandoff?.phase, 'fixing')
+  assert.ok(fs.existsSync(path.join(run.reportDir, '.fix-tree-pre-fix.marker')), 'Pre-fix baseline must be re-snapshotted when audit completes')
+
+  // Coordinator fixes ONLY src/fixme.ts
+  fs.writeFileSync(path.join(proj, 'src', 'fixme.ts'), 'export const bug = false\n')
+  fs.writeFileSync(path.join(run.reportDir, 'fix-summary-antigravity.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/fixme.ts"]} -->\nFixed bug\n')
+  const fixed = getRunStatus(run.clientRequestId)!
+  const step = fixed.fixHandoff!.queue![0]
+  assert.deepEqual(step.patchFiles, ['src/fixme.ts'], 'Audit-window user edit src/user.ts MUST NOT pollute fixer patch')
+
+  // Undo cleanly reverts src/fixme.ts while preserving user's audit-window edit to src/user.ts
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'folder', branch: ws.branch, path: proj, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+  const undoRes = await worker.request('cr.revertFixPatch', { clientRequestId: run.clientRequestId, agent: 'antigravity' })
+  assert.equal(undoRes.reverted, true)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'fixme.ts'), 'utf8'), 'export const bug = true\n')
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'user.ts'), 'utf8'), 'export const user = 2 // edited during audit window\n')
+
+  // Reapply via worker RPC restores the reverted patch and clears revertedAt
+  const reapplyRes = await worker.request('cr.reapplyFixPatch', { clientRequestId: run.clientRequestId, agent: 'antigravity' })
+  assert.equal(reapplyRes.reapplied, true)
+  assert.equal(reapplyRes.run.fixHandoff?.queue?.[0]?.revertedAt, undefined)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'fixme.ts'), 'utf8'), 'export const bug = false\n')
+
+  // Conflict check on Reapply: undo again, make a conflicting edit to src/fixme.ts -> Reapply refuses fail-closed
+  const undoAgain = revertFixerPatch({ clientRequestId: run.clientRequestId, agent: 'antigravity' })
+  assert.equal(undoAgain.reverted, true)
+  fs.writeFileSync(path.join(proj, 'src', 'fixme.ts'), 'export const bug = "manual-override"\n')
+  const conflictReapply = reapplyFixerPatch({ clientRequestId: run.clientRequestId, agent: 'antigravity' })
+  assert.equal(conflictReapply.reapplied, false)
+  assert.ok(conflictReapply.error)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'fixme.ts'), 'utf8'), 'export const bug = "manual-override"\n')
+
+  // 2. Empty changedFiles array also fails closed on Undo
+  mutateRunMeta(run.reportDir, (disk) => {
+    delete disk.fixHandoff!.queue![0].revertedAt
+    disk.fixHandoff!.queue![0].changedFiles = []
+    return true
+  })
+  const emptyDeclUndo = revertFixerPatch({ clientRequestId: run.clientRequestId, agent: 'antigravity' })
+  assert.equal(emptyDeclUndo.reverted, false)
+  assert.match(emptyDeclUndo.error || '', /changedFiles|fail-closed/i)
+  await worker.deactivate()
+}))
+
+test('M8: cycle-level cross-round fixHistory Undo/Reapply, external Round 2+ fix patches, and single-reviewer direct-fix patch snapshots', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm8-proj')
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', ['-C', proj, ...args], { encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  fs.writeFileSync(path.join(proj, 'src', 'r1.ts'), 'export const r1 = 0\n')
+  fs.writeFileSync(path.join(proj, 'src', 'r2.ts'), 'export const r2 = 0\n')
+  fs.writeFileSync(path.join(proj, 'src', 'single.ts'), 'export const s = 0\n')
+  git('add', '.')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init')
+
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+
+  // Part A: Single-reviewer direct-dispatch direct-fix captures guarded patch snapshot supporting Undo & Reapply
+  const singleCfg = createDefaultConfig()
+  singleCfg.reviewers = ['codex']
+  singleCfg.reviewPolicy.allowDirectFixAndReReview = true
+  singleCfg.reviewPolicy.autoCloseCompletedSessions = false
+  const singleRun = runMultiAgentReview({ workspace: ws, config: singleCfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: async () => ({ stdout: reply(), stderr: '' }) })
+  await tick()
+  fs.writeFileSync(path.join(proj, 'src', 'single.ts'), 'export const s = 42\n')
+  fs.writeFileSync(
+    singleRun.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0,"changedFiles":["src/single.ts"]} -->\nFixed single.ts directly.\n'
+  )
+  const singleDone = getRunStatus(singleRun.clientRequestId)!
+  const singleStep = singleDone.fixHandoff?.queue?.find(s => s.agent === 'codex')
+  assert.ok(singleStep?.patchPath && fs.existsSync(singleStep.patchPath), 'Single-reviewer direct fix must capture patch snapshot')
+  assert.deepEqual(singleStep?.changedFiles, ['src/single.ts'])
+  const undoSingle = revertFixerPatch({ clientRequestId: singleRun.clientRequestId, agent: 'codex' })
+  assert.equal(undoSingle.reverted, true)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'single.ts'), 'utf8'), 'export const s = 0\n')
+  const reapplySingle = reapplyFixerPatch({ clientRequestId: singleRun.clientRequestId, agent: 'codex' })
+  assert.equal(reapplySingle.reapplied, true)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'single.ts'), 'utf8'), 'export const s = 42\n')
+
+  // Part B: Cycle-level fixHistory survives Round 1 -> external Round 2, supports cross-round Undo/Reapply & readReport
+  const multiCfg = createDefaultConfig()
+  multiCfg.reviewers = ['codex', 'devin']
+  multiCfg.reviewPolicy.allowDirectFixAndReReview = true
+  multiCfg.reviewPolicy.maxRounds = 3
+  multiCfg.reviewPolicy.autoCloseCompletedSessions = false
+  const execChat = async (_bin: string, args: string[]) => {
+    const cmd = args.slice(0, 2).join(' ')
+    if (cmd === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (cmd === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: 'm8-chat', title: 'Main' }] } }), stderr: '' }
+    if (cmd === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [{ orcaSessionId: 'm8-chat', activity: { listed: true } }] }] } }), stderr: '' }
+    if (cmd === 'agent send') return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'm8-r', orcaSessionId: 'm8-chat', delivery: 'immediate' } } }), stderr: '' }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+  const r1 = runMultiAgentReview({ workspace: ws, config: multiCfg, catalog, clientRequestId: randomUUID(), uiLocale: 'en', execute: execChat })
+  await tick()
+  fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nFix r1.ts\n')
+  fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  getRunStatus(r1.clientRequestId)
+  fs.writeFileSync(path.join(proj, 'src', 'r1.ts'), 'export const r1 = 100\n')
+  fs.writeFileSync(path.join(r1.reportDir, 'fix-summary-antigravity.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/r1.ts"]} -->\nRound 1 fix\n')
+  const r1Fixed = getRunStatus(r1.clientRequestId)!
+  assert.equal(r1Fixed.fixHistory?.length, 1)
+
+  // Coordinator creates external Round 2 directory referencing r1.runId, audits r2.ts, and writes Round 2 fix-summary-antigravity.md
+  const bucketDir = path.dirname(r1.reportDir)
+  const extR2Dir = path.join(bucketDir, '20261203T235959Z-r2')
+  fs.mkdirSync(extR2Dir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(extR2Dir, 'spec-codex.md'),
+    `# Review Spec\n- Round: 2 / 3\n- Previous run: ${r1.runId}\n- Workspace path: ${proj}\n`
+  )
+  fs.writeFileSync(path.join(extR2Dir, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\nFix r2.ts\n')
+  fs.writeFileSync(path.join(extR2Dir, 'devin-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  // First discover external R2 (captures pre-fix baseline for R2)
+  const extR2BeforeFix = latestWorkspaceRun(ws, 3)!
+  assert.equal(extR2BeforeFix.round, 2)
+  assert.ok(extR2BeforeFix.fixHistory?.some(h => h.runId === r1.runId && h.round === 1 && Boolean(h.patchPath)), 'Round 2 must carry forward Round 1 fixHistory')
+
+  // Coordinator fixes r2.ts in external Round 2
+  fs.writeFileSync(path.join(proj, 'src', 'r2.ts'), 'export const r2 = 200\n')
+  fs.writeFileSync(path.join(extR2Dir, 'fix-summary-antigravity.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/r2.ts"]} -->\nRound 2 fix\n')
+  const extR2AfterFix = latestWorkspaceRun(ws, 3)!
+  assert.ok(extR2AfterFix.fixHistory && extR2AfterFix.fixHistory.length >= 2, 'fixHistory must include both R1 and external R2 patches')
+  assert.ok(extR2AfterFix.fixHistory.some(h => h.runId === extR2AfterFix.runId && h.round === 2 && Boolean(h.patchPath)))
+
+  // Read historical Round 1 fix summary while viewing Round 2
+  const r1FixDoc = readRunReportDocument(extR2AfterFix, { kind: 'fix', agent: 'antigravity', targetRunId: r1.runId, targetReportDir: r1.reportDir })
+  assert.equal(r1FixDoc.ok, true)
+  assert.ok(r1FixDoc.content?.includes('Round 1 fix'))
+
+  // Undo Round 1 patch from Round 2 via targetRunId/targetReportDir -> reverts src/r1.ts while leaving src/r2.ts intact!
+  const undoR1FromR2 = revertFixerPatch({
+    clientRequestId: extR2AfterFix.clientRequestId,
+    agent: 'antigravity',
+    targetRunId: r1.runId,
+    targetReportDir: r1.reportDir,
+    fallbackRun: extR2AfterFix
+  })
+  assert.equal(undoR1FromR2.reverted, true)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'r1.ts'), 'utf8'), 'export const r1 = 0\n')
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'r2.ts'), 'utf8'), 'export const r2 = 200\n')
+
+  // Reapply Round 1 patch from Round 2
+  const reapplyR1FromR2 = reapplyFixerPatch({
+    clientRequestId: extR2AfterFix.clientRequestId,
+    agent: 'antigravity',
+    targetRunId: r1.runId,
+    targetReportDir: r1.reportDir,
+    fallbackRun: extR2AfterFix
+  })
+  assert.equal(reapplyR1FromR2.reapplied, true)
+  assert.equal(fs.readFileSync(path.join(proj, 'src', 'r1.ts'), 'utf8'), 'export const r1 = 100\n')
+}))
+
+test('M9 & M11: sharedChat stop sends agent send --now (or honestly reports checkpointOnly) and external follow-up discovery enforces timestamp + lineage bounds', async () => isolated(async dir => {
+  const proj = path.join(dir, 'm9-m11-proj')
+  fs.mkdirSync(proj)
+  const ws = workspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'devin']
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.maxRounds = 3
+
+  const execChat = async (_bin: string, args: string[]) => {
+    const cmd = args.slice(0, 2).join(' ')
+    if (cmd === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (cmd === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: 'm9-chat-1', title: 'Main' }] } }), stderr: '' }
+    if (cmd === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [{ orcaSessionId: 'm9-chat-1', activity: { listed: true } }] }] } }), stderr: '' }
+    if (cmd === 'agent send') return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'm9-req', orcaSessionId: 'm9-chat-1', delivery: 'immediate' } } }), stderr: '' }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  // M9 Part 1: Failed agent send --now on sharedChat reports checkpointOnly honestly and does NOT fabricate cancelled status
+  const runStopFail = runMultiAgentReview({ workspace: ws, config: cfg, catalog, clientRequestId: randomUUID(), uiLocale: 'en', execute: execChat })
+  await tick()
+  const stopFailCalls: string[][] = []
+  const stopFailRes = await stopActiveReview({
+    run: getRunStatus(runStopFail.clientRequestId)!,
+    uiLocale: 'en',
+    execute: async (_bin, args) => {
+      stopFailCalls.push(args)
+      return { stdout: JSON.stringify({ ok: false, error: { code: 'incompatible_runtime', message: 'not supported' } }), stderr: '' }
+    }
+  })
+  assert.ok(stopFailCalls.length >= 1)
+  assert.ok(stopFailCalls[0].includes('--now'))
+  assert.equal(stopFailRes.coordinatorNotified, false)
+  assert.equal(stopFailRes.coordinatorDelivery, 'checkpointOnly')
+  assert.equal(stopFailRes.run.stopCoordinatorDelivery, 'checkpointOnly')
+  assert.ok(fs.existsSync(path.join(runStopFail.reportDir, 'stop-requested.json')))
+  const afterStopFail = getRunStatus(runStopFail.clientRequestId)!
+  assert.equal(afterStopFail.launched.every(x => x.status !== 'cancelled'), true, 'checkpointOnly stop must NOT fabricate cancelled status before coordinator confirms')
+
+  // M11: Historical external -r2 directory predating current.startedAt AND foreign-lineage external -r2 must BOTH be rejected
+  const runNew = runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    now: new Date('2026-12-03T10:00:00.000Z'),
+    uiLocale: 'en',
+    execute: execChat
+  })
+  await tick()
+  const bucketDir = path.dirname(runNew.reportDir)
+  // 1. Stale historical -r2 directory from an earlier cycle (timestamp before current.startedAt)
+  const oldExtR2 = path.join(bucketDir, '20261202T090000Z-r2')
+  fs.mkdirSync(oldExtR2, { mode: 0o700 })
+  fs.writeFileSync(path.join(oldExtR2, 'spec-codex.md'), `# Spec\n- Round: 2 / 3\n- Workspace path: ${proj}\n`)
+  fs.writeFileSync(path.join(oldExtR2, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOld R2\n')
+  const oldTime = new Date('2026-12-02T09:00:00.000Z')
+  fs.utimesSync(oldExtR2, oldTime, oldTime)
+  fs.utimesSync(path.join(oldExtR2, 'codex-review.md'), oldTime, oldTime)
+
+  // 2. Newer -r2 directory belonging to a DIFFERENT prior runId (lineage mismatch)
+  const foreignExtR2 = path.join(bucketDir, '20261203T100500Z-r2')
+  fs.mkdirSync(foreignExtR2, { mode: 0o700 })
+  fs.writeFileSync(path.join(foreignExtR2, 'spec-codex.md'), `# Spec\n- Round: 2 / 3\n- Previous run: 20261201T000000Z-other-run\n- Workspace path: ${proj}\n`)
+  fs.writeFileSync(path.join(foreignExtR2, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nForeign R2\n')
+
+  // Complete Round 1 + apply fix -> reconcile must NOT match either oldExtR2 or foreignExtR2!
+  fs.writeFileSync(runNew.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug\n')
+  fs.writeFileSync(runNew.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  getRunStatus(runNew.clientRequestId)
+  fs.writeFileSync(path.join(runNew.reportDir, 'fix-summary-antigravity.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":0} -->\nDone\n')
+  const stAfterFix = getRunStatus(runNew.clientRequestId)!
+  assert.equal(stAfterFix.fixHandoff?.phase, 'fixApplied', 'Must stay fixApplied and NOT match stale/foreign external -r2 directories')
+  assert.equal(stAfterFix.fixHandoff?.nextRunId, undefined)
+
+  // 3. Matching external -r2 directory with timestamp >= current.startedAt AND matching Previous run IS accepted
+  const validExtR2 = path.join(bucketDir, '20261203T101000Z-r2')
+  fs.mkdirSync(validExtR2, { mode: 0o700 })
+  fs.writeFileSync(path.join(validExtR2, 'spec-codex.md'), `# Spec\n- Round: 2 / 3\n- Previous run: ${runNew.runId}\n- Workspace path: ${proj}\n`)
+  fs.writeFileSync(path.join(validExtR2, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nValid R2\n')
+  const stMatched = getRunStatus(runNew.clientRequestId)!
+  assert.equal(stMatched.fixHandoff?.phase, 'reReviewTriggered')
+  assert.equal(stMatched.fixHandoff?.nextRunId, '20261203T101000Z-r2')
 }))

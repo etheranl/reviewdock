@@ -712,6 +712,11 @@
         color: var(--status-warn);
       }
 
+      #cr-scope-preview-slot:empty,
+      #cr-run-progress-slot:empty {
+        display: none;
+      }
+
       .focus-input {
         width: 100%;
         min-width: 0;
@@ -1157,6 +1162,10 @@
         color: var(--status-err);
       }
 
+      .run-stage-tag.is-warn {
+        color: var(--status-warn);
+      }
+
       .live-pulse-dot {
         width: 5px;
         height: 5px;
@@ -1350,6 +1359,134 @@
         white-space: nowrap;
       }
 
+      .run-reapply-patch-btn {
+        border: 1px solid var(--accent-border);
+        background: var(--accent-soft);
+        color: var(--primary);
+        font-size: 10px;
+        font-weight: 500;
+        padding: 1px 6px;
+        border-radius: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 140ms var(--ease-out),
+          border-color 140ms var(--ease-out);
+      }
+
+      .run-reapply-patch-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .run-reapply-patch-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .run-undo-confirm {
+        margin-top: 4px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        border: 1px solid color-mix(in srgb, var(--status-warn) 34%, var(--hairline));
+        background: color-mix(in srgb, var(--status-warn) 8%, var(--surface-control));
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .run-undo-confirm-head {
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--fg);
+        line-height: 1.3;
+      }
+
+      .run-undo-confirm-files {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3px;
+        min-width: 0;
+      }
+
+      .run-undo-confirm-file {
+        font-family: var(--font-mono);
+        font-size: 9.5px;
+        line-height: 1.25;
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        border-radius: 4px;
+        padding: 1px 4px;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .run-undo-confirm-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 5px;
+      }
+
+      .run-undo-confirm-btn {
+        border: 1px solid color-mix(in srgb, var(--status-err) 35%, transparent);
+        background: color-mix(in srgb, var(--status-err) 14%, transparent);
+        color: var(--status-err);
+        font-size: 10px;
+        font-weight: 600;
+        padding: 2px 7px;
+        border-radius: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 140ms var(--ease-out);
+      }
+
+      .run-undo-confirm-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .run-undo-confirm-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .run-undo-cancel-btn {
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--muted-fg);
+        font-size: 10px;
+        font-weight: 500;
+        padding: 2px 7px;
+        border-radius: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 140ms var(--ease-out),
+          color 140ms var(--ease-out);
+      }
+
+      .run-undo-cancel-btn:active {
+        transform: scale(0.96);
+      }
+
+      .run-stop-checkpoint-note {
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--status-warn);
+        background: color-mix(in srgb, var(--status-warn) 9%, transparent);
+        border: 1px solid color-mix(in srgb, var(--status-warn) 28%, transparent);
+        border-radius: 6px;
+        padding: 4px 7px;
+        word-break: break-word;
+      }
+
       @media (hover: hover) and (pointer: fine) {
         .run-finding-file-btn:hover {
           background: var(--accent-soft);
@@ -1358,6 +1495,17 @@
         .run-undo-patch-btn:hover:not(:disabled) {
           background: var(--surface-control-hover);
           border-color: var(--hairline-strong);
+        }
+        .run-reapply-patch-btn:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--primary) 20%, transparent);
+          border-color: var(--primary);
+        }
+        .run-undo-confirm-btn:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--status-err) 22%, transparent);
+        }
+        .run-undo-cancel-btn:hover {
+          background: var(--surface-control-hover);
+          color: var(--fg);
         }
         .run-findings-toggle:hover {
           background: var(--accent-soft);
@@ -3015,7 +3163,25 @@
             toastStatusChat: 'Round {r}/{max} · {done}/{total} done · Chat: {title}',
             toastStatusProgress: 'Round {r}/{max} · {done}/{total} done',
             toastStatusProgressAgent: 'Round {r}/{max} · {done}/{total} done · {agent}',
-            activeChatTitleLabel: 'Coordinator chat: {title}'
+            activeChatTitleLabel: 'Coordinator chat: {title}',
+            vNeedsSignOff: 'Sign-off',
+            vStopped: 'Stopped',
+            stSkipped: 'Skipped',
+            stHalted: 'Paused',
+            fixRowSkipped: 'No fix applied (false positives / skipped)',
+            fixRowHalted: 'Auto-fix paused for human decision',
+            undoConfirmTitle: 'Revert patch ({n} files):',
+            undoConfirmBtn: 'Confirm undo',
+            undoCancelBtn: 'Cancel',
+            undoNoFiles: 'No declared files',
+            reapplyPatch: 'Reapply',
+            reapplyPatchTip: 'Reapply this reverted fixer patch',
+            toastPatchReapplied: 'Reapplied patch from {name}',
+            toastPatchReapplyFailed: 'Reapply failed: {err}',
+            toastStoppedCheckpoint: 'Stop marker written — coordinator will stop at the next checkpoint',
+            stopCheckpointNote: 'Stop marker written; coordinator will stop at next checkpoint',
+            fixHistoryRowTitle: 'R{r} fix · {fixer}',
+            retryRound: 'Retry Round {r} ({n})'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -3053,7 +3219,7 @@
             toastReset: '已重置已选代理与当前审阅状态',
             roundOf: '第 {r} / {max} 轮', startRound: '发起第 {r} 轮评审（{n}）',
             stStarting: '启动中', stReviewing: '审阅中', stWaiting: '等待确认', stFinalizing: '整理报告',
-            vReviewing: '评审中 {done}/{total}', vBlocked: '阻断', vPass: '通过', vPassNotes: '满轮放行',
+            vReviewing: '评审中 {done}/{total}', vBlocked: '阻断', vPass: '通过', vPassNotes: '含建议通过',
             vNeedsCheck: '待确认', vIncomplete: '未完成', vDone: '已完成 {done}/{total}',
             issuesRemain: '剩余 {n} 项', issuesZero: '0 问题', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低优',
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
@@ -3146,7 +3312,25 @@
             toastStatusChat: '第 {r}/{max} 轮 · {done}/{total} 已完成 · 主控：{title}',
             toastStatusProgress: '第 {r}/{max} 轮 · {done}/{total} 已完成',
             toastStatusProgressAgent: '第 {r}/{max} 轮 · {done}/{total} 已完成 · {agent}',
-            activeChatTitleLabel: '主控对话：{title}'
+            activeChatTitleLabel: '主控对话：{title}',
+            vNeedsSignOff: '待人工确认',
+            vStopped: '已停止',
+            stSkipped: '已跳过',
+            stHalted: '已暂停',
+            fixRowSkipped: '未修改代码（误报/无需修复）',
+            fixRowHalted: '自动修复已暂停，待人工确认',
+            undoConfirmTitle: '确认撤销补丁（{n} 个文件）：',
+            undoConfirmBtn: '确认撤销',
+            undoCancelBtn: '取消',
+            undoNoFiles: '无声明文件',
+            reapplyPatch: '重新应用',
+            reapplyPatchTip: '重新应用已撤销的修复补丁',
+            toastPatchReapplied: '已重新应用 {name} 的修复补丁',
+            toastPatchReapplyFailed: '重新应用补丁失败：{err}',
+            toastStoppedCheckpoint: '已写入停止标记，主控将在下一检查点停止',
+            stopCheckpointNote: '已写入停止标记，主控将在下一检查点停止',
+            fixHistoryRowTitle: '第 {r} 轮修复 · {fixer}',
+            retryRound: '重试第 {r} 轮（{n}）'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -3184,7 +3368,7 @@
             toastReset: '已重設已選代理與目前審閱狀態',
             roundOf: '第 {r} / {max} 輪', startRound: '發起第 {r} 輪評審（{n}）',
             stStarting: '啟動中', stReviewing: '審閱中', stWaiting: '等待確認', stFinalizing: '整理報告',
-            vReviewing: '評審中 {done}/{total}', vBlocked: '阻斷', vPass: '通過', vPassNotes: '滿輪放行',
+            vReviewing: '評審中 {done}/{total}', vBlocked: '阻斷', vPass: '通過', vPassNotes: '含建議通過',
             vNeedsCheck: '待確認', vIncomplete: '未完成', vDone: '已完成 {done}/{total}',
             issuesRemain: '剩餘 {n} 項', issuesZero: '0 問題', issuesTooltip: '{h} 高危 · {m} 中危 · {l} 低優',
             sevHigh: '{n} 高', sevMed: '{n} 中', sevLow: '{n} 低',
@@ -3277,7 +3461,25 @@
             toastStatusChat: '第 {r}/{max} 輪 · {done}/{total} 已完成 · 主控：{title}',
             toastStatusProgress: '第 {r}/{max} 輪 · {done}/{total} 已完成',
             toastStatusProgressAgent: '第 {r}/{max} 輪 · {done}/{total} 已完成 · {agent}',
-            activeChatTitleLabel: '主控對話：{title}'
+            activeChatTitleLabel: '主控對話：{title}',
+            vNeedsSignOff: '待人工確認',
+            vStopped: '已停止',
+            stSkipped: '已略過',
+            stHalted: '已暫停',
+            fixRowSkipped: '未修改程式碼（誤報/無需修復）',
+            fixRowHalted: '自動修復已暫停，待人工確認',
+            undoConfirmTitle: '確認復原補丁（{n} 個檔案）：',
+            undoConfirmBtn: '確認復原',
+            undoCancelBtn: '取消',
+            undoNoFiles: '無宣告檔案',
+            reapplyPatch: '重新套用',
+            reapplyPatchTip: '重新套用已復原的修復補丁',
+            toastPatchReapplied: '已重新套用 {name} 的修復補丁',
+            toastPatchReapplyFailed: '重新套用補丁失敗：{err}',
+            toastStoppedCheckpoint: '已寫入停止標記，主控將在下一個檢查點停止',
+            stopCheckpointNote: '已寫入停止標記，主控將在下一個檢查點停止',
+            fixHistoryRowTitle: '第 {r} 輪修復 · {fixer}',
+            retryRound: '重試第 {r} 輪（{n}）'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -3408,7 +3610,25 @@
             toastStatusChat: '第 {r}/{max} 回 · {done}/{total} 完了 · チャット：{title}',
             toastStatusProgress: '第 {r}/{max} 回 · {done}/{total} 完了',
             toastStatusProgressAgent: '第 {r}/{max} 回 · {done}/{total} 完了 · {agent}',
-            activeChatTitleLabel: '進行中チャット：{title}'
+            activeChatTitleLabel: '進行中チャット：{title}',
+            vNeedsSignOff: '確認待ち',
+            vStopped: '停止済み',
+            stSkipped: 'スキップ',
+            stHalted: '一時停止',
+            fixRowSkipped: '修正なし（誤検知・スキップ）',
+            fixRowHalted: '自動修正を一時停止（確認待ち）',
+            undoConfirmTitle: 'パッチを元に戻す（{n}件）：',
+            undoConfirmBtn: '元に戻す',
+            undoCancelBtn: 'キャンセル',
+            undoNoFiles: '対象ファイルなし',
+            reapplyPatch: '再適用',
+            reapplyPatchTip: '元に戻した修正パッチを再適用',
+            toastPatchReapplied: '{name} のパッチを再適用しました',
+            toastPatchReapplyFailed: '再適用に失敗: {err}',
+            toastStoppedCheckpoint: '停止マーカーを記録しました。進行役は次のチェックポイントで停止します',
+            stopCheckpointNote: '停止マーカー記録済み（次のチェックポイントで停止）',
+            fixHistoryRowTitle: 'R{r} 修正 · {fixer}',
+            retryRound: '第 {r} ラウンドを再試行 ({n})'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -3539,7 +3759,25 @@
             toastStatusChat: '{r}/{max} 라운드 · {done}/{total} 완료 · 채팅: {title}',
             toastStatusProgress: '{r}/{max} 라운드 · {done}/{total} 완료',
             toastStatusProgressAgent: '{r}/{max} 라운드 · {done}/{total} 완료 · {agent}',
-            activeChatTitleLabel: '코디네이터 채팅: {title}'
+            activeChatTitleLabel: '코디네이터 채팅: {title}',
+            vNeedsSignOff: '승인 필요',
+            vStopped: '중지됨',
+            stSkipped: '건너뜀',
+            stHalted: '일시 중지',
+            fixRowSkipped: '수정 안 함(오탐/건너뜀)',
+            fixRowHalted: '자동 수정 일시 중지(확인 필요)',
+            undoConfirmTitle: '패치 되돌리기 ({n}개 파일):',
+            undoConfirmBtn: '되돌리기 확인',
+            undoCancelBtn: '취소',
+            undoNoFiles: '선언된 파일 없음',
+            reapplyPatch: '다시 적용',
+            reapplyPatchTip: '되돌린 수정 패치 다시 적용',
+            toastPatchReapplied: '{name}의 패치를 다시 적용했습니다',
+            toastPatchReapplyFailed: '다시 적용 실패: {err}',
+            toastStoppedCheckpoint: '중지 마커를 기록했습니다. 코디네이터가 다음 체크포인트에서 중지합니다',
+            stopCheckpointNote: '중지 마커 기록됨 · 다음 체크포인트에서 중지',
+            fixHistoryRowTitle: 'R{r} 수정 · {fixer}',
+            retryRound: '{r}라운드 재시도 ({n})'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -3670,7 +3908,25 @@
             toastStatusChat: 'Ronda {r}/{max} · {done}/{total} listos · Chat: {title}',
             toastStatusProgress: 'Ronda {r}/{max} · {done}/{total} listos',
             toastStatusProgressAgent: 'Ronda {r}/{max} · {done}/{total} listos · {agent}',
-            activeChatTitleLabel: 'Chat coordinador: {title}'
+            activeChatTitleLabel: 'Chat coordinador: {title}',
+            vNeedsSignOff: 'Requiere visto bueno',
+            vStopped: 'Detenido',
+            stSkipped: 'Omitido',
+            stHalted: 'Pausado',
+            fixRowSkipped: 'Sin cambios (falso positivo / omitido)',
+            fixRowHalted: 'Autocorrección pausada para decisión',
+            undoConfirmTitle: 'Revertir parche ({n} archivos):',
+            undoConfirmBtn: 'Confirmar',
+            undoCancelBtn: 'Cancelar',
+            undoNoFiles: 'Sin archivos declarados',
+            reapplyPatch: 'Reaplicar',
+            reapplyPatchTip: 'Volver a aplicar este parche revertido',
+            toastPatchReapplied: 'Parche de {name} reaplicado',
+            toastPatchReapplyFailed: 'Error al reaplicar: {err}',
+            toastStoppedCheckpoint: 'Marcador de detención guardado; el coordinador se detendrá en el próximo punto de control',
+            stopCheckpointNote: 'Marcador guardado; se detendrá en el próximo punto de control',
+            fixHistoryRowTitle: 'Fix R{r} · {fixer}',
+            retryRound: 'Reintentar ronda {r} ({n})'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -3801,7 +4057,25 @@
             toastStatusChat: 'Tour {r}/{max} · {done}/{total} prêts · Chat : {title}',
             toastStatusProgress: 'Tour {r}/{max} · {done}/{total} prêts',
             toastStatusProgressAgent: 'Tour {r}/{max} · {done}/{total} prêts · {agent}',
-            activeChatTitleLabel: 'Chat coordinateur : {title}'
+            activeChatTitleLabel: 'Chat coordinateur : {title}',
+            vNeedsSignOff: 'Validation requise',
+            vStopped: 'Arrêté',
+            stSkipped: 'Ignoré',
+            stHalted: 'En pause',
+            fixRowSkipped: 'Aucune modification (ignoré)',
+            fixRowHalted: 'Correction auto en pause (décision)',
+            undoConfirmTitle: 'Annuler le patch ({n} fichiers) :',
+            undoConfirmBtn: 'Confirmer',
+            undoCancelBtn: 'Annuler',
+            undoNoFiles: 'Aucun fichier déclaré',
+            reapplyPatch: 'Réappliquer',
+            reapplyPatchTip: 'Réappliquer ce patch annulé',
+            toastPatchReapplied: 'Patch de {name} réappliqué',
+            toastPatchReapplyFailed: 'Échec de réapplication : {err}',
+            toastStoppedCheckpoint: 'Marqueur d’arrêt écrit ; le coordinateur s’arrêtera au prochain point de contrôle',
+            stopCheckpointNote: 'Marqueur d’arrêt écrit ; arrêt au prochain point de contrôle',
+            fixHistoryRowTitle: 'Fix T{r} · {fixer}',
+            retryRound: 'Relancer le tour {r} ({n})'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -3932,7 +4206,25 @@
             toastStatusChat: 'Rodada {r}/{max} · {done}/{total} prontos · Chat: {title}',
             toastStatusProgress: 'Rodada {r}/{max} · {done}/{total} prontos',
             toastStatusProgressAgent: 'Rodada {r}/{max} · {done}/{total} prontos · {agent}',
-            activeChatTitleLabel: 'Chat coordenador: {title}'
+            activeChatTitleLabel: 'Chat coordenador: {title}',
+            vNeedsSignOff: 'Requer aprovação',
+            vStopped: 'Interrompido',
+            stSkipped: 'Ignorado',
+            stHalted: 'Pausado',
+            fixRowSkipped: 'Sem alterações (ignorado)',
+            fixRowHalted: 'Correção auto pausada (decisão)',
+            undoConfirmTitle: 'Reverter patch ({n} arquivos):',
+            undoConfirmBtn: 'Confirmar',
+            undoCancelBtn: 'Cancelar',
+            undoNoFiles: 'Sem arquivos declarados',
+            reapplyPatch: 'Reaplicar',
+            reapplyPatchTip: 'Reaplicar este patch revertido',
+            toastPatchReapplied: 'Patch de {name} reaplicado',
+            toastPatchReapplyFailed: 'Falha ao reaplicar: {err}',
+            toastStoppedCheckpoint: 'Marcador de parada gravado; o coordenador parará no próximo ponto de verificação',
+            stopCheckpointNote: 'Marcador gravado; parada no próximo ponto de verificação',
+            fixHistoryRowTitle: 'Fix R{r} · {fixer}',
+            retryRound: 'Tentar rodada {r} ({n})'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -4063,7 +4355,25 @@
             toastStatusChat: 'Раунд {r}/{max} · готово {done}/{total} · Чат: {title}',
             toastStatusProgress: 'Раунд {r}/{max} · готово {done}/{total}',
             toastStatusProgressAgent: 'Раунд {r}/{max} · готово {done}/{total} · {agent}',
-            activeChatTitleLabel: 'Чат координатора: {title}'
+            activeChatTitleLabel: 'Чат координатора: {title}',
+            vNeedsSignOff: 'Нужно подтверждение',
+            vStopped: 'Остановлено',
+            stSkipped: 'Пропущено',
+            stHalted: 'Пауза',
+            fixRowSkipped: 'Без правок (пропущено)',
+            fixRowHalted: 'Автоисправление на паузе',
+            undoConfirmTitle: 'Откатить патч ({n} файл.):',
+            undoConfirmBtn: 'Подтвердить',
+            undoCancelBtn: 'Отмена',
+            undoNoFiles: 'Файлы не указаны',
+            reapplyPatch: 'Применить снова',
+            reapplyPatchTip: 'Повторно применить откатанный патч',
+            toastPatchReapplied: 'Патч {name} снова применён',
+            toastPatchReapplyFailed: 'Не удалось применить: {err}',
+            toastStoppedCheckpoint: 'Маркер остановки записан — координатор остановится на следующей контрольной точке',
+            stopCheckpointNote: 'Маркер записан; остановка на следующей контрольной точке',
+            fixHistoryRowTitle: 'Исправление Р{r} · {fixer}',
+            retryRound: 'Повторить раунд {r} ({n})'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -4194,7 +4504,25 @@
             toastStatusChat: 'Tur {r}/{max} · {done}/{total} tamam · Sohbet: {title}',
             toastStatusProgress: 'Tur {r}/{max} · {done}/{total} tamam',
             toastStatusProgressAgent: 'Tur {r}/{max} · {done}/{total} tamam · {agent}',
-            activeChatTitleLabel: 'Koordinatör sohbeti: {title}'
+            activeChatTitleLabel: 'Koordinatör sohbeti: {title}',
+            vNeedsSignOff: 'Onay gerekli',
+            vStopped: 'Durduruldu',
+            stSkipped: 'Atlandı',
+            stHalted: 'Duraklatıldı',
+            fixRowSkipped: 'Değişiklik yok (atlandı)',
+            fixRowHalted: 'Oto-düzeltme duraklatıldı',
+            undoConfirmTitle: 'Yamayı geri al ({n} dosya):',
+            undoConfirmBtn: 'Onayla',
+            undoCancelBtn: 'İptal',
+            undoNoFiles: 'Bildirilen dosya yok',
+            reapplyPatch: 'Yeniden uygula',
+            reapplyPatchTip: 'Geri alınan düzeltme yamasını yeniden uygula',
+            toastPatchReapplied: '{name} yaması yeniden uygulandı',
+            toastPatchReapplyFailed: 'Yeniden uygulama başarısız: {err}',
+            toastStoppedCheckpoint: 'Durdurma işareti yazıldı — koordinatör sonraki kontrol noktasında duracak',
+            stopCheckpointNote: 'Durdurma işareti yazıldı; sonraki noktada duracak',
+            fixHistoryRowTitle: 'T{r} düzeltme · {fixer}',
+            retryRound: 'Tur {r} tekrar ({n})'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -4325,7 +4653,25 @@
             toastStatusChat: 'Runde {r}/{max} · {done}/{total} fertig · Chat: {title}',
             toastStatusProgress: 'Runde {r}/{max} · {done}/{total} fertig',
             toastStatusProgressAgent: 'Runde {r}/{max} · {done}/{total} fertig · {agent}',
-            activeChatTitleLabel: 'Koordinator-Chat: {title}'
+            activeChatTitleLabel: 'Koordinator-Chat: {title}',
+            vNeedsSignOff: 'Freigabe nötig',
+            vStopped: 'Gestoppt',
+            stSkipped: 'Übersprungen',
+            stHalted: 'Pausiert',
+            fixRowSkipped: 'Keine Änderung (übersprungen)',
+            fixRowHalted: 'Auto-Fix pausiert (Entscheidung)',
+            undoConfirmTitle: 'Patch rückgängig ({n} Dateien):',
+            undoConfirmBtn: 'Bestätigen',
+            undoCancelBtn: 'Abbrechen',
+            undoNoFiles: 'Keine deklarierten Dateien',
+            reapplyPatch: 'Neu anwenden',
+            reapplyPatchTip: 'Rückgängig gemachten Fix-Patch erneut anwenden',
+            toastPatchReapplied: 'Patch von {name} erneut angewendet',
+            toastPatchReapplyFailed: 'Erneutes Anwenden fehlgeschlagen: {err}',
+            toastStoppedCheckpoint: 'Stopp-Markierung geschrieben — Koordinator stoppt am nächsten Prüfpunkt',
+            stopCheckpointNote: 'Stopp-Markierung geschrieben; Stopp am nächsten Prüfpunkt',
+            fixHistoryRowTitle: 'R{r}-Fix · {fixer}',
+            retryRound: 'Runde {r} wiederholen ({n})'
           }
         }
 
@@ -4513,6 +4859,9 @@
           stopping: false,
           findingsExpanded: false,
           revertingAgent: null,
+          revertingKey: null,
+          reapplyingKey: null,
+          pendingUndoKey: null,
           reportViewer: null,
           reviewFocus: '',
           scopePreview: null,
@@ -5430,7 +5779,7 @@
               if (state.snapshot && preview && preview.requestedMode !== getReviewScope(state.snapshot.config)) return null
               state.scopeError = ''
               state.scopePreview = preview && typeof preview === 'object' ? preview : null
-              if (!drag && state.snapshot) render()
+              if (!drag && state.snapshot) updateRunProgressInPlace(true)
               return state.scopePreview
             })
             .catch(function (err) {
@@ -5439,7 +5788,7 @@
               var message = String(err && err.message || err)
               state.scopeError = T(/no common ancestor/.test(message) ? 'scopeNoAncestor' :
                 /parent of the latest commit is unavailable/.test(message) ? 'scopeMissingHistory' : 'scopeReadFailed')
-              if (!drag && state.snapshot) render()
+              if (!drag && state.snapshot) updateRunProgressInPlace(true)
               return null
             })
         }
@@ -5534,94 +5883,176 @@
             }
           }
 
-          var blocking = high + medium
-          var lowTotal = low + info
-          var totalIssues = blocking + lowTotal
           var avgRatio = launched.length > 0 ? Math.max(0.08, Math.min(1, ratioSum / launched.length)) : 0.08
           var allowAutoPass = Boolean(lr.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var fix = lr.fixHandoff || null
           var isFixing = Boolean(fix && !lr.stopRequestedAt && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
+
+          // Authoritative gate consumption (M2): prefer backend lr.gate (flat CrRunGate), with exact client mirror for legacy mocks.
+          var gate = lr.gate && lr.gate.verdict ? lr.gate : null
+          if (!gate) {
+            var fbBlocking = high + medium
+            var fbAdvisory = low + info
+            var fbTotal = fbBlocking + fbAdvisory
+            var fbComplete = launched.length > 0 && failedCount === 0 && doneCount === launched.length
+            var fbUserStopped = Boolean(lr.stopRequestedAt && lr.stopReason !== 'convergence_halted')
+            var fbVerdict = 'PASS'
+            var fbReason = 'clean'
+            var fbNeedsNext = false
+            if (activeCount > 0 || lr.dispatchSettled === false) {
+              fbVerdict = 'IN_PROGRESS'
+              fbReason = fbUserStopped ? 'stopped' : 'active'
+            } else if (isFixing) {
+              fbVerdict = 'IN_PROGRESS'
+              fbReason = 'fixing'
+            } else if (fbUserStopped && (!fbComplete || (fix && fix.phase === 'stopped'))) {
+              fbVerdict = 'STOPPED'
+              fbReason = 'stopped'
+            } else if (!fbComplete || failedCount > 0 || launched.length === 0) {
+              fbVerdict = 'INCOMPLETE'
+              fbReason = 'incomplete'
+            } else if (lr.convergenceHalted) {
+              fbVerdict = 'BLOCKED'
+              fbReason = 'convergenceHalted'
+            } else if (fix && fix.phase === 'failed') {
+              fbVerdict = 'BLOCKED'
+              fbReason = 'fixFailed'
+              fbNeedsNext = round < maxRounds
+            } else if (fix && fix.phase === 'halted') {
+              fbVerdict = 'BLOCKED'
+              fbReason = 'fixHalted'
+            } else if (anyBlockedVerdict || fbBlocking > 0) {
+              fbVerdict = 'BLOCKED'
+              fbReason = 'blockingFindings'
+              fbNeedsNext = !(fix && fix.phase === 'skipped') && round < maxRounds
+            } else if (low > 0) {
+              if (round >= maxRounds && !allowAutoPass) {
+                fbVerdict = 'NEEDS_SIGN_OFF'
+                fbReason = 'manualSignOffRequired'
+              } else {
+                fbVerdict = 'PASS_WITH_NOTES'
+                fbReason = 'advisoryOnly'
+              }
+            } else if (info > 0) {
+              fbVerdict = 'PASS_WITH_NOTES'
+              fbReason = 'advisoryOnly'
+            }
+            gate = {
+              verdict: fbVerdict,
+              reason: fbReason,
+              high: high,
+              medium: medium,
+              low: low,
+              info: info,
+              blocking: fbBlocking,
+              advisory: fbAdvisory,
+              total: fbTotal,
+              parsedCount: parsedCount,
+              reportsComplete: fbComplete,
+              anyBlockedVerdict: anyBlockedVerdict,
+              needsNextRound: fbNeedsNext,
+              nextRound: Math.max(1, Math.min(maxRounds, fbNeedsNext ? round + 1 : 1)),
+              canAutoPass: allowAutoPass
+            }
+          }
+
+          if (typeof gate.high === 'number') high = gate.high
+          if (typeof gate.medium === 'number') medium = gate.medium
+          if (typeof gate.low === 'number') low = gate.low
+          if (typeof gate.info === 'number') info = gate.info
+          if (typeof gate.parsedCount === 'number') parsedCount = gate.parsedCount
+          var blocking = high + medium
+          var lowTotal = low + info
+          var totalIssues = blocking + lowTotal
+
           var verdictLabel = ''
           var verdictClass = ''
           var verdictTip = ''
           var barClass = ''
           var needsNextRound = false
+          var retryCurrentRound = false
 
-          if (activeCount > 0) {
+          if (gate.verdict === 'IN_PROGRESS') {
             if (lr.stopRequestedAt) {
               verdictLabel = T('vStopping')
               verdictClass = 'is-warn'
               barClass = 'is-warn'
+            } else if (isFixing || gate.reason === 'fixing') {
+              if (fix && Array.isArray(fix.queue) && fix.queue.length > 1) {
+                var activeQIdx = fix.queue.findIndex(function (s) { return s.phase === 'fixing' })
+                var displayIdx = activeQIdx >= 0 ? activeQIdx + 1 : fix.queue.filter(function (s) { return s.phase === 'fixed' }).length
+                verdictLabel = T('vFixingQueue', {
+                  fixer: AGENT_LABELS[fix.fixer] || fix.fixer,
+                  idx: Math.max(1, displayIdx),
+                  total: fix.queue.length
+                })
+                verdictClass = 'is-running'
+              } else {
+                verdictLabel = T('vFixing', { fixer: (fix && (AGENT_LABELS[fix.fixer] || fix.fixer)) || '' })
+                verdictClass = 'is-running'
+              }
             } else {
               verdictLabel = T('vReviewing', { done: doneCount, total: launched.length })
               verdictClass = 'is-running'
             }
-          } else if (isFixing) {
-            if (lr.stopRequestedAt) {
-              verdictLabel = T('vStopping')
-              verdictClass = 'is-warn'
-              barClass = 'is-warn'
-            } else if (Array.isArray(fix.queue) && fix.queue.length > 1) {
-              var activeQIdx = fix.queue.findIndex(function (s) { return s.phase === 'fixing' })
-              var displayIdx = activeQIdx >= 0 ? activeQIdx + 1 : fix.queue.filter(function (s) { return s.phase === 'fixed' }).length
-              verdictLabel = T('vFixingQueue', {
-                fixer: AGENT_LABELS[fix.fixer] || fix.fixer,
-                idx: Math.max(1, displayIdx),
-                total: fix.queue.length
-              })
-              verdictClass = 'is-running'
-            } else {
-              verdictLabel = T('vFixing', { fixer: AGENT_LABELS[fix.fixer] || fix.fixer })
-              verdictClass = 'is-running'
-            }
-          } else if (fix && fix.phase === 'failed') {
-            verdictLabel = T('vFixFailed')
-            verdictClass = 'is-blocked'
-            barClass = 'is-blocked'
-            needsNextRound = true
-          } else if (failedCount > 0 || doneCount < launched.length) {
+          } else if (gate.verdict === 'STOPPED') {
+            verdictLabel = T('vStopped')
+            verdictClass = 'is-warn'
+            barClass = 'is-warn'
+            retryCurrentRound = true
+          } else if (gate.verdict === 'INCOMPLETE') {
             verdictLabel = T('vIncomplete')
             verdictClass = 'is-blocked'
             barClass = 'is-blocked'
-            needsNextRound = true
-          } else if (lr.convergenceHalted) {
-            verdictLabel = T('vHalted')
+            retryCurrentRound = true
+          } else if (gate.verdict === 'BLOCKED') {
+            if (lr.convergenceHalted || gate.reason === 'convergenceHalted') {
+              verdictLabel = T('vHalted')
+              verdictClass = 'is-warn'
+              barClass = 'is-warn'
+              if (lr.convergenceHalted) {
+                verdictTip = T('vHaltedTip', {
+                  prev: lr.convergenceHalted.previousRound,
+                  pb: lr.convergenceHalted.previousBlocking,
+                  cur: round,
+                  cb: lr.convergenceHalted.currentBlocking
+                })
+                if (Array.isArray(lr.convergenceHalted.files) && lr.convergenceHalted.files.length > 0) {
+                  verdictTip += ' · ' + lr.convergenceHalted.files.slice(0, 3).join(', ')
+                }
+              }
+              needsNextRound = false
+            } else if (gate.reason === 'fixFailed') {
+              verdictLabel = T('vFixFailed')
+              verdictClass = 'is-blocked'
+              barClass = 'is-blocked'
+              needsNextRound = Boolean(gate.needsNextRound && round < maxRounds)
+            } else if (gate.reason === 'fixHalted') {
+              verdictLabel = T('vHalted')
+              verdictClass = 'is-warn'
+              barClass = 'is-warn'
+              needsNextRound = false
+            } else {
+              verdictLabel = T('vBlocked')
+              verdictClass = 'is-blocked'
+              barClass = 'is-blocked'
+              needsNextRound = Boolean(gate.needsNextRound && round < maxRounds)
+            }
+          } else if (gate.verdict === 'NEEDS_SIGN_OFF') {
+            verdictLabel = T('vNeedsSignOff')
             verdictClass = 'is-warn'
             barClass = 'is-warn'
-            verdictTip = T('vHaltedTip', {
-              prev: lr.convergenceHalted.previousRound,
-              pb: lr.convergenceHalted.previousBlocking,
-              cur: round,
-              cb: lr.convergenceHalted.currentBlocking
-            })
-            if (Array.isArray(lr.convergenceHalted.files) && lr.convergenceHalted.files.length > 0) {
-              verdictTip += ' · ' + lr.convergenceHalted.files.slice(0, 3).join(', ')
-            }
             needsNextRound = false
-          } else if (anyBlockedVerdict || blocking > 0) {
-            verdictLabel = T('vBlocked')
-            verdictClass = 'is-blocked'
-            barClass = 'is-blocked'
-            needsNextRound = true
-          } else if (parsedCount > 0 && lowTotal > 0) {
-            if (round >= maxRounds && allowAutoPass) {
-              verdictLabel = T('vPassNotes')
-              verdictClass = 'is-warn'
-              barClass = 'is-warn'
-            } else {
-              verdictLabel = T('vNeedsCheck')
-              verdictClass = 'is-warn'
-              barClass = 'is-warn'
-              needsNextRound = true
-            }
-          } else if (parsedCount > 0 && totalIssues === 0) {
-            verdictLabel = T('vPass')
-            verdictClass = 'is-pass'
-            barClass = 'is-pass'
+          } else if (gate.verdict === 'PASS_WITH_NOTES') {
+            verdictLabel = T('vPassNotes')
+            verdictClass = 'is-warn'
+            barClass = 'is-warn'
+            needsNextRound = false
           } else {
-            verdictLabel = T('vDone', { done: doneCount, total: launched.length })
+            verdictLabel = parsedCount > 0 ? T('vPass') : T('vDone', { done: doneCount, total: launched.length })
             verdictClass = 'is-pass'
             barClass = 'is-pass'
+            needsNextRound = false
           }
 
           return {
@@ -5638,11 +6069,14 @@
             blocking: blocking,
             totalIssues: totalIssues,
             parsedCount: parsedCount,
+            gateVerdict: gate.verdict,
+            gateReason: gate.reason,
             verdictLabel: verdictLabel,
             verdictTip: verdictTip,
             verdictClass: verdictClass,
             barClass: barClass,
-            needsNextRound: needsNextRound
+            needsNextRound: needsNextRound,
+            retryCurrentRound: retryCurrentRound
           }
         }
 
@@ -5785,6 +6219,101 @@
             })
             .join('')
 
+          function buildFixRowKey(targetRunId, agent) {
+            return String(targetRunId || lr.runId || '') + '::' + String(agent || '')
+          }
+
+          function renderUndoConfirmBar(agent, targetRunId, targetReportDir, files, isBusy) {
+            var list = Array.isArray(files) ? files : []
+            var visible = list.slice(0, 5)
+            var extraCount = Math.max(0, list.length - visible.length)
+            var filesHtml =
+              list.length > 0
+                ? '<div class="run-undo-confirm-files">' +
+                  visible
+                    .map(function (f) {
+                      return '<span class="run-undo-confirm-file" title="' + esc(f) + '">' + esc(f) + '</span>'
+                    })
+                    .join('') +
+                  (extraCount > 0 ? '<span class="run-undo-confirm-file">+' + esc(extraCount) + '</span>' : '') +
+                  '</div>'
+                : '<div class="run-undo-confirm-files"><span class="run-undo-confirm-file">' + esc(T('undoNoFiles')) + '</span></div>'
+            return (
+              '<div class="run-undo-confirm" data-undo-confirm-agent="' +
+              esc(agent) +
+              '"' +
+              (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
+              '>' +
+              '<div class="run-undo-confirm-head">' +
+              esc(T('undoConfirmTitle', { n: list.length })) +
+              '</div>' +
+              filesHtml +
+              '<div class="run-undo-confirm-actions">' +
+              '<button type="button" class="run-undo-cancel-btn" data-action="cancel-revert-fix-patch">' +
+              esc(T('undoCancelBtn')) +
+              '</button>' +
+              '<button type="button" class="run-undo-confirm-btn" data-action="confirm-revert-fix-patch" data-agent="' +
+              esc(agent) +
+              '"' +
+              (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
+              (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '') +
+              (isBusy ? ' disabled' : '') +
+              '>' +
+              esc(T('undoConfirmBtn')) +
+              '</button>' +
+              '</div>' +
+              '</div>'
+            )
+          }
+
+          function renderPatchControls(step, targetRunId, targetReportDir) {
+            var rowKey = buildFixRowKey(targetRunId, step.agent)
+            var isBusy = state.revertingKey === rowKey || state.reapplyingKey === rowKey || state.revertingAgent === step.agent
+            var targetAttrs =
+              (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
+              (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '')
+            var actionHtml = ''
+            var confirmHtml = ''
+            if (step.revertedAt) {
+              actionHtml = '<span class="run-reverted-tag">' + esc(T('patchReverted')) + '</span>'
+              if (step.patchPath) {
+                actionHtml +=
+                  '<button type="button" class="run-reapply-patch-btn" data-action="reapply-fix-patch" data-agent="' +
+                  esc(step.agent) +
+                  '"' +
+                  targetAttrs +
+                  (isBusy ? ' disabled' : '') +
+                  ' title="' +
+                  esc(T('reapplyPatchTip')) +
+                  '">' +
+                  esc(T('reapplyPatch')) +
+                  '</button>'
+              }
+            } else if (step.patchPath) {
+              actionHtml =
+                '<button type="button" class="run-undo-patch-btn" data-action="revert-fix-patch" data-agent="' +
+                esc(step.agent) +
+                '"' +
+                targetAttrs +
+                (isBusy ? ' disabled' : '') +
+                ' title="' +
+                esc(T('undoPatchTip')) +
+                '">' +
+                esc(T('undoPatch')) +
+                '</button>'
+              if (state.pendingUndoKey === rowKey) {
+                var declaredFiles =
+                  Array.isArray(step.changedFiles) && step.changedFiles.length > 0
+                    ? step.changedFiles
+                    : Array.isArray(step.patchFiles)
+                      ? step.patchFiles
+                      : []
+                confirmHtml = renderUndoConfirmBar(step.agent, targetRunId, targetReportDir, declaredFiles, isBusy)
+              }
+            }
+            return { actionHtml: actionHtml, confirmHtml: confirmHtml }
+          }
+
           var fixRowHtml = ''
           if (lr.fixHandoff) {
             var fx = lr.fixHandoff
@@ -5795,10 +6324,15 @@
                 : [
                     {
                       agent: fx.fixer,
-                      phase: fx.phase === 'fixApplied' || fx.phase === 'reReviewTriggered' || fx.phase === 'completed' ? 'fixed' : fx.phase,
+                      phase:
+                        fx.phase === 'fixApplied' || fx.phase === 'reReviewTriggered' || fx.phase === 'completed'
+                          ? 'fixed'
+                          : fx.phase,
                       startedAt: fx.startedAt,
                       liveState: fx.liveState,
-                      error: fx.error
+                      error: fx.error,
+                      reason: fx.reason,
+                      reportPath: fx.reportPath
                     }
                   ]
             fixRowHtml = fxSteps
@@ -5821,19 +6355,26 @@
                 var fxBarCls =
                   step.phase === 'failed' || step.phase === 'stopped'
                     ? ' is-blocked'
-                    : step.phase === 'fixed'
-                      ? ' is-pass'
-                      : ''
+                    : step.phase === 'skipped' || step.phase === 'halted'
+                      ? ' is-warn'
+                      : step.phase === 'fixed'
+                        ? ' is-pass'
+                        : ''
                 var isOrigSessionFix = fx.owner === 'originalSession'
                 var fxSubText =
                   step.phase === 'queued'
                     ? T('fixRowQueued')
-                    : step.phase === 'fixed'
-                      ? T(isOrigSessionFix ? 'fixOrigRowDone' : 'fixRowDone')
-                      : fxPeers
-                        ? T(isOrigSessionFix ? 'fixOrigRowSub' : 'fixRowSub', { peers: fxPeers })
-                        : ''
+                    : step.phase === 'skipped'
+                      ? step.reason || fx.reason || T('fixRowSkipped')
+                      : step.phase === 'halted'
+                        ? step.reason || fx.reason || T('fixRowHalted')
+                        : step.phase === 'fixed'
+                          ? T(isOrigSessionFix ? 'fixOrigRowDone' : 'fixRowDone')
+                          : fxPeers
+                            ? T(isOrigSessionFix ? 'fixOrigRowSub' : 'fixRowSub', { peers: fxPeers })
+                            : ''
                 var fxStatusHtml = ''
+                var fxConfirmHtml = ''
                 if (step.phase === 'fixing') {
                   var fxTag = step.liveState === 'done' ? T('stFinalizing') : T('stFixing')
                   var fxElap = step.startedAt
@@ -5846,24 +6387,15 @@
                   fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stFailed')) + '</span>'
                 } else if (step.phase === 'stopped') {
                   fxStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
+                } else if (step.phase === 'skipped') {
+                  fxStatusHtml = '<span class="run-stage-tag is-warn">' + esc(T('stSkipped')) + '</span>'
+                } else if (step.phase === 'halted') {
+                  fxStatusHtml = '<span class="run-stage-tag is-warn">' + esc(T('stHalted')) + '</span>'
                 } else {
-                  var patchActionHtml = ''
-                  if (step.revertedAt) {
-                    patchActionHtml = '<span class="run-reverted-tag">' + esc(T('patchReverted')) + '</span>'
-                  } else if (step.patchPath) {
-                    patchActionHtml =
-                      '<button type="button" class="run-undo-patch-btn" data-action="revert-fix-patch" data-agent="' +
-                      esc(step.agent) +
-                      '"' +
-                      (state.revertingAgent === step.agent ? ' disabled' : '') +
-                      ' title="' +
-                      esc(T('undoPatchTip')) +
-                      '">' +
-                      esc(T('undoPatch')) +
-                      '</button>'
-                  }
+                  var patchUi = renderPatchControls(step, lr.runId, lr.reportDir)
+                  fxConfirmHtml = patchUi.confirmHtml
                   fxStatusHtml =
-                    patchActionHtml +
+                    patchUi.actionHtml +
                     '<span class="run-stage-tag is-done">' + esc(fx.phase === 'fixApplied' ? T('stFixApplied') : T('stFixed')) + '</span>'
                 }
                 var fxIdInnerHtml =
@@ -5872,16 +6404,19 @@
                   '<span class="run-agent-name">' + esc(T(isOrigSessionFix ? 'fixOrigRowTitle' : 'fixRowTitle', { fixer: fxFixerName })) + '</span>' +
                   (fxSubText ? '<span class="run-agent-model" title="' + esc(fxSubText) + '">' + esc(fxSubText) + '</span>' : '') +
                   '</div>'
-                var fxIdHtml =
-                  step.phase === 'fixed' || step.phase === 'failed'
-                    ? '<button type="button" class="run-agent-open-btn" data-action="open-fix-report" data-agent="' +
-                      esc(step.agent) +
-                      '" title="' +
-                      esc(T('openReportTip') + ' — ' + (step.reportPath || '')) +
-                      '">' +
-                      fxIdInnerHtml +
-                      '</button>'
-                    : '<div class="run-agent-id">' + fxIdInnerHtml + '</div>'
+                var canOpenFixReport =
+                  step.phase === 'fixed' ||
+                  step.phase === 'failed' ||
+                  ((step.phase === 'skipped' || step.phase === 'halted') && Boolean(step.reportPath))
+                var fxIdHtml = canOpenFixReport
+                  ? '<button type="button" class="run-agent-open-btn" data-action="open-fix-report" data-agent="' +
+                    esc(step.agent) +
+                    '" title="' +
+                    esc(T('openReportTip') + ' — ' + (step.reportPath || '')) +
+                    '">' +
+                    fxIdInnerHtml +
+                    '</button>'
+                  : '<div class="run-agent-id">' + fxIdInnerHtml + '</div>'
                 return (
                   '<div class="run-agent-row' +
                   (idx === 0 ? ' is-fix-row' : '') +
@@ -5897,11 +6432,76 @@
                   '<div class="run-agent-bar-track" aria-hidden="true">' +
                   '<div class="run-bar-fill' + fxBarCls + '" style="transform:scaleX(' + fxRatio.toFixed(3) + ')"></div>' +
                   '</div>' +
+                  fxConfirmHtml +
                   (step.error ? '<span class="run-agent-err" title="' + esc(step.error) + '">' + esc(step.error) + '</span>' : '') +
                   '</div>'
                 )
               })
               .join('')
+          }
+
+          // Cross-round historical fix entries (M8): keep prior rounds' patches Undo/Reapply-able after Round 2+ starts.
+          var historyEntries = Array.isArray(lr.fixHistory)
+            ? lr.fixHistory.filter(function (h) {
+                return h && h.runId && h.runId !== lr.runId && (h.patchPath || h.reportPath)
+              })
+            : []
+          if (historyEntries.length > 0) {
+            var historyHtml = historyEntries
+              .map(function (entry, hIdx) {
+                var hIcon = ICONS[entry.agent] || ICONS.codex
+                var hIconCls = hIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+                var hFixerName = AGENT_LABELS[entry.agent] || entry.agent
+                var hPatchUi = renderPatchControls(entry, entry.runId, entry.reportDir)
+                var hTagHtml =
+                  entry.phase === 'skipped'
+                    ? '<span class="run-stage-tag is-warn">' + esc(T('stSkipped')) + '</span>'
+                    : entry.phase === 'halted'
+                      ? '<span class="run-stage-tag is-warn">' + esc(T('stHalted')) + '</span>'
+                      : '<span class="run-stage-tag is-done">' + esc(T('stFixed')) + '</span>'
+                var hSub = entry.reason || (Array.isArray(entry.changedFiles) && entry.changedFiles.length > 0 ? entry.changedFiles.slice(0, 2).join(', ') : '')
+                var hIdInnerHtml =
+                  '<span class="' + hIconCls + '" aria-hidden="true">' + hIcon.html + '</span>' +
+                  '<div class="run-agent-meta">' +
+                  '<span class="run-agent-name">' + esc(T('fixHistoryRowTitle', { r: entry.round || 1, fixer: hFixerName })) + '</span>' +
+                  (hSub ? '<span class="run-agent-model" title="' + esc(hSub) + '">' + esc(hSub) + '</span>' : '') +
+                  '</div>'
+                var hIdHtml = entry.reportPath
+                  ? '<button type="button" class="run-agent-open-btn" data-action="open-fix-report" data-agent="' +
+                    esc(entry.agent) +
+                    '" data-target-run-id="' +
+                    esc(entry.runId) +
+                    '"' +
+                    (entry.reportDir ? ' data-target-report-dir="' + esc(entry.reportDir) + '"' : '') +
+                    ' title="' +
+                    esc(T('openReportTip') + ' — ' + entry.reportPath) +
+                    '">' +
+                    hIdInnerHtml +
+                    '</button>'
+                  : '<div class="run-agent-id">' + hIdInnerHtml + '</div>'
+                return (
+                  '<div class="run-agent-row' +
+                  (!fixRowHtml && hIdx === 0 ? ' is-fix-row' : '') +
+                  '" data-fix-history-round="' +
+                  esc(entry.round || 1) +
+                  '" data-fix-history-run-id="' +
+                  esc(entry.runId) +
+                  '" data-fix-agent="' +
+                  esc(entry.agent) +
+                  '">' +
+                  '<div class="run-agent-top">' +
+                  hIdHtml +
+                  '<div class="run-agent-status">' +
+                  hPatchUi.actionHtml +
+                  hTagHtml +
+                  '</div>' +
+                  '</div>' +
+                  hPatchUi.confirmHtml +
+                  '</div>'
+                )
+              })
+              .join('')
+            fixRowHtml += historyHtml
           }
 
           var deduped = Array.isArray(lr.dedupedFindings) ? lr.dedupedFindings : []
@@ -6016,6 +6616,11 @@
               '</div>'
             : ''
 
+          var stopCheckpointNoteHtml =
+            lr.stopRequestedAt && lr.stopCoordinatorDelivery === 'checkpointOnly'
+              ? '<div class="run-stop-checkpoint-note">' + esc(T('stopCheckpointNote')) + '</div>'
+              : ''
+
           var sessionNoteHtml =
             state.sessionFocusHint && state.sessionFocusHint.runId === lr.runId && state.sessionFocusHint.title
               ? '<div class="run-session-note" title="' +
@@ -6060,10 +6665,138 @@
             fixRowHtml +
             '</div>' +
             findingsHtml +
+            stopCheckpointNoteHtml +
             sessionNoteHtml +
             footHtml +
             '</div>'
           )
+        }
+
+        function renderScopePreviewInnerHtml(snap) {
+          var activeScope = getReviewScope(snap.config)
+          var preview = state.scopePreview
+          var formattedScope = state.scopeError
+            ? { text: state.scopeError, warn: true }
+            : preview && preview.requestedMode === activeScope
+              ? formatScopePreview(preview)
+              : null
+          if (!formattedScope) return ''
+          return (
+            '<div class="scope-preview' +
+            (formattedScope.warn ? ' is-warn' : '') +
+            '" title="' +
+            esc(T('scopePreviewPrefix') + formattedScope.text) +
+            '">' +
+            '<span class="scope-preview-text">' +
+            esc(T('scopePreviewPrefix') + formattedScope.text) +
+            '</span></div>'
+          )
+        }
+
+        function renderLaunchActionsInnerHtml(snap, runOverview) {
+          var rounds = getMaxReviewRounds(snap.config)
+          var reviewers = getSelectedReviewers(snap.config)
+          var activeScope = getReviewScope(snap.config)
+          var preview = state.scopePreview
+          var lr = state.lastLaunch
+          var sameScopeAsLast = Boolean(
+            lr &&
+              (!preview || !lr.scopeToken || preview.scopeToken === lr.scopeToken) &&
+              (!lr.reviewScope || lr.reviewScope === activeScope)
+          )
+          var launchBtnLabel =
+            state.launching && !requestUncertain
+              ? T('starting')
+              : requestUncertain
+                ? T('checkStatus')
+                : runOverview && sameScopeAsLast && runOverview.retryCurrentRound
+                  ? T('retryRound', { r: Math.min(rounds, runOverview.round), n: reviewers.length })
+                  : runOverview && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
+                    ? T('startRound', { r: Math.min(rounds, runOverview.round + 1), n: reviewers.length })
+                    : T('startReview', { n: reviewers.length })
+          var scopeReady =
+            preview &&
+            preview.scopeToken &&
+            preview.requestedMode === activeScope &&
+            !(preview.requestedMode === 'last-commit' && preview.effectiveMode === 'empty')
+          var launchDisabled =
+            state.launching ||
+            state.stopping ||
+            pendingWrites ||
+            restoringRun ||
+            (!requestUncertain && (reviewers.length === 0 || !scopeReady))
+          var stopBtnHtml =
+            requestUncertain && state.lastLaunch
+              ? '<button type="button" class="launch-stop-btn" data-action="stop-review"' +
+                (state.stopping || state.launching ? ' disabled' : '') +
+                ' title="' +
+                esc(T('stopReviewTip')) +
+                '" aria-label="' +
+                esc(T('stopReviewTip')) +
+                '">' +
+                STOP_XS_ICON +
+                '<span>' +
+                esc(state.stopping ? T('stopping') : T('stopReview')) +
+                '</span>' +
+                '</button>'
+              : ''
+          return (
+            '<button type="button" class="launch-primary-btn" data-action="run-review"' +
+            (launchDisabled ? ' disabled' : '') +
+            (reviewers.length === 0 && !requestUncertain ? ' title="' + esc(T('selectReviewerHint')) + '"' : '') +
+            '>' +
+            PLAY_ICON +
+            '<span>' +
+            esc(launchBtnLabel) +
+            '</span>' +
+            '</button>' +
+            stopBtnHtml
+          )
+        }
+
+        function updateRunProgressInPlace(includeScope) {
+          var snap = state.snapshot
+          if (!snap) return
+          var progressSlot = document.getElementById('cr-run-progress-slot')
+          var actionsSlot = document.getElementById('cr-launch-actions-slot')
+          if (!progressSlot || !actionsSlot) {
+            render()
+            return
+          }
+          var runOverview = state.lastLaunch ? computeRunOverview(state.lastLaunch) : null
+          var nextReceiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
+          if (progressSlot.innerHTML !== nextReceiptHtml) {
+            progressSlot.innerHTML = nextReceiptHtml
+          }
+          var nextActionsHtml = renderLaunchActionsInnerHtml(snap, runOverview)
+          if (actionsSlot.innerHTML !== nextActionsHtml) {
+            var activeAction =
+              document.activeElement && actionsSlot.contains(document.activeElement)
+                ? document.activeElement.getAttribute('data-action')
+                : null
+            actionsSlot.innerHTML = nextActionsHtml
+            if (activeAction) {
+              var restoredBtn = actionsSlot.querySelector('[data-action="' + activeAction + '"]')
+              if (restoredBtn && !restoredBtn.disabled) restoredBtn.focus()
+            }
+          }
+          if (includeScope) {
+            var scopeSlot = document.getElementById('cr-scope-preview-slot')
+            if (scopeSlot) {
+              var nextScopeHtml = renderScopePreviewInnerHtml(snap)
+              if (scopeSlot.innerHTML !== nextScopeHtml) {
+                scopeSlot.innerHTML = nextScopeHtml
+              }
+            }
+          }
+          var resetBtn = document.getElementById('cr-reset-reviewers-btn')
+          if (resetBtn) {
+            var reviewers = getSelectedReviewers(snap.config)
+            resetBtn.disabled = Boolean(
+              state.launching || state.stopping || (reviewers.length === 0 && !state.lastLaunch && !requestUncertain)
+            )
+          }
+          syncProgressTimers()
         }
 
         function renderReviewPolicySectionHtml(snap) {
@@ -6096,32 +6829,7 @@
             .join('')
 
           var runOverview = state.lastLaunch ? computeRunOverview(state.lastLaunch) : null
-          var launchBtnLabel = state.launching && !requestUncertain
-            ? T('starting')
-            : requestUncertain
-              ? T('checkStatus')
-              : runOverview && runOverview.needsNextRound
-                ? T('startRound', { r: runOverview.round + 1, n: reviewers.length })
-                : T('startReview', { n: reviewers.length })
-          var preview = state.scopePreview
-          var scopeReady = preview && preview.scopeToken && preview.requestedMode === getReviewScope(snap.config) &&
-            !(preview.requestedMode === 'last-commit' && preview.effectiveMode === 'empty')
-          var launchDisabled = state.launching || state.stopping || pendingWrites || restoringRun || (!requestUncertain && (reviewers.length === 0 || !scopeReady))
-          var stopBtnHtml =
-            requestUncertain && state.lastLaunch
-              ? '<button type="button" class="launch-stop-btn" data-action="stop-review"' +
-                (state.stopping || state.launching ? ' disabled' : '') +
-                ' title="' +
-                esc(T('stopReviewTip')) +
-                '" aria-label="' +
-                esc(T('stopReviewTip')) +
-                '">' +
-                STOP_XS_ICON +
-                '<span>' +
-                esc(state.stopping ? T('stopping') : T('stopReview')) +
-                '</span>' +
-                '</button>'
-              : ''
+          var launchActionsInnerHtml = renderLaunchActionsInnerHtml(snap, runOverview)
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var allowDirectFix = Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
@@ -6157,18 +6865,7 @@
               '</button>'
             )
           }).join('')
-          var formattedScope = state.scopeError ? { text: state.scopeError, warn: true } :
-            (preview && preview.requestedMode === activeScope ? formatScopePreview(preview) : null)
-          var scopePreviewHtml = formattedScope
-            ? '<div class="scope-preview' +
-              (formattedScope.warn ? ' is-warn' : '') +
-              '" title="' +
-              esc(T('scopePreviewPrefix') + formattedScope.text) +
-              '">' +
-              '<span class="scope-preview-text">' +
-              esc(T('scopePreviewPrefix') + formattedScope.text) +
-              '</span></div>'
-            : ''
+          var scopePreviewHtml = renderScopePreviewInnerHtml(snap)
           var scopeBlockHtml =
             '<div class="scope-block">' +
             '<div class="scope-seg" role="radiogroup" aria-label="' +
@@ -6176,7 +6873,9 @@
             '">' +
             scopePillsHtml +
             '</div>' +
+            '<div id="cr-scope-preview-slot">' +
             scopePreviewHtml +
+            '</div>' +
             '</div>'
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
           return (
@@ -6200,7 +6899,7 @@
             ' (' +
             reviewers.length +
             ')</span>' +
-            '<button type="button" class="reset-reviewers-btn" data-action="reset-reviewers"' +
+            '<button type="button" class="reset-reviewers-btn" id="cr-reset-reviewers-btn" data-action="reset-reviewers"' +
             (state.launching || state.stopping || (reviewers.length === 0 && !state.lastLaunch && !requestUncertain) ? ' disabled' : '') +
             ' title="' +
             esc(T('resetReviewersTip')) +
@@ -6229,19 +6928,12 @@
             '" aria-label="' +
             esc(T('focusAria')) +
             '" />' +
-            '<div class="launch-actions">' +
-            '<button type="button" class="launch-primary-btn" data-action="run-review"' +
-            (launchDisabled ? ' disabled' : '') +
-            (reviewers.length === 0 && !requestUncertain ? ' title="' + esc(T('selectReviewerHint')) + '"' : '') +
-            '>' +
-            PLAY_ICON +
-            '<span>' +
-            esc(launchBtnLabel) +
-            '</span>' +
-            '</button>' +
-            stopBtnHtml +
+            '<div class="launch-actions" id="cr-launch-actions-slot">' +
+            launchActionsInnerHtml +
             '</div>' +
+            '<div id="cr-run-progress-slot">' +
             receiptHtml +
+            '</div>' +
             '</div>' +
             '<div class="policy-divider" aria-hidden="true"></div>' +
             '<div class="policy-rounds-wrap">' +
@@ -6741,16 +7433,47 @@
           return AGENT_LABELS[doc.agent] || doc.agent || doc.fileName
         }
 
+        var lastReportViewerRenderKey = ''
+        var lastReportViewerActiveId = ''
+
         function renderReportViewer() {
           if (!reportViewerEl) return
           var rv = state.reportViewer
           if (!rv) {
-            reportViewerEl.hidden = true
-            reportViewerEl.innerHTML = ''
+            lastReportViewerRenderKey = ''
+            lastReportViewerActiveId = ''
+            if (!reportViewerEl.hidden) reportViewerEl.hidden = true
+            if (reportViewerEl.innerHTML) reportViewerEl.innerHTML = ''
             return
           }
-          reportViewerEl.hidden = false
           var docs = Array.isArray(rv.docs) ? rv.docs : []
+          var docsSig = docs
+            .map(function (d) {
+              return [d.id || '', d.kind || '', d.agent || '', d.fileName || ''].join(':')
+            })
+            .join('|')
+          var renderKey = [
+            currentLocale,
+            rv.loading ? '1' : '0',
+            rv.activeId || '',
+            rv.fileName || '',
+            rv.truncated ? '1' : '0',
+            rv.error || '',
+            docsSig,
+            rv.content || ''
+          ].join('\u0001')
+
+          // Keep-alive guard (M10): skip rewriting DOM when open viewer state & content are unchanged.
+          if (!reportViewerEl.hidden && renderKey === lastReportViewerRenderKey) {
+            return
+          }
+
+          var prevBody = reportViewerEl.querySelector('.report-viewer-body')
+          var preserveScroll =
+            Boolean(prevBody && !reportViewerEl.hidden && rv.activeId && rv.activeId === lastReportViewerActiveId && !rv.loading)
+          var savedScrollTop = preserveScroll ? prevBody.scrollTop : 0
+
+          reportViewerEl.hidden = false
           var tabsHtml =
             docs.length > 0
               ? '<div class="report-viewer-tabs" role="tablist">' +
@@ -6806,6 +7529,12 @@
             '<div class="report-viewer-body">' +
             bodyHtml +
             '</div>'
+          lastReportViewerRenderKey = renderKey
+          lastReportViewerActiveId = rv.activeId || ''
+          if (preserveScroll && savedScrollTop > 0) {
+            var nextBody = reportViewerEl.querySelector('.report-viewer-body')
+            if (nextBody) nextBody.scrollTop = savedScrollTop
+          }
         }
 
         function closeReportViewer() {
@@ -6821,6 +7550,8 @@
           var payload = { kind: (opts && opts.kind) || 'report' }
           if (reqId) payload.clientRequestId = reqId
           if (opts && opts.agent) payload.agent = opts.agent
+          if (opts && opts.targetRunId) payload.targetRunId = opts.targetRunId
+          if (opts && opts.targetReportDir) payload.targetReportDir = opts.targetReportDir
           var prevDocs = state.reportViewer && Array.isArray(state.reportViewer.docs) ? state.reportViewer.docs : []
           var nextActiveId =
             payload.kind === 'summary'
@@ -6944,23 +7675,62 @@
         function runLiveSignature(run) {
           if (!run || !Array.isArray(run.launched)) return ''
           var fx = run.fixHandoff
+          // Exclude volatile probe timestamps (liveUpdatedAt) from signature (M10) so no-op polls do not trigger redraws.
           var fxQueueSig = fx && Array.isArray(fx.queue)
-            ? fx.queue.map(function (s) { return [s.agent, s.phase, s.liveState || '', s.liveUpdatedAt || 0, s.patchPath || '', s.revertedAt || 0, s.error || ''].join('/') }).join(';')
+            ? fx.queue.map(function (s) {
+                return [
+                  s.agent,
+                  s.phase,
+                  s.liveState || '',
+                  s.patchPath || '',
+                  s.revertedAt || 0,
+                  s.reason || '',
+                  s.error || ''
+                ].join('/')
+              }).join(';')
+            : ''
+          var historySig = Array.isArray(run.fixHistory)
+            ? run.fixHistory
+                .map(function (h) {
+                  return [h.runId || '', h.round || 1, h.agent || '', h.phase || '', h.patchPath || '', h.revertedAt || 0].join('/')
+                })
+                .join(';')
             : ''
           var dedupSig = Array.isArray(run.dedupedFindings)
             ? run.dedupedFindings.map(function (d) { return [d.id, d.severity, (d.sources || []).length].join(':') }).join(',')
             : ''
+          var gateSig = run.gate
+            ? [
+                run.gate.verdict || '',
+                run.gate.reason || '',
+                run.gate.needsNextRound ? 1 : 0,
+                run.gate.high || 0,
+                run.gate.medium || 0,
+                run.gate.low || 0,
+                run.gate.info || 0
+              ].join(':')
+            : ''
+          var convSig = run.convergenceHalted
+            ? [run.convergenceHalted.previousRound, run.convergenceHalted.previousBlocking, run.convergenceHalted.currentBlocking].join(':')
+            : ''
           var head = [
             run.runId || '',
             run.round || 1,
+            run.scopeToken || '',
+            run.reviewScope || '',
             run.fixedBy || '',
             Array.isArray(run.fixedByAgents) ? run.fixedByAgents.join(',') : '',
             run.stopRequestedAt || 0,
+            run.stopReason || '',
+            run.stopCoordinatorDelivery || '',
             Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : '',
             run.summaryUpdatedAt || 0,
             run.sessionsClosedCount || 0,
+            gateSig,
+            convSig,
             dedupSig,
-            fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.liveUpdatedAt || 0, fx.nextRunId || '', fx.error || '', fxQueueSig].join('~') : ''
+            historySig,
+            fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.nextRunId || '', fx.reason || '', fx.error || '', fxQueueSig].join('~') : ''
           ].join('#')
           var rows = run.launched
             .map(function (x) {
@@ -6971,7 +7741,8 @@
                 x.stage,
                 x.launchSurface || '',
                 x.liveState || '',
-                x.liveUpdatedAt || 0,
+                x.waitingOnHuman ? 1 : 0,
+                x.error || '',
                 x.reportMtimeMs || 0,
                 f && f.parsed ? [f.verdict, f.high, f.medium, f.low, f.info].join(',') : ''
               ].join(':')
@@ -7614,6 +8385,7 @@
           } else {
             state.findingsExpanded = false
             state.sessionFocusHint = null
+            state.pendingUndoKey = null
           }
           var prevUncertain = requestUncertain
           var prevPatchSig =
@@ -7639,7 +8411,8 @@
           if (!state.launching && state.snapshot && ((prevUncertain && !requestUncertain) || (nextPatchSig && nextPatchSig !== prevPatchSig))) {
             refreshScopePreview(getReviewScope(state.snapshot.config))
           }
-          if (!drag) render()
+          // In-place update (M10): keep open report viewer, dropdowns, and keyboard focus undisturbed.
+          if (!drag) updateRunProgressInPlace(false)
         }
         async function submitOrCheck(snap) {
           var queryOnly = requestUncertain
@@ -7755,6 +8528,9 @@
                   state.lastLaunch = null
                   state.findingsExpanded = false
                   state.revertingAgent = null
+                  state.revertingKey = null
+                  state.reapplyingKey = null
+                  state.pendingUndoKey = null
                   state.sessionFocusHint = null
                   state.progressSpotlight = false
                   requestId = null
@@ -7805,16 +8581,22 @@
           if (action === 'stop-review') {
             if (state.stopping || state.launching || !state.lastLaunch) return
             state.stopping = true
-            render()
+            updateRunProgressInPlace(false)
             window.orca.plugin
               .request('cr.stopReview', requestId ? { clientRequestId: requestId } : {})
               .then(function (res) {
                 if (res && res.run) receiveRun(res.run, true)
                 var reached = [].concat((res && res.notified) || [], (res && res.aborted) || [])
-                if (reached.length > 0) {
-                  var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+                var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+                if (res && res.coordinatorDelivery === 'checkpointOnly') {
+                  showToast(T('toastStoppedCheckpoint'), false)
+                } else if (reached.length > 0) {
                   var names = reached.map(function (id) { return AGENT_LABELS[id] || id }).join(sep)
                   showToast(T('toastStopped', { agents: names }), false)
+                } else if (res && res.coordinatorNotified) {
+                  var coordAgent = res.run && res.run.coordinator && res.run.coordinator.agent
+                  var coordLabel = (coordAgent && AGENT_LABELS[coordAgent]) || T('coordReusedTag')
+                  showToast(T('toastStopped', { agents: coordLabel }), false)
                 } else {
                   showToast(T('toastStoppedFallback'), false)
                 }
@@ -7824,7 +8606,7 @@
               })
               .finally(function () {
                 state.stopping = false
-                if (!drag) render()
+                if (!drag) updateRunProgressInPlace(false)
               })
             return
           }
@@ -7844,6 +8626,9 @@
                 state.lastLaunch = null
                 state.findingsExpanded = false
                 state.revertingAgent = null
+                state.revertingKey = null
+                state.reapplyingKey = null
+                state.pendingUndoKey = null
                 state.sessionFocusHint = null
                 state.progressSpotlight = false
                 closeReportViewer()
@@ -7875,7 +8660,9 @@
                     ? 'agent'
                     : 'fix'
             var targetAgent = target.getAttribute('data-agent') || undefined
-            openReportViewer({ kind: openKind, agent: targetAgent })
+            var targetRunId = target.getAttribute('data-target-run-id') || undefined
+            var targetReportDir = target.getAttribute('data-target-report-dir') || undefined
+            openReportViewer({ kind: openKind, agent: targetAgent, targetRunId: targetRunId, targetReportDir: targetReportDir })
             return
           }
 
@@ -8001,7 +8788,7 @@
 
           if (action === 'toggle-findings-list') {
             state.findingsExpanded = !state.findingsExpanded
-            render()
+            updateRunProgressInPlace(false)
             return
           }
 
@@ -8025,17 +8812,42 @@
             return
           }
 
+          // M7: Step 1 of Undo opens an inline confirmation bar showing affected files (no window.confirm).
           if (action === 'revert-fix-patch') {
+            var previewAgent = target.getAttribute('data-agent')
+            var previewRunId = target.getAttribute('data-target-run-id') || (state.lastLaunch && state.lastLaunch.runId) || ''
+            if (!previewAgent || state.revertingKey || state.reapplyingKey) return
+            var rowKey = previewRunId + '::' + previewAgent
+            state.pendingUndoKey = state.pendingUndoKey === rowKey ? null : rowKey
+            updateRunProgressInPlace(false)
+            return
+          }
+
+          if (action === 'cancel-revert-fix-patch') {
+            state.pendingUndoKey = null
+            updateRunProgressInPlace(false)
+            return
+          }
+
+          if (action === 'confirm-revert-fix-patch') {
             var revertAgent = target.getAttribute('data-agent')
+            var revertTargetRunId = target.getAttribute('data-target-run-id') || undefined
+            var revertTargetReportDir = target.getAttribute('data-target-report-dir') || undefined
             var reqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!revertAgent || !reqId || state.revertingAgent) return
+            if (!revertAgent || !reqId || state.revertingKey || state.reapplyingKey) return
+            var revertKey = (revertTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + revertAgent
             state.revertingAgent = revertAgent
-            render()
+            state.revertingKey = revertKey
+            updateRunProgressInPlace(false)
+            var revertPayload = { clientRequestId: reqId, agent: revertAgent }
+            if (revertTargetRunId) revertPayload.targetRunId = revertTargetRunId
+            if (revertTargetReportDir) revertPayload.targetReportDir = revertTargetReportDir
             window.orca.plugin
-              .request('cr.revertFixPatch', { clientRequestId: reqId, agent: revertAgent })
+              .request('cr.revertFixPatch', revertPayload)
               .then(function (res) {
                 if (res && res.run) receiveRun(res.run, true)
                 if (res && res.reverted) {
+                  state.pendingUndoKey = null
                   if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
                   showToast(T('toastPatchReverted', { name: AGENT_LABELS[revertAgent] || revertAgent }), false)
                 } else {
@@ -8047,7 +8859,41 @@
               })
               .finally(function () {
                 state.revertingAgent = null
-                if (!drag) render()
+                state.revertingKey = null
+                if (!drag) updateRunProgressInPlace(false)
+              })
+            return
+          }
+
+          if (action === 'reapply-fix-patch') {
+            var reapplyAgent = target.getAttribute('data-agent')
+            var reapplyTargetRunId = target.getAttribute('data-target-run-id') || undefined
+            var reapplyTargetReportDir = target.getAttribute('data-target-report-dir') || undefined
+            var reapplyReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
+            if (!reapplyAgent || !reapplyReqId || state.revertingKey || state.reapplyingKey) return
+            var reapplyKey = (reapplyTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + reapplyAgent
+            state.reapplyingKey = reapplyKey
+            updateRunProgressInPlace(false)
+            var reapplyPayload = { clientRequestId: reapplyReqId, agent: reapplyAgent }
+            if (reapplyTargetRunId) reapplyPayload.targetRunId = reapplyTargetRunId
+            if (reapplyTargetReportDir) reapplyPayload.targetReportDir = reapplyTargetReportDir
+            window.orca.plugin
+              .request('cr.reapplyFixPatch', reapplyPayload)
+              .then(function (res) {
+                if (res && res.run) receiveRun(res.run, true)
+                if (res && res.reapplied) {
+                  if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
+                  showToast(T('toastPatchReapplied', { name: AGENT_LABELS[reapplyAgent] || reapplyAgent }), false)
+                } else {
+                  showToast(T('toastPatchReapplyFailed', { err: (res && res.error) || T('unknownError') }), true)
+                }
+              })
+              .catch(function (err) {
+                showToast(T('toastPatchReapplyFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+              .finally(function () {
+                state.reapplyingKey = null
+                if (!drag) updateRunProgressInPlace(false)
               })
             return
           }

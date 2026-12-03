@@ -1,0 +1,211 @@
+import { randomUUID } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+
+export type LockMetadata = {
+  pid: number
+  token: string
+  createdAt: number
+  expiresAt: number
+}
+
+export type AcquiredLock = LockMetadata & {
+  lockPath: string
+  release: () => void
+}
+
+const activeProcessLocks = new Set<AcquiredLock>()
+
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  if (pid === process.pid) return true
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    // EPERM means the process exists under another UID; ONLY ESRCH proves it is dead.
+    if (code === 'ESRCH') return false
+    return true
+  }
+}
+
+function sameStats(a: fs.Stats, b: fs.Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino
+}
+
+function inspectExistingLock(lockPath: string, fallbackTtlMs: number, now: number): {
+  stale: boolean
+  stat: fs.Stats | null
+  meta?: Partial<LockMetadata>
+} {
+  let stat: fs.Stats | undefined
+  try {
+    stat = fs.lstatSync(lockPath, { throwIfNoEntry: false })
+  } catch {
+    return { stale: false, stat: null }
+  }
+  if (!stat) return { stale: true, stat: null }
+  if (!stat.isFile()) {
+    throw Error(`Refusing to acquire lock over non-regular file: ${lockPath}`)
+  }
+
+  let raw = ''
+  try {
+    raw = fs.readFileSync(lockPath, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { stale: true, stat: null }
+    return { stale: false, stat }
+  }
+
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    // An empty lockfile may belong to a legacy wx-flag holder; only reclaim once its mtime exceeds TTL.
+    const ageMs = now - stat.mtimeMs
+    return { stale: Number.isFinite(ageMs) && ageMs >= fallbackTtlMs, stat }
+  }
+
+  let parsed: Record<string, unknown>
+  try {
+    const obj = JSON.parse(trimmed)
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      return { stale: true, stat }
+    }
+    parsed = obj as Record<string, unknown>
+  } catch {
+    return { stale: true, stat }
+  }
+
+  const pid = typeof parsed.pid === 'number' && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 ? parsed.pid : undefined
+  const token = typeof parsed.token === 'string' && parsed.token.trim() ? parsed.token.trim() : undefined
+  const createdAt = typeof parsed.createdAt === 'number' && Number.isFinite(parsed.createdAt) ? parsed.createdAt : undefined
+  const expiresAt = typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt) ? parsed.expiresAt : undefined
+
+  const meta: Partial<LockMetadata> = {
+    ...(pid !== undefined ? { pid } : {}),
+    ...(token ? { token } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {})
+  }
+
+  if (expiresAt !== undefined) {
+    if (now > expiresAt) return { stale: true, stat, meta }
+  } else if (createdAt !== undefined) {
+    if (now - createdAt > fallbackTtlMs) return { stale: true, stat, meta }
+  } else {
+    // Missing timestamp fields -> malformed lock metadata
+    return { stale: true, stat, meta }
+  }
+
+  if (pid !== undefined && !isProcessAlive(pid)) {
+    return { stale: true, stat, meta }
+  }
+
+  return { stale: false, stat, meta }
+}
+
+function tryAtomicLinkLock(lockPath: string, payload: string): { ok: true } | { ok: false; code?: string; err: unknown } {
+  const dir = path.dirname(lockPath)
+  const tmp = path.join(dir, `.lock-tmp-${process.pid}-${randomUUID()}`)
+  try {
+    fs.writeFileSync(tmp, payload, { flag: 'wx', mode: 0o600 })
+    try {
+      fs.linkSync(tmp, lockPath)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, code: (err as NodeJS.ErrnoException).code, err }
+    }
+  } finally {
+    try { fs.unlinkSync(tmp) } catch { /* ignore */ }
+  }
+}
+
+export function tryAcquireExclusiveLock(lockPath: string, ttlMs: number): AcquiredLock | null {
+  const safeTtlMs = Math.max(1000, Math.trunc(ttlMs))
+  const token = randomUUID()
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const createdAt = Date.now()
+    const expiresAt = createdAt + safeTtlMs
+    const payload = JSON.stringify({ pid: process.pid, token, createdAt, expiresAt }) + '\n'
+    const linked = tryAtomicLinkLock(lockPath, payload)
+    if (linked.ok) {
+      let released = false
+      const handle: AcquiredLock = {
+        lockPath,
+        token,
+        pid: process.pid,
+        createdAt,
+        expiresAt,
+        release: () => {
+          if (released) return
+          released = true
+          activeProcessLocks.delete(handle)
+          try {
+            const st = fs.lstatSync(lockPath, { throwIfNoEntry: false })
+            if (!st?.isFile()) return
+            const content = fs.readFileSync(lockPath, 'utf8')
+            const parsed = JSON.parse(content) as { token?: unknown }
+            if (parsed?.token === token) {
+              fs.unlinkSync(lockPath)
+            }
+          } catch {
+            // Lock already removed or replaced after expiry — never delete another owner's lock.
+          }
+        }
+      }
+      activeProcessLocks.add(handle)
+      return handle
+    }
+
+    if (linked.code !== 'EEXIST') {
+      throw linked.err
+    }
+
+    if (attempt >= 2) return null
+
+    const inspection = inspectExistingLock(lockPath, safeTtlMs, createdAt)
+    if (!inspection.stale) return null
+
+    // Safely preempt only the exact stale inode we inspected.
+    if (inspection.stat) {
+      try {
+        const currentStat = fs.lstatSync(lockPath, { throwIfNoEntry: false })
+        if (!currentStat) continue
+        if (!currentStat.isFile()) {
+          throw Error(`Refusing to preempt non-regular lock file: ${lockPath}`)
+        }
+        if (!sameStats(currentStat, inspection.stat)) {
+          // Another process already replaced it; re-inspect on next iteration.
+          continue
+        }
+        fs.unlinkSync(lockPath)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return null
+        }
+      }
+    }
+  }
+
+  return null
+}
+
+export function releaseAllProcessLocks(): number {
+  const locks = Array.from(activeProcessLocks)
+  let released = 0
+  for (const lock of locks) {
+    try {
+      lock.release()
+      released++
+    } catch {
+      // Ignore release errors during shutdown
+    }
+  }
+  activeProcessLocks.clear()
+  return released
+}
+
+export function getActiveProcessLockCount(): number {
+  return activeProcessLocks.size
+}

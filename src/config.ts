@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { tryAcquireExclusiveLock } from './lock'
 import type { AgentId, AgentModelChoice, CrConfig, CrReviewPolicy, ReviewScopeMode, StandardAgentId, SupportedUiLocale } from './protocol'
 
 export const MIN_REVIEW_ROUNDS = 1
@@ -399,12 +400,14 @@ export function readConfigFile(configPath = getConfigPath()): { config: CrConfig
   }
 }
 
+export const CONFIG_LOCK_TTL_MS = 15_000
+
 export function writeConfig(config: CrConfig, expectedEtag: string, configPath = getConfigPath()) {
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
-  const lock = configPath + '.lock'
-  let fd: number
-  try { fd = fs.openSync(lock, 'wx', 0o600) } catch (err) {
-    throw Error(`Could not acquire config write lock. Wait for other writers to finish and refresh. ${String(err)}`)
+  const lockPath = configPath + '.lock'
+  const lock = tryAcquireExclusiveLock(lockPath, CONFIG_LOCK_TTL_MS)
+  if (!lock) {
+    throw Error(`Could not acquire config write lock. Wait for other writers to finish and refresh.`)
   }
   const temp = configPath + '.tmp-' + randomUUID()
   try {
@@ -415,7 +418,7 @@ export function writeConfig(config: CrConfig, expectedEtag: string, configPath =
     fs.renameSync(temp, configPath)
     return { config: next, etag: createHash('sha256').update(raw).digest('hex') }
   } finally {
-    try { fs.rmSync(temp, { force: true }) } finally { fs.closeSync(fd); fs.unlinkSync(lock) }
+    try { fs.rmSync(temp, { force: true }) } finally { lock.release() }
   }
 }
 

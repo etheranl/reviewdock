@@ -183,8 +183,49 @@ export type CrReviewAgentLaunchResult = {
   sessionCloseLastAttemptAt?: number
   sessionCloseAttempts?: number
 }
-export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'completed' | 'failed' | 'stopped'
-export type FixStepPhase = 'queued' | 'fixing' | 'fixed' | 'failed' | 'stopped'
+export type FixDecisionStatus = 'fixed' | 'skipped' | 'halted' | 'blocked'
+export type FixHandoffPhase = 'fixing' | 'fixApplied' | 'reReviewTriggered' | 'completed' | 'skipped' | 'halted' | 'failed' | 'stopped'
+export type FixStepPhase = 'queued' | 'fixing' | 'fixed' | 'skipped' | 'halted' | 'failed' | 'stopped'
+
+export type CrGateVerdict =
+  | 'IN_PROGRESS'
+  | 'STOPPED'
+  | 'INCOMPLETE'
+  | 'BLOCKED'
+  | 'NEEDS_SIGN_OFF'
+  | 'PASS_WITH_NOTES'
+  | 'PASS'
+
+export type CrGateReason =
+  | 'active'
+  | 'fixing'
+  | 'stopped'
+  | 'incomplete'
+  | 'fixFailed'
+  | 'fixHalted'
+  | 'convergenceHalted'
+  | 'blockingFindings'
+  | 'manualSignOffRequired'
+  | 'advisoryOnly'
+  | 'clean'
+
+export type CrRunGate = {
+  verdict: CrGateVerdict
+  reason: CrGateReason
+  high: number
+  medium: number
+  low: number
+  info: number
+  blocking: number
+  advisory: number
+  total: number
+  parsedCount: number
+  reportsComplete: boolean
+  anyBlockedVerdict: boolean
+  needsNextRound: boolean
+  nextRound: number
+  canAutoPass: boolean
+}
 
 export type CrFixStep = {
   agent: AgentId
@@ -204,6 +245,7 @@ export type CrFixStep = {
   patchLines?: number
   patchFiles?: string[]
   changedFiles?: string[]
+  reason?: string
   revertedAt?: number
   error?: string
   sessionClosedAt?: number
@@ -212,6 +254,25 @@ export type CrFixStep = {
   sessionCloseDeferredAt?: number
   sessionCloseLastAttemptAt?: number
   sessionCloseAttempts?: number
+}
+
+export type CrFixHistoryEntry = {
+  round: number
+  agent: AgentId
+  runId: string
+  clientRequestId?: string
+  reportDir: string
+  phase: FixStepPhase
+  reportPath: string
+  patchPath?: string
+  patchLines?: number
+  patchFiles?: string[]
+  declaredFiles?: string[]
+  filesChanged?: number
+  testsPassed?: boolean
+  reason?: string
+  completedAt?: number
+  revertedAt?: number
 }
 
 export type CrFixHandoffState = {
@@ -223,6 +284,7 @@ export type CrFixHandoffState = {
   phase: FixHandoffPhase
   startedAt: number
   completedAt?: number
+  idleSince?: number
   launchRef?: string
   dispatchId?: string
   operationId?: string
@@ -233,6 +295,7 @@ export type CrFixHandoffState = {
   testsPassed?: boolean
   nextRunId?: string
   nextClientRequestId?: string
+  reason?: string
   error?: string
 }
 
@@ -242,7 +305,12 @@ export type CrConvergenceHalt = {
   previousBlocking: number
   currentBlocking: number
   files?: string[]
+  stopFileWrittenAt?: number
+  notifiedAt?: number
+  notifyError?: string
 }
+
+export type StopCoordinatorDelivery = 'delivered' | 'checkpointOnly'
 
 export type CrReviewLaunchResult = {
   runId: string
@@ -252,6 +320,9 @@ export type CrReviewLaunchResult = {
   startedAt?: number
   completedAt?: number
   stopRequestedAt?: number
+  stopReason?: 'user' | 'convergence_halted'
+  stopCoordinatorDelivery?: StopCoordinatorDelivery
+  stopCoordinatorError?: string
   stopNotifiedAgents?: AgentId[]
   project: string
   workspacePath: string
@@ -277,7 +348,9 @@ export type CrReviewLaunchResult = {
   fixedByAgents?: AgentId[]
   previousRunId?: string
   fixHandoff?: CrFixHandoffState
+  fixHistory?: CrFixHistoryEntry[]
   convergenceHalted?: CrConvergenceHalt
+  gate?: CrRunGate
   dedupedFindings?: CrStructuredFinding[]
   summaryDocPath?: string
   historyDocPath?: string
@@ -298,6 +371,9 @@ export type CrStopReviewResult = {
   notified: AgentId[]
   aborted: AgentId[]
   failed: { agent: AgentId; reason: string }[]
+  coordinatorNotified?: boolean
+  coordinatorDelivery?: StopCoordinatorDelivery
+  coordinatorError?: string
 }
 
 export type CrFocusRunSessionResult = {
@@ -467,12 +543,16 @@ declare module 'orca' {
       output: { opened: boolean; path?: string; error?: string }
     }
     'cr.readReport': {
-      input: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: AgentId }
+      input: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: AgentId; targetRunId?: string; targetReportDir?: string }
       output: CrReadReportResult
     }
     'cr.revertFixPatch': {
-      input: { clientRequestId: string; agent: AgentId }
+      input: { clientRequestId: string; agent: AgentId; targetRunId?: string; targetReportDir?: string }
       output: { reverted: boolean; run: CrReviewLaunchResult; error?: string }
+    }
+    'cr.reapplyFixPatch': {
+      input: { clientRequestId: string; agent: AgentId; targetRunId?: string; targetReportDir?: string }
+      output: { reapplied: boolean; run: CrReviewLaunchResult; error?: string }
     }
     'cr.pongVisibility': {
       input: { nonce: string; visible: boolean }

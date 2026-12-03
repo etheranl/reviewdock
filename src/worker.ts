@@ -21,8 +21,9 @@ import {
   writeConfig
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
+import { releaseAllProcessLocks } from './lock'
 import type { AgentId, CrCatalog, CrConfig, CrFocusRunSessionResult, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
-import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { advanceAutoFixLoop, clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, shouldTriggerMultiAgentFixHandoff, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -32,6 +33,8 @@ export function deactivate(): void {
     try { dispose() } catch { /* ignore */ }
   }
   activeWorkerDisposers.clear()
+  // Release any exclusive file locks held by this worker process (M5).
+  try { releaseAllProcessLocks() } catch { /* ignore */ }
 }
 const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
 const DEFAULT_PROBE_TIMEOUT_MS = 140
@@ -1113,7 +1116,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { opened: false, error: 'Editor open is unavailable in this environment' }
   })
 
-  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent }) => {
+  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent, targetRunId, targetReportDir }) => {
     let run: CrReviewLaunchResult | null = null
     if (clientRequestId && !clientRequestId.startsWith('external-')) {
       run = getRunStatus(clientRequestId)
@@ -1126,12 +1129,30 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (!run) return { ok: false, error: 'No review report found for the focused workspace' }
-    return readRunReportDocument(run, { kind, agent })
+    return readRunReportDocument(run, { kind, agent, targetRunId, targetReportDir })
   })
 
-  orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent }) => {
+  async function resolvePatchFallbackRun(clientRequestId: string): Promise<CrReviewLaunchResult | null> {
+    if (!clientRequestId.startsWith('external-')) return null
+    try {
+      return latestWorkspaceRun(await focusedWorkspace(), currentMaxRounds())
+    } catch {
+      return null
+    }
+  }
+
+  orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent, targetRunId, targetReportDir }) => {
     uiLocale = detectOrcaUiLocale()
-    const res = revertFixerPatch({ clientRequestId, agent, uiLocale })
+    const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
+    const res = revertFixerPatch({ clientRequestId, agent, targetRunId, targetReportDir, fallbackRun, uiLocale })
+    orca.panels.post('cr.runChanged', res.run)
+    return res
+  })
+
+  orca.panels.handle('cr.reapplyFixPatch', async ({ clientRequestId, agent, targetRunId, targetReportDir }) => {
+    uiLocale = detectOrcaUiLocale()
+    const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
+    const res = reapplyFixerPatch({ clientRequestId, agent, targetRunId, targetReportDir, fallbackRun, uiLocale })
     orca.panels.post('cr.runChanged', res.run)
     return res
   })
