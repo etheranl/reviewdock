@@ -253,16 +253,21 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
     typeof rec.allowPassAtMaxRoundsWithoutMediumOrHigh === 'boolean'
       ? rec.allowPassAtMaxRoundsWithoutMediumOrHigh
       : true
-  // Strict backward-compatible migration:
-  // 1. Prefer explicit `autoFixAndReReview` if present.
-  // 2. Otherwise preserve legacy `allowDirectFixAndReReview` (never silently flip an existing user's `false` to `true`).
-  // 3. Default to `true` only when neither field is present.
+  // Strict backward-compatible migration + L11 conservative conflict resolution:
+  // 1. If both autoFixAndReReview and legacy allowDirectFixAndReReview are booleans and disagree
+  //    (e.g. an older external tool disabled allowDirectFixAndReReview), fail conservatively to false.
+  // 2. Otherwise honor whichever boolean key is present.
+  // 3. Default to true only when neither field is present (brand-new install).
+  const hasNewAutoFix = typeof rec.autoFixAndReReview === 'boolean'
+  const hasLegacyAutoFix = typeof rec.allowDirectFixAndReReview === 'boolean'
   const autoFixAndReReview =
-    typeof rec.autoFixAndReReview === 'boolean'
-      ? rec.autoFixAndReReview
-      : typeof rec.allowDirectFixAndReReview === 'boolean'
-        ? rec.allowDirectFixAndReReview
-        : true
+    hasNewAutoFix && hasLegacyAutoFix
+      ? Boolean(rec.autoFixAndReReview && rec.allowDirectFixAndReReview)
+      : hasNewAutoFix
+        ? (rec.autoFixAndReReview as boolean)
+        : hasLegacyAutoFix
+          ? (rec.allowDirectFixAndReReview as boolean)
+          : true
   const fixWithReviewer =
     typeof rec.fixWithReviewer === 'boolean'
       ? rec.fixWithReviewer
@@ -425,7 +430,9 @@ export function canonicalizeWorkspacePath(rawPath: string): string {
 }
 
 const gitCommonDirCache = new Map<string, { repoKey: string | null; expiresAt: number }>()
-const GIT_COMMON_DIR_CACHE_TTL_MS = 30_000
+// L9: Long positive TTL (5 min) avoids repeated sync git rev-parse calls while keeping negative TTL short (30s).
+const GIT_COMMON_DIR_POSITIVE_TTL_MS = 5 * 60_000
+const GIT_COMMON_DIR_NEGATIVE_TTL_MS = 30_000
 const GIT_COMMON_DIR_CACHE_MAX = 500
 
 export function clearGitCommonDirCache(): void {
@@ -465,7 +472,10 @@ export function resolveGitCommonDirRepoKey(workspacePath: string): string | unde
   if (gitCommonDirCache.size >= GIT_COMMON_DIR_CACHE_MAX) {
     gitCommonDirCache.clear()
   }
-  gitCommonDirCache.set(canonical, { repoKey, expiresAt: now + GIT_COMMON_DIR_CACHE_TTL_MS })
+  gitCommonDirCache.set(canonical, {
+    repoKey,
+    expiresAt: now + (repoKey ? GIT_COMMON_DIR_POSITIVE_TTL_MS : GIT_COMMON_DIR_NEGATIVE_TTL_MS)
+  })
   return repoKey ?? undefined
 }
 
@@ -550,6 +560,8 @@ function normalizeWorkspaceProfileEntry(
   rawVal: unknown,
   fallbackAgents: CrConfig['agents'],
   fallbackDefaultAgent: AgentId,
+  fallbackReviewers: readonly AgentId[],
+  fallbackReviewPolicy: CrReviewPolicy,
   fallbackPreset: string,
   presets: CrConfig['presets'],
   agentOrder: readonly AgentId[]
@@ -570,16 +582,29 @@ function normalizeWorkspaceProfileEntry(
   if (obj.inheritGlobal !== undefined && typeof obj.inheritGlobal !== 'boolean') return null
   if (obj.updatedAt !== undefined && (typeof obj.updatedAt !== 'number' || !Number.isFinite(obj.updatedAt) || obj.updatedAt < 0)) return null
   if (obj.lastUsedAt !== undefined && (typeof obj.lastUsedAt !== 'number' || !Number.isFinite(obj.lastUsedAt) || obj.lastUsedAt < 0)) return null
-  if (obj.reviewers !== undefined && (!Array.isArray(obj.reviewers) || !obj.reviewers.every(isAgentId))) return null
-  if (obj.defaultAgent !== undefined && !isAgentId(obj.defaultAgent)) return null
+  if (obj.reviewers !== undefined && !Array.isArray(obj.reviewers)) return null
+  if (obj.defaultAgent !== undefined && typeof obj.defaultAgent !== 'string') return null
   if (obj.activePreset !== undefined && typeof obj.activePreset !== 'string') return null
   if (obj.reviewPolicy !== undefined && (!obj.reviewPolicy || typeof obj.reviewPolicy !== 'object' || Array.isArray(obj.reviewPolicy))) return null
   if (obj.agents !== undefined && !isValidAgentsMapStrict(obj.agents)) return null
 
+  // L10: Symmetrically tolerate unknown agent IDs (filter them out; fall back to global reviewers if none remain)
+  // and inherit global reviewPolicy when the profile omits reviewPolicy.
   const entryDefault = isAgentId(obj.defaultAgent) ? obj.defaultAgent : fallbackDefaultAgent
-  const reviewerState = normalizeReviewers(obj.reviewers, agentOrder, entryDefault)
+  let rawReviewerInput: readonly AgentId[]
+  if (Array.isArray(obj.reviewers)) {
+    if (obj.reviewers.length === 0) {
+      rawReviewerInput = []
+    } else {
+      const known = dedupeAgentIds(obj.reviewers)
+      rawReviewerInput = known.length > 0 ? known : fallbackReviewers
+    }
+  } else {
+    rawReviewerInput = fallbackReviewers
+  }
+  const reviewerState = normalizeReviewers(rawReviewerInput, agentOrder, entryDefault)
   const agents = normalizeChoices(obj.agents, fallbackAgents)
-  const reviewPolicy = normalizeReviewPolicy(obj.reviewPolicy)
+  const reviewPolicy = obj.reviewPolicy !== undefined ? normalizeReviewPolicy(obj.reviewPolicy) : { ...fallbackReviewPolicy }
   const activePreset =
     typeof obj.activePreset === 'string' && (obj.activePreset === 'custom' || Object.hasOwn(presets, obj.activePreset))
       ? obj.activePreset
@@ -611,6 +636,8 @@ function normalizeWorkspaceProfilesMap(
   raw: unknown,
   fallbackAgents: CrConfig['agents'],
   fallbackDefaultAgent: AgentId,
+  fallbackReviewers: readonly AgentId[],
+  fallbackReviewPolicy: CrReviewPolicy,
   fallbackPreset: string,
   presets: CrConfig['presets'],
   agentOrder: readonly AgentId[]
@@ -624,6 +651,8 @@ function normalizeWorkspaceProfilesMap(
       v,
       fallbackAgents,
       fallbackDefaultAgent,
+      fallbackReviewers,
+      fallbackReviewPolicy,
       fallbackPreset,
       presets,
       agentOrder
@@ -941,6 +970,8 @@ export function normalizeConfig(raw: unknown): CrConfig {
     obj.workspaceProfiles,
     agents,
     reviewerState.defaultAgent,
+    reviewerState.reviewers,
+    reviewPolicy,
     activePreset,
     presets,
     layout.agentOrder

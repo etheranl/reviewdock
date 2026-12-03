@@ -384,14 +384,16 @@ test('v1.3.0 Wave 1: workspaceProfiles isolation, same-repo read-only inheritanc
     await worker.deactivate()
   }
 
-  // 9. Malformed workspaceProfiles entries are ignored without breaking valid global config or valid profiles
+  // 9. Malformed workspaceProfiles entries are ignored without breaking valid global config or valid profiles;
+  //    L10: unknown reviewer IDs are filtered (falling back to global reviewers if none remain) instead of dropping the whole profile.
   const validBase = createDefaultConfig()
   const rawWithBad = {
     ...validBase,
     workspaceProfiles: {
       __proto__: { workspaceKey: 'evil', defaultAgent: 'codex', reviewers: ['codex'] },
       '/bad-entry-not-obj': 'corrupted',
-      '/bad-entry-agent': { workspaceKey: '/bad-entry-agent', reviewers: ['unknown-agent'], updatedAt: 1, lastUsedAt: 1 },
+      '/bad-entry-reviewers-type': { workspaceKey: '/bad-entry-reviewers-type', reviewers: 'not-an-array', updatedAt: 1, lastUsedAt: 1 },
+      '/unknown-agent-only': { workspaceKey: '/unknown-agent-only', reviewers: ['unknown-agent'], updatedAt: 1, lastUsedAt: 1 },
       '/valid/project': {
         workspaceKey: '/valid/project',
         repoKey: 'git:/valid/.git',
@@ -407,7 +409,8 @@ test('v1.3.0 Wave 1: workspaceProfiles isolation, same-repo read-only inheritanc
     }
   }
   const normalized = normalizeConfig(rawWithBad)
-  assert.deepEqual(Object.keys(normalized.workspaceProfiles ?? {}), ['/valid/project'])
+  assert.deepEqual(Object.keys(normalized.workspaceProfiles ?? {}).sort(), ['/unknown-agent-only', '/valid/project'])
+  assert.deepEqual(normalized.workspaceProfiles?.['/unknown-agent-only']?.reviewers, validBase.reviewers)
   assert.equal(normalized.workspaceProfiles?.['/valid/project']?.focus?.length, MAX_WORKSPACE_FOCUS_CHARS)
 
   // 10. Same-repo resolution selects highest lastUsedAt (tie-break updatedAt)

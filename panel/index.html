@@ -5335,9 +5335,25 @@
         var focusSaveTimer = null
         var focusComposing = false
         var savingWorkspaceFocus = false
+        var focusSavePromise = null
+        var focusSaveRetries = 0
         var lastFocusWorkspaceKey = null
         var lastSavedWorkspaceFocus = ''
         var FOCUS_SAVE_DEBOUNCE_MS = 450
+        var FOCUS_SAVE_MAX_RETRIES = 1
+        var WORKSPACE_SCOPED_WRITE_METHODS = {
+          'cr.setDefaultAgent': true,
+          'cr.setReviewers': true,
+          'cr.toggleReviewer': true,
+          'cr.applyPreset': true,
+          'cr.setAgentModel': true,
+          'cr.setDevinModel': true,
+          'cr.setReviewPolicy': true,
+          'cr.setReviewScope': true,
+          'cr.setWorkspaceFocus': true,
+          'cr.saveWorkspaceAsGlobalDefault': true,
+          'cr.resetWorkspaceProfile': true
+        }
         var topbarEl = document.getElementById('topbar')
         var versionEl = document.getElementById('app-version')
         var summaryEl = document.getElementById('active-summary')
@@ -8573,26 +8589,55 @@
 
         function flushWorkspaceFocusSave() {
           clearFocusSaveTimer()
-          if (focusComposing || savingWorkspaceFocus || pendingWrites > 0 || state.launching) return
+          if (focusComposing || savingWorkspaceFocus || pendingWrites > 0 || state.launching) return focusSavePromise
           var snap = state.snapshot
           var wp = snap && snap.workspaceProfile
-          if (!wp || !wp.workspaceKey) return
+          if (!wp || !wp.workspaceKey) return null
           var targetKey = wp.workspaceKey
           var nextFocus = String(state.reviewFocus || '')
-          if (nextFocus === lastSavedWorkspaceFocus) return
+          if (nextFocus === lastSavedWorkspaceFocus) {
+            focusSaveRetries = 0
+            return null
+          }
           savingWorkspaceFocus = true
-          window.orca.plugin
-            .request('cr.setWorkspaceFocus', { expectedRevision: snap.revision, focus: nextFocus })
+          var savedOk = false
+          var p = window.orca.plugin
+            .request('cr.setWorkspaceFocus', {
+              expectedRevision: snap.revision,
+              expectedWorkspaceKey: targetKey,
+              focus: nextFocus
+            })
             .then(function (next) {
+              savedOk = true
+              focusSaveRetries = 0
               if (next && next.workspaceProfile && next.workspaceProfile.workspaceKey === targetKey) {
                 lastSavedWorkspaceFocus = typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : nextFocus
               }
               if (next) applySnapshot(next)
             })
-            .catch(function () {})
+            .catch(function (err) {
+              var errText = String((err && err.message) || err || '')
+              var isConflict = /revision|WORKSPACE_CHANGED|modified elsewhere|workspace changed/i.test(errText)
+              if (isConflict) {
+                // L4: On revision/workspace conflict, refresh authoritative state once and stop retrying stale revisions.
+                focusSaveRetries = 0
+                return window.orca.plugin
+                  .request('cr.getState')
+                  .then(function (fresh) {
+                    applySnapshot(fresh)
+                  })
+                  .catch(function () {})
+              }
+              if (focusSaveRetries < FOCUS_SAVE_MAX_RETRIES) {
+                focusSaveRetries++
+                scheduleWorkspaceFocusSave()
+              }
+            })
             .finally(function () {
               savingWorkspaceFocus = false
+              if (focusSavePromise === p) focusSavePromise = null
               if (
+                savedOk &&
                 !focusComposing &&
                 state.snapshot &&
                 state.snapshot.workspaceProfile &&
@@ -8602,6 +8647,8 @@
                 scheduleWorkspaceFocusSave()
               }
             })
+          focusSavePromise = p
+          return p
         }
 
         function scheduleWorkspaceFocusSave() {
@@ -8629,12 +8676,20 @@
           var isEditingFocus = Boolean(focusInputEl && document.activeElement === focusInputEl)
           var wsChanged = hadPrev && prevWsKey !== nextWsKey
           if (wsChanged) {
+            // L4: Unconditionally reset focus & IME composing state on workspace change so text from A never leaks into B.
             clearFocusSaveTimer()
+            focusSaveRetries = 0
+            focusComposing = false
           }
           lastFocusWorkspaceKey = nextWsKey
           lastSavedWorkspaceFocus = nextWsFocus
-          if (!focusComposing && (wsChanged || (!isEditingFocus && !focusSaveTimer && (!hadPrev || nextWsFocus !== state.reviewFocus)))) {
-            if (wsChanged || !hadPrev || next.workspaceProfile) {
+          if (wsChanged) {
+            state.reviewFocus = nextWsFocus
+            if (focusInputEl && focusInputEl.value !== nextWsFocus) {
+              focusInputEl.value = nextWsFocus
+            }
+          } else if (!focusComposing && !isEditingFocus && !focusSaveTimer && (!hadPrev || nextWsFocus !== state.reviewFocus)) {
+            if (!hadPrev || next.workspaceProfile) {
               state.reviewFocus = nextWsFocus
               if (focusInputEl && focusInputEl.value !== nextWsFocus) {
                 focusInputEl.value = nextWsFocus
@@ -8938,7 +8993,18 @@
           pendingWrites++
           var btn = appEl.querySelector('[data-action="run-review"]')
           if (btn) btn.disabled = true
-          return window.orca.plugin.request(method, Object.assign({ expectedRevision: state.snapshot.revision }, payload)).then(function (next) {
+          var reqPayload = Object.assign({ expectedRevision: state.snapshot.revision }, payload)
+          var curWsKey =
+            state.snapshot &&
+            state.snapshot.workspaceProfile &&
+            typeof state.snapshot.workspaceProfile.workspaceKey === 'string' &&
+            state.snapshot.workspaceProfile.workspaceKey.trim()
+              ? state.snapshot.workspaceProfile.workspaceKey.trim()
+              : null
+          if (WORKSPACE_SCOPED_WRITE_METHODS[method] && curWsKey && reqPayload.expectedWorkspaceKey === undefined) {
+            reqPayload.expectedWorkspaceKey = curWsKey
+          }
+          return window.orca.plugin.request(method, reqPayload).then(function (next) {
             applySnapshot(next)
             return next
           }).catch(async function (err) {
@@ -9226,8 +9292,16 @@
           var shouldScrollProgress = false
           state.launching = true
           runEpoch++
+          var effectiveSnap = snap
           try {
             if (!queryOnly) {
+              // L4: Cancel pending focus debounce and await any in-flight focus save before launching
+              // so cr.runReview always uses the post-save revision and never hits revision mismatch.
+              clearFocusSaveTimer()
+              if (focusSavePromise) {
+                try { await focusSavePromise } catch (_) {}
+                if (state.snapshot) effectiveSnap = state.snapshot
+              }
               if (!reuseRequestId) requestId = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() :
                 Array.from(crypto.getRandomValues(new Uint8Array(16)), function (v) { return v.toString(16).padStart(2, '0') }).join('')
               reuseRequestId = false
@@ -9237,7 +9311,7 @@
             }
             render()
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
-              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: snap.revision, focus: state.reviewFocus.trim(), scope: getReviewScope(snap.config), expectedScopeToken: state.scopePreview.scopeToken })
+              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: effectiveSnap.revision, focus: state.reviewFocus.trim(), scope: getReviewScope(effectiveSnap.config), expectedScopeToken: state.scopePreview.scopeToken })
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
             }
@@ -9266,7 +9340,7 @@
           } catch (err) {
             if (!queryOnly && /REVIEW_SCOPE_CHANGED/.test(String(err && err.message || err))) {
               requestUncertain = false
-              await refreshScopePreview(getReviewScope(snap.config))
+              await refreshScopePreview(getReviewScope(effectiveSnap.config))
               showToast(T('scopeChanged'), true)
               return
             }
@@ -9909,6 +9983,7 @@
           var target = ev.target
           if (target && target.id === 'cr-focus-input') {
             focusComposing = false
+            focusSaveRetries = 0
             state.reviewFocus = target.value || ''
             scheduleWorkspaceFocusSave()
           }
@@ -9919,6 +9994,7 @@
           if (target && target.id === 'cr-focus-input') {
             state.reviewFocus = target.value || ''
             if (ev.isComposing || focusComposing) return
+            focusSaveRetries = 0
             scheduleWorkspaceFocusSave()
           }
         })
@@ -10029,11 +10105,18 @@
               var id = event.context && (event.context.workspaceId || [event.context.displayName, event.context.branch].join('/'))
               if (id !== focusedIdentity) {
                 focusedIdentity = id
+                // L1 + L4: Cancel any pending debounced focus save immediately on workspace switch.
+                clearFocusSaveTimer()
+                focusSaveRetries = 0
                 closeReportViewer()
                 window.orca.plugin
                   .request('cr.getState')
                   .then(function (next) {
                     applySnapshot(next)
+                    // L3: Refresh scope preview with the new workspace's resolved reviewScope so Start Review enables immediately.
+                    if (state.snapshot) {
+                      refreshScopePreview(getReviewScope(state.snapshot.config))
+                    }
                   })
                   .catch(function () {})
                 restoreWorkspace()

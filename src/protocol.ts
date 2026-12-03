@@ -578,9 +578,9 @@ declare module 'orca' {
   interface PluginRequests {
     'cr.getState': { output: CrStateSnapshot }
     'cr.refreshCatalog': { output: CrStateSnapshot }
-    'cr.setDefaultAgent': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
-    'cr.setReviewers': { input: { expectedRevision?: number; reviewers: AgentId[] }; output: CrStateSnapshot }
-    'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
+    'cr.setDefaultAgent': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: AgentId }; output: CrStateSnapshot }
+    'cr.setReviewers': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; reviewers: AgentId[] }; output: CrStateSnapshot }
+    'cr.toggleReviewer': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: AgentId }; output: CrStateSnapshot }
     'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
     'cr.getScopePreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrScopePreview }
     'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrFixPlan }
@@ -589,10 +589,11 @@ declare module 'orca' {
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
     'cr.focusRunSession': { input: { clientRequestId?: string } | undefined; output: CrFocusRunSessionResult }
-    'cr.applyPreset': { input: { expectedRevision?: number; preset: string }; output: CrStateSnapshot }
+    'cr.applyPreset': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; preset: string }; output: CrStateSnapshot }
     'cr.setAgentModel': {
       input: {
         expectedRevision?: number
+        expectedWorkspaceKey?: string
         agent: StandardAgentId
         model: string
         effort?: string
@@ -605,6 +606,7 @@ declare module 'orca' {
     'cr.setDevinModel': {
       input: {
         expectedRevision?: number
+        expectedWorkspaceKey?: string
         vendor: string
         family: string
         model: string
@@ -624,6 +626,7 @@ declare module 'orca' {
     'cr.setReviewPolicy': {
       input: {
         expectedRevision?: number
+        expectedWorkspaceKey?: string
         maxRounds?: number
         allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
         autoFixAndReReview?: boolean
@@ -637,6 +640,7 @@ declare module 'orca' {
     'cr.setReviewScope': {
       input: {
         expectedRevision?: number
+        expectedWorkspaceKey?: string
         reviewScope?: ReviewScopeMode
         scope?: ReviewScopeMode
       }
@@ -645,6 +649,7 @@ declare module 'orca' {
     'cr.setWorkspaceFocus': {
       input: {
         expectedRevision?: number
+        expectedWorkspaceKey?: string
         focus: string
       }
       output: CrStateSnapshot
@@ -652,12 +657,14 @@ declare module 'orca' {
     'cr.saveWorkspaceAsGlobalDefault': {
       input: {
         expectedRevision?: number
+        expectedWorkspaceKey?: string
       } | undefined
       output: CrStateSnapshot
     }
     'cr.resetWorkspaceProfile': {
       input: {
         expectedRevision?: number
+        expectedWorkspaceKey?: string
         scope?: 'global' | 'inherit'
         toGlobal?: boolean
       } | undefined

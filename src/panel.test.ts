@@ -266,11 +266,11 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
     const csp = "default-src 'self'; connect-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'"
     const bridge = `<script>
       window.fixture = ${JSON.stringify(snapshot).replace(/</g,'\\u003c')};
-      const events = {}, calls = [], pending = {}, errors = [];
+      const events = {}, hostEvents = {}, calls = [], pending = {}, errors = [];
       addEventListener('securitypolicyviolation', e => errors.push(e.violatedDirective));
       addEventListener('error', e => errors.push(e.message));
       function copy(v) { return JSON.parse(JSON.stringify(v)) }
-      window.orca = { plugin: { on: (name, fn) => { events[name] = fn }, request: (method, input) => {
+      window.orca = { on: (name, fn) => { hostEvents[name] = fn }, plugin: { on: (name, fn) => { events[name] = fn }, request: (method, input) => {
         calls.push({method,input});
         if (method === 'cr.getState') return Promise.resolve(copy(fixture));
         if (method === 'cr.getScopePreview') {
@@ -914,6 +914,92 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           check(document.documentElement.scrollWidth === 330, 'Wave 2 完整 UI 在 330px 零横向溢出 ' + lang + ' (' + document.documentElement.scrollWidth + ')');
         }
         window.nextFixPlanPreview = null;
+
+        // Wave 3 (L1 + L3 + L4): expectedWorkspaceKey binding, workspace switch with different reviewScope enables Start Review,
+        // IME reset on workspace switch, focus conflict & transient failure bounded retry, and in-flight focus await before runReview.
+        fixture.uiLocale = 'en';
+        fixture.config.reviewers = ['codex'];
+        fixture.config.reviewPolicy.reviewScope = 'uncommitted';
+        fixture.workspaceProfile = { workspaceKey: 'ws:beta', displayName: 'Project Beta', source: 'workspace', hasOverride: true, focus: 'Beta blur save' };
+        broadcast(++localeRevision); await tick(); await tick();
+        // L1: workspace-scoped writes carry expectedWorkspaceKey
+        act('allow-pass').click(); await tick();
+        check(latest('cr.setReviewPolicy').input.expectedWorkspaceKey === 'ws:beta', 'L1：工作区配置写请求自动携带 expectedWorkspaceKey');
+        fixture.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh = true;
+        fixture.revision = ++localeRevision;
+        pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick();
+
+        // L3 + L4 (IME reset): switch via workspace.changed while composing in ws:beta -> gamma has reviewScope='full-repo'
+        const focusBeta = q('#cr-focus-input');
+        focusBeta.focus();
+        focusBeta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '旧' }));
+        focusBeta.value = '旧工作区未完成拼音';
+        focusBeta.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+        const focusCallsBeforeSwitch = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        fixture.config.reviewPolicy.reviewScope = 'full-repo';
+        fixture.workspaceProfile = { workspaceKey: 'ws:gamma', displayName: 'Project Gamma', source: 'workspace', hasOverride: true, focus: 'Gamma focus' };
+        fixture.revision = ++localeRevision;
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws:gamma', displayName: 'Project Gamma', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        check(q('#cr-focus-input').value === 'Gamma focus', 'L4：IME 组合态切换工作区也无条件重置为新工作区焦点');
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusCallsBeforeSwitch, 'L1/L4：工作区切换后不向新工作区误写旧焦点');
+        check(q('[data-action="set-review-scope"][data-scope="full-repo"]').classList.contains('is-active') && q('.scope-preview').textContent.includes('Full repository source'), 'L3：切至不同 reviewScope 的工作区后自动刷新对应范围预览');
+        check(!act('run-review').disabled, 'L3：切至不同 reviewScope 的工作区后发起评审按钮立即可用');
+
+        // L4a: focus save conflict triggers one cr.getState refresh and NEVER loops infinitely
+        const focusGamma = q('#cr-focus-input');
+        focusGamma.focus();
+        focusGamma.value = 'Gamma conflict text';
+        focusGamma.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusGamma.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        const focusCallsAfterConflict = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        const getStateCallsBeforeConflict = calls.filter(c => c.method === 'cr.getState').length;
+        check(focusCallsAfterConflict === focusCallsBeforeSwitch + 1 && latest('cr.setWorkspaceFocus').input.expectedWorkspaceKey === 'ws:gamma', 'L1/L4：focus 保存携带 expectedWorkspaceKey');
+        fixture.revision = ++localeRevision;
+        fixture.workspaceProfile = { workspaceKey: 'ws:gamma', displayName: 'Project Gamma', source: 'workspace', hasOverride: true, focus: 'Gamma server focus' };
+        pending['cr.setWorkspaceFocus'].no(new Error('WORKSPACE_CHANGED: Active workspace changed. Refresh and retry.'));
+        await waitMs(1050);
+        check(calls.filter(c => c.method === 'cr.getState').length > getStateCallsBeforeConflict, 'L4：focus 保存遇冲突时自动刷新 cr.getState');
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusCallsAfterConflict, 'L4：focus 保存遇冲突后停止重试，绝不死循环');
+
+        // L4b: transient non-conflict focus save failure retries at most once, then stops
+        const focusGamma2 = q('#cr-focus-input');
+        focusGamma2.focus();
+        focusGamma2.value = 'Gamma transient fail';
+        focusGamma2.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusGamma2.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        const failCount1 = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        pending['cr.setWorkspaceFocus'].no(new Error('transient disk busy'));
+        await waitMs(520);
+        const failCount2 = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        check(failCount2 === failCount1 + 1, 'L4：普通失败允许有界重试 1 次');
+        pending['cr.setWorkspaceFocus'].no(new Error('transient disk busy again'));
+        await waitMs(650);
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === failCount2, 'L4：达到 1 次重试上限后彻底停止，不再循环');
+
+        // L4c: clicking Start Review while cr.setWorkspaceFocus is in flight awaits focus save & submits updated revision
+        const focusGamma3 = q('#cr-focus-input');
+        focusGamma3.focus();
+        focusGamma3.value = 'Gamma launch focus';
+        focusGamma3.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusGamma3.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        const runCallsBeforeLaunch = calls.filter(c => c.method === 'cr.runReview').length;
+        act('run-review').click();
+        await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeLaunch, 'L4：点击发起评审时存在在途 focus 保存，先等待保存落盘');
+        fixture.workspaceProfile = { workspaceKey: 'ws:gamma', displayName: 'Project Gamma', source: 'workspace', hasOverride: true, focus: 'Gamma launch focus' };
+        fixture.revision = ++localeRevision;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+        await tick(); await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeLaunch + 1, 'L4：在途 focus 保存完成后自动继续发起评审');
+        check(latest('cr.runReview').input.expectedRevision === localeRevision && latest('cr.runReview').input.focus === 'Gamma launch focus', 'L4：发起评审携带保存后的最新 revision，避免首次点击报 revision 冲突');
+        pending['cr.runReview'].ok({ ...run, clientRequestId: latest('cr.runReview').input.clientRequestId, runId: 'run-gamma-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        await tick();
+        act('clear-run').click(); await tick();
+
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));
@@ -924,7 +1010,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
     fs.writeFileSync(path.join(dir,'frame.html'),page)
     const index = path.join(dir,'index.html')
     fs.writeFileSync(index, '<!doctype html><meta charset="utf-8"><pre id="result">等待完成</pre><script>onmessage=e=>document.getElementById("result").textContent=e.data</script><iframe style="width:330px;height:720px;border:0" src="frame.html"></iframe>')
-    const result=execFileSync(chrome,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=5000','--dump-dom','file://'+index], {encoding:'utf8', timeout:30000,stdio:['ignore','pipe','pipe']})
+    const result=execFileSync(chrome,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=8000','--dump-dom','file://'+index], {encoding:'utf8', timeout:30000,stdio:['ignore','pipe','pipe']})
     assert.equal(result.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1], '通过')
   } finally { fs.rmSync(dir,{recursive:true,force:true}) }
 })

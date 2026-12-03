@@ -254,6 +254,10 @@ test('R2-M2: fix watchdog avoids false positives on stale idleSince/working prob
   process.env.CR_MODEL_SWITCHER_FIX_STALE_MS = '60000'
   const past = Date.now() - 500
   mutateRunMeta(run.reportDir, (disk) => {
+    // M-2: Under reviewer-delegated fixes (fixerRole='reviewer'), the idle watchdog probes the
+    // fixer's own launchRef (never coordinator.handle). Bind the fixer step's own handle here.
+    disk.fixHandoff!.launchRef = 'orca_session_id:fixer-r2m2'
+    if (disk.fixHandoff!.queue?.[0]) disk.fixHandoff!.queue[0].launchRef = 'orca_session_id:fixer-r2m2'
     disk.fixHandoff!.idleSince = past
     disk.fixHandoff!.idleCheckedAt = past
     return true

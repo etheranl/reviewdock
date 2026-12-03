@@ -1640,12 +1640,14 @@ export function reconcileExternalRunState(run: Run): Run {
           .filter(d => d.status === 'dispatched')
           .map(d => d.agent)
       )
-      const stopConvergeTimedOut = nowMs - stopInfo.requestedAt >= resolveStopConvergenceTimeoutMs()
+      const stopDeadlineTs = stopInfo.requestedAt + resolveStopConvergenceTimeoutMs()
+      const stopConvergeTimedOut = nowMs >= stopDeadlineTs
       for (const item of cloned.launched) {
         if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
-        if (stopConvergeTimedOut || abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))) {
+        const abortedOrHalted = abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))
+        if (abortedOrHalted || stopConvergeTimedOut) {
           item.status = 'cancelled'
-          item.completedAt = item.completedAt ?? (stopConvergeTimedOut ? nowMs : stopInfo.requestedAt)
+          item.completedAt = item.completedAt ?? (abortedOrHalted ? stopInfo.requestedAt : stopDeadlineTs)
         }
       }
       if (
@@ -1653,13 +1655,15 @@ export function reconcileExternalRunState(run: Run): Run {
         cloned.fixHandoff &&
         (cloned.fixHandoff.phase === 'fixing' || cloned.fixHandoff.phase === 'fixApplied' || cloned.fixHandoff.phase === 'reReviewTriggered')
       ) {
+        const directStop = coordHalted || stopInfo.coordinatorDelivery !== 'checkpointOnly'
+        const fixStopTs = directStop ? stopInfo.requestedAt : stopDeadlineTs
         cloned.fixHandoff.phase = 'stopped'
-        cloned.fixHandoff.completedAt = cloned.fixHandoff.completedAt ?? (stopConvergeTimedOut ? nowMs : stopInfo.requestedAt)
+        cloned.fixHandoff.completedAt = cloned.fixHandoff.completedAt ?? fixStopTs
         if (Array.isArray(cloned.fixHandoff.queue)) {
           for (const step of cloned.fixHandoff.queue) {
             if (step.phase === 'fixing' || step.phase === 'queued') {
               step.phase = 'stopped'
-              step.completedAt = step.completedAt ?? (stopConvergeTimedOut ? nowMs : stopInfo.requestedAt)
+              step.completedAt = step.completedAt ?? fixStopTs
             }
           }
         }
@@ -1711,10 +1715,13 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
     Boolean(
       activeFix &&
       (() => {
+        const isOriginFix =
+          activeFix.fixerRole === 'origin' ||
+          (!activeFix.fixerRole && activeFix.owner === 'originalSession')
         const ref =
           activeFix.queue?.find(s => s.phase === 'fixing')?.launchRef ||
           activeFix.launchRef ||
-          (activeFix.fixerRole === 'origin' || activeFix.owner === 'originalSession' ? enriched.coordinator?.handle : undefined)
+          (isOriginFix ? enriched.coordinator?.handle : undefined)
         return typeof ref === 'string' && /^term_/.test(ref.trim())
       })()
     )
@@ -1853,28 +1860,43 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
     (async () => {
       if (!enriched.fixHandoff || enriched.fixHandoff.phase !== 'fixing') return
       const activeStep = enriched.fixHandoff.queue?.find(s => s.phase === 'fixing')
+      // M-2: Only fall back to probing coordinator.handle when the original session owns the fix.
+      // Under reviewer-delegated fixes (fixerRole === 'reviewer'), the coordinator intentionally idles
+      // waiting for worker_done; probing it would trip the 120s idle watchdog falsely.
+      const isOriginFix =
+        enriched.fixHandoff.fixerRole === 'origin' ||
+        (!enriched.fixHandoff.fixerRole && enriched.fixHandoff.owner === 'originalSession')
+      const fixDispatchId = activeStep?.dispatchId || enriched.fixHandoff.dispatchId
       const ref =
         activeStep?.launchRef ||
         enriched.fixHandoff.launchRef ||
-        (enriched.dispatchMode === 'orchestrated' ? enriched.coordinator?.handle : undefined)
+        (enriched.dispatchMode === 'orchestrated' && isOriginFix ? enriched.coordinator?.handle : undefined)
       let observedState: LiveAgentState | undefined
       let observedUpdatedAt: number | undefined
-      const sessionArg = extractOrcaSessionArg(ref)
-      if (!sessionArg) {
-        if (typeof ref === 'string' && /^term_/.test(ref.trim())) {
-          const termMatch = matchTerminalInDiscovered(ref, activeStep?.agent || enriched.fixHandoff.fixer)
-          if (termMatch) {
-            observedState = normalizeLiveAgentState(termMatch.state) ?? undefined
-            if (typeof termMatch.updatedAt === 'number' && Number.isFinite(termMatch.updatedAt)) {
-              observedUpdatedAt = termMatch.updatedAt
+      if (typeof fixDispatchId === 'string' && fixDispatchId.trim()) {
+        const wres = await probeOrchestrationWorker(fixDispatchId)
+        if (wres?.state) {
+          observedState = wres.state
+        }
+      }
+      if (!observedState) {
+        const sessionArg = extractOrcaSessionArg(ref)
+        if (!sessionArg) {
+          if (typeof ref === 'string' && /^term_/.test(ref.trim())) {
+            const termMatch = matchTerminalInDiscovered(ref, activeStep?.agent || enriched.fixHandoff.fixer)
+            if (termMatch) {
+              observedState = normalizeLiveAgentState(termMatch.state) ?? undefined
+              if (typeof termMatch.updatedAt === 'number' && Number.isFinite(termMatch.updatedAt)) {
+                observedUpdatedAt = termMatch.updatedAt
+              }
             }
           }
-        }
-      } else {
-        const res = await probeSession(sessionArg)
-        if (res?.state) {
-          observedState = res.state
-          observedUpdatedAt = res.updatedAt
+        } else {
+          const res = await probeSession(sessionArg)
+          if (res?.state) {
+            observedState = res.state
+            observedUpdatedAt = res.updatedAt
+          }
         }
       }
 

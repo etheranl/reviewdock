@@ -641,13 +641,16 @@ export function synthesizeExternalRun(
           .filter(d => d.status === 'dispatched')
           .map(d => d.agent)
       )
-      // M2: Bounded convergence timeout for external runs after user stop.
-      const stopTimedOut = nowMs - stopInfo.requestedAt >= resolveStopConvergenceTimeoutMs()
+      // M-1: Use deterministic stop deadline timestamp for convergence timeout so repeated
+      // external synthesis produces stable completedAt/revision and clearWorkspaceRun sticks.
+      const stopDeadlineTs = stopInfo.requestedAt + resolveStopConvergenceTimeoutMs()
+      const stopTimedOut = nowMs >= stopDeadlineTs
       for (const item of launched) {
         if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
-        if (stopTimedOut || abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))) {
+        const abortedOrHalted = abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))
+        if (abortedOrHalted || stopTimedOut) {
           item.status = 'cancelled'
-          item.completedAt = item.completedAt ?? (stopTimedOut ? nowMs : stopInfo.requestedAt)
+          item.completedAt = item.completedAt ?? (abortedOrHalted ? stopInfo.requestedAt : stopDeadlineTs)
         }
       }
     }

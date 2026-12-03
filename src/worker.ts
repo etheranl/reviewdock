@@ -89,6 +89,24 @@ function assertOptionalBoolean(value: unknown, label: string): boolean | undefin
   return value
 }
 
+// L1: Validate optional workspace binding passed by workspace-scoped panel writes.
+function assertOptionalWorkspaceKey(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !value.trim()) {
+    throw Error('Invalid expectedWorkspaceKey: expected a non-empty string')
+  }
+  return value.trim()
+}
+
+function assertExpectedWorkspaceMatch(
+  expectedWorkspaceKey: string | undefined,
+  resolvedWorkspaceKey: string | null
+): void {
+  if (expectedWorkspaceKey !== undefined && expectedWorkspaceKey !== resolvedWorkspaceKey) {
+    throw Error('WORKSPACE_CHANGED: Active workspace changed. Refresh and retry.')
+  }
+}
+
 export function deactivate(): void {
   for (const dispose of activeWorkerDisposers) {
     try { dispose() } catch { /* ignore */ }
@@ -521,6 +539,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   let lastSnapshotProfileSource: CrWorkspaceProfileSource = 'global'
   let lastSnapshotFocus = ''
 
+  // L9: Index non-focused rows in memory without running synchronous git rev-parse across all N rows.
   const buildProfileCtxFromRow = (row: {
     id: string
     kind: 'worktree' | 'folder'
@@ -535,19 +554,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (row.kind === 'folder' && row.project === 'Bots') return null
     const valid = validateProjectReviewPath(row.path)
     if (!valid.ok) return null
-    const gitRepoKey = resolveGitCommonDirRepoKey(valid.resolved)
-    const fallbackRepoKey =
-      !gitRepoKey && typeof row.projectId === 'string' && row.projectId.trim()
-        ? `repo:${row.projectId.trim()}`
-        : undefined
+    const prevCached = workspaceCtxById.get(row.id) ?? workspaceCtxById.get(normalizeHostWorkspaceId(row.id))
+    const preservedRepoKey =
+      prevCached && prevCached.path === valid.resolved && prevCached.repoKey
+        ? prevCached.repoKey
+        : typeof row.projectId === 'string' && row.projectId.trim()
+          ? `repo:${row.projectId.trim()}`
+          : undefined
     return {
       workspaceId: row.id,
       path: valid.resolved,
-      ...(gitRepoKey ? { repoKey: gitRepoKey } : fallbackRepoKey ? { repoKey: fallbackRepoKey } : {}),
+      ...(preservedRepoKey ? { repoKey: preservedRepoKey } : {}),
       displayName: row.name || row.project || undefined
     }
   }
 
+  // L9: Resolve git --git-common-dir repoKey ONLY for the single focused workspace.
   const buildProfileCtxFromFocusedWorkspace = (w: FocusedWorkspaceInfo): WorkspaceProfileContext | null => {
     if (!w?.workspaceId || !w.path) return null
     if (w.hostId !== 'local') return null
@@ -559,12 +581,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       !gitRepoKey && typeof w.projectId === 'string' && w.projectId.trim()
         ? `repo:${w.projectId.trim()}`
         : undefined
-    return {
+    const ctx: WorkspaceProfileContext = {
       workspaceId: w.workspaceId,
       path: valid.resolved,
       ...(gitRepoKey ? { repoKey: gitRepoKey } : fallbackRepoKey ? { repoKey: fallbackRepoKey } : {}),
       displayName: w.displayName || w.project || undefined
     }
+    workspaceCtxById.set(w.workspaceId, ctx)
+    const normId = normalizeHostWorkspaceId(w.workspaceId)
+    if (normId) workspaceCtxById.set(normId, ctx)
+    return ctx
   }
 
   const indexWorkspaceListRows = (rows: ReadonlyArray<{
@@ -634,8 +660,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       lastSnapshotProfileSource = resolved.source
       lastSnapshotFocus = resolved.focus
     }
+    // I1: Strip the full workspaceProfiles dictionary from panel IPC snapshots; panel only needs workspaceProfile metadata.
+    const { workspaceProfiles: _omittedWorkspaceProfiles, ...panelConfig } = resolved.config
     return {
-      config: resolved.config,
+      config: panelConfig,
       revision,
       uiLocale,
       launchCapabilities,
@@ -651,6 +679,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         focus: resolved.focus
       }
     }
+  }
+
+  // L2: In-process serial write queue so concurrent config writes always reload after await and never lose updates.
+  let configWriteQueue: Promise<void> = Promise.resolve()
+  const enqueueConfigWrite = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = configWriteQueue.then(task, task)
+    configWriteQueue = next.then(() => undefined, () => undefined)
+    return next
   }
 
   const syncStatusBar = async (wsCtx?: WorkspaceProfileContext | null): Promise<void> => {
@@ -697,54 +733,58 @@ export default function activate(orca: OrcaWorkerApi): void {
       effective: CrConfig,
       currentGlobal: CrConfig,
       wsCtx: WorkspaceProfileContext | null
-    ) => { nextEffective: CrConfig; focus?: string }
+    ) => { nextEffective: CrConfig; focus?: string },
+    expectedWorkspaceKey?: string
   ): Promise<CrStateSnapshot> => {
-    const currentGlobal = forEdit(expectedRevision)
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
-    const { nextEffective, focus } = mutate(resolved.config, currentGlobal, wsCtx)
-    if (wsCtx && resolved.workspaceKey) {
-      const now = Date.now()
-      const nextFocus = focus !== undefined ? sanitizeWorkspaceFocus(focus) : resolved.focus
-      const entry = buildWorkspaceProfileEntry(nextEffective, {
-        workspaceKey: resolved.workspaceKey,
-        repoKey: resolved.repoKey,
-        displayName: resolved.displayName,
-        focus: nextFocus,
-        updatedAt: now,
-        lastUsedAt: now
-      })
-      const nextProfiles: Record<string, CrWorkspaceProfile> = {
-        ...(currentGlobal.workspaceProfiles ?? {}),
-        [resolved.workspaceKey]: entry
-      }
-      if (
-        wsCtx.workspaceId &&
-        wsCtx.workspaceId !== resolved.workspaceKey &&
-        Object.hasOwn(nextProfiles, wsCtx.workspaceId)
-      ) {
-        delete nextProfiles[wsCtx.workspaceId]
+    return enqueueConfigWrite(async () => {
+      const wsCtx = await tryResolveProfileWorkspaceContext()
+      const currentGlobal = forEdit(expectedRevision)
+      const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+      assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
+      const { nextEffective, focus } = mutate(resolved.config, currentGlobal, wsCtx)
+      if (wsCtx && resolved.workspaceKey) {
+        const now = Date.now()
+        const nextFocus = focus !== undefined ? sanitizeWorkspaceFocus(focus) : resolved.focus
+        const entry = buildWorkspaceProfileEntry(nextEffective, {
+          workspaceKey: resolved.workspaceKey,
+          repoKey: resolved.repoKey,
+          displayName: resolved.displayName,
+          focus: nextFocus,
+          updatedAt: now,
+          lastUsedAt: now
+        })
+        const nextProfiles: Record<string, CrWorkspaceProfile> = {
+          ...(currentGlobal.workspaceProfiles ?? {}),
+          [resolved.workspaceKey]: entry
+        }
+        if (
+          wsCtx.workspaceId &&
+          wsCtx.workspaceId !== resolved.workspaceKey &&
+          Object.hasOwn(nextProfiles, wsCtx.workspaceId)
+        ) {
+          delete nextProfiles[wsCtx.workspaceId]
+        }
+        return persistAndBroadcast(
+          {
+            ...currentGlobal,
+            workspaceProfiles: nextProfiles
+          },
+          wsCtx,
+          resolved.workspaceKey
+        )
       }
       return persistAndBroadcast(
         {
           ...currentGlobal,
-          workspaceProfiles: nextProfiles
+          defaultAgent: nextEffective.defaultAgent,
+          reviewers: nextEffective.reviewers,
+          activePreset: nextEffective.activePreset,
+          agents: nextEffective.agents,
+          reviewPolicy: nextEffective.reviewPolicy
         },
-        wsCtx,
-        resolved.workspaceKey
+        null
       )
-    }
-    return persistAndBroadcast(
-      {
-        ...currentGlobal,
-        defaultAgent: nextEffective.defaultAgent,
-        reviewers: nextEffective.reviewers,
-        activePreset: nextEffective.activePreset,
-        agents: nextEffective.agents,
-        reviewPolicy: nextEffective.reviewPolicy
-      },
-      null
-    )
+    })
   }
 
   try { reload() } catch { /* Detailed error will be surfaced when the panel reads state. */ }
@@ -798,71 +838,91 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('cr.setDefaultAgent', async (input) => {
     const agent = assertAgentId(input?.agent)
-    return persistWorkspaceIndependentEdit(input?.expectedRevision, (effective) => ({
-      nextEffective: {
-        ...effective,
-        defaultAgent: agent,
-        reviewers: [agent]
-      }
-    }))
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => ({
+        nextEffective: {
+          ...effective,
+          defaultAgent: agent,
+          reviewers: [agent]
+        }
+      }),
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.setReviewers', async (input) => {
     if (!Array.isArray(input?.reviewers)) throw Error('Invalid reviewers: expected an array of AgentId')
     const validated = input.reviewers.map(id => assertAgentId(id, 'reviewer'))
-    return persistWorkspaceIndependentEdit(input?.expectedRevision, (effective, currentGlobal) => {
-      const next = normalizeReviewers(validated, currentGlobal.agentOrder, effective.defaultAgent)
-      return {
-        nextEffective: {
-          ...effective,
-          reviewers: next.reviewers,
-          defaultAgent: next.defaultAgent
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective, currentGlobal) => {
+        const next = normalizeReviewers(validated, currentGlobal.agentOrder, effective.defaultAgent)
+        return {
+          nextEffective: {
+            ...effective,
+            reviewers: next.reviewers,
+            defaultAgent: next.defaultAgent
+          }
         }
-      }
-    })
+      },
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.toggleReviewer', async (input) => {
     const agent = assertAgentId(input?.agent)
-    return persistWorkspaceIndependentEdit(input?.expectedRevision, (effective, currentGlobal) => {
-      const existing = effective.reviewers
-      const candidate: AgentId[] = existing.includes(agent)
-        ? existing.filter((id) => id !== agent)
-        : [...existing, agent]
-      const next = normalizeReviewers(candidate, currentGlobal.agentOrder, effective.defaultAgent)
-      return {
-        nextEffective: {
-          ...effective,
-          reviewers: next.reviewers,
-          defaultAgent: next.defaultAgent
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective, currentGlobal) => {
+        const existing = effective.reviewers
+        const candidate: AgentId[] = existing.includes(agent)
+          ? existing.filter((id) => id !== agent)
+          : [...existing, agent]
+        const next = normalizeReviewers(candidate, currentGlobal.agentOrder, effective.defaultAgent)
+        return {
+          nextEffective: {
+            ...effective,
+            reviewers: next.reviewers,
+            defaultAgent: next.defaultAgent
+          }
         }
-      }
-    })
+      },
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.applyPreset', async (input) => {
     const preset = assertNonEmptyString(input?.preset, 'preset')
-    return persistWorkspaceIndependentEdit(input?.expectedRevision, (effective, currentGlobal) => {
-      if (!Object.hasOwn(currentGlobal.presets, preset)) throw Error('Preset does not exist')
-      const entry = currentGlobal.presets[preset as keyof CrConfig['presets']]
-      return {
-        nextEffective: {
-          ...effective,
-          activePreset: preset as 'fast' | 'balanced' | 'deep',
-          agents: {
-            ...effective.agents,
-            codex: { ...entry.agents.codex },
-            devin: { ...entry.agents.devin },
-            claude: { ...entry.agents.claude },
-            antigravity: { ...entry.agents.antigravity },
-            pi: { ...entry.agents.pi },
-            'mimo-code': { ...entry.agents['mimo-code'] },
-            cursor: { ...entry.agents.cursor },
-            opencode: { ...entry.agents.opencode }
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective, currentGlobal) => {
+        if (!Object.hasOwn(currentGlobal.presets, preset)) throw Error('Preset does not exist')
+        const entry = currentGlobal.presets[preset as keyof CrConfig['presets']]
+        return {
+          nextEffective: {
+            ...effective,
+            activePreset: preset as 'fast' | 'balanced' | 'deep',
+            agents: {
+              ...effective.agents,
+              codex: { ...entry.agents.codex },
+              devin: { ...entry.agents.devin },
+              claude: { ...entry.agents.claude },
+              antigravity: { ...entry.agents.antigravity },
+              pi: { ...entry.agents.pi },
+              'mimo-code': { ...entry.agents['mimo-code'] },
+              cursor: { ...entry.agents.cursor },
+              opencode: { ...entry.agents.opencode }
+            }
           }
         }
-      }
-    })
+      },
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.setAgentModel', async (input) => {
@@ -872,17 +932,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     const speed = assertOptionalString(input?.speed, 'speed')
     const fast = assertOptionalBoolean(input?.fast, 'fast')
     const serviceTier = assertOptionalString(input?.serviceTier, 'serviceTier')
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     const nextChoice = buildStandardChoice({ model, effort, speed, fast, serviceTier })
-    return persistWorkspaceIndependentEdit(input?.expectedRevision, (effective) => ({
-      nextEffective: {
-        ...effective,
-        activePreset: 'custom',
-        agents: {
-          ...effective.agents,
-          [agent]: nextChoice
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => ({
+        nextEffective: {
+          ...effective,
+          activePreset: 'custom',
+          agents: {
+            ...effective.agents,
+            [agent]: nextChoice
+          }
         }
-      }
-    }))
+      }),
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.setDevinModel', async (input) => {
@@ -891,41 +956,48 @@ export default function activate(orca: OrcaWorkerApi): void {
     const model = assertNonEmptyString(input?.model, 'model')
     const speed = assertOptionalString(input?.speed, 'speed')
     const fast = assertOptionalBoolean(input?.fast, 'fast')
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     const rawSpeed = speed?.trim().toLowerCase()
     const resolvedSpeed =
       rawSpeed && rawSpeed !== 'standard' && rawSpeed !== 'default'
         ? rawSpeed
         : inferSpeedFromModelId(model)
     const resolvedFast = typeof fast === 'boolean' ? fast : isFastSpeedValue(resolvedSpeed)
-    return persistWorkspaceIndependentEdit(input?.expectedRevision, (effective) => ({
-      nextEffective: {
-        ...effective,
-        activePreset: 'custom',
-        agents: {
-          ...effective.agents,
-          devin: {
-            vendor,
-            family,
-            model,
-            ...(resolvedSpeed ? { speed: resolvedSpeed } : {}),
-            fast: resolvedFast
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => ({
+        nextEffective: {
+          ...effective,
+          activePreset: 'custom',
+          agents: {
+            ...effective.agents,
+            devin: {
+              vendor,
+              family,
+              model,
+              ...(resolvedSpeed ? { speed: resolvedSpeed } : {}),
+              fast: resolvedFast
+            }
           }
         }
-      }
-    }))
+      }),
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.setDevinLaunchHook', async (input) => {
     if (typeof input?.enabled !== 'boolean') throw Error('Invalid enabled flag: expected a boolean')
-    const current = forEdit(input?.expectedRevision)
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    return persistAndBroadcast(
-      {
-        ...current,
-        devinLaunchHook: input.enabled
-      },
-      wsCtx
-    )
+    return enqueueConfigWrite(async () => {
+      const wsCtx = await tryResolveProfileWorkspaceContext()
+      const current = forEdit(input?.expectedRevision)
+      return persistAndBroadcast(
+        {
+          ...current,
+          devinLaunchHook: input.enabled
+        },
+        wsCtx
+      )
+    })
   })
 
   orca.panels.handle('cr.setAgentLayout', async (input) => {
@@ -934,122 +1006,136 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (group !== 'primary' && group !== 'secondary') throw Error('Invalid agent move')
     const before = input?.before
     if (before !== null && !isAgentId(before)) throw Error('Invalid target position')
-    const current = reload(true)
-    if (revision !== input?.expectedRevision) throw Error('Agent layout changed. Refresh and retry.')
-    if (!current.agentOrder.includes(agent)) throw Error('Invalid agent move')
-    const primary = current.primaryAgents.filter(id => id !== agent)
-    const secondary = current.agentOrder.filter(id => id !== agent && !current.primaryAgents.includes(id))
-    const target = group === 'primary' ? primary : secondary
-    const at = before === null ? target.length : target.indexOf(before)
-    if (at < 0) throw Error('Target position changed')
-    target.splice(at, 0, agent)
-    const layout = normalizeAgentLayout(primary, [...primary, ...secondary])
-    const nextRev = normalizeReviewers(current.reviewers, layout.agentOrder, current.defaultAgent)
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    return persistAndBroadcast(
-      {
-        ...current,
-        primaryAgents: layout.primaryAgents,
-        agentOrder: layout.agentOrder,
-        reviewers: nextRev.reviewers,
-        defaultAgent: nextRev.defaultAgent
-      },
-      wsCtx
-    )
+    return enqueueConfigWrite(async () => {
+      const wsCtx = await tryResolveProfileWorkspaceContext()
+      const current = reload(true)
+      if (revision !== input?.expectedRevision) throw Error('Agent layout changed. Refresh and retry.')
+      if (!current.agentOrder.includes(agent)) throw Error('Invalid agent move')
+      const primary = current.primaryAgents.filter(id => id !== agent)
+      const secondary = current.agentOrder.filter(id => id !== agent && !current.primaryAgents.includes(id))
+      const target = group === 'primary' ? primary : secondary
+      const at = before === null ? target.length : target.indexOf(before)
+      if (at < 0) throw Error('Target position changed')
+      target.splice(at, 0, agent)
+      const layout = normalizeAgentLayout(primary, [...primary, ...secondary])
+      const nextRev = normalizeReviewers(current.reviewers, layout.agentOrder, current.defaultAgent)
+      return persistAndBroadcast(
+        {
+          ...current,
+          primaryAgents: layout.primaryAgents,
+          agentOrder: layout.agentOrder,
+          reviewers: nextRev.reviewers,
+          defaultAgent: nextRev.defaultAgent
+        },
+        wsCtx
+      )
+    })
   })
 
   orca.panels.handle('cr.setWorkspaceFocus', async (input) => {
     if (typeof input?.focus !== 'string') throw Error('Invalid focus: expected a string')
-    const currentGlobal = forEdit(input?.expectedRevision)
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
-    if (!wsCtx || !resolved.workspaceKey) {
-      return snapshot(null, false)
-    }
-    const now = Date.now()
-    const nextFocus = sanitizeWorkspaceFocus(input.focus)
-    const entry = buildWorkspaceProfileEntry(resolved.config, {
-      workspaceKey: resolved.workspaceKey,
-      repoKey: resolved.repoKey,
-      displayName: resolved.displayName,
-      focus: nextFocus,
-      updatedAt: now,
-      lastUsedAt: now
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return enqueueConfigWrite(async () => {
+      const wsCtx = await tryResolveProfileWorkspaceContext()
+      const currentGlobal = forEdit(input?.expectedRevision)
+      const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+      assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
+      if (!wsCtx || !resolved.workspaceKey) {
+        return snapshot(null, false)
+      }
+      const now = Date.now()
+      const nextFocus = sanitizeWorkspaceFocus(input.focus)
+      const entry = buildWorkspaceProfileEntry(resolved.config, {
+        workspaceKey: resolved.workspaceKey,
+        repoKey: resolved.repoKey,
+        displayName: resolved.displayName,
+        focus: nextFocus,
+        updatedAt: now,
+        lastUsedAt: now
+      })
+      const nextProfiles: Record<string, CrWorkspaceProfile> = {
+        ...(currentGlobal.workspaceProfiles ?? {}),
+        [resolved.workspaceKey]: entry
+      }
+      if (
+        wsCtx.workspaceId &&
+        wsCtx.workspaceId !== resolved.workspaceKey &&
+        Object.hasOwn(nextProfiles, wsCtx.workspaceId)
+      ) {
+        delete nextProfiles[wsCtx.workspaceId]
+      }
+      return persistAndBroadcast(
+        {
+          ...currentGlobal,
+          workspaceProfiles: nextProfiles
+        },
+        wsCtx,
+        resolved.workspaceKey
+      )
     })
-    const nextProfiles: Record<string, CrWorkspaceProfile> = {
-      ...(currentGlobal.workspaceProfiles ?? {}),
-      [resolved.workspaceKey]: entry
-    }
-    if (
-      wsCtx.workspaceId &&
-      wsCtx.workspaceId !== resolved.workspaceKey &&
-      Object.hasOwn(nextProfiles, wsCtx.workspaceId)
-    ) {
-      delete nextProfiles[wsCtx.workspaceId]
-    }
-    return persistAndBroadcast(
-      {
-        ...currentGlobal,
-        workspaceProfiles: nextProfiles
-      },
-      wsCtx,
-      resolved.workspaceKey
-    )
   })
 
   orca.panels.handle('cr.saveWorkspaceAsGlobalDefault', async (input) => {
-    const currentGlobal = forEdit(input?.expectedRevision)
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
-    return persistAndBroadcast(
-      {
-        ...currentGlobal,
-        defaultAgent: resolved.config.defaultAgent,
-        reviewers: [...resolved.config.reviewers],
-        activePreset: resolved.config.activePreset,
-        agents: structuredClone(resolved.config.agents),
-        reviewPolicy: normalizeReviewPolicy(resolved.config.reviewPolicy)
-      },
-      wsCtx,
-      resolved.workspaceKey
-    )
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return enqueueConfigWrite(async () => {
+      const wsCtx = await tryResolveProfileWorkspaceContext()
+      const currentGlobal = forEdit(input?.expectedRevision)
+      const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+      assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
+      return persistAndBroadcast(
+        {
+          ...currentGlobal,
+          defaultAgent: resolved.config.defaultAgent,
+          reviewers: [...resolved.config.reviewers],
+          activePreset: resolved.config.activePreset,
+          agents: structuredClone(resolved.config.agents),
+          reviewPolicy: normalizeReviewPolicy(resolved.config.reviewPolicy)
+        },
+        wsCtx,
+        resolved.workspaceKey
+      )
+    })
   })
 
   orca.panels.handle('cr.resetWorkspaceProfile', async (input) => {
-    const currentGlobal = forEdit(input?.expectedRevision)
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    const ids = resolveWorkspaceProfileIdentifiers(wsCtx ?? undefined)
-    if (!wsCtx || !ids.workspaceKey) {
-      return snapshot(null, false)
-    }
-    const resetToGlobal = !(input?.scope === 'inherit' || input?.toGlobal === false)
-    const nextProfiles: Record<string, CrWorkspaceProfile> = { ...(currentGlobal.workspaceProfiles ?? {}) }
-    delete nextProfiles[ids.workspaceKey]
-    if (wsCtx.workspaceId && wsCtx.workspaceId !== ids.workspaceKey) {
-      delete nextProfiles[wsCtx.workspaceId]
-    }
-    const hasSameRepoSibling = Boolean(
-      ids.repoKey &&
-      Object.values(nextProfiles).some((p) => p && p.repoKey === ids.repoKey && p.inheritGlobal !== true)
-    )
-    if (resetToGlobal && hasSameRepoSibling) {
-      const now = Date.now()
-      nextProfiles[ids.workspaceKey] = buildWorkspaceProfileEntry(currentGlobal, {
-        workspaceKey: ids.workspaceKey,
-        repoKey: ids.repoKey,
-        displayName: ids.displayName,
-        updatedAt: now,
-        lastUsedAt: now,
-        inheritGlobal: true
-      })
-    }
-    const nextGlobal: CrConfig = { ...currentGlobal }
-    if (Object.keys(nextProfiles).length > 0) {
-      nextGlobal.workspaceProfiles = nextProfiles
-    } else {
-      delete nextGlobal.workspaceProfiles
-    }
-    return persistAndBroadcast(nextGlobal, wsCtx, ids.workspaceKey)
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return enqueueConfigWrite(async () => {
+      const wsCtx = await tryResolveProfileWorkspaceContext()
+      const currentGlobal = forEdit(input?.expectedRevision)
+      const ids = resolveWorkspaceProfileIdentifiers(wsCtx ?? undefined)
+      assertExpectedWorkspaceMatch(expectedWorkspaceKey, ids.workspaceKey)
+      if (!wsCtx || !ids.workspaceKey) {
+        return snapshot(null, false)
+      }
+      const resetToGlobal = !(input?.scope === 'inherit' || input?.toGlobal === false)
+      const nextProfiles: Record<string, CrWorkspaceProfile> = { ...(currentGlobal.workspaceProfiles ?? {}) }
+      delete nextProfiles[ids.workspaceKey]
+      if (wsCtx.workspaceId && wsCtx.workspaceId !== ids.workspaceKey) {
+        delete nextProfiles[wsCtx.workspaceId]
+      }
+      const hasSameRepoSibling = Boolean(
+        ids.repoKey &&
+        Object.values(nextProfiles).some((p) => p && p.repoKey === ids.repoKey && p.inheritGlobal !== true)
+      )
+      if (resetToGlobal && hasSameRepoSibling) {
+        const now = Date.now()
+        nextProfiles[ids.workspaceKey] = buildWorkspaceProfileEntry(currentGlobal, {
+          workspaceKey: ids.workspaceKey,
+          repoKey: ids.repoKey,
+          displayName: ids.displayName,
+          updatedAt: now,
+          lastUsedAt: now,
+          inheritGlobal: true
+        })
+      }
+      const nextGlobal: CrConfig = { ...currentGlobal }
+      if (Object.keys(nextProfiles).length > 0) {
+        nextGlobal.workspaceProfiles = nextProfiles
+      } else {
+        delete nextGlobal.workspaceProfiles
+      }
+      return persistAndBroadcast(nextGlobal, wsCtx, ids.workspaceKey)
+    })
   })
 
   async function focusedWorkspace() {
@@ -1435,40 +1521,65 @@ export default function activate(orca: OrcaWorkerApi): void {
         return (await probeRunLiveStatesCached(reused)) ?? reused
       }
     }
-    // Materialize repo-inherited profile or refresh workspace profile lastUsedAt/focus on review launch
-    // while preserving revision so same-expectedRevision idempotent retries keep working.
+    // L2 + L5: Serialize profile materialization and reload latest disk state before writing so concurrent
+    // edits during review startup are never lost. When materializing from repo-inherited/global (or updating
+    // focus), advance revision and broadcast cr.stateChanged so the panel badge & action buttons update immediately.
     if (
       wsCtx &&
       resolved.workspaceKey &&
       (resolved.source === 'repo-inherited' || resolved.source === 'workspace' || effectiveFocus !== resolved.focus)
     ) {
       try {
-        const now = Date.now()
-        const existingEntry = currentGlobal.workspaceProfiles?.[resolved.workspaceKey]
-        const entry = buildWorkspaceProfileEntry(effective, {
-          workspaceKey: resolved.workspaceKey,
-          repoKey: resolved.repoKey,
-          displayName: resolved.displayName,
-          focus: effectiveFocus,
-          updatedAt:
-            resolved.source === 'workspace' && effectiveFocus === resolved.focus && existingEntry
-              ? existingEntry.updatedAt
-              : now,
-          lastUsedAt: now
+        await enqueueConfigWrite(async () => {
+          const latestGlobal = reload(false)
+          const latestResolved = resolveEffectiveConfigForWorkspace(latestGlobal, wsCtx)
+          const targetKey = latestResolved.workspaceKey ?? resolved.workspaceKey!
+          const materialized =
+            latestResolved.source !== 'workspace' ||
+            (input.focus !== undefined && effectiveFocus !== latestResolved.focus)
+          const now = Date.now()
+          const existingEntry = latestGlobal.workspaceProfiles?.[targetKey]
+          const baseEffective = latestResolved.source === 'workspace' ? latestResolved.config : effective
+          const nextFocus = input.focus !== undefined ? effectiveFocus : latestResolved.focus
+          const entry = buildWorkspaceProfileEntry(baseEffective, {
+            workspaceKey: targetKey,
+            repoKey: latestResolved.repoKey ?? resolved.repoKey,
+            displayName: latestResolved.displayName ?? resolved.displayName,
+            focus: nextFocus,
+            updatedAt:
+              !materialized && existingEntry
+                ? existingEntry.updatedAt
+                : now,
+            lastUsedAt: now
+          })
+          const nextProfiles: Record<string, CrWorkspaceProfile> = {
+            ...(latestGlobal.workspaceProfiles ?? {}),
+            [targetKey]: entry
+          }
+          if (
+            wsCtx.workspaceId &&
+            wsCtx.workspaceId !== targetKey &&
+            Object.hasOwn(nextProfiles, wsCtx.workspaceId)
+          ) {
+            delete nextProfiles[wsCtx.workspaceId]
+          }
+          saved = writeConfig(
+            { ...latestGlobal, workspaceProfiles: nextProfiles },
+            saved!.etag,
+            getConfigPath(),
+            { preserveRevision: !materialized, protectedWorkspaceKey: targetKey }
+          )
+          if (materialized) {
+            revision = Math.max(revision + 1, saved.config.revision)
+            const snap = snapshot(wsCtx, false)
+            orca.panels.post('cr.stateChanged', snap)
+            void syncStatusBar(wsCtx)
+          } else {
+            lastSnapshotWorkspaceKey = targetKey
+            lastSnapshotProfileSource = 'workspace'
+            lastSnapshotFocus = nextFocus
+          }
         })
-        const nextProfiles: Record<string, CrWorkspaceProfile> = {
-          ...(currentGlobal.workspaceProfiles ?? {}),
-          [resolved.workspaceKey]: entry
-        }
-        saved = writeConfig(
-          { ...currentGlobal, workspaceProfiles: nextProfiles },
-          saved!.etag,
-          getConfigPath(),
-          { preserveRevision: true, protectedWorkspaceKey: resolved.workspaceKey }
-        )
-        lastSnapshotWorkspaceKey = resolved.workspaceKey
-        lastSnapshotProfileSource = 'workspace'
-        lastSnapshotFocus = effectiveFocus
       } catch {
         // Non-fatal: failing to refresh lastUsedAt/profile cache must not block starting the review.
       }
@@ -1731,34 +1842,45 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (policy.reviewScope !== undefined && !isReviewScopeMode(policy.reviewScope)) {
       throw Error('Invalid reviewScope')
     }
-    return persistWorkspaceIndependentEdit(policy.expectedRevision, (effective) => {
-      const merged: Record<string, unknown> = { ...effective.reviewPolicy, ...policy }
-      if (typeof policy.autoFixAndReReview === 'boolean') {
-        merged.autoFixAndReReview = policy.autoFixAndReReview
-        merged.allowDirectFixAndReReview = policy.autoFixAndReReview
-      } else if (typeof policy.allowDirectFixAndReReview === 'boolean') {
-        merged.autoFixAndReReview = policy.allowDirectFixAndReReview
-        merged.allowDirectFixAndReReview = policy.allowDirectFixAndReReview
-      }
-      const reviewPolicy = normalizeReviewPolicy(merged)
-      return {
-        nextEffective: {
-          ...effective,
-          reviewPolicy
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(policy.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      policy.expectedRevision,
+      (effective) => {
+        const { expectedWorkspaceKey: _omitWsKey, expectedRevision: _omitRev, ...policyFields } = policy
+        const merged: Record<string, unknown> = { ...effective.reviewPolicy, ...policyFields }
+        if (typeof policy.autoFixAndReReview === 'boolean') {
+          merged.autoFixAndReReview = policy.autoFixAndReReview
+          merged.allowDirectFixAndReReview = policy.autoFixAndReReview
+        } else if (typeof policy.allowDirectFixAndReReview === 'boolean') {
+          merged.autoFixAndReReview = policy.allowDirectFixAndReReview
+          merged.allowDirectFixAndReReview = policy.allowDirectFixAndReReview
         }
-      }
-    })
+        const reviewPolicy = normalizeReviewPolicy(merged)
+        return {
+          nextEffective: {
+            ...effective,
+            reviewPolicy
+          }
+        }
+      },
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.setReviewScope', async (input) => {
     const candidate = input?.reviewScope ?? input?.scope
     if (!isReviewScopeMode(candidate)) throw Error('Invalid review scope')
-    return persistWorkspaceIndependentEdit(input?.expectedRevision, (effective) => ({
-      nextEffective: {
-        ...effective,
-        reviewPolicy: normalizeReviewPolicy({ ...effective.reviewPolicy, reviewScope: candidate })
-      }
-    }))
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => ({
+        nextEffective: {
+          ...effective,
+          reviewPolicy: normalizeReviewPolicy({ ...effective.reviewPolicy, reviewScope: candidate })
+        }
+      }),
+      expectedWorkspaceKey
+    )
   })
 
   orca.panels.handle('cr.openFindingFile', async ({ file, line }) => {
