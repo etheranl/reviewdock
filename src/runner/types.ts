@@ -8,6 +8,7 @@ import type {
   CrReviewLaunchResult,
   CrScopePreview,
   FixDecisionStatus,
+  FixerRole,
   NativeSessionCleanStatus,
   ReviewerSelection,
   ReviewScopeMode,
@@ -24,6 +25,7 @@ export type FocusedWorkspaceInfo = {
   path: string
   displayName: string
   project: string
+  projectId?: string
   branch: string
   kind: 'folder' | 'worktree'
   hostId: string
@@ -36,6 +38,7 @@ export type WorkspaceRow = {
   kind: 'folder' | 'worktree'
   hostId: string | null
   project?: string | null
+  projectId?: string | null
   branch: string | null
 }
 
@@ -136,6 +139,7 @@ export type ExternalRunSidecarState = {
     sessionCloseAttempts?: number
     nativeSessionCleanStatus?: NativeSessionCleanStatus
     nativeSessionCleanedAt?: number
+    nativeSessionCleanAttempts?: number
     nativeSessionIds?: string[]
     nativeSessionCleanError?: string
   }>>
@@ -205,6 +209,7 @@ export type ResolvedPatchTarget = {
   isExternalTarget: boolean
   step: {
     agent: AgentId
+    role?: FixerRole
     patchPath?: string
     patchFiles?: string[]
     changedFiles?: string[]

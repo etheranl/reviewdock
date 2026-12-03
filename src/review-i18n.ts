@@ -151,7 +151,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock Convergence Halt — Round ${r}/${m}] ${osc ? 'Oscillation detected' : 'Blocking count did not decrease'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). Written ${sf}. Stop auto-fixing immediately, do NOT modify any project files, and escalate the remaining blockers/conflict to the user for human decision.`,
     coordFinalHeading: '## Final Report To User',
     coordFinalBody: (hasFix, sp) =>
-      `Once all reviews${hasFix ? ' (and any single-author fix / verification rounds)' : ''} finish, report a concise summary directly in this conversation (per-reviewer verdicts, deduplicated findings with file:line locations, fixes & verification results, and any circuit-breaker halt or reviewer disagreement needing human decision) and point to ReviewDock’s summary doc at \`${sp}\`. Never run \`git commit\` or \`git push\`.`
+      hasFix
+        ? `Once all reviews (and any fix / verification rounds) finish, report a concise summary directly in this conversation (per-reviewer verdicts, deduplicated findings with file:line locations, fixes & verification results, and any circuit-breaker halt or reviewer disagreement needing human decision) and point to ReviewDock’s summary doc at \`${sp}\`. Never run \`git commit\` or \`git push\`.`
+        : `Once all reviews finish, report a concise read-only summary directly in this conversation (per-reviewer verdicts and deduplicated findings with file:line locations) and point to ReviewDock’s summary doc at \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, or run \`git commit\` / \`git push\`.`
   },
 
   zh: {
@@ -240,7 +242,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock 收敛熔断 — 第 ${r}/${m} 轮] 已检测到${osc ? '同文件震荡' : '连续两轮中高危缺陷未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），并已原子写入 ${sf}。请立即停止自动修复、严禁继续修改项目文件，并将当前未决阻断项与冲突交由用户人工裁决。`,
     coordFinalHeading: '## 结案汇报',
     coordFinalBody: (hasFix, sp) =>
-      `全部评审${hasFix ? '（及修复复核）' : ''}完成后，直接在当前对话向用户汇报精炼总结（各评审结论、去重后的高/中/低危缺陷与文件行号、修复与验证结果；若触发震荡熔断或评审分歧请并排列出交由用户裁决），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。严禁自动执行 \`git commit\` 或 \`git push\`。`
+      hasFix
+        ? `全部评审（及修复复核）完成后，直接在当前对话向用户汇报精炼总结（各评审结论、去重后的高/中/低危缺陷与文件行号、修复与验证结果；若触发震荡熔断或评审分歧请并排列出交由用户裁决），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。严禁自动执行 \`git commit\` 或 \`git push\`。`
+        : `全部评审完成后，直接在当前对话向用户汇报精炼只读总结（各评审结论、去重后的高/中/低危缺陷与文件行号），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁或执行 \`git commit\` / \`git push\`。`
   },
 
   'zh-Hant': {
@@ -329,7 +333,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock 收斂熔斷 — 第 ${r}/${m} 輪] 已偵測到${osc ? '同檔案震盪' : '連續兩輪中高危缺陷未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），並已原子寫入 ${sf}。請立即停止自動修復、嚴禁繼續修改專案檔案，並將目前未決阻斷項與衝突交由使用者人工裁決。`,
     coordFinalHeading: '## 結案彙報',
     coordFinalBody: (hasFix, sp) =>
-      `全部評審${hasFix ? '（及修復複核）' : ''}完成後，直接在目前對話向使用者彙報精煉總結（各評審結論、去重後的高/中/低危缺陷與檔案行號、修復與驗證結果；若觸發震盪熔斷或評審分歧請並列交由使用者裁決），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。嚴禁自動執行 \`git commit\` 或 \`git push\`。`
+      hasFix
+        ? `全部評審（及修復複核）完成後，直接在目前對話向使用者彙報精煉總結（各評審結論、去重後的高/中/低危缺陷與檔案行號、修復與驗證結果；若觸發震盪熔斷或評審分歧請並列交由使用者裁決），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。嚴禁自動執行 \`git commit\` 或 \`git push\`。`
+        : `全部評審完成後，直接在目前對話向使用者彙報精煉唯讀總結（各評審結論、去重後的高/中/低危缺陷與檔案行號），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。全程保持嚴格唯讀：嚴禁修改任何專案檔案、套用修補或執行 \`git commit\` / \`git push\`。`
   },
 
   ja: {
@@ -418,7 +424,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock 収束停止 — ラウンド ${r}/${m}] ${osc ? '同一ファイルの振動を検出' : 'ブロッキング件数が減少せず'}（R${pr}: ${pb} -> R${r}: ${cb}${fn}）。${sf} を書き込みました。自動修正を直ちに停止し、人間の判断へエスカレーションしてください。`,
     coordFinalHeading: '## 最終報告',
     coordFinalBody: (hasFix, sp) =>
-      `すべてのレビュー${hasFix ? '（および修正・再検証）' : ''}が完了したら、各レビュアーの判定・重複排除済み指摘（file:line 付き）・修正検証結果・人間の判断が必要な衝突を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。\`git commit\` や \`git push\` は絶対に実行しないでください。`
+      hasFix
+        ? `すべてのレビュー（および修正・再検証）が完了したら、各レビュアーの判定・重複排除済み指摘（file:line 付き）・修正検証結果・人間の判断が必要な衝突を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。\`git commit\` や \`git push\` は絶対に実行しないでください。`
+        : `すべてのレビューが完了したら、各レビュアーの判定と重複排除済み指摘（file:line 付き）を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更や \`git commit\` / \`git push\` は絶対に実行しないでください。`
   },
 
   ko: {
@@ -507,7 +515,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock 수렴 중단 — 라운드 ${r}/${m}] ${osc ? '동일 파일 진동 감지' : '차단 결함 미감소'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} 기록됨. 자동 수정을 즉시 중단하고 사용자 판단을 요청하세요.`,
     coordFinalHeading: '## 최종 보고',
     coordFinalBody: (hasFix, sp) =>
-      `모든 리뷰${hasFix ? '(및 수정·회귀 검증)' : ''}가 끝나면 리뷰어별 판정, 중복 제거된 결함(file:line), 수정·검증 결과 및 사용자 판단이 필요한 항목을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. \`git commit\`이나 \`git push\`는 실행하지 마세요.`
+      hasFix
+        ? `모든 리뷰(및 수정·회귀 검증)가 끝나면 리뷰어별 판정, 중복 제거된 결함(file:line), 수정·검증 결과 및 사용자 판단이 필요한 항목을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. \`git commit\`이나 \`git push\`는 실행하지 마세요.`
+        : `모든 리뷰가 끝나면 리뷰어별 판정과 중복 제거된 결함(file:line)을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하며 파일 수정이나 \`git commit\`/\`git push\`는 실행하지 마세요.`
   },
 
   es: {
@@ -596,7 +606,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock Corte de Convergencia — Ronda ${r}/${m}] ${osc ? 'Oscilación detectada' : 'Bloqueos sin reducción'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). Se escribió ${sf}. Detén las correcciones automáticas y escala al usuario.`,
     coordFinalHeading: '## Informe Final al Usuario',
     coordFinalBody: (hasFix, sp) =>
-      `Una vez terminadas todas las revisiones${hasFix ? ' (y las rondas de corrección/verificación)' : ''}, presenta un resumen conciso aquí (veredictos, hallazgos deduplicados con file:line, correcciones y conflictos pendientes de decisión humana) y enlaza \`${sp}\`. Nunca ejecutes \`git commit\` ni \`git push\`.`
+      hasFix
+        ? `Una vez terminadas todas las revisiones (y las rondas de corrección/verificación), presenta un resumen conciso aquí (veredictos, hallazgos deduplicados con file:line, correcciones y conflictos pendientes de decisión humana) y enlaza \`${sp}\`. Nunca ejecutes \`git commit\` ni \`git push\`.`
+        : `Una vez terminadas todas las revisiones, presenta un resumen conciso de solo lectura aquí (veredictos y hallazgos deduplicados con file:line) y enlaza \`${sp}\`. No modifiques ningún archivo ni ejecutes \`git commit\` ni \`git push\`.`
   },
 
   fr: {
@@ -685,7 +697,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock Arrêt Convergence — Tour ${r}/${m}] ${osc ? 'Oscillation détectée' : 'Blocages non réduits'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} écrit. Arrêtez la correction auto et demandez une décision humaine.`,
     coordFinalHeading: '## Rapport Final Utilisateur',
     coordFinalBody: (hasFix, sp) =>
-      `Une fois toutes les revues${hasFix ? ' (et tours de correction/vérification)' : ''} terminées, présentez une synthèse concise ici (verdicts, constats dédupliqués avec file:line, correctifs et arbitrages humains requis) et pointez vers \`${sp}\`. N’exécutez jamais \`git commit\` ni \`git push\`.`
+      hasFix
+        ? `Une fois toutes les revues (et tours de correction/vérification) terminées, présentez une synthèse concise ici (verdicts, constats dédupliqués avec file:line, correctifs et arbitrages humains requis) et pointez vers \`${sp}\`. N’exécutez jamais \`git commit\` ni \`git push\`.`
+        : `Une fois toutes les revues terminées, présentez une synthèse concise en lecture seule ici (verdicts et constats dédupliqués avec file:line) et pointez vers \`${sp}\`. Ne modifiez aucun fichier et n’exécutez jamais \`git commit\` ni \`git push\`.`
   },
 
   pt: {
@@ -774,7 +788,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock Interrupção de Convergência — Rodada ${r}/${m}] ${osc ? 'Oscilação detectada' : 'Bloqueios não diminuíram'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} gravado. Pare a correção automática e escale ao usuário.`,
     coordFinalHeading: '## Relatório Final ao Usuário',
     coordFinalBody: (hasFix, sp) =>
-      `Quando todas as revisões${hasFix ? ' (e rodadas de correção/verificação)' : ''} terminarem, apresente um resumo conciso aqui (vereditos, achados deduplicados com file:line, correções e decisões humanas pendentes) e indique \`${sp}\`. Nunca execute \`git commit\` ou \`git push\`.`
+      hasFix
+        ? `Quando todas as revisões (e rodadas de correção/verificação) terminarem, apresente um resumo conciso aqui (vereditos, achados deduplicados com file:line, correções e decisões humanas pendentes) e indique \`${sp}\`. Nunca execute \`git commit\` ou \`git push\`.`
+        : `Quando todas as revisões terminarem, apresente um resumo conciso somente leitura aqui (vereditos e achados deduplicados com file:line) e indique \`${sp}\`. Não modifique nenhum arquivo nem execute \`git commit\` ou \`git push\`.`
   },
 
   ru: {
@@ -863,7 +879,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock Остановка сходимости — Раунд ${r}/${m}] ${osc ? 'Обнаружены колебания' : 'Блокеры не снизились'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). Записан ${sf}. Немедленно остановите автоисправление и передайте решение пользователю.`,
     coordFinalHeading: '## Итоговый отчёт пользователю',
     coordFinalBody: (hasFix, sp) =>
-      `После завершения всех проверок${hasFix ? ' (и раундов исправления/регрессии)' : ''} представьте краткий итог в этом чате (вердикты, дедуплицированные дефекты с file:line, исправления и спорные вопросы для решения пользователя) и укажите путь \`${sp}\`. Никогда не выполняйте \`git commit\` или \`git push\`.`
+      hasFix
+        ? `После завершения всех проверок (и раундов исправления/регрессии) представьте краткий итог в этом чате (вердикты, дедуплицированные дефекты с file:line, исправления и спорные вопросы для решения пользователя) и укажите путь \`${sp}\`. Никогда не выполняйте \`git commit\` или \`git push\`.`
+        : `После завершения всех проверок представьте краткий итог в режиме только чтения (вердикты и дедуплицированные дефекты с file:line) и укажите путь \`${sp}\`. Не изменяйте файлы проекта и не выполняйте \`git commit\` или \`git push\`.`
   },
 
   tr: {
@@ -952,7 +970,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock Yakınsama Durdurma — Tur ${r}/${m}] ${osc ? 'Salınım algılandı' : 'Engelleyiciler azalmadı'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} yazıldı. Otomatik düzeltmeyi hemen durdurun ve kullanıcı kararına sunun.`,
     coordFinalHeading: '## Kullanıcıya Son Rapor',
     coordFinalBody: (hasFix, sp) =>
-      `Tüm incelemeler${hasFix ? ' (ve düzeltme/doğrulama turları)' : ''} tamamlandığında burada özlü bir özet paylaşın (kararlar, file:line ile tekilleştirilmiş bulgular, düzeltmeler ve insan kararı gereken çakışmalar) ve \`${sp}\` belgesini gösterin. Asla \`git commit\` veya \`git push\` çalıştırmayın.`
+      hasFix
+        ? `Tüm incelemeler (ve düzeltme/doğrulama turları) tamamlandığında burada özlü bir özet paylaşın (kararlar, file:line ile tekilleştirilmiş bulgular, düzeltmeler ve insan kararı gereken çakışmalar) ve \`${sp}\` belgesini gösterin. Asla \`git commit\` veya \`git push\` çalıştırmayın.`
+        : `Tüm incelemeler tamamlandığında burada salt okunur özlü bir özet paylaşın (kararlar ve file:line ile tekilleştirilmiş bulgular) ve \`${sp}\` belgesini gösterin. Hiçbir proje dosyasını değiştirmeyin ve asla \`git commit\` veya \`git push\` çalıştırmayın.`
   },
 
   de: {
@@ -1041,7 +1061,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       `[ReviewDock Konvergenz-Stopp — Runde ${r}/${m}] ${osc ? 'Oszillation erkannt' : 'Blocker nicht reduziert'} (R${pr}: ${pb} -> R${r}: ${cb}${fn}). ${sf} geschrieben. Auto-Fix sofort stoppen und dem Benutzer zur Entscheidung vorlegen.`,
     coordFinalHeading: '## Abschlussbericht an den Benutzer',
     coordFinalBody: (hasFix, sp) =>
-      `Sobald alle Reviews${hasFix ? ' (und Fix-/Verifikationsrunden)' : ''} abgeschlossen sind, gib hier eine knappe Zusammenfassung aus (Urteile, deduplizierte Befunde mit file:line, Fixes sowie Konflikte für eine menschliche Entscheidung) und verweise auf \`${sp}\`. Führe niemals \`git commit\` oder \`git push\` aus.`
+      hasFix
+        ? `Sobald alle Reviews (und Fix-/Verifikationsrunden) abgeschlossen sind, gib hier eine knappe Zusammenfassung aus (Urteile, deduplizierte Befunde mit file:line, Fixes sowie Konflikte für eine menschliche Entscheidung) und verweise auf \`${sp}\`. Führe niemals \`git commit\` oder \`git push\` aus.`
+        : `Sobald alle Reviews abgeschlossen sind, gib hier eine knappe schreibgeschützte Zusammenfassung aus (Urteile und deduplizierte Befunde mit file:line) und verweise auf \`${sp}\`. Ändere keine Projektdateien und führe niemals \`git commit\` oder \`git push\` aus.`
   }
 }
 

@@ -533,14 +533,17 @@ test('Scenario 4: Devin native cleanup uses strict multi-factor matching, spares
   assert.equal(fs.existsSync(missingDb), false, 'missing sessions.db must NEVER be created as a 0-byte file')
   assert.deepEqual(readLoggedCalls(devinLog), [])
 
-  // Part B: Populated SQLite DB with 6 sessions -> ONLY exact fingerprinted sub-reviewer sessions are removed!
+  // Part B: Populated SQLite DB with 7 sessions -> ONLY exact worker-exclusive fingerprinted sub-reviewer sessions are removed (M1)!
   const dbPath = path.join(dir, 'sessions.db')
+  const devinSpecPath = path.join(reportDir, 'spec-devin.md')
   createDevinTestDb(dbPath, {
     sessions: [
-      // Match 1: matched via message_nodes containing item.reportPath
-      { id: 'devin-match-report', workingDirectory: proj, createdAtSec: startedSec + 2 },
+      // Match 1: matched via message_nodes containing worker-exclusive spec-devin.md
+      { id: 'devin-match-spec', workingDirectory: proj, createdAtSec: startedSec + 2 },
       // Match 2: matched via prompt_history containing item.taskId
       { id: 'devin-match-task', workingDirectory: proj, createdAtSec: startedSec + 3 },
+      // M1 Negative Guard: User session referencing ONLY item.reportPath/reportDir without worker-exclusive fingerprint -> MUST NOT BE TOUCHED!
+      { id: 'devin-user-mentions-report', workingDirectory: proj, createdAtSec: startedSec + 3 },
       // Unrelated user Devin session in SAME workspace created at the same time -> MUST NOT BE TOUCHED!
       { id: 'devin-user-chat', workingDirectory: proj, createdAtSec: startedSec + 4 },
       // Different workspace even with matching text -> MUST NOT BE TOUCHED!
@@ -551,10 +554,11 @@ test('Scenario 4: Devin native cleanup uses strict multi-factor matching, spares
       { id: 'devin-coordinator-own', workingDirectory: proj, createdAtSec: startedSec }
     ],
     messageNodes: [
-      { sessionId: 'devin-match-report', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Write review report to ${baseRun.launched[0].reportPath}` }), createdAtSec: startedSec + 2 },
+      { sessionId: 'devin-match-spec', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Read and execute the read-only review spec at ${devinSpecPath}` }), createdAtSec: startedSec + 2 },
+      { sessionId: 'devin-user-mentions-report', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Please read ${baseRun.launched[0].reportPath} in ${reportDir} and summarize findings` }), createdAtSec: startedSec + 3 },
       { sessionId: 'devin-user-chat', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: 'Please refactor the login page button styling' }), createdAtSec: startedSec + 4 },
-      { sessionId: 'devin-other-ws', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Report path: ${baseRun.launched[0].reportPath}` }), createdAtSec: startedSec + 2 },
-      { sessionId: 'devin-too-old', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Report dir: ${reportDir}` }), createdAtSec: startedSec - 120 },
+      { sessionId: 'devin-other-ws', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Spec path: ${devinSpecPath}` }), createdAtSec: startedSec + 2 },
+      { sessionId: 'devin-too-old', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Spec path: ${devinSpecPath}` }), createdAtSec: startedSec - 120 },
       { sessionId: 'devin-coordinator-own', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `Read and execute coordinator brief at ${path.join(reportDir, 'coordinator-spec.md')} (orca_session_id:${coordUuid})` }), createdAtSec: startedSec }
     ],
     promptHistory: [
@@ -565,10 +569,10 @@ test('Scenario 4: Devin native cleanup uses strict multi-factor matching, spares
 
   const res = await cleanupNativeClientSessionForItem(baseRun, structuredClone(baseRun.launched[0]), { now: startedAt + 6_000 })
   assert.equal(res.status, 'deleted')
-  assert.deepEqual([...(res.sessionIds ?? [])].sort(), ['devin-match-report', 'devin-match-task'])
+  assert.deepEqual([...(res.sessionIds ?? [])].sort(), ['devin-match-spec', 'devin-match-task'])
 
   const calls = readLoggedCalls(devinLog).sort()
-  assert.deepEqual(calls, ['rm --force devin-match-report', 'rm --force devin-match-task'])
+  assert.deepEqual(calls, ['rm --force devin-match-spec', 'rm --force devin-match-task'])
 }))
 
 // ── Scenario 5: Codex native archiving calls ONLY `codex archive <uuid>` (NEVER `delete`), respects review-summary.md gate on normal completion, and spares unrelated/coordinator sessions ──

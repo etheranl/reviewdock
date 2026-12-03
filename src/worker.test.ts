@@ -741,7 +741,11 @@ test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_i
   fs.mkdirSync(projDir, { mode: 0o700 })
 
   const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+  const prevDevinDb = process.env.REVIEWDOCK_DEVIN_SESSIONS_DB
+  const prevCodexHome = process.env.CODEX_HOME
   process.env.CR_MODEL_SWITCHER_REPORTS_DIR = tmpReports
+  process.env.REVIEWDOCK_DEVIN_SESSIONS_DB = path.join(tmpDir, 'no-devin.db')
+  process.env.CODEX_HOME = path.join(tmpDir, 'no-codex')
 
   try {
     const runDir = path.join(projDir, 'run-close-1')
@@ -980,6 +984,10 @@ test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_i
   } finally {
     if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
     else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
+    if (prevDevinDb === undefined) delete process.env.REVIEWDOCK_DEVIN_SESSIONS_DB
+    else process.env.REVIEWDOCK_DEVIN_SESSIONS_DB = prevDevinDb
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = prevCodexHome
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })

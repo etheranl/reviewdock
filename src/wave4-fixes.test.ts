@@ -121,6 +121,7 @@ test('R2-M1: external round projected from coordinator-state.json hydrates chang
   const cfg = createDefaultConfig()
   cfg.reviewers = ['codex', 'devin']
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
   cfg.reviewPolicy.maxRounds = 3
 
   const r1 = await new Promise<CrReviewLaunchResult>(resolve =>
@@ -219,6 +220,7 @@ test('R2-M2: fix watchdog avoids false positives on stale idleSince/working prob
   const cfg = createDefaultConfig()
   cfg.reviewers = ['codex', 'devin']
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
   cfg.reviewPolicy.maxRounds = 3
 
   const run = await new Promise<CrReviewLaunchResult>(resolve =>
@@ -350,6 +352,7 @@ test('L-1: single-reviewer direct-fix with zero workspace edits records directFi
   const cfg = createDefaultConfig()
   cfg.reviewers = ['codex']
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
 
   const run = await new Promise<CrReviewLaunchResult>(resolve =>
     runMultiAgentReview({
@@ -658,6 +661,7 @@ test('L-6: mutateRunMeta retries transient .status.lock contention and revertFix
   const cfg = createDefaultConfig()
   cfg.reviewers = ['codex']
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
 
   const run = await new Promise<CrReviewLaunchResult>(resolve =>
     runMultiAgentReview({

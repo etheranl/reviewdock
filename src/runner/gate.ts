@@ -1,12 +1,233 @@
 import type {
+  AgentId,
+  CoordinatorStrategy,
+  CrFixPlan,
   CrGateReason,
   CrGateVerdict,
   CrReviewPolicy,
   CrRunGate,
+  FixerRole,
   ReviewScopeMode
 } from '../protocol'
 import { ROUND_CARRYOVER_WINDOW_MS } from './paths'
 import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
+
+export type ResolveFixPlanInput = {
+  policy:
+    | Pick<CrReviewPolicy, 'autoFixAndReReview' | 'fixWithReviewer'>
+    | (Pick<CrReviewPolicy, 'allowDirectFixAndReReview'> & {
+        autoFixAndReReview?: boolean
+        fixWithReviewer?: boolean
+      })
+  isGitWorkspace: boolean
+  dispatchMode: 'orchestrated' | 'direct'
+  coordinatorStrategy?: CoordinatorStrategy
+  coordinatorAgent?: AgentId
+  reviewers: readonly AgentId[]
+}
+
+/**
+ * Pure dispatch-time resolver that determines and freezes who (if anyone) may edit code.
+ * Guarantees:
+ * - autoFixAndReReview=false -> read-only (`policy-off`)
+ * - non-Git workspace -> read-only (`non-git`, never mutate without patch rollback protection)
+ * - autoFix=true, fixWithReviewer=false -> `origin` ONLY when a reusable user chat/terminal exists;
+ *   otherwise downgrades cleanly to read-only (`no-origin-session`), NEVER silently falling back to reviewer edits.
+ * - autoFix=true, fixWithReviewer=true -> freezes `reviewers[0]` as single dedicated fixer (`reviewer`).
+ */
+export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
+  const autoFixRequested =
+    typeof input.policy.autoFixAndReReview === 'boolean'
+      ? input.policy.autoFixAndReReview
+      : Boolean((input.policy as { allowDirectFixAndReReview?: boolean }).allowDirectFixAndReReview)
+  const fixWithReviewerRequested = Boolean(input.policy.fixWithReviewer)
+
+  if (!autoFixRequested) {
+    return {
+      executor: 'none',
+      reason: 'policy-off',
+      autoFixRequested: false,
+      fixWithReviewerRequested,
+      hasIndependentReReview: false
+    }
+  }
+  if (!input.isGitWorkspace) {
+    return {
+      executor: 'none',
+      reason: 'non-git',
+      autoFixRequested: true,
+      fixWithReviewerRequested,
+      hasIndependentReReview: false
+    }
+  }
+  if (!fixWithReviewerRequested) {
+    const hasReusableOrigin =
+      input.dispatchMode === 'orchestrated' &&
+      (input.coordinatorStrategy === 'focused-chat' || input.coordinatorStrategy === 'focused-terminal')
+    if (hasReusableOrigin) {
+      return {
+        executor: 'origin',
+        ...(input.coordinatorAgent ? { agent: input.coordinatorAgent } : {}),
+        reason: 'ok',
+        autoFixRequested: true,
+        fixWithReviewerRequested: false,
+        hasIndependentReReview: input.reviewers.length > 0
+      }
+    }
+    return {
+      executor: 'none',
+      reason: 'no-origin-session',
+      autoFixRequested: true,
+      fixWithReviewerRequested: false,
+      hasIndependentReReview: false
+    }
+  }
+
+  const fixerAgent = input.reviewers[0]
+  if (!fixerAgent) {
+    return {
+      executor: 'none',
+      reason: 'policy-off',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+  }
+  if (input.dispatchMode === 'direct') {
+    return {
+      executor: 'reviewer',
+      agent: fixerAgent,
+      reason: 'single-reviewer-direct',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+  }
+  return {
+    executor: 'reviewer',
+    agent: fixerAgent,
+    reason: 'ok',
+    autoFixRequested: true,
+    fixWithReviewerRequested: true,
+    hasIndependentReReview: input.reviewers.length > 1
+  }
+}
+
+export function resolveEffectiveFixPlan(
+  run: Pick<
+    Run,
+    | 'fixPlan'
+    | 'allowDirectFixAndReReview'
+    | 'autoFixAndReReview'
+    | 'fixWithReviewer'
+    | 'dispatchMode'
+    | 'coordinator'
+    | 'originReviewers'
+    | 'expected'
+  >
+): CrFixPlan {
+  if (run.fixPlan) return run.fixPlan
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const autoFixRequested =
+    typeof run.autoFixAndReReview === 'boolean'
+      ? run.autoFixAndReReview
+      : Boolean(run.allowDirectFixAndReReview)
+  const fixWithReviewerRequested = Boolean(run.fixWithReviewer)
+  if (!run.allowDirectFixAndReReview) {
+    return {
+      executor: 'none',
+      reason: autoFixRequested && run.coordinator?.strategy === 'launched-session' ? 'no-origin-session' : 'policy-off',
+      autoFixRequested,
+      fixWithReviewerRequested,
+      hasIndependentReReview: false
+    }
+  }
+  if (run.dispatchMode === 'direct') {
+    return {
+      executor: 'reviewer',
+      ...(originLineup[0] ? { agent: originLineup[0] } : {}),
+      reason: 'single-reviewer-direct',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+  }
+  if (run.coordinator?.strategy === 'focused-chat' || run.coordinator?.strategy === 'focused-terminal') {
+    if (fixWithReviewerRequested) {
+      return {
+        executor: 'reviewer',
+        ...(originLineup[0] ? { agent: originLineup[0] } : {}),
+        reason: 'ok',
+        autoFixRequested: true,
+        fixWithReviewerRequested: true,
+        hasIndependentReReview: originLineup.length > 1
+      }
+    }
+    return {
+      executor: 'origin',
+      ...(run.coordinator.agent ? { agent: run.coordinator.agent } : {}),
+      reason: 'ok',
+      autoFixRequested: true,
+      fixWithReviewerRequested: false,
+      hasIndependentReReview: originLineup.length > 0
+    }
+  }
+  const fixer = run.coordinator?.agent || originLineup[0]
+  return {
+    executor: 'reviewer',
+    ...(fixer ? { agent: fixer } : {}),
+    reason: 'ok',
+    autoFixRequested: true,
+    fixWithReviewerRequested: true,
+    hasIndependentReReview: originLineup.filter(a => a !== fixer).length > 0
+  }
+}
+
+/**
+ * L3: Single authoritative re-reviewer calculation shared by spec generation and reconciliation.
+ * - `none`: [] (read-only)
+ * - `origin`: ALL configured reviewers stay read-only and verify regressions (even when origin shares an agent type).
+ * - `reviewer`: All configured reviewers EXCEPT the fixing reviewer(s) (single-reviewer -> [], self-check only).
+ */
+export function resolveReReviewersForFixPlan(
+  run: Pick<
+    Run,
+    | 'fixPlan'
+    | 'allowDirectFixAndReReview'
+    | 'autoFixAndReReview'
+    | 'fixWithReviewer'
+    | 'dispatchMode'
+    | 'coordinator'
+    | 'originReviewers'
+    | 'expected'
+  >,
+  fixedAgentsOverride?: readonly AgentId[]
+): AgentId[] {
+  const plan = resolveEffectiveFixPlan(run)
+  if (plan.executor === 'none') return []
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  if (plan.executor === 'origin') {
+    return [...originLineup]
+  }
+  const fixedSet = new Set<AgentId>(
+    fixedAgentsOverride && fixedAgentsOverride.length > 0
+      ? fixedAgentsOverride
+      : plan.agent
+        ? [plan.agent]
+        : []
+  )
+  const remaining = originLineup.filter(a => !fixedSet.has(a))
+  if (remaining.length > 0) return remaining
+  // Legacy multi-fixer mutual cross-review fallback: when 2+ distinct reviewers produced patches in the same round,
+  // each reviewer can still cross-review the others' edits. Single-reviewer runs always return [] (self-verify only).
+  return fixedSet.size >= 2 && originLineup.length >= 2 ? [...originLineup] : []
+}
+
+export function resolveFixPatchFileName(role: FixerRole | undefined, agent: AgentId): string {
+  if (role === 'origin') return 'fix-origin.patch'
+  if (role === 'reviewer') return `fix-reviewer-${agent}.patch`
+  return `fix-${agent}.patch`
+}
 
 // Upper bound for orchestrated convergence waits that depend on an external actor
 // (the coordinator creating the next-round directory, or a follow-up round producing
@@ -110,7 +331,18 @@ export function evaluateGate(run: Pick<
   if (isFixing) {
     return make('IN_PROGRESS', 'fixing', false, round)
   }
-  if (userStopped && (!reportsComplete || fix?.phase === 'stopped')) {
+  // M3: If the user manually stopped the run and ANY reviewer is incomplete OR ANY report landed at/after
+  // stopRequestedAt, the run MUST conclude as STOPPED (never PASS) while still preserving all parsed findings.
+  const anyReportLandedAtOrAfterStop = Boolean(
+    userStopped &&
+    typeof run.stopRequestedAt === 'number' &&
+    launched.some(item => {
+      if (item.stage !== 'reportReady') return false
+      const reportTs = Math.max(item.reportMtimeMs || 0, item.completedAt || 0)
+      return reportTs >= run.stopRequestedAt!
+    })
+  )
+  if (userStopped && (!reportsComplete || fix?.phase === 'stopped' || anyReportLandedAtOrAfterStop)) {
     return make('STOPPED', 'stopped', false, round)
   }
   if (!reportsComplete || failedCount > 0 || launched.length === 0) {
@@ -193,6 +425,7 @@ export function needsMoreCycles(run: Pick<
   | 'round'
   | 'maxRounds'
   | 'allowDirectFixAndReReview'
+  | 'fixPlan'
   | 'allowPassAtMaxRoundsWithoutMediumOrHigh'
   | 'dispatchSettled'
   | 'stopRequestedAt'
@@ -202,7 +435,8 @@ export function needsMoreCycles(run: Pick<
   | 'fixHandoff'
   | 'launched'
 >): boolean {
-  if (!run.allowDirectFixAndReReview) return false
+  const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
+  if (!fixEnabled) return false
   if (run.stopRequestedAt || run.stalledAt) return false
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3

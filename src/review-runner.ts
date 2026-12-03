@@ -17,6 +17,7 @@ export {
   escapeWindowsCmdArg,
   execCli,
   resolveOrcaCliBin,
+  resolveStopConvergenceTimeoutMs,
   sameLocalWorkspacePath,
   validateProjectReviewPath
 } from './runner/paths'
@@ -51,7 +52,11 @@ export {
   evaluateGate,
   isRunActive,
   needsMoreCycles,
+  resolveEffectiveFixPlan,
+  resolveFixPatchFileName,
+  resolveFixPlan,
   resolveNextRound,
+  resolveReReviewersForFixPlan,
   roundGate
 } from './runner/gate'
 
@@ -104,6 +109,7 @@ export {
 } from './runner/finalize'
 
 export {
+  MAX_NATIVE_CLEAN_ATTEMPTS,
   cleanupNativeClientSessionForItem,
   extractOrcaSessionUuid,
   hasPersistedReviewSummary,
@@ -114,6 +120,7 @@ export {
 } from './runner/native-session-cleanup'
 
 export {
+  detectFocusedConversationForWorkspace,
   hasActiveReviewForAgent,
   runMultiAgentReview,
   selectWorkspace,

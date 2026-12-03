@@ -15,6 +15,7 @@ const MAX_CODEX_ROLLOUT_BYTES = 1024 * 1024
 const MAX_CODEX_DAY_SPAN = 14
 const NATIVE_CLI_TIMEOUT_MS = 15_000
 const NATIVE_CLI_MAX_BUFFER = 4 * 1024 * 1024
+export const MAX_NATIVE_CLEAN_ATTEMPTS = 2
 
 export type NativeSessionCleanupOutcome = {
   status: NativeSessionCleanStatus
@@ -194,6 +195,7 @@ export function isItemEligibleForNativeSessionCleanup(
   if (run.autoCloseCompletedSessions === false) return false
   if (item.agent !== 'devin' && item.agent !== 'codex') return false
   if (item.nativeSessionCleanedAt !== undefined) return false
+  if ((item.nativeSessionCleanAttempts ?? 0) >= MAX_NATIVE_CLEAN_ATTEMPTS) return false
   if (isPrimaryResultSession(run, item)) return false
   if (isSameAsCoordinatorHandle(run, item)) return false
 
@@ -289,7 +291,7 @@ function escapeRegExp(literal: string): string {
 }
 
 function matchesWorkerFingerprints(haystack: string, fp: StrongFingerprints): boolean {
-  if (!haystack || fp.all.length === 0) return false
+  if (!haystack || fp.workerExclusive.length === 0) return false
 
   // Rule 1: Unconditional coordinator spec path exclusion — never allow workerExclusive
   // tokens echoed in coordinator tool outputs to override coordinator protection.
@@ -311,8 +313,10 @@ function matchesWorkerFingerprints(haystack: string, fp: StrongFingerprints): bo
     }
   }
 
-  // Rule 3: Match against any strong worker/run fingerprint.
-  return fp.all.some(tok => textContainsToken(haystack, tok))
+  // Rule 3 (M1): Require an explicit worker-exclusive fingerprint (`spec-<agent>.md`, `item.taskId`,
+  // or a non-coordinator worker session UUID). Never match solely on run-level `reportDir` or
+  // `item.reportPath`, so a user chat referencing a review report path is never deleted or archived.
+  return fp.workerExclusive.some(tok => textContainsToken(haystack, tok))
 }
 
 function defaultInvoke(env: NodeJS.ProcessEnv): Execute {
@@ -326,21 +330,27 @@ function defaultInvoke(env: NodeJS.ProcessEnv): Execute {
     })
 }
 
+type SqliteQueryResult =
+  | { ok: true; rows: Array<Record<string, unknown>> }
+  | { ok: false; transientLock: boolean; error: string }
+
 async function querySqliteReadOnlyJson(
   sqlite3Bin: string,
   dbPath: string,
   sql: string,
   cwd: string,
   invoke: Execute
-): Promise<Array<Record<string, unknown>> | null> {
+): Promise<SqliteQueryResult> {
   try {
     const { stdout } = await invoke(sqlite3Bin, ['-readonly', '-json', dbPath, sql], cwd)
     const trimmed = stdout.trim()
-    if (!trimmed) return []
+    if (!trimmed) return { ok: true, rows: [] }
     const parsed = JSON.parse(trimmed) as unknown
-    return Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : []
-  } catch {
-    return null
+    return { ok: true, rows: Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : [] }
+  } catch (err) {
+    const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim()
+    const transientLock = /database\s+is\s+locked|sqlite_busy|busy|temporarily\s+unavailable/i.test(msg)
+    return { ok: false, transientLock, error: msg.slice(0, 300) }
   }
 }
 
@@ -374,18 +384,23 @@ async function cleanupDevinNativeSessions(
     : now
   const minCreatedAtSec = Math.max(0, Math.floor(startedAtMs / 1000) - 10)
 
-  const sessionRows = await querySqliteReadOnlyJson(
+  const sessionQuery = await querySqliteReadOnlyJson(
     sqlite3Bin,
     dbPath,
     `SELECT id, working_directory, created_at FROM sessions WHERE created_at >= ${minCreatedAtSec} ORDER BY created_at DESC LIMIT 200;`,
     run.workspacePath,
     invoke
   )
-  if (sessionRows === null) {
+  if (!sessionQuery.ok) {
+    if (sessionQuery.transientLock) {
+      return { status: 'failed', cleanedAt: now, error: sessionQuery.error || 'SQLite database is locked' }
+    }
     return { status: 'skipped', cleanedAt: now }
   }
+  const sessionRows = sessionQuery.rows
 
   const matchedIds: string[] = []
+  let hadTransientReadError: string | undefined
   for (const row of sessionRows) {
     const rawId = typeof row.id === 'string' ? row.id.trim() : ''
     const rawDir = typeof row.working_directory === 'string' ? row.working_directory.trim() : ''
@@ -395,29 +410,33 @@ async function cleanupDevinNativeSessions(
     if (!sameLocalWorkspacePath(rawDir, run.workspacePath)) continue
 
     const parts: string[] = []
-    const msgRows = await querySqliteReadOnlyJson(
+    const msgQuery = await querySqliteReadOnlyJson(
       sqlite3Bin,
       dbPath,
       `SELECT substr(chat_message, 1, 65536) AS content FROM message_nodes WHERE session_id = '${rawId}' ORDER BY row_id ASC LIMIT 30;`,
       run.workspacePath,
       invoke
     )
-    if (msgRows) {
-      for (const m of msgRows) {
+    if (msgQuery.ok) {
+      for (const m of msgQuery.rows) {
         if (typeof m.content === 'string' && m.content) parts.push(m.content)
       }
+    } else if (msgQuery.transientLock) {
+      hadTransientReadError = hadTransientReadError || msgQuery.error
     }
-    const promptRows = await querySqliteReadOnlyJson(
+    const promptQuery = await querySqliteReadOnlyJson(
       sqlite3Bin,
       dbPath,
       `SELECT substr(content, 1, 65536) AS content FROM prompt_history WHERE session_id = '${rawId}' ORDER BY id ASC LIMIT 30;`,
       run.workspacePath,
       invoke
     )
-    if (promptRows) {
-      for (const p of promptRows) {
+    if (promptQuery.ok) {
+      for (const p of promptQuery.rows) {
         if (typeof p.content === 'string' && p.content) parts.push(p.content)
       }
+    } else if (promptQuery.transientLock) {
+      hadTransientReadError = hadTransientReadError || promptQuery.error
     }
 
     const haystack = parts.join('\n')
@@ -427,6 +446,9 @@ async function cleanupDevinNativeSessions(
   }
 
   if (matchedIds.length === 0) {
+    if (hadTransientReadError) {
+      return { status: 'failed', cleanedAt: now, error: hadTransientReadError }
+    }
     return { status: 'notFound', cleanedAt: now }
   }
 
@@ -668,7 +690,7 @@ export async function cleanupNativeClientSessionForItem(
   }
 
   const fp = collectStrongFingerprints(run, item)
-  if (fp.all.length === 0) {
+  if (fp.workerExclusive.length === 0) {
     return { status: 'skipped', cleanedAt: now }
   }
 

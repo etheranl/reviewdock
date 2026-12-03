@@ -11,7 +11,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings } from '../review-i18n'
-import { evaluateGate } from './gate'
+import { evaluateGate, resolveEffectiveFixPlan } from './gate'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -22,7 +22,6 @@ import {
   resolveRegularFileInsideDir
 } from './paths'
 import { recomputeRunDedupedFindings } from './report-parse'
-import { isSingleAuthorCoordinatorFix } from './spec'
 import type { Run } from './types'
 
 const HISTORY_MAX_ENTRIES = 50
@@ -166,16 +165,14 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
   const str = reviewDocStrings(uiLocale)
   const stats = computeRunSummaryVerdict(run)
   const sessions = countClosedSessions(run)
-  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const plan = resolveEffectiveFixPlan(run)
   const modeLabel = run.fixedBy
     ? str.modes.crossReview
-    : run.allowDirectFixAndReReview
-      ? isSingleAuthorCoordinatorFix(run)
-        ? str.modes.singleAuthorFix
-        : (originLineup.length > 1
-          ? str.modes.multiFix
-          : str.modes.singleDirectFix)
-      : str.modes.readOnly
+    : plan.executor === 'origin'
+      ? str.modes.singleAuthorFix
+      : plan.executor === 'reviewer'
+        ? (plan.hasIndependentReReview ? str.modes.multiFix : str.modes.singleDirectFix)
+        : str.modes.readOnly
 
   const headerJson = JSON.stringify({
     runId: run.runId,

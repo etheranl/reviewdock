@@ -39,6 +39,8 @@ export const DEFAULT_DISPATCH_MAX_AGE_MS = 15 * 60 * 1000
 // L9: Lifetime and inactivity bounds for managed active runs before downgrading to stalled.
 export const DEFAULT_MANAGED_RUN_MAX_AGE_MS = 2 * 60 * 60 * 1000
 export const DEFAULT_MANAGED_RUN_IDLE_STALL_MS = 45 * 60 * 1000
+// M2: Bounded convergence timeout after user-initiated stop before forcing non-terminal items to cancelled.
+export const DEFAULT_STOP_CONVERGENCE_TIMEOUT_MS = 120_000
 export const MAX_REPORT_PARSE_BYTES = 256 * 1024
 export const ROUND_CARRYOVER_WINDOW_MS = 24 * 60 * 60 * 1000
 export const MAX_READER_BYTES = 180 * 1024
@@ -95,6 +97,10 @@ export function resolveLiveWorkingWindowMs(): number {
 
 export function resolveGitScopeTimeoutMs(): number {
   return resolvePositiveIntEnv('CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS', GIT_SCOPE_TIMEOUT_MS, 50)
+}
+
+export function resolveStopConvergenceTimeoutMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_STOP_CONVERGENCE_TIMEOUT_MS', DEFAULT_STOP_CONVERGENCE_TIMEOUT_MS, 0)
 }
 
 export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
@@ -613,7 +619,8 @@ export function writeExternalRunSidecar(run: Run): void {
       item.sessionCloseDeferredAt ||
       item.sessionCloseAttempts ||
       item.nativeSessionCleanStatus ||
-      item.nativeSessionCleanedAt !== undefined
+      item.nativeSessionCleanedAt !== undefined ||
+      item.nativeSessionCleanAttempts !== undefined
     ) {
       itemClosures[item.agent] = {
         ...(item.sessionClosedAt !== undefined ? { sessionClosedAt: item.sessionClosedAt } : {}),
@@ -624,6 +631,7 @@ export function writeExternalRunSidecar(run: Run): void {
         ...(item.sessionCloseAttempts !== undefined ? { sessionCloseAttempts: item.sessionCloseAttempts } : {}),
         ...(item.nativeSessionCleanStatus ? { nativeSessionCleanStatus: item.nativeSessionCleanStatus } : {}),
         ...(item.nativeSessionCleanedAt !== undefined ? { nativeSessionCleanedAt: item.nativeSessionCleanedAt } : {}),
+        ...(item.nativeSessionCleanAttempts !== undefined ? { nativeSessionCleanAttempts: item.nativeSessionCleanAttempts } : {}),
         ...(Array.isArray(item.nativeSessionIds) && item.nativeSessionIds.length > 0 ? { nativeSessionIds: [...item.nativeSessionIds] } : {}),
         ...(item.nativeSessionCleanError ? { nativeSessionCleanError: item.nativeSessionCleanError } : {})
       }

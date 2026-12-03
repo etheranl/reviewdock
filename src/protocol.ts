@@ -47,15 +47,34 @@ export type DevinModelChoice = {
   fast?: boolean
 }
 
+export type AgentModelSelection = AgentModelChoice | DevinModelChoice
+
+export type CrAgentSelections = {
+  devin: DevinModelChoice
+} & Record<StandardAgentId, AgentModelChoice>
+
+export type PresetName = 'fast' | 'balanced' | 'deep' | (string & {})
+
 export type CrPresetEntry = {
   label: string
   description: string
-  agents: {
-    devin: DevinModelChoice
-  } & Record<StandardAgentId, AgentModelChoice>
+  agents: CrAgentSelections
 }
 
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
+
+export type FixExecutorKind = 'none' | 'origin' | 'reviewer'
+export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'ok'
+export type FixerRole = 'origin' | 'reviewer'
+
+export type CrFixPlan = {
+  executor: FixExecutorKind
+  agent?: AgentId
+  reason: FixPlanReason
+  autoFixRequested: boolean
+  fixWithReviewerRequested: boolean
+  hasIndependentReReview: boolean
+}
 
 export type CrScopePreview = {
   scopeToken?: string
@@ -69,6 +88,7 @@ export type CrScopePreview = {
   uncommittedCount: number
   commitCount?: number
   summary: string
+  fixPlanPreview?: CrFixPlan
 }
 
 export type CrReviewPolicy = {
@@ -76,12 +96,42 @@ export type CrReviewPolicy = {
   maxRounds: number
   /** When round count reaches maxRounds and no Medium/High bugs remain, do not block; only report remaining low/nit items */
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
-  /** Allow reviewer(s) to fix confirmed issues (single-agent direct fix, or multi-agent sequential fixer + automatic peer cross-review). Default false (read-only). */
+  /** Option 1: Enable automatic fix & re-review loop (new install default true). */
+  autoFixAndReReview: boolean
+  /** Option 2: Delegate fixes to a frozen reviewer instead of the original conversation (default false; inactive when autoFixAndReReview is false). */
+  fixWithReviewer: boolean
+  /** Compatibility mirror always synced with autoFixAndReReview for legacy /cr and external readers. */
   allowDirectFixAndReReview: boolean
   /** Close opened review/fix tabs automatically once reports & concise summary docs are saved (default true). */
   autoCloseCompletedSessions: boolean
   /** Review scope strategy: smart auto (default), uncommitted working tree, branch vs baseline, latest commit, or full repository source. */
   reviewScope?: ReviewScopeMode
+}
+
+export type CrWorkspaceProfileSource = 'workspace' | 'repo-inherited' | 'global'
+
+export type CrWorkspaceProfile = {
+  workspaceKey: string
+  repoKey?: string
+  displayName?: string
+  updatedAt: number
+  lastUsedAt: number
+  defaultAgent: AgentId
+  reviewers: AgentId[]
+  activePreset: PresetName | 'custom'
+  agents: CrAgentSelections
+  reviewPolicy: CrReviewPolicy
+  focus?: string
+  inheritGlobal?: boolean
+}
+
+export type CrWorkspaceProfileMeta = {
+  workspaceKey: string | null
+  repoKey?: string | null
+  displayName?: string
+  source: CrWorkspaceProfileSource
+  hasOverride: boolean
+  focus: string
 }
 
 export type CrConfig = {
@@ -96,10 +146,10 @@ export type CrConfig = {
   activePreset: string
   devinLaunchHook: boolean
   reviewPolicy: CrReviewPolicy
-  agents: {
-    devin: DevinModelChoice
-  } & Record<StandardAgentId, AgentModelChoice>
+  agents: CrAgentSelections
   presets: Record<string, CrPresetEntry>
+  /** Per-project / per-worktree independent configuration overrides stored centrally in ~/.orca/cr-models.json */
+  workspaceProfiles?: Record<string, CrWorkspaceProfile>
 }
 
 export type ReviewerSelection = {
@@ -214,6 +264,7 @@ export type CrReviewAgentLaunchResult = {
   sessionCloseAttempts?: number
   nativeSessionCleanStatus?: NativeSessionCleanStatus
   nativeSessionCleanedAt?: number
+  nativeSessionCleanAttempts?: number
   nativeSessionIds?: string[]
   nativeSessionCleanError?: string
 }
@@ -265,6 +316,7 @@ export type CrRunGate = {
 
 export type CrFixStep = {
   agent: AgentId
+  role?: FixerRole
   phase: FixStepPhase
   reportPath: string
   startedAt?: number
@@ -296,6 +348,7 @@ export type CrFixStep = {
 export type CrFixHistoryEntry = {
   round: number
   agent: AgentId
+  role?: FixerRole
   runId: string
   clientRequestId?: string
   reportDir: string
@@ -314,7 +367,8 @@ export type CrFixHistoryEntry = {
 
 export type CrFixHandoffState = {
   mode: 'singleDirectFix' | 'multiAgentCrossReview'
-  owner?: 'originalSession' | 'reviewers'
+  owner?: 'originalSession'
+  fixerRole?: FixerRole
   fixer: AgentId
   queue?: CrFixStep[]
   reReviewers: AgentId[]
@@ -382,7 +436,10 @@ export type CrReviewLaunchResult = {
   scopeToken?: string
   maxRounds: number
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
+  autoFixAndReReview?: boolean
+  fixWithReviewer?: boolean
   allowDirectFixAndReReview?: boolean
+  fixPlan?: CrFixPlan
   autoCloseCompletedSessions?: boolean
   dispatchMode?: 'orchestrated' | 'direct'
   coordinator?: CrCoordinatorInfo
@@ -514,6 +571,7 @@ export type CrStateSnapshot = {
   revision: number
   uiLocale: SupportedUiLocale
   launchCapabilities: Record<AgentId, LaunchCapability>
+  workspaceProfile?: CrWorkspaceProfileMeta
 }
 
 declare module 'orca' {
@@ -525,6 +583,7 @@ declare module 'orca' {
     'cr.toggleReviewer': { input: { expectedRevision?: number; agent: AgentId }; output: CrStateSnapshot }
     'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
     'cr.getScopePreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrScopePreview }
+    'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrFixPlan }
     'cr.stopReview': { input: { clientRequestId?: string } | undefined; output: CrStopReviewResult }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
@@ -567,6 +626,8 @@ declare module 'orca' {
         expectedRevision?: number
         maxRounds?: number
         allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+        autoFixAndReReview?: boolean
+        fixWithReviewer?: boolean
         allowDirectFixAndReReview?: boolean
         autoCloseCompletedSessions?: boolean
         reviewScope?: ReviewScopeMode
@@ -579,6 +640,27 @@ declare module 'orca' {
         reviewScope?: ReviewScopeMode
         scope?: ReviewScopeMode
       }
+      output: CrStateSnapshot
+    }
+    'cr.setWorkspaceFocus': {
+      input: {
+        expectedRevision?: number
+        focus: string
+      }
+      output: CrStateSnapshot
+    }
+    'cr.saveWorkspaceAsGlobalDefault': {
+      input: {
+        expectedRevision?: number
+      } | undefined
+      output: CrStateSnapshot
+    }
+    'cr.resetWorkspaceProfile': {
+      input: {
+        expectedRevision?: number
+        scope?: 'global' | 'inherit'
+        toGlobal?: boolean
+      } | undefined
       output: CrStateSnapshot
     }
     'cr.openFindingFile': {

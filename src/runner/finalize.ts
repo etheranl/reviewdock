@@ -6,7 +6,9 @@ import { tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
   CrFixHandoffState,
+  CrFixStep,
   CrStopReviewResult,
+  FixerRole,
   LiveAgentState,
   NativeSessionCleanStatus,
   SessionCloseStatus,
@@ -14,13 +16,15 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
-import { itemNeedsSelfFix, summarize } from './gate'
+import { resolveEffectiveFixPlan, summarize } from './gate'
 import {
   cleanupNativeClientSessionForItem,
   extractOrcaSessionUuid,
   isItemEligibleForNativeSessionCleanup,
+  MAX_NATIVE_CLEAN_ATTEMPTS,
   type NativeSessionCleanupOutcome
 } from './native-session-cleanup'
+import { captureIncrementalFixPatch } from './patch'
 import {
   assertReportDirInsideRoot,
   execute,
@@ -39,8 +43,7 @@ import {
   refreshDispatchEvidenceFromDisk,
   resolveOrchestrationTarget
 } from './reconcile'
-import { mutateRunMeta } from './run-store'
-import { isSingleAuthorCoordinatorFix } from './spec'
+import { collectCycleFixHistory, mutateRunMeta } from './run-store'
 import {
   countClosedSessions,
   isPrimaryResultSession,
@@ -286,13 +289,27 @@ function applyNativeCleanOutcomeToEntry(
   entry: {
     nativeSessionCleanStatus?: NativeSessionCleanStatus
     nativeSessionCleanedAt?: number
+    nativeSessionCleanAttempts?: number
     nativeSessionIds?: string[]
     nativeSessionCleanError?: string
   },
   outcome: NativeSessionCleanupOutcome
 ): void {
+  // L7: Seal `nativeSessionCleanedAt` only on terminal outcomes (`deleted`, `archived`, `skipped`)
+  // or once `MAX_NATIVE_CLEAN_ATTEMPTS` is reached, allowing bounded retries for transient `failed` / `notFound`.
+  const nextAttempts = (entry.nativeSessionCleanAttempts ?? 0) + 1
+  entry.nativeSessionCleanAttempts = nextAttempts
   entry.nativeSessionCleanStatus = outcome.status
-  entry.nativeSessionCleanedAt = outcome.cleanedAt
+  const isTerminal =
+    outcome.status === 'deleted' ||
+    outcome.status === 'archived' ||
+    outcome.status === 'skipped' ||
+    nextAttempts >= MAX_NATIVE_CLEAN_ATTEMPTS
+  if (isTerminal) {
+    entry.nativeSessionCleanedAt = outcome.cleanedAt
+  } else {
+    delete entry.nativeSessionCleanedAt
+  }
   if (Array.isArray(outcome.sessionIds) && outcome.sessionIds.length > 0) {
     entry.nativeSessionIds = [...outcome.sessionIds]
   }
@@ -503,7 +520,7 @@ export async function stopActiveReview(options: {
   )
   if (hadActiveFix && targetRun.fixHandoff) {
     const fix = targetRun.fixHandoff
-    const activeFixSteps: Array<{ agent: AgentId; reportPath: string; dispatchId?: string; launchRef?: string }> =
+    const activeFixSteps: Array<{ agent: AgentId; role?: FixerRole; reportPath: string; dispatchId?: string; launchRef?: string }> =
       Array.isArray(fix.queue) && fix.queue.length > 0
         ? (() => {
             const fixingSteps = fix.queue.filter(s => s.phase === 'fixing')
@@ -511,10 +528,21 @@ export async function stopActiveReview(options: {
             const firstQueued = fix.queue.find(s => s.phase === 'queued')
             return firstQueued ? [firstQueued] : []
           })()
-        : [{ agent: fix.fixer, reportPath: fix.reportPath, dispatchId: fix.dispatchId, launchRef: fix.launchRef }]
+        : [{ agent: fix.fixer, role: fix.fixerRole, reportPath: fix.reportPath, dispatchId: fix.dispatchId, launchRef: fix.launchRef }]
 
     for (const step of activeFixSteps) {
-      const launchedMatch = targetRun.launched.find(x => x.agent === step.agent)
+      // L4: When the fix step belongs to the original conversation (`role === 'origin'`), NEVER look up
+      // `targetRun.launched.find(agent)` — doing so collides with same-agent reviewer workers (e.g. codex chat + codex reviewer).
+      const isOriginFixStep =
+        step.role === 'origin' ||
+        (!step.role && (fix.fixerRole === 'origin' || fix.owner === 'originalSession' || targetRun.fixPlan?.executor === 'origin'))
+      if (isOriginFixStep) {
+        if (resolvedCoordinatorTarget) {
+          deferredFixersToCoordinator.push(step.agent)
+          continue
+        }
+      }
+      const launchedMatch = isOriginFixStep ? undefined : targetRun.launched.find(x => x.agent === step.agent)
       const effDispatchId =
         step.dispatchId ||
         (fix.fixer === step.agent ? fix.dispatchId : undefined) ||
@@ -716,8 +744,9 @@ export async function stopActiveReview(options: {
     }
     if (!coordDelivered && (!sharedChat || agentSendUnsupported)) {
       try {
+        // L5: Include `--interrupt` when stopping a focused-terminal coordinator so an active CLI turn halts promptly.
         const coordArgs = resolvedCoordinatorTarget.isTerminal
-          ? ['terminal', 'send', '--environment', 'local', '--terminal', resolvedCoordinatorTarget.target, '--text', coordStopMsg, '--enter', '--json']
+          ? ['terminal', 'send', '--environment', 'local', '--terminal', resolvedCoordinatorTarget.target, '--text', coordStopMsg, '--enter', '--interrupt', '--json']
           : [
               'orchestration', 'send',
               '--environment', 'local',
@@ -767,6 +796,68 @@ export async function stopActiveReview(options: {
       for (const agent of unreached) {
         if (!aborted.includes(agent) && !notified.includes(agent) && !failed.some(f => f.agent === agent)) {
           failed.push({ agent, reason: coordReason || 'Failed to deliver stop directive to coordinator' })
+        }
+      }
+    }
+  }
+
+  // L5: When stopping mid-fix in a Git workspace with a baseline snapshot, capture a final partial patch
+  // so the user can cleanly one-click Undo edits already written before the interruption.
+  const stoppedFixPatchCaptures = new Map<
+    AgentId,
+    {
+      role?: FixerRole
+      patchPath: string
+      patchLines?: number
+      patchFiles?: string[]
+      changedFiles?: string[]
+      filesChanged?: number
+    }
+  >()
+  if (hadActiveFix && targetRun.fixHandoff) {
+    const hasBaselineSnapshot =
+      Boolean(fs.lstatSync(path.join(reportDir, '.fix-tree-cursor.txt'), { throwIfNoEntry: false })?.isFile()) ||
+      Boolean(fs.lstatSync(path.join(reportDir, '.fix-tree-start.txt'), { throwIfNoEntry: false })?.isFile())
+    if (hasBaselineSnapshot) {
+      const fix = targetRun.fixHandoff
+      const fallbackRole: FixerRole | undefined =
+        fix.fixerRole ??
+        (targetRun.fixPlan?.executor === 'origin' || targetRun.fixPlan?.executor === 'reviewer'
+          ? targetRun.fixPlan.executor
+          : fix.owner === 'originalSession'
+            ? 'origin'
+            : undefined)
+      const stepCandidate: CrFixStep | undefined =
+        fix.queue?.find(s => s.phase === 'fixing' && !s.patchPath) ??
+        fix.queue?.find(s => !s.patchPath) ??
+        (fix.fixer
+          ? {
+              agent: fix.fixer,
+              ...(fallbackRole ? { role: fallbackRole } : {}),
+              phase: 'stopped',
+              reportPath: fix.reportPath
+            }
+          : undefined)
+      if (stepCandidate && !stepCandidate.patchPath) {
+        const scratchStep: CrFixStep = structuredClone(stepCandidate)
+        if (!scratchStep.role && fallbackRole) scratchStep.role = fallbackRole
+        captureIncrementalFixPatch(targetRun, scratchStep, reportDir)
+        if (scratchStep.patchPath) {
+          const changedFiles =
+            Array.isArray(scratchStep.changedFiles) && scratchStep.changedFiles.length > 0
+              ? scratchStep.changedFiles
+              : Array.isArray(scratchStep.patchFiles) && scratchStep.patchFiles.length > 0
+                ? [...scratchStep.patchFiles]
+                : undefined
+          const filesChanged = scratchStep.filesChanged ?? changedFiles?.length
+          stoppedFixPatchCaptures.set(scratchStep.agent, {
+            ...(scratchStep.role ? { role: scratchStep.role } : {}),
+            patchPath: scratchStep.patchPath,
+            ...(scratchStep.patchLines !== undefined ? { patchLines: scratchStep.patchLines } : {}),
+            ...(scratchStep.patchFiles ? { patchFiles: [...scratchStep.patchFiles] } : {}),
+            ...(changedFiles ? { changedFiles } : {}),
+            ...(filesChanged !== undefined ? { filesChanged } : {})
+          })
         }
       }
     }
@@ -855,11 +946,12 @@ export async function stopActiveReview(options: {
     }
   }
 
-  // 5. Persist refreshed dispatch metadata, worker-release outcomes, and native cleanup results.
+  // 5. Persist refreshed dispatch metadata, worker-release outcomes, mid-fix partial patches, and native cleanup results.
   const hasStopMetadataToPersist =
     hydratedNewDispatchMeta ||
     itemReleaseOutcomes.size > 0 ||
     fixStepReleaseOutcomes.size > 0 ||
+    stoppedFixPatchCaptures.size > 0 ||
     nativeCleanOutcomes.size > 0
 
   const mergeStopOutcomes = (target: Run): void => {
@@ -887,6 +979,34 @@ export async function stopActiveReview(options: {
           if (applyCloseOutcomeToEntry(dstStep, outcome, requestedAt)) closedAnything = true
         }
       }
+    }
+    if (stoppedFixPatchCaptures.size > 0 && target.fixHandoff) {
+      const queue = target.fixHandoff.queue ?? (target.fixHandoff.queue = [{
+        agent: target.fixHandoff.fixer,
+        ...(target.fixHandoff.fixerRole ? { role: target.fixHandoff.fixerRole } : {}),
+        phase: target.fixHandoff.phase === 'stopped' ? 'stopped' : 'fixing',
+        reportPath: target.fixHandoff.reportPath,
+        startedAt: target.fixHandoff.startedAt,
+        ...(target.fixHandoff.completedAt !== undefined ? { completedAt: target.fixHandoff.completedAt } : {})
+      }])
+      for (const [agent, captured] of stoppedFixPatchCaptures.entries()) {
+        const dstStep = queue.find(s => s.agent === agent) ?? queue[0]
+        if (dstStep && !dstStep.patchPath) {
+          if (captured.role && !dstStep.role) dstStep.role = captured.role
+          dstStep.patchPath = captured.patchPath
+          if (captured.patchLines !== undefined) dstStep.patchLines = captured.patchLines
+          if (captured.patchFiles) dstStep.patchFiles = [...captured.patchFiles]
+          if (captured.changedFiles && (!dstStep.changedFiles || dstStep.changedFiles.length === 0)) {
+            dstStep.changedFiles = [...captured.changedFiles]
+          }
+          if (captured.filesChanged !== undefined && dstStep.filesChanged === undefined) {
+            dstStep.filesChanged = captured.filesChanged
+            target.fixHandoff.filesChanged = target.fixHandoff.filesChanged ?? captured.filesChanged
+          }
+        }
+      }
+      const refreshedHistory = collectCycleFixHistory(target)
+      if (refreshedHistory.length > 0) target.fixHistory = refreshedHistory
     }
     for (const [agent, outcome] of nativeCleanOutcomes.entries()) {
       const dstItem = target.launched.find(x => x.agent === agent)
@@ -1091,29 +1211,16 @@ function auditRoundSettledForFinalization(run: Run): boolean {
 function isReviewerPendingOrRunningSelfFix(run: Run, agent: AgentId): boolean {
   if (run.stopRequestedAt) return false
   if (run.convergenceHalted) return false
-  // Under Single-Author coordinator fix mode, background reviewer workers are strictly read-only
+  const plan = resolveEffectiveFixPlan(run)
+  // Under read-only or origin-author mode, background reviewer workers are strictly read-only
   // across ALL rounds and never execute self-fix, even when the coordinator uses the same agent type.
-  if (run.fixHandoff?.owner === 'originalSession' || isSingleAuthorCoordinatorFix(run)) return false
+  if (plan.executor !== 'reviewer') return false
+  if (run.fixHandoff?.fixerRole === 'origin' || run.fixHandoff?.owner === 'originalSession') return false
   if (Array.isArray(run.fixHandoff?.queue)) {
-    const step = run.fixHandoff.queue.find(s => s.agent === agent)
+    const step = run.fixHandoff.queue.find(s => s.agent === agent && s.role !== 'origin')
     if (step && (step.phase === 'queued' || step.phase === 'fixing')) return true
   } else if (run.fixHandoff?.phase === 'fixing' && run.fixHandoff.fixer === agent) {
     return true
-  }
-  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
-  if (
-    run.dispatchMode === 'orchestrated' &&
-    run.allowDirectFixAndReReview &&
-    !run.fixHandoff &&
-    !isSingleAuthorCoordinatorFix(run) &&
-    originLineup.length >= 2 &&
-    run.round < run.maxRounds
-  ) {
-    const item = run.launched.find(x => x.agent === agent)
-    if (item && itemNeedsSelfFix(item, run)) {
-      const fixDoneStat = fs.lstatSync(path.join(run.reportDir, `fix-summary-${agent}.md`), { throwIfNoEntry: false })
-      if (!(fixDoneStat?.isFile() && fixDoneStat.size > 0)) return true
-    }
   }
   return false
 }
@@ -1126,7 +1233,8 @@ export function markManagedAncestorStopped(
 ): Run | null {
   if (!pointerRun || pointerRun.stopRequestedAt) return pointerRun
   if (path.dirname(pointerRun.reportDir) !== path.dirname(externalRun.reportDir)) return pointerRun
-  if (pointerRun.dispatchMode !== 'orchestrated' || !pointerRun.allowDirectFixAndReReview || !pointerRun.fixHandoff) {
+  const fixEnabled = pointerRun.fixPlan ? pointerRun.fixPlan.executor !== 'none' : Boolean(pointerRun.allowDirectFixAndReReview)
+  if (pointerRun.dispatchMode !== 'orchestrated' || !fixEnabled || !pointerRun.fixHandoff) {
     return pointerRun
   }
   const dir = assertReportDirInsideRoot(pointerRun.reportDir)
@@ -1340,10 +1448,12 @@ export async function finalizeRunLifecycle(options: {
     const nativeCleanOutcomes = new Map<AgentId, NativeSessionCleanupOutcome>()
     let haltNotifyOutcome: { notifiedAt?: number; notifyError?: string } | undefined
 
-    const forceImmediateStop = Boolean(fresh.stopRequestedAt)
+    // L8: Only user-initiated stop bypasses the 45s settle grace window and active-report streaming guard.
+    // Convergence halts must never force-stop a reviewer while its report is still streaming.
+    const forceImmediateStop = Boolean(fresh.stopRequestedAt && fresh.stopReason !== 'convergence_halted')
     const inCooldown = (entry: { sessionCloseLastAttemptAt?: number }) => {
       if (!entry.sessionCloseLastAttemptAt || retryBackoffMs <= 0) return false
-      if (fresh.stopRequestedAt && entry.sessionCloseLastAttemptAt < fresh.stopRequestedAt) return false
+      if (forceImmediateStop && fresh.stopRequestedAt && entry.sessionCloseLastAttemptAt < fresh.stopRequestedAt) return false
       return now - entry.sessionCloseLastAttemptAt < retryBackoffMs
     }
 
@@ -1375,7 +1485,13 @@ export async function finalizeRunLifecycle(options: {
           isClosableSessionEntry(item) &&
           !inCooldown(item)
         )
-        const shouldCleanNative = isItemEligibleForNativeSessionCleanup(fresh, item, { pendingSelfFix })
+        // L6: Never run native session cleanup while a previous `worker-release` is still pending cooldown;
+        // wait until the release settles into a terminal `sessionCloseStatus`.
+        const releaseAwaitingSettlement = Boolean(
+          item.sessionCloseDeferredAt !== undefined && !item.sessionCloseStatus
+        )
+        const eligibleNative = isItemEligibleForNativeSessionCleanup(fresh, item, { pendingSelfFix })
+        const shouldCleanNative = eligibleNative && (!releaseAwaitingSettlement || shouldCloseSession)
         if (shouldCloseSession || shouldCleanNative) {
           const itemCopy = structuredClone(item)
           tasks.push(
@@ -1389,7 +1505,8 @@ export async function finalizeRunLifecycle(options: {
                 })
                 itemCloseOutcomes.set(item.agent, closeRes)
               }
-              if (shouldCleanNative && closeRes?.status !== 'pending') {
+              const releaseSettledNow = !releaseAwaitingSettlement || (closeRes !== undefined && closeRes.status !== 'pending')
+              if (shouldCleanNative && releaseSettledNow && closeRes?.status !== 'pending') {
                 const nativeRes = await cleanupNativeClientSessionForItem(freshSnapshot, itemCopy, {
                   now,
                   pendingSelfFix

@@ -133,7 +133,8 @@ function readSiblingRoundMetrics(
 }
 
 export function evaluateConvergenceHalt(run: Run): CrConvergenceHalt | undefined {
-  if (!run.allowDirectFixAndReReview) return undefined
+  const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
+  if (!fixEnabled) return undefined
   if (run.stopRequestedAt && run.stopReason !== 'convergence_halted') return undefined
   if (!Number.isSafeInteger(run.round) || run.round < 2) return undefined
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
@@ -348,6 +349,7 @@ export function findFollowUpRunInBucket(
           round: effRound,
           maxRounds: effMaxRounds,
           allowDirectFixAndReReview: Boolean(meta.allowDirectFixAndReReview ?? current.allowDirectFixAndReReview),
+          ...(meta.fixPlan ? { fixPlan: meta.fixPlan } : current.fixPlan ? { fixPlan: current.fixPlan } : {}),
           allowPassAtMaxRoundsWithoutMediumOrHigh:
             meta.allowPassAtMaxRoundsWithoutMediumOrHigh ?? current.allowPassAtMaxRoundsWithoutMediumOrHigh,
           dispatchSettled: true,
@@ -466,6 +468,7 @@ export function findFollowUpRunInBucket(
       round: effRound,
       maxRounds: effMaxRounds,
       allowDirectFixAndReReview: Boolean(current.allowDirectFixAndReReview),
+      ...(current.fixPlan ? { fixPlan: current.fixPlan } : {}),
       allowPassAtMaxRoundsWithoutMediumOrHigh: current.allowPassAtMaxRoundsWithoutMediumOrHigh,
       dispatchSettled: true,
       ...(stopRequested ? { stopRequestedAt: now } : {}),

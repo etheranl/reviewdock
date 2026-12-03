@@ -5,13 +5,21 @@ import { DEFAULT_AGENT_ORDER, DEFAULT_REVIEW_SCOPE, isReviewScopeMode } from '..
 import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT } from '../lock'
 import type {
   AgentId,
+  CoordinatorStrategy,
   CrCatalog,
   CrConfig,
+  CrFixPlan,
   LaunchSettings,
   ReviewScopeMode,
   SupportedUiLocale
 } from '../protocol'
-import { isRunActive, resolveNextRound, summarize } from './gate'
+import {
+  isRunActive,
+  resolveEffectiveFixPlan,
+  resolveFixPlan,
+  resolveNextRound,
+  summarize
+} from './gate'
 import { captureGitWorktreeTree } from './patch'
 import {
   atomicWriteFile,
@@ -51,7 +59,6 @@ import { resolveGitScope, sanitizeInlineRepoValue } from './scope'
 import {
   buildCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
-  isSingleAuthorCoordinatorFix,
   launchSettings
 } from './spec'
 import type {
@@ -81,7 +88,16 @@ export function selectWorkspace(
   if (list.truncated || matches.length !== 1) throw Error('Could not uniquely identify the focused workspace. Please select a project again.')
   const w = matches[0]
   if (!w.id || !w.path || (w.hostId !== 'local' && !(w.hostId === null && w.kind === 'folder'))) throw Error('Please select a local project workspace')
-  return { workspaceId: w.id, hostId: 'local', kind: w.kind, path: w.path, displayName: w.name, project: w.project || w.name, branch: w.branch || '' }
+  return {
+    workspaceId: w.id,
+    hostId: 'local',
+    kind: w.kind,
+    path: w.path,
+    displayName: w.name,
+    project: w.project || w.name,
+    ...(typeof w.projectId === 'string' && w.projectId.trim() ? { projectId: w.projectId.trim() } : {}),
+    branch: w.branch || ''
+  }
 }
 
 export async function verifyWorkspace(w: FocusedWorkspaceInfo): Promise<FocusedWorkspaceInfo> {
@@ -162,7 +178,11 @@ function inferKnownAgentId(raw?: string): AgentId | undefined {
   return undefined
 }
 
-async function detectFocusedConversation(run: Run, invoke: Execute, signal?: AbortSignal): Promise<FocusedConversationDetection> {
+async function detectFocusedConversation(
+  run: Pick<Run, 'workspaceId' | 'workspacePath'>,
+  invoke: Execute,
+  signal?: AbortSignal
+): Promise<FocusedConversationDetection> {
   const cli = resolveOrcaCliBin()
   const selector = toWorktreeSelector(run.workspaceId)
   let terminals: TerminalListEntry[] = []
@@ -381,6 +401,26 @@ async function detectFocusedConversation(run: Run, invoke: Execute, signal?: Abo
   return { found: false, hasNativeChat, ...(hasBusyTerminal ? { hasBusyTerminal: true } : {}) }
 }
 
+export async function detectFocusedConversationForWorkspace(
+  workspace: Pick<FocusedWorkspaceInfo, 'workspaceId' | 'path'>,
+  signal?: AbortSignal
+): Promise<FocusedConversationDetection> {
+  const previewInvoke: Execute = async (bin, args, cwd, sig) => {
+    const out = await execCli(bin, args, {
+      cwd,
+      timeout: 2500,
+      maxBuffer: 4 * 1024 * 1024,
+      signal: sig
+    })
+    return { stdout: out.stdout, stderr: out.stderr }
+  }
+  return detectFocusedConversation(
+    { workspaceId: workspace.workspaceId, workspacePath: workspace.path },
+    previewInvoke,
+    signal
+  )
+}
+
 function parseChatSend(stdout: string, stderr: string, target: string): ChatSendResult {
   for (const text of [stdout, stderr]) {
     try {
@@ -513,6 +553,7 @@ async function dispatchOrchestratedRun(
   uiLocale: SupportedUiLocale,
   modeOption: 'auto' | 'orchestrated',
   invoke: Execute,
+  isGitWorkspace: boolean,
   scope = '',
   handoffContext?: CrossReviewHandoffContext,
   signal?: AbortSignal,
@@ -533,32 +574,42 @@ async function dispatchOrchestratedRun(
   if (!shouldOrchestrate) return { handled: false }
 
   const coordSpecPath = path.join(run.reportDir, 'coordinator-spec.md')
-  const initialCoordCtx = focused.found
-    ? { reusedExisting: true, agent: focused.agent }
-    : { reusedExisting: false, agent: run.launched[0].agent }
-  fs.writeFileSync(coordSpecPath, buildCoordinatorSpecMarkdown(run, config, catalog, uiLocale, initialCoordCtx), { flag: 'wx', mode: 0o600 })
-
-  // Under Single-Author Coordinator Fix, every orchestrated background reviewer worker (even a 1-reviewer lineup)
-  // stays strictly read-only across all rounds so only the coordinator / original conversation edits code.
-  let rewroteSingleSpecReadOnly = false
-  const singleOriginItem = run.launched.length === 1 ? run.launched[0] : undefined
-  if (singleOriginItem && isSingleAuthorCoordinatorFix(run, initialCoordCtx) && scope) {
+  const writeSpecsForStrategy = (
+    strategy: CoordinatorStrategy,
+    reusedExisting: boolean,
+    coordAgent?: AgentId
+  ): CrFixPlan => {
+    const frozenPlan = resolveFixPlan({
+      policy: config.reviewPolicy,
+      isGitWorkspace,
+      dispatchMode: 'orchestrated',
+      coordinatorStrategy: strategy,
+      coordinatorAgent: coordAgent,
+      reviewers: run.launched.map(x => x.agent)
+    })
+    run.fixPlan = frozenPlan
+    run.allowDirectFixAndReReview = frozenPlan.executor !== 'none'
     atomicWriteFile(
-      path.join(run.reportDir, 'spec-' + singleOriginItem.agent + '.md'),
-      buildReviewSpecMarkdown(singleOriginItem.agent, run, scope, singleOriginItem.reportPath, uiLocale, handoffContext, {
-        ...prevSpecOpts,
-        readOnlyOverride: true
+      coordSpecPath,
+      buildCoordinatorSpecMarkdown(run, config, catalog, uiLocale, {
+        reusedExisting,
+        agent: coordAgent,
+        fixPlan: frozenPlan
       })
     )
-    rewroteSingleSpecReadOnly = true
-  }
-  const restoreSingleSpecIfNeeded = () => {
-    if (!rewroteSingleSpecReadOnly || !singleOriginItem || !scope) return
-    atomicWriteFile(
-      path.join(run.reportDir, 'spec-' + singleOriginItem.agent + '.md'),
-      buildReviewSpecMarkdown(singleOriginItem.agent, run, scope, singleOriginItem.reportPath, uiLocale, handoffContext, prevSpecOpts)
-    )
-    rewroteSingleSpecReadOnly = false
+    if (scope) {
+      for (const item of run.launched) {
+        atomicWriteFile(
+          path.join(run.reportDir, 'spec-' + item.agent + '.md'),
+          buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, {
+            ...prevSpecOpts,
+            readOnlyOverride: true,
+            fixPlanOverride: frozenPlan
+          })
+        )
+      }
+    }
+    return frozenPlan
   }
 
   const roundTag = run.round > 1 ? ` R${run.round}` : ''
@@ -571,6 +622,7 @@ async function dispatchOrchestratedRun(
 
   // Strategy 1a: Reuse the user's open, active native Chat via `orca agent send` (zero extra tabs!).
   if (focused.found && focused.surface === 'chat' && focused.handle) {
+    writeSpecsForStrategy('focused-chat', true, focused.agent)
     const sendArgs = [
       'agent', 'send',
       '--environment', 'local',
@@ -609,7 +661,6 @@ async function dispatchOrchestratedRun(
     }
     // 只有明确拒绝才允许改用其他调度方式。
     if (modeOption === 'auto' && run.launched.length === 1) {
-      restoreSingleSpecIfNeeded()
       return { handled: false }
     }
   }
@@ -620,6 +671,7 @@ async function dispatchOrchestratedRun(
       for (const item of run.launched) item.status = 'cancelled'
       return { handled: true }
     }
+    writeSpecsForStrategy('focused-terminal', true, focused.agent)
     const sendArgs = [
       'terminal', 'send',
       '--environment', 'local',
@@ -662,7 +714,6 @@ async function dispatchOrchestratedRun(
     }
     // 只有终端明确拒绝（如面板已关闭）才允许回退到新建会话或直接派发。
     if (modeOption === 'auto' && run.launched.length === 1) {
-      restoreSingleSpecIfNeeded()
       return { handled: false }
     }
   }
@@ -673,9 +724,7 @@ async function dispatchOrchestratedRun(
   }
   // Strategy 2: Fallback to launching ONE Orca coordinator session (honoring user's Chat/CLI setting) that fans out all reviewers via Orca Orchestration.
   const coordinatorAgent: AgentId = run.launched[0].agent
-  if (focused.found) {
-    atomicWriteFile(coordSpecPath, buildCoordinatorSpecMarkdown(run, config, catalog, uiLocale, { reusedExisting: false, agent: coordinatorAgent }))
-  }
+  writeSpecsForStrategy('launched-session', false, coordinatorAgent)
   const coordSettings = launchSettings(coordinatorAgent, config, catalog)
   // L12: Always normalize --worktree selector via toWorktreeSelector across all Orca CLI calls.
   const launchArgs = ['agent', 'launch', '--environment', 'local', '--worktree', toWorktreeSelector(run.workspaceId), '--agent', coordinatorAgent]
@@ -745,8 +794,8 @@ async function dispatch(
   invoke: Execute
 ) {
   const spec = path.join(run.reportDir, 'spec-' + item.agent + '.md')
-  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
-  const isSingleDirectFix = Boolean(run.allowDirectFixAndReReview && originLineup.length === 1 && !run.fixedBy)
+  const plan = resolveEffectiveFixPlan(run)
+  const isSingleDirectFix = Boolean(plan.executor === 'reviewer' && plan.reason === 'single-reviewer-direct' && !run.fixedBy)
   // L12: Always normalize --worktree selector and never force `--surface terminal` via autoCloseCompletedSessions.
   const args = ['agent', 'launch', '--environment', 'local', '--worktree', toWorktreeSelector(run.workspaceId), '--agent', item.agent]
   if (item.agent !== 'devin' && settings.model) args.push('--model', settings.model)
@@ -856,7 +905,8 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           return false
         })()
         const followUpActive = (() => {
-          if (run.dispatchMode !== 'orchestrated' || !run.allowDirectFixAndReReview) return false
+          const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
+          if (run.dispatchMode !== 'orchestrated' || !fixEnabled) return false
           const bucketDir = path.dirname(run.reportDir)
           const recentSubs = selectRecentBucketEntries(bucketDir, resolveMaxBucketScanDirs())
           for (const entry of recentSubs) {
@@ -985,9 +1035,57 @@ export function runMultiAgentReview(options: StartOptions): Run {
         ? `${handoffContext.baselineScopeSummary} → Peer fixes in the working tree`
         : 'Peer fixes in the working tree')
     : resolvedScope.preview.summary
-  const run: Run = { runId, revision: 1, clientRequestId, round, startedAt: nowMs, reportDir: dir, project: name, workspaceId: w.workspaceId,
-    workspacePath: valid.resolved, dispatchSettled: false, ownerPid: process.pid, ownerInstanceId: PROCESS_INSTANCE_ID, ownerStartedAt: PROCESS_STARTED_AT, hostId: w.hostId, kind: w.kind, branch: w.branch, focus: options.focus?.trim() || '',
-    ...config.reviewPolicy, reviewScope: scopeMode, scopeToken: resolvedScope.preview.scopeToken, resolvedScopeSummary, originReviewers,
+  const modeOption = options.dispatchMode ?? 'auto'
+  const isGitWorkspace = Boolean(resolvedScope.preview.isGit)
+  const autoFixAndReReview =
+    typeof config.reviewPolicy.autoFixAndReReview === 'boolean'
+      ? config.reviewPolicy.autoFixAndReReview
+      : Boolean(config.reviewPolicy.allowDirectFixAndReReview)
+  const fixWithReviewer = Boolean(config.reviewPolicy.fixWithReviewer)
+  config.reviewPolicy = {
+    ...config.reviewPolicy,
+    autoFixAndReReview,
+    fixWithReviewer,
+    allowDirectFixAndReReview: autoFixAndReReview
+  }
+  const initialFixPlan = resolveFixPlan({
+    policy: config.reviewPolicy,
+    isGitWorkspace,
+    dispatchMode: modeOption === 'direct' ? 'direct' : 'orchestrated',
+    coordinatorStrategy: modeOption === 'direct' ? undefined : 'launched-session',
+    coordinatorAgent: selected[0],
+    reviewers: selected
+  })
+
+  const run: Run = {
+    runId,
+    revision: 1,
+    clientRequestId,
+    round,
+    startedAt: nowMs,
+    reportDir: dir,
+    project: name,
+    workspaceId: w.workspaceId,
+    workspacePath: valid.resolved,
+    dispatchSettled: false,
+    ownerPid: process.pid,
+    ownerInstanceId: PROCESS_INSTANCE_ID,
+    ownerStartedAt: PROCESS_STARTED_AT,
+    hostId: w.hostId,
+    kind: w.kind,
+    branch: w.branch,
+    focus: options.focus?.trim() || '',
+    maxRounds: config.reviewPolicy.maxRounds,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh,
+    autoFixAndReReview,
+    fixWithReviewer,
+    fixPlan: initialFixPlan,
+    allowDirectFixAndReReview: initialFixPlan.executor !== 'none',
+    autoCloseCompletedSessions: config.reviewPolicy.autoCloseCompletedSessions,
+    reviewScope: scopeMode,
+    scopeToken: resolvedScope.preview.scopeToken,
+    resolvedScopeSummary,
+    originReviewers,
     ...(handoffContext ? {
       fixedBy: handoffContext.fixedBy,
       fixedByAgents: handoffContext.fixedByAgents ?? [handoffContext.fixedBy],
@@ -995,7 +1093,14 @@ export function runMultiAgentReview(options: StartOptions): Run {
     } : prevSpecOpts?.previousRunId ? {
       previousRunId: prevSpecOpts.previousRunId
     } : {}),
-    selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured', authorizedSubstitutes, expected: [...expected], actual: [], failed: [], reportsComplete: false, launched }
+    selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured',
+    authorizedSubstitutes,
+    expected: [...expected],
+    actual: [],
+    failed: [],
+    reportsComplete: false,
+    launched
+  }
   if (handoffContext || prevSpecOpts?.previousRunId) {
     const inheritedHistory = collectCycleFixHistory(run, previousRun ? [previousRun] : [])
     if (inheritedHistory.length > 0) run.fixHistory = inheritedHistory
@@ -1003,9 +1108,17 @@ export function runMultiAgentReview(options: StartOptions): Run {
   summarize(run)
   const meta = path.join(dir, 'run-meta.json')
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
-  for (const item of launched) writeNew(path.join(dir, 'spec-' + item.agent + '.md'), buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, prevSpecOpts))
-  // M7 + M8: Capture start baseline tree whenever allowDirectFixAndReReview is enabled (including single-reviewer direct dispatch).
-  if (run.allowDirectFixAndReReview) {
+  for (const item of launched) {
+    writeNew(
+      path.join(dir, 'spec-' + item.agent + '.md'),
+      buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, {
+        ...prevSpecOpts,
+        fixPlanOverride: initialFixPlan
+      })
+    )
+  }
+  // M7 + M8: Capture start baseline tree whenever auto-fix is requested on a Git workspace.
+  if (autoFixAndReReview && isGitWorkspace) {
     try {
       const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
       const baseTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
@@ -1045,7 +1158,6 @@ export function runMultiAgentReview(options: StartOptions): Run {
   try {
     pruneOldRunsInBucket(bucket, { protectedRunIds: collectCycleRunIds(run) })
   } catch { /* non-fatal retention cleanup */ }
-  const modeOption = options.dispatchMode ?? 'auto'
   const persistSnapshot = (apply: (disk: Run) => void): Run => {
     const savedRun = mutateRunMeta(run.reportDir, (disk) => {
       apply(disk)
@@ -1058,6 +1170,23 @@ export function runMultiAgentReview(options: StartOptions): Run {
 
   const runDirectDispatch = () => {
     run.dispatchMode = 'direct'
+    const directPlan = resolveFixPlan({
+      policy: config.reviewPolicy,
+      isGitWorkspace,
+      dispatchMode: 'direct',
+      reviewers: selected
+    })
+    run.fixPlan = directPlan
+    run.allowDirectFixAndReReview = directPlan.executor !== 'none'
+    for (const item of launched) {
+      atomicWriteFile(
+        path.join(dir, 'spec-' + item.agent + '.md'),
+        buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, {
+          ...prevSpecOpts,
+          fixPlanOverride: directPlan
+        })
+      )
+    }
     let remaining = launched.length
     for (const item of launched) {
       setImmediate(async () => {
@@ -1073,6 +1202,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
             if (fs.existsSync(run.reportDir)) {
               persistSnapshot((disk) => {
                 disk.dispatchMode = 'direct'
+                disk.fixPlan = structuredClone(directPlan)
+                disk.allowDirectFixAndReReview = directPlan.executor !== 'none'
                 const dItem = disk.launched.find(x => x.agent === item.agent)
                 if (dItem) Object.assign(dItem, item)
               })
@@ -1095,6 +1226,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
             try {
               persisted = persistSnapshot((disk) => {
                 disk.dispatchMode = 'direct'
+                disk.fixPlan = structuredClone(directPlan)
+                disk.allowDirectFixAndReReview = directPlan.executor !== 'none'
                 const dItem = disk.launched.find(x => x.agent === item.agent)
                 if (dItem) Object.assign(dItem, item)
                 if (settledNow) disk.dispatchSettled = true
@@ -1134,7 +1267,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
       return
     }
     try {
-      const outcome = await dispatchOrchestratedRun(run, config, options.catalog, uiLocale, modeOption, options.execute || execute, scope, handoffContext, signal, prevSpecOpts)
+      const outcome = await dispatchOrchestratedRun(run, config, options.catalog, uiLocale, modeOption, options.execute || execute, isGitWorkspace, scope, handoffContext, signal, prevSpecOpts)
       if (!outcome.handled) {
         runDirectDispatch()
         return
@@ -1146,6 +1279,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
           persisted = persistSnapshot((disk) => {
             if (run.dispatchMode) disk.dispatchMode = run.dispatchMode
             if (run.coordinator) disk.coordinator = structuredClone(run.coordinator)
+            if (run.fixPlan) disk.fixPlan = structuredClone(run.fixPlan)
+            disk.allowDirectFixAndReReview = run.allowDirectFixAndReReview
+            disk.autoFixAndReReview = run.autoFixAndReReview
+            disk.fixWithReviewer = run.fixWithReviewer
             for (const item of launched) {
               const dItem = disk.launched.find(x => x.agent === item.agent)
               if (dItem) Object.assign(dItem, item)

@@ -360,7 +360,7 @@ test('Wave 3.2: coordinator-state.json drives dispatches, triage decisions, exte
 // ── 3. Security & fail-closed validation of readCoordinatorState + legacy fallback ──
 test('Wave 3.3: readCoordinatorState fails closed on corrupt/symlink/traversal/oversized files and falls back to legacy artifacts', async () => isolated(async (dir) => {
   const proj = path.join(dir, 'sec-proj')
-  fs.mkdirSync(proj)
+  initGitRepo(proj, { 'src/app.ts': 'export const ok = true\n' })
   const ws = mkWorkspace(proj, 'id:ws-sec')
   const cfg = createDefaultConfig()
   cfg.reviewers = ['codex']

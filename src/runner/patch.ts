@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { normalizeWorkspaceRelativePath } from '../findings'
-import type { AgentId, CrFixStep, SupportedUiLocale } from '../protocol'
-import { summarize } from './gate'
+import type { AgentId, CrFixStep, FixerRole, SupportedUiLocale } from '../protocol'
+import { resolveFixPatchFileName, summarize } from './gate'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -206,7 +206,14 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
       atomicWriteFile(cursorFile, afterTree + '\n')
       return
     }
-    const patchPath = path.join(dir, `fix-${step.agent}.patch`)
+    const effectiveRole: FixerRole | undefined =
+      step.role ??
+      run.fixHandoff?.fixerRole ??
+      (run.fixPlan?.executor === 'origin' || run.fixPlan?.executor === 'reviewer' ? run.fixPlan.executor : undefined)
+    if (effectiveRole && !step.role) {
+      step.role = effectiveRole
+    }
+    const patchPath = path.join(dir, resolveFixPatchFileName(effectiveRole, step.agent))
     atomicWriteFile(patchPath, diff)
     atomicWriteFile(cursorFile, afterTree + '\n')
     const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
@@ -291,6 +298,27 @@ export function validatePatchAgainstDeclaredFiles(
   return { ok: true, declaredFiles, patchFiles }
 }
 
+export function findExistingFixPatchPath(
+  targetDir: string,
+  agent: AgentId,
+  role?: FixerRole
+): string | undefined {
+  const candidates: string[] = []
+  if (role === 'origin') {
+    candidates.push('fix-origin.patch', `fix-${agent}.patch`)
+  } else if (role === 'reviewer') {
+    candidates.push(`fix-reviewer-${agent}.patch`, 'fix-reviewer.patch', `fix-${agent}.patch`)
+  } else {
+    candidates.push(`fix-${agent}.patch`, 'fix-origin.patch', `fix-reviewer-${agent}.patch`, 'fix-reviewer.patch')
+  }
+  for (const name of Array.from(new Set(candidates))) {
+    const candidate = path.join(targetDir, name)
+    const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
+    if (st?.isFile() && st.size > 0) return candidate
+  }
+  return undefined
+}
+
 function resolvePatchTarget(options: {
   clientRequestId: string
   agent: AgentId
@@ -311,15 +339,28 @@ function resolvePatchTarget(options: {
     (options.targetReportDir && path.resolve(options.targetReportDir) !== activeDir)
   )
 
+  const hydratePatchFallback = (
+    targetDir: string,
+    step: ResolvedPatchTarget['step'],
+    fallbackRole?: FixerRole
+  ): ResolvedPatchTarget['step'] => {
+    if (step.patchPath) return step
+    const detected = findExistingFixPatchPath(targetDir, step.agent, step.role ?? fallbackRole)
+    return detected ? { ...step, patchPath: detected } : step
+  }
+
   if (!isCrossRound) {
     const step = activeRun.fixHandoff?.queue?.find(s => s.agent === options.agent)
+    const fallbackRole: FixerRole | undefined =
+      activeRun.fixHandoff?.fixerRole ??
+      (activeRun.fixPlan?.executor === 'origin' || activeRun.fixPlan?.executor === 'reviewer' ? activeRun.fixPlan.executor : undefined)
     const isExt = activeRun.clientRequestId.startsWith('external-')
     return {
       activeRun,
       targetDir: activeDir,
       targetRunId: activeRun.runId,
       isExternalTarget: isExt,
-      step: step ?? { agent: options.agent }
+      step: hydratePatchFallback(activeDir, step ?? { agent: options.agent }, fallbackRole)
     }
   }
 
@@ -344,29 +385,38 @@ function resolvePatchTarget(options: {
   if (metaStat?.isFile()) {
     const targetRun = readJson(metaPath) as Run
     const step = targetRun.fixHandoff?.queue?.find(s => s.agent === options.agent)
+    const fallbackRole: FixerRole | undefined =
+      targetRun.fixHandoff?.fixerRole ??
+      (targetRun.fixPlan?.executor === 'origin' || targetRun.fixPlan?.executor === 'reviewer' ? targetRun.fixPlan.executor : undefined)
     return {
       activeRun,
       targetDir,
       targetRunId: targetRun.runId,
       isExternalTarget: false,
-      step: step ?? { agent: options.agent }
+      step: hydratePatchFallback(targetDir, step ?? { agent: options.agent }, fallbackRole)
     }
   }
 
   const sidecar = readExternalRunSidecar(targetDir)
   const step = sidecar?.fixHandoff?.queue?.find(s => s.agent === options.agent)
+  const fallbackRole: FixerRole | undefined = sidecar?.fixHandoff?.fixerRole ?? matchedHistory?.role
   return {
     activeRun,
     targetDir,
     targetRunId: path.basename(targetDir),
     isExternalTarget: true,
-    step: step ?? {
-      agent: options.agent,
-      patchPath: matchedHistory?.patchPath,
-      patchFiles: matchedHistory?.patchFiles,
-      changedFiles: matchedHistory?.declaredFiles,
-      revertedAt: matchedHistory?.revertedAt
-    }
+    step: hydratePatchFallback(
+      targetDir,
+      step ?? {
+        agent: options.agent,
+        ...(matchedHistory?.role ? { role: matchedHistory.role } : {}),
+        patchPath: matchedHistory?.patchPath,
+        patchFiles: matchedHistory?.patchFiles,
+        changedFiles: matchedHistory?.declaredFiles,
+        revertedAt: matchedHistory?.revertedAt
+      },
+      fallbackRole
+    )
   }
 }
 

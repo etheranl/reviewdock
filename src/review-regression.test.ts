@@ -18,6 +18,8 @@ async function isolated(job: (dir: string) => Promise<void>) {
   const vars = { CR_MODEL_SWITCHER_CONFIG_PATH: path.join(dir, 'config.json'), CR_MODEL_SWITCHER_REPORTS_DIR: path.join(dir, '报告'),
     CR_MODEL_SWITCHER_SKIP_DISCOVERY: '1', CR_MODEL_SWITCHER_ORCA_BIN: path.join(dir, 'orca'), GIT_CEILING_DIRECTORIES: process.cwd(),
     CR_MODEL_SWITCHER_REPORT_STABILITY_MS: '0',
+    REVIEWDOCK_DEVIN_SESSIONS_DB: path.join(dir, 'no-devin.db'),
+    CODEX_HOME: path.join(dir, 'no-codex'),
     REVIEWDOCK_UI_LOCALE: 'en' }
   const old = new Map(Object.keys(vars).map(k => [k, process.env[k]]))
   Object.assign(process.env, vars)
@@ -779,12 +781,24 @@ else:
 
 test('direct fix & cross-review mode: single-agent direct fix, multi-agent sequential fixer -> peer cross-review hand-back, and stop during fix', async () => isolated(async dir => {
   const catalog = discoverCatalog(true)
-  const ws = workspace(dir)
-  assert.equal(createDefaultConfig().reviewPolicy.allowDirectFixAndReReview, false)
+  const repoDir = path.join(dir, 'direct-fix-repo')
+  fs.mkdirSync(repoDir, { recursive: true })
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' })
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: repoDir, stdio: 'ignore' })
+  execFileSync('git', ['config', 'user.name', 'Tester'], { cwd: repoDir, stdio: 'ignore' })
+  fs.writeFileSync(path.join(repoDir, 'a.ts'), 'export const a = 1\n')
+  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-m', 'init'], { cwd: repoDir, stdio: 'ignore' })
+  const ws = workspace(repoDir)
+  assert.equal(createDefaultConfig().reviewPolicy.autoFixAndReReview, true)
+  assert.equal(createDefaultConfig().reviewPolicy.fixWithReviewer, false)
+  assert.equal(createDefaultConfig().reviewPolicy.allowDirectFixAndReReview, true)
 
-  // 1. Single-agent direct-fix mode: spec allows working-tree fixes, strictly forbids commit/push, never triggers multi-agent fixer
+  // 1. Single-agent direct-fix mode (explicit fixWithReviewer=true): spec allows working-tree fixes, strictly forbids commit/push, never triggers multi-agent fixer
   const singleCfg = createDefaultConfig()
   singleCfg.reviewers = ['codex']
+  singleCfg.reviewPolicy.autoFixAndReReview = true
+  singleCfg.reviewPolicy.fixWithReviewer = true
   singleCfg.reviewPolicy.allowDirectFixAndReReview = true
   const singleCalls: string[][] = []
   const s1 = runMultiAgentReview({
@@ -810,11 +824,13 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   assert.equal(s1Done.fixHandoff, undefined)
   assert.equal(clearWorkspaceRun(ws), true)
 
-  // 2. Multi-agent orchestrated single-author fix & cross-review loop (production path):
-  //    Round 1 reviewers stay strictly read-only -> single-author coordinator fixes -> Round 2 cross-review
+  // 2. Multi-agent orchestrated reviewer-fix & cross-review loop (fixWithReviewer=true):
+  //    Round 1 reviewers stay strictly read-only -> designated reviewer (`codex`) fixes -> Round 2 cross-review (`antigravity`)
   const multiCfg = createDefaultConfig()
   multiCfg.reviewers = ['codex', 'antigravity']
   multiCfg.reviewPolicy.maxRounds = 3
+  multiCfg.reviewPolicy.autoFixAndReReview = true
+  multiCfg.reviewPolicy.fixWithReviewer = true
   multiCfg.reviewPolicy.allowDirectFixAndReReview = true
   const launchedCalls: { bin: string; args: string[] }[] = []
   let sessionSeq = 0
@@ -863,7 +879,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   await tick()
   const r1CodexSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-codex.md'), 'utf8')
   const r1AgSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-antigravity.md'), 'utf8')
-  assert.ok(r1CodexSpec.includes('Do not modify project files') && r1CodexSpec.includes('Single-Author mode') && r1CodexSpec.includes('Objective Severity Rubric'))
+  assert.ok(r1CodexSpec.includes('Do not modify project files') && r1CodexSpec.includes('Reviewer-fix mode is ENABLED') && r1CodexSpec.includes('Objective Severity Rubric'))
   assert.ok(r1AgSpec.includes('Do not modify project files'))
 
   // Parse fix summary helper
@@ -872,12 +888,12 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   })
   assert.equal(parseFixSummaryMarkdown('Status: blocked — cannot fix without schema migration').status, 'blocked')
 
-  // Both Codex AND Antigravity find blocking defects -> single-author coordinator (`codex`) owns fixing
+  // Both Codex AND Antigravity find blocking defects -> designated reviewer (`codex`) owns fixing
   fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":2,"medium":1,"low":0,"info":0} -->\n')
   fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":1,"info":0} -->\n')
   const fixing0 = reconcileRunStatus(r1.clientRequestId)!
   assert.equal(fixing0.fixHandoff?.phase, 'fixing')
-  assert.equal(fixing0.fixHandoff?.owner, 'originalSession')
+  assert.equal(fixing0.fixHandoff?.fixerRole, 'reviewer')
   assert.equal(fixing0.fixHandoff?.fixer, 'codex')
   assert.deepEqual(fixing0.fixHandoff?.reReviewers, ['antigravity'])
 
@@ -890,7 +906,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   const extR2Id = `${r2Stamp}-r2`
   const extR2Dir = path.join(path.dirname(r1.reportDir), extR2Id)
   fs.mkdirSync(extR2Dir, { mode: 0o700 })
-  fs.writeFileSync(path.join(extR2Dir, 'spec-antigravity.md'), `# antigravity Cross-Review (Round 2 / 3)\nProject directory: ${dir}\nExpected reviewers: antigravity\nPrevious run: ${r1.runId}\n`)
+  fs.writeFileSync(path.join(extR2Dir, 'spec-antigravity.md'), `# antigravity Cross-Review (Round 2 / 3)\nProject directory: ${repoDir}\nExpected reviewers: antigravity\nPrevious run: ${r1.runId}\n`)
   const linkedR1 = reconcileRunStatus(r1.clientRequestId)!
   assert.equal(linkedR1.fixHandoff?.phase, 'reReviewTriggered')
   assert.equal(linkedR1.fixHandoff?.nextRunId, extR2Id)
@@ -1133,6 +1149,7 @@ test('v1.1.0 unified managed-terminal launch (incl. Devin), cross-agent dedup, p
   const cfg = createDefaultConfig()
   cfg.reviewers = ['codex', 'devin']
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
   cfg.reviewPolicy.autoCloseCompletedSessions = true
   const catalog = discoverCatalog(true)
   const recordedCalls: string[][] = []
@@ -1584,6 +1601,7 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   cfg.defaultAgent = 'codex'
   cfg.reviewPolicy.maxRounds = 3
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
   cfg.reviewPolicy.autoCloseCompletedSessions = true
 
   const calls: string[][] = []
@@ -1629,14 +1647,14 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   fs.writeFileSync(run.launched[2].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
   fs.writeFileSync(path.join(proj, 'src', 'x.ts'), 'export const x = 100\n')
 
-  // High 1: Mid-run finalization right after R1 reports land pre-inits single-author fixHandoff (`codex`), releases ALL read-only Round 1 reviewer workers, and keeps fallback coordinator open!
+  // High 1: Mid-run finalization right after R1 reports land pre-inits reviewer-fixer fixHandoff (`codex`), releases read-only peer audit workers, and keeps fallback coordinator open!
   const midSettled = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execFallbackTermCoord }))!
   assert.equal(midSettled.fixHandoff?.phase, 'fixing')
-  assert.equal(midSettled.fixHandoff?.owner, 'originalSession')
+  assert.equal(midSettled.fixHandoff?.fixerRole, 'reviewer')
   assert.equal(midSettled.fixHandoff?.fixer, 'codex')
   assert.deepEqual(midSettled.fixHandoff?.queue?.map(s => `${s.agent}:${s.phase}`), ['codex:fixing'])
   const releasedAtAudit = calls.filter(a => a[0] === 'orchestration' && a[1] === 'worker-release').map(a => a[a.indexOf('--dispatch') + 1]).sort()
-  assert.deepEqual(releasedAtAudit, ['ctx_g_claude', 'ctx_g_codex', 'ctx_g_devin'], 'All read-only audit workers release cleanly under Single-Author mode')
+  assert.deepEqual(releasedAtAudit, ['ctx_g_claude', 'ctx_g_devin'], 'Peer audit workers release cleanly while designated reviewer-fixer stays pending/active')
   assert.equal(calls.filter(a => a[0] === 'terminal' && a[1] === 'close').length, 0, 'Fallback coordinator MUST NOT close while single-author fix is pending/active')
 
   // Single author (`codex`) finishes minimal fix -> patch captured despite pre-poll edit -> phase becomes fixApplied while awaiting R2 verification
@@ -1672,15 +1690,15 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   const queuedDevinStopRun = structuredClone(midQueueSnapshot)
   queuedDevinStopRun.fixHandoff = {
     mode: 'multiAgentCrossReview',
-    owner: 'reviewers',
+    fixerRole: 'reviewer',
     fixer: 'devin',
     reReviewers: ['codex', 'claude'],
     phase: 'fixing',
     startedAt: Date.now(),
     reportPath: path.join(run.reportDir, 'fix-summary-devin.md'),
     queue: [
-      { agent: 'codex', phase: 'fixed', reportPath: path.join(run.reportDir, 'fix-summary-codex.md') },
-      { agent: 'devin', phase: 'fixing', reportPath: path.join(run.reportDir, 'fix-summary-devin.md') }
+      { agent: 'codex', role: 'reviewer', phase: 'fixed', reportPath: path.join(run.reportDir, 'fix-summary-codex.md') },
+      { agent: 'devin', role: 'reviewer', phase: 'fixing', reportPath: path.join(run.reportDir, 'fix-summary-devin.md') }
     ]
   }
   const stopProbeCalls: string[][] = []
@@ -1906,6 +1924,7 @@ test('devin round-1 self-fix hardening: stale claim recovery, focused-shell reje
   const multiCfg = createDefaultConfig()
   multiCfg.reviewers = ['codex', 'devin']
   multiCfg.reviewPolicy.allowDirectFixAndReReview = true
+  multiCfg.reviewPolicy.fixWithReviewer = true
   multiCfg.reviewPolicy.maxRounds = 10
   const calls: string[][] = []
   let seq = 0
@@ -2125,6 +2144,7 @@ else:
   cfg.reviewers = ['codex', 'devin']
   cfg.devinLaunchHook = false
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
   cfg.reviewPolicy.autoCloseCompletedSessions = true
   cfg.reviewPolicy.maxRounds = 4
   writeConfig(cfg, initialFile.etag)
@@ -2307,6 +2327,7 @@ test('devin round-2 self-fix: stop during fixApplied/reReviewTriggered settles s
   cfg.defaultAgent = 'codex'
   cfg.reviewPolicy.maxRounds = 3
   cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
 
   const stubExec = async (_bin: string, args: string[]) => {
     if (args[0] === 'terminal' && args[1] === 'list') {
@@ -2911,7 +2932,9 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
     }
     return execActiveAntigravity(_bin, args)
   }
-  const fbRun = runMultiAgentReview({ workspace: ws, config: singleCfg, catalog, clientRequestId: randomUUID(), resetRound: true, uiLocale: 'zh', execute: refusedExec })
+  const directFallbackCfg = structuredClone(singleCfg)
+  directFallbackCfg.reviewPolicy.fixWithReviewer = true
+  const fbRun = runMultiAgentReview({ workspace: ws, config: directFallbackCfg, catalog, clientRequestId: randomUUID(), resetRound: true, uiLocale: 'zh', execute: refusedExec })
   await tick()
   await tick()
   const fbSpec = fs.readFileSync(path.join(fbRun.reportDir, 'spec-devin.md'), 'utf8')
@@ -3122,6 +3145,7 @@ test('antigravity 首轮自修：终端回执重放与取消信号、工作区�
   dfCfg.reviewers = ['codex', 'devin']
   dfCfg.reviewPolicy.reviewScope = 'last-commit'
   dfCfg.reviewPolicy.allowDirectFixAndReReview = true
+  dfCfg.reviewPolicy.fixWithReviewer = true
   const orchR1 = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
     workspace: gitWs,
     dispatchMode: 'orchestrated',
@@ -3406,7 +3430,15 @@ else:
   assert.ok(reviewerSpec.includes('Focus on auth & payment modules'))
   assert.ok(reviewerSpec.includes('Focus layering rule'))
 
-  const coordSpec = buildCoordinatorSpecMarkdown(launched, snapAutoFix.config, catalog, 'zh', { reusedExisting: true, agent: 'antigravity' })
+  const originFixPlan = {
+    executor: 'origin' as const,
+    agent: 'antigravity' as const,
+    reason: 'ok' as const,
+    autoFixRequested: true,
+    fixWithReviewerRequested: false,
+    hasIndependentReReview: true
+  }
+  const coordSpec = buildCoordinatorSpecMarkdown(launched, snapAutoFix.config, catalog, 'zh', { reusedExisting: true, agent: 'antigravity', fixPlan: originFixPlan })
   assert.ok(coordSpec.includes('## Full-Repository Review Scope'))
   assert.ok(coordSpec.includes('entire repository source code'))
   assert.ok(coordSpec.includes('node_modules/'))
@@ -3414,7 +3446,7 @@ else:
   assert.ok(coordSpec.includes('forbid re-scanning the entire repository'))
 
   // 7. Round 2+ auto-fix verification keeps Round 2+ Convergence Lock and never re-scans the entire repository
-  const round2Run = { ...launched, round: 2, fixedBy: 'antigravity' as const }
+  const round2Run = { ...launched, round: 2, fixedBy: 'antigravity' as const, fixPlan: originFixPlan }
   const round2Spec = buildReviewSpecMarkdown('codex', round2Run, 'should-not-rescan', path.join(launched.reportDir, 'codex-r2.md'), 'zh', {
     fixedBy: 'antigravity',
     fixReportPath: path.join(launched.reportDir, 'fix-summary-antigravity.md'),
@@ -4064,6 +4096,7 @@ test('M8: cycle-level cross-round fixHistory Undo/Reapply, external Round 2+ fix
   const singleCfg = createDefaultConfig()
   singleCfg.reviewers = ['codex']
   singleCfg.reviewPolicy.allowDirectFixAndReReview = true
+  singleCfg.reviewPolicy.fixWithReviewer = true
   singleCfg.reviewPolicy.autoCloseCompletedSessions = false
   const singleRun = runMultiAgentReview({ workspace: ws, config: singleCfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: async () => ({ stdout: reply(), stderr: '' }) })
   await tick()
@@ -4161,7 +4194,11 @@ test('M8: cycle-level cross-round fixHistory Undo/Reapply, external Round 2+ fix
 
 test('M9 & M11: sharedChat stop sends agent send --now (or honestly reports checkpointOnly) and external follow-up discovery enforces timestamp + lineage bounds', async () => isolated(async dir => {
   const proj = path.join(dir, 'm9-m11-proj')
-  fs.mkdirSync(proj)
+  fs.mkdirSync(proj, { recursive: true })
+  execFileSync('git', ['init', '-b', 'main'], { cwd: proj, stdio: 'ignore' })
+  fs.writeFileSync(path.join(proj, 'index.ts'), 'export const x = 1\n')
+  execFileSync('git', ['add', '.'], { cwd: proj, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init'], { cwd: proj, stdio: 'ignore' })
   const ws = workspace(proj)
   const catalog = discoverCatalog(true)
   const cfg = createDefaultConfig()

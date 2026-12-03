@@ -1,17 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { DEFAULT_AGENT_ORDER } from '../config'
+import {
+  createDefaultConfig,
+  DEFAULT_AGENT_ORDER,
+  readConfigFile,
+  resolveEffectiveConfigForWorkspace
+} from '../config'
 import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
   CrFixHandoffState,
   CrFixHistoryEntry,
   CrFixStep,
-  CrReviewLaunchResult
+  CrReviewLaunchResult,
+  CrReviewPolicy,
+  FixerRole
 } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorFixSummaryPath } from './coordinator-state'
-import { isRunActive, summarize } from './gate'
+import { isRunActive, resolveEffectiveFixPlan, resolveReReviewersForFixPlan, summarize } from './gate'
 import {
   assertReportDirInsideRoot,
   digest,
@@ -27,6 +34,7 @@ import {
   resolveDispatchMaxAgeMs,
   resolveMaxBucketScanDirs,
   resolveMaxRunsPerProject,
+  resolveStopConvergenceTimeoutMs,
   rootDir,
   runActivityTimestamp,
   runStartTimestamp,
@@ -37,10 +45,10 @@ import {
   workspaceKey
 } from './paths'
 import {
+  assessReportFileReadiness,
   parseFixSummaryMarkdown,
   parseOrchestrationDispatchOut,
   parseSpecMetadata,
-  readReportFindings,
   recomputeRunDedupedFindings
 } from './report-parse'
 import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
@@ -195,6 +203,7 @@ export function fixStepsToHistoryEntries(
   return steps.map(step => ({
     round,
     agent: step.agent,
+    ...(step.role ? { role: step.role } : fx.fixerRole ? { role: fx.fixerRole } : {}),
     runId: run.runId,
     ...(run.clientRequestId ? { clientRequestId: run.clientRequestId } : {}),
     reportDir: run.reportDir,
@@ -363,6 +372,30 @@ export function collectCycleRunIds(run: Run): Set<string> {
   return ids
 }
 
+function resolveWorkspaceDefaultPolicy(
+  w: FocusedWorkspaceInfo,
+  defaultPolicyOrMaxRounds?: number | Partial<CrReviewPolicy>
+): CrReviewPolicy {
+  let base: CrReviewPolicy
+  try {
+    const { config } = readConfigFile()
+    base = resolveEffectiveConfigForWorkspace(config, {
+      workspaceId: w.workspaceId,
+      path: w.path,
+      displayName: w.displayName
+    }).config.reviewPolicy
+  } catch {
+    base = createDefaultConfig().reviewPolicy
+  }
+  if (typeof defaultPolicyOrMaxRounds === 'number' && Number.isFinite(defaultPolicyOrMaxRounds) && defaultPolicyOrMaxRounds >= 1) {
+    return { ...base, maxRounds: Math.trunc(defaultPolicyOrMaxRounds) }
+  }
+  if (defaultPolicyOrMaxRounds && typeof defaultPolicyOrMaxRounds === 'object') {
+    return { ...base, ...defaultPolicyOrMaxRounds }
+  }
+  return base
+}
+
 /**
  * Pure read-only synthesis of an external (coordinator-created) run directory without `run-meta.json`.
  * Consumes `coordinator-state.json` first and falls back to `spec-*.md` / `dispatch-*.out`.
@@ -374,16 +407,18 @@ export function synthesizeExternalRun(
   w: FocusedWorkspaceInfo,
   realWorkspace: string,
   requireWorkspaceMatch: boolean,
-  fallbackRound: number,
-  defaultMaxRounds: number,
+  fallbackRound = 1,
+  defaultPolicyOrMaxRounds?: number | Partial<CrReviewPolicy>,
   pointerRun?: Run | null
 ): Run | null {
+  const effectivePolicy = resolveWorkspaceDefaultPolicy(w, defaultPolicyOrMaxRounds)
+  const nowMs = Date.now()
   let entries: string[]
   try { entries = fs.readdirSync(dir) } catch { return null }
 
   const coordState = readCoordinatorState(dir)
   const specAgents = new Map<AgentId, { file: string; mtimeMs: number }>()
-  const reportAgents = new Map<AgentId, { file: string; mtimeMs: number; size: number }>()
+  const reportAgents = new Map<AgentId, { file: string; stat: fs.Stats; mtimeMs: number; size: number }>()
   for (const name of entries) {
     const specMatch = name.match(/^spec-([a-z0-9-]+)\.md$/)
     if (specMatch && DEFAULT_AGENT_ORDER.includes(specMatch[1] as AgentId)) {
@@ -396,7 +431,7 @@ export function synthesizeExternalRun(
     if (repMatch && DEFAULT_AGENT_ORDER.includes(repMatch[1] as AgentId)) {
       const full = path.join(dir, name)
       const st = fs.lstatSync(full, { throwIfNoEntry: false })
-      if (st?.isFile()) reportAgents.set(repMatch[1] as AgentId, { file: full, mtimeMs: Math.floor(st.mtimeMs), size: st.size })
+      if (st?.isFile()) reportAgents.set(repMatch[1] as AgentId, { file: full, stat: st, mtimeMs: Math.floor(st.mtimeMs), size: st.size })
     }
   }
   if (specAgents.size === 0 && reportAgents.size === 0 && !coordState) return null
@@ -449,7 +484,7 @@ export function synthesizeExternalRun(
     minContentTs = Math.min(minContentTs, info.mtimeMs)
     maxContentTs = Math.max(maxContentTs, info.mtimeMs)
   }
-  const startedAt = idTs ?? (Number.isFinite(minContentTs) ? minContentTs : coordState?.updatedAt ?? Date.now())
+  const startedAt = idTs ?? (Number.isFinite(minContentTs) ? minContentTs : coordState?.updatedAt ?? nowMs)
 
   let orchestrationRunId: string | undefined
   const dispatchesByAgent = new Map(
@@ -478,16 +513,34 @@ export function synthesizeExternalRun(
     const specInfo = specAgents.get(agent)
     const repInfo = reportAgents.get(agent)
     const reportPath = path.join(dir, agent + '-review.md')
-    const item: AgentResult = repInfo && repInfo.size > 0
+    const closure = sidecar?.itemClosures?.[agent]
+    const stateDispatch = dispatchesByAgent.get(agent)
+    // L8: Reuse assessReportFileReadiness so streaming/non-atomic external reports wait for the quiet window.
+    const readiness = repInfo && repInfo.size > 0
+      ? assessReportFileReadiness(
+          reportPath,
+          repInfo.stat,
+          {
+            ...(stateDispatch?.status === 'completed' ? { liveState: 'done' as const } : {}),
+            ...(closure?.sessionCloseStatus ? { sessionCloseStatus: closure.sessionCloseStatus } : {})
+          },
+          nowMs
+        )
+      : { ready: false, activelyStreaming: false }
+
+    const item: AgentResult = readiness.ready && repInfo
       ? (() => {
-          const findings = readReportFindings(reportPath)
+          const findings = readiness.findings
           if (!round && findings?.round) round = findings.round
           return {
             agent,
             status: 'accepted',
             stage: 'reportReady',
             requested: {},
-            effective: {},
+            effective: readiness.reportedModel
+              ? { model: readiness.reportedModel, ...(readiness.reportedEffort ? { effort: readiness.reportedEffort } : {}) }
+              : {},
+            ...(readiness.reportedModel ? { effectiveVerified: true } : {}),
             reportPath,
             startedAt: specInfo?.mtimeMs ?? startedAt,
             completedAt: repInfo.mtimeMs,
@@ -507,7 +560,6 @@ export function synthesizeExternalRun(
         }
 
     // Consume structured coordinator-state.json dispatch entry first.
-    const stateDispatch = dispatchesByAgent.get(agent)
     if (stateDispatch) {
       if (stateDispatch.dispatchId) item.dispatchId = stateDispatch.dispatchId
       if (stateDispatch.taskId) item.taskId = stateDispatch.taskId
@@ -543,7 +595,6 @@ export function synthesizeExternalRun(
       }
     }
 
-    const closure = sidecar?.itemClosures?.[agent]
     if (closure) {
       if (closure.sessionClosedAt !== undefined) item.sessionClosedAt = closure.sessionClosedAt
       if (closure.sessionCloseStatus) item.sessionCloseStatus = closure.sessionCloseStatus
@@ -553,18 +604,24 @@ export function synthesizeExternalRun(
       if (closure.sessionCloseAttempts !== undefined) item.sessionCloseAttempts = closure.sessionCloseAttempts
       if (closure.nativeSessionCleanStatus) item.nativeSessionCleanStatus = closure.nativeSessionCleanStatus
       if (closure.nativeSessionCleanedAt !== undefined) item.nativeSessionCleanedAt = closure.nativeSessionCleanedAt
+      if (closure.nativeSessionCleanAttempts !== undefined) item.nativeSessionCleanAttempts = closure.nativeSessionCleanAttempts
       if (Array.isArray(closure.nativeSessionIds)) item.nativeSessionIds = [...closure.nativeSessionIds]
       if (closure.nativeSessionCleanError) item.nativeSessionCleanError = closure.nativeSessionCleanError
     }
     return item
   })
 
+  // L10: Fall back to Round 1 when round cannot be resolved from state/spec/report (never bucket dir count).
   const effectiveRound = round ?? Math.max(1, fallbackRound)
+  const pointerFixEnabled = Boolean(
+    pointerRun &&
+    (pointerRun.fixPlan ? pointerRun.fixPlan.executor !== 'none' : pointerRun.allowDirectFixAndReReview)
+  )
   const isOrchestratedFollowUp = Boolean(
     pointerRun &&
     path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
     pointerRun.dispatchMode === 'orchestrated' &&
-    pointerRun.allowDirectFixAndReReview &&
+    pointerFixEnabled &&
     pointerRun.fixHandoff &&
     (previousRunIdFromState === pointerRun.runId ||
       (effectiveRound > pointerRun.round && startedAt >= (pointerRun.startedAt || 0)))
@@ -584,11 +641,13 @@ export function synthesizeExternalRun(
           .filter(d => d.status === 'dispatched')
           .map(d => d.agent)
       )
+      // M2: Bounded convergence timeout for external runs after user stop.
+      const stopTimedOut = nowMs - stopInfo.requestedAt >= resolveStopConvergenceTimeoutMs()
       for (const item of launched) {
         if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
-        if (abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))) {
+        if (stopTimedOut || abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))) {
           item.status = 'cancelled'
-          item.completedAt = item.completedAt ?? stopInfo.requestedAt
+          item.completedAt = item.completedAt ?? (stopTimedOut ? nowMs : stopInfo.requestedAt)
         }
       }
     }
@@ -610,7 +669,11 @@ export function synthesizeExternalRun(
   // Project read-only in-memory fixHandoff from coordinator-state.json when sidecar has not been persisted yet.
   let projectedFixHandoff: CrFixHandoffState | undefined = sidecar?.fixHandoff ? structuredClone(sidecar.fixHandoff) : undefined
   if (!projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
-    const fixerAgent: AgentId = pointerRun?.coordinator?.agent || orderedAgents[0]
+    const inheritedPlan = isOrchestratedFollowUp && pointerRun ? resolveEffectiveFixPlan(pointerRun) : undefined
+    const fixerRole: FixerRole = inheritedPlan?.executor === 'reviewer' ? 'reviewer' : 'origin'
+    const fixerAgent: AgentId =
+      (fixerRole === 'reviewer' ? inheritedPlan?.agent : pointerRun?.coordinator?.agent) ||
+      orderedAgents[0]
     const explicitFixPath = resolveCoordinatorFixSummaryPath(dir, coordState.fixSummaryPath)
     const candidateFixPaths = [
       ...(explicitFixPath ? [explicitFixPath] : []),
@@ -629,8 +692,9 @@ export function synthesizeExternalRun(
         break
       }
     }
+    const effectiveMaxRounds = maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)
     const phaseMap: Record<string, CrFixHandoffState['phase']> = {
-      fixed: effectiveRound < (maxRounds ?? defaultMaxRounds) ? 'fixApplied' : 'completed',
+      fixed: effectiveRound < effectiveMaxRounds ? 'fixApplied' : 'completed',
       skipped: 'skipped',
       halted: 'halted',
       blocked: 'failed'
@@ -658,12 +722,17 @@ export function synthesizeExternalRun(
             ? 'halted'
             : 'fixing'
     const effReason = coordState.reason || parsedFix?.reason
+    const reReviewers = inheritedPlan && pointerRun
+      ? resolveReReviewersForFixPlan(pointerRun, [fixerAgent])
+      : orderedAgents.filter(a => a !== fixerAgent)
     projectedFixHandoff = {
       mode: orderedAgents.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
-      owner: 'originalSession',
+      ...(fixerRole === 'origin' ? { owner: 'originalSession' as const } : {}),
+      fixerRole,
       fixer: fixerAgent,
       queue: [{
         agent: fixerAgent,
+        role: fixerRole,
         phase: stepPhase,
         reportPath: resolvedFixPath,
         startedAt: coordState.updatedAt,
@@ -674,7 +743,7 @@ export function synthesizeExternalRun(
         ...(parsedFix?.changedFiles !== undefined ? { changedFiles: parsedFix.changedFiles } : {}),
         ...(effReason ? { reason: effReason } : {})
       }],
-      reReviewers: orderedAgents.filter(a => a !== fixerAgent),
+      reReviewers,
       phase: handoffPhase,
       startedAt: coordState.updatedAt,
       ...(handoffPhase !== 'fixing' ? { completedAt: coordState.updatedAt } : {}),
@@ -714,15 +783,24 @@ export function synthesizeExternalRun(
     branch: w.branch,
     reportDir: dir,
     focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
-    maxRounds: maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : defaultMaxRounds),
+    maxRounds: maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds),
+    // M5: Inherit allowPassAtMaxRoundsWithoutMediumOrHigh and autoCloseCompletedSessions from workspace effective config.
     allowPassAtMaxRoundsWithoutMediumOrHigh:
-      parsedAllowPass ?? (isOrchestratedFollowUp ? pointerRun!.allowPassAtMaxRoundsWithoutMediumOrHigh : false),
+      parsedAllowPass ??
+      (isOrchestratedFollowUp
+        ? pointerRun!.allowPassAtMaxRoundsWithoutMediumOrHigh
+        : effectivePolicy.allowPassAtMaxRoundsWithoutMediumOrHigh),
+    autoCloseCompletedSessions: isOrchestratedFollowUp
+      ? (pointerRun!.autoCloseCompletedSessions ?? effectivePolicy.autoCloseCompletedSessions)
+      : effectivePolicy.autoCloseCompletedSessions,
     ...(effectivePreviousRunId ? { previousRunId: effectivePreviousRunId } : {}),
     ...(isOrchestratedFollowUp
       ? {
           dispatchMode: 'orchestrated' as const,
           allowDirectFixAndReReview: pointerRun!.allowDirectFixAndReReview,
-          autoCloseCompletedSessions: pointerRun!.autoCloseCompletedSessions,
+          ...(pointerRun!.autoFixAndReReview !== undefined ? { autoFixAndReReview: pointerRun!.autoFixAndReReview } : {}),
+          ...(pointerRun!.fixWithReviewer !== undefined ? { fixWithReviewer: pointerRun!.fixWithReviewer } : {}),
+          ...(pointerRun!.fixPlan ? { fixPlan: structuredClone(pointerRun!.fixPlan) } : {}),
           ...(pointerRun!.reviewScope ? { reviewScope: pointerRun!.reviewScope } : {}),
           resolvedScopeSummary: pointerRun!.resolvedScopeSummary
             ? `${pointerRun!.resolvedScopeSummary} → Peer fixes in the working tree`
@@ -763,7 +841,11 @@ export function synthesizeExternalRun(
   return run
 }
 
-function scanLatestBucketRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3, pointerRun?: Run | null): Run | null {
+function scanLatestBucketRun(
+  w: FocusedWorkspaceInfo,
+  defaultPolicyOrMaxRounds?: number | Partial<CrReviewPolicy>,
+  pointerRun?: Run | null
+): Run | null {
   let root: string
   try { root = rootDir(false) } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -800,7 +882,8 @@ function scanLatestBucketRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3, poin
           run = null
         }
       } else {
-        run = synthesizeExternalRun(cand.dir, cand.runId, w, realWorkspace, bucket.unhashed, candidates.length, defaultMaxRounds, pointerRun)
+        // L10: Fallback round MUST be 1 (never candidates.length).
+        run = synthesizeExternalRun(cand.dir, cand.runId, w, realWorkspace, bucket.unhashed, 1, defaultPolicyOrMaxRounds, pointerRun)
       }
       if (!run) continue
       const candidateSortTs = runStartTimestamp(run)
@@ -832,7 +915,10 @@ export function workspacePointerRun(w: FocusedWorkspaceInfo): Run | null {
   }
 }
 
-export function latestWorkspaceRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3): Run | null {
+export function latestWorkspaceRun(
+  w: FocusedWorkspaceInfo,
+  defaultPolicyOrMaxRounds?: number | Partial<CrReviewPolicy>
+): Run | null {
   let clearedAt = 0
   let pointerRun: Run | null = null
   try {
@@ -849,7 +935,7 @@ export function latestWorkspaceRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
-  const bucketRun = scanLatestBucketRun(w, defaultMaxRounds, pointerRun)
+  const bucketRun = scanLatestBucketRun(w, defaultPolicyOrMaxRounds, pointerRun)
   const candidates = [pointerRun, bucketRun].filter((r): r is Run => !!r)
   const visible = clearedAt > 0
     ? candidates.filter(r => runActivityTimestamp(r) > clearedAt)

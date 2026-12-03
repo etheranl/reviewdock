@@ -378,10 +378,10 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh=false;fixture.revision=8;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         q('[data-delta="1"]').click();check(!('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'步进保留布尔值');
         fixture.config.reviewPolicy.maxRounds=4;fixture.revision=9;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
-        check(act('allow-direct-fix').getAttribute('aria-checked')==='false','直接修复开关默认关闭');
-        act('allow-direct-fix').click();check(latest('cr.setReviewPolicy').input.allowDirectFixAndReReview===true && !('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'开启直接修复开关且保留其他策略');
-        fixture.config.reviewPolicy.allowDirectFixAndReReview=true;fixture.revision=10;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
-        check(act('allow-direct-fix').getAttribute('aria-checked')==='true' && q('#app').textContent.includes('Current chat fixes confirmed Medium/High issues') && q('#toast').textContent.includes('Enabled auto-fix & re-review'),'多代理开启直接修复显示精修文案与提示');
+        check(act('allow-direct-fix').getAttribute('aria-checked')==='true' && q('#app').textContent.includes('Current chat fixes confirmed Medium/High issues'),'直接修复开关默认开启且显示精修文案');
+        act('allow-direct-fix').click();check(latest('cr.setReviewPolicy').input.autoFixAndReReview===false && latest('cr.setReviewPolicy').input.allowDirectFixAndReReview===false && !('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'关闭直接修复开关且保留其他策略');
+        fixture.config.reviewPolicy.autoFixAndReReview=false;fixture.config.reviewPolicy.allowDirectFixAndReReview=false;fixture.revision=10;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
+        check(act('allow-direct-fix').getAttribute('aria-checked')==='false' && q('#toast').textContent.includes('Switched back to read-only review'),'关闭直接修复开关回执更新与提示');
         check(act('auto-close-sessions').getAttribute('aria-checked')==='true','自动关闭审阅对话开关默认开启');
         act('auto-close-sessions').click();check(latest('cr.setReviewPolicy').input.autoCloseCompletedSessions===false && !('allowDirectFixAndReReview' in latest('cr.setReviewPolicy').input),'切换自动关闭对话开关且保留其他策略');
         fixture.config.reviewPolicy.autoCloseCompletedSessions=false;fixture.revision=11;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();

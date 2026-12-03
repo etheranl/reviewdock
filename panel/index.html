@@ -6976,7 +6976,10 @@
           var launchActionsInnerHtml = renderLaunchActionsInnerHtml(snap, runOverview)
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
-          var allowDirectFix = Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
+          var allowDirectFix =
+            typeof snap.config.reviewPolicy.autoFixAndReReview === 'boolean'
+              ? snap.config.reviewPolicy.autoFixAndReReview
+              : Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
           var autoCloseSessions = snap.config.reviewPolicy.autoCloseCompletedSessions !== false
           var directFixDesc = !allowDirectFix
             ? T('directFixOff')
@@ -7978,6 +7981,14 @@
             if (toastMsg && next.revision === state.snapshot.revision) showToast(toastMsg, false)
             return
           }
+          var prevWsKey = state.snapshot && state.snapshot.workspaceProfile ? state.snapshot.workspaceProfile.workspaceKey : null
+          var nextWsKey = next.workspaceProfile ? next.workspaceProfile.workspaceKey : null
+          var nextWsFocus = next.workspaceProfile && typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : ''
+          var focusInputEl = document.getElementById('cr-focus-input')
+          var isEditingFocus = Boolean(focusInputEl && document.activeElement === focusInputEl)
+          if (!isEditingFocus && (!state.snapshot || prevWsKey !== nextWsKey)) {
+            state.reviewFocus = nextWsFocus
+          }
           if (drag) finishDrag(true)
           state.snapshot = next
           render()
@@ -8919,8 +8930,15 @@
           }
 
           if (action === 'allow-direct-fix') {
-            var nextDirectFix = !snap.config.reviewPolicy.allowDirectFixAndReReview
-            changeConfig('cr.setReviewPolicy', { allowDirectFixAndReReview: nextDirectFix })
+            var curAutoFix =
+              typeof snap.config.reviewPolicy.autoFixAndReReview === 'boolean'
+                ? snap.config.reviewPolicy.autoFixAndReReview
+                : Boolean(snap.config.reviewPolicy.allowDirectFixAndReReview)
+            var nextDirectFix = !curAutoFix
+            changeConfig('cr.setReviewPolicy', {
+              autoFixAndReReview: nextDirectFix,
+              allowDirectFixAndReReview: nextDirectFix
+            })
               .then(function (next) {
                 applySnapshot(next, nextDirectFix ? T('toastDirectFixOn') : T('toastDirectFixOff'))
               })
@@ -9281,7 +9299,17 @@
             var focusedIdentity
             window.orca.on('workspace.changed', function (event) {
               var id = event.context && (event.context.workspaceId || [event.context.displayName, event.context.branch].join('/'))
-              if (id !== focusedIdentity) { focusedIdentity = id; closeReportViewer(); restoreWorkspace() }
+              if (id !== focusedIdentity) {
+                focusedIdentity = id
+                closeReportViewer()
+                window.orca.plugin
+                  .request('cr.getState')
+                  .then(function (next) {
+                    applySnapshot(next)
+                  })
+                  .catch(function () {})
+                restoreWorkspace()
+              }
             })
           }
           window.orca.plugin.on('cr.stateChanged', function (next) {

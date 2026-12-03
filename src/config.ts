@@ -1,15 +1,28 @@
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { tryAcquireExclusiveLock } from './lock'
-import type { AgentId, AgentModelChoice, CrConfig, CrReviewPolicy, ReviewScopeMode, StandardAgentId, SupportedUiLocale } from './protocol'
+import type {
+  AgentId,
+  AgentModelChoice,
+  CrConfig,
+  CrReviewPolicy,
+  CrWorkspaceProfile,
+  CrWorkspaceProfileSource,
+  ReviewScopeMode,
+  StandardAgentId,
+  SupportedUiLocale
+} from './protocol'
 
 export const MIN_REVIEW_ROUNDS = 1
 export const MAX_REVIEW_ROUNDS = 20
 export const DEFAULT_MAX_REVIEW_ROUNDS = 3
 export const DEFAULT_REVIEW_SCOPE: ReviewScopeMode = 'auto'
 export const REVIEW_SCOPE_MODES: readonly ReviewScopeMode[] = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
+export const MAX_WORKSPACE_PROFILES = 200
+export const MAX_WORKSPACE_FOCUS_CHARS = 4000
 
 export function isReviewScopeMode(value: unknown): value is ReviewScopeMode {
   return typeof value === 'string' && REVIEW_SCOPE_MODES.includes(value as ReviewScopeMode)
@@ -84,7 +97,9 @@ export function createDefaultConfig(): CrConfig {
     reviewPolicy: {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
-      allowDirectFixAndReReview: false,
+      autoFixAndReReview: true,
+      fixWithReviewer: false,
+      allowDirectFixAndReReview: true,
       autoCloseCompletedSessions: true,
       reviewScope: DEFAULT_REVIEW_SCOPE
     },
@@ -222,7 +237,9 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
     return {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
-      allowDirectFixAndReReview: false,
+      autoFixAndReReview: true,
+      fixWithReviewer: false,
+      allowDirectFixAndReReview: true,
       autoCloseCompletedSessions: true,
       reviewScope: DEFAULT_REVIEW_SCOPE
     }
@@ -236,9 +253,19 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
     typeof rec.allowPassAtMaxRoundsWithoutMediumOrHigh === 'boolean'
       ? rec.allowPassAtMaxRoundsWithoutMediumOrHigh
       : true
-  const allowDirectFix =
-    typeof rec.allowDirectFixAndReReview === 'boolean'
-      ? rec.allowDirectFixAndReReview
+  // Strict backward-compatible migration:
+  // 1. Prefer explicit `autoFixAndReReview` if present.
+  // 2. Otherwise preserve legacy `allowDirectFixAndReReview` (never silently flip an existing user's `false` to `true`).
+  // 3. Default to `true` only when neither field is present.
+  const autoFixAndReReview =
+    typeof rec.autoFixAndReReview === 'boolean'
+      ? rec.autoFixAndReReview
+      : typeof rec.allowDirectFixAndReReview === 'boolean'
+        ? rec.allowDirectFixAndReReview
+        : true
+  const fixWithReviewer =
+    typeof rec.fixWithReviewer === 'boolean'
+      ? rec.fixWithReviewer
       : false
   const autoCloseCompletedSessions =
     typeof rec.autoCloseCompletedSessions === 'boolean'
@@ -250,7 +277,10 @@ export function normalizeReviewPolicy(raw: unknown): CrReviewPolicy {
   return {
     maxRounds: clamped,
     allowPassAtMaxRoundsWithoutMediumOrHigh: allowPass,
-    allowDirectFixAndReReview: allowDirectFix,
+    autoFixAndReReview,
+    fixWithReviewer,
+    // Dual-write compatibility mirror always synchronized with autoFixAndReReview.
+    allowDirectFixAndReReview: autoFixAndReReview,
     autoCloseCompletedSessions,
     reviewScope
   }
@@ -347,10 +377,447 @@ const KNOWN_CONFIG_TOP_KEYS = new Set<string>([
   'devinLaunchHook',
   'reviewPolicy',
   'agents',
-  'presets'
+  'presets',
+  'workspaceProfiles'
 ])
 
 const FORBIDDEN_EXTRA_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
+
+export type WorkspaceProfileContext = {
+  workspaceId?: string
+  path?: string
+  repoKey?: string
+  displayName?: string
+}
+
+export type ResolvedWorkspaceConfig = {
+  config: CrConfig
+  workspaceKey: string | null
+  repoKey: string | null
+  displayName?: string
+  source: CrWorkspaceProfileSource
+  hasOverride: boolean
+  focus: string
+}
+
+export function sanitizeWorkspaceFocus(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  return raw.replace(/\x00/g, '').slice(0, MAX_WORKSPACE_FOCUS_CHARS)
+}
+
+function isAbsoluteLocalPath(raw: string): boolean {
+  return path.isAbsolute(raw) || /^[a-zA-Z]:[\\/]/.test(raw)
+}
+
+export function canonicalizeWorkspacePath(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed) return ''
+  let resolved: string
+  try {
+    resolved = fs.realpathSync(trimmed)
+  } catch {
+    resolved = path.resolve(trimmed)
+  }
+  const normalized = path.normalize(resolved)
+  const root = path.parse(normalized).root
+  const withoutTrailing = normalized === root ? normalized : normalized.replace(/[\\/]+$/, '')
+  return process.platform === 'win32' ? withoutTrailing.toLowerCase() : withoutTrailing
+}
+
+const gitCommonDirCache = new Map<string, { repoKey: string | null; expiresAt: number }>()
+const GIT_COMMON_DIR_CACHE_TTL_MS = 30_000
+const GIT_COMMON_DIR_CACHE_MAX = 500
+
+export function clearGitCommonDirCache(): void {
+  gitCommonDirCache.clear()
+}
+
+export function resolveGitCommonDirRepoKey(workspacePath: string): string | undefined {
+  const canonical = canonicalizeWorkspacePath(workspacePath)
+  if (!canonical) return undefined
+  const now = Date.now()
+  const cached = gitCommonDirCache.get(canonical)
+  if (cached && now < cached.expiresAt) {
+    return cached.repoKey ?? undefined
+  }
+  let repoKey: string | null = null
+  try {
+    if (fs.lstatSync(canonical, { throwIfNoEntry: false })?.isDirectory()) {
+      const raw = execFileSync(
+        'git',
+        ['--no-optional-locks', '-C', canonical, 'rev-parse', '--git-common-dir'],
+        {
+          encoding: 'utf8',
+          timeout: 1500,
+          env: { ...process.env, LC_ALL: 'C' },
+          stdio: ['ignore', 'pipe', 'pipe']
+        }
+      ).trim()
+      if (raw) {
+        const commonAbs = path.isAbsolute(raw) ? raw : path.resolve(canonical, raw)
+        const commonCanonical = canonicalizeWorkspacePath(commonAbs)
+        if (commonCanonical) repoKey = `git:${commonCanonical}`
+      }
+    }
+  } catch {
+    repoKey = null
+  }
+  if (gitCommonDirCache.size >= GIT_COMMON_DIR_CACHE_MAX) {
+    gitCommonDirCache.clear()
+  }
+  gitCommonDirCache.set(canonical, { repoKey, expiresAt: now + GIT_COMMON_DIR_CACHE_TTL_MS })
+  return repoKey ?? undefined
+}
+
+export function extractRepoKeyFromWorkspaceId(workspaceId: string | undefined): string | undefined {
+  if (typeof workspaceId !== 'string') return undefined
+  const trimmed = workspaceId.trim().replace(/^(?:id:|identity:)/, '')
+  const sepIdx = trimmed.indexOf('::')
+  if (sepIdx <= 0) return undefined
+  const prefix = trimmed.slice(0, sepIdx).trim()
+  return prefix ? `repo:${prefix}` : undefined
+}
+
+export function resolveWorkspaceProfileIdentifiers(wsCtx?: WorkspaceProfileContext): {
+  workspaceKey: string | null
+  repoKey: string | null
+  displayName?: string
+} {
+  if (!wsCtx) return { workspaceKey: null, repoKey: null }
+  const rawPath = typeof wsCtx.path === 'string' && wsCtx.path.trim() ? wsCtx.path.trim() : ''
+  const rawWsId = typeof wsCtx.workspaceId === 'string' && wsCtx.workspaceId.trim() ? wsCtx.workspaceId.trim() : ''
+  const workspaceKey = rawPath
+    ? canonicalizeWorkspacePath(rawPath)
+    : rawWsId
+      ? rawWsId
+      : null
+
+  let repoKey: string | null = null
+  if (typeof wsCtx.repoKey === 'string' && wsCtx.repoKey.trim()) {
+    const rawRepo = wsCtx.repoKey.trim()
+    repoKey = isAbsoluteLocalPath(rawRepo) ? `git:${canonicalizeWorkspacePath(rawRepo)}` : rawRepo
+  } else if (rawPath) {
+    repoKey = resolveGitCommonDirRepoKey(rawPath) ?? extractRepoKeyFromWorkspaceId(rawWsId) ?? null
+  } else if (rawWsId) {
+    repoKey = extractRepoKeyFromWorkspaceId(rawWsId) ?? null
+  }
+
+  const displayName =
+    typeof wsCtx.displayName === 'string' && wsCtx.displayName.trim()
+      ? wsCtx.displayName.trim().slice(0, 200)
+      : undefined
+
+  return {
+    workspaceKey,
+    repoKey,
+    ...(displayName ? { displayName } : {})
+  }
+}
+
+function isValidAgentsMapStrict(rawAgents: unknown): boolean {
+  if (!rawAgents || typeof rawAgents !== 'object' || Array.isArray(rawAgents)) return false
+  for (const [id, value] of Object.entries(asRecord(rawAgents))) {
+    if (!isAgentId(id)) continue
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+    const entry = asRecord(value)
+    if ('model' in entry && (typeof entry.model !== 'string' || !entry.model.trim())) return false
+    if ('effort' in entry && entry.effort !== undefined && typeof entry.effort !== 'string') return false
+    if ('speed' in entry && entry.speed !== undefined && typeof entry.speed !== 'string') return false
+    if ('fast' in entry && entry.fast !== undefined && typeof entry.fast !== 'boolean') return false
+    if ('serviceTier' in entry && entry.serviceTier !== undefined && typeof entry.serviceTier !== 'string') return false
+    if (id === 'devin') {
+      if ('vendor' in entry && (typeof entry.vendor !== 'string' || !entry.vendor.trim())) return false
+      if ('family' in entry && (typeof entry.family !== 'string' || !entry.family.trim())) return false
+    }
+  }
+  return true
+}
+
+function normalizeStoredWorkspaceKey(rawKey: string): string {
+  const trimmed = rawKey.trim()
+  if (!trimmed || FORBIDDEN_EXTRA_KEYS.has(trimmed) || /[\x00-\x1f]/.test(trimmed)) return ''
+  if (isAbsoluteLocalPath(trimmed)) {
+    const normalized = path.normalize(trimmed)
+    const root = path.parse(normalized).root
+    const withoutTrailing = normalized === root ? normalized : normalized.replace(/[\\/]+$/, '')
+    return process.platform === 'win32' ? withoutTrailing.toLowerCase() : withoutTrailing
+  }
+  return trimmed
+}
+
+function normalizeWorkspaceProfileEntry(
+  rawKey: string,
+  rawVal: unknown,
+  fallbackAgents: CrConfig['agents'],
+  fallbackDefaultAgent: AgentId,
+  fallbackPreset: string,
+  presets: CrConfig['presets'],
+  agentOrder: readonly AgentId[]
+): CrWorkspaceProfile | null {
+  if (FORBIDDEN_EXTRA_KEYS.has(rawKey)) return null
+  if (!rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) return null
+  const obj = rawVal as Record<string, unknown>
+
+  const keyCandidate = typeof obj.workspaceKey === 'string' && obj.workspaceKey.trim()
+    ? obj.workspaceKey
+    : rawKey
+  const workspaceKey = normalizeStoredWorkspaceKey(keyCandidate)
+  if (!workspaceKey) return null
+
+  if (obj.repoKey !== undefined && typeof obj.repoKey !== 'string') return null
+  if (obj.displayName !== undefined && typeof obj.displayName !== 'string') return null
+  if (obj.focus !== undefined && typeof obj.focus !== 'string') return null
+  if (obj.inheritGlobal !== undefined && typeof obj.inheritGlobal !== 'boolean') return null
+  if (obj.updatedAt !== undefined && (typeof obj.updatedAt !== 'number' || !Number.isFinite(obj.updatedAt) || obj.updatedAt < 0)) return null
+  if (obj.lastUsedAt !== undefined && (typeof obj.lastUsedAt !== 'number' || !Number.isFinite(obj.lastUsedAt) || obj.lastUsedAt < 0)) return null
+  if (obj.reviewers !== undefined && (!Array.isArray(obj.reviewers) || !obj.reviewers.every(isAgentId))) return null
+  if (obj.defaultAgent !== undefined && !isAgentId(obj.defaultAgent)) return null
+  if (obj.activePreset !== undefined && typeof obj.activePreset !== 'string') return null
+  if (obj.reviewPolicy !== undefined && (!obj.reviewPolicy || typeof obj.reviewPolicy !== 'object' || Array.isArray(obj.reviewPolicy))) return null
+  if (obj.agents !== undefined && !isValidAgentsMapStrict(obj.agents)) return null
+
+  const entryDefault = isAgentId(obj.defaultAgent) ? obj.defaultAgent : fallbackDefaultAgent
+  const reviewerState = normalizeReviewers(obj.reviewers, agentOrder, entryDefault)
+  const agents = normalizeChoices(obj.agents, fallbackAgents)
+  const reviewPolicy = normalizeReviewPolicy(obj.reviewPolicy)
+  const activePreset =
+    typeof obj.activePreset === 'string' && (obj.activePreset === 'custom' || Object.hasOwn(presets, obj.activePreset))
+      ? obj.activePreset
+      : fallbackPreset
+
+  const updatedAt = typeof obj.updatedAt === 'number' ? Math.trunc(obj.updatedAt) : 0
+  const lastUsedAt = typeof obj.lastUsedAt === 'number' ? Math.trunc(obj.lastUsedAt) : updatedAt
+  const repoKey = typeof obj.repoKey === 'string' && obj.repoKey.trim() ? obj.repoKey.trim() : undefined
+  const displayName = typeof obj.displayName === 'string' && obj.displayName.trim() ? obj.displayName.trim().slice(0, 200) : undefined
+  const focus = typeof obj.focus === 'string' ? sanitizeWorkspaceFocus(obj.focus) : undefined
+
+  return {
+    workspaceKey,
+    ...(repoKey ? { repoKey } : {}),
+    ...(displayName ? { displayName } : {}),
+    updatedAt,
+    lastUsedAt,
+    defaultAgent: reviewerState.defaultAgent,
+    reviewers: reviewerState.reviewers,
+    activePreset,
+    agents,
+    reviewPolicy,
+    ...(focus !== undefined && focus.length > 0 ? { focus } : {}),
+    ...(obj.inheritGlobal === true ? { inheritGlobal: true } : {})
+  }
+}
+
+function normalizeWorkspaceProfilesMap(
+  raw: unknown,
+  fallbackAgents: CrConfig['agents'],
+  fallbackDefaultAgent: AgentId,
+  fallbackPreset: string,
+  presets: CrConfig['presets'],
+  agentOrder: readonly AgentId[]
+): Record<string, CrWorkspaceProfile> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<string, CrWorkspaceProfile> = Object.create(null)
+  let count = 0
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const normalized = normalizeWorkspaceProfileEntry(
+      k,
+      v,
+      fallbackAgents,
+      fallbackDefaultAgent,
+      fallbackPreset,
+      presets,
+      agentOrder
+    )
+    if (normalized) {
+      out[normalized.workspaceKey] = normalized
+      count++
+    }
+  }
+  return count > 0 ? out : undefined
+}
+
+export function pruneWorkspaceProfiles(
+  profiles: Record<string, CrWorkspaceProfile>,
+  options?: {
+    maxProfiles?: number
+    protectedKey?: string | null
+    pathExists?: (p: string) => boolean
+  }
+): Record<string, CrWorkspaceProfile> {
+  const maxProfiles = Math.max(1, Math.trunc(options?.maxProfiles ?? MAX_WORKSPACE_PROFILES))
+  const entries = Object.entries(profiles).filter(([k]) => !FORBIDDEN_EXTRA_KEYS.has(k))
+  if (entries.length <= maxProfiles) {
+    const copy: Record<string, CrWorkspaceProfile> = {}
+    for (const [k, v] of entries) copy[k] = v
+    return copy
+  }
+  const protectedKey = options?.protectedKey || null
+  const pathExists = options?.pathExists ?? fs.existsSync
+  const sortOldestFirst = (
+    a: [string, CrWorkspaceProfile],
+    b: [string, CrWorkspaceProfile]
+  ) =>
+    (a[1].lastUsedAt - b[1].lastUsedAt) ||
+    (a[1].updatedAt - b[1].updatedAt) ||
+    a[0].localeCompare(b[0])
+
+  const missingOnDisk: Array<[string, CrWorkspaceProfile]> = []
+  const existingOrOpaque: Array<[string, CrWorkspaceProfile]> = []
+  for (const entry of entries) {
+    const [key] = entry
+    if (protectedKey && key === protectedKey) continue
+    if (isAbsoluteLocalPath(key)) {
+      let exists = false
+      try { exists = Boolean(pathExists(key)) } catch { exists = false }
+      if (!exists) {
+        missingOnDisk.push(entry)
+        continue
+      }
+    }
+    existingOrOpaque.push(entry)
+  }
+  missingOnDisk.sort(sortOldestFirst)
+  existingOrOpaque.sort(sortOldestFirst)
+
+  const dropSet = new Set<string>()
+  let remaining = entries.length
+  for (const [key] of [...missingOnDisk, ...existingOrOpaque]) {
+    if (remaining <= maxProfiles) break
+    dropSet.add(key)
+    remaining--
+  }
+
+  const kept: Record<string, CrWorkspaceProfile> = {}
+  for (const [k, v] of entries) {
+    if (!dropSet.has(k)) kept[k] = v
+  }
+  return kept
+}
+
+export function resolveEffectiveConfigForWorkspace(
+  config: CrConfig,
+  wsCtx?: WorkspaceProfileContext
+): ResolvedWorkspaceConfig {
+  const ids = resolveWorkspaceProfileIdentifiers(wsCtx)
+  const profiles = config.workspaceProfiles
+  if (!ids.workspaceKey || !profiles || typeof profiles !== 'object') {
+    return {
+      config,
+      workspaceKey: ids.workspaceKey,
+      repoKey: ids.repoKey,
+      ...(ids.displayName ? { displayName: ids.displayName } : {}),
+      source: 'global',
+      hasOverride: false,
+      focus: ''
+    }
+  }
+
+  const applyProfile = (
+    profile: CrWorkspaceProfile,
+    source: 'workspace' | 'repo-inherited'
+  ): ResolvedWorkspaceConfig => {
+    const reviewerState = normalizeReviewers(profile.reviewers, config.agentOrder, profile.defaultAgent)
+    const activePreset =
+      profile.activePreset === 'custom' || Object.hasOwn(config.presets, profile.activePreset)
+        ? profile.activePreset
+        : 'custom'
+    const effectiveConfig: CrConfig = {
+      ...config,
+      defaultAgent: reviewerState.defaultAgent,
+      reviewers: reviewerState.reviewers,
+      activePreset,
+      agents: structuredClone(profile.agents),
+      reviewPolicy: normalizeReviewPolicy(profile.reviewPolicy)
+    }
+    return {
+      config: effectiveConfig,
+      workspaceKey: ids.workspaceKey,
+      repoKey: ids.repoKey ?? profile.repoKey ?? null,
+      ...(ids.displayName || profile.displayName ? { displayName: ids.displayName || profile.displayName } : {}),
+      source,
+      hasOverride: source === 'workspace',
+      focus: source === 'workspace' ? sanitizeWorkspaceFocus(profile.focus) : ''
+    }
+  }
+
+  // Layer 1: Direct workspace match (by canonical path key, or fallback workspaceId key)
+  const directMatch =
+    (Object.hasOwn(profiles, ids.workspaceKey) ? profiles[ids.workspaceKey] : undefined) ??
+    (wsCtx?.workspaceId && Object.hasOwn(profiles, wsCtx.workspaceId.trim()) ? profiles[wsCtx.workspaceId.trim()] : undefined)
+  if (directMatch) {
+    if (directMatch.inheritGlobal === true) {
+      return {
+        config,
+        workspaceKey: ids.workspaceKey,
+        repoKey: ids.repoKey ?? directMatch.repoKey ?? null,
+        ...(ids.displayName || directMatch.displayName ? { displayName: ids.displayName || directMatch.displayName } : {}),
+        source: 'global',
+        hasOverride: false,
+        focus: ''
+      }
+    }
+    return applyProfile(directMatch, 'workspace')
+  }
+
+  // Layer 2: Same-repo inheritance (pick most recently used profile sharing repoKey; pure read-only, never writes disk)
+  if (ids.repoKey) {
+    const repoMatches = Object.values(profiles).filter(
+      (p) => p && p.repoKey === ids.repoKey && p.inheritGlobal !== true
+    )
+    if (repoMatches.length > 0) {
+      repoMatches.sort(
+        (a, b) =>
+          (b.lastUsedAt - a.lastUsedAt) ||
+          (b.updatedAt - a.updatedAt) ||
+          b.workspaceKey.localeCompare(a.workspaceKey)
+      )
+      return applyProfile(repoMatches[0], 'repo-inherited')
+    }
+  }
+
+  // Layer 3: Global default fallback
+  return {
+    config,
+    workspaceKey: ids.workspaceKey,
+    repoKey: ids.repoKey,
+    ...(ids.displayName ? { displayName: ids.displayName } : {}),
+    source: 'global',
+    hasOverride: false,
+    focus: ''
+  }
+}
+
+export function buildWorkspaceProfileEntry(
+  effectiveConfig: CrConfig,
+  meta: {
+    workspaceKey: string
+    repoKey?: string | null
+    displayName?: string
+    focus?: string
+    updatedAt?: number
+    lastUsedAt?: number
+    inheritGlobal?: boolean
+  }
+): CrWorkspaceProfile {
+  const now = Date.now()
+  const updatedAt = meta.updatedAt ?? now
+  const lastUsedAt = meta.lastUsedAt ?? now
+  const focus = sanitizeWorkspaceFocus(meta.focus)
+  return {
+    workspaceKey: meta.workspaceKey,
+    ...(meta.repoKey ? { repoKey: meta.repoKey } : {}),
+    ...(meta.displayName ? { displayName: meta.displayName.slice(0, 200) } : {}),
+    updatedAt,
+    lastUsedAt,
+    defaultAgent: effectiveConfig.defaultAgent,
+    reviewers: [...effectiveConfig.reviewers],
+    activePreset: effectiveConfig.activePreset,
+    agents: structuredClone(effectiveConfig.agents),
+    reviewPolicy: normalizeReviewPolicy(effectiveConfig.reviewPolicy),
+    ...(focus.length > 0 ? { focus } : {}),
+    ...(meta.inheritGlobal === true ? { inheritGlobal: true } : {})
+  }
+}
 
 /**
  * L4: Shared strict runtime schema validator used by BOTH readConfigFile and writeConfig
@@ -465,6 +932,19 @@ export function normalizeConfig(raw: unknown): CrConfig {
   const layout = normalizeAgentLayout(obj.primaryAgents, obj.agentOrder)
   const reviewerState = normalizeReviewers(obj.reviewers, layout.agentOrder, defaultAgent)
   const reviewPolicy = normalizeReviewPolicy(obj.reviewPolicy)
+  const activePreset =
+    typeof obj.activePreset === 'string' && (obj.activePreset === 'custom' || Object.hasOwn(presets, obj.activePreset))
+      ? obj.activePreset
+      : fallback.activePreset
+  // Strictly validate each workspaceProfiles entry and ignore malformed entries without breaking valid global config.
+  const workspaceProfiles = normalizeWorkspaceProfilesMap(
+    obj.workspaceProfiles,
+    agents,
+    reviewerState.defaultAgent,
+    activePreset,
+    presets,
+    layout.agentOrder
+  )
 
   // L13: Preserve valid schema version (>= 1) and any unknown top-level extension fields for forward compatibility.
   const preservedVersion =
@@ -489,10 +969,11 @@ export function normalizeConfig(raw: unknown): CrConfig {
     reviewers: reviewerState.reviewers,
     agentOrder: layout.agentOrder,
     primaryAgents: layout.primaryAgents,
-    activePreset: typeof obj.activePreset === "string" && (obj.activePreset === "custom" || Object.hasOwn(presets, obj.activePreset)) ? obj.activePreset : fallback.activePreset,
+    activePreset,
     devinLaunchHook,
     reviewPolicy,
-    agents
+    agents,
+    ...(workspaceProfiles ? { workspaceProfiles } : {})
   } as CrConfig
 }
 
@@ -515,8 +996,38 @@ export function readConfigFile(configPath = getConfigPath()): { config: CrConfig
 
 export const CONFIG_LOCK_TTL_MS = 15_000
 
-export function writeConfig(config: CrConfig, expectedEtag: string, configPath = getConfigPath()) {
-  const next = { ...config, revision: Math.max(Date.now() * 1000, config.revision + 1) }
+export function writeConfig(
+  config: CrConfig,
+  expectedEtag: string,
+  configPath = getConfigPath(),
+  options?: {
+    preserveRevision?: boolean
+    maxWorkspaceProfiles?: number
+    protectedWorkspaceKey?: string | null
+    pathExists?: (p: string) => boolean
+  }
+) {
+  let prunedProfiles: Record<string, CrWorkspaceProfile> | undefined
+  if (config.workspaceProfiles && typeof config.workspaceProfiles === 'object' && !Array.isArray(config.workspaceProfiles)) {
+    const pruned = pruneWorkspaceProfiles(config.workspaceProfiles, {
+      maxProfiles: options?.maxWorkspaceProfiles,
+      protectedKey: options?.protectedWorkspaceKey,
+      pathExists: options?.pathExists
+    })
+    if (Object.keys(pruned).length > 0) {
+      prunedProfiles = pruned
+    }
+  }
+  const base: CrConfig = {
+    ...config,
+    revision: options?.preserveRevision ? config.revision : Math.max(Date.now() * 1000, config.revision + 1)
+  }
+  if (prunedProfiles) {
+    base.workspaceProfiles = prunedProfiles
+  } else {
+    delete base.workspaceProfiles
+  }
+  const next = base
   // L4: Enforce the exact same schema check before touching disk so invalid writes fail closed.
   validateConfigObject(next)
   fs.mkdirSync(path.dirname(configPath), { recursive: true })
