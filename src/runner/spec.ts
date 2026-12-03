@@ -286,7 +286,7 @@ export function buildCoordinatorSpecMarkdown(
       '--spec-file', shellSingleQuote(specPath),
       '--task-title', shellSingleQuote(`[CR R${round}] ${run.project} (${item.agent})`),
       '--json',
-      '${RUN_ID:+--run "$RUN_ID"}'
+      '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}'
     )
     launchCmds.push(`[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
   })

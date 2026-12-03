@@ -1991,7 +1991,64 @@ test('devin round-1 self-fix hardening: stale claim recovery, focused-shell reje
   // L1: coordinator spec extracts RUN_ID from orchestration-run.json and binds every worker-start to it.
   const coordSpec = buildCoordinatorSpecMarkdown(synced, multiCfg, catalog, 'en')
   assert.ok(coordSpec.includes('"runId"') && coordSpec.includes('sed -En'), 'spec must extract RUN_ID from orchestration-run.json')
-  assert.ok(coordSpec.includes('${RUN_ID:+--run "$RUN_ID"}'), 'every worker-start must bind to the created Orchestration Run')
+  const runFlagExpr = '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}'
+  assert.ok(coordSpec.includes(runFlagExpr), 'every worker-start must bind to the created Orchestration Run')
+  assert.ok(!coordSpec.includes('${RUN_ID:+--run "$RUN_ID"}'), 'must not emit single-word zsh-incompatible RUN_ID expansion')
+
+  // Real shell execution regression check: verify the emitted RUN_ID expansion splits into two args in sh and zsh.
+  const workerStartLines = coordSpec.split('\n').filter(line => line.includes('orchestration worker-start'))
+  assert.ok(workerStartLines.length >= 2, 'coordinator spec must emit a worker-start line for every reviewer')
+  const extractedSnippets = workerStartLines.map(line => {
+    const m = line.match(/--json\s+(.+?)\s+>'/)
+    assert.ok(m && m[1], `coordinator spec worker-start line missing RUN_ID expansion: ${line}`)
+    return m[1].trim()
+  })
+  for (const snippet of extractedSnippets) {
+    assert.equal(snippet, runFlagExpr, 'every worker-start line must use zsh-safe RUN_ID expansion')
+  }
+  const zshBin = fs.existsSync('/bin/zsh')
+    ? '/bin/zsh'
+    : (() => {
+        try {
+          return execFileSync('sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).trim() || null
+        } catch {
+          return null
+        }
+      })()
+  if (process.platform === 'darwin') {
+    assert.ok(zshBin, 'macOS must resolve zsh to verify default zsh word-splitting behavior')
+  }
+  const expansionShells: Array<{ name: string; bin: string; flags: string[] }> = [
+    { name: 'sh', bin: 'sh', flags: ['-c'] },
+    ...(zshBin ? [{ name: 'zsh', bin: zshBin, flags: ['-f', '-c'] }] : [])
+  ]
+  const evalRunFlagArgs = (shell: { bin: string; flags: string[] }, snippet: string, runId: string | undefined): string[] => {
+    const script = runId === undefined
+      ? `emit() { for a in "$@"; do printf '%s\\0' "$a"; done; }; unset RUN_ID; emit ${snippet}`
+      : `emit() { for a in "$@"; do printf '%s\\0' "$a"; done; }; RUN_ID="$1"; emit ${snippet}`
+    const argv = runId === undefined ? [...shell.flags, script] : [...shell.flags, script, 'verify-run-flag', runId]
+    const raw = execFileSync(shell.bin, argv, { encoding: 'utf8' })
+    if (raw === '') return []
+    assert.ok(raw.endsWith('\0'), 'NUL-delimited shell argv probe output must end with NUL')
+    return raw.slice(0, -1).split('\0')
+  }
+  for (const shell of expansionShells) {
+    assert.deepEqual(
+      evalRunFlagArgs(shell, extractedSnippets[0], 'run_5085753cd2c7'),
+      ['--run', 'run_5085753cd2c7'],
+      `${shell.name} must expand RUN_ID into two separate args instead of one merged "--run <id>" arg`
+    )
+    assert.deepEqual(
+      evalRunFlagArgs(shell, extractedSnippets[0], ''),
+      [],
+      `${shell.name} must omit RUN_ID args when RUN_ID is empty`
+    )
+    assert.deepEqual(
+      evalRunFlagArgs(shell, extractedSnippets[0], undefined),
+      [],
+      `${shell.name} must omit RUN_ID args when RUN_ID is unset`
+    )
+  }
 
   // L2: same-file adjacent-line findings only merge when titles share some overlap.
   const mkFinding = (file: string, line: number, title: string, src: 'codex' | 'devin') => ({
