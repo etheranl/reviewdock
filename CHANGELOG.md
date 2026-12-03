@@ -2,14 +2,50 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.2.1] - 2026-12-04
+
+### Added
+- **Orca-Managed Project Worktree Support & Categorized Scope Preview Errors**:
+  - Updated `validateProjectReviewPath` to allow reviewing Orca-managed project worktrees under `~/orca/workspaces/<repo>/<worktree>`, while preserving exact container guards (`/`, `~`, `~/orca/workspaces`) and descendant blocks for Bot Homes (`~/.orca/bots`), internal directories (`.orca-preparing`, `~/.codex`), and system temp directories.
+  - Replaced generic swallowed scope-preview failures in the sidebar with categorized, localized messages across all 11 Orca UI languages (unfocused workspace, non-local host, blocked non-project path) and sanitized error details + tooltip for unexpected Git/runtime errors.
+- **Native Devin & Codex Sub-Reviewer Session Cleanup**:
+  - Added `src/runner/native-session-cleanup.ts` to clean up temporary CR sub-reviewer sessions on **Stop** or after `review-summary.md` is persisted (honoring `autoCloseCompletedSessions`): read-only SQLite matching + `devin rm --force` for Devin, and two-stage rollout scanning (64 KiB `session_meta` with `payload.cwd` workspace isolation + 1 MiB body scan across UTC & local date folders) + strictly recoverable `codex archive <uuid>` (never `codex delete`) for Codex.
+  - Enforced unconditional coordinator protection (`coordinator-spec.md` path and coordinator session UUID exclusion) while accurately handling Orca's dispatched-worker coordinator header.
+
+### Fixed
+- **Immediate Stop Convergence & Sub-Worker Release Sweep**:
+  - Converged user-requested stop state across `focused-chat`, `focused-terminal`, `launched-session`, and `coordinator-state.json` (`halted` / `stopped`) so clicking **Stop** settles immediately to `STOPPED` and halts background polling.
+  - Refreshed latest disk dispatch receipts at `stopActiveReview` entry, chained `worker-stop` immediately with `worker-release`, added a run-level `worker-list --run` sweep for straggler or `reclaimable` sub-workers (always skipping the coordinator), and bypassed the 45s settle grace on stopped runs.
+- **Bot-Created Project Worktree Verification**: Fixed `verifyWorkspace` so project Git worktrees carrying a `bot` metadata field are no longer misclassified as Bot Homes.
+- **macOS `zsh` `--run` Flag Compatibility**: Split `${RUN_ID:+--run "$RUN_ID"}` into `${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}` in coordinator dispatch templates so `zsh` (without `SH_WORD_SPLIT`) passes `--run` and its value as separate arguments.
+- **Large-Repository `git status` Fallback**: Automatically retries `git status --porcelain=v1 --untracked-files=normal` if `--untracked-files=all` hits buffer or timeout limits.
+
+## [1.2.0] - 2026-12-03
+
+### Added
+- **5-Tier Full-Repository Review Scope (`full-repo`)**: Added a dedicated **Full repo** option alongside **Auto**, **Uncommitted**, **vs Base**, and **Last commit**, with polished 11-locale panel copy and real-time scope previews.
+- **Explicit `coordinator-state.json` (v1) Protocol**: Added strict schema validation and path-containment checks for structured coordinator dispatch, triage decision, and multi-round lineage handoffs with seamless fallback to legacy artifacts.
+
+### Changed & Hardened
+- **Modular Acyclic Runner Architecture**: Split the monolithic `src/review-runner.ts` into 14 acyclic modules under `src/runner/*` with a thin public barrel, and isolated `getRunStatus` and `latestWorkspaceRun` as strictly pure read-only snapshot readers while moving all state advancement into explicit `reconcileRunStatus` / `reconcileExternalRunState`.
+- **Comprehensive Architecture & Reliability Hardening**: Hardened CAS `run-meta.json` persistence with bounded lock retries and rollback on revert failure, stale-recoverable cross-process locks, live-probe TTL deduplication, streaming-report quiet-window protection, fix-phase watchdog recovery, external-round `changedFiles` patch Undo/Reapply hydration, opt-in run history pruning, Windows `.cmd` metacharacter escaping, and opt-in `devinLaunchHook` (default `false`).
+
+## [1.1.3] - 2026-12-03
+
+### Added
+- **Dynamic Panel Version Badge & Check Status Jump**: Displayed the live manifest version in the ReviewDock panel header, enabled **Check Status** to focus active terminals or switch workspaces and highlight native Chat status feedback, and hardened post-review session cleanup to keep a single coordinator/result conversation open.
+
+### Fixed
+- **Structured Handle Normalization**: Normalized `structured-agent-session-*` handles and resolved host `workspaceId` identities cleanly in `cr.focusRunSession`.
+
 ## [1.1.2] - 2026-12-03
 
 ### Added
 - **Anti-Ping-Pong Convergence Guardrails (Single-Author Fixes + 3 Hard Gates)**:
-  - **Single-Author Fixes Across All Rounds**: In orchestrated **Direct fix & re-review** mode, **only the coordinator / original conversation agent** applies minimal surgical fixes across every round (`R1..RN`), keeping all background reviewer workers strictly read-only and releasing them immediately after their audit reports land — eliminating A↔B multi-agent edit ping-pong while preserving isolated `fix-<agent>.patch` snapshots and one-click **Undo**.
+  - **Single-Author Fixes Across All Rounds**: In orchestrated **Direct fix & re-review** mode, **only the coordinator / original conversation agent** applies minimal surgical fixes across every round (`R1..RN`), keeping all background reviewer workers strictly read-only and releasing them immediately after their audit reports land — eliminating A↔B multi-agent edit ping-pong. One-click **Undo** requires a Git workspace and a saved `fix-<agent>.patch` snapshot.
   - **Objective Severity Rubric & High/Medium-Only Gate**: Only objective `High / Medium` defects backed by a concrete trigger path and failure consequence trigger fixes and follow-up rounds; `Low / Info` items stay advisory and never trigger auto-fix or extra rounds.
   - **Round 2+ Strict Convergence Lock**: Round 2+ and cross-review specs lock verification to whether prior `High / Medium` fixes succeeded and whether the patch introduced new objective `High / Medium` regressions — prohibiting scope expansion onto untouched code or blocking on style/design preferences.
-  - **Oscillation & Non-Convergence Circuit Breaker**: Added `evaluateConvergenceHalt` (`convergenceHalted`) to halt auto-fix immediately when `Round R >= 2` fails to strictly reduce blocking (`High + Medium`) count or re-flags files patched in `Round R - 1`, displaying a localized `Paused · decide` warning badge across all 11 Orca UI languages (with hover breakdown of rounds, blocking delta, and oscillating file paths) plus a halt notice in `review-summary.md` for human decision.
+  - **Oscillation & Non-Convergence Circuit Breaker**: From round 2, `evaluateConvergenceHalt` pauses automatic fixes if the previous round had blockers (`High + Medium`) and their count stays the same or increases. If a blocker then affects a file patched in the previous round, the pause reason is oscillation. The localized `Paused · decide` badge shows the pause in all 11 Orca UI languages. Hover over it for the rounds, counts, and affected files. ReviewDock also includes the pause reason from `convergenceHalted` in `review-summary.md`.
 
 ### Hardened
 - **Delivery Receipt Safety & Scope Token Integrity**:
