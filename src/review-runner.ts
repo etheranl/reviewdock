@@ -159,6 +159,8 @@ export type ResolvedGitScope = {
 
 const MAX_STATUS_PREVIEW_LINES = 200
 const BASELINE_REF_CANDIDATES = ['origin/main', 'main', 'origin/master', 'master'] as const
+const FULL_REPO_SKIP_PATTERNS =
+  '`.gitignore` ignored entries, dependency directories (`node_modules/`, `vendor/`, `.venv/`), build/cache artifacts (`dist/`, `build/`, `out/`, `target/`, `.next/`, `.cache/`), binary/media files, and symlinks pointing outside the repository'
 
 // 检查目标目录（受 GIT_CEILING_DIRECTORIES 约束）是否存在 .git 标记，以区分无 git 环境下的普通目录与真实仓库。
 function hasEnclosingGitMarker(dir: string): boolean {
@@ -180,7 +182,68 @@ function hasEnclosingGitMarker(dir: string): boolean {
   }
 }
 
+function buildFullRepoDirectives(dir: string, hasFocus = false): string {
+  return [
+    'Scope mode: full-repo (entire repository source code — NOT limited to any Git diff)',
+    `Audit the entire repository source code, configuration, and tests inside ${dir}. Do NOT restrict your review to a Git diff, branch range, or latest commit.`,
+    `Automatically skip ${FULL_REPO_SKIP_PATTERNS}.`,
+    hasFocus
+      ? 'Additional Focus Notes are provided below: prioritize and thoroughly inspect those target directories, modules, or concerns on top of the full-repository baseline.'
+      : 'If Additional Focus Notes are provided below, layer those focus directories, modules, or concerns on top of the full-repository baseline.'
+  ].join('\n')
+}
+
+function makeFullRepoScopeResult(
+  dir: string,
+  gitFacts?: { head: string; branch: string; rawStatus: string }
+): ResolvedGitScope {
+  if (!gitFacts) {
+    return {
+      preview: {
+        requestedMode: 'full-repo',
+        effectiveMode: 'full-repo',
+        isGit: false,
+        uncommittedCount: 0,
+        summary: 'full-repo (non-git)'
+      },
+      promptText: buildFullRepoDirectives(dir)
+    }
+  }
+  const { head, branch, rawStatus } = gitFacts
+  const headShort = head ? head.slice(0, 7) : ''
+  const statusLines = rawStatus ? rawStatus.split(/\r?\n/).filter(Boolean) : []
+  const uncommittedCount = statusLines.length
+  const summaryParts: string[] = []
+  if (branch && headShort) summaryParts.push(`full-repo (${branch}@${headShort})`)
+  else if (headShort) summaryParts.push(`full-repo (${headShort})`)
+  else if (branch) summaryParts.push(`full-repo (${branch}, no commits yet)`)
+  else summaryParts.push('full-repo')
+  if (uncommittedCount > 0) summaryParts.push(`+${uncommittedCount} uncommitted`)
+
+  const lines = [
+    buildFullRepoDirectives(dir),
+    `Current HEAD: ${head || 'no commits yet'}${branch ? ` (${branch})` : ''}`
+  ]
+  if (uncommittedCount > 0) {
+    lines.push(`Working tree currently has ${uncommittedCount} uncommitted path(s); review them together with the rest of the repository source.`)
+  }
+  return {
+    preview: {
+      requestedMode: 'full-repo',
+      effectiveMode: 'full-repo',
+      isGit: true,
+      ...(branch ? { branch } : {}),
+      ...(headShort ? { headShort } : {}),
+      uncommittedCount,
+      summary: summaryParts.join(' · ')
+    },
+    statusDigest: digest(rawStatus),
+    promptText: lines.join('\n')
+  }
+}
+
 function makeNonGitScopeResult(dir: string, requestedMode: ReviewScopeMode): ResolvedGitScope {
+  if (requestedMode === 'full-repo') return makeFullRepoScopeResult(dir)
   return {
     preview: {
       requestedMode,
@@ -428,6 +491,9 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
   try {
     git('rev-parse', '--git-dir')
   } catch (err) {
+    if (requestedMode === 'full-repo' && (isNonGitProbeError(err, dir) || (err as NodeJS.ErrnoException)?.code === 'ENOENT')) {
+      return makeFullRepoScopeResult(dir)
+    }
     if (!isNonGitProbeError(err, dir)) throw err
     return makeNonGitScopeResult(dir, requestedMode)
   }
@@ -435,6 +501,10 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
   const ref = (...args: string[]) => { try { return git(...args) } catch { return '' } }
   const head = ref('rev-parse', '--verify', 'HEAD')
   const branch = ref('symbolic-ref', '--short', 'HEAD')
+  if (requestedMode === 'full-repo') {
+    const rawStatus = ref('status', '--porcelain=v1', '--untracked-files=all')
+    return makeFullRepoScopeResult(dir, { head, branch, rawStatus })
+  }
   const rawStatus = git('status', '--porcelain=v1', '--untracked-files=all')
   const refs = [ref('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), ...BASELINE_REF_CANDIDATES]
   const baseline = head && refs.find(name => name && ref('rev-parse', '--verify', name + '^{commit}')) || ''
@@ -480,12 +550,23 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode)
   try {
     await gitAsync('rev-parse', '--git-dir')
   } catch (err) {
+    if (requestedMode === 'full-repo' && (isNonGitProbeError(err, dir) || (err as NodeJS.ErrnoException)?.code === 'ENOENT')) {
+      return makeFullRepoScopeResult(dir)
+    }
     if (!isNonGitProbeError(err, dir)) throw err
     return makeNonGitScopeResult(dir, requestedMode)
   }
 
   const refAsync = async (...args: string[]) => {
     try { return await gitAsync(...args) } catch { return '' }
+  }
+  if (requestedMode === 'full-repo') {
+    const [head, branch, rawStatus] = await Promise.all([
+      refAsync('rev-parse', '--verify', 'HEAD'),
+      refAsync('symbolic-ref', '--short', 'HEAD'),
+      refAsync('status', '--porcelain=v1', '--untracked-files=all')
+    ])
+    return makeFullRepoScopeResult(dir, { head, branch, rawStatus })
   }
   const [head, branch, rawStatus, originHead] = await Promise.all([
     refAsync('rev-parse', '--verify', 'HEAD'),
@@ -574,19 +655,29 @@ export function buildReviewSpecMarkdown(
       ? `# ${agent} Independent Cross-Review After Fix (Round ${round} / ${run.maxRounds})`
       : `# ${agent} Independent Read-Only Code Review (Round ${round} / ${run.maxRounds})`
 
+  const isFullRepo = run.reviewScope === 'full-repo'
+  const baselineScopeText = handoffContext
+    ? (handoffContext.baselineScopeSummary
+        ? `Review the peer fixes listed below in the working tree (initial baseline scope reference: ${handoffContext.baselineScopeSummary}).`
+        : 'Review the peer fixes listed below in the working tree.')
+    : isFullRepo && round < 2 && !scope.includes('Scope mode: full-repo')
+      ? [buildFullRepoDirectives(run.workspacePath, Boolean(run.focus)), scope].filter(Boolean).join('\n')
+      : scope
+  const focusNotesText = run.focus
+    ? (isFullRepo && !handoffContext && round < 2
+        ? `${run.focus}\n\nFocus layering rule: apply these notes on top of the full-repository baseline — prioritize the listed directories, modules, or concerns without dropping repository-wide awareness.`
+        : run.focus)
+    : 'None'
+
   const sections: string[] = [
     title,
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
     `Before starting, check ${path.join(path.dirname(report), 'stop-requested.json')}. If it exists, end this task without starting a review or applying changes.`,
     '## Baseline Review Scope',
-    handoffContext
-      ? (handoffContext.baselineScopeSummary
-          ? `Review the peer fixes listed below in the working tree (initial baseline scope reference: ${handoffContext.baselineScopeSummary}).`
-          : 'Review the peer fixes listed below in the working tree.')
-      : scope,
+    baselineScopeText,
     '## Additional Focus Notes',
-    run.focus || 'None'
+    focusNotesText
   ]
 
   if (handoffContext) {
@@ -660,7 +751,9 @@ export function buildReviewSpecMarkdown(
       [
         '## Round 2+ Convergence Lock (Strict Regression-Only Verification)',
         '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium findings are actually resolved, and (b) whether the fix patch itself introduced any **new, objectively demonstrable High/Medium regression**.',
-        '2. **Do NOT expand scope**: never re-audit untouched code from earlier rounds to hunt for fresh issues.',
+        isFullRepo
+          ? '2. **Do NOT expand scope or re-scan the entire repository**: never re-scan the full repository or re-audit untouched code from earlier rounds to hunt for fresh issues.'
+          : '2. **Do NOT expand scope**: never re-audit untouched code from earlier rounds to hunt for fresh issues.',
         '3. **Never block on style or alternative designs**: if the fix is correct, safe, and tests pass — even if you would implement it differently — rate `PASS` or `PASS_WITH_NOTES` and place alternative suggestions under `Info` (NEVER `Medium` or `High`).'
       ].join('\n')
     )
@@ -748,6 +841,25 @@ export function buildCoordinatorSpecMarkdown(
     launchCmds.push(`[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
   })
 
+  const isFullRepo = run.reviewScope === 'full-repo'
+  const fullRepoCoordSections: string[] = isFullRepo
+    ? (round < 2 && !run.fixedBy
+        ? [
+            '## Full-Repository Review Scope',
+            [
+              '- **Entire repository source**: reviewers audit the entire repository source code, configuration, and tests — do NOT limit the review to any Git diff, branch range, or latest commit.',
+              `- **Automatic exclusions**: skip ${FULL_REPO_SKIP_PATTERNS}.`,
+              run.focus
+                ? '- **Layered focus notes**: prioritize the Additional review focus notes above on top of the full-repository baseline without losing repository-wide context.'
+                : '- **Layered focus notes**: if Additional review focus notes are given, layer those directories, modules, or concerns on top of the full-repository baseline.'
+            ].join('\n')
+          ]
+        : [
+            '## Round 2+ Full-Repository Convergence Lock',
+            '- Do **NOT** re-scan the entire repository from Round 2 onward: verify only that prior confirmed High/Medium findings are fixed and that the fix patch introduced no new objective High/Medium regressions.'
+          ])
+    : []
+
   const sections: string[] = [
     `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${run.maxRounds}`,
     `Project: ${run.project} (${run.branch || 'detached'})`,
@@ -757,6 +869,7 @@ export function buildCoordinatorSpecMarkdown(
     `Report language: ${reportLang}`,
     ...(run.focus ? [`Additional review focus: ${run.focus}`] : []),
     `Before starting reviewers, applying fixes or opening a follow-up round, check ${stopFile}. If it exists, stop this review immediately. Apply this check again after every wake-up.`,
+    ...fullRepoCoordSections,
     '## Frozen Reviewer Lineup (Do NOT Substitute Silently)',
     reviewerRows.join('\n'),
     '## Step 1 — Dispatch All Reviewers In Parallel Via Orca Orchestration',
@@ -813,7 +926,7 @@ export function buildCoordinatorSpecMarkdown(
         '   - Run relevant build/typecheck/tests and never run `git commit`, `git push`, `git reset --hard`, or switch branches.',
         `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true} -->\` (listing every modified workspace-relative file in \`changedFiles\` so ReviewDock captures \`${authorPatchPath}\` for one-click Undo and refuses patches touching undeclared files).`,
         `4. **Round ${nextRound} Strict Regression-Only Verification (Convergence Lock)**:`,
-        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`$(date -u +%Y%m%dT%H%M%SZ)-r${nextRound}\`), write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, referencing \`${authorFixSummaryPath}\` and \`${authorPatchPath}\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + whether the patch introduced new objective High/Medium regressions; forbid scope expansion and style/design-preference blocking; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`
+        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`$(date -u +%Y%m%dT%H%M%SZ)-r${nextRound}\`), write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, referencing \`${authorFixSummaryPath}\` and \`${authorPatchPath}\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`
       ].join('\n')
     )
   }

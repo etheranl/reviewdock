@@ -372,6 +372,8 @@ test('11 Orca UI locales alignment, profile-state.db detection, and legacy vendo
   assert.ok(formatStatusSummary(loadedEmpty, 'en').tooltip.includes('No reviewers selected'))
   assert.equal(formatStatusSummary(loadedEmpty, 'zh').text, 'ReviewDock · 未选')
   assert.ok(formatStatusSummary(loadedEmpty, 'zh').tooltip.includes('当前未选中任何评审代理'))
+  assert.ok(formatStatusSummary(loadedEmpty, 'zh').tooltip.includes('最大评审轮数'))
+  assert.ok(formatStatusSummary(loadedEmpty, 'zh-Hant').tooltip.includes('最大評審輪數'))
   assert.equal(formatStatusSummary(loadedEmpty, 'ja').text, 'ReviewDock · 未選択')
   assert.ok(formatStatusSummary(loadedEmpty, 'ja').tooltip.includes('レビュー担当が選択されていません'))
   const legacyCfg: Record<string, unknown> = { ...cfg }
@@ -383,6 +385,7 @@ test('11 Orca UI locales alignment, profile-state.db detection, and legacy vendo
 test('bundled English /cr skill gate parity and verifiable Git merge/squash/rebase evidence', async () => isolated(async dir => {
   const bundledSkill = fs.readFileSync(path.resolve(process.cwd(), 'skills', 'cr', 'SKILL.md'), 'utf8')
   assert.equal(/[\u4e00-\u9fff]/.test(bundledSkill), false, 'bundled SKILL.md should stay pure English as default baseline')
+  assert.match(bundledSkill, /reviewPolicy\.reviewScope[\s\S]*full-repo/)
   assert.match(bundledSkill, /Default baseline.*English/i)
   assert.match(bundledSkill, /Follow the active Orca client language/i)
   assert.match(bundledSkill, /first pass counts as round 1/i)
@@ -3260,4 +3263,182 @@ test('wrapped dispatch-codex.out parsing, dispatch_inactive worker-release retry
   assert.equal(pass2.coordinator?.closeStatus, undefined, 'Launched coordinator must remain open to display final results')
   assert.equal(calls.some(a => a[0] === 'terminal' && a[1] === 'close' && a.includes('term_coord_keep_regression')), false)
   assert.equal(needsPostReviewFinalization(pass2), false)
+}))
+
+test('full-repo review scope works across clean/dirty/unborn/shallow/disconnected Git repos and non-Git folders, with stable scopeToken, full-repo specs, and Round 2+ convergence lock', async () => isolated(async dir => {
+  const catalog = discoverCatalog(true)
+
+  // 1. Non-Git directory -> effectiveMode: 'full-repo', isGit: false, stable non-empty scopeToken
+  const nonGitA = path.join(dir, 'plain-full-a')
+  const nonGitB = path.join(dir, 'plain-full-b')
+  fs.mkdirSync(nonGitA)
+  fs.mkdirSync(nonGitB)
+  fs.writeFileSync(path.join(nonGitA, 'index.ts'), 'export const ok = true\n')
+
+  const pNonGit1 = await previewWorkspaceScopeAsync(nonGitA, 'full-repo', 'ws-non-git')
+  const pNonGit2 = await previewWorkspaceScopeAsync(nonGitA, 'full-repo', 'ws-non-git')
+  const pNonGitOtherDir = await previewWorkspaceScopeAsync(nonGitB, 'full-repo', 'ws-non-git')
+  const pNonGitOtherWs = await previewWorkspaceScopeAsync(nonGitA, 'full-repo', 'ws-non-git-2')
+  assert.equal(pNonGit1.requestedMode, 'full-repo')
+  assert.equal(pNonGit1.effectiveMode, 'full-repo')
+  assert.equal(pNonGit1.isGit, false)
+  assert.ok(pNonGit1.scopeToken && pNonGit1.scopeToken.length >= 16)
+  assert.equal(pNonGit1.scopeToken, pNonGit2.scopeToken, 'non-Git full-repo scopeToken must be deterministic')
+  assert.notEqual(pNonGit1.scopeToken, pNonGitOtherDir.scopeToken, 'distinct directories must yield distinct scopeTokens')
+  assert.notEqual(pNonGit1.scopeToken, pNonGitOtherWs.scopeToken, 'distinct workspaceIds must yield distinct scopeTokens')
+
+  // 2. Unborn Git repo (0 commits) -> full-repo succeeds with valid scopeToken (never empty/error)
+  const repo = path.join(dir, 'full-scope-repo')
+  fs.mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
+  git('init', '-b', 'main')
+  git('config', 'user.name', 'tester')
+  git('config', 'user.email', 'tester@example.invalid')
+  const unbornFull = await resolveGitScopeAsync(repo, 'full-repo', 'ws-full')
+  assert.equal(unbornFull.preview.requestedMode, 'full-repo')
+  assert.equal(unbornFull.preview.effectiveMode, 'full-repo')
+  assert.equal(unbornFull.preview.isGit, true)
+  assert.ok(unbornFull.preview.scopeToken)
+  assert.ok(unbornFull.promptText.includes('entire repository source code'))
+  assert.ok(unbornFull.promptText.includes('.gitignore'))
+  assert.ok(unbornFull.promptText.includes('node_modules/'))
+  assert.ok(unbornFull.promptText.includes('.venv/'))
+  assert.ok(unbornFull.promptText.includes('dist/'))
+
+  // 3. Clean Git repo -> dirty -> new commit -> scopeToken reflects HEAD & working tree digest
+  fs.writeFileSync(path.join(repo, 'app.ts'), 'export const v = 1\n')
+  git('add', '.')
+  git('commit', '-qm', 'initial')
+  const cleanFull1 = await previewWorkspaceScopeAsync(repo, 'full-repo', 'ws-full')
+  const cleanFull2 = await previewWorkspaceScopeAsync(repo, 'full-repo', 'ws-full')
+  assert.equal(cleanFull1.effectiveMode, 'full-repo')
+  assert.equal(cleanFull1.uncommittedCount, 0)
+  assert.equal(cleanFull1.scopeToken, cleanFull2.scopeToken)
+  assert.notEqual(cleanFull1.scopeToken, unbornFull.preview.scopeToken)
+
+  fs.writeFileSync(path.join(repo, 'extra.ts'), 'export const e = 2\n')
+  const dirtyFull = await previewWorkspaceScopeAsync(repo, 'full-repo', 'ws-full')
+  assert.equal(dirtyFull.effectiveMode, 'full-repo')
+  assert.equal(dirtyFull.uncommittedCount, 1)
+  assert.notEqual(dirtyFull.scopeToken, cleanFull1.scopeToken)
+
+  git('add', '.')
+  git('commit', '-qm', 'second')
+  const afterCommitFull = await previewWorkspaceScopeAsync(repo, 'full-repo', 'ws-full')
+  assert.notEqual(afterCommitFull.scopeToken, dirtyFull.scopeToken)
+  assert.notEqual(afterCommitFull.scopeToken, cleanFull1.scopeToken)
+
+  // 4. Shallow clone (missing parent commit) & disconnected origin/main -> full-repo STILL succeeds
+  const shallow = path.join(dir, 'shallow-full')
+  git('clone', '-q', '--depth', '1', pathToFileURL(repo).href, shallow)
+  const shallowFull = await previewWorkspaceScopeAsync(shallow, 'full-repo', 'ws-shallow')
+  assert.equal(shallowFull.effectiveMode, 'full-repo')
+  assert.ok(shallowFull.scopeToken)
+
+  const disconnected = git('commit-tree', 'HEAD^{tree}', '-m', 'orphan')
+  git('update-ref', 'refs/remotes/origin/main', disconnected)
+  const disconnectedFull = await previewWorkspaceScopeAsync(repo, 'full-repo', 'ws-full')
+  assert.equal(disconnectedFull.effectiveMode, 'full-repo')
+  assert.ok(disconnectedFull.scopeToken)
+
+  // 5. Missing git binary in PATH -> full-repo still works cleanly for both plain folder and git repo
+  const prevPath = process.env.PATH
+  process.env.PATH = dir
+  try {
+    const noGitPlain = await previewWorkspaceScopeAsync(nonGitA, 'full-repo', 'ws-non-git')
+    assert.equal(noGitPlain.effectiveMode, 'full-repo')
+    assert.ok(noGitPlain.scopeToken)
+    const noGitRepo = await previewWorkspaceScopeAsync(repo, 'full-repo', 'ws-full')
+    assert.equal(noGitRepo.effectiveMode, 'full-repo')
+    assert.ok(noGitRepo.scopeToken)
+  } finally {
+    process.env.PATH = prevPath
+  }
+
+  // 6. Worker cr.setReviewScope + cr.getScopePreview + cr.runReview with expectedScopeToken + spec content validation
+  const ws = { workspaceId: 'id:fullrepo::' + repo, path: repo, displayName: 'main', project: 'full-scope-repo', branch: 'main', kind: 'worktree' as const, hostId: 'local' }
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'worktree', branch: ws.branch, path: repo, hostId: 'local' }], truncated: false })
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_ORCA_BIN!, `#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+if args[:2] == ['worktree', 'show']:
+  print(json.dumps({'ok': True, 'result': {'worktree': {'id': ${JSON.stringify(ws.workspaceId.replace(/^id:/, ''))}, 'hostId': 'local', 'path': ${JSON.stringify(fs.realpathSync(repo))}}}}))
+elif args[:2] == ['worktree', 'ps']:
+  print(json.dumps({'ok': True, 'result': {'truncated': False, 'worktrees': [{'worktreeId': ${JSON.stringify(ws.workspaceId.replace(/^id:/, ''))}, 'hostId': 'local', 'workspaceKind': 'git', 'path': ${JSON.stringify(fs.realpathSync(repo))}, 'agents': []}]}}))
+elif args[:2] == ['terminal', 'list']:
+  print(json.dumps({'ok': True, 'result': {'terminals': []}}))
+elif args[:2] == ['agent', 'list']:
+  print(json.dumps({'ok': True, 'result': {'agents': []}}))
+else:
+  print(${JSON.stringify(reply())})
+`, { mode: 0o700 })
+
+  const worker = await mountWorker(main, { host })
+  const snapFull = await worker.request('cr.setReviewScope', { reviewScope: 'full-repo' })
+  assert.equal(snapFull.config.reviewPolicy.reviewScope, 'full-repo')
+  const preview = await worker.request('cr.getScopePreview', {})
+  assert.equal(preview.requestedMode, 'full-repo')
+  assert.equal(preview.effectiveMode, 'full-repo')
+  assert.ok(preview.scopeToken)
+
+  // Stale expectedScopeToken is rejected with REVIEW_SCOPE_CHANGED
+  await assert.rejects(
+    worker.request('cr.runReview', { clientRequestId: randomUUID(), expectedRevision: snapFull.revision, scope: 'full-repo', expectedScopeToken: 'stale-token' }),
+    /REVIEW_SCOPE_CHANGED/
+  )
+
+  const snapAutoFix = await worker.request('cr.setReviewPolicy', { allowDirectFixAndReReview: true, maxRounds: 4, expectedRevision: snapFull.revision })
+  const launched = await worker.request('cr.runReview', {
+    clientRequestId: randomUUID(),
+    expectedRevision: snapAutoFix.revision,
+    focus: 'Focus on auth & payment modules',
+    scope: 'full-repo',
+    expectedScopeToken: preview.scopeToken
+  })
+  assert.equal(launched.reviewScope, 'full-repo')
+  assert.equal(launched.scopeToken, preview.scopeToken)
+  assert.ok(launched.resolvedScopeSummary?.startsWith('full-repo'))
+
+  const reviewerSpec = fs.readFileSync(path.join(launched.reportDir, 'spec-codex.md'), 'utf8')
+  assert.ok(reviewerSpec.includes('Scope mode: full-repo'))
+  assert.ok(reviewerSpec.includes('entire repository source code'))
+  assert.ok(reviewerSpec.includes('.gitignore'))
+  assert.ok(reviewerSpec.includes('node_modules/'))
+  assert.ok(reviewerSpec.includes('vendor/'))
+  assert.ok(reviewerSpec.includes('.venv/'))
+  assert.ok(reviewerSpec.includes('dist/'))
+  assert.ok(reviewerSpec.includes('.next/'))
+  assert.ok(reviewerSpec.includes('.cache/'))
+  assert.ok(reviewerSpec.includes('binary/media files'))
+  assert.ok(reviewerSpec.includes('Focus on auth & payment modules'))
+  assert.ok(reviewerSpec.includes('Focus layering rule'))
+
+  const coordSpec = buildCoordinatorSpecMarkdown(launched, snapAutoFix.config, catalog, 'zh', { reusedExisting: true, agent: 'antigravity' })
+  assert.ok(coordSpec.includes('## Full-Repository Review Scope'))
+  assert.ok(coordSpec.includes('entire repository source code'))
+  assert.ok(coordSpec.includes('node_modules/'))
+  assert.ok(coordSpec.includes('Additional review focus: Focus on auth & payment modules'))
+  assert.ok(coordSpec.includes('forbid re-scanning the entire repository'))
+
+  // 7. Round 2+ auto-fix verification keeps Round 2+ Convergence Lock and never re-scans the entire repository
+  const round2Run = { ...launched, round: 2, fixedBy: 'antigravity' as const }
+  const round2Spec = buildReviewSpecMarkdown('codex', round2Run, 'should-not-rescan', path.join(launched.reportDir, 'codex-r2.md'), 'zh', {
+    fixedBy: 'antigravity',
+    fixReportPath: path.join(launched.reportDir, 'fix-summary-antigravity.md'),
+    previousRunId: launched.runId,
+    previousReports: [launched.launched[0].reportPath],
+    originReviewers: ['codex'],
+    nextRound: 2,
+    baselineScopeSummary: launched.resolvedScopeSummary
+  })
+  assert.ok(round2Spec.includes('Round 2+ Convergence Lock'))
+  assert.ok(round2Spec.includes('re-scan the entire repository'))
+  assert.equal(round2Spec.includes('Scope mode: full-repo'), false, 'Round 2+ peer spec must audit only fixes/regressions, not re-scan full repo')
+  const round2CoordSpec = buildCoordinatorSpecMarkdown(round2Run, snapAutoFix.config, catalog, 'zh', { reusedExisting: true, agent: 'antigravity' })
+  assert.ok(round2CoordSpec.includes('Round 2+ Full-Repository Convergence Lock'))
+  assert.equal(round2CoordSpec.includes('## Full-Repository Review Scope'), false)
+
+  await worker.deactivate()
 }))

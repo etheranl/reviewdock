@@ -8,7 +8,7 @@ export const MIN_REVIEW_ROUNDS = 1
 export const MAX_REVIEW_ROUNDS = 20
 export const DEFAULT_MAX_REVIEW_ROUNDS = 3
 export const DEFAULT_REVIEW_SCOPE: ReviewScopeMode = 'auto'
-export const REVIEW_SCOPE_MODES: readonly ReviewScopeMode[] = ['auto', 'uncommitted', 'branch', 'last-commit']
+export const REVIEW_SCOPE_MODES: readonly ReviewScopeMode[] = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
 
 export function isReviewScopeMode(value: unknown): value is ReviewScopeMode {
   return typeof value === 'string' && REVIEW_SCOPE_MODES.includes(value as ReviewScopeMode)
@@ -457,7 +457,7 @@ const TOOLTIP_I18N: Record<
     joint: (n, list) => `联合评审代理（${n}）：${list}`,
     single: (a) => `默认评审代理：${a}`,
     otherVendor: '其他',
-    rounds: (n, ok) => `最大来回轮数：${n} 轮（${ok ? '无中高危自动通过' : '低优项需手动确认'}）`,
+    rounds: (n, ok) => `最大评审轮数：${n} 轮（${ok ? '无中高危自动通过' : '低优建议需人工确认'}）`,
     hint: '点击打开或关闭右侧 ReviewDock 面板'
   },
   'zh-Hant': {
@@ -466,7 +466,7 @@ const TOOLTIP_I18N: Record<
     joint: (n, list) => `聯合評審代理（${n}）：${list}`,
     single: (a) => `預設評審代理：${a}`,
     otherVendor: '其他',
-    rounds: (n, ok) => `最大來回輪數：${n} 輪（${ok ? '無中高危自動通過' : '低優項須手動確認'}）`,
+    rounds: (n, ok) => `最大評審輪數：${n} 輪（${ok ? '無中高危自動通過' : '低優建議須人工確認'}）`,
     hint: '點擊開啟或關閉右側 ReviewDock 面板'
   },
   ja: {

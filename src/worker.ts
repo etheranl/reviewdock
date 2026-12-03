@@ -1059,6 +1059,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
+  orca.panels.handle('cr.setReviewScope', async (input) => {
+    const candidate = input?.reviewScope ?? input?.scope
+    if (!isReviewScopeMode(candidate)) throw Error('Invalid review scope')
+    const current = forEdit(input?.expectedRevision)
+    const reviewPolicy = normalizeReviewPolicy({ ...current.reviewPolicy, reviewScope: candidate })
+    return persistAndBroadcast({
+      ...current,
+      reviewPolicy
+    })
+  })
+
   orca.panels.handle('cr.openFindingFile', async ({ file, line }) => {
     const workspace = await focusedWorkspace()
     const rel = normalizeWorkspaceRelativePath(file, workspace.path)

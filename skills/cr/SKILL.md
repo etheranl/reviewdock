@@ -37,6 +37,12 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
    - `reviewPolicy.autoCloseCompletedSessions` (default `true`):
      - `true`: after each round's reports and concise summary documents (`review-summary.md`, `LATEST-SUMMARY.md`, `HISTORY.md`) are verified on disk, automatically close/release the review and self-fix tabs opened for that round (`orca orchestration worker-release --dispatch <id>` for supervised workers, `orca terminal close --terminal <handle> --tab` for managed terminals) so finished tabs do not accumulate;
      - `false`: keep opened review tabs open while still writing the persistent summary documents.
+   - `reviewPolicy.reviewScope` (`auto` | `uncommitted` | `branch` | `last-commit` | `full-repo`, default `auto`):
+     - `auto`: prefer branch changes vs baseline, else uncommitted changes, else latest commit on a clean main branch;
+     - `uncommitted`: working-tree changes only;
+     - `branch`: current branch vs default baseline branch plus working tree;
+     - `last-commit`: latest commit (`HEAD~1..HEAD`) only;
+     - `full-repo`: audit the entire repository source code (auto-skip `.gitignore` entries, dependencies, build/cache artifacts, and binary/media files), works for both Git and non-Git project directories.
 3. **Lineup Precedence & Substitution Policy**:
    - Precedence: **explicitly named reviewers** > **configured `reviewers`** > **explicitly user-authorized substitutes**.
    - Track and report all three sets in the run summary and reports: `expected`, `actual`, and `failed`.
@@ -46,7 +52,8 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 
 1. Launch independent review agents in the focused workspace: keep parallel audits strictly **read-only** by default (and whenever `reviewPolicy.allowDirectFixAndReReview` is `false` or 2+ reviewers run concurrently). Only allow direct working-tree edits when `allowDirectFixAndReReview` is `true` in single-reviewer mode or during the sequential single-fixer handoff stage — and **always** forbid `git commit`, `git push`, `git reset --hard`, or branch switching.
 2. Always preserve the full baseline review scope (optional focus notes narrow attention on top of — never replace — the baseline scope):
-   - **Git repositories**: record the mainline baseline (`origin/main`, `main`, etc.), `merge-base`, current `HEAD`, all commits and net diff in `merge-base..HEAD`, plus staged, unstaged, and untracked changes.
+   - **Full repository (`full-repo`)**: audit the entire repository source code, configuration, and tests (not limited to any Git diff), while automatically skipping `.gitignore`-ignored entries, dependency directories (`node_modules/`, `vendor/`, `.venv/`), build/cache artifacts (`dist/`, `build/`, `out/`, `target/`, `.next/`, `.cache/`), binary/media files, and symlinks pointing outside the repository. On Round 2+ in auto-fix mode, still keep the strict regression-only convergence lock instead of re-scanning the entire repo.
+   - **Git repositories (`auto` / `branch` / `uncommitted` / `last-commit`)**: record the mainline baseline (`origin/main`, `main`, etc.), `merge-base`, current `HEAD`, all commits and net diff in `merge-base..HEAD`, plus staged, unstaged, and untracked changes according to `reviewScope`.
    - **Non-Git directories**: review project source code, configuration, and tests inside the target directory while skipping dependency caches, build artifacts, and symlinks pointing outside the directory.
 3. Save each reviewer's independent persistent Markdown report under `~/.orca/cr-reports/<project>/<runId>/<agent>-review.md` without overwriting existing runs, and instruct each reviewer to include:
    - Line 1 machine-readable header so **ReviewDock** updates live round progress and issue counts accurately:

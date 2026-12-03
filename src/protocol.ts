@@ -55,12 +55,12 @@ export type CrPresetEntry = {
   } & Record<StandardAgentId, AgentModelChoice>
 }
 
-export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit'
+export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
 
 export type CrScopePreview = {
   scopeToken?: string
   requestedMode: ReviewScopeMode
-  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'non-git' | 'empty'
+  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'non-git' | 'empty'
   isGit: boolean
   branch?: string
   baseline?: string
@@ -80,7 +80,7 @@ export type CrReviewPolicy = {
   allowDirectFixAndReReview: boolean
   /** Close opened review/fix tabs automatically once reports & concise summary docs are saved (default true). */
   autoCloseCompletedSessions: boolean
-  /** Git review scope strategy: smart auto (default), uncommitted working tree, branch vs baseline, or latest commit. */
+  /** Review scope strategy: smart auto (default), uncommitted working tree, branch vs baseline, latest commit, or full repository source. */
   reviewScope?: ReviewScopeMode
 }
 
@@ -451,6 +451,14 @@ declare module 'orca' {
         allowDirectFixAndReReview?: boolean
         autoCloseCompletedSessions?: boolean
         reviewScope?: ReviewScopeMode
+      }
+      output: CrStateSnapshot
+    }
+    'cr.setReviewScope': {
+      input: {
+        expectedRevision?: number
+        reviewScope?: ReviewScopeMode
+        scope?: ReviewScopeMode
       }
       output: CrStateSnapshot
     }

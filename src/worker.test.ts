@@ -99,6 +99,29 @@ test('reads/writes config, switches presets, persists per-agent speed options, a
     const finalRounds = await worker.request('cr.setReviewPolicy', { maxRounds: 4 })
     assert.equal(finalRounds.config.reviewPolicy.maxRounds, 4)
 
+    // Review scope supports full-repo via both cr.setReviewPolicy and cr.setReviewScope with revision & lock guards
+    const scopeViaPolicy = await worker.request('cr.setReviewPolicy', { reviewScope: 'full-repo', expectedRevision: finalRounds.revision })
+    assert.equal(scopeViaPolicy.config.reviewPolicy.reviewScope, 'full-repo')
+    assert.ok(scopeViaPolicy.revision > finalRounds.revision)
+    assert.equal(JSON.parse(fs.readFileSync(tmpCfg, 'utf8')).reviewPolicy.reviewScope, 'full-repo')
+
+    const scopeViaMethod = await worker.request('cr.setReviewScope', { reviewScope: 'branch', expectedRevision: scopeViaPolicy.revision })
+    assert.equal(scopeViaMethod.config.reviewPolicy.reviewScope, 'branch')
+    const scopeBackFull = await worker.request('cr.setReviewScope', { scope: 'full-repo', expectedRevision: scopeViaMethod.revision })
+    assert.equal(scopeBackFull.config.reviewPolicy.reviewScope, 'full-repo')
+    assert.ok(scopeBackFull.revision > scopeViaMethod.revision)
+    assert.equal(fs.existsSync(tmpCfg + '.lock'), false, 'write lock must be released after saving reviewScope')
+    await assert.rejects(
+      worker.request('cr.setReviewScope', { reviewScope: 'full-repo', expectedRevision: scopeViaPolicy.revision }),
+      /Config revision changed/
+    )
+    await assert.rejects(
+      worker.request('cr.setReviewScope', { reviewScope: 'not-a-scope' as never, expectedRevision: scopeBackFull.revision }),
+      /Invalid review scope/
+    )
+    const reloadedScope = await worker.request('cr.getState')
+    assert.equal(reloadedScope.config.reviewPolicy.reviewScope, 'full-repo')
+
     // Multi-select reviewers: add antigravity & devin, allow toggling down to 0 or resetting to empty, keep order synced with layout
     const rev2 = await worker.request('cr.toggleReviewer', { agent: 'antigravity' })
     assert.deepEqual(rev2.config.reviewers, ['codex', 'antigravity'])

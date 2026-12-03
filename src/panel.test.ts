@@ -81,8 +81,8 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('cr.focusRunSession'))
   assert.ok(html.includes("checkStatus: 'Check Status'"))
   assert.ok(html.includes("checkStatus: '查看进度'"))
-  assert.ok(html.includes('keep 1 coordinator chat for results'))
-  assert.ok(html.includes('关闭其他评审对话，保留主控对话展示结果'))
+  assert.ok(html.includes('keeping only the coordinator chat (summaries are always saved)'))
+  assert.ok(html.includes('审完自动关闭其他评审窗口，仅保留主控对话看结果（纪要始终自动存档）'))
   for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
@@ -138,6 +138,62 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     const bytes = fs.readFileSync(logoPath)
     assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${logoPath} must be a valid PNG`)
   }
+
+  // All 11 locales include full-repo scope keys, tooltips, and drop outdated copy
+  const i18nEval = new vm.Script(
+    '(' +
+      html.match(/var I18N = (\{[\s\S]*?\n        \})\n\n        function T/)?.[1] +
+      ')'
+  ).runInNewContext({}) as Record<string, Record<string, string>>
+  const allLocales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+  const requiredScopeKeys = [
+    'scopeAuto', 'scopeAutoTip',
+    'scopeUncommitted', 'scopeUncommittedTip',
+    'scopeBranch', 'scopeBranchTip',
+    'scopeLastCommit', 'scopeLastCommitTip',
+    'scopeFullRepo', 'scopeFullRepoTip',
+    'scopePreviewFullRepo',
+    'maxRounds', 'autoPass', 'autoPassOn', 'autoPassOff',
+    'directFix', 'directFixOff', 'directFixSingle', 'directFixMulti',
+    'modeDirectFixSingle', 'modeDirectFixMulti', 'toastDirectFixOn', 'toastDirectFixOff',
+    'autoClose', 'autoCloseOn', 'autoCloseOff', 'toastAutoCloseOn', 'toastAutoCloseOff'
+  ]
+  for (const loc of allLocales) {
+    const dict = i18nEval[loc]
+    assert.ok(dict, `missing locale ${loc}`)
+    for (const key of requiredScopeKeys) {
+      assert.ok(typeof dict[key] === 'string' && dict[key].trim().length > 0, `${loc}.${key} must be non-empty`)
+    }
+    assert.equal(dict.scopeAutoTip === dict.scopeAuto, false, `${loc}.scopeAutoTip must explain the option`)
+    assert.equal(dict.scopeFullRepoTip === dict.scopeFullRepo, false, `${loc}.scopeFullRepoTip must explain the option`)
+    assert.equal(/各自修复|各自修復|各自の自己修正|각자 수정|each reviewer fixes/i.test(dict.toastDirectFixOn), false, `${loc}.toastDirectFixOn must not contain obsolete multi-fixer text`)
+  }
+  // Exact verified Simplified Chinese copy assertions
+  assert.equal(i18nEval.zh.scopeBranch, '分支改动')
+  assert.equal(i18nEval.zh.scopeFullRepo, '全仓库')
+  assert.equal(i18nEval.zh.scopeAutoTip, '自动选择：优先分支改动，其次未提交，干净主干审最近提交')
+  assert.equal(i18nEval.zh.scopeUncommittedTip, '仅审阅当前工作区未提交的改动')
+  assert.equal(i18nEval.zh.scopeBranchTip, '审阅当前分支相对默认基线分支的全部改动')
+  assert.equal(i18nEval.zh.scopeLastCommitTip, '仅审阅最新一次提交（HEAD~1..HEAD）')
+  assert.equal(i18nEval.zh.scopeFullRepoTip, '审阅整个仓库源码（自动跳过忽略项、依赖、构建产物与二进制文件）')
+  assert.equal(i18nEval.zh.scopePreviewFullRepo, '全仓库源码（排除忽略与二进制文件）')
+  assert.equal(i18nEval.zh.maxRounds, '最大评审轮数')
+  assert.equal(i18nEval.zh.autoPass, '满轮自动通过')
+  assert.equal(i18nEval.zh.autoPassOn, '达最大轮数且无中高危缺陷时直接通过，仅列低优建议')
+  assert.equal(i18nEval.zh.autoPassOff, '达最大轮数后，仍有低优建议时需人工确认')
+  assert.equal(i18nEval.zh.directFix, '自动修复并复审')
+  assert.equal(i18nEval.zh.directFixOff, '仅只读评审，不修改项目文件')
+  assert.equal(i18nEval.zh.directFixSingle, '发现中高危缺陷时直接修复并验证（不自动提交）')
+  assert.equal(i18nEval.zh.directFixMulti, '发现中高危缺陷时由当前对话自动修复，再由其他代理复核（不自动提交）')
+  assert.equal(i18nEval.zh.modeDirectFixSingle, '评审 · 自动修复')
+  assert.equal(i18nEval.zh.modeDirectFixMulti, '自动修复 · 复审')
+  assert.equal(i18nEval.zh.toastDirectFixOn, '已开启自动修复并复审（发现中高危时自动修复，不自动提交）')
+  assert.equal(i18nEval.zh.toastDirectFixOff, '已切回只读评审模式')
+  assert.equal(i18nEval.zh.autoClose, '审完关闭子评审对话')
+  assert.equal(i18nEval.zh.autoCloseOn, '审完自动关闭其他评审窗口，仅保留主控对话看结果（纪要始终自动存档）')
+  assert.equal(i18nEval.zh.autoCloseOff, '审完保留全部评审窗口（纪要仍自动存档）')
+  assert.equal(i18nEval.zh.toastAutoCloseOn, '已开启：审完关闭其他评审窗口，仅保留主控对话看结果')
+  assert.equal(i18nEval.zh.toastAutoCloseOff, '已关闭：审完保留全部评审窗口（纪要仍自动存档）')
 })
 
 test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', () => {
@@ -167,6 +223,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         if (method === 'cr.getState') return Promise.resolve(copy(fixture));
         if (method === 'cr.getScopePreview') {
           const reqScope = (input && input.scope) || (fixture.config.reviewPolicy && fixture.config.reviewPolicy.reviewScope) || 'auto';
+          if (reqScope === 'full-repo') return Promise.resolve({ scopeToken: 'scope-full-repo', requestedMode: 'full-repo', effectiveMode: 'full-repo', isGit: !window.nonGitFullRepo, uncommittedCount: 0, summary: window.nonGitFullRepo ? 'full-repo (non-git)' : 'full-repo (main@fd12c7f)' });
           if (window.noBase && reqScope === 'branch') return Promise.resolve({ scopeToken: 'trunk', requestedMode: reqScope, effectiveMode: 'branch', branch: 'trunk', commitCount: 4, uncommittedCount: 0 });
           if (window.cleanUncommitted && reqScope === 'uncommitted') return Promise.resolve({ scopeToken: 'scope-clean', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 0, summary: 'uncommitted (clean)' });
           if (reqScope === 'uncommitted') return Promise.resolve({ scopeToken: 'scope-dirty', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: window.dirtyCount || 3, summary: 'uncommitted (3 paths)' });
@@ -300,11 +357,11 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(act('allow-direct-fix').getAttribute('aria-checked')==='false','直接修复开关默认关闭');
         act('allow-direct-fix').click();check(latest('cr.setReviewPolicy').input.allowDirectFixAndReReview===true && !('allowPassAtMaxRoundsWithoutMediumOrHigh' in latest('cr.setReviewPolicy').input),'开启直接修复开关且保留其他策略');
         fixture.config.reviewPolicy.allowDirectFixAndReReview=true;fixture.revision=10;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
-        check(act('allow-direct-fix').getAttribute('aria-checked')==='true' && document.body.textContent.includes('peers cross-review'),'多代理开启直接修复显示交叉复审提示');
+        check(act('allow-direct-fix').getAttribute('aria-checked')==='true' && q('#app').textContent.includes('Current chat fixes confirmed Medium/High issues') && q('#toast').textContent.includes('Enabled auto-fix & re-review'),'多代理开启直接修复显示精修文案与提示');
         check(act('auto-close-sessions').getAttribute('aria-checked')==='true','自动关闭审阅对话开关默认开启');
         act('auto-close-sessions').click();check(latest('cr.setReviewPolicy').input.autoCloseCompletedSessions===false && !('allowDirectFixAndReReview' in latest('cr.setReviewPolicy').input),'切换自动关闭对话开关且保留其他策略');
         fixture.config.reviewPolicy.autoCloseCompletedSessions=false;fixture.revision=11;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
-        check(act('auto-close-sessions').getAttribute('aria-checked')==='false','自动关闭开关回执更新');
+        check(act('auto-close-sessions').getAttribute('aria-checked')==='false' && q('#toast').textContent.includes('summaries are still saved'),'自动关闭开关回执更新与精修提示');
         const vendorLabels = () => [...q('[data-action="select-devin-vendor"]').options].map(o => o.textContent);
         check(document.documentElement.lang==='en' && vendorLabels().includes('Other') && !vendorLabels().includes('其他'),'英文界面无中文其他泄露');
         // Test per-reviewer self-fix queue with completed fixer Undo patch button and linked Round 2 cross-review switch
@@ -390,9 +447,12 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         q('.agent-card [data-action="toggle-reviewer"][data-agent="antigravity"]').click();await tick();
         fixture.config.reviewers=['antigravity'];fixture.revision=15;pending['cr.toggleReviewer'].ok(copy(fixture));await tick();
         check(all('.reviewer-chip').length===1 && !act('reset-reviewers').disabled && !act('run-review').disabled,'重新添加代理恢复可用');
-        // 4-tier review scope selector & live preview + footer non-clipping check
+        // 5-tier review scope selector (including full-repo) & live preview + 330px 11-locale layout check
         fixture.uiLocale='en';broadcast(16);await tick();
-        check(all('[data-action="set-review-scope"]').length===4,'展示 4 档审阅范围按钮');
+        const scopePillsInit = all('[data-action="set-review-scope"]');
+        check(scopePillsInit.length===5,'展示 5 档审阅范围按钮');
+        check(scopePillsInit.map(p=>p.dataset.scope).join(',')==='auto,uncommitted,branch,last-commit,full-repo','5 档审阅范围顺序正确');
+        check(scopePillsInit.map(p=>p.textContent).join('|')==='Auto|Uncommitted|Branch|Last commit|Full repo','英文 5 档审阅范围文案');
         check(q('[data-action="set-review-scope"][data-scope="auto"]').classList.contains('is-active'),'默认选中自动范围');
         check(Boolean(q('.scope-preview')) && q('.scope-preview').textContent.includes('origin/main..feat/demo'),'展示实时范围预览');
         q('[data-action="set-review-scope"][data-scope="last-commit"]').click();await tick();
@@ -438,6 +498,28 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(calls.filter(c => c.method === 'cr.getScopePreview').length > previewCallsBeforeSettle && q('.scope-preview').textContent.includes('5 paths'), '运行收敛后自动刷新范围预览');
         act('clear-run').click();
         await tick();
+        // 核验 End 键切换到 full-repo，非 Git 目录下同样预览清晰且可点击发起评审
+        window.nonGitFullRepo = true;
+        const uncommittedPill2 = q('[data-action="set-review-scope"][data-scope="uncommitted"]');
+        uncommittedPill2.focus();
+        uncommittedPill2.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+        await tick();
+        check(latest('cr.setReviewPolicy').input.reviewScope === 'full-repo', 'End 键切换到全仓库范围');
+        fixture.config.reviewPolicy.reviewScope = 'full-repo';
+        fixture.revision = 20;
+        pending['cr.setReviewPolicy'].ok(copy(fixture));
+        await tick();
+        const fullRepoPill = q('[data-action="set-review-scope"][data-scope="full-repo"]');
+        check(document.activeElement === fullRepoPill && fullRepoPill.tabIndex === 0 && fullRepoPill.classList.contains('is-active'), '全仓库选项获得焦点并处于激活态');
+        check(q('.scope-preview').textContent === 'Scope: Full repository source (excludes ignored & binary files)' && !q('.scope-preview').classList.contains('is-warn'), '英文全仓库预览文案准确且无警告态');
+        check(!act('run-review').disabled, '非 Git 目录下全仓库范围允许发起评审');
+        act('run-review').click(); await tick();
+        check(latest('cr.runReview').input.scope === 'full-repo' && latest('cr.runReview').input.expectedScopeToken === 'scope-full-repo', '全仓库范围发起评审携带正确 scope 与 scopeToken');
+        pending['cr.runReview'].ok({ ...run, clientRequestId: latest('cr.runReview').input.clientRequestId, runId: 'run-full-repo-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        await tick();
+        act('clear-run').click(); await tick();
+        // 在全部 11 种语言下做真实 Chromium 330px 窄栏零溢出、零截断、零重叠与悬停提示核验
+        const all11Locales = ['en','zh','zh-Hant','ja','ko','es','fr','pt','ru','tr','de'];
         const selectedScopeHints = {'zh-Hant':'所選範圍',ja:'選択した範囲',ko:'선택한 범위',es:'alcance seleccionado',fr:'périmètre choisi',pt:'escopo selecionado',ru:'выбранной области',tr:'Seçilen kapsamda',de:'gewählten Umfang'};
         const versionLocaleHints = {
           en: 'ReviewDock version',
@@ -452,11 +534,41 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           tr: 'ReviewDock sürümü',
           de: 'ReviewDock-Version'
         };
-        let localeRevision=19;
-        for (const [lang,hint] of Object.entries(selectedScopeHints)) {
+        let localeRevision=20;
+        for (const lang of all11Locales) {
           fixture.uiLocale=lang;broadcast(++localeRevision);await tick();
-          check(q('#cr-focus-input').title.includes(hint),'重点提示适用已选范围 '+lang);
+          if (selectedScopeHints[lang]) {
+            check(q('#cr-focus-input').title.includes(selectedScopeHints[lang]),'重点提示适用已选范围 '+lang);
+          }
           check(versionEl.title.includes(versionLocaleHints[lang]) && versionEl.title.includes(fixture.pluginVersion) && versionEl.getAttribute('aria-label') === versionEl.title, '版本号提示对齐 11 语 ' + lang);
+          check(document.documentElement.scrollWidth === 330, '330px 零横向溢出 ' + lang + ' (' + document.documentElement.scrollWidth + ')');
+          const seg = q('.scope-seg');
+          const segRect = seg.getBoundingClientRect();
+          const pills = all('[data-action="set-review-scope"]');
+          check(pills.length === 5, '5 档按钮存在 ' + lang);
+          const rects = pills.map(p => {
+            const r = p.getBoundingClientRect();
+            check(p.title && p.title.length > p.textContent.length, '按钮悬停说明完整 ' + lang + ':' + p.dataset.scope);
+            check(r.left >= segRect.left - 0.5 && r.right <= segRect.right + 0.5, '按钮不超出分段容器 ' + lang + ':' + p.dataset.scope);
+            check(r.width >= 50 && r.height >= 22, '按钮点击热区充足 ' + lang + ':' + p.dataset.scope + ' (' + r.width.toFixed(1) + 'x' + r.height.toFixed(1) + ')');
+            check(p.scrollWidth <= p.clientWidth + 1, '按钮文本不截断 ' + lang + ':' + p.dataset.scope + ' (' + p.scrollWidth + '>' + p.clientWidth + ')');
+            return r;
+          });
+          for (let i = 0; i < rects.length; i++) {
+            for (let j = i + 1; j < rects.length; j++) {
+              const a = rects[i], b = rects[j];
+              const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              check(!(overlapX > 0.5 && overlapY > 0.5), '按钮互不重叠 ' + lang + ' #' + i + '&' + j);
+            }
+          }
+          if (lang === 'zh') {
+            check(pills.map(p => p.textContent).join('|') === '自动|未提交|分支改动|最近提交|全仓库', '中文 5 档范围文案');
+            check(q('.scope-preview').textContent === '将审：全仓库源码（排除忽略与二进制文件）', '中文全仓库预览行');
+            const appText = q('#app').textContent;
+            check(appText.includes('最大评审轮数') && appText.includes('满轮自动通过') && appText.includes('达最大轮数后，仍有低优建议时需人工确认'), '中文最大轮数与满轮通过精修文案');
+            check(appText.includes('自动修复并复审') && appText.includes('审完关闭子评审对话') && appText.includes('审完保留全部评审窗口（纪要仍自动存档）'), '中文自动修复与审完关窗精修文案');
+          }
         }
         fixture.uiLocale='zh';broadcast(++localeRevision);await tick();
         check(versionEl.title.includes(versionLocaleHints.zh) && versionEl.textContent === 'v' + fixture.pluginVersion, '中文版本号提示与文本正确');
