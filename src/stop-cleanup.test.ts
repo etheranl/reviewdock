@@ -16,6 +16,8 @@ import {
   mutateRunMeta,
   needsPostReviewFinalization,
   reconcileRunStatus,
+  resolveCodexBin,
+  resolveDevinBin,
   runMultiAgentReview,
   stopActiveReview,
   writeCoordinatorState
@@ -136,22 +138,33 @@ function writeCodexRollout(
   fileName: string,
   sessionId: string,
   bodyLines: string[],
-  metaTimestampIso?: string
+  metaTimestampIsoOrOpts?: string | {
+    metaTimestampIso?: string
+    cwd?: string
+    dirMode?: 'utc' | 'local'
+    dirDateMs?: number
+  }
 ): string {
+  const opts = typeof metaTimestampIsoOrOpts === 'string'
+    ? { metaTimestampIso: metaTimestampIsoOrOpts }
+    : (metaTimestampIsoOrOpts ?? {})
   const d = new Date(dateMs)
-  const yyyy = String(d.getUTCFullYear()).padStart(4, '0')
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0')
-  const dd = String(d.getUTCDate()).padStart(2, '0')
+  const dirDate = new Date(opts.dirDateMs ?? dateMs)
+  const useLocal = opts.dirMode === 'local'
+  const yyyy = String(useLocal ? dirDate.getFullYear() : dirDate.getUTCFullYear()).padStart(4, '0')
+  const mm = String((useLocal ? dirDate.getMonth() : dirDate.getUTCMonth()) + 1).padStart(2, '0')
+  const dd = String(useLocal ? dirDate.getDate() : dirDate.getUTCDate()).padStart(2, '0')
   const dayDir = path.join(codexHome, 'sessions', yyyy, mm, dd)
   fs.mkdirSync(dayDir, { recursive: true })
   const fullPath = path.join(dayDir, fileName)
   const metaLine = JSON.stringify({
-    timestamp: metaTimestampIso ?? d.toISOString(),
+    timestamp: opts.metaTimestampIso ?? d.toISOString(),
     type: 'session_meta',
     payload: {
       session_id: sessionId,
       id: sessionId,
-      timestamp: metaTimestampIso ?? d.toISOString()
+      timestamp: opts.metaTimestampIso ?? d.toISOString(),
+      ...(opts.cwd ? { cwd: opts.cwd } : {})
     }
   })
   fs.writeFileSync(fullPath, [metaLine, ...bodyLines].join('\n') + '\n', 'utf8')
@@ -449,16 +462,16 @@ test('Scenario 4: Devin native cleanup uses strict multi-factor matching, spares
   const otherProj = path.join(dir, 'repo-other')
   fs.mkdirSync(proj, { recursive: true })
   fs.mkdirSync(otherProj, { recursive: true })
-  const reportDir = path.join(dir, 'reports', 'bucket', '20261203T120000Z-s4')
-  fs.mkdirSync(reportDir, { recursive: true })
-
   const startedAt = Date.now()
   const startedSec = Math.floor(startedAt / 1000)
+  const dynamicRunId = `${new Date(startedAt).toISOString().replace(/[-:.]/g, '')}-s4`
+  const reportDir = path.join(dir, 'reports', 'bucket', dynamicRunId)
+  fs.mkdirSync(reportDir, { recursive: true })
   const workerUuid = randomUUID()
   const coordUuid = randomUUID()
 
   const baseRun: CrReviewLaunchResult = {
-    runId: '20261203T120000Z-s4',
+    runId: dynamicRunId,
     revision: 1,
     clientRequestId: `req_s4_${randomUUID().slice(0, 10)}`,
     round: 1,
@@ -780,4 +793,297 @@ test('Scenario 6: coordinator session is preserved across normal completion and 
     execute: async () => ({ stdout: JSON.stringify({ ok: true, result: { status: 'accepted' } }), stderr: '' })
   })
   assert.deepEqual(readLoggedCalls(codexLog), [`archive ${codexSubUuid}`], 'autoCloseCompletedSessions=false must skip native session cleanup')
+}))
+
+// ── Scenario 7: Real Orca dispatched-worker format for Devin & coordinator protection against leaked worker taskId/reportPath ──
+test('Scenario 7: Devin cleanup matches real Orca dispatched-worker header (with coordinator UUID declaration) while unconditionally sparing coordinator session echoing taskId/reportPath', async () => isolated(async (dir) => {
+  const proj = path.join(dir, 'repo-s7')
+  fs.mkdirSync(proj, { recursive: true })
+  const startedAt = Date.now()
+  const startedSec = Math.floor(startedAt / 1000)
+  const runId = `${new Date(startedAt).toISOString().replace(/[-:.]/g, '')}-s7`
+  const reportDir = path.join(dir, 'reports', 'bucket', runId)
+  fs.mkdirSync(reportDir, { recursive: true })
+
+  const coordUuid = randomUUID()
+  const workerOrcaUuid = randomUUID()
+  const differentLaunchRefUuid = randomUUID()
+  const taskId = 'task_devin_real_orca_77'
+  const reportPath = path.join(reportDir, 'devin-review.md')
+  const specPath = path.join(reportDir, 'spec-devin.md')
+  const coordSpecPath = path.join(reportDir, 'coordinator-spec.md')
+
+  const run: CrReviewLaunchResult = {
+    runId,
+    revision: 1,
+    clientRequestId: `req_s7_${randomUUID().slice(0, 10)}`,
+    round: 1,
+    startedAt,
+    stopRequestedAt: startedAt + 5_000,
+    stopReason: 'user',
+    project: 'repo-s7',
+    workspacePath: proj,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    workspaceId: 'id:ws-s7',
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    reportDir,
+    focus: '',
+    maxRounds: 3,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: false,
+    autoCloseCompletedSessions: true,
+    dispatchMode: 'orchestrated',
+    coordinator: {
+      strategy: 'focused-chat',
+      reusedExisting: true,
+      agent: 'devin',
+      handle: `orca_session_id:${coordUuid}`,
+      launchSurface: 'chat',
+      specPath: coordSpecPath
+    },
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['devin'],
+    actual: [],
+    failed: ['devin'],
+    reportsComplete: false,
+    launched: [
+      {
+        agent: 'devin',
+        status: 'cancelled',
+        stage: 'promptDelivered',
+        requested: {},
+        effective: {},
+        reportPath,
+        // Deliberately use a different structworker UUID than the worker's orca_session_id in prompt
+        launchRef: `structworker_${differentLaunchRefUuid}`,
+        dispatchId: 'ctx_devin_s7',
+        taskId
+      }
+    ]
+  }
+
+  const dbPath = path.join(dir, 'devin-s7.db')
+  const devinLog = path.join(dir, 'devin-s7.log')
+  process.env.REVIEWDOCK_DEVIN_SESSIONS_DB = dbPath
+  process.env.REVIEWDOCK_DEVIN_BIN = createLoggingMockCli(path.join(dir, 'mock-devin-s7.sh'), devinLog)
+
+  const realWorkerPrompt = [
+    'You are working inside Orca, a multi-agent IDE. You are a dispatched worker.',
+    `Your coordinator's Orca session ID is: orca_session_id:${coordUuid}`,
+    `Your task ID is: ${taskId}`,
+    `Your Orca session ID is: orca_session_id:${workerOrcaUuid}`,
+    '',
+    `Read ${specPath} and review code that mentions literal "coordinator-spec.md" in source.`,
+    `Write report to ${reportPath}.`
+  ].join('\n')
+
+  // Coordinator's own Devin session: has <reportDir>/coordinator-spec.md AND echoes child worker's taskId & reportPath in tool output!
+  const coordInitialPrompt = `Read and execute the ReviewDock orchestration coordinator brief at ${coordSpecPath}`
+  const coordToolEcho = `Dispatched devin worker: taskId=${taskId}, spec=${specPath}, report=${reportPath}`
+
+  // Another coordinator session identified solely by its own Orca session ID (without coordinator-spec.md)
+  const coordUuidOnlyPrompt = `Your Orca session ID is: orca_session_id:${coordUuid}\nTracking ${taskId} -> ${reportPath}`
+
+  createDevinTestDb(dbPath, {
+    sessions: [
+      { id: 'devin-real-worker-1', workingDirectory: proj, createdAtSec: startedSec + 2 },
+      { id: 'devin-coord-echo-1', workingDirectory: proj, createdAtSec: startedSec },
+      { id: 'devin-coord-uuid-only', workingDirectory: proj, createdAtSec: startedSec + 1 }
+    ],
+    messageNodes: [
+      { sessionId: 'devin-real-worker-1', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: realWorkerPrompt }), createdAtSec: startedSec + 2 },
+      { sessionId: 'devin-coord-echo-1', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: coordInitialPrompt }), createdAtSec: startedSec },
+      { sessionId: 'devin-coord-echo-1', nodeId: 2, chatMessage: JSON.stringify({ role: 'assistant', content: coordToolEcho }), createdAtSec: startedSec + 2 },
+      { sessionId: 'devin-coord-uuid-only', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: coordUuidOnlyPrompt }), createdAtSec: startedSec + 1 }
+    ]
+  })
+
+  const res = await cleanupNativeClientSessionForItem(run, structuredClone(run.launched[0]), { now: startedAt + 6_000 })
+  assert.equal(res.status, 'deleted')
+  assert.deepEqual(res.sessionIds, ['devin-real-worker-1'])
+  assert.deepEqual(readLoggedCalls(devinLog), ['rm --force devin-real-worker-1'])
+}))
+
+// ── Scenario 8: Real Codex rollout (>300 KiB preamble, payload.cwd isolation, coordinator echo protection, local-date dir, and CLI fallback paths) ──
+test('Scenario 8: Codex two-stage scan handles >300 KiB preamble, payload.cwd isolation, coordinator protection, local/next-day date dirs, and binary fallbacks', async () => isolated(async (dir) => {
+  const proj = path.join(dir, 'repo-s8')
+  const otherProj = path.join(dir, 'repo-s8-other')
+  fs.mkdirSync(proj, { recursive: true })
+  fs.mkdirSync(otherProj, { recursive: true })
+
+  const startedAt = Date.now()
+  const runId = `${new Date(startedAt).toISOString().replace(/[-:.]/g, '')}-s8`
+  const reportDir = path.join(dir, 'reports', 'bucket', runId)
+  fs.mkdirSync(reportDir, { recursive: true })
+  const summaryPath = path.join(reportDir, 'review-summary.md')
+  fs.writeFileSync(summaryPath, '# Summary\nDone.\n', 'utf8')
+
+  const coordUuid = randomUUID()
+  const workerOrcaUuid = randomUUID()
+  const launchRefUuid = randomUUID()
+  const taskId = 'task_codex_real_orca_88'
+  const reportPath = path.join(reportDir, 'codex-review.md')
+  const specPath = path.join(reportDir, 'spec-codex.md')
+  const coordSpecPath = path.join(reportDir, 'coordinator-spec.md')
+
+  const run: CrReviewLaunchResult = {
+    runId,
+    revision: 1,
+    clientRequestId: `req_s8_${randomUUID().slice(0, 10)}`,
+    round: 1,
+    startedAt,
+    project: 'repo-s8',
+    workspacePath: proj,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    workspaceId: 'id:ws-s8',
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    reportDir,
+    summaryDocPath: summaryPath,
+    focus: '',
+    maxRounds: 3,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: false,
+    autoCloseCompletedSessions: true,
+    dispatchMode: 'orchestrated',
+    coordinator: {
+      strategy: 'focused-chat',
+      reusedExisting: true,
+      agent: 'codex',
+      handle: `orca_session_id:${coordUuid}`,
+      launchSurface: 'chat',
+      specPath: coordSpecPath
+    },
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['codex'],
+    actual: ['codex'],
+    failed: [],
+    reportsComplete: true,
+    launched: [
+      {
+        agent: 'codex',
+        status: 'accepted',
+        stage: 'reportReady',
+        requested: {},
+        effective: {},
+        reportPath,
+        launchRef: `structworker_${launchRefUuid}`,
+        dispatchId: 'ctx_codex_s8',
+        taskId
+      }
+    ]
+  }
+
+  const codexHome = path.join(dir, 'codex-home-s8')
+  const codexLog = path.join(dir, 'codex-s8.log')
+  process.env.CODEX_HOME = codexHome
+  process.env.REVIEWDOCK_CODEX_BIN = createLoggingMockCli(path.join(dir, 'mock-codex-s8.sh'), codexLog)
+
+  const pad300KiB = JSON.stringify({ type: 'response_item', payload: { text: 'A'.repeat(305 * 1024) } })
+  const pad250KiB = JSON.stringify({ type: 'response_item', payload: { text: 'B'.repeat(250 * 1024) } })
+
+  const workerLargeUuid = randomUUID()
+  const workerLocalDayUuid = randomUUID()
+  const coordLargeEchoUuid = randomUUID()
+  const otherWorkspaceUuid = randomUUID()
+
+  // 1) Real worker rollout with >300 KiB preamble before Orca worker header (including coordinator UUID declaration)
+  writeCodexRollout(
+    codexHome,
+    startedAt + 2_000,
+    'rollout-worker-300k.jsonl',
+    workerLargeUuid,
+    [
+      pad300KiB,
+      JSON.stringify({
+        type: 'response_item',
+        payload: {
+          text: [
+            'You are working inside Orca, a multi-agent IDE. You are a dispatched worker.',
+            `Your coordinator's Orca session ID is: orca_session_id:${coordUuid}`,
+            `Your task ID is: ${taskId}`,
+            `Your Orca session ID is: orca_session_id:${workerOrcaUuid}`,
+            `Review spec: ${specPath} -> ${reportPath}`
+          ].join('\n')
+        }
+      })
+    ],
+    { cwd: proj }
+  )
+
+  // 2) Same-workspace coordinator rollout: >300 KiB preamble -> coordinator-spec.md -> 550 KiB tool echo of worker taskId & codex-review.md -> MUST BE SPARED!
+  writeCodexRollout(
+    codexHome,
+    startedAt + 1_000,
+    'rollout-coord-550k.jsonl',
+    coordLargeEchoUuid,
+    [
+      pad300KiB,
+      JSON.stringify({ type: 'response_item', payload: { text: `Read and execute coordinator brief at ${coordSpecPath}` } }),
+      pad250KiB,
+      JSON.stringify({ type: 'response_item', payload: { text: `Tool output: taskId=${taskId}, report=${reportPath}, spec=${specPath}` } })
+    ],
+    { cwd: proj }
+  )
+
+  // 3) Other-workspace rollout (payload.cwd = otherProj) even mentioning item.reportPath -> MUST BE SKIPPED!
+  writeCodexRollout(
+    codexHome,
+    startedAt + 3_000,
+    'rollout-other-ws.jsonl',
+    otherWorkspaceUuid,
+    [
+      JSON.stringify({ type: 'response_item', payload: { text: `Mentions ${reportPath} and ${taskId}` } })
+    ],
+    { cwd: otherProj }
+  )
+
+  // 4) Matching worker rollout stored under local-date / +1 day boundary directory (simulating UTC vs local timezone date rollover) -> MUST BE FOUND & ARCHIVED!
+  writeCodexRollout(
+    codexHome,
+    startedAt + 4_000,
+    'rollout-local-day-boundary.jsonl',
+    workerLocalDayUuid,
+    [
+      JSON.stringify({
+        type: 'response_item',
+        payload: {
+          text: `Your coordinator's Orca session ID is: orca_session_id:${coordUuid}\nYour task ID is: ${taskId}\nReport: ${reportPath}`
+        }
+      })
+    ],
+    { cwd: proj, dirMode: 'local', dirDateMs: startedAt + 86_400_000 }
+  )
+
+  const res = await cleanupNativeClientSessionForItem(run, structuredClone(run.launched[0]), { now: startedAt + 10_000 })
+  assert.equal(res.status, 'archived')
+  assert.deepEqual([...(res.sessionIds ?? [])].sort(), [workerLargeUuid, workerLocalDayUuid].sort())
+
+  const calls = readLoggedCalls(codexLog).sort()
+  assert.deepEqual(calls, [`archive ${workerLargeUuid}`, `archive ${workerLocalDayUuid}`].sort())
+  assert.equal(calls.some(c => /\bdelete\b/i.test(c)), false, 'MUST NEVER call `codex delete`')
+
+  // Verify macOS/Linux fallback binary paths for resolveCodexBin and resolveDevinBin
+  const fakeHome = '/mock-home'
+  assert.equal(
+    resolveCodexBin('linux', { PATH: '', HOME: fakeHome }, p => p === '/usr/local/bin/codex'),
+    '/usr/local/bin/codex'
+  )
+  assert.equal(
+    resolveCodexBin('linux', { PATH: '', HOME: fakeHome }, p => p === `${fakeHome}/.local/bin/codex`),
+    `${fakeHome}/.local/bin/codex`
+  )
+  assert.equal(
+    resolveDevinBin('darwin', { PATH: '', HOME: fakeHome }, p => p === '/opt/homebrew/bin/devin'),
+    '/opt/homebrew/bin/devin'
+  )
+  assert.equal(
+    resolveDevinBin('linux', { PATH: '', HOME: fakeHome }, p => p === '/usr/local/bin/devin'),
+    '/usr/local/bin/devin'
+  )
 }))

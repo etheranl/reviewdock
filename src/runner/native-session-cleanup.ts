@@ -10,7 +10,8 @@ const SAFE_DEVIN_SESSION_ID_RE = /^[a-zA-Z0-9._-]+$/
 const STRICT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SAFE_TASK_ID_RE = /^[a-zA-Z0-9._:-]{6,200}$/
 const MAX_CODEX_SCAN_FILES = 100
-const MAX_CODEX_ROLLOUT_BYTES = 128 * 1024
+const MAX_CODEX_META_BYTES = 64 * 1024
+const MAX_CODEX_ROLLOUT_BYTES = 1024 * 1024
 const MAX_CODEX_DAY_SPAN = 14
 const NATIVE_CLI_TIMEOUT_MS = 15_000
 const NATIVE_CLI_MAX_BUFFER = 4 * 1024 * 1024
@@ -82,7 +83,11 @@ export function resolveDevinBin(
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
   const localCandidates = platform === 'win32'
     ? [path.win32.join(home, '.local', 'bin', 'devin.exe'), path.win32.join(home, '.local', 'bin', 'devin.cmd')]
-    : [path.posix.join(home, '.local', 'bin', 'devin')]
+    : [
+        path.posix.join(home, '.local', 'bin', 'devin'),
+        '/opt/homebrew/bin/devin',
+        '/usr/local/bin/devin'
+      ]
   for (const candidate of localCandidates) {
     if (existsSync(candidate)) return candidate
   }
@@ -101,9 +106,16 @@ export function resolveCodexBin(
   const fromPath = findBinInPath(names, platform, env, existsSync)
   if (fromPath) return fromPath
 
-  if (platform === 'darwin') {
-    const brewBin = '/opt/homebrew/bin/codex'
-    if (existsSync(brewBin)) return brewBin
+  if (platform !== 'win32') {
+    const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
+    const fallbackCandidates = [
+      '/opt/homebrew/bin/codex',
+      '/usr/local/bin/codex',
+      path.posix.join(home, '.local', 'bin', 'codex')
+    ]
+    for (const candidate of fallbackCandidates) {
+      if (existsSync(candidate)) return candidate
+    }
   }
   return null
 }
@@ -198,39 +210,47 @@ type StrongFingerprints = {
   all: string[]
   workerExclusive: string[]
   coordSessionUuid: string | null
-  coordSpecPath: string | null
+  coordSpecPaths: string[]
+}
+
+function addPathVariants(target: Set<string>, raw: string | undefined, extraTarget?: Set<string>): void {
+  if (!raw || typeof raw !== 'string') return
+  const trimmed = raw.trim()
+  if (trimmed.length < 8) return
+  const push = (value: string) => {
+    if (value.length < 8) return
+    target.add(value)
+    if (extraTarget) extraTarget.add(value)
+  }
+  push(trimmed)
+  const resolved = path.resolve(trimmed)
+  push(resolved)
+  try {
+    push(fs.realpathSync(trimmed))
+  } catch {
+    // Target file may not exist yet; still resolve symlinked parent directory when possible.
+    try {
+      const realParent = fs.realpathSync(path.dirname(resolved))
+      push(path.join(realParent, path.basename(resolved)))
+    } catch {
+      // Ignore unresolvable parent
+    }
+  }
 }
 
 function collectStrongFingerprints(run: Run, item: AgentResult): StrongFingerprints {
   const all = new Set<string>()
   const workerExclusive = new Set<string>()
+  const coordSpecPaths = new Set<string>()
   const coordSessionUuid = extractOrcaSessionUuid(run.coordinator?.handle)
-  const coordSpecPath = run.coordinator?.specPath?.trim() || null
 
-  const addPathFingerprint = (raw: string | undefined, exclusive: boolean) => {
-    if (!raw || typeof raw !== 'string') return
-    const trimmed = raw.trim()
-    if (trimmed.length < 8) return
-    all.add(trimmed)
-    if (exclusive) workerExclusive.add(trimmed)
-    const resolved = path.resolve(trimmed)
-    if (resolved.length >= 8) {
-      all.add(resolved)
-      if (exclusive) workerExclusive.add(resolved)
-    }
-    try {
-      const real = fs.realpathSync(trimmed)
-      if (real.length >= 8) {
-        all.add(real)
-        if (exclusive) workerExclusive.add(real)
-      }
-    } catch {
-      // File may not exist yet (e.g. stopped before writing report)
-    }
+  addPathVariants(all, run.reportDir)
+  addPathVariants(all, item.reportPath)
+  if (typeof run.reportDir === 'string' && run.reportDir.trim()) {
+    addPathVariants(all, path.join(run.reportDir.trim(), `spec-${item.agent}.md`), workerExclusive)
+    addPathVariants(coordSpecPaths, path.join(run.reportDir.trim(), 'coordinator-spec.md'))
   }
-
-  addPathFingerprint(run.reportDir, false)
-  addPathFingerprint(item.reportPath, false)
+  addPathVariants(coordSpecPaths, run.coordinator?.specPath)
 
   if (typeof item.taskId === 'string') {
     const cleanTask = item.taskId.trim()
@@ -250,7 +270,7 @@ function collectStrongFingerprints(run: Run, item: AgentResult): StrongFingerpri
     all: Array.from(all),
     workerExclusive: Array.from(workerExclusive),
     coordSessionUuid,
-    coordSpecPath
+    coordSpecPaths: Array.from(coordSpecPaths)
   }
 }
 
@@ -264,20 +284,34 @@ function textContainsToken(haystack: string, token: string): boolean {
   return false
 }
 
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 function matchesWorkerFingerprints(haystack: string, fp: StrongFingerprints): boolean {
   if (!haystack || fp.all.length === 0) return false
-  // Coordinator Protection: never touch the coordinator's own native session even when
-  // the coordinator runs the same agent type and mentions `run.reportDir` / `coordinator-spec.md`.
-  if (fp.coordSessionUuid && textContainsToken(haystack, fp.coordSessionUuid)) {
+
+  // Rule 1: Unconditional coordinator spec path exclusion — never allow workerExclusive
+  // tokens echoed in coordinator tool outputs to override coordinator protection.
+  if (fp.coordSpecPaths.some(p => textContainsToken(haystack, p))) {
     return false
   }
-  const hasExclusiveMatch = fp.workerExclusive.some(tok => textContainsToken(haystack, tok))
-  const looksLikeCoordinatorPrompt =
-    (fp.coordSpecPath ? textContainsToken(haystack, fp.coordSpecPath) : false) ||
-    haystack.includes('coordinator-spec.md')
-  if (looksLikeCoordinatorPrompt && !hasExclusiveMatch) {
-    return false
+
+  // Rule 2: Unconditional coordinator UUID exclusion, while explicitly allowing the
+  // standard Orca dispatched-worker header declaration `Your coordinator's Orca session ID is:`.
+  if (fp.coordSessionUuid) {
+    const escapedUuid = escapeRegExp(fp.coordSessionUuid)
+    const workerCoordDeclRe = new RegExp(
+      `Your coordinator(?:'|\\\\'|\\\\u0027)s Orca session ID is:\\s*(?:orca_session_id:)?${escapedUuid}`,
+      'gi'
+    )
+    const stripped = haystack.replace(workerCoordDeclRe, '')
+    if (textContainsToken(stripped, fp.coordSessionUuid)) {
+      return false
+    }
   }
+
+  // Rule 3: Match against any strong worker/run fingerprint.
   return fp.all.some(tok => textContainsToken(haystack, tok))
 }
 
@@ -423,18 +457,19 @@ async function cleanupDevinNativeSessions(
   }
 }
 
-function listUtcDateSegments(startMs: number, endMs: number): Array<{ yyyy: string; mm: string; dd: string }> {
+function listCandidateDateSegments(startMs: number, endMs: number): Array<{ yyyy: string; mm: string; dd: string }> {
+  const safeStart = Math.min(startMs, endMs)
   const safeEnd = Math.max(startMs, endMs)
-  const clampedStart = Math.max(startMs, safeEnd - MAX_CODEX_DAY_SPAN * 86_400_000)
+  const expandedStart = safeStart - 86_400_000
+  const expandedEnd = safeEnd + 86_400_000
+  const clampedStart = Math.max(expandedStart, expandedEnd - MAX_CODEX_DAY_SPAN * 86_400_000)
   const seen = new Set<string>()
   const days: Array<{ yyyy: string; mm: string; dd: string }> = []
 
-  const addDay = (ms: number) => {
-    const d = new Date(ms)
-    if (Number.isNaN(d.getTime())) return
-    const yyyy = String(d.getUTCFullYear()).padStart(4, '0')
-    const mm = String(d.getUTCMonth() + 1).padStart(2, '0')
-    const dd = String(d.getUTCDate()).padStart(2, '0')
+  const pushDate = (yyyyNum: number, mmNum: number, ddNum: number) => {
+    const yyyy = String(yyyyNum).padStart(4, '0')
+    const mm = String(mmNum).padStart(2, '0')
+    const dd = String(ddNum).padStart(2, '0')
     const key = `${yyyy}/${mm}/${dd}`
     if (!seen.has(key)) {
       seen.add(key)
@@ -442,33 +477,44 @@ function listUtcDateSegments(startMs: number, endMs: number): Array<{ yyyy: stri
     }
   }
 
-  addDay(startMs)
-  const startDayUtc = Date.UTC(
+  const addUtcAndLocalDay = (ms: number) => {
+    const d = new Date(ms)
+    if (Number.isNaN(d.getTime())) return
+    pushDate(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate())
+    pushDate(d.getFullYear(), d.getMonth() + 1, d.getDate())
+  }
+
+  addUtcAndLocalDay(expandedStart)
+  addUtcAndLocalDay(safeStart)
+  const stepStart = Date.UTC(
     new Date(clampedStart).getUTCFullYear(),
     new Date(clampedStart).getUTCMonth(),
     new Date(clampedStart).getUTCDate()
   )
-  const endDayUtc = Date.UTC(
-    new Date(safeEnd).getUTCFullYear(),
-    new Date(safeEnd).getUTCMonth(),
-    new Date(safeEnd).getUTCDate()
+  const stepEnd = Date.UTC(
+    new Date(expandedEnd).getUTCFullYear(),
+    new Date(expandedEnd).getUTCMonth(),
+    new Date(expandedEnd).getUTCDate()
   )
-  for (let ts = startDayUtc; ts <= endDayUtc; ts += 86_400_000) {
-    addDay(ts)
+  for (let ts = stepStart; ts <= stepEnd; ts += 86_400_000) {
+    addUtcAndLocalDay(ts)
   }
+  addUtcAndLocalDay(expandedEnd)
   return days
 }
 
-function parseCodexSessionMetaLine(firstLine: string): { sessionId: string; timestampMs?: number } | null {
+function parseCodexSessionMetaLine(firstLine: string): { sessionId: string; timestampMs?: number; cwd?: string } | null {
   try {
     const obj = JSON.parse(firstLine) as {
       type?: unknown
       timestamp?: unknown
       session_id?: unknown
+      cwd?: unknown
       payload?: {
         session_id?: unknown
         id?: unknown
         timestamp?: unknown
+        cwd?: unknown
       }
     }
     if (!obj || typeof obj !== 'object') return null
@@ -488,7 +534,15 @@ function parseCodexSessionMetaLine(firstLine: string): { sessionId: string; time
     } else if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
       timestampMs = rawTs < 1e12 ? rawTs * 1000 : rawTs
     }
-    return { sessionId: cleanId, ...(timestampMs !== undefined ? { timestampMs } : {}) }
+    const rawCwd = [obj.payload?.cwd, obj.cwd].find(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0
+    )
+    const cwd = rawCwd?.trim()
+    return {
+      sessionId: cleanId,
+      ...(timestampMs !== undefined ? { timestampMs } : {}),
+      ...(cwd ? { cwd } : {})
+    }
   } catch {
     return null
   }
@@ -520,10 +574,10 @@ async function archiveCodexNativeSessions(
     : now
   const minMs = startedAtMs - 60_000
   const maxMs = Math.max(now, startedAtMs) + 60_000
-  const utcDays = listUtcDateSegments(minMs, maxMs)
+  const candidateDays = listCandidateDateSegments(minMs, maxMs)
 
-  const candidates: Array<{ filePath: string; mtimeMs: number }> = []
-  for (const day of utcDays) {
+  const candidates: Array<{ filePath: string; mtimeMs: number; size: number }> = []
+  for (const day of candidateDays) {
     const dayDir = path.join(sessionsRoot, day.yyyy, day.mm, day.dd)
     let names: string[]
     try {
@@ -536,7 +590,7 @@ async function archiveCodexNativeSessions(
       const fullPath = path.join(dayDir, name)
       const st = fs.lstatSync(fullPath, { throwIfNoEntry: false })
       if (!st?.isFile() || st.size === 0) continue
-      candidates.push({ filePath: fullPath, mtimeMs: Math.floor(st.mtimeMs) })
+      candidates.push({ filePath: fullPath, mtimeMs: Math.floor(st.mtimeMs), size: st.size })
     }
   }
 
@@ -545,15 +599,25 @@ async function archiveCodexNativeSessions(
 
   const matchedIds: string[] = []
   for (const entry of bounded) {
-    const prefix = readTextPrefix(entry.filePath, MAX_CODEX_ROLLOUT_BYTES)
-    if (!prefix) continue
-    const nl = prefix.indexOf('\n')
-    const firstLine = (nl >= 0 ? prefix.slice(0, nl) : prefix).trim()
+    // Stage 1: Lightweight read of the first 64 KiB to parse `session_meta` (session_id, timestamp, cwd)
+    // and quickly filter out stale or other-workspace rollouts before doing a larger read.
+    const metaPrefix = readTextPrefix(entry.filePath, MAX_CODEX_META_BYTES)
+    if (!metaPrefix) continue
+    const nl = metaPrefix.indexOf('\n')
+    const firstLine = (nl >= 0 ? metaPrefix.slice(0, nl) : metaPrefix).trim()
     if (!firstLine) continue
     const meta = parseCodexSessionMetaLine(firstLine)
     if (!meta) continue
     if (meta.timestampMs !== undefined && meta.timestampMs < minMs) continue
-    if (matchesWorkerFingerprints(prefix, fp)) {
+    if (meta.cwd && !sameLocalWorkspacePath(meta.cwd, run.workspacePath)) continue
+
+    // Stage 2: Read up to 1 MiB for same-workspace, in-window candidates so prompts appearing after
+    // large system instructions / AGENTS.md / skills headers (~250–305 KiB) are reliably inspected.
+    const fullPrefix = entry.size <= MAX_CODEX_META_BYTES
+      ? metaPrefix
+      : readTextPrefix(entry.filePath, MAX_CODEX_ROLLOUT_BYTES)
+    if (!fullPrefix) continue
+    if (matchesWorkerFingerprints(fullPrefix, fp)) {
       if (!matchedIds.includes(meta.sessionId)) matchedIds.push(meta.sessionId)
     }
   }
