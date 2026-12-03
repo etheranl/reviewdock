@@ -132,7 +132,7 @@ test('Wave 3.1: getRunStatus and latestWorkspaceRun are strictly pure read-only 
   fs.writeFileSync(path.join(run.reportDir, 'dispatch-codex.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_pure_codex', handle: 'structworker_pure_codex', mode: 'structured' } }))
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug in src/app.ts\n')
   fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
-  fs.writeFileSync(path.join(proj, 'src/app.ts'), 'export const value = 2\n')
+  fs.writeFileSync(path.join(proj, 'src/app.ts'), 'export const value = 200 // fixed\n')
   fs.writeFileSync(
     path.join(run.reportDir, 'fix-summary-antigravity.md'),
     '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/app.ts"],"testsPassed":true} -->\nFixed value\n'
@@ -175,11 +175,12 @@ test('Wave 3.1: getRunStatus and latestWorkspaceRun are strictly pure read-only 
 
   // Pure read-only latestWorkspaceRun() on an external Round 2 dir MUST NOT write .external-state.json or .fix-tree-cursor.txt.
   const bucketDir = path.dirname(run.reportDir)
-  const extR2Dir = path.join(bucketDir, '20261203T230000Z-r2')
+  const extR2Stamp = new Date(Date.now() + 60_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+  const extR2Dir = path.join(bucketDir, `${extR2Stamp}-r2`)
   fs.mkdirSync(extR2Dir, { mode: 0o700 })
   fs.writeFileSync(path.join(extR2Dir, 'spec-codex.md'), `# Spec\n- Round: 2 / 3\n- Previous run: ${run.runId}\n- Workspace path: ${proj}\n`)
   fs.writeFileSync(path.join(extR2Dir, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\nFix r2.ts\n')
-  fs.writeFileSync(path.join(proj, 'src/r2.ts'), 'export const r2 = 2\n')
+  fs.writeFileSync(path.join(proj, 'src/r2.ts'), 'export const r2 = 200 // fixed\n')
   fs.writeFileSync(
     path.join(extR2Dir, 'fix-summary-antigravity.md'),
     '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/r2.ts"],"testsPassed":true} -->\nFixed r2\n'
@@ -301,7 +302,8 @@ test('Wave 3.2: coordinator-state.json drives dispatches, triage decisions, exte
   reconcileRunStatus(runFix.clientRequestId)
 
   const bucketDir = path.dirname(runFix.reportDir)
-  const extR2Name = '20261203T235900Z-r2-state'
+  const extR2Stamp = new Date(Date.now() + 120_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+  const extR2Name = `${extR2Stamp}-r2-state`
   const extR2Dir = path.join(bucketDir, extR2Name)
   fs.mkdirSync(extR2Dir, { mode: 0o700 })
   writeCoordinatorState(extR2Dir, {

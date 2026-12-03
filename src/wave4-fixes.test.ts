@@ -152,7 +152,8 @@ test('R2-M1: external round projected from coordinator-state.json hydrates chang
   // Coordinator starts external R2 directory without run-meta.json, edits src/app.ts again,
   // and writes BOTH coordinator-state.json (decision: "fixed") AND fix-summary-codex.md before first poll!
   const bucketDir = path.dirname(r1.reportDir)
-  const r2Dir = path.join(bucketDir, '20261203T120000Z-r2')
+  const r2Stamp = new Date(Date.now() + 60_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+  const r2Dir = path.join(bucketDir, `${r2Stamp}-r2`)
   fs.mkdirSync(r2Dir, { mode: 0o700 })
   fs.writeFileSync(path.join(r2Dir, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n- M1\n')
   fs.writeFileSync(path.join(r2Dir, 'devin-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')

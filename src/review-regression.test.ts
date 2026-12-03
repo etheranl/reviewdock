@@ -4052,7 +4052,8 @@ test('M8: cycle-level cross-round fixHistory Undo/Reapply, external Round 2+ fix
 
   // Coordinator creates external Round 2 directory referencing r1.runId, audits r2.ts, and writes Round 2 fix-summary-antigravity.md
   const bucketDir = path.dirname(r1.reportDir)
-  const extR2Dir = path.join(bucketDir, '20261203T235959Z-r2')
+  const extR2Stamp = new Date(Date.now() + 60_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+  const extR2Dir = path.join(bucketDir, `${extR2Stamp}-r2`)
   fs.mkdirSync(extR2Dir, { mode: 0o700 })
   fs.writeFileSync(
     path.join(extR2Dir, 'spec-codex.md'),
@@ -4142,28 +4143,31 @@ test('M9 & M11: sharedChat stop sends agent send --now (or honestly reports chec
   assert.equal(afterStopFail.launched.every(x => x.status !== 'cancelled'), true, 'checkpointOnly stop must NOT fabricate cancelled status before coordinator confirms')
 
   // M11: Historical external -r2 directory predating current.startedAt AND foreign-lineage external -r2 must BOTH be rejected
+  const toCompactUtc = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+  const baseMs = Date.now() - 10 * 60_000
   const runNew = runMultiAgentReview({
     workspace: ws,
     config: cfg,
     catalog,
     clientRequestId: randomUUID(),
-    now: new Date('2026-12-03T10:00:00.000Z'),
+    now: new Date(baseMs),
     uiLocale: 'en',
     execute: execChat
   })
   await tick()
   const bucketDir = path.dirname(runNew.reportDir)
   // 1. Stale historical -r2 directory from an earlier cycle (timestamp before current.startedAt)
-  const oldExtR2 = path.join(bucketDir, '20261202T090000Z-r2')
+  const oldMs = baseMs - 24 * 60 * 60_000
+  const oldExtR2 = path.join(bucketDir, `${toCompactUtc(oldMs)}-r2`)
   fs.mkdirSync(oldExtR2, { mode: 0o700 })
   fs.writeFileSync(path.join(oldExtR2, 'spec-codex.md'), `# Spec\n- Round: 2 / 3\n- Workspace path: ${proj}\n`)
   fs.writeFileSync(path.join(oldExtR2, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOld R2\n')
-  const oldTime = new Date('2026-12-02T09:00:00.000Z')
+  const oldTime = new Date(oldMs)
   fs.utimesSync(oldExtR2, oldTime, oldTime)
   fs.utimesSync(path.join(oldExtR2, 'codex-review.md'), oldTime, oldTime)
 
   // 2. Newer -r2 directory belonging to a DIFFERENT prior runId (lineage mismatch)
-  const foreignExtR2 = path.join(bucketDir, '20261203T100500Z-r2')
+  const foreignExtR2 = path.join(bucketDir, `${toCompactUtc(baseMs + 5 * 60_000)}-r2`)
   fs.mkdirSync(foreignExtR2, { mode: 0o700 })
   fs.writeFileSync(path.join(foreignExtR2, 'spec-codex.md'), `# Spec\n- Round: 2 / 3\n- Previous run: 20261201T000000Z-other-run\n- Workspace path: ${proj}\n`)
   fs.writeFileSync(path.join(foreignExtR2, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nForeign R2\n')
@@ -4178,11 +4182,12 @@ test('M9 & M11: sharedChat stop sends agent send --now (or honestly reports chec
   assert.equal(stAfterFix.fixHandoff?.nextRunId, undefined)
 
   // 3. Matching external -r2 directory with timestamp >= current.startedAt AND matching Previous run IS accepted
-  const validExtR2 = path.join(bucketDir, '20261203T101000Z-r2')
+  const validExtR2Name = `${toCompactUtc(baseMs + 8 * 60_000)}-r2`
+  const validExtR2 = path.join(bucketDir, validExtR2Name)
   fs.mkdirSync(validExtR2, { mode: 0o700 })
   fs.writeFileSync(path.join(validExtR2, 'spec-codex.md'), `# Spec\n- Round: 2 / 3\n- Previous run: ${runNew.runId}\n- Workspace path: ${proj}\n`)
   fs.writeFileSync(path.join(validExtR2, 'codex-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nValid R2\n')
   const stMatched = reconcileRunStatus(runNew.clientRequestId)!
   assert.equal(stMatched.fixHandoff?.phase, 'reReviewTriggered')
-  assert.equal(stMatched.fixHandoff?.nextRunId, '20261203T101000Z-r2')
+  assert.equal(stMatched.fixHandoff?.nextRunId, validExtR2Name)
 }))
