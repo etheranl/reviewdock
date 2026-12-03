@@ -93,6 +93,10 @@ export function resolveLiveWorkingWindowMs(): number {
   return resolvePositiveIntEnv('CR_MODEL_SWITCHER_LIVE_WORKING_WINDOW_MS', DEFAULT_LIVE_WORKING_WINDOW_MS, 50)
 }
 
+export function resolveGitScopeTimeoutMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS', GIT_SCOPE_TIMEOUT_MS, 50)
+}
+
 export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
   en: 'English',
   zh: 'Simplified Chinese (简体中文)',
@@ -235,6 +239,27 @@ function isSameOrDescendantPath(target: string, root: string, platform: NodeJS.P
   return normTarget.startsWith(normRoot + sep)
 }
 
+function resolvePathEvenIfMissing(p: string): string {
+  try {
+    return fs.realpathSync(p)
+  } catch {
+    const abs = path.resolve(p)
+    const suffix: string[] = []
+    let cur = abs
+    for (;;) {
+      const parent = path.dirname(cur)
+      if (parent === cur) return abs
+      suffix.unshift(path.basename(cur))
+      cur = parent
+      try {
+        return path.join(fs.realpathSync(cur), ...suffix)
+      } catch {
+        // Continue walking upward until an existing ancestor is found.
+      }
+    }
+  }
+}
+
 export function validateProjectReviewPath(raw: string, botHomes: string[] = []): { ok: true; resolved: string } | { ok: false; reason: string } {
   try {
     if (!raw || typeof raw !== 'string') throw Error('Target path must be an absolute directory')
@@ -244,38 +269,82 @@ export function validateProjectReviewPath(raw: string, botHomes: string[] = []):
     if (!target.isDirectory()) throw Error('Target path must be a directory')
     const home = os.homedir()
     const realHome = (() => { try { return fs.realpathSync(home) } catch { return home } })()
-    if (sameFile(target, fs.statSync(home)) || normalizePathForCompare(resolved) === normalizePathForCompare(realHome) || resolved === path.parse(resolved).root) {
+    const orcaWorkspacesDir = path.join(home, 'orca', 'workspaces')
+    const realOrcaWorkspacesDir = path.join(realHome, 'orca', 'workspaces')
+
+    // Exact-only container guards: block root, home, and the ~/orca/workspaces container itself
+    // without blocking Orca-managed project worktrees inside ~/orca/workspaces/<repo>/<worktree>.
+    const exactBlocked = Array.from(new Set([home, realHome, orcaWorkspacesDir, realOrcaWorkspacesDir].filter(Boolean)))
+    const exactBlockedStats = exactBlocked
+      .map(p => fs.statSync(p, { throwIfNoEntry: false }))
+      .filter((s): s is fs.Stats => !!s)
+    const exactBlockedResolved = Array.from(
+      new Set(exactBlocked.flatMap(p => [p, resolvePathEvenIfMissing(p)]))
+    )
+    if (
+      resolved === path.parse(resolved).root ||
+      exactBlockedStats.some(st => sameFile(target, st)) ||
+      exactBlockedResolved.some(ep => normalizePathForCompare(resolved) === normalizePathForCompare(ep))
+    ) {
       throw Error('Select a specific project directory')
     }
+
     const sysTmp = os.tmpdir()
     const realTmp = (() => { try { return fs.realpathSync(sysTmp) } catch { return sysTmp } })()
-    const blocked = [
-      '/tmp',
-      '/var/tmp',
-      '/var/folders',
-      sysTmp,
-      realTmp,
-      path.join(home, '.orca', 'bots'),
-      path.join(home, '.codex'),
-      path.join(home, 'orca', 'workspaces'),
-      ...botHomes
+
+    // Descendant-blocked guards grouped by category for stable error classification.
+    const blockedGroups: Array<{ paths: string[]; message: string }> = [
+      {
+        paths: [
+          path.join(home, '.orca', 'bots'),
+          path.join(realHome, '.orca', 'bots'),
+          ...botHomes
+        ],
+        message: 'Bot Home directories cannot be reviewed. Switch to a project workspace.'
+      },
+      {
+        paths: [
+          path.join(orcaWorkspacesDir, '.orca-preparing'),
+          path.join(realOrcaWorkspacesDir, '.orca-preparing'),
+          path.join(home, '.codex'),
+          path.join(realHome, '.codex')
+        ],
+        message: 'Target lies inside an internal directory. Switch to a project workspace.'
+      },
+      {
+        paths: ['/tmp', '/var/tmp', '/var/folders', sysTmp, realTmp],
+        message: 'Target lies inside a temporary directory. Switch to a project workspace.'
+      }
     ]
-    const uniqueBlocked = Array.from(new Set(blocked.filter(Boolean)))
-    const roots = uniqueBlocked.map(p => fs.statSync(p, { throwIfNoEntry: false })).filter((s): s is fs.Stats => !!s)
-    const resolvedBlockedPaths = uniqueBlocked.map(p => {
-      try { return fs.realpathSync(p) } catch { return p }
+
+    const preparedGroups = blockedGroups.map(group => {
+      const uniquePaths = Array.from(new Set(group.paths.filter(Boolean)))
+      const roots = uniquePaths
+        .map(p => fs.statSync(p, { throwIfNoEntry: false }))
+        .filter((s): s is fs.Stats => !!s)
+      const resolvedPaths = Array.from(
+        new Set(uniquePaths.flatMap(p => [p, resolvePathEvenIfMissing(p)]))
+      )
+      return { roots, resolvedPaths, message: group.message }
     })
+
+    const ancestors: Array<{ p: string; stat: fs.Stats }> = []
     for (let p = resolved; p !== path.dirname(p); p = path.dirname(p)) {
-      const parent = fs.statSync(p)
-      if (
-        roots.some(root => sameFile(root, parent)) ||
-        resolvedBlockedPaths.some(bp => isSameOrDescendantPath(p, bp))
-      ) {
-        throw Error('Target lies inside a temporary directory, internal workspace, or Bot Home')
+      ancestors.push({ p, stat: fs.statSync(p) })
+    }
+
+    for (const group of preparedGroups) {
+      for (const anc of ancestors) {
+        if (
+          group.roots.some(root => sameFile(root, anc.stat)) ||
+          group.resolvedPaths.some(bp => isSameOrDescendantPath(anc.p, bp))
+        ) {
+          throw Error(group.message)
+        }
       }
     }
     return { ok: true, resolved }
-  } catch (err) { return { ok: false, reason: String(err) } }
+  } catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) } }
 }
 
 export function sameLocalWorkspacePath(candidatePath: string | undefined, targetPath: string | undefined): boolean {

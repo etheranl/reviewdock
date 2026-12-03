@@ -89,7 +89,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes('keeping only the coordinator chat (summaries are always saved)'))
   assert.ok(html.includes('审完自动关闭其他评审窗口，仅保留主控对话看结果（纪要始终自动存档）'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -159,6 +159,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     'scopeLastCommit', 'scopeLastCommitTip',
     'scopeFullRepo', 'scopeFullRepoTip',
     'scopePreviewFullRepo',
+    'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed',
     'maxRounds', 'autoPass', 'autoPassOn', 'autoPassOff',
     'directFix', 'directFixOff', 'directFixSingle', 'directFixMulti',
     'modeDirectFixSingle', 'modeDirectFixMulti', 'toastDirectFixOn', 'toastDirectFixOff',
@@ -243,6 +244,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         calls.push({method,input});
         if (method === 'cr.getState') return Promise.resolve(copy(fixture));
         if (method === 'cr.getScopePreview') {
+          if (window.scopePreviewError) return Promise.reject(window.scopePreviewError);
           const reqScope = (input && input.scope) || (fixture.config.reviewPolicy && fixture.config.reviewPolicy.reviewScope) || 'auto';
           if (reqScope === 'full-repo') return Promise.resolve({ scopeToken: 'scope-full-repo', requestedMode: 'full-repo', effectiveMode: 'full-repo', isGit: !window.nonGitFullRepo, uncommittedCount: 0, summary: window.nonGitFullRepo ? 'full-repo (non-git)' : 'full-repo (main@fd12c7f)' });
           if (window.noBase && reqScope === 'branch') return Promise.resolve({ scopeToken: 'trunk', requestedMode: reqScope, effectiveMode: 'branch', branch: 'trunk', commitCount: 4, uncommittedCount: 0 });
@@ -701,7 +703,50 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(q('.run-session-note').textContent.includes('主控对话：主控评审会话'), '中文界面展示主控对话标题');
         check(q('#toast').classList.contains('is-visible') && q('#toast').textContent.includes('第 1/3 轮') && q('#toast').textContent.includes('主控：主控评审会话'), '中文原生 Chat 模式弹出清晰进度反馈');
         window.nextRunStatus = null; window.nextLatestRun = null;
+        // Scope preview error classification, sanitized unknown error details, XSS safety, and 330px wrapping
+        const triggerScopeRefresh = async () => {
+          document.dispatchEvent(new Event('visibilitychange'));
+          await tick();
+          await tick();
+        };
+        fixture.uiLocale = 'zh'; broadcast(++localeRevision); await tick();
+        // 1. Bot Home / blocked path error
+        window.scopePreviewError = new Error('Project validation failed: Bot Home directories cannot be reviewed. Switch to a project workspace.');
+        await triggerScopeRefresh();
+        check(q('.scope-preview').classList.contains('is-warn') && q('.scope-preview').classList.contains('is-error'), 'Bot Home 报错展示警告错误态');
+        check(q('.scope-preview-text').textContent.includes('当前目录不可评审') && !q('.scope-preview-text').textContent.includes('无法读取审阅范围'), 'Bot Home 报错显示精准中文提示而非吞错');
+        check(!q('.scope-preview-detail') && document.documentElement.scrollWidth === 330, 'Bot Home 提示在 330px 正常换行无溢出');
+        // 2. Unfocused / ambiguous workspace error
+        window.scopePreviewError = new Error('Focus a target project workspace first');
+        await triggerScopeRefresh();
+        check(q('.scope-preview-text').textContent.includes('请先在 Orca 中聚焦一个具体项目工作区') && !q('.scope-preview-text').textContent.includes('无法读取审阅范围'), '未聚焦工作区显示精准中文提示');
+        // 3. Remote workspace error
+        window.scopePreviewError = new Error('Please select a local project workspace');
+        await triggerScopeRefresh();
+        check(q('.scope-preview-text').textContent.includes('仅支持本地项目工作区') && !q('.scope-preview-text').textContent.includes('无法读取审阅范围'), '远端工作区显示精准中文提示');
+        // 4. Unknown runtime/git error: keeps scopeReadFailed + appends sanitized, truncated, XSS-escaped detail & title
+        const longUnbroken = 'fatal: <img src=x onerror="window.__scopeXss=1"> ' + 'segment/'.repeat(30);
+        window.scopePreviewError = new Error('Project validation failed: Error: ' + longUnbroken);
+        await triggerScopeRefresh();
+        check(q('.scope-preview-text').textContent.includes('无法读取审阅范围'), '未知错误保留兜底主文案');
+        const detailEl = q('.scope-preview-detail');
+        check(Boolean(detailEl), '未知错误展示副文详情不黑盒吞错');
+        check(detailEl.textContent.startsWith('fatal: <img src=x') && !detailEl.textContent.includes('Project validation failed'), '未知错误清洗重复前缀并保留原始原因');
+        check(detailEl.textContent.length <= 160 && detailEl.textContent.endsWith('…'), '超长错误消息截断在 160 字符以内');
+        check(!window.__scopeXss && !q('.scope-preview img'), '未知错误副文严格 HTML 转义无 XSS');
+        check(q('.scope-preview').title.includes('无法读取审阅范围') && q('.scope-preview').title.includes('fatal: <img src=x'), 'title tooltip 完整携带主文案与清洗后详情');
+        check(document.documentElement.scrollWidth === 330, '超长无空格错误详情在 330px 侧栏正常换行零横向溢出');
+        // Switch locale to EN while error is active -> localized label updates cleanly
         fixture.uiLocale = 'en'; broadcast(++localeRevision); await tick();
+        check(q('.scope-preview-text').textContent.includes('Could not read the review scope') && q('.scope-preview-detail').textContent.startsWith('fatal: <img src=x'), '切换英文后未知错误主文案跟随本地化且保留详情');
+        // Bot Home error in EN
+        window.scopePreviewError = new Error('Project validation failed: Target lies inside an internal directory. Switch to a project workspace.');
+        await triggerScopeRefresh();
+        check(q('.scope-preview-text').textContent.includes('cannot be reviewed') && !q('.scope-preview-text').textContent.includes('Could not read the review scope'), '英文内部目录报错显示精准分类提示');
+        // Recover cleanly when error clears
+        window.scopePreviewError = null;
+        await triggerScopeRefresh();
+        check(!q('.scope-preview').classList.contains('is-error') && !q('.scope-preview-detail'), '恢复正常后清除错误态');
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));

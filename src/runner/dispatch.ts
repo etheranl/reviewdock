@@ -100,7 +100,7 @@ export async function verifyWorkspace(w: FocusedWorkspaceInfo): Promise<FocusedW
   const identityMatches = w.workspaceId.startsWith('identity:') ? match[0]?.address?.worktree === w.workspaceId :
     actual.id === w.workspaceId.replace(/^id:/, '')
   if (!identityMatches) throw Error('Host returned a different workspace identity')
-  const bot = (r: MetaRow) => r.botHome === true || !!r.bot || r.workspaceKind === 'folder-workspace' && r.repo === 'Bots'
+  const bot = (r: MetaRow) => r.botHome === true || (r.workspaceKind === 'folder-workspace' && (r.repo === 'Bots' || !!r.bot))
   if (match.length !== 1 || match[0].workspaceKind !== (w.kind === 'folder' ? 'folder-workspace' : 'git') || bot(match[0])) throw Error('Workspace identity changed or points to a Bot Home')
   const valid = validateProjectReviewPath(w.path, rows.filter(r => r.hostId === 'local' && bot(r)).map(r => r.path))
   if (!valid.ok) throw Error(valid.reason)

@@ -712,6 +712,38 @@
         color: var(--status-warn);
       }
 
+      .scope-preview.is-error {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        max-width: 100%;
+      }
+
+      .scope-preview.is-error .scope-preview-text {
+        max-width: 100%;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .scope-preview-detail {
+        min-width: 0;
+        max-width: 100%;
+        font-size: 10px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      #cr-scope-preview-slot {
+        min-width: 0;
+        max-width: 100%;
+      }
+
       #cr-scope-preview-slot:empty,
       #cr-run-progress-slot:empty {
         display: none;
@@ -3155,6 +3187,9 @@
             scopePreviewReachable: "All {c} commits reachable from {head}",
             scopeNoAncestor: "No common ancestor with the baseline in local history.",
             scopeMissingHistory: "The parent commit is missing. Load more history to review this commit.",
+            scopeNoWorkspace: "Focus a specific project workspace in Orca first.",
+            scopeRemoteUnsupported: "Current workspace is not local. Only local project workspaces are supported.",
+            scopeBlockedPath: "This directory cannot be reviewed (Bot Home, home/root, or temp/internal). Switch to a project workspace.",
             scopeReadFailed: "Could not read the review scope. Refresh to retry.",
             scopeChanged: "The review scope changed. Check the updated preview before starting.",
             toastScope: 'Review scope: {label}',
@@ -3304,6 +3339,9 @@
             scopePreviewReachable: "{head} 的全部可达提交（{c} 个）",
             scopeNoAncestor: "本地历史中找不到与基线的共同祖先。",
             scopeMissingHistory: "本地缺少父提交。请补全历史后再审阅。",
+            scopeNoWorkspace: "请先在 Orca 中聚焦一个具体项目工作区。",
+            scopeRemoteUnsupported: "当前工作区不在本机，仅支持本地项目工作区。",
+            scopeBlockedPath: "当前目录不可评审（Bot Home / 主目录 / 临时或内部目录），请切换到具体项目工作区。",
             scopeReadFailed: "无法读取审阅范围。请刷新后重试。",
             scopeChanged: "审阅范围已变化。请查看新预览后再启动。",
             toastScope: '审阅范围已切换：{label}',
@@ -3453,6 +3491,9 @@
             scopePreviewReachable: "{head} 的所有可達提交（{c} 個）",
             scopeNoAncestor: "本機歷史中找不到與基線的共同祖先。",
             scopeMissingHistory: "本機缺少父提交。請補齊歷史後再審閱。",
+            scopeNoWorkspace: "請先在 Orca 中聚焦一個具體專案工作區。",
+            scopeRemoteUnsupported: "目前工作區不在本機，僅支援本機專案工作區。",
+            scopeBlockedPath: "目前目錄不可評審（Bot Home / 主目錄 / 暫存或內部目錄），請切換至具體專案工作區。",
             scopeReadFailed: "無法讀取審閱範圍。請重新整理後再試。",
             scopeChanged: "審閱範圍已變更。請查看新預覽後再啟動。",
             toastScope: '審閱範圍已切換：{label}',
@@ -3602,6 +3643,9 @@
             scopePreviewReachable: "{head} から到達できる全 {c} コミット",
             scopeNoAncestor: "ローカル履歴に基準ブランチとの共通の祖先がありません。",
             scopeMissingHistory: "親コミットがありません。履歴を取得してからレビューしてください。",
+            scopeNoWorkspace: "先に Orca で具体的なプロジェクトワークスペースを選択してください。",
+            scopeRemoteUnsupported: "現在のワークスペースはローカルではありません。ローカルのプロジェクトワークスペースのみ対応しています。",
+            scopeBlockedPath: "このディレクトリはレビューできません（Bot Home / ホーム / 一時・内部ディレクトリ）。プロジェクトワークスペースに切り替えてください。",
             scopeReadFailed: "レビュー範囲を取得できません。更新して再試行してください。",
             scopeChanged: "レビュー範囲が変わりました。最新のプレビューを確認してから開始してください。",
             toastScope: 'レビュー範囲：{label}',
@@ -3751,6 +3795,9 @@
             scopePreviewReachable: "{head}에서 도달 가능한 전체 커밋 {c}개",
             scopeNoAncestor: "로컬 기록에 기준 브랜치와의 공통 조상이 없습니다.",
             scopeMissingHistory: "부모 커밋이 없습니다. 기록을 더 가져온 후 검토하세요.",
+            scopeNoWorkspace: "먼저 Orca에서 구체적인 프로젝트 워크스페이스를 선택하세요.",
+            scopeRemoteUnsupported: "현재 워크스페이스가 로컬에 있지 않습니다. 로컬 프로젝트 워크스페이스만 지원합니다.",
+            scopeBlockedPath: "이 디렉터리는 검토할 수 없습니다(Bot Home / 홈 / 임시·내부 디렉터리). 프로젝트 워크스페이스로 전환하세요.",
             scopeReadFailed: "검토 범위를 읽을 수 없습니다. 새로 고침 후 다시 시도하세요.",
             scopeChanged: "검토 범위가 변경되었습니다. 새 미리보기를 확인한 후 시작하세요.",
             toastScope: '리뷰 범위: {label}',
@@ -3900,6 +3947,9 @@
             scopePreviewReachable: "Los {c} commits alcanzables desde {head}",
             scopeNoAncestor: "El historial local no contiene un ancestro común con la base.",
             scopeMissingHistory: "Falta el commit padre. Obtén más historial antes de revisar.",
+            scopeNoWorkspace: "Enfoca primero un espacio de trabajo de proyecto en Orca.",
+            scopeRemoteUnsupported: "El espacio de trabajo actual no es local. Solo se admiten proyectos locales.",
+            scopeBlockedPath: "Este directorio no se puede revisar (Bot Home, carpeta personal o temporal/interna). Cambia a un proyecto.",
             scopeReadFailed: "No se pudo leer el alcance. Actualiza para volver a intentarlo.",
             scopeChanged: "El alcance ha cambiado. Comprueba la vista previa antes de iniciar la revisión.",
             toastScope: 'Alcance: {label}',
@@ -4049,6 +4099,9 @@
             scopePreviewReachable: "Les {c} commits accessibles depuis {head}",
             scopeNoAncestor: "Aucun ancêtre commun avec la base dans l’historique local.",
             scopeMissingHistory: "Le commit parent manque. Récupérez son historique avant la revue.",
+            scopeNoWorkspace: "Sélectionnez d’abord un espace de travail de projet dans Orca.",
+            scopeRemoteUnsupported: "L’espace de travail actuel n’est pas local. Seuls les projets locaux sont pris en charge.",
+            scopeBlockedPath: "Ce répertoire ne peut pas être examiné (Bot Home, dossier personnel ou temporaire/interne). Passez à un projet.",
             scopeReadFailed: "Impossible de lire le périmètre. Actualisez pour réessayer.",
             scopeChanged: "Le périmètre a changé. Vérifiez le nouvel aperçu avant de lancer la revue.",
             toastScope: 'Portée : {label}',
@@ -4198,6 +4251,9 @@
             scopePreviewReachable: "Todos os {c} commits alcançáveis a partir de {head}",
             scopeNoAncestor: "O histórico local não contém um ancestral comum com a base.",
             scopeMissingHistory: "O commit pai está ausente. Obtenha o histórico antes da revisão.",
+            scopeNoWorkspace: "Selecione primeiro um workspace de projeto específico no Orca.",
+            scopeRemoteUnsupported: "O workspace atual não é local. Apenas projetos locais são suportados.",
+            scopeBlockedPath: "Este diretório não pode ser revisado (Bot Home, pasta pessoal ou temporária/interna). Mude para um projeto.",
             scopeReadFailed: "Não foi possível ler o escopo. Atualize para tentar novamente.",
             scopeChanged: "O escopo mudou. Confira a nova prévia antes de iniciar a revisão.",
             toastScope: 'Escopo: {label}',
@@ -4347,6 +4403,9 @@
             scopePreviewReachable: "Все коммиты, доступные из {head} ({c})",
             scopeNoAncestor: "В локальной истории нет общего предка с базовой веткой.",
             scopeMissingHistory: "Нет родительского коммита. Загрузите историю перед проверкой.",
+            scopeNoWorkspace: "Сначала выберите конкретную рабочую область проекта в Orca.",
+            scopeRemoteUnsupported: "Текущая рабочая область не локальная. Поддерживаются только локальные проекты.",
+            scopeBlockedPath: "Эту папку нельзя проверять (Bot Home, домашняя или временная/служебная). Переключитесь на проект.",
             scopeReadFailed: "Не удалось определить область проверки. Обновите панель и повторите попытку.",
             scopeChanged: "Область проверки изменилась. Перед запуском проверьте обновлённый диапазон.",
             toastScope: 'Область ревью: {label}',
@@ -4496,6 +4555,9 @@
             scopePreviewReachable: "{head} üzerinden erişilebilen {c} commitin tümü",
             scopeNoAncestor: "Yerel geçmişte temel dal ile ortak ata yok.",
             scopeMissingHistory: "Üst commit eksik. İnceleme için geçmişi indirin.",
+            scopeNoWorkspace: "Önce Orca’da belirli bir proje çalışma alanına odaklanın.",
+            scopeRemoteUnsupported: "Geçerli çalışma alanı yerel değil. Yalnızca yerel proje çalışma alanları desteklenir.",
+            scopeBlockedPath: "Bu dizin incelenemez (Bot Home, ana veya geçici/dahili dizin). Bir proje çalışma alanına geçin.",
             scopeReadFailed: "İnceleme kapsamı okunamadı. Yenileyip tekrar deneyin.",
             scopeChanged: "İnceleme kapsamı değişti. Başlatmadan önce güncel önizlemeyi kontrol edin.",
             toastScope: 'İnceleme kapsamı: {label}',
@@ -4645,6 +4707,9 @@
             scopePreviewReachable: "Alle {c} von {head} erreichbaren Commits",
             scopeNoAncestor: "Im lokalen Verlauf fehlt ein gemeinsamer Vorfahr mit der Basis.",
             scopeMissingHistory: "Der übergeordnete Commit fehlt. Lade vor der Prüfung mehr Verlauf.",
+            scopeNoWorkspace: "Fokussiere zuerst einen konkreten Projekt-Arbeitsbereich in Orca.",
+            scopeRemoteUnsupported: "Der aktuelle Arbeitsbereich ist nicht lokal. Es werden nur lokale Projekte unterstützt.",
+            scopeBlockedPath: "Dieses Verzeichnis kann nicht geprüft werden (Bot Home, Home- oder Temp-/Intern-Ordner). Wechsle zu einem Projekt.",
             scopeReadFailed: "Prüfumfang konnte nicht gelesen werden. Aktualisiere die Ansicht und versuche es erneut.",
             scopeChanged: "Der Prüfumfang hat sich geändert. Prüfe vor dem Start die neue Vorschau.",
             toastScope: 'Prüfumfang: {label}',
@@ -4865,7 +4930,7 @@
           reportViewer: null,
           reviewFocus: '',
           scopePreview: null,
-          scopeError: '',
+          scopeError: null,
           lastLaunch: null,
           progressSpotlight: false,
           sessionFocusHint: null
@@ -5767,6 +5832,49 @@
           return preview.summary ? { text: preview.summary, warn: false } : null
         }
 
+        function sanitizeScopeErrorMessage(raw) {
+          var text = String(raw == null ? '' : raw)
+            .replace(/[\r\n\t]+/g, ' ')
+            .replace(/[\x00-\x1f\x7f]/g, '')
+            .trim()
+          for (var i = 0; i < 4; i++) {
+            var next = text
+              .replace(/^(?:(?:Error|TypeError|RangeError|Project validation failed|action_failed|Request failed)\s*:\s*)+/i, '')
+              .trim()
+            if (next === text) break
+            text = next
+          }
+          text = text.replace(/\s{2,}/g, ' ').trim()
+          if (!text || text === '[object Object]') return ''
+          if (text.length > 160) text = text.slice(0, 159) + '…'
+          return text
+        }
+
+        function classifyScopePreviewError(err) {
+          var raw = ''
+          if (err && typeof err === 'object' && 'message' in err && err.message != null) {
+            raw = String(err.message)
+          } else if (err != null) {
+            raw = String(err)
+          }
+          if (/no common ancestor/i.test(raw)) {
+            return { key: 'scopeNoAncestor', detail: '' }
+          }
+          if (/parent of the latest commit is unavailable/i.test(raw)) {
+            return { key: 'scopeMissingHistory', detail: '' }
+          }
+          if (/Focus a target project workspace first|Could not uniquely identify the focused workspace/i.test(raw)) {
+            return { key: 'scopeNoWorkspace', detail: '' }
+          }
+          if (/local project workspace|only local|unsupported host/i.test(raw)) {
+            return { key: 'scopeRemoteUnsupported', detail: '' }
+          }
+          if (/Bot Home|Select a specific project directory|temporary directory|internal directory|internal workspace/i.test(raw)) {
+            return { key: 'scopeBlockedPath', detail: '' }
+          }
+          return { key: 'scopeReadFailed', detail: sanitizeScopeErrorMessage(raw) }
+        }
+
         var scopePreviewTicket = 0
         function refreshScopePreview(overrideScope) {
           if (!window.orca || !window.orca.plugin) return Promise.resolve(null)
@@ -5777,7 +5885,7 @@
             .then(function (preview) {
               if (ticket !== scopePreviewTicket) return null
               if (state.snapshot && preview && preview.requestedMode !== getReviewScope(state.snapshot.config)) return null
-              state.scopeError = ''
+              state.scopeError = null
               state.scopePreview = preview && typeof preview === 'object' ? preview : null
               if (!drag && state.snapshot) updateRunProgressInPlace(true)
               return state.scopePreview
@@ -5785,9 +5893,7 @@
             .catch(function (err) {
               if (ticket !== scopePreviewTicket) return null
               state.scopePreview = null
-              var message = String(err && err.message || err)
-              state.scopeError = T(/no common ancestor/.test(message) ? 'scopeNoAncestor' :
-                /parent of the latest commit is unavailable/.test(message) ? 'scopeMissingHistory' : 'scopeReadFailed')
+              state.scopeError = classifyScopePreviewError(err)
               if (!drag && state.snapshot) updateRunProgressInPlace(true)
               return null
             })
@@ -6696,21 +6802,38 @@
         function renderScopePreviewInnerHtml(snap) {
           var activeScope = getReviewScope(snap.config)
           var preview = state.scopePreview
-          var formattedScope = state.scopeError
-            ? { text: state.scopeError, warn: true }
-            : preview && preview.requestedMode === activeScope
-              ? formatScopePreview(preview)
-              : null
+          var formattedScope = null
+          if (state.scopeError) {
+            var errMsg = typeof state.scopeError === 'string' ? state.scopeError : T(state.scopeError.key)
+            var errDetail = typeof state.scopeError === 'string' ? '' : (state.scopeError.detail || '')
+            formattedScope = {
+              text: errMsg,
+              detail: errDetail,
+              title: T('scopePreviewPrefix') + errMsg + (errDetail ? ' — ' + errDetail : ''),
+              warn: true,
+              isError: true
+            }
+          } else if (preview && preview.requestedMode === activeScope) {
+            formattedScope = formatScopePreview(preview)
+          }
           if (!formattedScope) return ''
+          var mainText = T('scopePreviewPrefix') + formattedScope.text
+          var tooltipText = formattedScope.title || mainText
+          var detailHtml = formattedScope.detail
+            ? '<span class="scope-preview-detail">' + esc(formattedScope.detail) + '</span>'
+            : ''
           return (
             '<div class="scope-preview' +
             (formattedScope.warn ? ' is-warn' : '') +
+            (formattedScope.isError ? ' is-error' : '') +
             '" title="' +
-            esc(T('scopePreviewPrefix') + formattedScope.text) +
+            esc(tooltipText) +
             '">' +
             '<span class="scope-preview-text">' +
-            esc(T('scopePreviewPrefix') + formattedScope.text) +
-            '</span></div>'
+            esc(mainText) +
+            '</span>' +
+            detailHtml +
+            '</div>'
           )
         }
 
@@ -9138,7 +9261,7 @@
             runEpoch++
             restoringRun = true
             state.scopePreview = null
-            state.scopeError = ''
+            state.scopeError = null
             refreshScopePreview(state.snapshot ? getReviewScope(state.snapshot.config) : undefined)
             return window.orca.plugin.request('cr.getLatestRun').then(function (last) {
               if (ticket !== lookup || state.launching) return

@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { DEFAULT_REVIEW_SCOPE, isReviewScopeMode } from '../config'
 import type { CrScopePreview, ReviewScopeMode } from '../protocol'
-import { digest, GIT_SCOPE_MAX_BUFFER, GIT_SCOPE_TIMEOUT_MS } from './paths'
+import { digest, GIT_SCOPE_MAX_BUFFER, resolveGitScopeTimeoutMs } from './paths'
 import type { ResolvedGitScope } from './types'
 
 const exec = promisify(execFile)
@@ -146,6 +146,22 @@ function isNonGitProbeError(err: unknown, dir: string): boolean {
   if (String((err as { stderr?: string })?.stderr || '').includes('not a git repository')) return true
   if ((err as NodeJS.ErrnoException)?.code === 'ENOENT' && !hasEnclosingGitMarker(dir)) return true
   return false
+}
+
+function isGitStatusLimitOrTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { code?: unknown; killed?: unknown; message?: unknown }
+  const code = typeof e.code === 'string' ? e.code : ''
+  if (
+    code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ||
+    code === 'ENOBUFS' ||
+    code === 'ETIMEDOUT'
+  ) {
+    return true
+  }
+  if (e.killed === true) return true
+  const msg = typeof e.message === 'string' ? e.message : ''
+  return /maxBuffer|ENOBUFS|ETIMEDOUT|timed out/i.test(msg)
 }
 
 type GitScopeFacts = {
@@ -408,10 +424,11 @@ function finalizeResolvedScope(dir: string, workspaceId: string, result: Resolve
 
 function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedGitScope {
   const requestedMode: ReviewScopeMode = isReviewScopeMode(requestedModeRaw) ? requestedModeRaw : DEFAULT_REVIEW_SCOPE
+  const timeoutMs = resolveGitScopeTimeoutMs()
   // L2: Relax timeout to 10s and maxBuffer to 16 MiB for large repositories.
   const git = (...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, ...args], {
     encoding: 'utf8',
-    timeout: GIT_SCOPE_TIMEOUT_MS,
+    timeout: timeoutMs,
     maxBuffer: GIT_SCOPE_MAX_BUFFER,
     env: { ...process.env, LC_ALL: 'C' },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -428,13 +445,26 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
   }
 
   const ref = (...args: string[]) => { try { return git(...args) } catch { return '' } }
+  const readStatusWithFallback = (): string => {
+    try {
+      return git('status', '--porcelain=v1', '--untracked-files=all')
+    } catch (err) {
+      if (!isGitStatusLimitOrTimeoutError(err)) throw err
+      try {
+        return git('status', '--porcelain=v1', '--untracked-files=normal')
+      } catch (fallbackErr) {
+        const msg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)
+        throw Error(`git status failed after fallback (--untracked-files=normal): ${msg}`)
+      }
+    }
+  }
   const head = ref('rev-parse', '--verify', 'HEAD')
   const branch = ref('symbolic-ref', '--short', 'HEAD')
   if (requestedMode === 'full-repo') {
-    const rawStatus = ref('status', '--porcelain=v1', '--untracked-files=all')
+    const rawStatus = (() => { try { return readStatusWithFallback() } catch { return '' } })()
     return makeFullRepoScopeResult(dir, { head, branch, rawStatus })
   }
-  const rawStatus = git('status', '--porcelain=v1', '--untracked-files=all')
+  const rawStatus = readStatusWithFallback()
   const refs = [ref('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), ...BASELINE_REF_CANDIDATES]
   const baseline = head && refs.find(name => name && ref('rev-parse', '--verify', name + '^{commit}')) || ''
   const base = baseline ? ref('merge-base', head, baseline) : ''
@@ -468,10 +498,11 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
 // 异步解析 Git 审阅范围，避免在插件 Worker 主线程同步串行阻塞事件循环。
 async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode): Promise<ResolvedGitScope> {
   const requestedMode: ReviewScopeMode = isReviewScopeMode(requestedModeRaw) ? requestedModeRaw : DEFAULT_REVIEW_SCOPE
+  const timeoutMs = resolveGitScopeTimeoutMs()
   // L2: Relax timeout to 10s and maxBuffer to 16 MiB for large repositories.
   const gitAsync = async (...args: string[]) => {
     const { stdout } = await exec('git', ['--no-optional-locks', '-C', dir, ...args], {
-      timeout: GIT_SCOPE_TIMEOUT_MS,
+      timeout: timeoutMs,
       maxBuffer: GIT_SCOPE_MAX_BUFFER,
       env: { ...process.env, LC_ALL: 'C' }
     })
@@ -491,18 +522,31 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode)
   const refAsync = async (...args: string[]) => {
     try { return await gitAsync(...args) } catch { return '' }
   }
+  const readStatusWithFallbackAsync = async (): Promise<string> => {
+    try {
+      return await gitAsync('status', '--porcelain=v1', '--untracked-files=all')
+    } catch (err) {
+      if (!isGitStatusLimitOrTimeoutError(err)) throw err
+      try {
+        return await gitAsync('status', '--porcelain=v1', '--untracked-files=normal')
+      } catch (fallbackErr) {
+        const msg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)
+        throw Error(`git status failed after fallback (--untracked-files=normal): ${msg}`)
+      }
+    }
+  }
   if (requestedMode === 'full-repo') {
     const [head, branch, rawStatus] = await Promise.all([
       refAsync('rev-parse', '--verify', 'HEAD'),
       refAsync('symbolic-ref', '--short', 'HEAD'),
-      refAsync('status', '--porcelain=v1', '--untracked-files=all')
+      readStatusWithFallbackAsync().catch(() => '')
     ])
     return makeFullRepoScopeResult(dir, { head, branch, rawStatus })
   }
   const [head, branch, rawStatus, originHead] = await Promise.all([
     refAsync('rev-parse', '--verify', 'HEAD'),
     refAsync('symbolic-ref', '--short', 'HEAD'),
-    gitAsync('status', '--porcelain=v1', '--untracked-files=all'),
+    readStatusWithFallbackAsync(),
     refAsync('symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
   ])
 

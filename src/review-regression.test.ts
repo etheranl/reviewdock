@@ -4248,3 +4248,319 @@ test('M9 & M11: sharedChat stop sends agent send --now (or honestly reports chec
   assert.equal(stMatched.fixHandoff?.phase, 'reReviewTriggered')
   assert.equal(stMatched.fixHandoff?.nextRunId, validExtR2Name)
 }))
+
+test('validateProjectReviewPath allows Orca-managed project worktrees while enforcing exact container and categorized descendant guards', async () => isolated(async dir => {
+  const fakeHome = path.join(dir, 'fake-home')
+  const wsRoot = path.join(fakeHome, 'orca', 'workspaces')
+  const projectWt = path.join(wsRoot, 'demo-wallet', 'dev')
+  const projectSub = path.join(projectWt, 'packages', 'core')
+  const preparingDir = path.join(wsRoot, '.orca-preparing')
+  const preparingChild = path.join(preparingDir, 'wt-init-1')
+  const preparingSibling = path.join(wsRoot, '.orca-preparing-demo', 'main')
+  const botsDir = path.join(fakeHome, '.orca', 'bots')
+  const botChild = path.join(botsDir, 'assistant-1')
+  const codexDir = path.join(fakeHome, '.codex')
+  const codexChild = path.join(codexDir, 'sessions')
+  const customBotHome = path.join(dir, 'custom-bot-home')
+  const customBotSub = path.join(customBotHome, 'workspace')
+  for (const p of [projectSub, preparingChild, preparingSibling, botChild, codexChild, customBotSub]) {
+    fs.mkdirSync(p, { recursive: true })
+  }
+  const wsRootAlias = path.join(dir, 'ws-root-alias')
+  fs.symlinkSync(wsRoot, wsRootAlias)
+  const tmpSub = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-path-guard-'))
+
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  process.env.HOME = fakeHome
+  process.env.USERPROFILE = fakeHome
+  try {
+    // Allow Orca-managed project worktrees and their subdirectories
+    const okWt = validateProjectReviewPath(projectWt)
+    assert.equal(okWt.ok, true)
+    if (okWt.ok) assert.equal(okWt.resolved, fs.realpathSync(projectWt))
+
+    const okSub = validateProjectReviewPath(projectSub)
+    assert.equal(okSub.ok, true)
+    if (okSub.ok) assert.equal(okSub.resolved, fs.realpathSync(projectSub))
+
+    // Sibling with similar prefix to .orca-preparing must not be false-positived
+    assert.equal(validateProjectReviewPath(preparingSibling).ok, true)
+
+    // Exact-only container guards: root, home, and ~/orca/workspaces container itself (incl. symlink)
+    for (const container of ['/', fakeHome, wsRoot, wsRootAlias]) {
+      const res = validateProjectReviewPath(container)
+      assert.equal(res.ok, false, `expected container to be rejected: ${container}`)
+      if (!res.ok) assert.match(res.reason, /Select a specific project directory/)
+    }
+    assert.equal(validateProjectReviewPath('~').ok, false)
+
+    // Internal directory guards: .orca-preparing and ~/.codex
+    for (const internal of [preparingDir, preparingChild, codexDir, codexChild]) {
+      const res = validateProjectReviewPath(internal)
+      assert.equal(res.ok, false, `expected internal dir to be rejected: ${internal}`)
+      if (!res.ok) assert.match(res.reason, /internal directory/)
+    }
+
+    // Bot Home guards: ~/.orca/bots and explicit botHomes argument
+    for (const botPath of [botsDir, botChild]) {
+      const res = validateProjectReviewPath(botPath)
+      assert.equal(res.ok, false, `expected Bot Home to be rejected: ${botPath}`)
+      if (!res.ok) assert.match(res.reason, /Bot Home/)
+    }
+    const customBotRes = validateProjectReviewPath(customBotSub, [customBotHome])
+    assert.equal(customBotRes.ok, false)
+    if (!customBotRes.ok) assert.match(customBotRes.reason, /Bot Home/)
+
+    // Temporary directory guards
+    for (const tmpPath of ['/tmp', os.tmpdir(), tmpSub]) {
+      const res = validateProjectReviewPath(tmpPath)
+      assert.equal(res.ok, false, `expected temp dir to be rejected: ${tmpPath}`)
+      if (!res.ok) assert.match(res.reason, /temporary directory/)
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+    fs.rmSync(tmpSub, { recursive: true, force: true })
+  }
+}))
+
+test('verifyWorkspace allows bot-created git project worktrees and rejects true Bot Homes', async () => isolated(async dir => {
+  const fakeHome = path.join(dir, 'fake-home')
+  const botGitWt = path.join(fakeHome, 'orca', 'workspaces', 'demo-repo', 'feat-bot-created')
+  const peerBotGitWt = path.join(fakeHome, 'orca', 'workspaces', 'demo-repo', 'feat-peer-bot')
+  const realBotFolder = path.join(dir, 'bots-folder-home')
+  const insideRealBotFolder = path.join(realBotFolder, 'sub-project')
+  for (const p of [botGitWt, peerBotGitWt, insideRealBotFolder]) fs.mkdirSync(p, { recursive: true })
+
+  const showPath = path.join(dir, 'show.json')
+  const psPath = path.join(dir, 'ps.json')
+  fs.writeFileSync(process.env.CR_MODEL_SWITCHER_ORCA_BIN!, `#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+print(open(${JSON.stringify(showPath)} if args[1] == 'show' else ${JSON.stringify(psPath)}).read())
+`, { mode: 0o700 })
+
+  const setMock = (showWt: object, psRows: object[]) => {
+    fs.writeFileSync(showPath, JSON.stringify({ ok: true, result: { worktree: showWt } }))
+    fs.writeFileSync(psPath, JSON.stringify({ ok: true, result: { truncated: false, worktrees: psRows } }))
+  }
+
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  process.env.HOME = fakeHome
+  process.env.USERPROFILE = fakeHome
+  try {
+    // 1. Bot-created normal git worktree (`workspaceKind: 'git'` + `bot: 'cr 配置'`) MUST be allowed
+    //    and peer bot-created git worktrees MUST NOT be added to botHomes.
+    setMock(
+      { id: 'wt-bot-git', hostId: 'local', path: botGitWt },
+      [
+        { worktreeId: 'wt-bot-git', workspaceKind: 'git', bot: 'cr 配置', path: botGitWt, hostId: 'local' },
+        { worktreeId: 'wt-peer-bot', workspaceKind: 'git', bot: 'other-bot', path: peerBotGitWt, hostId: 'local' },
+        { worktreeId: 'folder:real-bot', workspaceKind: 'folder-workspace', repo: 'Bots', bot: 'cr 配置', path: realBotFolder, hostId: 'local' }
+      ]
+    )
+    const verified = await verifyWorkspace({
+      workspaceId: 'id:wt-bot-git',
+      hostId: 'local',
+      kind: 'worktree',
+      path: botGitWt,
+      displayName: 'feat-bot-created',
+      project: 'demo-repo',
+      branch: 'feat/bot-created'
+    })
+    assert.equal(verified.path, fs.realpathSync(botGitWt))
+
+    // 2. Explicit botHome: true MUST be rejected even on workspaceKind: 'git'
+    setMock(
+      { id: 'wt-bot-home-flag', hostId: 'local', path: botGitWt },
+      [{ worktreeId: 'wt-bot-home-flag', workspaceKind: 'git', botHome: true, path: botGitWt, hostId: 'local' }]
+    )
+    await assert.rejects(
+      verifyWorkspace({
+        workspaceId: 'id:wt-bot-home-flag',
+        hostId: 'local',
+        kind: 'worktree',
+        path: botGitWt,
+        displayName: 'bot-home',
+        project: 'demo-repo',
+        branch: 'main'
+      }),
+      /Bot Home/
+    )
+
+    // 3. folder-workspace with repo: 'Bots' MUST be rejected
+    setMock(
+      { id: 'folder:bots-repo', hostId: 'local', path: realBotFolder },
+      [{ worktreeId: 'folder:bots-repo', workspaceKind: 'folder-workspace', repo: 'Bots', path: realBotFolder, hostId: 'local' }]
+    )
+    await assert.rejects(
+      verifyWorkspace({
+        workspaceId: 'folder:bots-repo',
+        hostId: 'local',
+        kind: 'folder',
+        path: realBotFolder,
+        displayName: 'Bots',
+        project: 'Bots',
+        branch: ''
+      }),
+      /Bot Home/
+    )
+
+    // 4. folder-workspace with bot field (even without repo: 'Bots') MUST be rejected and added to botHomes
+    setMock(
+      { id: 'folder:bot-named', hostId: 'local', path: realBotFolder },
+      [{ worktreeId: 'folder:bot-named', workspaceKind: 'folder-workspace', repo: 'Custom', bot: 'helper-bot', path: realBotFolder, hostId: 'local' }]
+    )
+    await assert.rejects(
+      verifyWorkspace({
+        workspaceId: 'folder:bot-named',
+        hostId: 'local',
+        kind: 'folder',
+        path: realBotFolder,
+        displayName: 'helper-bot',
+        project: 'Custom',
+        branch: ''
+      }),
+      /Bot Home/
+    )
+
+    // 5. A normal git worktree located inside a real Bot Home directory MUST still be rejected via botHomes
+    setMock(
+      { id: 'wt-inside-bot', hostId: 'local', path: insideRealBotFolder },
+      [
+        { worktreeId: 'wt-inside-bot', workspaceKind: 'git', path: insideRealBotFolder, hostId: 'local' },
+        { worktreeId: 'folder:bot-named', workspaceKind: 'folder-workspace', bot: 'helper-bot', path: realBotFolder, hostId: 'local' }
+      ]
+    )
+    await assert.rejects(
+      verifyWorkspace({
+        workspaceId: 'id:wt-inside-bot',
+        hostId: 'local',
+        kind: 'worktree',
+        path: insideRealBotFolder,
+        displayName: 'sub-project',
+        project: 'sub-project',
+        branch: 'main'
+      }),
+      /Bot Home/
+    )
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+  }
+}))
+
+test('previewWorkspaceScopeAsync falls back from --untracked-files=all to --untracked-files=normal on maxBuffer and timeout', async () => isolated(async dir => {
+  const repo = path.join(dir, 'large-untracked-repo')
+  fs.mkdirSync(repo)
+  const runRealGit = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  runRealGit('init', '-b', 'main')
+  runRealGit('config', 'user.name', 'Test Bot')
+  runRealGit('config', 'user.email', 'test-bot@users.noreply.github.com')
+  fs.writeFileSync(path.join(repo, 'app.ts'), 'export const a = 1\n')
+  runRealGit('add', '.')
+  runRealGit('commit', '-m', 'init')
+  fs.mkdirSync(path.join(repo, 'untracked-dir'))
+  fs.writeFileSync(path.join(repo, 'untracked-dir', 'new.ts'), 'export const b = 2\n')
+
+  const realGitBin = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0]
+  const fakeBinDir = path.join(dir, 'fake-git-bin')
+  fs.mkdirSync(fakeBinDir)
+  const logFile = path.join(dir, 'git-calls.jsonl')
+  fs.writeFileSync(path.join(fakeBinDir, 'git'), `#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+args = sys.argv[1:]
+with open(${JSON.stringify(logFile)}, 'a') as f:
+  f.write(json.dumps(args) + '\\n')
+mode = os.environ.get('FAKE_GIT_MODE', '')
+is_all = '--untracked-files=all' in args
+is_normal = '--untracked-files=normal' in args
+if mode == 'maxbuffer' and is_all:
+  chunk = ('?? ' + ('x' * 1020) + '\\n') * 17000
+  sys.stdout.write(chunk)
+  sys.stdout.flush()
+  sys.exit(0)
+if mode == 'both_maxbuffer' and (is_all or is_normal):
+  chunk = ('?? ' + ('x' * 1020) + '\\n') * 17000
+  sys.stdout.write(chunk)
+  sys.stdout.flush()
+  sys.exit(0)
+if mode == 'timeout' and is_all:
+  time.sleep(2.0)
+  sys.exit(0)
+if mode == 'fatal' and is_all:
+  sys.stderr.write('fatal: index file corrupt\\n')
+  sys.exit(128)
+proc = subprocess.run([${JSON.stringify(realGitBin)}, *args])
+sys.exit(proc.returncode)
+`, { mode: 0o755 })
+
+  const readCalls = () => fs.existsSync(logFile)
+    ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as string[])
+    : []
+  const clearCalls = () => { if (fs.existsSync(logFile)) fs.unlinkSync(logFile) }
+
+  const prevPath = process.env.PATH
+  const prevMode = process.env.FAKE_GIT_MODE
+  const prevTimeout = process.env.CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS
+  process.env.PATH = fakeBinDir + path.delimiter + (prevPath || '')
+  try {
+    // 1. maxBuffer overflow on --untracked-files=all falls back to --untracked-files=normal across modes
+    process.env.FAKE_GIT_MODE = 'maxbuffer'
+    for (const scopeMode of ['auto', 'uncommitted', 'branch', 'last-commit'] as const) {
+      clearCalls()
+      const preview = await previewWorkspaceScopeAsync(repo, scopeMode, `ws-${scopeMode}`)
+      assert.equal(preview.isGit, true)
+      assert.ok(preview.uncommittedCount >= 1, `expected untracked entry after fallback in ${scopeMode}`)
+      const calls = readCalls()
+      assert.ok(calls.some(a => a.includes('--untracked-files=all')), `should try --untracked-files=all first in ${scopeMode}`)
+      assert.ok(calls.some(a => a.includes('--untracked-files=normal')), `should retry with --untracked-files=normal in ${scopeMode}`)
+    }
+
+    // Synchronous previewWorkspaceScope also falls back cleanly
+    clearCalls()
+    const syncPreview = previewWorkspaceScope(repo, 'uncommitted', 'ws-sync-maxbuf')
+    assert.equal(syncPreview.isGit, true)
+    assert.ok(syncPreview.uncommittedCount >= 1)
+    assert.ok(readCalls().some(a => a.includes('--untracked-files=normal')))
+
+    // 2. Timeout (killed) on --untracked-files=all falls back to --untracked-files=normal
+    clearCalls()
+    process.env.FAKE_GIT_MODE = 'timeout'
+    process.env.CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS = '200'
+    const timeoutPreview = await previewWorkspaceScopeAsync(repo, 'uncommitted', 'ws-timeout')
+    assert.equal(timeoutPreview.isGit, true)
+    assert.ok(timeoutPreview.uncommittedCount >= 1)
+    const timeoutCalls = readCalls()
+    assert.ok(timeoutCalls.some(a => a.includes('--untracked-files=all')))
+    assert.ok(timeoutCalls.some(a => a.includes('--untracked-files=normal')))
+
+    // 3. When fallback also exceeds limits, throw a readable error
+    clearCalls()
+    process.env.FAKE_GIT_MODE = 'both_maxbuffer'
+    delete process.env.CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS
+    await assert.rejects(
+      previewWorkspaceScopeAsync(repo, 'uncommitted', 'ws-both-fail'),
+      /git status failed after fallback \(--untracked-files=normal\)/
+    )
+
+    // 4. Non-limit git errors propagate directly without masking via fallback
+    clearCalls()
+    process.env.FAKE_GIT_MODE = 'fatal'
+    await assert.rejects(previewWorkspaceScopeAsync(repo, 'uncommitted', 'ws-fatal'))
+    assert.equal(readCalls().some(a => a.includes('--untracked-files=normal')), false)
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    if (prevMode === undefined) delete process.env.FAKE_GIT_MODE
+    else process.env.FAKE_GIT_MODE = prevMode
+    if (prevTimeout === undefined) delete process.env.CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS
+    else process.env.CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS = prevTimeout
+  }
+}))
