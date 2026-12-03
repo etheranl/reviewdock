@@ -150,6 +150,33 @@ export type CrCoordinatorInfo = {
   deliveredAt?: number
   note?: string
 }
+
+export type CrCoordinatorDispatchEntry = {
+  agent: AgentId
+  dispatchId?: string
+  handle?: string
+  workerMode?: 'structured' | 'terminal'
+  orchestrationRunId?: string
+  status?: 'dispatched' | 'completed' | 'failed'
+  error?: string
+}
+
+export type CrCoordinatorState = {
+  schemaVersion: 1
+  runId: string
+  round: number
+  maxRounds: number
+  projectDir: string
+  previousRunId?: string
+  phase: 'dispatching' | 'collecting' | 'triaging' | 'fixing' | 'verifying' | 'completed' | 'halted' | 'skipped'
+  decision?: FixDecisionStatus
+  reason?: string
+  expectedReviewers: AgentId[]
+  dispatches?: CrCoordinatorDispatchEntry[]
+  fixSummaryPath?: string
+  nextRoundDir?: string
+  updatedAt: number
+}
 export type CrReviewAgentLaunchResult = {
   agent: AgentId
   status: ReviewState

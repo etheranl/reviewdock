@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { CrReviewLaunchResult } from './protocol'
-import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut } from './review-runner'
+import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut, reconcileRunStatus } from './review-runner'
 import * as main from './worker'
 
 const manifestPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
@@ -815,8 +815,8 @@ test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_i
     const reqHash = createHash('sha256').update(clientId).digest('hex') + '.json'
     fs.writeFileSync(path.join(reqDir, reqHash), JSON.stringify({ projectKey: 'demo-proj', runId: run.runId, clientRequestId: clientId }), { mode: 0o600 })
 
-    // Verify getRunStatus parses wrapped dispatch-codex.out immediately
-    const reconciled = getRunStatus(clientId)!
+    // Verify reconcileRunStatus parses wrapped dispatch-codex.out immediately
+    const reconciled = reconcileRunStatus(clientId)!
     assert.equal(reconciled.launched[0].dispatchId, 'ctx_codex_wrapped')
     assert.equal(reconciled.launched[0].launchRef, 'structworker_codex_wrapped')
     assert.equal(reconciled.launched[0].workerMode, 'structured')

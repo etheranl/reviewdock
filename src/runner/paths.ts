@@ -1,0 +1,636 @@
+import { execFile } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { promisify } from 'node:util'
+import { DEFAULT_AGENT_ORDER } from '../config'
+import type {
+  AgentId,
+  CrConvergenceHalt,
+  StopCoordinatorDelivery,
+  SupportedUiLocale
+} from '../protocol'
+import type {
+  Execute,
+  ExternalRunSidecarState,
+  FocusedWorkspaceInfo,
+  Run,
+  StopRequestedRecord
+} from './types'
+
+const exec = promisify(execFile)
+
+export const STATUS_LOCK_TTL_MS = 30_000
+export const FINALIZE_LOCK_TTL_MS = 180_000
+export const DEFAULT_FIX_IDLE_GRACE_MS = 2 * 60 * 1000
+export const DEFAULT_FIX_STALE_MS = 30 * 60 * 1000
+// L1: Bound per-poll bucket scans and gently prune old settled run directories.
+export const DEFAULT_MAX_BUCKET_SCAN_DIRS = 20
+export const DEFAULT_MAX_RUNS_PER_PROJECT = 60
+// L2: Relaxed Git scope probing limits for large repositories.
+export const GIT_SCOPE_TIMEOUT_MS = 10_000
+export const GIT_SCOPE_MAX_BUFFER = 16 * 1024 * 1024
+// L3: Quiet window before treating an incomplete-looking non-empty report file as settled.
+export const DEFAULT_REPORT_STABILITY_QUIET_MS = 3_000
+// L8: Upper bound for an unsettled dispatch before considering the owner stuck/dead.
+export const DEFAULT_DISPATCH_MAX_AGE_MS = 15 * 60 * 1000
+// L9: Lifetime and inactivity bounds for managed active runs before downgrading to stalled.
+export const DEFAULT_MANAGED_RUN_MAX_AGE_MS = 2 * 60 * 60 * 1000
+export const DEFAULT_MANAGED_RUN_IDLE_STALL_MS = 45 * 60 * 1000
+export const MAX_REPORT_PARSE_BYTES = 256 * 1024
+export const ROUND_CARRYOVER_WINDOW_MS = 24 * 60 * 60 * 1000
+export const MAX_READER_BYTES = 180 * 1024
+
+export function resolvePositiveIntEnv(name: string, fallback: number, min = 0): number {
+  const raw = process.env[name]?.trim()
+  if (raw) {
+    const n = Number(raw)
+    if (Number.isFinite(n) && n >= min) return Math.trunc(n)
+  }
+  return fallback
+}
+
+export function resolveFixIdleGraceMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_FIX_IDLE_GRACE_MS', DEFAULT_FIX_IDLE_GRACE_MS, 0)
+}
+
+export function resolveFixStaleMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_FIX_STALE_MS', DEFAULT_FIX_STALE_MS, 0)
+}
+
+export function resolveMaxBucketScanDirs(): number {
+  return Math.max(1, resolvePositiveIntEnv('REVIEWDOCK_MAX_SCAN_RUNS', DEFAULT_MAX_BUCKET_SCAN_DIRS, 1))
+}
+
+export function resolveMaxRunsPerProject(): number {
+  return resolvePositiveIntEnv('REVIEWDOCK_MAX_RUNS_PER_PROJECT', DEFAULT_MAX_RUNS_PER_PROJECT, 0)
+}
+
+export function resolveReportStabilityQuietMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_REPORT_STABILITY_MS', DEFAULT_REPORT_STABILITY_QUIET_MS, 0)
+}
+
+export function resolveDispatchMaxAgeMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_DISPATCH_TIMEOUT_MS', DEFAULT_DISPATCH_MAX_AGE_MS, 1000)
+}
+
+export function resolveManagedRunMaxAgeMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_RUN_MAX_AGE_MS', DEFAULT_MANAGED_RUN_MAX_AGE_MS, 100)
+}
+
+export function resolveManagedRunIdleStallMs(): number {
+  return resolvePositiveIntEnv('CR_MODEL_SWITCHER_RUN_IDLE_STALL_MS', DEFAULT_MANAGED_RUN_IDLE_STALL_MS, 50)
+}
+
+export const REPORT_LANGUAGE_NAMES: Record<SupportedUiLocale, string> = {
+  en: 'English',
+  zh: 'Simplified Chinese (简体中文)',
+  'zh-Hant': 'Traditional Chinese (繁體中文)',
+  ko: 'Korean (한국어)',
+  ja: 'Japanese (日本語)',
+  es: 'Spanish (Español)',
+  fr: 'French (Français)',
+  pt: 'Portuguese (Português)',
+  ru: 'Russian (Русский)',
+  tr: 'Turkish (Türkçe)',
+  de: 'German (Deutsch)'
+}
+
+/**
+ * L6: Cross-platform Orca CLI binary discovery supporting macOS (.app), Linux (PATH), and Windows (.exe/.cmd).
+ */
+export function resolveOrcaCliBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  existsSync: (p: string) => boolean = fs.existsSync
+): string {
+  const explicit = env.CR_MODEL_SWITCHER_ORCA_BIN?.trim() || env.ORCA_CLI_COMMAND?.trim()
+  if (explicit) return explicit
+
+  if (platform === 'darwin') {
+    const macAppBin = '/Applications/Orca.app/Contents/Resources/bin/orca'
+    if (existsSync(macAppBin)) return macAppBin
+  }
+
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA?.trim()
+    const programFiles = env.ProgramFiles?.trim()
+    const winCandidates = [
+      ...(localAppData
+        ? [
+            path.win32.join(localAppData, 'Programs', 'Orca', 'resources', 'bin', 'orca.exe'),
+            path.win32.join(localAppData, 'Programs', 'Orca', 'resources', 'bin', 'orca.cmd')
+          ]
+        : []),
+      ...(programFiles
+        ? [
+            path.win32.join(programFiles, 'Orca', 'resources', 'bin', 'orca.exe'),
+            path.win32.join(programFiles, 'Orca', 'resources', 'bin', 'orca.cmd')
+          ]
+        : [])
+    ]
+    for (const candidate of winCandidates) {
+      if (existsSync(candidate)) return candidate
+    }
+    const pathEntries = (env.PATH || env.Path || '').split(';').map(p => p.trim()).filter(Boolean)
+    for (const dir of pathEntries) {
+      for (const ext of ['orca.exe', 'orca.cmd', 'orca.bat']) {
+        const candidate = path.win32.join(dir, ext)
+        if (existsSync(candidate)) return candidate
+      }
+    }
+    return 'orca.exe'
+  }
+
+  const pathEntries = (env.PATH || '').split(':').map(p => p.trim()).filter(Boolean)
+  for (const dir of pathEntries) {
+    const candidate = path.posix.join(dir, 'orca')
+    if (existsSync(candidate)) return candidate
+  }
+  return 'orca'
+}
+
+/**
+ * L6: Cross-platform child process execution helper that safely handles Windows `.cmd`/`.bat` wrappers
+ * without passing concatenated command strings to a shell.
+ */
+export function execCli(
+  bin: string,
+  args: string[],
+  options: { cwd?: string; timeout?: number; maxBuffer?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {}
+): Promise<{ stdout: string; stderr: string }> {
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
+    const comspec = process.env.ComSpec?.trim() || 'cmd.exe'
+    return exec(comspec, ['/d', '/s', '/c', bin, ...args], { ...options, windowsHide: true })
+  }
+  return exec(bin, args, { ...options, windowsHide: true })
+}
+
+export const execute: Execute = (bin, args, cwd, signal) =>
+  execCli(bin, args, { cwd, timeout: 120000, maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}) })
+
+export function sameFile(a: fs.Stats, b: fs.Stats): boolean { return a.dev === b.dev && a.ino === b.ino }
+
+function normalizePathForCompare(p: string, platform: NodeJS.Platform = process.platform): string {
+  const normalized = path.normalize(p).replace(/[\\/]+$/, '')
+  return platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
+function isSameOrDescendantPath(target: string, root: string, platform: NodeJS.Platform = process.platform): boolean {
+  const normTarget = normalizePathForCompare(target, platform)
+  const normRoot = normalizePathForCompare(root, platform)
+  if (!normRoot) return false
+  if (normTarget === normRoot) return true
+  const sep = platform === 'win32' ? '\\' : path.sep
+  return normTarget.startsWith(normRoot + sep)
+}
+
+export function validateProjectReviewPath(raw: string, botHomes: string[] = []): { ok: true; resolved: string } | { ok: false; reason: string } {
+  try {
+    if (!raw || typeof raw !== 'string') throw Error('Target path must be an absolute directory')
+    if (!path.isAbsolute(raw) && !/^[a-zA-Z]:[\\/]/.test(raw)) throw Error('Target path must be an absolute directory')
+    const resolved = fs.realpathSync(raw)
+    const target = fs.statSync(resolved)
+    if (!target.isDirectory()) throw Error('Target path must be a directory')
+    const home = os.homedir()
+    const realHome = (() => { try { return fs.realpathSync(home) } catch { return home } })()
+    if (sameFile(target, fs.statSync(home)) || normalizePathForCompare(resolved) === normalizePathForCompare(realHome) || resolved === path.parse(resolved).root) {
+      throw Error('Select a specific project directory')
+    }
+    const sysTmp = os.tmpdir()
+    const realTmp = (() => { try { return fs.realpathSync(sysTmp) } catch { return sysTmp } })()
+    const blocked = [
+      '/tmp',
+      '/var/tmp',
+      '/var/folders',
+      sysTmp,
+      realTmp,
+      path.join(home, '.orca', 'bots'),
+      path.join(home, '.codex'),
+      path.join(home, 'orca', 'workspaces'),
+      ...botHomes
+    ]
+    const uniqueBlocked = Array.from(new Set(blocked.filter(Boolean)))
+    const roots = uniqueBlocked.map(p => fs.statSync(p, { throwIfNoEntry: false })).filter((s): s is fs.Stats => !!s)
+    const resolvedBlockedPaths = uniqueBlocked.map(p => {
+      try { return fs.realpathSync(p) } catch { return p }
+    })
+    for (let p = resolved; p !== path.dirname(p); p = path.dirname(p)) {
+      const parent = fs.statSync(p)
+      if (
+        roots.some(root => sameFile(root, parent)) ||
+        resolvedBlockedPaths.some(bp => isSameOrDescendantPath(p, bp))
+      ) {
+        throw Error('Target lies inside a temporary directory, internal workspace, or Bot Home')
+      }
+    }
+    return { ok: true, resolved }
+  } catch (err) { return { ok: false, reason: String(err) } }
+}
+
+export function sameLocalWorkspacePath(candidatePath: string | undefined, targetPath: string | undefined): boolean {
+  if (!candidatePath || !targetPath || !path.isAbsolute(candidatePath) || !path.isAbsolute(targetPath)) return false
+  const normalize = (p: string) => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      return path.resolve(p)
+    }
+  }
+  return normalize(candidatePath) === normalize(targetPath)
+}
+
+export function toWorktreeSelector(workspaceId: string): string {
+  const id = workspaceId.trim()
+  if (/^(?:id:|identity:|folder:|path:|name:|branch:)/.test(id)) return id
+  return 'id:' + id
+}
+
+export function segment(value: string): string {
+  if (!value.trim() || value === '.' || value === '..' || /[/\\\x00-\x1f]/.test(value)) throw Error('Invalid path segment')
+  return value
+}
+
+export const digest = (v: string): string => createHash('sha256').update(v).digest('hex')
+
+export const reportsRoot = (): string => path.resolve(process.env.CR_MODEL_SWITCHER_REPORTS_DIR || path.join(os.homedir(), '.orca/cr-reports'))
+
+export function safeDir(parent: string, name: string, create: boolean): string {
+  const base = fs.realpathSync(parent)
+  const dir = path.join(base, segment(name))
+  if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const stat = fs.lstatSync(dir)
+  if (!stat.isDirectory() || fs.realpathSync(dir) !== dir) throw Error('Report path contains a symlink or invalid directory')
+  return dir
+}
+
+export function rootDir(create: boolean): string {
+  const dir = reportsRoot()
+  if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const stat = fs.lstatSync(dir)
+  if (!stat.isDirectory() || fs.realpathSync(dir) !== dir) throw Error('Reports directory contains a symlink')
+  return dir
+}
+
+export function workspaceKey(w: FocusedWorkspaceInfo): string {
+  return digest(JSON.stringify([w.hostId, w.kind, w.workspaceId, fs.realpathSync(w.path)]))
+}
+
+export function requestKey(id: string): string {
+  if (!/^[a-zA-Z0-9_-]{12,100}$/.test(id)) throw Error('Invalid request identifier format')
+  return digest(id) + '.json'
+}
+
+export function sanitizeProjectKey(project: string, hash: string): string {
+  const name = segment(project)
+  return name.normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 40) + '-' + hash
+}
+
+export function assertReportDirInsideRoot(reportDir: string): string {
+  const root = rootDir(false)
+  const resolved = fs.realpathSync(reportDir)
+  if (resolved !== reportDir) throw Error('Report directory contains a symlink or is invalid')
+  const rel = path.relative(root, resolved)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw Error('Report directory lies outside reports root')
+  return resolved
+}
+
+export function resolveRegularFileInsideDir(
+  baseDir: string,
+  candidate: string | undefined
+): { path: string; mtimeMs: number; size: number } | null {
+  if (!candidate || typeof candidate !== 'string') return null
+  try {
+    const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
+    if (!st?.isFile()) return null
+    const resolved = fs.realpathSync(candidate)
+    if (resolved !== path.resolve(candidate)) return null
+    const rel = path.relative(baseDir, resolved)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+    return { path: resolved, mtimeMs: Math.floor(st.mtimeMs), size: st.size }
+  } catch {
+    return null
+  }
+}
+
+export function readJson(file: string): unknown {
+  if (!fs.lstatSync(file).isFile()) throw Error('Run record is not a regular file')
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+export function atomicWriteFile(filePath: string, content: string): void {
+  const dir = path.dirname(filePath)
+  if (fs.realpathSync(dir) !== dir) throw Error('Target directory contains a symlink or is invalid')
+  const tmp = `${filePath}.${randomUUID()}`
+  fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 })
+  fs.renameSync(tmp, filePath)
+}
+
+export function readTextPrefix(file: string, maxBytes = 16 * 1024): string {
+  try {
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!info?.isFile()) return ''
+    const fd = fs.openSync(file, 'r')
+    try {
+      const buf = Buffer.allocUnsafe(Math.min(maxBytes, Math.max(1, info.size)))
+      const bytes = fs.readSync(fd, buf, 0, buf.length, 0)
+      return buf.subarray(0, bytes).toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return ''
+  }
+}
+
+export function readBoundedUtf8(filePath: string, maxBytes: number): { content: string; truncated: boolean } {
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    const st = fs.fstatSync(fd)
+    const toRead = Math.min(st.size, maxBytes)
+    const buf = Buffer.allocUnsafe(toRead)
+    let offset = 0
+    while (offset < toRead) {
+      const n = fs.readSync(fd, buf, offset, toRead - offset, offset)
+      if (n <= 0) break
+      offset += n
+    }
+    return { content: buf.subarray(0, offset).toString('utf8'), truncated: st.size > maxBytes }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+export function parseRunIdTimestamp(runId: string): number | null {
+  const m = runId.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})?Z\b/)
+  if (!m) return null
+  const ms = Date.UTC(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+    m[7] ? Number(m[7]) : 0
+  )
+  return Number.isFinite(ms) ? ms : null
+}
+
+export function runStartTimestamp(run: Run): number {
+  return run.startedAt || parseRunIdTimestamp(run.runId) || 0
+}
+
+export function runActivityTimestamp(run: Run): number {
+  let maxTs = Math.max(run.startedAt || 0, run.completedAt || 0, run.stopRequestedAt || 0)
+  for (const item of run.launched) {
+    maxTs = Math.max(maxTs, item.startedAt || 0, item.completedAt || 0, item.reportMtimeMs || 0)
+  }
+  return maxTs
+}
+
+export function latestDirFileActivityMs(dir: string): number {
+  let maxTs = 0
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (name.startsWith('.status.lock') || name.startsWith('.finalize.lock')) continue
+      const st = fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })
+      if (st?.isFile()) maxTs = Math.max(maxTs, Math.floor(st.mtimeMs))
+    }
+  } catch { /* ignore */ }
+  return maxTs
+}
+
+export function readStopRequested(dir: string): StopRequestedRecord | null {
+  const file = path.join(dir, 'stop-requested.json')
+  try {
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!info?.isFile()) return null
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      requestedAt?: unknown
+      notifiedAgents?: unknown
+      abortedAgents?: unknown
+      reason?: unknown
+      convergenceHalted?: unknown
+      coordinatorDelivery?: unknown
+      coordinatorError?: unknown
+    }
+    if (typeof raw?.requestedAt !== 'number' || !Number.isFinite(raw.requestedAt)) return null
+    const notifiedAgents = Array.isArray(raw.notifiedAgents)
+      ? raw.notifiedAgents.filter((a): a is AgentId => typeof a === 'string' && DEFAULT_AGENT_ORDER.includes(a as AgentId))
+      : []
+    const abortedAgents = Array.isArray(raw.abortedAgents)
+      ? raw.abortedAgents.filter((a): a is AgentId => typeof a === 'string' && DEFAULT_AGENT_ORDER.includes(a as AgentId))
+      : undefined
+    const reason = raw.reason === 'convergence_halted' || raw.reason === 'user' ? raw.reason : undefined
+    const coordinatorDelivery =
+      raw.coordinatorDelivery === 'delivered' || raw.coordinatorDelivery === 'checkpointOnly'
+        ? raw.coordinatorDelivery
+        : undefined
+    const coordinatorError = typeof raw.coordinatorError === 'string' && raw.coordinatorError.trim() ? raw.coordinatorError.trim() : undefined
+    const convergenceHalted =
+      raw.convergenceHalted && typeof raw.convergenceHalted === 'object' && !Array.isArray(raw.convergenceHalted)
+        ? (raw.convergenceHalted as CrConvergenceHalt)
+        : undefined
+    return {
+      requestedAt: raw.requestedAt,
+      notifiedAgents,
+      ...(abortedAgents ? { abortedAgents } : {}),
+      ...(reason ? { reason } : {}),
+      ...(convergenceHalted ? { convergenceHalted } : {}),
+      ...(coordinatorDelivery ? { coordinatorDelivery } : {}),
+      ...(coordinatorError ? { coordinatorError } : {})
+    }
+  } catch {
+    return null
+  }
+}
+
+export function writeStopRequested(
+  dir: string,
+  requestedAt: number,
+  notifiedAgents: AgentId[],
+  abortedAgents: AgentId[],
+  extra?: {
+    reason?: 'user' | 'convergence_halted'
+    convergenceHalted?: CrConvergenceHalt
+    coordinatorDelivery?: StopCoordinatorDelivery
+    coordinatorError?: string
+  }
+): void {
+  if (fs.realpathSync(dir) !== dir) throw Error('Report directory identity changed')
+  const file = path.join(dir, 'stop-requested.json')
+  const tmp = file + '.' + randomUUID()
+  const payload = {
+    requestedAt,
+    notifiedAgents,
+    abortedAgents,
+    ...(extra?.reason ? { reason: extra.reason } : {}),
+    ...(extra?.convergenceHalted ? { convergenceHalted: extra.convergenceHalted } : {}),
+    ...(extra?.coordinatorDelivery ? { coordinatorDelivery: extra.coordinatorDelivery } : {}),
+    ...(extra?.coordinatorError ? { coordinatorError: extra.coordinatorError } : {})
+  }
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { flag: 'wx', mode: 0o600 })
+  fs.renameSync(tmp, file)
+}
+
+export function readExternalRunSidecar(dir: string): ExternalRunSidecarState | null {
+  try {
+    const file = path.join(dir, '.external-state.json')
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!info?.isFile()) return null
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' ? (parsed as ExternalRunSidecarState) : null
+  } catch {
+    return null
+  }
+}
+
+export function writeExternalRunSidecar(run: Run): void {
+  const dir = assertReportDirInsideRoot(run.reportDir)
+  const itemClosures: NonNullable<ExternalRunSidecarState['itemClosures']> = {}
+  for (const item of run.launched) {
+    if (item.sessionCloseStatus || item.sessionCloseDeferredAt || item.sessionCloseAttempts) {
+      itemClosures[item.agent] = {
+        ...(item.sessionClosedAt !== undefined ? { sessionClosedAt: item.sessionClosedAt } : {}),
+        ...(item.sessionCloseStatus ? { sessionCloseStatus: item.sessionCloseStatus } : {}),
+        ...(item.sessionCloseError ? { sessionCloseError: item.sessionCloseError } : {}),
+        ...(item.sessionCloseDeferredAt !== undefined ? { sessionCloseDeferredAt: item.sessionCloseDeferredAt } : {}),
+        ...(item.sessionCloseLastAttemptAt !== undefined ? { sessionCloseLastAttemptAt: item.sessionCloseLastAttemptAt } : {}),
+        ...(item.sessionCloseAttempts !== undefined ? { sessionCloseAttempts: item.sessionCloseAttempts } : {})
+      }
+    }
+  }
+  const payload: ExternalRunSidecarState = {
+    ...(run.summaryDocPath ? { summaryDocPath: run.summaryDocPath } : {}),
+    ...(run.historyDocPath ? { historyDocPath: run.historyDocPath } : {}),
+    ...(run.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: run.summaryUpdatedAt } : {}),
+    ...(run.sessionsClosedCount !== undefined ? { sessionsClosedCount: run.sessionsClosedCount } : {}),
+    ...(run.sessionsClosedAt !== undefined ? { sessionsClosedAt: run.sessionsClosedAt } : {}),
+    ...(run.fixHandoff ? { fixHandoff: run.fixHandoff } : {}),
+    ...(run.convergenceHalted ? { convergenceHalted: run.convergenceHalted } : {}),
+    ...(Object.keys(itemClosures).length > 0 ? { itemClosures } : {})
+  }
+  atomicWriteFile(path.join(dir, '.external-state.json'), JSON.stringify(payload, null, 2) + '\n')
+}
+
+export function listCandidateBucketDirs(root: string, w: FocusedWorkspaceInfo): Array<{ dir: string; unhashed: boolean }> {
+  const hash = workspaceKey(w).slice(0, 16)
+  const exactKey = sanitizeProjectKey(w.project, hash)
+  const plainKey = segment(w.project).normalize('NFC').replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0, 40)
+  const seen = new Set<string>()
+  const buckets: Array<{ dir: string; unhashed: boolean }> = []
+  const addIfSafeDir = (name: string, unhashed: boolean) => {
+    if (!name || name.startsWith('.') || seen.has(name)) return
+    const full = path.join(root, name)
+    try {
+      const st = fs.lstatSync(full)
+      if (!st.isDirectory() || fs.realpathSync(full) !== full) return
+      seen.add(name)
+      buckets.push({ dir: full, unhashed })
+    } catch {
+      // Ignore missing or unreadable entries.
+    }
+  }
+  addIfSafeDir(exactKey, false)
+  let entries: string[] = []
+  try { entries = fs.readdirSync(root) } catch { return buckets }
+  for (const name of entries) {
+    if (name.endsWith('-' + hash)) addIfSafeDir(name, false)
+  }
+  if (plainKey && plainKey !== exactKey) addIfSafeDir(plainKey, true)
+  return buckets
+}
+
+export function inspectRunDirSortTimestamp(dir: string, runId: string): { sortTs: number; hasMeta: boolean; valid: boolean } {
+  const metaPath = path.join(dir, 'run-meta.json')
+  const metaStat = fs.lstatSync(metaPath, { throwIfNoEntry: false })
+  if (metaStat?.isFile()) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { startedAt?: unknown }
+      const ts = typeof meta?.startedAt === 'number' && Number.isFinite(meta.startedAt)
+        ? meta.startedAt
+        : parseRunIdTimestamp(runId) ?? Math.floor(metaStat.mtimeMs)
+      return { sortTs: ts, hasMeta: true, valid: true }
+    } catch {
+      return { sortTs: parseRunIdTimestamp(runId) ?? Math.floor(metaStat.mtimeMs), hasMeta: true, valid: true }
+    }
+  }
+  let entries: string[]
+  try { entries = fs.readdirSync(dir) } catch { return { sortTs: 0, hasMeta: false, valid: false } }
+  let maxMtime = 0
+  let hasReviewFile = false
+  for (const name of entries) {
+    if (name === 'coordinator-state.json') {
+      const st = fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })
+      if (st?.isFile() && st.size > 0) {
+        hasReviewFile = true
+        maxMtime = Math.max(maxMtime, Math.floor(st.mtimeMs))
+      }
+      continue
+    }
+    const specMatch = name.match(/^spec-([a-z0-9-]+)\.md$/)
+    const repMatch = name.match(/^([a-z0-9-]+)-review\.md$/)
+    const agent = specMatch?.[1] || repMatch?.[1]
+    if (agent && DEFAULT_AGENT_ORDER.includes(agent as AgentId)) {
+      hasReviewFile = true
+      const st = fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })
+      if (st?.isFile()) maxMtime = Math.max(maxMtime, Math.floor(st.mtimeMs))
+    }
+  }
+  if (!hasReviewFile) return { sortTs: 0, hasMeta: false, valid: false }
+  const idTs = parseRunIdTimestamp(runId)
+  return { sortTs: idTs ?? maxMtime, hasMeta: false, valid: true }
+}
+
+export function selectRecentBucketEntries(bucketDir: string, maxScan: number): Array<{ dir: string; runId: string; estTs: number }> {
+  let subNames: string[]
+  try { subNames = fs.readdirSync(bucketDir) } catch { return [] }
+  const stamped: Array<{ runId: string; estTs: number }> = []
+  const unstampedNames: string[] = []
+
+  // L1: First rank timestamped run directories purely in-memory by directory name (zero per-dir JSON.parse).
+  for (const runId of subNames) {
+    if (!runId || runId.startsWith('.')) continue
+    const nameTs = parseRunIdTimestamp(runId)
+    if (nameTs !== null) {
+      stamped.push({ runId, estTs: nameTs })
+    } else if (!/\.(?:md|json|txt|log|patch|lock)$/i.test(runId)) {
+      unstampedNames.push(runId)
+    }
+  }
+  stamped.sort((a, b) => b.estTs - a.estTs || b.runId.localeCompare(a.runId))
+
+  const candidates: Array<{ dir: string; runId: string; estTs: number }> = []
+  for (const entry of stamped.slice(0, maxScan)) {
+    const full = path.join(bucketDir, entry.runId)
+    try {
+      const st = fs.lstatSync(full)
+      if (!st.isDirectory() || fs.realpathSync(full) !== full) continue
+      candidates.push({ dir: full, runId: entry.runId, estTs: entry.estTs })
+    } catch {
+      continue
+    }
+  }
+
+  // Also inspect a bounded number of non-timestamped subdirectories (e.g. external manual round dirs)
+  // without allowing unbounded directory scans.
+  if (unstampedNames.length > 0) {
+    const unstampedDirs: Array<{ dir: string; runId: string; estTs: number }> = []
+    for (const runId of unstampedNames.slice(0, maxScan * 2)) {
+      const full = path.join(bucketDir, runId)
+      try {
+        const st = fs.lstatSync(full)
+        if (!st.isDirectory() || fs.realpathSync(full) !== full) continue
+        unstampedDirs.push({ dir: full, runId, estTs: Math.floor(st.mtimeMs) })
+      } catch {
+        continue
+      }
+    }
+    unstampedDirs.sort((a, b) => b.estTs - a.estTs || b.runId.localeCompare(a.runId))
+    candidates.push(...unstampedDirs.slice(0, maxScan))
+  }
+
+  candidates.sort((a, b) => b.estTs - a.estTs || b.runId.localeCompare(a.runId))
+  return candidates.slice(0, maxScan)
+}

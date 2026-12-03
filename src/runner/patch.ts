@@ -1,0 +1,549 @@
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { normalizeWorkspaceRelativePath } from '../findings'
+import type { AgentId, CrFixStep, SupportedUiLocale } from '../protocol'
+import { summarize } from './gate'
+import {
+  assertReportDirInsideRoot,
+  atomicWriteFile,
+  readExternalRunSidecar,
+  readJson,
+  writeExternalRunSidecar
+} from './paths'
+import { collectCycleFixHistory, getRunStatus, mutateRunMeta } from './run-store'
+import { latestEvidenceTimestamp, writeRunSummaryArtifacts } from './summary'
+import type { ResolvedPatchTarget, Run } from './types'
+
+export function captureGitWorktreeTree(workspacePath: string, tmpIndexPath: string): string | null {
+  try {
+    const gitDir = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'rev-parse', '--absolute-git-dir'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim()
+    if (!gitDir) return null
+    const env = { ...process.env, LC_ALL: 'C', GIT_INDEX_FILE: tmpIndexPath }
+    const realIndex = path.join(gitDir, 'index')
+    try {
+      if (fs.lstatSync(realIndex, { throwIfNoEntry: false })?.isFile()) {
+        fs.copyFileSync(realIndex, tmpIndexPath)
+      }
+      execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'add', '-A'], {
+        encoding: 'utf8',
+        timeout: 15000,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      const tree = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'write-tree'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim()
+      return /^[0-9a-f]{40,64}$/i.test(tree) ? tree : null
+    } finally {
+      try { fs.unlinkSync(tmpIndexPath) } catch { /* ignore */ }
+    }
+  } catch {
+    return null
+  }
+}
+
+function unquoteGitPath(raw: string): string {
+  const s = raw.trim()
+  if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) return s
+  const inner = s.slice(1, -1)
+  const bytes: number[] = []
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'))
+      continue
+    }
+    if (i + 1 >= inner.length) {
+      bytes.push(0x5c)
+      break
+    }
+    const oct = inner.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)
+    if (oct) {
+      bytes.push(parseInt(oct[0], 8) & 0xff)
+      i += oct[0].length
+      continue
+    }
+    const next = inner[++i]
+    const escMap: Record<string, number> = {
+      a: 0x07, b: 0x08, t: 0x09, n: 0x0a, v: 0x0b, f: 0x0c, r: 0x0d, '"': 0x22, '\\': 0x5c
+    }
+    if (escMap[next] !== undefined) bytes.push(escMap[next])
+    else bytes.push(...Buffer.from(next, 'utf8'))
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
+function scanQuotedGitToken(line: string, start: number): { token: string; end: number } | null {
+  if (line[start] !== '"') return null
+  let esc = false
+  for (let i = start + 1; i < line.length; i++) {
+    const ch = line[i]
+    if (esc) {
+      esc = false
+    } else if (ch === '\\') {
+      esc = true
+    } else if (ch === '"') {
+      return { token: line.slice(start, i + 1), end: i + 1 }
+    }
+  }
+  return null
+}
+
+export function parsePatchTouchedFiles(patch: string): string[] {
+  const out = new Set<string>()
+  const stripPrefix = (p: string, prefix: 'a/' | 'b/') => (p.startsWith(prefix) ? p.slice(2) : p)
+  for (const rawLine of patch.split(/\r?\n/)) {
+    if (!rawLine.startsWith('diff --git ')) continue
+    const rest = rawLine.slice('diff --git '.length)
+    let aPath = ''
+    let bPath = ''
+    if (rest.startsWith('"')) {
+      const left = scanQuotedGitToken(rest, 0)
+      if (!left) continue
+      aPath = stripPrefix(unquoteGitPath(left.token), 'a/')
+      const rightRaw = rest.slice(left.end).trimStart()
+      if (rightRaw.startsWith('"')) {
+        const right = scanQuotedGitToken(rightRaw, 0)
+        if (right) bPath = stripPrefix(unquoteGitPath(right.token), 'b/')
+      } else {
+        bPath = stripPrefix(rightRaw, 'b/')
+      }
+    } else {
+      const quotedRightIdx = rest.indexOf(' "b/')
+      if (quotedRightIdx > 0) {
+        aPath = stripPrefix(rest.slice(0, quotedRightIdx), 'a/')
+        const right = scanQuotedGitToken(rest, quotedRightIdx + 1)
+        if (right) bPath = stripPrefix(unquoteGitPath(right.token), 'b/')
+      } else if (rest.startsWith('a/')) {
+        let matchedEqual = false
+        let searchFrom = 2
+        while (searchFrom < rest.length) {
+          const splitAt = rest.indexOf(' b/', searchFrom)
+          if (splitAt < 0) break
+          const candA = rest.slice(2, splitAt)
+          const candB = rest.slice(splitAt + 3)
+          if (candA === candB) {
+            aPath = candA
+            bPath = candB
+            matchedEqual = true
+            break
+          }
+          searchFrom = splitAt + 3
+        }
+        if (!matchedEqual) {
+          const firstSplit = rest.indexOf(' b/', 2)
+          if (firstSplit > 0) {
+            aPath = rest.slice(2, firstSplit)
+            bPath = rest.slice(firstSplit + 3)
+          }
+        }
+      }
+    }
+    if (bPath) out.add(bPath)
+    if (aPath && aPath !== bPath) out.add(aPath)
+  }
+  return [...out].slice(0, 500)
+}
+
+export function readDiffTouchedFilesFromTrees(workspacePath: string, beforeTree: string, afterTree: string): string[] | null {
+  try {
+    const raw = execFileSync(
+      'git',
+      ['--no-optional-locks', '-C', workspacePath, 'diff', '--name-only', '-z', beforeTree, afterTree],
+      { encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    const files = raw.split('\0').filter(Boolean)
+    return files.length > 0 ? Array.from(new Set(files)).slice(0, 500) : null
+  } catch {
+    return null
+  }
+}
+
+export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: string): void {
+  if (step.patchPath) return
+  try {
+    const cursorFile = path.join(dir, '.fix-tree-cursor.txt')
+    const startFile = path.join(dir, '.fix-tree-start.txt')
+    const readValidTree = (f: string): string | null => {
+      const st = fs.lstatSync(f, { throwIfNoEntry: false })
+      if (!st?.isFile()) return null
+      const t = fs.readFileSync(f, 'utf8').trim()
+      return /^[0-9a-f]{40,64}$/i.test(t) ? t : null
+    }
+    let beforeTree = readValidTree(cursorFile)
+    const startTree = readValidTree(startFile)
+    if (!beforeTree && startTree) beforeTree = startTree
+    if (!beforeTree) return
+
+    const tmpIdx = path.join(dir, `.git-idx-inc-${step.agent}-${randomUUID()}`)
+    const afterTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
+    if (!afterTree) return
+    // If the fixer already finished editing before the pre-fix re-snapshot ran, fall back to
+    // the run-start tree snapshot so pre-poll edits are still captured accurately.
+    if (afterTree === beforeTree && startTree && startTree !== afterTree) {
+      beforeTree = startTree
+    }
+    if (afterTree === beforeTree) return
+
+    const diff = execFileSync(
+      'git',
+      ['--no-optional-locks', '-C', run.workspacePath, 'diff', '--binary', beforeTree, afterTree],
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    // Only advance the baseline cursor once the diff is known to have succeeded — a
+    // failed diff keeps the old baseline so a later reconcile can retry, instead of
+    // losing this fixer's patch and rolling its changes into the next fixer's patch.
+    if (!diff.trim()) {
+      atomicWriteFile(cursorFile, afterTree + '\n')
+      return
+    }
+    const patchPath = path.join(dir, `fix-${step.agent}.patch`)
+    atomicWriteFile(patchPath, diff)
+    atomicWriteFile(cursorFile, afterTree + '\n')
+    const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
+    step.patchPath = patchPath
+    step.patchLines = changedLines
+    step.patchFiles = readDiffTouchedFilesFromTrees(run.workspacePath, beforeTree, afterTree) ?? parsePatchTouchedFiles(diff)
+  } catch {
+    // Non-Git or diff error — keep flow resilient
+  }
+}
+
+export function validatePatchAgainstDeclaredFiles(
+  workspacePath: string,
+  resolvedPatch: string,
+  declaredRaw: unknown,
+  cachedPatchFiles: unknown,
+  verb: 'revert' | 'reapply'
+): { ok: true; declaredFiles: string[]; patchFiles: string[] } | { ok: false; error: string } {
+  const normalizeDeclaredFixPath = (raw: unknown): string | undefined => {
+    const norm = normalizeWorkspaceRelativePath(raw, workspacePath)
+    if (norm) return norm
+    if (typeof raw !== 'string') return undefined
+    let clean = raw.trim().replace(/^`+|`+$/g, '').replace(/^["']+|["']+$/g, '')
+    if (workspacePath) {
+      const ws = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
+      const normalized = clean.replace(/\\/g, '/')
+      if (normalized.startsWith(ws + '/')) clean = normalized.slice(ws.length + 1)
+    }
+    clean = clean.replace(/\\/g, '/').replace(/^\.\//, '')
+    // Allow declared top-level extensionless filenames (Makefile, Dockerfile, LICENSE) even when deleted on disk.
+    if (/^[A-Za-z0-9_@-]{1,120}$/.test(clean)) return clean
+    return undefined
+  }
+
+  // M7 fail-closed: missing or empty changedFiles declaration MUST refuse revert/reapply.
+  const declaredFiles = Array.isArray(declaredRaw)
+    ? Array.from(new Set(
+        declaredRaw
+          .map(f => normalizeDeclaredFixPath(f))
+          .filter((x): x is string => Boolean(x))
+      ))
+    : []
+  if (declaredFiles.length === 0) {
+    return {
+      ok: false,
+      error: `Refusing to ${verb}: the fix summary did not declare changedFiles (missing or empty), which could affect unrelated concurrent edits`
+    }
+  }
+
+  let repoPrefix = ''
+  try {
+    const repoRoot = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'rev-parse', '--show-toplevel'], {
+      encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe']
+    }).trim()
+    if (repoRoot) repoPrefix = path.relative(repoRoot, fs.realpathSync(workspacePath)).replace(/\\/g, '/')
+  } catch {
+    // Not a git workspace — compare raw paths only.
+  }
+
+  const patchFiles = Array.isArray(cachedPatchFiles) && cachedPatchFiles.length > 0
+    ? (cachedPatchFiles as string[])
+    : parsePatchTouchedFiles(fs.readFileSync(resolvedPatch, 'utf8'))
+  if (patchFiles.length === 0) {
+    return {
+      ok: false,
+      error: `Refusing to ${verb}: patch file does not contain any recognizable modified file paths`
+    }
+  }
+
+  const unrelated = patchFiles.filter(p => {
+    const wsRel = repoPrefix && p.startsWith(repoPrefix + '/') ? p.slice(repoPrefix.length + 1) : p
+    return !declaredFiles.includes(wsRel) && !declaredFiles.includes(p)
+  })
+  if (unrelated.length > 0) {
+    const shown = unrelated.slice(0, 6).join(', ')
+    return {
+      ok: false,
+      error: `Refusing to ${verb}: the patch also touches ${unrelated.length} file(s) the fixer did not declare (${shown}${unrelated.length > 6 ? ', …' : ''}), which may be unrelated concurrent edits`
+    }
+  }
+
+  return { ok: true, declaredFiles, patchFiles }
+}
+
+function resolvePatchTarget(options: {
+  clientRequestId: string
+  agent: AgentId
+  targetRunId?: string
+  targetReportDir?: string
+  fallbackRun?: Run | null
+}): ResolvedPatchTarget {
+  const activeRun =
+    (!options.clientRequestId.startsWith('external-') ? getRunStatus(options.clientRequestId) : null) ??
+    options.fallbackRun ??
+    null
+  if (!activeRun) throw Error('Review run not found')
+
+  const activeDir = assertReportDirInsideRoot(activeRun.reportDir)
+  const bucketDir = assertReportDirInsideRoot(path.dirname(activeDir))
+  const isCrossRound = Boolean(
+    (options.targetRunId && options.targetRunId !== activeRun.runId) ||
+    (options.targetReportDir && path.resolve(options.targetReportDir) !== activeDir)
+  )
+
+  if (!isCrossRound) {
+    const step = activeRun.fixHandoff?.queue?.find(s => s.agent === options.agent)
+    const isExt = activeRun.clientRequestId.startsWith('external-')
+    return {
+      activeRun,
+      targetDir: activeDir,
+      targetRunId: activeRun.runId,
+      isExternalTarget: isExt,
+      step: step ?? { agent: options.agent }
+    }
+  }
+
+  const matchedHistory = Array.isArray(activeRun.fixHistory)
+    ? activeRun.fixHistory.find(
+        h =>
+          h.agent === options.agent &&
+          ((options.targetRunId && h.runId === options.targetRunId) ||
+            (options.targetReportDir && h.reportDir === options.targetReportDir))
+      )
+    : undefined
+
+  const rawTargetDir = matchedHistory?.reportDir || options.targetReportDir || (options.targetRunId ? path.join(bucketDir, path.basename(options.targetRunId)) : '')
+  if (!rawTargetDir) throw Error('Target historical round directory not found')
+  const targetDir = assertReportDirInsideRoot(rawTargetDir)
+  if (path.dirname(targetDir) !== bucketDir) {
+    throw Error('Target report directory does not belong to this project bucket')
+  }
+
+  const metaPath = path.join(targetDir, 'run-meta.json')
+  const metaStat = fs.lstatSync(metaPath, { throwIfNoEntry: false })
+  if (metaStat?.isFile()) {
+    const targetRun = readJson(metaPath) as Run
+    const step = targetRun.fixHandoff?.queue?.find(s => s.agent === options.agent)
+    return {
+      activeRun,
+      targetDir,
+      targetRunId: targetRun.runId,
+      isExternalTarget: false,
+      step: step ?? { agent: options.agent }
+    }
+  }
+
+  const sidecar = readExternalRunSidecar(targetDir)
+  const step = sidecar?.fixHandoff?.queue?.find(s => s.agent === options.agent)
+  return {
+    activeRun,
+    targetDir,
+    targetRunId: path.basename(targetDir),
+    isExternalTarget: true,
+    step: step ?? {
+      agent: options.agent,
+      patchPath: matchedHistory?.patchPath,
+      patchFiles: matchedHistory?.patchFiles,
+      changedFiles: matchedHistory?.declaredFiles,
+      revertedAt: matchedHistory?.revertedAt
+    }
+  }
+}
+
+function persistPatchRevertedTimestamp(
+  resolved: ResolvedPatchTarget,
+  agent: AgentId,
+  revertedAt: number | undefined,
+  uiLocale: SupportedUiLocale
+): Run {
+  const { activeRun, targetDir, isExternalTarget } = resolved
+  const applyOnRun = (runObj: Run) => {
+    const st = runObj.fixHandoff?.queue?.find(s => s.agent === agent)
+    if (st) {
+      if (revertedAt !== undefined) st.revertedAt = revertedAt
+      else delete st.revertedAt
+    }
+  }
+
+  if (isExternalTarget) {
+    const sidecar = readExternalRunSidecar(targetDir) ?? {}
+    if (sidecar.fixHandoff?.queue) {
+      const st = sidecar.fixHandoff.queue.find(s => s.agent === agent)
+      if (st) {
+        if (revertedAt !== undefined) st.revertedAt = revertedAt
+        else delete st.revertedAt
+      }
+      atomicWriteFile(path.join(targetDir, '.external-state.json'), JSON.stringify(sidecar, null, 2) + '\n')
+    }
+  } else {
+    mutateRunMeta(targetDir, (disk) => {
+      applyOnRun(disk)
+      const history = collectCycleFixHistory(disk)
+      if (history.length > 0) disk.fixHistory = history
+      const docs = writeRunSummaryArtifacts(disk, uiLocale)
+      disk.summaryDocPath = docs.summaryDocPath
+      disk.historyDocPath = docs.historyDocPath
+      disk.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(disk))
+      return true
+    })
+  }
+
+  // Refresh the active run so its fixHistory and fixHandoff reflect the updated revertedAt immediately.
+  if (activeRun.clientRequestId.startsWith('external-')) {
+    const activeDir = assertReportDirInsideRoot(activeRun.reportDir)
+    const refreshed = structuredClone(activeRun)
+    const sidecar = readExternalRunSidecar(activeDir)
+    if (sidecar?.fixHandoff) {
+      refreshed.fixHandoff = structuredClone(sidecar.fixHandoff)
+    }
+    if (targetDir === activeDir) {
+      applyOnRun(refreshed)
+    }
+    const history = collectCycleFixHistory(refreshed)
+    if (history.length > 0) refreshed.fixHistory = history
+    if (targetDir === activeDir) {
+      const docs = writeRunSummaryArtifacts(refreshed, uiLocale)
+      refreshed.summaryDocPath = docs.summaryDocPath
+      refreshed.historyDocPath = docs.historyDocPath
+      refreshed.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(refreshed))
+      writeExternalRunSidecar(refreshed)
+    }
+    summarize(refreshed)
+    return refreshed
+  }
+
+  if (targetDir !== assertReportDirInsideRoot(activeRun.reportDir)) {
+    return mutateRunMeta(activeRun.reportDir, (disk) => {
+      const history = collectCycleFixHistory(disk)
+      if (history.length > 0) disk.fixHistory = history
+      return true
+    })
+  }
+  return getRunStatus(activeRun.clientRequestId) ?? activeRun
+}
+
+export function revertFixerPatch(options: {
+  clientRequestId: string
+  agent: AgentId
+  targetRunId?: string
+  targetReportDir?: string
+  fallbackRun?: Run | null
+  uiLocale?: SupportedUiLocale
+}): { reverted: boolean; run: Run; error?: string } {
+  const resolved = resolvePatchTarget(options)
+  const { activeRun, targetDir, step } = resolved
+  if (!step || !step.patchPath) {
+    return { reverted: false, run: activeRun, error: 'No saved patch snapshot found for this fixer' }
+  }
+  if (step.revertedAt) {
+    return { reverted: true, run: activeRun }
+  }
+  const resolvedPatch = fs.realpathSync(step.patchPath)
+  const rel = path.relative(targetDir, resolvedPatch)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !fs.lstatSync(resolvedPatch).isFile()) {
+    throw Error('Patch file path is invalid or outside the report directory')
+  }
+
+  const guard = validatePatchAgainstDeclaredFiles(
+    activeRun.workspacePath,
+    resolvedPatch,
+    step.changedFiles,
+    step.patchFiles,
+    'revert'
+  )
+  if (!guard.ok) {
+    return { reverted: false, run: activeRun, error: guard.error }
+  }
+
+  try {
+    execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--reverse', '--check', resolvedPatch], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--reverse', resolvedPatch], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch (err) {
+    const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim().slice(0, 400)
+    return { reverted: false, run: activeRun, error: msg || 'Patch could not be cleanly reversed (working tree may have newer overlapping edits)' }
+  }
+
+  const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, Date.now(), options.uiLocale ?? 'en')
+  return { reverted: true, run: updatedRun }
+}
+
+export function reapplyFixerPatch(options: {
+  clientRequestId: string
+  agent: AgentId
+  targetRunId?: string
+  targetReportDir?: string
+  fallbackRun?: Run | null
+  uiLocale?: SupportedUiLocale
+}): { reapplied: boolean; run: Run; error?: string } {
+  const resolved = resolvePatchTarget(options)
+  const { activeRun, targetDir, step } = resolved
+  if (!step || !step.patchPath) {
+    return { reapplied: false, run: activeRun, error: 'No saved patch snapshot found for this fixer' }
+  }
+  if (!step.revertedAt) {
+    return { reapplied: true, run: activeRun }
+  }
+  const resolvedPatch = fs.realpathSync(step.patchPath)
+  const rel = path.relative(targetDir, resolvedPatch)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !fs.lstatSync(resolvedPatch).isFile()) {
+    throw Error('Patch file path is invalid or outside the report directory')
+  }
+
+  const guard = validatePatchAgainstDeclaredFiles(
+    activeRun.workspacePath,
+    resolvedPatch,
+    step.changedFiles,
+    step.patchFiles,
+    'reapply'
+  )
+  if (!guard.ok) {
+    return { reapplied: false, run: activeRun, error: guard.error }
+  }
+
+  try {
+    execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--check', resolvedPatch], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', resolvedPatch], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch (err) {
+    const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim().slice(0, 400)
+    return { reapplied: false, run: activeRun, error: msg || 'Patch could not be cleanly reapplied (working tree may have conflicting edits)' }
+  }
+
+  const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, undefined, options.uiLocale ?? 'en')
+  return { reapplied: true, run: updatedRun }
+}

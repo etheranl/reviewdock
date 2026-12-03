@@ -25,7 +25,7 @@ import {
 import { normalizeWorkspaceRelativePath } from './findings'
 import { releaseAllProcessLocks } from './lock'
 import type { AgentId, CrCatalog, CrConfig, CrFocusRunSessionResult, CrReviewLaunchResult, CrStateSnapshot, ReviewerSelection, ReviewScopeMode, SupportedUiLocale } from './protocol'
-import { clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const execFileAsync = promisify(execFile)
 const activeWorkerDisposers = new Set<() => void>()
@@ -822,11 +822,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     let current: CrReviewLaunchResult | null = run
     try {
       const pointerRun = workspacePointerRun(workspace)
-      if (pointerRun && (!current || pointerRun.reportDir !== current.reportDir) && needsPostReviewFinalization(pointerRun)) {
-        await finalizeRunLifecycle({
-          run: pointerRun,
-          uiLocale
-        })
+      if (pointerRun && (!current || pointerRun.reportDir !== current.reportDir)) {
+        const reconciledPtr = reconcileRunStatus(pointerRun.clientRequestId) ?? pointerRun
+        if (needsPostReviewFinalization(reconciledPtr)) {
+          await finalizeRunLifecycle({
+            run: reconciledPtr,
+            uiLocale
+          })
+        }
       }
       if (!current) {
         if (workspaceNeedsWatching(workspace, null)) ensureRunWatcher(workspace, null)
@@ -919,7 +922,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       throw Error('REVIEW_SCOPE_CHANGED')
     }
     if (!input.resetRound && !commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
-      const last = latestWorkspaceRun(workspace, current.reviewPolicy.maxRounds)
+      let last = latestWorkspaceRun(workspace, current.reviewPolicy.maxRounds)
+      if (last && !last.clientRequestId.startsWith('external-') && isRunActive(last)) {
+        last = reconcileRunStatus(last.clientRequestId) ?? last
+      }
       // 命令入口未传 expectedScopeToken 时仍需核对实时解析出的 scopeToken，避免新提交产生后误复用旧范围活跃运行。
       const equivalent = last && !last.stopRequestedAt && !last.clientRequestId.startsWith('external-') &&
         last.selectionSource === 'configured' && last.focus === (input.focus?.trim() || '') &&
@@ -946,7 +952,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   orca.panels.handle('cr.runReview', (input, context) => executeReview(input, context.signal))
   orca.panels.handle('cr.getRunStatus', async ({ clientRequestId }) => {
-    const direct = clientRequestId.startsWith('external-') ? null : getRunStatus(clientRequestId)
+    const direct = clientRequestId.startsWith('external-') ? null : reconcileRunStatus(clientRequestId)
     if (direct) {
       const finalized = (await finalizeRunLifecycle({
         run: direct,
@@ -1134,7 +1140,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('cr.stopReview', async (input) => {
     let run: CrReviewLaunchResult | null = null
     if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
-      run = getRunStatus(input.clientRequestId)
+      run = reconcileRunStatus(input.clientRequestId)
     }
     let workspace: FocusedWorkspaceInfo | null = null
     try {
@@ -1143,7 +1149,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       workspace = null
     }
     if (!run && workspace) {
-      run = latestWorkspaceRun(workspace, currentMaxRounds())
+      const latest = latestWorkspaceRun(workspace, currentMaxRounds())
+      run = latest
+        ? (latest.clientRequestId.startsWith('external-')
+            ? reconcileExternalRunState(latest)
+            : (reconcileRunStatus(latest.clientRequestId) ?? latest))
+        : null
     }
     if (!run) throw Error('No active review run to stop')
     uiLocale = detectOrcaUiLocale()

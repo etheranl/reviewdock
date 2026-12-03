@@ -1,0 +1,208 @@
+import type {
+  AgentId,
+  CrCatalog,
+  CrConfig,
+  CrConvergenceHalt,
+  CrFixHandoffState,
+  CrReviewAgentLaunchResult,
+  CrReviewLaunchResult,
+  CrScopePreview,
+  FixDecisionStatus,
+  ReviewerSelection,
+  ReviewScopeMode,
+  SessionCloseStatus,
+  StopCoordinatorDelivery,
+  SupportedUiLocale
+} from '../protocol'
+
+export type Run = CrReviewLaunchResult
+export type AgentResult = CrReviewAgentLaunchResult
+
+export type FocusedWorkspaceInfo = {
+  workspaceId: string
+  path: string
+  displayName: string
+  project: string
+  branch: string
+  kind: 'folder' | 'worktree'
+  hostId: string
+}
+
+export type WorkspaceRow = {
+  id: string
+  name: string
+  path: string
+  kind: 'folder' | 'worktree'
+  hostId: string | null
+  project?: string | null
+  branch: string | null
+}
+
+export type MetaRow = {
+  worktreeId: string
+  workspaceKind: string
+  path: string
+  hostId: string
+  repo?: string
+  botHome?: boolean
+  bot?: string
+  address?: { worktree?: string }
+}
+
+export type CrossReviewHandoffContext = {
+  fixedBy: AgentId
+  fixedByAgents?: AgentId[]
+  previousRunId: string
+  previousReports: string[]
+  previousReportsByAgent?: Partial<Record<AgentId, string>>
+  fixReportPath: string
+  fixReportsByAgent?: Partial<Record<AgentId, string>>
+  originReviewers: AgentId[]
+  nextRound: number
+  baselineScopeSummary?: string
+}
+
+export type ResolvedGitScope = {
+  preview: CrScopePreview
+  promptText: string
+  statusDigest?: string
+}
+
+export type CoordinatorDecisionRecord = {
+  decision: FixDecisionStatus
+  reason?: string
+  round?: number
+  agent?: AgentId
+  filesChanged?: number
+  testsPassed?: boolean
+  changedFiles?: string[]
+  mtimeMs: number
+  filePath: string
+}
+
+export type Execute = (
+  bin: string,
+  args: string[],
+  cwd: string,
+  signal?: AbortSignal
+) => Promise<{ stdout: string; stderr: string }>
+
+export type StartOptions = {
+  config: CrConfig
+  workspace: FocusedWorkspaceInfo
+  catalog: CrCatalog
+  clientRequestId: string
+  uiLocale?: SupportedUiLocale
+  focus?: string
+  scope?: ReviewScopeMode
+  resolvedScope?: ResolvedGitScope
+  resetRound?: boolean
+  signal?: AbortSignal
+  selection?: ReviewerSelection
+  handoffContext?: CrossReviewHandoffContext
+  dispatchMode?: 'auto' | 'orchestrated' | 'direct'
+  notify?: (run: Run) => void
+  onSettled?: (run: Run) => void
+  execute?: Execute
+  now?: Date
+  uuid?: () => string
+}
+
+export type StopRequestedRecord = {
+  requestedAt: number
+  notifiedAgents: AgentId[]
+  abortedAgents?: AgentId[]
+  reason?: 'user' | 'convergence_halted'
+  convergenceHalted?: CrConvergenceHalt
+  coordinatorDelivery?: StopCoordinatorDelivery
+  coordinatorError?: string
+}
+
+export type ExternalRunSidecarState = {
+  summaryDocPath?: string
+  historyDocPath?: string
+  summaryUpdatedAt?: number
+  sessionsClosedCount?: number
+  sessionsClosedAt?: number
+  fixHandoff?: CrFixHandoffState
+  convergenceHalted?: CrConvergenceHalt
+  itemClosures?: Partial<Record<AgentId, {
+    sessionClosedAt?: number
+    sessionCloseStatus?: SessionCloseStatus
+    sessionCloseError?: string
+    sessionCloseDeferredAt?: number
+    sessionCloseLastAttemptAt?: number
+    sessionCloseAttempts?: number
+  }>>
+}
+
+export type ListedOrcaAgent = {
+  orcaSessionId?: string
+  kind?: string
+  agent?: string
+  state?: string
+  worktreeId?: string
+  hostId?: string
+  terminalHandle?: string
+  handle?: string
+  paneKey?: string
+  title?: string
+  lastAssistantMessage?: string | null
+  updatedAt?: number
+}
+
+export type TerminalListEntry = {
+  handle?: string
+  ptyId?: string
+  worktreeId?: string
+  tabId?: string
+  leafId?: string
+  title?: string
+  connected?: boolean
+  writable?: boolean
+  orphaned?: boolean
+  preview?: string
+}
+
+export type WorktreePsAgent = {
+  orcaSessionId?: string
+  parentPaneKey?: string | null
+  prompt?: string | null
+  taskTitle?: string | null
+  conversationName?: string | null
+  structuredHostOwned?: boolean
+  activity?: {
+    listed?: boolean
+    childOf?: string | null
+    title?: string | null
+  } | null
+}
+
+export type FocusedConversationDetection = {
+  found: boolean
+  surface?: 'chat' | 'terminal'
+  handle?: string
+  agent?: AgentId
+  hasNativeChat: boolean
+  hasBusyTerminal?: boolean
+}
+
+export type ChatSendResult = {
+  state: 'accepted' | 'refused' | 'unknown'
+  requestId?: string
+  delivery?: string
+}
+
+export type ResolvedPatchTarget = {
+  activeRun: Run
+  targetDir: string
+  targetRunId: string
+  isExternalTarget: boolean
+  step: {
+    agent: AgentId
+    patchPath?: string
+    patchFiles?: string[]
+    changedFiles?: string[]
+    revertedAt?: number
+  }
+}

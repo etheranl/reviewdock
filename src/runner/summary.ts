@@ -1,0 +1,619 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { DEFAULT_AGENT_ORDER } from '../config'
+import type {
+  AgentId,
+  CrFixStep,
+  CrGateVerdict,
+  CrReadReportResult,
+  CrReportDocEntry,
+  SessionCloseStatus,
+  SupportedUiLocale
+} from '../protocol'
+import { localizedCloseStatus, reviewDocStrings } from '../review-i18n'
+import { evaluateGate } from './gate'
+import {
+  assertReportDirInsideRoot,
+  atomicWriteFile,
+  MAX_READER_BYTES,
+  MAX_REPORT_PARSE_BYTES,
+  readBoundedUtf8,
+  readTextPrefix,
+  resolveRegularFileInsideDir
+} from './paths'
+import { recomputeRunDedupedFindings } from './report-parse'
+import { isSingleAuthorCoordinatorFix } from './spec'
+import type { Run } from './types'
+
+const HISTORY_MAX_ENTRIES = 50
+const SUMMARY_MAX_HIGHLIGHTS_PER_REPORT = 8
+const SUMMARY_MAX_HIGHLIGHTS_PER_FIX = 6
+const SUMMARY_LINE_MAX_CHARS = 160
+
+function truncateInline(text: string, maxLen = SUMMARY_LINE_MAX_CHARS): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxLen) return clean
+  return clean.slice(0, Math.max(1, maxLen - 1)).trimEnd() + '…'
+}
+
+function extractConciseReportHighlights(markdown: string, maxItems = SUMMARY_MAX_HIGHLIGHTS_PER_REPORT): string[] {
+  const stripped = markdown.replace(/^<!--\s*reviewdock-(?:fix-)?summary[\s\S]*?-->\s*/i, '')
+  const lines = stripped.split(/\r?\n/)
+  const priority: string[] = []
+  const fallback: string[] = []
+  const seen = new Set<string>()
+  let inFence = false
+
+  const severityOrFindingRe = /\b(high|medium|low|critical|blocker|p0|p1|p2|bug|defect|regression|fix|fixed|changed|tests?|verified)\b|高危|中危|低危|严重|阻塞|缺陷|问题|修复|改动|验证|测试/i
+  const filePathRe = /(?:^|[\s(`])[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|rb|c|cc|cpp|h|hpp|cs|php|html|css|scss|json|yaml|yml|toml|sql|sh|md)(?::\d+)?/i
+
+  const pushUnique = (bucket: string[], raw: string) => {
+    const cleaned = truncateInline(
+      raw
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[-*+]\s+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/^\[[ xX]\]\s+/, '')
+    )
+    if (!cleaned || cleaned.length < 4) return
+    if (/^[-|:=\s]+$/.test(cleaned)) return
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    bucket.push(cleaned)
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence || !trimmed || /^---+$/.test(trimmed) || /^\|?[\s:-]+\|/.test(trimmed)) continue
+    const isBulletOrHeading = /^(?:#{2,4}\s+|[-*+]\s+|\d+[.)]\s+)/.test(trimmed)
+    if (isBulletOrHeading && (severityOrFindingRe.test(trimmed) || filePathRe.test(trimmed))) {
+      pushUnique(priority, trimmed)
+      if (priority.length >= maxItems) break
+    } else if (!trimmed.startsWith('#') && !trimmed.startsWith('|') && fallback.length < 3) {
+      pushUnique(fallback, trimmed)
+    }
+  }
+  return (priority.length > 0 ? priority : fallback).slice(0, maxItems)
+}
+
+function computeRunSummaryVerdict(run: Run): {
+  verdict: CrGateVerdict
+  high: number
+  medium: number
+  low: number
+  info: number
+  blocking: number
+  total: number
+} {
+  const gate = evaluateGate(run)
+  return {
+    verdict: gate.verdict,
+    high: gate.high,
+    medium: gate.medium,
+    low: gate.low,
+    info: gate.info,
+    blocking: gate.blocking,
+    total: gate.total
+  }
+}
+
+export function isPrimaryResultSession(
+  run: Run,
+  entry: { launchRef?: string; dispatchId?: string }
+): boolean {
+  if (run.coordinator?.handle && entry.launchRef && entry.launchRef.trim() === run.coordinator.handle.trim()) {
+    return true
+  }
+  if (
+    !run.coordinator &&
+    run.dispatchMode !== 'orchestrated' &&
+    !run.clientRequestId.startsWith('external-') &&
+    run.launched.length === 1 &&
+    !entry.dispatchId
+  ) {
+    return true
+  }
+  return false
+}
+
+export function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
+  let closed = 0
+  let totalOwned = 0
+  const inspect = (entry: { agent: AgentId; launchRef?: string; dispatchId?: string; sessionCloseStatus?: SessionCloseStatus }) => {
+    if (isPrimaryResultSession(run, entry)) return
+    if (!entry.launchRef && !entry.dispatchId) return
+    totalOwned++
+    if (entry.sessionCloseStatus === 'closed' || entry.sessionCloseStatus === 'alreadyClosed') closed++
+  }
+  for (const item of run.launched) inspect(item)
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    for (const step of run.fixHandoff.queue) inspect(step)
+  }
+  // Coordinator conversation is always kept open to display the final review result,
+  // so it is never counted among closable worker sessions.
+  return { closed, totalOwned }
+}
+
+function formatCloseStatusLabel(status: SessionCloseStatus | undefined, _agent: AgentId, uiLocale: SupportedUiLocale): string {
+  return localizedCloseStatus(status, uiLocale)
+}
+
+export function latestEvidenceTimestamp(run: Run): number {
+  let maxTs = 0
+  for (const item of run.launched) {
+    if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') {
+      maxTs = Math.max(maxTs, item.reportMtimeMs || 0, item.completedAt || 0)
+    }
+  }
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    for (const step of run.fixHandoff.queue) {
+      if (step.phase === 'fixed' || step.phase === 'skipped' || step.phase === 'halted' || step.phase === 'failed' || step.phase === 'stopped') {
+        maxTs = Math.max(maxTs, step.completedAt || 0)
+      }
+    }
+  } else if (run.fixHandoff?.completedAt) {
+    maxTs = Math.max(maxTs, run.fixHandoff.completedAt)
+  }
+  return maxTs
+}
+
+export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 'en'): string {
+  const str = reviewDocStrings(uiLocale)
+  const stats = computeRunSummaryVerdict(run)
+  const sessions = countClosedSessions(run)
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const modeLabel = run.fixedBy
+    ? str.modes.crossReview
+    : run.allowDirectFixAndReReview
+      ? isSingleAuthorCoordinatorFix(run)
+        ? str.modes.singleAuthorFix
+        : (originLineup.length > 1
+          ? str.modes.multiFix
+          : str.modes.singleDirectFix)
+      : str.modes.readOnly
+
+  const headerJson = JSON.stringify({
+    runId: run.runId,
+    round: run.round,
+    maxRounds: run.maxRounds,
+    verdict: stats.verdict,
+    high: stats.high,
+    medium: stats.medium,
+    low: stats.low,
+    info: stats.info,
+    sessionsClosed: sessions.closed
+  })
+
+  const lines: string[] = [
+    `<!-- reviewdock-run-summary ${headerJson} -->`,
+    str.summaryTitle(run.project, run.round, run.maxRounds),
+    '',
+    str.overviewHeading,
+    '',
+    `| ${str.fieldHeader} | ${str.valueHeader} |`,
+    '| --- | --- |',
+    `| ${str.verdictField} | **${stats.verdict}** (${stats.high}H / ${stats.medium}M / ${stats.low}L / ${stats.info}I) |`,
+    `| ${str.branchWorkspaceField} | \`${run.branch || '(detached)'}\` · \`${run.workspacePath}\` |`,
+    `| ${str.modeField} | ${modeLabel} |`,
+    `| ${str.roundRunIdField} | ${run.round} / ${run.maxRounds} · \`${run.runId}\` |`,
+    `| ${str.lineupField} | expected: \`${run.expected.join(', ')}\` · actual: \`${run.actual.join(', ') || '-'}\`${run.failed.length ? ` · failed: \`${run.failed.join(', ')}\`` : ''} |`,
+    `| ${str.sessionCleanupField} | ${sessions.totalOwned > 0 ? `${sessions.closed} / ${sessions.totalOwned}` : str.noneNeeded} |`
+  ]
+  if (run.coordinator) {
+    const defaultSurface = run.coordinator.strategy === 'focused-chat' ? 'chat' : 'terminal'
+    const coordLabel = run.coordinator.reusedExisting
+      ? str.reusedCoordinator(run.coordinator.agent || defaultSurface, defaultSurface)
+      : str.singleCoordinator(run.coordinator.agent || 'agent')
+    lines.push(`| ${str.orchestrationField} | ${coordLabel}${run.coordinator.orchestrationRunId ? ` · \`${run.coordinator.orchestrationRunId}\`` : ''} |`)
+  }
+  if (run.resolvedScopeSummary) {
+    lines.push(`| ${str.reviewScopeField} | \`${truncateInline(run.resolvedScopeSummary, 160)}\` |`)
+  }
+  if (run.focus) {
+    lines.push(`| ${str.focusField} | ${truncateInline(run.focus, 200)} |`)
+  }
+  if (run.stopRequestedAt) {
+    lines.push(`| ${str.stoppedField} | ${new Date(run.stopRequestedAt).toISOString()} |`)
+  }
+  if (run.convergenceHalted) {
+    const ch = run.convergenceHalted
+    const filesNote = ch.files && ch.files.length > 0 ? ` · ${ch.files.slice(0, 3).map(f => `\`${f}\``).join(', ')}` : ''
+    const haltText = str.convergenceHaltText(
+      ch.reason === 'oscillation',
+      ch.previousRound,
+      ch.previousBlocking,
+      run.round,
+      ch.currentBlocking,
+      filesNote
+    )
+    lines.push(`| ${str.convergenceHaltField} | **${haltText}** |`)
+  }
+
+  lines.push(
+    '',
+    str.reviewerResultsHeading,
+    '',
+    str.reviewerTableHeader,
+    '| --- | --- | --- | --- | --- | --- |'
+  )
+  for (const item of run.launched) {
+    const modelStr = [item.effective.model || item.requested.model || 'default', item.effective.effort || item.requested.effort].filter(Boolean).join(' · ')
+    const f = item.findings
+    const verdictStr = item.stage === 'reportReady' ? (f?.verdict?.toUpperCase() || 'REPORT') : item.status.toUpperCase()
+    const countsStr = f?.parsed ? `${f.high} / ${f.medium} / ${f.low} / ${f.info}` : '-'
+    const closeStr = formatCloseStatusLabel(item.sessionCloseStatus, item.agent, uiLocale)
+    const relReport = path.basename(item.reportPath)
+    lines.push(`| \`${item.agent}\` | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
+  }
+
+  const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
+    ? run.dedupedFindings
+    : recomputeRunDedupedFindings(run)
+  if (deduped.length > 0) {
+    lines.push(
+      '',
+      str.dedupedFindingsHeading,
+      '',
+      str.dedupedTableHeader,
+      '| --- | --- | --- | --- |'
+    )
+    for (const f of deduped.slice(0, 30)) {
+      const sev = f.severity.toUpperCase()
+      const loc = f.file ? `\`${f.file}${f.line ? ':' + f.line : ''}\`` : '-'
+      const title = truncateInline(f.title, 140).replace(/\|/g, '\\|')
+      lines.push(`| **${sev}** | ${loc} | ${title} | ${f.sources.map(s => `\`${s}\``).join(', ')} |`)
+    }
+  } else {
+    lines.push('', str.keyDigestHeading, '')
+    for (const item of run.launched) {
+      const raw = item.stage === 'reportReady' ? readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) : ''
+      const highlights = raw ? extractConciseReportHighlights(raw, SUMMARY_MAX_HIGHLIGHTS_PER_REPORT) : []
+      lines.push(`### ${item.agent}`)
+      if (highlights.length > 0) {
+        for (const h of highlights) lines.push(`- ${h}`)
+      } else if (item.error) {
+        lines.push(`- ${str.noteLabel}: ${truncateInline(item.error, 200)}`)
+      } else if (item.stage === 'reportReady') {
+        lines.push(str.noBlockingIssues)
+      } else {
+        lines.push(str.reportNotAvailable)
+      }
+      lines.push('')
+    }
+  }
+
+  if (run.fixHandoff) {
+    const steps: CrFixStep[] = Array.isArray(run.fixHandoff.queue) && run.fixHandoff.queue.length > 0
+      ? run.fixHandoff.queue
+      : [{
+          agent: run.fixHandoff.fixer,
+          phase: run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'reReviewTriggered' || run.fixHandoff.phase === 'completed'
+            ? 'fixed'
+            : run.fixHandoff.phase === 'skipped'
+              ? 'skipped'
+              : run.fixHandoff.phase === 'halted'
+                ? 'halted'
+                : run.fixHandoff.phase === 'failed'
+                  ? 'failed'
+                  : run.fixHandoff.phase === 'stopped'
+                    ? 'stopped'
+                    : 'fixing',
+          reportPath: run.fixHandoff.reportPath,
+          filesChanged: run.fixHandoff.filesChanged,
+          testsPassed: run.fixHandoff.testsPassed,
+          reason: run.fixHandoff.reason,
+          error: run.fixHandoff.error
+        }]
+    lines.push('', str.selfFixHeading, '')
+    for (const step of steps) {
+      const relFix = path.basename(step.reportPath)
+      const relPatch = step.patchPath ? path.basename(step.patchPath) : ''
+      const metaParts = [
+        `status=${step.revertedAt ? 'reverted' : step.phase}`,
+        step.filesChanged !== undefined ? `files=${step.filesChanged}` : '',
+        step.testsPassed !== undefined ? `tests=${step.testsPassed ? 'pass' : 'fail'}` : '',
+        `${str.sessionLabel}=${formatCloseStatusLabel(step.sessionCloseStatus, step.agent, uiLocale)}`
+      ].filter(Boolean).join(' · ')
+      const patchLink = relPatch ? ` · [\`${relPatch}\`](./${relPatch})` : ''
+      lines.push(`### ${step.agent} (${metaParts}) · [\`${relFix}\`](./${relFix})${patchLink}`)
+      const rawFix = readTextPrefix(step.reportPath, MAX_REPORT_PARSE_BYTES)
+      const fixHighlights = rawFix ? extractConciseReportHighlights(rawFix, SUMMARY_MAX_HIGHLIGHTS_PER_FIX) : []
+      if (fixHighlights.length > 0) {
+        for (const h of fixHighlights) lines.push(`- ${h}`)
+      } else if (step.reason) {
+        lines.push(`- ${truncateInline(step.reason, 200)}`)
+      } else if (step.error) {
+        lines.push(`- ${truncateInline(step.error, 200)}`)
+      } else {
+        lines.push(str.noFixSummaryYet)
+      }
+      lines.push('')
+    }
+    if (run.fixHandoff.nextRunId) {
+      lines.push(str.nextCrossReviewLabel(run.fixHandoff.nextRunId), '')
+    }
+  }
+
+  lines.push(str.artifactsHeading, '')
+  if (!run.clientRequestId.startsWith('external-')) {
+    lines.push(`- ${str.runMetadataLabel}: [\`run-meta.json\`](./run-meta.json)`)
+  }
+  lines.push(`- ${str.projectHistoryLabel}: [\`HISTORY.md\`](../HISTORY.md)`)
+  lines.push('')
+  return lines.join('\n')
+}
+
+function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): string {
+  const str = reviewDocStrings(uiLocale)
+  const stats = computeRunSummaryVerdict(run)
+  const sessions = countClosedSessions(run)
+  const iso = new Date(run.completedAt || run.startedAt || Date.now()).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const startMarker = `<!-- reviewdock-run:${run.runId} -->`
+  const endMarker = `<!-- /reviewdock-run:${run.runId} -->`
+
+  const topHighlights: string[] = []
+  const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
+    ? run.dedupedFindings
+    : recomputeRunDedupedFindings(run)
+  if (deduped.length > 0) {
+    for (const f of deduped.slice(0, 4)) {
+      const loc = f.file ? ` \`${f.file}${f.line ? ':' + f.line : ''}\`` : ''
+      topHighlights.push(`**[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 130)} (${f.sources.join('+')})`)
+    }
+  } else {
+    for (const item of run.launched) {
+      if (topHighlights.length >= 4) break
+      if (item.stage !== 'reportReady') continue
+      const hs = extractConciseReportHighlights(readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES), 2)
+      for (const h of hs) {
+        topHighlights.push(`\`${item.agent}\`: ${h}`)
+        if (topHighlights.length >= 4) break
+      }
+    }
+  }
+
+  const lines: string[] = [
+    startMarker,
+    `## ${iso} · ${str.historyRoundLabel(run.round, run.maxRounds)} · ${stats.verdict} (${stats.high}H / ${stats.medium}M / ${stats.low}L)`,
+    `- **${str.historyBranchLabel}**: \`${run.branch || '(detached)'}\` · **${str.historyReviewersLabel}**: \`${run.expected.join(', ')}\` · **${str.historyClosedLabel}**: ${sessions.closed}/${sessions.totalOwned} · [${str.historySummaryLinkLabel}](./${run.runId}/review-summary.md)`
+  ]
+  if (run.coordinator) {
+    const defaultSurface = run.coordinator.strategy === 'focused-chat' ? 'chat' : 'terminal'
+    const coordLabel = run.coordinator.reusedExisting
+      ? str.reusedCoordinator(run.coordinator.agent || defaultSurface, defaultSurface)
+      : str.singleCoordinator(run.coordinator.agent || 'agent')
+    lines.push(`- **${str.historyOrchestrationLabel}**: ${coordLabel}${run.coordinator.orchestrationRunId ? ` · \`${run.coordinator.orchestrationRunId}\`` : ''}`)
+  }
+  if (run.resolvedScopeSummary) {
+    lines.push(`- **${str.historyScopeLabel}**: \`${truncateInline(run.resolvedScopeSummary, 140)}\``)
+  }
+  if (run.focus) {
+    lines.push(`- **${str.historyFocusLabel}**: ${truncateInline(run.focus, 140)}`)
+  }
+  for (const h of topHighlights) {
+    lines.push(`- ${h}`)
+  }
+  if (run.fixHandoff?.queue?.length) {
+    const fixSummary = run.fixHandoff.queue
+      .map(s => `${s.agent}:${s.phase}${s.filesChanged !== undefined ? `(${s.filesChanged}f)` : ''}`)
+      .join(', ')
+    lines.push(`- **${str.historySelfFixLabel}**: ${fixSummary}${run.fixHandoff.nextRunId ? ` → \`${run.fixHandoff.nextRunId}\`` : ''}`)
+  }
+  lines.push(endMarker)
+  return lines.join('\n')
+}
+
+function upsertProjectHistoryMarkdown(bucketDir: string, run: Run, uiLocale: SupportedUiLocale): string {
+  const historyPath = path.join(bucketDir, 'HISTORY.md')
+  const header = reviewDocStrings(uiLocale).historyHeader(run.project)
+
+  const newEntry = buildHistoryEntryMarkdown(run, uiLocale)
+  const existingBlocks: Array<{ runId: string; text: string }> = []
+  try {
+    const info = fs.lstatSync(historyPath, { throwIfNoEntry: false })
+    if (info?.isFile()) {
+      const existing = fs.readFileSync(historyPath, 'utf8')
+      const re = /<!-- reviewdock-run:([^\s>]+) -->[\s\S]*?<!-- \/reviewdock-run:\1 -->/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(existing)) !== null) {
+        if (m[1] !== run.runId) existingBlocks.push({ runId: m[1], text: m[0] })
+      }
+    }
+  } catch {
+    // Recreate cleanly if unreadable
+  }
+
+  const combined = [newEntry, ...existingBlocks.map(b => b.text)].slice(0, HISTORY_MAX_ENTRIES)
+  atomicWriteFile(historyPath, header + combined.join('\n\n') + '\n')
+  return historyPath
+}
+
+export function writeRunSummaryArtifacts(run: Run, uiLocale: SupportedUiLocale = 'en'): {
+  summaryDocPath: string
+  historyDocPath: string
+  updatedAt: number
+} {
+  const reportDir = assertReportDirInsideRoot(run.reportDir)
+  const bucketDir = path.dirname(reportDir)
+  assertReportDirInsideRoot(bucketDir)
+  const markdown = buildRunSummaryMarkdown(run, uiLocale)
+  const summaryDocPath = path.join(reportDir, 'review-summary.md')
+  atomicWriteFile(summaryDocPath, markdown)
+  const latestSummaryPath = path.join(bucketDir, 'LATEST-SUMMARY.md')
+  atomicWriteFile(latestSummaryPath, markdown)
+  const historyDocPath = upsertProjectHistoryMarkdown(bucketDir, run, uiLocale)
+  return { summaryDocPath, historyDocPath, updatedAt: Date.now() }
+}
+
+export function readRunReportDocument(
+  run: Run,
+  options: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; agent?: AgentId; targetRunId?: string; targetReportDir?: string }
+): CrReadReportResult {
+  let reportDir: string
+  let bucketDir: string
+  try {
+    reportDir = assertReportDirInsideRoot(run.reportDir)
+    bucketDir = assertReportDirInsideRoot(path.dirname(reportDir))
+  } catch (err) {
+    return { ok: false, error: String((err as Error)?.message || err) }
+  }
+
+  // Support reading a historical round's fix summary when clicking a cross-round fixHistory entry (M8).
+  if (options.kind === 'fix' && (options.targetRunId || options.targetReportDir)) {
+    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+      return { ok: false, error: 'Invalid fixer agent' }
+    }
+    const matchedHistory = Array.isArray(run.fixHistory)
+      ? run.fixHistory.find(
+          h =>
+            h.agent === options.agent &&
+            ((options.targetRunId && h.runId === options.targetRunId) ||
+              (options.targetReportDir && h.reportDir === options.targetReportDir))
+        )
+      : undefined
+    const candidateDir = matchedHistory?.reportDir || options.targetReportDir || (options.targetRunId ? path.join(bucketDir, path.basename(options.targetRunId)) : undefined)
+    if (candidateDir) {
+      try {
+        const safeTargetDir = assertReportDirInsideRoot(candidateDir)
+        if (path.dirname(safeTargetDir) !== bucketDir) {
+          return { ok: false, error: 'Target report directory does not belong to this project bucket' }
+        }
+        const fixInfo = resolveRegularFileInsideDir(safeTargetDir, matchedHistory?.reportPath || path.join(safeTargetDir, `fix-summary-${options.agent}.md`))
+        if (!fixInfo) return { ok: false, error: 'Fix summary file is not ready yet' }
+        const { content, truncated } = readBoundedUtf8(fixInfo.path, MAX_READER_BYTES)
+        const docId = `fix:${options.agent}:r${matchedHistory?.round || 1}`
+        return {
+          ok: true,
+          activeId: docId,
+          fileName: path.basename(fixInfo.path),
+          content,
+          truncated,
+          docs: [{ id: docId, kind: 'fix', agent: options.agent, fileName: path.basename(fixInfo.path), mtimeMs: fixInfo.mtimeMs, size: fixInfo.size }]
+        }
+      } catch (err) {
+        return { ok: false, error: String((err as Error)?.message || err) }
+      }
+    }
+  }
+
+  type ResolvedDoc = CrReportDocEntry & { fullPath: string }
+  const docs: ResolvedDoc[] = []
+  const seenIds = new Set<string>()
+  const pushDoc = (doc: ResolvedDoc) => {
+    if (seenIds.has(doc.id)) return
+    seenIds.add(doc.id)
+    docs.push(doc)
+  }
+
+  const summaryInfo = resolveRegularFileInsideDir(reportDir, run.summaryDocPath || path.join(reportDir, 'review-summary.md'))
+  if (summaryInfo) {
+    pushDoc({
+      id: 'summary',
+      kind: 'summary',
+      fileName: path.basename(summaryInfo.path),
+      mtimeMs: summaryInfo.mtimeMs,
+      size: summaryInfo.size,
+      fullPath: summaryInfo.path
+    })
+  }
+
+  for (const item of run.launched) {
+    const info = resolveRegularFileInsideDir(reportDir, item.reportPath || path.join(reportDir, `${item.agent}-review.md`))
+    if (info) {
+      pushDoc({
+        id: `agent:${item.agent}`,
+        kind: 'agent',
+        agent: item.agent,
+        fileName: path.basename(info.path),
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        fullPath: info.path
+      })
+    }
+  }
+
+  const fixAgents = new Set<AgentId>()
+  if (run.coordinator?.agent) {
+    fixAgents.add(run.coordinator.agent)
+  }
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    for (const step of run.fixHandoff.queue) fixAgents.add(step.agent)
+  } else if (run.fixHandoff?.fixer) {
+    fixAgents.add(run.fixHandoff.fixer)
+  }
+  for (const item of run.launched) fixAgents.add(item.agent)
+  for (const agent of fixAgents) {
+    const step = run.fixHandoff?.queue?.find(s => s.agent === agent)
+    const fallbackPath = run.fixHandoff?.fixer === agent ? run.fixHandoff.reportPath : path.join(reportDir, `fix-summary-${agent}.md`)
+    const info = resolveRegularFileInsideDir(reportDir, step?.reportPath || fallbackPath)
+    if (info) {
+      pushDoc({
+        id: `fix:${agent}`,
+        kind: 'fix',
+        agent,
+        fileName: path.basename(info.path),
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        fullPath: info.path
+      })
+    }
+  }
+
+  const historyInfo = resolveRegularFileInsideDir(bucketDir, run.historyDocPath || path.join(bucketDir, 'HISTORY.md'))
+  if (historyInfo) {
+    pushDoc({
+      id: 'history',
+      kind: 'history',
+      fileName: path.basename(historyInfo.path),
+      mtimeMs: historyInfo.mtimeMs,
+      size: historyInfo.size,
+      fullPath: historyInfo.path
+    })
+  }
+
+  let selected: ResolvedDoc | undefined
+  if (options.kind === 'agent') {
+    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+      return { ok: false, error: 'Invalid reviewer agent' }
+    }
+    selected = docs.find(d => d.id === `agent:${options.agent}`)
+    if (!selected) return { ok: false, error: 'Report file is not ready yet' }
+  } else if (options.kind === 'fix') {
+    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+      return { ok: false, error: 'Invalid fixer agent' }
+    }
+    selected = docs.find(d => d.id === `fix:${options.agent}`)
+    if (!selected) return { ok: false, error: 'Fix summary file is not ready yet' }
+  } else if (options.kind === 'history') {
+    selected = docs.find(d => d.id === 'history')
+    if (!selected) return { ok: false, error: 'History document is not available yet' }
+  } else if (options.kind === 'summary') {
+    selected = docs.find(d => d.kind === 'summary') || docs.find(d => d.kind === 'agent') || docs[0]
+  } else {
+    // kind === 'report': open the first reviewer detailed report directly (with tabs for all other reports & summary)
+    selected = docs.find(d => d.kind === 'agent') || docs.find(d => d.kind === 'summary') || docs[0]
+  }
+
+  if (!selected) {
+    return { ok: false, error: 'No review report file is ready yet' }
+  }
+
+  try {
+    const { content, truncated } = readBoundedUtf8(selected.fullPath, MAX_READER_BYTES)
+    return {
+      ok: true,
+      activeId: selected.id,
+      fileName: selected.fileName,
+      content,
+      truncated,
+      docs: docs.map(({ fullPath: _ignore, ...entry }) => entry)
+    }
+  } catch (err) {
+    return { ok: false, error: String((err as Error)?.message || err) }
+  }
+}

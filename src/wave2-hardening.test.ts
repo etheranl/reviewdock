@@ -24,6 +24,7 @@ import {
   parseReviewReportSummary,
   probeRunLiveStates,
   pruneOldRunsInBucket,
+  reconcileRunStatus,
   resolveGitScope,
   resolveGitScopeAsync,
   resolveOrcaCliBin,
@@ -119,7 +120,7 @@ test('L1: latestWorkspaceRun bounds bucket scan and pruneOldRunsInBucket safely 
     // Mark runs 0..4 settled (with report), keep run 1 active (no report) to verify protection!
     if (i !== 1) {
       fs.writeFileSync(r.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
-      getRunStatus(r.clientRequestId)
+      reconcileRunStatus(r.clientRequestId)
     }
     runs.push(r)
   }
@@ -289,7 +290,7 @@ test('L3: incomplete streaming report is held back until complete or quiet windo
 
   // Partial streaming report (no summary header, unclosed reviewdock-findings block, fresh mtime) -> NOT reportReady yet
   fs.writeFileSync(run.launched[0].reportPath, '# Review in progress\n```reviewdock-findings\n[{"severity":"high"')
-  const streaming = getRunStatus(run.clientRequestId)!
+  const streaming = reconcileRunStatus(run.clientRequestId)!
   assert.equal(streaming.launched[0].stage, 'promptDelivered', 'fresh partial streaming report must not promote to reportReady')
   assert.equal(streaming.reportsComplete, false)
 
@@ -304,7 +305,7 @@ test('L3: incomplete streaming report is held back until complete or quiet windo
     run.launched[0].reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"a.ts","line":1,"title":"Bug"}]\n```\n'
   )
-  const ready = getRunStatus(run.clientRequestId)!
+  const ready = reconcileRunStatus(run.clientRequestId)!
   assert.equal(ready.launched[0].stage, 'reportReady')
   assert.equal(ready.reportsComplete, true)
 
@@ -339,7 +340,7 @@ test('L3: incomplete streaming report is held back until complete or quiet windo
   fs.writeFileSync(path.join(orchRun.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_grace_devin', mode: 'structured' } }))
   fs.writeFileSync(orchRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   fs.writeFileSync(orchRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
-  const settledOrch = getRunStatus(orchRun.clientRequestId)!
+  const settledOrch = reconcileRunStatus(orchRun.clientRequestId)!
   // Simulate codex re-opening and actively streaming its report file right as grace expires
   const nowMs = Date.now()
   fs.writeFileSync(settledOrch.launched[0].reportPath, '# Updating report\n```reviewdock-findings\n[{"severity":"low"')
@@ -485,13 +486,13 @@ test('L7: default devinLaunchHook is false and effectiveVerified tracks receipt/
     run.launched[0].reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0,"model":"gpt-5.4-verified"} -->\nClean\n'
   )
-  const after = getRunStatus(run.clientRequestId)!
+  const after = reconcileRunStatus(run.clientRequestId)!
   assert.equal(after.launched[0].effectiveVerified, true)
   assert.equal(after.launched[0].effective.model, 'gpt-5.4-verified')
 }))
 
 // ── L8: PID recycling & process instance UUID verification ──
-test('L8: isOwnerInstanceAlive detects same-PID recycled instanceId and getRunStatus settles stuck dispatch', async () => isolated(async (dir) => {
+test('L8: isOwnerInstanceAlive detects same-PID recycled instanceId and reconcileRunStatus settles stuck dispatch', async () => isolated(async (dir) => {
   assert.equal(isOwnerInstanceAlive({ pid: process.pid, instanceId: PROCESS_INSTANCE_ID, ownerStartedAt: PROCESS_STARTED_AT }), true)
   assert.equal(isOwnerInstanceAlive({ pid: process.pid, instanceId: 'recycled-old-instance-uuid' }), false)
   assert.equal(isOwnerInstanceAlive({ pid: process.pid, ownerStartedAt: PROCESS_STARTED_AT - 60_000 }), false)
@@ -524,7 +525,7 @@ test('L8: isOwnerInstanceAlive detects same-PID recycled instanceId and getRunSt
   fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2))
 
   assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), false, 'recycled PID must not keep Devin hook active')
-  const recovered = getRunStatus(run.clientRequestId)!
+  const recovered = reconcileRunStatus(run.clientRequestId)!
   assert.equal(recovered.dispatchSettled, true)
   assert.equal(recovered.launched[0].status, 'cancelled')
 }))
@@ -552,7 +553,7 @@ test('L9: managed run exceeding max-age or idle-stall threshold degrades to stal
   assert.equal(isRunActive(run), true)
 
   process.env.CR_MODEL_SWITCHER_RUN_MAX_AGE_MS = '1000'
-  const stalled = getRunStatus(run.clientRequestId)!
+  const stalled = reconcileRunStatus(run.clientRequestId)!
   assert.ok(typeof stalled.stalledAt === 'number' && stalled.stalledAt > 0)
   assert.ok(stalled.stalledReason)
   assert.equal(isRunActive(stalled), false, 'stalled run must stop active watcher polling')
@@ -561,7 +562,7 @@ test('L9: managed run exceeding max-age or idle-stall threshold degrades to stal
 
   // Self-heal if report eventually arrives
   fs.writeFileSync(stalled.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nDone\n')
-  const healed = getRunStatus(run.clientRequestId)!
+  const healed = reconcileRunStatus(run.clientRequestId)!
   assert.equal(healed.stalledAt, undefined)
   assert.equal(evaluateGate(healed).verdict, 'PASS')
 }))
@@ -827,7 +828,7 @@ test('L14 & I6: all 11 locales localize persistent summaries/stop prompts accura
 
   // L14: Verify all 11 locales produce distinct localized summary docs, HISTORY.md, and stop prompts
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
-  const readyRun = getRunStatus(run.clientRequestId)!
+  const readyRun = reconcileRunStatus(run.clientRequestId)!
   readyRun.launched[0].sessionCloseStatus = 'closed'
 
   const allLocales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']

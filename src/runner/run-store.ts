@@ -1,0 +1,931 @@
+import { randomUUID } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { DEFAULT_AGENT_ORDER } from '../config'
+import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
+import type {
+  AgentId,
+  CrFixHandoffState,
+  CrFixHistoryEntry,
+  CrFixStep,
+  CrReviewLaunchResult
+} from '../protocol'
+import { readCoordinatorState, resolveCoordinatorFixSummaryPath } from './coordinator-state'
+import { isRunActive, summarize } from './gate'
+import {
+  assertReportDirInsideRoot,
+  digest,
+  inspectRunDirSortTimestamp,
+  listCandidateBucketDirs,
+  parseRunIdTimestamp,
+  readExternalRunSidecar,
+  readJson,
+  readStopRequested,
+  readTextPrefix,
+  requestKey,
+  resolveDispatchMaxAgeMs,
+  resolveMaxBucketScanDirs,
+  resolveMaxRunsPerProject,
+  rootDir,
+  runActivityTimestamp,
+  runStartTimestamp,
+  safeDir,
+  segment,
+  selectRecentBucketEntries,
+  STATUS_LOCK_TTL_MS,
+  workspaceKey
+} from './paths'
+import {
+  parseOrchestrationDispatchOut,
+  parseSpecMetadata,
+  readReportFindings,
+  recomputeRunDedupedFindings
+} from './report-parse'
+import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
+
+export class RunRevisionConflictError extends Error {
+  readonly expectedRevision: number
+  readonly actualRevision: number
+  constructor(expectedRevision: number, actualRevision: number) {
+    super(`RUN_REVISION_CONFLICT: expected revision ${expectedRevision}, found ${actualRevision}`)
+    this.name = 'RunRevisionConflictError'
+    this.expectedRevision = expectedRevision
+    this.actualRevision = actualRevision
+  }
+}
+
+export function saveRun(run: Run, expectedRevision?: number): void {
+  if (fs.realpathSync(run.reportDir) !== run.reportDir) throw Error('Report directory identity changed')
+  summarize(run)
+  const meta = path.join(run.reportDir, 'run-meta.json')
+  const expected = expectedRevision ?? run.revision
+  const existingStat = fs.lstatSync(meta, { throwIfNoEntry: false })
+  if (existingStat?.isFile()) {
+    const disk = readJson(meta) as { revision?: unknown }
+    if (typeof disk?.revision === 'number' && Number.isSafeInteger(disk.revision) && disk.revision !== expected) {
+      throw new RunRevisionConflictError(expected, disk.revision)
+    }
+  }
+  run.revision = expected + 1
+  const tmp = meta + '.' + randomUUID()
+  fs.writeFileSync(tmp, JSON.stringify(run, null, 2), { flag: 'wx', mode: 0o600 })
+  fs.renameSync(tmp, meta)
+}
+
+export function mutateRunMeta(
+  reportDir: string,
+  mutator: (disk: Run) => Run | boolean | void
+): Run {
+  const dir = assertReportDirInsideRoot(reportDir)
+  const lock = tryAcquireExclusiveLock(path.join(dir, '.status.lock'), STATUS_LOCK_TTL_MS)
+  if (!lock) {
+    throw Error('Could not acquire run status lock for metadata mutation')
+  }
+  try {
+    const metaPath = path.join(dir, 'run-meta.json')
+    const disk = readJson(metaPath) as Run
+    const baseRevision = disk.revision
+    const result = mutator(disk)
+    if (result === false) {
+      summarize(disk)
+      return disk
+    }
+    const next = result && typeof result === 'object' ? result : disk
+    saveRun(next, baseRevision)
+    return next
+  } finally {
+    lock.release()
+  }
+}
+
+/**
+ * Pure read-only snapshot reader for a managed run.
+ * Never acquires `.status.lock`, never writes `run-meta.json`, never invokes git or mutates disk state.
+ * Call `reconcileRunStatus(clientRequestId)` explicitly to advance state from disk artifacts.
+ */
+export function getRunStatus(clientRequestId: string): Run | null {
+  const key = requestKey(clientRequestId)
+  let index: { clientRequestId?: unknown; projectKey?: unknown; runId?: unknown }
+  try {
+    index = readJson(path.join(safeDir(rootDir(false), '.requests', false), key)) as {
+      clientRequestId?: unknown
+      projectKey?: unknown
+      runId?: unknown
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+  if (typeof index?.projectKey !== 'string' || typeof index?.runId !== 'string') {
+    throw Error('Run record verification failed')
+  }
+  const dir = safeDir(safeDir(rootDir(false), index.projectKey, false), index.runId, false)
+  const run = readJson(path.join(dir, 'run-meta.json')) as Run
+  if (run.clientRequestId !== index.clientRequestId || run.reportDir !== dir || run.runId !== index.runId) {
+    throw Error('Run record verification failed')
+  }
+  return summarize(run)
+}
+
+export function reuseRunRequest(clientRequestId: string, previous: Run): Run {
+  const index = safeDir(rootDir(false), '.requests', false)
+  try { fs.linkSync(path.join(index, requestKey(previous.clientRequestId)), path.join(index, requestKey(clientRequestId))) }
+  catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
+  const registered = getRunStatus(clientRequestId)
+  if (!registered) throw Error('Registered request not found')
+  return registered
+}
+
+export function fixStepsToHistoryEntries(
+  run: Pick<Run, 'runId' | 'clientRequestId' | 'round' | 'reportDir' | 'fixHandoff'>
+): CrFixHistoryEntry[] {
+  const fx = run.fixHandoff
+  if (!fx) return []
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const steps: CrFixStep[] = Array.isArray(fx.queue) && fx.queue.length > 0
+    ? fx.queue
+    : [{
+        agent: fx.fixer,
+        phase: fx.phase === 'fixApplied' || fx.phase === 'reReviewTriggered' || fx.phase === 'completed'
+          ? 'fixed'
+          : fx.phase === 'skipped'
+            ? 'skipped'
+            : fx.phase === 'halted'
+              ? 'halted'
+              : fx.phase === 'failed'
+                ? 'failed'
+                : fx.phase === 'stopped'
+                  ? 'stopped'
+                  : 'fixing',
+        reportPath: fx.reportPath,
+        startedAt: fx.startedAt,
+        completedAt: fx.completedAt,
+        filesChanged: fx.filesChanged,
+        testsPassed: fx.testsPassed,
+        reason: fx.reason,
+        error: fx.error
+      }]
+  return steps.map(step => ({
+    round,
+    agent: step.agent,
+    runId: run.runId,
+    ...(run.clientRequestId ? { clientRequestId: run.clientRequestId } : {}),
+    reportDir: run.reportDir,
+    phase: step.phase,
+    reportPath: step.reportPath,
+    ...(step.patchPath ? { patchPath: step.patchPath } : {}),
+    ...(step.patchLines !== undefined ? { patchLines: step.patchLines } : {}),
+    ...(Array.isArray(step.patchFiles) ? { patchFiles: [...step.patchFiles] } : {}),
+    ...(Array.isArray(step.changedFiles) ? { declaredFiles: [...step.changedFiles] } : {}),
+    ...(step.filesChanged !== undefined ? { filesChanged: step.filesChanged } : {}),
+    ...(step.testsPassed !== undefined ? { testsPassed: step.testsPassed } : {}),
+    ...(step.reason ? { reason: step.reason } : {}),
+    ...(step.completedAt !== undefined ? { completedAt: step.completedAt } : {}),
+    ...(step.revertedAt !== undefined ? { revertedAt: step.revertedAt } : {})
+  }))
+}
+
+export function readHistoricalRunFixInfo(
+  dir: string
+): Pick<Run, 'runId' | 'clientRequestId' | 'round' | 'reportDir' | 'previousRunId' | 'fixHandoff' | 'fixHistory'> | null {
+  try {
+    const resolvedDir = assertReportDirInsideRoot(dir)
+    const metaPath = path.join(resolvedDir, 'run-meta.json')
+    const metaStat = fs.lstatSync(metaPath, { throwIfNoEntry: false })
+    if (metaStat?.isFile() && metaStat.size > 0) {
+      const meta = readJson(metaPath) as Run
+      if (meta && typeof meta.runId === 'string') return meta
+    }
+    const coordState = readCoordinatorState(resolvedDir)
+    const sidecar = readExternalRunSidecar(resolvedDir)
+    if (sidecar?.fixHandoff) {
+      const runId = path.basename(resolvedDir)
+      const roundMatch = runId.match(/(?:^|[-_])r(\d+)(?:$|[-_])/i)
+      const round = coordState?.round ?? (roundMatch ? Math.max(1, Number(roundMatch[1])) : 1)
+      return {
+        runId,
+        clientRequestId: 'external-' + digest(resolvedDir).slice(0, 24),
+        round,
+        reportDir: resolvedDir,
+        ...(coordState?.previousRunId ? { previousRunId: coordState.previousRunId } : {}),
+        fixHandoff: sidecar.fixHandoff
+      }
+    }
+    if (coordState?.previousRunId) {
+      const runId = path.basename(resolvedDir)
+      return {
+        runId,
+        clientRequestId: 'external-' + digest(resolvedDir).slice(0, 24),
+        round: coordState.round,
+        reportDir: resolvedDir,
+        previousRunId: coordState.previousRunId
+      }
+    }
+  } catch {
+    // Ignore unreadable ancestor directories
+  }
+  return null
+}
+
+export function collectCycleFixHistory(run: Run, extraAncestors: Array<Run | null | undefined> = []): CrFixHistoryEntry[] {
+  const byKey = new Map<string, CrFixHistoryEntry>()
+  const upsert = (entry: CrFixHistoryEntry) => {
+    const key = `${entry.runId}::${entry.agent}`
+    byKey.set(key, entry)
+  }
+
+  // Seed with any previously persisted history entries (will be refreshed from disk below when available)
+  if (Array.isArray(run.fixHistory)) {
+    for (const entry of run.fixHistory) {
+      if (entry && entry.runId && entry.agent && entry.reportDir) {
+        upsert(entry)
+      }
+    }
+  }
+
+  let bucketDir = ''
+  try {
+    bucketDir = path.dirname(assertReportDirInsideRoot(run.reportDir))
+  } catch {
+    bucketDir = ''
+  }
+
+  // Walk ancestor chain via previousRunId + extraAncestors (e.g. pointerRun)
+  const visited = new Set<string>([run.runId])
+  const queue: Array<Pick<Run, 'runId' | 'clientRequestId' | 'round' | 'reportDir' | 'previousRunId' | 'fixHandoff' | 'fixHistory'>> = []
+  for (const anc of extraAncestors) {
+    if (anc && anc.runId && !visited.has(anc.runId)) {
+      visited.add(anc.runId)
+      queue.push(anc)
+    }
+  }
+  const enqueueRunId = (prevId?: string) => {
+    if (!prevId || !bucketDir || visited.has(prevId)) return
+    const safeName = path.basename(prevId)
+    if (!safeName || safeName === '.' || safeName === '..' || safeName !== prevId) return
+    visited.add(prevId)
+    const loaded = readHistoricalRunFixInfo(path.join(bucketDir, safeName))
+    if (loaded) queue.push(loaded)
+  }
+  enqueueRunId(run.previousRunId)
+
+  let hops = 0
+  const maxHops = Math.max(20, run.maxRounds || 3)
+  while (queue.length > 0 && hops < maxHops) {
+    hops++
+    const anc = queue.shift()!
+    // Refresh from disk so revertedAt / patchPath changes on ancestor runs are always reflected live!
+    const refreshed = anc.reportDir ? readHistoricalRunFixInfo(anc.reportDir) : null
+    const source = refreshed ?? anc
+    for (const entry of fixStepsToHistoryEntries(source)) {
+      upsert(entry)
+    }
+    if (Array.isArray(source.fixHistory)) {
+      for (const h of source.fixHistory) {
+        if (h && h.runId && h.agent) {
+          const diskAnc = h.reportDir ? readHistoricalRunFixInfo(h.reportDir) : null
+          if (diskAnc) {
+            for (const de of fixStepsToHistoryEntries(diskAnc)) upsert(de)
+          } else {
+            upsert(h)
+          }
+        }
+      }
+    }
+    enqueueRunId(source.previousRunId)
+  }
+
+  // Also refresh any seeded history entries from their own on-disk metadata
+  for (const [key, entry] of Array.from(byKey.entries())) {
+    if (entry.runId === run.runId) continue
+    const diskRec = entry.reportDir ? readHistoricalRunFixInfo(entry.reportDir) : null
+    if (diskRec) {
+      const fresh = fixStepsToHistoryEntries(diskRec).find(e => e.agent === entry.agent)
+      if (fresh) byKey.set(key, fresh)
+    }
+  }
+
+  // Current run's own fix steps always take precedence
+  for (const entry of fixStepsToHistoryEntries(run)) {
+    upsert(entry)
+  }
+
+  return Array.from(byKey.values()).sort(
+    (a, b) => a.round - b.round || (a.completedAt || 0) - (b.completedAt || 0) || a.agent.localeCompare(b.agent)
+  )
+}
+
+export function collectCycleRunIds(run: Run): Set<string> {
+  const ids = new Set<string>([run.runId])
+  let bucketDir = ''
+  try {
+    bucketDir = path.dirname(assertReportDirInsideRoot(run.reportDir))
+  } catch {
+    return ids
+  }
+  let curPrev = run.previousRunId
+  let hops = 0
+  while (curPrev && hops < 20 && !ids.has(curPrev)) {
+    hops++
+    ids.add(curPrev)
+    const safeName = path.basename(curPrev)
+    if (!safeName || safeName !== curPrev) break
+    const loaded = readHistoricalRunFixInfo(path.join(bucketDir, safeName))
+    curPrev = loaded?.previousRunId
+  }
+  return ids
+}
+
+/**
+ * Pure read-only synthesis of an external (coordinator-created) run directory without `run-meta.json`.
+ * Consumes `coordinator-state.json` first and falls back to `spec-*.md` / `dispatch-*.out`.
+ * Performs zero disk writes and zero git commands.
+ */
+export function synthesizeExternalRun(
+  dir: string,
+  runId: string,
+  w: FocusedWorkspaceInfo,
+  realWorkspace: string,
+  requireWorkspaceMatch: boolean,
+  fallbackRound: number,
+  defaultMaxRounds: number,
+  pointerRun?: Run | null
+): Run | null {
+  let entries: string[]
+  try { entries = fs.readdirSync(dir) } catch { return null }
+
+  const coordState = readCoordinatorState(dir)
+  const specAgents = new Map<AgentId, { file: string; mtimeMs: number }>()
+  const reportAgents = new Map<AgentId, { file: string; mtimeMs: number; size: number }>()
+  for (const name of entries) {
+    const specMatch = name.match(/^spec-([a-z0-9-]+)\.md$/)
+    if (specMatch && DEFAULT_AGENT_ORDER.includes(specMatch[1] as AgentId)) {
+      const full = path.join(dir, name)
+      const st = fs.lstatSync(full, { throwIfNoEntry: false })
+      if (st?.isFile()) specAgents.set(specMatch[1] as AgentId, { file: full, mtimeMs: Math.floor(st.mtimeMs) })
+      continue
+    }
+    const repMatch = name.match(/^([a-z0-9-]+)-review\.md$/)
+    if (repMatch && DEFAULT_AGENT_ORDER.includes(repMatch[1] as AgentId)) {
+      const full = path.join(dir, name)
+      const st = fs.lstatSync(full, { throwIfNoEntry: false })
+      if (st?.isFile()) reportAgents.set(repMatch[1] as AgentId, { file: full, mtimeMs: Math.floor(st.mtimeMs), size: st.size })
+    }
+  }
+  if (specAgents.size === 0 && reportAgents.size === 0 && !coordState) return null
+
+  let parsedWorkspacePath: string | undefined = coordState?.projectDir
+  let parsedExpected: AgentId[] | undefined = coordState?.expectedReviewers
+  let round: number | undefined = coordState?.round
+  let maxRounds: number | undefined = coordState?.maxRounds
+  let focus = ''
+  let parsedAllowPass: boolean | undefined
+  const previousRunIdFromState = coordState?.previousRunId
+
+  for (const [, info] of specAgents) {
+    const meta = parseSpecMetadata(readTextPrefix(info.file))
+    if (!parsedWorkspacePath && meta.workspacePath) parsedWorkspacePath = meta.workspacePath
+    if (!parsedExpected && meta.expected) parsedExpected = meta.expected
+    if (!round && meta.round) round = meta.round
+    if (!maxRounds && meta.maxRounds) maxRounds = meta.maxRounds
+    if (!focus && meta.focus) focus = meta.focus
+    if (meta.allowPassAtMaxRoundsWithoutMediumOrHigh !== undefined) {
+      parsedAllowPass = meta.allowPassAtMaxRoundsWithoutMediumOrHigh
+    }
+  }
+
+  if (requireWorkspaceMatch) {
+    if (!parsedWorkspacePath) return null
+    try {
+      if (fs.realpathSync(parsedWorkspacePath) !== realWorkspace) return null
+    } catch {
+      return null
+    }
+  }
+
+  const orderedAgents: AgentId[] = []
+  const pushAgent = (a: AgentId) => { if (!orderedAgents.includes(a)) orderedAgents.push(a) }
+  for (const a of parsedExpected || []) pushAgent(a)
+  for (const a of DEFAULT_AGENT_ORDER) {
+    if (specAgents.has(a) || reportAgents.has(a)) pushAgent(a)
+  }
+  if (orderedAgents.length === 0) return null
+
+  const idTs = parseRunIdTimestamp(runId)
+  let minContentTs = Number.POSITIVE_INFINITY
+  let maxContentTs = coordState?.updatedAt || 0
+  for (const info of specAgents.values()) {
+    minContentTs = Math.min(minContentTs, info.mtimeMs)
+    maxContentTs = Math.max(maxContentTs, info.mtimeMs)
+  }
+  for (const info of reportAgents.values()) {
+    minContentTs = Math.min(minContentTs, info.mtimeMs)
+    maxContentTs = Math.max(maxContentTs, info.mtimeMs)
+  }
+  const startedAt = idTs ?? (Number.isFinite(minContentTs) ? minContentTs : coordState?.updatedAt ?? Date.now())
+
+  let orchestrationRunId: string | undefined
+  const dispatchesByAgent = new Map(
+    (coordState?.dispatches ?? []).map(entry => [entry.agent, entry] as const)
+  )
+  for (const entry of dispatchesByAgent.values()) {
+    if (!orchestrationRunId && entry.orchestrationRunId) {
+      orchestrationRunId = entry.orchestrationRunId
+    }
+  }
+  if (!orchestrationRunId) {
+    const orchRunFile = path.join(dir, 'orchestration-run.json')
+    const orchRunStat = fs.lstatSync(orchRunFile, { throwIfNoEntry: false })
+    if (orchRunStat?.isFile() && orchRunStat.size > 0) {
+      try {
+        const parsed = JSON.parse(readTextPrefix(orchRunFile, 64 * 1024)) as { result?: { runId?: string; id?: string; run?: { id?: string } } }
+        const oid = parsed?.result?.runId || parsed?.result?.id || parsed?.result?.run?.id
+        if (typeof oid === 'string' && oid.trim()) orchestrationRunId = oid.trim()
+      } catch { /* ignore partial file */ }
+    }
+  }
+
+  const sidecar = readExternalRunSidecar(dir)
+
+  const launched: AgentResult[] = orderedAgents.map((agent) => {
+    const specInfo = specAgents.get(agent)
+    const repInfo = reportAgents.get(agent)
+    const reportPath = path.join(dir, agent + '-review.md')
+    const item: AgentResult = repInfo && repInfo.size > 0
+      ? (() => {
+          const findings = readReportFindings(reportPath)
+          if (!round && findings?.round) round = findings.round
+          return {
+            agent,
+            status: 'accepted',
+            stage: 'reportReady',
+            requested: {},
+            effective: {},
+            reportPath,
+            startedAt: specInfo?.mtimeMs ?? startedAt,
+            completedAt: repInfo.mtimeMs,
+            reportMtimeMs: repInfo.mtimeMs,
+            reportSize: repInfo.size,
+            ...(findings ? { findings } : {})
+          }
+        })()
+      : {
+          agent,
+          status: 'accepted',
+          stage: 'promptDelivered',
+          requested: {},
+          effective: {},
+          reportPath,
+          startedAt: specInfo?.mtimeMs ?? startedAt
+        }
+
+    // Consume structured coordinator-state.json dispatch entry first.
+    const stateDispatch = dispatchesByAgent.get(agent)
+    if (stateDispatch) {
+      if (stateDispatch.dispatchId) item.dispatchId = stateDispatch.dispatchId
+      if (stateDispatch.handle) item.launchRef = stateDispatch.handle
+      if (stateDispatch.workerMode) {
+        item.workerMode = stateDispatch.workerMode
+        item.launchSurface = stateDispatch.workerMode === 'structured' ? 'chat' : 'terminal'
+      }
+      if (stateDispatch.status === 'failed' && item.stage !== 'reportReady') {
+        item.status = 'failed'
+        item.error = (stateDispatch.error || 'Orca orchestration worker-start failed').slice(0, 600)
+      }
+    }
+
+    // Fall back to dispatch-<agent>.out for any missing dispatch fields.
+    const outFile = path.join(dir, `dispatch-${agent}.out`)
+    const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
+    if (outStat?.isFile() && outStat.size > 0) {
+      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
+      if (parsedOut) {
+        if (parsedOut.runId && !orchestrationRunId) orchestrationRunId = parsedOut.runId
+        if (!item.dispatchId && parsedOut.dispatchId) item.dispatchId = parsedOut.dispatchId
+        if (!item.launchRef && parsedOut.handle) item.launchRef = parsedOut.handle
+        if (!item.workerMode && parsedOut.workerMode) {
+          item.workerMode = parsedOut.workerMode
+          item.launchSurface = parsedOut.workerMode === 'structured' ? 'chat' : 'terminal'
+        }
+        if (!stateDispatch?.status && parsedOut.ok === false && item.stage !== 'reportReady') {
+          item.status = 'failed'
+          item.error = (parsedOut.error || 'Orca orchestration worker-start failed').slice(0, 600)
+        }
+      }
+    }
+
+    const closure = sidecar?.itemClosures?.[agent]
+    if (closure) {
+      if (closure.sessionClosedAt !== undefined) item.sessionClosedAt = closure.sessionClosedAt
+      if (closure.sessionCloseStatus) item.sessionCloseStatus = closure.sessionCloseStatus
+      if (closure.sessionCloseError) item.sessionCloseError = closure.sessionCloseError
+      if (closure.sessionCloseDeferredAt !== undefined) item.sessionCloseDeferredAt = closure.sessionCloseDeferredAt
+      if (closure.sessionCloseLastAttemptAt !== undefined) item.sessionCloseLastAttemptAt = closure.sessionCloseLastAttemptAt
+      if (closure.sessionCloseAttempts !== undefined) item.sessionCloseAttempts = closure.sessionCloseAttempts
+    }
+    return item
+  })
+
+  const effectiveRound = round ?? Math.max(1, fallbackRound)
+  const isOrchestratedFollowUp = Boolean(
+    pointerRun &&
+    path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
+    pointerRun.dispatchMode === 'orchestrated' &&
+    pointerRun.allowDirectFixAndReReview &&
+    pointerRun.fixHandoff &&
+    (previousRunIdFromState === pointerRun.runId ||
+      (effectiveRound > pointerRun.round && startedAt >= (pointerRun.startedAt || 0)))
+  )
+
+  const stopInfo = readStopRequested(dir)
+  if (stopInfo) maxContentTs = Math.max(maxContentTs, stopInfo.requestedAt)
+  const readyCount = launched.filter(x => x.stage === 'reportReady').length
+  const terminalCount = launched.filter(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled').length
+  const completedAt = terminalCount === launched.length
+    ? launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || startedAt
+    : undefined
+  const baseTs = Math.max(startedAt, maxContentTs, completedAt || 0, sidecar?.summaryUpdatedAt || 0, sidecar?.sessionsClosedAt || 0)
+  const revision = Math.max(1, Math.floor(baseTs) * 10 + readyCount + (stopInfo ? 1 : 0))
+
+  const fixedAgents = isOrchestratedFollowUp && pointerRun?.fixHandoff
+    ? (Array.isArray(pointerRun.fixHandoff.queue) && pointerRun.fixHandoff.queue.some(s => s.phase === 'fixed')
+        ? pointerRun.fixHandoff.queue.filter(s => s.phase === 'fixed').map(s => s.agent)
+        : [pointerRun.fixHandoff.fixer])
+    : []
+
+  // Project read-only in-memory fixHandoff from coordinator-state.json when sidecar has not been persisted yet.
+  let projectedFixHandoff: CrFixHandoffState | undefined = sidecar?.fixHandoff ? structuredClone(sidecar.fixHandoff) : undefined
+  if (!projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
+    const fixerAgent: AgentId = pointerRun?.coordinator?.agent || orderedAgents[0]
+    const resolvedFixPath = resolveCoordinatorFixSummaryPath(dir, coordState.fixSummaryPath) || path.join(dir, `fix-summary-${fixerAgent}.md`)
+    const phaseMap: Record<string, CrFixHandoffState['phase']> = {
+      fixed: effectiveRound < (maxRounds ?? defaultMaxRounds) ? 'fixApplied' : 'completed',
+      skipped: 'skipped',
+      halted: 'halted',
+      blocked: 'failed'
+    }
+    const stepPhaseMap: Record<string, CrFixStep['phase']> = {
+      fixed: 'fixed',
+      skipped: 'skipped',
+      halted: 'halted',
+      blocked: 'failed'
+    }
+    const handoffPhase: CrFixHandoffState['phase'] =
+      coordState.decision
+        ? phaseMap[coordState.decision]
+        : coordState.phase === 'skipped'
+          ? 'skipped'
+          : coordState.phase === 'halted'
+            ? 'halted'
+            : 'fixing'
+    const stepPhase: CrFixStep['phase'] =
+      coordState.decision
+        ? stepPhaseMap[coordState.decision]
+        : coordState.phase === 'skipped'
+          ? 'skipped'
+          : coordState.phase === 'halted'
+            ? 'halted'
+            : 'fixing'
+    projectedFixHandoff = {
+      mode: orderedAgents.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
+      owner: 'originalSession',
+      fixer: fixerAgent,
+      queue: [{
+        agent: fixerAgent,
+        phase: stepPhase,
+        reportPath: resolvedFixPath,
+        startedAt: coordState.updatedAt,
+        ...(stepPhase !== 'fixing' ? { completedAt: coordState.updatedAt } : {}),
+        ...(coordState.reason ? { reason: coordState.reason } : {})
+      }],
+      reReviewers: orderedAgents.filter(a => a !== fixerAgent),
+      phase: handoffPhase,
+      startedAt: coordState.updatedAt,
+      ...(handoffPhase !== 'fixing' ? { completedAt: coordState.updatedAt } : {}),
+      reportPath: resolvedFixPath,
+      ...(coordState.reason ? { reason: coordState.reason } : {})
+    }
+  }
+
+  const effectivePreviousRunId = previousRunIdFromState ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined)
+
+  const run: Run = {
+    runId,
+    revision,
+    clientRequestId: 'external-' + digest(dir).slice(0, 24),
+    round: effectiveRound,
+    startedAt,
+    ...(completedAt ? { completedAt } : {}),
+    ...(stopInfo
+      ? {
+          stopRequestedAt: stopInfo.requestedAt,
+          stopNotifiedAgents: stopInfo.notifiedAgents,
+          ...(stopInfo.reason ? { stopReason: stopInfo.reason } : {}),
+          ...(stopInfo.coordinatorDelivery ? { stopCoordinatorDelivery: stopInfo.coordinatorDelivery } : {}),
+          ...(stopInfo.coordinatorError ? { stopCoordinatorError: stopInfo.coordinatorError } : {})
+        }
+      : {}),
+    project: segment(w.project),
+    workspacePath: realWorkspace,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    workspaceId: w.workspaceId,
+    hostId: w.hostId,
+    kind: w.kind,
+    branch: w.branch,
+    reportDir: dir,
+    focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
+    maxRounds: maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : defaultMaxRounds),
+    allowPassAtMaxRoundsWithoutMediumOrHigh:
+      parsedAllowPass ?? (isOrchestratedFollowUp ? pointerRun!.allowPassAtMaxRoundsWithoutMediumOrHigh : false),
+    ...(effectivePreviousRunId ? { previousRunId: effectivePreviousRunId } : {}),
+    ...(isOrchestratedFollowUp
+      ? {
+          dispatchMode: 'orchestrated' as const,
+          allowDirectFixAndReReview: pointerRun!.allowDirectFixAndReReview,
+          autoCloseCompletedSessions: pointerRun!.autoCloseCompletedSessions,
+          ...(pointerRun!.reviewScope ? { reviewScope: pointerRun!.reviewScope } : {}),
+          resolvedScopeSummary: pointerRun!.resolvedScopeSummary
+            ? `${pointerRun!.resolvedScopeSummary} → Peer fixes in the working tree`
+            : 'Peer fixes in the working tree',
+          originReviewers: pointerRun!.originReviewers ? [...pointerRun!.originReviewers] : [...pointerRun!.expected],
+          ...(fixedAgents.length > 0 ? { fixedBy: fixedAgents[0], fixedByAgents: fixedAgents } : {}),
+          ...(pointerRun!.coordinator
+            ? {
+                coordinator: {
+                  ...pointerRun!.coordinator,
+                  ...(orchestrationRunId ? { orchestrationRunId } : {})
+                }
+              }
+            : {})
+        }
+      : {}),
+    ...(projectedFixHandoff ? { fixHandoff: projectedFixHandoff } : {}),
+    ...(sidecar?.convergenceHalted ? { convergenceHalted: structuredClone(sidecar.convergenceHalted) } : {}),
+    ...(sidecar?.summaryDocPath ? { summaryDocPath: sidecar.summaryDocPath } : {}),
+    ...(sidecar?.historyDocPath ? { historyDocPath: sidecar.historyDocPath } : {}),
+    ...(sidecar?.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: sidecar.summaryUpdatedAt } : {}),
+    ...(sidecar?.sessionsClosedCount !== undefined ? { sessionsClosedCount: sidecar.sessionsClosedCount } : {}),
+    ...(sidecar?.sessionsClosedAt !== undefined ? { sessionsClosedAt: sidecar.sessionsClosedAt } : {}),
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: [...orderedAgents],
+    actual: [],
+    failed: [],
+    reportsComplete: false,
+    launched
+  }
+  const history = collectCycleFixHistory(run, isOrchestratedFollowUp ? [pointerRun] : [])
+  if (history.length > 0) run.fixHistory = history
+  summarize(run)
+  if (run.launched.some(x => x.stage === 'reportReady')) {
+    recomputeRunDedupedFindings(run)
+  }
+  return run
+}
+
+function scanLatestBucketRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3, pointerRun?: Run | null): Run | null {
+  let root: string
+  try { root = rootDir(false) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+  let realWorkspace: string
+  try { realWorkspace = fs.realpathSync(w.path) } catch { return null }
+  const buckets = listCandidateBucketDirs(root, w)
+  const maxScan = resolveMaxBucketScanDirs()
+  let best: { run: Run; sortTs: number; hasMeta: boolean } | null = null
+
+  for (const bucket of buckets) {
+    const recentDirs = selectRecentBucketEntries(bucket.dir, maxScan)
+    if (recentDirs.length === 0) continue
+    const candidates: Array<{ dir: string; runId: string; sortTs: number; hasMeta: boolean }> = []
+    for (const entry of recentDirs) {
+      const info = inspectRunDirSortTimestamp(entry.dir, entry.runId)
+      if (!info.valid) continue
+      candidates.push({ dir: entry.dir, runId: entry.runId, sortTs: info.sortTs, hasMeta: info.hasMeta })
+    }
+    if (candidates.length === 0) continue
+    candidates.sort((a, b) => b.sortTs - a.sortTs || b.runId.localeCompare(a.runId))
+    for (const cand of candidates) {
+      if (best && cand.sortTs < best.sortTs) break
+      let run: Run | null = null
+      if (cand.hasMeta) {
+        try {
+          const meta = readJson(path.join(cand.dir, 'run-meta.json')) as { clientRequestId?: unknown; workspacePath?: unknown }
+          if (bucket.unhashed && typeof meta?.workspacePath === 'string') {
+            try { if (fs.realpathSync(meta.workspacePath) !== realWorkspace) continue } catch { continue }
+          }
+          if (typeof meta?.clientRequestId === 'string') run = getRunStatus(meta.clientRequestId)
+        } catch {
+          run = null
+        }
+      } else {
+        run = synthesizeExternalRun(cand.dir, cand.runId, w, realWorkspace, bucket.unhashed, candidates.length, defaultMaxRounds, pointerRun)
+      }
+      if (!run) continue
+      const candidateSortTs = runStartTimestamp(run)
+      if (!best || candidateSortTs > best.sortTs || (candidateSortTs === best.sortTs && run.round > best.run.round)) {
+        best = { run, sortTs: candidateSortTs, hasMeta: cand.hasMeta }
+      }
+      break
+    }
+  }
+  return best?.run ?? null
+}
+
+export function workspacePointerRun(w: FocusedWorkspaceInfo): Run | null {
+  try {
+    const pointer = readJson(path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json')) as {
+      clientRequestId?: unknown
+      clearedAt?: unknown
+    }
+    if (typeof pointer?.clientRequestId !== 'string') return null
+    const run = getRunStatus(pointer.clientRequestId)
+    if (!run) return null
+    if (typeof pointer?.clearedAt === 'number' && Number.isFinite(pointer.clearedAt) && runActivityTimestamp(run) <= pointer.clearedAt) {
+      return null
+    }
+    return run
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    return null
+  }
+}
+
+export function latestWorkspaceRun(w: FocusedWorkspaceInfo, defaultMaxRounds = 3): Run | null {
+  let clearedAt = 0
+  let pointerRun: Run | null = null
+  try {
+    const pointer = readJson(path.join(safeDir(rootDir(false), '.workspaces', false), workspaceKey(w) + '.json')) as {
+      clientRequestId?: unknown
+      clearedAt?: unknown
+    }
+    if (typeof pointer?.clearedAt === 'number' && Number.isFinite(pointer.clearedAt)) {
+      clearedAt = pointer.clearedAt
+    }
+    if (typeof pointer?.clientRequestId === 'string') {
+      pointerRun = getRunStatus(pointer.clientRequestId)
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  const bucketRun = scanLatestBucketRun(w, defaultMaxRounds, pointerRun)
+  const candidates = [pointerRun, bucketRun].filter((r): r is Run => !!r)
+  const visible = clearedAt > 0
+    ? candidates.filter(r => runActivityTimestamp(r) > clearedAt)
+    : candidates
+  if (visible.length === 0) return null
+  if (visible.length === 1) return visible[0]
+  if (visible[0].reportDir === visible[1].reportDir) return visible[0]
+  visible.sort((a, b) =>
+    runStartTimestamp(b) - runStartTimestamp(a) ||
+    b.round - a.round ||
+    runActivityTimestamp(b) - runActivityTimestamp(a)
+  )
+  return visible[0]
+}
+
+/**
+ * L1: Gentle retention pruning for settled plugin-managed run directories in a project bucket.
+ * Triggered only when creating a new run; strictly skips active runs, pointer-referenced runs,
+ * history/previousRunId ancestors of kept runs, non-plugin directories, and symlinks.
+ */
+export function pruneOldRunsInBucket(
+  bucketDirRaw: string,
+  options?: { keepMax?: number; protectedRunIds?: Iterable<string> }
+): number {
+  const keepMax = options?.keepMax !== undefined ? Math.max(0, Math.trunc(options.keepMax)) : resolveMaxRunsPerProject()
+  if (keepMax <= 0) return 0
+  let bucketDir: string
+  let root: string
+  try {
+    root = rootDir(false)
+    bucketDir = assertReportDirInsideRoot(bucketDirRaw)
+  } catch {
+    return 0
+  }
+  let subNames: string[]
+  try { subNames = fs.readdirSync(bucketDir) } catch { return 0 }
+
+  // Identify only plugin-managed run directories (regular dir, non-symlink, containing regular run-meta.json).
+  const managed: Array<{ runId: string; dir: string; sortTs: number; metaPath: string }> = []
+  for (const runId of subNames) {
+    if (!runId || runId.startsWith('.')) continue
+    const full = path.join(bucketDir, runId)
+    try {
+      const st = fs.lstatSync(full)
+      if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(full) !== full) continue
+      const metaPath = path.join(full, 'run-meta.json')
+      const metaSt = fs.lstatSync(metaPath, { throwIfNoEntry: false })
+      if (!metaSt?.isFile() || metaSt.isSymbolicLink()) continue
+      const sortTs = parseRunIdTimestamp(runId) ?? Math.floor(metaSt.mtimeMs)
+      managed.push({ runId, dir: full, sortTs, metaPath })
+    } catch {
+      continue
+    }
+  }
+  if (managed.length <= keepMax) return 0
+
+  managed.sort((a, b) => b.sortTs - a.sortTs || b.runId.localeCompare(a.runId))
+
+  const protectedIds = new Set<string>(options?.protectedRunIds || [])
+  // Protect any run referenced by .workspaces pointer files.
+  try {
+    const pointersDir = path.join(root, '.workspaces')
+    const reqDir = path.join(root, '.requests')
+    if (fs.lstatSync(pointersDir, { throwIfNoEntry: false })?.isDirectory()) {
+      for (const file of fs.readdirSync(pointersDir)) {
+        if (!file.endsWith('.json')) continue
+        try {
+          const ptr = readJson(path.join(pointersDir, file)) as { clientRequestId?: unknown }
+          if (typeof ptr?.clientRequestId !== 'string') continue
+          const idx = readJson(path.join(reqDir, requestKey(ptr.clientRequestId))) as { runId?: unknown }
+          if (typeof idx?.runId === 'string') protectedIds.add(idx.runId)
+        } catch { /* ignore stale pointer */ }
+      }
+    }
+  } catch { /* ignore */ }
+
+  // Protect ancestors referenced via previousRunId or fixHistory by any run within the retention window.
+  for (const entry of managed.slice(0, keepMax)) {
+    protectedIds.add(entry.runId)
+    try {
+      const meta = readJson(entry.metaPath) as Partial<CrReviewLaunchResult>
+      if (typeof meta.previousRunId === 'string' && meta.previousRunId) {
+        protectedIds.add(meta.previousRunId)
+      }
+      if (Array.isArray(meta.fixHistory)) {
+        for (const h of meta.fixHistory) {
+          if (typeof h?.runId === 'string' && h.runId) protectedIds.add(h.runId)
+        }
+      }
+    } catch { /* ignore unreadable meta */ }
+  }
+
+  let pruned = 0
+  const reqDir = path.join(root, '.requests')
+  for (const entry of managed.slice(keepMax)) {
+    if (protectedIds.has(entry.runId)) continue
+    let meta: Run
+    try {
+      meta = readJson(entry.metaPath) as Run
+    } catch {
+      continue
+    }
+    if (!meta || meta.runId !== entry.runId) continue
+    // Never prune active runs or runs whose dispatcher is still alive.
+    if (isRunActive(meta)) continue
+    if (!meta.dispatchSettled) {
+      const alive = isOwnerInstanceAlive({
+        pid: meta.ownerPid,
+        instanceId: meta.ownerInstanceId,
+        ownerStartedAt: meta.ownerStartedAt
+      })
+      const expired = Boolean(meta.startedAt && Date.now() - meta.startedAt > resolveDispatchMaxAgeMs())
+      if (alive && !expired) continue
+    }
+    // Remove matching request index hard-link if it points to this runId.
+    try {
+      if (typeof meta.clientRequestId === 'string') {
+        const reqPath = path.join(reqDir, requestKey(meta.clientRequestId))
+        const reqInfo = fs.lstatSync(reqPath, { throwIfNoEntry: false })
+        if (reqInfo?.isFile()) {
+          const idx = readJson(reqPath) as { runId?: unknown }
+          if (idx?.runId === entry.runId) {
+            try { fs.unlinkSync(reqPath) } catch { /* ignore */ }
+          }
+        }
+      }
+    } catch { /* ignore */ }
+    try {
+      fs.rmSync(entry.dir, { recursive: true, force: true })
+      pruned++
+    } catch { /* ignore */ }
+  }
+  return pruned
+}
+
+export function clearWorkspaceRun(w: FocusedWorkspaceInfo): boolean {
+  const existing = latestWorkspaceRun(w)
+  let root: string
+  try { root = rootDir(false) } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw err
+  }
+  const pointerDir = safeDir(root, '.workspaces', true)
+  const file = path.join(pointerDir, workspaceKey(w) + '.json')
+  let hadPointer = false
+  try {
+    const raw = readJson(file) as { clientRequestId?: unknown }
+    if (typeof raw?.clientRequestId === 'string') hadPointer = true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  if (!existing && !hadPointer) return false
+  const clearedAt = Math.max(Date.now(), existing ? runActivityTimestamp(existing) : 0)
+  const tmp = file + '.' + randomUUID()
+  fs.writeFileSync(tmp, JSON.stringify({ clearedAt }), { flag: 'wx', mode: 0o600 })
+  fs.renameSync(tmp, file)
+  return true
+}

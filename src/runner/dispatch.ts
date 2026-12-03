@@ -1,0 +1,1187 @@
+import { randomUUID } from 'node:crypto'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { DEFAULT_AGENT_ORDER, DEFAULT_REVIEW_SCOPE, isReviewScopeMode } from '../config'
+import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT } from '../lock'
+import type {
+  AgentId,
+  CrCatalog,
+  CrConfig,
+  LaunchSettings,
+  ReviewScopeMode,
+  SupportedUiLocale
+} from '../protocol'
+import { isRunActive, resolveNextRound, summarize } from './gate'
+import { captureGitWorktreeTree } from './patch'
+import {
+  atomicWriteFile,
+  execCli,
+  execute,
+  parseRunIdTimestamp,
+  readJson,
+  readStopRequested,
+  requestKey,
+  resolveDispatchMaxAgeMs,
+  resolveManagedRunMaxAgeMs,
+  resolveMaxBucketScanDirs,
+  resolveOrcaCliBin,
+  rootDir,
+  safeDir,
+  sameFile,
+  sameLocalWorkspacePath,
+  sanitizeProjectKey,
+  segment,
+  selectRecentBucketEntries,
+  toWorktreeSelector,
+  validateProjectReviewPath,
+  workspaceKey
+} from './paths'
+import { reconcileRunStatus } from './reconcile'
+import { parseLaunchReceipt, recomputeRunDedupedFindings } from './report-parse'
+import {
+  collectCycleFixHistory,
+  collectCycleRunIds,
+  getRunStatus,
+  latestWorkspaceRun,
+  mutateRunMeta,
+  pruneOldRunsInBucket,
+  saveRun
+} from './run-store'
+import { resolveGitScope, sanitizeInlineRepoValue } from './scope'
+import {
+  buildCoordinatorSpecMarkdown,
+  buildReviewSpecMarkdown,
+  isSingleAuthorCoordinatorFix,
+  launchSettings
+} from './spec'
+import type {
+  AgentResult,
+  ChatSendResult,
+  CrossReviewHandoffContext,
+  Execute,
+  FocusedConversationDetection,
+  FocusedWorkspaceInfo,
+  ListedOrcaAgent,
+  MetaRow,
+  Run,
+  StartOptions,
+  TerminalListEntry,
+  WorkspaceRow,
+  WorktreePsAgent
+} from './types'
+
+const SUBWORKER_CR_TITLE_RE = /^\[CR(?:\s+(?:R\d+|Fix))?\]/i
+
+export function selectWorkspace(
+  ctx: { workspaceId?: string; displayName: string; branch: string },
+  list: { workspaces: WorkspaceRow[]; truncated: boolean }
+): FocusedWorkspaceInfo {
+  const matches = list.workspaces.filter(w => ctx.workspaceId ? w.id === ctx.workspaceId :
+    ctx.displayName && w.name === ctx.displayName && (w.branch || '') === ctx.branch)
+  if (list.truncated || matches.length !== 1) throw Error('Could not uniquely identify the focused workspace. Please select a project again.')
+  const w = matches[0]
+  if (!w.id || !w.path || (w.hostId !== 'local' && !(w.hostId === null && w.kind === 'folder'))) throw Error('Please select a local project workspace')
+  return { workspaceId: w.id, hostId: 'local', kind: w.kind, path: w.path, displayName: w.name, project: w.project || w.name, branch: w.branch || '' }
+}
+
+export async function verifyWorkspace(w: FocusedWorkspaceInfo): Promise<FocusedWorkspaceInfo> {
+  const cli = resolveOrcaCliBin()
+  const query = async (args: string[]) => {
+    const out = await execCli(cli, ['worktree', ...args, '--environment', 'local', '--json'], { timeout: 8000, maxBuffer: 16 * 1024 * 1024 })
+    const reply = JSON.parse(out.stdout)
+    if (reply.ok !== true) throw Error('Orca could not verify the target workspace')
+    return reply.result
+  }
+  const [show, list] = await Promise.all([query(['show', '--worktree', toWorktreeSelector(w.workspaceId)]), query(['ps', '--limit', '1000'])])
+  const actual = show.worktree
+  if (list.truncated || !Array.isArray(list.worktrees) || !actual?.id || actual.hostId !== 'local') throw Error('Workspace metadata is incomplete or host does not match')
+  const rows: MetaRow[] = list.worktrees
+  const match = rows.filter(r => r.worktreeId === actual.id && r.hostId === w.hostId)
+  const identityMatches = w.workspaceId.startsWith('identity:') ? match[0]?.address?.worktree === w.workspaceId :
+    actual.id === w.workspaceId.replace(/^id:/, '')
+  if (!identityMatches) throw Error('Host returned a different workspace identity')
+  const bot = (r: MetaRow) => r.botHome === true || !!r.bot || r.workspaceKind === 'folder-workspace' && r.repo === 'Bots'
+  if (match.length !== 1 || match[0].workspaceKind !== (w.kind === 'folder' ? 'folder-workspace' : 'git') || bot(match[0])) throw Error('Workspace identity changed or points to a Bot Home')
+  const valid = validateProjectReviewPath(w.path, rows.filter(r => r.hostId === 'local' && bot(r)).map(r => r.path))
+  if (!valid.ok) throw Error(valid.reason)
+  for (const candidate of [actual.path, match[0].path]) {
+    if (!path.isAbsolute(candidate) || !sameFile(fs.statSync(valid.resolved), fs.statSync(candidate))) throw Error('Workspace directory changed during verification')
+  }
+  return { ...w, path: valid.resolved }
+}
+
+// 双向归一化工作区标识（兼容裸 worktreeId、id: 前缀与 identity: 地址）。
+function matchesWorkspaceIdentity(candidateId: string | undefined, targetWorkspaceId: string): boolean {
+  if (!candidateId || !targetWorkspaceId) return false
+  const a = candidateId.trim()
+  const b = targetWorkspaceId.trim()
+  if (!a || !b) return false
+  if (a === b || toWorktreeSelector(a) === toWorktreeSelector(b)) return true
+  return a.replace(/^id:/, '') === b.replace(/^id:/, '')
+}
+
+function findActiveHandleInLayout(node: unknown, activeTabId?: string, activeLeafId?: string): string | undefined {
+  if (!node || typeof node !== 'object') return undefined
+  const n = node as Record<string, unknown>
+  if (n.type === 'terminal' && typeof n.handle === 'string') {
+    if (n.active === true) return n.handle
+    if (activeLeafId && n.leafId === activeLeafId) return n.handle
+    if (activeTabId && n.tabId === activeTabId && !activeLeafId) return n.handle
+    return undefined
+  }
+  if (Array.isArray(n.tabs)) {
+    const targetTabId = typeof n.activeTabId === 'string' ? n.activeTabId : activeTabId
+    const tabs = n.tabs as Array<Record<string, unknown>>
+    const activeTab = (targetTabId ? tabs.find(t => t.tabId === targetTabId) : undefined) || tabs[0]
+    if (activeTab) {
+      const leafId = typeof activeTab.activeLeafId === 'string' ? activeTab.activeLeafId : activeLeafId
+      const hit = findActiveHandleInLayout(activeTab.panes, typeof activeTab.tabId === 'string' ? activeTab.tabId : targetTabId, leafId)
+      if (hit) return hit
+    }
+  }
+  if (Array.isArray(n.children)) {
+    for (const child of n.children) {
+      const hit = findActiveHandleInLayout(child, activeTabId, activeLeafId)
+      if (hit) return hit
+    }
+  }
+  if (n.root) return findActiveHandleInLayout(n.root, activeTabId, activeLeafId)
+  if (n.panes) return findActiveHandleInLayout(n.panes, activeTabId, activeLeafId)
+  return undefined
+}
+
+function inferKnownAgentId(raw?: string): AgentId | undefined {
+  if (!raw) return undefined
+  const lower = raw.toLowerCase()
+  for (const id of DEFAULT_AGENT_ORDER) {
+    if (lower === id || new RegExp(`(?:^|[^a-z0-9-])${id.replace('-', '[-\\s]?')}(?:$|[^a-z0-9-])`).test(lower)) {
+      return id
+    }
+  }
+  if (/\bagy\b/.test(lower)) return 'antigravity'
+  return undefined
+}
+
+async function detectFocusedConversation(run: Run, invoke: Execute, signal?: AbortSignal): Promise<FocusedConversationDetection> {
+  const cli = resolveOrcaCliBin()
+  const selector = toWorktreeSelector(run.workspaceId)
+  let terminals: TerminalListEntry[] = []
+  let activeHandle: string | undefined
+  let agents: ListedOrcaAgent[] = []
+
+  const loadTerminals = async () => {
+    try {
+      const { stdout } = await invoke(
+        cli,
+        ['terminal', 'list', '--worktree', selector, '--include-visual-layouts', '--environment', 'local', '--json'],
+        run.workspacePath,
+        signal
+      )
+      const parsed = JSON.parse(stdout) as {
+        ok?: boolean
+        result?: {
+          terminals?: TerminalListEntry[]
+          visualLayouts?: Array<{ worktreeId?: string; root?: unknown }>
+        }
+      }
+      if (parsed?.ok === true && parsed.result) {
+        if (Array.isArray(parsed.result.terminals)) {
+          terminals = parsed.result.terminals.filter(t =>
+            typeof t.handle === 'string' &&
+            /^term_[a-zA-Z0-9._-]+$/.test(t.handle) &&
+            t.connected !== false &&
+            t.writable !== false &&
+            !t.orphaned
+          )
+        }
+        if (Array.isArray(parsed.result.visualLayouts)) {
+          const layout =
+            parsed.result.visualLayouts.find(v => matchesWorkspaceIdentity(v.worktreeId, run.workspaceId)) ||
+            (parsed.result.visualLayouts.length === 1 && !parsed.result.visualLayouts[0]?.worktreeId
+              ? parsed.result.visualLayouts[0]
+              : undefined)
+          if (layout?.root) {
+            activeHandle = findActiveHandleInLayout(layout.root)
+          }
+        }
+      }
+    } catch {
+      // Ignore probe errors and fall back gracefully.
+    }
+  }
+
+  const loadAgents = async () => {
+    try {
+      const { stdout } = await invoke(
+        cli,
+        ['agent', 'list', '--worktree', selector, '--environment', 'local', '--json'],
+        run.workspacePath,
+        signal
+      )
+      const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[]; truncated?: boolean } }
+      if (parsed?.ok === true && !parsed.result?.truncated && Array.isArray(parsed.result?.agents)) {
+        agents = parsed.result.agents
+      }
+    } catch {
+      // Ignore probe errors.
+    }
+  }
+
+  await Promise.all([loadTerminals(), loadAgents()])
+  if (signal?.aborted) return { found: false, hasNativeChat: false }
+
+  const chatAgents = agents.filter(a =>
+    a.kind === 'chat' &&
+    typeof a.orcaSessionId === 'string' &&
+    /^[a-zA-Z0-9._:-]+$/.test(a.orcaSessionId.trim())
+  )
+  const hasNativeChat = chatAgents.length > 0
+  const terminalAgents = agents.filter(a => a.kind === 'terminal')
+  let hasBusyTerminal = false
+
+  // M6: Only allow terminal prompt injection (`terminal send --enter`) when the terminal agent's
+  // observed state is explicitly 'done' or 'idle'. Reject 'working', 'waiting', 'permission',
+  // 'running', or missing/unknown states to avoid corrupting active prompts or auto-approving TUI prompts.
+  const isTerminalAgentReusableState = (state: unknown): boolean => {
+    if (typeof state !== 'string') return false
+    const normalized = state.trim().toLowerCase()
+    return normalized === 'done' || normalized === 'idle'
+  }
+
+  const matchAgentForTerminal = (term: TerminalListEntry): { agent?: AgentId; busy?: boolean } => {
+    // Only terminals corroborated by `orca agent list` may be treated as agent sessions.
+    // A plain shell whose title merely contains an agent token (`~/pi`, `cursor`, …)
+    // must NEVER receive a coordinator prompt — title heuristics only disambiguate the
+    // agent id on terminals already proven to belong to an agent.
+    const direct = terminalAgents.find(a =>
+      a.terminalHandle === term.handle ||
+      a.handle === term.handle ||
+      (term.ptyId && typeof a.paneKey === 'string' && a.paneKey.includes(term.ptyId))
+    )
+    if (!direct) return {}
+    if (!isTerminalAgentReusableState(direct.state)) {
+      return { busy: true }
+    }
+    return { agent: inferKnownAgentId(direct.agent) || inferKnownAgentId(direct.title) || 'codex' }
+  }
+
+  // Priority 1: An actively focused terminal pane proven to be running an idle/done agent.
+  if (activeHandle && terminals.length > 0) {
+    const activeTerm = terminals.find(t => t.handle === activeHandle)
+    if (activeTerm) {
+      const matched = matchAgentForTerminal(activeTerm)
+      if (matched.agent) {
+        return { found: true, surface: 'terminal', handle: activeHandle, agent: matched.agent, hasNativeChat }
+      }
+      if (matched.busy) {
+        hasBusyTerminal = true
+      }
+    }
+  }
+
+  // 宿主未提供原生聊天焦点。只复用可确认的唯一顶层聊天。
+  if (hasNativeChat) {
+    const psBySessionId = new Map<string, WorktreePsAgent>()
+    try {
+      const { stdout } = await invoke(
+        cli,
+        ['worktree', 'ps', '--limit', '1000', '--environment', 'local', '--json'],
+        run.workspacePath,
+        signal
+      )
+      const parsed = JSON.parse(stdout) as {
+        ok?: boolean
+        result?: {
+          worktrees?: Array<{
+            worktreeId?: string
+            hostId?: string
+            path?: string
+            address?: { worktree?: string }
+            agents?: WorktreePsAgent[]
+          }>
+        }
+      }
+      if (parsed?.ok === true && Array.isArray(parsed.result?.worktrees)) {
+        const wsRow =
+          parsed.result.worktrees.find(w =>
+            matchesWorkspaceIdentity(w.worktreeId, run.workspaceId) ||
+            matchesWorkspaceIdentity(w.address?.worktree, run.workspaceId)
+          ) ||
+          parsed.result.worktrees.find(w =>
+            (!w.hostId || w.hostId === 'local') &&
+            sameLocalWorkspacePath(w.path, run.workspacePath) &&
+            (run.workspaceId.startsWith('identity:') || !w.worktreeId)
+          )
+        if (wsRow && Array.isArray(wsRow.agents)) {
+          for (const entry of wsRow.agents) {
+            if (typeof entry.orcaSessionId === 'string' && entry.orcaSessionId.trim()) {
+              psBySessionId.set(entry.orcaSessionId.trim(), entry)
+            }
+          }
+        }
+      }
+    } catch {
+      // 缺少层级信息时由独立会话调度。
+    }
+
+    if (signal?.aborted) return { found: false, hasNativeChat }
+
+    // L11: Only exclude sub-workers, host-owned orchestration sessions, and explicitly ReviewDock-tagged
+    // conversations (`[CR ...]` prefix or ReviewDock spec paths) — never drop user chats via broad
+    // keywords like "code review" or "复审".
+    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-spec\.md|spec-(?:fix-)?[a-z0-9-]+\.md/i
+    const candidates = chatAgents.filter(chat => {
+      const ps = psBySessionId.get(chat.orcaSessionId!.trim())
+      if (!ps || ps.activity?.listed !== true || ps.parentPaneKey || ps.activity.childOf || ps.structuredHostOwned === true) return false
+      if (ps.prompt && REVIEWDOCK_SPEC_MARKER_RE.test(ps.prompt)) return false
+      return ![chat.title, ps.taskTitle, ps.conversationName, ps.activity?.title].some(
+        title => title && (SUBWORKER_CR_TITLE_RE.test(title.trim()) || REVIEWDOCK_SPEC_MARKER_RE.test(title))
+      )
+    })
+    const complete = chatAgents.every(chat => typeof psBySessionId.get(chat.orcaSessionId!.trim())?.activity?.listed === 'boolean')
+    if (complete && candidates.length === 1) {
+      const chosen = candidates[0]
+      return {
+        found: true,
+        surface: 'chat',
+        handle: 'orca_session_id:' + chosen.orcaSessionId!.trim(),
+        agent: inferKnownAgentId(chosen.agent),
+        hasNativeChat: true
+      }
+    }
+  }
+
+  // Priority 3: If no native chat is open and there is a single unambiguous idle/done terminal agent, reuse it.
+  // The candidate handle must still be corroborated — the agent's own term_ handle must be
+  // present in the live terminal list, or its paneKey must match a live terminal's ptyId —
+  // AND its observed state must be explicitly 'done' or 'idle' (M6).
+  if (!hasNativeChat && terminals.length > 0 && terminalAgents.length === 1) {
+    const ta = terminalAgents[0]
+    const handle = [ta.terminalHandle, ta.handle].find(h =>
+      typeof h === 'string' && /^term_[a-zA-Z0-9._-]+$/.test(h) && terminals.some(t => t.handle === h)
+    ) || (
+      typeof ta.paneKey === 'string' && ta.paneKey
+        ? terminals.find(t => t.ptyId && ta.paneKey!.includes(t.ptyId))?.handle
+        : undefined
+    )
+    if (handle) {
+      if (isTerminalAgentReusableState(ta.state)) {
+        return {
+          found: true,
+          surface: 'terminal',
+          handle,
+          agent: inferKnownAgentId(ta.agent) || inferKnownAgentId(ta.title) || 'codex',
+          hasNativeChat
+        }
+      }
+      hasBusyTerminal = true
+    }
+  }
+
+  return { found: false, hasNativeChat, ...(hasBusyTerminal ? { hasBusyTerminal: true } : {}) }
+}
+
+function parseChatSend(stdout: string, stderr: string, target: string): ChatSendResult {
+  for (const text of [stdout, stderr]) {
+    try {
+      const reply = JSON.parse(text)
+      const result = reply?.result
+      const receipt = result?.receipt
+      const requestId = receipt?.requestId ?? result?.requestId ?? reply?.error?.details?.requestId ?? reply?.error?.data?.requestId ?? reply?.requestId
+      const id = typeof requestId === 'string' && /^[a-zA-Z0-9._:-]+$/.test(requestId) ? requestId : undefined
+      if (reply?.ok === true && result?.status === 'accepted' && id &&
+          (receipt?.orcaSessionId === target || 'orca_session_id:' + receipt?.orcaSessionId === target)) {
+        return { state: 'accepted', requestId: id, delivery: receipt.delivery }
+      }
+      if (result?.status === 'refused' || (reply?.ok === false &&
+          ['incompatible_runtime', 'unknown_command', 'unsupported_command', 'method_not_found', 'invalid_params', 'permission_denied'].includes(reply?.error?.code))) {
+        return { state: 'refused', requestId: id }
+      }
+      if (id) return { state: 'unknown', requestId: id }
+    } catch { /* 另一个输出流可能包含回执。 */ }
+  }
+  if (/unknown command[^\n]*agent send|unrecognized command[^\n]*agent send/i.test(stderr)) return { state: 'refused' }
+  return { state: 'unknown' }
+}
+
+async function sendNativeChat(invoke: Execute, cli: string, cwd: string, args: string[], target: string) {
+  const attempts = []
+  let result: ChatSendResult = { state: 'unknown' }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const command = attempt === 0 ? args : [...args, '--retry-request', result.requestId!]
+    let stdout = '', stderr = '', error: string | undefined
+    try { ({ stdout, stderr } = await invoke(cli, command, cwd)) }
+    catch (err) {
+      const failure = err as Error & { stdout?: string; stderr?: string }
+      stdout = failure.stdout || ''
+      stderr = failure.stderr || ''
+      error = failure.message
+    }
+    attempts.push({ args: command, stdout, stderr, error })
+    const parsed = parseChatSend(stdout, stderr, target)
+    if (attempt === 1 && (parsed.state !== 'accepted' || parsed.requestId !== result.requestId)) break
+    result = parsed
+    if (result.state !== 'unknown' || !result.requestId) break
+  }
+  return { result, attempts }
+}
+
+// 解析终端投递回执，区分确认接收、明确拒绝与未知状态，支持携带请求号时幂等重放。
+function parseTerminalSend(stdout: string, stderr: string, target: string, failureCode?: number | string): ChatSendResult {
+  for (const text of [stdout, stderr]) {
+    if (!text || !text.trim()) continue
+    try {
+      const reply = JSON.parse(text)
+      const result = reply?.result
+      const sendInfo = result?.send
+      const requestId =
+        sendInfo?.requestId ??
+        result?.receipt?.requestId ??
+        result?.requestId ??
+        reply?.error?.details?.requestId ??
+        reply?.error?.data?.requestId ??
+        reply?.requestId
+      const id = typeof requestId === 'string' && /^[a-zA-Z0-9._:-]+$/.test(requestId) ? requestId : undefined
+      const returnedHandle = sendInfo?.terminal ?? result?.terminal?.handle ?? result?.handle
+      if (typeof returnedHandle === 'string' && returnedHandle.trim() && returnedHandle.trim() !== target) {
+        return { state: 'unknown', requestId: id }
+      }
+      if (reply?.ok === true && sendInfo?.accepted !== false && result?.status !== 'refused') {
+        const delivery = sendInfo?.delivery ?? sendInfo?.state ?? result?.delivery
+        return {
+          state: 'accepted',
+          requestId: id,
+          ...(typeof delivery === 'string' ? { delivery } : {})
+        }
+      }
+      if (
+        sendInfo?.accepted === false ||
+        result?.status === 'refused' ||
+        (reply?.ok === false &&
+          [
+            'not_found',
+            'terminal_not_found',
+            'terminal_closed',
+            'not_writable',
+            'incompatible_runtime',
+            'unknown_command',
+            'unsupported_command',
+            'method_not_found',
+            'invalid_params',
+            'invalid_argument',
+            'permission_denied'
+          ].includes(reply?.error?.code))
+      ) {
+        return { state: 'refused', requestId: id }
+      }
+      if (id) return { state: 'unknown', requestId: id }
+    } catch { /* 另一个输出流可能包含有效 JSON 回执。 */ }
+  }
+  if (failureCode === 'ENOENT' || /unknown command[^\n]*terminal send|unrecognized command[^\n]*terminal send/i.test(stderr)) {
+    return { state: 'refused' }
+  }
+  return { state: 'unknown' }
+}
+
+async function sendAgentTerminal(invoke: Execute, cli: string, cwd: string, args: string[], target: string) {
+  const attempts = []
+  let result: ChatSendResult = { state: 'unknown' }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const command = attempt === 0 ? args : [...args, '--retry-request', result.requestId!]
+    let stdout = '', stderr = '', error: string | undefined, code: number | string | undefined
+    try { ({ stdout, stderr } = await invoke(cli, command, cwd)) }
+    catch (err) {
+      const failure = err as Error & { code?: number | string; stdout?: string; stderr?: string }
+      stdout = failure.stdout || ''
+      stderr = failure.stderr || ''
+      error = failure.message
+      code = failure.code
+    }
+    attempts.push({ args: command, stdout, stderr, error })
+    const parsed = parseTerminalSend(stdout, stderr, target, code)
+    if (attempt === 1 && (parsed.state !== 'accepted' || parsed.requestId !== result.requestId)) break
+    result = parsed
+    if (result.state !== 'unknown' || !result.requestId) break
+  }
+  return { result, attempts }
+}
+
+async function dispatchOrchestratedRun(
+  run: Run,
+  config: CrConfig,
+  catalog: CrCatalog,
+  uiLocale: SupportedUiLocale,
+  modeOption: 'auto' | 'orchestrated',
+  invoke: Execute,
+  scope = '',
+  handoffContext?: CrossReviewHandoffContext,
+  signal?: AbortSignal,
+  prevSpecOpts?: { previousReports?: string[]; previousRunId?: string; sameScopeConfirmed?: boolean }
+): Promise<{ handled: boolean }> {
+  const bin = resolveOrcaCliBin()
+  const focused = await detectFocusedConversation(run, invoke, signal)
+  if (signal?.aborted || readStopRequested(run.reportDir)) {
+    for (const item of run.launched) item.status = 'cancelled'
+    return { handled: true }
+  }
+  const shouldOrchestrate =
+    modeOption === 'orchestrated' ||
+    focused.found ||
+    focused.hasNativeChat ||
+    Boolean(focused.hasBusyTerminal) ||
+    run.launched.length >= 2
+  if (!shouldOrchestrate) return { handled: false }
+
+  const coordSpecPath = path.join(run.reportDir, 'coordinator-spec.md')
+  const initialCoordCtx = focused.found
+    ? { reusedExisting: true, agent: focused.agent }
+    : { reusedExisting: false, agent: run.launched[0].agent }
+  fs.writeFileSync(coordSpecPath, buildCoordinatorSpecMarkdown(run, config, catalog, uiLocale, initialCoordCtx), { flag: 'wx', mode: 0o600 })
+
+  // Under Single-Author Coordinator Fix, every orchestrated background reviewer worker (even a 1-reviewer lineup)
+  // stays strictly read-only across all rounds so only the coordinator / original conversation edits code.
+  let rewroteSingleSpecReadOnly = false
+  const singleOriginItem = run.launched.length === 1 ? run.launched[0] : undefined
+  if (singleOriginItem && isSingleAuthorCoordinatorFix(run, initialCoordCtx) && scope) {
+    atomicWriteFile(
+      path.join(run.reportDir, 'spec-' + singleOriginItem.agent + '.md'),
+      buildReviewSpecMarkdown(singleOriginItem.agent, run, scope, singleOriginItem.reportPath, uiLocale, handoffContext, {
+        ...prevSpecOpts,
+        readOnlyOverride: true
+      })
+    )
+    rewroteSingleSpecReadOnly = true
+  }
+  const restoreSingleSpecIfNeeded = () => {
+    if (!rewroteSingleSpecReadOnly || !singleOriginItem || !scope) return
+    atomicWriteFile(
+      path.join(run.reportDir, 'spec-' + singleOriginItem.agent + '.md'),
+      buildReviewSpecMarkdown(singleOriginItem.agent, run, scope, singleOriginItem.reportPath, uiLocale, handoffContext, prevSpecOpts)
+    )
+    rewroteSingleSpecReadOnly = false
+  }
+
+  const roundTag = run.round > 1 ? ` R${run.round}` : ''
+  const safeProject = sanitizeInlineRepoValue(run.project, 80) || 'project'
+  const safeBranch = sanitizeInlineRepoValue(run.branch, 80)
+  const promptTitle = `[CR${roundTag}] ${safeProject}${safeBranch ? ' (' + safeBranch + ')' : ''}`
+  const coordPrompt = `${promptTitle} — Read and execute the ReviewDock orchestration coordinator brief at ${coordSpecPath}`
+
+  type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
+
+  // Strategy 1a: Reuse the user's open, active native Chat via `orca agent send` (zero extra tabs!).
+  if (focused.found && focused.surface === 'chat' && focused.handle) {
+    const sendArgs = [
+      'agent', 'send',
+      '--environment', 'local',
+      '--id', focused.handle,
+      '--text', coordPrompt,
+      '--json'
+    ]
+    const { result, attempts } = await sendNativeChat(invoke, bin, run.workspacePath, sendArgs, focused.handle)
+    const evidence = path.join(run.reportDir, 'receipt-coordinator.json')
+    fs.writeFileSync(evidence, JSON.stringify({ strategy: 'focused-chat', bin, cwd: run.workspacePath, ...attempts[0], attempts, result }), { flag: 'wx', mode: 0o600 })
+
+    if (result.state !== 'refused') {
+      const accepted = result.state === 'accepted'
+      const queued = accepted && /^queued(?:$|[_-])/.test(result.delivery ?? '')
+      run.dispatchMode = 'orchestrated'
+      run.coordinator = {
+        strategy: 'focused-chat',
+        reusedExisting: true,
+        agent: focused.agent,
+        handle: focused.handle,
+        launchSurface: 'chat',
+        specPath: coordSpecPath,
+        sendRequestId: result.requestId,
+        sendDelivery: result.delivery,
+        ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
+      }
+      for (const item of run.launched) {
+        item.effective = launchSettings(item.agent, config, catalog)
+        item.effectiveVerified = false
+        item.status = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
+        item.stage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
+        if (!accepted) item.error = 'Coordinator delivery is unconfirmed. Inspect the original request.'
+        item.recovery = evidence
+      }
+      return { handled: true }
+    }
+    // 只有明确拒绝才允许改用其他调度方式。
+    if (modeOption === 'auto' && run.launched.length === 1) {
+      restoreSingleSpecIfNeeded()
+      return { handled: false }
+    }
+  }
+
+  // Strategy 1b: Reuse the user's currently focused running agent terminal (zero extra tabs!).
+  if (focused.found && focused.surface === 'terminal' && focused.handle) {
+    if (signal?.aborted || readStopRequested(run.reportDir)) {
+      for (const item of run.launched) item.status = 'cancelled'
+      return { handled: true }
+    }
+    const sendArgs = [
+      'terminal', 'send',
+      '--environment', 'local',
+      '--terminal', focused.handle,
+      '--text', coordPrompt,
+      '--enter',
+      '--wait-submit', '10',
+      '--json'
+    ]
+    const { result, attempts } = await sendAgentTerminal(invoke, bin, run.workspacePath, sendArgs, focused.handle)
+    const evidence = path.join(run.reportDir, 'receipt-coordinator.json')
+    try {
+      fs.writeFileSync(evidence, JSON.stringify({ strategy: 'focused-terminal', bin, cwd: run.workspacePath, ...attempts[0], attempts, result }), { flag: 'wx', mode: 0o600 })
+    } catch { /* ignore */ }
+
+    if (result.state !== 'refused') {
+      const accepted = result.state === 'accepted'
+      const queued = accepted && /^queued(?:$|[_-])/.test(result.delivery ?? '')
+      run.dispatchMode = 'orchestrated'
+      run.coordinator = {
+        strategy: 'focused-terminal',
+        reusedExisting: true,
+        ...(focused.agent ? { agent: focused.agent } : {}),
+        handle: focused.handle,
+        launchSurface: 'terminal',
+        specPath: coordSpecPath,
+        ...(result.requestId ? { sendRequestId: result.requestId } : {}),
+        ...(result.delivery ? { sendDelivery: result.delivery } : {}),
+        ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
+      }
+      for (const item of run.launched) {
+        item.effective = launchSettings(item.agent, config, catalog)
+        item.effectiveVerified = false
+        item.status = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
+        item.stage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
+        if (!accepted) item.error = 'Coordinator terminal delivery is unconfirmed. Inspect the original terminal.'
+        item.recovery = evidence
+      }
+      return { handled: true }
+    }
+    // 只有终端明确拒绝（如面板已关闭）才允许回退到新建会话或直接派发。
+    if (modeOption === 'auto' && run.launched.length === 1) {
+      restoreSingleSpecIfNeeded()
+      return { handled: false }
+    }
+  }
+
+  if (signal?.aborted || readStopRequested(run.reportDir)) {
+    for (const item of run.launched) item.status = 'cancelled'
+    return { handled: true }
+  }
+  // Strategy 2: Fallback to launching ONE Orca coordinator session (honoring user's Chat/CLI setting) that fans out all reviewers via Orca Orchestration.
+  const coordinatorAgent: AgentId = run.launched[0].agent
+  if (focused.found) {
+    atomicWriteFile(coordSpecPath, buildCoordinatorSpecMarkdown(run, config, catalog, uiLocale, { reusedExisting: false, agent: coordinatorAgent }))
+  }
+  const coordSettings = launchSettings(coordinatorAgent, config, catalog)
+  // L12: Always normalize --worktree selector via toWorktreeSelector across all Orca CLI calls.
+  const launchArgs = ['agent', 'launch', '--environment', 'local', '--worktree', toWorktreeSelector(run.workspaceId), '--agent', coordinatorAgent]
+  if (coordinatorAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
+  if (coordinatorAgent !== 'devin' && coordSettings.effort) launchArgs.push('--effort', coordSettings.effort)
+  launchArgs.push('--prompt', coordPrompt, '--json')
+
+  let stdout = '', stderr = '', failure: ProcessFailure | undefined
+  try { ({ stdout, stderr } = await invoke(bin, launchArgs, run.workspacePath)) }
+  catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+
+  const evidenceName = fs.existsSync(path.join(run.reportDir, 'receipt-coordinator.json'))
+    ? 'receipt-coordinator-fallback.json'
+    : 'receipt-coordinator.json'
+  const evidence = path.join(run.reportDir, evidenceName)
+  try {
+    fs.writeFileSync(evidence, JSON.stringify({ strategy: 'launched-session', bin, args: launchArgs, cwd: run.workspacePath, stdout, stderr, error: failure?.message }), { flag: 'wx', mode: 0o600 })
+  } catch { /* ignore */ }
+
+  const receipt = parseLaunchReceipt(stdout || stderr)
+  const nowMs = Date.now()
+  run.dispatchMode = 'orchestrated'
+  run.coordinator = {
+    strategy: 'launched-session',
+    reusedExisting: false,
+    agent: coordinatorAgent,
+    ...(receipt.launchRef ? { handle: receipt.launchRef } : {}),
+    ...(receipt.launchSurface === 'chat' || receipt.launchSurface === 'terminal' ? { launchSurface: receipt.launchSurface } : {}),
+    specPath: coordSpecPath,
+    ...(receipt.status === 'accepted' ? { deliveredAt: nowMs } : {}),
+    ...(focused.hasNativeChat ? { note: 'native-chat-fallback' } : {})
+  }
+
+  if (failure) {
+    const timedOut = failure.killed || failure.signal || failure.code === 'ETIMEDOUT' || failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    const knownFailure = failure.code === 'ENOENT' ||
+      (!timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef)
+    const errText = (stderr || failure.message).slice(0, 1000)
+    for (const item of run.launched) {
+      item.effective = launchSettings(item.agent, config, catalog)
+      item.effectiveVerified = false
+      item.status = knownFailure ? 'failed' : 'unknown'
+      item.stage = receipt.stage || 'submitting'
+      item.error = errText
+      item.recovery = receipt.recovery || evidence
+      if (receipt.operationId) item.operationId = receipt.operationId
+    }
+    return { handled: true }
+  }
+
+  for (const item of run.launched) {
+    item.effective = launchSettings(item.agent, config, catalog)
+    item.effectiveVerified = false
+    item.status = receipt.status ?? 'unknown'
+    item.stage = receipt.status === 'accepted' ? 'promptDelivered' : (receipt.stage || 'submitting')
+    if (receipt.operationId) item.operationId = receipt.operationId
+    if (receipt.error && receipt.status !== 'accepted') item.error = receipt.error
+    item.recovery = receipt.recovery || evidence
+  }
+  return { handled: true }
+}
+
+async function dispatch(
+  item: AgentResult,
+  run: Run,
+  settings: LaunchSettings,
+  invoke: Execute
+) {
+  const spec = path.join(run.reportDir, 'spec-' + item.agent + '.md')
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const isSingleDirectFix = Boolean(run.allowDirectFixAndReReview && originLineup.length === 1 && !run.fixedBy)
+  // L12: Always normalize --worktree selector and never force `--surface terminal` via autoCloseCompletedSessions.
+  const args = ['agent', 'launch', '--environment', 'local', '--worktree', toWorktreeSelector(run.workspaceId), '--agent', item.agent]
+  if (item.agent !== 'devin' && settings.model) args.push('--model', settings.model)
+  if (item.agent !== 'devin' && settings.effort) args.push('--effort', settings.effort)
+  const roundTag = run.round > 1 ? ` R${run.round}` : ''
+  const safeProject = sanitizeInlineRepoValue(run.project, 80) || 'project'
+  const safeBranch = sanitizeInlineRepoValue(run.branch, 80)
+  const promptTitle = `[CR${roundTag}] ${safeProject}${safeBranch ? ' (' + safeBranch + ')' : ''}`
+  const promptBody = isSingleDirectFix
+    ? `${promptTitle} — Read and execute the code review & direct-fix spec file at ${spec}`
+    : run.fixedBy
+      ? `${promptTitle} — Read and execute the independent cross-review spec file at ${spec}`
+      : `${promptTitle} — Read and execute the read-only review spec file at ${spec}`
+  args.push('--prompt', promptBody, '--json')
+  const bin = resolveOrcaCliBin()
+  type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
+  let stdout = '', stderr = '', failure: ProcessFailure | undefined
+  try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath)) }
+  catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+  const code = failure ? (typeof failure.code === 'number' ? failure.code : undefined) : 0
+  const evidence = path.join(run.reportDir, 'receipt-' + item.agent + '.json')
+  fs.writeFileSync(evidence, JSON.stringify({ bin, args, cwd: run.workspacePath, stdout, stderr, exitCode: code, error: failure?.message }), { flag: 'wx', mode: 0o600 })
+  const receipt = parseLaunchReceipt(stdout || stderr)
+  if (failure) {
+    const timedOut = failure.killed || failure.signal || failure.code === 'ETIMEDOUT' || failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    const knownFailure = failure.code === 'ENOENT' ||
+      !timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef
+    return { ...receipt, exitCode: code, status: knownFailure ? 'failed' : 'unknown', stage: receipt.stage,
+      error: (stderr || failure.message).slice(0, 1000),
+      recovery: receipt.recovery || evidence } as Partial<AgentResult>
+  }
+  return { ...receipt, exitCode: 0 }
+}
+
+/**
+ * Pure read-only check used inside the `agent.launch.before` hook to scope `DEVIN_MODEL` injection.
+ * Uses pure read-only `getRunStatus` (zero locks, zero file writes, zero git calls).
+ */
+export function hasActiveReviewForAgent(workspaceId: string | null | undefined, agent: AgentId): boolean {
+  if (!workspaceId) return false
+  try {
+    const pointersDir = path.join(rootDir(false), '.workspaces')
+    const st = fs.lstatSync(pointersDir, { throwIfNoEntry: false })
+    if (!st?.isDirectory()) return false
+    const now = Date.now()
+    const MAX_AGE_MS = resolveManagedRunMaxAgeMs()
+    const fileReady = (p?: string): boolean => {
+      if (!p) return false
+      try {
+        const info = fs.lstatSync(p)
+        return info.isFile() && info.size > 0
+      } catch {
+        return false
+      }
+    }
+    for (const file of fs.readdirSync(pointersDir)) {
+      if (!file.endsWith('.json')) continue
+      try {
+        const ptr = readJson(path.join(pointersDir, file)) as { clientRequestId?: unknown }
+        if (typeof ptr?.clientRequestId !== 'string') continue
+        const run = getRunStatus(ptr.clientRequestId)
+        if (!run) continue
+        if (run.workspaceId !== workspaceId) continue
+        if (run.stopRequestedAt || run.stalledAt) continue
+        if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        // L8: Verify owner identity (pid + instanceId + startTime) and dispatch timeout instead of bare kill(pid, 0).
+        let ownerDead = false
+        if (!run.dispatchSettled) {
+          const alive = isOwnerInstanceAlive({
+            pid: run.ownerPid,
+            instanceId: run.ownerInstanceId,
+            ownerStartedAt: run.ownerStartedAt
+          })
+          const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
+          ownerDead = !alive || dispatchExpired
+        }
+        const item = run.launched.find(x => x.agent === agent)
+        const itemActive = Boolean(
+          item &&
+          item.stage !== 'reportReady' &&
+          item.status !== 'failed' &&
+          item.status !== 'cancelled' &&
+          !(ownerDead && (item.status === 'pending' || item.status === 'unknown')) &&
+          !fileReady(item.reportPath)
+        )
+        const fixerActive = (() => {
+          if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
+            if (run.fixHandoff.fixer === agent && !fileReady(run.fixHandoff.reportPath)) return true
+            if (Array.isArray(run.fixHandoff.queue)) {
+              const idx = run.fixHandoff.queue.findIndex(s => s.agent === agent)
+              if (idx >= 0) {
+                const step = run.fixHandoff.queue[idx]
+                if (!fileReady(step.reportPath)) {
+                  if (step.phase === 'fixing') return true
+                  if (
+                    step.phase === 'queued' &&
+                    run.fixHandoff.queue.slice(0, idx).every(prev =>
+                      prev.phase === 'fixed' || (prev.phase === 'fixing' && fileReady(prev.reportPath))
+                    )
+                  ) {
+                    return true
+                  }
+                }
+              }
+            }
+          }
+          return false
+        })()
+        const followUpActive = (() => {
+          if (run.dispatchMode !== 'orchestrated' || !run.allowDirectFixAndReReview) return false
+          const bucketDir = path.dirname(run.reportDir)
+          const recentSubs = selectRecentBucketEntries(bucketDir, resolveMaxBucketScanDirs())
+          for (const entry of recentSubs) {
+            const subId = entry.runId
+            if (!subId || subId.startsWith('.') || subId === run.runId) continue
+            const subDir = entry.dir
+            if (readStopRequested(subDir)) continue
+            const subSpec = path.join(subDir, `spec-${agent}.md`)
+            const subFixSpec = path.join(subDir, `spec-fix-${agent}.md`)
+            const idTs = parseRunIdTimestamp(subId)
+            if (idTs && (idTs < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
+            if (fileReady(subSpec) && !fileReady(path.join(subDir, `${agent}-review.md`))) return true
+            if (fileReady(subFixSpec) && !fileReady(path.join(subDir, `fix-summary-${agent}.md`))) return true
+          }
+          return false
+        })()
+        const coordStarting = Boolean(
+          run.coordinator &&
+          !run.coordinator.reusedExisting &&
+          run.coordinator.agent === agent &&
+          !run.coordinator.deliveredAt
+        )
+        if (itemActive || fixerActive || followUpActive || coordStarting) return true
+      } catch {
+        // Skip unreadable or stale pointer entries
+      }
+    }
+  } catch {
+    // Reports dir may not exist yet
+  }
+  return false
+}
+
+export function runMultiAgentReview(options: StartOptions): Run {
+  const { workspace: w, clientRequestId, signal, handoffContext } = options
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const config = structuredClone(options.config)
+  const existing = getRunStatus(clientRequestId)
+  if (existing) return existing
+  const valid = validateProjectReviewPath(w.path)
+  if (!valid.ok || w.hostId !== 'local') throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
+  const expected = options.selection?.reviewers ?? config.reviewers
+  const authorizedSubstitutes = options.selection?.authorizedSubstitutes ?? []
+  if (!Array.isArray(expected)) throw Error('Invalid reviewer lineup')
+  if (expected.length === 0) throw Error('Select at least 1 reviewer before starting a review')
+  if (expected.some(id => !DEFAULT_AGENT_ORDER.includes(id)) ||
+      new Set(expected).size !== expected.length) throw Error('Invalid reviewer lineup')
+  const replacements = new Map<AgentId, AgentId>()
+  for (const sub of authorizedSubstitutes) {
+    if (!expected.includes(sub.expected) || !DEFAULT_AGENT_ORDER.includes(sub.actual) || typeof sub.authorization !== 'string' ||
+        !sub.authorization.trim() || sub.actual === sub.expected || replacements.has(sub.expected)) throw Error('Substitutes require explicit agents and user authorization')
+    replacements.set(sub.expected, sub.actual)
+  }
+  const selected = expected.map(agent => replacements.get(agent) ?? agent)
+  if (new Set(selected).size !== selected.length) throw Error('Substitutes cannot duplicate another selected reviewer')
+  const name = segment(w.project)
+  const hash = workspaceKey(w).slice(0, 16)
+  const projectKey = sanitizeProjectKey(w.project, hash)
+  const scopeMode: ReviewScopeMode = isReviewScopeMode(options.scope)
+    ? options.scope
+    : isReviewScopeMode(config.reviewPolicy.reviewScope)
+      ? config.reviewPolicy.reviewScope
+      : DEFAULT_REVIEW_SCOPE
+  const resolvedScope =
+    options.resolvedScope ??
+    resolveGitScope(valid.resolved, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId)
+  if (!handoffContext && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
+    throw Error('There is no commit to review.')
+  }
+  const scope = resolvedScope.promptText
+  const nowDate = options.now || new Date()
+  const nowMs = nowDate.getTime()
+  let previousRun = latestWorkspaceRun(w, config.reviewPolicy.maxRounds)
+  if (previousRun && !previousRun.clientRequestId.startsWith('external-') && isRunActive(previousRun)) {
+    previousRun = reconcileRunStatus(previousRun.clientRequestId) ?? previousRun
+  }
+  const maxRounds = Math.max(1, config.reviewPolicy.maxRounds)
+  const round = handoffContext?.nextRound !== undefined
+    ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
+    : resolveNextRound(previousRun, w, nowMs, options.resetRound, {
+        scopeToken: resolvedScope.preview.scopeToken,
+        reviewScope: scopeMode,
+        maxRounds
+      })
+  const sameScopePrevReports =
+    !handoffContext &&
+    round >= 2 &&
+    previousRun &&
+    previousRun.reportsComplete &&
+    previousRun.failed.length === 0 &&
+    !previousRun.stopRequestedAt &&
+    (!previousRun.reviewScope || previousRun.reviewScope === scopeMode) &&
+    (!previousRun.scopeToken || previousRun.scopeToken === resolvedScope.preview.scopeToken)
+      ? previousRun.launched.filter(x => x.stage === 'reportReady').map(x => x.reportPath)
+      : []
+  const prevSpecOpts = sameScopePrevReports.length > 0
+    ? {
+        sameScopeConfirmed: true,
+        previousReports: sameScopePrevReports,
+        previousRunId: previousRun!.runId
+      }
+    : undefined
+  const root = rootDir(true)
+  const index = safeDir(root, '.requests', true)
+  const pointers = safeDir(root, '.workspaces', true)
+  const bucket = safeDir(root, projectKey, true)
+  const stamp = nowDate.toISOString().replace(/[-:.]/g, '')
+  let runId: string, dir: string
+  for (;;) {
+    runId = stamp + '-' + segment((options.uuid || randomUUID)())
+    dir = path.join(bucket, runId)
+    try { fs.mkdirSync(dir, { recursive: false, mode: 0o700 }); break }
+    catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
+  }
+  safeDir(bucket, runId, false)
+  const launched: AgentResult[] = selected.map(agent => ({
+    agent,
+    requested: { ...config.agents[agent] },
+    effective: {},
+    stage: 'queued',
+    status: 'pending',
+    startedAt: nowMs,
+    reportPath: path.join(dir, agent + '-review.md')
+  }))
+  const originReviewers = handoffContext?.originReviewers ? [...handoffContext.originReviewers] : [...selected]
+  const resolvedScopeSummary = handoffContext
+    ? (handoffContext.baselineScopeSummary
+        ? `${handoffContext.baselineScopeSummary} → Peer fixes in the working tree`
+        : 'Peer fixes in the working tree')
+    : resolvedScope.preview.summary
+  const run: Run = { runId, revision: 1, clientRequestId, round, startedAt: nowMs, reportDir: dir, project: name, workspaceId: w.workspaceId,
+    workspacePath: valid.resolved, dispatchSettled: false, ownerPid: process.pid, ownerInstanceId: PROCESS_INSTANCE_ID, ownerStartedAt: PROCESS_STARTED_AT, hostId: w.hostId, kind: w.kind, branch: w.branch, focus: options.focus?.trim() || '',
+    ...config.reviewPolicy, reviewScope: scopeMode, scopeToken: resolvedScope.preview.scopeToken, resolvedScopeSummary, originReviewers,
+    ...(handoffContext ? {
+      fixedBy: handoffContext.fixedBy,
+      fixedByAgents: handoffContext.fixedByAgents ?? [handoffContext.fixedBy],
+      previousRunId: handoffContext.previousRunId
+    } : prevSpecOpts?.previousRunId ? {
+      previousRunId: prevSpecOpts.previousRunId
+    } : {}),
+    selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured', authorizedSubstitutes, expected: [...expected], actual: [], failed: [], reportsComplete: false, launched }
+  if (handoffContext || prevSpecOpts?.previousRunId) {
+    const inheritedHistory = collectCycleFixHistory(run, previousRun ? [previousRun] : [])
+    if (inheritedHistory.length > 0) run.fixHistory = inheritedHistory
+  }
+  summarize(run)
+  const meta = path.join(dir, 'run-meta.json')
+  const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
+  for (const item of launched) writeNew(path.join(dir, 'spec-' + item.agent + '.md'), buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, prevSpecOpts))
+  // M7 + M8: Capture start baseline tree whenever allowDirectFixAndReReview is enabled (including single-reviewer direct dispatch).
+  if (run.allowDirectFixAndReReview) {
+    try {
+      const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
+      const baseTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
+      if (baseTree) {
+        atomicWriteFile(path.join(dir, '.fix-tree-start.txt'), baseTree + '\n')
+        atomicWriteFile(path.join(dir, '.fix-tree-cursor.txt'), baseTree + '\n')
+      }
+    } catch { /* non-git */ }
+  }
+  writeNew(meta, JSON.stringify(run, null, 2))
+  const locator = path.join(dir, 'request.json')
+  writeNew(locator, JSON.stringify({ projectKey, runId, clientRequestId }))
+  try { fs.linkSync(locator, path.join(index, requestKey(clientRequestId))) }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    fs.rmSync(dir, { recursive: true })
+    const winner = getRunStatus(clientRequestId)
+    if (!winner) throw Error('Failed to verify concurrent request registration')
+    return winner
+  }
+  const pointer = path.join(pointers, workspaceKey(w) + '.json')
+  const pointerTemp = pointer + '.' + randomUUID()
+  try {
+    writeNew(pointerTemp, JSON.stringify({ clientRequestId }))
+    fs.renameSync(pointerTemp, pointer)
+  } catch (err) {
+    fs.rmSync(pointerTemp, { force: true })
+    for (const item of launched) {
+      item.status = 'cancelled'
+      item.error = 'Failed to update workspace run pointer; dispatch aborted. ' + String(err)
+    }
+    run.dispatchSettled = true
+    saveRun(run)
+    return run
+  }
+  // L1: Gently prune old settled runs beyond REVIEWDOCK_MAX_RUNS_PER_PROJECT when creating a new run.
+  try {
+    pruneOldRunsInBucket(bucket, { protectedRunIds: collectCycleRunIds(run) })
+  } catch { /* non-fatal retention cleanup */ }
+  const modeOption = options.dispatchMode ?? 'auto'
+  const persistSnapshot = (apply: (disk: Run) => void): Run => {
+    const savedRun = mutateRunMeta(run.reportDir, (disk) => {
+      apply(disk)
+      return true
+    })
+    run.revision = savedRun.revision
+    options.notify?.(structuredClone(savedRun))
+    return savedRun
+  }
+
+  const runDirectDispatch = () => {
+    run.dispatchMode = 'direct'
+    let remaining = launched.length
+    for (const item of launched) {
+      setImmediate(async () => {
+        try {
+          if (signal?.aborted || readStopRequested(dir)) item.status = 'cancelled'
+          else {
+            const expectedSettings = launchSettings(item.agent, config, options.catalog)
+            item.effective = expectedSettings
+            item.effectiveVerified = false
+            item.status = 'unknown'
+            item.stage = 'submitting'
+            item.recovery = path.join(dir, 'receipt-' + item.agent + '.json')
+            if (fs.existsSync(run.reportDir)) {
+              persistSnapshot((disk) => {
+                disk.dispatchMode = 'direct'
+                const dItem = disk.launched.find(x => x.agent === item.agent)
+                if (dItem) Object.assign(dItem, item)
+              })
+            }
+            const patch = await dispatch(item, run, expectedSettings, options.execute || execute)
+            const mergedEffective = patch.effectiveVerified && patch.effective ? patch.effective : expectedSettings
+            Object.assign(item, patch, {
+              effective: mergedEffective,
+              effectiveVerified: Boolean(patch.effectiveVerified)
+            })
+          }
+        } catch (err) {
+          item.error = String(err)
+          item.status = 'unknown'
+        } finally {
+          const settledNow = --remaining === 0
+          run.dispatchSettled = settledNow
+          if (fs.existsSync(run.reportDir)) {
+            let persisted: Run | undefined
+            try {
+              persisted = persistSnapshot((disk) => {
+                disk.dispatchMode = 'direct'
+                const dItem = disk.launched.find(x => x.agent === item.agent)
+                if (dItem) Object.assign(dItem, item)
+                if (settledNow) disk.dispatchSettled = true
+                if (settledNow || item.stage === 'reportReady') recomputeRunDedupedFindings(disk)
+              })
+            } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+            if (settledNow && persisted) {
+              try { options.onSettled?.(structuredClone(persisted)) } catch { /* ignore */ }
+            }
+          }
+        }
+      })
+    }
+  }
+
+  if (modeOption === 'direct') {
+    runDirectDispatch()
+    return structuredClone(run)
+  }
+
+  setImmediate(async () => {
+    if (signal?.aborted) {
+      for (const item of launched) item.status = 'cancelled'
+      run.dispatchSettled = true
+      if (fs.existsSync(run.reportDir)) {
+        let persisted: Run | undefined
+        try {
+          persisted = persistSnapshot((disk) => {
+            for (const dItem of disk.launched) dItem.status = 'cancelled'
+            disk.dispatchSettled = true
+          })
+        } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+        if (persisted) {
+          try { options.onSettled?.(structuredClone(persisted)) } catch { /* ignore */ }
+        }
+      }
+      return
+    }
+    try {
+      const outcome = await dispatchOrchestratedRun(run, config, options.catalog, uiLocale, modeOption, options.execute || execute, scope, handoffContext, signal, prevSpecOpts)
+      if (!outcome.handled) {
+        runDirectDispatch()
+        return
+      }
+      run.dispatchSettled = true
+      if (fs.existsSync(run.reportDir)) {
+        let persisted: Run | undefined
+        try {
+          persisted = persistSnapshot((disk) => {
+            if (run.dispatchMode) disk.dispatchMode = run.dispatchMode
+            if (run.coordinator) disk.coordinator = structuredClone(run.coordinator)
+            for (const item of launched) {
+              const dItem = disk.launched.find(x => x.agent === item.agent)
+              if (dItem) Object.assign(dItem, item)
+            }
+            disk.dispatchSettled = true
+            recomputeRunDedupedFindings(disk)
+          })
+        } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+        if (persisted) {
+          try { options.onSettled?.(structuredClone(persisted)) } catch { /* ignore */ }
+        }
+      }
+    } catch (err) {
+      for (const item of launched) {
+        item.error = String(err)
+        item.status = 'unknown'
+      }
+      run.dispatchSettled = true
+      if (fs.existsSync(run.reportDir)) {
+        let persisted: Run | undefined
+        try {
+          persisted = persistSnapshot((disk) => {
+            for (const item of launched) {
+              const dItem = disk.launched.find(x => x.agent === item.agent)
+              if (dItem) Object.assign(dItem, item)
+            }
+            disk.dispatchSettled = true
+          })
+        } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
+        if (persisted) {
+          try { options.onSettled?.(structuredClone(persisted)) } catch { /* ignore */ }
+        }
+      }
+    }
+  })
+  return structuredClone(run)
+}

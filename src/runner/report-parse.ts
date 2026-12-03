@@ -1,0 +1,908 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { DEFAULT_AGENT_ORDER } from '../config'
+import { deduplicateFindings, extractStructuredFindings } from '../findings'
+import type {
+  AgentId,
+  CrStructuredFinding,
+  FixDecisionStatus,
+  LaunchSettings,
+  ReportFindingsSummary,
+  ReviewVerdict
+} from '../protocol'
+import {
+  MAX_REPORT_PARSE_BYTES,
+  readTextPrefix,
+  resolveReportStabilityQuietMs
+} from './paths'
+import type { AgentResult, CoordinatorDecisionRecord, Run } from './types'
+
+export function normalizeFixDecisionStatus(raw: unknown): FixDecisionStatus {
+  if (typeof raw !== 'string') return 'fixed'
+  const s = raw.trim().toLowerCase()
+  if (/^(?:skipped|skip|no[-_ ]?fix|false[-_ ]?positive|dismissed)$/.test(s)) return 'skipped'
+  if (/^(?:halted|halt|conflict|disagreement|paused|needs[-_ ]?human|needs[-_ ]?decision)$/.test(s)) return 'halted'
+  if (/blocked|failed|unable/.test(s)) return 'blocked'
+  return 'fixed'
+}
+
+export function parseFixSummaryMarkdown(markdown: string): {
+  status: FixDecisionStatus
+  reason?: string
+  filesChanged?: number
+  testsPassed?: boolean
+  changedFiles?: string[]
+} {
+  const raw = String(markdown || '').trim()
+  if (!raw) return { status: 'blocked' }
+  const match = raw.match(/<!--\s*reviewdock-fix-summary\s*(\{[\s\S]*?\})\s*-->/i)
+  if (match) {
+    try {
+      const obj = JSON.parse(match[1]) as Record<string, unknown>
+      const status = normalizeFixDecisionStatus(obj.status)
+      const reason = typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim().slice(0, 400) : undefined
+      const filesChanged = typeof obj.filesChanged === 'number' && Number.isSafeInteger(obj.filesChanged) && obj.filesChanged >= 0
+        ? obj.filesChanged
+        : undefined
+      const testsPassed = typeof obj.testsPassed === 'boolean' ? obj.testsPassed : undefined
+      const changedFiles = Array.isArray(obj.changedFiles)
+        ? Array.from(new Set(
+            obj.changedFiles
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map(x => x.trim())
+          )).slice(0, 200)
+        : undefined
+      return {
+        status,
+        ...(reason ? { reason } : {}),
+        ...(filesChanged !== undefined ? { filesChanged } : {}),
+        ...(testsPassed !== undefined ? { testsPassed } : {}),
+        ...(changedFiles !== undefined ? { changedFiles } : {})
+      }
+    } catch {
+      // Fall through to prose check
+    }
+  }
+  const head = raw.split(/\r?\n/).slice(0, 20).join('\n').replace(/[*_`]/g, '')
+  if (/(?:status\s*[:：]\s*skipped|all\s+false\s+positives|无需修复|無需修復)/i.test(head)) {
+    return { status: 'skipped' }
+  }
+  if (/(?:status\s*[:：]\s*halted|circuit\s+breaker|reviewers?\s+disagree|暂停自动修复|暫停自動修復)/i.test(head)) {
+    return { status: 'halted' }
+  }
+  if (/(?:status\s*[:：]\s*blocked|unable\s+to\s+fix|cannot\s+fix|无法修复|無法修復)/i.test(head)) {
+    return { status: 'blocked' }
+  }
+  return { status: 'fixed' }
+}
+
+export function readCoordinatorDecision(dir: string, expectedRound?: number): CoordinatorDecisionRecord | null {
+  const filePath = path.join(dir, 'coordinator-decision.json')
+  try {
+    const info = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (!info?.isFile() || info.size === 0) return null
+    const resolved = fs.realpathSync(filePath)
+    if (resolved !== path.resolve(filePath)) return null
+    const obj = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
+    const rawDecision = typeof obj.decision === 'string' ? obj.decision : (typeof obj.status === 'string' ? obj.status : undefined)
+    if (!rawDecision) return null
+    const decision = normalizeFixDecisionStatus(rawDecision)
+    const round = typeof obj.round === 'number' && Number.isSafeInteger(obj.round) && obj.round >= 1 ? obj.round : undefined
+    if (expectedRound !== undefined && round !== undefined && round !== expectedRound) return null
+    const reason = typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim().slice(0, 400) : undefined
+    const agent = typeof obj.agent === 'string' && DEFAULT_AGENT_ORDER.includes(obj.agent as AgentId) ? (obj.agent as AgentId) : undefined
+    const filesChanged = typeof obj.filesChanged === 'number' && Number.isSafeInteger(obj.filesChanged) && obj.filesChanged >= 0
+      ? obj.filesChanged
+      : undefined
+    const testsPassed = typeof obj.testsPassed === 'boolean' ? obj.testsPassed : undefined
+    const changedFiles = Array.isArray(obj.changedFiles)
+      ? Array.from(new Set(
+          obj.changedFiles
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map(x => x.trim())
+        )).slice(0, 200)
+      : undefined
+    return {
+      decision,
+      ...(reason ? { reason } : {}),
+      ...(round !== undefined ? { round } : {}),
+      ...(agent ? { agent } : {}),
+      ...(filesChanged !== undefined ? { filesChanged } : {}),
+      ...(testsPassed !== undefined ? { testsPassed } : {}),
+      ...(changedFiles !== undefined ? { changedFiles } : {}),
+      mtimeMs: Math.floor(info.mtimeMs),
+      filePath
+    }
+  } catch {
+    return null
+  }
+}
+
+export function extractDirectFixDeclaredFiles(reportPath: string, dir: string, agent: AgentId): {
+  changedFiles?: string[]
+  filesChanged?: number
+  testsPassed?: boolean
+  fixReportPath: string
+} {
+  const dedicatedFixPath = path.join(dir, `fix-summary-${agent}.md`)
+  const dedicatedStat = fs.lstatSync(dedicatedFixPath, { throwIfNoEntry: false })
+  if (dedicatedStat?.isFile() && dedicatedStat.size > 0) {
+    const parsed = parseFixSummaryMarkdown(readTextPrefix(dedicatedFixPath, MAX_REPORT_PARSE_BYTES))
+    return {
+      ...(parsed.changedFiles !== undefined ? { changedFiles: parsed.changedFiles } : {}),
+      ...(parsed.filesChanged !== undefined ? { filesChanged: parsed.filesChanged } : {}),
+      ...(parsed.testsPassed !== undefined ? { testsPassed: parsed.testsPassed } : {}),
+      fixReportPath: dedicatedFixPath
+    }
+  }
+  const rawReport = readTextPrefix(reportPath, MAX_REPORT_PARSE_BYTES)
+  if (!rawReport) return { fixReportPath: reportPath }
+  const fixMatch = rawReport.match(/<!--\s*reviewdock-fix-summary\s*(\{[\s\S]*?\})\s*-->/i)
+  if (fixMatch) {
+    const parsed = parseFixSummaryMarkdown(fixMatch[0])
+    return {
+      ...(parsed.changedFiles !== undefined ? { changedFiles: parsed.changedFiles } : {}),
+      ...(parsed.filesChanged !== undefined ? { filesChanged: parsed.filesChanged } : {}),
+      ...(parsed.testsPassed !== undefined ? { testsPassed: parsed.testsPassed } : {}),
+      fixReportPath: reportPath
+    }
+  }
+  const sumMatch = rawReport.match(/<!--\s*reviewdock-summary\s*(\{[\s\S]*?\})\s*-->/i)
+  if (sumMatch) {
+    try {
+      const obj = JSON.parse(sumMatch[1]) as Record<string, unknown>
+      const changedFiles = Array.isArray(obj.changedFiles)
+        ? Array.from(new Set(
+            obj.changedFiles
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map(x => x.trim())
+          )).slice(0, 200)
+        : undefined
+      const filesChanged = typeof obj.filesChanged === 'number' && Number.isSafeInteger(obj.filesChanged) && obj.filesChanged >= 0
+        ? obj.filesChanged
+        : changedFiles?.length
+      const testsPassed = typeof obj.testsPassed === 'boolean' ? obj.testsPassed : undefined
+      return {
+        ...(changedFiles !== undefined ? { changedFiles } : {}),
+        ...(filesChanged !== undefined ? { filesChanged } : {}),
+        ...(testsPassed !== undefined ? { testsPassed } : {}),
+        fixReportPath: reportPath
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  return { fixReportPath: reportPath }
+}
+
+function normalizeParsedVerdict(raw?: string): ReviewVerdict {
+  if (!raw) return 'unknown'
+  const text = raw.replace(/[*_`]/g, '').trim()
+  if (!text) return 'unknown'
+  if (/pass[_\s-]?with[_\s-]?notes|满轮放行|滿輪放行|有条件通过|有條件通過/i.test(text)) return 'passWithNotes'
+  if (/\bblocked?\b|\bneeds[_\s-]?fix\b|阻断|阻斷|不通过|不通過|未通过|未通過|需修复|需修復/i.test(text)) return 'blocked'
+  if (/\bincomplete\b|未完成|缺失报告|缺失報告/i.test(text)) return 'incomplete'
+  if (/(?:^|[\s:：(\[（【·—-])pass(?:$|[\s.。,，)\]）】·—-])|(?<![不未])通过|(?<![不未])通過/i.test(text)) return 'pass'
+  return 'unknown'
+}
+
+function classifySeverityToken(token: string): 'high' | 'medium' | 'low' | 'info' | null {
+  const t = token.trim().toLowerCase()
+  if (!t) return null
+  if (/^(blocker|critical|high|高危|高严重度|高嚴重度|严重|嚴重)$/.test(t)) return 'high'
+  if (/^(major|medium|中危|中等)$/.test(t)) return 'medium'
+  if (/^(minor|nit|low|低优|低優|低危|轻微|輕微)$/.test(t)) return 'low'
+  if (/^(info|提示|建议|建議)$/.test(t)) return 'info'
+  return null
+}
+
+function makeSummary(
+  parsed: boolean,
+  verdict: ReviewVerdict,
+  counts: { high: number; medium: number; low: number; info: number },
+  round?: number
+): ReportFindingsSummary {
+  const high = Math.max(0, Math.trunc(counts.high))
+  const medium = Math.max(0, Math.trunc(counts.medium))
+  const low = Math.max(0, Math.trunc(counts.low))
+  const info = Math.max(0, Math.trunc(counts.info))
+  const blocking = high + medium
+  const total = blocking + low + info
+  let finalVerdict = verdict
+  if (parsed && blocking > 0) finalVerdict = 'blocked'
+  else if (parsed && blocking === 0 && (low > 0 || info > 0) && (finalVerdict === 'pass' || finalVerdict === 'unknown')) {
+    finalVerdict = 'passWithNotes'
+  } else if (parsed && total === 0 && finalVerdict === 'unknown') {
+    finalVerdict = 'pass'
+  }
+  return {
+    parsed,
+    verdict: finalVerdict,
+    high,
+    medium,
+    low,
+    info,
+    blocking,
+    total,
+    ...(round !== undefined && Number.isSafeInteger(round) && round >= 1 ? { round } : {})
+  }
+}
+
+type FencedFindingsInspection = {
+  hasClosedBlock: boolean
+  hasUnclosedBlock: boolean
+  parsedItems: number
+  counts: { high: number; medium: number; low: number; info: number }
+}
+
+// L3 + L10: Inspect fenced ```reviewdock-findings JSON blocks for cross-checking summary counts and streaming readiness.
+export function inspectFencedReviewdockFindings(raw: string): FencedFindingsInspection {
+  const counts = { high: 0, medium: 0, low: 0, info: 0 }
+  let hasClosedBlock = false
+  let parsedItems = 0
+  const closedRe = /```reviewdock-findings[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let consumedEnd = 0
+  while ((match = closedRe.exec(raw)) !== null) {
+    hasClosedBlock = true
+    consumedEnd = closedRe.lastIndex
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      const rows = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { findings?: unknown }).findings)
+            ? (parsed as { findings: unknown[] }).findings
+            : (parsed && typeof parsed === 'object' ? [parsed] : []))
+      for (const row of rows) {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+        const sevRaw = (row as { severity?: unknown }).severity
+        if (typeof sevRaw !== 'string') continue
+        const bucket = classifySeverityToken(sevRaw)
+        if (bucket) {
+          counts[bucket]++
+          parsedItems++
+        }
+      }
+    } catch {
+      // Malformed JSON inside block — treat as non-contributing while noting block closure.
+    }
+  }
+  const tail = raw.slice(consumedEnd)
+  const hasUnclosedBlock = /```reviewdock-findings\b/i.test(tail)
+  return { hasClosedBlock, hasUnclosedBlock, parsedItems, counts }
+}
+
+type ReviewHeaderInspection = {
+  hasSummaryComment: boolean
+  validSummaryHeader: boolean
+  invalidPlaceholderHeader: boolean
+  summaryCounts?: { high: number; medium: number; low: number; info: number }
+  summaryVerdict?: ReviewVerdict
+  round?: number
+  reportedModel?: string
+  reportedEffort?: string
+}
+
+export function inspectReviewSummaryHeader(raw: string): ReviewHeaderInspection {
+  const commentMatch = raw.match(/<!--\s*reviewdock-summary\s*(\{[\s\S]*?\})\s*-->/i)
+  if (!commentMatch) {
+    return { hasSummaryComment: false, validSummaryHeader: false, invalidPlaceholderHeader: false }
+  }
+  try {
+    const obj = JSON.parse(commentMatch[1]) as Record<string, unknown>
+    const h = obj.high
+    const m = obj.medium
+    const l = obj.low
+    const i = obj.info === undefined ? 0 : obj.info
+    const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+    if (!isNonNegInt(h) || !isNonNegInt(m) || !isNonNegInt(l) || !isNonNegInt(i)) {
+      return { hasSummaryComment: true, validSummaryHeader: false, invalidPlaceholderHeader: true }
+    }
+    // L10: Reject template placeholder verdicts containing '|' (e.g. "PASS|PASS_WITH_NOTES|BLOCKED")
+    // or non-empty unrecognized verdict strings as unparsed headers.
+    let verdict: ReviewVerdict = 'unknown'
+    if (obj.verdict !== undefined) {
+      if (typeof obj.verdict !== 'string') {
+        return { hasSummaryComment: true, validSummaryHeader: false, invalidPlaceholderHeader: true }
+      }
+      const verdictRaw = obj.verdict.trim()
+      if (!verdictRaw || verdictRaw.includes('|')) {
+        return { hasSummaryComment: true, validSummaryHeader: false, invalidPlaceholderHeader: true }
+      }
+      verdict = normalizeParsedVerdict(verdictRaw)
+      if (verdict === 'unknown') {
+        return { hasSummaryComment: true, validSummaryHeader: false, invalidPlaceholderHeader: true }
+      }
+    }
+    const round = isNonNegInt(obj.round) && obj.round >= 1 ? obj.round : undefined
+    const rawModel = typeof obj.model === 'string' ? obj.model.trim() : ''
+    const reportedModel = rawModel && rawModel !== 'default' && !rawModel.includes('|') && !/^<.*>$/.test(rawModel)
+      ? rawModel.slice(0, 120)
+      : undefined
+    const rawEffort = typeof obj.effort === 'string' ? obj.effort.trim() : ''
+    const reportedEffort = rawEffort && !rawEffort.includes('|') && !/^<.*>$/.test(rawEffort)
+      ? rawEffort.slice(0, 40)
+      : undefined
+    return {
+      hasSummaryComment: true,
+      validSummaryHeader: true,
+      invalidPlaceholderHeader: false,
+      summaryCounts: { high: h, medium: m, low: l, info: i },
+      summaryVerdict: verdict,
+      round,
+      ...(reportedModel ? { reportedModel } : {}),
+      ...(reportedEffort ? { reportedEffort } : {})
+    }
+  } catch {
+    return { hasSummaryComment: true, validSummaryHeader: false, invalidPlaceholderHeader: false }
+  }
+}
+
+export function parseReviewReportSummary(markdown: string): ReportFindingsSummary {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return makeSummary(false, 'unknown', { high: 0, medium: 0, low: 0, info: 0 })
+
+  const fenced = inspectFencedReviewdockFindings(raw)
+  const mergeWithFenced = (
+    base: { high: number; medium: number; low: number; info: number }
+  ) => ({
+    high: Math.max(base.high, fenced.counts.high),
+    medium: Math.max(base.medium, fenced.counts.medium),
+    low: Math.max(base.low, fenced.counts.low),
+    info: Math.max(base.info, fenced.counts.info)
+  })
+
+  // 1. Deterministic machine-readable summary comment written by ReviewDock spec (L10: cross-checked with fenced findings)
+  const header = inspectReviewSummaryHeader(raw)
+  if (header.validSummaryHeader && header.summaryCounts) {
+    const merged = mergeWithFenced(header.summaryCounts)
+    return makeSummary(true, header.summaryVerdict ?? 'unknown', merged, header.round)
+  }
+  if (header.invalidPlaceholderHeader) {
+    // Template placeholder verdict (e.g. "PASS|PASS_WITH_NOTES|BLOCKED") or invalid verdict enum -> parsed: false,
+    // unless a real closed fenced reviewdock-findings block provides actual structured findings.
+    if (fenced.parsedItems > 0) {
+      return makeSummary(true, fenced.counts.high + fenced.counts.medium > 0 ? 'blocked' : 'passWithNotes', fenced.counts)
+    }
+    return makeSummary(false, 'unknown', { high: 0, medium: 0, low: 0, info: 0 })
+  }
+
+  const lines = raw.split(/\r?\n/)
+  const topLines = lines.slice(0, 40)
+  let topVerdict: ReviewVerdict = 'unknown'
+  for (const line of topLines) {
+    const clean = line.replace(/[*_`]/g, '').trim()
+    if (!clean) continue
+    if (/verdict|结论|結論|门禁|門禁|\bblocked?\b|\bneeds[_\s-]?fix\b|\bpass[_\s-]?with[_\s-]?notes\b|\bpass\b|阻断|阻斷|不通过|不通過/i.test(clean)) {
+      const candidate = normalizeParsedVerdict(clean)
+      if (candidate !== 'unknown') {
+        topVerdict = candidate
+        break
+      }
+    }
+  }
+
+  // 2. Markdown summary table (e.g. | 高危 High | 中危 Medium | 低优 Low | 阻断项合计 |)
+  const scanLimit = Math.min(lines.length, 80)
+  for (let idx = 0; idx + 2 < scanLimit; idx++) {
+    const head = lines[idx].trim()
+    const sep = lines[idx + 1].trim()
+    const data = lines[idx + 2].trim()
+    if (!head.includes('|') || !data.includes('|') || !/^\|?[\s:|\-]+\|?$/.test(sep) || !sep.includes('-')) continue
+    const splitCells = (row: string) => row.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.replace(/[*_`]/g, '').trim())
+    const headers = splitCells(head)
+    const values = splitCells(data)
+    if (headers.length < 2 || values.length < 2) continue
+    const tableCounts = { high: 0, medium: 0, low: 0, info: 0 }
+    let matchedCols = 0
+    for (let c = 0; c < Math.min(headers.length, values.length); c++) {
+      const col = headers[c]
+      if (/合计|合計|总计|總計|total|blocking|阻断|阻斷/i.test(col)) continue
+      const numMatch = values[c].match(/^\d+$/)
+      if (!numMatch) continue
+      const n = Number(numMatch[0])
+      if (/(?:高危|高严重|blocker|critical|\bhigh\b)/i.test(col)) { tableCounts.high += n; matchedCols++ }
+      else if (/(?:中危|major|\bmedium\b)/i.test(col)) { tableCounts.medium += n; matchedCols++ }
+      else if (/(?:低优|低優|低危|minor|\bnit\b|\blow\b)/i.test(col)) { tableCounts.low += n; matchedCols++ }
+      else if (/(?:提示|建议|建議|\binfo\b)/i.test(col)) { tableCounts.info += n; matchedCols++ }
+    }
+    if (matchedCols >= 2) {
+      return makeSummary(true, topVerdict, mergeWithFenced(tableCounts))
+    }
+  }
+
+  // 3. Explicit inline counts in the top summary lines (e.g. "0 High · 2 Medium · 3 Low / Info" or "2 项高危和 4 项中危")
+  const inlineCounts = { high: 0, medium: 0, low: 0, info: 0 }
+  const seenBuckets = new Set<'high' | 'medium' | 'low' | 'info'>()
+  let inFence = false
+  for (const rawLine of topLines) {
+    if (/^\s*```/.test(rawLine)) { inFence = !inFence; continue }
+    if (inFence) continue
+    const clean = rawLine.replace(/[*_`]/g, '')
+    if (/^\s*#{1,6}\s/.test(clean)) continue
+    let line = clean
+    const lineBuckets: Partial<Record<'high' | 'medium' | 'low' | 'info', number>> = {}
+    // Handle combined "3 Low / Info" or "3 低优/建议" without double counting
+    line = line.replace(/(\d+)\s*(?:项|項|个|個|条|條|件)?\s*(?:low\s*\/\s*info|低优\s*\/\s*(?:建议|提示)|低優\s*\/\s*(?:建議|提示))/gi, (_, nStr) => {
+      lineBuckets.low = (lineBuckets.low ?? 0) + Number(nStr)
+      return ' '
+    })
+    const beforeRe = /(\d+)\s*(?:项|項|个|個|条|條|件)?\s*(blocker|critical|high|高危|高严重度|高嚴重度|严重|嚴重|major|medium|中危|中等|minor|nit|low|低优|低優|低危|轻微|輕微|info|提示|建议|建議)(?![a-zA-Z])/gi
+    let m: RegExpExecArray | null
+    while ((m = beforeRe.exec(line)) !== null) {
+      const bucket = classifySeverityToken(m[2])
+      if (bucket) lineBuckets[bucket] = (lineBuckets[bucket] ?? 0) + Number(m[1])
+    }
+    const afterRe = /(blocker|critical|high|高危|major|medium|中危|minor|nit|low|低优|低優|低危|info|提示|建议|建議)\s*(?:[（(][^）)]{1,20}[）)])?\s*[:：]\s*(\d+)/gi
+    while ((m = afterRe.exec(line)) !== null) {
+      const bucket = classifySeverityToken(m[1])
+      if (bucket && lineBuckets[bucket] === undefined) lineBuckets[bucket] = Number(m[2])
+    }
+    for (const bucket of ['high', 'medium', 'low', 'info'] as const) {
+      if (lineBuckets[bucket] !== undefined && !seenBuckets.has(bucket)) {
+        seenBuckets.add(bucket)
+        inlineCounts[bucket] = lineBuckets[bucket]!
+      }
+    }
+    // Stop scanning once a summary line has given us severity metrics
+    if (seenBuckets.size >= 2) break
+  }
+  if (seenBuckets.size > 0) {
+    return makeSummary(true, topVerdict, mergeWithFenced(inlineCounts))
+  }
+
+  // 3.5 Closed fenced reviewdock-findings block directly provides structured counts even without summary header
+  if (fenced.parsedItems > 0) {
+    return makeSummary(true, topVerdict, fenced.counts)
+  }
+
+  // 4. Structured severity headings fallback (### H1, ### [M1] Medium, or ### under ## 高危 / ## Medium)
+  const headingCounts = { high: 0, medium: 0, low: 0, info: 0 }
+  let headingMatches = 0
+  let sectionBucket: 'high' | 'medium' | 'low' | 'info' | null = null
+  inFence = false
+  for (const rawLine of lines) {
+    if (/^\s*```/.test(rawLine)) { inFence = !inFence; continue }
+    if (inFence) continue
+    const h2 = rawLine.match(/^##\s+(.+)$/)
+    if (h2) {
+      const title = h2[1].replace(/[*_`]/g, '')
+      if (/无中高危|無中高危|no\s+medium\s*\/\s*high/i.test(title)) sectionBucket = null
+      else if (/(?:高危|blocker|critical|\bhigh\b)/i.test(title) && !/(?:中危|\bmedium\b)/i.test(title)) sectionBucket = 'high'
+      else if (/(?:中危|major|\bmedium\b)/i.test(title)) sectionBucket = 'medium'
+      else if (/(?:低优|低優|低危|minor|\bnit\b|\blow\b)/i.test(title)) sectionBucket = 'low'
+      else if (/(?:提示|建议|建議|\binfo\b)/i.test(title)) sectionBucket = 'info'
+      else sectionBucket = null
+      continue
+    }
+    const h3 = rawLine.match(/^#{3,4}\s+(.+)$/)
+    if (h3) {
+      const title = h3[1].replace(/[*_`]/g, '').trim()
+      if (/^\[?(?:B|C|H)\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\b(?:blocker|critical|high)\b|高危/i.test(title)) {
+        headingCounts.high++; headingMatches++
+      } else if (/^\[?M\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\b(?:major|medium)\b|中危/i.test(title)) {
+        headingCounts.medium++; headingMatches++
+      } else if (/^\[?(?:L|N)\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\b(?:minor|nit|low)\b|低优|低優|低危/i.test(title)) {
+        headingCounts.low++; headingMatches++
+      } else if (/^\[?I\d+\]?(?:\s|[·:：.\-]|$)/i.test(title) || /\binfo\b/i.test(title)) {
+        headingCounts.info++; headingMatches++
+      } else if (sectionBucket) {
+        headingCounts[sectionBucket]++; headingMatches++
+      }
+    }
+  }
+  if (headingMatches > 0) {
+    return makeSummary(true, topVerdict, mergeWithFenced(headingCounts))
+  }
+
+  // 5. Explicit clean pass with zero findings
+  const topText = topLines.join('\n').replace(/[*_`]/g, '')
+  if (topVerdict === 'pass' || /(?:0\s*(?:issues?|findings?|problems?|问题|問題|项|項)|no\s+(?:issues?|findings?|bugs?)\s+found|未发现(?:任何)?问题|未發現(?:任何)?問題|无(?:阻断|未决)?问题|零问题)/i.test(topText)) {
+    return makeSummary(true, topVerdict === 'unknown' ? 'pass' : topVerdict, mergeWithFenced({ high: 0, medium: 0, low: 0, info: 0 }))
+  }
+
+  return makeSummary(false, topVerdict, { high: 0, medium: 0, low: 0, info: 0 })
+}
+
+// L3: Assess whether a non-empty report file is complete/stable enough to promote to 'reportReady'.
+// Prevents partial streaming writes from prematurely marking a reviewer done or triggering 45s force-stop.
+export function assessReportFileReadiness(
+  reportPath: string,
+  info: fs.Stats,
+  item?: Pick<AgentResult, 'liveState' | 'sessionCloseStatus'>,
+  nowMs = Date.now()
+): {
+  ready: boolean
+  activelyStreaming: boolean
+  findings?: ReportFindingsSummary
+  reportedModel?: string
+  reportedEffort?: string
+} {
+  if (!info.isFile() || info.size === 0) {
+    return { ready: false, activelyStreaming: false }
+  }
+  const raw = readTextPrefix(reportPath, MAX_REPORT_PARSE_BYTES)
+  if (!raw.trim()) {
+    return { ready: false, activelyStreaming: false }
+  }
+  const header = inspectReviewSummaryHeader(raw)
+  const fenced = inspectFencedReviewdockFindings(raw)
+  const quietMs = resolveReportStabilityQuietMs()
+  const ageMs = Math.max(0, nowMs - info.mtimeMs)
+  const quietSatisfied = ageMs >= quietMs
+  const agentFinished = Boolean(
+    item?.liveState === 'done' ||
+    item?.sessionCloseStatus === 'alreadyClosed' ||
+    item?.sessionCloseStatus === 'closed'
+  )
+
+  // If the reviewer opened a ```reviewdock-findings block and hasn't closed it yet,
+  // hold off while it is still actively streaming (until closed, agent exits, or quiet window elapses).
+  if (fenced.hasUnclosedBlock && !agentFinished && !quietSatisfied) {
+    return { ready: false, activelyStreaming: true }
+  }
+
+  const structurallyComplete = header.validSummaryHeader || fenced.hasClosedBlock
+  if (structurallyComplete || agentFinished || quietSatisfied) {
+    return {
+      ready: true,
+      activelyStreaming: false,
+      findings: parseReviewReportSummary(raw),
+      ...(header.reportedModel ? { reportedModel: header.reportedModel } : {}),
+      ...(header.reportedEffort ? { reportedEffort: header.reportedEffort } : {})
+    }
+  }
+
+  return { ready: false, activelyStreaming: true }
+}
+
+export function isReportActivelyBeingWritten(reportPath: string | undefined, nowMs: number): boolean {
+  if (!reportPath) return false
+  try {
+    const st = fs.lstatSync(reportPath, { throwIfNoEntry: false })
+    if (!st?.isFile() || st.size === 0) return false
+    const quietMs = Math.max(resolveReportStabilityQuietMs(), 3_000)
+    // Treat files whose mtime is newer than (nowMs - quietMs) — including slight clock skew ahead of nowMs — as recently touched.
+    const recentlyModified = nowMs - st.mtimeMs < quietMs
+    if (!recentlyModified) return false
+    const raw = readTextPrefix(reportPath, MAX_REPORT_PARSE_BYTES)
+    const fenced = inspectFencedReviewdockFindings(raw)
+    if (fenced.hasUnclosedBlock) return true
+    const header = inspectReviewSummaryHeader(raw)
+    // Recently touched file without a complete summary header or closed findings block is actively streaming.
+    if (!header.validSummaryHeader && !fenced.hasClosedBlock) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+export function readReportFindings(reportPath: string): ReportFindingsSummary | undefined {
+  try {
+    const fd = fs.openSync(reportPath, 'r')
+    try {
+      const buf = Buffer.allocUnsafe(MAX_REPORT_PARSE_BYTES)
+      const bytes = fs.readSync(fd, buf, 0, buf.length, 0)
+      return parseReviewReportSummary(buf.subarray(0, bytes).toString('utf8'))
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export function parseSpecMetadata(markdown: string, bucketDir?: string): {
+  workspacePath?: string
+  expected?: AgentId[]
+  round?: number
+  maxRounds?: number
+  focus?: string
+  allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+  previousRunIds?: string[]
+} {
+  const out: {
+    workspacePath?: string
+    expected?: AgentId[]
+    round?: number
+    maxRounds?: number
+    focus?: string
+    allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+    previousRunIds?: string[]
+  } = {}
+  const dirMatch = markdown.match(/^(?:[-*]\s+)?(?:Project directory|Workspace path):\s*(.+)$/mi)
+  if (dirMatch?.[1]?.trim()) out.workspacePath = dirMatch[1].trim()
+
+  const expMatch = markdown.match(/^(?:[-*]\s+)?Expected reviewers:\s*(.+)$/mi)
+  if (expMatch?.[1]) {
+    const parsed = expMatch[1]
+      .split(/[,，、\s]+/)
+      .map(s => s.trim().toLowerCase())
+      .filter((s): s is AgentId => DEFAULT_AGENT_ORDER.includes(s as AgentId))
+    if (parsed.length > 0) out.expected = Array.from(new Set(parsed))
+  }
+
+  const prevRunSet = new Set<string>()
+  const prevLineRe = /^(?:[-*]\s+)?(?:Previous run(?: ID)?|previousRunId)\s*:\s*([a-zA-Z0-9._-]+)\s*$/gmi
+  let pm: RegExpExecArray | null
+  while ((pm = prevLineRe.exec(markdown)) !== null) {
+    if (pm[1]?.trim()) prevRunSet.add(pm[1].trim())
+  }
+  const artifactRefRe = /([0-9]{8}T[0-9]{6}(?:[0-9]{3})?Z-[a-zA-Z0-9._-]+)[/\\](?:fix-summary-[a-z0-9-]+\.md|fix-[a-z0-9-]+\.patch|[a-z0-9-]+-review\.md|review-summary\.md)/gi
+  while ((pm = artifactRefRe.exec(markdown)) !== null) {
+    if (pm[1]?.trim()) prevRunSet.add(pm[1].trim())
+  }
+  if (bucketDir) {
+    const bucketBase = path.basename(bucketDir)
+    if (bucketBase) {
+      const escapedBucket = bucketBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const bucketRefRe = new RegExp(`${escapedBucket}[/\\\\]([^/\\\\\\s\`'")]+)[/\\\\](?:fix-summary-[a-z0-9-]+\\.md|fix-[a-z0-9-]+\\.patch|[a-z0-9-]+-review\\.md|review-summary\\.md)`, 'gi')
+      while ((pm = bucketRefRe.exec(markdown)) !== null) {
+        if (pm[1]?.trim()) prevRunSet.add(pm[1].trim())
+      }
+    }
+  }
+  if (prevRunSet.size > 0) out.previousRunIds = Array.from(prevRunSet)
+
+  const roundPatterns = [
+    /\(Round\s+(\d+)\s*\/\s*(\d+)\)/i,
+    /^(?:[-*]\s+)?Round:\s*(\d+)\s*(?:of|\/)\s*(\d+)/mi,
+    /第\s*(\d+)\s*\/\s*(\d+)\s*轮/,
+    /第\s*(\d+)\s*轮[（(]共\s*(\d+)\s*轮/
+  ]
+  for (const re of roundPatterns) {
+    const m = markdown.match(re)
+    if (m) {
+      const r = Number(m[1])
+      const maxR = Number(m[2])
+      if (Number.isSafeInteger(r) && r >= 1) out.round = r
+      if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) out.maxRounds = maxR
+      break
+    }
+  }
+  if (!out.maxRounds) {
+    const maxMatch = markdown.match(/Max rounds:\s*(\d+)/i)
+    if (maxMatch) {
+      const maxR = Number(maxMatch[1])
+      if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) out.maxRounds = maxR
+    }
+  }
+
+  const focusMatch = markdown.match(/##\s*Additional Focus Notes\s*\r?\n+([^\n#]+)/i)
+  if (focusMatch?.[1]) {
+    const f = focusMatch[1].trim()
+    if (f && !/^(none|n\/a|无|無)$/i.test(f)) out.focus = f
+  }
+  if (/pass without blocking/i.test(markdown)) out.allowPassAtMaxRoundsWithoutMediumOrHigh = true
+  return out
+}
+
+// Extracts the first balanced JSON object from mixed output — dispatch receipts may
+// contain warnings or log lines before/after the JSON payload.
+function firstBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf('{')
+  if (start < 0) return null
+  let depth = 0
+  let inStr = false
+  let esc = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (ch === '\\') esc = true
+      else if (ch === '"') inStr = false
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+    } else if (ch === '{') {
+      depth++
+    } else if (ch === '}') {
+      depth--
+      if (depth === 0) return text.slice(start, i + 1)
+    }
+  }
+  return null
+}
+
+export function parseOrchestrationDispatchOut(raw: string): {
+  ok?: boolean
+  dispatchId?: string
+  runId?: string
+  handle?: string
+  workerMode?: 'structured' | 'terminal'
+  error?: string
+} | null {
+  const text = raw.trim()
+  if (!text) return null
+  const candidates: string[] = []
+  if (text.startsWith('{') && text.endsWith('}')) candidates.push(text)
+  const balanced = firstBalancedJsonObject(text)
+  if (balanced && !candidates.includes(balanced)) candidates.push(balanced)
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim()
+    if (t.startsWith('{') && !candidates.includes(t)) candidates.push(t)
+  }
+  if (candidates.length === 0) return null
+
+  type DispatchPayloadScope = {
+    dispatchId?: unknown
+    runId?: unknown
+    terminal?: unknown
+    handle?: unknown
+    assigneeHandle?: unknown
+    orcaSessionId?: unknown
+    assigneeOrcaSessionId?: unknown
+    mode?: unknown
+    dispatch?: { id?: unknown; runId?: unknown; assigneeHandle?: unknown }
+    worker?: {
+      dispatchId?: unknown
+      agentTerminalHandle?: unknown
+      startOptions?: { mode?: { mode?: unknown } }
+    }
+  }
+  type ParsedDispatchOut = DispatchPayloadScope & {
+    ok?: boolean
+    error?: string | { message?: string }
+    result?: DispatchPayloadScope
+    startResponse?: DispatchPayloadScope & {
+      ok?: boolean
+      error?: string | { message?: string }
+      result?: DispatchPayloadScope
+    }
+  }
+
+  let parsed: ParsedDispatchOut | null = null
+  for (const candidate of candidates) {
+    try {
+      const obj = JSON.parse(candidate)
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        parsed = obj as ParsedDispatchOut
+        break
+      }
+    } catch {
+      // Try the next candidate
+    }
+  }
+  if (!parsed) return null
+
+  const scopes: DispatchPayloadScope[] = [
+    parsed.result,
+    parsed.startResponse?.result,
+    parsed.startResponse,
+    parsed
+  ].filter((s): s is DispatchPayloadScope => Boolean(s && typeof s === 'object'))
+
+  const pickNonEmpty = (...values: unknown[]): string | undefined => {
+    for (const v of values) {
+      if (typeof v === 'string' && v.trim()) return v.trim()
+    }
+    return undefined
+  }
+
+  let dispatchId: string | undefined
+  let runId: string | undefined
+  let handle: string | undefined
+  let sessionIdFallback: string | undefined
+  let rawMode: string | undefined
+
+  for (const scope of scopes) {
+    if (!dispatchId) {
+      dispatchId = pickNonEmpty(scope.dispatchId, scope.dispatch?.id, scope.worker?.dispatchId)
+    }
+    if (!runId) {
+      runId = pickNonEmpty(scope.runId, scope.dispatch?.runId)
+    }
+    if (!handle) {
+      const termObjHandle =
+        scope.terminal && typeof scope.terminal === 'object'
+          ? (scope.terminal as { handle?: unknown }).handle
+          : undefined
+      handle = pickNonEmpty(
+        typeof scope.terminal === 'string' ? scope.terminal : undefined,
+        termObjHandle,
+        scope.handle,
+        scope.dispatch?.assigneeHandle,
+        scope.worker?.agentTerminalHandle,
+        scope.assigneeHandle
+      )
+    }
+    if (!sessionIdFallback) {
+      sessionIdFallback = pickNonEmpty(scope.orcaSessionId, scope.assigneeOrcaSessionId)
+    }
+    if (!rawMode) {
+      const modeObj =
+        scope.mode && typeof scope.mode === 'object'
+          ? (scope.mode as { mode?: unknown }).mode
+          : undefined
+      rawMode = pickNonEmpty(
+        typeof scope.mode === 'string' ? scope.mode : undefined,
+        modeObj,
+        scope.worker?.startOptions?.mode?.mode
+      )
+    }
+  }
+
+  if (!handle && sessionIdFallback) {
+    handle = /^(?:orca_session_id:|structured-agent-session-|structworker_|term_)/.test(sessionIdFallback)
+      ? sessionIdFallback
+      : `orca_session_id:${sessionIdFallback}`
+  }
+
+  const workerMode: 'structured' | 'terminal' | undefined =
+    rawMode === 'structured' || (handle && /^(?:structworker_|orca_session_id:|structured-agent-session-)/.test(handle))
+      ? 'structured'
+      : rawMode === 'terminal' || (handle && /^term_/.test(handle))
+        ? 'terminal'
+        : undefined
+
+  const extractError = (err: unknown): string | undefined => {
+    if (typeof err === 'string' && err.trim()) return err.trim()
+    if (err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string') {
+      const msg = ((err as { message: string }).message).trim()
+      if (msg) return msg
+    }
+    return undefined
+  }
+  const errorMsg = parsed.ok === false
+    ? (extractError(parsed.error) || extractError(parsed.startResponse?.error))
+    : undefined
+
+  return {
+    ok: parsed.ok,
+    ...(dispatchId ? { dispatchId } : {}),
+    ...(runId ? { runId } : {}),
+    ...(handle ? { handle } : {}),
+    ...(workerMode ? { workerMode } : {}),
+    ...(errorMsg ? { error: errorMsg } : {})
+  }
+}
+
+export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'agent'): Partial<AgentResult> {
+  let data
+  try { data = JSON.parse(raw) } catch { return { status: 'unknown', error: 'Launch receipt is not valid JSON' } }
+  const res = data?.result
+  const details = data?.error?.details || data?.error?.data || {}
+  const launchRef = route === 'terminal' ? res?.terminal?.handle : res?.outcome?.handle
+  const delivered = ['journaled', 'handed-to-terminal'].includes(res?.prompt?.outcome)
+  const accepted = data?.ok === true && typeof launchRef === 'string' && !!launchRef && route === 'agent' && delivered
+  const outcomeKind = res?.outcome?.kind
+  const launchSurface: 'terminal' | 'chat' | undefined =
+    route === 'terminal' || outcomeKind === 'terminal' || (typeof launchRef === 'string' && /^term_/.test(launchRef))
+      ? 'terminal'
+      : outcomeKind === 'structured' || (typeof launchRef === 'string' && /^(?:structured-agent-session-|orca_session_id:)/.test(launchRef))
+        ? 'chat'
+        : undefined
+  // L7: Mark effectiveVerified=true ONLY when the launch receipt explicitly reports an effective model.
+  const rawReceiptModel = [res?.effectiveModel, res?.model, res?.agent?.model, res?.launch?.model, res?.outcome?.model]
+    .find((v): v is string => typeof v === 'string' && v.trim().length > 0 && v.trim() !== 'default')
+  const rawReceiptEffort = [res?.effectiveEffort, res?.effort, res?.agent?.effort, res?.launch?.effort, res?.outcome?.effort]
+    .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+  const verifiedEffective: LaunchSettings | undefined = rawReceiptModel
+    ? { model: rawReceiptModel.trim(), ...(rawReceiptEffort ? { effort: rawReceiptEffort.trim() } : {}) }
+    : undefined
+  return {
+    status: accepted ? 'accepted' : 'unknown',
+    stage: accepted ? 'promptDelivered' : !launchRef ? 'submitting' : outcomeKind === 'structured' ? 'sessionCreated' : 'terminalCreated',
+    ...(typeof launchRef === 'string' ? { launchRef } : {}),
+    ...(launchSurface ? { launchSurface } : {}),
+    ...(verifiedEffective ? { effective: verifiedEffective, effectiveVerified: true } : { effectiveVerified: false }),
+    operationId: res?.operationId || details.operationId, dispatchId: res?.dispatchId || details.dispatchId,
+    recovery: details.recoveryCommand || (accepted ? undefined : 'Inspect the original workspace, run record, and report. Do not re-dispatch.'),
+    ...(accepted ? {} : { error: data?.error?.message || 'Prompt delivery was not confirmed' })
+  }
+}
+
+export function recomputeRunDedupedFindings(run: Run): CrStructuredFinding[] {
+  const all: CrStructuredFinding[] = []
+  for (const item of run.launched) {
+    if (item.stage !== 'reportReady') continue
+    const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
+    if (!raw) continue
+    all.push(...extractStructuredFindings(raw, item.agent, run.workspacePath))
+  }
+  const deduped = deduplicateFindings(all)
+  run.dedupedFindings = deduped
+  return deduped
+}

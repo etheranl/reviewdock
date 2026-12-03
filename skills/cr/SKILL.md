@@ -60,6 +60,11 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
      `<!-- reviewdock-summary {"round":1,"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`
    - A fenced ` ```reviewdock-findings ` JSON array (`[{"severity":"high|medium|low|info","file":"relative/path.ts","line":42,"title":"..."}]`) so ReviewDock can deduplicate overlapping findings across reviewers and enable one-click `file:line` editor jumps.
    - In direct-fix mode, ReviewDock captures an isolated `fix-<agent>.patch` snapshot per fixer (via throwaway `GIT_INDEX_FILE`, never touching `.git/index` or commits) so any agent's edits can be reversed cleanly with one click.
+4. **Structured Coordinator State (`coordinator-state.json`, schema v1)**:
+   - Whenever acting as a coordinator (including Round 2+ follow-up directories), atomically write `<reportDir>/coordinator-state.json` (write to a temp file in the same directory and rename) at each key lifecycle checkpoint so ReviewDock reconciles deterministic state without guessing from logs:
+     - **After dispatching workers**: set `schemaVersion: 1`, `runId`, `round`, `maxRounds`, `projectDir`, optional `previousRunId`, `phase: "collecting"`, `expectedReviewers`, `dispatches: [{ agent, dispatchId, handle, workerMode, orchestrationRunId, status }]`, and `updatedAt`.
+     - **After triage / fix decision**: update `phase` (`"fixing" | "skipped" | "halted" | "completed"`), `decision` (`"fixed" | "skipped" | "halted" | "blocked"`), optional `reason`, and `fixSummaryPath` (relative to `<reportDir>`).
+     - **When opening a Round 2+ directory**: update the current round's `coordinator-state.json` with `phase: "verifying"` and `nextRoundDir: "<next-round-dir-name>"`, and write a fresh `coordinator-state.json` inside the new round directory referencing `previousRunId: "<prev-runId>"`.
 
 ## 3. Round Counting & Quality Gate
 
