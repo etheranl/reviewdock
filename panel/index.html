@@ -5337,6 +5337,9 @@
         var savingWorkspaceFocus = false
         var focusSavePromise = null
         var focusSaveRetries = 0
+        var focusEditSeq = 0
+        var focusSavedSeq = 0
+        var restoreWorkspaceFn = null
         var lastFocusWorkspaceKey = null
         var lastSavedWorkspaceFocus = ''
         var FOCUS_SAVE_DEBOUNCE_MS = 450
@@ -8587,6 +8590,22 @@
           }
         }
 
+        function clearTransientRunUiState() {
+          stopProgressTimers()
+          state.lastLaunch = null
+          state.findingsExpanded = false
+          state.revertingAgent = null
+          state.revertingKey = null
+          state.reapplyingKey = null
+          state.pendingUndoKey = null
+          state.sessionFocusHint = null
+          state.progressSpotlight = false
+          state.stopping = false
+          requestId = null
+          requestUncertain = false
+          reuseRequestId = false
+        }
+
         function flushWorkspaceFocusSave() {
           clearFocusSaveTimer()
           if (focusComposing || savingWorkspaceFocus || pendingWrites > 0 || state.launching) return focusSavePromise
@@ -8601,6 +8620,7 @@
           }
           savingWorkspaceFocus = true
           var savedOk = false
+          var saveStartEditSeq = focusEditSeq
           var p = window.orca.plugin
             .request('cr.setWorkspaceFocus', {
               expectedRevision: snap.revision,
@@ -8612,6 +8632,9 @@
               focusSaveRetries = 0
               if (next && next.workspaceProfile && next.workspaceProfile.workspaceKey === targetKey) {
                 lastSavedWorkspaceFocus = typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : nextFocus
+                if (focusEditSeq === saveStartEditSeq) {
+                  focusSavedSeq = Math.max(focusSavedSeq, saveStartEditSeq)
+                }
               }
               if (next) applySnapshot(next)
             })
@@ -8624,6 +8647,9 @@
                 return window.orca.plugin
                   .request('cr.getState')
                   .then(function (fresh) {
+                    if (focusEditSeq === saveStartEditSeq) {
+                      focusSavedSeq = Math.max(focusSavedSeq, saveStartEditSeq)
+                    }
                     applySnapshot(fresh)
                   })
                   .catch(function () {})
@@ -8681,6 +8707,7 @@
             clearFocusSaveTimer()
             focusSaveRetries = 0
             focusComposing = false
+            focusSavedSeq = focusEditSeq
           }
           lastFocusWorkspaceKey = nextWsKey
           lastSavedWorkspaceFocus = nextWsFocus
@@ -8689,11 +8716,17 @@
             if (focusInputEl && focusInputEl.value !== nextWsFocus) {
               focusInputEl.value = nextWsFocus
             }
-          } else if (!focusComposing && !state.launching && !isEditingFocus && !focusSaveTimer && (!hadPrev || nextWsFocus !== state.reviewFocus)) {
-            if (!hadPrev || next.workspaceProfile) {
-              state.reviewFocus = nextWsFocus
-              if (focusInputEl && focusInputEl.value !== nextWsFocus) {
-                focusInputEl.value = nextWsFocus
+          } else {
+            if (String(state.reviewFocus || '') === nextWsFocus) {
+              focusSavedSeq = Math.max(focusSavedSeq, focusEditSeq)
+            }
+            var hasUnsavedLocalDraft = focusEditSeq > focusSavedSeq && String(state.reviewFocus || '') !== nextWsFocus
+            if (!focusComposing && !state.launching && !isEditingFocus && !focusSaveTimer && !hasUnsavedLocalDraft && (!hadPrev || nextWsFocus !== state.reviewFocus)) {
+              if (!hadPrev || next.workspaceProfile) {
+                state.reviewFocus = nextWsFocus
+                if (focusInputEl && focusInputEl.value !== nextWsFocus) {
+                  focusInputEl.value = nextWsFocus
+                }
               }
             }
           }
@@ -9291,15 +9324,18 @@
         async function submitOrCheck(snap) {
           var queryOnly = requestUncertain
           var shouldScrollProgress = false
+          var abortedDueToWorkspaceSwitch = false
+          var launchSucceeded = false
           state.launching = true
           runEpoch++
           var launchRunEpoch = runEpoch
           var effectiveSnap = snap
-          // M01: Freeze click-time workspace, scope, scopeToken, and focus BEFORE awaiting any in-flight
-          // focus save so waiting never targets a newly switched workspace or clobbers newer focus edits.
+          // M01 + R3-01 + R3-02: Freeze click-time workspace, scope, scopeToken, edit sequence, and focus request
+          // payload BEFORE awaiting any in-flight focus save, without ever reverting newer post-click drafts.
           var clickedWsKey = (snap && snap.workspaceProfile && snap.workspaceProfile.workspaceKey) || null
           var clickedScope = getReviewScope(snap.config)
           var clickedScopeToken = state.scopePreview && state.scopePreview.scopeToken
+          var clickedEditSeq = focusEditSeq
           var clickedRawFocus = String(state.reviewFocus || '')
           var clickedFocus = clickedRawFocus.trim()
           try {
@@ -9309,14 +9345,18 @@
               clearFocusSaveTimer()
               if (focusSavePromise) {
                 try { await focusSavePromise } catch (_) {}
-                clearFocusSaveTimer()
+                if (focusEditSeq === clickedEditSeq) {
+                  clearFocusSaveTimer()
+                }
                 var currentWsKey = (state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey) || null
                 if (runEpoch !== launchRunEpoch || clickedWsKey !== currentWsKey) {
-                  // M01: Active workspace changed (either workspace.changed already fired or snapshot moved) while awaiting focus save -> abort launch cleanly.
+                  // M01 + R3-01: Active workspace changed while awaiting focus save -> abort launch and restore current workspace.
+                  abortedDueToWorkspaceSwitch = true
                   return
                 }
                 if (state.snapshot) effectiveSnap = state.snapshot
-                if (state.reviewFocus !== clickedRawFocus) {
+                // R3-02: Only restore click-time focus if the user has NOT typed a newer draft after clicking Start.
+                if (focusEditSeq === clickedEditSeq && state.reviewFocus !== clickedRawFocus) {
                   state.reviewFocus = clickedRawFocus
                   var fi = document.getElementById('cr-focus-input')
                   if (fi && fi.value !== clickedRawFocus) fi.value = clickedRawFocus
@@ -9335,7 +9375,12 @@
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
             }
+            if (!queryOnly && runEpoch !== launchRunEpoch) {
+              abortedDueToWorkspaceSwitch = true
+              return
+            }
             if (result) {
+              if (!queryOnly) launchSucceeded = true
               requestId = result.clientRequestId
               receiveRun(result, true)
               if (queryOnly) {
@@ -9377,6 +9422,38 @@
             showToast((err && err.message) || T('toastStatusUnconfirmed'), true)
           } finally {
             state.launching = false
+            if (abortedDueToWorkspaceSwitch) {
+              // R3-01: Clear stale run state & patch undo controls from workspace A and immediately restore workspace B.
+              clearTransientRunUiState()
+              if (typeof restoreWorkspaceFn === 'function') {
+                restoreWorkspaceFn()
+              }
+            } else {
+              var hasPostClickDraft = !queryOnly && focusEditSeq > clickedEditSeq
+              if (
+                launchSucceeded &&
+                !hasPostClickDraft &&
+                state.snapshot &&
+                state.snapshot.workspaceProfile &&
+                state.snapshot.workspaceProfile.workspaceKey === clickedWsKey
+              ) {
+                lastSavedWorkspaceFocus = clickedRawFocus
+                focusSavedSeq = Math.max(focusSavedSeq, clickedEditSeq)
+              }
+              if (
+                hasPostClickDraft &&
+                !focusComposing &&
+                state.snapshot &&
+                state.snapshot.workspaceProfile &&
+                state.snapshot.workspaceProfile.workspaceKey === clickedWsKey &&
+                String(state.reviewFocus || '') !== lastSavedWorkspaceFocus &&
+                !focusSaveTimer &&
+                !savingWorkspaceFocus
+              ) {
+                // R3-02: Ensure any post-click draft typed while launching is persisted once launch settles.
+                scheduleWorkspaceFocusSave()
+              }
+            }
             if (!drag) render()
             if (shouldScrollProgress) {
               var progressEl = appEl && appEl.querySelector('.run-progress')
@@ -9413,6 +9490,7 @@
                 var nextFocus = next.workspaceProfile && typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : ''
                 state.reviewFocus = nextFocus
                 lastSavedWorkspaceFocus = nextFocus
+                focusSavedSeq = focusEditSeq
                 var fi = document.getElementById('cr-focus-input')
                 if (fi) fi.value = nextFocus
                 applySnapshot(next, T('toastWsResetGlobal'))
@@ -10004,6 +10082,7 @@
           if (target && target.id === 'cr-focus-input') {
             focusComposing = false
             focusSaveRetries = 0
+            focusEditSeq++
             state.reviewFocus = target.value || ''
             scheduleWorkspaceFocusSave()
           }
@@ -10012,6 +10091,7 @@
         appEl.addEventListener('input', function (ev) {
           var target = ev.target
           if (target && target.id === 'cr-focus-input') {
+            focusEditSeq++
             state.reviewFocus = target.value || ''
             if (ev.isComposing || focusComposing) return
             focusSaveRetries = 0
@@ -10107,17 +10187,16 @@
             refreshScopePreview(state.snapshot ? getReviewScope(state.snapshot.config) : undefined)
             return window.orca.plugin.request('cr.getLatestRun').then(function (last) {
               if (ticket !== lookup || state.launching) return
-              requestId = last ? last.clientRequestId : null
-              state.lastLaunch = null
-              state.sessionFocusHint = null
-              state.progressSpotlight = false
-              requestUncertain = false
-              reuseRequestId = false
-              if (last) receiveRun(last)
+              clearTransientRunUiState()
+              if (last) {
+                requestId = last.clientRequestId
+                receiveRun(last)
+              }
             }).catch(function () {}).finally(function () {
               if (ticket === lookup) { restoringRun = false; if (!drag) render() }
             })
           }
+          restoreWorkspaceFn = restoreWorkspace
           restoreWorkspace()
           if (typeof window.orca.on === 'function') {
             var focusedIdentity
@@ -10125,10 +10204,11 @@
               var id = event.context && (event.context.workspaceId || [event.context.displayName, event.context.branch].join('/'))
               if (id !== focusedIdentity) {
                 focusedIdentity = id
-                // L1 + L4: Cancel any pending debounced focus save immediately on workspace switch.
+                // L1 + L4 + R3-01: Immediately clear pending focus timers and prior workspace run/undo UI on workspace switch.
                 clearFocusSaveTimer()
                 focusSaveRetries = 0
                 closeReportViewer()
+                clearTransientRunUiState()
                 window.orca.plugin
                   .request('cr.getState')
                   .then(function (next) {

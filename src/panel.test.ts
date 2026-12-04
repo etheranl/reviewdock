@@ -1048,7 +1048,109 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           'M01(2)：发起评审携带最新 revision 且保留用户最新输入的 final instructions（不被旧稿 first draft 覆写）'
         );
         check(q('#cr-focus-input').value === 'final instructions', 'M01(2)：输入框同样保持最新输入的 final instructions');
-        pending['cr.runReview'].ok({ ...run, clientRequestId: latest('cr.runReview').input.clientRequestId, runId: 'run-delta-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        const deltaReqId = latest('cr.runReview').input.clientRequestId;
+        pending['cr.runReview'].ok({ ...run, clientRequestId: deltaReqId, runId: 'run-delta-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        await tick();
+
+        // R3-01: Workspace A has a completed run with an undoable patch; B has NO run.
+        // Start Review on A while focus save is in-flight -> switch to B -> B's cr.getLatestRun returns null FIRST -> A's focus save settles ->
+        // launch aborts cleanly, A's run & undo button are cleared, B consumes its own empty state and can NEVER issue cr.revertFixPatch for A.
+        const deltaUndoRun = {
+          ...run,
+          clientRequestId: deltaReqId,
+          runId: 'run-delta-1',
+          revision: 6,
+          reviewScope: 'full-repo',
+          reportsComplete: true,
+          allowDirectFixAndReReview: true,
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: text }, findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 } }
+          ],
+          fixHandoff: {
+            mode: 'singleAgentDirectFix',
+            fixer: 'codex',
+            queue: [
+              { agent: 'codex', phase: 'fixed', startedAt: Date.now() - 8000, completedAt: Date.now() - 2000, reportPath: '/tmp/reports/delta/fix-summary-codex.md', patchPath: '/tmp/reports/delta/fix-codex.patch', changedFiles: ['src/delta-only.ts'], patchLines: 8 }
+            ],
+            reReviewers: ['codex'],
+            phase: 'fixed',
+            startedAt: Date.now() - 8000,
+            completedAt: Date.now() - 2000,
+            reportPath: '/tmp/reports/delta/fix-summary-codex.md'
+          }
+        };
+        events['cr.runChanged'](deltaUndoRun);
+        await tick();
+        check(Boolean(act('revert-fix-patch')), 'R3-01 前置：ws:delta 展示可撤销补丁按钮');
+        const focusR301 = q('#cr-focus-input');
+        focusR301.focus();
+        focusR301.value = 'Delta focus in flight before switch';
+        focusR301.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusR301.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        const runCallsBeforeR301 = calls.filter(c => c.method === 'cr.runReview').length;
+        const latestRunCallsBeforeR301 = calls.filter(c => c.method === 'cr.getLatestRun').length;
+        act('run-review').click();
+        await tick();
+        const staleDeltaSnap = copy(fixture);
+        staleDeltaSnap.workspaceProfile = { workspaceKey: 'ws:delta', displayName: 'Project Delta', source: 'workspace', hasOverride: true, focus: 'Delta focus in flight before switch' };
+        staleDeltaSnap.revision = ++localeRevision;
+        window.nextLatestRun = null;
+        fixture.workspaceProfile = { workspaceKey: 'ws:epsilon', displayName: 'Project Epsilon', source: 'workspace', hasOverride: true, focus: 'Epsilon clean focus' };
+        fixture.revision = ++localeRevision;
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws:epsilon', displayName: 'Project Epsilon', branch: 'main' } });
+        await tick(); await tick();
+        // Now resolve A's in-flight focus save AFTER B's initial cr.getLatestRun(null) already resolved while launching=true
+        pending['cr.setWorkspaceFocus'].ok(staleDeltaSnap);
+        await tick(); await tick(); await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeR301, 'R3-01：切至 ws:epsilon 后中止启动，绝不向 B 发起评审');
+        check(!act('revert-fix-patch') && !q('.run-progress'), 'R3-01：取消 A 启动后立即清理 A 的旧运行卡片与补丁撤销按钮，B 无法操作 A 的补丁');
+        check(calls.filter(c => c.method === 'cr.getLatestRun').length >= latestRunCallsBeforeR301 + 2, 'R3-01：启动取消后再次触发 restoreWorkspace 消费 B 的最新运行状态');
+        check(!act('run-review').disabled && q('#cr-focus-input').value === 'Epsilon clean focus', 'R3-01：ws:epsilon 按钮可用且焦点准确');
+
+        // R3-02: Submit draft-1 -> change to draft-2 -> click Start Review -> type draft-3 BEFORE draft-1 save settles ->
+        // cr.runReview uses frozen draft-2, input preserves draft-3 (never reverted to draft-2), and debounce persists draft-3.
+        const focusR302 = q('#cr-focus-input');
+        focusR302.focus();
+        focusR302.value = 'draft-1';
+        focusR302.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusR302.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        focusR302.focus();
+        focusR302.value = 'draft-2';
+        focusR302.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        const runCallsBeforeR302 = calls.filter(c => c.method === 'cr.runReview').length;
+        act('run-review').click();
+        await tick();
+        // User continues editing after clicking Start while draft-1 save is still in flight
+        focusR302.focus();
+        focusR302.value = 'draft-3';
+        focusR302.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusR302.blur();
+        fixture.workspaceProfile = { workspaceKey: 'ws:epsilon', displayName: 'Project Epsilon', source: 'workspace', hasOverride: true, focus: 'draft-1' };
+        fixture.revision = ++localeRevision;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+        await tick(); await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeR302 + 1, 'R3-02：draft-1 保存完成后正常发起本轮评审');
+        check(latest('cr.runReview').input.focus === 'draft-2', 'R3-02：本轮评审携带点击时冻结的 draft-2');
+        check(q('#cr-focus-input').value === 'draft-3', 'R3-02：等待保存期间绝不把输入框回写为 draft-2，完整保留点击后输入的 draft-3');
+        // Simulate launch completion + backend materialization broadcast carrying draft-2
+        pending['cr.runReview'].ok({ ...run, clientRequestId: latest('cr.runReview').input.clientRequestId, runId: 'run-epsilon-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        fixture.workspaceProfile = { workspaceKey: 'ws:epsilon', displayName: 'Project Epsilon', source: 'workspace', hasOverride: true, focus: 'draft-2' };
+        broadcast(++localeRevision);
+        await tick();
+        check(q('#cr-focus-input').value === 'draft-3', 'R3-02：启动结束及服务端广播 draft-2 后仍保留未保存的 draft-3');
+        const focusSavesBeforeDebounce = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        await waitMs(520);
+        check(
+          calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusSavesBeforeDebounce + 1 &&
+          latest('cr.setWorkspaceFocus').input.focus === 'draft-3' &&
+          latest('cr.setWorkspaceFocus').input.expectedRevision === localeRevision,
+          'R3-02：防抖窗口到期后自动使用最新 revision 保存第三稿 draft-3'
+        );
+        fixture.workspaceProfile = { workspaceKey: 'ws:epsilon', displayName: 'Project Epsilon', source: 'workspace', hasOverride: true, focus: 'draft-3' };
+        fixture.revision = ++localeRevision;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture));
         await tick();
         act('clear-run').click(); await tick();
 

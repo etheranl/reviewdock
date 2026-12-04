@@ -668,26 +668,34 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     return best ? { round: best.round, maxRounds: best.maxRounds } : null
   }
 
-  // M03 Priority 1: Markdown heading lines (# .. ###) and explicit Round/轮次 metadata lines
-  // take precedence over body text so quoted prior rounds never override the current round.
-  const headingLineRe = /^\s*#{1,3}\s+/
+  // R3-03: Strict 3-tier round extraction priority:
+  //   Priority 1: Top-level document title (`# ...`, excluding `##`/`###`) and explicit Round/轮次 metadata lines.
+  //   Priority 2: Secondary/tertiary section headings (`## ...` / `### ...`), only if Priority 1 found nothing.
+  //   Priority 3: Full-text earliest-index fallback across all supported round formats.
+  const topHeadingLineRe = /^\s*#(?!#)\s+/
+  const subHeadingLineRe = /^\s*#{2,3}(?!#)\s+/
   const explicitRoundMetaLineRe = /^\s*(?:[-*]\s+)?(?:\*{0,2})(?:Round|轮次|輪次)[^:：]*\*{0,2}\s*[:：]/i
-  for (const line of markdown.split(/\r?\n/)) {
-    if (!headingLineRe.test(line) && !explicitRoundMetaLineRe.test(line)) continue
-    const hit = pickEarliestRoundMatch(line)
-    if (hit) {
-      out.round = hit.round
-      out.maxRounds = hit.maxRounds
-      break
+  const lines = markdown.split(/\r?\n/)
+  const scanLinesForRound = (predicate: (line: string) => boolean): { round: number; maxRounds: number } | null => {
+    let inFence = false
+    for (const line of lines) {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence
+        continue
+      }
+      if (inFence || !predicate(line)) continue
+      const hit = pickEarliestRoundMatch(line)
+      if (hit) return hit
     }
+    return null
   }
-  // M03 Priority 2: Fallback full-text scan picking the earliest valid match across all formats.
-  if (out.round === undefined) {
-    const fallbackHit = pickEarliestRoundMatch(markdown)
-    if (fallbackHit) {
-      out.round = fallbackHit.round
-      out.maxRounds = fallbackHit.maxRounds
-    }
+  const priorityHit =
+    scanLinesForRound((line) => topHeadingLineRe.test(line) || explicitRoundMetaLineRe.test(line)) ??
+    scanLinesForRound((line) => subHeadingLineRe.test(line)) ??
+    pickEarliestRoundMatch(markdown)
+  if (priorityHit) {
+    out.round = priorityHit.round
+    out.maxRounds = priorityHit.maxRounds
   }
   if (!out.maxRounds) {
     const maxRe = /\b(?:Max\s+rounds|maxRounds)[*`]*\s*:\s*[*`]*(\d+)\b/gi

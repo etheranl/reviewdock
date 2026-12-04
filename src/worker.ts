@@ -1482,14 +1482,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = await verifyWorkspace(await focusedWorkspace())
     const currentGlobal = reload(true)
     if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
-    const launchStartRevision = saved!.config.revision
-    const launchStartEtag = saved!.etag
     uiLocale = detectOrcaUiLocale()
     const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
     const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
-    const launchStartEntryUpdatedAt = resolved.workspaceKey
-      ? (currentGlobal.workspaceProfiles?.[resolved.workspaceKey]?.updatedAt ?? 0)
-      : 0
+    const launchInitialSource = resolved.source
+    const launchInitialEntry = resolved.workspaceKey
+      ? currentGlobal.workspaceProfiles?.[resolved.workspaceKey]
+      : undefined
     const effective = resolved.config
     const effectiveFocus = input.focus !== undefined ? sanitizeWorkspaceFocus(input.focus) : resolved.focus
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input.scope)
@@ -1526,29 +1525,84 @@ export default function activate(orca: OrcaWorkerApi): void {
         return (await probeRunLiveStatesCached(reused)) ?? reused
       }
     }
-    // L2 + L5 + M04: Serialize profile materialization and reload latest disk state before writing so concurrent
-    // edits or reset-to-global during review startup are never clobbered. Before broadcasting a materialized
-    // snapshot, verify the panel is still focused on the launch target workspace so we never pull it back to A.
+    // L2 + L5 + M04 + R3-04 + R3-05: Serialize profile materialization and reload latest disk state before writing.
+    // Detect concurrency strictly against workspace A's own entry so unrelated global/other-workspace writes
+    // (e.g. devinLaunchHook) never block A's materialization or focus persistence. After writing, if focus moved to B
+    // and either revision advanced or B's effective config changed (e.g. repo-inherited B now tracks A), broadcast B's
+    // fresh snapshot instead of A's stale one.
     if (
       wsCtx &&
       resolved.workspaceKey &&
       (resolved.source === 'repo-inherited' || resolved.source === 'workspace' || effectiveFocus !== resolved.focus)
     ) {
+      const workspaceProfileCoreEquals = (a: CrWorkspaceProfile, b: CrWorkspaceProfile): boolean =>
+        a.updatedAt === b.updatedAt &&
+        Boolean(a.inheritGlobal) === Boolean(b.inheritGlobal) &&
+        (a.focus ?? '') === (b.focus ?? '') &&
+        (a.repoKey ?? '') === (b.repoKey ?? '') &&
+        a.defaultAgent === b.defaultAgent &&
+        a.activePreset === b.activePreset &&
+        JSON.stringify(a.reviewers) === JSON.stringify(b.reviewers) &&
+        JSON.stringify(a.reviewPolicy) === JSON.stringify(b.reviewPolicy) &&
+        JSON.stringify(a.agents) === JSON.stringify(b.agents)
+
+      const broadcastAfterLaunchProfileWrite = async (
+        beforeConfig: CrConfig,
+        afterSaved: { config: CrConfig; etag: string },
+        didMaterialize: boolean
+      ): Promise<void> => {
+        const liveWsCtx = await tryResolveProfileWorkspaceContext()
+        const stillFocusedOnLaunchTarget = Boolean(
+          liveWsCtx &&
+          (
+            (liveWsCtx.workspaceId && wsCtx.workspaceId &&
+              normalizeHostWorkspaceId(liveWsCtx.workspaceId) === normalizeHostWorkspaceId(wsCtx.workspaceId)) ||
+            (liveWsCtx.path && wsCtx.path && sameLocalWorkspacePath(liveWsCtx.path, wsCtx.path))
+          )
+        )
+        if (stillFocusedOnLaunchTarget && liveWsCtx) {
+          if (didMaterialize) {
+            revision = Math.max(revision + 1, afterSaved.config.revision)
+            const snap = snapshot(liveWsCtx, false)
+            orca.panels.post('cr.stateChanged', snap)
+            void syncStatusBar(liveWsCtx)
+          }
+          return
+        }
+        if (liveWsCtx) {
+          const beforeLive = resolveEffectiveConfigForWorkspace(beforeConfig, liveWsCtx)
+          const afterLive = resolveEffectiveConfigForWorkspace(afterSaved.config, liveWsCtx)
+          const effectiveChangedForLive =
+            beforeLive.source !== afterLive.source ||
+            beforeLive.hasOverride !== afterLive.hasOverride ||
+            beforeLive.focus !== afterLive.focus ||
+            JSON.stringify(beforeLive.config) !== JSON.stringify(afterLive.config)
+          if (didMaterialize || effectiveChangedForLive) {
+            revision = Math.max(revision + 1, afterSaved.config.revision)
+            const snap = snapshot(liveWsCtx, false)
+            orca.panels.post('cr.stateChanged', snap)
+            void syncStatusBar(liveWsCtx)
+          }
+          return
+        }
+        if (didMaterialize) {
+          revision = Math.max(revision + 1, afterSaved.config.revision)
+        }
+      }
+
       try {
         await enqueueConfigWrite(async () => {
           const latestGlobal = reload(false)
           const latestResolved = resolveEffectiveConfigForWorkspace(latestGlobal, wsCtx)
           const targetKey = latestResolved.workspaceKey ?? resolved.workspaceKey!
           const existingEntry = latestGlobal.workspaceProfiles?.[targetKey]
-          // L2 guard: if the user reset this workspace to global default during startup, never re-materialize over it.
-          if (existingEntry?.inheritGlobal === true) return
-          const diskChangedDuringLaunch =
-            latestGlobal.revision > launchStartRevision ||
-            saved!.etag !== launchStartEtag ||
-            Boolean(existingEntry && existingEntry.updatedAt > launchStartEntryUpdatedAt)
-          if (diskChangedDuringLaunch) {
-            // Preserve concurrent edits/resets without overwriting any fields; only refresh lastUsedAt if a workspace override still exists.
-            if (existingEntry && latestResolved.source === 'workspace') {
+          const entryMutatedConcurrently = launchInitialEntry
+            ? (!existingEntry || !workspaceProfileCoreEquals(launchInitialEntry, existingEntry))
+            : Boolean(existingEntry)
+          if (entryMutatedConcurrently) {
+            // L2 + R3-05: Workspace A's own entry was concurrently created, deleted, edited, or reset-to-global.
+            // Never overwrite concurrent changes; if A still has an active workspace override, only refresh lastUsedAt.
+            if (existingEntry && !existingEntry.inheritGlobal && latestResolved.source === 'workspace') {
               const refreshedProfiles: Record<string, CrWorkspaceProfile> = {
                 ...(latestGlobal.workspaceProfiles ?? {}),
                 [targetKey]: {
@@ -1562,14 +1616,20 @@ export default function activate(orca: OrcaWorkerApi): void {
                 getConfigPath(),
                 { preserveRevision: true, protectedWorkspaceKey: targetKey }
               )
+              await broadcastAfterLaunchProfileWrite(latestGlobal, saved, false)
             }
             return
           }
+          const hasExplicitFocusChange = input.focus !== undefined && effectiveFocus !== latestResolved.focus
+          // R3-05: If workspace A already had inheritGlobal:true before launch and no explicit new focus was supplied,
+          // keep inheritGlobal intact instead of materializing an override. If explicit new focus was supplied without
+          // concurrent mutation, persist it cleanly.
+          if (existingEntry?.inheritGlobal === true && !hasExplicitFocusChange) return
           const materialized =
             latestResolved.source !== 'workspace' ||
-            (input.focus !== undefined && effectiveFocus !== latestResolved.focus)
+            hasExplicitFocusChange
           const now = Date.now()
-          const baseEffective = latestResolved.source === 'workspace' ? latestResolved.config : effective
+          const baseEffective = launchInitialSource === 'repo-inherited' ? effective : latestResolved.config
           const nextFocus = input.focus !== undefined ? effectiveFocus : latestResolved.focus
           const entry = buildWorkspaceProfileEntry(baseEffective, {
             workspaceKey: targetKey,
@@ -1599,24 +1659,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             getConfigPath(),
             { preserveRevision: !materialized, protectedWorkspaceKey: targetKey }
           )
-          if (materialized) {
-            revision = Math.max(revision + 1, saved.config.revision)
-            // M04: Only broadcast workspace A's materialized snapshot if the user is still focused on workspace A.
-            const liveWsCtx = await tryResolveProfileWorkspaceContext()
-            const stillFocusedOnLaunchTarget = Boolean(
-              liveWsCtx &&
-              (
-                (liveWsCtx.workspaceId && wsCtx.workspaceId &&
-                  normalizeHostWorkspaceId(liveWsCtx.workspaceId) === normalizeHostWorkspaceId(wsCtx.workspaceId)) ||
-                (liveWsCtx.path && wsCtx.path && sameLocalWorkspacePath(liveWsCtx.path, wsCtx.path))
-              )
-            )
-            if (stillFocusedOnLaunchTarget && liveWsCtx) {
-              const snap = snapshot(liveWsCtx, false)
-              orca.panels.post('cr.stateChanged', snap)
-              void syncStatusBar(liveWsCtx)
-            }
-          }
+          await broadcastAfterLaunchProfileWrite(latestGlobal, saved, materialized)
         })
       } catch {
         // Non-fatal: failing to refresh lastUsedAt/profile cache must not block starting the review.

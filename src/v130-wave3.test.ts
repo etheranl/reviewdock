@@ -1159,3 +1159,338 @@ test('v1.3.0 Wave 4 (M04 + L2): startup-window workspace switch suppresses stale
     else process.env.CR_TEST_GIT_GATE_DIR = origGateDir
   }
 }))
+
+test('v1.3.0 Wave 5 (R3-03): ## historical section headings never override explicit Round metadata or # top-level title and preserve final-round NEEDS_SIGN_OFF', async () => isolated(async (dir) => {
+  // Exact reproduction from Codex Round 3 R3-03
+  const r303Spec = [
+    '# 变更复审',
+    '## 已修复问题（第 1 / 2 轮）',
+    '上轮报告见附件。',
+    '## 本轮安排',
+    '- Round: 2 / 2'
+  ].join('\n')
+  const parsed = parseSpecMetadata(r303Spec)
+  assert.equal(parsed.round, 2, 'R3-03: explicit `- Round: 2 / 2` must beat earlier `## 已修复问题（第 1 / 2 轮）`')
+  assert.equal(parsed.maxRounds, 2)
+
+  // Fenced code blocks containing `# Round 1 / 2` must not hijack Priority 1
+  const fencedSpec = [
+    '# 变更复审',
+    '```markdown',
+    '# Round 1 / 2 example inside code block',
+    '```',
+    '- Round: 2 / 2'
+  ].join('\n')
+  assert.equal(parseSpecMetadata(fencedSpec).round, 2, 'R3-03: fenced code block heading must not override explicit Round field')
+
+  // Top-level `#` heading beats later `##` section heading
+  const topTitleBeatsSub = parseSpecMetadata('# 第 **2 / 2** 轮复审\n## 已修复问题（第 1 / 2 轮）\n')
+  assert.equal(topTitleBeatsSub.round, 2)
+  assert.equal(topTitleBeatsSub.maxRounds, 2)
+
+  // Priority 2 fallback: when neither `#` title nor explicit Round metadata exists, `##` beats body text
+  const subHeadingFallback = parseSpecMetadata('# 变更复审\n正文先提 Round 1 / 3。\n## 第 2 / 3 轮清单\n')
+  assert.equal(subHeadingFallback.round, 2, 'R3-03: Priority 2 `##` heading beats body text when Priority 1 has no match')
+  assert.equal(subHeadingFallback.maxRounds, 3)
+
+  // End-to-end external run synthesis + gate check: case-h2-r2 with 1 Low finding and allowPass=false -> NEEDS_SIGN_OFF
+  const proj = path.join(dir, 'repo-r303')
+  initGitRepo(proj, { 'src/app.ts': 'export const ok = true\n' })
+  const ws = mkWorkspace(proj, 'ws-r303', 'repo-r303')
+  const bucket = path.join(rootDir(true), sanitizeProjectKey(ws.project, workspaceKey(ws).slice(0, 16)))
+  const runDir = path.join(bucket, '20261204T100000Z-case-h2-r2')
+  fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(
+    path.join(runDir, 'spec-codex.md'),
+    `${r303Spec}\n- Project directory: ${proj}\n- Expected reviewers: codex\n`
+  )
+  fs.writeFileSync(
+    path.join(runDir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->\n- L1: minor nit\n'
+  )
+  const strictPolicy = normalizeReviewPolicy({
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: false
+  })
+  const discovered = latestWorkspaceRun(ws, strictPolicy)!
+  assert.equal(discovered.round, 2, 'R3-03: external run synthesizes round=2 instead of being hijacked by ## round 1 heading')
+  assert.equal(discovered.maxRounds, 2)
+  assert.equal(discovered.gate?.verdict, 'NEEDS_SIGN_OFF', 'R3-03: final round with Low finding and allowPass=false must enforce NEEDS_SIGN_OFF')
+}))
+
+test('v1.3.0 Wave 5 (R3-04 + R3-05): background write broadcasts fresh B snapshot for repo-inherited B; unrelated global write & pre-existing inheritGlobal+focus persist cleanly', async () => isolated(async (dir) => {
+  const repoA = path.join(dir, 'w5-repo-a')
+  const repoB = path.join(dir, 'w5-repo-b')
+  const repoC = path.join(dir, 'w5-repo-c')
+  const repoSolo = path.join(dir, 'w5-solo')
+  initGitRepo(repoA, { 'src/a.ts': 'export const a = 1\n' })
+  execFileSync('git', ['-C', repoA, 'worktree', 'add', '-q', '-b', 'wt-b', repoB], {
+    stdio: 'ignore',
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  })
+  execFileSync('git', ['-C', repoA, 'worktree', 'add', '-q', '-b', 'wt-c', repoC], {
+    stdio: 'ignore',
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  })
+  // repoSolo is a same-repo sibling worktree so cr.resetWorkspaceProfile({ scope: 'global' }) writes a real inheritGlobal:true tombstone
+  execFileSync('git', ['-C', repoA, 'worktree', 'add', '-q', '-b', 'wt-solo', repoSolo], {
+    stdio: 'ignore',
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  })
+
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const shimDir = path.join(dir, 'git-shim-w5')
+  fs.mkdirSync(shimDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(shimDir, 'git'),
+    '#!/usr/bin/env node\n' +
+      'const fs = require("node:fs");\n' +
+      'const path = require("node:path");\n' +
+      'const { spawnSync } = require("node:child_process");\n' +
+      `const realGit = ${JSON.stringify(realGit)};\n` +
+      'const args = process.argv.slice(2);\n' +
+      'const gateDir = process.env.CR_TEST_GIT_GATE_DIR;\n' +
+      'if (gateDir && args.includes("--git-dir")) {\n' +
+      '  const entered = path.join(gateDir, "entered");\n' +
+      '  const release = path.join(gateDir, "release");\n' +
+      '  if (!fs.existsSync(entered)) {\n' +
+      '    fs.writeFileSync(entered, "1");\n' +
+      '    const deadline = Date.now() + 5000;\n' +
+      '    const sab = new SharedArrayBuffer(4);\n' +
+      '    const view = new Int32Array(sab);\n' +
+      '    while (!fs.existsSync(release) && Date.now() < deadline) {\n' +
+      '      Atomics.wait(view, 0, 0, 5);\n' +
+      '    }\n' +
+      '  }\n' +
+      '}\n' +
+      'const res = spawnSync(realGit, args, { stdio: "inherit" });\n' +
+      'process.exit(res.status ?? 1);\n',
+    { mode: 0o755 }
+  )
+
+  const mockOrca = path.join(dir, 'mock-orca')
+  const wsTableJson = JSON.stringify([
+    { id: 'ws-w5-a', worktreeId: 'ws-w5-a', path: repoA, hostId: 'local', workspaceKind: 'git' },
+    { id: 'ws-w5-b', worktreeId: 'ws-w5-b', path: repoB, hostId: 'local', workspaceKind: 'git' },
+    { id: 'ws-w5-c', worktreeId: 'ws-w5-c', path: repoC, hostId: 'local', workspaceKind: 'git' },
+    { id: 'ws-w5-solo', worktreeId: 'ws-w5-solo', path: repoSolo, hostId: 'local', workspaceKind: 'git' }
+  ])
+  fs.writeFileSync(
+    mockOrca,
+    '#!/usr/bin/env node\n' +
+      `const wsTable = ${wsTableJson};\n` +
+      'const args = process.argv.slice(2);\n' +
+      'if (args[0] === "worktree" && args[1] === "show") {\n' +
+      '  const idx = args.indexOf("--worktree");\n' +
+      '  const sel = (idx >= 0 ? args[idx + 1] : "").replace(/^id:/, "");\n' +
+      '  const row = wsTable.find(w => w.id === sel) || wsTable[0];\n' +
+      '  console.log(JSON.stringify({ ok: true, result: { worktree: { id: row.id, path: row.path, hostId: "local" } } }));\n' +
+      '  process.exit(0);\n' +
+      '}\n' +
+      'if (args[0] === "worktree" && args[1] === "ps") {\n' +
+      '  console.log(JSON.stringify({ ok: true, result: { truncated: false, worktrees: wsTable } }));\n' +
+      '  process.exit(0);\n' +
+      '}\n' +
+      'if (args[0] === "terminal" && args[1] === "list") { console.log(JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } })); process.exit(0); }\n' +
+      'if (args[0] === "agent" && args[1] === "list") { console.log(JSON.stringify({ ok: true, result: { agents: [] } })); process.exit(0); }\n' +
+      'console.log(JSON.stringify({ ok: true, result: { operationId: "op_w5", outcome: { kind: "structured", handle: "orca_session_id:w5-coord" }, prompt: { outcome: "journaled" } } }));\n',
+    { mode: 0o755 }
+  )
+
+  const allRows = [
+    { id: 'ws-w5-a', kind: 'worktree' as const, path: repoA, hostId: 'local', name: 'w5-a', project: 'w5', projectId: 'proj-w5', branch: 'main' },
+    { id: 'ws-w5-b', kind: 'worktree' as const, path: repoB, hostId: 'local', name: 'w5-b', project: 'w5', projectId: 'proj-w5', branch: 'wt-b' },
+    { id: 'ws-w5-c', kind: 'worktree' as const, path: repoC, hostId: 'local', name: 'w5-c', project: 'w5', projectId: 'proj-w5', branch: 'wt-c' },
+    { id: 'ws-w5-solo', kind: 'worktree' as const, path: repoSolo, hostId: 'local', name: 'w5-solo', project: 'solo', projectId: 'proj-solo', branch: 'main' }
+  ]
+  let activeWs = allRows[0]
+  const host = mockHost()
+  host.respond('workspace.readContext', async () => ({
+    workspaceId: activeWs.id,
+    displayName: activeWs.name,
+    branch: activeWs.branch,
+    terminals: []
+  }))
+  host.respond('workspace.list', async () => ({ workspaces: allRows, truncated: false }))
+
+  const waitForFile = async (filePath: string, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (fs.existsSync(filePath)) return
+      await sleep(10)
+    }
+    throw Error(`Timed out waiting for gate file ${filePath}`)
+  }
+
+  const origPath = process.env.PATH
+  const origGateDir = process.env.CR_TEST_GIT_GATE_DIR
+  process.env.PATH = `${shimDir}${path.delimiter}${origPath ?? ''}`
+  delete process.env.CR_TEST_GIT_GATE_DIR
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // --- R3-04: A has autoFix=true (older lastUsedAt), C has autoFix=false (newer lastUsedAt), B inherits from C (autoFix=false).
+    // Launch on A updating focus -> switch to B mid-startup -> A writes and becomes newest -> B MUST receive a fresh B snapshot with autoFix=true & latest revision!
+    activeWs = allRows[0] // ws-w5-a
+    const saInit = await worker.request('cr.getState')
+    await worker.request('cr.setReviewPolicy', {
+      expectedRevision: saInit.revision,
+      expectedWorkspaceKey: repoA,
+      autoFixAndReReview: true,
+      allowDirectFixAndReReview: true
+    })
+    await sleep(15)
+    activeWs = allRows[2] // ws-w5-c (newer lastUsedAt, autoFix=false)
+    const scInit = await worker.request('cr.getState')
+    await worker.request('cr.setReviewPolicy', {
+      expectedRevision: scInit.revision,
+      expectedWorkspaceKey: repoC,
+      autoFixAndReReview: false,
+      allowDirectFixAndReReview: false
+    })
+    // Verify B currently inherits C (autoFix=false)
+    activeWs = allRows[1] // ws-w5-b
+    const sbCheck = await worker.request('cr.getState')
+    assert.equal(sbCheck.workspaceProfile?.source, 'repo-inherited')
+    assert.equal(sbCheck.config.reviewPolicy.autoFixAndReReview, false, 'R3-04 setup: B initially inherits C with autoFix=false')
+
+    // Start review on A with new focus, switch to B during scope resolution
+    activeWs = allRows[0] // ws-w5-a
+    const saBeforeLaunch = await worker.request('cr.getState')
+    const gateR304 = path.join(dir, 'gate-r304')
+    fs.mkdirSync(gateR304, { recursive: true })
+    process.env.CR_TEST_GIT_GATE_DIR = gateR304
+    const postsBeforeR304 = worker.posts.length
+    const launchR304 = worker.request('cr.runReview', {
+      clientRequestId: randomUUID(),
+      expectedRevision: saBeforeLaunch.revision,
+      focus: 'A updated focus triggers R3-04'
+    })
+    await waitForFile(path.join(gateR304, 'entered'))
+    // Switch to B and read B's initial pre-write snapshot (autoFix=false)
+    activeWs = allRows[1] // ws-w5-b
+    const sbMid = await worker.request('cr.getState')
+    assert.equal(sbMid.config.reviewPolicy.autoFixAndReReview, false)
+    fs.writeFileSync(path.join(gateR304, 'release'), '1')
+    await launchR304
+    delete process.env.CR_TEST_GIT_GATE_DIR
+
+    const stateEventsR304 = worker.posts
+      .slice(postsBeforeR304)
+      .filter((p) => p.event === 'cr.stateChanged')
+      .map((p) => p.payload as {
+        revision: number
+        config: { reviewPolicy: { autoFixAndReReview: boolean } }
+        workspaceProfile?: { workspaceKey?: string | null; source?: string }
+      })
+    assert.equal(
+      stateEventsR304.some((e) => e.workspaceProfile?.workspaceKey === repoA),
+      false,
+      'R3-04 / M04: must never broadcast stale workspace A snapshot after switching to B'
+    )
+    const latestBBroadcast = [...stateEventsR304].reverse().find((e) => e.workspaceProfile?.workspaceKey === repoB)
+    assert.ok(latestBBroadcast, 'R3-04: must broadcast fresh snapshot for currently focused workspace B')
+    assert.equal(latestBBroadcast!.config.reviewPolicy.autoFixAndReReview, true, 'R3-04: B broadcast reflects new inherited autoFix=true from A')
+    assert.ok(latestBBroadcast!.revision > sbMid.revision, 'R3-04: B broadcast advances revision above B pre-write snapshot')
+    // B's first config edit using that broadcast revision succeeds with zero revision conflict
+    const sbEdited = await worker.request('cr.setReviewPolicy', {
+      expectedRevision: latestBBroadcast!.revision,
+      expectedWorkspaceKey: repoB,
+      maxRounds: 6
+    })
+    assert.equal(sbEdited.config.reviewPolicy.maxRounds, 6, 'R3-04: B edit using broadcast revision succeeds without revision conflict')
+
+    // --- R3-05a: A2 (fresh sibling repoD inheriting C read-only autoFix=false) launches with new focus while
+    // unrelated global devinLaunchHook toggles concurrently -> BOTH devinLaunchHook AND A2's focus + read-only profile persist!
+    const repoD = path.join(dir, 'w5-repo-d')
+    execFileSync('git', ['-C', repoA, 'worktree', 'add', '-q', '-b', 'wt-d', repoD], {
+      stdio: 'ignore',
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+    })
+    // Ensure C is the newest same-repo override with autoFix=false
+    activeWs = allRows[2] // ws-w5-c
+    const scRefresh = await worker.request('cr.getState')
+    await worker.request('cr.setReviewPolicy', {
+      expectedRevision: scRefresh.revision,
+      expectedWorkspaceKey: repoC,
+      autoFixAndReReview: false,
+      allowDirectFixAndReReview: false
+    })
+    // Register repoD in allRows + mock-orca table by focusing repoSolo? Wait — let's update mock-orca and allRows for repoD cleanly:
+    allRows.push({ id: 'ws-w5-d', kind: 'worktree' as const, path: repoD, hostId: 'local', name: 'w5-d', project: 'w5', projectId: 'proj-w5', branch: 'wt-d' })
+    const updatedTableJson = JSON.stringify([
+      { id: 'ws-w5-a', worktreeId: 'ws-w5-a', path: repoA, hostId: 'local', workspaceKind: 'git' },
+      { id: 'ws-w5-b', worktreeId: 'ws-w5-b', path: repoB, hostId: 'local', workspaceKind: 'git' },
+      { id: 'ws-w5-c', worktreeId: 'ws-w5-c', path: repoC, hostId: 'local', workspaceKind: 'git' },
+      { id: 'ws-w5-d', worktreeId: 'ws-w5-d', path: repoD, hostId: 'local', workspaceKind: 'git' },
+      { id: 'ws-w5-solo', worktreeId: 'ws-w5-solo', path: repoSolo, hostId: 'local', workspaceKind: 'git' }
+    ])
+    fs.writeFileSync(
+      mockOrca,
+      fs.readFileSync(mockOrca, 'utf8').replace(wsTableJson, updatedTableJson),
+      { mode: 0o755 }
+    )
+    activeWs = allRows[4] // ws-w5-d
+    const sd0 = await worker.request('cr.getState')
+    assert.equal(sd0.workspaceProfile?.source, 'repo-inherited')
+    assert.equal(sd0.config.reviewPolicy.autoFixAndReReview, false, 'R3-05a setup: D inherits read-only autoFix=false from C')
+
+    const gateR305a = path.join(dir, 'gate-r305a')
+    fs.mkdirSync(gateR305a, { recursive: true })
+    process.env.CR_TEST_GIT_GATE_DIR = gateR305a
+    const launchR305a = worker.request('cr.runReview', {
+      clientRequestId: randomUUID(),
+      expectedRevision: sd0.revision,
+      focus: 'R3-05a D explicit focus'
+    })
+    await waitForFile(path.join(gateR305a, 'entered'))
+    // Concurrent unrelated global write: toggle devinLaunchHook
+    await worker.request('cr.setDevinLaunchHook', { enabled: true })
+    fs.writeFileSync(path.join(gateR305a, 'release'), '1')
+    await launchR305a
+    delete process.env.CR_TEST_GIT_GATE_DIR
+
+    const diskAfterR305a = readConfigFile().config
+    assert.equal(diskAfterR305a.devinLaunchHook, true, 'R3-05a: unrelated global devinLaunchHook toggle is preserved')
+    assert.equal(diskAfterR305a.workspaceProfiles?.[repoD]?.focus, 'R3-05a D explicit focus', 'R3-05a: D explicit focus persists despite unrelated global write')
+    assert.equal(diskAfterR305a.workspaceProfiles?.[repoD]?.reviewPolicy.autoFixAndReReview, false, 'R3-05a: D materializes independent read-only autoFix=false')
+    // Now flip C to autoFix=true -> D must stay autoFix=false because it materialized cleanly!
+    activeWs = allRows[2] // ws-w5-c
+    const scFlip = await worker.request('cr.getState')
+    await worker.request('cr.setReviewPolicy', {
+      expectedRevision: scFlip.revision,
+      expectedWorkspaceKey: repoC,
+      autoFixAndReReview: true,
+      allowDirectFixAndReReview: true
+    })
+    activeWs = allRows[4] // ws-w5-d
+    const sdAfterCFlip = await worker.request('cr.getState')
+    assert.equal(sdAfterCFlip.workspaceProfile?.source, 'workspace')
+    assert.equal(sdAfterCFlip.config.reviewPolicy.autoFixAndReReview, false, 'R3-05a: materialized D stays read-only even after C enables autoFix')
+
+    // --- R3-05b: Workspace with PRE-EXISTING inheritGlobal:true launched with explicit new focus (no concurrent mutation) persists the focus!
+    activeWs = allRows[3] // ws-w5-solo
+    const sSolo0 = await worker.request('cr.getState')
+    await worker.request('cr.resetWorkspaceProfile', {
+      expectedRevision: sSolo0.revision,
+      expectedWorkspaceKey: repoSolo,
+      scope: 'global'
+    })
+    assert.equal(readConfigFile().config.workspaceProfiles?.[repoSolo]?.inheritGlobal, true, 'R3-05b setup: solo has pre-existing inheritGlobal=true')
+    const sSolo1 = await worker.request('cr.getState')
+    await worker.request('cr.runReview', {
+      clientRequestId: randomUUID(),
+      expectedRevision: sSolo1.revision,
+      focus: 'R3-05b solo explicit focus'
+    })
+    const soloAfter = readConfigFile().config.workspaceProfiles?.[repoSolo]
+    assert.equal(soloAfter?.focus, 'R3-05b solo explicit focus', 'R3-05b: pre-existing inheritGlobal=true with explicit new focus persists focus cleanly')
+    assert.notEqual(soloAfter?.inheritGlobal, true, 'R3-05b: persisted explicit focus entry is no longer inheritGlobal tombstone')
+  } finally {
+    await worker.deactivate()
+    if (origPath === undefined) delete process.env.PATH
+    else process.env.PATH = origPath
+    if (origGateDir === undefined) delete process.env.CR_TEST_GIT_GATE_DIR
+    else process.env.CR_TEST_GIT_GATE_DIR = origGateDir
+  }
+}))
