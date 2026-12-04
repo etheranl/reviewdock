@@ -42,6 +42,7 @@ import {
   finalizeRunLifecycle,
   getActiveDevinLaunchSlots,
   getRunStatus,
+  hasActiveReviewForAgent,
   readRunReportDocument,
   reapplyFixerPatch,
   recomputeRunDedupedFindings,
@@ -2435,4 +2436,598 @@ test('v1.4.0 Wave 3 regression (M8, M9, I1): stopActiveReview never cross-binds 
       !historyMd.includes('antigravity__2:fixed'),
     `I1: HISTORY.md must display extra slot displayLabel in fix queue log, got:\n${historyMd}`
   )
+}))
+
+// ── Test 10: Wave 4 regression (R2-1, R2-2, R2-5) ──
+test('v1.4.0 Wave 4 regression (R2-1, R2-2, R2-5): foreign/stopped spec commands never steal active cursor, spaced report paths resolve cleanly, and default serviceTiers do not clobber Devin efforts', async () => isolated(async (dir) => {
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+
+  // 1. R2-5: Default-only serviceTiers row must NOT overwrite earlier explicit Devin efforts metadata
+  const cacheHome = path.join(dir, 'r2-5-cache')
+  const dbPath = path.join(cacheHome, 'orca', 'agent-model-catalog.db')
+  const rowDevinRich = encodeZ1(JSON.stringify({
+    agent: 'devin',
+    discovered: {
+      models: [
+        {
+          id: 'gpt-review',
+          label: 'GPT Review',
+          efforts: [{ value: 'high', label: 'High' }, { value: 'max', label: 'Max' }]
+        }
+      ]
+    }
+  }))
+  const rowDevinDefaultTierOnly = encodeZ1(JSON.stringify({
+    agent: 'devin',
+    discovered: {
+      models: [
+        {
+          id: 'gpt-review',
+          label: 'GPT Review',
+          serviceTiers: [{ value: 'default', label: 'Default' }]
+        }
+      ]
+    }
+  }))
+  createOrcaCatalogDb(dbPath, [rowDevinRich, rowDevinDefaultTierOnly])
+  const catPreserved = discoverCatalog(false, cacheHome, 2000)
+  assert.equal(catPreserved.devinSource, 'orca-cache')
+  const groupPreserved = catPreserved.devinVendors.flatMap((v) => v.models).find((m) => m.family === 'GPT Review')
+  assert.deepEqual(
+    groupPreserved?.efforts.map((e) => e.id),
+    ['gpt-review-high', 'gpt-review-max'],
+    'R2-5: newer Devin row with only default serviceTiers must not clobber earlier high/max efforts'
+  )
+
+  // Non-default serviceTier in a newer row IS genuine metadata and supersedes earlier row
+  const rowDevinPriorityTier = encodeZ1(JSON.stringify({
+    agent: 'devin',
+    discovered: {
+      models: [
+        {
+          id: 'gpt-review',
+          label: 'GPT Review',
+          serviceTiers: [{ value: 'priority', label: 'Fast' }]
+        }
+      ]
+    }
+  }))
+  createOrcaCatalogDb(dbPath + '.v2', [rowDevinRich, rowDevinDefaultTierOnly, rowDevinPriorityTier])
+  fs.renameSync(dbPath + '.v2', dbPath)
+  const catUpdated = discoverCatalog(false, cacheHome, 2000)
+  const groupUpdated = catUpdated.devinVendors.flatMap((v) => v.models).find((m) => m.family === 'GPT Review')
+  assert.equal(
+    groupUpdated?.efforts[0]?.speeds?.[0]?.value,
+    'fast',
+    'R2-5: newer Devin row with genuine non-default serviceTier should still update catalog'
+  )
+
+  // 2. R2-1 & R2-2: Use a report root directory WITH SPACES ("review reports")
+  process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+  const spacedReportsRoot = path.join(dir, 'review reports')
+  fs.mkdirSync(spacedReportsRoot, { recursive: true })
+  process.env.CR_MODEL_SWITCHER_REPORTS_DIR = spacedReportsRoot
+
+  const proj = path.join(dir, 'devin-r2-hook-repo')
+  initGitRepo(proj)
+  fs.writeFileSync(path.join(proj, 'src/app.ts'), 'export const v = 42\n', 'utf8')
+  const ws = mkWorkspace(proj, 'ws-r2-hook')
+  const catalog = discoverCatalog(true)
+
+  const cfg = createDefaultConfig()
+  cfg.devinLaunchHook = false
+  cfg.agents.devin = {
+    vendor: 'Claude',
+    family: 'Claude Opus 5.5',
+    model: 'claude-opus-5-5-xhigh',
+    fast: false
+  }
+  cfg.extraSlots = {
+    devin__2: {
+      id: 'devin__2',
+      baseAgent: 'devin',
+      choice: {
+        vendor: 'OpenAI',
+        family: 'GPT-6.2 Astra',
+        model: 'gpt-6.2-astra-high',
+        fast: false
+      }
+    }
+  }
+  cfg.reviewers = ['devin', 'devin__2']
+  cfg.defaultAgent = 'devin'
+  writeConfig(cfg, 'missing', process.env.CR_MODEL_SWITCHER_CONFIG_PATH!)
+
+  const fastExec = async (_bin: string, args: string[]) => {
+    const sub = args.slice(0, 2).join(' ')
+    if (sub === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (sub === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+    if (sub === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [] }] } }), stderr: '' }
+    if (sub === 'agent launch' || sub === 'agent start') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { outcome: { kind: 'structured', handle: 'orca_session_id:coord-r2' }, prompt: { outcome: 'journaled' }, operationId: 'op-r2' }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  // Launch run A and immediately mark it stopped (stop-requested.json + stopRequestedAt)
+  let settledA: CrReviewLaunchResult | undefined
+  const runA = runMultiAgentReview({
+    config: cfg,
+    workspace: ws,
+    catalog,
+    clientRequestId: `r2-stopped-a-${randomUUID()}`,
+    uiLocale: 'en',
+    execute: fastExec,
+    onSettled: (r) => { settledA = r }
+  })
+  for (let i = 0; i < 60 && !settledA; i++) await sleep(15)
+  assert.ok(settledA)
+  fs.writeFileSync(path.join(runA.reportDir, 'stop-requested.json'), JSON.stringify({ requestedAt: Date.now() }), 'utf8')
+  const stoppedA = structuredClone(settledA!)
+  stoppedA.stopRequestedAt = Date.now()
+  saveRun(stoppedA)
+
+  // Launch active run B in the same workspace under spaced report root
+  await sleep(10)
+  let settledB: CrReviewLaunchResult | undefined
+  const runB = runMultiAgentReview({
+    config: cfg,
+    workspace: ws,
+    catalog,
+    clientRequestId: `r2-active-b-${randomUUID()}`,
+    uiLocale: 'en',
+    execute: fastExec,
+    onSettled: (r) => { settledB = r }
+  })
+  for (let i = 0; i < 60 && !settledB; i++) await sleep(15)
+  assert.ok(settledB)
+  assert.ok(runB.reportDir.includes('review reports'), 'R2-2: reportDir must contain a space')
+
+  const host = mockHost()
+  host.respond('workspace.readContext', () => ({
+    workspaceId: ws.workspaceId,
+    displayName: ws.displayName,
+    branch: ws.branch,
+    terminals: []
+  }))
+  host.respond('workspace.list', () => ({
+    workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'worktree', path: proj, branch: 'main', hostId: 'local', project: ws.project }],
+    truncated: false
+  }))
+  host.respond('statusBar.update', () => ({ ok: true }))
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // R2-1: Explicit references to stopped run A's spec or ordinary docs/spec-devin.md while run B is active
+    // MUST skip injection AND MUST NOT advance run B's sequential cursor.
+    const hookStoppedSpec = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: `devin "[CR] read ${path.join(runA.reportDir, 'spec-devin__2.md')}"`,
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookStoppedSpec)?.DEVIN_MODEL,
+      undefined,
+      'R2-1: referencing stopped run A spec-devin__2.md while run B is active must not inject DEVIN_MODEL'
+    )
+
+    const hookDocsSpec = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin "explain docs/spec-devin.md"',
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookDocsSpec)?.DEVIN_MODEL,
+      undefined,
+      'R2-1: ordinary command mentioning docs/spec-devin.md while run B is active must not inject DEVIN_MODEL'
+    )
+
+    const hookStoppedCoord = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: `devin "[CR] run ${path.join(runA.reportDir, 'coordinator-spec.md')}"`,
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookStoppedCoord)?.DEVIN_MODEL,
+      undefined,
+      'R2-1: referencing stopped run A coordinator-spec.md while run B is active must not inject DEVIN_MODEL'
+    )
+
+    // Subsequent normal reviewer launches for active run B must still start at slot 0 (Opus), then slot 1 (Astra)
+    const hookB1 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    const hookB2 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    assert.equal(extractHookEnv(hookB1)?.DEVIN_MODEL, 'claude-opus-5-5-xhigh', 'R2-1: B 1st normal launch still receives Opus')
+    assert.equal(extractHookEnv(hookB2)?.DEVIN_MODEL, 'gpt-6.2-astra-high', 'R2-1: B 2nd normal launch still receives Astra')
+
+    // R2-2: Launch fresh active run C under spaced path — explicitly start devin__2 first via spaced path, then generic slot -> Astra then Opus!
+    let settledC: CrReviewLaunchResult | undefined
+    const runC = runMultiAgentReview({
+      config: cfg,
+      workspace: ws,
+      catalog,
+      clientRequestId: `r2-spaced-c-${randomUUID()}`,
+      uiLocale: 'en',
+      execute: fastExec,
+      onSettled: (r) => { settledC = r }
+    })
+    for (let i = 0; i < 60 && !settledC; i++) await sleep(15)
+    assert.ok(settledC)
+    // Mark run B stopped so C is unambiguously the active run
+    fs.writeFileSync(path.join(runB.reportDir, 'stop-requested.json'), JSON.stringify({ requestedAt: Date.now() }), 'utf8')
+    const stoppedB = structuredClone(settledB!)
+    stoppedB.stopRequestedAt = Date.now()
+    saveRun(stoppedB)
+
+    const spacedSpec2 = path.join(runC.reportDir, 'spec-devin__2.md')
+    const spacedCoord = path.join(runC.reportDir, 'coordinator-spec.md')
+
+    // Coordinator command with spaced path must receive primary Opus WITHOUT consuming reviewer cursor
+    const hookSpacedCoord = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: `devin "[CR] follow '${spacedCoord}'"`,
+      env: {}
+    })
+    assert.equal(extractHookEnv(hookSpacedCoord)?.DEVIN_MODEL, 'claude-opus-5-5-xhigh', 'R2-2: spaced coordinator-spec.md resolves coordinator model')
+
+    // Explicitly launch extra slot devin__2 FIRST with spaced path -> must get Astra and mark devin__2 assigned
+    const hookSpacedExtraFirst = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: `devin "[CR] read ${spacedSpec2}"`,
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookSpacedExtraFirst)?.DEVIN_MODEL,
+      'gpt-6.2-astra-high',
+      'R2-2: spaced path to spec-devin__2.md must resolve Astra instead of truncating at space'
+    )
+
+    // Generic launch right after must pick remaining primary slot (Opus), NOT duplicate Astra
+    const hookGenericRemaining = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookGenericRemaining)?.DEVIN_MODEL,
+      'claude-opus-5-5-xhigh',
+      'R2-2: generic launch after spaced explicit devin__2 launch must pick primary Opus'
+    )
+
+    // Single-quoted & double-quoted spaced paths and commands with an earlier unrelated spaced path all resolve devin__2 cleanly
+    const hookSpacedQuoted = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws.workspaceId,
+      workspaceKind: 'worktree',
+      command: `devin --prompt "compare /tmp/other dir/foo.ts with '${spacedSpec2}'"`,
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookSpacedQuoted)?.DEVIN_MODEL,
+      'gpt-6.2-astra-high',
+      'R2-2: quoted spaced spec-devin__2.md path after an earlier spaced path must resolve Astra'
+    )
+  } finally {
+    await worker.deactivate()
+  }
+}))
+
+// ── Test 11: Wave 4 regression (R2-3, R2-4) ──
+test('v1.4.0 Wave 4 regression (R2-3, R2-4): reconcileRunStatus fixing/fixApplied scans Round 2 Devin slots without nextRunId, and sibling independent Round 1 never hijacks A2', async () => isolated(async (dir) => {
+  const projA = path.join(dir, 'shared-project')
+  const projSibling = path.join(dir, 'shared-project-wt2')
+  initGitRepo(projA)
+  execFileSync('git', ['-C', projA, 'worktree', 'add', '-b', 'feat-sibling', projSibling], { stdio: 'ignore' })
+  fs.writeFileSync(path.join(projA, 'src/app.ts'), 'export const v = 100\n', 'utf8')
+
+  const wsA = mkWorkspace(projA, 'ws-r2-lineage-a', 'main')
+  const catalog = discoverCatalog(true)
+
+  const cfg = createDefaultConfig()
+  cfg.devinLaunchHook = false
+  cfg.agents.devin = {
+    vendor: 'Claude',
+    family: 'Claude Opus 5.5',
+    model: 'claude-opus-5-5-xhigh',
+    fast: false
+  }
+  cfg.extraSlots = {
+    devin__2: {
+      id: 'devin__2',
+      baseAgent: 'devin',
+      choice: {
+        vendor: 'OpenAI',
+        family: 'GPT-6.2 Astra',
+        model: 'gpt-6.2-astra-high',
+        fast: false
+      }
+    }
+  }
+  cfg.reviewers = ['codex', 'devin', 'devin__2']
+  cfg.defaultAgent = 'codex'
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true // codex fixes -> real reconcileRunStatus drives fixing -> fixApplied cleanly while devin + devin__2 enter Round 2
+  cfg.reviewPolicy.maxRounds = 3
+  writeConfig(cfg, 'missing', process.env.CR_MODEL_SWITCHER_CONFIG_PATH!)
+
+  const fastExec = async (_bin: string, args: string[]) => {
+    const sub = args.slice(0, 2).join(' ')
+    if (sub === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (sub === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+    if (sub === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: wsA.workspaceId, path: projA, hostId: 'local', agents: [] }] } }), stderr: '' }
+    if (sub === 'agent launch' || sub === 'agent start') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { outcome: { kind: 'structured', handle: 'orca_session_id:coord-r2-lineage' }, prompt: { outcome: 'journaled' }, operationId: 'op-r2-lin' }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  let settledA: CrReviewLaunchResult | undefined
+  const reqIdA = `r2-lineage-a-${randomUUID()}`
+  const runA = runMultiAgentReview({
+    config: cfg,
+    workspace: wsA,
+    catalog,
+    clientRequestId: reqIdA,
+    uiLocale: 'en',
+    execute: fastExec,
+    onSettled: (r) => { settledA = r }
+  })
+  for (let i = 0; i < 60 && !settledA; i++) await sleep(15)
+  assert.ok(settledA)
+
+  // Land all Round 1 reports with blocking findings
+  fs.writeFileSync(
+    path.join(runA.reportDir, 'codex-review.md'),
+    '# Review\n\n## Summary\n\n- Verdict: BLOCKED\n\n### [High] Null guard missing\n- File: `src/app.ts:1`\n- Problem: missing null check\n',
+    'utf8'
+  )
+  fs.writeFileSync(
+    path.join(runA.reportDir, 'devin-review.md'),
+    '# Review\n\n## Summary\n\n- Verdict: BLOCKED\n\n### [High] Null guard missing\n- File: `src/app.ts:1`\n- Problem: missing null check\n',
+    'utf8'
+  )
+  fs.writeFileSync(
+    path.join(runA.reportDir, 'devin__2-review.md'),
+    '# Review\n\n## Summary\n\n- Verdict: BLOCKED\n\n### [Medium] Missing validation\n- File: `src/app.ts:1`\n- Problem: missing validation\n',
+    'utf8'
+  )
+
+  // R2-3 Part 1: Real reconcileRunStatus enters fixHandoff.phase === 'fixing' (nextRunId not yet populated)
+  writeCoordinatorState(runA.reportDir, {
+    schemaVersion: 1,
+    runId: runA.runId,
+    round: 1,
+    maxRounds: 3,
+    projectDir: projA,
+    phase: 'fixing',
+    expectedReviewers: ['codex', 'devin'],
+    expectedSlots: ['codex', 'devin', 'devin__2'],
+    updatedAt: Date.now()
+  })
+  const reconciledFixing = reconcileRunStatus(reqIdA)
+  assert.equal(reconciledFixing?.fixHandoff?.phase, 'fixing', 'R2-3 setup: reconcileRunStatus must enter fixing phase')
+  assert.equal(reconciledFixing?.fixHandoff?.nextRunId, undefined, 'R2-3 setup: nextRunId is not yet set')
+
+  // Coordinator creates Round 2 directory A2 with spec-devin.md & spec-devin__2.md
+  const bucketDir = path.dirname(runA.reportDir)
+  const runIdA2 = new Date(Date.now() + 2000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z') + '-r2'
+  const dirA2 = path.join(bucketDir, runIdA2)
+  fs.mkdirSync(dirA2, { recursive: true })
+  fs.writeFileSync(path.join(dirA2, 'spec-devin.md'), '# Round 2 spec devin\n', 'utf8')
+  fs.writeFileSync(path.join(dirA2, 'spec-devin__2.md'), '# Round 2 spec devin__2\n', 'utf8')
+
+  const slotsDuringFixing = getActiveDevinLaunchSlots(wsA.workspaceId)
+  assert.equal(slotsDuringFixing?.phase, 'followUp', 'R2-3: fixing phase without nextRunId must still discover Round 2 dir')
+  assert.equal(slotsDuringFixing?.reportDir, dirA2)
+  assert.deepEqual(slotsDuringFixing?.slots, [
+    { slotId: 'devin', model: 'claude-opus-5-5-xhigh' },
+    { slotId: 'devin__2', model: 'gpt-6.2-astra-high' }
+  ])
+  assert.equal(hasActiveReviewForAgent(wsA.workspaceId, 'devin'), true)
+
+  // R2-3 Part 2: Remove A2 briefly so real reconcileRunStatus transitions cleanly to fixApplied with nextRunId=undefined,
+  // then recreate A2 (simulating coordinator creating -r2 right after fixApplied before next reconcile)
+  fs.rmSync(dirA2, { recursive: true, force: true })
+  const fixSummaryPath = path.join(runA.reportDir, 'fix-summary-codex.md')
+  fs.writeFileSync(fixSummaryPath, '# Codex Fix Summary\n\n- Fixed H1 and M1 in `src/app.ts`\n', 'utf8')
+  writeCoordinatorState(runA.reportDir, {
+    schemaVersion: 1,
+    runId: runA.runId,
+    round: 1,
+    maxRounds: 3,
+    projectDir: projA,
+    phase: 'verifying',
+    decision: 'fixed',
+    fixSummaryPath: 'fix-summary-codex.md',
+    expectedReviewers: ['codex', 'devin'],
+    expectedSlots: ['codex', 'devin', 'devin__2'],
+    updatedAt: Date.now()
+  })
+  const reconciledFixApplied = reconcileRunStatus(reqIdA)
+  assert.equal(reconciledFixApplied?.fixHandoff?.phase, 'fixApplied', 'R2-3 setup: reconcileRunStatus must enter fixApplied phase')
+  assert.equal(reconciledFixApplied?.fixHandoff?.nextRunId, undefined)
+
+  fs.mkdirSync(dirA2, { recursive: true })
+  fs.writeFileSync(path.join(dirA2, 'spec-devin.md'), '# Round 2 spec devin\n', 'utf8')
+  fs.writeFileSync(path.join(dirA2, 'spec-devin__2.md'), '# Round 2 spec devin__2\n', 'utf8')
+
+  const slotsDuringFixApplied = getActiveDevinLaunchSlots(wsA.workspaceId)
+  assert.equal(slotsDuringFixApplied?.phase, 'followUp', 'R2-3: fixApplied phase without nextRunId must discover Round 2 dir')
+  assert.deepEqual(slotsDuringFixApplied?.slots, [
+    { slotId: 'devin', model: 'claude-opus-5-5-xhigh' },
+    { slotId: 'devin__2', model: 'gpt-6.2-astra-high' }
+  ])
+
+  // R2-4: Now create a NEWER independent Round 1 run B in the SAME project report bucket!
+  const runIdIndepB = new Date(Date.now() + 5000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z') + '-indep-b'
+  const dirIndepB = path.join(bucketDir, runIdIndepB)
+  fs.mkdirSync(dirIndepB, { recursive: true })
+  fs.writeFileSync(path.join(dirIndepB, 'spec-devin.md'), '# Independent Round 1 B spec\n', 'utf8')
+  fs.writeFileSync(
+    path.join(dirIndepB, 'run-meta.json'),
+    JSON.stringify({
+      runId: runIdIndepB,
+      revision: 1,
+      clientRequestId: `indep-b-${randomUUID()}`,
+      round: 1,
+      maxRounds: 3,
+      startedAt: Date.now() + 5000,
+      project: wsA.project,
+      workspacePath: projSibling,
+      workspaceId: 'ws-sibling-b',
+      reportDir: dirIndepB,
+      launched: [
+        {
+          agent: 'devin',
+          slotId: 'devin',
+          status: 'accepted',
+          stage: 'promptDelivered',
+          requested: { model: 'nemotron-3-5' },
+          effective: { model: 'nemotron-3-5' },
+          reportPath: path.join(dirIndepB, 'devin-review.md')
+        }
+      ]
+    }),
+    'utf8'
+  )
+  writeCoordinatorState(dirIndepB, {
+    schemaVersion: 1,
+    runId: runIdIndepB,
+    round: 1,
+    maxRounds: 3,
+    projectDir: projSibling,
+    phase: 'dispatching',
+    expectedReviewers: ['devin'],
+    expectedSlots: ['devin'],
+    updatedAt: Date.now() + 5000
+  })
+
+  // Link A2 -> A via previousRunId and parent A -> A2 via nextRoundDir
+  writeCoordinatorState(dirA2, {
+    schemaVersion: 1,
+    runId: runIdA2,
+    round: 2,
+    maxRounds: 3,
+    projectDir: projA,
+    previousRunId: runA.runId,
+    phase: 'dispatching',
+    expectedReviewers: ['devin'],
+    expectedSlots: ['devin', 'devin__2'],
+    updatedAt: Date.now() + 2000
+  })
+  writeCoordinatorState(runA.reportDir, {
+    schemaVersion: 1,
+    runId: runA.runId,
+    round: 1,
+    maxRounds: 3,
+    projectDir: projA,
+    phase: 'verifying',
+    decision: 'fixed',
+    fixSummaryPath: 'fix-summary-codex.md',
+    nextRoundDir: runIdA2,
+    expectedReviewers: ['codex', 'devin'],
+    expectedSlots: ['codex', 'devin', 'devin__2'],
+    updatedAt: Date.now() + 2500
+  })
+
+  // Part A (explicit nextRoundDir): A must resolve A2, NEVER hijacked by newer independent Round 1 B
+  const slotsExplicitLineage = getActiveDevinLaunchSlots(wsA.workspaceId)
+  assert.equal(slotsExplicitLineage?.reportDir, dirA2, 'R2-4: explicit nextRoundDir must lock onto A2 over newer independent Round 1 B')
+  assert.deepEqual(slotsExplicitLineage?.slots, [
+    { slotId: 'devin', model: 'claude-opus-5-5-xhigh' },
+    { slotId: 'devin__2', model: 'gpt-6.2-astra-high' }
+  ])
+
+  // Verify hook injects A2's Opus -> Astra (NOT B's nemotron-3-5)
+  const host = mockHost()
+  host.respond('workspace.readContext', () => ({
+    workspaceId: wsA.workspaceId,
+    displayName: wsA.displayName,
+    branch: wsA.branch,
+    terminals: []
+  }))
+  host.respond('workspace.list', () => ({
+    workspaces: [{ id: wsA.workspaceId, name: wsA.displayName, kind: 'worktree', path: projA, branch: 'main', hostId: 'local', project: wsA.project }],
+    truncated: false
+  }))
+  host.respond('statusBar.update', () => ({ ok: true }))
+  const worker = await mountWorker(main, { host })
+  try {
+    const h1 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: wsA.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    const h2 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: wsA.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    assert.equal(extractHookEnv(h1)?.DEVIN_MODEL, 'claude-opus-5-5-xhigh', 'R2-4: A2 slot 1 gets Opus, not B nemotron')
+    assert.equal(extractHookEnv(h2)?.DEVIN_MODEL, 'gpt-6.2-astra-high', 'R2-4: A2 slot 2 gets Astra, not B nemotron')
+  } finally {
+    await worker.deactivate()
+  }
+
+  // Part B (fallback scan without nextRoundDir / nextRunId): previousRunId + Round 1 exclusion still picks A2 over B
+  writeCoordinatorState(runA.reportDir, {
+    schemaVersion: 1,
+    runId: runA.runId,
+    round: 1,
+    maxRounds: 3,
+    projectDir: projA,
+    phase: 'verifying',
+    decision: 'fixed',
+    fixSummaryPath: 'fix-summary-codex.md',
+    expectedReviewers: ['codex', 'devin'],
+    expectedSlots: ['codex', 'devin', 'devin__2'],
+    updatedAt: Date.now() + 3000
+  })
+  const slotsFallbackLineage = getActiveDevinLaunchSlots(wsA.workspaceId)
+  assert.equal(slotsFallbackLineage?.reportDir, dirA2, 'R2-4: fallback scan must match previousRunId=A and skip independent Round 1 B')
+
+  // Part C: Once A2 completes, independent Round 1 B must NEVER be picked up by either getActiveDevinLaunchSlots or hasActiveReviewForAgent
+  fs.writeFileSync(path.join(dirA2, 'devin-review.md'), '# A2 devin done\n', 'utf8')
+  fs.writeFileSync(path.join(dirA2, 'devin__2-review.md'), '# A2 devin__2 done\n', 'utf8')
+  assert.equal(getActiveDevinLaunchSlots(wsA.workspaceId), null, 'R2-4: after A2 finishes, independent Round 1 B must NOT hijack A')
+  assert.equal(hasActiveReviewForAgent(wsA.workspaceId, 'devin'), false, 'R2-4: hasActiveReviewForAgent must stay consistent and ignore independent Round 1 B')
 }))

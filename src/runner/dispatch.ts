@@ -28,6 +28,10 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import {
+  readCoordinatorState,
+  resolveCoordinatorNextRoundDir
+} from './coordinator-state'
+import {
   isRunActive,
   needsMoreCycles,
   resolveEffectiveFixPlan,
@@ -873,6 +877,111 @@ export type ActiveDevinLaunchSlots = {
  * Retains client-default (`default`) Devin slots in order so fixed-model sibling copies
  * never bleed into a default primary slot.
  */
+type FollowUpCandidateDir = {
+  dir: string
+  runId: string
+  estTs?: number
+}
+
+/**
+ * Resolve Round 2+ follow-up directories strictly bound to `run`'s lineage.
+ * 1. Explicit pointers (`run.fixHandoff.nextRunId`, parent `coordinator-state.json` `nextRoundDir`) take strict precedence;
+ *    when valid explicit targets exist, unrelated sibling directories in the same bucket are never scanned.
+ * 2. Fallback bucket scan prioritizes child directories declaring `previousRunId === run.runId` and rejects any directory
+ *    declaring a different `previousRunId` or an independent Round 1 run (`round === 1` without matching `previousRunId`).
+ */
+function canScanFollowUpForRun(run: Run): boolean {
+  const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
+  if (run.dispatchMode !== 'orchestrated' || !fixEnabled || run.convergenceHalted) return false
+  const roundNum = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const maxRoundsNum = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
+  const hasRemainingRounds = roundNum < maxRoundsNum || Boolean(run.fixHandoff?.nextRunId)
+  const fixPhase = run.fixHandoff?.phase
+  const fixTransitionActive =
+    hasRemainingRounds &&
+    (fixPhase === 'fixing' || fixPhase === 'fixApplied' || fixPhase === 'reReviewTriggered')
+  const allMetaReportsReady = run.launched.every(x => x.stage === 'reportReady')
+  return Boolean(
+    needsMoreCycles(run) ||
+    !allMetaReportsReady ||
+    Boolean(run.fixHandoff?.nextRunId) ||
+    fixTransitionActive
+  )
+}
+
+function collectLineageFollowUpCandidates(run: Run, now: number, maxAgeMs: number): FollowUpCandidateDir[] {
+  const isStoppedMeta = (subDir: string): Partial<Run> | null | 'stopped' => {
+    try {
+      const metaPath = path.join(subDir, 'run-meta.json')
+      if (!fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile()) return null
+      const subMeta = readJson(metaPath) as Partial<Run>
+      if (subMeta?.stopRequestedAt || subMeta?.stalledAt) return 'stopped'
+      return subMeta
+    } catch {
+      return null
+    }
+  }
+
+  // 1. Explicit lineage pointers on the parent run (nextRunId / coordinator-state.json nextRoundDir)
+  const explicitDirs: FollowUpCandidateDir[] = []
+  const seenExplicit = new Set<string>()
+  const parentCoord = readCoordinatorState(run.reportDir)
+  for (const rawNext of [run.fixHandoff?.nextRunId, parentCoord?.nextRoundDir]) {
+    const resolved = resolveCoordinatorNextRoundDir(run.reportDir, rawNext)
+    if (!resolved || seenExplicit.has(resolved.dir)) continue
+    seenExplicit.add(resolved.dir)
+    if (readStopRequested(resolved.dir)) continue
+    const subCoord = readCoordinatorState(resolved.dir)
+    if (subCoord?.previousRunId && subCoord.previousRunId !== run.runId) continue
+    if (isStoppedMeta(resolved.dir) === 'stopped') continue
+    explicitDirs.push({ dir: resolved.dir, runId: resolved.runId })
+  }
+  if (explicitDirs.length > 0) return explicitDirs
+
+  // If the parent explicitly declared nextRunId / nextRoundDir and every target was stopped or mismatched,
+  // do NOT fall back to arbitrary sibling runs in the same project bucket.
+  if (run.fixHandoff?.nextRunId || parentCoord?.nextRoundDir) {
+    const anyTargetOnDisk = [run.fixHandoff?.nextRunId, parentCoord?.nextRoundDir].some(
+      rawNext => Boolean(resolveCoordinatorNextRoundDir(run.reportDir, rawNext))
+    )
+    if (anyTargetOnDisk) return []
+  }
+
+  // 2. Fallback bucket scan with strict lineage filtering
+  const bucketDir = path.dirname(run.reportDir)
+  const recentSubs = selectRecentBucketEntries(bucketDir, resolveMaxBucketScanDirs())
+  const linkedTier: FollowUpCandidateDir[] = []
+  const unlinkedTier: FollowUpCandidateDir[] = []
+  for (const entry of recentSubs) {
+    const subId = entry.runId
+    if (!subId || subId.startsWith('.') || subId === run.runId) continue
+    const subDir = entry.dir
+    if (readStopRequested(subDir)) continue
+    const idTs = parseRunIdTimestamp(subId)
+    if (idTs && (idTs + 1000 < (run.startedAt || 0) || now - idTs > maxAgeMs)) continue
+
+    const subCoord = readCoordinatorState(subDir)
+    if (subCoord?.previousRunId && subCoord.previousRunId !== run.runId) continue
+
+    const subMetaState = isStoppedMeta(subDir)
+    if (subMetaState === 'stopped') continue
+
+    const linkedToParent = subCoord?.previousRunId === run.runId
+    if (!linkedToParent) {
+      // Reject directories explicitly declaring themselves as an independent Round 1 run or another managed run.
+      if (subCoord && subCoord.round === 1) continue
+      if (subMetaState) {
+        if (subMetaState.round === 1) continue
+        if (subMetaState.clientRequestId && subMetaState.clientRequestId !== run.clientRequestId) continue
+      }
+      unlinkedTier.push({ dir: subDir, runId: subId, estTs: entry.estTs })
+    } else {
+      linkedTier.push({ dir: subDir, runId: subId, estTs: entry.estTs })
+    }
+  }
+  return [...linkedTier, ...unlinkedTier]
+}
+
 export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined): ActiveDevinLaunchSlots | null {
   if (!workspaceId) return null
   try {
@@ -1006,26 +1115,14 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
         }
 
         // 3. Orchestrated Round 2+ follow-up directory scan: preserve per-slot frozen Devin models across rounds.
-        const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
-        const allMetaReportsReady = run.launched.every(x => x.stage === 'reportReady')
-        const allowFollowUpScan = Boolean(
-          run.dispatchMode === 'orchestrated' &&
-          fixEnabled &&
-          !run.convergenceHalted &&
-          (needsMoreCycles(run) || !allMetaReportsReady || Boolean(run.fixHandoff?.nextRunId))
-        )
-        if (allowFollowUpScan) {
-          const bucketDir = path.dirname(run.reportDir)
-          const recentSubs = selectRecentBucketEntries(bucketDir, resolveMaxBucketScanDirs())
+        if (canScanFollowUpForRun(run)) {
+          const candidates = collectLineageFollowUpCandidates(run, now, MAX_AGE_MS)
           const slotOrder = new Map<ReviewerSlotId, number>()
           run.launched.forEach((item, idx) => slotOrder.set(slotKeyOf(item), idx))
-          for (const entry of recentSubs) {
+          for (const entry of candidates) {
             const subId = entry.runId
-            if (!subId || subId.startsWith('.') || subId === run.runId) continue
             const subDir = entry.dir
-            if (readStopRequested(subDir)) continue
             const idTs = parseRunIdTimestamp(subId)
-            if (idTs && (idTs + 1000 < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
             let subEntries: string[] = []
             try { subEntries = fs.readdirSync(subDir) } catch { continue }
             const pendingSlotIds: ReviewerSlotId[] = []
@@ -1161,17 +1258,10 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           return false
         })()
         const followUpActive = (() => {
-          const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
-          if (run.dispatchMode !== 'orchestrated' || !fixEnabled) return false
-          const bucketDir = path.dirname(run.reportDir)
-          const recentSubs = selectRecentBucketEntries(bucketDir, resolveMaxBucketScanDirs())
-          for (const entry of recentSubs) {
-            const subId = entry.runId
-            if (!subId || subId.startsWith('.') || subId === run.runId) continue
+          if (!canScanFollowUpForRun(run)) return false
+          const candidates = collectLineageFollowUpCandidates(run, now, MAX_AGE_MS)
+          for (const entry of candidates) {
             const subDir = entry.dir
-            if (readStopRequested(subDir)) continue
-            const idTs = parseRunIdTimestamp(subId)
-            if (idTs && (idTs + 1000 < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
             let subEntries: string[] = []
             try { subEntries = fs.readdirSync(subDir) } catch { continue }
             for (const subName of subEntries) {

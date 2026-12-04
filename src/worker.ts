@@ -2536,9 +2536,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     return cursor
   }
 
+  const canonicalizeExistingPath = (targetPath: string): string => {
+    const resolved = path.resolve(targetPath)
+    try {
+      return fs.realpathSync(resolved)
+    } catch {
+      try {
+        const parentReal = fs.realpathSync(path.dirname(resolved))
+        return path.join(parentReal, path.basename(resolved))
+      } catch {
+        return resolved
+      }
+    }
+  }
+
   const isPathContainedInDir = (candidatePath: string, dirPath: string): boolean => {
-    const resolvedDir = path.resolve(dirPath)
-    const resolvedCandidate = path.resolve(candidatePath)
+    const resolvedDir = canonicalizeExistingPath(dirPath)
+    const resolvedCandidate = canonicalizeExistingPath(candidatePath)
     const rel = path.relative(resolvedDir, resolvedCandidate)
     return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
   }
@@ -2546,6 +2560,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const isStoppedReportDir = (dirPath: string): boolean => {
     try {
       if (fs.existsSync(path.join(dirPath, 'stop-requested.json'))) return true
+      if (fs.existsSync(path.join(dirPath, '.stop-requested'))) return true
       const metaPath = path.join(dirPath, 'run-meta.json')
       if (fs.existsSync(metaPath)) {
         const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { stopRequestedAt?: unknown; stalledAt?: unknown }
@@ -2555,25 +2570,158 @@ export default function activate(orca: OrcaWorkerApi): void {
     return false
   }
 
+  const escapeRegexLiteral = (raw: string): string => raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
   const extractCommandSpecMatches = (
-    command: string
+    rawCommand: string | string[],
+    rawArgs?: readonly unknown[],
+    activeReportDir?: string
   ): { coordTokens: string[]; slotTokens: Array<{ token: string; slotId: ReviewerSlotId }> } => {
     const coordTokens: string[] = []
     const slotTokens: Array<{ token: string; slotId: ReviewerSlotId }> = []
-    const coordRe = /([^\s"'`]*?coordinator-spec\.md)(?=$|[\s"'`,;)\]}])/gi
-    let cm: RegExpExecArray | null
-    while ((cm = coordRe.exec(command)) !== null) {
-      if (cm[1]) coordTokens.push(cm[1])
+    const seenCoord = new Set<string>()
+    const seenSlot = new Set<string>()
+
+    const addCoord = (rawToken: string) => {
+      const token = rawToken.trim()
+      if (!token || seenCoord.has(token)) return
+      seenCoord.add(token)
+      coordTokens.push(token)
     }
-    const slotRe = /([^\s"'`]*?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md)(?=$|[\s"'`,;)\]}])/gi
-    let sm: RegExpExecArray | null
-    while ((sm = slotRe.exec(command)) !== null) {
-      const candidateSlot = sm[2]?.toLowerCase()
-      if (sm[1] && candidateSlot && isValidReviewerSlotId(candidateSlot)) {
-        slotTokens.push({ token: sm[1], slotId: candidateSlot })
+    const addSlot = (rawToken: string, candidateSlot: string) => {
+      const token = rawToken.trim()
+      const normalizedSlot = candidateSlot.toLowerCase()
+      if (!token || !isValidReviewerSlotId(normalizedSlot)) return
+      const key = `${normalizedSlot}\0${token}`
+      if (seenSlot.has(key)) return
+      seenSlot.add(key)
+      slotTokens.push({ token, slotId: normalizedSlot })
+    }
+
+    const COORD_TAIL_RE = /^(?:.*[\\/])?coordinator-spec\.md$/i
+    const SLOT_TAIL_RE = /^(?:.*[\\/])?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/i
+
+    const classifyWholeToken = (raw: string) => {
+      const cleaned = raw.trim().replace(/^['"`]+|['"`.,;)\]}]+$/g, '')
+      if (!cleaned || /[\r\n]/.test(cleaned)) return
+      if (COORD_TAIL_RE.test(cleaned)) {
+        addCoord(cleaned)
+        return
+      }
+      const sm = cleaned.match(SLOT_TAIL_RE)
+      if (sm?.[1]) addSlot(cleaned, sm[1])
+    }
+
+    // Refine an absolute match that may have spanned across an earlier absolute path (e.g. "compare /a b.ts with /review reports/r1/spec-devin__2.md")
+    const refineAbsoluteSpecCandidate = (rawMatch: string): string => {
+      const starts: number[] = [0]
+      const absStartRe = /\s(?=\/|[A-Za-z]:[\\/])/g
+      let m: RegExpExecArray | null
+      while ((m = absStartRe.exec(rawMatch)) !== null) {
+        starts.push(m.index + 1)
+      }
+      if (starts.length === 1) return rawMatch
+      // Prefer the rightmost candidate whose file or parent directory exists on disk; otherwise take the rightmost start.
+      for (let i = starts.length - 1; i >= 0; i--) {
+        const sub = rawMatch.slice(starts[i])
+        try {
+          if (fs.existsSync(sub) || fs.existsSync(path.dirname(sub))) return sub
+        } catch { /* continue */ }
+      }
+      return rawMatch.slice(starts[starts.length - 1])
+    }
+
+    const scanText = (text: string) => {
+      if (!text) return
+      // 1. Anchored prefix scan against active reportDir and its parent bucketDir (exact match for paths with spaces)
+      if (activeReportDir) {
+        const anchoredDirs = new Set<string>([
+          path.resolve(activeReportDir),
+          canonicalizeExistingPath(activeReportDir),
+          path.dirname(path.resolve(activeReportDir)),
+          path.dirname(canonicalizeExistingPath(activeReportDir))
+        ])
+        for (const baseDir of anchoredDirs) {
+          if (!baseDir) continue
+          const escaped = escapeRegexLiteral(baseDir)
+          const anchoredRe = new RegExp(
+            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md))(?=$|[\\s"'\\\`,;)\\]}])`,
+            'gi'
+          )
+          let am: RegExpExecArray | null
+          while ((am = anchoredRe.exec(text)) !== null) {
+            if (!am[1]) continue
+            const refined = refineAbsoluteSpecCandidate(am[1])
+            if (am[3]) addSlot(refined, am[3])
+            else addCoord(refined)
+          }
+        }
+      }
+
+      // 2. Quoted single-path fragments (e.g. "'/path with spaces/spec-devin__2.md'")
+      const quotedRe = /(["'`])((?:\\.|(?!\1)[^\\\r\n])+)\1/g
+      let qm: RegExpExecArray | null
+      while ((qm = quotedRe.exec(text)) !== null) {
+        if (qm[2]) classifyWholeToken(qm[2])
+      }
+
+      // 3. General absolute paths (including spaces) ending in coordinator-spec.md or spec-devin*.md
+      const absSpecRe =
+        /(?:^|[\s"'`(=])((?:\/|[A-Za-z]:[\\/])[^"'`\r\n]*?[\\/](coordinator-spec\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md))(?=$|[\s"'`,;)\]}])/gi
+      let abm: RegExpExecArray | null
+      while ((abm = absSpecRe.exec(text)) !== null) {
+        if (!abm[1]) continue
+        const refined = refineAbsoluteSpecCandidate(abm[1])
+        if (abm[3]) addSlot(refined, abm[3])
+        else addCoord(refined)
+      }
+
+      // 4. Relative paths (e.g. docs/spec-devin.md) and bare filenames (e.g. spec-devin.md)
+      const coordRe = /([^\s"'`]*?coordinator-spec\.md)(?=$|[\s"'`,;)\]}])/gi
+      let cm: RegExpExecArray | null
+      while ((cm = coordRe.exec(text)) !== null) {
+        if (cm[1]) addCoord(cm[1])
+      }
+      const slotRe = /([^\s"'`]*?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md)(?=$|[\s"'`,;)\]}])/gi
+      let sm: RegExpExecArray | null
+      while ((sm = slotRe.exec(text)) !== null) {
+        if (sm[1] && sm[2]) addSlot(sm[1], sm[2])
       }
     }
-    return { coordTokens, slotTokens }
+
+    const argStrings: string[] = []
+    if (Array.isArray(rawCommand)) {
+      for (const item of rawCommand) {
+        if (typeof item === 'string') argStrings.push(item)
+      }
+    }
+    if (Array.isArray(rawArgs)) {
+      for (const item of rawArgs) {
+        if (typeof item === 'string') argStrings.push(item)
+      }
+    }
+    for (const arg of argStrings) {
+      classifyWholeToken(arg)
+      scanText(arg)
+    }
+    if (typeof rawCommand === 'string') {
+      classifyWholeToken(rawCommand)
+      scanText(rawCommand)
+    }
+
+    // Drop truncated non-absolute suffixes that are already covered by an extracted absolute path
+    const pruneTruncatedSuffixes = <T extends { token: string }>(items: T[]): T[] => {
+      const absTokens = items.filter(i => path.isAbsolute(i.token)).map(i => i.token)
+      if (absTokens.length === 0) return items
+      return items.filter(i => {
+        if (path.isAbsolute(i.token)) return true
+        return !absTokens.some(abs => abs.endsWith(i.token) && abs.length > i.token.length)
+      })
+    }
+
+    const prunedCoords = pruneTruncatedSuffixes(coordTokens.map(token => ({ token }))).map(x => x.token)
+    const prunedSlots = pruneTruncatedSuffixes(slotTokens)
+    return { coordTokens: prunedCoords, slotTokens: prunedSlots }
   }
 
   orca.hooks.on('agent.launch.before', (event, next) => {
@@ -2585,7 +2733,15 @@ export default function activate(orca: OrcaWorkerApi): void {
           workspaceCtxById.get(normalizeHostWorkspaceId(event.workspaceId)) ?? { workspaceId: event.workspaceId })
       : undefined
     const activeDevinRun = getActiveDevinLaunchSlots(event.workspaceId)
-    const { coordTokens, slotTokens } = extractCommandSpecMatches(event.command)
+    const rawArgs = (event as { args?: readonly unknown[] }).args
+    const rawCommandText = Array.isArray(event.command)
+      ? event.command.filter((x): x is string => typeof x === 'string').join(' ')
+      : (typeof event.command === 'string' ? event.command : '')
+    const { coordTokens, slotTokens } = extractCommandSpecMatches(
+      event.command as string | string[],
+      rawArgs,
+      activeDevinRun?.reportDir
+    )
 
     const tokenBelongsToActiveDir = (token: string, reportDir: string): boolean => {
       if (path.isAbsolute(token)) {
@@ -2609,7 +2765,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     // Compatibility guard for direct `[CR]` prompts carrying an absolute spec path without an active workspace pointer:
     // reject relative project paths (e.g. `docs/spec-devin.md`) and reject any spec residing inside a stopped run directory.
-    const hasCrPrefix = /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\]/i.test(event.command)
+    const hasCrPrefix = /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\]/i.test(rawCommandText)
     let legacyMatchedSlot: ReviewerSlotId | undefined
     let isExplicitLegacyCrCmd = false
     const isBareFilename = (token: string): boolean => !token.includes('/') && !token.includes('\\')
@@ -2631,15 +2787,30 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
 
+    // R2-1: If the command explicitly references a spec-devin*.md / coordinator-spec.md outside the active run
+    // (e.g. a stopped prior run directory or ordinary docs/spec-devin.md), NEVER bind it to the active run or
+    // advance the active run's sequential slot cursor.
+    const hasExplicitSpecRef = coordTokens.length > 0 || slotTokens.length > 0
+    const hasForeignExplicitSpecRef =
+      hasExplicitSpecRef &&
+      !isActiveCoordinatorCmd &&
+      !activeMatchedSlot &&
+      !isExplicitLegacyCrCmd
+
     const isReviewDockLaunch =
-      Boolean(activeMatchedSlot) ||
-      isActiveCoordinatorCmd ||
-      isExplicitLegacyCrCmd ||
-      Boolean(activeDevinRun) ||
-      hasActiveReviewForAgent(event.workspaceId, 'devin')
+      !hasForeignExplicitSpecRef &&
+      (Boolean(activeMatchedSlot) ||
+        isActiveCoordinatorCmd ||
+        isExplicitLegacyCrCmd ||
+        Boolean(activeDevinRun) ||
+        hasActiveReviewForAgent(event.workspaceId, 'devin'))
     if (!cachedConfig.devinLaunchHook && !isReviewDockLaunch) return
     // Do not override if the command already explicitly passes --model.
-    if (/(?:^|\s)--model(?:=|\s)/.test(event.command)) {
+    const hasExplicitModelFlag =
+      /(?:^|\s)--model(?:=|\s)/.test(rawCommandText) ||
+      (Array.isArray(rawArgs) &&
+        rawArgs.some(a => typeof a === 'string' && (a === '--model' || a.startsWith('--model='))))
+    if (hasExplicitModelFlag) {
       if (activeMatchedSlot && activeDevinRun && !isActiveCoordinatorCmd) {
         getOrCreateDevinCursor(activeDevinRun.runId).assignedSlots.add(activeMatchedSlot)
       }
@@ -2664,7 +2835,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       return (entry.model ?? getSlotChoice(effectiveConfig, entry.slotId)?.model ?? '').trim()
     }
     let model = ''
-    if (activeMatchedSlot && activeDevinRun) {
+    if (hasForeignExplicitSpecRef) {
+      // Only reachable when global devinLaunchHook is enabled; use workspace default without touching active review cursor.
+      model = effectiveConfig.agents.devin.model?.trim() ?? ''
+    } else if (activeMatchedSlot && activeDevinRun) {
       const activeMatch = activeDevinRun.slots.find(s => s.slotId === activeMatchedSlot)
       model = activeMatch
         ? resolveEntryModel(activeMatch)

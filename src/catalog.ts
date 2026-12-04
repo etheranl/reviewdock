@@ -727,10 +727,21 @@ function rawDevinModelsHaveMetadata(
     const id = m.id.trim()
     const label = typeof m.label === 'string' ? m.label.trim() : ''
     if (!id || /fusion/i.test(id) || /fusion/i.test(label)) continue
-    if (Array.isArray(m.efforts) && m.efforts.some(e => typeof e?.value === 'string' && e.value.trim().length > 0)) {
+    if (
+      Array.isArray(m.efforts) &&
+      m.efforts.some(
+        e => typeof e?.value === 'string' && e.value.trim().length > 0 && e.value.trim().toLowerCase() !== 'default'
+      )
+    ) {
       return true
     }
-    if (m.supportsFastMode === true || (Array.isArray(m.serviceTiers) && m.serviceTiers.length > 0)) {
+    if (
+      m.supportsFastMode === true ||
+      (Array.isArray(m.serviceTiers) &&
+        m.serviceTiers.some(
+          t => typeof t?.value === 'string' && t.value.trim().length > 0 && t.value.trim().toLowerCase() !== 'default'
+        ))
+    ) {
       return true
     }
     const speedMatch = id.match(SPEED_SUFFIX_RE)
