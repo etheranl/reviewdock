@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { AgentId, CrStructuredFinding, FindingSeverity } from './protocol'
+import type { CrStructuredFinding, FindingSeverity, ReviewerSlotId } from './protocol'
 
 const SEVERITY_RANK: Record<FindingSeverity, number> = {
   high: 0,
@@ -90,7 +90,7 @@ function fingerprintFinding(severity: FindingSeverity, file: string | undefined,
 
 export function extractStructuredFindings(
   markdown: string,
-  agent: AgentId,
+  agent: ReviewerSlotId,
   workspacePath?: string
 ): CrStructuredFinding[] {
   const raw = String(markdown || '')

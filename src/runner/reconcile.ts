@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { baseAgentOf, isExtraSlotId, slotKeyOf } from '../config'
 import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
   CrFixStep,
   FixerRole,
-  LiveAgentState
+  LiveAgentState,
+  ReviewerSlotId
 } from '../protocol'
 import {
   COORDINATOR_STATE_FILENAME,
@@ -117,7 +119,7 @@ async function listWorkspaceAgents(run: Run, invoke: Execute = execute): Promise
 function buildDecisionFromCoordinatorState(
   dir: string,
   expectedRound: number,
-  defaultAgent?: AgentId
+  defaultSlot?: ReviewerSlotId
 ): {
   decision: CoordinatorDecisionRecord | null
   stateFixSummaryPath: string | null
@@ -139,7 +141,7 @@ function buildDecisionFromCoordinatorState(
   let changedFiles: string[] | undefined
   const fixSummaryCandidate =
     stateFixSummaryPath ??
-    (defaultAgent ? path.join(dir, `fix-summary-${defaultAgent}.md`) : null)
+    (defaultSlot ? path.join(dir, `fix-summary-${defaultSlot}.md`) : null)
   if (fixSummaryCandidate) {
     const st = fs.lstatSync(fixSummaryCandidate, { throwIfNoEntry: false })
     if (st?.isFile() && st.size > 0) {
@@ -149,12 +151,14 @@ function buildDecisionFromCoordinatorState(
       changedFiles = parsedFix.changedFiles
     }
   }
+  const defaultAgent = defaultSlot ? baseAgentOf(defaultSlot) : undefined
   return {
     decision: {
       decision: rawDecision,
       ...(coordState.reason ? { reason: coordState.reason } : {}),
       round: coordState.round,
       ...(defaultAgent ? { agent: defaultAgent } : {}),
+      ...(defaultSlot && isExtraSlotId(defaultSlot) ? { slotId: defaultSlot } : {}),
       ...(filesChanged !== undefined ? { filesChanged } : {}),
       ...(testsPassed !== undefined ? { testsPassed } : {}),
       ...(changedFiles !== undefined ? { changedFiles } : {}),
@@ -207,7 +211,7 @@ export function refreshDispatchEvidenceFromDisk(
   let discoveredOrchRunId = current.coordinator?.orchestrationRunId
   const coordState = readCoordinatorState(dir)
   const stateDispatchMap = new Map(
-    (coordState?.dispatches ?? []).map(entry => [entry.agent, entry] as const)
+    (coordState?.dispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
   )
 
   if (coordState && stateDispatchMap.size > 0) {
@@ -217,7 +221,7 @@ export function refreshDispatchEvidenceFromDisk(
       }
     }
     for (const item of current.launched) {
-      const entry = stateDispatchMap.get(item.agent)
+      const entry = stateDispatchMap.get(slotKeyOf(item))
       if (!entry) continue
       if (entry.orchestrationRunId && current.coordinator && !current.coordinator.orchestrationRunId) {
         current.coordinator.orchestrationRunId = entry.orchestrationRunId
@@ -255,8 +259,9 @@ export function refreshDispatchEvidenceFromDisk(
   }
 
   for (const item of current.launched) {
-    const stateEntry = stateDispatchMap.get(item.agent)
-    const outFile = path.join(dir, `dispatch-${item.agent}.out`)
+    const sKey = slotKeyOf(item)
+    const stateEntry = stateDispatchMap.get(sKey)
+    const outFile = path.join(dir, `dispatch-${sKey}.out`)
     const info = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (!info?.isFile() || info.size === 0) continue
     const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
@@ -294,7 +299,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   let changed = false
   const coordState = readCoordinatorState(dir)
   const stateDispatchMap = new Map(
-    (coordState?.dispatches ?? []).map(entry => [entry.agent, entry] as const)
+    (coordState?.dispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
   )
   const isCoordinatedStrategy =
     current.coordinator?.strategy === 'focused-chat' ||
@@ -304,7 +309,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   // 1. Consume structured coordinator-state.json dispatch records FIRST.
   if (coordState && stateDispatchMap.size > 0) {
     for (const item of current.launched) {
-      const entry = stateDispatchMap.get(item.agent)
+      const entry = stateDispatchMap.get(slotKeyOf(item))
       if (!entry) continue
       if (entry.orchestrationRunId && current.coordinator && !current.coordinator.orchestrationRunId) {
         current.coordinator.orchestrationRunId = entry.orchestrationRunId
@@ -346,7 +351,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
     }
   }
 
-  // 2. Fallback / supplement from orchestration-run.json and dispatch-<agent>.out.
+  // 2. Fallback / supplement from orchestration-run.json and dispatch-<slotId>.out.
   if (current.coordinator && !current.coordinator.orchestrationRunId) {
     const fileRunId = readOrchestrationRunIdFromFile(dir)
     if (fileRunId) {
@@ -356,8 +361,9 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   }
 
   for (const item of current.launched) {
-    const stateEntry = stateDispatchMap.get(item.agent)
-    const outFile = path.join(dir, `dispatch-${item.agent}.out`)
+    const sKey = slotKeyOf(item)
+    const stateEntry = stateDispatchMap.get(sKey)
+    const outFile = path.join(dir, `dispatch-${sKey}.out`)
     const info = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (!info?.isFile() || info.size === 0) continue
     const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
@@ -412,37 +418,39 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
     const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
     if (allReportsReady) {
       const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
-      const fixNeededAgents = current.launched.filter(item => itemNeedsSelfFix(item, current)).map(item => item.agent)
-      const candidateFixAgents: AgentId[] = []
-      if (fixerRole === 'reviewer' && fixPlan.agent) {
-        candidateFixAgents.push(fixPlan.agent)
+      const fixNeededSlots = current.launched.filter(item => itemNeedsSelfFix(item, current)).map(item => slotKeyOf(item))
+      const candidateFixSlots: ReviewerSlotId[] = []
+      const planFixerSlot = fixPlan.slotId || fixPlan.agent
+      if (fixerRole === 'reviewer' && planFixerSlot) {
+        candidateFixSlots.push(planFixerSlot)
       } else if (current.coordinator?.agent) {
-        candidateFixAgents.push(current.coordinator.agent)
+        candidateFixSlots.push(current.coordinator.agent)
       }
       for (const item of current.launched) {
-        if (!candidateFixAgents.includes(item.agent)) candidateFixAgents.push(item.agent)
+        const sKey = slotKeyOf(item)
+        if (!candidateFixSlots.includes(sKey)) candidateFixSlots.push(sKey)
       }
-      const detectedFixFiles: Array<{ agent: AgentId; path: string; mtimeMs: number }> = []
-      for (const agent of candidateFixAgents) {
-        const fpath = path.join(dir, `fix-summary-${agent}.md`)
+      const detectedFixFiles: Array<{ slot: ReviewerSlotId; agent: AgentId; path: string; mtimeMs: number }> = []
+      for (const slot of candidateFixSlots) {
+        const fpath = path.join(dir, `fix-summary-${slot}.md`)
         const st = fs.lstatSync(fpath, { throwIfNoEntry: false })
         if (st?.isFile() && st.size > 0) {
-          detectedFixFiles.push({ agent, path: fpath, mtimeMs: Math.floor(st.mtimeMs) })
+          detectedFixFiles.push({ slot, agent: baseAgentOf(slot), path: fpath, mtimeMs: Math.floor(st.mtimeMs) })
         }
       }
 
       // Consume coordinator-state.json decision & fixSummaryPath FIRST, then fall back to coordinator-decision.json.
-      const defaultDecisionAgent: AgentId =
+      const defaultDecisionSlot: ReviewerSlotId =
         fixerRole === 'reviewer'
-          ? (fixPlan.agent || originReviewers[0])
-          : (current.coordinator?.agent || fixPlan.agent || originReviewers[0])
-      const stateInfo = buildDecisionFromCoordinatorState(dir, current.round, defaultDecisionAgent)
+          ? (planFixerSlot || originReviewers[0])
+          : (current.coordinator?.agent || planFixerSlot || originReviewers[0])
+      const stateInfo = buildDecisionFromCoordinatorState(dir, current.round, defaultDecisionSlot)
       if (stateInfo.stateFixSummaryPath) {
         const already = detectedFixFiles.some(df => path.resolve(df.path) === path.resolve(stateInfo.stateFixSummaryPath!))
         if (!already) {
           const st = fs.lstatSync(stateInfo.stateFixSummaryPath, { throwIfNoEntry: false })
           if (st?.isFile() && st.size > 0) {
-            detectedFixFiles.push({ agent: defaultDecisionAgent, path: stateInfo.stateFixSummaryPath, mtimeMs: Math.floor(st.mtimeMs) })
+            detectedFixFiles.push({ slot: defaultDecisionSlot, agent: baseAgentOf(defaultDecisionSlot), path: stateInfo.stateFixSummaryPath, mtimeMs: Math.floor(st.mtimeMs) })
           }
         }
       }
@@ -485,34 +493,38 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         !current.fixHandoff &&
         !current.convergenceHalted &&
         current.round < current.maxRounds &&
-        fixNeededAgents.length > 0
+        fixNeededSlots.length > 0
 
       if (!current.fixHandoff && (shouldPreInitFix || detectedFixFiles.length > 0 || Boolean(decision))) {
-        const authorAgent: AgentId =
+        const decisionSlot = decision?.slotId || decision?.agent
+        const authorSlot: ReviewerSlotId =
           fixerRole === 'reviewer'
-            ? (fixPlan.agent || decision?.agent || originReviewers[0])
-            : (decision?.agent || current.coordinator?.agent || fixPlan.agent || originReviewers[0])
-        const queueAgents = Array.from(new Set([authorAgent, ...detectedFixFiles.map(x => x.agent)]))
+            ? (planFixerSlot || decisionSlot || originReviewers[0])
+            : (decisionSlot || current.coordinator?.agent || planFixerSlot || originReviewers[0])
+        const queueSlots = Array.from(new Set<ReviewerSlotId>([authorSlot, ...detectedFixFiles.map(x => x.slot)]))
         // L3: Compute reReviewers through the single authoritative resolveReReviewersForFixPlan helper.
-        const reReviewers = resolveReReviewersForFixPlan(current, queueAgents)
+        const reReviewers = resolveReReviewersForFixPlan(current, queueSlots)
         const maxReportTs = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
         const startTs = detectedFixFiles[0]?.mtimeMs ?? decision?.mtimeMs ?? (maxReportTs || Date.now())
+        const firstSlot = queueSlots[0]
         current.fixHandoff = {
           mode: originReviewers.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
           ...(fixerRole === 'origin' ? { owner: 'originalSession' as const } : {}),
           fixerRole,
-          fixer: queueAgents[0],
-          queue: queueAgents.map((agent, idx) => ({
-            agent,
+          fixer: baseAgentOf(firstSlot),
+          ...(isExtraSlotId(firstSlot) ? { fixerSlotId: firstSlot } : {}),
+          queue: queueSlots.map((slot, idx) => ({
+            agent: baseAgentOf(slot),
+            ...(isExtraSlotId(slot) ? { slotId: slot } : {}),
             role: fixerRole,
             phase: idx === 0 ? 'fixing' : 'queued',
-            reportPath: path.join(dir, `fix-summary-${agent}.md`),
+            reportPath: path.join(dir, `fix-summary-${slot}.md`),
             ...(idx === 0 ? { startedAt: startTs } : {})
           })),
           reReviewers,
           phase: 'fixing',
           startedAt: startTs,
-          reportPath: path.join(dir, `fix-summary-${queueAgents[0]}.md`)
+          reportPath: path.join(dir, `fix-summary-${firstSlot}.md`)
         }
         changed = true
       }
@@ -548,9 +560,15 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         }
 
         for (const df of detectedFixFiles) {
-          let step = queue.find(s => s.agent === df.agent)
+          let step = queue.find(s => slotKeyOf(s) === df.slot)
           if (!step) {
-            step = { agent: df.agent, role: fixerRole, phase: 'queued', reportPath: df.path }
+            step = {
+              agent: df.agent,
+              ...(isExtraSlotId(df.slot) ? { slotId: df.slot } : {}),
+              role: fixerRole,
+              phase: 'queued',
+              reportPath: df.path
+            }
             queue.push(step)
             changed = true
           }
@@ -640,14 +658,20 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           current.fixHandoff.phase === 'fixApplied' ||
           handoffWatchdogHalted
         if (decision && canApplyDecision) {
-          const targetAgent = decision.agent || current.fixHandoff.fixer
+          const targetSlot = decision.slotId || decision.agent || current.fixHandoff.fixerSlotId || current.fixHandoff.fixer
           let step =
-            queue.find(s => s.agent === targetAgent) ||
+            queue.find(s => slotKeyOf(s) === targetSlot) ||
             queue.find(s => s.phase === 'fixing') ||
             (handoffWatchdogHalted ? queue.find(s => s.phase === 'halted' && (s.haltSource === 'watchdog' || handoffWatchdogHalted)) : undefined) ||
             queue[0]
           if (!step) {
-            step = { agent: targetAgent, role: fixerRole, phase: 'fixing', reportPath: path.join(dir, `fix-summary-${targetAgent}.md`) }
+            step = {
+              agent: baseAgentOf(targetSlot),
+              ...(isExtraSlotId(targetSlot) ? { slotId: targetSlot } : {}),
+              role: fixerRole,
+              phase: 'fixing',
+              reportPath: path.join(dir, `fix-summary-${targetSlot}.md`)
+            }
             queue.push(step)
             changed = true
           }
@@ -803,9 +827,9 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           delete current.fixHandoff.idleCheckedAt
           changed = true
         } else if (!anyFailed && !anyHalted && !allSkipped && !anyQueuedOrFixing && queue.length > 0) {
-          const fixedAgents = queue.filter(s => s.phase === 'fixed').map(s => s.agent)
+          const fixedSlots = queue.filter(s => s.phase === 'fixed').map(s => slotKeyOf(s))
           // L3: Use the single authoritative resolveReReviewersForFixPlan calculation.
-          const reReviewers = fixedAgents.length > 0 ? resolveReReviewersForFixPlan(current, fixedAgents) : []
+          const reReviewers = fixedSlots.length > 0 ? resolveReReviewersForFixPlan(current, fixedSlots) : []
           if (JSON.stringify(current.fixHandoff.reReviewers || []) !== JSON.stringify(reReviewers)) {
             current.fixHandoff.reReviewers = reReviewers
             changed = true
@@ -915,7 +939,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         changed = true
       }
       if (stopped && item.status === 'unknown') {
-        const receipt = path.join(dir, 'receipt-' + item.agent + '.json')
+        const receipt = path.join(dir, 'receipt-' + slotKeyOf(item) + '.json')
         if (fs.lstatSync(receipt, { throwIfNoEntry: false })?.isFile()) {
           const evidence = readJson(receipt) as { stdout?: string; stderr?: string }
           Object.assign(item, parseLaunchReceipt(evidence.stdout || evidence.stderr || ''))
@@ -989,11 +1013,13 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       current.launched[0].stage === 'reportReady'
     ) {
       const singleItem = current.launched[0]
+      const singleSlot = slotKeyOf(singleItem)
       const reportTs = singleItem.reportMtimeMs ?? singleItem.completedAt ?? 0
       if (!current.directFixPatchCheckedAt || reportTs > current.directFixPatchCheckedAt) {
-        const fixMeta = extractDirectFixDeclaredFiles(singleItem.reportPath, dir, singleItem.agent)
+        const fixMeta = extractDirectFixDeclaredFiles(singleItem.reportPath, dir, singleSlot)
         const tempStep: CrFixStep = {
           agent: singleItem.agent,
+          ...(isExtraSlotId(singleSlot) ? { slotId: singleSlot } : {}),
           role: 'reviewer',
           phase: 'fixed',
           reportPath: fixMeta.fixReportPath,
@@ -1010,6 +1036,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
             mode: 'singleDirectFix',
             fixerRole: 'reviewer',
             fixer: singleItem.agent,
+            ...(isExtraSlotId(singleSlot) ? { fixerSlotId: singleSlot } : {}),
             queue: [tempStep],
             reReviewers: [],
             phase: 'completed',
@@ -1073,16 +1100,16 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         }
       } else {
         const checkpointOnly = stopInfo.coordinatorDelivery === 'checkpointOnly'
-        const abortedSet = new Set<AgentId>(stopInfo.abortedAgents ?? [])
+        const abortedSet = new Set<ReviewerSlotId>(stopInfo.abortedAgents ?? [])
         const coordState = readCoordinatorState(dir)
         const coordHalted = Boolean(
           coordState &&
           (coordState.phase === 'halted' || coordState.phase === 'stopped' || coordState.decision === 'halted')
         )
-        const activeCoordDispatchAgents = new Set<AgentId>(
+        const activeCoordDispatchSlots = new Set<ReviewerSlotId>(
           (coordState?.dispatches ?? [])
             .filter(d => d.status === 'dispatched')
-            .map(d => d.agent)
+            .map(d => slotKeyOf(d))
         )
         const strategy = current.coordinator?.strategy
         const isCoordinatedStrategy =
@@ -1108,6 +1135,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
           if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') {
             continue
           }
+          const sKey = slotKeyOf(item)
           // M2: Bounded convergence timeout after user stop guarantees no run stays permanently stuck in "Stopping…".
           if (stopConvergeTimedOut) {
             item.status = 'cancelled'
@@ -1116,7 +1144,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
             continue
           }
           if (!checkpointOnly) {
-            const hitAborted = abortedSet.has(item.agent)
+            const hitAborted = abortedSet.has(sKey)
             const undispatchedCoordinated =
               !item.dispatchId &&
               isCoordinatedStrategy &&
@@ -1128,7 +1156,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
             const haltedByCoordinatorState =
               coordHalted &&
               Boolean(current.stopRequestedAt) &&
-              !activeCoordDispatchAgents.has(item.agent)
+              !activeCoordDispatchSlots.has(sKey)
             if (hitAborted || undispatchedCoordinated || undispatchedDirect || haltedByCoordinatorState) {
               item.status = 'cancelled'
               item.completedAt = item.completedAt ?? stopInfo.requestedAt
@@ -1138,12 +1166,12 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
             // When coordinator stop delivery failed (checkpointOnly), never prematurely fabricate 'cancelled'
             // for already-accepted running items unless they were explicitly stopped via worker-stop or the
             // coordinator itself confirmed halted/stopped in coordinator-state.json (or stop convergence timeout elapsed).
-            const hitAborted = abortedSet.has(item.agent)
+            const hitAborted = abortedSet.has(sKey)
             const queuedOnly = !item.dispatchId && item.status === 'pending'
             const haltedByCoordinatorState =
               coordHalted &&
               Boolean(current.stopRequestedAt) &&
-              !activeCoordDispatchAgents.has(item.agent)
+              !activeCoordDispatchSlots.has(sKey)
             if (hitAborted || queuedOnly || haltedByCoordinatorState) {
               item.status = 'cancelled'
               item.completedAt = item.completedAt ?? stopInfo.requestedAt
@@ -1281,17 +1309,18 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
   if (!allReady) return false
 
-  const candidateAgents: AgentId[] = []
-  if (run.coordinator?.agent) candidateAgents.push(run.coordinator.agent)
+  const candidateSlots: ReviewerSlotId[] = []
+  if (run.coordinator?.agent) candidateSlots.push(run.coordinator.agent)
   for (const item of run.launched) {
-    if (!candidateAgents.includes(item.agent)) candidateAgents.push(item.agent)
+    const sKey = slotKeyOf(item)
+    if (!candidateSlots.includes(sKey)) candidateSlots.push(sKey)
   }
-  const detectedFixFiles: Array<{ agent: AgentId; path: string; mtimeMs: number }> = []
-  for (const agent of candidateAgents) {
-    const fpath = path.join(dir, `fix-summary-${agent}.md`)
+  const detectedFixFiles: Array<{ slot: ReviewerSlotId; agent: AgentId; path: string; mtimeMs: number }> = []
+  for (const slot of candidateSlots) {
+    const fpath = path.join(dir, `fix-summary-${slot}.md`)
     const st = fs.lstatSync(fpath, { throwIfNoEntry: false })
     if (st?.isFile() && st.size > 0) {
-      detectedFixFiles.push({ agent, path: fpath, mtimeMs: Math.floor(st.mtimeMs) })
+      detectedFixFiles.push({ slot, agent: baseAgentOf(slot), path: fpath, mtimeMs: Math.floor(st.mtimeMs) })
     }
   }
 
@@ -1302,8 +1331,8 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
     if (!already) {
       const st = fs.lstatSync(stateInfo.stateFixSummaryPath, { throwIfNoEntry: false })
       if (st?.isFile() && st.size > 0) {
-        const fallbackAgent = run.coordinator?.agent || originReviewers[0]
-        detectedFixFiles.push({ agent: fallbackAgent, path: stateInfo.stateFixSummaryPath, mtimeMs: Math.floor(st.mtimeMs) })
+        const fallbackSlot = run.coordinator?.agent || originReviewers[0]
+        detectedFixFiles.push({ slot: fallbackSlot, agent: baseAgentOf(fallbackSlot), path: stateInfo.stateFixSummaryPath, mtimeMs: Math.floor(st.mtimeMs) })
       }
     }
   }
@@ -1336,38 +1365,49 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
 
   const extPlan = resolveEffectiveFixPlan(run)
   const extFixerRole: FixerRole = extPlan.executor === 'reviewer' ? 'reviewer' : 'origin'
-  const authorAgent: AgentId =
+  const decisionSlot = decision?.slotId || decision?.agent
+  const extPlanSlot = extPlan.slotId || extPlan.agent
+  const authorSlot: ReviewerSlotId =
     extFixerRole === 'reviewer'
-      ? (extPlan.agent || decision?.agent || detectedFixFiles[0]?.agent || originReviewers[0])
-      : (decision?.agent || run.coordinator?.agent || detectedFixFiles[0]?.agent || originReviewers[0])
+      ? (extPlanSlot || decisionSlot || detectedFixFiles[0]?.slot || originReviewers[0])
+      : (decisionSlot || run.coordinator?.agent || detectedFixFiles[0]?.slot || originReviewers[0])
   if (!run.fixHandoff) {
-    const queueAgents = Array.from(new Set([authorAgent, ...detectedFixFiles.map(x => x.agent)]))
+    const queueSlots = Array.from(new Set<ReviewerSlotId>([authorSlot, ...detectedFixFiles.map(x => x.slot)]))
     const startTs = detectedFixFiles[0]?.mtimeMs ?? decision?.mtimeMs ?? Date.now()
+    const firstSlot = queueSlots[0]
     run.fixHandoff = {
       mode: originReviewers.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
       ...(extFixerRole === 'origin' ? { owner: 'originalSession' as const } : {}),
       fixerRole: extFixerRole,
-      fixer: queueAgents[0],
-      queue: queueAgents.map((agent, idx) => ({
-        agent,
+      fixer: baseAgentOf(firstSlot),
+      ...(isExtraSlotId(firstSlot) ? { fixerSlotId: firstSlot } : {}),
+      queue: queueSlots.map((slot, idx) => ({
+        agent: baseAgentOf(slot),
+        ...(isExtraSlotId(slot) ? { slotId: slot } : {}),
         role: extFixerRole,
         phase: idx === 0 ? 'fixing' : 'queued',
-        reportPath: path.join(dir, `fix-summary-${agent}.md`),
+        reportPath: path.join(dir, `fix-summary-${slot}.md`),
         ...(idx === 0 ? { startedAt: startTs } : {})
       })),
-      reReviewers: resolveReReviewersForFixPlan(run, queueAgents),
+      reReviewers: resolveReReviewersForFixPlan(run, queueSlots),
       phase: 'fixing',
       startedAt: startTs,
-      reportPath: path.join(dir, `fix-summary-${queueAgents[0]}.md`)
+      reportPath: path.join(dir, `fix-summary-${firstSlot}.md`)
     }
     changed = true
   }
 
   const queue = run.fixHandoff.queue ?? (run.fixHandoff.queue = [])
   for (const df of detectedFixFiles) {
-    let step = queue.find(s => s.agent === df.agent)
+    let step = queue.find(s => slotKeyOf(s) === df.slot)
     if (!step) {
-      step = { agent: df.agent, role: extFixerRole, phase: 'queued', reportPath: df.path }
+      step = {
+        agent: df.agent,
+        ...(isExtraSlotId(df.slot) ? { slotId: df.slot } : {}),
+        role: extFixerRole,
+        phase: 'queued',
+        reportPath: df.path
+      }
       queue.push(step)
       changed = true
     }
@@ -1447,7 +1487,7 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
   }
 
   if (decision && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied' || run.fixHandoff.phase === 'completed')) {
-    const step = queue.find(s => s.agent === authorAgent) || queue[0]
+    const step = queue.find(s => slotKeyOf(s) === authorSlot) || queue[0]
     if (decision.decision === 'skipped' || decision.decision === 'halted' || decision.decision === 'blocked') {
       const nextPhase = decision.decision === 'blocked' ? 'failed' : decision.decision
       if (step && step.phase !== nextPhase) {
@@ -1518,7 +1558,7 @@ export function reconcileExternalRunState(run: Run): Run {
   const sidecar = readExternalRunSidecar(dir)
   const coordState = readCoordinatorState(dir)
   const stateDispatchMap = new Map(
-    (coordState?.dispatches ?? []).map(entry => [entry.agent, entry] as const)
+    (coordState?.dispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
   )
   const stopInfo = readStopRequested(dir)
   const extUserStopTs =
@@ -1529,7 +1569,8 @@ export function reconcileExternalRunState(run: Run): Run {
         : undefined
 
   for (const item of cloned.launched) {
-    const stateDispatch = stateDispatchMap.get(item.agent)
+    const sKey = slotKeyOf(item)
+    const stateDispatch = stateDispatchMap.get(sKey)
     if (stateDispatch) {
       if (stateDispatch.dispatchId) item.dispatchId = stateDispatch.dispatchId
       if (stateDispatch.taskId) item.taskId = stateDispatch.taskId
@@ -1547,7 +1588,7 @@ export function reconcileExternalRunState(run: Run): Run {
       }
     }
 
-    const outFile = path.join(dir, `dispatch-${item.agent}.out`)
+    const outFile = path.join(dir, `dispatch-${sKey}.out`)
     const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (outStat?.isFile() && outStat.size > 0) {
       const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
@@ -1565,7 +1606,7 @@ export function reconcileExternalRunState(run: Run): Run {
         }
       }
     }
-    const closure = sidecar?.itemClosures?.[item.agent]
+    const closure = sidecar?.itemClosures?.[sKey] ?? (!isExtraSlotId(sKey) ? sidecar?.itemClosures?.[item.agent] : undefined)
     if (closure) {
       if (closure.sessionClosedAt !== undefined) item.sessionClosedAt = closure.sessionClosedAt
       if (closure.sessionCloseStatus) item.sessionCloseStatus = closure.sessionCloseStatus
@@ -1630,21 +1671,22 @@ export function reconcileExternalRunState(run: Run): Run {
     if (stopInfo.coordinatorDelivery) cloned.stopCoordinatorDelivery = stopInfo.coordinatorDelivery
     if (stopInfo.coordinatorError) cloned.stopCoordinatorError = stopInfo.coordinatorError
     if (stopInfo.reason !== 'convergence_halted') {
-      const abortedSet = new Set<AgentId>(stopInfo.abortedAgents ?? [])
+      const abortedSet = new Set<ReviewerSlotId>(stopInfo.abortedAgents ?? [])
       const coordHalted = Boolean(
         coordState &&
         (coordState.phase === 'halted' || coordState.phase === 'stopped' || coordState.decision === 'halted')
       )
-      const activeCoordDispatchAgents = new Set<AgentId>(
+      const activeCoordDispatchSlots = new Set<ReviewerSlotId>(
         (coordState?.dispatches ?? [])
           .filter(d => d.status === 'dispatched')
-          .map(d => d.agent)
+          .map(d => slotKeyOf(d))
       )
       const stopDeadlineTs = stopInfo.requestedAt + resolveStopConvergenceTimeoutMs()
       const stopConvergeTimedOut = nowMs >= stopDeadlineTs
       for (const item of cloned.launched) {
         if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
-        const abortedOrHalted = abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))
+        const sKey = slotKeyOf(item)
+        const abortedOrHalted = abortedSet.has(sKey) || (coordHalted && !activeCoordDispatchSlots.has(sKey))
         if (abortedOrHalted || stopConvergeTimedOut) {
           item.status = 'cancelled'
           item.completedAt = item.completedAt ?? (abortedOrHalted ? stopInfo.requestedAt : stopDeadlineTs)
@@ -1792,11 +1834,12 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
     }
   }
 
-  const observedReviewerStates = new Map<AgentId, { state: LiveAgentState; updatedAt?: number; checkedAt: number; waitingOnHuman?: boolean; released?: boolean }>()
+  const observedReviewerStates = new Map<ReviewerSlotId, { state: LiveAgentState; updatedAt?: number; checkedAt: number; waitingOnHuman?: boolean; released?: boolean }>()
 
   await Promise.all([
     ...enriched.launched.map(async (item) => {
       if (item.status !== 'accepted' || item.stage === 'reportReady') return
+      const sKey = slotKeyOf(item)
       if (typeof item.dispatchId === 'string' && item.dispatchId.trim()) {
         const wres = await probeOrchestrationWorker(item.dispatchId)
         if (wres) {
@@ -1807,7 +1850,7 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
             }
             item.liveState = wres.state
             item.liveCheckedAt = probeTs
-            observedReviewerStates.set(item.agent, {
+            observedReviewerStates.set(sKey, {
               state: wres.state,
               updatedAt: item.liveUpdatedAt,
               checkedAt: probeTs,
@@ -1838,7 +1881,7 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
                   ? termMatch.updatedAt
                   : undefined
               if (updatedAt !== undefined) item.liveUpdatedAt = updatedAt
-              observedReviewerStates.set(item.agent, { state, ...(updatedAt !== undefined ? { updatedAt } : {}), checkedAt: probeTs })
+              observedReviewerStates.set(sKey, { state, ...(updatedAt !== undefined ? { updatedAt } : {}), checkedAt: probeTs })
             }
           }
         }
@@ -1850,7 +1893,7 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
         item.liveState = res.state
         item.liveCheckedAt = probeTs
         if (res.updatedAt !== undefined) item.liveUpdatedAt = res.updatedAt
-        observedReviewerStates.set(item.agent, {
+        observedReviewerStates.set(sKey, {
           state: res.state,
           ...(res.updatedAt !== undefined ? { updatedAt: res.updatedAt } : {}),
           checkedAt: probeTs
@@ -2007,8 +2050,8 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
     const liveWorkingWindowMs = resolveLiveWorkingWindowMs()
     const persistIntervalMs = Math.min(60_000, Math.max(100, Math.floor(liveWorkingWindowMs / 3)))
     let shouldPersistReviewers = false
-    for (const [agent, obs] of observedReviewerStates.entries()) {
-      const prev = run.launched.find(x => x.agent === agent)
+    for (const [slotKey, obs] of observedReviewerStates.entries()) {
+      const prev = run.launched.find(x => slotKeyOf(x) === slotKey)
       if (!prev) continue
       if (
         prev.liveState !== obs.state ||
@@ -2023,8 +2066,8 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
       try {
         const updated = mutateRunMeta(enriched.reportDir, (disk) => {
           let mutated = false
-          for (const [agent, obs] of observedReviewerStates.entries()) {
-            const diskItem = disk.launched.find(x => x.agent === agent)
+          for (const [slotKey, obs] of observedReviewerStates.entries()) {
+            const diskItem = disk.launched.find(x => slotKeyOf(x) === slotKey)
             if (!diskItem || diskItem.status !== 'accepted' || diskItem.stage === 'reportReady') continue
             if (
               diskItem.liveState !== obs.state ||

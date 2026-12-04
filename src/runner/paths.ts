@@ -4,10 +4,10 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
-import { DEFAULT_AGENT_ORDER } from '../config'
+import { isValidReviewerSlotId, slotKeyOf } from '../config'
 import type {
-  AgentId,
   CrConvergenceHalt,
+  ReviewerSlotId,
   StopCoordinatorDelivery,
   SupportedUiLocale
 } from '../protocol'
@@ -541,10 +541,10 @@ export function readStopRequested(dir: string): StopRequestedRecord | null {
     }
     if (typeof raw?.requestedAt !== 'number' || !Number.isFinite(raw.requestedAt)) return null
     const notifiedAgents = Array.isArray(raw.notifiedAgents)
-      ? raw.notifiedAgents.filter((a): a is AgentId => typeof a === 'string' && DEFAULT_AGENT_ORDER.includes(a as AgentId))
+      ? raw.notifiedAgents.filter((a): a is ReviewerSlotId => isValidReviewerSlotId(a))
       : []
     const abortedAgents = Array.isArray(raw.abortedAgents)
-      ? raw.abortedAgents.filter((a): a is AgentId => typeof a === 'string' && DEFAULT_AGENT_ORDER.includes(a as AgentId))
+      ? raw.abortedAgents.filter((a): a is ReviewerSlotId => isValidReviewerSlotId(a))
       : undefined
     const reason = raw.reason === 'convergence_halted' || raw.reason === 'user' ? raw.reason : undefined
     const coordinatorDelivery =
@@ -573,8 +573,8 @@ export function readStopRequested(dir: string): StopRequestedRecord | null {
 export function writeStopRequested(
   dir: string,
   requestedAt: number,
-  notifiedAgents: AgentId[],
-  abortedAgents: AgentId[],
+  notifiedAgents: ReviewerSlotId[],
+  abortedAgents: ReviewerSlotId[],
   extra?: {
     reason?: 'user' | 'convergence_halted'
     convergenceHalted?: CrConvergenceHalt
@@ -622,7 +622,7 @@ export function writeExternalRunSidecar(run: Run): void {
       item.nativeSessionCleanedAt !== undefined ||
       item.nativeSessionCleanAttempts !== undefined
     ) {
-      itemClosures[item.agent] = {
+      itemClosures[slotKeyOf(item)] = {
         ...(item.sessionClosedAt !== undefined ? { sessionClosedAt: item.sessionClosedAt } : {}),
         ...(item.sessionCloseStatus ? { sessionCloseStatus: item.sessionCloseStatus } : {}),
         ...(item.sessionCloseError ? { sessionCloseError: item.sessionCloseError } : {}),
@@ -705,10 +705,10 @@ export function inspectRunDirSortTimestamp(dir: string, runId: string): { sortTs
       }
       continue
     }
-    const specMatch = name.match(/^spec-([a-z0-9-]+)\.md$/)
-    const repMatch = name.match(/^([a-z0-9-]+)-review\.md$/)
-    const agent = specMatch?.[1] || repMatch?.[1]
-    if (agent && DEFAULT_AGENT_ORDER.includes(agent as AgentId)) {
+    const specMatch = name.match(/^spec-([a-z0-9_-]+)\.md$/)
+    const repMatch = name.match(/^([a-z0-9_-]+)-review\.md$/)
+    const slot = specMatch?.[1] || repMatch?.[1]
+    if (slot && isValidReviewerSlotId(slot)) {
       hasReviewFile = true
       const st = fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })
       if (st?.isFile()) maxMtime = Math.max(maxMtime, Math.floor(st.mtimeMs))

@@ -1,13 +1,13 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { DEFAULT_AGENT_ORDER } from '../config'
+import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
 import { deduplicateFindings, extractStructuredFindings } from '../findings'
 import type {
-  AgentId,
   CrStructuredFinding,
   FixDecisionStatus,
   LaunchSettings,
   ReportFindingsSummary,
+  ReviewerSlotId,
   ReviewVerdict
 } from '../protocol'
 import {
@@ -91,7 +91,11 @@ export function readCoordinatorDecision(dir: string, expectedRound?: number): Co
     const round = typeof obj.round === 'number' && Number.isSafeInteger(obj.round) && obj.round >= 1 ? obj.round : undefined
     if (expectedRound !== undefined && round !== undefined && round !== expectedRound) return null
     const reason = typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim().slice(0, 400) : undefined
-    const agent = typeof obj.agent === 'string' && DEFAULT_AGENT_ORDER.includes(obj.agent as AgentId) ? (obj.agent as AgentId) : undefined
+    const rawSlot = typeof obj.slotId === 'string' && isValidReviewerSlotId(obj.slotId) ? obj.slotId : undefined
+    const rawAgent = typeof obj.agent === 'string' && isValidReviewerSlotId(obj.agent) ? obj.agent : undefined
+    const resolvedSlot = rawSlot ?? rawAgent
+    const agent = resolvedSlot ? baseAgentOf(resolvedSlot) : undefined
+    const slotId = resolvedSlot && (rawSlot || isExtraSlotId(resolvedSlot)) ? resolvedSlot : undefined
     const filesChanged = typeof obj.filesChanged === 'number' && Number.isSafeInteger(obj.filesChanged) && obj.filesChanged >= 0
       ? obj.filesChanged
       : undefined
@@ -108,6 +112,7 @@ export function readCoordinatorDecision(dir: string, expectedRound?: number): Co
       ...(reason ? { reason } : {}),
       ...(round !== undefined ? { round } : {}),
       ...(agent ? { agent } : {}),
+      ...(slotId ? { slotId } : {}),
       ...(filesChanged !== undefined ? { filesChanged } : {}),
       ...(testsPassed !== undefined ? { testsPassed } : {}),
       ...(changedFiles !== undefined ? { changedFiles } : {}),
@@ -119,13 +124,13 @@ export function readCoordinatorDecision(dir: string, expectedRound?: number): Co
   }
 }
 
-export function extractDirectFixDeclaredFiles(reportPath: string, dir: string, agent: AgentId): {
+export function extractDirectFixDeclaredFiles(reportPath: string, dir: string, agentOrSlot: ReviewerSlotId): {
   changedFiles?: string[]
   filesChanged?: number
   testsPassed?: boolean
   fixReportPath: string
 } {
-  const dedicatedFixPath = path.join(dir, `fix-summary-${agent}.md`)
+  const dedicatedFixPath = path.join(dir, `fix-summary-${agentOrSlot}.md`)
   const dedicatedStat = fs.lstatSync(dedicatedFixPath, { throwIfNoEntry: false })
   if (dedicatedStat?.isFile() && dedicatedStat.size > 0) {
     const parsed = parseFixSummaryMarkdown(readTextPrefix(dedicatedFixPath, MAX_REPORT_PARSE_BYTES))
@@ -640,7 +645,7 @@ function specProseLines(markdown: string): string[] {
 
 export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   workspacePath?: string
-  expected?: AgentId[]
+  expected?: ReviewerSlotId[]
   round?: number
   maxRounds?: number
   focus?: string
@@ -649,7 +654,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
 } {
   const out: {
     workspacePath?: string
-    expected?: AgentId[]
+    expected?: ReviewerSlotId[]
     round?: number
     maxRounds?: number
     focus?: string
@@ -664,7 +669,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     const parsed = expMatch[1]
       .split(/[,，、\s]+/)
       .map(s => s.trim().toLowerCase())
-      .filter((s): s is AgentId => DEFAULT_AGENT_ORDER.includes(s as AgentId))
+      .filter((s): s is ReviewerSlotId => isValidReviewerSlotId(s))
     if (parsed.length > 0) out.expected = Array.from(new Set(parsed))
   }
 
@@ -674,7 +679,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   while ((pm = prevLineRe.exec(markdown)) !== null) {
     if (pm[1]?.trim()) prevRunSet.add(pm[1].trim())
   }
-  const artifactRefRe = /([0-9]{8}T[0-9]{6}(?:[0-9]{3})?Z-[a-zA-Z0-9._-]+)[/\\](?:fix-summary-[a-z0-9-]+\.md|fix-[a-z0-9-]+\.patch|[a-z0-9-]+-review\.md|review-summary\.md)/gi
+  const artifactRefRe = /([0-9]{8}T[0-9]{6}(?:[0-9]{3})?Z-[a-zA-Z0-9._-]+)[/\\](?:fix-summary-[a-z0-9_-]+\.md|fix-[a-z0-9_-]+\.patch|[a-z0-9_-]+-review\.md|review-summary\.md)/gi
   while ((pm = artifactRefRe.exec(markdown)) !== null) {
     if (pm[1]?.trim()) prevRunSet.add(pm[1].trim())
   }
@@ -682,7 +687,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     const bucketBase = path.basename(bucketDir)
     if (bucketBase) {
       const escapedBucket = bucketBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const bucketRefRe = new RegExp(`${escapedBucket}[/\\\\]([^/\\\\\\s\`'")]+)[/\\\\](?:fix-summary-[a-z0-9-]+\\.md|fix-[a-z0-9-]+\\.patch|[a-z0-9-]+-review\\.md|review-summary\\.md)`, 'gi')
+      const bucketRefRe = new RegExp(`${escapedBucket}[/\\\\]([^/\\\\\\s\`'")]+)[/\\\\](?:fix-summary-[a-z0-9_-]+\\.md|fix-[a-z0-9_-]+\\.patch|[a-z0-9_-]+-review\\.md|review-summary\\.md)`, 'gi')
       while ((pm = bucketRefRe.exec(markdown)) !== null) {
         if (pm[1]?.trim()) prevRunSet.add(pm[1].trim())
       }
@@ -992,7 +997,7 @@ export function recomputeRunDedupedFindings(run: Run): CrStructuredFinding[] {
     if (item.stage !== 'reportReady') continue
     const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
     if (!raw) continue
-    all.push(...extractStructuredFindings(raw, item.agent, run.workspacePath))
+    all.push(...extractStructuredFindings(raw, slotKeyOf(item), run.workspacePath))
   }
   const deduped = deduplicateFindings(all)
   run.dedupedFindings = deduped

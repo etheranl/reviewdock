@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { baseAgentOf, isExtraSlotId, slotKeyOf } from '../config'
 import { normalizeWorkspaceRelativePath } from '../findings'
-import type { AgentId, CrFixStep, FixerRole, SupportedUiLocale } from '../protocol'
+import type { CrFixStep, FixerRole, ReviewerSlotId, SupportedUiLocale } from '../protocol'
 import { resolveFixPatchFileName, summarize } from './gate'
 import {
   assertReportDirInsideRoot,
@@ -184,7 +185,8 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
     if (!beforeTree && startTree) beforeTree = startTree
     if (!beforeTree) return
 
-    const tmpIdx = path.join(dir, `.git-idx-inc-${step.agent}-${randomUUID()}`)
+    const stepKey = slotKeyOf(step)
+    const tmpIdx = path.join(dir, `.git-idx-inc-${stepKey}-${randomUUID()}`)
     const afterTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
     if (!afterTree) return
     // If the fixer already finished editing before the pre-fix re-snapshot ran, fall back to
@@ -213,7 +215,7 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
     if (effectiveRole && !step.role) {
       step.role = effectiveRole
     }
-    const patchPath = path.join(dir, resolveFixPatchFileName(effectiveRole, step.agent))
+    const patchPath = path.join(dir, resolveFixPatchFileName(effectiveRole, stepKey))
     atomicWriteFile(patchPath, diff)
     atomicWriteFile(cursorFile, afterTree + '\n')
     const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
@@ -300,16 +302,16 @@ export function validatePatchAgainstDeclaredFiles(
 
 export function findExistingFixPatchPath(
   targetDir: string,
-  agent: AgentId,
+  agentOrSlot: ReviewerSlotId,
   role?: FixerRole
 ): string | undefined {
   const candidates: string[] = []
   if (role === 'origin') {
-    candidates.push('fix-origin.patch', `fix-${agent}.patch`)
+    candidates.push('fix-origin.patch', `fix-${agentOrSlot}.patch`)
   } else if (role === 'reviewer') {
-    candidates.push(`fix-reviewer-${agent}.patch`, 'fix-reviewer.patch', `fix-${agent}.patch`)
+    candidates.push(`fix-reviewer-${agentOrSlot}.patch`, 'fix-reviewer.patch', `fix-${agentOrSlot}.patch`)
   } else {
-    candidates.push(`fix-${agent}.patch`, 'fix-origin.patch', `fix-reviewer-${agent}.patch`, 'fix-reviewer.patch')
+    candidates.push(`fix-${agentOrSlot}.patch`, 'fix-origin.patch', `fix-reviewer-${agentOrSlot}.patch`, 'fix-reviewer.patch')
   }
   for (const name of Array.from(new Set(candidates))) {
     const candidate = path.join(targetDir, name)
@@ -321,11 +323,14 @@ export function findExistingFixPatchPath(
 
 function resolvePatchTarget(options: {
   clientRequestId: string
-  agent: AgentId
+  agent: ReviewerSlotId
+  slotId?: ReviewerSlotId
   targetRunId?: string
   targetReportDir?: string
   fallbackRun?: Run | null
 }): ResolvedPatchTarget {
+  const targetSlot = options.slotId ?? options.agent
+  const targetBaseAgent = baseAgentOf(targetSlot)
   const activeRun =
     (!options.clientRequestId.startsWith('external-') ? getRunStatus(options.clientRequestId) : null) ??
     options.fallbackRun ??
@@ -345,12 +350,17 @@ function resolvePatchTarget(options: {
     fallbackRole?: FixerRole
   ): ResolvedPatchTarget['step'] => {
     if (step.patchPath) return step
-    const detected = findExistingFixPatchPath(targetDir, step.agent, step.role ?? fallbackRole)
+    const detected = findExistingFixPatchPath(targetDir, slotKeyOf(step), step.role ?? fallbackRole)
     return detected ? { ...step, patchPath: detected } : step
   }
 
+  const fallbackStep: ResolvedPatchTarget['step'] = {
+    agent: targetBaseAgent,
+    ...(isExtraSlotId(targetSlot) ? { slotId: targetSlot } : {})
+  }
+
   if (!isCrossRound) {
-    const step = activeRun.fixHandoff?.queue?.find(s => s.agent === options.agent)
+    const step = activeRun.fixHandoff?.queue?.find(s => slotKeyOf(s) === targetSlot)
     const fallbackRole: FixerRole | undefined =
       activeRun.fixHandoff?.fixerRole ??
       (activeRun.fixPlan?.executor === 'origin' || activeRun.fixPlan?.executor === 'reviewer' ? activeRun.fixPlan.executor : undefined)
@@ -360,14 +370,14 @@ function resolvePatchTarget(options: {
       targetDir: activeDir,
       targetRunId: activeRun.runId,
       isExternalTarget: isExt,
-      step: hydratePatchFallback(activeDir, step ?? { agent: options.agent }, fallbackRole)
+      step: hydratePatchFallback(activeDir, step ?? fallbackStep, fallbackRole)
     }
   }
 
   const matchedHistory = Array.isArray(activeRun.fixHistory)
     ? activeRun.fixHistory.find(
         h =>
-          h.agent === options.agent &&
+          slotKeyOf(h) === targetSlot &&
           ((options.targetRunId && h.runId === options.targetRunId) ||
             (options.targetReportDir && h.reportDir === options.targetReportDir))
       )
@@ -384,7 +394,7 @@ function resolvePatchTarget(options: {
   const metaStat = fs.lstatSync(metaPath, { throwIfNoEntry: false })
   if (metaStat?.isFile()) {
     const targetRun = readJson(metaPath) as Run
-    const step = targetRun.fixHandoff?.queue?.find(s => s.agent === options.agent)
+    const step = targetRun.fixHandoff?.queue?.find(s => slotKeyOf(s) === targetSlot)
     const fallbackRole: FixerRole | undefined =
       targetRun.fixHandoff?.fixerRole ??
       (targetRun.fixPlan?.executor === 'origin' || targetRun.fixPlan?.executor === 'reviewer' ? targetRun.fixPlan.executor : undefined)
@@ -393,12 +403,12 @@ function resolvePatchTarget(options: {
       targetDir,
       targetRunId: targetRun.runId,
       isExternalTarget: false,
-      step: hydratePatchFallback(targetDir, step ?? { agent: options.agent }, fallbackRole)
+      step: hydratePatchFallback(targetDir, step ?? fallbackStep, fallbackRole)
     }
   }
 
   const sidecar = readExternalRunSidecar(targetDir)
-  const step = sidecar?.fixHandoff?.queue?.find(s => s.agent === options.agent)
+  const step = sidecar?.fixHandoff?.queue?.find(s => slotKeyOf(s) === targetSlot)
   const fallbackRole: FixerRole | undefined = sidecar?.fixHandoff?.fixerRole ?? matchedHistory?.role
   return {
     activeRun,
@@ -408,7 +418,7 @@ function resolvePatchTarget(options: {
     step: hydratePatchFallback(
       targetDir,
       step ?? {
-        agent: options.agent,
+        ...fallbackStep,
         ...(matchedHistory?.role ? { role: matchedHistory.role } : {}),
         patchPath: matchedHistory?.patchPath,
         patchFiles: matchedHistory?.patchFiles,
@@ -422,13 +432,13 @@ function resolvePatchTarget(options: {
 
 function persistPatchRevertedTimestamp(
   resolved: ResolvedPatchTarget,
-  agent: AgentId,
+  targetSlot: ReviewerSlotId,
   revertedAt: number | undefined,
   uiLocale: SupportedUiLocale
 ): Run {
   const { activeRun, targetDir, isExternalTarget } = resolved
   const applyOnRun = (runObj: Run) => {
-    const st = runObj.fixHandoff?.queue?.find(s => s.agent === agent)
+    const st = runObj.fixHandoff?.queue?.find(s => slotKeyOf(s) === targetSlot)
     if (st) {
       if (revertedAt !== undefined) st.revertedAt = revertedAt
       else delete st.revertedAt
@@ -438,7 +448,7 @@ function persistPatchRevertedTimestamp(
   if (isExternalTarget) {
     const sidecar = readExternalRunSidecar(targetDir) ?? {}
     if (sidecar.fixHandoff?.queue) {
-      const st = sidecar.fixHandoff.queue.find(s => s.agent === agent)
+      const st = sidecar.fixHandoff.queue.find(s => slotKeyOf(s) === targetSlot)
       if (st) {
         if (revertedAt !== undefined) st.revertedAt = revertedAt
         else delete st.revertedAt
@@ -494,7 +504,8 @@ function persistPatchRevertedTimestamp(
 
 export function revertFixerPatch(options: {
   clientRequestId: string
-  agent: AgentId
+  agent: ReviewerSlotId
+  slotId?: ReviewerSlotId
   targetRunId?: string
   targetReportDir?: string
   fallbackRun?: Run | null
@@ -542,7 +553,7 @@ export function revertFixerPatch(options: {
   }
 
   try {
-    const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, Date.now(), options.uiLocale ?? 'en')
+    const updatedRun = persistPatchRevertedTimestamp(resolved, options.slotId ?? options.agent, Date.now(), options.uiLocale ?? 'en')
     return { reverted: true, run: updatedRun }
   } catch (persistErr) {
     const persistMsg = String((persistErr as Error)?.message || persistErr).trim().slice(0, 300)
@@ -571,7 +582,8 @@ export function revertFixerPatch(options: {
 
 export function reapplyFixerPatch(options: {
   clientRequestId: string
-  agent: AgentId
+  agent: ReviewerSlotId
+  slotId?: ReviewerSlotId
   targetRunId?: string
   targetReportDir?: string
   fallbackRun?: Run | null
@@ -619,7 +631,7 @@ export function reapplyFixerPatch(options: {
   }
 
   try {
-    const updatedRun = persistPatchRevertedTimestamp(resolved, options.agent, undefined, options.uiLocale ?? 'en')
+    const updatedRun = persistPatchRevertedTimestamp(resolved, options.slotId ?? options.agent, undefined, options.uiLocale ?? 'en')
     return { reapplied: true, run: updatedRun }
   } catch (persistErr) {
     const persistMsg = String((persistErr as Error)?.message || persistErr).trim().slice(0, 300)

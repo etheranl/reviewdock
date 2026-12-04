@@ -1,6 +1,13 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { inferSpeedFromModelId } from '../config'
+import {
+  baseAgentOf,
+  formatSlotDisplayLabel,
+  getSlotChoice,
+  inferSpeedFromModelId,
+  isExtraSlotId,
+  slotKeyOf
+} from '../config'
 import type {
   AgentId,
   CrCatalog,
@@ -8,6 +15,7 @@ import type {
   CrFixPlan,
   LaunchCapability,
   LaunchSettings,
+  ReviewerSlotId,
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
@@ -47,13 +55,14 @@ export const launchCapabilities: Record<AgentId, LaunchCapability> = {
   'mimo-code': { route: 'agent', model: false, effort: false, variant: false, fast: false, serviceTier: false }
 }
 
-export function launchSettings(agent: AgentId, config: CrConfig, catalog: CrCatalog): LaunchSettings {
-  const choice = config.agents[agent]
-  if (!launchCapabilities[agent].model || choice.model === 'default') return {}
+export function launchSettings(slotId: ReviewerSlotId, config: CrConfig, catalog: CrCatalog): LaunchSettings {
+  const base = baseAgentOf(slotId)
+  const choice = getSlotChoice(config, slotId) ?? config.agents[base]
+  if (!launchCapabilities[base].model || choice.model === 'default') return {}
   const effective: LaunchSettings = { model: choice.model }
-  const model = agent !== 'devin' && catalog.agents[agent].find(m => m.id === choice.model || m.speeds?.some(s => s.modelId === choice.model))
-  if (launchCapabilities[agent].effort && 'effort' in choice && choice.effort && (!model || model.efforts.includes(choice.effort))) effective.effort = choice.effort
-  const variant = launchCapabilities[agent].variant && inferSpeedFromModelId(choice.model)
+  const model = base !== 'devin' && catalog.agents[base].find(m => m.id === choice.model || m.speeds?.some(s => s.modelId === choice.model))
+  if (launchCapabilities[base].effort && 'effort' in choice && choice.effort && (!model || model.efforts.includes(choice.effort))) effective.effort = choice.effort
+  const variant = launchCapabilities[base].variant && inferSpeedFromModelId(choice.model)
   if (variant) effective.speed = variant
   return effective
 }
@@ -81,7 +90,7 @@ export function isSingleAuthorCoordinatorFix(
 }
 
 export function buildReviewSpecMarkdown(
-  agent: AgentId,
+  agent: ReviewerSlotId,
   run: Run,
   scope: string,
   report: string,
@@ -98,6 +107,14 @@ export function buildReviewSpecMarkdown(
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const plan = specOptions?.fixPlanOverride ?? resolveEffectiveFixPlan(run)
+  const baseAgent = baseAgentOf(agent)
+  const launchedList = Array.isArray(run.launched) ? run.launched : []
+  const launchedItem = launchedList.find(x => slotKeyOf(x) === agent)
+  const hasSameBaseSiblings = launchedList.filter(x => x.agent === baseAgent).length > 1
+  const headingSubject =
+    (isExtraSlotId(agent) || hasSameBaseSiblings) && launchedItem?.displayLabel
+      ? `${launchedItem.displayLabel} (${agent})`
+      : agent
   const isSingleDirectFix = Boolean(
     !specOptions?.readOnlyOverride &&
     plan.executor === 'reviewer' &&
@@ -111,10 +128,10 @@ export function buildReviewSpecMarkdown(
     !run.fixedBy
   )
   const title = isSingleDirectFix
-    ? `# ${agent} Code Review & Direct Fix (Round ${round} / ${run.maxRounds})`
+    ? `# ${headingSubject} Code Review & Direct Fix (Round ${round} / ${run.maxRounds})`
     : run.fixedBy
-      ? `# ${agent} Independent Cross-Review After Fix (Round ${round} / ${run.maxRounds})`
-      : `# ${agent} Independent Read-Only Code Review (Round ${round} / ${run.maxRounds})`
+      ? `# ${headingSubject} Independent Cross-Review After Fix (Round ${round} / ${run.maxRounds})`
+      : `# ${headingSubject} Independent Read-Only Code Review (Round ${round} / ${run.maxRounds})`
 
   const previousReports = Array.isArray(specOptions?.previousReports)
     ? specOptions!.previousReports.filter(p => typeof p === 'string' && p.trim().length > 0)
@@ -225,7 +242,7 @@ export function buildReviewSpecMarkdown(
         `Direct-fix & cross-review mode is ENABLED (Single-Author mode): stay strictly read-only across EVERY round — only the coordinator / original conversation agent edits code so reviewers never fight over edits. Once all audit reports land, the single author triages and applies minimal patches ONLY for confirmed High/Medium findings, then dispatches Round ${Math.min(round + 1, run.maxRounds)} regression verification.`
       )
     } else if (isReviewerFixOrchestrated) {
-      const designated = plan.agent || run.expected[0]
+      const designated = plan.slotId || plan.agent || run.expected[0]
       sections.push(
         `Reviewer-fix mode is ENABLED: during this audit phase, stay strictly read-only and do NOT edit project files. Once all audit reports land, only the designated fixer (\`${designated}\`) may apply minimal patches for confirmed High/Medium findings${plan.hasIndependentReReview ? `, followed by Round ${Math.min(round + 1, run.maxRounds)} peer regression verification` : ' and self-verify'}.`
       )
@@ -297,20 +314,39 @@ export function buildCoordinatorSpecMarkdown(
   ])
 
   const reviewerRows: string[] = []
-  const launchCmds: string[] = []
+  const parallelLaunchCmds: string[] = []
+  const sequentialDevinLaunchCmds: string[] = []
   const waitVars: string[] = []
 
+  const devinItems = run.launched.filter(x => x.agent === 'devin')
+  const distinctDevinModels = new Set(
+    devinItems.map(x => launchSettings(slotKeyOf(x), config, catalog).model || x.requested.model || 'default')
+  )
+  const staggerDevinLaunches = devinItems.length >= 2 && distinctDevinModels.size >= 2
+  const hasMultiSlotSameBase = run.launched.some(
+    item => isExtraSlotId(slotKeyOf(item)) || run.launched.filter(x => x.agent === item.agent).length > 1
+  )
+
   run.launched.forEach((item, idx) => {
-    const eff = launchSettings(item.agent, config, catalog)
-    const specPath = path.join(run.reportDir, `spec-${item.agent}.md`)
-    const outPath = path.join(run.reportDir, `dispatch-${item.agent}.out`)
-    const errPath = path.join(run.reportDir, `dispatch-${item.agent}.err`)
-    const pVar = `p${idx + 1}`
-    waitVars.push(`"$${pVar}"`)
+    const slotId = slotKeyOf(item)
+    const eff = launchSettings(slotId, config, catalog)
+    const specPath = path.join(run.reportDir, `spec-${slotId}.md`)
+    const outPath = path.join(run.reportDir, `dispatch-${slotId}.out`)
+    const errPath = path.join(run.reportDir, `dispatch-${slotId}.err`)
+    const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+    const sameBaseCount = run.launched.filter(x => x.agent === item.agent).length
+    const displayLabel =
+      item.displayLabel ||
+      (sameBaseCount > 1
+        ? formatSlotDisplayLabel(slotId, item.requested, catalog, run.expected, customLabel)
+        : slotId)
     const modelNote = eff.model
       ? (item.agent === 'devin' ? `${eff.model} (injected via ReviewDock agent.launch.before hook)` : `${eff.model}${eff.effort ? ' · ' + eff.effort : ''}`)
       : 'default'
-    reviewerRows.push(`- \`${item.agent}\`: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
+    const slotHeader = sameBaseCount > 1 || isExtraSlotId(slotId)
+      ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
+      : `\`${item.agent}\``
+    reviewerRows.push(`- ${slotHeader}: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
 
     const parts = [
       `"$ORCA"`, 'orchestration', 'worker-start',
@@ -324,7 +360,7 @@ export function buildCoordinatorSpecMarkdown(
     }
     parts.push(
       '--spec-file', shellSingleQuote(specPath),
-      '--task-title', shellSingleQuote(`[CR R${round}] ${run.project} (${item.agent})`)
+      '--task-title', shellSingleQuote(`[CR R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : item.agent})`)
     )
     // L9: Preserve sub-reviewer conversations when autoCloseCompletedSessions is explicitly false.
     if (keepSubReviewersOpen) {
@@ -334,8 +370,22 @@ export function buildCoordinatorSpecMarkdown(
       '--json',
       '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}'
     )
-    launchCmds.push(`[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
+    if (staggerDevinLaunches && item.agent === 'devin') {
+      sequentialDevinLaunchCmds.push(
+        `[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)}`
+      )
+    } else {
+      const pVar = `p${idx + 1}`
+      waitVars.push(`"$${pVar}"`)
+      parallelLaunchCmds.push(`[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
+    }
   })
+
+  const launchScriptLines = [
+    ...parallelLaunchCmds,
+    ...sequentialDevinLaunchCmds,
+    ...(waitVars.length > 0 ? [`wait ${waitVars.join(' ')}`] : [])
+  ]
 
   const isFullRepo = run.reviewScope === 'full-repo'
   const isRegressionRound = Boolean(run.fixedBy || run.previousRunId)
@@ -374,14 +424,19 @@ export function buildCoordinatorSpecMarkdown(
     ...(run.previousRunId ? { previousRunId: run.previousRunId } : {}),
     phase: 'collecting',
     expectedReviewers: run.expected,
-    dispatches: run.expected.map(agent => ({
-      agent,
-      dispatchId: '<dispatchId>',
-      handle: '<session-or-terminal-handle>',
-      workerMode: 'structured',
-      orchestrationRunId: '<RUN_ID>',
-      status: 'dispatched'
-    })),
+    ...(hasMultiSlotSameBase ? { expectedSlots: run.expected } : {}),
+    dispatches: run.launched.map(item => {
+      const slotId = slotKeyOf(item)
+      return {
+        agent: item.agent,
+        ...(hasMultiSlotSameBase ? { slotId } : {}),
+        dispatchId: '<dispatchId>',
+        handle: '<session-or-terminal-handle>',
+        workerMode: 'structured',
+        orchestrationRunId: '<RUN_ID>',
+        status: 'dispatched'
+      }
+    }),
     updatedAt: Date.now()
   })
 
@@ -445,7 +500,10 @@ export function buildCoordinatorSpecMarkdown(
       keepSubReviewersOpen
         ? '- Orca runs each reviewer using the user’s Orca Chat/CLI preference with `--keep-open` so finished sub-reviewer conversations remain open for inspection.'
         : '- Orca automatically runs each reviewer using the user’s Orca Chat/CLI preference (background structured chat or managed terminal) and automatically releases finished workers when done (zero leftover tabs).',
-      '- Saving each receipt to `dispatch-<agent>.out` AND updating `coordinator-state.json` lets the ReviewDock sidebar display live progress, deduplicated findings, clickable `file:line` jumps, and one-click `Stop` / `Undo`.',
+      '- Saving each receipt to `dispatch-<slotId>.out` AND updating `coordinator-state.json` lets the ReviewDock sidebar display live progress, deduplicated findings, clickable `file:line` jumps, and one-click `Stop` / `Undo`.',
+      ...(staggerDevinLaunches
+        ? ['- **Staggered Devin launch guard**: multiple Devin slots with distinct models are present; launch each Devin slot sequentially (wait for the previous Devin `worker-start` receipt before starting the next Devin slot) so `DEVIN_MODEL` hook injection never races across Devin instances, while all other agents dispatch in parallel.']
+        : []),
       '- After starting all workers, **end your turn immediately** and wait for Orca to wake you with each `worker_done` report (never poll or sleep).',
       '```sh',
       'ORCA="${ORCA_CLI_COMMAND:-orca}"',
@@ -453,8 +511,7 @@ export function buildCoordinatorSpecMarkdown(
       `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
       `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
       `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
-      ...launchCmds,
-      `wait ${waitVars.join(' ')}`,
+      ...launchScriptLines,
       '```'
     ].join('\n'),
     '## Step 2 — Collect All Reports & Verify Completeness',
@@ -475,7 +532,7 @@ export function buildCoordinatorSpecMarkdown(
   if (plan.executor === 'origin') {
     const bucketDir = path.dirname(run.reportDir)
     const nextRound = Math.min(run.maxRounds, round + 1)
-    const authorAgent: AgentId = coordCtx?.agent || run.coordinator?.agent || plan.agent || originLineup[0]
+    const authorAgent: AgentId = coordCtx?.agent || run.coordinator?.agent || plan.agent || baseAgentOf(originLineup[0])
     const authorFixSummaryPath = path.join(run.reportDir, `fix-summary-${authorAgent}.md`)
     const decisionFilePath = path.join(run.reportDir, 'coordinator-decision.json')
     const authorPatchPath = path.join(run.reportDir, resolveFixPatchFileName('origin', authorAgent))
@@ -502,27 +559,33 @@ export function buildCoordinatorSpecMarkdown(
   } else if (plan.executor === 'reviewer') {
     const bucketDir = path.dirname(run.reportDir)
     const nextRound = Math.min(run.maxRounds, round + 1)
-    const fixerAgent: AgentId = plan.agent || originLineup[0]
-    const fixerFixSummaryPath = path.join(run.reportDir, `fix-summary-${fixerAgent}.md`)
+    const fixerSlot: ReviewerSlotId = plan.slotId || plan.agent || originLineup[0]
+    const fixerBaseAgent: AgentId = baseAgentOf(fixerSlot)
+    const fixerSettings = launchSettings(fixerSlot, config, catalog)
+    const fixerModelFlags =
+      fixerBaseAgent !== 'devin' && fixerSettings.model
+        ? ` --model ${shellSingleQuote(fixerSettings.model)}${fixerSettings.effort ? ` --effort ${shellSingleQuote(fixerSettings.effort)}` : ''}`
+        : ''
+    const fixerFixSummaryPath = path.join(run.reportDir, `fix-summary-${fixerSlot}.md`)
     const decisionFilePath = path.join(run.reportDir, 'coordinator-decision.json')
-    const fixerPatchPath = path.join(run.reportDir, resolveFixPatchFileName('reviewer', fixerAgent))
+    const fixerPatchPath = path.join(run.reportDir, resolveFixPatchFileName('reviewer', fixerSlot))
     const isReusedOrig = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
     const keepOpenFlag = keepSubReviewersOpen ? ' --keep-open' : ''
     const coordinatorGuard = isReusedOrig
-      ? `**Coordinator Guardrail (Original Conversation Read-Only)**: Because \`fixWithReviewer\` is enabled, YOU (the original conversation) act **strictly as orchestrator** — do **NOT** edit project workspace files directly yourself! Delegate all confirmed High/Medium fixes exclusively to the frozen reviewer fixer \`${fixerAgent}\` (via \`orca orchestration worker-start --agent ${fixerAgent}${keepOpenFlag}\`).`
-      : `**Frozen Reviewer Fixer**: \`${fixerAgent}\` is the sole designated fixer across all rounds; never allow multiple reviewers to edit code concurrently.`
+      ? `**Coordinator Guardrail (Original Conversation Read-Only)**: Because \`fixWithReviewer\` is enabled, YOU (the original conversation) act **strictly as orchestrator** — do **NOT** edit project workspace files directly yourself! Delegate all confirmed High/Medium fixes exclusively to the frozen reviewer fixer \`${fixerSlot}\` (via \`orca orchestration worker-start --agent ${fixerBaseAgent}${fixerModelFlags}${keepOpenFlag}\`).`
+      : `**Frozen Reviewer Fixer**: \`${fixerSlot}\` is the sole designated fixer across all rounds; never allow multiple reviewers to edit code concurrently.`
     const verifyClause =
       effectiveVerifyReviewers.length > 0
         ? [
-            `4. **Round ${nextRound}+ Strict Peer Regression Verification (Excluding Fixer \`${fixerAgent}\`)**:`,
-            `   - Once \`${fixerFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, and dispatch strictly read-only regression verification ONLY to peer reviewer(s) \`${effectiveVerifyReviewers.join(', ')}\` (never letting \`${fixerAgent}\` verify its own patch), referencing \`${fixerFixSummaryPath}\` and \`${fixerPatchPath}\`, with the **Round 2+ Convergence Lock** until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`
+            `4. **Round ${nextRound}+ Strict Peer Regression Verification (Excluding Fixer \`${fixerSlot}\`)**:`,
+            `   - Once \`${fixerFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, and dispatch strictly read-only regression verification ONLY to peer reviewer(s) \`${effectiveVerifyReviewers.join(', ')}\` (never letting \`${fixerSlot}\` verify its own patch), referencing \`${fixerFixSummaryPath}\` and \`${fixerPatchPath}\`, with the **Round 2+ Convergence Lock** until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`
           ]
         : [
             `4. **Single-Reviewer Self-Check Closure (No Independent Peer Re-Reviewers)**:`,
-            `   - There are no other independent peer reviewers in this lineup (\`hasIndependentReReview: false\`). Once \`${fixerAgent}\` applies minimal fixes, runs tests, self-checks its net diff, and writes \`${fixerFixSummaryPath}\`, update \`${stateFile}\` with \`phase: "completed"\` and report the final result without spawning another review round.`
+            `   - There are no other independent peer reviewers in this lineup (\`hasIndependentReReview: false\`). Once \`${fixerSlot}\` applies minimal fixes, runs tests, self-checks its net diff, and writes \`${fixerFixSummaryPath}\`, update \`${stateFile}\` with \`phase: "completed"\` and report the final result without spawning another review round.`
           ]
     sections.push(
-      `## Step 3 — Dedicated Reviewer Fix (\`${fixerAgent}\`), Convergence Lock & Circuit Breaker (Enabled)`,
+      `## Step 3 — Dedicated Reviewer Fix (\`${fixerSlot}\`), Convergence Lock & Circuit Breaker (Enabled)`,
       [
         coordinatorGuard,
         '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
@@ -531,8 +594,8 @@ export function buildCoordinatorSpecMarkdown(
         '   - If ZERO objective **High / Medium** blocking defects were reported, **STOP and report PASS / PASS_WITH_NOTES immediately**.',
         '2. **Oscillation & Conflict Circuit Breaker**:',
         `   - If reviewers contradict each other OR in Round \`R >= 2\` blocking findings did not decrease vs Round \`R - 1\`, **HALT immediately**, write \`halted\` to \`${stateFile}\` / \`${decisionFilePath}\`, and escalate to the user.`,
-        `3. **Frozen Reviewer Minimal Surgical Fix (\`${fixerAgent}\`)**:`,
-        `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain: have \`${fixerAgent}\` apply the minimal surgical patch in the working tree, run relevant tests, never run \`git commit\` / \`git push\` / \`git reset --hard\`, and atomically write \`${fixerFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` so ReviewDock captures \`${fixerPatchPath}\` for one-click Undo/Reapply.`,
+        `3. **Frozen Reviewer Minimal Surgical Fix (\`${fixerSlot}\`)**:`,
+        `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain: have \`${fixerSlot}\` apply the minimal surgical patch in the working tree, run relevant tests, never run \`git commit\` / \`git push\` / \`git reset --hard\`, and atomically write \`${fixerFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` so ReviewDock captures \`${fixerPatchPath}\` for one-click Undo/Reapply.`,
         ...verifyClause
       ].join('\n')
     )

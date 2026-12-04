@@ -1,7 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { DEFAULT_AGENT_ORDER, DEFAULT_REVIEW_SCOPE, isReviewScopeMode } from '../config'
+import {
+  baseAgentOf,
+  DEFAULT_AGENT_ORDER,
+  DEFAULT_REVIEW_SCOPE,
+  formatSlotDisplayLabel,
+  getSlotChoice,
+  isExtraSlotId,
+  isKnownSlotInConfig,
+  isReviewScopeMode,
+  isValidReviewerSlotId,
+  slotKeyOf
+} from '../config'
 import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT } from '../lock'
 import type {
   AgentId,
@@ -10,6 +21,7 @@ import type {
   CrConfig,
   CrFixPlan,
   LaunchSettings,
+  ReviewerSlotId,
   ReviewScopeMode,
   SupportedUiLocale
 } from '../protocol'
@@ -349,7 +361,7 @@ async function detectFocusedConversation(
     // L11: Only exclude sub-workers, host-owned orchestration sessions, and explicitly ReviewDock-tagged
     // conversations (`[CR ...]` prefix or ReviewDock spec paths) — never drop user chats via broad
     // keywords like "code review" or "复审".
-    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-spec\.md|spec-(?:fix-)?[a-z0-9-]+\.md/i
+    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-spec\.md|spec-(?:fix-)?[a-z0-9_-]+\.md/i
     const candidates = chatAgents.filter(chat => {
       const ps = psBySessionId.get(chat.orcaSessionId!.trim())
       if (!ps || ps.activity?.listed !== true || ps.parentPaneKey || ps.activity.childOf || ps.structuredHostOwned === true) return false
@@ -585,7 +597,7 @@ async function dispatchOrchestratedRun(
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategy,
       coordinatorAgent: coordAgent,
-      reviewers: run.launched.map(x => x.agent)
+      reviewers: run.launched.map(x => slotKeyOf(x))
     })
     run.fixPlan = frozenPlan
     run.allowDirectFixAndReReview = frozenPlan.executor !== 'none'
@@ -599,9 +611,10 @@ async function dispatchOrchestratedRun(
     )
     if (scope) {
       for (const item of run.launched) {
+        const sKey = slotKeyOf(item)
         atomicWriteFile(
-          path.join(run.reportDir, 'spec-' + item.agent + '.md'),
-          buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, {
+          path.join(run.reportDir, 'spec-' + sKey + '.md'),
+          buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
             ...prevSpecOpts,
             readOnlyOverride: true,
             fixPlanOverride: frozenPlan
@@ -650,7 +663,7 @@ async function dispatchOrchestratedRun(
         ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
       }
       for (const item of run.launched) {
-        item.effective = launchSettings(item.agent, config, catalog)
+        item.effective = launchSettings(slotKeyOf(item), config, catalog)
         item.effectiveVerified = false
         item.status = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
         item.stage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
@@ -703,7 +716,7 @@ async function dispatchOrchestratedRun(
         ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
       }
       for (const item of run.launched) {
-        item.effective = launchSettings(item.agent, config, catalog)
+        item.effective = launchSettings(slotKeyOf(item), config, catalog)
         item.effectiveVerified = false
         item.status = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
         item.stage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
@@ -723,9 +736,10 @@ async function dispatchOrchestratedRun(
     return { handled: true }
   }
   // Strategy 2: Fallback to launching ONE Orca coordinator session (honoring user's Chat/CLI setting) that fans out all reviewers via Orca Orchestration.
+  const coordinatorSlot: ReviewerSlotId = slotKeyOf(run.launched[0])
   const coordinatorAgent: AgentId = run.launched[0].agent
   writeSpecsForStrategy('launched-session', false, coordinatorAgent)
-  const coordSettings = launchSettings(coordinatorAgent, config, catalog)
+  const coordSettings = launchSettings(coordinatorSlot, config, catalog)
   // L12: Always normalize --worktree selector via toWorktreeSelector across all Orca CLI calls.
   const launchArgs = ['agent', 'launch', '--environment', 'local', '--worktree', toWorktreeSelector(run.workspaceId), '--agent', coordinatorAgent]
   if (coordinatorAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
@@ -764,7 +778,7 @@ async function dispatchOrchestratedRun(
       (!timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef)
     const errText = (stderr || failure.message).slice(0, 1000)
     for (const item of run.launched) {
-      item.effective = launchSettings(item.agent, config, catalog)
+      item.effective = launchSettings(slotKeyOf(item), config, catalog)
       item.effectiveVerified = false
       item.status = knownFailure ? 'failed' : 'unknown'
       item.stage = receipt.stage || 'submitting'
@@ -776,7 +790,7 @@ async function dispatchOrchestratedRun(
   }
 
   for (const item of run.launched) {
-    item.effective = launchSettings(item.agent, config, catalog)
+    item.effective = launchSettings(slotKeyOf(item), config, catalog)
     item.effectiveVerified = false
     item.status = receipt.status ?? 'unknown'
     item.stage = receipt.status === 'accepted' ? 'promptDelivered' : (receipt.stage || 'submitting')
@@ -793,7 +807,8 @@ async function dispatch(
   settings: LaunchSettings,
   invoke: Execute
 ) {
-  const spec = path.join(run.reportDir, 'spec-' + item.agent + '.md')
+  const slotKey = slotKeyOf(item)
+  const spec = path.join(run.reportDir, 'spec-' + slotKey + '.md')
   const plan = resolveEffectiveFixPlan(run)
   const isSingleDirectFix = Boolean(plan.executor === 'reviewer' && plan.reason === 'single-reviewer-direct' && !run.fixedBy)
   // L12: Always normalize --worktree selector and never force `--surface terminal` via autoCloseCompletedSessions.
@@ -816,7 +831,7 @@ async function dispatch(
   try { ({ stdout, stderr } = await invoke(bin, args, run.workspacePath)) }
   catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
   const code = failure ? (typeof failure.code === 'number' ? failure.code : undefined) : 0
-  const evidence = path.join(run.reportDir, 'receipt-' + item.agent + '.json')
+  const evidence = path.join(run.reportDir, 'receipt-' + slotKey + '.json')
   fs.writeFileSync(evidence, JSON.stringify({ bin, args, cwd: run.workspacePath, stdout, stderr, exitCode: code, error: failure?.message }), { flag: 'wx', mode: 0o600 })
   const receipt = parseLaunchReceipt(stdout || stderr)
   if (failure) {
@@ -828,6 +843,82 @@ async function dispatch(
       recovery: receipt.recovery || evidence } as Partial<AgentResult>
   }
   return { ...receipt, exitCode: 0 }
+}
+
+export type ActiveDevinLaunchSlots = {
+  runId: string
+  reportDir: string
+  slots: Array<{ slotId: ReviewerSlotId; model: string }>
+}
+
+/**
+ * Pure read-only lookup for incomplete Devin slots in the latest active managed ReviewDock run
+ * for `workspaceId`. Used by `agent.launch.before` to inject each Devin slot's exact frozen model
+ * without cross-talk when multiple Devin models participate in the same run.
+ */
+export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined): ActiveDevinLaunchSlots | null {
+  if (!workspaceId) return null
+  try {
+    const pointersDir = path.join(rootDir(false), '.workspaces')
+    const st = fs.lstatSync(pointersDir, { throwIfNoEntry: false })
+    if (!st?.isDirectory()) return null
+    const now = Date.now()
+    const MAX_AGE_MS = resolveManagedRunMaxAgeMs()
+    const fileReady = (p?: string): boolean => {
+      if (!p) return false
+      try {
+        const info = fs.lstatSync(p)
+        return info.isFile() && info.size > 0
+      } catch {
+        return false
+      }
+    }
+    let best: { startedAt: number; data: ActiveDevinLaunchSlots } | null = null
+    for (const file of fs.readdirSync(pointersDir)) {
+      if (!file.endsWith('.json')) continue
+      try {
+        const ptr = readJson(path.join(pointersDir, file)) as { clientRequestId?: unknown }
+        if (typeof ptr?.clientRequestId !== 'string') continue
+        const run = getRunStatus(ptr.clientRequestId)
+        if (!run) continue
+        if (!matchesWorkspaceIdentity(run.workspaceId, workspaceId)) continue
+        if (run.stopRequestedAt || run.stalledAt) continue
+        if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        let ownerDead = false
+        if (!run.dispatchSettled) {
+          const alive = isOwnerInstanceAlive({
+            pid: run.ownerPid,
+            instanceId: run.ownerInstanceId,
+            ownerStartedAt: run.ownerStartedAt
+          })
+          const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
+          ownerDead = !alive || dispatchExpired
+        }
+        const slots: Array<{ slotId: ReviewerSlotId; model: string }> = []
+        for (const item of run.launched) {
+          if (item.agent !== 'devin') continue
+          if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
+          if (ownerDead && (item.status === 'pending' || item.status === 'unknown')) continue
+          if (fileReady(item.reportPath)) continue
+          const model = (item.effective?.model || item.requested?.model || '').trim()
+          if (model && model !== 'default') {
+            slots.push({ slotId: slotKeyOf(item), model })
+          }
+        }
+        if (slots.length > 0) {
+          const ts = run.startedAt || 0
+          if (!best || ts >= best.startedAt) {
+            best = { startedAt: ts, data: { runId: run.runId, reportDir: run.reportDir, slots } }
+          }
+        }
+      } catch {
+        // Ignore unreadable pointer entries
+      }
+    }
+    return best?.data ?? null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -858,7 +949,7 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
         if (typeof ptr?.clientRequestId !== 'string') continue
         const run = getRunStatus(ptr.clientRequestId)
         if (!run) continue
-        if (run.workspaceId !== workspaceId) continue
+        if (!matchesWorkspaceIdentity(run.workspaceId, workspaceId)) continue
         if (run.stopRequestedAt || run.stalledAt) continue
         if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
         // L8: Verify owner identity (pid + instanceId + startTime) and dispatch timeout instead of bare kill(pid, 0).
@@ -872,22 +963,22 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
           ownerDead = !alive || dispatchExpired
         }
-        const item = run.launched.find(x => x.agent === agent)
-        const itemActive = Boolean(
-          item &&
-          item.stage !== 'reportReady' &&
-          item.status !== 'failed' &&
-          item.status !== 'cancelled' &&
-          !(ownerDead && (item.status === 'pending' || item.status === 'unknown')) &&
-          !fileReady(item.reportPath)
+        const itemActive = run.launched.some(
+          item =>
+            item.agent === agent &&
+            item.stage !== 'reportReady' &&
+            item.status !== 'failed' &&
+            item.status !== 'cancelled' &&
+            !(ownerDead && (item.status === 'pending' || item.status === 'unknown')) &&
+            !fileReady(item.reportPath)
         )
         const fixerActive = (() => {
           if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
             if (run.fixHandoff.fixer === agent && !fileReady(run.fixHandoff.reportPath)) return true
             if (Array.isArray(run.fixHandoff.queue)) {
-              const idx = run.fixHandoff.queue.findIndex(s => s.agent === agent)
-              if (idx >= 0) {
+              for (let idx = 0; idx < run.fixHandoff.queue.length; idx++) {
                 const step = run.fixHandoff.queue[idx]
+                if (step.agent !== agent) continue
                 if (!fileReady(step.reportPath)) {
                   if (step.phase === 'fixing') return true
                   if (
@@ -914,10 +1005,16 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
             if (!subId || subId.startsWith('.') || subId === run.runId) continue
             const subDir = entry.dir
             if (readStopRequested(subDir)) continue
-            const subSpec = path.join(subDir, `spec-${agent}.md`)
             const idTs = parseRunIdTimestamp(subId)
             if (idTs && (idTs < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
-            if (fileReady(subSpec) && !fileReady(path.join(subDir, `${agent}-review.md`))) return true
+            let subEntries: string[] = []
+            try { subEntries = fs.readdirSync(subDir) } catch { continue }
+            for (const subName of subEntries) {
+              const sm = subName.match(/^spec-([a-z0-9_-]+)\.md$/)
+              if (!sm || !isValidReviewerSlotId(sm[1]) || baseAgentOf(sm[1]) !== agent) continue
+              const subSpec = path.join(subDir, subName)
+              if (fileReady(subSpec) && !fileReady(path.join(subDir, `${sm[1]}-review.md`))) return true
+            }
           }
           return false
         })()
@@ -950,15 +1047,15 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const authorizedSubstitutes = options.selection?.authorizedSubstitutes ?? []
   if (!Array.isArray(expected)) throw Error('Invalid reviewer lineup')
   if (expected.length === 0) throw Error('Select at least 1 reviewer before starting a review')
-  if (expected.some(id => !DEFAULT_AGENT_ORDER.includes(id)) ||
+  if (expected.some(id => !isValidReviewerSlotId(id) || !isKnownSlotInConfig(config, id)) ||
       new Set(expected).size !== expected.length) throw Error('Invalid reviewer lineup')
-  const replacements = new Map<AgentId, AgentId>()
+  const replacements = new Map<ReviewerSlotId, ReviewerSlotId>()
   for (const sub of authorizedSubstitutes) {
-    if (!expected.includes(sub.expected) || !DEFAULT_AGENT_ORDER.includes(sub.actual) || typeof sub.authorization !== 'string' ||
+    if (!expected.includes(sub.expected) || !isValidReviewerSlotId(sub.actual) || !isKnownSlotInConfig(config, sub.actual) || typeof sub.authorization !== 'string' ||
         !sub.authorization.trim() || sub.actual === sub.expected || replacements.has(sub.expected)) throw Error('Substitutes require explicit agents and user authorization')
     replacements.set(sub.expected, sub.actual)
   }
-  const selected = expected.map(agent => replacements.get(agent) ?? agent)
+  const selected = expected.map(slot => replacements.get(slot) ?? slot)
   if (new Set(selected).size !== selected.length) throw Error('Substitutes cannot duplicate another selected reviewer')
   const name = segment(w.project)
   const hash = workspaceKey(w).slice(0, 16)
@@ -1020,15 +1117,26 @@ export function runMultiAgentReview(options: StartOptions): Run {
     catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   }
   safeDir(bucket, runId, false)
-  const launched: AgentResult[] = selected.map(agent => ({
-    agent,
-    requested: { ...config.agents[agent] },
-    effective: {},
-    stage: 'queued',
-    status: 'pending',
-    startedAt: nowMs,
-    reportPath: path.join(dir, agent + '-review.md')
-  }))
+  const launched: AgentResult[] = selected.map(slotId => {
+    const baseAgent = baseAgentOf(slotId)
+    const choice = getSlotChoice(config, slotId) ?? config.agents[baseAgent]
+    const sameBaseCount = selected.filter(s => baseAgentOf(s) === baseAgent).length
+    const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+    const displayLabel = sameBaseCount > 1
+      ? formatSlotDisplayLabel(slotId, choice, options.catalog, selected, customLabel)
+      : undefined
+    return {
+      agent: baseAgent,
+      ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
+      ...(displayLabel ? { displayLabel } : {}),
+      requested: { ...choice },
+      effective: {},
+      stage: 'queued',
+      status: 'pending',
+      startedAt: nowMs,
+      reportPath: path.join(dir, slotId + '-review.md')
+    }
+  })
   const originReviewers = handoffContext?.originReviewers ? [...handoffContext.originReviewers] : [...selected]
   const resolvedScopeSummary = handoffContext
     ? (handoffContext.baselineScopeSummary
@@ -1053,7 +1161,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     isGitWorkspace,
     dispatchMode: modeOption === 'direct' ? 'direct' : 'orchestrated',
     coordinatorStrategy: modeOption === 'direct' ? undefined : 'launched-session',
-    coordinatorAgent: selected[0],
+    coordinatorAgent: baseAgentOf(selected[0]),
     reviewers: selected
   })
 
@@ -1109,9 +1217,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const meta = path.join(dir, 'run-meta.json')
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
   for (const item of launched) {
+    const sKey = slotKeyOf(item)
     writeNew(
-      path.join(dir, 'spec-' + item.agent + '.md'),
-      buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, {
+      path.join(dir, 'spec-' + sKey + '.md'),
+      buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
         ...prevSpecOpts,
         fixPlanOverride: initialFixPlan
       })
@@ -1179,9 +1288,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
     run.fixPlan = directPlan
     run.allowDirectFixAndReReview = directPlan.executor !== 'none'
     for (const item of launched) {
+      const sKey = slotKeyOf(item)
       atomicWriteFile(
-        path.join(dir, 'spec-' + item.agent + '.md'),
-        buildReviewSpecMarkdown(item.agent, run, scope, item.reportPath, uiLocale, handoffContext, {
+        path.join(dir, 'spec-' + sKey + '.md'),
+        buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
           ...prevSpecOpts,
           fixPlanOverride: directPlan
         })
@@ -1189,22 +1299,23 @@ export function runMultiAgentReview(options: StartOptions): Run {
     }
     let remaining = launched.length
     for (const item of launched) {
+      const sKey = slotKeyOf(item)
       setImmediate(async () => {
         try {
           if (signal?.aborted || readStopRequested(dir)) item.status = 'cancelled'
           else {
-            const expectedSettings = launchSettings(item.agent, config, options.catalog)
+            const expectedSettings = launchSettings(sKey, config, options.catalog)
             item.effective = expectedSettings
             item.effectiveVerified = false
             item.status = 'unknown'
             item.stage = 'submitting'
-            item.recovery = path.join(dir, 'receipt-' + item.agent + '.json')
+            item.recovery = path.join(dir, 'receipt-' + sKey + '.json')
             if (fs.existsSync(run.reportDir)) {
               persistSnapshot((disk) => {
                 disk.dispatchMode = 'direct'
                 disk.fixPlan = structuredClone(directPlan)
                 disk.allowDirectFixAndReReview = directPlan.executor !== 'none'
-                const dItem = disk.launched.find(x => x.agent === item.agent)
+                const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
                 if (dItem) Object.assign(dItem, item)
               })
             }
@@ -1228,7 +1339,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
                 disk.dispatchMode = 'direct'
                 disk.fixPlan = structuredClone(directPlan)
                 disk.allowDirectFixAndReReview = directPlan.executor !== 'none'
-                const dItem = disk.launched.find(x => x.agent === item.agent)
+                const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
                 if (dItem) Object.assign(dItem, item)
                 if (settledNow) disk.dispatchSettled = true
                 if (settledNow || item.stage === 'reportReady') recomputeRunDedupedFindings(disk)
@@ -1284,7 +1395,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
             disk.autoFixAndReReview = run.autoFixAndReReview
             disk.fixWithReviewer = run.fixWithReviewer
             for (const item of launched) {
-              const dItem = disk.launched.find(x => x.agent === item.agent)
+              const sKey = slotKeyOf(item)
+              const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
               if (dItem) Object.assign(dItem, item)
             }
             disk.dispatchSettled = true
@@ -1306,7 +1418,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
         try {
           persisted = persistSnapshot((disk) => {
             for (const item of launched) {
-              const dItem = disk.launched.find(x => x.agent === item.agent)
+              const sKey = slotKeyOf(item)
+              const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
               if (dItem) Object.assign(dItem, item)
             }
             disk.dispatchSettled = true

@@ -1,3 +1,4 @@
+import { baseAgentOf, isExtraSlotId, slotKeyOf } from '../config'
 import type {
   AgentId,
   CoordinatorStrategy,
@@ -7,6 +8,7 @@ import type {
   CrReviewPolicy,
   CrRunGate,
   FixerRole,
+  ReviewerSlotId,
   ReviewScopeMode
 } from '../protocol'
 import { ROUND_CARRYOVER_WINDOW_MS } from './paths'
@@ -23,7 +25,7 @@ export type ResolveFixPlanInput = {
   dispatchMode: 'orchestrated' | 'direct'
   coordinatorStrategy?: CoordinatorStrategy
   coordinatorAgent?: AgentId
-  reviewers: readonly AgentId[]
+  reviewers: readonly ReviewerSlotId[]
 }
 
 /**
@@ -83,8 +85,8 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
     }
   }
 
-  const fixerAgent = input.reviewers[0]
-  if (!fixerAgent) {
+  const fixerSlot = input.reviewers[0]
+  if (!fixerSlot) {
     return {
       executor: 'none',
       reason: 'policy-off',
@@ -93,10 +95,15 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
       hasIndependentReReview: false
     }
   }
+  const fixerAgent = baseAgentOf(fixerSlot)
+  const includeSlotId =
+    isExtraSlotId(fixerSlot) ||
+    input.reviewers.some(r => r !== fixerSlot && baseAgentOf(r) === fixerAgent)
   if (input.dispatchMode === 'direct') {
     return {
       executor: 'reviewer',
       agent: fixerAgent,
+      ...(includeSlotId ? { slotId: fixerSlot } : {}),
       reason: 'single-reviewer-direct',
       autoFixRequested: true,
       fixWithReviewerRequested: true,
@@ -106,6 +113,7 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
   return {
     executor: 'reviewer',
     agent: fixerAgent,
+    ...(includeSlotId ? { slotId: fixerSlot } : {}),
     reason: 'ok',
     autoFixRequested: true,
     fixWithReviewerRequested: true,
@@ -143,9 +151,12 @@ export function resolveEffectiveFixPlan(
     }
   }
   if (run.dispatchMode === 'direct') {
+    const fixerSlot = originLineup[0]
+    const fixerAgent = fixerSlot ? baseAgentOf(fixerSlot) : undefined
     return {
       executor: 'reviewer',
-      ...(originLineup[0] ? { agent: originLineup[0] } : {}),
+      ...(fixerAgent ? { agent: fixerAgent } : {}),
+      ...(fixerSlot && isExtraSlotId(fixerSlot) ? { slotId: fixerSlot } : {}),
       reason: 'single-reviewer-direct',
       autoFixRequested: true,
       fixWithReviewerRequested: true,
@@ -154,9 +165,15 @@ export function resolveEffectiveFixPlan(
   }
   if (run.coordinator?.strategy === 'focused-chat' || run.coordinator?.strategy === 'focused-terminal') {
     if (fixWithReviewerRequested) {
+      const fixerSlot = originLineup[0]
+      const fixerAgent = fixerSlot ? baseAgentOf(fixerSlot) : undefined
+      const includeSlot = Boolean(
+        fixerSlot && (isExtraSlotId(fixerSlot) || originLineup.some(r => r !== fixerSlot && baseAgentOf(r) === fixerAgent))
+      )
       return {
         executor: 'reviewer',
-        ...(originLineup[0] ? { agent: originLineup[0] } : {}),
+        ...(fixerAgent ? { agent: fixerAgent } : {}),
+        ...(includeSlot && fixerSlot ? { slotId: fixerSlot } : {}),
         reason: 'ok',
         autoFixRequested: true,
         fixWithReviewerRequested: true,
@@ -172,14 +189,19 @@ export function resolveEffectiveFixPlan(
       hasIndependentReReview: originLineup.length > 0
     }
   }
-  const fixer = run.coordinator?.agent || originLineup[0]
+  const fixerSlot = run.coordinator?.agent || originLineup[0]
+  const fixerAgent = fixerSlot ? baseAgentOf(fixerSlot) : undefined
+  const includeSlot = Boolean(
+    fixerSlot && (isExtraSlotId(fixerSlot) || originLineup.some(r => r !== fixerSlot && baseAgentOf(r) === fixerAgent))
+  )
   return {
     executor: 'reviewer',
-    ...(fixer ? { agent: fixer } : {}),
+    ...(fixerAgent ? { agent: fixerAgent } : {}),
+    ...(includeSlot && fixerSlot ? { slotId: fixerSlot } : {}),
     reason: 'ok',
     autoFixRequested: true,
     fixWithReviewerRequested: true,
-    hasIndependentReReview: originLineup.filter(a => a !== fixer).length > 0
+    hasIndependentReReview: originLineup.filter(a => a !== fixerSlot).length > 0
   }
 }
 
@@ -201,19 +223,20 @@ export function resolveReReviewersForFixPlan(
     | 'originReviewers'
     | 'expected'
   >,
-  fixedAgentsOverride?: readonly AgentId[]
-): AgentId[] {
+  fixedAgentsOverride?: readonly ReviewerSlotId[]
+): ReviewerSlotId[] {
   const plan = resolveEffectiveFixPlan(run)
   if (plan.executor === 'none') return []
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
   if (plan.executor === 'origin') {
     return [...originLineup]
   }
-  const fixedSet = new Set<AgentId>(
+  const planFixerKey = plan.slotId || plan.agent
+  const fixedSet = new Set<ReviewerSlotId>(
     fixedAgentsOverride && fixedAgentsOverride.length > 0
       ? fixedAgentsOverride
-      : plan.agent
-        ? [plan.agent]
+      : planFixerKey
+        ? [planFixerKey]
         : []
   )
   const remaining = originLineup.filter(a => !fixedSet.has(a))
@@ -223,10 +246,10 @@ export function resolveReReviewersForFixPlan(
   return fixedSet.size >= 2 && originLineup.length >= 2 ? [...originLineup] : []
 }
 
-export function resolveFixPatchFileName(role: FixerRole | undefined, agent: AgentId): string {
+export function resolveFixPatchFileName(role: FixerRole | undefined, agentOrSlot: ReviewerSlotId): string {
   if (role === 'origin') return 'fix-origin.patch'
-  if (role === 'reviewer') return `fix-reviewer-${agent}.patch`
-  return `fix-${agent}.patch`
+  if (role === 'reviewer') return `fix-reviewer-${agentOrSlot}.patch`
+  return `fix-${agentOrSlot}.patch`
 }
 
 // Upper bound for orchestrated convergence waits that depend on an external actor
@@ -501,8 +524,8 @@ export function isRunActive(run: Run | null): boolean {
 }
 
 export function summarize(run: Run): Run {
-  run.actual = run.launched.filter(x => x.status === 'accepted').map(x => x.agent)
-  run.failed = run.launched.filter(x => x.status === 'failed' || x.status === 'cancelled').map(x => x.agent)
+  run.actual = run.launched.filter(x => x.status === 'accepted').map(x => slotKeyOf(x))
+  run.failed = run.launched.filter(x => x.status === 'failed' || x.status === 'cancelled').map(x => slotKeyOf(x))
   run.reportsComplete = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
   run.gate = evaluateGate(run)
   return run

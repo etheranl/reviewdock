@@ -2,10 +2,14 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
+  baseAgentOf,
   createDefaultConfig,
   DEFAULT_AGENT_ORDER,
+  isExtraSlotId,
+  isValidReviewerSlotId,
   readConfigFile,
-  resolveEffectiveConfigForWorkspace
+  resolveEffectiveConfigForWorkspace,
+  slotKeyOf
 } from '../config'
 import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
 import type {
@@ -15,7 +19,8 @@ import type {
   CrFixStep,
   CrReviewLaunchResult,
   CrReviewPolicy,
-  FixerRole
+  FixerRole,
+  ReviewerSlotId
 } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorFixSummaryPath } from './coordinator-state'
 import { isRunActive, resolveEffectiveFixPlan, resolveReReviewersForFixPlan, summarize } from './gate'
@@ -181,6 +186,7 @@ export function fixStepsToHistoryEntries(
     ? fx.queue
     : [{
         agent: fx.fixer,
+        ...(fx.fixerSlotId ? { slotId: fx.fixerSlotId } : {}),
         phase: fx.phase === 'fixApplied' || fx.phase === 'reReviewTriggered' || fx.phase === 'completed'
           ? 'fixed'
           : fx.phase === 'skipped'
@@ -203,6 +209,7 @@ export function fixStepsToHistoryEntries(
   return steps.map(step => ({
     round,
     agent: step.agent,
+    ...(step.slotId ? { slotId: step.slotId } : {}),
     ...(step.role ? { role: step.role } : fx.fixerRole ? { role: fx.fixerRole } : {}),
     runId: run.runId,
     ...(run.clientRequestId ? { clientRequestId: run.clientRequestId } : {}),
@@ -266,7 +273,7 @@ export function readHistoricalRunFixInfo(
 export function collectCycleFixHistory(run: Run, extraAncestors: Array<Run | null | undefined> = []): CrFixHistoryEntry[] {
   const byKey = new Map<string, CrFixHistoryEntry>()
   const upsert = (entry: CrFixHistoryEntry) => {
-    const key = `${entry.runId}::${entry.agent}`
+    const key = `${entry.runId}::${slotKeyOf(entry)}`
     byKey.set(key, entry)
   }
 
@@ -336,7 +343,7 @@ export function collectCycleFixHistory(run: Run, extraAncestors: Array<Run | nul
     if (entry.runId === run.runId) continue
     const diskRec = entry.reportDir ? readHistoricalRunFixInfo(entry.reportDir) : null
     if (diskRec) {
-      const fresh = fixStepsToHistoryEntries(diskRec).find(e => e.agent === entry.agent)
+      const fresh = fixStepsToHistoryEntries(diskRec).find(e => slotKeyOf(e) === slotKeyOf(entry))
       if (fresh) byKey.set(key, fresh)
     }
   }
@@ -417,27 +424,27 @@ export function synthesizeExternalRun(
   try { entries = fs.readdirSync(dir) } catch { return null }
 
   const coordState = readCoordinatorState(dir)
-  const specAgents = new Map<AgentId, { file: string; mtimeMs: number }>()
-  const reportAgents = new Map<AgentId, { file: string; stat: fs.Stats; mtimeMs: number; size: number }>()
+  const specAgents = new Map<ReviewerSlotId, { file: string; mtimeMs: number }>()
+  const reportAgents = new Map<ReviewerSlotId, { file: string; stat: fs.Stats; mtimeMs: number; size: number }>()
   for (const name of entries) {
-    const specMatch = name.match(/^spec-([a-z0-9-]+)\.md$/)
-    if (specMatch && DEFAULT_AGENT_ORDER.includes(specMatch[1] as AgentId)) {
+    const specMatch = name.match(/^spec-([a-z0-9_-]+)\.md$/)
+    if (specMatch && isValidReviewerSlotId(specMatch[1])) {
       const full = path.join(dir, name)
       const st = fs.lstatSync(full, { throwIfNoEntry: false })
-      if (st?.isFile()) specAgents.set(specMatch[1] as AgentId, { file: full, mtimeMs: Math.floor(st.mtimeMs) })
+      if (st?.isFile()) specAgents.set(specMatch[1], { file: full, mtimeMs: Math.floor(st.mtimeMs) })
       continue
     }
-    const repMatch = name.match(/^([a-z0-9-]+)-review\.md$/)
-    if (repMatch && DEFAULT_AGENT_ORDER.includes(repMatch[1] as AgentId)) {
+    const repMatch = name.match(/^([a-z0-9_-]+)-review\.md$/)
+    if (repMatch && isValidReviewerSlotId(repMatch[1])) {
       const full = path.join(dir, name)
       const st = fs.lstatSync(full, { throwIfNoEntry: false })
-      if (st?.isFile()) reportAgents.set(repMatch[1] as AgentId, { file: full, stat: st, mtimeMs: Math.floor(st.mtimeMs), size: st.size })
+      if (st?.isFile()) reportAgents.set(repMatch[1], { file: full, stat: st, mtimeMs: Math.floor(st.mtimeMs), size: st.size })
     }
   }
   if (specAgents.size === 0 && reportAgents.size === 0 && !coordState) return null
 
   let parsedWorkspacePath: string | undefined = coordState?.projectDir
-  let parsedExpected: AgentId[] | undefined = coordState?.expectedReviewers
+  let parsedExpected: ReviewerSlotId[] | undefined = coordState?.expectedSlots ?? coordState?.expectedReviewers
   let round: number | undefined = coordState?.round
   let maxRounds: number | undefined = coordState?.maxRounds
   let focus = ''
@@ -478,12 +485,14 @@ export function synthesizeExternalRun(
     }
   }
 
-  const orderedAgents: AgentId[] = []
-  const pushAgent = (a: AgentId) => { if (!orderedAgents.includes(a)) orderedAgents.push(a) }
-  for (const a of parsedExpected || []) pushAgent(a)
+  const orderedAgents: ReviewerSlotId[] = []
+  const pushSlot = (s: ReviewerSlotId) => { if (!orderedAgents.includes(s)) orderedAgents.push(s) }
+  for (const s of parsedExpected || []) pushSlot(s)
   for (const a of DEFAULT_AGENT_ORDER) {
-    if (specAgents.has(a) || reportAgents.has(a)) pushAgent(a)
+    if (specAgents.has(a) || reportAgents.has(a)) pushSlot(a)
   }
+  const extraDiscovered = Array.from(new Set([...specAgents.keys(), ...reportAgents.keys()])).filter(s => !orderedAgents.includes(s)).sort()
+  for (const s of extraDiscovered) pushSlot(s)
   if (orderedAgents.length === 0) return null
 
   const idTs = parseRunIdTimestamp(runId)
@@ -500,10 +509,10 @@ export function synthesizeExternalRun(
   const startedAt = idTs ?? (Number.isFinite(minContentTs) ? minContentTs : coordState?.updatedAt ?? nowMs)
 
   let orchestrationRunId: string | undefined
-  const dispatchesByAgent = new Map(
-    (coordState?.dispatches ?? []).map(entry => [entry.agent, entry] as const)
+  const dispatchesBySlot = new Map(
+    (coordState?.dispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
   )
-  for (const entry of dispatchesByAgent.values()) {
+  for (const entry of dispatchesBySlot.values()) {
     if (!orchestrationRunId && entry.orchestrationRunId) {
       orchestrationRunId = entry.orchestrationRunId
     }
@@ -522,12 +531,15 @@ export function synthesizeExternalRun(
 
   const sidecar = readExternalRunSidecar(dir)
 
-  const launched: AgentResult[] = orderedAgents.map((agent) => {
-    const specInfo = specAgents.get(agent)
-    const repInfo = reportAgents.get(agent)
-    const reportPath = path.join(dir, agent + '-review.md')
-    const closure = sidecar?.itemClosures?.[agent]
-    const stateDispatch = dispatchesByAgent.get(agent)
+  const launched: AgentResult[] = orderedAgents.map((slotId) => {
+    const baseAgent = baseAgentOf(slotId)
+    const hasSameBase = orderedAgents.filter(s => baseAgentOf(s) === baseAgent).length > 1
+    const includeSlotField = isExtraSlotId(slotId) || hasSameBase
+    const specInfo = specAgents.get(slotId)
+    const repInfo = reportAgents.get(slotId)
+    const reportPath = path.join(dir, slotId + '-review.md')
+    const closure = sidecar?.itemClosures?.[slotId] ?? (!isExtraSlotId(slotId) ? sidecar?.itemClosures?.[baseAgent] : undefined)
+    const stateDispatch = dispatchesBySlot.get(slotId)
     // L8: Reuse assessReportFileReadiness so streaming/non-atomic external reports wait for the quiet window.
     const readiness = repInfo && repInfo.size > 0
       ? assessReportFileReadiness(
@@ -546,7 +558,8 @@ export function synthesizeExternalRun(
           const findings = readiness.findings
           if (!round && findings?.round) round = findings.round
           return {
-            agent,
+            agent: baseAgent,
+            ...(includeSlotField ? { slotId } : {}),
             status: 'accepted',
             stage: 'reportReady',
             requested: {},
@@ -563,7 +576,8 @@ export function synthesizeExternalRun(
           }
         })()
       : {
-          agent,
+          agent: baseAgent,
+          ...(includeSlotField ? { slotId } : {}),
           status: 'accepted',
           stage: 'promptDelivered',
           requested: {},
@@ -587,8 +601,8 @@ export function synthesizeExternalRun(
       }
     }
 
-    // Fall back to dispatch-<agent>.out for any missing dispatch fields.
-    const outFile = path.join(dir, `dispatch-${agent}.out`)
+    // Fall back to dispatch-<slotId>.out for any missing dispatch fields.
+    const outFile = path.join(dir, `dispatch-${slotId}.out`)
     const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (outStat?.isFile() && outStat.size > 0) {
       const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
@@ -644,15 +658,15 @@ export function synthesizeExternalRun(
   if (stopInfo) {
     maxContentTs = Math.max(maxContentTs, stopInfo.requestedAt)
     if (stopInfo.reason !== 'convergence_halted') {
-      const abortedSet = new Set<AgentId>(stopInfo.abortedAgents ?? [])
+      const abortedSet = new Set<ReviewerSlotId>(stopInfo.abortedAgents ?? [])
       const coordHalted = Boolean(
         coordState &&
         (coordState.phase === 'halted' || coordState.phase === 'stopped' || coordState.decision === 'halted')
       )
-      const activeCoordDispatchAgents = new Set<AgentId>(
+      const activeCoordDispatchSlots = new Set<ReviewerSlotId>(
         (coordState?.dispatches ?? [])
           .filter(d => d.status === 'dispatched')
-          .map(d => d.agent)
+          .map(d => slotKeyOf(d))
       )
       // M-1: Use deterministic stop deadline timestamp for convergence timeout so repeated
       // external synthesis produces stable completedAt/revision and clearWorkspaceRun sticks.
@@ -660,7 +674,8 @@ export function synthesizeExternalRun(
       const stopTimedOut = nowMs >= stopDeadlineTs
       for (const item of launched) {
         if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
-        const abortedOrHalted = abortedSet.has(item.agent) || (coordHalted && !activeCoordDispatchAgents.has(item.agent))
+        const sKey = slotKeyOf(item)
+        const abortedOrHalted = abortedSet.has(sKey) || (coordHalted && !activeCoordDispatchSlots.has(sKey))
         if (abortedOrHalted || stopTimedOut) {
           item.status = 'cancelled'
           item.completedAt = item.completedAt ?? (abortedOrHalted ? stopInfo.requestedAt : stopDeadlineTs)
@@ -676,10 +691,10 @@ export function synthesizeExternalRun(
   const baseTs = Math.max(startedAt, maxContentTs, completedAt || 0, sidecar?.summaryUpdatedAt || 0, sidecar?.sessionsClosedAt || 0)
   const revision = Math.max(1, Math.floor(baseTs) * 10 + readyCount + (stopInfo ? 1 : 0))
 
-  const fixedAgents = isOrchestratedFollowUp && pointerRun?.fixHandoff
+  const fixedAgents: ReviewerSlotId[] = isOrchestratedFollowUp && pointerRun?.fixHandoff
     ? (Array.isArray(pointerRun.fixHandoff.queue) && pointerRun.fixHandoff.queue.some(s => s.phase === 'fixed')
-        ? pointerRun.fixHandoff.queue.filter(s => s.phase === 'fixed').map(s => s.agent)
-        : [pointerRun.fixHandoff.fixer])
+        ? pointerRun.fixHandoff.queue.filter(s => s.phase === 'fixed').map(s => slotKeyOf(s))
+        : [pointerRun.fixHandoff.fixerSlotId ?? pointerRun.fixHandoff.fixer])
     : []
 
   // Project read-only in-memory fixHandoff from coordinator-state.json when sidecar has not been persisted yet.
@@ -687,16 +702,17 @@ export function synthesizeExternalRun(
   if (!projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
     const inheritedPlan = isOrchestratedFollowUp && pointerRun ? resolveEffectiveFixPlan(pointerRun) : undefined
     const fixerRole: FixerRole = inheritedPlan?.executor === 'reviewer' ? 'reviewer' : 'origin'
-    const fixerAgent: AgentId =
-      (fixerRole === 'reviewer' ? inheritedPlan?.agent : pointerRun?.coordinator?.agent) ||
+    const fixerSlot: ReviewerSlotId =
+      (fixerRole === 'reviewer' ? (inheritedPlan?.slotId || inheritedPlan?.agent) : pointerRun?.coordinator?.agent) ||
       orderedAgents[0]
+    const fixerAgent: AgentId = baseAgentOf(fixerSlot)
     const explicitFixPath = resolveCoordinatorFixSummaryPath(dir, coordState.fixSummaryPath)
     const candidateFixPaths = [
       ...(explicitFixPath ? [explicitFixPath] : []),
-      path.join(dir, `fix-summary-${fixerAgent}.md`),
-      ...orderedAgents.filter(a => a !== fixerAgent).map(a => path.join(dir, `fix-summary-${a}.md`))
+      path.join(dir, `fix-summary-${fixerSlot}.md`),
+      ...orderedAgents.filter(a => a !== fixerSlot).map(a => path.join(dir, `fix-summary-${a}.md`))
     ]
-    let resolvedFixPath = explicitFixPath || path.join(dir, `fix-summary-${fixerAgent}.md`)
+    let resolvedFixPath = explicitFixPath || path.join(dir, `fix-summary-${fixerSlot}.md`)
     let parsedFix: ReturnType<typeof parseFixSummaryMarkdown> | undefined
     for (const candidate of candidateFixPaths) {
       const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
@@ -739,15 +755,17 @@ export function synthesizeExternalRun(
             : 'fixing'
     const effReason = coordState.reason || parsedFix?.reason
     const reReviewers = inheritedPlan && pointerRun
-      ? resolveReReviewersForFixPlan(pointerRun, [fixerAgent])
-      : orderedAgents.filter(a => a !== fixerAgent)
+      ? resolveReReviewersForFixPlan(pointerRun, [fixerSlot])
+      : orderedAgents.filter(a => a !== fixerSlot)
     projectedFixHandoff = {
       mode: orderedAgents.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
       ...(fixerRole === 'origin' ? { owner: 'originalSession' as const } : {}),
       fixerRole,
       fixer: fixerAgent,
+      ...(isExtraSlotId(fixerSlot) ? { fixerSlotId: fixerSlot } : {}),
       queue: [{
         agent: fixerAgent,
+        ...(isExtraSlotId(fixerSlot) ? { slotId: fixerSlot } : {}),
         role: fixerRole,
         phase: stepPhase,
         reportPath: resolvedFixPath,

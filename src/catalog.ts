@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import * as zlib from 'node:zlib'
 import type {
   CatalogModel,
   CatalogSourceKind,
@@ -128,9 +129,100 @@ function querySqliteJson(dbPath: string, sql: string, deadline: number): string 
 type RawOrcaCatalogModel = {
   id?: string
   label?: string
-  efforts?: Array<{ value?: string }>
+  efforts?: Array<{ value?: string; label?: string }>
   supportsFastMode?: boolean
   serviceTiers?: Array<{ value?: string; label?: string; description?: string }>
+}
+
+const MAX_ZSTD_CATALOG_OUTPUT_BYTES = 64 * 1024 * 1024
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
+const ZSTD_STANDARD_MAGIC = 0xfd2fb528
+const ZSTD_SKIPPABLE_MAGIC_MASK = 0xfffffff0
+const ZSTD_SKIPPABLE_MAGIC_BASE = 0x184d2a50
+
+/**
+ * Verify RFC 8878 Zstd frame & block boundaries before decompression.
+ * Node's `zlib.zstdDecompressSync` silently returns empty or partial output on
+ * truncated Zstd frames instead of throwing; validating complete frames ensures
+ * truncated `z1:` payloads always fail closed.
+ */
+function hasCompleteZstdFrames(buf: Buffer): boolean {
+  let offset = 0
+  let standardFrames = 0
+  while (offset < buf.length) {
+    if (offset + 4 > buf.length) return false
+    const magic = buf.readUInt32LE(offset)
+    offset += 4
+    if ((magic & ZSTD_SKIPPABLE_MAGIC_MASK) >>> 0 === ZSTD_SKIPPABLE_MAGIC_BASE) {
+      if (offset + 4 > buf.length) return false
+      const skipSize = buf.readUInt32LE(offset)
+      offset += 4 + skipSize
+      if (offset > buf.length) return false
+      continue
+    }
+    if (magic !== ZSTD_STANDARD_MAGIC) return false
+    if (offset >= buf.length) return false
+    const fhd = buf[offset++]
+    if (((fhd >> 3) & 1) !== 0) return false
+    const fcsFlag = (fhd >> 6) & 3
+    const singleSegment = (fhd >> 5) & 1
+    const checksumFlag = (fhd >> 2) & 1
+    const dictIdFlag = fhd & 3
+    const windowDescSize = singleSegment ? 0 : 1
+    const dictIdSize = dictIdFlag === 0 ? 0 : 1 << (dictIdFlag - 1)
+    const fcsSize = fcsFlag === 0 ? (singleSegment ? 1 : 0) : 1 << fcsFlag
+    offset += windowDescSize + dictIdSize + fcsSize
+    if (offset > buf.length) return false
+
+    let sawLastBlock = false
+    while (!sawLastBlock) {
+      if (offset + 3 > buf.length) return false
+      const bh = buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16)
+      offset += 3
+      const lastBlock = bh & 1
+      const blockType = (bh >> 1) & 3
+      const blockSize = bh >>> 3
+      if (blockType === 3) return false
+      const payloadBytes = blockType === 1 ? 1 : blockSize
+      offset += payloadBytes
+      if (offset > buf.length) return false
+      if (lastBlock === 1) sawLastBlock = true
+    }
+    if (checksumFlag === 1) {
+      offset += 4
+      if (offset > buf.length) return false
+    }
+    standardFrames++
+  }
+  return standardFrames > 0 && offset === buf.length
+}
+
+/**
+ * Decode a single `rows.value` entry from Orca's `agent-model-catalog.db`.
+ * - Plain JSON rows (no `z1:` prefix) are returned as-is.
+ * - `z1:` rows are Base64-decoded and Zstd-decompressed with a strict 64 MiB output cap.
+ * - Corrupt, truncated, invalid Base64, unsupported runtime, or oversized payloads fail closed with `null`.
+ */
+export function decodeOrcaCatalogRowValue(raw: string): string | null {
+  if (typeof raw !== 'string') return null
+  if (!raw.startsWith('z1:')) return raw
+  const payload = raw.slice(3)
+  if (!payload || payload.length % 4 !== 0 || !STRICT_BASE64_RE.test(payload)) {
+    return null
+  }
+  const zstdDecompressSync = (zlib as typeof zlib & {
+    zstdDecompressSync?: (input: Uint8Array, options?: { maxOutputLength?: number }) => Buffer
+  }).zstdDecompressSync
+  if (typeof zstdDecompressSync !== 'function') return null
+  try {
+    const compressed = Buffer.from(payload, 'base64')
+    if (compressed.length === 0 || !hasCompleteZstdFrames(compressed)) return null
+    const decompressed = zstdDecompressSync(compressed, { maxOutputLength: MAX_ZSTD_CATALOG_OUTPUT_BYTES })
+    if (decompressed.length === 0) return null
+    return decompressed.toString('utf8')
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -262,8 +354,11 @@ function createFallbackAgents(): Record<StandardAgentId, CatalogModel[]> {
     ],
     cursor: [
       { id: 'auto', label: 'Auto', efforts: [] },
-      { id: 'claude-opus-4-8', label: 'Claude Opus 4.8', efforts: [] },
-      { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex', efforts: [] }
+      { id: 'composer-2.5', label: 'Composer 2.5', efforts: [] },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: [] },
+      { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', efforts: [] },
+      { id: 'gpt-6.2-astra', label: 'GPT-6.2-Astra', efforts: [] },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [] }
     ],
     opencode: [
       { id: 'default', label: 'Config default', efforts: [] },
@@ -380,44 +475,6 @@ function createFallbackDevinVendors(): DevinVendorGroup[] {
   ]
 }
 
-function loadOrcaAgentCatalog(deadline: number, cacheHome: string): Partial<Record<StandardAgentId, CatalogModel[]>> {
-  const dbPath = path.join(cacheHome, 'orca', 'agent-model-catalog.db')
-  const raw = querySqliteJson(dbPath, 'SELECT json_group_array(value) FROM (SELECT value FROM rows ORDER BY seq ASC);', deadline)
-  if (!raw) return {}
-
-  try {
-    const values = JSON.parse(raw.trim()) as string[]
-    const result: Partial<Record<StandardAgentId, CatalogModel[]>> = {}
-    const supported = new Set<string>(['codex', 'claude', 'antigravity', 'pi', 'mimo-code', 'cursor', 'opencode'])
-
-    for (const itemText of values) {
-      if (Date.now() >= deadline) break
-      try {
-        const parsed = JSON.parse(itemText) as {
-          agent?: string
-          discovered?: {
-            models?: RawOrcaCatalogModel[]
-          }
-        }
-        const agent = parsed.agent
-        const models = parsed.discovered?.models
-        if (!agent || !supported.has(agent) || !Array.isArray(models) || models.length === 0) continue
-
-        const mapped = normalizeStandardAgentModels(agent as StandardAgentId, models)
-        if (mapped.length === 0) continue
-        const existing = result[agent as StandardAgentId]
-        const hasMeta = mapped.some((m) => m.efforts.length > 0 || (m.speeds?.length ?? 0) > 0)
-        if (!existing || hasMeta) {
-          result[agent as StandardAgentId] = mapped
-        }
-      } catch { continue }
-    }
-    return result
-  } catch {
-    return {}
-  }
-}
-
 const EFFORT_LABEL_ORDER = new Map<string, number>([
   ['none', 0],
   ['default', 1],
@@ -429,6 +486,285 @@ const EFFORT_LABEL_ORDER = new Map<string, number>([
   ['max', 7],
   ['ultra', 8]
 ])
+
+const DEVIN_EFFORT_SUFFIX_RE = /^(.+)-(none|minimal|low|medium|high|xhigh|max|ultra)$/i
+
+function formatDevinEffortToken(token: string): string {
+  const lower = token.trim().toLowerCase()
+  if (lower === 'xhigh') return 'XHigh'
+  if (lower === 'none') return 'None'
+  if (lower === 'default') return 'Default'
+  if (lower === 'minimal') return 'Minimal'
+  if (lower === 'low') return 'Low'
+  if (lower === 'medium') return 'Medium'
+  if (lower === 'high') return 'High'
+  if (lower === 'max') return 'Max'
+  if (lower === 'ultra') return 'Ultra'
+  return token.trim() || 'Default'
+}
+
+function stripTrailingEffortFromDevinLabel(rawLabel: string, effortToken: string): string {
+  let trimmed = rawLabel.trim()
+  if (!trimmed) return ''
+  trimmed = trimmed.replace(/\s+(?:fast|priority|lightning|ultrafast|ultraspeed|flex)$/i, '').trim()
+  const escaped = effortToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const patterns = [
+    /\s+(?:no\s+thinking)$/i,
+    new RegExp(`\\s+${escaped}(?:\\s+thinking)?$`, 'i')
+  ]
+  for (const re of patterns) {
+    if (re.test(trimmed)) {
+      const stripped = trimmed.replace(re, '').trim()
+      if (stripped.length > 0) return stripped
+    }
+  }
+  return trimmed
+}
+
+/**
+ * Build `DevinVendorGroup[]` from an Orca `agent-model-catalog.db` `devin` row.
+ * Filters out Fusion entries, groups models by vendor (`classifyDevinVendor`) and family,
+ * expands explicit `efforts` arrays, and pairs speed suffixes (`-fast`/`-priority`/`-lightning` etc.).
+ */
+export function parseDevinOrcaCatalogModels(rawModels: readonly RawOrcaCatalogModel[]): DevinVendorGroup[] {
+  if (!Array.isArray(rawModels) || rawModels.length === 0) return []
+
+  type ExpandedDevinEntry = {
+    id: string
+    family: string
+    effortLabel: string
+    idx: number
+    extraSpeeds: CatalogSpeedOption[]
+  }
+
+  const nonFusion = rawModels.filter((m): m is RawOrcaCatalogModel & { id: string } => {
+    if (!m || typeof m !== 'object' || typeof m.id !== 'string' || !m.id.trim()) return false
+    const id = m.id.trim()
+    const label = typeof m.label === 'string' ? m.label.trim() : ''
+    if (/fusion/i.test(id) || /fusion/i.test(label)) return false
+    return true
+  })
+  if (nonFusion.length === 0) return []
+
+  const expanded: ExpandedDevinEntry[] = []
+  let seqIdx = 0
+
+  for (const m of nonFusion) {
+    const id = m.id.trim()
+    const rawLabel = typeof m.label === 'string' && m.label.trim() ? m.label.trim() : id
+    const explicitSpeeds: CatalogSpeedOption[] = []
+    if (Array.isArray(m.serviceTiers)) {
+      for (const tier of m.serviceTiers) {
+        const tierVal = typeof tier?.value === 'string' ? tier.value.trim() : ''
+        if (!tierVal || tierVal.toLowerCase() === 'default') continue
+        const tLabel = typeof tier.label === 'string' && tier.label.trim() ? tier.label.trim() : tierVal
+        const tDesc = typeof tier.description === 'string' && tier.description.trim() ? tier.description.trim() : undefined
+        const normalizedVal =
+          tierVal.toLowerCase() === 'priority' || tLabel.toLowerCase() === 'fast'
+            ? 'fast'
+            : tierVal.toLowerCase()
+        explicitSpeeds.push({
+          value: normalizedVal,
+          label: tLabel,
+          ...(tDesc ? { description: tDesc } : {}),
+          kind: 'serviceTier',
+          serviceTier: tierVal
+        })
+      }
+    }
+    if (m.supportsFastMode === true && !explicitSpeeds.some(s => s.value === 'fast')) {
+      explicitSpeeds.push({ value: 'fast', label: 'Fast', kind: 'fastMode' })
+    }
+
+    const explicitEfforts = Array.isArray(m.efforts)
+      ? m.efforts
+          .filter((e): e is { value: string; label?: string } => Boolean(e && typeof e.value === 'string' && e.value.trim()))
+          .map(e => ({
+            value: e.value.trim().toLowerCase(),
+            label: typeof e.label === 'string' && e.label.trim() ? e.label.trim() : formatDevinEffortToken(e.value)
+          }))
+      : []
+
+    if (explicitEfforts.length > 0 && !SPEED_SUFFIX_RE.test(id)) {
+      const idEffortMatch = id.match(DEVIN_EFFORT_SUFFIX_RE)
+      const stem = idEffortMatch ? idEffortMatch[1] : id
+      const family = idEffortMatch ? stripTrailingEffortFromDevinLabel(rawLabel, idEffortMatch[2]) : rawLabel
+      for (const eff of explicitEfforts) {
+        const concreteId = eff.value === 'default' ? stem : `${stem}-${eff.value}`
+        expanded.push({
+          id: concreteId,
+          family: family || rawLabel,
+          effortLabel: cleanEffortLabel(family || rawLabel, eff.label) || formatDevinEffortToken(eff.value),
+          idx: seqIdx++,
+          extraSpeeds: explicitSpeeds
+        })
+      }
+      continue
+    }
+
+    const speedMatch = id.match(SPEED_SUFFIX_RE)
+    const baseCandidateId = speedMatch ? speedMatch[1] : id
+    const effMatch = baseCandidateId.match(DEVIN_EFFORT_SUFFIX_RE)
+    if (effMatch) {
+      const effortToken = effMatch[2]
+      const family = stripTrailingEffortFromDevinLabel(rawLabel, effortToken) || rawLabel
+      expanded.push({
+        id,
+        family,
+        effortLabel: formatDevinEffortToken(effortToken),
+        idx: seqIdx++,
+        extraSpeeds: explicitSpeeds
+      })
+    } else {
+      expanded.push({
+        id,
+        family: rawLabel,
+        effortLabel: 'Default',
+        idx: seqIdx++,
+        extraSpeeds: explicitSpeeds
+      })
+    }
+  }
+
+  const allIds = new Set(expanded.map(e => e.id))
+  const speedsByBaseId = new Map<string, CatalogSpeedOption[]>()
+  const pairedFastIds = new Set<string>()
+
+  for (const entry of expanded) {
+    const sm = entry.id.match(SPEED_SUFFIX_RE)
+    if (sm && allIds.has(sm[1])) {
+      const list = speedsByBaseId.get(sm[1]) ?? []
+      list.push(speedSuffixToOption(sm[2], entry.id))
+      speedsByBaseId.set(sm[1], list)
+      pairedFastIds.add(entry.id)
+    }
+  }
+
+  const familyOrder: string[] = []
+  const byFamily = new Map<string, Map<string, { option: DevinEffortOption; rank: number; idx: number }>>()
+
+  for (const entry of expanded) {
+    if (pairedFastIds.has(entry.id)) continue
+    let familyMap = byFamily.get(entry.family)
+    if (!familyMap) {
+      familyMap = new Map()
+      byFamily.set(entry.family, familyMap)
+      familyOrder.push(entry.family)
+    }
+    const mergedSpeeds = sortSpeedOptions([
+      ...(speedsByBaseId.get(entry.id) ?? []),
+      ...entry.extraSpeeds
+    ])
+    const primaryFast = mergedSpeeds.find(s => s.value !== 'flex') ?? mergedSpeeds[0]
+    const option: DevinEffortOption =
+      mergedSpeeds.length > 0
+        ? {
+            id: entry.id,
+            label: entry.effortLabel,
+            ...(primaryFast?.modelId ? { fastId: primaryFast.modelId } : {}),
+            speeds: mergedSpeeds
+          }
+        : { id: entry.id, label: entry.effortLabel }
+    const rank = EFFORT_LABEL_ORDER.get(entry.effortLabel.toLowerCase()) ?? 100 + entry.idx
+    const prev = familyMap.get(entry.id)
+    if (!prev || ((option.speeds?.length ?? 0) > (prev.option.speeds?.length ?? 0))) {
+      familyMap.set(entry.id, { option, rank, idx: prev?.idx ?? entry.idx })
+    }
+  }
+
+  const byVendor = new Map<string, DevinModelGroup[]>()
+  for (const v of VENDOR_ORDER) byVendor.set(v, [])
+
+  for (const family of familyOrder) {
+    const entries = Array.from(byFamily.get(family)?.values() ?? [])
+    if (entries.length === 0) continue
+    entries.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+    const vendor = classifyDevinVendor(family)
+    byVendor.get(vendor)?.push({
+      family,
+      efforts: entries.map(e => e.option)
+    })
+  }
+
+  const vendors: DevinVendorGroup[] = []
+  for (const v of VENDOR_ORDER) {
+    const models = byVendor.get(v) ?? []
+    if (models.length > 0) {
+      vendors.push({ vendor: v, models })
+    }
+  }
+  return vendors
+}
+
+type OrcaCatalogLoadResult = {
+  agents: Partial<Record<StandardAgentId, CatalogModel[]>>
+  devinVendors?: DevinVendorGroup[]
+}
+
+function loadOrcaAgentCatalog(deadline: number, cacheHome: string): OrcaCatalogLoadResult {
+  const dbPath = path.join(cacheHome, 'orca', 'agent-model-catalog.db')
+  const raw = querySqliteJson(dbPath, 'SELECT json_group_array(value) FROM (SELECT value FROM rows ORDER BY seq ASC);', deadline)
+  if (!raw) return { agents: {} }
+
+  try {
+    const values = JSON.parse(raw.trim()) as unknown[]
+    if (!Array.isArray(values)) return { agents: {} }
+    const result: Partial<Record<StandardAgentId, CatalogModel[]>> = {}
+    const existingHasMetaByAgent: Partial<Record<StandardAgentId, boolean>> = {}
+    let devinVendors: DevinVendorGroup[] | undefined
+    let devinExistingHasMeta = false
+    const supported = new Set<string>(['codex', 'claude', 'antigravity', 'pi', 'mimo-code', 'cursor', 'opencode'])
+
+    for (const rawItem of values) {
+      if (Date.now() >= deadline) break
+      if (typeof rawItem !== 'string') continue
+      const itemText = decodeOrcaCatalogRowValue(rawItem)
+      if (!itemText) continue
+      try {
+        const parsed = JSON.parse(itemText) as {
+          agent?: string
+          discovered?: {
+            models?: RawOrcaCatalogModel[]
+          }
+        }
+        const agent = parsed.agent
+        const models = parsed.discovered?.models
+        if (!agent || !Array.isArray(models) || models.length === 0) continue
+
+        if (agent === 'devin') {
+          const parsedDevin = parseDevinOrcaCatalogModels(models)
+          if (parsedDevin.length === 0) continue
+          const hasMeta = parsedDevin.some(v =>
+            v.models.some(g => g.efforts.length > 1 || g.efforts.some(e => (e.speeds?.length ?? 0) > 0))
+          )
+          if (!devinVendors || hasMeta || !devinExistingHasMeta) {
+            devinVendors = parsedDevin
+            devinExistingHasMeta = hasMeta
+          }
+          continue
+        }
+
+        if (!supported.has(agent)) continue
+        const stdAgent = agent as StandardAgentId
+        const mapped = normalizeStandardAgentModels(stdAgent, models)
+        if (mapped.length === 0) continue
+        const existing = result[stdAgent]
+        const existingHasMeta = existingHasMetaByAgent[stdAgent] === true
+        const hasMeta = mapped.some((m) => m.efforts.length > 0 || (m.speeds?.length ?? 0) > 0)
+        if (!existing || hasMeta || !existingHasMeta) {
+          result[stdAgent] = mapped
+          existingHasMetaByAgent[stdAgent] = hasMeta
+        }
+      } catch { continue }
+    }
+    return {
+      agents: result,
+      ...(devinVendors && devinVendors.length > 0 ? { devinVendors } : {})
+    }
+  } catch {
+    return { agents: {} }
+  }
+}
 
 export function parseDevinConfigOptions(rawOptions: unknown): DevinVendorGroup[] {
   if (!Array.isArray(rawOptions)) return []
@@ -650,23 +986,28 @@ export function discoverCatalog(skipLiveDiscovery = false, cacheHome = defaultCa
   }
 
   const liveOrca = loadOrcaAgentCatalog(deadline, cacheHome)
-  for (const id of Object.keys(liveOrca) as StandardAgentId[]) sources[id] = 'orca-cache'
+  for (const id of Object.keys(liveOrca.agents) as StandardAgentId[]) sources[id] = 'orca-cache'
   const agents: Record<StandardAgentId, CatalogModel[]> = {
-    codex: liveOrca.codex ?? fallbackAgents.codex,
-    claude: liveOrca.claude ?? fallbackAgents.claude,
-    antigravity: liveOrca.antigravity ?? fallbackAgents.antigravity,
-    pi: liveOrca.pi ?? fallbackAgents.pi,
-    'mimo-code': liveOrca['mimo-code'] ?? fallbackAgents['mimo-code'],
-    cursor: liveOrca.cursor ?? fallbackAgents.cursor,
-    opencode: liveOrca.opencode ?? fallbackAgents.opencode
+    codex: liveOrca.agents.codex ?? fallbackAgents.codex,
+    claude: liveOrca.agents.claude ?? fallbackAgents.claude,
+    antigravity: liveOrca.agents.antigravity ?? fallbackAgents.antigravity,
+    pi: liveOrca.agents.pi ?? fallbackAgents.pi,
+    'mimo-code': liveOrca.agents['mimo-code'] ?? fallbackAgents['mimo-code'],
+    cursor: liveOrca.agents.cursor ?? fallbackAgents.cursor,
+    opencode: liveOrca.agents.opencode ?? fallbackAgents.opencode
   }
 
-  const devinLive = loadDevinCatalogFromDesktopCache(deadline, cacheHome)
+  const devinDesktop = loadDevinCatalogFromDesktopCache(deadline, cacheHome)
+  const devinResolved = devinDesktop
+    ? devinDesktop
+    : liveOrca.devinVendors && liveOrca.devinVendors.length > 0
+      ? { vendors: liveOrca.devinVendors, source: 'orca-cache' as const }
+      : null
   return {
-    devinVendors: devinLive?.vendors ?? createFallbackDevinVendors(),
+    devinVendors: devinResolved?.vendors ?? createFallbackDevinVendors(),
     agents,
     sources,
-    devinSource: devinLive?.source ?? 'builtin',
+    devinSource: devinResolved?.source ?? 'builtin',
     updatedAt: Date.now()
   }
 }

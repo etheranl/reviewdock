@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { DEFAULT_AGENT_ORDER } from '../config'
+import { baseAgentOf, DEFAULT_AGENT_ORDER, isExtraSlotId, slotKeyOf } from '../config'
 import { tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
@@ -11,6 +11,7 @@ import type {
   FixerRole,
   LiveAgentState,
   NativeSessionCleanStatus,
+  ReviewerSlotId,
   SessionCloseStatus,
   StopCoordinatorDelivery,
   SupportedUiLocale
@@ -353,7 +354,8 @@ export async function stopActiveReview(options: {
           targetRun.coordinator.handle = diskMeta.coordinator.handle
         }
         for (const item of targetRun.launched) {
-          const dItem = diskMeta.launched?.find(x => x.agent === item.agent)
+          const sKey = slotKeyOf(item)
+          const dItem = diskMeta.launched?.find(x => slotKeyOf(x) === sKey)
           if (!dItem) continue
           if (!item.dispatchId && dItem.dispatchId) item.dispatchId = dItem.dispatchId
           if (!item.taskId && dItem.taskId) item.taskId = dItem.taskId
@@ -378,14 +380,20 @@ export async function stopActiveReview(options: {
     writeStopRequested(reportDir, requestedAt, targetRun.stopNotifiedAgents || [], [], { reason: 'user' })
   }
 
-  const notified: AgentId[] = []
-  const aborted: AgentId[] = []
-  const failed: { agent: AgentId; reason: string }[] = []
-  const deferredToCoordinator: AgentId[] = []
-  const deferredFixersToCoordinator: AgentId[] = []
+  const notified: ReviewerSlotId[] = []
+  const aborted: ReviewerSlotId[] = []
+  const failed: { agent: AgentId; slotId?: ReviewerSlotId; reason: string }[] = []
+  const deferredToCoordinator: ReviewerSlotId[] = []
+  const deferredFixersToCoordinator: ReviewerSlotId[] = []
   const dispatchCleanupState = new Map<string, { stopped: boolean; release?: CloseOutcome }>()
-  const itemReleaseOutcomes = new Map<AgentId, CloseOutcome>()
-  const fixStepReleaseOutcomes = new Map<AgentId, CloseOutcome>()
+  const itemReleaseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
+  const fixStepReleaseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
+  const pushFailed = (slot: ReviewerSlotId, reason: string) => {
+    const base = baseAgentOf(slot)
+    if (!failed.some(f => (f.slotId ?? f.agent) === slot)) {
+      failed.push({ agent: base, ...(isExtraSlotId(slot) ? { slotId: slot } : {}), reason })
+    }
+  }
   const resolvedCoordinatorTarget =
     targetRun.dispatchMode === 'orchestrated' && targetRun.coordinator?.handle
       ? resolveOrchestrationTarget({ launchRef: targetRun.coordinator.handle })
@@ -418,9 +426,10 @@ export async function stopActiveReview(options: {
 
   await Promise.all(
     activeItems.map(async (item) => {
+      const sKey = slotKeyOf(item)
       // 共用聊天中已派发的子评审直接 worker-stop + worker-release；尚未回传 dispatchId 的归入主控停止通知队列（M9）。
       if (sharedChat && !item.dispatchId) {
-        if (resolvedCoordinatorTarget) deferredToCoordinator.push(item.agent)
+        if (resolvedCoordinatorTarget) deferredToCoordinator.push(sKey)
         return
       }
       if (awaitingDispatch && !item.dispatchId) return
@@ -428,8 +437,8 @@ export async function stopActiveReview(options: {
       if (cleanDispatch) {
         const res = await stopAndReleaseDispatch(cleanDispatch)
         if (res.stopped) {
-          if (!aborted.includes(item.agent)) aborted.push(item.agent)
-          if (res.release) itemReleaseOutcomes.set(item.agent, res.release)
+          if (!aborted.includes(sKey)) aborted.push(sKey)
+          if (res.release) itemReleaseOutcomes.set(sKey, res.release)
           return
         }
       }
@@ -438,17 +447,14 @@ export async function stopActiveReview(options: {
       const resolved = resolveOrchestrationTarget(item)
       if (!resolved) {
         if (resolvedCoordinatorTarget) {
-          deferredToCoordinator.push(item.agent)
+          deferredToCoordinator.push(sKey)
           return
         }
-        failed.push({
-          agent: item.agent,
-          reason: 'No active Orca session handle found for this reviewer'
-        })
+        pushFailed(sKey, 'No active Orca session handle found for this reviewer')
         return
       }
 
-      const promptFile = path.join(reportDir, `stop-prompt-${item.agent}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
+      const promptFile = path.join(reportDir, `stop-prompt-${sKey}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
       fs.writeFileSync(promptFile, buildStopReviewPrompt(item, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
       const subject = `[ReviewDock] Stop Round ${targetRun.round} & list current defects`
       const sendArgs = [
@@ -509,8 +515,8 @@ export async function stopActiveReview(options: {
         }
       }
 
-      if (delivered) notified.push(item.agent)
-      else failed.push({ agent: item.agent, reason: lastReason || 'Failed to deliver stop directive' })
+      if (delivered) notified.push(sKey)
+      else pushFailed(sKey, lastReason || 'Failed to deliver stop directive')
     })
   )
 
@@ -520,7 +526,7 @@ export async function stopActiveReview(options: {
   )
   if (hadActiveFix && targetRun.fixHandoff) {
     const fix = targetRun.fixHandoff
-    const activeFixSteps: Array<{ agent: AgentId; role?: FixerRole; reportPath: string; dispatchId?: string; launchRef?: string }> =
+    const activeFixSteps: Array<{ agent: AgentId; slotId?: ReviewerSlotId; role?: FixerRole; reportPath: string; dispatchId?: string; launchRef?: string }> =
       Array.isArray(fix.queue) && fix.queue.length > 0
         ? (() => {
             const fixingSteps = fix.queue.filter(s => s.phase === 'fixing')
@@ -528,9 +534,10 @@ export async function stopActiveReview(options: {
             const firstQueued = fix.queue.find(s => s.phase === 'queued')
             return firstQueued ? [firstQueued] : []
           })()
-        : [{ agent: fix.fixer, role: fix.fixerRole, reportPath: fix.reportPath, dispatchId: fix.dispatchId, launchRef: fix.launchRef }]
+        : [{ agent: fix.fixer, ...(fix.fixerSlotId ? { slotId: fix.fixerSlotId } : {}), role: fix.fixerRole, reportPath: fix.reportPath, dispatchId: fix.dispatchId, launchRef: fix.launchRef }]
 
     for (const step of activeFixSteps) {
+      const stepKey = slotKeyOf(step)
       // L4: When the fix step belongs to the original conversation (`role === 'origin'`), NEVER look up
       // `targetRun.launched.find(agent)` — doing so collides with same-agent reviewer workers (e.g. codex chat + codex reviewer).
       const isOriginFixStep =
@@ -538,36 +545,37 @@ export async function stopActiveReview(options: {
         (!step.role && (fix.fixerRole === 'origin' || fix.owner === 'originalSession' || targetRun.fixPlan?.executor === 'origin'))
       if (isOriginFixStep) {
         if (resolvedCoordinatorTarget) {
-          deferredFixersToCoordinator.push(step.agent)
+          deferredFixersToCoordinator.push(stepKey)
           continue
         }
       }
-      const launchedMatch = isOriginFixStep ? undefined : targetRun.launched.find(x => x.agent === step.agent)
+      const launchedMatch = isOriginFixStep ? undefined : targetRun.launched.find(x => slotKeyOf(x) === stepKey)
+      const fixRootSlot = fix.fixerSlotId ?? fix.fixer
       const effDispatchId =
         step.dispatchId ||
-        (fix.fixer === step.agent ? fix.dispatchId : undefined) ||
+        (fixRootSlot === stepKey ? fix.dispatchId : undefined) ||
         launchedMatch?.dispatchId
       const effLaunchRef =
         step.launchRef ||
-        (fix.fixer === step.agent ? fix.launchRef : undefined) ||
+        (fixRootSlot === stepKey ? fix.launchRef : undefined) ||
         launchedMatch?.launchRef
 
       if (sharedChat && !effDispatchId) {
-        if (resolvedCoordinatorTarget) deferredFixersToCoordinator.push(step.agent)
+        if (resolvedCoordinatorTarget) deferredFixersToCoordinator.push(stepKey)
         continue
       }
       let stoppedViaWorkerStop = false
       const cleanDispatch = targetRun.dispatchMode === 'orchestrated' ? normalizeDispatchId(effDispatchId) : null
       if (cleanDispatch) {
-        if (aborted.includes(step.agent) && dispatchCleanupState.get(cleanDispatch)?.stopped) {
+        if (aborted.includes(stepKey) && dispatchCleanupState.get(cleanDispatch)?.stopped) {
           stoppedViaWorkerStop = true
           const existingRelease = dispatchCleanupState.get(cleanDispatch)?.release
-          if (existingRelease) fixStepReleaseOutcomes.set(step.agent, existingRelease)
+          if (existingRelease) fixStepReleaseOutcomes.set(stepKey, existingRelease)
         } else {
           const res = await stopAndReleaseDispatch(cleanDispatch)
           if (res.stopped) {
-            if (!aborted.includes(step.agent)) aborted.push(step.agent)
-            if (res.release) fixStepReleaseOutcomes.set(step.agent, res.release)
+            if (!aborted.includes(stepKey)) aborted.push(stepKey)
+            if (res.release) fixStepReleaseOutcomes.set(stepKey, res.release)
             stoppedViaWorkerStop = true
           }
         }
@@ -578,15 +586,15 @@ export async function stopActiveReview(options: {
       const resolvedFix = resolveOrchestrationTarget({ dispatchId: effDispatchId, launchRef: effLaunchRef })
       if (!resolvedFix) {
         if (resolvedCoordinatorTarget) {
-          deferredFixersToCoordinator.push(step.agent)
-        } else if (!failed.some(f => f.agent === step.agent)) {
-          failed.push({ agent: step.agent, reason: 'No active Orca session handle found for this fixer' })
+          deferredFixersToCoordinator.push(stepKey)
+        } else {
+          pushFailed(stepKey, 'No active Orca session handle found for this fixer')
         }
         continue
       }
 
-      const stepFixState: CrFixHandoffState = { ...fix, fixer: step.agent, reportPath: step.reportPath }
-      const fixPromptFile = path.join(reportDir, `stop-fix-${step.agent}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
+      const stepFixState: CrFixHandoffState = { ...fix, fixer: step.agent, ...(step.slotId ? { fixerSlotId: step.slotId } : {}), reportPath: step.reportPath }
+      const fixPromptFile = path.join(reportDir, `stop-fix-${stepKey}-${requestedAt}-${randomUUID().slice(0, 8)}.md`)
       fs.writeFileSync(fixPromptFile, buildStopFixPrompt(stepFixState, targetRun, uiLocale), { flag: 'wx', mode: 0o600 })
       const sendArgs = [
         'orchestration', 'send',
@@ -637,18 +645,19 @@ export async function stopActiveReview(options: {
         }
       }
       if (delivered) {
-        if (!notified.includes(step.agent)) notified.push(step.agent)
-      } else if (!failed.some(f => f.agent === step.agent)) {
-        failed.push({ agent: step.agent, reason: lastReason || 'Failed to deliver stop directive to fixer' })
+        if (!notified.includes(stepKey)) notified.push(stepKey)
+      } else {
+        pushFailed(stepKey, lastReason || 'Failed to deliver stop directive to fixer')
       }
     }
   }
 
   // 3. Run-level sweep via `orca orchestration worker-list --run <orchestrationRunId>` to catch
-  //    straggler sub-workers whose `dispatch-<agent>.out` was not yet reconciled into run-meta.json,
+  //    straggler sub-workers whose `dispatch-<slotId>.out` was not yet reconciled into run-meta.json,
   //    or already-exited workers still sitting in `reclaimable` / `active` state.
   if (orchestrationRunId && SAFE_ORCA_ID_RE.test(orchestrationRunId)) {
     const runWorkers = await listRunOrchestrationWorkers(cli, orchestrationRunId, targetRun.workspacePath, invoke)
+    const matchedSweepSlots = new Set<ReviewerSlotId>()
     for (const worker of runWorkers) {
       if (worker.terminalState === 'released') continue
       if (isCoordinatorSelfWorker(worker, targetRun)) continue
@@ -666,10 +675,12 @@ export async function stopActiveReview(options: {
       const matchedItem =
         targetRun.launched.find(x => normalizeDispatchId(x.dispatchId) === cleanDispatch) ??
         (inferredAgent
-          ? targetRun.launched.find(x => x.agent === inferredAgent && !x.dispatchId && !isPrimaryResultSession(targetRun, x))
+          ? targetRun.launched.find(x => x.agent === inferredAgent && !x.dispatchId && !matchedSweepSlots.has(slotKeyOf(x)) && !isPrimaryResultSession(targetRun, x))
           : undefined)
 
       if (matchedItem && !isPrimaryResultSession(targetRun, matchedItem)) {
+        const mKey = slotKeyOf(matchedItem)
+        matchedSweepSlots.add(mKey)
         if (!matchedItem.dispatchId) matchedItem.dispatchId = cleanDispatch
         if (!matchedItem.taskId && typeof worker.taskId === 'string' && worker.taskId.trim()) {
           matchedItem.taskId = worker.taskId.trim()
@@ -679,13 +690,13 @@ export async function stopActiveReview(options: {
           matchedItem.launchRef = wHandle.trim()
         }
         if (sweepRes.release) {
-          itemReleaseOutcomes.set(matchedItem.agent, sweepRes.release)
+          itemReleaseOutcomes.set(mKey, sweepRes.release)
         }
         if (sweepRes.stopped && matchedItem.stage !== 'reportReady') {
-          if (!aborted.includes(matchedItem.agent)) aborted.push(matchedItem.agent)
-          const failIdx = failed.findIndex(f => f.agent === matchedItem.agent)
+          if (!aborted.includes(mKey)) aborted.push(mKey)
+          const failIdx = failed.findIndex(f => (f.slotId ?? f.agent) === mKey)
           if (failIdx >= 0) failed.splice(failIdx, 1)
-          const defIdx = deferredToCoordinator.indexOf(matchedItem.agent)
+          const defIdx = deferredToCoordinator.indexOf(mKey)
           if (defIdx >= 0) deferredToCoordinator.splice(defIdx, 1)
         }
       }
@@ -780,12 +791,13 @@ export async function stopActiveReview(options: {
       if (targetRun.coordinator?.agent && !aborted.includes(targetRun.coordinator.agent) && !notified.includes(targetRun.coordinator.agent)) {
         notified.push(targetRun.coordinator.agent)
       }
-      for (const agent of [...deferredToCoordinator, ...deferredFixersToCoordinator]) {
-        if (!aborted.includes(agent) && !notified.includes(agent)) notified.push(agent)
+      for (const slot of [...deferredToCoordinator, ...deferredFixersToCoordinator]) {
+        if (!aborted.includes(slot) && !notified.includes(slot)) notified.push(slot)
       }
       for (const item of activeItems) {
-        if (!aborted.includes(item.agent) && !notified.includes(item.agent) && !failed.some(f => f.agent === item.agent)) {
-          notified.push(item.agent)
+        const sKey = slotKeyOf(item)
+        if (!aborted.includes(sKey) && !notified.includes(sKey) && !failed.some(f => (f.slotId ?? f.agent) === sKey)) {
+          notified.push(sKey)
         }
       }
     } else {
@@ -793,9 +805,9 @@ export async function stopActiveReview(options: {
       if (unreached.length === 0 && targetRun.coordinator?.agent) {
         unreached.push(targetRun.coordinator.agent)
       }
-      for (const agent of unreached) {
-        if (!aborted.includes(agent) && !notified.includes(agent) && !failed.some(f => f.agent === agent)) {
-          failed.push({ agent, reason: coordReason || 'Failed to deliver stop directive to coordinator' })
+      for (const slot of unreached) {
+        if (!aborted.includes(slot) && !notified.includes(slot)) {
+          pushFailed(slot, coordReason || 'Failed to deliver stop directive to coordinator')
         }
       }
     }
@@ -804,7 +816,7 @@ export async function stopActiveReview(options: {
   // L5: When stopping mid-fix in a Git workspace with a baseline snapshot, capture a final partial patch
   // so the user can cleanly one-click Undo edits already written before the interruption.
   const stoppedFixPatchCaptures = new Map<
-    AgentId,
+    ReviewerSlotId,
     {
       role?: FixerRole
       patchPath: string
@@ -833,6 +845,7 @@ export async function stopActiveReview(options: {
         (fix.fixer
           ? {
               agent: fix.fixer,
+              ...(fix.fixerSlotId ? { slotId: fix.fixerSlotId } : {}),
               ...(fallbackRole ? { role: fallbackRole } : {}),
               phase: 'stopped',
               reportPath: fix.reportPath
@@ -850,7 +863,7 @@ export async function stopActiveReview(options: {
                 ? [...scratchStep.patchFiles]
                 : undefined
           const filesChanged = scratchStep.filesChanged ?? changedFiles?.length
-          stoppedFixPatchCaptures.set(scratchStep.agent, {
+          stoppedFixPatchCaptures.set(slotKeyOf(scratchStep), {
             ...(scratchStep.role ? { role: scratchStep.role } : {}),
             patchPath: scratchStep.patchPath,
             ...(scratchStep.patchLines !== undefined ? { patchLines: scratchStep.patchLines } : {}),
@@ -899,7 +912,7 @@ export async function stopActiveReview(options: {
     updatedRun.revision = Math.max(updatedRun.revision + 1, Math.floor(requestedAt) * 10 + 1)
     for (const item of updatedRun.launched) {
       if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
-      if (aborted.includes(item.agent)) {
+      if (aborted.includes(slotKeyOf(item))) {
         item.status = 'cancelled'
         item.completedAt = item.completedAt ?? requestedAt
       }
@@ -915,7 +928,8 @@ export async function stopActiveReview(options: {
     hydratedNewDispatchMeta = true
   }
   for (const srcItem of targetRun.launched) {
-    const dstItem = updatedRun.launched.find(x => x.agent === srcItem.agent)
+    const sKey = slotKeyOf(srcItem)
+    const dstItem = updatedRun.launched.find(x => slotKeyOf(x) === sKey)
     if (!dstItem) continue
     if (!dstItem.dispatchId && srcItem.dispatchId) {
       dstItem.dispatchId = srcItem.dispatchId
@@ -933,14 +947,14 @@ export async function stopActiveReview(options: {
 
   // 4. Native client session cleanup for stopped Devin / Codex sub-reviewers (Scheme A),
   //    strictly respecting `autoCloseCompletedSessions !== false` and never touching the coordinator.
-  const nativeCleanOutcomes = new Map<AgentId, NativeSessionCleanupOutcome>()
+  const nativeCleanOutcomes = new Map<ReviewerSlotId, NativeSessionCleanupOutcome>()
   if (updatedRun.autoCloseCompletedSessions !== false) {
     const cleanupTargets = updatedRun.launched.filter(item => isItemEligibleForNativeSessionCleanup(updatedRun, item))
     if (cleanupTargets.length > 0) {
       await Promise.all(
         cleanupTargets.map(async (item) => {
           const outcome = await cleanupNativeClientSessionForItem(updatedRun, structuredClone(item), { now: requestedAt })
-          nativeCleanOutcomes.set(item.agent, outcome)
+          nativeCleanOutcomes.set(slotKeyOf(item), outcome)
         })
       )
     }
@@ -960,21 +974,22 @@ export async function stopActiveReview(options: {
       target.coordinator.orchestrationRunId = orchestrationRunId
     }
     for (const srcItem of targetRun.launched) {
-      const dstItem = target.launched.find(x => x.agent === srcItem.agent)
+      const sKey = slotKeyOf(srcItem)
+      const dstItem = target.launched.find(x => slotKeyOf(x) === sKey)
       if (!dstItem) continue
       if (!dstItem.dispatchId && srcItem.dispatchId) dstItem.dispatchId = srcItem.dispatchId
       if (!dstItem.taskId && srcItem.taskId) dstItem.taskId = srcItem.taskId
       if (!dstItem.launchRef && srcItem.launchRef) dstItem.launchRef = srcItem.launchRef
     }
-    for (const [agent, outcome] of itemReleaseOutcomes.entries()) {
-      const dstItem = target.launched.find(x => x.agent === agent)
+    for (const [slotKey, outcome] of itemReleaseOutcomes.entries()) {
+      const dstItem = target.launched.find(x => slotKeyOf(x) === slotKey)
       if (dstItem && !isPrimaryResultSession(target, dstItem)) {
         if (applyCloseOutcomeToEntry(dstItem, outcome, requestedAt)) closedAnything = true
       }
     }
     if (Array.isArray(target.fixHandoff?.queue)) {
-      for (const [agent, outcome] of fixStepReleaseOutcomes.entries()) {
-        const dstStep = target.fixHandoff.queue.find(s => s.agent === agent)
+      for (const [slotKey, outcome] of fixStepReleaseOutcomes.entries()) {
+        const dstStep = target.fixHandoff.queue.find(s => slotKeyOf(s) === slotKey)
         if (dstStep && !isPrimaryResultSession(target, dstStep)) {
           if (applyCloseOutcomeToEntry(dstStep, outcome, requestedAt)) closedAnything = true
         }
@@ -983,14 +998,15 @@ export async function stopActiveReview(options: {
     if (stoppedFixPatchCaptures.size > 0 && target.fixHandoff) {
       const queue = target.fixHandoff.queue ?? (target.fixHandoff.queue = [{
         agent: target.fixHandoff.fixer,
+        ...(target.fixHandoff.fixerSlotId ? { slotId: target.fixHandoff.fixerSlotId } : {}),
         ...(target.fixHandoff.fixerRole ? { role: target.fixHandoff.fixerRole } : {}),
         phase: target.fixHandoff.phase === 'stopped' ? 'stopped' : 'fixing',
         reportPath: target.fixHandoff.reportPath,
         startedAt: target.fixHandoff.startedAt,
         ...(target.fixHandoff.completedAt !== undefined ? { completedAt: target.fixHandoff.completedAt } : {})
       }])
-      for (const [agent, captured] of stoppedFixPatchCaptures.entries()) {
-        const dstStep = queue.find(s => s.agent === agent) ?? queue[0]
+      for (const [slotKey, captured] of stoppedFixPatchCaptures.entries()) {
+        const dstStep = queue.find(s => slotKeyOf(s) === slotKey) ?? queue[0]
         if (dstStep && !dstStep.patchPath) {
           if (captured.role && !dstStep.role) dstStep.role = captured.role
           dstStep.patchPath = captured.patchPath
@@ -1008,8 +1024,8 @@ export async function stopActiveReview(options: {
       const refreshedHistory = collectCycleFixHistory(target)
       if (refreshedHistory.length > 0) target.fixHistory = refreshedHistory
     }
-    for (const [agent, outcome] of nativeCleanOutcomes.entries()) {
-      const dstItem = target.launched.find(x => x.agent === agent)
+    for (const [slotKey, outcome] of nativeCleanOutcomes.entries()) {
+      const dstItem = target.launched.find(x => slotKeyOf(x) === slotKey)
       if (dstItem && dstItem.nativeSessionCleanedAt === undefined) {
         applyNativeCleanOutcomeToEntry(dstItem, outcome)
       }
@@ -1208,7 +1224,7 @@ function auditRoundSettledForFinalization(run: Run): boolean {
   return allTerminal && run.launched.length > 0
 }
 
-function isReviewerPendingOrRunningSelfFix(run: Run, agent: AgentId): boolean {
+function isReviewerPendingOrRunningSelfFix(run: Run, slotKey: ReviewerSlotId): boolean {
   if (run.stopRequestedAt) return false
   if (run.convergenceHalted) return false
   const plan = resolveEffectiveFixPlan(run)
@@ -1217,9 +1233,9 @@ function isReviewerPendingOrRunningSelfFix(run: Run, agent: AgentId): boolean {
   if (plan.executor !== 'reviewer') return false
   if (run.fixHandoff?.fixerRole === 'origin' || run.fixHandoff?.owner === 'originalSession') return false
   if (Array.isArray(run.fixHandoff?.queue)) {
-    const step = run.fixHandoff.queue.find(s => s.agent === agent && s.role !== 'origin')
+    const step = run.fixHandoff.queue.find(s => slotKeyOf(s) === slotKey && s.role !== 'origin')
     if (step && (step.phase === 'queued' || step.phase === 'fixing')) return true
-  } else if (run.fixHandoff?.phase === 'fixing' && run.fixHandoff.fixer === agent) {
+  } else if (run.fixHandoff?.phase === 'fixing' && (run.fixHandoff.fixerSlotId ?? run.fixHandoff.fixer) === slotKey) {
     return true
   }
   return false
@@ -1228,8 +1244,8 @@ function isReviewerPendingOrRunningSelfFix(run: Run, agent: AgentId): boolean {
 export function markManagedAncestorStopped(
   pointerRun: Run | null,
   externalRun: Run,
-  notified: AgentId[],
-  aborted: AgentId[]
+  notified: ReviewerSlotId[],
+  aborted: ReviewerSlotId[]
 ): Run | null {
   if (!pointerRun || pointerRun.stopRequestedAt) return pointerRun
   if (path.dirname(pointerRun.reportDir) !== path.dirname(externalRun.reportDir)) return pointerRun
@@ -1356,7 +1372,7 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
   if (run.autoCloseCompletedSessions !== false) {
     for (const item of run.launched) {
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
-      const pendingSelfFix = isReviewerPendingOrRunningSelfFix(run, item.agent)
+      const pendingSelfFix = isReviewerPendingOrRunningSelfFix(run, slotKeyOf(item))
       if (
         itemDone &&
         (auditSettled || Boolean(run.stopRequestedAt)) &&
@@ -1443,9 +1459,9 @@ export async function finalizeRunLifecycle(options: {
     // Step 2: Run async CLI operations (close completed worker sessions + native Devin/Codex cleanup
     // + mechanical convergence halt coordinator notice) WITHOUT holding `.status.lock` and WITHOUT
     // directly writing the stale pre-await `fresh` snapshot back afterwards (M4).
-    const itemCloseOutcomes = new Map<AgentId, CloseOutcome>()
-    const fixStepCloseOutcomes = new Map<AgentId, CloseOutcome>()
-    const nativeCleanOutcomes = new Map<AgentId, NativeSessionCleanupOutcome>()
+    const itemCloseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
+    const fixStepCloseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
+    const nativeCleanOutcomes = new Map<ReviewerSlotId, NativeSessionCleanupOutcome>()
     let haltNotifyOutcome: { notifiedAt?: number; notifyError?: string } | undefined
 
     // L8: Only user-initiated stop bypasses the 45s settle grace window and active-report streaming guard.
@@ -1475,8 +1491,9 @@ export async function finalizeRunLifecycle(options: {
       const freshSnapshot = structuredClone(fresh)
 
       for (const item of fresh.launched) {
+        const sKey = slotKeyOf(item)
         const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
-        const pendingSelfFix = isReviewerPendingOrRunningSelfFix(fresh, item.agent)
+        const pendingSelfFix = isReviewerPendingOrRunningSelfFix(fresh, sKey)
         const shouldCloseSession = Boolean(
           itemDone &&
           (auditSettled || Boolean(fresh.stopRequestedAt)) &&
@@ -1503,7 +1520,7 @@ export async function finalizeRunLifecycle(options: {
                   settleGraceMs,
                   forceImmediateStop
                 })
-                itemCloseOutcomes.set(item.agent, closeRes)
+                itemCloseOutcomes.set(sKey, closeRes)
               }
               const releaseSettledNow = !releaseAwaitingSettlement || (closeRes !== undefined && closeRes.status !== 'pending')
               if (shouldCleanNative && releaseSettledNow && closeRes?.status !== 'pending') {
@@ -1511,7 +1528,7 @@ export async function finalizeRunLifecycle(options: {
                   now,
                   pendingSelfFix
                 })
-                nativeCleanOutcomes.set(item.agent, nativeRes)
+                nativeCleanOutcomes.set(sKey, nativeRes)
               }
             })()
           )
@@ -1526,6 +1543,7 @@ export async function finalizeRunLifecycle(options: {
             isClosableSessionEntry(step) &&
             !inCooldown(step)
           ) {
+            const stepKey = slotKeyOf(step)
             const stepCopy = structuredClone(step)
             tasks.push(
               closeManagedSession(stepCopy, fresh.workspacePath, invoke, {
@@ -1533,7 +1551,7 @@ export async function finalizeRunLifecycle(options: {
                 settleGraceMs,
                 forceImmediateStop
               }).then((res) => {
-                fixStepCloseOutcomes.set(step.agent, res)
+                fixStepCloseOutcomes.set(stepKey, res)
               })
             )
           }
@@ -1556,22 +1574,22 @@ export async function finalizeRunLifecycle(options: {
 
     const mergePostAwaitIntoRun = (target: Run): void => {
       let closedAnything = false
-      for (const [agent, outcome] of itemCloseOutcomes.entries()) {
-        const targetItem = target.launched.find(x => x.agent === agent)
+      for (const [slotKey, outcome] of itemCloseOutcomes.entries()) {
+        const targetItem = target.launched.find(x => slotKeyOf(x) === slotKey)
         if (targetItem) {
           if (applyCloseOutcomeToEntry(targetItem, outcome, now)) closedAnything = true
         }
       }
       if (Array.isArray(target.fixHandoff?.queue)) {
-        for (const [agent, outcome] of fixStepCloseOutcomes.entries()) {
-          const targetStep = target.fixHandoff.queue.find(s => s.agent === agent)
+        for (const [slotKey, outcome] of fixStepCloseOutcomes.entries()) {
+          const targetStep = target.fixHandoff.queue.find(s => slotKeyOf(s) === slotKey)
           if (targetStep) {
             if (applyCloseOutcomeToEntry(targetStep, outcome, now)) closedAnything = true
           }
         }
       }
-      for (const [agent, outcome] of nativeCleanOutcomes.entries()) {
-        const targetItem = target.launched.find(x => x.agent === agent)
+      for (const [slotKey, outcome] of nativeCleanOutcomes.entries()) {
+        const targetItem = target.launched.find(x => slotKeyOf(x) === slotKey)
         if (targetItem && targetItem.nativeSessionCleanedAt === undefined) {
           applyNativeCleanOutcomeToEntry(targetItem, outcome)
         }

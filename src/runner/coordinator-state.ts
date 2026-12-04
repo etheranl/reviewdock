@@ -1,11 +1,11 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { isAgentId } from '../config'
+import { isAgentId, isValidReviewerSlotId, parseReviewerSlotId } from '../config'
 import type {
-  AgentId,
   CrCoordinatorDispatchEntry,
   CrCoordinatorState,
-  FixDecisionStatus
+  FixDecisionStatus,
+  ReviewerSlotId
 } from '../protocol'
 import { atomicWriteFile, resolveRegularFileInsideDir } from './paths'
 
@@ -119,6 +119,12 @@ function validateDispatchEntry(raw: unknown): CrCoordinatorDispatchEntry | null 
   const obj = raw as Record<string, unknown>
   if (!isAgentId(obj.agent)) return null
   const entry: CrCoordinatorDispatchEntry = { agent: obj.agent }
+  if (obj.slotId !== undefined) {
+    if (typeof obj.slotId !== 'string') return null
+    const parsedSlot = parseReviewerSlotId(obj.slotId)
+    if (!parsedSlot || parsedSlot.baseAgent !== obj.agent) return null
+    entry.slotId = parsedSlot.slotId
+  }
   if (obj.dispatchId !== undefined) {
     if (typeof obj.dispatchId !== 'string' || !obj.dispatchId.trim() || /[\s\x00-\x1f]/.test(obj.dispatchId.trim())) {
       return null
@@ -175,10 +181,21 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
   if (typeof obj.updatedAt !== 'number' || !Number.isFinite(obj.updatedAt) || obj.updatedAt <= 0) return null
 
   if (!Array.isArray(obj.expectedReviewers) || obj.expectedReviewers.length === 0) return null
-  const expectedReviewers: AgentId[] = []
+  const expectedReviewers: ReviewerSlotId[] = []
   for (const entry of obj.expectedReviewers) {
-    if (!isAgentId(entry)) return null
+    if (!isValidReviewerSlotId(entry)) return null
     if (!expectedReviewers.includes(entry)) expectedReviewers.push(entry)
+  }
+
+  let expectedSlots: ReviewerSlotId[] | undefined
+  if (obj.expectedSlots !== undefined) {
+    if (!Array.isArray(obj.expectedSlots) || obj.expectedSlots.length === 0) return null
+    const validatedSlots: ReviewerSlotId[] = []
+    for (const entry of obj.expectedSlots) {
+      if (!isValidReviewerSlotId(entry)) return null
+      if (!validatedSlots.includes(entry)) validatedSlots.push(entry)
+    }
+    expectedSlots = validatedSlots
   }
 
   let previousRunId: string | undefined
@@ -237,6 +254,7 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     ...(decision ? { decision } : {}),
     ...(reason ? { reason } : {}),
     expectedReviewers,
+    ...(expectedSlots ? { expectedSlots } : {}),
     ...(dispatches !== undefined ? { dispatches } : {}),
     ...(fixSummaryPath ? { fixSummaryPath } : {}),
     ...(nextRoundDir ? { nextRoundDir } : {}),

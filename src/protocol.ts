@@ -11,6 +11,19 @@ export type StandardAgentId =
 
 export type AgentId = StandardAgentId | 'devin'
 
+/**
+ * Reviewer slot identifier: either a built-in primary `AgentId` (e.g. `'antigravity'`)
+ * or an extra copy slot `<baseAgent>__<n>` (`n` in `2..99`, e.g. `'antigravity__2'`).
+ */
+export type ReviewerSlotId = string
+
+export type CrExtraSlot = {
+  id: ReviewerSlotId
+  baseAgent: AgentId
+  label?: string
+  choice: AgentModelSelection
+}
+
 export type SpeedOptionKind = 'variant' | 'serviceTier' | 'fastMode'
 
 export type CatalogSpeedOption = {
@@ -70,6 +83,7 @@ export type FixerRole = 'origin' | 'reviewer'
 export type CrFixPlan = {
   executor: FixExecutorKind
   agent?: AgentId
+  slotId?: ReviewerSlotId
   reason: FixPlanReason
   autoFixRequested: boolean
   fixWithReviewerRequested: boolean
@@ -116,10 +130,13 @@ export type CrWorkspaceProfile = {
   displayName?: string
   updatedAt: number
   lastUsedAt: number
-  defaultAgent: AgentId
-  reviewers: AgentId[]
+  defaultAgent: ReviewerSlotId
+  reviewers: ReviewerSlotId[]
+  agentOrder?: ReviewerSlotId[]
+  primaryAgents?: ReviewerSlotId[]
   activePreset: PresetName | 'custom'
   agents: CrAgentSelections
+  extraSlots?: Record<string, CrExtraSlot>
   reviewPolicy: CrReviewPolicy
   focus?: string
   inheritGlobal?: boolean
@@ -137,24 +154,26 @@ export type CrWorkspaceProfileMeta = {
 export type CrConfig = {
   revision: number
   version: number
-  defaultAgent: AgentId
-  /** Ordered list of 1..N agents selected to run CR (supports multi-agent joint CR) */
-  reviewers: AgentId[]
-  agentOrder: AgentId[]
-  /** Ordered subset of agents pinned to the top visible "Primary Agents" area */
-  primaryAgents: AgentId[]
+  defaultAgent: ReviewerSlotId
+  /** Ordered list of 1..N reviewer slots selected to run CR (supports multi-agent & multi-instance joint CR) */
+  reviewers: ReviewerSlotId[]
+  agentOrder: ReviewerSlotId[]
+  /** Ordered subset of reviewer slots pinned to the top visible "Primary Agents" area */
+  primaryAgents: ReviewerSlotId[]
   activePreset: string
   devinLaunchHook: boolean
   reviewPolicy: CrReviewPolicy
   agents: CrAgentSelections
+  /** Optional extra reviewer slots for running multiple models of the same tool in parallel */
+  extraSlots?: Record<string, CrExtraSlot>
   presets: Record<string, CrPresetEntry>
   /** Per-project / per-worktree independent configuration overrides stored centrally in ~/.orca/cr-models.json */
   workspaceProfiles?: Record<string, CrWorkspaceProfile>
 }
 
 export type ReviewerSelection = {
-  reviewers?: AgentId[]
-  authorizedSubstitutes?: { expected: AgentId; actual: AgentId; authorization: string }[]
+  reviewers?: ReviewerSlotId[]
+  authorizedSubstitutes?: { expected: ReviewerSlotId; actual: ReviewerSlotId; authorization: string }[]
 }
 
 export type LaunchCapability = { route: 'chat' | 'agent'; model: boolean; effort: boolean; variant: boolean; fast: false; serviceTier: false }
@@ -181,7 +200,7 @@ export type CrStructuredFinding = {
   line?: number
   title: string
   detail?: string
-  sources: AgentId[]
+  sources: ReviewerSlotId[]
   status: 'open' | 'fixed' | 'resolved'
 }
 
@@ -204,6 +223,7 @@ export type CrCoordinatorInfo = {
 
 export type CrCoordinatorDispatchEntry = {
   agent: AgentId
+  slotId?: ReviewerSlotId
   dispatchId?: string
   taskId?: string
   handle?: string
@@ -223,7 +243,8 @@ export type CrCoordinatorState = {
   phase: 'dispatching' | 'collecting' | 'triaging' | 'fixing' | 'verifying' | 'completed' | 'halted' | 'stopped' | 'skipped'
   decision?: FixDecisionStatus
   reason?: string
-  expectedReviewers: AgentId[]
+  expectedReviewers: ReviewerSlotId[]
+  expectedSlots?: ReviewerSlotId[]
   dispatches?: CrCoordinatorDispatchEntry[]
   fixSummaryPath?: string
   nextRoundDir?: string
@@ -231,6 +252,8 @@ export type CrCoordinatorState = {
 }
 export type CrReviewAgentLaunchResult = {
   agent: AgentId
+  slotId?: ReviewerSlotId
+  displayLabel?: string
   status: ReviewState
   stage: 'queued' | 'submitting' | 'sessionCreated' | 'terminalCreated' | 'promptDelivered' | 'cliExited' | 'reportReady'
   requested: LaunchSettings
@@ -316,6 +339,7 @@ export type CrRunGate = {
 
 export type CrFixStep = {
   agent: AgentId
+  slotId?: ReviewerSlotId
   role?: FixerRole
   phase: FixStepPhase
   reportPath: string
@@ -348,6 +372,7 @@ export type CrFixStep = {
 export type CrFixHistoryEntry = {
   round: number
   agent: AgentId
+  slotId?: ReviewerSlotId
   role?: FixerRole
   runId: string
   clientRequestId?: string
@@ -370,8 +395,9 @@ export type CrFixHandoffState = {
   owner?: 'originalSession'
   fixerRole?: FixerRole
   fixer: AgentId
+  fixerSlotId?: ReviewerSlotId
   queue?: CrFixStep[]
-  reReviewers: AgentId[]
+  reReviewers: ReviewerSlotId[]
   phase: FixHandoffPhase
   startedAt: number
   completedAt?: number
@@ -418,7 +444,7 @@ export type CrReviewLaunchResult = {
   stopReason?: 'user' | 'convergence_halted'
   stopCoordinatorDelivery?: StopCoordinatorDelivery
   stopCoordinatorError?: string
-  stopNotifiedAgents?: AgentId[]
+  stopNotifiedAgents?: ReviewerSlotId[]
   project: string
   workspacePath: string
   dispatchSettled: boolean
@@ -443,9 +469,9 @@ export type CrReviewLaunchResult = {
   autoCloseCompletedSessions?: boolean
   dispatchMode?: 'orchestrated' | 'direct'
   coordinator?: CrCoordinatorInfo
-  originReviewers?: AgentId[]
-  fixedBy?: AgentId
-  fixedByAgents?: AgentId[]
+  originReviewers?: ReviewerSlotId[]
+  fixedBy?: ReviewerSlotId
+  fixedByAgents?: ReviewerSlotId[]
   previousRunId?: string
   fixHandoff?: CrFixHandoffState
   fixHistory?: CrFixHistoryEntry[]
@@ -459,18 +485,18 @@ export type CrReviewLaunchResult = {
   sessionsClosedAt?: number
   selectionSource: 'configured' | 'explicit' | 'authorizedSubstitute'
   authorizedSubstitutes: NonNullable<ReviewerSelection["authorizedSubstitutes"]>
-  expected: AgentId[]
-  actual: AgentId[]
-  failed: AgentId[]
+  expected: ReviewerSlotId[]
+  actual: ReviewerSlotId[]
+  failed: ReviewerSlotId[]
   reportsComplete: boolean
   launched: CrReviewAgentLaunchResult[]
 }
 
 export type CrStopReviewResult = {
   run: CrReviewLaunchResult
-  notified: AgentId[]
-  aborted: AgentId[]
-  failed: { agent: AgentId; reason: string }[]
+  notified: ReviewerSlotId[]
+  aborted: ReviewerSlotId[]
+  failed: { agent: AgentId; slotId?: ReviewerSlotId; reason: string }[]
   coordinatorNotified?: boolean
   coordinatorDelivery?: StopCoordinatorDelivery
   coordinatorError?: string
@@ -487,6 +513,7 @@ export type CrFocusRunSessionResult = {
   sessionTitle?: string
   targetRole?: 'coordinator' | 'reviewer' | 'fixer'
   targetAgent?: AgentId
+  targetSlotId?: ReviewerSlotId
   round?: number
   maxRounds?: number
   completedCount?: number
@@ -549,6 +576,8 @@ export type CrReportDocEntry = {
   id: string
   kind: CrReportDocKind
   agent?: AgentId
+  slotId?: ReviewerSlotId
+  displayLabel?: string
   fileName: string
   mtimeMs: number
   size: number
@@ -578,9 +607,28 @@ declare module 'orca' {
   interface PluginRequests {
     'cr.getState': { output: CrStateSnapshot }
     'cr.refreshCatalog': { output: CrStateSnapshot }
-    'cr.setDefaultAgent': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: AgentId }; output: CrStateSnapshot }
-    'cr.setReviewers': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; reviewers: AgentId[] }; output: CrStateSnapshot }
-    'cr.toggleReviewer': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: AgentId }; output: CrStateSnapshot }
+    'cr.setDefaultAgent': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: ReviewerSlotId }; output: CrStateSnapshot }
+    'cr.setReviewers': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; reviewers: ReviewerSlotId[] }; output: CrStateSnapshot }
+    'cr.toggleReviewer': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: ReviewerSlotId }; output: CrStateSnapshot }
+    'cr.addExtraSlot': {
+      input: {
+        expectedRevision?: number
+        expectedWorkspaceKey?: string
+        baseAgent: AgentId
+        choice?: AgentModelSelection
+        label?: string
+        selectInReviewers?: boolean
+      }
+      output: { snapshot: CrStateSnapshot; slotId: ReviewerSlotId }
+    }
+    'cr.removeExtraSlot': {
+      input: {
+        expectedRevision?: number
+        expectedWorkspaceKey?: string
+        slotId: ReviewerSlotId
+      }
+      output: CrStateSnapshot
+    }
     'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
     'cr.getScopePreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrScopePreview }
     'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrFixPlan }
@@ -594,7 +642,7 @@ declare module 'orca' {
       input: {
         expectedRevision?: number
         expectedWorkspaceKey?: string
-        agent: StandardAgentId
+        agent: ReviewerSlotId
         model: string
         effort?: string
         speed?: string
@@ -607,6 +655,8 @@ declare module 'orca' {
       input: {
         expectedRevision?: number
         expectedWorkspaceKey?: string
+        agent?: ReviewerSlotId
+        slotId?: ReviewerSlotId
         vendor: string
         family: string
         model: string
@@ -620,7 +670,7 @@ declare module 'orca' {
       output: CrStateSnapshot
     }
     'cr.setAgentLayout': {
-      input: { agent: AgentId; group: "primary" | "secondary"; before: AgentId | null; expectedRevision: number }
+      input: { agent: ReviewerSlotId; group: "primary" | "secondary"; before: ReviewerSlotId | null; expectedRevision: number; expectedWorkspaceKey?: string }
       output: CrStateSnapshot
     }
     'cr.setReviewPolicy': {
@@ -675,15 +725,15 @@ declare module 'orca' {
       output: { opened: boolean; path?: string; error?: string }
     }
     'cr.readReport': {
-      input: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: AgentId; targetRunId?: string; targetReportDir?: string }
+      input: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
       output: CrReadReportResult
     }
     'cr.revertFixPatch': {
-      input: { clientRequestId: string; agent: AgentId; targetRunId?: string; targetReportDir?: string }
+      input: { clientRequestId: string; agent: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
       output: { reverted: boolean; run: CrReviewLaunchResult; error?: string }
     }
     'cr.reapplyFixPatch': {
-      input: { clientRequestId: string; agent: AgentId; targetRunId?: string; targetReportDir?: string }
+      input: { clientRequestId: string; agent: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
       output: { reapplied: boolean; run: CrReviewLaunchResult; error?: string }
     }
     'cr.pongVisibility': {

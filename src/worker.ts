@@ -5,35 +5,50 @@ import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { detectOrcaUiLocale, discoverCatalog } from './catalog'
 import {
+  baseAgentOf,
   buildStandardChoice,
   buildWorkspaceProfileEntry,
   DEFAULT_REVIEW_SCOPE,
   findDirectWorkspaceProfile,
   formatStatusSummary,
   getConfigPath,
+  getSlotChoice,
   inferSpeedFromModelId,
   isAgentId,
+  isExtraSlotId,
   isFastSpeedValue,
+  isKnownSlotInConfig,
   isReviewScopeMode,
   isStandardAgentId,
+  isValidReviewerSlotId,
+  MAX_EXTRA_SLOTS_PER_AGENT,
+  MAX_TOTAL_EXTRA_SLOTS,
+  nextExtraSlotId,
   normalizeAgentLayout,
+  normalizeDevinChoice,
   normalizeReviewers,
   normalizeReviewPolicy,
+  normalizeStandardChoice,
+  pickDistinctChoiceForNewSlot,
   readConfigFile,
   resolveEffectiveConfigForWorkspace,
   resolveGitCommonDirRepoKey,
   resolveWorkspaceProfileIdentifiers,
   sanitizeWorkspaceFocus,
+  slotKeyOf,
   type WorkspaceProfileContext,
+  workspaceProfileCoreEquals,
   writeConfig
 } from './config'
 import { normalizeWorkspaceRelativePath } from './findings'
 import { releaseAllProcessLocks } from './lock'
 import type {
   AgentId,
+  AgentModelSelection,
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
+  CrExtraSlot,
   CrFixPlan,
   CrFocusRunSessionResult,
   CrReviewLaunchResult,
@@ -41,10 +56,11 @@ import type {
   CrStateSnapshot,
   CrWorkspaceProfile,
   ReviewerSelection,
+  ReviewerSlotId,
   ReviewScopeMode,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const activeWorkerDisposers = new Set<() => void>()
 
@@ -67,9 +83,48 @@ function assertAgentId(value: unknown, label = 'agent'): AgentId {
   return value
 }
 
-function assertStandardAgentId(value: unknown): Exclude<AgentId, 'devin'> {
-  if (!isStandardAgentId(value)) throw Error('Invalid agent: expected a supported non-Devin AgentId')
+function assertValidSlotId(value: unknown, label = 'agent'): ReviewerSlotId {
+  if (!isValidReviewerSlotId(value)) throw Error(`Invalid ${label}: expected a supported ReviewerSlotId`)
   return value
+}
+
+function assertExistingSlotId(effective: CrConfig, value: unknown, label = 'agent'): ReviewerSlotId {
+  const slotId = assertValidSlotId(value, label)
+  if (!isKnownSlotInConfig(effective, slotId)) {
+    throw Error(`Unknown ${label}: slot "${slotId}" does not exist`)
+  }
+  return slotId
+}
+
+function assertOptionalSlotLabel(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw Error('Invalid label: expected a string')
+  const trimmed = value.trim().slice(0, 60)
+  return trimmed || undefined
+}
+
+function parseOptionalExtraChoice(
+  baseAgent: AgentId,
+  raw: unknown,
+  fallbackAgents: CrConfig['agents']
+): AgentModelSelection | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw Error('Invalid choice: expected an object')
+  }
+  const rec = raw as Record<string, unknown>
+  if (typeof rec.model !== 'string' || !rec.model.trim()) {
+    throw Error('Invalid choice.model: expected a non-empty string')
+  }
+  if (baseAgent === 'devin') {
+    const model = rec.model.trim()
+    const family = typeof rec.family === 'string' ? rec.family.trim() : ''
+    if (/fusion/i.test(model) || /fusion/i.test(family)) {
+      throw Error('Fusion models are not supported')
+    }
+    return normalizeDevinChoice(rec, fallbackAgents.devin)
+  }
+  return normalizeStandardChoice(rec, fallbackAgents[baseAgent])
 }
 
 function assertNonEmptyString(value: unknown, label: string): string {
@@ -268,12 +323,12 @@ export function readPluginVersion(manifestPath?: string): string {
 }
 
 type RunFocusRole = 'coordinator' | 'reviewer' | 'fixer'
-export type RunFocusTerminalCandidate = { terminalId: string; role: RunFocusRole; agent?: AgentId }
-export type RunFocusSessionCandidate = { handle: string; role: RunFocusRole; agent?: AgentId }
+export type RunFocusTerminalCandidate = { terminalId: string; role: RunFocusRole; agent?: AgentId; slotId?: ReviewerSlotId }
+export type RunFocusSessionCandidate = { handle: string; role: RunFocusRole; agent?: AgentId; slotId?: ReviewerSlotId }
 export type RunFocusTargets = {
   terminals: RunFocusTerminalCandidate[]
   sessions: RunFocusSessionCandidate[]
-  fallbackTarget?: { role: RunFocusRole; agent?: AgentId }
+  fallbackTarget?: { role: RunFocusRole; agent?: AgentId; slotId?: ReviewerSlotId }
 }
 
 function isTerminalHandle(value: unknown): value is string {
@@ -360,20 +415,20 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
   const sessions: RunFocusSessionCandidate[] = []
   const seenTerms = new Set<string>()
   const seenSessions = new Set<string>()
-  let fallbackTarget: { role: RunFocusRole; agent?: AgentId } | undefined
+  let fallbackTarget: { role: RunFocusRole; agent?: AgentId; slotId?: ReviewerSlotId } | undefined
 
-  const pushHandle = (raw: unknown, role: RunFocusRole, agent?: AgentId) => {
+  const pushHandle = (raw: unknown, role: RunFocusRole, agent?: AgentId, slotId?: ReviewerSlotId) => {
     if (isTerminalHandle(raw)) {
       const id = raw.trim()
       if (!seenTerms.has(id)) {
         seenTerms.add(id)
-        terminals.push({ terminalId: id, role, ...(agent ? { agent } : {}) })
+        terminals.push({ terminalId: id, role, ...(agent ? { agent } : {}), ...(slotId ? { slotId } : {}) })
       }
     } else {
       const handle = normalizeSessionHandle(raw)
       if (handle && !seenSessions.has(handle)) {
         seenSessions.add(handle)
-        sessions.push({ handle, role, ...(agent ? { agent } : {}) })
+        sessions.push({ handle, role, ...(agent ? { agent } : {}), ...(slotId ? { slotId } : {}) })
       }
     }
   }
@@ -391,14 +446,14 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
 
   for (const item of launched) {
     if (isIncompleteReviewer(item) && item.liveState === 'working') {
-      pushHandle(item.launchRef, 'reviewer', item.agent)
-      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent }
+      pushHandle(item.launchRef, 'reviewer', item.agent, item.slotId)
+      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent, ...(item.slotId ? { slotId: item.slotId } : {}) }
     }
   }
   for (const item of launched) {
     if (isIncompleteReviewer(item) && (item.status === 'accepted' || item.status === 'pending' || item.status === 'unknown')) {
-      pushHandle(item.launchRef, 'reviewer', item.agent)
-      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent }
+      pushHandle(item.launchRef, 'reviewer', item.agent, item.slotId)
+      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent, ...(item.slotId ? { slotId: item.slotId } : {}) }
     }
   }
 
@@ -408,18 +463,18 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
     const queue = Array.isArray(handoff.queue) ? handoff.queue : []
     for (const step of queue) {
       if (step.phase === 'fixing' && !step.sessionClosedAt) {
-        pushHandle(step.launchRef, 'fixer', step.agent)
-        if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: step.agent }
+        pushHandle(step.launchRef, 'fixer', step.agent, step.slotId)
+        if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: step.agent, ...(step.slotId ? { slotId: step.slotId } : {}) }
       }
     }
     if ((handoff.phase === 'fixing' || handoff.phase === 'fixApplied') && handoff.launchRef) {
-      pushHandle(handoff.launchRef, 'fixer', handoff.fixer)
-      if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: handoff.fixer }
+      pushHandle(handoff.launchRef, 'fixer', handoff.fixer, handoff.fixerSlotId)
+      if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: handoff.fixer, ...(handoff.fixerSlotId ? { slotId: handoff.fixerSlotId } : {}) }
     }
     for (const step of queue) {
       if (step.phase === 'queued' && !step.sessionClosedAt) {
-        pushHandle(step.launchRef, 'fixer', step.agent)
-        if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: step.agent }
+        pushHandle(step.launchRef, 'fixer', step.agent, step.slotId)
+        if (!fallbackTarget) fallbackTarget = { role: 'fixer', agent: step.agent, ...(step.slotId ? { slotId: step.slotId } : {}) }
       }
     }
   }
@@ -427,13 +482,13 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
   // 4. Fallback: any remaining open reviewer/fixer/coordinator handle (e.g. just completed)
   for (const item of launched) {
     if (!item.sessionClosedAt) {
-      pushHandle(item.launchRef, 'reviewer', item.agent)
-      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent }
+      pushHandle(item.launchRef, 'reviewer', item.agent, item.slotId)
+      if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent, ...(item.slotId ? { slotId: item.slotId } : {}) }
     }
   }
   if (handoff?.queue) {
     for (const step of handoff.queue) {
-      if (!step.sessionClosedAt) pushHandle(step.launchRef, 'fixer', step.agent)
+      if (!step.sessionClosedAt) pushHandle(step.launchRef, 'fixer', step.agent, step.slotId)
     }
   }
   if (run.coordinator?.handle) {
@@ -729,7 +784,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       effective: CrConfig,
       currentGlobal: CrConfig,
       wsCtx: WorkspaceProfileContext | null
-    ) => { nextEffective: CrConfig; focus?: string },
+    ) => { nextEffective: CrConfig; focus?: string; includeLayout?: boolean },
     expectedWorkspaceKey?: string
   ): Promise<CrStateSnapshot> => {
     return enqueueConfigWrite(async () => {
@@ -737,9 +792,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       const currentGlobal = forEdit(expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
-      const { nextEffective, focus } = mutate(resolved.config, currentGlobal, wsCtx)
+      const { nextEffective, focus, includeLayout } = mutate(resolved.config, currentGlobal, wsCtx)
       if (wsCtx && resolved.workspaceKey) {
         const now = Date.now()
+        const existingEntry = findDirectWorkspaceProfile(currentGlobal, resolved.workspaceKey, wsCtx.workspaceId)
         const nextFocus = focus !== undefined ? sanitizeWorkspaceFocus(focus) : resolved.focus
         const entry = buildWorkspaceProfileEntry(nextEffective, {
           workspaceKey: resolved.workspaceKey,
@@ -747,7 +803,8 @@ export default function activate(orca: OrcaWorkerApi): void {
           displayName: resolved.displayName,
           focus: nextFocus,
           updatedAt: now,
-          lastUsedAt: now
+          lastUsedAt: now,
+          includeLayout: Boolean(includeLayout || existingEntry?.agentOrder || existingEntry?.primaryAgents)
         })
         const nextProfiles: Record<string, CrWorkspaceProfile> = {
           ...(currentGlobal.workspaceProfiles ?? {}),
@@ -769,17 +826,22 @@ export default function activate(orca: OrcaWorkerApi): void {
           resolved.workspaceKey
         )
       }
-      return persistAndBroadcast(
-        {
-          ...currentGlobal,
-          defaultAgent: nextEffective.defaultAgent,
-          reviewers: nextEffective.reviewers,
-          activePreset: nextEffective.activePreset,
-          agents: nextEffective.agents,
-          reviewPolicy: nextEffective.reviewPolicy
-        },
-        null
-      )
+      const nextGlobal: CrConfig = {
+        ...currentGlobal,
+        defaultAgent: nextEffective.defaultAgent,
+        reviewers: nextEffective.reviewers,
+        agentOrder: nextEffective.agentOrder,
+        primaryAgents: nextEffective.primaryAgents,
+        activePreset: nextEffective.activePreset,
+        agents: nextEffective.agents,
+        reviewPolicy: nextEffective.reviewPolicy
+      }
+      if (nextEffective.extraSlots && Object.keys(nextEffective.extraSlots).length > 0) {
+        nextGlobal.extraSlots = structuredClone(nextEffective.extraSlots)
+      } else {
+        delete nextGlobal.extraSlots
+      }
+      return persistAndBroadcast(nextGlobal, null)
     })
   }
 
@@ -835,29 +897,33 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('cr.refreshCatalog', refreshCatalog)
 
   orca.panels.handle('cr.setDefaultAgent', async (input) => {
-    const agent = assertAgentId(input?.agent)
+    const slotId = assertValidSlotId(input?.agent)
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return persistWorkspaceIndependentEdit(
       input?.expectedRevision,
-      (effective) => ({
-        nextEffective: {
-          ...effective,
-          defaultAgent: agent,
-          reviewers: [agent]
+      (effective) => {
+        const verified = assertExistingSlotId(effective, slotId, 'agent')
+        return {
+          nextEffective: {
+            ...effective,
+            defaultAgent: verified,
+            reviewers: [verified]
+          }
         }
-      }),
+      },
       expectedWorkspaceKey
     )
   })
 
   orca.panels.handle('cr.setReviewers', async (input) => {
-    if (!Array.isArray(input?.reviewers)) throw Error('Invalid reviewers: expected an array of AgentId')
-    const validated = input.reviewers.map(id => assertAgentId(id, 'reviewer'))
+    if (!Array.isArray(input?.reviewers)) throw Error('Invalid reviewers: expected an array of ReviewerSlotId')
+    const validated = input.reviewers.map(id => assertValidSlotId(id, 'reviewer'))
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return persistWorkspaceIndependentEdit(
       input?.expectedRevision,
-      (effective, currentGlobal) => {
-        const next = normalizeReviewers(validated, currentGlobal.agentOrder, effective.defaultAgent)
+      (effective) => {
+        const verified = validated.map(id => assertExistingSlotId(effective, id, 'reviewer'))
+        const next = normalizeReviewers(verified, effective.agentOrder, effective.defaultAgent)
         return {
           nextEffective: {
             ...effective,
@@ -871,16 +937,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('cr.toggleReviewer', async (input) => {
-    const agent = assertAgentId(input?.agent)
+    const slotId = assertValidSlotId(input?.agent)
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return persistWorkspaceIndependentEdit(
       input?.expectedRevision,
-      (effective, currentGlobal) => {
+      (effective) => {
+        const verified = assertExistingSlotId(effective, slotId, 'agent')
         const existing = effective.reviewers
-        const candidate: AgentId[] = existing.includes(agent)
-          ? existing.filter((id) => id !== agent)
-          : [...existing, agent]
-        const next = normalizeReviewers(candidate, currentGlobal.agentOrder, effective.defaultAgent)
+        const candidate: ReviewerSlotId[] = existing.includes(verified)
+          ? existing.filter((id) => id !== verified)
+          : [...existing, verified]
+        const next = normalizeReviewers(candidate, effective.agentOrder, effective.defaultAgent)
         return {
           nextEffective: {
             ...effective,
@@ -888,6 +955,100 @@ export default function activate(orca: OrcaWorkerApi): void {
             defaultAgent: next.defaultAgent
           }
         }
+      },
+      expectedWorkspaceKey
+    )
+  })
+
+  orca.panels.handle('cr.addExtraSlot', async (input) => {
+    const baseAgent = assertAgentId(input?.baseAgent, 'baseAgent')
+    const label = assertOptionalSlotLabel(input?.label)
+    const selectInReviewers = assertOptionalBoolean(input?.selectInReviewers, 'selectInReviewers')
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    let createdSlotId: ReviewerSlotId = ''
+    const snap = await persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => {
+        const slotId = nextExtraSlotId(baseAgent, effective.extraSlots)
+        if (!slotId) {
+          throw Error(
+            `Extra slot limit reached (max ${MAX_EXTRA_SLOTS_PER_AGENT} extra slots per agent, ${MAX_TOTAL_EXTRA_SLOTS} total)`
+          )
+        }
+        const explicitChoice = parseOptionalExtraChoice(baseAgent, input?.choice, effective.agents)
+        const choice = explicitChoice ?? pickDistinctChoiceForNewSlot(baseAgent, effective, cachedCatalog)
+        const newSlot: CrExtraSlot = {
+          id: slotId,
+          baseAgent,
+          ...(label ? { label } : {}),
+          choice
+        }
+        const nextExtraSlots: Record<string, CrExtraSlot> = {
+          ...(effective.extraSlots ? structuredClone(effective.extraSlots) : {}),
+          [slotId]: newSlot
+        }
+        const layout = normalizeAgentLayout(effective.primaryAgents, effective.agentOrder, nextExtraSlots)
+        const candidateReviewers =
+          selectInReviewers === false
+            ? effective.reviewers
+            : [...effective.reviewers, slotId]
+        const nextRev = normalizeReviewers(candidateReviewers, layout.agentOrder, effective.defaultAgent)
+        createdSlotId = slotId
+        return {
+          nextEffective: {
+            ...effective,
+            extraSlots: nextExtraSlots,
+            primaryAgents: layout.primaryAgents,
+            agentOrder: layout.agentOrder,
+            reviewers: nextRev.reviewers,
+            defaultAgent: nextRev.defaultAgent
+          }
+        }
+      },
+      expectedWorkspaceKey
+    )
+    return { snapshot: snap, slotId: createdSlotId }
+  })
+
+  orca.panels.handle('cr.removeExtraSlot', async (input) => {
+    const slotId = assertValidSlotId(input?.slotId, 'slotId')
+    if (!isExtraSlotId(slotId)) {
+      throw Error('Cannot remove a primary agent slot')
+    }
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => {
+        assertExistingSlotId(effective, slotId, 'slotId')
+        const clonedExtra: Record<string, CrExtraSlot> = effective.extraSlots
+          ? structuredClone(effective.extraSlots)
+          : {}
+        delete clonedExtra[slotId]
+        const nextExtraSlots = Object.keys(clonedExtra).length > 0 ? clonedExtra : undefined
+        const layout = normalizeAgentLayout(
+          effective.primaryAgents.filter((id) => id !== slotId),
+          effective.agentOrder.filter((id) => id !== slotId),
+          nextExtraSlots
+        )
+        const remainingReviewers = effective.reviewers.filter((id) => id !== slotId)
+        const fallbackDefault =
+          effective.defaultAgent === slotId
+            ? (remainingReviewers[0] ?? baseAgentOf(slotId))
+            : effective.defaultAgent
+        const nextRev = normalizeReviewers(remainingReviewers, layout.agentOrder, fallbackDefault)
+        const nextEffective: CrConfig = {
+          ...effective,
+          primaryAgents: layout.primaryAgents,
+          agentOrder: layout.agentOrder,
+          reviewers: nextRev.reviewers,
+          defaultAgent: nextRev.defaultAgent
+        }
+        if (nextExtraSlots) {
+          nextEffective.extraSlots = nextExtraSlots
+        } else {
+          delete nextEffective.extraSlots
+        }
+        return { nextEffective }
       },
       expectedWorkspaceKey
     )
@@ -924,7 +1085,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('cr.setAgentModel', async (input) => {
-    const agent = assertStandardAgentId(input?.agent)
+    const slotId = assertValidSlotId(input?.agent)
+    const baseAgent = baseAgentOf(slotId)
+    if (!isStandardAgentId(baseAgent)) {
+      throw Error('Invalid agent: expected a supported non-Devin AgentId')
+    }
     const model = assertNonEmptyString(input?.model, 'model')
     const effort = assertOptionalString(input?.effort, 'effort')
     const speed = assertOptionalString(input?.speed, 'speed')
@@ -934,24 +1099,51 @@ export default function activate(orca: OrcaWorkerApi): void {
     const nextChoice = buildStandardChoice({ model, effort, speed, fast, serviceTier })
     return persistWorkspaceIndependentEdit(
       input?.expectedRevision,
-      (effective) => ({
-        nextEffective: {
-          ...effective,
-          activePreset: 'custom',
-          agents: {
-            ...effective.agents,
-            [agent]: nextChoice
+      (effective) => {
+        const verified = assertExistingSlotId(effective, slotId, 'agent')
+        if (!isExtraSlotId(verified)) {
+          return {
+            nextEffective: {
+              ...effective,
+              activePreset: 'custom',
+              agents: {
+                ...effective.agents,
+                [baseAgent]: nextChoice
+              }
+            }
           }
         }
-      }),
+        const existingExtra = effective.extraSlots![verified]
+        return {
+          nextEffective: {
+            ...effective,
+            activePreset: 'custom',
+            extraSlots: {
+              ...structuredClone(effective.extraSlots!),
+              [verified]: {
+                ...existingExtra,
+                choice: nextChoice
+              }
+            }
+          }
+        }
+      },
       expectedWorkspaceKey
     )
   })
 
   orca.panels.handle('cr.setDevinModel', async (input) => {
+    const rawTarget = input?.slotId ?? input?.agent ?? 'devin'
+    const slotId = assertValidSlotId(rawTarget, 'slotId')
+    if (baseAgentOf(slotId) !== 'devin') {
+      throw Error('Invalid slotId: expected Devin or a Devin extra slot')
+    }
     const vendor = assertNonEmptyString(input?.vendor, 'vendor')
     const family = assertNonEmptyString(input?.family, 'family')
     const model = assertNonEmptyString(input?.model, 'model')
+    if (/fusion/i.test(model) || /fusion/i.test(family)) {
+      throw Error('Fusion models are not supported')
+    }
     const speed = assertOptionalString(input?.speed, 'speed')
     const fast = assertOptionalBoolean(input?.fast, 'fast')
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
@@ -961,24 +1153,44 @@ export default function activate(orca: OrcaWorkerApi): void {
         ? rawSpeed
         : inferSpeedFromModelId(model)
     const resolvedFast = typeof fast === 'boolean' ? fast : isFastSpeedValue(resolvedSpeed)
+    const nextDevinChoice = {
+      vendor,
+      family,
+      model,
+      ...(resolvedSpeed ? { speed: resolvedSpeed } : {}),
+      fast: resolvedFast
+    }
     return persistWorkspaceIndependentEdit(
       input?.expectedRevision,
-      (effective) => ({
-        nextEffective: {
-          ...effective,
-          activePreset: 'custom',
-          agents: {
-            ...effective.agents,
-            devin: {
-              vendor,
-              family,
-              model,
-              ...(resolvedSpeed ? { speed: resolvedSpeed } : {}),
-              fast: resolvedFast
+      (effective) => {
+        const verified = assertExistingSlotId(effective, slotId, 'slotId')
+        if (!isExtraSlotId(verified)) {
+          return {
+            nextEffective: {
+              ...effective,
+              activePreset: 'custom',
+              agents: {
+                ...effective.agents,
+                devin: nextDevinChoice
+              }
             }
           }
         }
-      }),
+        const existingExtra = effective.extraSlots![verified]
+        return {
+          nextEffective: {
+            ...effective,
+            activePreset: 'custom',
+            extraSlots: {
+              ...structuredClone(effective.extraSlots!),
+              [verified]: {
+                ...existingExtra,
+                choice: nextDevinChoice
+              }
+            }
+          }
+        }
+      },
       expectedWorkspaceKey
     )
   })
@@ -999,33 +1211,126 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('cr.setAgentLayout', async (input) => {
-    const agent = assertAgentId(input?.agent)
+    const slotId = assertValidSlotId(input?.agent)
     const group = input?.group
     if (group !== 'primary' && group !== 'secondary') throw Error('Invalid agent move')
     const before = input?.before
-    if (before !== null && !isAgentId(before)) throw Error('Invalid target position')
+    if (before !== null && !isValidReviewerSlotId(before)) throw Error('Invalid target position')
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return enqueueConfigWrite(async () => {
       const wsCtx = await tryResolveProfileWorkspaceContext()
       const current = reload(true)
       if (revision !== input?.expectedRevision) throw Error('Agent layout changed. Refresh and retry.')
-      if (!current.agentOrder.includes(agent)) throw Error('Invalid agent move')
-      const primary = current.primaryAgents.filter(id => id !== agent)
-      const secondary = current.agentOrder.filter(id => id !== agent && !current.primaryAgents.includes(id))
-      const target = group === 'primary' ? primary : secondary
-      const at = before === null ? target.length : target.indexOf(before)
-      if (at < 0) throw Error('Target position changed')
-      target.splice(at, 0, agent)
-      const layout = normalizeAgentLayout(primary, [...primary, ...secondary])
-      const nextRev = normalizeReviewers(current.reviewers, layout.agentOrder, current.defaultAgent)
+      const resolved = resolveEffectiveConfigForWorkspace(current, wsCtx ?? undefined)
+      assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
+      if (!resolved.config.agentOrder.includes(slotId)) throw Error('Invalid agent move')
+
+      const reorderLayout = (base: Pick<CrConfig, 'primaryAgents' | 'agentOrder' | 'extraSlots'>) => {
+        const primary = base.primaryAgents.filter(id => id !== slotId)
+        const secondary = base.agentOrder.filter(id => id !== slotId && !base.primaryAgents.includes(id))
+        const target = group === 'primary' ? primary : secondary
+        const at = before === null ? target.length : target.indexOf(before)
+        if (at < 0) return null
+        target.splice(at, 0, slotId)
+        return normalizeAgentLayout(primary, [...primary, ...secondary], base.extraSlots)
+      }
+
+      const isWorkspaceLocalLayout = Boolean(
+        wsCtx &&
+        resolved.workspaceKey &&
+        (!current.agentOrder.includes(slotId) || (before !== null && !current.agentOrder.includes(before)))
+      )
+
+      if (isWorkspaceLocalLayout && wsCtx && resolved.workspaceKey) {
+        const wsLayout = reorderLayout(resolved.config)
+        if (!wsLayout) throw Error('Target position changed')
+        const nextRev = normalizeReviewers(resolved.config.reviewers, wsLayout.agentOrder, resolved.config.defaultAgent)
+        const now = Date.now()
+        const entry = buildWorkspaceProfileEntry(
+          {
+            ...resolved.config,
+            primaryAgents: wsLayout.primaryAgents,
+            agentOrder: wsLayout.agentOrder,
+            reviewers: nextRev.reviewers,
+            defaultAgent: nextRev.defaultAgent
+          },
+          {
+            workspaceKey: resolved.workspaceKey,
+            repoKey: resolved.repoKey,
+            displayName: resolved.displayName,
+            focus: resolved.focus,
+            updatedAt: now,
+            lastUsedAt: now,
+            includeLayout: true
+          }
+        )
+        const nextProfiles: Record<string, CrWorkspaceProfile> = {
+          ...(current.workspaceProfiles ?? {}),
+          [resolved.workspaceKey]: entry
+        }
+        if (
+          wsCtx.workspaceId &&
+          wsCtx.workspaceId !== resolved.workspaceKey &&
+          Object.hasOwn(nextProfiles, wsCtx.workspaceId)
+        ) {
+          delete nextProfiles[wsCtx.workspaceId]
+        }
+        return persistAndBroadcast(
+          {
+            ...current,
+            workspaceProfiles: nextProfiles
+          },
+          wsCtx,
+          resolved.workspaceKey
+        )
+      }
+
+      const globalLayout = reorderLayout(current)
+      if (!globalLayout) throw Error('Target position changed')
+      const nextGlobalRev = normalizeReviewers(current.reviewers, globalLayout.agentOrder, current.defaultAgent)
+      let nextProfiles = current.workspaceProfiles
+      if (wsCtx && resolved.workspaceKey) {
+        const existingEntry = findDirectWorkspaceProfile(current, resolved.workspaceKey, wsCtx.workspaceId)
+        if (existingEntry && !existingEntry.inheritGlobal && (existingEntry.agentOrder || existingEntry.primaryAgents)) {
+          const syncedWsLayout = reorderLayout(resolved.config)
+          if (syncedWsLayout) {
+            const syncedRev = normalizeReviewers(resolved.config.reviewers, syncedWsLayout.agentOrder, resolved.config.defaultAgent)
+            const now = Date.now()
+            nextProfiles = {
+              ...(current.workspaceProfiles ?? {}),
+              [resolved.workspaceKey]: buildWorkspaceProfileEntry(
+                {
+                  ...resolved.config,
+                  primaryAgents: syncedWsLayout.primaryAgents,
+                  agentOrder: syncedWsLayout.agentOrder,
+                  reviewers: syncedRev.reviewers,
+                  defaultAgent: syncedRev.defaultAgent
+                },
+                {
+                  workspaceKey: resolved.workspaceKey,
+                  repoKey: resolved.repoKey,
+                  displayName: resolved.displayName,
+                  focus: resolved.focus,
+                  updatedAt: now,
+                  lastUsedAt: now,
+                  includeLayout: true
+                }
+              )
+            }
+          }
+        }
+      }
       return persistAndBroadcast(
         {
           ...current,
-          primaryAgents: layout.primaryAgents,
-          agentOrder: layout.agentOrder,
-          reviewers: nextRev.reviewers,
-          defaultAgent: nextRev.defaultAgent
+          primaryAgents: globalLayout.primaryAgents,
+          agentOrder: globalLayout.agentOrder,
+          reviewers: nextGlobalRev.reviewers,
+          defaultAgent: nextGlobalRev.defaultAgent,
+          ...(nextProfiles ? { workspaceProfiles: nextProfiles } : {})
         },
-        wsCtx
+        wsCtx,
+        resolved.workspaceKey
       )
     })
   })
@@ -1042,6 +1347,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         return snapshot(null)
       }
       const now = Date.now()
+      const existingEntry = findDirectWorkspaceProfile(currentGlobal, resolved.workspaceKey, wsCtx.workspaceId)
       const nextFocus = sanitizeWorkspaceFocus(input.focus)
       const entry = buildWorkspaceProfileEntry(resolved.config, {
         workspaceKey: resolved.workspaceKey,
@@ -1049,7 +1355,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         displayName: resolved.displayName,
         focus: nextFocus,
         updatedAt: now,
-        lastUsedAt: now
+        lastUsedAt: now,
+        includeLayout: Boolean(existingEntry?.agentOrder || existingEntry?.primaryAgents)
       })
       const nextProfiles: Record<string, CrWorkspaceProfile> = {
         ...(currentGlobal.workspaceProfiles ?? {}),
@@ -1080,18 +1387,36 @@ export default function activate(orca: OrcaWorkerApi): void {
       const currentGlobal = forEdit(input?.expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
-      return persistAndBroadcast(
-        {
-          ...currentGlobal,
-          defaultAgent: resolved.config.defaultAgent,
-          reviewers: [...resolved.config.reviewers],
-          activePreset: resolved.config.activePreset,
-          agents: structuredClone(resolved.config.agents),
-          reviewPolicy: normalizeReviewPolicy(resolved.config.reviewPolicy)
-        },
-        wsCtx,
-        resolved.workspaceKey
+      const nextExtraSlots =
+        resolved.config.extraSlots && Object.keys(resolved.config.extraSlots).length > 0
+          ? structuredClone(resolved.config.extraSlots)
+          : undefined
+      const nextLayout = normalizeAgentLayout(
+        resolved.config.primaryAgents,
+        resolved.config.agentOrder,
+        nextExtraSlots
       )
+      const nextRev = normalizeReviewers(
+        resolved.config.reviewers,
+        nextLayout.agentOrder,
+        resolved.config.defaultAgent
+      )
+      const nextGlobal: CrConfig = {
+        ...currentGlobal,
+        defaultAgent: nextRev.defaultAgent,
+        reviewers: nextRev.reviewers,
+        primaryAgents: nextLayout.primaryAgents,
+        agentOrder: nextLayout.agentOrder,
+        activePreset: resolved.config.activePreset,
+        agents: structuredClone(resolved.config.agents),
+        reviewPolicy: normalizeReviewPolicy(resolved.config.reviewPolicy)
+      }
+      if (nextExtraSlots) {
+        nextGlobal.extraSlots = nextExtraSlots
+      } else {
+        delete nextGlobal.extraSlots
+      }
+      return persistAndBroadcast(nextGlobal, wsCtx, resolved.workspaceKey)
     })
   })
 
@@ -1156,11 +1481,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   // L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates.
   const liveProbeCache = new Map<string, { key: string; expiresAt: number; value: CrReviewLaunchResult }>()
   const liveProbeInFlight = new Map<string, Promise<CrReviewLaunchResult | null>>()
+  // Track assigned Devin slots per runId so multi-Devin sequential launches never cross-talk DEVIN_MODEL.
+  const devinSlotCursorByRun = new Map<string, { assignedSlots: Set<ReviewerSlotId>; updatedAt: number }>()
   activeWorkerDisposers.add(() => {
     for (const entry of runWatchers.values()) clearInterval(entry.timer)
     runWatchers.clear()
     liveProbeCache.clear()
     liveProbeInFlight.clear()
+    devinSlotCursorByRun.clear()
     workspaceCtxById.clear()
   })
 
@@ -1400,7 +1728,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         isGitWorkspace,
         dispatchMode: 'orchestrated',
         coordinatorStrategy: 'launched-session',
-        coordinatorAgent: reviewers[0],
+        coordinatorAgent: baseAgentOf(reviewers[0]),
         reviewers
       })
     }
@@ -1421,12 +1749,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     const strategy: CoordinatorStrategy = focused.found
       ? (focused.surface === 'chat' ? 'focused-chat' : 'focused-terminal')
       : 'launched-session'
+    const fallbackCoordAgent = reviewers.length > 0 ? baseAgentOf(reviewers[0]) : baseAgentOf(effective.defaultAgent)
     return resolveFixPlan({
       policy,
       isGitWorkspace,
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategy,
-      coordinatorAgent: focused.found ? (focused.agent ?? reviewers[0]) : reviewers[0],
+      coordinatorAgent: focused.found ? (focused.agent ?? fallbackCoordAgent) : fallbackCoordAgent,
       reviewers
     })
   }
@@ -1514,7 +1843,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         lastFixWithReviewer === effective.reviewPolicy.fixWithReviewer &&
         (last.autoCloseCompletedSessions ?? true) === effective.reviewPolicy.autoCloseCompletedSessions &&
         JSON.stringify(last.expected) === JSON.stringify(effective.reviewers) &&
-        last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(effective.agents[item.agent]))
+        last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(getSlotChoice(effective, slotKeyOf(item))))
       if (last && equivalent && isRunActive(last)) {
         const reused = reuseRunRequest(input.clientRequestId, last)
         ensureRunWatcher(workspace, reused)
@@ -1527,17 +1856,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       resolved.workspaceKey &&
       (resolved.source === 'repo-inherited' || resolved.source === 'workspace' || effectiveFocus !== resolved.focus)
     ) {
-      const workspaceProfileCoreEquals = (a: CrWorkspaceProfile, b: CrWorkspaceProfile): boolean =>
-        a.updatedAt === b.updatedAt &&
-        Boolean(a.inheritGlobal) === Boolean(b.inheritGlobal) &&
-        (a.focus ?? '') === (b.focus ?? '') &&
-        (a.repoKey ?? '') === (b.repoKey ?? '') &&
-        a.defaultAgent === b.defaultAgent &&
-        a.activePreset === b.activePreset &&
-        JSON.stringify(a.reviewers) === JSON.stringify(b.reviewers) &&
-        JSON.stringify(a.reviewPolicy) === JSON.stringify(b.reviewPolicy) &&
-        JSON.stringify(a.agents) === JSON.stringify(b.agents)
-
       const broadcastAfterLaunchProfileWrite = async (didMaterialize: boolean): Promise<void> => {
         const liveWsCtx = await tryResolveProfileWorkspaceContext()
         if (!liveWsCtx) {
@@ -1602,7 +1920,8 @@ export default function activate(orca: OrcaWorkerApi): void {
               !materialized && existingEntry
                 ? existingEntry.updatedAt
                 : now,
-            lastUsedAt: now
+            lastUsedAt: now,
+            includeLayout: Boolean(existingEntry?.agentOrder || existingEntry?.primaryAgents)
           })
           const nextProfiles: Record<string, CrWorkspaceProfile> = {
             ...(latestGlobal.workspaceProfiles ?? {}),
@@ -1746,7 +2065,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       terminalId: string,
       role: RunFocusRole,
       agent?: AgentId,
-      knownTitle?: string
+      knownTitle?: string,
+      slotId?: ReviewerSlotId
     ): Promise<CrFocusRunSessionResult | null> => {
       if (!orca.host.has('terminal.focus')) return null
       try {
@@ -1763,6 +2083,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           ...(sessionTitle ? { sessionTitle } : {}),
           targetRole: role,
           ...(agent ? { targetAgent: agent } : {}),
+          ...(slotId ? { targetSlotId: slotId } : {}),
           round,
           maxRounds,
           completedCount,
@@ -1778,7 +2099,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     // 2. Prioritize focusing an active terminal handle (coordinator -> active reviewer -> active fixer).
     for (const cand of targets.terminals) {
-      const focused = await tryFocusTerminal(cand.terminalId, cand.role, cand.agent)
+      const focused = await tryFocusTerminal(cand.terminalId, cand.role, cand.agent, undefined, cand.slotId)
       if (focused) return focused
     }
 
@@ -1789,14 +2110,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       const info = await inspectAgentSession(chatCand.handle)
       sessionTitle = info.title
       if (info.terminalId) {
-        const focused = await tryFocusTerminal(info.terminalId, chatCand.role, chatCand.agent, sessionTitle)
+        const focused = await tryFocusTerminal(info.terminalId, chatCand.role, chatCand.agent, sessionTitle, chatCand.slotId)
         if (focused) return focused
       }
       if (!sessionTitle) {
         const listInfo = await inspectAgentSessionFromList(chatCand.handle, hostWorkspaceId ?? run.workspaceId)
         if (listInfo.title) sessionTitle = listInfo.title
         if (listInfo.terminalId) {
-          const focused = await tryFocusTerminal(listInfo.terminalId, chatCand.role, chatCand.agent, sessionTitle)
+          const focused = await tryFocusTerminal(listInfo.terminalId, chatCand.role, chatCand.agent, sessionTitle, chatCand.slotId)
           if (focused) return focused
         }
       }
@@ -1804,6 +2125,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     const targetRole = chatCand?.role ?? targets.fallbackTarget?.role
     const targetAgent = chatCand?.agent ?? targets.fallbackTarget?.agent
+    const targetSlotId = chatCand?.slotId ?? targets.fallbackTarget?.slotId
     return {
       ok: true,
       focused: false,
@@ -1814,6 +2136,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       ...(sessionTitle ? { sessionTitle } : {}),
       ...(targetRole ? { targetRole } : {}),
       ...(targetAgent ? { targetAgent } : {}),
+      ...(targetSlotId ? { targetSlotId } : {}),
       round,
       maxRounds,
       completedCount,
@@ -1976,7 +2299,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { opened: false, error: 'Editor open is unavailable in this environment' }
   })
 
-  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent, targetRunId, targetReportDir }) => {
+  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent, slotId, targetRunId, targetReportDir }) => {
     let run: CrReviewLaunchResult | null = null
     if (clientRequestId && !clientRequestId.startsWith('external-')) {
       run = getRunStatus(clientRequestId)
@@ -1990,7 +2313,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (!run) return { ok: false, error: 'No review report found for the focused workspace' }
-    return readRunReportDocument(run, { kind, agent, targetRunId, targetReportDir })
+    return readRunReportDocument(run, { kind, agent, slotId, targetRunId, targetReportDir })
   })
 
   async function resolvePatchFallbackRun(clientRequestId: string): Promise<CrReviewLaunchResult | null> {
@@ -2003,18 +2326,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent, targetRunId, targetReportDir }) => {
+  orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent, slotId, targetRunId, targetReportDir }) => {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
-    const res = revertFixerPatch({ clientRequestId, agent, targetRunId, targetReportDir, fallbackRun, uiLocale })
+    const res = revertFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, fallbackRun, uiLocale })
     orca.panels.post('cr.runChanged', res.run)
     return res
   })
 
-  orca.panels.handle('cr.reapplyFixPatch', async ({ clientRequestId, agent, targetRunId, targetReportDir }) => {
+  orca.panels.handle('cr.reapplyFixPatch', async ({ clientRequestId, agent, slotId, targetRunId, targetReportDir }) => {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
-    const res = reapplyFixerPatch({ clientRequestId, agent, targetRunId, targetReportDir, fallbackRun, uiLocale })
+    const res = reapplyFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, fallbackRun, uiLocale })
     orca.panels.post('cr.runChanged', res.run)
     return res
   })
@@ -2127,7 +2450,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const run = await executeReview({ clientRequestId: randomUUID(), expectedRevision: revision }, context.signal, selection)
     const sep = uiLocale === 'zh' || uiLocale === 'zh-Hant' ? '、' : ', '
     return strings().startedReview(
-      run.launched.map(r => r.agent).join(sep),
+      run.launched.map(r => r.displayLabel || r.slotId || r.agent).join(sep),
       run.reportDir
     )
   })
@@ -2171,14 +2494,45 @@ export default function activate(orca: OrcaWorkerApi): void {
   // L7: Scope DEVIN_MODEL injection to ReviewDock-initiated Devin reviews or workspaces with an active
   // ReviewDock Devin run by default (DEFAULT_CONFIG.devinLaunchHook === false), so ordinary non-review
   // Devin sessions are untouched unless the user explicitly enables the global devinLaunchHook toggle.
+  const DEVIN_CURSOR_TTL_MS = 6 * 60 * 60 * 1000
+  const getOrCreateDevinCursor = (runId: string): { assignedSlots: Set<ReviewerSlotId>; updatedAt: number } => {
+    const now = Date.now()
+    if (devinSlotCursorByRun.size > 64) {
+      for (const [k, v] of devinSlotCursorByRun) {
+        if (now - v.updatedAt > DEVIN_CURSOR_TTL_MS) devinSlotCursorByRun.delete(k)
+      }
+    }
+    let cursor = devinSlotCursorByRun.get(runId)
+    if (!cursor) {
+      cursor = { assignedSlots: new Set<ReviewerSlotId>(), updatedAt: now }
+      devinSlotCursorByRun.set(runId, cursor)
+    } else {
+      cursor.updatedAt = now
+    }
+    return cursor
+  }
+
   orca.hooks.on('agent.launch.before', (event, next) => {
     if (event.agent !== 'devin') return
     let cachedConfig: CrConfig
     try { cachedConfig = reload() } catch { return }
+    const explicitSlotMatch = event.command.match(/(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md/i)
+    const matchedSlotRaw = explicitSlotMatch?.[1]?.toLowerCase()
+    const matchedSlot = matchedSlotRaw && isValidReviewerSlotId(matchedSlotRaw) ? matchedSlotRaw : undefined
+    const activeDevinRun = getActiveDevinLaunchSlots(event.workspaceId)
     const isReviewDockLaunch =
-      /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\].*(?:spec-(?:fix-)?devin|coordinator-spec)\.md/i.test(event.command) ||
+      Boolean(matchedSlot) ||
+      /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\].*(?:spec-(?:fix-)?devin(?:__(?:[2-9]|[1-9]\d))?|coordinator-spec)\.md/i.test(event.command) ||
+      Boolean(activeDevinRun) ||
       hasActiveReviewForAgent(event.workspaceId, 'devin')
     if (!cachedConfig.devinLaunchHook && !isReviewDockLaunch) return
+    // Do not override if the command already explicitly passes --model.
+    if (/(?:^|\s)--model(?:=|\s)/.test(event.command)) {
+      if (matchedSlot && activeDevinRun) {
+        getOrCreateDevinCursor(activeDevinRun.runId).assignedSlots.add(matchedSlot)
+      }
+      return
+    }
     let wsCtx: WorkspaceProfileContext | undefined = event.workspaceId
       ? (workspaceCtxById.get(event.workspaceId) ??
           workspaceCtxById.get(normalizeHostWorkspaceId(event.workspaceId)) ?? { workspaceId: event.workspaceId })
@@ -2197,10 +2551,31 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const effectiveConfig = resolveEffectiveConfigForWorkspace(cachedConfig, wsCtx).config
-    const model = effectiveConfig.agents.devin.model?.trim()
+    let model = ''
+    if (matchedSlot) {
+      const activeMatch = activeDevinRun?.slots.find(s => s.slotId === matchedSlot)
+      model = (activeMatch?.model ?? getSlotChoice(effectiveConfig, matchedSlot)?.model ?? '').trim()
+      if (activeDevinRun) {
+        getOrCreateDevinCursor(activeDevinRun.runId).assignedSlots.add(matchedSlot)
+      }
+    } else if (activeDevinRun && activeDevinRun.slots.length > 0) {
+      const distinctModels = new Set(activeDevinRun.slots.map(s => s.model))
+      if (distinctModels.size >= 2) {
+        const cursor = getOrCreateDevinCursor(activeDevinRun.runId)
+        let picked = activeDevinRun.slots.find(s => !cursor.assignedSlots.has(s.slotId))
+        if (!picked) {
+          cursor.assignedSlots.clear()
+          picked = activeDevinRun.slots[0]
+        }
+        cursor.assignedSlots.add(picked.slotId)
+        model = picked.model
+      } else {
+        model = activeDevinRun.slots[0].model
+      }
+    } else {
+      model = effectiveConfig.agents.devin.model?.trim() ?? ''
+    }
     if (!model || model === 'default') return
-    // Do not override if the command already explicitly passes --model.
-    if (/(?:^|\s)--model(?:=|\s)/.test(event.command)) return
     return next({
       ...event,
       env: {

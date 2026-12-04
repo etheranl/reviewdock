@@ -11,6 +11,7 @@ import type {
   FixerRole,
   NativeSessionCleanStatus,
   ReviewerSelection,
+  ReviewerSlotId,
   ReviewScopeMode,
   SessionCloseStatus,
   StopCoordinatorDelivery,
@@ -54,14 +55,14 @@ export type MetaRow = {
 }
 
 export type CrossReviewHandoffContext = {
-  fixedBy: AgentId
-  fixedByAgents?: AgentId[]
+  fixedBy: ReviewerSlotId
+  fixedByAgents?: ReviewerSlotId[]
   previousRunId: string
   previousReports: string[]
-  previousReportsByAgent?: Partial<Record<AgentId, string>>
+  previousReportsByAgent?: Partial<Record<ReviewerSlotId, string>>
   fixReportPath: string
-  fixReportsByAgent?: Partial<Record<AgentId, string>>
-  originReviewers: AgentId[]
+  fixReportsByAgent?: Partial<Record<ReviewerSlotId, string>>
+  originReviewers: ReviewerSlotId[]
   nextRound: number
   baselineScopeSummary?: string
 }
@@ -77,6 +78,7 @@ export type CoordinatorDecisionRecord = {
   reason?: string
   round?: number
   agent?: AgentId
+  slotId?: ReviewerSlotId
   filesChanged?: number
   testsPassed?: boolean
   changedFiles?: string[]
@@ -114,8 +116,8 @@ export type StartOptions = {
 
 export type StopRequestedRecord = {
   requestedAt: number
-  notifiedAgents: AgentId[]
-  abortedAgents?: AgentId[]
+  notifiedAgents: ReviewerSlotId[]
+  abortedAgents?: ReviewerSlotId[]
   reason?: 'user' | 'convergence_halted'
   convergenceHalted?: CrConvergenceHalt
   coordinatorDelivery?: StopCoordinatorDelivery
@@ -130,7 +132,7 @@ export type ExternalRunSidecarState = {
   sessionsClosedAt?: number
   fixHandoff?: CrFixHandoffState
   convergenceHalted?: CrConvergenceHalt
-  itemClosures?: Partial<Record<AgentId, {
+  itemClosures?: Record<string, {
     sessionClosedAt?: number
     sessionCloseStatus?: SessionCloseStatus
     sessionCloseError?: string
@@ -142,7 +144,7 @@ export type ExternalRunSidecarState = {
     nativeSessionCleanAttempts?: number
     nativeSessionIds?: string[]
     nativeSessionCleanError?: string
-  }>>
+  }>
 }
 
 export type ListedOrcaAgent = {
@@ -209,6 +211,7 @@ export type ResolvedPatchTarget = {
   isExternalTarget: boolean
   step: {
     agent: AgentId
+    slotId?: ReviewerSlotId
     role?: FixerRole
     patchPath?: string
     patchFiles?: string[]

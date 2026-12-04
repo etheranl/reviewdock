@@ -121,6 +121,7 @@ export {
 
 export {
   detectFocusedConversationForWorkspace,
+  getActiveDevinLaunchSlots,
   hasActiveReviewForAgent,
   runMultiAgentReview,
   selectWorkspace,

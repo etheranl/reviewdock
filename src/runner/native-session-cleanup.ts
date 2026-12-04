@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { slotKeyOf } from '../config'
 import type { NativeSessionCleanStatus } from '../protocol'
 import { execCli, readTextPrefix, sameLocalWorkspacePath } from './paths'
 import { isPrimaryResultSession } from './summary'
@@ -249,7 +250,8 @@ function collectStrongFingerprints(run: Run, item: AgentResult): StrongFingerpri
   addPathVariants(all, run.reportDir)
   addPathVariants(all, item.reportPath)
   if (typeof run.reportDir === 'string' && run.reportDir.trim()) {
-    addPathVariants(all, path.join(run.reportDir.trim(), `spec-${item.agent}.md`), workerExclusive)
+    const slotKey = slotKeyOf(item)
+    addPathVariants(all, path.join(run.reportDir.trim(), `spec-${slotKey}.md`), workerExclusive)
     addPathVariants(coordSpecPaths, path.join(run.reportDir.trim(), 'coordinator-spec.md'))
   }
   addPathVariants(coordSpecPaths, run.coordinator?.specPath)

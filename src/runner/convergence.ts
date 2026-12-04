@@ -1,8 +1,8 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { DEFAULT_AGENT_ORDER } from '../config'
+import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
 import { deduplicateFindings, extractStructuredFindings, normalizeWorkspaceRelativePath } from '../findings'
-import type { AgentId, CrConvergenceHalt, CrStructuredFinding } from '../protocol'
+import type { CrConvergenceHalt, CrStructuredFinding, ReviewerSlotId } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorNextRoundDir } from './coordinator-state'
 import { needsMoreCycles, orchestratedWaitStale } from './gate'
 import {
@@ -52,7 +52,7 @@ function readSiblingRoundMetrics(
   try { entries = fs.readdirSync(dir) } catch { return null }
 
   for (const f of entries) {
-    if (/^fix-summary-[a-z0-9-]+\.md$/i.test(f)) {
+    if (/^fix-summary-[a-z0-9_-]+\.md$/i.test(f)) {
       const parsed = parseFixSummaryMarkdown(readTextPrefix(path.join(dir, f), MAX_REPORT_PARSE_BYTES))
       for (const cf of parsed.changedFiles || []) {
         const norm = normalizeWorkspaceRelativePath(cf, workspacePath)
@@ -83,7 +83,7 @@ function readSiblingRoundMetrics(
           for (const item of prev.launched) {
             if (item.reportPath && fs.lstatSync(item.reportPath, { throwIfNoEntry: false })?.isFile()) {
               const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
-              collected.push(...extractStructuredFindings(raw, item.agent, workspacePath))
+              collected.push(...extractStructuredFindings(raw, slotKeyOf(item), workspacePath))
             }
           }
           if (collected.length > 0) {
@@ -103,7 +103,10 @@ function readSiblingRoundMetrics(
 
   // External round directory without run-meta.json
   const coordState = readCoordinatorState(dir)
-  const reports = entries.filter(f => /^[a-z0-9-]+-review\.md$/i.test(f))
+  const reports = entries.filter(f => {
+    const m = f.match(/^([a-z0-9_-]+)-review\.md$/i)
+    return Boolean(m && isValidReviewerSlotId(m[1]))
+  })
   if (reports.length === 0) return null
   let round = coordState?.round ?? 0
   let newestMs = coordState?.updatedAt ?? 0
@@ -114,13 +117,13 @@ function readSiblingRoundMetrics(
     const st = fs.lstatSync(full, { throwIfNoEntry: false })
     if (!st?.isFile() || st.size === 0) continue
     newestMs = Math.max(newestMs, Math.floor(st.mtimeMs))
-    const agent = rf.replace(/-review\.md$/i, '') as AgentId
+    const slotId = rf.replace(/-review\.md$/i, '')
     const raw = readTextPrefix(full, MAX_REPORT_PARSE_BYTES)
     const fin = parseReviewReportSummary(raw)
     if (!round && fin.round && fin.round > round) round = fin.round
     if (fin.parsed) sumBlocking += fin.blocking
     else if (fin.verdict === 'blocked') sumBlocking += 1
-    collected.push(...extractStructuredFindings(raw, agent, workspacePath))
+    collected.push(...extractStructuredFindings(raw, slotId, workspacePath))
   }
   if (!round) {
     const m = path.basename(dir).match(/-r(\d+)$/i)
@@ -327,7 +330,7 @@ export function findFollowUpRunInBucket(
         const metaSt = fs.lstatSync(path.join(full, 'run-meta.json'), { throwIfNoEntry: false })
         if (metaSt?.isFile()) activityTs = Math.max(activityTs, Math.floor(metaSt.mtimeMs))
         const evalLaunched: AgentResult[] = launched.map((item) => {
-          const repPath = item.reportPath || path.join(full, `${item.agent}-review.md`)
+          const repPath = item.reportPath || path.join(full, `${slotKeyOf(item)}-review.md`)
           const repSt = fs.lstatSync(repPath, { throwIfNoEntry: false })
           const hasRep = Boolean(repSt?.isFile() && repSt.size > 0)
           if (!hasRep && item.status !== 'failed' && item.status !== 'cancelled') {
@@ -372,11 +375,11 @@ export function findFollowUpRunInBucket(
     const candCoordState = readCoordinatorState(full)
     let entries: string[] = []
     try { entries = fs.readdirSync(full) } catch { continue }
-    const specAgents = new Set<AgentId>()
-    const reportAgents = new Set<AgentId>()
+    const specAgents = new Set<ReviewerSlotId>()
+    const reportAgents = new Set<ReviewerSlotId>()
     let parsedRound: number | undefined = candCoordState?.round
     let parsedMaxRounds: number | undefined = candCoordState?.maxRounds
-    let parsedExpected: AgentId[] | undefined = candCoordState?.expectedReviewers
+    let parsedExpected: ReviewerSlotId[] | undefined = candCoordState?.expectedSlots ?? candCoordState?.expectedReviewers
     let parsedWorkspacePath: string | undefined = candCoordState?.projectDir
     const specPreviousRunIds = new Set<string>()
     if (candCoordState?.previousRunId) {
@@ -386,10 +389,10 @@ export function findFollowUpRunInBucket(
     for (const name of entries) {
       const entrySt = fs.lstatSync(path.join(full, name), { throwIfNoEntry: false })
       if (entrySt?.isFile()) activityTs = Math.max(activityTs, Math.floor(entrySt.mtimeMs))
-      const sm = name.match(/^spec-([a-z0-9-]+)\.md$/)
-      if (sm && DEFAULT_AGENT_ORDER.includes(sm[1] as AgentId)) {
-        const agent = sm[1] as AgentId
-        specAgents.add(agent)
+      const sm = name.match(/^spec-([a-z0-9_-]+)\.md$/)
+      if (sm && isValidReviewerSlotId(sm[1])) {
+        const slot = sm[1]
+        specAgents.add(slot)
         const specMeta = parseSpecMetadata(readTextPrefix(path.join(full, name)), bucketDir)
         if (!parsedRound && specMeta.round) parsedRound = specMeta.round
         if (!parsedMaxRounds && specMeta.maxRounds) parsedMaxRounds = specMeta.maxRounds
@@ -400,11 +403,11 @@ export function findFollowUpRunInBucket(
         }
         continue
       }
-      const rm = name.match(/^([a-z0-9-]+)-review\.md$/)
-      if (rm && DEFAULT_AGENT_ORDER.includes(rm[1] as AgentId)) {
+      const rm = name.match(/^([a-z0-9_-]+)-review\.md$/)
+      if (rm && isValidReviewerSlotId(rm[1])) {
         const repFile = path.join(full, name)
         if (entrySt?.isFile() && entrySt.size > 0) {
-          reportAgents.add(rm[1] as AgentId)
+          reportAgents.add(rm[1])
           if (!parsedRound) {
             const rf = readReportFindings(repFile)
             if (rf?.round) parsedRound = rf.round
@@ -450,12 +453,14 @@ export function findFollowUpRunInBucket(
       : Array.from(new Set([...specAgents, ...reportAgents]))
     const stopRequested = Boolean(readStopRequested(full))
     const allReportsHere = expectedList.length > 0 && expectedList.every(a => reportAgents.has(a))
-    const evalLaunched: AgentResult[] = expectedList.map((a) => {
-      const repPath = path.join(full, `${a}-review.md`)
-      const hasRep = reportAgents.has(a)
+    const evalLaunched: AgentResult[] = expectedList.map((slotId) => {
+      const baseAgent = baseAgentOf(slotId)
+      const repPath = path.join(full, `${slotId}-review.md`)
+      const hasRep = reportAgents.has(slotId)
       const f = hasRep ? readReportFindings(repPath) : undefined
       return {
-        agent: a,
+        agent: baseAgent,
+        ...(isExtraSlotId(slotId) ? { slotId } : {}),
         status: 'accepted',
         stage: hasRep ? 'reportReady' : 'promptDelivered',
         requested: {},

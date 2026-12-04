@@ -1,12 +1,19 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { DEFAULT_AGENT_ORDER } from '../config'
+import {
+  baseAgentOf,
+  formatSlotDisplayLabel,
+  isExtraSlotId,
+  isValidReviewerSlotId,
+  slotKeyOf
+} from '../config'
 import type {
   AgentId,
   CrFixStep,
   CrGateVerdict,
   CrReadReportResult,
   CrReportDocEntry,
+  ReviewerSlotId,
   SessionCloseStatus,
   SupportedUiLocale
 } from '../protocol'
@@ -161,11 +168,39 @@ export function latestEvidenceTimestamp(run: Run): number {
   return maxTs
 }
 
+function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
+  const map = new Map<ReviewerSlotId, string>()
+  const counts = new Map<AgentId, number>()
+  for (const item of run.launched) {
+    counts.set(item.agent, (counts.get(item.agent) ?? 0) + 1)
+  }
+  const allSlots = run.launched.map(item => slotKeyOf(item))
+  for (const item of run.launched) {
+    const sKey = slotKeyOf(item)
+    const sameBase = (counts.get(item.agent) ?? 1) > 1
+    if (sameBase) {
+      const label =
+        item.displayLabel ||
+        formatSlotDisplayLabel(
+          sKey,
+          item.effective?.model ? item.effective : item.requested,
+          undefined,
+          allSlots
+        )
+      map.set(sKey, label)
+    } else {
+      map.set(sKey, item.displayLabel || sKey)
+    }
+  }
+  return map
+}
+
 export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 'en'): string {
   const str = reviewDocStrings(uiLocale)
   const stats = computeRunSummaryVerdict(run)
   const sessions = countClosedSessions(run)
   const plan = resolveEffectiveFixPlan(run)
+  const slotLabels = buildSlotLabelMap(run)
   const modeLabel = run.fixedBy
     ? str.modes.crossReview
     : plan.executor === 'origin'
@@ -239,13 +274,15 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
     '| --- | --- | --- | --- | --- | --- |'
   )
   for (const item of run.launched) {
+    const sKey = slotKeyOf(item)
+    const reviewerLabel = slotLabels.get(sKey) ?? item.agent
     const modelStr = [item.effective.model || item.requested.model || 'default', item.effective.effort || item.requested.effort].filter(Boolean).join(' · ')
     const f = item.findings
     const verdictStr = item.stage === 'reportReady' ? (f?.verdict?.toUpperCase() || 'REPORT') : item.status.toUpperCase()
     const countsStr = f?.parsed ? `${f.high} / ${f.medium} / ${f.low} / ${f.info}` : '-'
     const closeStr = formatCloseStatusLabel(item.sessionCloseStatus, item.agent, uiLocale)
     const relReport = path.basename(item.reportPath)
-    lines.push(`| \`${item.agent}\` | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
+    lines.push(`| \`${reviewerLabel}\` | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
   }
 
   const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
@@ -263,14 +300,17 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
       const sev = f.severity.toUpperCase()
       const loc = f.file ? `\`${f.file}${f.line ? ':' + f.line : ''}\`` : '-'
       const title = truncateInline(f.title, 140).replace(/\|/g, '\\|')
-      lines.push(`| **${sev}** | ${loc} | ${title} | ${f.sources.map(s => `\`${s}\``).join(', ')} |`)
+      const consensus = f.sources.length >= 2 ? `**${f.sources.length}x** · ` : ''
+      const sourcesStr = f.sources.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
+      lines.push(`| **${sev}** | ${loc} | ${title} | ${consensus}${sourcesStr} |`)
     }
   } else {
     lines.push('', str.keyDigestHeading, '')
     for (const item of run.launched) {
+      const sKey = slotKeyOf(item)
       const raw = item.stage === 'reportReady' ? readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) : ''
       const highlights = raw ? extractConciseReportHighlights(raw, SUMMARY_MAX_HIGHLIGHTS_PER_REPORT) : []
-      lines.push(`### ${item.agent}`)
+      lines.push(`### ${slotLabels.get(sKey) ?? item.agent}`)
       if (highlights.length > 0) {
         for (const h of highlights) lines.push(`- ${h}`)
       } else if (item.error) {
@@ -317,7 +357,9 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
         `${str.sessionLabel}=${formatCloseStatusLabel(step.sessionCloseStatus, step.agent, uiLocale)}`
       ].filter(Boolean).join(' · ')
       const patchLink = relPatch ? ` · [\`${relPatch}\`](./${relPatch})` : ''
-      lines.push(`### ${step.agent} (${metaParts}) · [\`${relFix}\`](./${relFix})${patchLink}`)
+      const stepKey = slotKeyOf(step)
+      const stepLabel = slotLabels.get(stepKey) ?? stepKey
+      lines.push(`### ${stepLabel} (${metaParts}) · [\`${relFix}\`](./${relFix})${patchLink}`)
       const rawFix = readTextPrefix(step.reportPath, MAX_REPORT_PARSE_BYTES)
       const fixHighlights = rawFix ? extractConciseReportHighlights(rawFix, SUMMARY_MAX_HIGHLIGHTS_PER_FIX) : []
       if (fixHighlights.length > 0) {
@@ -349,6 +391,7 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   const str = reviewDocStrings(uiLocale)
   const stats = computeRunSummaryVerdict(run)
   const sessions = countClosedSessions(run)
+  const slotLabels = buildSlotLabelMap(run)
   const iso = new Date(run.completedAt || run.startedAt || Date.now()).toISOString().replace(/\.\d{3}Z$/, 'Z')
   const startMarker = `<!-- reviewdock-run:${run.runId} -->`
   const endMarker = `<!-- /reviewdock-run:${run.runId} -->`
@@ -360,15 +403,17 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   if (deduped.length > 0) {
     for (const f of deduped.slice(0, 4)) {
       const loc = f.file ? ` \`${f.file}${f.line ? ':' + f.line : ''}\`` : ''
-      topHighlights.push(`**[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 130)} (${f.sources.join('+')})`)
+      const srcStr = f.sources.map(s => slotLabels.get(s) ?? s).join('+')
+      topHighlights.push(`**[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 130)} (${srcStr})`)
     }
   } else {
     for (const item of run.launched) {
       if (topHighlights.length >= 4) break
       if (item.stage !== 'reportReady') continue
+      const sKey = slotKeyOf(item)
       const hs = extractConciseReportHighlights(readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES), 2)
       for (const h of hs) {
-        topHighlights.push(`\`${item.agent}\`: ${h}`)
+        topHighlights.push(`\`${slotLabels.get(sKey) ?? item.agent}\`: ${h}`)
         if (topHighlights.length >= 4) break
       }
     }
@@ -449,7 +494,7 @@ export function writeRunSummaryArtifacts(run: Run, uiLocale: SupportedUiLocale =
 
 export function readRunReportDocument(
   run: Run,
-  options: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; agent?: AgentId; targetRunId?: string; targetReportDir?: string }
+  options: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
 ): CrReadReportResult {
   let reportDir: string
   let bucketDir: string
@@ -460,15 +505,17 @@ export function readRunReportDocument(
     return { ok: false, error: String((err as Error)?.message || err) }
   }
 
+  const targetSlot = options.slotId ?? options.agent
+
   // Support reading a historical round's fix summary when clicking a cross-round fixHistory entry (M8).
   if (options.kind === 'fix' && (options.targetRunId || options.targetReportDir)) {
-    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+    if (!targetSlot || !isValidReviewerSlotId(targetSlot)) {
       return { ok: false, error: 'Invalid fixer agent' }
     }
     const matchedHistory = Array.isArray(run.fixHistory)
       ? run.fixHistory.find(
           h =>
-            h.agent === options.agent &&
+            slotKeyOf(h) === targetSlot &&
             ((options.targetRunId && h.runId === options.targetRunId) ||
               (options.targetReportDir && h.reportDir === options.targetReportDir))
         )
@@ -480,17 +527,26 @@ export function readRunReportDocument(
         if (path.dirname(safeTargetDir) !== bucketDir) {
           return { ok: false, error: 'Target report directory does not belong to this project bucket' }
         }
-        const fixInfo = resolveRegularFileInsideDir(safeTargetDir, matchedHistory?.reportPath || path.join(safeTargetDir, `fix-summary-${options.agent}.md`))
+        const fixInfo = resolveRegularFileInsideDir(safeTargetDir, matchedHistory?.reportPath || path.join(safeTargetDir, `fix-summary-${targetSlot}.md`))
         if (!fixInfo) return { ok: false, error: 'Fix summary file is not ready yet' }
         const { content, truncated } = readBoundedUtf8(fixInfo.path, MAX_READER_BYTES)
-        const docId = `fix:${options.agent}:r${matchedHistory?.round || 1}`
+        const docId = `fix:${targetSlot}:r${matchedHistory?.round || 1}`
+        const base = baseAgentOf(targetSlot)
         return {
           ok: true,
           activeId: docId,
           fileName: path.basename(fixInfo.path),
           content,
           truncated,
-          docs: [{ id: docId, kind: 'fix', agent: options.agent, fileName: path.basename(fixInfo.path), mtimeMs: fixInfo.mtimeMs, size: fixInfo.size }]
+          docs: [{
+            id: docId,
+            kind: 'fix',
+            agent: base,
+            ...(isExtraSlotId(targetSlot) ? { slotId: targetSlot } : {}),
+            fileName: path.basename(fixInfo.path),
+            mtimeMs: fixInfo.mtimeMs,
+            size: fixInfo.size
+          }]
         }
       } catch (err) {
         return { ok: false, error: String((err as Error)?.message || err) }
@@ -520,12 +576,15 @@ export function readRunReportDocument(
   }
 
   for (const item of run.launched) {
-    const info = resolveRegularFileInsideDir(reportDir, item.reportPath || path.join(reportDir, `${item.agent}-review.md`))
+    const sKey = slotKeyOf(item)
+    const info = resolveRegularFileInsideDir(reportDir, item.reportPath || path.join(reportDir, `${sKey}-review.md`))
     if (info) {
       pushDoc({
-        id: `agent:${item.agent}`,
+        id: `agent:${sKey}`,
         kind: 'agent',
         agent: item.agent,
+        ...(item.slotId || isExtraSlotId(sKey) ? { slotId: sKey } : {}),
+        ...(item.displayLabel ? { displayLabel: item.displayLabel } : {}),
         fileName: path.basename(info.path),
         mtimeMs: info.mtimeMs,
         size: info.size,
@@ -534,25 +593,27 @@ export function readRunReportDocument(
     }
   }
 
-  const fixAgents = new Set<AgentId>()
+  const fixSlots = new Set<ReviewerSlotId>()
   if (run.coordinator?.agent) {
-    fixAgents.add(run.coordinator.agent)
+    fixSlots.add(run.coordinator.agent)
   }
   if (Array.isArray(run.fixHandoff?.queue)) {
-    for (const step of run.fixHandoff.queue) fixAgents.add(step.agent)
+    for (const step of run.fixHandoff.queue) fixSlots.add(slotKeyOf(step))
   } else if (run.fixHandoff?.fixer) {
-    fixAgents.add(run.fixHandoff.fixer)
+    fixSlots.add(run.fixHandoff.fixerSlotId ?? run.fixHandoff.fixer)
   }
-  for (const item of run.launched) fixAgents.add(item.agent)
-  for (const agent of fixAgents) {
-    const step = run.fixHandoff?.queue?.find(s => s.agent === agent)
-    const fallbackPath = run.fixHandoff?.fixer === agent ? run.fixHandoff.reportPath : path.join(reportDir, `fix-summary-${agent}.md`)
+  for (const item of run.launched) fixSlots.add(slotKeyOf(item))
+  for (const slot of fixSlots) {
+    const step = run.fixHandoff?.queue?.find(s => slotKeyOf(s) === slot)
+    const fixerKey = run.fixHandoff ? (run.fixHandoff.fixerSlotId ?? run.fixHandoff.fixer) : undefined
+    const fallbackPath = fixerKey === slot ? run.fixHandoff!.reportPath : path.join(reportDir, `fix-summary-${slot}.md`)
     const info = resolveRegularFileInsideDir(reportDir, step?.reportPath || fallbackPath)
     if (info) {
       pushDoc({
-        id: `fix:${agent}`,
+        id: `fix:${slot}`,
         kind: 'fix',
-        agent,
+        agent: baseAgentOf(slot),
+        ...(isExtraSlotId(slot) ? { slotId: slot } : {}),
         fileName: path.basename(info.path),
         mtimeMs: info.mtimeMs,
         size: info.size,
@@ -575,16 +636,16 @@ export function readRunReportDocument(
 
   let selected: ResolvedDoc | undefined
   if (options.kind === 'agent') {
-    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+    if (!targetSlot || !isValidReviewerSlotId(targetSlot)) {
       return { ok: false, error: 'Invalid reviewer agent' }
     }
-    selected = docs.find(d => d.id === `agent:${options.agent}`)
+    selected = docs.find(d => d.id === `agent:${targetSlot}`)
     if (!selected) return { ok: false, error: 'Report file is not ready yet' }
   } else if (options.kind === 'fix') {
-    if (!options.agent || !DEFAULT_AGENT_ORDER.includes(options.agent)) {
+    if (!targetSlot || !isValidReviewerSlotId(targetSlot)) {
       return { ok: false, error: 'Invalid fixer agent' }
     }
-    selected = docs.find(d => d.id === `fix:${options.agent}`)
+    selected = docs.find(d => d.id === `fix:${targetSlot}`)
     if (!selected) return { ok: false, error: 'Fix summary file is not ready yet' }
   } else if (options.kind === 'history') {
     selected = docs.find(d => d.id === 'history')

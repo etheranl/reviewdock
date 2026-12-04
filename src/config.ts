@@ -7,10 +7,16 @@ import { tryAcquireExclusiveLock } from './lock'
 import type {
   AgentId,
   AgentModelChoice,
+  AgentModelSelection,
+  CrCatalog,
   CrConfig,
+  CrExtraSlot,
   CrReviewPolicy,
   CrWorkspaceProfile,
   CrWorkspaceProfileSource,
+  DevinModelChoice,
+  LaunchSettings,
+  ReviewerSlotId,
   ReviewScopeMode,
   StandardAgentId,
   SupportedUiLocale
@@ -23,6 +29,10 @@ export const DEFAULT_REVIEW_SCOPE: ReviewScopeMode = 'auto'
 export const REVIEW_SCOPE_MODES: readonly ReviewScopeMode[] = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
 export const MAX_WORKSPACE_PROFILES = 200
 export const MAX_WORKSPACE_FOCUS_CHARS = 4000
+export const MAX_EXTRA_SLOTS_PER_AGENT = 3
+export const MAX_TOTAL_EXTRA_SLOTS = 12
+export const EXTRA_SLOT_ID_RE = /^(codex|claude|devin|antigravity|pi|mimo-code|cursor|opencode)__([2-9]|[1-9]\d)$/
+const FORBIDDEN_EXTRA_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
 
 export function isReviewScopeMode(value: unknown): value is ReviewScopeMode {
   return typeof value === 'string' && REVIEW_SCOPE_MODES.includes(value as ReviewScopeMode)
@@ -168,12 +178,268 @@ export function isStandardAgentId(value: unknown): value is StandardAgentId {
   return typeof value === 'string' && STANDARD_AGENT_IDS.includes(value as StandardAgentId)
 }
 
-function dedupeAgentIds(raw: unknown): AgentId[] {
+export type ParsedReviewerSlotId = {
+  slotId: ReviewerSlotId
+  baseAgent: AgentId
+  instanceNumber: number
+  isExtra: boolean
+}
+
+export function parseReviewerSlotId(id: string): ParsedReviewerSlotId | null {
+  if (typeof id !== 'string') return null
+  if (isAgentId(id)) {
+    return { slotId: id, baseAgent: id, instanceNumber: 1, isExtra: false }
+  }
+  const match = id.match(EXTRA_SLOT_ID_RE)
+  if (!match) return null
+  const baseAgent = match[1] as AgentId
+  const instanceNumber = Number(match[2])
+  if (!Number.isSafeInteger(instanceNumber) || instanceNumber < 2 || instanceNumber > 99) return null
+  return { slotId: id, baseAgent, instanceNumber, isExtra: true }
+}
+
+export function isValidReviewerSlotId(id: unknown): id is ReviewerSlotId {
+  return typeof id === 'string' && parseReviewerSlotId(id) !== null
+}
+
+export function isExtraSlotId(slotId: string): boolean {
+  return parseReviewerSlotId(slotId)?.isExtra === true
+}
+
+export function baseAgentOf(slotId: string): AgentId {
+  return parseReviewerSlotId(slotId)?.baseAgent ?? DEFAULT_AGENT_ORDER[0]
+}
+
+export function slotKeyOf(entry: { slotId?: ReviewerSlotId; agent: AgentId }): ReviewerSlotId {
+  return entry.slotId && isValidReviewerSlotId(entry.slotId) ? entry.slotId : entry.agent
+}
+
+export function isKnownSlotInConfig(config: Pick<CrConfig, 'extraSlots'>, slotId: unknown): slotId is ReviewerSlotId {
+  if (typeof slotId !== 'string') return false
+  if (isAgentId(slotId)) return true
+  if (!isExtraSlotId(slotId)) return false
+  return Boolean(config.extraSlots && Object.hasOwn(config.extraSlots, slotId))
+}
+
+export function nextExtraSlotId(
+  baseAgent: AgentId,
+  existingExtraSlots?: Record<string, CrExtraSlot>
+): string | null {
+  if (!isAgentId(baseAgent)) return null
+  const existing = existingExtraSlots && typeof existingExtraSlots === 'object' ? existingExtraSlots : {}
+  let total = 0
+  let forAgent = 0
+  const usedNumbers = new Set<number>()
+  for (const key of Object.keys(existing)) {
+    if (FORBIDDEN_EXTRA_KEYS.has(key)) continue
+    const parsed = parseReviewerSlotId(key)
+    if (!parsed || !parsed.isExtra) continue
+    total++
+    if (parsed.baseAgent === baseAgent) {
+      forAgent++
+      usedNumbers.add(parsed.instanceNumber)
+    }
+  }
+  if (total >= MAX_TOTAL_EXTRA_SLOTS || forAgent >= MAX_EXTRA_SLOTS_PER_AGENT) return null
+  for (let n = 2; n <= 99; n++) {
+    if (!usedNumbers.has(n)) return `${baseAgent}__${n}`
+  }
+  return null
+}
+
+export function getSlotChoice(config: CrConfig, slotId: ReviewerSlotId): AgentModelSelection | undefined {
+  const parsed = parseReviewerSlotId(slotId)
+  if (!parsed) return undefined
+  if (!parsed.isExtra) return config.agents[parsed.baseAgent]
+  if (config.extraSlots && Object.hasOwn(config.extraSlots, slotId)) {
+    return config.extraSlots[slotId]?.choice
+  }
+  return undefined
+}
+
+const AGENT_DISPLAY_NAMES: Record<AgentId, string> = {
+  codex: 'Codex',
+  claude: 'Claude',
+  devin: 'Devin',
+  antigravity: 'Antigravity',
+  pi: 'Pi',
+  'mimo-code': 'MiMo Code',
+  cursor: 'Cursor',
+  opencode: 'OpenCode'
+}
+
+export function pickDistinctChoiceForNewSlot(
+  baseAgent: AgentId,
+  config: CrConfig,
+  catalog: CrCatalog
+): AgentModelSelection {
+  const siblingChoices: AgentModelSelection[] = [config.agents[baseAgent]]
+  if (config.extraSlots && typeof config.extraSlots === 'object') {
+    for (const [key, entry] of Object.entries(config.extraSlots)) {
+      if (FORBIDDEN_EXTRA_KEYS.has(key)) continue
+      const parsed = parseReviewerSlotId(key)
+      if (parsed?.isExtra && parsed.baseAgent === baseAgent && entry?.choice) {
+        siblingChoices.push(entry.choice)
+      }
+    }
+  }
+
+  if (baseAgent === 'devin') {
+    const usedFamilies = new Set<string>()
+    const usedModels = new Set<string>()
+    for (const ch of siblingChoices) {
+      if ('family' in ch && typeof ch.family === 'string' && ch.family.trim()) {
+        usedFamilies.add(ch.family.trim().toLowerCase())
+      }
+      if (typeof ch.model === 'string' && ch.model.trim()) {
+        usedModels.add(ch.model.trim().toLowerCase())
+      }
+    }
+    const pickEffort = (efforts: { id: string; label: string }[]) =>
+      efforts.find(e => e.label.toLowerCase() === 'high') ??
+      efforts.find(e => e.label.toLowerCase() === 'medium') ??
+      efforts[0]
+
+    for (const vendor of catalog.devinVendors ?? []) {
+      for (const group of vendor.models ?? []) {
+        if (!group.family || /fusion/i.test(group.family) || !Array.isArray(group.efforts) || group.efforts.length === 0) {
+          continue
+        }
+        if (usedFamilies.has(group.family.trim().toLowerCase())) continue
+        const eff = pickEffort(group.efforts)
+        if (!eff || /fusion/i.test(eff.id)) continue
+        const speed = inferSpeedFromModelId(eff.id)
+        return {
+          vendor: vendor.vendor,
+          family: group.family,
+          model: eff.id,
+          ...(speed ? { speed } : {}),
+          fast: isFastSpeedValue(speed)
+        }
+      }
+    }
+    for (const vendor of catalog.devinVendors ?? []) {
+      for (const group of vendor.models ?? []) {
+        if (!group.family || /fusion/i.test(group.family)) continue
+        for (const eff of group.efforts ?? []) {
+          if (!eff?.id || /fusion/i.test(eff.id)) continue
+          if (usedModels.has(eff.id.trim().toLowerCase())) continue
+          const speed = inferSpeedFromModelId(eff.id)
+          return {
+            vendor: vendor.vendor,
+            family: group.family,
+            model: eff.id,
+            ...(speed ? { speed } : {}),
+            fast: isFastSpeedValue(speed)
+          }
+        }
+      }
+    }
+    return { ...config.agents.devin }
+  }
+
+  const usedModels = new Set<string>()
+  for (const ch of siblingChoices) {
+    if (typeof ch.model === 'string' && ch.model.trim()) {
+      const lower = ch.model.trim().toLowerCase()
+      usedModels.add(lower)
+      const stripped = lower.replace(/-(?:fast|priority|lightning|ultrafast|ultraspeed|flex)$/i, '')
+      usedModels.add(stripped)
+    }
+  }
+  const mainChoice = config.agents[baseAgent]
+  const catalogModels = catalog.agents?.[baseAgent] ?? []
+  const pickStandardEffort = (efforts: string[]): string | undefined => {
+    if (!Array.isArray(efforts) || efforts.length === 0) return undefined
+    if (mainChoice.effort && efforts.includes(mainChoice.effort)) return mainChoice.effort
+    if (efforts.includes('high')) return 'high'
+    if (efforts.includes('medium')) return 'medium'
+    return efforts[0]
+  }
+  // Prefer concrete non-default models first, then allow 'default' if unused.
+  const orderedCandidates = [
+    ...catalogModels.filter(m => m.id.trim().toLowerCase() !== 'default'),
+    ...catalogModels.filter(m => m.id.trim().toLowerCase() === 'default')
+  ]
+  for (const m of orderedCandidates) {
+    const idLower = m.id.trim().toLowerCase()
+    if (!idLower || usedModels.has(idLower)) continue
+    const effort = pickStandardEffort(m.efforts)
+    return buildStandardChoice({ model: m.id, ...(effort ? { effort } : {}) })
+  }
+  return { ...mainChoice }
+}
+
+export function formatSlotDisplayLabel(
+  slotId: ReviewerSlotId,
+  choice: LaunchSettings | AgentModelSelection | undefined,
+  catalog: CrCatalog | undefined,
+  siblingSlotIds: readonly string[],
+  customLabel?: string
+): string {
+  const parsed = parseReviewerSlotId(slotId)
+  if (!parsed) return slotId
+  const baseName = AGENT_DISPLAY_NAMES[parsed.baseAgent] ?? parsed.baseAgent
+  const sameBaseSlots = new Set<string>([slotId])
+  for (const sib of siblingSlotIds) {
+    const sibParsed = parseReviewerSlotId(sib)
+    if (sibParsed && sibParsed.baseAgent === parsed.baseAgent) {
+      sameBaseSlots.add(sib)
+    }
+  }
+  if (sameBaseSlots.size <= 1) {
+    return baseName
+  }
+
+  const cleanCustom = typeof customLabel === 'string' ? customLabel.trim() : ''
+  if (cleanCustom) {
+    return `${baseName} · ${cleanCustom}`
+  }
+
+  const rawModel = typeof choice?.model === 'string' ? choice.model.trim() : ''
+  let modelTag = ''
+  if (parsed.baseAgent === 'devin') {
+    if (choice && 'family' in choice && typeof choice.family === 'string' && choice.family.trim()) {
+      modelTag = choice.family.trim()
+    } else if (rawModel && catalog?.devinVendors) {
+      outer: for (const vendor of catalog.devinVendors) {
+        for (const group of vendor.models) {
+          for (const eff of group.efforts) {
+            if (eff.id === rawModel || eff.fastId === rawModel || eff.speeds?.some(s => s.modelId === rawModel)) {
+              modelTag = group.family
+              break outer
+            }
+          }
+        }
+      }
+    }
+  } else if (rawModel && rawModel !== 'default') {
+    const match = catalog?.agents?.[parsed.baseAgent]?.find(
+      m => m.id === rawModel || m.speeds?.some(s => s.modelId === rawModel)
+    )
+    if (match?.label?.trim()) {
+      modelTag = match.label.trim()
+    }
+  }
+
+  if (!modelTag && rawModel && rawModel !== 'default') {
+    modelTag = rawModel.includes('/') ? rawModel.split('/').pop() ?? rawModel : rawModel
+  }
+
+  if (modelTag) {
+    return `${baseName} · ${modelTag}`
+  }
+  return `${baseName} #${parsed.instanceNumber}`
+}
+
+function dedupeSlotIds(raw: unknown, allowedSet?: ReadonlySet<string>): ReviewerSlotId[] {
   if (!Array.isArray(raw)) return []
-  const seen = new Set<AgentId>()
-  const out: AgentId[] = []
+  const seen = new Set<ReviewerSlotId>()
+  const out: ReviewerSlotId[] = []
   for (const item of raw) {
-    if (isAgentId(item) && !seen.has(item)) {
+    if (!isValidReviewerSlotId(item)) continue
+    if (allowedSet && !allowedSet.has(item)) continue
+    if (!seen.has(item)) {
       seen.add(item)
       out.push(item)
     }
@@ -183,15 +449,36 @@ function dedupeAgentIds(raw: unknown): AgentId[] {
 
 export function normalizeAgentLayout(
   rawPrimary: unknown,
-  rawOrder: unknown
-): { primaryAgents: AgentId[]; agentOrder: AgentId[] } {
-  const hasExplicitPrimary = Array.isArray(rawPrimary)
-  const primaryAgents = hasExplicitPrimary ? dedupeAgentIds(rawPrimary) : [...DEFAULT_PRIMARY_AGENTS]
-  const primarySet = new Set<AgentId>(primaryAgents)
+  rawOrder: unknown,
+  extraSlots?: Record<string, CrExtraSlot>
+): { primaryAgents: ReviewerSlotId[]; agentOrder: ReviewerSlotId[] } {
+  const validExtraIds: ReviewerSlotId[] = []
+  if (extraSlots && typeof extraSlots === 'object') {
+    for (const key of Object.keys(extraSlots)) {
+      if (FORBIDDEN_EXTRA_KEYS.has(key)) continue
+      const parsed = parseReviewerSlotId(key)
+      if (parsed?.isExtra) validExtraIds.push(key)
+    }
+  }
+  validExtraIds.sort((a, b) => {
+    const pa = parseReviewerSlotId(a)!
+    const pb = parseReviewerSlotId(b)!
+    return (
+      DEFAULT_AGENT_ORDER.indexOf(pa.baseAgent) - DEFAULT_AGENT_ORDER.indexOf(pb.baseAgent) ||
+      pa.instanceNumber - pb.instanceNumber
+    )
+  })
+  const allowedSet = new Set<string>([...DEFAULT_AGENT_ORDER, ...validExtraIds])
 
-  const secondaryAgents: AgentId[] = []
-  const seen = new Set<AgentId>(primaryAgents)
-  for (const id of dedupeAgentIds(rawOrder)) {
+  const hasExplicitPrimary = Array.isArray(rawPrimary)
+  const primaryAgents = hasExplicitPrimary
+    ? dedupeSlotIds(rawPrimary, allowedSet)
+    : [...DEFAULT_PRIMARY_AGENTS]
+  const primarySet = new Set<ReviewerSlotId>(primaryAgents)
+
+  const secondaryAgents: ReviewerSlotId[] = []
+  const seen = new Set<ReviewerSlotId>(primaryAgents)
+  for (const id of dedupeSlotIds(rawOrder, allowedSet)) {
     if (!seen.has(id) && !primarySet.has(id)) {
       seen.add(id)
       secondaryAgents.push(id)
@@ -204,6 +491,24 @@ export function normalizeAgentLayout(
     }
   }
 
+  // Ensure every valid extra slot appears in agentOrder, defaulting right after its baseAgent & existing siblings
+  // and inheriting its baseAgent's primary vs secondary membership.
+  for (const extraId of validExtraIds) {
+    if (seen.has(extraId)) continue
+    const base = baseAgentOf(extraId)
+    const targetList = primarySet.has(base) ? primaryAgents : secondaryAgents
+    let insertAt = targetList.length
+    for (let i = targetList.length - 1; i >= 0; i--) {
+      if (baseAgentOf(targetList[i]) === base) {
+        insertAt = i + 1
+        break
+      }
+    }
+    targetList.splice(insertAt, 0, extraId)
+    if (targetList === primaryAgents) primarySet.add(extraId)
+    seen.add(extraId)
+  }
+
   return {
     primaryAgents,
     agentOrder: [...primaryAgents, ...secondaryAgents]
@@ -212,23 +517,26 @@ export function normalizeAgentLayout(
 
 export function normalizeReviewers(
   rawReviewers: unknown,
-  agentOrder: readonly AgentId[],
-  fallbackDefault: AgentId
-): { reviewers: AgentId[]; defaultAgent: AgentId } {
+  agentOrder: readonly ReviewerSlotId[],
+  fallbackDefault: ReviewerSlotId
+): { reviewers: ReviewerSlotId[]; defaultAgent: ReviewerSlotId } {
+  const allowedSet = new Set<string>(agentOrder)
+  const safeFallback: ReviewerSlotId = allowedSet.has(fallbackDefault)
+    ? fallbackDefault
+    : (agentOrder[0] ?? DEFAULT_AGENT_ORDER[0])
   if (Array.isArray(rawReviewers)) {
-    const rawList = dedupeAgentIds(rawReviewers)
-    const selectedSet = new Set<AgentId>(rawList)
+    const rawList = dedupeSlotIds(rawReviewers, allowedSet)
+    const selectedSet = new Set<ReviewerSlotId>(rawList)
     // Keep selected reviewers sorted according to the user's priority order, allowing an explicit empty lineup.
     const ordered = agentOrder.filter((id) => selectedSet.has(id))
     return {
       reviewers: ordered,
-      defaultAgent: ordered[0] ?? fallbackDefault
+      defaultAgent: ordered[0] ?? safeFallback
     }
   }
-  const ordered = agentOrder.includes(fallbackDefault) ? [fallbackDefault] : [DEFAULT_AGENT_ORDER[0]]
   return {
-    reviewers: ordered,
-    defaultAgent: ordered[0]
+    reviewers: [safeFallback],
+    defaultAgent: safeFallback
   }
 }
 
@@ -330,45 +638,97 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
+export function normalizeStandardChoice(raw: unknown, fallback: AgentModelChoice): AgentModelChoice {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...fallback }
+  const rec = raw as Record<string, unknown>
+  const model = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : fallback.model
+  const effort = typeof rec.effort === 'string' && rec.effort.trim() ? rec.effort.trim() : undefined
+  const speed = typeof rec.speed === 'string' && rec.speed.trim() ? rec.speed.trim() : undefined
+  const fast = typeof rec.fast === 'boolean' ? rec.fast : undefined
+  const serviceTier =
+    typeof rec.serviceTier === 'string' && rec.serviceTier.trim() ? rec.serviceTier.trim() : undefined
+  return buildStandardChoice({ model, effort, speed, fast, serviceTier })
+}
+
+export function normalizeDevinChoice(raw: unknown, fallback: DevinModelChoice): DevinModelChoice {
+  const safeFallback: DevinModelChoice =
+    /fusion/i.test(fallback.model) || /fusion/i.test(fallback.family)
+      ? createDefaultConfig().agents.devin
+      : fallback
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...safeFallback }
+  const rec = raw as Record<string, unknown>
+  const rawModel = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : safeFallback.model
+  const rawFamily = typeof rec.family === 'string' && rec.family.trim() ? rec.family.trim() : safeFallback.family
+  if (/fusion/i.test(rawModel) || /fusion/i.test(rawFamily)) {
+    return { ...safeFallback }
+  }
+  const inferred = inferSpeedFromModelId(rawModel)
+  const speed =
+    typeof rec.speed === 'string' && rec.speed.trim() && rec.speed.trim().toLowerCase() !== 'standard'
+      ? rec.speed.trim().toLowerCase()
+      : inferred
+  const fast = typeof rec.fast === 'boolean' ? rec.fast : isFastSpeedValue(speed)
+  const rawVendor = typeof rec.vendor === 'string' && rec.vendor.trim() ? rec.vendor.trim() : safeFallback.vendor
+  const vendor = rawVendor === '其他' || rawVendor.toLowerCase() === 'other' ? 'Other' : rawVendor
+  return {
+    vendor,
+    family: rawFamily,
+    model: rawModel,
+    ...(speed ? { speed } : {}),
+    fast
+  }
+}
+
 function normalizeChoices(raw: unknown, defaults: CrConfig['agents']): CrConfig['agents'] {
   const rawAgents = asRecord(raw)
   const agents = { ...defaults }
   for (const id of STANDARD_AGENT_IDS) {
     const entry = rawAgents[id]
-    if (entry && typeof entry === 'object') {
-      const rec = entry as Record<string, unknown>
-      const model = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : agents[id].model
-      const effort = typeof rec.effort === 'string' && rec.effort.trim() ? rec.effort.trim() : undefined
-      const speed = typeof rec.speed === 'string' && rec.speed.trim() ? rec.speed.trim() : undefined
-      const fast = typeof rec.fast === 'boolean' ? rec.fast : undefined
-      const serviceTier =
-        typeof rec.serviceTier === 'string' && rec.serviceTier.trim() ? rec.serviceTier.trim() : undefined
-      agents[id] = buildStandardChoice({ model, effort, speed, fast, serviceTier })
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      agents[id] = normalizeStandardChoice(entry, agents[id])
     }
   }
 
   const rawDevin = rawAgents.devin
-  if (rawDevin && typeof rawDevin === 'object') {
-    const rec = rawDevin as Record<string, unknown>
-    const model = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : agents.devin.model
-    const inferred = inferSpeedFromModelId(model)
-    const speed =
-      typeof rec.speed === 'string' && rec.speed.trim() && rec.speed.trim().toLowerCase() !== 'standard'
-        ? rec.speed.trim().toLowerCase()
-        : inferred
-    const fast = typeof rec.fast === 'boolean' ? rec.fast : isFastSpeedValue(speed)
-    const rawVendor = typeof rec.vendor === 'string' && rec.vendor.trim() ? rec.vendor.trim() : agents.devin.vendor
-    const vendor = rawVendor === '其他' || rawVendor.toLowerCase() === 'other' ? 'Other' : rawVendor
-    agents.devin = {
-      vendor,
-      family: typeof rec.family === 'string' && rec.family.trim() ? rec.family.trim() : agents.devin.family,
-      model,
-      ...(speed ? { speed } : {}),
-      fast
-    }
+  if (rawDevin && typeof rawDevin === 'object' && !Array.isArray(rawDevin)) {
+    agents.devin = normalizeDevinChoice(rawDevin, agents.devin)
   }
 
   return agents
+}
+
+export function normalizeExtraSlots(
+  raw: unknown,
+  mainAgents: CrConfig['agents']
+): Record<string, CrExtraSlot> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<string, CrExtraSlot> = {}
+  let total = 0
+  const perAgent = new Map<AgentId, number>()
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (FORBIDDEN_EXTRA_KEYS.has(key)) continue
+    const parsed = parseReviewerSlotId(key)
+    if (!parsed || !parsed.isExtra) continue
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue
+    const rec = val as Record<string, unknown>
+    if (rec.id !== key || rec.baseAgent !== parsed.baseAgent) continue
+    const agentCount = perAgent.get(parsed.baseAgent) ?? 0
+    if (total >= MAX_TOTAL_EXTRA_SLOTS || agentCount >= MAX_EXTRA_SLOTS_PER_AGENT) continue
+    const choice: AgentModelSelection =
+      parsed.baseAgent === 'devin'
+        ? normalizeDevinChoice(rec.choice, mainAgents.devin)
+        : normalizeStandardChoice(rec.choice, mainAgents[parsed.baseAgent])
+    const rawLabel = typeof rec.label === 'string' ? rec.label.replace(/[\x00-\x1f]/g, '').trim().slice(0, 60) : ''
+    out[key] = {
+      id: key,
+      baseAgent: parsed.baseAgent,
+      ...(rawLabel ? { label: rawLabel } : {}),
+      choice
+    }
+    total++
+    perAgent.set(parsed.baseAgent, agentCount + 1)
+  }
+  return total > 0 ? out : undefined
 }
 
 const KNOWN_CONFIG_TOP_KEYS = new Set<string>([
@@ -382,11 +742,10 @@ const KNOWN_CONFIG_TOP_KEYS = new Set<string>([
   'devinLaunchHook',
   'reviewPolicy',
   'agents',
+  'extraSlots',
   'presets',
   'workspaceProfiles'
 ])
-
-const FORBIDDEN_EXTRA_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
 
 export type WorkspaceProfileContext = {
   workspaceId?: string
@@ -559,12 +918,13 @@ function normalizeWorkspaceProfileEntry(
   rawKey: string,
   rawVal: unknown,
   fallbackAgents: CrConfig['agents'],
-  fallbackDefaultAgent: AgentId,
-  fallbackReviewers: readonly AgentId[],
+  fallbackDefaultAgent: ReviewerSlotId,
+  fallbackReviewers: readonly ReviewerSlotId[],
   fallbackReviewPolicy: CrReviewPolicy,
   fallbackPreset: string,
   presets: CrConfig['presets'],
-  agentOrder: readonly AgentId[]
+  globalPrimaryAgents: readonly ReviewerSlotId[],
+  globalAgentOrder: readonly ReviewerSlotId[]
 ): CrWorkspaceProfile | null {
   if (FORBIDDEN_EXTRA_KEYS.has(rawKey)) return null
   if (!rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) return null
@@ -583,29 +943,45 @@ function normalizeWorkspaceProfileEntry(
   if (obj.updatedAt !== undefined && (typeof obj.updatedAt !== 'number' || !Number.isFinite(obj.updatedAt) || obj.updatedAt < 0)) return null
   if (obj.lastUsedAt !== undefined && (typeof obj.lastUsedAt !== 'number' || !Number.isFinite(obj.lastUsedAt) || obj.lastUsedAt < 0)) return null
   if (obj.reviewers !== undefined && !Array.isArray(obj.reviewers)) return null
+  if (obj.agentOrder !== undefined && !Array.isArray(obj.agentOrder)) return null
+  if (obj.primaryAgents !== undefined && !Array.isArray(obj.primaryAgents)) return null
   if (obj.defaultAgent !== undefined && typeof obj.defaultAgent !== 'string') return null
   if (obj.activePreset !== undefined && typeof obj.activePreset !== 'string') return null
   if (obj.reviewPolicy !== undefined && (!obj.reviewPolicy || typeof obj.reviewPolicy !== 'object' || Array.isArray(obj.reviewPolicy))) return null
   if (obj.agents !== undefined && !isValidAgentsMapStrict(obj.agents)) return null
+  if (obj.extraSlots !== undefined && (!obj.extraSlots || typeof obj.extraSlots !== 'object' || Array.isArray(obj.extraSlots))) return null
 
-  // L10 + M06 + R3-06: Symmetrically tolerate unknown agent IDs (filter them out; fall back to global reviewers if none remain)
+  const agents = normalizeChoices(obj.agents, fallbackAgents)
+  const extraSlots = normalizeExtraSlots(obj.extraSlots, agents)
+  const hasExplicitLayout = Array.isArray(obj.primaryAgents) || Array.isArray(obj.agentOrder)
+  const entryLayout = normalizeAgentLayout(
+    Array.isArray(obj.primaryAgents) ? obj.primaryAgents : globalPrimaryAgents,
+    Array.isArray(obj.agentOrder) ? obj.agentOrder : globalAgentOrder,
+    extraSlots
+  )
+  const entryAllowed = new Set<string>(entryLayout.agentOrder)
+
+  // L10 + M06 + R3-06: Symmetrically tolerate unknown/orphaned slot IDs (filter them out; fall back to global reviewers if none remain)
   // while preserving single-agent `[defaultAgent]` semantics when `reviewers` is omitted alongside a valid `defaultAgent`.
   const rawDefaultAgent = obj.defaultAgent
-  const hasValidEntryDefault = isAgentId(rawDefaultAgent)
-  const entryDefault: AgentId = hasValidEntryDefault ? rawDefaultAgent : fallbackDefaultAgent
-  let rawReviewerInput: readonly AgentId[] | undefined
+  const hasValidEntryDefault = typeof rawDefaultAgent === 'string' && entryAllowed.has(rawDefaultAgent)
+  const entryDefault: ReviewerSlotId = hasValidEntryDefault
+    ? rawDefaultAgent
+    : (entryAllowed.has(fallbackDefaultAgent) ? fallbackDefaultAgent : (entryLayout.agentOrder[0] ?? DEFAULT_AGENT_ORDER[0]))
+  const safeFallbackReviewers = fallbackReviewers.filter(id => entryAllowed.has(id))
+  const fallbackRevOrDefault = safeFallbackReviewers.length > 0 ? safeFallbackReviewers : [entryDefault]
+  let rawReviewerInput: readonly ReviewerSlotId[] | undefined
   if (Array.isArray(obj.reviewers)) {
     if (obj.reviewers.length === 0) {
       rawReviewerInput = []
     } else {
-      const known = dedupeAgentIds(obj.reviewers)
-      rawReviewerInput = known.length > 0 ? known : fallbackReviewers
+      const known = dedupeSlotIds(obj.reviewers, entryAllowed)
+      rawReviewerInput = known.length > 0 ? known : fallbackRevOrDefault
     }
   } else {
-    rawReviewerInput = hasValidEntryDefault ? undefined : fallbackReviewers
+    rawReviewerInput = hasValidEntryDefault ? undefined : fallbackRevOrDefault
   }
-  const reviewerState = normalizeReviewers(rawReviewerInput, agentOrder, entryDefault)
-  const agents = normalizeChoices(obj.agents, fallbackAgents)
+  const reviewerState = normalizeReviewers(rawReviewerInput, entryLayout.agentOrder, entryDefault)
   const reviewPolicy = obj.reviewPolicy !== undefined ? normalizeReviewPolicy(obj.reviewPolicy) : { ...fallbackReviewPolicy }
   const activePreset =
     typeof obj.activePreset === 'string' && (obj.activePreset === 'custom' || Object.hasOwn(presets, obj.activePreset))
@@ -626,8 +1002,10 @@ function normalizeWorkspaceProfileEntry(
     lastUsedAt,
     defaultAgent: reviewerState.defaultAgent,
     reviewers: reviewerState.reviewers,
+    ...(hasExplicitLayout ? { agentOrder: entryLayout.agentOrder, primaryAgents: entryLayout.primaryAgents } : {}),
     activePreset,
     agents,
+    ...(extraSlots ? { extraSlots } : {}),
     reviewPolicy,
     ...(focus !== undefined && focus.length > 0 ? { focus } : {}),
     ...(obj.inheritGlobal === true ? { inheritGlobal: true } : {})
@@ -637,12 +1015,13 @@ function normalizeWorkspaceProfileEntry(
 function normalizeWorkspaceProfilesMap(
   raw: unknown,
   fallbackAgents: CrConfig['agents'],
-  fallbackDefaultAgent: AgentId,
-  fallbackReviewers: readonly AgentId[],
+  fallbackDefaultAgent: ReviewerSlotId,
+  fallbackReviewers: readonly ReviewerSlotId[],
   fallbackReviewPolicy: CrReviewPolicy,
   fallbackPreset: string,
   presets: CrConfig['presets'],
-  agentOrder: readonly AgentId[]
+  globalPrimaryAgents: readonly ReviewerSlotId[],
+  globalAgentOrder: readonly ReviewerSlotId[]
 ): Record<string, CrWorkspaceProfile> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const out: Record<string, CrWorkspaceProfile> = Object.create(null)
@@ -657,7 +1036,8 @@ function normalizeWorkspaceProfilesMap(
       fallbackReviewPolicy,
       fallbackPreset,
       presets,
-      agentOrder
+      globalPrimaryAgents,
+      globalAgentOrder
     )
     if (normalized) {
       out[normalized.workspaceKey] = normalized
@@ -760,7 +1140,16 @@ export function resolveEffectiveConfigForWorkspace(
     profile: CrWorkspaceProfile,
     source: 'workspace' | 'repo-inherited'
   ): ResolvedWorkspaceConfig => {
-    const reviewerState = normalizeReviewers(profile.reviewers, config.agentOrder, profile.defaultAgent)
+    const resolvedExtraSlots =
+      profile.extraSlots && Object.keys(profile.extraSlots).length > 0
+        ? normalizeExtraSlots(structuredClone(profile.extraSlots), profile.agents)
+        : undefined
+    const resolvedLayout = normalizeAgentLayout(
+      profile.primaryAgents ?? config.primaryAgents,
+      profile.agentOrder ?? config.agentOrder,
+      resolvedExtraSlots
+    )
+    const reviewerState = normalizeReviewers(profile.reviewers, resolvedLayout.agentOrder, profile.defaultAgent)
     const activePreset =
       profile.activePreset === 'custom' || Object.hasOwn(config.presets, profile.activePreset)
         ? profile.activePreset
@@ -769,9 +1158,16 @@ export function resolveEffectiveConfigForWorkspace(
       ...config,
       defaultAgent: reviewerState.defaultAgent,
       reviewers: reviewerState.reviewers,
+      agentOrder: resolvedLayout.agentOrder,
+      primaryAgents: resolvedLayout.primaryAgents,
       activePreset,
       agents: structuredClone(profile.agents),
       reviewPolicy: normalizeReviewPolicy(profile.reviewPolicy)
+    }
+    if (resolvedExtraSlots) {
+      effectiveConfig.extraSlots = resolvedExtraSlots
+    } else {
+      delete effectiveConfig.extraSlots
     }
     return {
       config: effectiveConfig,
@@ -839,12 +1235,15 @@ export function buildWorkspaceProfileEntry(
     updatedAt?: number
     lastUsedAt?: number
     inheritGlobal?: boolean
+    includeLayout?: boolean
   }
 ): CrWorkspaceProfile {
   const now = Date.now()
   const updatedAt = meta.updatedAt ?? now
   const lastUsedAt = meta.lastUsedAt ?? now
   const focus = sanitizeWorkspaceFocus(meta.focus)
+  const clonedAgents = structuredClone(effectiveConfig.agents)
+  const extraSlots = normalizeExtraSlots(effectiveConfig.extraSlots, clonedAgents)
   return {
     workspaceKey: meta.workspaceKey,
     ...(meta.repoKey ? { repoKey: meta.repoKey } : {}),
@@ -853,12 +1252,36 @@ export function buildWorkspaceProfileEntry(
     lastUsedAt,
     defaultAgent: effectiveConfig.defaultAgent,
     reviewers: [...effectiveConfig.reviewers],
+    ...(meta.includeLayout
+      ? {
+          agentOrder: [...effectiveConfig.agentOrder],
+          primaryAgents: [...effectiveConfig.primaryAgents]
+        }
+      : {}),
     activePreset: effectiveConfig.activePreset,
-    agents: structuredClone(effectiveConfig.agents),
+    agents: clonedAgents,
+    ...(extraSlots ? { extraSlots } : {}),
     reviewPolicy: normalizeReviewPolicy(effectiveConfig.reviewPolicy),
     ...(focus.length > 0 ? { focus } : {}),
     ...(meta.inheritGlobal === true ? { inheritGlobal: true } : {})
   }
+}
+
+export function workspaceProfileCoreEquals(a: CrWorkspaceProfile, b: CrWorkspaceProfile): boolean {
+  return (
+    a.updatedAt === b.updatedAt &&
+    Boolean(a.inheritGlobal) === Boolean(b.inheritGlobal) &&
+    (a.focus ?? '') === (b.focus ?? '') &&
+    (a.repoKey ?? '') === (b.repoKey ?? '') &&
+    a.defaultAgent === b.defaultAgent &&
+    a.activePreset === b.activePreset &&
+    JSON.stringify(a.reviewers) === JSON.stringify(b.reviewers) &&
+    JSON.stringify(a.agentOrder ?? null) === JSON.stringify(b.agentOrder ?? null) &&
+    JSON.stringify(a.primaryAgents ?? null) === JSON.stringify(b.primaryAgents ?? null) &&
+    JSON.stringify(a.reviewPolicy) === JSON.stringify(b.reviewPolicy) &&
+    JSON.stringify(a.agents) === JSON.stringify(b.agents) &&
+    JSON.stringify(a.extraSlots ?? {}) === JSON.stringify(b.extraSlots ?? {})
+  )
 }
 
 /**
@@ -875,14 +1298,17 @@ export function validateConfigObject(data: unknown): asserts data is Record<stri
       throw Error(`Invalid format for "${key}"`)
     }
   }
-  if (obj.reviewers !== undefined && (!Array.isArray(obj.reviewers) || !obj.reviewers.every(isAgentId))) {
+  if (obj.extraSlots !== undefined && (!obj.extraSlots || typeof obj.extraSlots !== 'object' || Array.isArray(obj.extraSlots))) {
+    throw Error('Invalid format for "extraSlots"')
+  }
+  if (obj.reviewers !== undefined && (!Array.isArray(obj.reviewers) || !obj.reviewers.every(isValidReviewerSlotId))) {
     throw Error('Reviewers list contains an unrecognized agent; check the config file')
   }
   if (!Array.isArray(obj.reviewers) || obj.reviewers.length === 0) {
-    if (obj.defaultAgent !== undefined && !isAgentId(obj.defaultAgent)) {
+    if (obj.defaultAgent !== undefined && !isValidReviewerSlotId(obj.defaultAgent)) {
       throw Error('Default agent is unavailable; explicitly select a replacement')
     }
-  } else if (obj.defaultAgent !== undefined && !isAgentId(obj.defaultAgent)) {
+  } else if (obj.defaultAgent !== undefined && !isValidReviewerSlotId(obj.defaultAgent)) {
     throw Error('Default agent is unrecognized')
   }
   if (obj.revision !== undefined && (!Number.isSafeInteger(obj.revision) || (obj.revision as number) < 0)) {
@@ -896,7 +1322,7 @@ export function validateConfigObject(data: unknown): asserts data is Record<stri
   }
   for (const layoutKey of ['primaryAgents', 'agentOrder'] as const) {
     const val = obj[layoutKey]
-    if (val !== undefined && (!Array.isArray(val) || !val.every(isAgentId))) {
+    if (val !== undefined && (!Array.isArray(val) || !val.every(isValidReviewerSlotId))) {
       throw Error(`Invalid agent list for "${layoutKey}"`)
     }
   }
@@ -955,11 +1381,17 @@ export function normalizeConfig(raw: unknown): CrConfig {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback
   const obj = raw as Record<string, unknown>
 
-  const defaultAgent = isAgentId(obj.defaultAgent) ? obj.defaultAgent : fallback.defaultAgent
+  const agents = normalizeChoices(obj.agents, fallback.agents)
+  const extraSlots = normalizeExtraSlots(obj.extraSlots, agents)
+  const layout = normalizeAgentLayout(obj.primaryAgents, obj.agentOrder, extraSlots)
+  const allowedGlobalSlots = new Set<string>(layout.agentOrder)
+  const defaultAgent: ReviewerSlotId =
+    typeof obj.defaultAgent === 'string' && allowedGlobalSlots.has(obj.defaultAgent)
+      ? obj.defaultAgent
+      : fallback.defaultAgent
   const devinLaunchHook =
     typeof obj.devinLaunchHook === 'boolean' ? obj.devinLaunchHook : fallback.devinLaunchHook
 
-  const agents = normalizeChoices(obj.agents, fallback.agents)
   const stored = asRecord(obj.presets)
   const presets: CrConfig['presets'] = Object.create(null)
   for (const key of new Set([...Object.keys(fallback.presets), ...Object.keys(stored)])) {
@@ -971,7 +1403,6 @@ export function normalizeConfig(raw: unknown): CrConfig {
       agents: normalizeChoices(saved.agents, base.agents)
     }
   }
-  const layout = normalizeAgentLayout(obj.primaryAgents, obj.agentOrder)
   const reviewerState = normalizeReviewers(obj.reviewers, layout.agentOrder, defaultAgent)
   const reviewPolicy = normalizeReviewPolicy(obj.reviewPolicy)
   const activePreset =
@@ -987,6 +1418,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     reviewPolicy,
     activePreset,
     presets,
+    layout.primaryAgents,
     layout.agentOrder
   )
 
@@ -1017,6 +1449,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     devinLaunchHook,
     reviewPolicy,
     agents,
+    ...(extraSlots ? { extraSlots } : {}),
     ...(workspaceProfiles ? { workspaceProfiles } : {})
   } as CrConfig
 }
@@ -1070,6 +1503,9 @@ export function writeConfig(
     base.workspaceProfiles = prunedProfiles
   } else {
     delete base.workspaceProfiles
+  }
+  if (!base.extraSlots || Object.keys(base.extraSlots).length === 0) {
+    delete base.extraSlots
   }
   const next = base
   // L4: Enforce the exact same schema check before touching disk so invalid writes fail closed.
@@ -1226,16 +1662,37 @@ export function formatStatusSummary(config: CrConfig, uiLocale: SupportedUiLocal
     text = `ReviewDock · ${dict.noneShort}`
     firstLine = dict.none
   } else if (reviewers.length > 1) {
-    text = `ReviewDock (${reviewers.length}) · ${reviewers.join('+')}`
-    firstLine = dict.joint(reviewers.length, reviewers.join(sep))
+    const counts = new Map<AgentId, number>()
+    for (const slotId of reviewers) {
+      const base = baseAgentOf(slotId)
+      counts.set(base, (counts.get(base) ?? 0) + 1)
+    }
+    const hasDuplicateBase = Array.from(counts.values()).some(c => c > 1)
+    const grouped = Array.from(counts.entries()).map(([base, count]) => (count > 1 ? `${base} ×${count}` : base))
+    if (hasDuplicateBase && counts.size === 1) {
+      text = `ReviewDock · ${grouped[0]}`
+    } else if (hasDuplicateBase) {
+      text = `ReviewDock (${reviewers.length}) · ${grouped.join('+')}`
+    } else {
+      text = `ReviewDock (${reviewers.length}) · ${reviewers.join('+')}`
+    }
+    const displayLabels = reviewers.map(slotId => {
+      if (!hasDuplicateBase && !isExtraSlotId(slotId)) return slotId
+      const choice = getSlotChoice(config, slotId)
+      const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+      return formatSlotDisplayLabel(slotId, choice, undefined, reviewers, customLabel)
+    })
+    firstLine = dict.joint(reviewers.length, displayLabels.join(sep))
   } else {
-    const agent = reviewers[0]
+    const slotId = reviewers[0]
+    const base = baseAgentOf(slotId)
+    const choice = getSlotChoice(config, slotId)
     const summary =
-      agent === 'devin'
-        ? config.agents.devin.model
-        : formatAgentSummary(config.agents[agent])
-    text = `ReviewDock · ${agent} · ${summary}`
-    firstLine = dict.single(agent)
+      base === 'devin'
+        ? ((choice as DevinModelChoice | undefined)?.model ?? config.agents.devin.model)
+        : formatAgentSummary((choice as AgentModelChoice | undefined) ?? config.agents[base])
+    text = `ReviewDock · ${base} · ${summary}`
+    firstLine = dict.single(isExtraSlotId(slotId) ? formatSlotDisplayLabel(slotId, choice, undefined, reviewers, config.extraSlots?.[slotId]?.label) : base)
   }
   const devinVendor = config.agents.devin.vendor === 'Other' ? dict.otherVendor : config.agents.devin.vendor
   const tooltip = [
