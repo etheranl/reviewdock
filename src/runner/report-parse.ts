@@ -650,17 +650,44 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     /第\s*\*{0,2}(\d+)\*{0,2}\s*\/\s*\*{0,2}(\d+)\*{0,2}\s*[轮輪]/g,
     /第\s*\*{0,2}(\d+)\*{0,2}\s*[轮輪]\s*[（(]\s*共\s*\*{0,2}(\d+)\*{0,2}\s*[轮輪]/g
   ]
-  for (const re of roundPatterns) {
-    for (const m of markdown.matchAll(re)) {
-      const r = Number(m[1])
-      const maxR = Number(m[2])
-      if (Number.isSafeInteger(r) && r >= 1 && Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) {
-        out.round = r
-        out.maxRounds = maxR
-        break
+  const pickEarliestRoundMatch = (text: string): { round: number; maxRounds: number } | null => {
+    let best: { index: number; round: number; maxRounds: number } | null = null
+    for (const re of roundPatterns) {
+      for (const m of text.matchAll(re)) {
+        const r = Number(m[1])
+        const maxR = Number(m[2])
+        const idx = m.index ?? Number.MAX_SAFE_INTEGER
+        if (Number.isSafeInteger(r) && r >= 1 && Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) {
+          if (!best || idx < best.index) {
+            best = { index: idx, round: r, maxRounds: maxR }
+          }
+          break
+        }
       }
     }
-    if (out.round !== undefined && out.maxRounds !== undefined) break
+    return best ? { round: best.round, maxRounds: best.maxRounds } : null
+  }
+
+  // M03 Priority 1: Markdown heading lines (# .. ###) and explicit Round/轮次 metadata lines
+  // take precedence over body text so quoted prior rounds never override the current round.
+  const headingLineRe = /^\s*#{1,3}\s+/
+  const explicitRoundMetaLineRe = /^\s*(?:[-*]\s+)?(?:\*{0,2})(?:Round|轮次|輪次)[^:：]*\*{0,2}\s*[:：]/i
+  for (const line of markdown.split(/\r?\n/)) {
+    if (!headingLineRe.test(line) && !explicitRoundMetaLineRe.test(line)) continue
+    const hit = pickEarliestRoundMatch(line)
+    if (hit) {
+      out.round = hit.round
+      out.maxRounds = hit.maxRounds
+      break
+    }
+  }
+  // M03 Priority 2: Fallback full-text scan picking the earliest valid match across all formats.
+  if (out.round === undefined) {
+    const fallbackHit = pickEarliestRoundMatch(markdown)
+    if (fallbackHit) {
+      out.round = fallbackHit.round
+      out.maxRounds = fallbackHit.maxRounds
+    }
   }
   if (!out.maxRounds) {
     const maxRe = /\b(?:Max\s+rounds|maxRounds)[*`]*\s*:\s*[*`]*(\d+)\b/gi

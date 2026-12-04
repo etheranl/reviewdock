@@ -1482,9 +1482,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = await verifyWorkspace(await focusedWorkspace())
     const currentGlobal = reload(true)
     if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
+    const launchStartRevision = saved!.config.revision
+    const launchStartEtag = saved!.etag
     uiLocale = detectOrcaUiLocale()
     const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
     const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+    const launchStartEntryUpdatedAt = resolved.workspaceKey
+      ? (currentGlobal.workspaceProfiles?.[resolved.workspaceKey]?.updatedAt ?? 0)
+      : 0
     const effective = resolved.config
     const effectiveFocus = input.focus !== undefined ? sanitizeWorkspaceFocus(input.focus) : resolved.focus
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input.scope)
@@ -1521,9 +1526,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         return (await probeRunLiveStatesCached(reused)) ?? reused
       }
     }
-    // L2 + L5: Serialize profile materialization and reload latest disk state before writing so concurrent
-    // edits during review startup are never lost. When materializing from repo-inherited/global (or updating
-    // focus), advance revision and broadcast cr.stateChanged so the panel badge & action buttons update immediately.
+    // L2 + L5 + M04: Serialize profile materialization and reload latest disk state before writing so concurrent
+    // edits or reset-to-global during review startup are never clobbered. Before broadcasting a materialized
+    // snapshot, verify the panel is still focused on the launch target workspace so we never pull it back to A.
     if (
       wsCtx &&
       resolved.workspaceKey &&
@@ -1534,11 +1539,36 @@ export default function activate(orca: OrcaWorkerApi): void {
           const latestGlobal = reload(false)
           const latestResolved = resolveEffectiveConfigForWorkspace(latestGlobal, wsCtx)
           const targetKey = latestResolved.workspaceKey ?? resolved.workspaceKey!
+          const existingEntry = latestGlobal.workspaceProfiles?.[targetKey]
+          // L2 guard: if the user reset this workspace to global default during startup, never re-materialize over it.
+          if (existingEntry?.inheritGlobal === true) return
+          const diskChangedDuringLaunch =
+            latestGlobal.revision > launchStartRevision ||
+            saved!.etag !== launchStartEtag ||
+            Boolean(existingEntry && existingEntry.updatedAt > launchStartEntryUpdatedAt)
+          if (diskChangedDuringLaunch) {
+            // Preserve concurrent edits/resets without overwriting any fields; only refresh lastUsedAt if a workspace override still exists.
+            if (existingEntry && latestResolved.source === 'workspace') {
+              const refreshedProfiles: Record<string, CrWorkspaceProfile> = {
+                ...(latestGlobal.workspaceProfiles ?? {}),
+                [targetKey]: {
+                  ...existingEntry,
+                  lastUsedAt: Date.now()
+                }
+              }
+              saved = writeConfig(
+                { ...latestGlobal, workspaceProfiles: refreshedProfiles },
+                saved!.etag,
+                getConfigPath(),
+                { preserveRevision: true, protectedWorkspaceKey: targetKey }
+              )
+            }
+            return
+          }
           const materialized =
             latestResolved.source !== 'workspace' ||
             (input.focus !== undefined && effectiveFocus !== latestResolved.focus)
           const now = Date.now()
-          const existingEntry = latestGlobal.workspaceProfiles?.[targetKey]
           const baseEffective = latestResolved.source === 'workspace' ? latestResolved.config : effective
           const nextFocus = input.focus !== undefined ? effectiveFocus : latestResolved.focus
           const entry = buildWorkspaceProfileEntry(baseEffective, {
@@ -1571,13 +1601,21 @@ export default function activate(orca: OrcaWorkerApi): void {
           )
           if (materialized) {
             revision = Math.max(revision + 1, saved.config.revision)
-            const snap = snapshot(wsCtx, false)
-            orca.panels.post('cr.stateChanged', snap)
-            void syncStatusBar(wsCtx)
-          } else {
-            lastSnapshotWorkspaceKey = targetKey
-            lastSnapshotProfileSource = 'workspace'
-            lastSnapshotFocus = nextFocus
+            // M04: Only broadcast workspace A's materialized snapshot if the user is still focused on workspace A.
+            const liveWsCtx = await tryResolveProfileWorkspaceContext()
+            const stillFocusedOnLaunchTarget = Boolean(
+              liveWsCtx &&
+              (
+                (liveWsCtx.workspaceId && wsCtx.workspaceId &&
+                  normalizeHostWorkspaceId(liveWsCtx.workspaceId) === normalizeHostWorkspaceId(wsCtx.workspaceId)) ||
+                (liveWsCtx.path && wsCtx.path && sameLocalWorkspacePath(liveWsCtx.path, wsCtx.path))
+              )
+            )
+            if (stillFocusedOnLaunchTarget && liveWsCtx) {
+              const snap = snapshot(liveWsCtx, false)
+              orca.panels.post('cr.stateChanged', snap)
+              void syncStatusBar(liveWsCtx)
+            }
           }
         })
       } catch {
@@ -1848,10 +1886,17 @@ export default function activate(orca: OrcaWorkerApi): void {
       (effective) => {
         const { expectedWorkspaceKey: _omitWsKey, expectedRevision: _omitRev, ...policyFields } = policy
         const merged: Record<string, unknown> = { ...effective.reviewPolicy, ...policyFields }
-        if (typeof policy.autoFixAndReReview === 'boolean') {
+        const hasNewAutoFix = typeof policy.autoFixAndReReview === 'boolean'
+        const hasLegacyAutoFix = typeof policy.allowDirectFixAndReReview === 'boolean'
+        if (hasNewAutoFix && hasLegacyAutoFix) {
+          // L11: Conservative resolution when a single IPC payload sends conflicting new/legacy autoFix flags.
+          const nextAutoFix = Boolean(policy.autoFixAndReReview && policy.allowDirectFixAndReReview)
+          merged.autoFixAndReReview = nextAutoFix
+          merged.allowDirectFixAndReReview = nextAutoFix
+        } else if (hasNewAutoFix) {
           merged.autoFixAndReReview = policy.autoFixAndReReview
           merged.allowDirectFixAndReReview = policy.autoFixAndReReview
-        } else if (typeof policy.allowDirectFixAndReReview === 'boolean') {
+        } else if (hasLegacyAutoFix) {
           merged.autoFixAndReReview = policy.allowDirectFixAndReReview
           merged.allowDirectFixAndReReview = policy.allowDirectFixAndReReview
         }
@@ -2135,10 +2180,23 @@ export default function activate(orca: OrcaWorkerApi): void {
       /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\].*(?:spec-(?:fix-)?devin|coordinator-spec)\.md/i.test(event.command) ||
       hasActiveReviewForAgent(event.workspaceId, 'devin')
     if (!cachedConfig.devinLaunchHook && !isReviewDockLaunch) return
-    const wsCtx = event.workspaceId
+    let wsCtx: WorkspaceProfileContext | undefined = event.workspaceId
       ? (workspaceCtxById.get(event.workspaceId) ??
           workspaceCtxById.get(normalizeHostWorkspaceId(event.workspaceId)) ?? { workspaceId: event.workspaceId })
       : undefined
+    // M05: Lazily resolve canonical git common-dir repoKey for a never-focused sibling worktree
+    // when agent.launch.before actually fires, keeping workspace.list enumeration free of sync git calls.
+    if (wsCtx?.path && (!wsCtx.repoKey || !wsCtx.repoKey.startsWith('git:'))) {
+      const gitRepoKey = resolveGitCommonDirRepoKey(wsCtx.path)
+      if (gitRepoKey) {
+        wsCtx = { ...wsCtx, repoKey: gitRepoKey }
+        if (event.workspaceId) {
+          workspaceCtxById.set(event.workspaceId, wsCtx)
+          const normId = normalizeHostWorkspaceId(event.workspaceId)
+          if (normId) workspaceCtxById.set(normId, wsCtx)
+        }
+      }
+    }
     const effectiveConfig = resolveEffectiveConfigForWorkspace(cachedConfig, wsCtx).config
     const model = effectiveConfig.agents.devin.model?.trim()
     if (!model || model === 'default') return

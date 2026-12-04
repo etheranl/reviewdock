@@ -1000,6 +1000,58 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         await tick();
         act('clear-run').click(); await tick();
 
+        // M01 path 1: workspace switches while Start Review is awaiting in-flight cr.setWorkspaceFocus -> MUST abort launch and never target ws:delta
+        const focusM01a = q('#cr-focus-input');
+        focusM01a.focus();
+        focusM01a.value = 'Gamma switching focus';
+        focusM01a.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusM01a.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        const runCallsBeforeM01Switch = calls.filter(c => c.method === 'cr.runReview').length;
+        act('run-review').click();
+        await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeM01Switch, 'M01(1)：点击发起评审后先等待在途 focus 保存');
+        const oldGammaSnap = copy(fixture);
+        oldGammaSnap.workspaceProfile = { workspaceKey: 'ws:gamma', displayName: 'Project Gamma', source: 'workspace', hasOverride: true, focus: 'Gamma switching focus' };
+        oldGammaSnap.revision = ++localeRevision;
+        fixture.workspaceProfile = { workspaceKey: 'ws:delta', displayName: 'Project Delta', source: 'workspace', hasOverride: true, focus: 'Delta clean focus' };
+        fixture.revision = ++localeRevision;
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws:delta', displayName: 'Project Delta', branch: 'main' } });
+        await tick(); await tick();
+        pending['cr.setWorkspaceFocus'].ok(oldGammaSnap);
+        await tick(); await tick(); await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeM01Switch, 'M01(1)：等待在途 focus 保存期间切至 ws:delta 时必须中止启动，绝不向新工作区误发起评审');
+        check(!act('run-review').disabled && q('#cr-focus-input').value === 'Delta clean focus', 'M01(1)：中止启动后按钮恢复可用且新工作区 focus 未被污染');
+
+        // M01 path 2: same workspace ws:delta — user edits focus to "final instructions" while older "first draft" save is in-flight, then clicks Start Review
+        const focusM01b = q('#cr-focus-input');
+        focusM01b.focus();
+        focusM01b.value = 'first draft';
+        focusM01b.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        focusM01b.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        focusM01b.focus();
+        focusM01b.value = 'final instructions';
+        focusM01b.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: false }));
+        const runCallsBeforeM01Edit = calls.filter(c => c.method === 'cr.runReview').length;
+        act('run-review').click();
+        await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeM01Edit, 'M01(2)：在途旧稿保存完成前先等待');
+        fixture.workspaceProfile = { workspaceKey: 'ws:delta', displayName: 'Project Delta', source: 'workspace', hasOverride: true, focus: 'first draft' };
+        fixture.revision = ++localeRevision;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+        await tick(); await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeM01Edit + 1, 'M01(2)：同工作区旧稿保存完成后自动继续发起评审');
+        check(
+          latest('cr.runReview').input.expectedRevision === localeRevision &&
+          latest('cr.runReview').input.focus === 'final instructions',
+          'M01(2)：发起评审携带最新 revision 且保留用户最新输入的 final instructions（不被旧稿 first draft 覆写）'
+        );
+        check(q('#cr-focus-input').value === 'final instructions', 'M01(2)：输入框同样保持最新输入的 final instructions');
+        pending['cr.runReview'].ok({ ...run, clientRequestId: latest('cr.runReview').input.clientRequestId, runId: 'run-delta-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        await tick();
+        act('clear-run').click(); await tick();
+
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));

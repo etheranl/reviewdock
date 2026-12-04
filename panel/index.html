@@ -8639,6 +8639,7 @@
               if (
                 savedOk &&
                 !focusComposing &&
+                !state.launching &&
                 state.snapshot &&
                 state.snapshot.workspaceProfile &&
                 state.snapshot.workspaceProfile.workspaceKey === targetKey &&
@@ -8688,7 +8689,7 @@
             if (focusInputEl && focusInputEl.value !== nextWsFocus) {
               focusInputEl.value = nextWsFocus
             }
-          } else if (!focusComposing && !isEditingFocus && !focusSaveTimer && (!hadPrev || nextWsFocus !== state.reviewFocus)) {
+          } else if (!focusComposing && !state.launching && !isEditingFocus && !focusSaveTimer && (!hadPrev || nextWsFocus !== state.reviewFocus)) {
             if (!hadPrev || next.workspaceProfile) {
               state.reviewFocus = nextWsFocus
               if (focusInputEl && focusInputEl.value !== nextWsFocus) {
@@ -9292,7 +9293,15 @@
           var shouldScrollProgress = false
           state.launching = true
           runEpoch++
+          var launchRunEpoch = runEpoch
           var effectiveSnap = snap
+          // M01: Freeze click-time workspace, scope, scopeToken, and focus BEFORE awaiting any in-flight
+          // focus save so waiting never targets a newly switched workspace or clobbers newer focus edits.
+          var clickedWsKey = (snap && snap.workspaceProfile && snap.workspaceProfile.workspaceKey) || null
+          var clickedScope = getReviewScope(snap.config)
+          var clickedScopeToken = state.scopePreview && state.scopePreview.scopeToken
+          var clickedRawFocus = String(state.reviewFocus || '')
+          var clickedFocus = clickedRawFocus.trim()
           try {
             if (!queryOnly) {
               // L4: Cancel pending focus debounce and await any in-flight focus save before launching
@@ -9300,7 +9309,18 @@
               clearFocusSaveTimer()
               if (focusSavePromise) {
                 try { await focusSavePromise } catch (_) {}
+                clearFocusSaveTimer()
+                var currentWsKey = (state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey) || null
+                if (runEpoch !== launchRunEpoch || clickedWsKey !== currentWsKey) {
+                  // M01: Active workspace changed (either workspace.changed already fired or snapshot moved) while awaiting focus save -> abort launch cleanly.
+                  return
+                }
                 if (state.snapshot) effectiveSnap = state.snapshot
+                if (state.reviewFocus !== clickedRawFocus) {
+                  state.reviewFocus = clickedRawFocus
+                  var fi = document.getElementById('cr-focus-input')
+                  if (fi && fi.value !== clickedRawFocus) fi.value = clickedRawFocus
+                }
               }
               if (!reuseRequestId) requestId = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() :
                 Array.from(crypto.getRandomValues(new Uint8Array(16)), function (v) { return v.toString(16).padStart(2, '0') }).join('')
@@ -9311,7 +9331,7 @@
             }
             render()
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
-              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: effectiveSnap.revision, focus: state.reviewFocus.trim(), scope: getReviewScope(effectiveSnap.config), expectedScopeToken: state.scopePreview.scopeToken })
+              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: effectiveSnap.revision, focus: clickedFocus, scope: clickedScope, expectedScopeToken: clickedScopeToken })
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
             }

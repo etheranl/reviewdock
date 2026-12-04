@@ -588,10 +588,11 @@ function normalizeWorkspaceProfileEntry(
   if (obj.reviewPolicy !== undefined && (!obj.reviewPolicy || typeof obj.reviewPolicy !== 'object' || Array.isArray(obj.reviewPolicy))) return null
   if (obj.agents !== undefined && !isValidAgentsMapStrict(obj.agents)) return null
 
-  // L10: Symmetrically tolerate unknown agent IDs (filter them out; fall back to global reviewers if none remain)
-  // and inherit global reviewPolicy when the profile omits reviewPolicy.
-  const entryDefault = isAgentId(obj.defaultAgent) ? obj.defaultAgent : fallbackDefaultAgent
-  let rawReviewerInput: readonly AgentId[]
+  // L10 + M06: Symmetrically tolerate unknown agent IDs (filter them out; fall back to global reviewers if none remain)
+  // while preserving single-agent `[defaultAgent]` semantics when `reviewers` is omitted alongside a valid `defaultAgent`.
+  const hasValidEntryDefault = isAgentId(obj.defaultAgent)
+  const entryDefault = hasValidEntryDefault ? obj.defaultAgent : fallbackDefaultAgent
+  let rawReviewerInput: readonly AgentId[] | undefined
   if (Array.isArray(obj.reviewers)) {
     if (obj.reviewers.length === 0) {
       rawReviewerInput = []
@@ -600,7 +601,7 @@ function normalizeWorkspaceProfileEntry(
       rawReviewerInput = known.length > 0 ? known : fallbackReviewers
     }
   } else {
-    rawReviewerInput = fallbackReviewers
+    rawReviewerInput = hasValidEntryDefault ? undefined : fallbackReviewers
   }
   const reviewerState = normalizeReviewers(rawReviewerInput, agentOrder, entryDefault)
   const agents = normalizeChoices(obj.agents, fallbackAgents)

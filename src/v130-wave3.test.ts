@@ -729,3 +729,433 @@ test('v1.3.0 Wave 3 (follow-up): parseSpecMetadata and external runId -rN round/
   assert.equal(discoveredOutOfRange.runId, '20261204T050707Z-r99')
   assert.equal(discoveredOutOfRange.round, 1, 'out-of-range -r99 suffix must be ignored and fall back to round=1')
 }))
+
+test('v1.3.0 Wave 4 (M02 + M03 + M06): trailing-only -rN runId parsing, heading/metadata round priority, and workspace profile defaultAgent preservation', async () => isolated(async (dir) => {
+  // M03: Heading & explicit round metadata lines take priority over body references; earliest index wins within same priority tier
+  const zhHeadingWithEnBody = parseSpecMetadata([
+    '# 第 **2 / 2** 轮复审任务规范',
+    '',
+    '## 背景',
+    '上一轮（Round 1 / 2）已定位并修复 3 个问题，本轮进行复核。'
+  ].join('\n'))
+  assert.equal(zhHeadingWithEnBody.round, 2, 'M03: Chinese heading round must beat later English body Round 1 / 2')
+  assert.equal(zhHeadingWithEnBody.maxRounds, 2)
+
+  const enBodyBeforeMetaLine = parseSpecMetadata([
+    '# 独立复审任务书',
+    '',
+    '回顾历史：Round 1 / 4 存在若干阻塞缺陷。',
+    '- **轮次与策略**：第 **3 / 4** 轮（`maxRounds: 4`）'
+  ].join('\n'))
+  assert.equal(enBodyBeforeMetaLine.round, 3, 'M03: explicit round metadata line must beat earlier body Round 1 / 4')
+  assert.equal(enBodyBeforeMetaLine.maxRounds, 4)
+
+  const bodyOnlyEarliestIndex = parseSpecMetadata([
+    '# Audit Specification',
+    '',
+    '当前执行第 2 / 3 轮验证，历史记录参考 Round 1 / 3。'
+  ].join('\n'))
+  assert.equal(bodyOnlyEarliestIndex.round, 2, 'M03: when no heading/metadata line matches, earliest body match by index wins')
+  assert.equal(bodyOnlyEarliestIndex.maxRounds, 3)
+
+  const sameHeadingEarliest = parseSpecMetadata('# Round 3 / 5（对照第 1 / 5 轮）\n')
+  assert.equal(sameHeadingEarliest.round, 3, 'M03: within same heading line, earliest match by index wins')
+  assert.equal(sameHeadingEarliest.maxRounds, 5)
+
+  // M02: External runId -rN parsing is strictly anchored at the end of runId
+  const proj = path.join(dir, 'repo-m02')
+  initGitRepo(proj, { 'src/app.ts': 'export const ok = true\n' })
+  const ws = mkWorkspace(proj, 'ws-m02', 'repo-m02')
+  const bucket = path.join(rootDir(true), sanitizeProjectKey(ws.project, workspaceKey(ws).slice(0, 16)))
+  fs.mkdirSync(bucket, { recursive: true, mode: 0o700 })
+
+  // Case 1: 20261204T090000Z-r1-fix-r2 -> trailing -r2 wins over mid-string -r1-
+  const trailingR2Dir = path.join(bucket, '20261204T090000Z-r1-fix-r2')
+  fs.mkdirSync(trailingR2Dir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(trailingR2Dir, 'spec-codex.md'),
+    `# Independent Audit\nProject directory: ${proj}\nExpected reviewers: codex\n`
+  )
+  const discoveredTrailingR2 = latestWorkspaceRun(ws)!
+  assert.equal(discoveredTrailingR2.runId, '20261204T090000Z-r1-fix-r2')
+  assert.equal(discoveredTrailingR2.round, 2, 'M02: trailing -r2 suffix must win over mid-string -r1-')
+
+  // Case 2: 20261204T090001Z-r1-fix with report findings.round=3 -> mid-string -r1- must NOT preempt report round
+  const midR1WithReportDir = path.join(bucket, '20261204T090001Z-r1-fix')
+  fs.mkdirSync(midR1WithReportDir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(midR1WithReportDir, 'spec-codex.md'),
+    `# Independent Audit\nProject directory: ${proj}\nExpected reviewers: codex\n`
+  )
+  fs.writeFileSync(
+    path.join(midR1WithReportDir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n- H1\n'
+  )
+  const discoveredMidWithReport = latestWorkspaceRun(ws)!
+  assert.equal(discoveredMidWithReport.runId, '20261204T090001Z-r1-fix')
+  assert.equal(discoveredMidWithReport.round, 3, 'M02: mid-string -r1- must not preempt report findings.round=3')
+
+  // Case 3: 20261204T090002Z-r1-fix with no round metadata anywhere -> safely falls back to 1
+  const midR1NoReportDir = path.join(bucket, '20261204T090002Z-r1-fix')
+  fs.mkdirSync(midR1NoReportDir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(midR1NoReportDir, 'spec-codex.md'),
+    `# Independent Audit\nProject directory: ${proj}\nExpected reviewers: codex\n`
+  )
+  const discoveredMidPlain = latestWorkspaceRun(ws)!
+  assert.equal(discoveredMidPlain.runId, '20261204T090002Z-r1-fix')
+  assert.equal(discoveredMidPlain.round, 1, 'M02: mid-string -r1- without trailing -rN falls back to round=1')
+
+  // M06: Workspace profile omitting reviewers with explicit valid defaultAgent preserves single-agent [defaultAgent]
+  const base = createDefaultConfig()
+  base.reviewers = ['codex', 'devin']
+  base.defaultAgent = 'codex'
+  const normalizedM06 = normalizeConfig({
+    ...base,
+    workspaceProfiles: {
+      '/proj/single-default': {
+        workspaceKey: '/proj/single-default',
+        defaultAgent: 'claude',
+        updatedAt: 100,
+        lastUsedAt: 200
+      },
+      '/proj/no-default': {
+        workspaceKey: '/proj/no-default',
+        updatedAt: 100,
+        lastUsedAt: 200
+      }
+    }
+  })
+  const singleDefault = normalizedM06.workspaceProfiles!['/proj/single-default']
+  assert.deepEqual(singleDefault.reviewers, ['claude'], 'M06: omitted reviewers with valid defaultAgent preserves [defaultAgent] instead of inheriting global reviewers')
+  assert.equal(singleDefault.defaultAgent, 'claude')
+  const noDefault = normalizedM06.workspaceProfiles!['/proj/no-default']
+  assert.deepEqual(noDefault.reviewers, ['codex', 'devin'], 'M06: omitted reviewers without valid defaultAgent falls back to global reviewers')
+}))
+
+test('v1.3.0 Wave 4 (M05 + L11): lazy git repoKey in agent.launch.before for never-focused sibling worktree & conservative conflicting autoFix IPC', async () => isolated(async (dir) => {
+  const repoMain = path.join(dir, 'm05-main')
+  const repoSibling = path.join(dir, 'm05-sibling')
+  initGitRepo(repoMain, { 'src/app.ts': 'export const a = 1\n' })
+  execFileSync('git', ['-C', repoMain, 'worktree', 'add', '-q', '-b', 'feat-m05', repoSibling], {
+    stdio: 'ignore',
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  })
+
+  // Deliberately give sibling a DIFFERENT projectId so inheritance can ONLY succeed via canonical git common-dir repoKey
+  const rows = [
+    { id: 'ws-m05-main', kind: 'worktree' as const, path: repoMain, hostId: 'local', name: 'm05-main', project: 'm05-a', projectId: 'proj-m05-a', branch: 'main' },
+    { id: 'ws-m05-sibling', kind: 'worktree' as const, path: repoSibling, hostId: 'local', name: 'm05-sibling', project: 'm05-b', projectId: 'proj-m05-b', branch: 'feat-m05' }
+  ]
+
+  const host = mockHost()
+  // Always focused ONLY on ws-m05-main; ws-m05-sibling is NEVER focused
+  host.respond('workspace.readContext', async () => ({
+    workspaceId: 'ws-m05-main',
+    displayName: 'm05-main',
+    branch: 'main',
+    terminals: []
+  }))
+  host.respond('workspace.list', async () => ({ workspaces: rows, truncated: false }))
+
+  const worker = await mountWorker(main, { host })
+  try {
+    const s0 = await worker.request('cr.getState')
+    // Set distinct Devin model on ws-m05-main workspace profile
+    const s1 = await worker.request('cr.setDevinModel', {
+      expectedRevision: s0.revision,
+      expectedWorkspaceKey: repoMain,
+      vendor: 'Claude',
+      family: 'Claude Opus 5.5',
+      model: 'claude-opus-m05-sibling'
+    })
+    assert.equal(s1.config.agents.devin.model, 'claude-opus-m05-sibling')
+
+    // L11 (worker IPC): conflicting autoFixAndReReview & allowDirectFixAndReReview in one payload conservatively resolve to false
+    const c1 = await worker.request('cr.setReviewPolicy', {
+      expectedRevision: s1.revision,
+      expectedWorkspaceKey: repoMain,
+      autoFixAndReReview: true,
+      allowDirectFixAndReReview: false
+    })
+    assert.equal(c1.config.reviewPolicy.autoFixAndReReview, false, 'L11 IPC: {autoFix:true, allowDirect:false} -> false')
+    assert.equal(c1.config.reviewPolicy.allowDirectFixAndReReview, false)
+
+    const c2 = await worker.request('cr.setReviewPolicy', {
+      expectedRevision: c1.revision,
+      expectedWorkspaceKey: repoMain,
+      autoFixAndReReview: false,
+      allowDirectFixAndReReview: true
+    })
+    assert.equal(c2.config.reviewPolicy.autoFixAndReReview, false, 'L11 IPC: {autoFix:false, allowDirect:true} -> false')
+    assert.equal(c2.config.reviewPolicy.allowDirectFixAndReReview, false)
+
+    const c3 = await worker.request('cr.setReviewPolicy', {
+      expectedRevision: c2.revision,
+      expectedWorkspaceKey: repoMain,
+      autoFixAndReReview: true,
+      allowDirectFixAndReReview: true
+    })
+    assert.equal(c3.config.reviewPolicy.autoFixAndReReview, true, 'L11 IPC: {autoFix:true, allowDirect:true} -> true')
+    assert.equal(c3.config.reviewPolicy.allowDirectFixAndReReview, true)
+
+    // M05: Fire agent.launch.before on NEVER-FOCUSED sibling worktree ws-m05-sibling
+    const siblingHook = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: 'ws-m05-sibling',
+      workspaceKind: 'worktree',
+      command: '[CR R1] Read spec-devin.md and write report-devin.md',
+      env: {}
+    })
+    assert.equal(
+      siblingHook.event.env.DEVIN_MODEL,
+      'claude-opus-m05-sibling',
+      'M05: never-focused sibling worktree lazily resolves git common-dir repoKey and inherits same-repo DEVIN_MODEL'
+    )
+  } finally {
+    await worker.deactivate()
+  }
+}))
+
+test('v1.3.0 Wave 4 (M04 + L2): startup-window workspace switch suppresses stale broadcast and concurrent edits/reset-to-global are preserved', async () => isolated(async (dir) => {
+  const repoAlphaMain = path.join(dir, 'w4-alpha-main')
+  const repoAlphaFeat = path.join(dir, 'w4-alpha-feat')
+  const repoGammaMain = path.join(dir, 'w4-gamma-main')
+  const repoGammaFeat = path.join(dir, 'w4-gamma-feat')
+  const repoBeta = path.join(dir, 'w4-beta')
+  initGitRepo(repoAlphaMain, { 'src/a.ts': 'export const a = 1\n' })
+  execFileSync('git', ['-C', repoAlphaMain, 'worktree', 'add', '-q', '-b', 'feat-a', repoAlphaFeat], {
+    stdio: 'ignore',
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  })
+  initGitRepo(repoGammaMain, { 'src/g.ts': 'export const g = 1\n' })
+  execFileSync('git', ['-C', repoGammaMain, 'worktree', 'add', '-q', '-b', 'feat-g', repoGammaFeat], {
+    stdio: 'ignore',
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  })
+  initGitRepo(repoBeta, { 'src/b.ts': 'export const b = 1\n' })
+
+  // Build deterministic git PATH shim that pauses executeReview inside resolveGitScopeAsync (--git-dir)
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const shimDir = path.join(dir, 'git-shim')
+  fs.mkdirSync(shimDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(shimDir, 'git'),
+    '#!/usr/bin/env node\n' +
+      'const fs = require("node:fs");\n' +
+      'const path = require("node:path");\n' +
+      'const { spawnSync } = require("node:child_process");\n' +
+      `const realGit = ${JSON.stringify(realGit)};\n` +
+      'const args = process.argv.slice(2);\n' +
+      'const gateDir = process.env.CR_TEST_GIT_GATE_DIR;\n' +
+      'if (gateDir && args.includes("--git-dir")) {\n' +
+      '  const entered = path.join(gateDir, "entered");\n' +
+      '  const release = path.join(gateDir, "release");\n' +
+      '  if (!fs.existsSync(entered)) {\n' +
+      '    fs.writeFileSync(entered, "1");\n' +
+      '    const deadline = Date.now() + 5000;\n' +
+      '    const sab = new SharedArrayBuffer(4);\n' +
+      '    const view = new Int32Array(sab);\n' +
+      '    while (!fs.existsSync(release) && Date.now() < deadline) {\n' +
+      '      Atomics.wait(view, 0, 0, 5);\n' +
+      '    }\n' +
+      '  }\n' +
+      '}\n' +
+      'const res = spawnSync(realGit, args, { stdio: "inherit" });\n' +
+      'process.exit(res.status ?? 1);\n',
+    { mode: 0o755 }
+  )
+
+  const mockOrca = path.join(dir, 'mock-orca')
+  const wsTableJson = JSON.stringify([
+    { id: 'ws-a-main', worktreeId: 'ws-a-main', path: repoAlphaMain, hostId: 'local', workspaceKind: 'git' },
+    { id: 'ws-a-feat', worktreeId: 'ws-a-feat', path: repoAlphaFeat, hostId: 'local', workspaceKind: 'git' },
+    { id: 'ws-g-main', worktreeId: 'ws-g-main', path: repoGammaMain, hostId: 'local', workspaceKind: 'git' },
+    { id: 'ws-g-feat', worktreeId: 'ws-g-feat', path: repoGammaFeat, hostId: 'local', workspaceKind: 'git' },
+    { id: 'ws-b-main', worktreeId: 'ws-b-main', path: repoBeta, hostId: 'local', workspaceKind: 'git' }
+  ])
+  fs.writeFileSync(
+    mockOrca,
+    '#!/usr/bin/env node\n' +
+      `const wsTable = ${wsTableJson};\n` +
+      'const args = process.argv.slice(2);\n' +
+      'if (args[0] === "worktree" && args[1] === "show") {\n' +
+      '  const idx = args.indexOf("--worktree");\n' +
+      '  const sel = (idx >= 0 ? args[idx + 1] : "").replace(/^id:/, "");\n' +
+      '  const row = wsTable.find(w => w.id === sel) || wsTable[0];\n' +
+      '  console.log(JSON.stringify({ ok: true, result: { worktree: { id: row.id, path: row.path, hostId: "local" } } }));\n' +
+      '  process.exit(0);\n' +
+      '}\n' +
+      'if (args[0] === "worktree" && args[1] === "ps") {\n' +
+      '  console.log(JSON.stringify({ ok: true, result: { truncated: false, worktrees: wsTable } }));\n' +
+      '  process.exit(0);\n' +
+      '}\n' +
+      'if (args[0] === "terminal" && args[1] === "list") { console.log(JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } })); process.exit(0); }\n' +
+      'if (args[0] === "agent" && args[1] === "list") { console.log(JSON.stringify({ ok: true, result: { agents: [] } })); process.exit(0); }\n' +
+      'console.log(JSON.stringify({ ok: true, result: { operationId: "op_w4", outcome: { kind: "structured", handle: "orca_session_id:w4-coord" }, prompt: { outcome: "journaled" } } }));\n',
+    { mode: 0o755 }
+  )
+
+  const allRows = [
+    { id: 'ws-a-main', kind: 'worktree' as const, path: repoAlphaMain, hostId: 'local', name: 'a-main', project: 'a', projectId: 'proj-a', branch: 'main' },
+    { id: 'ws-a-feat', kind: 'worktree' as const, path: repoAlphaFeat, hostId: 'local', name: 'a-feat', project: 'a', projectId: 'proj-a', branch: 'feat-a' },
+    { id: 'ws-g-main', kind: 'worktree' as const, path: repoGammaMain, hostId: 'local', name: 'g-main', project: 'g', projectId: 'proj-g', branch: 'main' },
+    { id: 'ws-g-feat', kind: 'worktree' as const, path: repoGammaFeat, hostId: 'local', name: 'g-feat', project: 'g', projectId: 'proj-g', branch: 'feat-g' },
+    { id: 'ws-b-main', kind: 'worktree' as const, path: repoBeta, hostId: 'local', name: 'b-main', project: 'b', projectId: 'proj-b', branch: 'main' }
+  ]
+  let activeWs = allRows[0]
+
+  const host = mockHost()
+  host.respond('workspace.readContext', async () => ({
+    workspaceId: activeWs.id,
+    displayName: activeWs.name,
+    branch: activeWs.branch,
+    terminals: []
+  }))
+  host.respond('workspace.list', async () => ({ workspaces: allRows, truncated: false }))
+
+  const waitForFile = async (filePath: string, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (fs.existsSync(filePath)) return
+      await sleep(10)
+    }
+    throw Error(`Timed out waiting for gate file ${filePath}`)
+  }
+
+  const origPath = process.env.PATH
+  const origGateDir = process.env.CR_TEST_GIT_GATE_DIR
+  process.env.PATH = `${shimDir}${path.delimiter}${origPath ?? ''}`
+  delete process.env.CR_TEST_GIT_GATE_DIR
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // Seed alpha-main and gamma-main overrides so their sibling worktrees start as repo-inherited
+    const sa0 = await worker.request('cr.getState')
+    await worker.request('cr.setReviewers', {
+      expectedRevision: sa0.revision,
+      expectedWorkspaceKey: repoAlphaMain,
+      reviewers: ['codex']
+    })
+    activeWs = allRows[2] // ws-g-main
+    const sg0 = await worker.request('cr.getState')
+    await worker.request('cr.setReviewers', {
+      expectedRevision: sg0.revision,
+      expectedWorkspaceKey: repoGammaMain,
+      reviewers: ['codex']
+    })
+    // Seed beta workspace override
+    activeWs = allRows[4] // ws-b-main
+    const sb0 = await worker.request('cr.getState')
+    await worker.request('cr.setReviewPolicy', {
+      expectedRevision: sb0.revision,
+      expectedWorkspaceKey: repoBeta,
+      maxRounds: 4
+    })
+
+    // Scenario 1 (M04): alpha-feat (repo-inherited) starts cr.runReview -> user switches to beta mid-startup
+    // Materialization must persist alpha-feat to disk, yet MUST NOT broadcast alpha-feat's cr.stateChanged to the panel
+    activeWs = allRows[1] // ws-a-feat
+    const sAlphaFeat = await worker.request('cr.getState')
+    assert.equal(sAlphaFeat.workspaceProfile?.source, 'repo-inherited')
+
+    const gate1 = path.join(dir, 'gate-m04')
+    fs.mkdirSync(gate1, { recursive: true })
+    process.env.CR_TEST_GIT_GATE_DIR = gate1
+    const postsBeforeM04 = worker.posts.length
+    const launchM04Promise = worker.request('cr.runReview', {
+      clientRequestId: randomUUID(),
+      expectedRevision: sAlphaFeat.revision,
+      focus: 'M04 alpha-feat launch'
+    })
+    await waitForFile(path.join(gate1, 'entered'))
+    // Switch active workspace to beta BEFORE executeReview reaches enqueueConfigWrite
+    activeWs = allRows[4] // ws-b-main
+    fs.writeFileSync(path.join(gate1, 'release'), '1')
+    const launchedM04 = await launchM04Promise
+    delete process.env.CR_TEST_GIT_GATE_DIR
+    assert.ok(launchedM04.runId)
+    assert.equal(
+      readConfigFile().config.workspaceProfiles?.[repoAlphaFeat]?.focus,
+      'M04 alpha-feat launch',
+      'M04: alpha-feat profile still materializes cleanly to disk'
+    )
+    const staleAlphaBroadcasts = worker.posts
+      .slice(postsBeforeM04)
+      .filter((p) => {
+        if (p.event !== 'cr.stateChanged') return false
+        const payload = p.payload as { workspaceProfile?: { workspaceKey?: string | null } }
+        return payload.workspaceProfile?.workspaceKey === repoAlphaFeat
+      })
+    assert.equal(
+      staleAlphaBroadcasts.length,
+      0,
+      'M04: must NOT broadcast stale alpha-feat cr.stateChanged after active workspace switched to beta'
+    )
+
+    // Scenario 2 (L2a): gamma-feat (repo-inherited) starts cr.runReview -> concurrent resetWorkspaceProfile(global) during startup
+    activeWs = allRows[3] // ws-g-feat
+    const sGammaFeat = await worker.request('cr.getState')
+    assert.equal(sGammaFeat.workspaceProfile?.source, 'repo-inherited')
+
+    const gate2 = path.join(dir, 'gate-l2a')
+    fs.mkdirSync(gate2, { recursive: true })
+    process.env.CR_TEST_GIT_GATE_DIR = gate2
+    const launchL2aPromise = worker.request('cr.runReview', {
+      clientRequestId: randomUUID(),
+      expectedRevision: sGammaFeat.revision,
+      focus: 'Should not clobber reset'
+    })
+    await waitForFile(path.join(gate2, 'entered'))
+    await worker.request('cr.resetWorkspaceProfile', {
+      scope: 'global',
+      expectedWorkspaceKey: repoGammaFeat
+    })
+    assert.equal(readConfigFile().config.workspaceProfiles?.[repoGammaFeat]?.inheritGlobal, true)
+    fs.writeFileSync(path.join(gate2, 'release'), '1')
+    const launchedL2a = await launchL2aPromise
+    delete process.env.CR_TEST_GIT_GATE_DIR
+    assert.ok(launchedL2a.runId)
+    assert.equal(
+      readConfigFile().config.workspaceProfiles?.[repoGammaFeat]?.inheritGlobal,
+      true,
+      'L2: concurrent reset-to-global (inheritGlobal=true) during startup must NOT be clobbered by launch materialization'
+    )
+
+    // Scenario 3 (L2b): beta (workspace) starts cr.runReview -> concurrent setReviewPolicy + setWorkspaceFocus during startup
+    activeWs = allRows[4] // ws-b-main
+    const sBeta = await worker.request('cr.getState')
+    assert.equal(sBeta.workspaceProfile?.source, 'workspace')
+
+    const gate3 = path.join(dir, 'gate-l2b')
+    fs.mkdirSync(gate3, { recursive: true })
+    process.env.CR_TEST_GIT_GATE_DIR = gate3
+    const launchL2bPromise = worker.request('cr.runReview', {
+      clientRequestId: randomUUID(),
+      expectedRevision: sBeta.revision,
+      focus: 'stale launch focus'
+    })
+    await waitForFile(path.join(gate3, 'entered'))
+    await worker.request('cr.setReviewPolicy', {
+      expectedWorkspaceKey: repoBeta,
+      maxRounds: 12
+    })
+    await worker.request('cr.setWorkspaceFocus', {
+      expectedWorkspaceKey: repoBeta,
+      focus: 'newer concurrent focus'
+    })
+    fs.writeFileSync(path.join(gate3, 'release'), '1')
+    const launchedL2b = await launchL2bPromise
+    delete process.env.CR_TEST_GIT_GATE_DIR
+    assert.ok(launchedL2b.runId)
+    const betaAfterLaunch = readConfigFile().config.workspaceProfiles?.[repoBeta]
+    assert.equal(betaAfterLaunch?.reviewPolicy.maxRounds, 12, 'L2: concurrent setReviewPolicy(maxRounds=12) during startup must be preserved')
+    assert.equal(betaAfterLaunch?.focus, 'newer concurrent focus', 'L2: concurrent setWorkspaceFocus during startup must not be overwritten by stale launch focus')
+  } finally {
+    await worker.deactivate()
+    if (origPath === undefined) delete process.env.PATH
+    else process.env.PATH = origPath
+    if (origGateDir === undefined) delete process.env.CR_TEST_GIT_GATE_DIR
+    else process.env.CR_TEST_GIT_GATE_DIR = origGateDir
+  }
+}))
