@@ -5,12 +5,14 @@ import {
   baseAgentOf,
   DEFAULT_AGENT_ORDER,
   DEFAULT_REVIEW_SCOPE,
+  disambiguateSlotDisplayLabels,
   formatSlotDisplayLabel,
   getSlotChoice,
   isExtraSlotId,
   isKnownSlotInConfig,
   isReviewScopeMode,
   isValidReviewerSlotId,
+  parseReviewerSlotId,
   slotKeyOf
 } from '../config'
 import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT } from '../lock'
@@ -27,6 +29,7 @@ import type {
 } from '../protocol'
 import {
   isRunActive,
+  needsMoreCycles,
   resolveEffectiveFixPlan,
   resolveFixPlan,
   resolveNextRound,
@@ -71,6 +74,7 @@ import { resolveGitScope, sanitizeInlineRepoValue } from './scope'
 import {
   buildCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
+  launchCapabilities,
   launchSettings
 } from './spec'
 import type {
@@ -845,16 +849,29 @@ async function dispatch(
   return { ...receipt, exitCode: 0 }
 }
 
+export type ActiveDevinSlotEntry = {
+  slotId: ReviewerSlotId
+  model?: string
+  useClientDefault?: boolean
+}
+
 export type ActiveDevinLaunchSlots = {
   runId: string
   reportDir: string
-  slots: Array<{ slotId: ReviewerSlotId; model: string }>
+  phase?: 'review' | 'fix' | 'followUp'
+  coordinatorStarting?: boolean
+  coordinatorSlotId?: ReviewerSlotId
+  coordinatorModel?: string
+  coordinatorUseClientDefault?: boolean
+  slots: ActiveDevinSlotEntry[]
 }
 
 /**
- * Pure read-only lookup for incomplete Devin slots in the latest active managed ReviewDock run
- * for `workspaceId`. Used by `agent.launch.before` to inject each Devin slot's exact frozen model
- * without cross-talk when multiple Devin models participate in the same run.
+ * Pure read-only lookup for active Devin slots in the latest managed ReviewDock run
+ * for `workspaceId` (covering Round 1 review, Strategy 2 coordinator startup,
+ * `fixHandoff.phase === 'fixing'`, and Round 2+ orchestrated follow-up directories).
+ * Retains client-default (`default`) Devin slots in order so fixed-model sibling copies
+ * never bleed into a default primary slot.
  */
 export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined): ActiveDevinLaunchSlots | null {
   if (!workspaceId) return null
@@ -872,6 +889,13 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
       } catch {
         return false
       }
+    }
+    const buildSlotEntry = (slotId: ReviewerSlotId, rawModelRaw: string | undefined): ActiveDevinSlotEntry => {
+      const rawModel = (rawModelRaw || '').trim()
+      if (!rawModel || rawModel === 'default') {
+        return { slotId, useClientDefault: true }
+      }
+      return { slotId, model: rawModel }
     }
     let best: { startedAt: number; data: ActiveDevinLaunchSlots } | null = null
     for (const file of fs.readdirSync(pointersDir)) {
@@ -894,21 +918,162 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
           ownerDead = !alive || dispatchExpired
         }
-        const slots: Array<{ slotId: ReviewerSlotId; model: string }> = []
+
+        const firstItem = run.launched[0]
+        const coordSlotId = firstItem?.agent === 'devin' ? slotKeyOf(firstItem) : undefined
+        const coordRawModel = firstItem?.agent === 'devin'
+          ? (firstItem.effective?.model || firstItem.requested?.model || '').trim()
+          : ''
+        const coordinatorUseClientDefault = Boolean(coordSlotId && (!coordRawModel || coordRawModel === 'default'))
+        const coordinatorModel = coordSlotId && !coordinatorUseClientDefault ? coordRawModel : undefined
+        const coordinatorStarting = Boolean(
+          !ownerDead &&
+          !run.dispatchSettled &&
+          firstItem?.agent === 'devin' &&
+          (run.launched.length >= 2 || fileReady(path.join(run.reportDir, 'coordinator-spec.md'))) &&
+          (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'devin' && !run.coordinator.deliveredAt))
+        )
+
+        // 1. Active review slots in the primary round (preserving default-model slots in order).
+        const reviewSlots: ActiveDevinSlotEntry[] = []
         for (const item of run.launched) {
           if (item.agent !== 'devin') continue
           if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
           if (ownerDead && (item.status === 'pending' || item.status === 'unknown')) continue
           if (fileReady(item.reportPath)) continue
-          const model = (item.effective?.model || item.requested?.model || '').trim()
-          if (model && model !== 'default') {
-            slots.push({ slotId: slotKeyOf(item), model })
-          }
+          reviewSlots.push(buildSlotEntry(slotKeyOf(item), item.effective?.model || item.requested?.model))
         }
-        if (slots.length > 0) {
+        if (reviewSlots.length > 0) {
           const ts = run.startedAt || 0
           if (!best || ts >= best.startedAt) {
-            best = { startedAt: ts, data: { runId: run.runId, reportDir: run.reportDir, slots } }
+            best = {
+              startedAt: ts,
+              data: {
+                runId: run.runId,
+                reportDir: run.reportDir,
+                phase: 'review',
+                ...(coordinatorStarting ? { coordinatorStarting: true } : {}),
+                ...(coordSlotId ? { coordinatorSlotId: coordSlotId } : {}),
+                ...(coordinatorModel ? { coordinatorModel } : {}),
+                ...(coordinatorUseClientDefault ? { coordinatorUseClientDefault: true } : {}),
+                slots: reviewSlots
+              }
+            }
+          }
+          continue
+        }
+
+        // 2. Active fix phase (`fixHandoff.phase === 'fixing'`): resolve the exact frozen fixer slot model.
+        if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
+          let activeFixSlotId: ReviewerSlotId | undefined
+          if (Array.isArray(run.fixHandoff.queue) && run.fixHandoff.queue.length > 0) {
+            for (let idx = 0; idx < run.fixHandoff.queue.length; idx++) {
+              const step = run.fixHandoff.queue[idx]
+              if (step.agent !== 'devin' || fileReady(step.reportPath)) continue
+              if (
+                step.phase === 'fixing' ||
+                (step.phase === 'queued' &&
+                  run.fixHandoff.queue.slice(0, idx).every(prev =>
+                    prev.phase === 'fixed' || (prev.phase === 'fixing' && fileReady(prev.reportPath))
+                  ))
+              ) {
+                activeFixSlotId = slotKeyOf(step)
+                break
+              }
+            }
+          } else if (run.fixHandoff.fixer === 'devin' && !fileReady(run.fixHandoff.reportPath)) {
+            activeFixSlotId = run.fixHandoff.fixerSlotId ?? run.fixHandoff.fixer
+          }
+          if (activeFixSlotId) {
+            const frozenItem = run.launched.find(x => slotKeyOf(x) === activeFixSlotId)
+            const fixEntry: ActiveDevinSlotEntry = frozenItem
+              ? buildSlotEntry(activeFixSlotId, frozenItem.effective?.model || frozenItem.requested?.model)
+              : { slotId: activeFixSlotId }
+            const ts = run.fixHandoff.startedAt || run.startedAt || 0
+            if (!best || ts >= best.startedAt) {
+              best = {
+                startedAt: ts,
+                data: {
+                  runId: `${run.runId}:fix:${activeFixSlotId}`,
+                  reportDir: run.reportDir,
+                  phase: 'fix',
+                  slots: [fixEntry]
+                }
+              }
+            }
+            continue
+          }
+        }
+
+        // 3. Orchestrated Round 2+ follow-up directory scan: preserve per-slot frozen Devin models across rounds.
+        const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
+        const allMetaReportsReady = run.launched.every(x => x.stage === 'reportReady')
+        const allowFollowUpScan = Boolean(
+          run.dispatchMode === 'orchestrated' &&
+          fixEnabled &&
+          !run.convergenceHalted &&
+          (needsMoreCycles(run) || !allMetaReportsReady || Boolean(run.fixHandoff?.nextRunId))
+        )
+        if (allowFollowUpScan) {
+          const bucketDir = path.dirname(run.reportDir)
+          const recentSubs = selectRecentBucketEntries(bucketDir, resolveMaxBucketScanDirs())
+          const slotOrder = new Map<ReviewerSlotId, number>()
+          run.launched.forEach((item, idx) => slotOrder.set(slotKeyOf(item), idx))
+          for (const entry of recentSubs) {
+            const subId = entry.runId
+            if (!subId || subId.startsWith('.') || subId === run.runId) continue
+            const subDir = entry.dir
+            if (readStopRequested(subDir)) continue
+            const idTs = parseRunIdTimestamp(subId)
+            if (idTs && (idTs + 1000 < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
+            let subEntries: string[] = []
+            try { subEntries = fs.readdirSync(subDir) } catch { continue }
+            const pendingSlotIds: ReviewerSlotId[] = []
+            for (const subName of subEntries) {
+              const sm = subName.match(/^spec-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (!sm || !isValidReviewerSlotId(sm[1])) continue
+              const sId = sm[1]
+              if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-review.md`))) {
+                pendingSlotIds.push(sId)
+              }
+            }
+            if (pendingSlotIds.length === 0) continue
+            pendingSlotIds.sort((a, b) => {
+              const oa = slotOrder.get(a)
+              const ob = slotOrder.get(b)
+              if (oa !== undefined && ob !== undefined) return oa - ob
+              if (oa !== undefined) return -1
+              if (ob !== undefined) return 1
+              const pa = parseReviewerSlotId(a)?.instanceNumber ?? 999
+              const pb = parseReviewerSlotId(b)?.instanceNumber ?? 999
+              return pa - pb || a.localeCompare(b)
+            })
+            let subMetaLaunched: Run['launched'] | undefined
+            try {
+              const subMeta = readJson(path.join(subDir, 'run-meta.json')) as Partial<Run>
+              if (Array.isArray(subMeta?.launched)) subMetaLaunched = subMeta.launched
+            } catch { /* follow-up dir may not have run-meta.json */ }
+            const followUpSlots: ActiveDevinSlotEntry[] = pendingSlotIds.map(sId => {
+              const subItem = subMetaLaunched?.find(x => slotKeyOf(x) === sId)
+              const baseItem = subItem ?? run.launched.find(x => slotKeyOf(x) === sId)
+              if (baseItem) {
+                return buildSlotEntry(sId, baseItem.effective?.model || baseItem.requested?.model)
+              }
+              return { slotId: sId }
+            })
+            const ts = idTs || entry.estTs || run.startedAt || 0
+            if (!best || ts >= best.startedAt) {
+              best = {
+                startedAt: ts,
+                data: {
+                  runId: `${run.runId}:followup:${subId}`,
+                  reportDir: subDir,
+                  phase: 'followUp',
+                  slots: followUpSlots
+                }
+              }
+            }
+            break
           }
         }
       } catch {
@@ -1006,7 +1171,7 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
             const subDir = entry.dir
             if (readStopRequested(subDir)) continue
             const idTs = parseRunIdTimestamp(subId)
-            if (idTs && (idTs < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
+            if (idTs && (idTs + 1000 < (run.startedAt || 0) || now - idTs > MAX_AGE_MS)) continue
             let subEntries: string[] = []
             try { subEntries = fs.readdirSync(subDir) } catch { continue }
             for (const subName of subEntries) {
@@ -1117,14 +1282,32 @@ export function runMultiAgentReview(options: StartOptions): Run {
     catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   }
   safeDir(bucket, runId, false)
+  const multiSlotLabelInputs: Array<{
+    slotId: ReviewerSlotId
+    baseLabel: string
+    choice?: LaunchSettings
+  }> = []
+  for (const slotId of selected) {
+    const baseAgent = baseAgentOf(slotId)
+    const sameBaseCount = selected.filter(s => baseAgentOf(s) === baseAgent).length
+    if (sameBaseCount <= 1) continue
+    const choice = getSlotChoice(config, slotId) ?? config.agents[baseAgent]
+    const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+    const canSpecifyModel = launchCapabilities[baseAgent].model
+    const labelChoice = canSpecifyModel ? choice : undefined
+    multiSlotLabelInputs.push({
+      slotId,
+      baseLabel: formatSlotDisplayLabel(slotId, labelChoice, options.catalog, selected, customLabel),
+      choice: labelChoice
+    })
+  }
+  const disambiguatedLabels = disambiguateSlotDisplayLabels(multiSlotLabelInputs, options.catalog)
+
   const launched: AgentResult[] = selected.map(slotId => {
     const baseAgent = baseAgentOf(slotId)
     const choice = getSlotChoice(config, slotId) ?? config.agents[baseAgent]
     const sameBaseCount = selected.filter(s => baseAgentOf(s) === baseAgent).length
-    const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
-    const displayLabel = sameBaseCount > 1
-      ? formatSlotDisplayLabel(slotId, choice, options.catalog, selected, customLabel)
-      : undefined
+    const displayLabel = sameBaseCount > 1 ? disambiguatedLabels.get(slotId) : undefined
     return {
       agent: baseAgent,
       ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),

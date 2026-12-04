@@ -91,6 +91,12 @@ type ListedOrchestrationWorker = {
   state?: string
   liveness?: string
   agent?: string
+  slotId?: string
+  specFile?: string
+  specPath?: string
+  taskTitle?: string
+  title?: string
+  prompt?: string
   terminal?: string
   handle?: string
   assigneeHandle?: string
@@ -656,8 +662,75 @@ export async function stopActiveReview(options: {
   //    straggler sub-workers whose `dispatch-<slotId>.out` was not yet reconciled into run-meta.json,
   //    or already-exited workers still sitting in `reclaimable` / `active` state.
   if (orchestrationRunId && SAFE_ORCA_ID_RE.test(orchestrationRunId)) {
+    refreshDispatchEvidenceFromDisk(targetRun, reportDir)
     const runWorkers = await listRunOrchestrationWorkers(cli, orchestrationRunId, targetRun.workspacePath, invoke)
     const matchedSweepSlots = new Set<ReviewerSlotId>()
+    const resolveWorkerSlotMatch = (worker: ListedOrchestrationWorker, cleanDispatch: string): AgentResult | undefined => {
+      const byDispatch = targetRun.launched.find(x => normalizeDispatchId(x.dispatchId) === cleanDispatch)
+      if (byDispatch) return byDispatch
+
+      const cleanTaskId = typeof worker.taskId === 'string' ? worker.taskId.trim() : ''
+      if (cleanTaskId) {
+        const byTask = targetRun.launched.find(x => x.taskId && x.taskId.trim() === cleanTaskId)
+        if (byTask) return byTask
+      }
+
+      const handleCandidates = [worker.terminal, worker.handle, worker.assigneeHandle, worker.orcaSessionId]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map(v => v.trim())
+      if (handleCandidates.length > 0) {
+        const byHandle = targetRun.launched.find(
+          x => x.launchRef && handleCandidates.includes(x.launchRef.trim())
+        )
+        if (byHandle) return byHandle
+      }
+
+      const explicitSlotCandidates: ReviewerSlotId[] = []
+      if (typeof worker.slotId === 'string' && worker.slotId.trim()) {
+        explicitSlotCandidates.push(worker.slotId.trim().toLowerCase())
+      }
+      for (const textField of [worker.specFile, worker.specPath, worker.prompt]) {
+        if (typeof textField !== 'string' || !textField) continue
+        const m = textField.match(/spec-([a-z0-9_-]+)\.md/i)
+        if (m?.[1]) explicitSlotCandidates.push(m[1].toLowerCase())
+      }
+      for (const candidateSlot of explicitSlotCandidates) {
+        const bySlot = targetRun.launched.find(
+          x => slotKeyOf(x) === candidateSlot && !matchedSweepSlots.has(slotKeyOf(x)) && !isPrimaryResultSession(targetRun, x)
+        )
+        if (bySlot) return bySlot
+      }
+
+      const inferredAgent = inferAgentIdFromWorkerField(worker.agent)
+      const unboundPool = targetRun.launched.filter(
+        x =>
+          (!inferredAgent || x.agent === inferredAgent) &&
+          !x.dispatchId &&
+          !matchedSweepSlots.has(slotKeyOf(x)) &&
+          !isPrimaryResultSession(targetRun, x)
+      )
+
+      for (const titleField of [worker.taskTitle, worker.title]) {
+        if (typeof titleField !== 'string' || !titleField.trim()) continue
+        const trimmedTitle = titleField.trim()
+        const titleMatches = unboundPool.filter(x => {
+          const sKey = slotKeyOf(x)
+          const label = x.displayLabel?.trim()
+          return (
+            (label && trimmedTitle.includes(`(${label})`)) ||
+            trimmedTitle.includes(`(${sKey})`)
+          )
+        })
+        if (titleMatches.length === 1) return titleMatches[0]
+      }
+
+      // M8: Never guess slot attribution when multiple sibling slots of the same tool remain unbound.
+      if (inferredAgent && unboundPool.length === 1) {
+        return unboundPool[0]
+      }
+      return undefined
+    }
+
     for (const worker of runWorkers) {
       if (worker.terminalState === 'released') continue
       if (isCoordinatorSelfWorker(worker, targetRun)) continue
@@ -671,12 +744,7 @@ export async function stopActiveReview(options: {
       const skipStop = worker.liveness === 'exited'
       const sweepRes = await stopAndReleaseDispatch(cleanDispatch, { skipStopIfAlreadyExited: skipStop })
 
-      const inferredAgent = inferAgentIdFromWorkerField(worker.agent)
-      const matchedItem =
-        targetRun.launched.find(x => normalizeDispatchId(x.dispatchId) === cleanDispatch) ??
-        (inferredAgent
-          ? targetRun.launched.find(x => x.agent === inferredAgent && !x.dispatchId && !matchedSweepSlots.has(slotKeyOf(x)) && !isPrimaryResultSession(targetRun, x))
-          : undefined)
+      const matchedItem = resolveWorkerSlotMatch(worker, cleanDispatch)
 
       if (matchedItem && !isPrimaryResultSession(targetRun, matchedItem)) {
         const mKey = slotKeyOf(matchedItem)

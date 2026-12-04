@@ -1684,3 +1684,284 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('v1.4.0 Wave 3 regression (L1, L3, M9): all 11 locales render clean removeSlot tooltips without trailing #, same-family different-effort Devin slots disambiguate across progress/chips/tabs, and MiMo Code omits unverified models', (t?: ChromiumTestContext) => {
+  // Static check (L3): every locale's removeSlotTitle & removeSlotAria must omit redundant #{n} and trailing '#'
+  const html = readPanelHtml()
+  const titleMatches = [...html.matchAll(/removeSlotTitle:\s*'([^']*)'/g)]
+  const ariaMatches = [...html.matchAll(/removeSlotAria:\s*'([^']*)'/g)]
+  assert.equal(titleMatches.length, 11, 'L3: all 11 locales must define removeSlotTitle')
+  assert.equal(ariaMatches.length, 11, 'L3: all 11 locales must define removeSlotAria')
+  for (const m of [...titleMatches, ...ariaMatches]) {
+    assert.equal(m[1].includes('{n}'), false, `L3: template must not contain redundant {n}: ${m[1]}`)
+    assert.equal(/#\s*$/.test(m[1]), false, `L3: template must not end with dangling #: ${m[1]}`)
+  }
+
+  // Real Chromium check at 330px covering L3, L1, and frontend M9
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const act = name => q('[data-action="'+name+'"]');
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        fixture.workspaceProfile = { workspaceKey: 'ws:w3', displayName: 'Wave3', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.catalog.devinSource = 'orca-cache';
+        fixture.catalog.devinVendors = [
+          {
+            vendor: 'Claude',
+            models: [
+              {
+                family: 'Claude Fable 5.2',
+                efforts: [
+                  { id: 'claude-fable-5-2-high', label: 'High' },
+                  { id: 'claude-fable-5-2-max', label: 'Max' }
+                ]
+              }
+            ]
+          }
+        ];
+        fixture.catalog.agents['mimo-code'] = [
+          { id: 'xiaomi/mimo-v2.6-pro', label: 'MiMo v2.6 Pro' },
+          { id: 'xiaomi/mimo-v2.6-flash', label: 'MiMo v2.6 Flash' }
+        ];
+        fixture.config.agents.devin = { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-high', fast: false };
+        fixture.config.extraSlots = {
+          antigravity__2: { id: 'antigravity__2', baseAgent: 'antigravity', choice: { model: 'gemini-4-carbon', effort: 'high' } },
+          devin__2: {
+            id: 'devin__2',
+            baseAgent: 'devin',
+            choice: { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-max', fast: false }
+          }
+        };
+        fixture.config.primaryAgents = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor'];
+        fixture.config.agentOrder = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor', 'claude', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.reviewers = ['devin', 'devin__2'];
+        fixture.config.defaultAgent = 'devin';
+        fixture.revision = 2;
+
+        // 1. L3: Verify remove button title & aria-label across all 11 locales contain zero dangling '#'
+        const allLocales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+        for (const loc of allLocales) {
+          fixture.uiLocale = loc;
+          fixture.revision++;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const btn = q('[data-agent-card="antigravity__2"] [data-action="remove-extra-slot"]');
+          check(Boolean(btn), loc + ' 应渲染副本移除按钮');
+          const title = btn.getAttribute('title') || '';
+          const aria = btn.getAttribute('aria-label') || '';
+          check(!/#\\s*$/.test(title) && !/#\\d+.*#/.test(title), loc + ' title 不应含孤立或重复 #: ' + title);
+          check(!/#\\s*$/.test(aria) && !/#\\d+.*#/.test(aria), loc + ' aria-label 不应含孤立或重复 #: ' + aria);
+          if (loc === 'en') {
+            check(title === 'Remove Antigravity #2' && aria === 'Remove extra reviewer slot Antigravity #2', 'en 移除文案不匹配，实际 ' + JSON.stringify([title, aria]));
+          }
+          if (loc === 'zh') {
+            check(title === '移除 Antigravity #2' && aria === '移除副本评审槽位 Antigravity #2', 'zh 移除文案不匹配，实际 ' + JSON.stringify([title, aria]));
+          }
+        }
+        fixture.uiLocale = 'en';
+        fixture.revision++;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 2. L1 (Config header & chips): same-family different-effort Devin slots must disambiguate with High / Max
+        const summaryDevin = q('#active-summary').textContent;
+        check(
+          summaryDevin.includes('Claude Fable 5.2 · High') && summaryDevin.includes('Claude Fable 5.2 · Max'),
+          'L1 顶栏摘要应通过思考档位区分同族 Devin 槽位，实际: ' + summaryDevin
+        );
+        const chipsDevin = all('.reviewer-chip').map(el => el.textContent).join(' | ');
+        check(
+          chipsDevin.includes('Claude Fable 5.2 · High') && chipsDevin.includes('Claude Fable 5.2 · Max'),
+          'L1 已选芯片应通过思考档位区分同族 Devin 槽位，实际: ' + chipsDevin
+        );
+
+        // 3. L1 (Run progress, dedup source chips, and report viewer tabs — even when upstream displayLabel collides!)
+        const collidingDevinRun = {
+          runId: 'run-l1-devin',
+          revision: 1,
+          clientRequestId: 'req-l1-devin',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 4000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          dispatchSettled: true,
+          reportDir: '/tmp/reports/demo/run-l1-devin',
+          summaryDocPath: '/tmp/reports/demo/run-l1-devin/review-summary.md',
+          expected: ['devin', 'devin__2'],
+          actual: ['devin', 'devin__2'],
+          failed: [],
+          reportsComplete: true,
+          launched: [
+            {
+              agent: 'devin',
+              slotId: 'devin',
+              displayLabel: 'Devin · Claude Fable 5.2',
+              status: 'accepted',
+              stage: 'reportReady',
+              effective: { model: 'claude-fable-5-2-high' },
+              reportPath: '/tmp/reports/demo/run-l1-devin/devin-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 }
+            },
+            {
+              agent: 'devin',
+              slotId: 'devin__2',
+              displayLabel: 'Devin · Claude Fable 5.2',
+              status: 'accepted',
+              stage: 'reportReady',
+              effective: { model: 'claude-fable-5-2-max' },
+              reportPath: '/tmp/reports/demo/run-l1-devin/devin__2-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 }
+            }
+          ],
+          dedupedFindings: [
+            {
+              id: 'f-l1-1',
+              severity: 'high',
+              file: 'src/app.ts',
+              line: 10,
+              title: 'Same-family effort consensus finding',
+              sources: ['devin', 'devin__2'],
+              status: 'open'
+            }
+          ]
+        };
+        act('run-review').click();
+        await tick();
+        const reqL1 = calls.filter(c => c.method === 'cr.runReview').at(-1).input;
+        collidingDevinRun.clientRequestId = reqL1.clientRequestId;
+        pending['cr.runReview'].ok(copy(collidingDevinRun));
+        await tick();
+
+        const row1 = q('[data-progress-slot="devin"] .run-agent-name').textContent;
+        const row2 = q('[data-progress-slot="devin__2"] .run-agent-name').textContent;
+        check(
+          row1 === 'Devin · Claude Fable 5.2 · High' && row2 === 'Devin · Claude Fable 5.2 · Max',
+          'L1 进度行应对重名旧 displayLabel 自动按思考档位消歧，实际: ' + JSON.stringify([row1, row2])
+        );
+        const srcChipsL1 = all('.run-finding-src-chip').map(el => el.textContent);
+        check(
+          srcChipsL1.includes('Claude Fable 5.2 · High') && srcChipsL1.includes('Claude Fable 5.2 · Max'),
+          'L1 去重来源芯片应显示思考档位消歧名，实际: ' + JSON.stringify(srcChipsL1)
+        );
+        check(document.documentElement.scrollWidth === 330, 'L1 双 Devin 进度面板 330px 零横向溢出');
+
+        // Report reader tabs must also disambiguate colliding doc.displayLabel
+        q('[data-action="open-agent-report"][data-slot-id="devin__2"]').click();
+        await tick();
+        pending['cr.readReport'].ok({
+          ok: true,
+          activeId: 'agent:devin__2',
+          fileName: 'devin__2-review.md',
+          docs: [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 100 },
+            { id: 'agent:devin', kind: 'agent', agent: 'devin', slotId: 'devin', displayLabel: 'Devin · Claude Fable 5.2', fileName: 'devin-review.md', mtimeMs: 2, size: 200 },
+            { id: 'agent:devin__2', kind: 'agent', agent: 'devin', slotId: 'devin__2', displayLabel: 'Devin · Claude Fable 5.2', fileName: 'devin__2-review.md', mtimeMs: 3, size: 210 }
+          ],
+          content: '# Max effort review\\n'
+        });
+        await tick();
+        const tabsL1 = all('#report-viewer .report-tab-btn').map(b => b.textContent);
+        check(
+          tabsL1.includes('Devin · Claude Fable 5.2 · High') && tabsL1.includes('Devin · Claude Fable 5.2 · Max'),
+          'L1 报告阅读器 Tab 应按思考档位消歧重名标签，实际: ' + JSON.stringify(tabsL1)
+        );
+        check(document.documentElement.scrollWidth === 330, 'L1 报告阅读器 330px 零横向溢出');
+        act('close-report-viewer').click();
+        await tick();
+
+        // 4. L1 fallback: identical family AND identical effort must fall back to #2 suffix
+        fixture.config.extraSlots.devin__2.choice.model = 'claude-fable-5-2-high';
+        fixture.revision++;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        const sameEffChips = all('.reviewer-chip').map(el => el.textContent);
+        check(
+          sameEffChips.includes('Devin · Claude Fable 5.2 · High') &&
+            sameEffChips.includes('Devin · Claude Fable 5.2 · High #2'),
+          'L1 同模型同思考档位时应退回 #2 消歧，实际: ' + JSON.stringify(sameEffChips)
+        );
+
+        // 5. Frontend M9: dual MiMo Code slots must omit unverified model names (Pro/Flash) in header, chips, and run rows
+        act('clear-run').click();
+        await tick();
+        fixture.config.agents['mimo-code'] = { model: 'xiaomi/mimo-v2.6-pro' };
+        fixture.config.extraSlots = {
+          'mimo-code__2': { id: 'mimo-code__2', baseAgent: 'mimo-code', choice: { model: 'xiaomi/mimo-v2.6-flash' } }
+        };
+        fixture.config.primaryAgents = ['codex', 'devin', 'antigravity', 'cursor', 'mimo-code', 'mimo-code__2'];
+        fixture.config.agentOrder = ['codex', 'devin', 'antigravity', 'cursor', 'mimo-code', 'mimo-code__2', 'claude', 'pi', 'opencode'];
+        fixture.config.reviewers = ['mimo-code', 'mimo-code__2'];
+        fixture.config.defaultAgent = 'mimo-code';
+        fixture.revision++;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        const mimoHeader = q('#active-summary').textContent;
+        const mimoChips = all('.reviewer-chip').map(el => el.textContent).join(' | ');
+        check(
+          !/Pro|Flash/.test(mimoHeader) && mimoHeader.includes('MiMo Code') && mimoHeader.includes('#2'),
+          'M9 顶栏不应归因未核验 MiMo 模型，实际: ' + mimoHeader
+        );
+        check(
+          !/Pro|Flash/.test(mimoChips) && mimoChips.includes('MiMo Code') && mimoChips.includes('#2'),
+          'M9 芯片不应归因未核验 MiMo 模型，实际: ' + mimoChips
+        );
+
+        act('run-review').click();
+        await tick();
+        const reqM9 = calls.filter(c => c.method === 'cr.runReview').at(-1).input;
+        pending['cr.runReview'].ok({
+          runId: 'run-m9-mimo',
+          revision: 1,
+          clientRequestId: reqM9.clientRequestId,
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 2000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          dispatchSettled: true,
+          reportDir: '/tmp/reports/demo/run-m9-mimo',
+          summaryDocPath: '/tmp/reports/demo/run-m9-mimo/review-summary.md',
+          expected: ['mimo-code', 'mimo-code__2'],
+          actual: ['mimo-code', 'mimo-code__2'],
+          failed: [],
+          reportsComplete: true,
+          launched: [
+            {
+              agent: 'mimo-code',
+              slotId: 'mimo-code',
+              status: 'accepted',
+              stage: 'reportReady',
+              effectiveVerified: false,
+              requested: { model: 'xiaomi/mimo-v2.6-pro' },
+              effective: { model: 'xiaomi/mimo-v2.6-pro' },
+              reportPath: '/tmp/reports/demo/run-m9-mimo/mimo-code-review.md'
+            },
+            {
+              agent: 'mimo-code',
+              slotId: 'mimo-code__2',
+              status: 'accepted',
+              stage: 'reportReady',
+              effectiveVerified: false,
+              requested: { model: 'xiaomi/mimo-v2.6-flash' },
+              effective: { model: 'xiaomi/mimo-v2.6-flash' },
+              reportPath: '/tmp/reports/demo/run-m9-mimo/mimo-code__2-review.md'
+            }
+          ]
+        });
+        await tick();
+        const mimoRow1 = q('[data-progress-slot="mimo-code"] .run-agent-name').textContent;
+        const mimoRow2 = q('[data-progress-slot="mimo-code__2"] .run-agent-name').textContent;
+        check(
+          mimoRow1 === 'MiMo Code' && mimoRow2 === 'MiMo Code #2',
+          'M9 进度行不应把未核验 MiMo 模型归因给 Pro/Flash，实际: ' + JSON.stringify([mimoRow1, mimoRow2])
+        );
+        check(errors.length === 0, errors.join('|'));
+        check(document.documentElement.scrollWidth === 330, '最终宽度严格 330px');
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})

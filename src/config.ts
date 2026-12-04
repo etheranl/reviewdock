@@ -429,7 +429,102 @@ export function formatSlotDisplayLabel(
   if (modelTag) {
     return `${baseName} · ${modelTag}`
   }
-  return `${baseName} #${parsed.instanceNumber}`
+  return parsed.isExtra ? `${baseName} #${parsed.instanceNumber}` : baseName
+}
+
+const SLOT_EFFORT_SUFFIX_RE = /-(minimal|low|medium|high|xhigh|max|ultra)(?:-(?:fast|priority|lightning|ultrafast|ultraspeed|flex))?$/i
+
+function formatEffortDisplayToken(raw: string): string {
+  const lower = raw.trim().toLowerCase()
+  if (!lower || lower === 'default') return ''
+  if (lower === 'minimal') return 'Min'
+  if (lower === 'low') return 'Low'
+  if (lower === 'medium') return 'Med'
+  if (lower === 'high') return 'High'
+  if (lower === 'xhigh') return 'XHigh'
+  if (lower === 'max') return 'Max'
+  if (lower === 'ultra') return 'Ultra'
+  if (lower === 'none') return 'None'
+  return raw.trim()
+}
+
+export function resolveSlotEffortDisplayTag(
+  slotId: ReviewerSlotId,
+  choice: LaunchSettings | AgentModelSelection | undefined,
+  catalog?: CrCatalog
+): string {
+  const parsed = parseReviewerSlotId(slotId)
+  if (!parsed || !choice) return ''
+  if ('effort' in choice && typeof choice.effort === 'string' && choice.effort.trim()) {
+    return formatEffortDisplayToken(choice.effort)
+  }
+  const rawModel = typeof choice.model === 'string' ? choice.model.trim() : ''
+  if (parsed.baseAgent === 'devin' && rawModel && rawModel !== 'default') {
+    if (catalog?.devinVendors) {
+      for (const vendor of catalog.devinVendors) {
+        for (const group of vendor.models) {
+          for (const eff of group.efforts) {
+            if (eff.id === rawModel || eff.fastId === rawModel || eff.speeds?.some(s => s.modelId === rawModel)) {
+              const lbl = eff.label?.trim() || ''
+              if (lbl && lbl.toLowerCase() !== 'default') return lbl
+            }
+          }
+        }
+      }
+    }
+    const suffixMatch = rawModel.match(SLOT_EFFORT_SUFFIX_RE)
+    if (suffixMatch) {
+      return formatEffortDisplayToken(suffixMatch[1])
+    }
+  }
+  return ''
+}
+
+export function disambiguateSlotDisplayLabels(
+  entries: ReadonlyArray<{
+    slotId: ReviewerSlotId
+    baseLabel: string
+    choice?: LaunchSettings | AgentModelSelection
+  }>,
+  catalog?: CrCatalog
+): Map<ReviewerSlotId, string> {
+  const result = new Map<ReviewerSlotId, string>()
+  const byBaseLabel = new Map<string, Array<{ slotId: ReviewerSlotId; baseLabel: string; choice?: LaunchSettings | AgentModelSelection }>>()
+  for (const e of entries) {
+    const list = byBaseLabel.get(e.baseLabel) ?? []
+    list.push(e)
+    byBaseLabel.set(e.baseLabel, list)
+  }
+  for (const group of byBaseLabel.values()) {
+    if (group.length <= 1) {
+      result.set(group[0].slotId, group[0].baseLabel)
+      continue
+    }
+    const withEffort = group.map(e => {
+      const eff = resolveSlotEffortDisplayTag(e.slotId, e.choice, catalog)
+      const alreadyHasEff = eff && e.baseLabel.toLowerCase().includes(eff.toLowerCase())
+      return {
+        ...e,
+        label: eff && !alreadyHasEff ? `${e.baseLabel} · ${eff}` : e.baseLabel
+      }
+    })
+    const counts = new Map<string, number>()
+    for (const item of withEffort) {
+      counts.set(item.label, (counts.get(item.label) ?? 0) + 1)
+    }
+    for (const item of withEffort) {
+      if ((counts.get(item.label) ?? 0) <= 1) {
+        result.set(item.slotId, item.label)
+      } else {
+        const parsed = parseReviewerSlotId(item.slotId)
+        result.set(
+          item.slotId,
+          parsed?.isExtra ? `${item.label} #${parsed.instanceNumber}` : item.label
+        )
+      }
+    }
+  }
+  return result
 }
 
 function dedupeSlotIds(raw: unknown, allowedSet?: ReadonlySet<string>): ReviewerSlotId[] {
@@ -761,6 +856,7 @@ export type ResolvedWorkspaceConfig = {
   displayName?: string
   source: CrWorkspaceProfileSource
   hasOverride: boolean
+  hasExplicitLayout?: boolean
   focus: string
 }
 
@@ -1176,6 +1272,7 @@ export function resolveEffectiveConfigForWorkspace(
       ...(ids.displayName || profile.displayName ? { displayName: ids.displayName || profile.displayName } : {}),
       source,
       hasOverride: source === 'workspace',
+      hasExplicitLayout: Boolean(profile.agentOrder || profile.primaryAgents),
       focus: source === 'workspace' ? sanitizeWorkspaceFocus(profile.focus) : ''
     }
   }
@@ -1191,6 +1288,7 @@ export function resolveEffectiveConfigForWorkspace(
         ...(ids.displayName || directMatch.displayName ? { displayName: ids.displayName || directMatch.displayName } : {}),
         source: 'global',
         hasOverride: false,
+        hasExplicitLayout: false,
         focus: ''
       }
     }
@@ -1221,6 +1319,7 @@ export function resolveEffectiveConfigForWorkspace(
     ...(ids.displayName ? { displayName: ids.displayName } : {}),
     source: 'global',
     hasOverride: false,
+    hasExplicitLayout: false,
     focus: ''
   }
 }
@@ -1403,7 +1502,12 @@ export function normalizeConfig(raw: unknown): CrConfig {
       agents: normalizeChoices(saved.agents, base.agents)
     }
   }
-  const reviewerState = normalizeReviewers(obj.reviewers, layout.agentOrder, defaultAgent)
+  let reviewerInput: unknown = obj.reviewers
+  if (Array.isArray(obj.reviewers) && obj.reviewers.length > 0) {
+    const knownGlobalReviewers = dedupeSlotIds(obj.reviewers, allowedGlobalSlots)
+    reviewerInput = knownGlobalReviewers.length > 0 ? knownGlobalReviewers : [defaultAgent]
+  }
+  const reviewerState = normalizeReviewers(reviewerInput, layout.agentOrder, defaultAgent)
   const reviewPolicy = normalizeReviewPolicy(obj.reviewPolicy)
   const activePreset =
     typeof obj.activePreset === 'string' && (obj.activePreset === 'custom' || Object.hasOwn(presets, obj.activePreset))

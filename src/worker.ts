@@ -804,7 +804,12 @@ export default function activate(orca: OrcaWorkerApi): void {
           focus: nextFocus,
           updatedAt: now,
           lastUsedAt: now,
-          includeLayout: Boolean(includeLayout || existingEntry?.agentOrder || existingEntry?.primaryAgents)
+          includeLayout: Boolean(
+            includeLayout ||
+            existingEntry?.agentOrder ||
+            existingEntry?.primaryAgents ||
+            resolved.hasExplicitLayout
+          )
         })
         const nextProfiles: Record<string, CrWorkspaceProfile> = {
           ...(currentGlobal.workspaceProfiles ?? {}),
@@ -1235,10 +1240,20 @@ export default function activate(orca: OrcaWorkerApi): void {
         return normalizeAgentLayout(primary, [...primary, ...secondary], base.extraSlots)
       }
 
+      const existingEntry = wsCtx && resolved.workspaceKey
+        ? findDirectWorkspaceProfile(current, resolved.workspaceKey, wsCtx.workspaceId)
+        : undefined
+      const hasWorkspaceExplicitLayout = Boolean(
+        (existingEntry && !existingEntry.inheritGlobal && (existingEntry.agentOrder || existingEntry.primaryAgents)) ||
+        resolved.hasExplicitLayout ||
+        (existingEntry && !existingEntry.inheritGlobal && (isExtraSlotId(slotId) || (before !== null && isExtraSlotId(before))))
+      )
       const isWorkspaceLocalLayout = Boolean(
         wsCtx &&
         resolved.workspaceKey &&
-        (!current.agentOrder.includes(slotId) || (before !== null && !current.agentOrder.includes(before)))
+        (hasWorkspaceExplicitLayout ||
+          !current.agentOrder.includes(slotId) ||
+          (before !== null && !current.agentOrder.includes(before)))
       )
 
       if (isWorkspaceLocalLayout && wsCtx && resolved.workspaceKey) {
@@ -1356,7 +1371,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         focus: nextFocus,
         updatedAt: now,
         lastUsedAt: now,
-        includeLayout: Boolean(existingEntry?.agentOrder || existingEntry?.primaryAgents)
+        includeLayout: Boolean(
+          existingEntry?.agentOrder ||
+          existingEntry?.primaryAgents ||
+          resolved.hasExplicitLayout
+        )
       })
       const nextProfiles: Record<string, CrWorkspaceProfile> = {
         ...(currentGlobal.workspaceProfiles ?? {}),
@@ -1921,7 +1940,12 @@ export default function activate(orca: OrcaWorkerApi): void {
                 ? existingEntry.updatedAt
                 : now,
             lastUsedAt: now,
-            includeLayout: Boolean(existingEntry?.agentOrder || existingEntry?.primaryAgents)
+            includeLayout: Boolean(
+              existingEntry?.agentOrder ||
+              existingEntry?.primaryAgents ||
+              latestResolved.hasExplicitLayout ||
+              (launchInitialSource === 'repo-inherited' && resolved.hasExplicitLayout)
+            )
           })
           const nextProfiles: Record<string, CrWorkspaceProfile> = {
             ...(latestGlobal.workspaceProfiles ?? {}),
@@ -2512,31 +2536,115 @@ export default function activate(orca: OrcaWorkerApi): void {
     return cursor
   }
 
+  const isPathContainedInDir = (candidatePath: string, dirPath: string): boolean => {
+    const resolvedDir = path.resolve(dirPath)
+    const resolvedCandidate = path.resolve(candidatePath)
+    const rel = path.relative(resolvedDir, resolvedCandidate)
+    return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
+  }
+
+  const isStoppedReportDir = (dirPath: string): boolean => {
+    try {
+      if (fs.existsSync(path.join(dirPath, 'stop-requested.json'))) return true
+      const metaPath = path.join(dirPath, 'run-meta.json')
+      if (fs.existsSync(metaPath)) {
+        const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { stopRequestedAt?: unknown; stalledAt?: unknown }
+        if (raw?.stopRequestedAt || raw?.stalledAt) return true
+      }
+    } catch { /* ignore unreadable metadata */ }
+    return false
+  }
+
+  const extractCommandSpecMatches = (
+    command: string
+  ): { coordTokens: string[]; slotTokens: Array<{ token: string; slotId: ReviewerSlotId }> } => {
+    const coordTokens: string[] = []
+    const slotTokens: Array<{ token: string; slotId: ReviewerSlotId }> = []
+    const coordRe = /([^\s"'`]*?coordinator-spec\.md)(?=$|[\s"'`,;)\]}])/gi
+    let cm: RegExpExecArray | null
+    while ((cm = coordRe.exec(command)) !== null) {
+      if (cm[1]) coordTokens.push(cm[1])
+    }
+    const slotRe = /([^\s"'`]*?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md)(?=$|[\s"'`,;)\]}])/gi
+    let sm: RegExpExecArray | null
+    while ((sm = slotRe.exec(command)) !== null) {
+      const candidateSlot = sm[2]?.toLowerCase()
+      if (sm[1] && candidateSlot && isValidReviewerSlotId(candidateSlot)) {
+        slotTokens.push({ token: sm[1], slotId: candidateSlot })
+      }
+    }
+    return { coordTokens, slotTokens }
+  }
+
   orca.hooks.on('agent.launch.before', (event, next) => {
     if (event.agent !== 'devin') return
     let cachedConfig: CrConfig
     try { cachedConfig = reload() } catch { return }
-    const explicitSlotMatch = event.command.match(/(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md/i)
-    const matchedSlotRaw = explicitSlotMatch?.[1]?.toLowerCase()
-    const matchedSlot = matchedSlotRaw && isValidReviewerSlotId(matchedSlotRaw) ? matchedSlotRaw : undefined
+    let wsCtx: WorkspaceProfileContext | undefined = event.workspaceId
+      ? (workspaceCtxById.get(event.workspaceId) ??
+          workspaceCtxById.get(normalizeHostWorkspaceId(event.workspaceId)) ?? { workspaceId: event.workspaceId })
+      : undefined
     const activeDevinRun = getActiveDevinLaunchSlots(event.workspaceId)
+    const { coordTokens, slotTokens } = extractCommandSpecMatches(event.command)
+
+    const tokenBelongsToActiveDir = (token: string, reportDir: string): boolean => {
+      if (path.isAbsolute(token)) {
+        return isPathContainedInDir(token, reportDir)
+      }
+      if (!token.includes('/') && !token.includes('\\')) {
+        return fs.existsSync(path.join(reportDir, token))
+      }
+      if (wsCtx?.path) {
+        return isPathContainedInDir(path.resolve(wsCtx.path, token), reportDir)
+      }
+      return false
+    }
+
+    const isActiveCoordinatorCmd = Boolean(
+      activeDevinRun && coordTokens.some(t => tokenBelongsToActiveDir(t, activeDevinRun.reportDir))
+    )
+    const activeMatchedSlot = activeDevinRun
+      ? slotTokens.find(s => tokenBelongsToActiveDir(s.token, activeDevinRun.reportDir))?.slotId
+      : undefined
+
+    // Compatibility guard for direct `[CR]` prompts carrying an absolute spec path without an active workspace pointer:
+    // reject relative project paths (e.g. `docs/spec-devin.md`) and reject any spec residing inside a stopped run directory.
+    const hasCrPrefix = /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\]/i.test(event.command)
+    let legacyMatchedSlot: ReviewerSlotId | undefined
+    let isExplicitLegacyCrCmd = false
+    const isBareFilename = (token: string): boolean => !token.includes('/') && !token.includes('\\')
+    if (!activeDevinRun && hasCrPrefix) {
+      for (const s of slotTokens) {
+        if ((path.isAbsolute(s.token) && !isStoppedReportDir(path.dirname(s.token))) || isBareFilename(s.token)) {
+          legacyMatchedSlot = s.slotId
+          isExplicitLegacyCrCmd = true
+          break
+        }
+      }
+      if (!isExplicitLegacyCrCmd) {
+        for (const t of coordTokens) {
+          if ((path.isAbsolute(t) && !isStoppedReportDir(path.dirname(t))) || isBareFilename(t)) {
+            isExplicitLegacyCrCmd = true
+            break
+          }
+        }
+      }
+    }
+
     const isReviewDockLaunch =
-      Boolean(matchedSlot) ||
-      /\[CR(?:\s+(?:Fix|R\d+))?[^\]]*\].*(?:spec-(?:fix-)?devin(?:__(?:[2-9]|[1-9]\d))?|coordinator-spec)\.md/i.test(event.command) ||
+      Boolean(activeMatchedSlot) ||
+      isActiveCoordinatorCmd ||
+      isExplicitLegacyCrCmd ||
       Boolean(activeDevinRun) ||
       hasActiveReviewForAgent(event.workspaceId, 'devin')
     if (!cachedConfig.devinLaunchHook && !isReviewDockLaunch) return
     // Do not override if the command already explicitly passes --model.
     if (/(?:^|\s)--model(?:=|\s)/.test(event.command)) {
-      if (matchedSlot && activeDevinRun) {
-        getOrCreateDevinCursor(activeDevinRun.runId).assignedSlots.add(matchedSlot)
+      if (activeMatchedSlot && activeDevinRun && !isActiveCoordinatorCmd) {
+        getOrCreateDevinCursor(activeDevinRun.runId).assignedSlots.add(activeMatchedSlot)
       }
       return
     }
-    let wsCtx: WorkspaceProfileContext | undefined = event.workspaceId
-      ? (workspaceCtxById.get(event.workspaceId) ??
-          workspaceCtxById.get(normalizeHostWorkspaceId(event.workspaceId)) ?? { workspaceId: event.workspaceId })
-      : undefined
     // M05: Lazily resolve canonical git common-dir repoKey for a never-focused sibling worktree
     // when agent.launch.before actually fires, keeping workspace.list enumeration free of sync git calls.
     if (wsCtx?.path && (!wsCtx.repoKey || !wsCtx.repoKey.startsWith('git:'))) {
@@ -2551,16 +2659,33 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const effectiveConfig = resolveEffectiveConfigForWorkspace(cachedConfig, wsCtx).config
+    const resolveEntryModel = (entry: { slotId: ReviewerSlotId; model?: string; useClientDefault?: boolean }): string => {
+      if (entry.useClientDefault) return ''
+      return (entry.model ?? getSlotChoice(effectiveConfig, entry.slotId)?.model ?? '').trim()
+    }
     let model = ''
-    if (matchedSlot) {
-      const activeMatch = activeDevinRun?.slots.find(s => s.slotId === matchedSlot)
-      model = (activeMatch?.model ?? getSlotChoice(effectiveConfig, matchedSlot)?.model ?? '').trim()
-      if (activeDevinRun) {
-        getOrCreateDevinCursor(activeDevinRun.runId).assignedSlots.add(matchedSlot)
+    if (activeMatchedSlot && activeDevinRun) {
+      const activeMatch = activeDevinRun.slots.find(s => s.slotId === activeMatchedSlot)
+      model = activeMatch
+        ? resolveEntryModel(activeMatch)
+        : (getSlotChoice(effectiveConfig, activeMatchedSlot)?.model ?? '').trim()
+      getOrCreateDevinCursor(activeDevinRun.runId).assignedSlots.add(activeMatchedSlot)
+    } else if (activeDevinRun && (isActiveCoordinatorCmd || activeDevinRun.coordinatorStarting)) {
+      // M5: Strategy 2 coordinator session launch MUST NOT consume sub-reviewer slot cursors.
+      if (activeDevinRun.coordinatorUseClientDefault) {
+        model = ''
+      } else {
+        const coordFallbackSlot = activeDevinRun.coordinatorSlotId ?? 'devin'
+        model = (activeDevinRun.coordinatorModel ?? getSlotChoice(effectiveConfig, coordFallbackSlot)?.model ?? '').trim()
       }
     } else if (activeDevinRun && activeDevinRun.slots.length > 0) {
-      const distinctModels = new Set(activeDevinRun.slots.map(s => s.model))
-      if (distinctModels.size >= 2) {
+      const distinctTargets = new Set(
+        activeDevinRun.slots.map(s => {
+          const resolvedModel = resolveEntryModel(s)
+          return resolvedModel && resolvedModel !== 'default' ? resolvedModel : '__default__'
+        })
+      )
+      if (distinctTargets.size >= 2) {
         const cursor = getOrCreateDevinCursor(activeDevinRun.runId)
         let picked = activeDevinRun.slots.find(s => !cursor.assignedSlots.has(s.slotId))
         if (!picked) {
@@ -2568,10 +2693,12 @@ export default function activate(orca: OrcaWorkerApi): void {
           picked = activeDevinRun.slots[0]
         }
         cursor.assignedSlots.add(picked.slotId)
-        model = picked.model
+        model = resolveEntryModel(picked)
       } else {
-        model = activeDevinRun.slots[0].model
+        model = resolveEntryModel(activeDevinRun.slots[0])
       }
+    } else if (legacyMatchedSlot) {
+      model = (getSlotChoice(effectiveConfig, legacyMatchedSlot)?.model ?? '').trim()
     } else {
       model = effectiveConfig.agents.devin.model?.trim() ?? ''
     }

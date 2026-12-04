@@ -36,6 +36,7 @@ import type {
 import {
   buildCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
+  buildRunSummaryMarkdown,
   cleanupNativeClientSessionForItem,
   COORDINATOR_STATE_FILENAME,
   finalizeRunLifecycle,
@@ -50,7 +51,9 @@ import {
   revertFixerPatch,
   runMultiAgentReview,
   saveRun,
+  stopActiveReview,
   writeCoordinatorState,
+  writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
 } from './review-runner'
 import * as main from './worker'
@@ -1481,4 +1484,955 @@ test('v1.4.0 Wave 1 (Task B): multi-Devin serialized launch prevents DEVIN_MODEL
     'en'
   )
   assert.ok(minimalSpec.includes('antigravity__2'))
+}))
+
+// ── Test 6: Wave 3 regression (M1, M2, L4, L2) ──
+test('v1.4.0 Wave 3 regression (M1, M2, L4, L2): multi-frame+skippable zstd decode, single-effort Devin metadata preservation, orphan reviewers fallback, and SKILL.md flag contract', async () => isolated(async (dir) => {
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+
+  // M1: Multi-frame standard zstd stream with an interleaved RFC 8878 Skippable frame
+  const originalJson = JSON.stringify({
+    agent: 'cursor',
+    discovered: {
+      models: [
+        { id: 'composer-2.5', label: 'Composer 2.5', efforts: [{ value: 'high' }] },
+        { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', efforts: [{ value: 'medium' }, { value: 'high' }] }
+      ]
+    }
+  })
+  const splitAt = Math.floor(originalJson.length / 2)
+  const frame1 = zlib.zstdCompressSync(Buffer.from(originalJson.slice(0, splitAt), 'utf8'))
+  const frame2 = zlib.zstdCompressSync(Buffer.from(originalJson.slice(splitAt), 'utf8'))
+  const skipPayload = Buffer.from('meta01', 'utf8')
+  const skipHeader = Buffer.alloc(8)
+  skipHeader.writeUInt32LE(0x184d2a50, 0)
+  skipHeader.writeUInt32LE(skipPayload.length, 4)
+  const multiFrameStream = Buffer.concat([frame1, skipHeader, skipPayload, frame2])
+  assert.equal(
+    decodeOrcaCatalogRowValue('z1:' + multiFrameStream.toString('base64')),
+    originalJson,
+    'M1: multi-frame zstd stream with skippable frame must concatenate all standard frames cleanly'
+  )
+
+  // M1 fail-closed: trailing truncated frame after valid frame must return null
+  const truncatedStream = Buffer.concat([frame1, Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00])])
+  assert.equal(
+    decodeOrcaCatalogRowValue('z1:' + truncatedStream.toString('base64')),
+    null,
+    'M1: trailing truncated standard frame must fail closed'
+  )
+
+  // M1 fail-closed: cumulative multi-frame decompressed size > 64 MiB must return null
+  const halfBomb = zlib.zstdCompressSync(Buffer.alloc(35 * 1024 * 1024, 0x41))
+  const combinedBomb = Buffer.concat([halfBomb, halfBomb])
+  assert.equal(
+    decodeOrcaCatalogRowValue('z1:' + combinedBomb.toString('base64')),
+    null,
+    'M1: cumulative multi-frame output exceeding 64 MiB budget must fail closed'
+  )
+
+  // M2: Devin single-effort explicit metadata row must NOT be overwritten by a newer bare row
+  const cacheHome = path.join(dir, 'm2-cache-home')
+  const dbPath = path.join(cacheHome, 'orca', 'agent-model-catalog.db')
+  const devinSingleEffortRich = encodeZ1(JSON.stringify({
+    agent: 'devin',
+    discovered: {
+      models: [
+        {
+          id: 'gpt-review',
+          label: 'GPT Review',
+          efforts: [{ value: 'high', label: 'High' }]
+        }
+      ]
+    }
+  }))
+  const devinNewerBare = encodeZ1(JSON.stringify({
+    agent: 'devin',
+    discovered: {
+      models: [
+        {
+          id: 'gpt-review',
+          label: 'GPT Review'
+        }
+      ]
+    }
+  }))
+  createOrcaCatalogDb(dbPath, [devinSingleEffortRich, devinNewerBare])
+  const catPreserved = discoverCatalog(false, cacheHome, 2000)
+  assert.equal(catPreserved.devinSource, 'orca-cache')
+  const preservedGroup = catPreserved.devinVendors.flatMap((v) => v.models).find((m) => m.family === 'GPT Review')
+  assert.ok(preservedGroup, 'M2: GPT Review group must be present')
+  assert.deepEqual(
+    preservedGroup!.efforts.map((e) => ({ id: e.id, label: e.label })),
+    [{ id: 'gpt-review-high', label: 'High' }],
+    'M2: newer bare Devin row must not overwrite earlier single-effort explicit metadata row'
+  )
+
+  // M2 positive update: a newer row WITH explicit metadata still supersedes the earlier rich row
+  const devinNewerRich = encodeZ1(JSON.stringify({
+    agent: 'devin',
+    discovered: {
+      models: [
+        {
+          id: 'gpt-review',
+          label: 'GPT Review',
+          efforts: [{ value: 'medium', label: 'Medium' }, { value: 'max', label: 'Max' }]
+        }
+      ]
+    }
+  }))
+  createOrcaCatalogDb(dbPath + '.v2', [devinSingleEffortRich, devinNewerBare, devinNewerRich])
+  fs.renameSync(dbPath + '.v2', dbPath)
+  const catUpdated = discoverCatalog(false, cacheHome, 2000)
+  const updatedGroup = catUpdated.devinVendors.flatMap((v) => v.models).find((m) => m.family === 'GPT Review')
+  assert.deepEqual(
+    updatedGroup?.efforts.map((e) => e.id),
+    ['gpt-review-medium', 'gpt-review-max'],
+    'M2: newer metadata-bearing Devin row must supersede older rich row'
+  )
+
+  // L4: non-empty reviewers containing only orphaned extra slots must fall back to [defaultAgent], while explicit [] stays []
+  const orphanedNorm = normalizeConfig({
+    defaultAgent: 'codex',
+    reviewers: ['antigravity__2'],
+    extraSlots: {}
+  })
+  assert.deepEqual(
+    orphanedNorm.reviewers,
+    ['codex'],
+    'L4: non-empty reviewers array reduced to empty by orphan cleanup must fall back to [defaultAgent]'
+  )
+  const explicitEmptyNorm = normalizeConfig({
+    defaultAgent: 'codex',
+    reviewers: []
+  })
+  assert.deepEqual(explicitEmptyNorm.reviewers, [], 'L4: explicit empty reviewers array must remain []')
+
+  // L2: SKILL.md dispatch rule must reflect real per-tool --model / --effort capabilities
+  const skillMd = fs.readFileSync(path.join(process.cwd(), 'skills/cr/SKILL.md'), 'utf8')
+  assert.ok(
+    skillMd.includes('codex') &&
+      skillMd.includes('cursor') &&
+      skillMd.includes('opencode') &&
+      /omit `--effort`/i.test(skillMd) &&
+      skillMd.includes('mimo-code') &&
+      /omit both `--model` and `--effort`/i.test(skillMd),
+    'L2: skills/cr/SKILL.md must distinguish tools supporting --model/--effort, --model-only (cursor/opencode), mimo-code client default, and Devin hook binding'
+  )
+}))
+
+// ── Test 7: Wave 3 regression (M3, M4) ──
+test('v1.4.0 Wave 3 regression (M3, M4): sibling worktree preserves inherited extra-slot layout across focus/policy/launch, and workspace-local layout edits never mutate global default', async () => isolated(async (dir) => {
+  const repoA = path.join(dir, 'repo-layout-a')
+  const wtB1 = path.join(dir, 'repo-layout-b1')
+  const wtB2 = path.join(dir, 'repo-layout-b2')
+  const wtB3 = path.join(dir, 'repo-layout-b3')
+  const repoC = path.join(dir, 'repo-unrelated-c')
+  initGitRepo(repoA)
+  execFileSync('git', ['-C', repoA, 'worktree', 'add', '-b', 'feat-b1', wtB1], { stdio: 'ignore' })
+  execFileSync('git', ['-C', repoA, 'worktree', 'add', '-b', 'feat-b2', wtB2], { stdio: 'ignore' })
+  execFileSync('git', ['-C', repoA, 'worktree', 'add', '-b', 'feat-b3', wtB3], { stdio: 'ignore' })
+  initGitRepo(repoC)
+
+  // Make an uncommitted change in B3 so cr.runReview resolves a clean git diff scope
+  fs.writeFileSync(path.join(wtB3, 'src/app.ts'), 'export const v = 2\n', 'utf8')
+
+  // Lightweight mock Orca CLI for cr.runReview in B3
+  const mockOrcaBin = path.join(dir, 'mock-orca-m3.py')
+  fs.writeFileSync(
+    mockOrcaBin,
+    `#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+sub = ' '.join(args[:2])
+if sub == 'terminal list':
+    print(json.dumps({"ok": True, "result": {"terminals": [], "visualLayouts": []}}))
+elif sub == 'agent list':
+    print(json.dumps({"ok": True, "result": {"agents": []}}))
+elif sub == 'worktree show':
+    print(json.dumps({"ok": True, "result": {"worktree": {"id": "wt:layout-b3", "hostId": "local", "path": ${JSON.stringify(wtB3)}}}}))
+elif sub == 'worktree ps':
+    print(json.dumps({"ok": True, "result": {"truncated": False, "worktrees": [{"worktreeId": "wt:layout-b3", "hostId": "local", "workspaceKind": "git", "path": ${JSON.stringify(wtB3)}, "agents": []}]}}))
+elif sub == 'agent launch' or sub == 'agent start':
+    print(json.dumps({"ok": True, "result": {"outcome": {"kind": "structured", "handle": "orca_session_id:coord-m3"}, "prompt": {"outcome": "journaled"}, "operationId": "op-m3"}}))
+else:
+    print(json.dumps({"ok": True}))
+`,
+    { mode: 0o700 }
+  )
+  process.env.CR_MODEL_SWITCHER_ORCA_BIN = mockOrcaBin
+
+  const rows = [
+    { id: 'wt:layout-a', name: 'repo-layout-a', kind: 'worktree' as const, path: repoA, branch: 'main', hostId: 'local', project: 'layout' },
+    { id: 'wt:layout-b1', name: 'repo-layout-b1', kind: 'worktree' as const, path: wtB1, branch: 'feat-b1', hostId: 'local', project: 'layout' },
+    { id: 'wt:layout-b2', name: 'repo-layout-b2', kind: 'worktree' as const, path: wtB2, branch: 'feat-b2', hostId: 'local', project: 'layout' },
+    { id: 'wt:layout-b3', name: 'repo-layout-b3', kind: 'worktree' as const, path: wtB3, branch: 'feat-b3', hostId: 'local', project: 'layout' },
+    { id: 'wt:unrelated-c', name: 'repo-unrelated-c', kind: 'worktree' as const, path: repoC, branch: 'main', hostId: 'local', project: 'unrelated' }
+  ]
+  let activeRow = rows[0]
+
+  const host = mockHost()
+  host.respond('workspace.readContext', () => ({
+    workspaceId: activeRow.id,
+    displayName: activeRow.name,
+    branch: activeRow.branch,
+    terminals: []
+  }))
+  host.respond('workspace.list', () => ({ workspaces: rows, truncated: false }))
+  host.respond('statusBar.update', () => ({ ok: true }))
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // 1. In worktree A: add antigravity__2, move it BEFORE primary antigravity, select both with fixWithReviewer=true
+    const initA = await worker.request('cr.getState')
+    const keyA = initA.workspaceProfile!.workspaceKey!
+    const addedA = await worker.request('cr.addExtraSlot', {
+      baseAgent: 'antigravity',
+      expectedRevision: initA.revision,
+      expectedWorkspaceKey: keyA
+    })
+    assert.equal(addedA.slotId, 'antigravity__2')
+    const movedBeforeA = await worker.request('cr.setAgentLayout', {
+      agent: 'antigravity__2',
+      group: 'primary',
+      before: 'antigravity',
+      expectedRevision: addedA.snapshot.revision,
+      expectedWorkspaceKey: keyA
+    })
+    const agIdxA = movedBeforeA.config.agentOrder.indexOf('antigravity')
+    const ag2IdxA = movedBeforeA.config.agentOrder.indexOf('antigravity__2')
+    assert.ok(ag2IdxA >= 0 && ag2IdxA < agIdxA, 'A: antigravity__2 must be placed before antigravity')
+
+    const revA = await worker.request('cr.setReviewers', {
+      reviewers: ['antigravity__2', 'antigravity'],
+      expectedRevision: movedBeforeA.revision,
+      expectedWorkspaceKey: keyA
+    })
+    assert.deepEqual(revA.config.reviewers, ['antigravity__2', 'antigravity'])
+    assert.equal(revA.config.defaultAgent, 'antigravity__2')
+
+    const polA = await worker.request('cr.setReviewPolicy', {
+      autoFixAndReReview: true,
+      fixWithReviewer: true,
+      expectedRevision: revA.revision,
+      expectedWorkspaceKey: keyA
+    })
+    assert.equal(polA.config.reviewPolicy.fixWithReviewer, true)
+
+    // 2. M3 path 1 — Sibling B1 persists workspace focus for the first time -> must preserve inherited layout & order
+    activeRow = rows[1]
+    const initB1 = await worker.request('cr.getState')
+    assert.equal(initB1.workspaceProfile?.source, 'repo-inherited')
+    assert.deepEqual(initB1.config.reviewers, ['antigravity__2', 'antigravity'])
+    const keyB1 = initB1.workspaceProfile!.workspaceKey!
+    const afterFocusB1 = await worker.request('cr.setWorkspaceFocus', {
+      focus: 'Focus on auth edge cases',
+      expectedRevision: initB1.revision,
+      expectedWorkspaceKey: keyB1
+    })
+    assert.equal(afterFocusB1.workspaceProfile?.source, 'workspace')
+    assert.deepEqual(
+      afterFocusB1.config.reviewers,
+      ['antigravity__2', 'antigravity'],
+      'M3: setting workspace focus on sibling worktree must preserve inherited extra-slot reviewer order'
+    )
+    assert.ok(
+      afterFocusB1.config.agentOrder.indexOf('antigravity__2') < afterFocusB1.config.agentOrder.indexOf('antigravity'),
+      'M3: setting workspace focus on sibling worktree must preserve inherited agentOrder'
+    )
+
+    // 3. M3 path 2 — Sibling B2 persists an independent edit (reviewPolicy) -> must preserve inherited layout & order
+    activeRow = rows[2]
+    const initB2 = await worker.request('cr.getState')
+    assert.equal(initB2.workspaceProfile?.source, 'repo-inherited')
+    const keyB2 = initB2.workspaceProfile!.workspaceKey!
+    const afterEditB2 = await worker.request('cr.setReviewPolicy', {
+      maxRounds: 5,
+      expectedRevision: initB2.revision,
+      expectedWorkspaceKey: keyB2
+    })
+    assert.equal(afterEditB2.workspaceProfile?.source, 'workspace')
+    assert.deepEqual(
+      afterEditB2.config.reviewers,
+      ['antigravity__2', 'antigravity'],
+      'M3: independent config edit on sibling worktree must preserve inherited extra-slot order'
+    )
+    assert.equal(afterEditB2.config.defaultAgent, 'antigravity__2')
+
+    // 4. M3 path 3 — Sibling B3 runs first review directly -> must preserve antigravity__2 as lead reviewer & fixer
+    activeRow = rows[3]
+    const initB3 = await worker.request('cr.getState')
+    assert.equal(initB3.workspaceProfile?.source, 'repo-inherited')
+    const keyB3 = initB3.workspaceProfile!.workspaceKey!
+    const runB3 = await worker.request('cr.runReview', {
+      clientRequestId: `m3-launch-${randomUUID()}`,
+      expectedRevision: initB3.revision
+    })
+    assert.deepEqual(
+      runB3.expected,
+      ['antigravity__2', 'antigravity'],
+      'M3: first review launch on sibling worktree must keep antigravity__2 ahead of primary slot'
+    )
+    const stateB3After = await worker.request('cr.getState')
+    assert.deepEqual(stateB3After.config.reviewers, ['antigravity__2', 'antigravity'])
+    for (let i = 0; i < 40; i++) {
+      const live = getRunStatus(runB3.clientRequestId)
+      if (live?.dispatchSettled) {
+        assert.equal(live.fixPlan?.slotId, 'antigravity__2', 'M3: frozen reviewer-fix plan must keep antigravity__2')
+        break
+      }
+      await sleep(20)
+    }
+
+    // 5. M4 — Promote A as Global Default, verify unrelated C inherits antigravity__2 in primaryAgents,
+    //    then move antigravity__2 to secondary in A and verify global default & C stay completely untouched!
+    activeRow = rows[0]
+    const stateAForGlobal = await worker.request('cr.getState')
+    await worker.request('cr.saveWorkspaceAsGlobalDefault', {
+      expectedRevision: stateAForGlobal.revision,
+      expectedWorkspaceKey: keyA
+    })
+
+    activeRow = rows[4]
+    const stateCBefore = await worker.request('cr.getState')
+    assert.equal(stateCBefore.workspaceProfile?.source, 'global')
+    assert.equal(stateCBefore.config.primaryAgents.includes('antigravity__2'), true)
+    assert.ok(
+      stateCBefore.config.agentOrder.indexOf('antigravity__2') < stateCBefore.config.agentOrder.indexOf('antigravity'),
+      'M4 baseline: unrelated workspace C inherits promoted global default layout'
+    )
+
+    activeRow = rows[0]
+    const stateABeforeLocalDrag = await worker.request('cr.getState')
+    const afterDragA = await worker.request('cr.setAgentLayout', {
+      agent: 'antigravity__2',
+      group: 'secondary',
+      before: null,
+      expectedRevision: stateABeforeLocalDrag.revision,
+      expectedWorkspaceKey: keyA
+    })
+    assert.equal(afterDragA.config.primaryAgents.includes('antigravity__2'), false, 'A locally moved antigravity__2 to secondary')
+
+    // Also drag primary slot 'antigravity' within A while A has an explicit workspace layout
+    const afterDragPrimaryA = await worker.request('cr.setAgentLayout', {
+      agent: 'antigravity',
+      group: 'secondary',
+      before: null,
+      expectedRevision: afterDragA.revision,
+      expectedWorkspaceKey: keyA
+    })
+    assert.equal(afterDragPrimaryA.config.primaryAgents.includes('antigravity'), false)
+
+    // Unrelated workspace C and top-level global config MUST remain untouched!
+    const globalFile = readConfigFile().config
+    assert.equal(
+      globalFile.primaryAgents.includes('antigravity__2'),
+      true,
+      'M4: workspace-local drag must not overwrite top-level global primaryAgents'
+    )
+    assert.equal(
+      globalFile.primaryAgents.includes('antigravity'),
+      true,
+      'M4: dragging primary card in workspace with explicit layout must not mutate global primaryAgents'
+    )
+    assert.ok(
+      globalFile.agentOrder.indexOf('antigravity__2') < globalFile.agentOrder.indexOf('antigravity'),
+      'M4: workspace-local drag must not mutate top-level global agentOrder'
+    )
+
+    activeRow = rows[4]
+    const stateCAfter = await worker.request('cr.getState')
+    assert.equal(stateCAfter.workspaceProfile?.source, 'global')
+    assert.equal(stateCAfter.config.primaryAgents.includes('antigravity__2'), true, 'M4: unrelated workspace C remains unaffected')
+    assert.ok(
+      stateCAfter.config.agentOrder.indexOf('antigravity__2') < stateCAfter.config.agentOrder.indexOf('antigravity'),
+      'M4: unrelated workspace C keeps promoted extra-slot order'
+    )
+  } finally {
+    await worker.deactivate()
+  }
+}))
+
+// ── Test 8: Wave 3 regression (M5, M6, M7) ──
+test('v1.4.0 Wave 3 regression (M5, M6, M7): Devin coordinator hook preserves cursor, strict path scoping blocks false positives, follow-up & fix phases preserve slot models, and default slot omits DEVIN_MODEL', async () => isolated(async (dir) => {
+  const proj1 = path.join(dir, 'devin-m5-m7-repo')
+  const proj2 = path.join(dir, 'devin-m6-repo')
+  initGitRepo(proj1)
+  initGitRepo(proj2)
+  fs.writeFileSync(path.join(proj1, 'src/app.ts'), 'export const v = 10\n', 'utf8')
+  fs.writeFileSync(path.join(proj2, 'src/app.ts'), 'export const v = 20\n', 'utf8')
+
+  const ws1 = mkWorkspace(proj1, 'ws-devin-m5-m7')
+  const ws2 = mkWorkspace(proj2, 'ws-devin-m6')
+  const catalog = discoverCatalog(true)
+
+  const cfg = createDefaultConfig()
+  cfg.devinLaunchHook = false // Deliberately off to verify review-scoped Hook behavior and zero false positives
+  cfg.agents.devin = {
+    vendor: 'Claude',
+    family: 'Claude Opus 5.5',
+    model: 'claude-opus-5-5-xhigh',
+    fast: false
+  }
+  cfg.extraSlots = {
+    devin__2: {
+      id: 'devin__2',
+      baseAgent: 'devin',
+      choice: {
+        vendor: 'OpenAI',
+        family: 'GPT-6.2 Astra',
+        model: 'gpt-6.2-astra-high',
+        fast: false
+      }
+    }
+  }
+  cfg.reviewers = ['devin', 'devin__2']
+  cfg.defaultAgent = 'devin'
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
+  writeConfig(cfg, 'missing', process.env.CR_MODEL_SWITCHER_CONFIG_PATH!)
+
+  let activeWs = ws1
+  const host = mockHost()
+  host.respond('workspace.readContext', () => ({
+    workspaceId: activeWs.workspaceId,
+    displayName: activeWs.displayName,
+    branch: activeWs.branch,
+    terminals: []
+  }))
+  host.respond('workspace.list', () => ({
+    workspaces: [
+      { id: ws1.workspaceId, name: ws1.displayName, kind: 'worktree', path: proj1, branch: 'main', hostId: 'local', project: ws1.project },
+      { id: ws2.workspaceId, name: ws2.displayName, kind: 'worktree', path: proj2, branch: 'main', hostId: 'local', project: ws2.project }
+    ],
+    truncated: false
+  }))
+  host.respond('statusBar.update', () => ({ ok: true }))
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // 1. M5 Path A: Strategy 2 launches Devin coordinator while !dispatchSettled -> must receive coordinator model WITHOUT advancing reviewer slot cursor
+    let coordHookModel: string | undefined
+    let coordHookExplicitSpecModel: string | undefined
+    const execWithCoordHook = async (_bin: string, args: string[]) => {
+      const sub = args.slice(0, 2).join(' ')
+      if (sub === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      if (sub === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      if (sub === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws1.workspaceId, path: proj1, hostId: 'local', agents: [] }] } }), stderr: '' }
+      if (sub === 'agent launch' || sub === 'agent start') {
+        // Real Strategy 2 window: coordinator session is starting before dispatchSettled becomes true
+        const hookGeneric = await worker.hooks.fire('agent.launch.before', {
+          agent: 'devin',
+          workspaceId: ws1.workspaceId,
+          workspaceKind: 'worktree',
+          command: 'devin --interactive',
+          env: {}
+        })
+        coordHookModel = extractHookEnv(hookGeneric)?.DEVIN_MODEL
+
+        const activeNow = getActiveDevinLaunchSlots(ws1.workspaceId)
+        assert.equal(activeNow?.coordinatorStarting, true, 'M5: coordinatorStarting must be true while Strategy 2 launches coordinator')
+        const hookCoordSpec = await worker.hooks.fire('agent.launch.before', {
+          agent: 'devin',
+          workspaceId: ws1.workspaceId,
+          workspaceKind: 'worktree',
+          command: `devin "[CR] read ${path.join(activeNow!.reportDir, 'coordinator-spec.md')}"`,
+          env: {}
+        })
+        coordHookExplicitSpecModel = extractHookEnv(hookCoordSpec)?.DEVIN_MODEL
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              outcome: { kind: 'structured', handle: 'orca_session_id:coord-m5-devin' },
+              prompt: { outcome: 'journaled' },
+              operationId: 'op-m5-coord'
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+
+    let settledM5: CrReviewLaunchResult | undefined
+    const runM5 = runMultiAgentReview({
+      config: cfg,
+      workspace: ws1,
+      catalog,
+      clientRequestId: `m5-req-${randomUUID()}`,
+      uiLocale: 'en',
+      execute: execWithCoordHook,
+      onSettled: (r) => { settledM5 = r }
+    })
+    for (let i = 0; i < 60 && !settledM5; i++) await sleep(15)
+    assert.ok(settledM5, 'M5 multi-Devin run must settle')
+    assert.equal(coordHookModel, 'claude-opus-5-5-xhigh', 'M5: Strategy 2 coordinator launch receives primary slot model')
+    assert.equal(coordHookExplicitSpecModel, 'claude-opus-5-5-xhigh', 'M5: explicit coordinator-spec.md command receives coordinator model')
+
+    // Now the coordinator dispatches the 2 reviewer workers sequentially -> cursor MUST start at slot 0 (Opus), then slot 1 (Astra)
+    const revHook1 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws1.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    const revHook2 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws1.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    assert.equal(extractHookEnv(revHook1)?.DEVIN_MODEL, 'claude-opus-5-5-xhigh', 'M5: 1st reviewer after coordinator still gets slot 1 (Opus)')
+    assert.equal(extractHookEnv(revHook2)?.DEVIN_MODEL, 'gpt-6.2-astra-high', 'M5: 2nd reviewer after coordinator gets slot 2 (Astra)')
+
+    // 2. M7: Both Round 1 review reports land, then fixHandoff enters fixing phase for devin__2 -> Hook injects devin__2 model (Astra)
+    const reportDir = runM5.reportDir
+    fs.writeFileSync(
+      path.join(reportDir, 'devin-review.md'),
+      '# Review\n\nVerdict: BLOCKED\n\n### [High] H1: Bug in src/app.ts:1\n',
+      'utf8'
+    )
+    fs.writeFileSync(
+      path.join(reportDir, 'devin__2-review.md'),
+      '# Review\n\nVerdict: BLOCKED\n\n### [Medium] M1: Edge case in src/app.ts:1\n',
+      'utf8'
+    )
+    const fixingRun = structuredClone(settledM5!)
+    for (const item of fixingRun.launched) {
+      item.stage = 'reportReady'
+      item.findings = { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 }
+    }
+    fixingRun.fixHandoff = {
+      mode: 'multiAgentCrossReview',
+      fixer: 'devin',
+      fixerSlotId: 'devin__2',
+      reReviewers: ['devin'],
+      phase: 'fixing',
+      startedAt: Date.now(),
+      reportPath: path.join(reportDir, 'fix-summary-devin__2.md'),
+      queue: [
+        {
+          agent: 'devin',
+          slotId: 'devin__2',
+          phase: 'fixing',
+          startedAt: Date.now(),
+          reportPath: path.join(reportDir, 'fix-summary-devin__2.md')
+        }
+      ]
+    }
+    saveRun(fixingRun)
+
+    const fixActive = getActiveDevinLaunchSlots(ws1.workspaceId)
+    assert.equal(fixActive?.phase, 'fix')
+    assert.deepEqual(fixActive?.slots, [{ slotId: 'devin__2', model: 'gpt-6.2-astra-high' }])
+    const fixHook = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws1.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(fixHook)?.DEVIN_MODEL,
+      'gpt-6.2-astra-high',
+      'M7: Devin fix phase for devin__2 must inject devin__2 frozen model instead of primary devin'
+    )
+
+    // 3. M5 Path B: Fix completes and coordinator creates Round 2 follow-up directory with spec-devin.md & spec-devin__2.md
+    fs.writeFileSync(path.join(reportDir, 'fix-summary-devin__2.md'), '# Fixed\n', 'utf8')
+    const fixedRun = structuredClone(fixingRun)
+    fixedRun.fixHandoff!.phase = 'reReviewTriggered'
+    fixedRun.fixHandoff!.queue![0].phase = 'fixed'
+    saveRun(fixedRun)
+
+    const bucketDir = path.dirname(reportDir)
+    const followUpSubId = new Date(Date.now() + 2000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z') + '-r2'
+    const followUpDir = path.join(bucketDir, followUpSubId)
+    fs.mkdirSync(followUpDir, { recursive: true })
+    fs.writeFileSync(path.join(followUpDir, 'spec-devin.md'), '# Round 2 spec devin\n', 'utf8')
+    fs.writeFileSync(path.join(followUpDir, 'spec-devin__2.md'), '# Round 2 spec devin__2\n', 'utf8')
+
+    const followUpActive = getActiveDevinLaunchSlots(ws1.workspaceId)
+    assert.equal(followUpActive?.phase, 'followUp', 'M5: Round 2 follow-up directory must be detected')
+    assert.deepEqual(followUpActive?.slots, [
+      { slotId: 'devin', model: 'claude-opus-5-5-xhigh' },
+      { slotId: 'devin__2', model: 'gpt-6.2-astra-high' }
+    ])
+    const r2Hook1 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws1.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    const r2Hook2 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws1.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    assert.equal(extractHookEnv(r2Hook1)?.DEVIN_MODEL, 'claude-opus-5-5-xhigh', 'M5: Round 2 slot 1 keeps Opus')
+    assert.equal(extractHookEnv(r2Hook2)?.DEVIN_MODEL, 'gpt-6.2-astra-high', 'M5: Round 2 slot 2 keeps Astra')
+
+    // 4. M5 Path C: Strict path scoping blocks non-CR docs mention & stopped run directories when devinLaunchHook is off
+    fs.writeFileSync(path.join(reportDir, '.stop-requested'), JSON.stringify({ requestedAt: Date.now() }), 'utf8')
+    fs.writeFileSync(path.join(followUpDir, '.stop-requested'), JSON.stringify({ requestedAt: Date.now() }), 'utf8')
+    const stoppedRun = structuredClone(fixedRun)
+    stoppedRun.stopRequestedAt = Date.now()
+    saveRun(stoppedRun)
+
+    const hookDocsMention = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws1.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin "explain docs/spec-devin.md and docs/spec-devin__2.md"',
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookDocsMention)?.DEVIN_MODEL,
+      undefined,
+      'M5: ordinary command mentioning docs/spec-devin.md must not trigger DEVIN_MODEL injection'
+    )
+    const hookStoppedDir = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws1.workspaceId,
+      workspaceKind: 'worktree',
+      command: `devin "[CR] read ${path.join(reportDir, 'spec-devin__2.md')}"`,
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(hookStoppedDir)?.DEVIN_MODEL,
+      undefined,
+      'M5: command pointing into a stopped review run directory must not trigger DEVIN_MODEL injection'
+    )
+
+    // 5. M6: Primary devin configured as 'default' + devin__2 configured with fixed model -> slot 1 omits DEVIN_MODEL, slot 2 injects fixed model
+    activeWs = ws2
+    const cfgM6 = createDefaultConfig()
+    cfgM6.devinLaunchHook = false
+    cfgM6.agents.devin = { vendor: 'Default', family: 'Default', model: 'default', fast: false }
+    cfgM6.extraSlots = {
+      devin__2: {
+        id: 'devin__2',
+        baseAgent: 'devin',
+        choice: { vendor: 'OpenAI', family: 'GPT-6.2 Astra', model: 'gpt-6.2-astra-high', fast: false }
+      }
+    }
+    cfgM6.reviewers = ['devin', 'devin__2']
+    cfgM6.defaultAgent = 'devin'
+    writeConfig(cfgM6, readConfigFile().etag, process.env.CR_MODEL_SWITCHER_CONFIG_PATH!)
+
+    let settledM6: CrReviewLaunchResult | undefined
+    const execSimple = async (_bin: string, args: string[]) => {
+      const sub = args.slice(0, 2).join(' ')
+      if (sub === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      if (sub === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      if (sub === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws2.workspaceId, path: proj2, hostId: 'local', agents: [] }] } }), stderr: '' }
+      if (sub === 'agent launch' || sub === 'agent start') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: { outcome: { kind: 'structured', handle: 'orca_session_id:coord-m6' }, prompt: { outcome: 'journaled' }, operationId: 'op-m6' }
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+    }
+    runMultiAgentReview({
+      config: cfgM6,
+      workspace: ws2,
+      catalog,
+      clientRequestId: `m6-req-${randomUUID()}`,
+      uiLocale: 'en',
+      execute: execSimple,
+      onSettled: (r) => { settledM6 = r }
+    })
+    for (let i = 0; i < 60 && !settledM6; i++) await sleep(15)
+    assert.ok(settledM6, 'M6 run must settle')
+
+    const m6Slots = getActiveDevinLaunchSlots(ws2.workspaceId)
+    assert.deepEqual(m6Slots?.slots, [
+      { slotId: 'devin', useClientDefault: true },
+      { slotId: 'devin__2', model: 'gpt-6.2-astra-high' }
+    ])
+    const m6Hook1 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws2.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    const m6Hook2 = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: ws2.workspaceId,
+      workspaceKind: 'worktree',
+      command: 'devin --interactive',
+      env: {}
+    })
+    assert.equal(
+      extractHookEnv(m6Hook1)?.DEVIN_MODEL,
+      undefined,
+      'M6: primary Devin slot configured as default must NOT receive devin__2 model'
+    )
+    assert.equal(
+      extractHookEnv(m6Hook2)?.DEVIN_MODEL,
+      'gpt-6.2-astra-high',
+      'M6: second Devin slot must still receive its own configured model'
+    )
+  } finally {
+    await worker.deactivate()
+  }
+}))
+
+// ── Test 9: Wave 3 regression (M8, M9, I1) ──
+test('v1.4.0 Wave 3 regression (M8, M9, I1): stopActiveReview never cross-binds ambiguous same-tool workers, MiMo Code omits unverified model labels, and HISTORY.md uses slot display labels', async () => isolated(async (dir) => {
+  const proj = path.join(dir, 'm8-m9-i1-repo')
+  initGitRepo(proj)
+  fs.writeFileSync(path.join(proj, 'src/app.ts'), 'export const v = 99\n', 'utf8')
+
+  const ws = mkWorkspace(proj, 'ws-m8-m9-i1')
+  const catalog = discoverCatalog(true)
+  catalog.agents['mimo-code'] = [
+    { id: 'xiaomi/mimo-v2.6-pro', label: 'MiMo v2.6 Pro', efforts: [] },
+    { id: 'xiaomi/mimo-v2.6-flash', label: 'MiMo v2.6 Flash', efforts: [] }
+  ]
+  catalog.agents.antigravity = [
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['high'] },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['high'] }
+  ]
+
+  // 1. M9: Dual MiMo Code slots must NOT attribute unverified requested models (Pro/Flash) in labels/summary/tabs
+  const cfgMimo = createDefaultConfig()
+  cfgMimo.agents['mimo-code'] = { model: 'xiaomi/mimo-v2.6-pro' }
+  cfgMimo.extraSlots = {
+    'mimo-code__2': {
+      id: 'mimo-code__2',
+      baseAgent: 'mimo-code',
+      choice: { model: 'xiaomi/mimo-v2.6-flash' }
+    }
+  }
+  cfgMimo.reviewers = ['mimo-code', 'mimo-code__2']
+  cfgMimo.defaultAgent = 'mimo-code'
+
+  const fastExec = async (_bin: string, args: string[]) => {
+    const sub = args.slice(0, 2).join(' ')
+    if (sub === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (sub === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+    if (sub === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [] }] } }), stderr: '' }
+    if (sub === 'agent launch' || sub === 'agent start') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { outcome: { kind: 'structured', handle: 'orca_session_id:coord-mimo' }, prompt: { outcome: 'journaled' }, operationId: 'op-mimo' }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  let settledMimo: CrReviewLaunchResult | undefined
+  const mimoRun = runMultiAgentReview({
+    config: cfgMimo,
+    workspace: ws,
+    catalog,
+    clientRequestId: `m9-req-${randomUUID()}`,
+    uiLocale: 'en',
+    execute: fastExec,
+    onSettled: (r) => { settledMimo = r }
+  })
+  for (let i = 0; i < 60 && !settledMimo; i++) await sleep(15)
+  assert.ok(settledMimo)
+  assert.equal(settledMimo!.launched[0].displayLabel, 'MiMo Code', 'M9: primary MiMo Code must not attribute unverified Pro model')
+  assert.equal(settledMimo!.launched[1].displayLabel, 'MiMo Code #2', 'M9: extra MiMo Code must use #2 instead of unverified Flash model')
+
+  fs.writeFileSync(path.join(mimoRun.reportDir, 'mimo-code-review.md'), '# MiMo 1\n\nVerdict: PASS\n', 'utf8')
+  fs.writeFileSync(path.join(mimoRun.reportDir, 'mimo-code__2-review.md'), '# MiMo 2\n\nVerdict: PASS\n', 'utf8')
+  const mimoSummary = buildRunSummaryMarkdown(settledMimo!, 'en')
+  assert.equal(/MiMo v2\.6 Pro|MiMo v2\.6 Flash/.test(mimoSummary), false, 'M9: summary must not attribute unverified MiMo models')
+  assert.ok(mimoSummary.includes('MiMo Code') && mimoSummary.includes('MiMo Code #2'))
+  writeRunSummaryArtifacts(settledMimo!, 'en')
+  const mimoDoc = readRunReportDocument(settledMimo!, { kind: 'summary' })
+  assert.equal(mimoDoc.ok, true)
+  const mimoTabLabels = (mimoDoc.docs ?? []).filter((d) => d.kind === 'agent').map((d) => d.displayLabel)
+  assert.deepEqual(mimoTabLabels, ['MiMo Code', 'MiMo Code #2'], 'M9: report reader tabs must not attribute unverified MiMo models')
+
+  // 2. M8 (Part A — ambiguous same-tool workers) & I1 (HISTORY.md slot display label)
+  const reportDirA = path.join(process.env.CR_MODEL_SWITCHER_REPORTS_DIR!, 'm8-ambig', '20261205T050000Z-ambig')
+  fs.mkdirSync(reportDirA, { recursive: true })
+  const runAmbig: CrReviewLaunchResult = {
+    runId: '20261205T050000Z-ambig',
+    revision: 1,
+    clientRequestId: `m8-ambig-${randomUUID()}`,
+    round: 1,
+    maxRounds: 3,
+    startedAt: Date.now() - 2000,
+    project: ws.project,
+    workspacePath: proj,
+    workspaceId: ws.workspaceId,
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    dispatchMode: 'orchestrated',
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    reportDir: reportDirA,
+    summaryDocPath: path.join(reportDirA, 'review-summary.md'),
+    focus: '',
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['antigravity', 'antigravity__2'],
+    actual: ['antigravity', 'antigravity__2'],
+    failed: [],
+    reportsComplete: false,
+    coordinator: {
+      strategy: 'launched-session',
+      reusedExisting: false,
+      agent: 'codex',
+      handle: 'orca_session_id:coord-m8-ambig',
+      orchestrationRunId: 'orch-run-m8-ambig',
+      specPath: path.join(reportDirA, 'coordinator-spec.md'),
+      deliveredAt: Date.now() - 1800
+    },
+    launched: [
+      {
+        agent: 'antigravity',
+        slotId: 'antigravity',
+        displayLabel: 'Antigravity · Claude Opus 5.5',
+        status: 'accepted',
+        stage: 'promptDelivered',
+        requested: { model: 'claude-opus-5-5', effort: 'high' },
+        effective: { model: 'claude-opus-5-5', effort: 'high' },
+        reportPath: path.join(reportDirA, 'antigravity-review.md')
+      },
+      {
+        agent: 'antigravity',
+        slotId: 'antigravity__2',
+        displayLabel: 'Antigravity · Gemini 4 Carbon',
+        status: 'accepted',
+        stage: 'promptDelivered',
+        requested: { model: 'gemini-4-carbon', effort: 'high' },
+        effective: { model: 'gemini-4-carbon', effort: 'high' },
+        reportPath: path.join(reportDirA, 'antigravity__2-review.md')
+      }
+    ]
+  }
+  saveRun(runAmbig)
+
+  const stopCallsA: string[][] = []
+  const execStopAmbig = async (_bin: string, args: string[]) => {
+    stopCallsA.push(args)
+    if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+      // Deliberately reversed order with NO slotId/specFile/taskTitle distinguishing fields
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            workers: [
+              { dispatchId: 'disp-extra-first', taskId: 'task-extra-first', agent: 'antigravity', workerSessionId: 'orca_session_id:w-extra', state: 'running' },
+              { dispatchId: 'disp-primary-second', taskId: 'task-primary-second', agent: 'antigravity', workerSessionId: 'orca_session_id:w-primary', state: 'running' }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  await stopActiveReview({ run: runAmbig, uiLocale: 'en', execute: execStopAmbig })
+  const stoppedDispatchesA = stopCallsA
+    .filter((a) => a[0] === 'orchestration' && a[1] === 'worker-stop')
+    .map((a) => a[a.indexOf('--dispatch') + 1])
+  assert.ok(stoppedDispatchesA.includes('disp-extra-first') && stoppedDispatchesA.includes('disp-primary-second'), 'M8: both ambiguous workers must still be stopped')
+  const releasedDispatchesA = stopCallsA
+    .filter((a) => a[0] === 'orchestration' && a[1] === 'worker-release')
+    .map((a) => a[a.indexOf('--dispatch') + 1])
+  assert.ok(releasedDispatchesA.includes('disp-extra-first') && releasedDispatchesA.includes('disp-primary-second'), 'M8: both ambiguous workers must still be released')
+  const persistedAmbig = JSON.parse(fs.readFileSync(path.join(reportDirA, 'run-meta.json'), 'utf8')) as CrReviewLaunchResult
+  assert.equal(persistedAmbig.launched[0].dispatchId, undefined, 'M8: ambiguous worker-list must NOT guess-bind dispatchId onto slot 1')
+  assert.equal(persistedAmbig.launched[1].dispatchId, undefined, 'M8: ambiguous worker-list must NOT guess-bind dispatchId onto slot 2')
+
+  // M8 (Part B — distinguishable specFile/taskTitle binds accurately even in reversed order)
+  const reportDirB = path.join(process.env.CR_MODEL_SWITCHER_REPORTS_DIR!, 'm8-exact', '20261205T050001Z-exact')
+  fs.mkdirSync(reportDirB, { recursive: true })
+  const runExact = structuredClone(runAmbig)
+  runExact.runId = '20261205T050001Z-exact'
+  runExact.clientRequestId = `m8-exact-${randomUUID()}`
+  runExact.reportDir = reportDirB
+  runExact.summaryDocPath = path.join(reportDirB, 'review-summary.md')
+  runExact.coordinator!.orchestrationRunId = 'orch-run-m8-exact'
+  runExact.launched[0].reportPath = path.join(reportDirB, 'antigravity-review.md')
+  runExact.launched[1].reportPath = path.join(reportDirB, 'antigravity__2-review.md')
+  saveRun(runExact)
+
+  const execStopExact = async (_bin: string, args: string[]) => {
+    if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            workers: [
+              { dispatchId: 'disp-slot-2', taskId: 'task-slot-2', agent: 'antigravity', specFile: 'spec-antigravity__2.md', state: 'running' },
+              { dispatchId: 'disp-slot-1', taskId: 'task-slot-1', agent: 'antigravity', specFile: 'spec-antigravity.md', state: 'running' }
+            ]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+  await stopActiveReview({ run: runExact, uiLocale: 'en', execute: execStopExact })
+  const persistedExact = JSON.parse(fs.readFileSync(path.join(reportDirB, 'run-meta.json'), 'utf8')) as CrReviewLaunchResult
+  assert.equal(persistedExact.launched[0].dispatchId, 'disp-slot-1', 'M8: specFile match binds exact primary slot')
+  assert.equal(persistedExact.launched[1].dispatchId, 'disp-slot-2', 'M8: specFile match binds exact extra slot')
+
+  // 3. I1: HISTORY.md fix queue log must render human-readable slot display label (not raw baseAgent)
+  const reportDirI1 = path.join(process.env.CR_MODEL_SWITCHER_REPORTS_DIR!, 'i1-hist', '20261205T050002Z-hist')
+  fs.mkdirSync(reportDirI1, { recursive: true })
+  const runI1 = structuredClone(runAmbig)
+  runI1.runId = '20261205T050002Z-hist'
+  runI1.clientRequestId = `i1-hist-${randomUUID()}`
+  runI1.reportDir = reportDirI1
+  runI1.summaryDocPath = path.join(reportDirI1, 'review-summary.md')
+  runI1.reportsComplete = true
+  runI1.launched[0].stage = 'reportReady'
+  runI1.launched[0].reportPath = path.join(reportDirI1, 'antigravity-review.md')
+  runI1.launched[1].stage = 'reportReady'
+  runI1.launched[1].reportPath = path.join(reportDirI1, 'antigravity__2-review.md')
+  runI1.fixHandoff = {
+    mode: 'multiAgentCrossReview',
+    fixer: 'antigravity',
+    fixerSlotId: 'antigravity__2',
+    reReviewers: ['antigravity'],
+    phase: 'completed',
+    startedAt: Date.now() - 1000,
+    reportPath: path.join(reportDirI1, 'fix-summary-antigravity__2.md'),
+    queue: [
+      {
+        agent: 'antigravity',
+        slotId: 'antigravity__2',
+        phase: 'fixed',
+        startedAt: Date.now() - 1000,
+        completedAt: Date.now(),
+        reportPath: path.join(reportDirI1, 'fix-summary-antigravity__2.md'),
+        changedFiles: ['src/app.ts']
+      }
+    ]
+  }
+  const { historyDocPath } = writeRunSummaryArtifacts(runI1, 'en')
+  const historyMd = fs.readFileSync(historyDocPath, 'utf8')
+  assert.ok(
+    historyMd.includes('Antigravity · Gemini 4 Carbon:fixed') &&
+      !historyMd.includes('antigravity:fixed') &&
+      !historyMd.includes('antigravity__2:fixed'),
+    `I1: HISTORY.md must display extra slot displayLabel in fix queue log, got:\n${historyMd}`
+  )
 }))

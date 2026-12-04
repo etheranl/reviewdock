@@ -141,29 +141,34 @@ const ZSTD_SKIPPABLE_MAGIC_MASK = 0xfffffff0
 const ZSTD_SKIPPABLE_MAGIC_BASE = 0x184d2a50
 
 /**
- * Verify RFC 8878 Zstd frame & block boundaries before decompression.
- * Node's `zlib.zstdDecompressSync` silently returns empty or partial output on
- * truncated Zstd frames instead of throwing; validating complete frames ensures
- * truncated `z1:` payloads always fail closed.
+ * Scan RFC 8878 Zstd frame & block boundaries before decompression and return
+ * `[start, end)` byte slices for every standard Zstd frame (skipping valid
+ * Skippable frames `0x184D2A50..5F`).
+ *
+ * Node's `zlib.zstdDecompressSync` silently returns partial output on truncated
+ * frames and only returns the first frame when multiple frames are concatenated;
+ * scanning and decompressing frame-by-frame ensures both truncated payloads fail
+ * closed and valid multi-frame streams decompress completely under a shared cap.
  */
-function hasCompleteZstdFrames(buf: Buffer): boolean {
+function scanCompleteZstdStandardFrames(buf: Buffer): Array<[number, number]> | null {
   let offset = 0
-  let standardFrames = 0
+  const frames: Array<[number, number]> = []
   while (offset < buf.length) {
-    if (offset + 4 > buf.length) return false
+    const frameStart = offset
+    if (offset + 4 > buf.length) return null
     const magic = buf.readUInt32LE(offset)
     offset += 4
     if ((magic & ZSTD_SKIPPABLE_MAGIC_MASK) >>> 0 === ZSTD_SKIPPABLE_MAGIC_BASE) {
-      if (offset + 4 > buf.length) return false
+      if (offset + 4 > buf.length) return null
       const skipSize = buf.readUInt32LE(offset)
       offset += 4 + skipSize
-      if (offset > buf.length) return false
+      if (offset > buf.length) return null
       continue
     }
-    if (magic !== ZSTD_STANDARD_MAGIC) return false
-    if (offset >= buf.length) return false
+    if (magic !== ZSTD_STANDARD_MAGIC) return null
+    if (offset >= buf.length) return null
     const fhd = buf[offset++]
-    if (((fhd >> 3) & 1) !== 0) return false
+    if (((fhd >> 3) & 1) !== 0) return null
     const fcsFlag = (fhd >> 6) & 3
     const singleSegment = (fhd >> 5) & 1
     const checksumFlag = (fhd >> 2) & 1
@@ -172,35 +177,36 @@ function hasCompleteZstdFrames(buf: Buffer): boolean {
     const dictIdSize = dictIdFlag === 0 ? 0 : 1 << (dictIdFlag - 1)
     const fcsSize = fcsFlag === 0 ? (singleSegment ? 1 : 0) : 1 << fcsFlag
     offset += windowDescSize + dictIdSize + fcsSize
-    if (offset > buf.length) return false
+    if (offset > buf.length) return null
 
     let sawLastBlock = false
     while (!sawLastBlock) {
-      if (offset + 3 > buf.length) return false
+      if (offset + 3 > buf.length) return null
       const bh = buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16)
       offset += 3
       const lastBlock = bh & 1
       const blockType = (bh >> 1) & 3
       const blockSize = bh >>> 3
-      if (blockType === 3) return false
+      if (blockType === 3) return null
       const payloadBytes = blockType === 1 ? 1 : blockSize
       offset += payloadBytes
-      if (offset > buf.length) return false
+      if (offset > buf.length) return null
       if (lastBlock === 1) sawLastBlock = true
     }
     if (checksumFlag === 1) {
       offset += 4
-      if (offset > buf.length) return false
+      if (offset > buf.length) return null
     }
-    standardFrames++
+    frames.push([frameStart, offset])
   }
-  return standardFrames > 0 && offset === buf.length
+  return frames.length > 0 && offset === buf.length ? frames : null
 }
 
 /**
  * Decode a single `rows.value` entry from Orca's `agent-model-catalog.db`.
  * - Plain JSON rows (no `z1:` prefix) are returned as-is.
- * - `z1:` rows are Base64-decoded and Zstd-decompressed with a strict 64 MiB output cap.
+ * - `z1:` rows are Base64-decoded and Zstd-decompressed frame-by-frame with a
+ *   shared 64 MiB total output cap (supporting multi-frame and Skippable frames).
  * - Corrupt, truncated, invalid Base64, unsupported runtime, or oversized payloads fail closed with `null`.
  */
 export function decodeOrcaCatalogRowValue(raw: string): string | null {
@@ -216,9 +222,20 @@ export function decodeOrcaCatalogRowValue(raw: string): string | null {
   if (typeof zstdDecompressSync !== 'function') return null
   try {
     const compressed = Buffer.from(payload, 'base64')
-    if (compressed.length === 0 || !hasCompleteZstdFrames(compressed)) return null
-    const decompressed = zstdDecompressSync(compressed, { maxOutputLength: MAX_ZSTD_CATALOG_OUTPUT_BYTES })
-    if (decompressed.length === 0) return null
+    if (compressed.length === 0) return null
+    const frameRanges = scanCompleteZstdStandardFrames(compressed)
+    if (!frameRanges) return null
+    let remainingBudget = MAX_ZSTD_CATALOG_OUTPUT_BYTES
+    const chunks: Buffer[] = []
+    for (const [start, end] of frameRanges) {
+      if (remainingBudget <= 0) return null
+      const chunk = zstdDecompressSync(compressed.subarray(start, end), { maxOutputLength: remainingBudget })
+      if (chunk.length > remainingBudget) return null
+      remainingBudget -= chunk.length
+      if (chunk.length > 0) chunks.push(chunk)
+    }
+    if (chunks.length === 0) return null
+    const decompressed = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
     return decompressed.toString('utf8')
   } catch {
     return null
@@ -701,6 +718,33 @@ type OrcaCatalogLoadResult = {
   devinVendors?: DevinVendorGroup[]
 }
 
+function rawDevinModelsHaveMetadata(
+  rawModels: readonly RawOrcaCatalogModel[],
+  parsedDevin: readonly DevinVendorGroup[]
+): boolean {
+  for (const m of rawModels) {
+    if (!m || typeof m.id !== 'string') continue
+    const id = m.id.trim()
+    const label = typeof m.label === 'string' ? m.label.trim() : ''
+    if (!id || /fusion/i.test(id) || /fusion/i.test(label)) continue
+    if (Array.isArray(m.efforts) && m.efforts.some(e => typeof e?.value === 'string' && e.value.trim().length > 0)) {
+      return true
+    }
+    if (m.supportsFastMode === true || (Array.isArray(m.serviceTiers) && m.serviceTiers.length > 0)) {
+      return true
+    }
+    const speedMatch = id.match(SPEED_SUFFIX_RE)
+    if (speedMatch) return true
+    if (DEVIN_EFFORT_SUFFIX_RE.test(id)) return true
+  }
+  return parsedDevin.some(v =>
+    v.models.some(g =>
+      g.efforts.length > 1 ||
+      g.efforts.some(e => (e.speeds?.length ?? 0) > 0 || e.label.toLowerCase() !== 'default')
+    )
+  )
+}
+
 function loadOrcaAgentCatalog(deadline: number, cacheHome: string): OrcaCatalogLoadResult {
   const dbPath = path.join(cacheHome, 'orca', 'agent-model-catalog.db')
   const raw = querySqliteJson(dbPath, 'SELECT json_group_array(value) FROM (SELECT value FROM rows ORDER BY seq ASC);', deadline)
@@ -734,9 +778,7 @@ function loadOrcaAgentCatalog(deadline: number, cacheHome: string): OrcaCatalogL
         if (agent === 'devin') {
           const parsedDevin = parseDevinOrcaCatalogModels(models)
           if (parsedDevin.length === 0) continue
-          const hasMeta = parsedDevin.some(v =>
-            v.models.some(g => g.efforts.length > 1 || g.efforts.some(e => (e.speeds?.length ?? 0) > 0))
-          )
+          const hasMeta = rawDevinModelsHaveMetadata(models, parsedDevin)
           if (!devinVendors || hasMeta || !devinExistingHasMeta) {
             devinVendors = parsedDevin
             devinExistingHasMeta = hasMeta

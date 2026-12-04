@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
   baseAgentOf,
+  disambiguateSlotDisplayLabels,
   formatSlotDisplayLabel,
   isExtraSlotId,
   isValidReviewerSlotId,
@@ -29,6 +30,7 @@ import {
   resolveRegularFileInsideDir
 } from './paths'
 import { recomputeRunDedupedFindings } from './report-parse'
+import { launchCapabilities } from './spec'
 import type { Run } from './types'
 
 const HISTORY_MAX_ENTRIES = 50
@@ -175,21 +177,34 @@ function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
     counts.set(item.agent, (counts.get(item.agent) ?? 0) + 1)
   }
   const allSlots = run.launched.map(item => slotKeyOf(item))
+  const multiEntries: Array<{
+    slotId: ReviewerSlotId
+    baseLabel: string
+    choice?: Run['launched'][number]['effective']
+  }> = []
   for (const item of run.launched) {
     const sKey = slotKeyOf(item)
     const sameBase = (counts.get(item.agent) ?? 1) > 1
     if (sameBase) {
-      const label =
+      const canSpecifyModel = launchCapabilities[item.agent].model
+      const verifiedEffective = item.effectiveVerified && item.effective?.model ? item.effective : undefined
+      const effectiveChoice = verifiedEffective ?? (canSpecifyModel ? (item.effective?.model ? item.effective : item.requested) : undefined)
+      const baseLabel =
         item.displayLabel ||
-        formatSlotDisplayLabel(
-          sKey,
-          item.effective?.model ? item.effective : item.requested,
-          undefined,
-          allSlots
-        )
-      map.set(sKey, label)
+        formatSlotDisplayLabel(sKey, effectiveChoice, undefined, allSlots)
+      multiEntries.push({
+        slotId: sKey,
+        baseLabel,
+        choice: effectiveChoice
+      })
     } else {
       map.set(sKey, item.displayLabel || sKey)
+    }
+  }
+  if (multiEntries.length > 0) {
+    const resolved = disambiguateSlotDisplayLabels(multiEntries)
+    for (const [sKey, label] of resolved) {
+      map.set(sKey, label)
     }
   }
   return map
@@ -441,8 +456,12 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     lines.push(`- ${h}`)
   }
   if (run.fixHandoff?.queue?.length) {
+    const slotLabels = buildSlotLabelMap(run)
     const fixSummary = run.fixHandoff.queue
-      .map(s => `${s.agent}:${s.phase}${s.filesChanged !== undefined ? `(${s.filesChanged}f)` : ''}`)
+      .map(s => {
+        const sKey = slotKeyOf(s)
+        return `${slotLabels.get(sKey) ?? sKey}:${s.phase}${s.filesChanged !== undefined ? `(${s.filesChanged}f)` : ''}`
+      })
       .join(', ')
     lines.push(`- **${str.historySelfFixLabel}**: ${fixSummary}${run.fixHandoff.nextRunId ? ` → \`${run.fixHandoff.nextRunId}\`` : ''}`)
   }
@@ -575,16 +594,23 @@ export function readRunReportDocument(
     })
   }
 
+  const slotLabels = buildSlotLabelMap(run)
+  const sameBaseCounts = new Map<AgentId, number>()
+  for (const item of run.launched) {
+    sameBaseCounts.set(item.agent, (sameBaseCounts.get(item.agent) ?? 0) + 1)
+  }
+
   for (const item of run.launched) {
     const sKey = slotKeyOf(item)
     const info = resolveRegularFileInsideDir(reportDir, item.reportPath || path.join(reportDir, `${sKey}-review.md`))
     if (info) {
+      const resolvedLabel = (sameBaseCounts.get(item.agent) ?? 1) > 1 ? slotLabels.get(sKey) : item.displayLabel
       pushDoc({
         id: `agent:${sKey}`,
         kind: 'agent',
         agent: item.agent,
         ...(item.slotId || isExtraSlotId(sKey) ? { slotId: sKey } : {}),
-        ...(item.displayLabel ? { displayLabel: item.displayLabel } : {}),
+        ...(resolvedLabel ? { displayLabel: resolvedLabel } : {}),
         fileName: path.basename(info.path),
         mtimeMs: info.mtimeMs,
         size: info.size,
@@ -609,11 +635,14 @@ export function readRunReportDocument(
     const fallbackPath = fixerKey === slot ? run.fixHandoff!.reportPath : path.join(reportDir, `fix-summary-${slot}.md`)
     const info = resolveRegularFileInsideDir(reportDir, step?.reportPath || fallbackPath)
     if (info) {
+      const fixBase = baseAgentOf(slot)
+      const fixLabel = (sameBaseCounts.get(fixBase) ?? 1) > 1 ? slotLabels.get(slot) : undefined
       pushDoc({
         id: `fix:${slot}`,
         kind: 'fix',
-        agent: baseAgentOf(slot),
+        agent: fixBase,
         ...(isExtraSlotId(slot) ? { slotId: slot } : {}),
+        ...(fixLabel ? { displayLabel: fixLabel } : {}),
         fileName: path.basename(info.path),
         mtimeMs: info.mtimeMs,
         size: info.size,

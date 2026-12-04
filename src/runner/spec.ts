@@ -335,10 +335,14 @@ export function buildCoordinatorSpecMarkdown(
     const errPath = path.join(run.reportDir, `dispatch-${slotId}.err`)
     const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
     const sameBaseCount = run.launched.filter(x => x.agent === item.agent).length
+    const canSpecifyModel = launchCapabilities[item.agent].model
+    const labelChoice = canSpecifyModel || (item.effectiveVerified && item.effective?.model)
+      ? (item.effectiveVerified && item.effective?.model ? item.effective : item.requested)
+      : undefined
     const displayLabel =
       item.displayLabel ||
       (sameBaseCount > 1
-        ? formatSlotDisplayLabel(slotId, item.requested, catalog, run.expected, customLabel)
+        ? formatSlotDisplayLabel(slotId, labelChoice, catalog, run.expected, customLabel)
         : slotId)
     const modelNote = eff.model
       ? (item.agent === 'devin' ? `${eff.model} (injected via ReviewDock agent.launch.before hook)` : `${eff.model}${eff.effort ? ' · ' + eff.effort : ''}`)
