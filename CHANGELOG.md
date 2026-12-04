@@ -2,6 +2,26 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.3.0] - 2026-12-05
+
+### Added
+- **Per-Workspace Independent Settings (`workspaceProfiles`, 3-Tier Inheritance)**:
+  - Stores per-project / per-worktree review settings centrally in `~/.orca/cr-models.json` without creating or modifying files inside target Git repositories.
+  - Resolves effective settings in three layers: direct worktree profile (`workspace`) → most recent profile from the same Git repository (`repo-inherited`) → global defaults (`global`), with independent `reviewers`, `defaultAgent`, `activePreset`, `agents`, `reviewPolicy`, and per-worktree `focus`, while keeping `presets`, `agentOrder`, `primaryAgents`, and `devinLaunchHook` shared globally.
+  - Added a compact **Workspace Profile Bar** in the sidebar panel showing the active workspace name, inheritance source badge, **Save as Global Default**, and **Reset to Global Default** actions, plus debounced IME-safe per-worktree review focus sync and automatic LRU pruning (`MAX_WORKSPACE_PROFILES = 200`).
+- **Split Auto-Fix & Reviewer-Fix Policy (`autoFixAndReReview` + `fixWithReviewer`)**:
+  - Split direct-fix control into two clear switches: **Auto-fix & re-review** (`autoFixAndReReview`, default `true` on fresh installs, using the originating session only) and a dependent indented **Allow Reviewer to fix when no origin session** (`fixWithReviewer`, default `false`, disabled while preserving its stored value when the primary switch is off).
+  - Preserves existing `allowDirectFixAndReReview: false` user configs conservatively on migration and dual-writes the legacy field for backward compatibility.
+  - Freezes a deterministic `fixPlan` (`origin` / `reviewer` / `none`) at dispatch time with automatic downgrade to read-only when no origin session is available or the workspace is non-Git, renders a live 6-state `fixPlanPreview` in the panel, and writes role-scoped patch snapshots (`fix-origin.patch` / `fix-reviewer-<agent>.patch`, backward compatible with `fix-<agent>.patch`).
+- **11-Locale UI, Skill & README Updates**:
+  - Aligned all 253 localized panel strings across 11 Orca UI languages, updated the bundled `skills/cr/SKILL.md`, and refreshed `README.md` plus all 10 localized `docs/README.*.md` files for workspace profiles and the split fix policy.
+
+### Fixed & Hardened
+- **External Run Round & `maxRounds` Parsing**: Extended `parseSpecMetadata` with Markdown list/code-block prose filtering (`specProseLines`), heading/inline `Round N / M` & localized Chinese round formats, explicit `maxRounds` parsing, and bounded `1..20` runId `-rN` suffix fallback so historical code blocks or external round specs never misreport round counters or gate flags.
+- **Multi-Round Reliability, Concurrency & Panel Sync Hardening**:
+  - Resolved launch-race and cross-workspace cancellation/profile sync edge cases (`workspaceGeneration` guard across `workspace.readContext`/`workspace.list`, visible-profile revision tracking, unified `findDirectWorkspaceProfile` lookup, and preserved draft/focus recovery on launch failure).
+  - Hardened deterministic external stop-timeout timestamps, reviewer-deleted-file patch capture/undo, CAS config writes, coordinator/reviewer session cleanup, and final-round manual confirmation gates.
+
 ## [1.2.1] - 2026-12-04
 
 ### Added
