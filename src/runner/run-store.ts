@@ -456,6 +456,18 @@ export function synthesizeExternalRun(
     }
   }
 
+  // Fallback to explicit -rN / _rN suffix in runId (1..20) when neither coordinator-state nor spec metadata supplied round.
+  // Priority: coordinator-state.round > spec metadata > runId suffix > report findings.round > fallbackRound (1).
+  if (!round) {
+    const runIdRoundMatch = runId.match(/(?:^|[-_])r(\d+)(?:$|[-_])/i)
+    if (runIdRoundMatch) {
+      const parsedRunIdRound = Number(runIdRoundMatch[1])
+      if (Number.isSafeInteger(parsedRunIdRound) && parsedRunIdRound >= 1 && parsedRunIdRound <= 20) {
+        round = parsedRunIdRound
+      }
+    }
+  }
+
   if (requireWorkspaceMatch) {
     if (!parsedWorkspacePath) return null
     try {

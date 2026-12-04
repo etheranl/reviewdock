@@ -25,9 +25,11 @@ import {
   reconcileExternalRunState,
   reconcileRunStatus,
   runMultiAgentReview,
+  writeCoordinatorState,
   type FocusedWorkspaceInfo
 } from './review-runner'
 import { resolveStopConvergenceTimeoutMs, rootDir, sanitizeProjectKey, workspaceKey } from './runner/paths'
+import { parseSpecMetadata } from './runner/report-parse'
 import * as main from './worker'
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -600,4 +602,130 @@ test('v1.3.0 Wave 3 (L1 + L2 + L5 + L9 + I1): expectedWorkspaceKey guard, serial
   } finally {
     await worker.deactivate()
   }
+}))
+
+test('v1.3.0 Wave 3 (follow-up): parseSpecMetadata and external runId -rN round/maxRounds resolution', async () => isolated(async (dir) => {
+  // 1. Real production sample: `# Round 2 / 2 ...` + bold Chinese `第 **2 / 2** 轮（\`maxRounds: 2\`）`
+  const prodSample = [
+    '# Round 2 / 2 独立只读代码复审任务规范（Antigravity · gemini-4-carbon）',
+    '',
+    '## 1. 评审定位与硬性约束',
+    '- **角色与配置**：`antigravity`（模型 `gemini-4-carbon`，effort `high`，用户显式指定单独复审，`selectionSource: explicit`）。',
+    '- **轮次与策略**：第 **2 / 2** 轮（`maxRounds: 2`，`allowPassAtMaxRoundsWithoutMediumOrHigh: true`）。'
+  ].join('\n')
+  const parsedProd = parseSpecMetadata(prodSample)
+  assert.equal(parsedProd.round, 2)
+  assert.equal(parsedProd.maxRounds, 2)
+
+  // Individual format coverage
+  assert.deepEqual(
+    { round: parseSpecMetadata('第 **2 / 2** 轮（`maxRounds: 2`）').round, maxRounds: parseSpecMetadata('第 **2 / 2** 轮（`maxRounds: 2`）').maxRounds },
+    { round: 2, maxRounds: 2 }
+  )
+  assert.deepEqual(
+    { round: parseSpecMetadata('第 **3** 轮（共 **5** 轮）').round, maxRounds: parseSpecMetadata('第 **3** 轮（共 **5** 轮）').maxRounds },
+    { round: 3, maxRounds: 5 }
+  )
+  assert.deepEqual(
+    { round: parseSpecMetadata('Round 2 of 4 review').round, maxRounds: parseSpecMetadata('Round 2 of 4 review').maxRounds },
+    { round: 2, maxRounds: 4 }
+  )
+  assert.deepEqual(
+    { round: parseSpecMetadata('- Round: 3 / 6\n').round, maxRounds: parseSpecMetadata('- Round: 3 / 6\n').maxRounds },
+    { round: 3, maxRounds: 6 }
+  )
+  assert.deepEqual(
+    { round: parseSpecMetadata('(Round 2 / 3)').round, maxRounds: parseSpecMetadata('(Round 2 / 3)').maxRounds },
+    { round: 2, maxRounds: 3 }
+  )
+  // maxRounds fallback with backticks/bold/plain without a round pair
+  assert.equal(parseSpecMetadata('- policy (`maxRounds: 2`)').maxRounds, 2)
+  assert.equal(parseSpecMetadata('Max rounds: 4').maxRounds, 4)
+  assert.equal(parseSpecMetadata('**maxRounds**: **7**').maxRounds, 7)
+  // Out-of-range numbers (>20) are ignored without blocking subsequent valid metadata
+  const withNoise = parseSpecMetadata('Note Round 1 / 99 irrelevant\n# Round 2 / 3 real\n')
+  assert.equal(withNoise.round, 2)
+  assert.equal(withNoise.maxRounds, 3)
+  assert.equal(parseSpecMetadata('maxRounds: 99').maxRounds, undefined)
+
+  // 2. External run discovery: bucket has multiple historical directories; newest is 20261204T050704Z-r2
+  const proj = path.join(dir, 'repo-ext-round')
+  initGitRepo(proj, { 'src/index.ts': 'export const ok = true\n' })
+  const ws = mkWorkspace(proj, 'ws-ext-round', 'repo-ext-round')
+  const bucket = path.join(rootDir(true), sanitizeProjectKey(ws.project, workspaceKey(ws).slice(0, 16)))
+  fs.mkdirSync(bucket, { recursive: true, mode: 0o700 })
+  // Seed 5 older historical directories so any accidental bucket-count fallback would report 6 instead of 2 or 1
+  for (let i = 1; i <= 5; i++) {
+    const oldDir = path.join(bucket, `20261201T00000${i}Z-hist-${i}`)
+    fs.mkdirSync(oldDir, { mode: 0o700 })
+    fs.writeFileSync(path.join(oldDir, 'spec-codex.md'), `# Historical ${i}\nProject directory: ${proj}\n`)
+  }
+
+  // Case A: 20261204T050704Z-r2 with NO parseable round text in spec -> resolves round=2 from -r2 suffix
+  const r2NoTextDir = path.join(bucket, '20261204T050704Z-r2')
+  fs.mkdirSync(r2NoTextDir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(r2NoTextDir, 'spec-antigravity.md'),
+    `# Independent Audit\nProject directory: ${proj}\nExpected reviewers: antigravity\n`
+  )
+  const discoveredR2 = latestWorkspaceRun(ws)!
+  assert.equal(discoveredR2.runId, '20261204T050704Z-r2')
+  assert.equal(discoveredR2.round, 2, 'must resolve round=2 from -r2 runId suffix when spec lacks round text')
+
+  // Case B: Priority check — spec round overrides -rN suffix, and coordinator-state.round overrides spec
+  fs.writeFileSync(
+    path.join(r2NoTextDir, 'spec-antigravity.md'),
+    `# Round 3 / 4 Audit\nProject directory: ${proj}\nExpected reviewers: antigravity\n`
+  )
+  const discoveredFromSpec = latestWorkspaceRun(ws)!
+  assert.equal(discoveredFromSpec.round, 3, 'spec metadata round must take precedence over runId -r2 suffix')
+  assert.equal(discoveredFromSpec.maxRounds, 4)
+
+  writeCoordinatorState(r2NoTextDir, {
+    schemaVersion: 1,
+    runId: '20261204T050704Z-r2',
+    round: 4,
+    maxRounds: 5,
+    projectDir: proj,
+    phase: 'collecting',
+    expectedReviewers: ['antigravity'],
+    updatedAt: Date.now()
+  })
+  const discoveredFromCoord = latestWorkspaceRun(ws)!
+  assert.equal(discoveredFromCoord.round, 4, 'coordinator-state.round must take precedence over spec and runId')
+  assert.equal(discoveredFromCoord.maxRounds, 5)
+
+  // Case C: Real production spec inside 20261204T050705Z-r2
+  const prodDir = path.join(bucket, '20261204T050705Z-r2')
+  fs.mkdirSync(prodDir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(prodDir, 'spec-antigravity.md'),
+    `${prodSample}\nProject directory: ${proj}\nExpected reviewers: antigravity\n`
+  )
+  const discoveredProd = latestWorkspaceRun(ws)!
+  assert.equal(discoveredProd.runId, '20261204T050705Z-r2')
+  assert.equal(discoveredProd.round, 2)
+  assert.equal(discoveredProd.maxRounds, 2)
+
+  // Case D: No round hints anywhere AND no -rN suffix -> safely falls back to round=1 (never bucket count)
+  const noHintDir = path.join(bucket, '20261204T050706Z-plain')
+  fs.mkdirSync(noHintDir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(noHintDir, 'spec-antigravity.md'),
+    `# Plain Audit\nProject directory: ${proj}\nExpected reviewers: antigravity\n`
+  )
+  const discoveredPlain = latestWorkspaceRun(ws)!
+  assert.equal(discoveredPlain.runId, '20261204T050706Z-plain')
+  assert.equal(discoveredPlain.round, 1, 'must fall back to round=1 when neither metadata nor -rN suffix exists')
+
+  // Case E: Out-of-range -r99 suffix in runId -> ignored, safely falls back to round=1
+  const outOfRangeDir = path.join(bucket, '20261204T050707Z-r99')
+  fs.mkdirSync(outOfRangeDir, { mode: 0o700 })
+  fs.writeFileSync(
+    path.join(outOfRangeDir, 'spec-antigravity.md'),
+    `# Out Of Range Suffix\nProject directory: ${proj}\nExpected reviewers: antigravity\n`
+  )
+  const discoveredOutOfRange = latestWorkspaceRun(ws)!
+  assert.equal(discoveredOutOfRange.runId, '20261204T050707Z-r99')
+  assert.equal(discoveredOutOfRange.round, 1, 'out-of-range -r99 suffix must be ignored and fall back to round=1')
 }))

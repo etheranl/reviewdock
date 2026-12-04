@@ -646,26 +646,30 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   if (prevRunSet.size > 0) out.previousRunIds = Array.from(prevRunSet)
 
   const roundPatterns = [
-    /\(Round\s+(\d+)\s*\/\s*(\d+)\)/i,
-    /^(?:[-*]\s+)?Round:\s*(\d+)\s*(?:of|\/)\s*(\d+)/mi,
-    /第\s*(\d+)\s*\/\s*(\d+)\s*轮/,
-    /第\s*(\d+)\s*轮[（(]共\s*(\d+)\s*轮/
+    /\bRound\s*:?\s*(\d+)\s*(?:\/|of)\s*(\d+)\b/gi,
+    /第\s*\*{0,2}(\d+)\*{0,2}\s*\/\s*\*{0,2}(\d+)\*{0,2}\s*[轮輪]/g,
+    /第\s*\*{0,2}(\d+)\*{0,2}\s*[轮輪]\s*[（(]\s*共\s*\*{0,2}(\d+)\*{0,2}\s*[轮輪]/g
   ]
   for (const re of roundPatterns) {
-    const m = markdown.match(re)
-    if (m) {
+    for (const m of markdown.matchAll(re)) {
       const r = Number(m[1])
       const maxR = Number(m[2])
-      if (Number.isSafeInteger(r) && r >= 1) out.round = r
-      if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) out.maxRounds = maxR
-      break
+      if (Number.isSafeInteger(r) && r >= 1 && Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) {
+        out.round = r
+        out.maxRounds = maxR
+        break
+      }
     }
+    if (out.round !== undefined && out.maxRounds !== undefined) break
   }
   if (!out.maxRounds) {
-    const maxMatch = markdown.match(/Max rounds:\s*(\d+)/i)
-    if (maxMatch) {
+    const maxRe = /\b(?:Max\s+rounds|maxRounds)[*`]*\s*:\s*[*`]*(\d+)\b/gi
+    for (const maxMatch of markdown.matchAll(maxRe)) {
       const maxR = Number(maxMatch[1])
-      if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) out.maxRounds = maxR
+      if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) {
+        out.maxRounds = maxR
+        break
+      }
     }
   }
 
