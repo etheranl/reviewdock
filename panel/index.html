@@ -1360,6 +1360,20 @@
         white-space: nowrap;
       }
 
+      .run-finding-src-chip {
+        font-size: 9.5px;
+        font-weight: 500;
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        padding: 0.5px 4.5px;
+        border-radius: 4px;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
       .run-undo-patch-btn {
         border: 1px solid var(--hairline);
         background: var(--surface-control);
@@ -2157,6 +2171,69 @@
         text-overflow: ellipsis;
       }
 
+      .slot-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 5px;
+        min-height: 16px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
+
+      .card-head-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      .slot-action-btn {
+        appearance: none;
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted-fg);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .slot-action-btn:active:not(:disabled) {
+        transform: scale(0.94);
+      }
+
+      .slot-action-btn:disabled {
+        opacity: 0.34;
+        cursor: default;
+      }
+
+      .slot-action-btn svg {
+        width: 11px;
+        height: 11px;
+        display: block;
+        flex-shrink: 0;
+      }
+
       .default-pill {
         display: inline-flex;
         align-items: center;
@@ -2790,6 +2867,18 @@
         .default-pill.is-active:hover:not(:disabled) {
           opacity: 0.86;
         }
+
+        .slot-action-btn:hover:not(:disabled) {
+          background: var(--surface-track);
+          color: var(--fg);
+          border-color: var(--hairline-subtle);
+        }
+
+        .slot-action-btn.is-remove:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--status-err) 12%, transparent);
+          color: var(--status-err);
+          border-color: color-mix(in srgb, var(--status-err) 28%, transparent);
+        }
       }
 
       /* Reduced motion accessibility */
@@ -2802,6 +2891,7 @@
         .icon-btn,
         .preset-btn,
         .default-pill,
+        .slot-action-btn,
         .seg-btn,
         .switch-btn,
         .stepper-btn,
@@ -3410,7 +3500,17 @@
             fixPlanReviewerPeer: 'Fixer: {agent} (other reviewers verify regressions)',
             fixPlanPolicyOff: 'Read-only review (never modifies project files)',
             fixPlanNoOrigin: 'Read-only for this run: no reusable original conversation found',
-            fixPlanNonGit: 'Read-only for this run: non-Git workspace (cannot capture undoable patch)'
+            fixPlanNonGit: 'Read-only for this run: non-Git workspace (cannot capture undoable patch)',
+            addSlotTitle: 'Add another {name} slot',
+            addSlotAria: 'Add another {name} reviewer slot',
+            removeSlotTitle: 'Remove {name} #{n}',
+            removeSlotAria: 'Remove extra reviewer slot {name} #{n}',
+            slotLimitAgentTip: 'Up to {max} extra slots per agent',
+            slotLimitTotalTip: 'Up to {max} extra slots total',
+            toastSlotAdded: 'Added {name} ({model})',
+            toastSlotRemoved: 'Removed {name}',
+            devinExtraHint: 'Uses serialized DEVIN_MODEL injection during multi-Devin reviews',
+            orcaCache: 'Orca cache'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -3582,7 +3682,17 @@
             fixPlanReviewerPeer: '修复者：{agent}（其余评审回归复核）',
             fixPlanPolicyOff: '只读审阅（不修改项目文件）',
             fixPlanNoOrigin: '本次将只读：未找到可复用的原对话',
-            fixPlanNonGit: '本次将只读：非 Git 工作区（无法生成可撤销补丁）'
+            fixPlanNonGit: '本次将只读：非 Git 工作区（无法生成可撤销补丁）',
+            addSlotTitle: '添加 {name} 副本槽位',
+            addSlotAria: '添加新的 {name} 评审槽位',
+            removeSlotTitle: '移除 {name} #{n}',
+            removeSlotAria: '移除副本评审槽位 {name} #{n}',
+            slotLimitAgentTip: '单个工具最多添加 {max} 个副本槽位',
+            slotLimitTotalTip: '当前工作区最多共添加 {max} 个副本槽位',
+            toastSlotAdded: '已添加 {name}（{model}）',
+            toastSlotRemoved: '已移除 {name}',
+            devinExtraHint: '多 Devin 联审时自动串行注入该槽位的 DEVIN_MODEL',
+            orcaCache: 'Orca 本地缓存'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -3754,7 +3864,17 @@
             fixPlanReviewerPeer: '修復者：{agent}（其餘評審回歸覆核）',
             fixPlanPolicyOff: '唯讀審閱（不修改專案檔案）',
             fixPlanNoOrigin: '本次將唯讀：找不到可重用的原對話',
-            fixPlanNonGit: '本次將唯讀：非 Git 工作區（無法產生可撤銷補丁）'
+            fixPlanNonGit: '本次將唯讀：非 Git 工作區（無法產生可撤銷補丁）',
+            addSlotTitle: '新增 {name} 副本槽位',
+            addSlotAria: '新增另一個 {name} 評審槽位',
+            removeSlotTitle: '移除 {name} #{n}',
+            removeSlotAria: '移除副本評審槽位 {name} #{n}',
+            slotLimitAgentTip: '單一工具最多新增 {max} 個副本槽位',
+            slotLimitTotalTip: '目前工作區最多共新增 {max} 個副本槽位',
+            toastSlotAdded: '已新增 {name}（{model}）',
+            toastSlotRemoved: '已移除 {name}',
+            devinExtraHint: '多 Devin 聯審時自動序列注入此槽位的 DEVIN_MODEL',
+            orcaCache: 'Orca 本機快取'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -3926,7 +4046,17 @@
             fixPlanReviewerPeer: '修正担当：{agent}（他のレビュー担当が回帰検証）',
             fixPlanPolicyOff: '読み取り専用レビュー（プロジェクトを変更しません）',
             fixPlanNoOrigin: '今回は読み取り専用：再利用可能な元会話が見つかりません',
-            fixPlanNonGit: '今回は読み取り専用：非 Git ワークスペース（取り消し用パッチ不可）'
+            fixPlanNonGit: '今回は読み取り専用：非 Git ワークスペース（取り消し用パッチ不可）',
+            addSlotTitle: '{name} のスロットを追加',
+            addSlotAria: '{name} のレビュースロットを追加',
+            removeSlotTitle: '{name} #{n} を削除',
+            removeSlotAria: '追加レビュースロット {name} #{n} を削除',
+            slotLimitAgentTip: 'エージェントごとに最大 {max} 個の追加スロット',
+            slotLimitTotalTip: '合計最大 {max} 個の追加スロット',
+            toastSlotAdded: '{name} を追加しました（{model}）',
+            toastSlotRemoved: '{name} を削除しました',
+            devinExtraHint: '複数 Devin レビュー時はこのスロットの DEVIN_MODEL を順次適用',
+            orcaCache: 'Orca キャッシュ'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -4098,7 +4228,17 @@
             fixPlanReviewerPeer: '수정 주체: {agent} (다른 리뷰어가 회귀 재검증)',
             fixPlanPolicyOff: '읽기 전용 리뷰 (프로젝트 파일을 수정하지 않음)',
             fixPlanNoOrigin: '이번 실행은 읽기 전용: 재사용할 원래 대화를 찾을 수 없음',
-            fixPlanNonGit: '이번 실행은 읽기 전용: 비 Git 워크스페이스 (되돌리기 패치 생성 불가)'
+            fixPlanNonGit: '이번 실행은 읽기 전용: 비 Git 워크스페이스 (되돌리기 패치 생성 불가)',
+            addSlotTitle: '{name} 슬롯 추가',
+            addSlotAria: '{name} 리뷰어 슬롯 추가',
+            removeSlotTitle: '{name} #{n} 제거',
+            removeSlotAria: '추가 리뷰어 슬롯 {name} #{n} 제거',
+            slotLimitAgentTip: '에이전트당 최대 {max}개 추가 슬롯',
+            slotLimitTotalTip: '전체 최대 {max}개 추가 슬롯',
+            toastSlotAdded: '{name} 추가됨 ({model})',
+            toastSlotRemoved: '{name} 제거됨',
+            devinExtraHint: '다중 Devin 리뷰 시 이 슬롯의 DEVIN_MODEL을 순차 주입',
+            orcaCache: 'Orca 캐시'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -4270,7 +4410,17 @@
             fixPlanReviewerPeer: 'Corrector: {agent} (los demás revisores verifican regresiones)',
             fixPlanPolicyOff: 'Revisión de solo lectura (no modifica archivos del proyecto)',
             fixPlanNoOrigin: 'Solo lectura esta vez: no se halló conversación original reutilizable',
-            fixPlanNonGit: 'Solo lectura esta vez: espacio no Git (sin parche reversible)'
+            fixPlanNonGit: 'Solo lectura esta vez: espacio no Git (sin parche reversible)',
+            addSlotTitle: 'Añadir otra ranura de {name}',
+            addSlotAria: 'Añadir otra ranura de revisor de {name}',
+            removeSlotTitle: 'Eliminar {name} #{n}',
+            removeSlotAria: 'Eliminar ranura adicional {name} #{n}',
+            slotLimitAgentTip: 'Hasta {max} ranuras adicionales por agente',
+            slotLimitTotalTip: 'Hasta {max} ranuras adicionales en total',
+            toastSlotAdded: 'Añadido {name} ({model})',
+            toastSlotRemoved: 'Eliminado {name}',
+            devinExtraHint: 'Inyecta DEVIN_MODEL en serie al usar varios Devin',
+            orcaCache: 'Caché de Orca'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -4442,7 +4592,17 @@
             fixPlanReviewerPeer: 'Correcteur : {agent} (les autres réviseurs vérifient les régressions)',
             fixPlanPolicyOff: 'Revue en lecture seule (ne modifie aucun fichier)',
             fixPlanNoOrigin: 'Lecture seule cette fois : aucune conversation d’origine réutilisable',
-            fixPlanNonGit: 'Lecture seule cette fois : espace non-Git (patch annulable indisponible)'
+            fixPlanNonGit: 'Lecture seule cette fois : espace non-Git (patch annulable indisponible)',
+            addSlotTitle: 'Ajouter un autre créneau {name}',
+            addSlotAria: 'Ajouter un autre créneau de réviseur {name}',
+            removeSlotTitle: 'Retirer {name} #{n}',
+            removeSlotAria: 'Retirer le créneau supplémentaire {name} #{n}',
+            slotLimitAgentTip: 'Jusqu’à {max} créneaux supplémentaires par agent',
+            slotLimitTotalTip: 'Jusqu’à {max} créneaux supplémentaires au total',
+            toastSlotAdded: '{name} ajouté ({model})',
+            toastSlotRemoved: '{name} retiré',
+            devinExtraHint: 'Injecte DEVIN_MODEL en série lors des revues multi-Devin',
+            orcaCache: 'Cache Orca'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -4614,7 +4774,17 @@
             fixPlanReviewerPeer: 'Corretor: {agent} (outros revisores verificam regressões)',
             fixPlanPolicyOff: 'Revisão somente leitura (não modifica arquivos do projeto)',
             fixPlanNoOrigin: 'Somente leitura desta vez: nenhuma conversa original reutilizável encontrada',
-            fixPlanNonGit: 'Somente leitura desta vez: workspace não-Git (sem patch reversível)'
+            fixPlanNonGit: 'Somente leitura desta vez: workspace não-Git (sem patch reversível)',
+            addSlotTitle: 'Adicionar outro slot de {name}',
+            addSlotAria: 'Adicionar outro slot de revisor de {name}',
+            removeSlotTitle: 'Remover {name} #{n}',
+            removeSlotAria: 'Remover slot extra de revisor {name} #{n}',
+            slotLimitAgentTip: 'Até {max} slots extras por agente',
+            slotLimitTotalTip: 'Até {max} slots extras no total',
+            toastSlotAdded: '{name} adicionado ({model})',
+            toastSlotRemoved: '{name} removido',
+            devinExtraHint: 'Injeta DEVIN_MODEL em série nas revisões multi-Devin',
+            orcaCache: 'Cache do Orca'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -4786,7 +4956,17 @@
             fixPlanReviewerPeer: 'Исправляет: {agent} (остальные ревьюеры проверяют регрессии)',
             fixPlanPolicyOff: 'Ревью только для чтения (файлы проекта не изменяются)',
             fixPlanNoOrigin: 'Только чтение в этом запуске: не найден исходный чат для повторного использования',
-            fixPlanNonGit: 'Только чтение в этом запуске: не Git-репозиторий (нельзя создать откатываемый патч)'
+            fixPlanNonGit: 'Только чтение в этом запуске: не Git-репозиторий (нельзя создать откатываемый патч)',
+            addSlotTitle: 'Добавить ещё слот {name}',
+            addSlotAria: 'Добавить дополнительный слот ревьюера {name}',
+            removeSlotTitle: 'Удалить {name} #{n}',
+            removeSlotAria: 'Удалить дополнительный слот {name} #{n}',
+            slotLimitAgentTip: 'Не более {max} доп. слотов на агента',
+            slotLimitTotalTip: 'Не более {max} доп. слотов всего',
+            toastSlotAdded: 'Добавлен {name} ({model})',
+            toastSlotRemoved: 'Удалён {name}',
+            devinExtraHint: 'Последовательная подстановка DEVIN_MODEL при мульти-Devin ревью',
+            orcaCache: 'Кэш Orca'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -4958,7 +5138,17 @@
             fixPlanReviewerPeer: 'Düzelten: {agent} (diğer inceleyiciler regresyonları doğrular)',
             fixPlanPolicyOff: 'Salt okunur inceleme (proje dosyalarını değiştirmez)',
             fixPlanNoOrigin: 'Bu tur salt okunur: yeniden kullanılabilir kaynak sohbet bulunamadı',
-            fixPlanNonGit: 'Bu tur salt okunur: Git dışı çalışma alanı (geri alınabilir yama oluşturulamaz)'
+            fixPlanNonGit: 'Bu tur salt okunur: Git dışı çalışma alanı (geri alınabilir yama oluşturulamaz)',
+            addSlotTitle: 'Başka bir {name} yuvası ekle',
+            addSlotAria: 'Başka bir {name} inceleyici yuvası ekle',
+            removeSlotTitle: '{name} #{n} yuvasını kaldır',
+            removeSlotAria: 'Ek inceleyici yuvası {name} #{n} kaldır',
+            slotLimitAgentTip: 'Aracı başına en fazla {max} ek yuva',
+            slotLimitTotalTip: 'Toplam en fazla {max} ek yuva',
+            toastSlotAdded: '{name} eklendi ({model})',
+            toastSlotRemoved: '{name} kaldırıldı',
+            devinExtraHint: 'Çoklu Devin incelemelerinde DEVIN_MODEL sırayla uygulanır',
+            orcaCache: 'Orca önbelleği'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -5130,7 +5320,17 @@
             fixPlanReviewerPeer: 'Fix-Ausführender: {agent} (andere Prüfer verifizieren Regressionen)',
             fixPlanPolicyOff: 'Schreibgeschütztes Review (ändert keine Projektdateien)',
             fixPlanNoOrigin: 'Dieser Lauf bleibt schreibgeschützt: kein wiederverwendbarer Ursprungs-Chat gefunden',
-            fixPlanNonGit: 'Dieser Lauf bleibt schreibgeschützt: kein Git-Arbeitsbereich (kein rückgängig machbarer Patch)'
+            fixPlanNonGit: 'Dieser Lauf bleibt schreibgeschützt: kein Git-Arbeitsbereich (kein rückgängig machbarer Patch)',
+            addSlotTitle: 'Weiteren {name}-Slot hinzufügen',
+            addSlotAria: 'Weiteren {name}-Prüfer-Slot hinzufügen',
+            removeSlotTitle: '{name} #{n} entfernen',
+            removeSlotAria: 'Zusätzlichen Prüfer-Slot {name} #{n} entfernen',
+            slotLimitAgentTip: 'Maximal {max} Extra-Slots pro Agent',
+            slotLimitTotalTip: 'Insgesamt maximal {max} Extra-Slots',
+            toastSlotAdded: '{name} hinzugefügt ({model})',
+            toastSlotRemoved: '{name} entfernt',
+            devinExtraHint: 'Verwendet serielle DEVIN_MODEL-Injektion bei Multi-Devin-Reviews',
+            orcaCache: 'Orca-Cache'
           }
         }
 
@@ -5310,10 +5510,277 @@
           '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
           '<path d="M10 3.5L5.5 8 10 12.5"/></svg>'
 
+        var MINUS_ICON =
+          '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2.5 6h7"/></svg>'
+
+        var PLUS_ICON =
+          '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>'
+
+        var MAX_EXTRA_SLOTS_PER_AGENT = 3
+        var MAX_TOTAL_EXTRA_SLOTS = 12
+        var EXTRA_SLOT_ID_RE = /^(codex|claude|devin|antigravity|pi|mimo-code|cursor|opencode)__([2-9]|[1-9]\d)$/
+
+        function parseSlotId(slotId) {
+          if (typeof slotId !== 'string') return null
+          if (AGENT_META[slotId]) return { slotId: slotId, baseAgent: slotId, instance: 1, isExtra: false }
+          var m = slotId.match(EXTRA_SLOT_ID_RE)
+          if (!m || !AGENT_META[m[1]]) return null
+          var inst = parseInt(m[2], 10)
+          if (!Number.isSafeInteger(inst) || inst < 2 || inst > 99) return null
+          return { slotId: slotId, baseAgent: m[1], instance: inst, isExtra: true }
+        }
+
+        function baseAgentOf(slotId) {
+          var parsed = parseSlotId(slotId)
+          return parsed ? parsed.baseAgent : slotId
+        }
+
+        function isExtraSlot(slotId) {
+          var parsed = parseSlotId(slotId)
+          return Boolean(parsed && parsed.isExtra)
+        }
+
+        function slotInstanceNumber(slotId) {
+          var parsed = parseSlotId(slotId)
+          return parsed ? parsed.instance : 1
+        }
+
+        function getExtraSlotEntry(config, slotId) {
+          if (!config || !config.extraSlots || typeof config.extraSlots !== 'object') return null
+          var entry = config.extraSlots[slotId]
+          if (!entry || typeof entry !== 'object') return null
+          return entry
+        }
+
+        function isKnownSlot(config, slotId) {
+          var parsed = parseSlotId(slotId)
+          if (!parsed) return false
+          if (!parsed.isExtra) return true
+          var entry = getExtraSlotEntry(config, slotId)
+          return Boolean(entry && entry.baseAgent === parsed.baseAgent)
+        }
+
+        function getExtraSlotIds(config) {
+          if (!config || !config.extraSlots || typeof config.extraSlots !== 'object') return []
+          return Object.keys(config.extraSlots)
+            .filter(function (id) {
+              return isKnownSlot(config, id) && isExtraSlot(id)
+            })
+            .sort(function (a, b) {
+              var pa = parseSlotId(a)
+              var pb = parseSlotId(b)
+              if (!pa || !pb) return a.localeCompare(b)
+              if (pa.baseAgent !== pb.baseAgent) {
+                return ALL_AGENT_IDS.indexOf(pa.baseAgent) - ALL_AGENT_IDS.indexOf(pb.baseAgent)
+              }
+              return pa.instance - pb.instance
+            })
+        }
+
+        function getSlotChoice(config, slotId) {
+          if (!config) return null
+          var parsed = parseSlotId(slotId)
+          if (!parsed) return null
+          if (!parsed.isExtra) {
+            return config.agents && config.agents[parsed.baseAgent] ? config.agents[parsed.baseAgent] : null
+          }
+          var entry = getExtraSlotEntry(config, slotId)
+          if (entry && entry.choice) return entry.choice
+          return config.agents && config.agents[parsed.baseAgent] ? config.agents[parsed.baseAgent] : null
+        }
+
+        function getAddSlotLimitState(config, baseAgent) {
+          var extraIds = getExtraSlotIds(config)
+          var totalExtras = extraIds.length
+          var perAgentExtras = 0
+          for (var i = 0; i < extraIds.length; i++) {
+            if (baseAgentOf(extraIds[i]) === baseAgent) perAgentExtras++
+          }
+          if (perAgentExtras >= MAX_EXTRA_SLOTS_PER_AGENT) {
+            return { allowed: false, reason: T('slotLimitAgentTip', { max: MAX_EXTRA_SLOTS_PER_AGENT }) }
+          }
+          if (totalExtras >= MAX_TOTAL_EXTRA_SLOTS) {
+            return { allowed: false, reason: T('slotLimitTotalTip', { max: MAX_TOTAL_EXTRA_SLOTS }) }
+          }
+          return { allowed: true, reason: '' }
+        }
+
+        function formatSlotCardToastName(slotId, config) {
+          var parsed = parseSlotId(slotId)
+          if (!parsed) return AGENT_LABELS[slotId] || String(slotId || '')
+          var baseLabel = AGENT_LABELS[parsed.baseAgent] || parsed.baseAgent
+          if (!parsed.isExtra) return baseLabel
+          var entry = getExtraSlotEntry(config, slotId)
+          if (entry && typeof entry.label === 'string' && entry.label.trim()) {
+            return baseLabel + ' · ' + entry.label.trim()
+          }
+          return baseLabel + ' #' + parsed.instance
+        }
+
+        function formatSlotShortTag(slotId, choice, catalog, customLabel) {
+          if (typeof customLabel === 'string' && customLabel.trim()) return customLabel.trim()
+          var parsed = parseSlotId(slotId)
+          var base = parsed ? parsed.baseAgent : slotId
+          if (choice && typeof choice === 'object') {
+            if (base === 'devin' && typeof choice.family === 'string' && choice.family.trim()) {
+              return choice.family.trim()
+            }
+            var rawModel = typeof choice.model === 'string' ? choice.model.trim() : ''
+            if (rawModel) {
+              var models = (catalog && catalog.agents && catalog.agents[base]) || []
+              var matched = findMatchingStandardModel(models, rawModel)
+              if (matched && matched.label) return matched.label
+              var tail = rawModel.split('/').pop()
+              if (tail) return tail
+            }
+          }
+          return parsed && parsed.isExtra ? '#' + parsed.instance : (AGENT_LABELS[base] || String(slotId || ''))
+        }
+
+        function countSiblingBaseSlots(slotIds, baseAgent) {
+          var count = 0
+          var arr = Array.isArray(slotIds) ? slotIds : []
+          for (var i = 0; i < arr.length; i++) {
+            if (baseAgentOf(arr[i]) === baseAgent) count++
+          }
+          return count
+        }
+
+        function formatSlotLabel(slotId, config, catalog, siblingSlotIds) {
+          var parsed = parseSlotId(slotId)
+          if (!parsed) return AGENT_LABELS[slotId] || String(slotId || '')
+          var baseLabel = AGENT_LABELS[parsed.baseAgent] || parsed.baseAgent
+          var entry = parsed.isExtra ? getExtraSlotEntry(config, slotId) : null
+          var customLabel = entry && typeof entry.label === 'string' ? entry.label.trim() : ''
+          var sameBaseCount = countSiblingBaseSlots(siblingSlotIds, parsed.baseAgent)
+          if (sameBaseCount < 2 && !parsed.isExtra) {
+            return baseLabel
+          }
+          var choice = getSlotChoice(config, slotId)
+          var tag = formatSlotShortTag(slotId, choice, catalog, customLabel)
+          if (!tag || tag === baseLabel) {
+            return parsed.isExtra ? baseLabel + ' #' + parsed.instance : baseLabel + ' #1'
+          }
+          var duplicateTag = false
+          if (sameBaseCount >= 2 && Array.isArray(siblingSlotIds)) {
+            for (var i = 0; i < siblingSlotIds.length; i++) {
+              var otherId = siblingSlotIds[i]
+              if (otherId === slotId || baseAgentOf(otherId) !== parsed.baseAgent) continue
+              var otherEntry = isExtraSlot(otherId) ? getExtraSlotEntry(config, otherId) : null
+              var otherCustom = otherEntry && typeof otherEntry.label === 'string' ? otherEntry.label.trim() : ''
+              var otherTag = formatSlotShortTag(otherId, getSlotChoice(config, otherId), catalog, otherCustom)
+              if (otherTag === tag) {
+                duplicateTag = true
+                break
+              }
+            }
+          }
+          return baseLabel + ' · ' + tag + (duplicateTag && parsed.isExtra ? ' #' + parsed.instance : '')
+        }
+
+        function getRunSlotIds(lr) {
+          if (!lr) return []
+          var ids = []
+          var seen = {}
+          var launched = Array.isArray(lr.launched) ? lr.launched : []
+          for (var i = 0; i < launched.length; i++) {
+            var sid = launched[i].slotId || launched[i].agent
+            if (sid && !seen[sid]) {
+              seen[sid] = true
+              ids.push(sid)
+            }
+          }
+          var expected = Array.isArray(lr.expected) ? lr.expected : []
+          for (var j = 0; j < expected.length; j++) {
+            if (expected[j] && !seen[expected[j]]) {
+              seen[expected[j]] = true
+              ids.push(expected[j])
+            }
+          }
+          return ids
+        }
+
+        function hasMultiSlotSameBaseInRun(lr) {
+          var ids = getRunSlotIds(lr)
+          var counts = {}
+          for (var i = 0; i < ids.length; i++) {
+            if (isExtraSlot(ids[i])) return true
+            var b = baseAgentOf(ids[i])
+            counts[b] = (counts[b] || 0) + 1
+            if (counts[b] >= 2) return true
+          }
+          return false
+        }
+
+        function findRunLaunchBySlot(lr, slotId) {
+          if (!lr || !Array.isArray(lr.launched)) return null
+          for (var i = 0; i < lr.launched.length; i++) {
+            var item = lr.launched[i]
+            if ((item.slotId || item.agent) === slotId) return item
+          }
+          return null
+        }
+
+        function resolveRunSlotLabel(lr, slotId) {
+          var parsed = parseSlotId(slotId)
+          var base = parsed ? parsed.baseAgent : slotId
+          var baseLabel = AGENT_LABELS[base] || String(slotId || '')
+          var runIds = getRunSlotIds(lr)
+          var sameBaseCount = countSiblingBaseSlots(runIds, base)
+          var item = findRunLaunchBySlot(lr, slotId)
+          if (sameBaseCount < 2 && (!parsed || !parsed.isExtra)) {
+            return baseLabel
+          }
+          if (item && typeof item.displayLabel === 'string' && item.displayLabel.trim()) {
+            return item.displayLabel.trim()
+          }
+          var snap = state.snapshot
+          var settings = item ? (item.effective && item.effective.model ? item.effective : item.requested) : null
+          var choice = settings && settings.model ? settings : (snap ? getSlotChoice(snap.config, slotId) : null)
+          var entry = snap && parsed && parsed.isExtra ? getExtraSlotEntry(snap.config, slotId) : null
+          var customLabel = entry && typeof entry.label === 'string' ? entry.label.trim() : ''
+          var tag = formatSlotShortTag(slotId, choice, snap && snap.catalog, customLabel)
+          if (!tag || tag === baseLabel) {
+            return parsed && parsed.isExtra ? baseLabel + ' #' + parsed.instance : baseLabel
+          }
+          var duplicateTag = false
+          if (sameBaseCount >= 2) {
+            for (var i = 0; i < runIds.length; i++) {
+              var otherId = runIds[i]
+              if (otherId === slotId || baseAgentOf(otherId) !== base) continue
+              var otherItem = findRunLaunchBySlot(lr, otherId)
+              var otherSettings = otherItem ? (otherItem.effective && otherItem.effective.model ? otherItem.effective : otherItem.requested) : null
+              var otherChoice = otherSettings && otherSettings.model ? otherSettings : (snap ? getSlotChoice(snap.config, otherId) : null)
+              var otherEntry = snap && isExtraSlot(otherId) ? getExtraSlotEntry(snap.config, otherId) : null
+              var otherCustom = otherEntry && typeof otherEntry.label === 'string' ? otherEntry.label.trim() : ''
+              var otherTag = formatSlotShortTag(otherId, otherChoice, snap && snap.catalog, otherCustom)
+              if (otherTag === tag) {
+                duplicateTag = true
+                break
+              }
+            }
+          }
+          return baseLabel + ' · ' + tag + (duplicateTag && parsed && parsed.isExtra ? ' #' + parsed.instance : '')
+        }
+
+        function resolveRunSlotChipLabel(lr, slotId) {
+          var full = resolveRunSlotLabel(lr, slotId)
+          var parsed = parseSlotId(slotId)
+          var base = parsed ? parsed.baseAgent : slotId
+          var baseLabel = AGENT_LABELS[base] || String(slotId || '')
+          var runIds = getRunSlotIds(lr)
+          var sameBaseCount = countSiblingBaseSlots(runIds, base)
+          if (sameBaseCount >= 2 && full.indexOf(baseLabel + ' · ') === 0) {
+            return full.slice((baseLabel + ' · ').length)
+          }
+          return full
+        }
+
         var state = {
           snapshot: null,
           otherOpen: false,
           refreshing: false,
+          mutatingSlot: false,
           launching: false,
           stopping: false,
           findingsExpanded: false,
@@ -5349,9 +5816,12 @@
           'cr.setDefaultAgent': true,
           'cr.setReviewers': true,
           'cr.toggleReviewer': true,
+          'cr.addExtraSlot': true,
+          'cr.removeExtraSlot': true,
           'cr.applyPreset': true,
           'cr.setAgentModel': true,
           'cr.setDevinModel': true,
+          'cr.setAgentLayout': true,
           'cr.setReviewPolicy': true,
           'cr.setReviewScope': true,
           'cr.setWorkspaceFocus': true,
@@ -5486,9 +5956,10 @@
           return []
         }
 
-        function resolveDevinSelection(snap) {
-          var current = snap.config.agents.devin
-          var canonicalVendor = current.vendor === '其他' ? 'Other' : current.vendor
+        function resolveDevinSelection(snap, slotId) {
+          var targetSlot = slotId || 'devin'
+          var current = getSlotChoice(snap.config, targetSlot) || snap.config.agents.devin
+          var canonicalVendor = current.vendor === '其他' ? 'Other' : (current.vendor || 'Other')
           var vendors = (snap.catalog && snap.catalog.devinVendors) || []
           var vendorObj =
             vendors.find(function (v) {
@@ -5500,7 +5971,7 @@
               vendorObj.models.find(function (m) {
                 return m.family === current.family
               })) ||
-            { family: current.family, efforts: [] }
+            { family: current.family || current.model, efforts: [] }
           var effortObj =
             (familyObj &&
               familyObj.efforts.find(function (e) {
@@ -5520,6 +5991,7 @@
             return s.modelId === current.model
           })
           return {
+            current: current,
             vendors: vendors,
             vendorObj: vendorObj,
             familyObj: familyObj,
@@ -5550,19 +6022,20 @@
           }, 1400)
         }
 
-        function resolveFocusTargetLabel(focusRes) {
+        function resolveFocusTargetLabel(focusRes, run) {
           if (focusRes && typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim()) {
             return focusRes.sessionTitle.trim()
           }
-          if (focusRes && focusRes.targetAgent) {
-            return AGENT_LABELS[focusRes.targetAgent] || focusRes.targetAgent
+          var targetSlot = focusRes && (focusRes.targetSlotId || focusRes.targetAgent)
+          if (targetSlot) {
+            return resolveRunSlotLabel(run || state.lastLaunch, targetSlot)
           }
           return 'ReviewDock'
         }
 
         function buildCheckStatusToast(run, focusRes) {
           if (focusRes && focusRes.focused && focusRes.surface === 'terminal') {
-            return T('toastFocusedSession', { target: resolveFocusTargetLabel(focusRes) })
+            return T('toastFocusedSession', { target: resolveFocusTargetLabel(focusRes, run) })
           }
           var ov = computeRunOverview(run)
           var r = (focusRes && typeof focusRes.round === 'number' && focusRes.round >= 1) ? focusRes.round : ov.round
@@ -5572,13 +6045,14 @@
           if (focusRes && typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim()) {
             return T('toastStatusChat', { r: r, max: max, done: done, total: total, title: focusRes.sessionTitle.trim() })
           }
-          if (focusRes && focusRes.targetAgent) {
+          var targetSlot = focusRes && (focusRes.targetSlotId || focusRes.targetAgent)
+          if (targetSlot) {
             return T('toastStatusProgressAgent', {
               r: r,
               max: max,
               done: done,
               total: total,
-              agent: AGENT_LABELS[focusRes.targetAgent] || focusRes.targetAgent
+              agent: resolveRunSlotLabel(run, targetSlot)
             })
           }
           return T('toastStatusProgress', { r: r, max: max, done: done, total: total })
@@ -5590,14 +6064,14 @@
             var seen = {}
             for (var i = 0; i < config.reviewers.length; i++) {
               var id = config.reviewers[i]
-              if (AGENT_META[id] && !seen[id]) {
+              if (isKnownSlot(config, id) && !seen[id]) {
                 seen[id] = true
                 out.push(id)
               }
             }
             return out
           }
-          return AGENT_META[config.defaultAgent] ? [config.defaultAgent] : []
+          return isKnownSlot(config, config.defaultAgent) ? [config.defaultAgent] : []
         }
 
         function normalizePluginVersion(raw) {
@@ -5640,12 +6114,13 @@
 
           if (reviewers.length > 1) {
             var names = reviewers.map(function (id) {
-              return AGENT_LABELS[id] || id
+              return formatSlotLabel(id, config, snap.catalog, reviewers)
             })
             var fullTip = reviewers
               .map(function (id) {
-                var lbl = AGENT_LABELS[id] || id
-                var m = id === 'devin' ? config.agents.devin.model : config.agents[id].model
+                var lbl = formatSlotLabel(id, config, snap.catalog, reviewers)
+                var choice = getSlotChoice(config, id)
+                var m = (choice && choice.model) || ''
                 return lbl + ': ' + m
               })
               .join(' | ')
@@ -5663,24 +6138,26 @@
             return
           }
 
-          var agentId = reviewers[0]
-          var agentLabel = AGENT_LABELS[agentId] || agentId
+          var slotId = reviewers[0]
+          var baseId = baseAgentOf(slotId)
+          var agentLabel = formatSlotCardToastName(slotId, config)
           var modelLabel = ''
           var effortLabel = ''
           var speedLabel = ''
 
-          if (agentId === 'devin') {
-            var dev = resolveDevinSelection(snap)
-            modelLabel = (dev.familyObj && dev.familyObj.family) || config.agents.devin.family || config.agents.devin.model
+          if (baseId === 'devin') {
+            var dev = resolveDevinSelection(snap, slotId)
+            var devChoice = dev.current || config.agents.devin
+            modelLabel = (dev.familyObj && dev.familyObj.family) || devChoice.family || devChoice.model
             if (dev.effortObj && dev.effortObj.label && !isDefaultEffortLabel(dev.effortObj.label)) {
               effortLabel = dev.effortObj.label
             }
             speedLabel = formatSpeedLabel(
-              (dev.activeSpeed && dev.activeSpeed.value) || config.agents.devin.speed || inferSpeedFromModelId(config.agents.devin.model)
+              (dev.activeSpeed && dev.activeSpeed.value) || devChoice.speed || inferSpeedFromModelId(devChoice.model)
             )
           } else {
-            var choice = config.agents[agentId]
-            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[agentId]) || []
+            var choice = getSlotChoice(config, slotId) || config.agents[baseId]
+            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[baseId]) || []
             var matched = findMatchingStandardModel(models, choice.model)
             modelLabel = (matched && matched.label) || choice.model
             effortLabel = choice.effort ? formatEffortShort(choice.effort) : ''
@@ -5770,7 +6247,7 @@
             '<div class="row-control">' +
             '<div class="speed-inline">' +
             '<div class="seg-group is-compact" role="group" aria-label="' +
-            esc((AGENT_LABELS[agentId] || agentId) + ' ' + T('speed')) +
+            esc(formatSlotCardToastName(agentId, state.snapshot && state.snapshot.config) + ' ' + T('speed')) +
             '">' +
             buttons.join('') +
             '</div>' +
@@ -5816,7 +6293,7 @@
               '<select class="select-input" data-action="select-effort" data-agent="' +
               esc(agentId) +
               '" aria-label="' +
-              esc((AGENT_LABELS[agentId] || agentId) + ' ' + T('effort')) +
+              esc(formatSlotCardToastName(agentId, state.snapshot && state.snapshot.config) + ' ' + T('effort')) +
               '">' +
               opts +
               '</select>' +
@@ -5857,7 +6334,7 @@
             '</span>' +
             '<div class="row-control">' +
             '<div class="seg-group" role="group" aria-label="' +
-            esc((AGENT_LABELS[agentId] || agentId) + ' ' + T('effort')) +
+            esc(formatSlotCardToastName(agentId, state.snapshot && state.snapshot.config) + ' ' + T('effort')) +
             '">' +
             pills +
             '</div>' +
@@ -5866,13 +6343,53 @@
           )
         }
 
-        function renderCardHeaderHtml(agentId, label, isSelected, selectedCount) {
-          var iconSpec = ICONS[agentId] || ICONS.codex
+        function renderCardHeaderHtml(snap, slotId, label, isSelected, selectedCount) {
+          var parsed = parseSlotId(slotId)
+          var baseId = parsed ? parsed.baseAgent : slotId
+          var extra = Boolean(parsed && parsed.isExtra)
+          var iconSpec = ICONS[baseId] || ICONS.codex
           var iconClass = iconSpec.mode === 'fullbleed' ? 'agent-icon is-fullbleed' : 'agent-icon is-glyph'
           var pillInner = isSelected
             ? (selectedCount > 1 ? CHECK_ICON : '<span class="default-pill-dot" aria-hidden="true"></span>') + esc(T('pillSelected'))
             : esc(T('pillAdd'))
           var pillTitle = isSelected ? T('removeChipTip') : T('pillAdd')
+          var badgeHtml = extra
+            ? '<span class="slot-badge" aria-label="#' + esc(parsed.instance) + '">#' + esc(parsed.instance) + '</span>'
+            : ''
+          var slotBtnHtml = ''
+          if (extra) {
+            var removeName = formatSlotCardToastName(slotId, snap && snap.config)
+            var removeBusy = Boolean(state.mutatingSlot || pendingWrites > 0)
+            slotBtnHtml =
+              '<button type="button" class="slot-action-btn is-remove" data-action="remove-extra-slot" data-slot-id="' +
+              esc(slotId) +
+              '"' +
+              (removeBusy ? ' disabled' : '') +
+              ' title="' +
+              esc(T('removeSlotTitle', { name: removeName })) +
+              '" aria-label="' +
+              esc(T('removeSlotAria', { name: removeName })) +
+              '">' +
+              CLOSE_XS_ICON +
+              '</button>'
+          } else {
+            var limit = getAddSlotLimitState(snap && snap.config, baseId)
+            var addDisabled = Boolean(state.mutatingSlot || pendingWrites > 0 || !limit.allowed)
+            var addTitle = limit.allowed ? T('addSlotTitle', { name: label }) : limit.reason
+            var addAria = limit.allowed ? T('addSlotAria', { name: label }) : limit.reason
+            slotBtnHtml =
+              '<button type="button" class="slot-action-btn" data-action="add-extra-slot" data-base-agent="' +
+              esc(baseId) +
+              '"' +
+              (addDisabled ? ' disabled' : '') +
+              ' title="' +
+              esc(addTitle) +
+              '" aria-label="' +
+              esc(addAria) +
+              '">' +
+              PLUS_ICON +
+              '</button>'
+          }
           return (
             '<div class="card-head" data-drag-handle="true" title="' +
             esc(T('dragTitle')) +
@@ -5893,11 +6410,14 @@
             '<span class="agent-name">' +
             esc(label) +
             '</span>' +
+            badgeHtml +
             '</div>' +
+            '<div class="card-head-actions">' +
+            slotBtnHtml +
             '<button type="button" class="default-pill' +
             (isSelected ? ' is-active' : '') +
             '" data-action="toggle-reviewer" data-agent="' +
-            esc(agentId) +
+            esc(slotId) +
             '" title="' +
             esc(pillTitle) +
             '" aria-pressed="' +
@@ -5905,16 +6425,19 @@
             '">' +
             pillInner +
             '</button>' +
+            '</div>' +
             '</div>'
           )
         }
 
-        function renderStandardCardHtml(snap, id, label) {
+        function renderStandardCardHtml(snap, slotId, label) {
           var config = snap.config
-          var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[id]) || []
-          var current = config.agents[id]
+          var baseId = baseAgentOf(slotId)
+          var extra = isExtraSlot(slotId)
+          var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[baseId]) || []
+          var current = getSlotChoice(config, slotId) || config.agents[baseId]
           var activeModel = findMatchingStandardModel(models, current.model)
-          var caps = snap.launchCapabilities[id]
+          var caps = snap.launchCapabilities[baseId]
           var modelOptions = activeModel ? models : [{ id: current.model, label: current.model + T('unlisted'), efforts: [] }].concat(models)
           var selectedModelId = (activeModel && activeModel.id) || current.model
           var efforts = (activeModel && activeModel.efforts) || []
@@ -5926,7 +6449,8 @@
               : undefined
           var activeSpeed = resolveActiveStandardSpeed(activeModel, current)
           var reviewers = getSelectedReviewers(config)
-          var isSelected = reviewers.indexOf(id) >= 0
+          var isSelected = reviewers.indexOf(slotId) >= 0
+          var cardAriaName = formatSlotCardToastName(slotId, config)
 
           var selectOptionsHtml = modelOptions
             .map(function (m) {
@@ -5946,9 +6470,11 @@
             '<article class="agent-card' +
             (isSelected ? ' is-default' : '') +
             '" data-agent-card="' +
-            esc(id) +
-            '">' +
-            renderCardHeaderHtml(id, label, isSelected, reviewers.length) +
+            esc(slotId) +
+            '"' +
+            (extra ? ' data-base-agent="' + esc(baseId) + '" data-extra-slot="true"' : '') +
+            '>' +
+            renderCardHeaderHtml(snap, slotId, label, isSelected, reviewers.length) +
             '<div class="card-rows">' +
             '<div class="control-row">' +
             '<span class="row-label">' +
@@ -5956,24 +6482,24 @@
             '</span>' +
             '<div class="row-control"><div class="select-wrap">' +
             '<select class="select-input" data-action="select-model" data-agent="' +
-            esc(id) +
+            esc(slotId) +
             '"' + (caps.model ? '' : ' disabled') + ' title="' +
             esc(current.model) +
             '" aria-label="' +
-            esc(label + ' ' + T('model')) +
+            esc(cardAriaName + ' ' + T('model')) +
             '">' +
             selectOptionsHtml +
             '</select>' +
             CHEVRON_DOWN +
             '</div></div>' +
             '</div>' +
-            renderEffortRowHtml(id, efforts, activeEffort, function (e) {
+            renderEffortRowHtml(slotId, efforts, activeEffort, function (e) {
               return e
             }) +
-            renderSpeedRowHtml(id, ((activeModel && activeModel.speeds) || []).filter(function (s) { return caps.variant && s.kind === 'variant' }), activeSpeed) +
+            renderSpeedRowHtml(slotId, ((activeModel && activeModel.speeds) || []).filter(function (s) { return caps.variant && s.kind === 'variant' }), activeSpeed) +
             ((!caps.model || ((activeModel && activeModel.speeds) || []).some(function (s) { return s.kind !== 'variant' })) ?
               '<span class="row-hint">' + esc(caps.model ? T('speedClient') : T('modelSpeedClient')) + '</span>' : '') +
-            (snap.catalog.sources[id] && snap.catalog.sources[id] !== 'orca-cache' && snap.catalog.sources[id] !== 'Orca 本地缓存'
+            (snap.catalog.sources[baseId] && snap.catalog.sources[baseId] !== 'orca-cache' && snap.catalog.sources[baseId] !== 'Orca 本地缓存'
               ? '<span class="row-hint">' + esc(T('builtinHint')) + '</span>'
               : '') +
             '</div>' +
@@ -5981,18 +6507,26 @@
           )
         }
 
-        function renderDevinCardHtml(snap) {
+        function renderDevinCardHtml(snap, slotId) {
+          var targetSlot = slotId || 'devin'
+          var extra = isExtraSlot(targetSlot)
           var config = snap.config
           var reviewers = getSelectedReviewers(config)
-          var isSelected = reviewers.indexOf('devin') >= 0
-          var dev = resolveDevinSelection(snap)
+          var isSelected = reviewers.indexOf(targetSlot) >= 0
+          var dev = resolveDevinSelection(snap, targetSlot)
+          var cur = dev.current || config.agents.devin
+          var cardAriaName = formatSlotCardToastName(targetSlot, config)
 
           if (!dev.vendorObj || !dev.familyObj || !dev.effortObj) {
             return (
               '<article class="agent-card' +
               (isSelected ? ' is-default' : '') +
-              '" data-agent-card="devin">' +
-              renderCardHeaderHtml('devin', 'Devin', isSelected, reviewers.length) +
+              '" data-agent-card="' +
+              esc(targetSlot) +
+              '"' +
+              (extra ? ' data-base-agent="devin" data-extra-slot="true"' : '') +
+              '>' +
+              renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length) +
               '<div class="card-rows"><span class="row-hint">' + esc(T('devinEmpty')) + '</span></div>' +
               '</article>'
             )
@@ -6026,11 +6560,39 @@
             })
             .join('')
 
+          var hookOrHintHtml = extra
+            ? '<span class="row-hint" title="DEVIN_MODEL=' + esc(cur.model) + '">' + esc(T('devinExtraHint')) + '</span>'
+            : '<div class="switch-row">' +
+              '<div class="switch-meta">' +
+              '<span class="switch-label">' +
+              esc(T('devinApply')) +
+              '</span>' +
+              '<span class="switch-sub" title="DEVIN_MODEL=' +
+              esc(cur.model) +
+              '">' +
+              esc(T('devinSets')) +
+              'DEVIN_MODEL=' +
+              esc(cur.model) +
+              '</span>' +
+              '</div>' +
+              '<button type="button" class="switch-btn" role="switch" data-action="toggle-devin-hook" aria-checked="' +
+              (config.devinLaunchHook ? 'true' : 'false') +
+              '" aria-label="' +
+              esc(T('devinApply')) +
+              '">' +
+              '<span class="switch-knob" aria-hidden="true"></span>' +
+              '</button>' +
+              '</div>'
+
           return (
             '<article class="agent-card' +
             (isSelected ? ' is-default' : '') +
-            '" data-agent-card="devin">' +
-            renderCardHeaderHtml('devin', 'Devin', isSelected, reviewers.length) +
+            '" data-agent-card="' +
+            esc(targetSlot) +
+            '"' +
+            (extra ? ' data-base-agent="devin" data-extra-slot="true"' : '') +
+            '>' +
+            renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length) +
             '<div class="card-rows">' +
             '<div class="control-row">' +
             '<span class="row-label">' +
@@ -6039,8 +6601,10 @@
             '<div class="row-control">' +
             '<div class="devin-pair">' +
             '<div class="select-wrap">' +
-            '<select class="select-input" data-action="select-devin-vendor" aria-label="Devin ' +
-            esc(T('devinVendor')) +
+            '<select class="select-input" data-action="select-devin-vendor" data-agent="' +
+            esc(targetSlot) +
+            '" aria-label="' +
+            esc(cardAriaName + ' ' + T('devinVendor')) +
             '" title="' +
             esc(T('devinVendor')) +
             '">' +
@@ -6049,10 +6613,12 @@
             CHEVRON_DOWN +
             '</div>' +
             '<div class="select-wrap">' +
-            '<select class="select-input" data-action="select-devin-family" aria-label="Devin ' +
-            esc(T('model')) +
+            '<select class="select-input" data-action="select-devin-family" data-agent="' +
+            esc(targetSlot) +
+            '" aria-label="' +
+            esc(cardAriaName + ' ' + T('model')) +
             '" title="' +
-            esc(config.agents.devin.model) +
+            esc(cur.model) +
             '">' +
             familyOptionsHtml +
             '</select>' +
@@ -6061,31 +6627,11 @@
             '</div>' +
             '</div>' +
             '</div>' +
-            renderEffortRowHtml('devin', dev.familyObj.efforts, dev.effortObj.id, function (e) {
+            renderEffortRowHtml(targetSlot, dev.familyObj.efforts, dev.effortObj.id, function (e) {
               return e.label
             }) +
-            renderSpeedRowHtml('devin', dev.effortSpeeds, dev.activeSpeed) +
-            '<div class="switch-row">' +
-            '<div class="switch-meta">' +
-            '<span class="switch-label">' +
-            esc(T('devinApply')) +
-            '</span>' +
-            '<span class="switch-sub" title="DEVIN_MODEL=' +
-            esc(config.agents.devin.model) +
-            '">' +
-            esc(T('devinSets')) +
-            'DEVIN_MODEL=' +
-            esc(config.agents.devin.model) +
-            '</span>' +
-            '</div>' +
-            '<button type="button" class="switch-btn" role="switch" data-action="toggle-devin-hook" aria-checked="' +
-            (config.devinLaunchHook ? 'true' : 'false') +
-            '" aria-label="' +
-            esc(T('devinApply')) +
-            '">' +
-            '<span class="switch-knob" aria-hidden="true"></span>' +
-            '</button>' +
-            '</div>' +
+            renderSpeedRowHtml(targetSlot, dev.effortSpeeds, dev.activeSpeed) +
+            hookOrHintHtml +
             '</div>' +
             '</article>'
           )
@@ -6144,7 +6690,7 @@
           var srcPrimary = Array.isArray(config.primaryAgents) ? config.primaryAgents : DEFAULT_PRIMARY_IDS
           for (var i = 0; i < srcPrimary.length; i++) {
             var pid = srcPrimary[i]
-            if (AGENT_META[pid] && !seen[pid]) {
+            if (isKnownSlot(config, pid) && !seen[pid]) {
               seen[pid] = true
               primary.push(pid)
             }
@@ -6154,7 +6700,7 @@
           var srcOrder = Array.isArray(config.agentOrder) ? config.agentOrder : ALL_AGENT_IDS
           for (var j = 0; j < srcOrder.length; j++) {
             var oid = srcOrder[j]
-            if (AGENT_META[oid] && !seen[oid]) {
+            if (isKnownSlot(config, oid) && !seen[oid]) {
               seen[oid] = true
               secondary.push(oid)
             }
@@ -6166,24 +6712,39 @@
               secondary.push(fid)
             }
           }
+          var extraIds = getExtraSlotIds(config)
+          for (var e = 0; e < extraIds.length; e++) {
+            var eid = extraIds[e]
+            if (seen[eid]) continue
+            seen[eid] = true
+            var base = baseAgentOf(eid)
+            var inPrimary = primary.indexOf(base) >= 0
+            var targetArr = inPrimary ? primary : secondary
+            var insertAfter = -1
+            for (var idx = 0; idx < targetArr.length; idx++) {
+              if (targetArr[idx] === base || baseAgentOf(targetArr[idx]) === base) {
+                insertAfter = idx
+              }
+            }
+            if (insertAfter >= 0) {
+              targetArr.splice(insertAfter + 1, 0, eid)
+            } else {
+              targetArr.push(eid)
+            }
+          }
           return { primary: primary, secondary: secondary }
         }
 
         function renderAgentCardById(snap, id) {
-          var meta = AGENT_META[id]
-          if (!meta) return ''
-          return meta.kind === 'devin' ? renderDevinCardHtml(snap) : renderStandardCardHtml(snap, meta.id, meta.label)
+          var baseId = baseAgentOf(id)
+          var meta = AGENT_META[baseId]
+          if (!meta || !isKnownSlot(snap.config, id)) return ''
+          return meta.kind === 'devin' ? renderDevinCardHtml(snap, id) : renderStandardCardHtml(snap, id, meta.label)
         }
 
         var MIN_REVIEW_ROUNDS = 1
         var MAX_REVIEW_ROUNDS = 20
         var DEFAULT_MAX_REVIEW_ROUNDS = 3
-
-        var MINUS_ICON =
-          '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2.5 6h7"/></svg>'
-
-        var PLUS_ICON =
-          '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>'
 
         var REVIEW_SCOPE_OPTIONS = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
 
@@ -6507,17 +7068,19 @@
               verdictClass = 'is-warn'
               barClass = 'is-warn'
             } else if (isFixing || gate.reason === 'fixing') {
+              var fixerSlotId = fix && (fix.fixerSlotId || fix.fixer)
+              var fixerDisplay = fixerSlotId ? resolveRunSlotLabel(lr, fixerSlotId) : ''
               if (fix && Array.isArray(fix.queue) && fix.queue.length > 1) {
                 var activeQIdx = fix.queue.findIndex(function (s) { return s.phase === 'fixing' })
                 var displayIdx = activeQIdx >= 0 ? activeQIdx + 1 : fix.queue.filter(function (s) { return s.phase === 'fixed' }).length
                 verdictLabel = T('vFixingQueue', {
-                  fixer: AGENT_LABELS[fix.fixer] || fix.fixer,
+                  fixer: fixerDisplay,
                   idx: Math.max(1, displayIdx),
                   total: fix.queue.length
                 })
                 verdictClass = 'is-running'
               } else {
-                verdictLabel = T('vFixing', { fixer: (fix && (AGENT_LABELS[fix.fixer] || fix.fixer)) || '' })
+                verdictLabel = T('vFixing', { fixer: fixerDisplay })
                 verdictClass = 'is-running'
               }
             } else {
@@ -6652,12 +7215,15 @@
 
           var rowsHtml = launched
             .map(function (x) {
-              var iconSpec = ICONS[x.agent] || ICONS.codex
+              var rowSlotId = x.slotId || x.agent
+              var rowBaseId = baseAgentOf(rowSlotId)
+              var iconSpec = ICONS[rowBaseId] || ICONS.codex
               var iconCls = iconSpec.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
               var prog = computeAgentProgress(x)
               var settings = x.effective && (x.effective.model || x.effective.effort) ? x.effective : (x.requested || {})
               var modelShort = settings.model ? String(settings.model).split('/').pop() : ''
               var modelLine = [modelShort, settings.effort ? formatEffortShort(settings.effort) : ''].filter(Boolean).join(' · ')
+              var rowDisplayName = resolveRunSlotLabel(lr, rowSlotId)
               var barToneClass =
                 prog.tone === 'blocked' || prog.tone === 'err'
                   ? ' is-blocked'
@@ -6705,8 +7271,10 @@
                 iconSpec.html +
                 '</span>' +
                 '<div class="run-agent-meta">' +
-                '<span class="run-agent-name">' +
-                esc(AGENT_LABELS[x.agent] || x.agent) +
+                '<span class="run-agent-name" title="' +
+                esc(rowDisplayName) +
+                '">' +
+                esc(rowDisplayName) +
                 '</span>' +
                 (modelLine
                   ? '<span class="run-agent-model" title="' + esc(modelLine) + '">' + esc(modelLine) + '</span>'
@@ -6715,7 +7283,9 @@
               var agentIdHtml =
                 x.stage === 'reportReady'
                   ? '<button type="button" class="run-agent-open-btn" data-action="open-agent-report" data-agent="' +
-                    esc(x.agent) +
+                    esc(rowSlotId) +
+                    '" data-slot-id="' +
+                    esc(rowSlotId) +
                     '" title="' +
                     esc(T('openReportTip') + ' — ' + (x.reportPath || '')) +
                     '">' +
@@ -6725,7 +7295,9 @@
 
               return (
                 '<div class="run-agent-row" data-progress-agent="' +
-                esc(x.agent) +
+                esc(rowSlotId) +
+                '" data-progress-slot="' +
+                esc(rowSlotId) +
                 '">' +
                 '<div class="run-agent-top">' +
                 agentIdHtml +
@@ -6748,11 +7320,11 @@
             })
             .join('')
 
-          function buildFixRowKey(targetRunId, agent) {
-            return String(targetRunId || lr.runId || '') + '::' + String(agent || '')
+          function buildFixRowKey(targetRunId, slotId) {
+            return String(targetRunId || lr.runId || '') + '::' + String(slotId || '')
           }
 
-          function renderUndoConfirmBar(agent, targetRunId, targetReportDir, files, isBusy) {
+          function renderUndoConfirmBar(slotId, targetRunId, targetReportDir, files, isBusy) {
             var list = Array.isArray(files) ? files : []
             var visible = list.slice(0, 5)
             var extraCount = Math.max(0, list.length - visible.length)
@@ -6769,7 +7341,7 @@
                 : '<div class="run-undo-confirm-files"><span class="run-undo-confirm-file">' + esc(T('undoNoFiles')) + '</span></div>'
             return (
               '<div class="run-undo-confirm" data-undo-confirm-agent="' +
-              esc(agent) +
+              esc(slotId) +
               '"' +
               (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
               '>' +
@@ -6782,7 +7354,9 @@
               esc(T('undoCancelBtn')) +
               '</button>' +
               '<button type="button" class="run-undo-confirm-btn" data-action="confirm-revert-fix-patch" data-agent="' +
-              esc(agent) +
+              esc(slotId) +
+              '" data-slot-id="' +
+              esc(slotId) +
               '"' +
               (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
               (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '') +
@@ -6796,8 +7370,9 @@
           }
 
           function renderPatchControls(step, targetRunId, targetReportDir) {
-            var rowKey = buildFixRowKey(targetRunId, step.agent)
-            var isBusy = state.revertingKey === rowKey || state.reapplyingKey === rowKey || state.revertingAgent === step.agent
+            var stepSlot = step.slotId || step.agent
+            var rowKey = buildFixRowKey(targetRunId, stepSlot)
+            var isBusy = state.revertingKey === rowKey || state.reapplyingKey === rowKey || state.revertingAgent === stepSlot
             var targetAttrs =
               (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
               (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '')
@@ -6808,7 +7383,9 @@
               if (step.patchPath) {
                 actionHtml +=
                   '<button type="button" class="run-reapply-patch-btn" data-action="reapply-fix-patch" data-agent="' +
-                  esc(step.agent) +
+                  esc(stepSlot) +
+                  '" data-slot-id="' +
+                  esc(stepSlot) +
                   '"' +
                   targetAttrs +
                   (isBusy ? ' disabled' : '') +
@@ -6821,7 +7398,9 @@
             } else if (step.patchPath) {
               actionHtml =
                 '<button type="button" class="run-undo-patch-btn" data-action="revert-fix-patch" data-agent="' +
-                esc(step.agent) +
+                esc(stepSlot) +
+                '" data-slot-id="' +
+                esc(stepSlot) +
                 '"' +
                 targetAttrs +
                 (isBusy ? ' disabled' : '') +
@@ -6839,7 +7418,7 @@
                       : Array.isArray(step.patchFiles)
                         ? step.patchFiles
                         : []
-                confirmHtml = renderUndoConfirmBar(step.agent, targetRunId, targetReportDir, declaredFiles, isBusy)
+                confirmHtml = renderUndoConfirmBar(stepSlot, targetRunId, targetReportDir, declaredFiles, isBusy)
               }
             }
             return { actionHtml: actionHtml, confirmHtml: confirmHtml }
@@ -6855,6 +7434,7 @@
                 : [
                     {
                       agent: fx.fixer,
+                      slotId: fx.fixerSlotId || fx.fixer,
                       phase:
                         fx.phase === 'fixApplied' || fx.phase === 'reReviewTriggered' || fx.phase === 'completed'
                           ? 'fixed'
@@ -6868,12 +7448,14 @@
                   ]
             fixRowHtml = fxSteps
               .map(function (step, idx) {
-                var fxIcon = ICONS[step.agent] || ICONS.codex
+                var stepSlot = step.slotId || step.agent
+                var stepBase = baseAgentOf(stepSlot)
+                var fxIcon = ICONS[stepBase] || ICONS.codex
                 var fxIconCls = fxIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
-                var fxFixerName = AGENT_LABELS[step.agent] || step.agent
-                var peerIds = (fx.reReviewers || []).filter(function (id) { return id !== step.agent })
+                var fxFixerName = resolveRunSlotLabel(lr, stepSlot)
+                var peerIds = (fx.reReviewers || []).filter(function (id) { return id !== stepSlot })
                 var fxPeers = (peerIds.length > 0 ? peerIds : fx.reReviewers || [])
-                  .map(function (id) { return AGENT_LABELS[id] || id })
+                  .map(function (id) { return resolveRunSlotLabel(lr, id) })
                   .join(fxSep)
                 var fxRatio =
                   step.phase === 'queued'
@@ -6941,7 +7523,9 @@
                   ((step.phase === 'skipped' || step.phase === 'halted') && Boolean(step.reportPath))
                 var fxIdHtml = canOpenFixReport
                   ? '<button type="button" class="run-agent-open-btn" data-action="open-fix-report" data-agent="' +
-                    esc(step.agent) +
+                    esc(stepSlot) +
+                    '" data-slot-id="' +
+                    esc(stepSlot) +
                     '" title="' +
                     esc(T('openReportTip') + ' — ' + (step.reportPath || '')) +
                     '">' +
@@ -6954,7 +7538,9 @@
                   '" data-fix-handoff="' +
                   esc(step.phase) +
                   '" data-fix-agent="' +
-                  esc(step.agent) +
+                  esc(stepSlot) +
+                  '" data-fix-slot="' +
+                  esc(stepSlot) +
                   '">' +
                   '<div class="run-agent-top">' +
                   fxIdHtml +
@@ -6980,9 +7566,11 @@
           if (historyEntries.length > 0) {
             var historyHtml = historyEntries
               .map(function (entry, hIdx) {
-                var hIcon = ICONS[entry.agent] || ICONS.codex
+                var hSlot = entry.slotId || entry.agent
+                var hBase = baseAgentOf(hSlot)
+                var hIcon = ICONS[hBase] || ICONS.codex
                 var hIconCls = hIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
-                var hFixerName = AGENT_LABELS[entry.agent] || entry.agent
+                var hFixerName = resolveRunSlotLabel(lr, hSlot)
                 var hPatchUi = renderPatchControls(entry, entry.runId, entry.reportDir)
                 var hTagHtml =
                   entry.phase === 'fixing'
@@ -7015,7 +7603,9 @@
                   '</div>'
                 var hIdHtml = entry.reportPath
                   ? '<button type="button" class="run-agent-open-btn" data-action="open-fix-report" data-agent="' +
-                    esc(entry.agent) +
+                    esc(hSlot) +
+                    '" data-slot-id="' +
+                    esc(hSlot) +
                     '" data-target-run-id="' +
                     esc(entry.runId) +
                     '"' +
@@ -7034,7 +7624,9 @@
                   '" data-fix-history-run-id="' +
                   esc(entry.runId) +
                   '" data-fix-agent="' +
-                  esc(entry.agent) +
+                  esc(hSlot) +
+                  '" data-fix-slot="' +
+                  esc(hSlot) +
                   '">' +
                   '<div class="run-agent-top">' +
                   hIdHtml +
@@ -7056,6 +7648,7 @@
           if (deduped.length > 0) {
             var visibleFindings = state.findingsExpanded ? deduped : deduped.slice(0, 4)
             var sepList = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+            var showSlotSrcChips = hasMultiSlotSameBaseInRun(lr)
             var findingRowsHtml = visibleFindings
               .map(function (item) {
                 var sevCls = item.severity === 'high' ? 'is-high' : item.severity === 'medium' ? 'is-med' : 'is-low'
@@ -7073,12 +7666,22 @@
                     '</button>'
                   : ''
                 var srcs = Array.isArray(item.sources) ? item.sources : []
-                var srcNames = srcs.map(function (id) { return AGENT_LABELS[id] || id }).join(sepList)
+                var srcNames = srcs.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(sepList)
                 var consensusHtml = srcs.length >= 2
                   ? '<span class="run-finding-consensus" title="' + esc(srcNames) + '">' + esc(srcs.length + 'x') + '</span>'
                   : ''
-                var metaHtml = fileBtnHtml || consensusHtml
-                  ? '<div class="run-finding-meta">' + fileBtnHtml + consensusHtml + '</div>'
+                var needsSrcChips = showSlotSrcChips || srcs.some(isExtraSlot)
+                var srcChipsHtml = needsSrcChips && srcs.length > 0
+                  ? srcs
+                      .map(function (id) {
+                        var fullLbl = resolveRunSlotLabel(lr, id)
+                        var chipLbl = resolveRunSlotChipLabel(lr, id)
+                        return '<span class="run-finding-src-chip" title="' + esc(fullLbl) + '">' + esc(chipLbl) + '</span>'
+                      })
+                      .join('')
+                  : ''
+                var metaHtml = fileBtnHtml || consensusHtml || srcChipsHtml
+                  ? '<div class="run-finding-meta">' + fileBtnHtml + consensusHtml + srcChipsHtml + '</div>'
                   : ''
                 return (
                   '<div class="run-finding-row" data-finding-id="' + esc(item.id) + '">' +
@@ -7113,7 +7716,7 @@
                 ? [lr.fixedBy]
                 : []
           var crossSep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
-          var crossFixerNames = crossFixers.map(function (id) { return AGENT_LABELS[id] || id }).join(crossSep)
+          var crossFixerNames = crossFixers.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(crossSep)
           var crossBadgeHtml = crossFixers.length > 0
             ? '<span class="run-fix-badge" title="' +
               esc(T('crossReviewTip', { fixer: crossFixerNames })) +
@@ -7396,7 +7999,7 @@
             typeof serverPlan === 'object' &&
             Boolean(serverPlan.autoFixRequested) === autoFix &&
             Boolean(serverPlan.fixWithReviewerRequested) === fixWithReviewer &&
-            (serverPlan.executor !== 'reviewer' || !reviewers.length || serverPlan.agent === reviewers[0])
+            (serverPlan.executor !== 'reviewer' || !reviewers.length || (serverPlan.slotId || serverPlan.agent) === reviewers[0])
           ) {
             return serverPlan
           }
@@ -7421,7 +8024,8 @@
           if (fixWithReviewer && reviewers.length > 0) {
             return {
               executor: 'reviewer',
-              agent: reviewers[0],
+              agent: baseAgentOf(reviewers[0]),
+              slotId: reviewers[0],
               reason: reviewers.length === 1 ? 'single-reviewer-direct' : 'ok',
               autoFixRequested: true,
               fixWithReviewerRequested: true,
@@ -7444,7 +8048,9 @@
           if (plan.executor === 'origin') {
             text = T('fixPlanOrigin')
           } else if (plan.executor === 'reviewer') {
-            var agentLabel = AGENT_LABELS[plan.agent] || plan.agent || ''
+            var reviewers = getSelectedReviewers(snap.config)
+            var planSlot = plan.slotId || plan.agent || ''
+            var agentLabel = planSlot ? formatSlotLabel(planSlot, snap.config, snap.catalog, reviewers) : ''
             if (plan.reason === 'single-reviewer-direct' || !plan.hasIndependentReReview) {
               text = T('fixPlanReviewerDirect', { agent: agentLabel })
             } else {
@@ -7535,8 +8141,10 @@
 
           var chipsHtml = reviewers
             .map(function (id) {
-              var iconSpec = ICONS[id] || ICONS.codex
+              var baseId = baseAgentOf(id)
+              var iconSpec = ICONS[baseId] || ICONS.codex
               var iconCls = iconSpec.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+              var chipLabel = formatSlotLabel(id, snap.config, snap.catalog, reviewers)
               return (
                 '<button type="button" class="reviewer-chip" data-action="toggle-reviewer" data-agent="' +
                 esc(id) +
@@ -7549,7 +8157,7 @@
                 iconSpec.html +
                 '</span>' +
                 '<span>' +
-                esc(AGENT_LABELS[id] || id) +
+                esc(chipLabel) +
                 '</span>' +
                 (canRemove ? CLOSE_XS_ICON : '') +
                 '</button>'
@@ -7813,7 +8421,7 @@
             secondaryIds.length > 0
               ? secondaryIds
                   .map(function (id) {
-                    return AGENT_LABELS[id] || id
+                    return formatSlotCardToastName(id, snap.config)
                   })
                   .join(' · ')
               : T('tuckHint')
@@ -7825,7 +8433,9 @@
           var devinSrcLabel =
             rawDevinSrc === 'devin-cache' || rawDevinSrc === 'Devin Desktop 缓存'
               ? T('devinCache')
-              : T('builtinCatalog')
+              : rawDevinSrc === 'orca-cache' || rawDevinSrc === 'Orca 本地缓存'
+                ? T('orcaCache')
+                : T('builtinCatalog')
 
           appEl.className = 'page'
           var nextPage = document.createElement('div')
@@ -7951,13 +8561,19 @@
         function resolveDocLinkTarget(href) {
           var clean = String(href || '').trim()
           if (!clean) return null
-          var mAgent = clean.match(/^(?:\.\/)?([a-z0-9-]+)-review\.md$/i)
-          if (mAgent && AGENT_LABELS[mAgent[1]]) {
-            return { kind: 'agent', agent: mAgent[1] }
+          var mAgent = clean.match(/^(?:\.\/)?([a-z0-9_-]+)-review\.md$/i)
+          if (mAgent) {
+            var agentSlot = mAgent[1].toLowerCase()
+            if (parseSlotId(agentSlot)) {
+              return { kind: 'agent', agent: agentSlot, slotId: agentSlot }
+            }
           }
-          var mFix = clean.match(/^(?:\.\/)?fix-summary-([a-z0-9-]+)\.md$/i)
-          if (mFix && AGENT_LABELS[mFix[1]]) {
-            return { kind: 'fix', agent: mFix[1] }
+          var mFix = clean.match(/^(?:\.\/)?fix-summary-([a-z0-9_-]+)\.md$/i)
+          if (mFix) {
+            var fixSlot = mFix[1].toLowerCase()
+            if (parseSlotId(fixSlot)) {
+              return { kind: 'fix', agent: fixSlot, slotId: fixSlot }
+            }
           }
           if (/^(?:\.\/)?review-summary\.md$/i.test(clean)) return { kind: 'summary' }
           if (/^(?:\.\.\/|\.\/)?HISTORY\.md$/i.test(clean)) return { kind: 'history' }
@@ -7976,6 +8592,7 @@
                 esc(target.kind) +
                 '"' +
                 (target.agent ? ' data-agent="' + esc(target.agent) + '"' : '') +
+                (target.slotId ? ' data-slot-id="' + esc(target.slotId) + '"' : '') +
                 '>' +
                 cleanLabel +
                 '</button>'
@@ -8185,8 +8802,13 @@
         function formatReportTabLabel(doc) {
           if (doc.kind === 'summary') return T('openSummary')
           if (doc.kind === 'history') return T('readerHistoryTab')
-          if (doc.kind === 'fix') return T('readerFixPrefix') + (AGENT_LABELS[doc.agent] || doc.agent || '')
-          return AGENT_LABELS[doc.agent] || doc.agent || doc.fileName
+          var docSlot = doc.slotId || doc.agent || ''
+          var slotText =
+            (typeof doc.displayLabel === 'string' && doc.displayLabel.trim()) ||
+            (docSlot ? resolveRunSlotLabel(state.lastLaunch, docSlot) : '') ||
+            doc.fileName
+          if (doc.kind === 'fix') return T('readerFixPrefix') + slotText
+          return slotText
         }
 
         var lastReportViewerRenderKey = ''
@@ -8205,7 +8827,7 @@
           var docs = Array.isArray(rv.docs) ? rv.docs : []
           var docsSig = docs
             .map(function (d) {
-              return [d.id || '', d.kind || '', d.agent || '', d.fileName || ''].join(':')
+              return [d.id || '', d.kind || '', d.slotId || d.agent || '', d.displayLabel || '', d.fileName || ''].join(':')
             })
             .join('|')
           var renderKey = [
@@ -8236,6 +8858,7 @@
                 docs
                   .map(function (doc) {
                     var active = doc.id === rv.activeId
+                    var tabSlot = doc.slotId || doc.agent || ''
                     return (
                       '<button type="button" role="tab" class="report-tab-btn' +
                       (active ? ' is-active' : '') +
@@ -8244,7 +8867,7 @@
                       '" data-action="switch-report-tab" data-kind="' +
                       esc(doc.kind) +
                       '"' +
-                      (doc.agent ? ' data-agent="' + esc(doc.agent) + '"' : '') +
+                      (tabSlot ? ' data-agent="' + esc(tabSlot) + '" data-slot-id="' + esc(tabSlot) + '"' : '') +
                       ' title="' +
                       esc(doc.fileName) +
                       '">' +
@@ -8304,8 +8927,12 @@
           var reqSeq = ++reportViewerSeq
           var reqId = (opts && opts.clientRequestId) || (state.lastLaunch && state.lastLaunch.clientRequestId)
           var payload = { kind: (opts && opts.kind) || 'report' }
+          var targetSlot = (opts && (opts.slotId || opts.agent)) || undefined
           if (reqId) payload.clientRequestId = reqId
-          if (opts && opts.agent) payload.agent = opts.agent
+          if (targetSlot) {
+            payload.agent = targetSlot
+            payload.slotId = targetSlot
+          }
           if (opts && opts.targetRunId) payload.targetRunId = opts.targetRunId
           if (opts && opts.targetReportDir) payload.targetReportDir = opts.targetReportDir
           var prevDocs = state.reportViewer && Array.isArray(state.reportViewer.docs) ? state.reportViewer.docs : []
@@ -8314,10 +8941,10 @@
               ? 'summary'
               : payload.kind === 'history'
                 ? 'history'
-                : payload.kind === 'agent' && payload.agent
-                  ? 'agent:' + payload.agent
-                  : payload.kind === 'fix' && payload.agent
-                    ? 'fix:' + payload.agent
+                : payload.kind === 'agent' && targetSlot
+                  ? 'agent:' + targetSlot
+                  : payload.kind === 'fix' && targetSlot
+                    ? 'fix:' + targetSlot
                     : state.reportViewer && state.reportViewer.activeId
           state.reportViewer = {
             loading: true,
@@ -8381,8 +9008,8 @@
             }
             if (action === 'switch-report-tab') {
               var tabKind = target.getAttribute('data-kind') || 'report'
-              var tabAgent = target.getAttribute('data-agent') || undefined
-              openReportViewer({ kind: tabKind, agent: tabAgent })
+              var tabSlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent') || undefined
+              openReportViewer({ kind: tabKind, agent: tabSlot, slotId: tabSlot })
               return
             }
             if (action === 'open-finding-file') {
@@ -8435,7 +9062,7 @@
           var fxQueueSig = fx && Array.isArray(fx.queue)
             ? fx.queue.map(function (s) {
                 return [
-                  s.agent,
+                  s.slotId || s.agent,
                   s.phase,
                   s.liveState || '',
                   s.patchPath || '',
@@ -8448,12 +9075,12 @@
           var historySig = Array.isArray(run.fixHistory)
             ? run.fixHistory
                 .map(function (h) {
-                  return [h.runId || '', h.round || 1, h.agent || '', h.phase || '', h.patchPath || '', h.revertedAt || 0].join('/')
+                  return [h.runId || '', h.round || 1, h.slotId || h.agent || '', h.phase || '', h.patchPath || '', h.revertedAt || 0].join('/')
                 })
                 .join(';')
             : ''
           var dedupSig = Array.isArray(run.dedupedFindings)
-            ? run.dedupedFindings.map(function (d) { return [d.id, d.severity, (d.sources || []).length].join(':') }).join(',')
+            ? run.dedupedFindings.map(function (d) { return [d.id, d.severity, (d.sources || []).join('+')].join(':') }).join(',')
             : ''
           var gateSig = run.gate
             ? [
@@ -8486,13 +9113,14 @@
             convSig,
             dedupSig,
             historySig,
-            fx ? [fx.phase, fx.fixer, fx.liveState || '', fx.nextRunId || '', fx.reason || '', fx.error || '', fxQueueSig].join('~') : ''
+            fx ? [fx.phase, fx.fixerSlotId || fx.fixer, fx.liveState || '', fx.nextRunId || '', fx.reason || '', fx.error || '', fxQueueSig].join('~') : ''
           ].join('#')
           var rows = run.launched
             .map(function (x) {
               var f = x.findings
               return [
-                x.agent,
+                x.slotId || x.agent,
+                x.displayLabel || '',
                 x.status,
                 x.stage,
                 x.launchSurface || '',
@@ -9022,7 +9650,7 @@
               !arraysEqual(beforeLists.secondary, finalLayout.secondaryAgents)
 
             if (changed) {
-              var label = AGENT_LABELS[session.agentId] || session.agentId
+              var label = formatSlotCardToastName(session.agentId, snap.config)
               var toastMsg = T('toastOrderSaved')
               if (session.sourceZone === 'secondary' && session.targetZone === 'primary') {
                 toastMsg = T('toastMovedPrimary', { name: label })
@@ -9245,7 +9873,7 @@
           window.addEventListener('keydown', onDragKeyDown)
         })
 
-        function sendStandardAgentChange(agentId, baseModel, fallbackModelId, effort, speedOption) {
+        function sendStandardAgentChange(slotId, baseModel, fallbackModelId, effort, speedOption) {
           var baseId = (baseModel && baseModel.id) || fallbackModelId
           var resolvedModel =
             speedOption && speedOption.kind === 'variant' && speedOption.modelId ? speedOption.modelId : baseId
@@ -9254,7 +9882,7 @@
           var resolvedTier = speedOption && speedOption.kind === 'serviceTier' ? speedOption.serviceTier : undefined
 
           var payload = {
-            agent: agentId,
+            agent: slotId,
             model: resolvedModel,
             fast: resolvedFast
           }
@@ -9267,14 +9895,15 @@
               var spLabel = formatSpeedLabel(resolvedSpeed)
               var detail = [effort ? formatEffortShort(effort) : '', spLabel].filter(Boolean).join(' · ')
               var modelText = ((baseModel && baseModel.label) || resolvedModel) + (detail ? ' (' + detail + ')' : '')
-              applySnapshot(next, T('toastSwitched', { name: AGENT_LABELS[agentId] || agentId, model: modelText }))
+              applySnapshot(next, T('toastSwitched', { name: formatSlotCardToastName(slotId, next.config), model: modelText }))
             })
             .catch(function (err) {
               showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
             })
         }
 
-        function sendDevinChange(vendor, family, effortObj, speedOption) {
+        function sendDevinChange(slotId, vendor, family, effortObj, speedOption) {
+          var targetSlot = slotId || 'devin'
           var model = (speedOption && speedOption.modelId) || effortObj.id
           var speed = speedOption ? speedOption.value : undefined
           var fast = isFastSpeedValue(speed)
@@ -9284,13 +9913,23 @@
             model: model,
             fast: fast
           }
+          if (isExtraSlot(targetSlot)) {
+            payload.slotId = targetSlot
+            payload.agent = targetSlot
+          }
           if (speed) payload.speed = speed
 
           return changeConfig('cr.setDevinModel', payload)
             .then(function (next) {
               var spLabel = formatSpeedLabel(speed)
               var detail = [!isDefaultEffortLabel(effortObj.label) ? effortObj.label : '', spLabel].filter(Boolean).join(' · ')
-              applySnapshot(next, T('toastSwitched', { name: 'Devin', model: family + (detail ? ' (' + detail + ')' : '') }))
+              applySnapshot(
+                next,
+                T('toastSwitched', {
+                  name: formatSlotCardToastName(targetSlot, next.config),
+                  model: family + (detail ? ' (' + detail + ')' : '')
+                })
+              )
             })
             .catch(function (err) {
               showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
@@ -9318,7 +9957,7 @@
             state.lastLaunch && state.lastLaunch.fixHandoff
               ? JSON.stringify(
                   (state.lastLaunch.fixHandoff.queue || []).map(function (s) {
-                    return [s.agent, s.phase, s.patchPath || '', s.revertedAt || 0]
+                    return [s.slotId || s.agent, s.phase, s.patchPath || '', s.revertedAt || 0]
                   })
                 )
               : ''
@@ -9329,7 +9968,7 @@
             run.fixHandoff
               ? JSON.stringify(
                   (run.fixHandoff.queue || []).map(function (s) {
-                    return [s.agent, s.phase, s.patchPath || '', s.revertedAt || 0]
+                    return [s.slotId || s.agent, s.phase, s.patchPath || '', s.revertedAt || 0]
                   })
                 )
               : ''
@@ -9473,10 +10112,116 @@
           }
         }
 
+        function restoreFocusAfterSlotRemove(nextSiblingId, prevSiblingId, baseAgent) {
+          var candidates = []
+          if (nextSiblingId) candidates.push('[data-agent-card="' + nextSiblingId + '"] .drag-grip')
+          if (prevSiblingId) candidates.push('[data-agent-card="' + prevSiblingId + '"] .drag-grip')
+          if (baseAgent) {
+            candidates.push('[data-agent-card="' + baseAgent + '"] [data-action="add-extra-slot"]')
+            candidates.push('[data-agent-card="' + baseAgent + '"] .drag-grip')
+          }
+          candidates.push('[data-agent-card] .drag-grip')
+          for (var i = 0; i < candidates.length; i++) {
+            var el = appEl.querySelector(candidates[i])
+            if (el && !el.disabled && !el.closest('[inert]')) {
+              el.focus()
+              return
+            }
+          }
+          var fallback = document.getElementById('other-trigger')
+          if (fallback) fallback.focus()
+        }
+
         function onActionClick(target) {
           var snap = state.snapshot
           if (!snap) return
           var action = target.getAttribute('data-action')
+
+          if (action === 'add-extra-slot') {
+            if (state.mutatingSlot || pendingWrites > 0) return
+            var addBase = target.getAttribute('data-base-agent')
+            if (!addBase || !AGENT_META[addBase]) return
+            var addLimit = getAddSlotLimitState(snap.config, addBase)
+            if (!addLimit.allowed) {
+              showToast(addLimit.reason, false)
+              return
+            }
+            state.mutatingSlot = true
+            pendingWrites++
+            var disableEls = appEl.querySelectorAll('[data-action="add-extra-slot"], [data-action="remove-extra-slot"], [data-action="run-review"]')
+            for (var dIdx = 0; dIdx < disableEls.length; dIdx++) disableEls[dIdx].disabled = true
+            var addPayload = { expectedRevision: snap.revision, baseAgent: addBase }
+            var addWsKey =
+              snap.workspaceProfile && typeof snap.workspaceProfile.workspaceKey === 'string' && snap.workspaceProfile.workspaceKey.trim()
+                ? snap.workspaceProfile.workspaceKey.trim()
+                : null
+            if (addWsKey) addPayload.expectedWorkspaceKey = addWsKey
+            window.orca.plugin
+              .request('cr.addExtraSlot', addPayload)
+              .then(function (res) {
+                var nextSnap = res && res.snapshot ? res.snapshot : res
+                var createdSlotId = (res && res.slotId) || ''
+                if (nextSnap && Number.isSafeInteger(nextSnap.revision)) {
+                  applySnapshot(nextSnap)
+                }
+                var activeSnap = state.snapshot || nextSnap || snap
+                refreshScopePreview(getReviewScope(activeSnap.config))
+                var toastName = createdSlotId ? formatSlotCardToastName(createdSlotId, activeSnap.config) : (AGENT_LABELS[addBase] || addBase)
+                var createdChoice = createdSlotId ? getSlotChoice(activeSnap.config, createdSlotId) : null
+                var createdModel = createdSlotId && createdChoice
+                  ? formatSlotShortTag(createdSlotId, createdChoice, activeSnap.catalog, null)
+                  : ((createdChoice && createdChoice.model) || '')
+                showToast(T('toastSlotAdded', { name: toastName, model: createdModel }), false)
+              })
+              .catch(function (err) {
+                window.orca.plugin
+                  .request('cr.getState')
+                  .then(function (fresh) {
+                    applySnapshot(fresh)
+                  })
+                  .catch(function () {})
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+              .finally(function () {
+                state.mutatingSlot = false
+                pendingWrites--
+                if (!drag) render()
+              })
+            return
+          }
+
+          if (action === 'remove-extra-slot') {
+            if (state.mutatingSlot || pendingWrites > 0) return
+            var removeSlotId = target.getAttribute('data-slot-id')
+            if (!removeSlotId || !isExtraSlot(removeSlotId)) return
+            var cardEl = target.closest('[data-agent-card]')
+            var zoneEl = cardEl && cardEl.closest('[data-drop-zone]')
+            var zoneCards = zoneEl ? Array.prototype.slice.call(zoneEl.querySelectorAll(':scope > [data-agent-card]')) : []
+            var cardIdx = cardEl ? zoneCards.indexOf(cardEl) : -1
+            var nextSiblingId = cardIdx >= 0 && cardIdx + 1 < zoneCards.length ? zoneCards[cardIdx + 1].getAttribute('data-agent-card') : null
+            var prevSiblingId = cardIdx > 0 ? zoneCards[cardIdx - 1].getAttribute('data-agent-card') : null
+            var removeBase = baseAgentOf(removeSlotId)
+            var removedLabel = formatSlotCardToastName(removeSlotId, snap.config)
+            var removedOk = false
+            state.mutatingSlot = true
+            changeConfig('cr.removeExtraSlot', { slotId: removeSlotId })
+              .then(function (next) {
+                removedOk = true
+                refreshScopePreview(getReviewScope(next.config))
+                showToast(T('toastSlotRemoved', { name: removedLabel }), false)
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+              .finally(function () {
+                state.mutatingSlot = false
+                if (!drag) render()
+                if (removedOk) {
+                  restoreFocusAfterSlotRemove(nextSiblingId, prevSiblingId, removeBase)
+                }
+              })
+            return
+          }
 
           if (action === 'save-workspace-global') {
             if (pendingWrites > 0 || state.launching || state.stopping) return
@@ -9575,7 +10320,7 @@
               .then(function (next) {
                 var nextRev = getSelectedReviewers(next.config)
                 var added = nextRev.indexOf(revAgent) >= 0
-                var name = AGENT_LABELS[revAgent] || revAgent
+                var name = formatSlotCardToastName(revAgent, next.config)
                 refreshScopePreview(getReviewScope(next.config))
                 showToast(
                   added
@@ -9613,7 +10358,8 @@
                 if (res && res.coordinatorDelivery === 'checkpointOnly') {
                   showToast(T('toastStoppedCheckpoint'), false)
                 } else if (reached.length > 0) {
-                  var names = reached.map(function (id) { return AGENT_LABELS[id] || id }).join(sep)
+                  var stopRun = (res && res.run) || state.lastLaunch
+                  var names = reached.map(function (id) { return resolveRunSlotLabel(stopRun, id) }).join(sep)
                   showToast(T('toastStopped', { agents: names }), false)
                 } else if (res && res.coordinatorNotified) {
                   var coordAgent = res.run && res.run.coordinator && res.run.coordinator.agent
@@ -9681,10 +10427,10 @@
                   : action === 'open-agent-report'
                     ? 'agent'
                     : 'fix'
-            var targetAgent = target.getAttribute('data-agent') || undefined
+            var targetAgent = target.getAttribute('data-slot-id') || target.getAttribute('data-agent') || undefined
             var targetRunId = target.getAttribute('data-target-run-id') || undefined
             var targetReportDir = target.getAttribute('data-target-report-dir') || undefined
-            openReportViewer({ kind: openKind, agent: targetAgent, targetRunId: targetRunId, targetReportDir: targetReportDir })
+            openReportViewer({ kind: openKind, agent: targetAgent, slotId: targetAgent, targetRunId: targetRunId, targetReportDir: targetReportDir })
             return
           }
 
@@ -9693,7 +10439,7 @@
             if (!agent || agent === snap.config.defaultAgent) return
             changeConfig('cr.setDefaultAgent', { agent: agent })
               .then(function (next) {
-                applySnapshot(next, T('toastDefaultSet', { name: AGENT_LABELS[agent] || agent }))
+                applySnapshot(next, T('toastDefaultSet', { name: formatSlotCardToastName(agent, next.config) }))
                 refreshScopePreview(getReviewScope(next.config))
               })
               .catch(function (err) {
@@ -9703,34 +10449,37 @@
           }
 
           if (action === 'set-effort') {
-            var effAgent = target.getAttribute('data-agent')
+            var effSlot = target.getAttribute('data-agent')
             var effVal = target.getAttribute('data-effort')
-            if (!effAgent || !effVal) return
-            if (effAgent === 'devin') {
-              var dev = resolveDevinSelection(snap)
+            if (!effSlot || !effVal) return
+            var effBase = baseAgentOf(effSlot)
+            if (effBase === 'devin') {
+              var dev = resolveDevinSelection(snap, effSlot)
               if (!dev.vendorObj || !dev.familyObj) return
               var nextEff = dev.familyObj.efforts.find(function (e) {
                 return e.id === effVal
               })
               if (!nextEff) return
               var nextSp = carryOverSpeed(dev.activeSpeed, getDevinEffortSpeeds(nextEff))
-              sendDevinChange(dev.vendorObj.vendor, dev.familyObj.family, nextEff, nextSp)
+              sendDevinChange(effSlot, dev.vendorObj.vendor, dev.familyObj.family, nextEff, nextSp)
               return
             }
-            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[effAgent]) || []
-            var cur = snap.config.agents[effAgent]
+            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[effBase]) || []
+            var cur = getSlotChoice(snap.config, effSlot)
+            if (!cur) return
             var activeModel = findMatchingStandardModel(models, cur.model)
             var activeSpeed = resolveActiveStandardSpeed(activeModel, cur)
-            sendStandardAgentChange(effAgent, activeModel, cur.model, effVal, activeSpeed)
+            sendStandardAgentChange(effSlot, activeModel, cur.model, effVal, activeSpeed)
             return
           }
 
           if (action === 'set-speed') {
-            var spAgent = target.getAttribute('data-agent')
+            var spSlot = target.getAttribute('data-agent')
             var spVal = target.getAttribute('data-speed')
-            if (!spAgent || !spVal) return
-            if (spAgent === 'devin') {
-              var devSel = resolveDevinSelection(snap)
+            if (!spSlot || !spVal) return
+            var spBase = baseAgentOf(spSlot)
+            if (spBase === 'devin') {
+              var devSel = resolveDevinSelection(snap, spSlot)
               if (!devSel.vendorObj || !devSel.familyObj || !devSel.effortObj) return
               var chosenDevinSp =
                 spVal === 'standard'
@@ -9738,11 +10487,12 @@
                   : devSel.effortSpeeds.find(function (s) {
                       return s.value === spVal
                     })
-              sendDevinChange(devSel.vendorObj.vendor, devSel.familyObj.family, devSel.effortObj, chosenDevinSp)
+              sendDevinChange(spSlot, devSel.vendorObj.vendor, devSel.familyObj.family, devSel.effortObj, chosenDevinSp)
               return
             }
-            var agModels = (snap.catalog && snap.catalog.agents && snap.catalog.agents[spAgent]) || []
-            var agCur = snap.config.agents[spAgent]
+            var agModels = (snap.catalog && snap.catalog.agents && snap.catalog.agents[spBase]) || []
+            var agCur = getSlotChoice(snap.config, spSlot)
+            if (!agCur) return
             var agModel = findMatchingStandardModel(agModels, agCur.model)
             var agEfforts = (agModel && agModel.efforts) || []
             var agEffort =
@@ -9757,7 +10507,7 @@
                 : ((agModel && agModel.speeds) || []).find(function (s) {
                     return s.value === spVal
                   })
-            sendStandardAgentChange(spAgent, agModel, agCur.model, agEffort, chosenSp)
+            sendStandardAgentChange(spSlot, agModel, agCur.model, agEffort, chosenSp)
             return
           }
 
@@ -9858,7 +10608,7 @@
 
           // M7: Step 1 of Undo opens an inline confirmation bar showing affected files (no window.confirm).
           if (action === 'revert-fix-patch') {
-            var previewAgent = target.getAttribute('data-agent')
+            var previewAgent = target.getAttribute('data-slot-id') || target.getAttribute('data-agent')
             var previewRunId = target.getAttribute('data-target-run-id') || (state.lastLaunch && state.lastLaunch.runId) || ''
             if (!previewAgent || state.revertingKey || state.reapplyingKey) return
             var rowKey = previewRunId + '::' + previewAgent
@@ -9874,16 +10624,16 @@
           }
 
           if (action === 'confirm-revert-fix-patch') {
-            var revertAgent = target.getAttribute('data-agent')
+            var revertSlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent')
             var revertTargetRunId = target.getAttribute('data-target-run-id') || undefined
             var revertTargetReportDir = target.getAttribute('data-target-report-dir') || undefined
             var reqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!revertAgent || !reqId || state.revertingKey || state.reapplyingKey) return
-            var revertKey = (revertTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + revertAgent
-            state.revertingAgent = revertAgent
+            if (!revertSlot || !reqId || state.revertingKey || state.reapplyingKey) return
+            var revertKey = (revertTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + revertSlot
+            state.revertingAgent = revertSlot
             state.revertingKey = revertKey
             updateRunProgressInPlace(false)
-            var revertPayload = { clientRequestId: reqId, agent: revertAgent }
+            var revertPayload = { clientRequestId: reqId, agent: revertSlot, slotId: revertSlot }
             if (revertTargetRunId) revertPayload.targetRunId = revertTargetRunId
             if (revertTargetReportDir) revertPayload.targetReportDir = revertTargetReportDir
             window.orca.plugin
@@ -9893,7 +10643,7 @@
                 if (res && res.reverted) {
                   state.pendingUndoKey = null
                   if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
-                  showToast(T('toastPatchReverted', { name: AGENT_LABELS[revertAgent] || revertAgent }), false)
+                  showToast(T('toastPatchReverted', { name: resolveRunSlotLabel((res && res.run) || state.lastLaunch, revertSlot) }), false)
                 } else {
                   showToast(T('toastPatchRevertFailed', { err: (res && res.error) || T('unknownError') }), true)
                 }
@@ -9910,15 +10660,15 @@
           }
 
           if (action === 'reapply-fix-patch') {
-            var reapplyAgent = target.getAttribute('data-agent')
+            var reapplySlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent')
             var reapplyTargetRunId = target.getAttribute('data-target-run-id') || undefined
             var reapplyTargetReportDir = target.getAttribute('data-target-report-dir') || undefined
             var reapplyReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!reapplyAgent || !reapplyReqId || state.revertingKey || state.reapplyingKey) return
-            var reapplyKey = (reapplyTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + reapplyAgent
+            if (!reapplySlot || !reapplyReqId || state.revertingKey || state.reapplyingKey) return
+            var reapplyKey = (reapplyTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + reapplySlot
             state.reapplyingKey = reapplyKey
             updateRunProgressInPlace(false)
-            var reapplyPayload = { clientRequestId: reapplyReqId, agent: reapplyAgent }
+            var reapplyPayload = { clientRequestId: reapplyReqId, agent: reapplySlot, slotId: reapplySlot }
             if (reapplyTargetRunId) reapplyPayload.targetRunId = reapplyTargetRunId
             if (reapplyTargetReportDir) reapplyPayload.targetReportDir = reapplyTargetReportDir
             window.orca.plugin
@@ -9927,7 +10677,7 @@
                 if (res && res.run) receiveRun(res.run, true)
                 if (res && res.reapplied) {
                   if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
-                  showToast(T('toastPatchReapplied', { name: AGENT_LABELS[reapplyAgent] || reapplyAgent }), false)
+                  showToast(T('toastPatchReapplied', { name: resolveRunSlotLabel((res && res.run) || state.lastLaunch, reapplySlot) }), false)
                 } else {
                   showToast(T('toastPatchReapplyFailed', { err: (res && res.error) || T('unknownError') }), true)
                 }
@@ -9989,10 +10739,12 @@
           var value = selectEl.value
 
           if (action === 'select-model') {
-            var agentId = selectEl.getAttribute('data-agent')
-            if (!agentId) return
-            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[agentId]) || []
-            var cur = snap.config.agents[agentId]
+            var slotId = selectEl.getAttribute('data-agent')
+            if (!slotId) return
+            var baseId = baseAgentOf(slotId)
+            var models = (snap.catalog && snap.catalog.agents && snap.catalog.agents[baseId]) || []
+            var cur = getSlotChoice(snap.config, slotId)
+            if (!cur) return
             var prevModel = findMatchingStandardModel(models, cur.model)
             var prevSpeed = resolveActiveStandardSpeed(prevModel, cur)
             var picked = models.find(function (m) {
@@ -10006,34 +10758,37 @@
                   : nextEfforts[Math.min(2, nextEfforts.length - 1)]
                 : undefined
             var nextSpeed = carryOverSpeed(prevSpeed, picked && picked.speeds)
-            sendStandardAgentChange(agentId, picked, value, nextEffort, nextSpeed)
+            sendStandardAgentChange(slotId, picked, value, nextEffort, nextSpeed)
             return
           }
 
           if (action === 'select-effort') {
-            var effAgent = selectEl.getAttribute('data-agent')
-            if (!effAgent) return
-            if (effAgent === 'devin') {
-              var dev = resolveDevinSelection(snap)
+            var effSlot = selectEl.getAttribute('data-agent')
+            if (!effSlot) return
+            var effBase = baseAgentOf(effSlot)
+            if (effBase === 'devin') {
+              var dev = resolveDevinSelection(snap, effSlot)
               if (!dev.vendorObj || !dev.familyObj) return
               var nextEff = dev.familyObj.efforts.find(function (e) {
                 return e.id === value
               })
               if (!nextEff) return
               var nextSp = carryOverSpeed(dev.activeSpeed, getDevinEffortSpeeds(nextEff))
-              sendDevinChange(dev.vendorObj.vendor, dev.familyObj.family, nextEff, nextSp)
+              sendDevinChange(effSlot, dev.vendorObj.vendor, dev.familyObj.family, nextEff, nextSp)
               return
             }
-            var agModels = (snap.catalog && snap.catalog.agents && snap.catalog.agents[effAgent]) || []
-            var agCur = snap.config.agents[effAgent]
+            var agModels = (snap.catalog && snap.catalog.agents && snap.catalog.agents[effBase]) || []
+            var agCur = getSlotChoice(snap.config, effSlot)
+            if (!agCur) return
             var agModel = findMatchingStandardModel(agModels, agCur.model)
             var agSpeed = resolveActiveStandardSpeed(agModel, agCur)
-            sendStandardAgentChange(effAgent, agModel, agCur.model, value, agSpeed)
+            sendStandardAgentChange(effSlot, agModel, agCur.model, value, agSpeed)
             return
           }
 
           if (action === 'select-devin-vendor') {
-            var devV = resolveDevinSelection(snap)
+            var devSlotV = selectEl.getAttribute('data-agent') || 'devin'
+            var devV = resolveDevinSelection(snap, devSlotV)
             var nextVendor = devV.vendors.find(function (v) {
               return v.vendor === value
             })
@@ -10041,13 +10796,14 @@
             var nextEffortV = pickDefaultDevinEffort(nextFamily && nextFamily.efforts)
             if (nextVendor && nextFamily && nextEffortV) {
               var nextSpeedV = carryOverSpeed(devV.activeSpeed, getDevinEffortSpeeds(nextEffortV))
-              sendDevinChange(nextVendor.vendor, nextFamily.family, nextEffortV, nextSpeedV)
+              sendDevinChange(devSlotV, nextVendor.vendor, nextFamily.family, nextEffortV, nextSpeedV)
             }
             return
           }
 
           if (action === 'select-devin-family') {
-            var devF = resolveDevinSelection(snap)
+            var devSlotF = selectEl.getAttribute('data-agent') || 'devin'
+            var devF = resolveDevinSelection(snap, devSlotF)
             if (!devF.vendorObj) return
             var pickedFamily = devF.vendorObj.models.find(function (m) {
               return m.family === value
@@ -10055,7 +10811,7 @@
             var nextEffortF = pickDefaultDevinEffort(pickedFamily && pickedFamily.efforts)
             if (pickedFamily && nextEffortF) {
               var nextSpeedF = carryOverSpeed(devF.activeSpeed, getDevinEffortSpeeds(nextEffortF))
-              sendDevinChange(devF.vendorObj.vendor, pickedFamily.family, nextEffortF, nextSpeedF)
+              sendDevinChange(devSlotF, devF.vendorObj.vendor, pickedFamily.family, nextEffortF, nextSpeedF)
             }
           }
         }

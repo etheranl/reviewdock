@@ -1,11 +1,12 @@
 ---
 name: cr
 description: >-
-  Run a structured single-agent or multi-agent joint code review (CR) workflow governed by
-  ReviewDock (~/.orca/cr-models.json): resolves per-workspace profiles with 3-tier inheritance,
-  reads selected reviewers, per-agent model/effort/speed, split auto-fix/reviewer-fix policy
-  with dispatch-frozen fixPlan, max review rounds gate, and generates independent persistent
-  review reports in the active Orca client language (defaulting to English).
+  Run a structured single-agent, multi-agent, or multi-instance same-tool joint code review (CR)
+  workflow governed by ReviewDock (~/.orca/cr-models.json): resolves per-workspace profiles with
+  3-tier inheritance, reads selected reviewer slots (including same-tool extra slots `<agent>__<n>`),
+  per-slot model/effort/speed, split auto-fix/reviewer-fix policy with dispatch-frozen fixPlan,
+  max review rounds gate, and generates independent persistent review reports in the active Orca
+  client language (defaulting to English).
 ---
 
 # ReviewDock `/cr` Multi-Agent Code Review Workflow
@@ -23,14 +24,15 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
    - **Never write config files inside any target project Git directory.** All configuration lives centrally in `~/.orca/cr-models.json`.
    - **Fail closed on corrupted config**: If the JSON file is malformed or unreadable, stop dispatching, preserve the original file untouched, and ask the user to fix it before retrying.
 2. **3-Tier Per-Workspace Profile Resolution (`workspaceProfiles`)**:
-   - Global-shared fields (`presets`, `agentOrder`, `primaryAgents`, `devinLaunchHook`) are always read from the top-level object.
-   - Workspace-independent fields (`defaultAgent`, `reviewers`, `activePreset`, `agents`, `reviewPolicy`, `focus`) are resolved for the focused workspace in strict priority order:
+   - Global-shared fields (`presets`, `devinLaunchHook`) are always read from the top-level object; `agentOrder` and `primaryAgents` fall back to top-level when not overridden by a workspace profile (workspace profiles with extra slots persist their own `agentOrder` and `primaryAgents`).
+   - Workspace-independent fields (`defaultAgent`, `reviewers`, `activePreset`, `agents`, `extraSlots`, `reviewPolicy`, `focus`) are resolved for the focused workspace in strict priority order:
      1. **Direct workspace match (`workspace`)**: match the canonical normalized workspace path (`realpath`, falling back to `workspaceId`) against `workspaceProfiles[workspaceKey]` (unless the entry carries `inheritGlobal: true`, which explicitly pins this worktree back to the top-level global default).
      2. **Same-repository inheritance (`repo-inherited`)**: if no direct match exists, resolve the repository key `repoKey` (canonical `git rev-parse --git-common-dir`, or workspace `projectId` / `<repoId>::` prefix) and pick the same-repo sibling profile with the newest `lastUsedAt` (tie-breaking on `updatedAt`). Pure reads never rewrite disk; a worktree-specific record is materialized only when the user edits settings or starts a review in that worktree.
      3. **Global default fallback (`global`)**: if neither layer matches, use the top-level global default fields.
 3. Read the effective resolved fields:
-   - `reviewers: AgentId[]` — selected reviewer lineup (`0` to `N` agents; if `reviewers` is empty `[]` and the user did not explicitly name reviewers via `/cr <agent>`, stop and ask the user to select at least 1 reviewer in **ReviewDock** or specify reviewers explicitly instead of silently falling back to `codex`);
-   - `agents[id]` — per-agent `model`, `effort`, and `speed` / `serviceTier` / `fast`;
+   - `extraSlots?: Record<string, { id, baseAgent, label?, choice }>` — optional workspace-scoped extra reviewer slots for running multiple models of the same tool in parallel (`<baseAgent>__<n>`, `n` in `2..99`; capped at **3 extra slots per tool** — up to 4 instances including primary — and **12 extra slots total**);
+   - `reviewers: ReviewerSlotId[]` — selected reviewer slot lineup (`0` to `N` slots, mixing primary `AgentId`s and extra slot IDs such as `antigravity` + `antigravity__2`; if `reviewers` is empty `[]` and the user did not explicitly name reviewers via `/cr <agent>`, stop and ask the user to select at least 1 reviewer in **ReviewDock** or specify reviewers explicitly instead of silently falling back to `codex`);
+   - Per-slot model resolution: for a primary slot (`codex`, `antigravity`, `devin`, etc.), read `agents[baseAgent]`; for an extra slot (`<baseAgent>__<n>`), read `extraSlots[slotId].choice` (`model`, `effort`, and `speed` / `serviceTier` / `fast`, or `vendor` / `family` / `model` for Devin);
    - `focus` — optional per-workspace review focus text layered on top of the baseline scope;
    - `reviewPolicy.maxRounds` — maximum back-and-forth review rounds per task (`1–20`, default `3`);
    - `reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh`:
@@ -47,8 +49,8 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
          - **Single author across ALL rounds**: every background reviewer worker stays strictly **read-only** in every round. Only the reused original conversation agent triages findings and applies minimal surgical patches in the working tree (writing `fix-summary-<agent>.md` with `changedFiles` so ReviewDock captures `fix-origin.patch`).
          - **All configured reviewers** (even if one shares the same agent type as the original conversation) remain eligible to verify regressions in Round 2+.
        - **`executor: "reviewer"` (`autoFixAndReReview: true`, `fixWithReviewer: true`, Git workspace)**:
-         - Freeze `reviewers[0]` as the **single dedicated fixer** across all rounds so multiple reviewers never fight over edits. If a reused original conversation is orchestrating, it acts **strictly as read-only coordinator** and delegates fixes exclusively to the frozen reviewer (writing `fix-summary-<fixer>.md` with `changedFiles` so ReviewDock captures `fix-reviewer-<agent>.patch`).
-         - **Peer regression verification**: when 2+ reviewers are configured, only the **other** independent peer reviewers verify fixes in Round 2+ (never letting the fixer verify its own patch). When only 1 reviewer is configured (`single-reviewer-direct` or single-reviewer orchestrated), that reviewer applies minimal fixes, runs tests, self-checks its net diff, and closes without opening another round.
+         - Freeze `reviewers[0]` (including its exact `slotId` and frozen model/effort) as the **single dedicated fixer** across all rounds so multiple reviewers never fight over edits. If a reused original conversation is orchestrating, it acts **strictly as read-only coordinator** and delegates fixes exclusively to the frozen reviewer slot (writing `fix-summary-<slotId>.md` with `changedFiles` so ReviewDock captures `fix-reviewer-<slotId>.patch`).
+         - **Peer regression verification**: when 2+ reviewer slots are configured (even two different models of the same tool), only the **other** independent peer slots verify fixes in Round 2+ (never letting the fixer slot verify its own patch). When only 1 reviewer slot is configured (`single-reviewer-direct` or single-reviewer orchestrated), that reviewer applies minimal fixes, runs tests, self-checks its net diff, and closes without opening another round.
      - **Shared Anti-Ping-Pong Convergence Guardrails (whenever `fixPlan.executor !== "none"`)**:
        1. **High / Medium only**: ONLY confirmed objective **High / Medium** defects (with concrete trigger path & failure consequence) trigger fixes and another review round. **Low / Info** items are strictly advisory — list them in the final summary and pass without starting another round.
        2. **Round 2+ Strict Convergence Lock**: from Round 2 onward, reviewers verify ONLY whether prior High/Medium issues were fixed and whether the patch introduced new objective High/Medium regressions — never expand scope to untouched code and never block on coding style or alternative designs.
@@ -69,24 +71,25 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 
 ## 2. Target Workspace, Review Scope & Artifacts
 
-1. Launch independent review agents in the focused workspace strictly according to the frozen `fixPlan`:
+1. Launch independent review workers in the focused workspace strictly according to the frozen `fixPlan`:
    - In every orchestrated audit phase (and whenever `fixPlan.executor === "none"`), every reviewer worker is strictly **read-only**.
-   - Code edits are permitted **only** by the single frozen executor (`fixPlan.executor === "origin"` in the original conversation, or `fixPlan.executor === "reviewer"` by `fixPlan.agent`) on a Git workspace — and **always** forbid `git commit`, `git push`, `git reset --hard`, or branch switching.
+   - Code edits are permitted **only** by the single frozen executor (`fixPlan.executor === "origin"` in the original conversation, or `fixPlan.executor === "reviewer"` by `fixPlan.slotId` / `fixPlan.agent`) on a Git workspace — and **always** forbid `git commit`, `git push`, `git reset --hard`, or branch switching.
+   - **Per-Slot Dispatch & Multi-Devin Serialization**: dispatch each slot with `--agent <baseAgent>` plus that slot's frozen `--model` / `--effort` and isolated `spec-<slotId>.md` + `dispatch-<slotId>.out`. Non-Devin slots (including multiple models of the same tool such as `antigravity` + `antigravity__2`) launch concurrently; if 2+ Devin slots with different models are in the same batch, launch those Devin slots **serially** (wait for each `worker-start` receipt before starting the next Devin slot, while keeping non-Devin slots parallel) so `DEVIN_MODEL` never cross-contaminates across slots.
 2. Always preserve the full baseline review scope (optional focus notes narrow attention on top of — never replace — the baseline scope):
    - **Full repository (`full-repo`)**: audit the entire repository source code, configuration, and tests (not limited to any Git diff), while automatically skipping `.gitignore`-ignored entries, dependency directories (`node_modules/`, `vendor/`, `.venv/`), build/cache artifacts (`dist/`, `build/`, `out/`, `target/`, `.next/`, `.cache/`), binary/media files, and symlinks pointing outside the repository. On Round 2+ in auto-fix mode, keep the strict regression-only convergence lock instead of re-scanning the entire repo.
    - **Git repositories (`auto` / `branch` / `uncommitted` / `last-commit`)**: record the mainline baseline (`origin/main`, `main`, etc.), `merge-base`, current `HEAD`, all commits and net diff in `merge-base..HEAD`, plus staged, unstaged, and untracked changes according to `reviewScope`.
    - **Non-Git directories**: review project source code, configuration, and tests inside the target directory while skipping dependency caches, build artifacts, and symlinks pointing outside the directory (auto-fix always downgrades to read-only `non-git`).
-3. Save each reviewer's independent persistent Markdown report under `~/.orca/cr-reports/<project>/<runId>/<agent>-review.md` without overwriting existing runs, and instruct each reviewer to include:
+3. Save each reviewer slot's independent persistent Markdown report under `~/.orca/cr-reports/<project>/<runId>/<slotId>-review.md` (e.g. `codex-review.md`, `antigravity-review.md`, `antigravity__2-review.md`) without overwriting existing runs, and instruct each reviewer to include:
    - Line 1 machine-readable header so **ReviewDock** updates live round progress and issue counts accurately:
      `<!-- reviewdock-summary {"round":1,"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`
-   - A fenced ` ```reviewdock-findings ` JSON array (`[{"severity":"high|medium|low|info","file":"relative/path.ts","line":42,"title":"..."}]`) so ReviewDock can deduplicate overlapping findings across reviewers and enable one-click `file:line` editor jumps.
-   - **Role-Based Patch Snapshots & Legacy Compatibility**: whenever the frozen fixer modifies a Git workspace (and declares `changedFiles` in `fix-summary-<agent>.md` or on stop), ReviewDock captures an isolated rollback patch via a throwaway `GIT_INDEX_FILE` (never touching `.git/index` or commits):
+   - A fenced ` ```reviewdock-findings ` JSON array (`[{"severity":"high|medium|low|info","file":"relative/path.ts","line":42,"title":"..."}]`) so ReviewDock can deduplicate overlapping findings across reviewers (including cross-model `2x` consensus across slots of the same tool) and enable one-click `file:line` editor jumps.
+   - **Role-Based Patch Snapshots & Legacy Compatibility**: whenever the frozen fixer modifies a Git workspace (and declares `changedFiles` in `fix-summary-<slotId>.md` or on stop), ReviewDock captures an isolated rollback patch via a throwaway `GIT_INDEX_FILE` (never touching `.git/index` or commits):
      - `fix-origin.patch` for `origin` fixes;
-     - `fix-reviewer-<agent>.patch` for `reviewer` fixes;
+     - `fix-reviewer-<slotId>.patch` for `reviewer` fixes;
      - Legacy `fix-<agent>.patch` snapshots from earlier versions remain fully readable for one-click Undo and Reapply.
 4. **Structured Coordinator State (`coordinator-state.json`, schema v1)**:
    - Whenever acting as a coordinator (including Round 2+ follow-up directories), atomically write `<reportDir>/coordinator-state.json` (write to a temp file in the same directory and rename) at each key lifecycle checkpoint so ReviewDock reconciles deterministic state without guessing from logs:
-     - **After dispatching workers**: set `schemaVersion: 1`, `runId`, `round`, `maxRounds`, `projectDir`, optional `previousRunId`, `phase: "collecting"`, `expectedReviewers`, `dispatches: [{ agent, dispatchId, handle, workerMode, orchestrationRunId, status }]`, and `updatedAt`.
+     - **After dispatching workers**: set `schemaVersion: 1`, `runId`, `round`, `maxRounds`, `projectDir`, optional `previousRunId`, `phase: "collecting"`, `expectedReviewers`, optional `expectedSlots` (listing every slot ID when extra slots are active), `dispatches: [{ agent, slotId?, dispatchId, handle, workerMode, orchestrationRunId, status }]`, and `updatedAt`.
      - **In hard read-only mode (`fixPlan.executor === "none"`)**: once all expected reports arrive, update `phase: "completed"` and stop without writing fix or next-round fields.
      - **In auto-fix mode (`fixPlan.executor !== "none"`)**: after triage / fix decision, update `phase` (`"fixing" | "skipped" | "halted" | "completed"`), `decision` (`"fixed" | "skipped" | "halted" | "blocked"`), optional `reason`, and `fixSummaryPath` (relative to `<reportDir>`). When opening a Round 2+ directory, update the current round's `coordinator-state.json` with `phase: "verifying"` and `nextRoundDir: "<next-round-dir-name>"`, and write a fresh `coordinator-state.json` inside the new round directory referencing `previousRunId: "<prev-runId>"`.
 
@@ -102,7 +105,7 @@ When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 
 ## 4. Aggregation, Persistent Summary & Session Cleanup
 
-- For every completed round (and after any fix steps finish), persist a **concise, high-signal** summary document (`~/.orca/cr-reports/<project>/<runId>/review-summary.md`) and update the project's rolling ledger (`~/.orca/cr-reports/<project>/HISTORY.md` + `LATEST-SUMMARY.md`) — without dirtying the project's Git working tree — recording the round, canonical gate verdict, deduplicated High/Medium/Low findings with file paths, fix outcomes, and links to every individual report (`<agent>-review.md`, `fix-summary-<agent>.md`).
+- For every completed round (and after any fix steps finish), persist a **concise, high-signal** summary document (`~/.orca/cr-reports/<project>/<runId>/review-summary.md`) and update the project's rolling ledger (`~/.orca/cr-reports/<project>/HISTORY.md` + `LATEST-SUMMARY.md`) — without dirtying the project's Git working tree — recording the round, canonical gate verdict, per-slot verdicts distinguished by model name when multiple slots share a tool, deduplicated High/Medium/Low findings (including cross-model `2x` consensus across same-tool slots) with file paths, fix outcomes, and links to every individual report (`<slotId>-review.md`, `fix-summary-<slotId>.md`).
 - **Session Lifecycle (`autoCloseCompletedSessions`)**:
   - When `autoCloseCompletedSessions` is `true` (default): launch sub-reviewers via `orca orchestration worker-start` **without `--keep-open`** (never bare `orca agent launch` from a chat coordinator). After reports and `review-summary.md` are verified on disk, release settled workers (`orca orchestration worker-release --environment local --dispatch <dispatch_id> --json`); ReviewDock then performs strict worker-exclusive native cleanup (Devin `rm --force`, Codex recoverable `archive`, unconditionally sparing the coordinator and unrelated user chats).
   - When `autoCloseCompletedSessions` is `false`: launch every sub-reviewer with `--keep-open`, skip `worker-release`, and skip all native Devin/Codex session cleanup.

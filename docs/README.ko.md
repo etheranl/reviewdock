@@ -49,7 +49,8 @@
 - **5단계 리뷰 범위 선택 및 실시간 미리보기**: **자동**(기본)·**미커밋**·**브랜치**·**최근 커밋**·**전체 저장소**(`Full repo`) 5단계를 전환하고 실제 대상 범위와 수정 주체 미리보기를 즉시 확인합니다. 스마트 **자동**은 깨끗한 `main`에서도 `HEAD~1..HEAD`를 일관되게 지정하며, **Full repo**는 Git 및 비-Git 폴더 모두에서 `.gitignore`, 의존성, 빌드 캐시, 바이너리를 자동 제외하고 전체 소스를 감사합니다.
 - **내장 Orca Markdown 리포트 뷰어**: **요약**, **리포트**, 완료된 리뷰어 행을 클릭하면 ReviewDock 패널 안에서 문서 탭(요약·에이전트별·수정·이력)과 `file:line` 에디터 점프로 바로 열람할 수 있습니다.
 - **에이전트 간 구조화 결함 중복 제거 및 코드 줄 바로가기**: 구조화 `reviewdock-findings` JSON(Markdown 폴백 포함)을 파싱해 중복 결함을 병합하고 합의 배지(`2x`)를 표시하며, 사이드바에서 `file:line`을 클릭해 Orca 편집기의 해당 줄로 바로 이동합니다.
-- **8개 AI 에이전트 & 로컬 카탈로그 탐색**: **Codex**, **Devin**(공급업체 → 제품군 → 추론 강도 3단계 단일 모델, 선택적 `DEVIN_MODEL` 훅), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code**, **OpenCode** 지원 및 macOS/Linux/Windows 로컬 캐시 자동 스캔.
+- **동일 도구 다중 모델 병렬 리뷰 슬롯(`+` 복제 추가)**: 모든 에이전트 카드의 `+` 버튼으로 워크스페이스별 추가 슬롯(`<agent>__2`, 도구당 최대 4개 / 전체 추가 최대 12개)을 생성할 수 있습니다. 예를 들어 **Antigravity**에서 **Claude Opus**와 **Gemini**를 동시에 실행해 슬롯별 모델/추론/속도, 독립 리포트(`<slotId>-review.md`), 모델 간 `2x` 중복 제거 합의를 활용할 수 있으며, 서로 다른 모델의 다중 Devin 슬롯은 `DEVIN_MODEL` 충돌 방지를 위해 자동 직렬 디스패치됩니다.
+- **8개 AI 에이전트 & 실시간 로컬 카탈로그 탐색(`z1:` Zstd 디코딩 + Devin 폴백)**: **Codex**, **Devin**(공급업체 → 제품군 → 추론 강도 3단계 단일 모델, 선택적 `DEVIN_MODEL` 훅, Devin Desktop 캐시 우선 및 `orca-cache` 폴백), **Antigravity**, **Cursor**, **Claude**, **Pi**, **MiMo Code**, **OpenCode** 지원 및 macOS/Linux/Windows에서 최신 Orca `agent-model-catalog.db`의 `z1:` Zstd 압축 행을 실시간 디코딩합니다.
 - **영어 기준, Orca 11개 언어 자동 추종**: 영어를 기본 기준으로 삼고 Orca의 `uiLanguage`(`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`)에 맞춰 패널·상태 표시줄·명령 응답·생성 리포트 언어를 자동 동기화합니다(`REVIEWDOCK_UI_LOCALE`로 고정 가능).
 - **최대 라운드 품질 게이트**: `maxRounds`(`1–20`)와 **상한 도달 시 자동 통과**를 독립 설정. 미해결 **Medium / High**는 항상 차단하며, 상한 도달 시 중/고위험 이슈가 없으면 자동 통과 시 저위험 항목만 안내합니다.
 - **분리된 이중 수정 스위치, 실시간 수정 주체 예측, 핑퐁 방지 수렴 가드 및 역할별 패치 되돌리기**:
@@ -98,8 +99,8 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 | 경로 / 변수 | 설명 |
 | --- | --- |
-| `~/.orca/cr-models.json` | ReviewDock 영구 설정(전역 기본값, worktree별 `workspaceProfiles` 및 포커스, 모델/추론/속도, 프리셋, 배치, 라운드·수정 정책). |
-| `~/.orca/cr-reports/<project>/<runId>/` | 실행별 격리 디렉터리(`run-meta.json`, `spec-<agent>.md`, `<agent>-review.md`, `review-summary.md`, 역할별 롤백 패치 `fix-origin.patch` / `fix-reviewer-<agent>.patch` 및 구버전 `fix-<agent>.patch`). |
+| `~/.orca/cr-models.json` | ReviewDock 영구 설정(전역 기본값, worktree별 `workspaceProfiles`·`extraSlots` 및 포커스, 모델/추론/속도, 프리셋, 배치, 라운드·수정 정책). |
+| `~/.orca/cr-reports/<project>/<runId>/` | 실행별 격리 디렉터리(`run-meta.json`, `spec-<slotId>.md`, `<slotId>-review.md`, `review-summary.md`, 역할별 롤백 패치 `fix-origin.patch` / `fix-reviewer-<slotId>.patch` 및 구버전 `fix-<agent>.patch`). |
 | `~/.orca/cr-reports/<project>/HISTORY.md` | 최근 50회 멱등 리뷰 원장 및 `LATEST-SUMMARY.md`(Git 저장소 무변경). |
 | `REVIEWDOCK_UI_LOCALE` | 특정 언어를 고정하고 싶을 때 사용하는 선택적 환경 변수(예: `ko`, `en`, `zh`, `ja`). |
 

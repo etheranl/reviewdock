@@ -178,7 +178,10 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     'toastWsSavedGlobal', 'toastWsResetGlobal',
     'fixWithReviewer', 'fixWithReviewerDesc', 'toastFixWithReviewerOn', 'toastFixWithReviewerOff',
     'fixPlanOrigin', 'fixPlanReviewerDirect', 'fixPlanReviewerPeer',
-    'fixPlanPolicyOff', 'fixPlanNoOrigin', 'fixPlanNonGit'
+    'fixPlanPolicyOff', 'fixPlanNoOrigin', 'fixPlanNonGit',
+    'addSlotTitle', 'addSlotAria', 'removeSlotTitle', 'removeSlotAria',
+    'slotLimitAgentTip', 'slotLimitTotalTip', 'toastSlotAdded', 'toastSlotRemoved',
+    'devinExtraHint', 'orcaCache'
   ]
   const enKeys = Object.keys(i18nEval.en).sort()
   assert.ok(enKeys.length >= 250, `expected full en locale dictionary, got ${enKeys.length} keys`)
@@ -231,6 +234,12 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.wsSaveGlobal, '设为全局默认')
   assert.equal(i18nEval.zh.wsResetGlobal, '恢复全局默认')
   assert.equal(i18nEval.zh.fixWithReviewer, '改由 Reviewer 修复')
+  assert.equal(i18nEval.zh.orcaCache, 'Orca 本地缓存')
+  assert.ok(i18nEval.zh.toastSlotAdded.includes('{name}') && i18nEval.zh.toastSlotAdded.includes('{model}'))
+  assert.ok(i18nEval.zh.toastSlotRemoved.includes('{name}'))
+  assert.ok(html.includes('cr.addExtraSlot') && html.includes('cr.removeExtraSlot'))
+  assert.ok(html.includes('data-action="add-extra-slot"') && html.includes('data-action="remove-extra-slot"'))
+  assert.ok(html.includes('slot-badge') && html.includes('run-finding-src-chip'))
 })
 
 type ChromiumTestContext = { skip?: (message: string) => void }
@@ -1311,4 +1320,367 @@ test('并发修改最大轮数后保留草稿并在下一次启动时使用', (t
       '应保留输入框和第二次启动的重点，实际值为 ' + JSON.stringify([shown, runs.map(run => run.focus)]));
     check(saves.length === 2, '首次保存失败后应使用新修订重试一次');
   `)
+})
+
+test('real Chromium supports same-tool multi-slot copies, limits, Devin extra slots, differentiated runs/reports, and workspace isolation at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const act = name => q('[data-action="'+name+'"]');
+      const latest = method => calls.filter(c => c.method === method).at(-1);
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        // Establish deterministic catalog + workspace profile for multi-slot testing
+        fixture.workspaceProfile = { workspaceKey: 'ws:multi', displayName: 'MultiSlot', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.catalog.devinSource = 'orca-cache';
+        fixture.catalog.agents.antigravity = [
+          { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+          { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'] },
+          { id: 'gemini-3-flash', label: 'Gemini 3 Flash', efforts: ['low', 'high'] }
+        ];
+        fixture.config.agents.antigravity = { model: 'claude-opus-5-5', effort: 'high' };
+        fixture.config.reviewers = ['antigravity'];
+        fixture.config.defaultAgent = 'antigravity';
+        fixture.config.extraSlots = undefined;
+        fixture.revision = 2;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 1. Single-slot baseline: zero visual regression, '+' on primary card, no '×' or '#n', orca-cache footer label
+        check(all('[data-agent-card]').length === 8, '单槽位初始仍为 8 张卡片');
+        check(Boolean(q('[data-agent-card="antigravity"] [data-action="add-extra-slot"]')), '主卡片展示 + 添加副本按钮');
+        check(!q('[data-agent-card="antigravity"] [data-action="remove-extra-slot"]'), '主卡片不展示 × 移除按钮');
+        check(!q('[data-agent-card="antigravity"] .slot-badge'), '主卡片不展示 #n 徽标');
+        check(q('.footer-meta').textContent.includes('Orca cache'), 'Devin orca-cache 来源在页脚显示 Orca cache');
+        check(document.documentElement.scrollWidth === 330, '单槽位 330px 零横向溢出');
+
+        // 2. Click '+' on Antigravity (including double-click protection while in flight)
+        const addBtn = q('[data-agent-card="antigravity"] [data-action="add-extra-slot"]');
+        addBtn.click();
+        addBtn.click();
+        await tick();
+        check(calls.filter(c => c.method === 'cr.addExtraSlot').length === 1, '防连点仅发送一次 cr.addExtraSlot');
+        const addReq = latest('cr.addExtraSlot').input;
+        check(addReq.baseAgent === 'antigravity' && addReq.expectedRevision === 2 && addReq.expectedWorkspaceKey === 'ws:multi', 'cr.addExtraSlot 携带 baseAgent、expectedRevision 与 expectedWorkspaceKey');
+
+        fixture.config.extraSlots = {
+          antigravity__2: {
+            id: 'antigravity__2',
+            baseAgent: 'antigravity',
+            choice: { model: 'gemini-4-carbon', effort: 'medium' }
+          }
+        };
+        fixture.config.primaryAgents = ['codex', 'devin', 'antigravity', 'antigravity__2', 'cursor'];
+        fixture.config.agentOrder = ['codex', 'devin', 'antigravity', 'antigravity__2', 'cursor', 'claude', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.reviewers = ['antigravity', 'antigravity__2'];
+        fixture.revision = 3;
+        pending['cr.addExtraSlot'].ok({ snapshot: copy(fixture), slotId: 'antigravity__2' });
+        await tick();
+
+        const extraCard = q('[data-agent-card="antigravity__2"]');
+        check(Boolean(extraCard) && extraCard.getAttribute('data-extra-slot') === 'true', '渲染副本卡片 antigravity__2');
+        check(extraCard.querySelector('.slot-badge').textContent === '#2', '副本卡片标题旁显示 #2 徽标');
+        check(Boolean(extraCard.querySelector('[data-action="remove-extra-slot"][data-slot-id="antigravity__2"]')), '副本卡片展示 × 移除按钮');
+        check(!q('[data-agent-card="antigravity"] [data-action="remove-extra-slot"]'), '主卡片仍不显示 × 移除按钮');
+        const summaryText = q('#active-summary').textContent;
+        check(summaryText.includes('Claude Opus 5.5') && summaryText.includes('Gemini 4 Carbon'), '顶栏按模型名区分两个同工具槽位');
+        const chipsText = all('.reviewer-chip').map(el => el.textContent).join(' | ');
+        check(chipsText.includes('Claude Opus 5.5') && chipsText.includes('Gemini 4 Carbon'), '已选芯片栏按模型名区分两个同工具槽位');
+        check(document.documentElement.scrollWidth === 330, '添加副本后 330px 零横向溢出');
+
+        // 3. Edit extra slot model, effort, and toggle selection
+        const extraModelSel = q('[data-agent-card="antigravity__2"] [data-action="select-model"]');
+        extraModelSel.value = 'gemini-3-flash';
+        extraModelSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        const modelReq = latest('cr.setAgentModel').input;
+        check(modelReq.agent === 'antigravity__2' && modelReq.model === 'gemini-3-flash' && modelReq.expectedWorkspaceKey === 'ws:multi', '修改副本模型发送 agent=antigravity__2');
+        fixture.config.extraSlots.antigravity__2.choice = { model: 'gemini-3-flash', effort: 'high' };
+        fixture.revision = 4;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+
+        const lowEffortBtn = q('[data-agent-card="antigravity__2"] [data-action="set-effort"][data-effort="low"]');
+        lowEffortBtn.click();
+        await tick();
+        check(latest('cr.setAgentModel').input.agent === 'antigravity__2' && latest('cr.setAgentModel').input.effort === 'low', '修改副本思考强度发送 agent=antigravity__2');
+        fixture.config.extraSlots.antigravity__2.choice.effort = 'low';
+        fixture.revision = 5;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+
+        q('[data-agent-card="antigravity__2"] [data-action="toggle-reviewer"]').click();
+        await tick();
+        check(latest('cr.toggleReviewer').input.agent === 'antigravity__2', '切换副本勾选发送 agent=antigravity__2');
+        fixture.config.reviewers = ['antigravity'];
+        fixture.revision = 6;
+        pending['cr.toggleReviewer'].ok(copy(fixture));
+        await tick();
+
+        // 4. Devin extra slot: independent 3-stage picker, no duplicate devinLaunchHook switch, sends slotId
+        fixture.config.extraSlots.devin__2 = {
+          id: 'devin__2',
+          baseAgent: 'devin',
+          choice: { vendor: 'Other', family: 'Nemotron 3.5', model: 'nemotron-3-5' }
+        };
+        fixture.config.primaryAgents = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor'];
+        fixture.config.agentOrder = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor', 'claude', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.reviewers = ['antigravity', 'antigravity__2'];
+        fixture.config.extraSlots.antigravity__2.choice = { model: 'gemini-4-carbon', effort: 'high' };
+        fixture.revision = 7;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const devinExtraCard = q('[data-agent-card="devin__2"]');
+        check(Boolean(devinExtraCard) && !devinExtraCard.querySelector('[data-action="toggle-devin-hook"]'), 'Devin 副本卡片不重复渲染全局开关');
+        check(all('[data-action="toggle-devin-hook"]').length === 1, '全局仅保留主 Devin 的终端 Hook 开关');
+        const devinExtraVendor = devinExtraCard.querySelector('[data-action="select-devin-vendor"]');
+        const firstVendor = fixture.catalog.devinVendors[0].vendor;
+        devinExtraVendor.value = firstVendor;
+        devinExtraVendor.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        const devinExtraReq = latest('cr.setDevinModel').input;
+        check(devinExtraReq.slotId === 'devin__2' && devinExtraReq.agent === 'devin__2' && devinExtraReq.vendor === firstVendor, 'Devin 副本切换模型发送 slotId=devin__2');
+        fixture.config.extraSlots.devin__2.choice = { vendor: devinExtraReq.vendor, family: devinExtraReq.family, model: devinExtraReq.model };
+        fixture.revision = 8;
+        pending['cr.setDevinModel'].ok(copy(fixture));
+        await tick();
+
+        // 5. Per-agent limit (3 extra slots) and total limit (12 extra slots) disable '+' buttons with localized tips
+        fixture.config.extraSlots.antigravity__3 = { id: 'antigravity__3', baseAgent: 'antigravity', choice: { model: 'gemini-3-flash' } };
+        fixture.config.extraSlots.antigravity__4 = { id: 'antigravity__4', baseAgent: 'antigravity', choice: { model: 'claude-opus-5-5' } };
+        fixture.revision = 9;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        const agAddLimited = q('[data-agent-card="antigravity"] [data-action="add-extra-slot"]');
+        const codexAddOk = q('[data-agent-card="codex"] [data-action="add-extra-slot"]');
+        check(agAddLimited.disabled && agAddLimited.title.includes('3'), '单工具达 3 个副本上限时禁用其 + 按钮并提示上限');
+        check(!codexAddOk.disabled, '未达上限的其他工具 + 按钮仍可点击');
+
+        const twelveExtras = {};
+        for (const base of ['codex', 'devin', 'antigravity', 'cursor']) {
+          for (const n of [2, 3, 4]) {
+            const sid = base + '__' + n;
+            twelveExtras[sid] = {
+              id: sid,
+              baseAgent: base,
+              choice: base === 'devin'
+                ? { vendor: 'Other', family: 'Nemotron 3.5', model: 'nemotron-3-5' }
+                : { model: 'gemini-4-carbon' }
+            };
+          }
+        }
+        fixture.config.extraSlots = twelveExtras;
+        fixture.revision = 10;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(all('[data-action="add-extra-slot"]').every(b => b.disabled), '全局达 12 个副本上限时禁用全部 + 按钮');
+        check(q('[data-agent-card="claude"] [data-action="add-extra-slot"]').title.includes('12'), '全局上限提示包含 12');
+
+        // 6. Parallel dual same-tool run progress, 2x dedup source chips, per-slot patch undo/reapply, and in-Orca report viewer tabs
+        fixture.config.extraSlots = {
+          antigravity__2: { id: 'antigravity__2', baseAgent: 'antigravity', choice: { model: 'gemini-4-carbon', effort: 'high' } },
+          devin__2: { id: 'devin__2', baseAgent: 'devin', choice: { vendor: 'Other', family: 'Nemotron 3.5', model: 'nemotron-3-5' } }
+        };
+        fixture.config.primaryAgents = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor'];
+        fixture.config.agentOrder = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor', 'claude', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.reviewers = ['antigravity', 'antigravity__2'];
+        fixture.revision = 11;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const multiRun = {
+          runId: 'run-multi-slot-1',
+          revision: 1,
+          clientRequestId: 'req-multi-slot-1',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 5000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          dispatchSettled: true,
+          reportDir: '/tmp/reports/demo/run-multi-slot-1',
+          summaryDocPath: '/tmp/reports/demo/run-multi-slot-1/review-summary.md',
+          expected: ['antigravity', 'antigravity__2'],
+          actual: ['antigravity', 'antigravity__2'],
+          failed: [],
+          reportsComplete: true,
+          launched: [
+            {
+              agent: 'antigravity',
+              slotId: 'antigravity',
+              displayLabel: 'Antigravity · Claude Opus 5.5',
+              status: 'accepted',
+              stage: 'reportReady',
+              effective: { model: 'claude-opus-5-5', effort: 'high' },
+              reportPath: '/tmp/reports/demo/run-multi-slot-1/antigravity-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 }
+            },
+            {
+              agent: 'antigravity',
+              slotId: 'antigravity__2',
+              displayLabel: 'Antigravity · Gemini 4 Carbon',
+              status: 'accepted',
+              stage: 'reportReady',
+              effective: { model: 'gemini-4-carbon', effort: 'high' },
+              reportPath: '/tmp/reports/demo/run-multi-slot-1/antigravity__2-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 }
+            }
+          ],
+          dedupedFindings: [
+            {
+              id: 'f-multi-1',
+              severity: 'high',
+              file: 'src/slot.ts',
+              line: 24,
+              title: 'Cross-model consensus race condition',
+              sources: ['antigravity', 'antigravity__2'],
+              status: 'open'
+            }
+          ],
+          fixHandoff: {
+            mode: 'multiAgentCrossReview',
+            fixer: 'antigravity',
+            fixerSlotId: 'antigravity__2',
+            reReviewers: ['antigravity'],
+            phase: 'completed',
+            startedAt: Date.now() - 3000,
+            reportPath: '/tmp/reports/demo/run-multi-slot-1/fix-summary-antigravity__2.md',
+            queue: [
+              {
+                agent: 'antigravity',
+                slotId: 'antigravity__2',
+                phase: 'fixed',
+                startedAt: Date.now() - 3000,
+                completedAt: Date.now() - 1000,
+                reportPath: '/tmp/reports/demo/run-multi-slot-1/fix-summary-antigravity__2.md',
+                patchPath: '/tmp/reports/demo/run-multi-slot-1/fix-reviewer-antigravity__2.patch',
+                changedFiles: ['src/slot.ts']
+              }
+            ]
+          }
+        };
+        act('run-review').click();
+        await tick();
+        const launchMultiReq = latest('cr.runReview').input;
+        check(launchMultiReq && launchMultiReq.expectedRevision === 11, '双槽位发起评审调用 cr.runReview');
+        multiRun.clientRequestId = launchMultiReq.clientRequestId;
+        pending['cr.runReview'].ok(copy(multiRun));
+        await tick();
+
+        check(q('[data-progress-slot="antigravity"] .run-agent-name').textContent === 'Antigravity · Claude Opus 5.5', '主槽位进度行显示模型区分名');
+        check(q('[data-progress-slot="antigravity__2"] .run-agent-name').textContent === 'Antigravity · Gemini 4 Carbon', '副本槽位进度行显示模型区分名');
+        const srcChips = all('.run-finding-src-chip').map(el => el.textContent);
+        check(q('.run-finding-consensus').textContent === '2x' && srcChips.includes('Claude Opus 5.5') && srcChips.includes('Gemini 4 Carbon'), '去重缺陷展示 2x 共识及两枚模型来源芯片');
+
+        // Undo & reapply patch on extra slot antigravity__2
+        q('[data-fix-slot="antigravity__2"] [data-action="revert-fix-patch"]').click();
+        await tick();
+        check(Boolean(q('.run-undo-confirm')) && q('.run-undo-confirm').textContent.includes('src/slot.ts'), '副本修复补丁弹出内联撤销确认栏');
+        q('[data-action="confirm-revert-fix-patch"][data-slot-id="antigravity__2"]').click();
+        await tick();
+        const revPatchReq = latest('cr.revertFixPatch').input;
+        check(revPatchReq.agent === 'antigravity__2' && revPatchReq.slotId === 'antigravity__2', '确认撤销携带副本 slotId=antigravity__2');
+        const revertedMulti = copy(multiRun);
+        revertedMulti.revision = 2;
+        revertedMulti.fixHandoff.queue[0].revertedAt = Date.now();
+        pending['cr.revertFixPatch'].ok({ reverted: true, run: revertedMulti });
+        await tick();
+        q('[data-fix-slot="antigravity__2"] [data-action="reapply-fix-patch"]').click();
+        await tick();
+        const reapplyReq = latest('cr.reapplyFixPatch').input;
+        check(reapplyReq.agent === 'antigravity__2' && reapplyReq.slotId === 'antigravity__2', '重新应用补丁携带副本 slotId=antigravity__2');
+        const reappliedMulti = copy(multiRun);
+        reappliedMulti.revision = 3;
+        pending['cr.reapplyFixPatch'].ok({ reapplied: true, run: reappliedMulti });
+        await tick();
+
+        // Open extra slot report & switch tab between antigravity__2 and antigravity
+        q('[data-action="open-agent-report"][data-slot-id="antigravity__2"]').click();
+        await tick();
+        const readExtraReq = latest('cr.readReport').input;
+        check(readExtraReq.kind === 'agent' && readExtraReq.slotId === 'antigravity__2' && readExtraReq.agent === 'antigravity__2', '点击副本进度行请求读取 antigravity__2 独立报告');
+        const multiDocs = [
+          { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 100 },
+          { id: 'agent:antigravity', kind: 'agent', agent: 'antigravity', slotId: 'antigravity', displayLabel: 'Antigravity · Claude Opus 5.5', fileName: 'antigravity-review.md', mtimeMs: 2, size: 200 },
+          { id: 'agent:antigravity__2', kind: 'agent', agent: 'antigravity', slotId: 'antigravity__2', displayLabel: 'Antigravity · Gemini 4 Carbon', fileName: 'antigravity__2-review.md', mtimeMs: 3, size: 210 }
+        ];
+        pending['cr.readReport'].ok({
+          ok: true,
+          activeId: 'agent:antigravity__2',
+          fileName: 'antigravity__2-review.md',
+          docs: multiDocs,
+          content: '# Gemini 4 Carbon Review\\n\\nCompare with [\`antigravity-review.md\`](./antigravity-review.md).\\n'
+        });
+        await tick();
+        check(!q('#report-viewer').hidden && q('.report-viewer-title').textContent === 'antigravity__2-review.md', '阅读器打开 antigravity__2-review.md');
+        const tabLabels = all('#report-viewer .report-tab-btn').map(b => b.textContent);
+        check(tabLabels.includes('Antigravity · Claude Opus 5.5') && tabLabels.includes('Antigravity · Gemini 4 Carbon'), '阅读器 Tab 清晰区分两份同工具模型报告');
+        check(document.documentElement.scrollWidth === 330, '多槽位报告阅读器 330px 零横向溢出');
+
+        q('#report-viewer .report-tab-btn[data-slot-id="antigravity"]').click();
+        await tick();
+        const readPrimaryReq = latest('cr.readReport').input;
+        check(readPrimaryReq.kind === 'agent' && readPrimaryReq.slotId === 'antigravity', '切换 Tab 打开主槽位 antigravity 报告');
+        pending['cr.readReport'].ok({
+          ok: true,
+          activeId: 'agent:antigravity',
+          fileName: 'antigravity-review.md',
+          docs: multiDocs,
+          content: '# Claude Opus 5.5 Review\\n'
+        });
+        await tick();
+        check(q('.report-viewer-title').textContent === 'antigravity-review.md', '阅读器切换至 antigravity-review.md');
+        act('close-report-viewer').click();
+        await tick();
+
+        // 7. All 11 locales render multi-slot cards & progress with zero horizontal overflow at 330px
+        const allLocales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+        for (const loc of allLocales) {
+          fixture.uiLocale = loc;
+          fixture.revision++;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(document.documentElement.scrollWidth === 330, loc + ' 多槽位 330px 不应水平溢出，实际 ' + document.documentElement.scrollWidth);
+        }
+        fixture.uiLocale = 'en';
+        fixture.revision++;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 8. Remove extra slot antigravity__2 and verify focus recovery (must not fall back to document.body)
+        const removeBtn = q('[data-agent-card="antigravity__2"] [data-action="remove-extra-slot"]');
+        removeBtn.focus();
+        removeBtn.click();
+        await tick();
+        const remReq = latest('cr.removeExtraSlot').input;
+        check(remReq.slotId === 'antigravity__2' && remReq.expectedWorkspaceKey === 'ws:multi', '点击 × 调用 cr.removeExtraSlot');
+        delete fixture.config.extraSlots.antigravity__2;
+        fixture.config.primaryAgents = fixture.config.primaryAgents.filter(id => id !== 'antigravity__2');
+        fixture.config.agentOrder = fixture.config.agentOrder.filter(id => id !== 'antigravity__2');
+        fixture.config.reviewers = ['antigravity'];
+        fixture.revision++;
+        pending['cr.removeExtraSlot'].ok(copy(fixture));
+        await tick();
+        check(!q('[data-agent-card="antigravity__2"]'), '移除后 antigravity__2 卡片消失');
+        check(document.activeElement && document.activeElement !== document.body, '移除副本后焦点有效恢复而非跌落 document.body');
+
+        // 9. Switch workspace to one without extra slots -> zero leftover extra-slot DOM
+        fixture.workspaceProfile = { workspaceKey: 'ws:clean', displayName: 'CleanWS', source: 'global', hasOverride: false, focus: '' };
+        fixture.config.extraSlots = undefined;
+        fixture.config.primaryAgents = ['codex', 'devin', 'antigravity', 'cursor'];
+        fixture.config.agentOrder = ['codex', 'devin', 'antigravity', 'cursor', 'claude', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.reviewers = ['codex'];
+        fixture.config.defaultAgent = 'codex';
+        fixture.revision++;
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws:clean', displayName: 'CleanWS', branch: 'main' } });
+        await tick();
+        check(all('[data-extra-slot="true"]').length === 0 && all('[data-agent-card]').length === 8, '切换工作区后新工作区无残留副本 DOM');
+        check(errors.length === 0, errors.join('|'));
+        check(document.documentElement.scrollWidth === 330, '最终宽度严格 330px');
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
 })

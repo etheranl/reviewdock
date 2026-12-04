@@ -49,7 +49,8 @@
 - **5 段階レビュー範囲＆リアルタイムプレビュー**：**自動**（デフォルト）・**未コミット**・**ブランチ**・**最新コミット**・**リポジトリ全体**（`Full repo`）の 5 段階を切り替え、解決済み範囲と修正担当のプレビューを即座に表示。スマート「自動」はクリーンな `main` でも `HEAD~1..HEAD` を統一指定し、**Full repo** は Git / 非 Git フォルダ双方で `.gitignore`・依存パッケージ・ビルド成果物・バイナリを自動除外して全ソースを監査します。
 - **パネル内蔵 Markdown レポートリーダー**：**サマリー**・**レポート**・完了済みエージェント行をクリックすると、ReviewDock 内でタブ切替（サマリー／各エージェント／修正／履歴）と `file:line` ジャンプ付きで直接閲覧できます。
 - **エージェント横断の重複排除＆行ジャンプ**：構造化 `reviewdock-findings` JSON（Markdown フォールバック対応）を解析し、複数エージェント間の重複指摘を統合して合意バッジ（`2x`）を表示。サイドバーの `file:line` クリックで Orca エディタの該当行へ直接ジャンプできます。
-- **8 大 AI エージェント & ローカルカタログ検出**：**Codex**、**Devin**（プロバイダー → モデル系列 → 推論強度の 3 段階単一モデル、任意 `DEVIN_MODEL` フック）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode** に対応し、macOS / Linux / Windows でローカルキャッシュを自動読込します。
+- **同一ツールでの複数モデル並列レビュースロット（`+` で複製追加）**：任意のエージェントカードの `+` からワークスペース独立の追加スロット（`<agent>__2`、ツールあたり最大 4 スロット／合計追加 12 スロット）を作成可能。例えば **Antigravity** で **Claude Opus** と **Gemini** を同時実行し、スロット別にモデル/推論/速度・独立レポート（`<slotId>-review.md`）・モデル横断 `2x` 重複排除合意を利用できます。異なるモデルの複数 Devin スロットは `DEVIN_MODEL` 混線を防ぐため自動で直列起動します。
+- **8 大 AI エージェント & リアルタイムローカルカタログ検出（`z1:` Zstd 復号 + Devin フォールバック）**：**Codex**、**Devin**（プロバイダー → モデル系列 → 推論強度の 3 段階単一モデル、任意 `DEVIN_MODEL` フック、Devin Desktop キャッシュ優先 + `orca-cache` フォールバック）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode** に対応し、macOS / Linux / Windows で新しい Orca `agent-model-catalog.db` の `z1:` Zstd 圧縮行をそのまま復号します。
 - **英語ベース＆Orca 11 言語自動追従**：既定は英語ベースで、Orca の `uiLanguage`（`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`）に応じてパネル・ステータスバー・コマンド出力・生成レポート言語を自動同期します（`REVIEWDOCK_UI_LOCALE` で上書き可能）。
 - **最大ラウンド数ゲート**：`maxRounds`（`1〜20`）と **上限到達で自動承認** を独立設定。未解決の **Medium / High** は常にブロックし、上限到達時に中高問題がなければ自動承認オン時は低優先度メモのみ表示して通過します。
 - **分離された 2 段階修正スイッチ、リアルタイム予判、反往復収束ガード＆ロール別パッチ元に戻す**：
@@ -98,8 +99,8 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 | パス / 変数 | 用途 |
 | --- | --- |
-| `~/.orca/cr-models.json` | ReviewDock 永続設定（グローバル既定、worktree 別 `workspaceProfiles` とフォーカス、モデル/推論/速度、プリセット、並び順、ラウンド・修正方針）。 |
-| `~/.orca/cr-reports/<project>/<runId>/` | 実行ごとの独立ディレクトリ（`run-meta.json`、`spec-<agent>.md`、`<agent>-review.md`、`review-summary.md`、ロール別ロールバックパッチ `fix-origin.patch` / `fix-reviewer-<agent>.patch`、旧 `fix-<agent>.patch` 互換）。 |
+| `~/.orca/cr-models.json` | ReviewDock 永続設定（グローバル既定、worktree 別 `workspaceProfiles`・`extraSlots`・フォーカス、モデル/推論/速度、プリセット、並び順、ラウンド・修正方針）。 |
+| `~/.orca/cr-reports/<project>/<runId>/` | 実行ごとの独立ディレクトリ（`run-meta.json`、`spec-<slotId>.md`、`<slotId>-review.md`、`review-summary.md`、ロール別ロールバックパッチ `fix-origin.patch` / `fix-reviewer-<slotId>.patch`、旧 `fix-<agent>.patch` 互換）。 |
 | `~/.orca/cr-reports/<project>/HISTORY.md` | 冪等な直近 50 回レビュー台帳および `LATEST-SUMMARY.md`（Git リポジトリは変更しません）。 |
 | `REVIEWDOCK_UI_LOCALE` | 任意環境変数（例：`ja`, `en`, `zh`, `ko`, `de`）で固定言語を指定。 |
 

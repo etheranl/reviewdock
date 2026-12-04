@@ -49,7 +49,8 @@
 - **5 檔審閱範圍切換 + 即時範圍與修復者預判**：提供 **自動**（預設）/ **未提交** / **相對主分支** / **最近提交** / **全倉**（`Full repo`）5 檔切換與即時預覽；智慧「自動」檔在特性分支審 `merge-base..HEAD`、主分支有改動審工作區、主分支乾淨時統一鎖定 `HEAD~1..HEAD`；**全倉**（`Full repo`）同時支援 Git 與非 Git 目錄，自動略過 `.gitignore`、相依套件、建置快取與二進位檔案。
 - **內建 Orca 風格 Markdown 報告閱讀器**：點擊 **紀要**、**報告** 或已完成代理列，直接在 ReviewDock 面板內切換頁籤閱讀 `review-summary.md`、各代理報告、自修紀錄與 `HISTORY.md`，並可點擊 `file:line` 直跳 Orca 編輯器。
 - **跨代理結構化缺陷去重與點擊直跳程式碼行**：自動解析 `reviewdock-findings` 結構化清單（相容 Markdown 回退），跨代理合併重複缺陷並標註共識（`2x`），在側邊欄點擊 `file:line` 即可直跳 Orca 編輯器對應行號。
-- **8 大 AI 代理，本機目錄自動探索**：支援 **Codex**、**Devin**（供應商 → 模型系列 → 思考強度三段式單模型，可選 `DEVIN_MODEL` Hook）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 自動讀取本機快取。
+- **同工具多模型並行聯審槽位（`+` 新增副本）**：點擊任意代理卡片右上角 `+` 即可於目前工作區獨立新增同工具副本槽位（`<agent>__2`，單工具最多 4 份 / 全域最多 12 個副本），讓同一工具以不同模型並行互審（例如 **Antigravity** 同時執行 **Claude Opus** 與 **Gemini**），各槽位獨立設定模型/思考/速度、各自輸出 `<slotId>-review.md` 並參與跨模型 `2x` 去重共識；同批有多個不同模型 Devin 槽位時自動序列派發，防止 `DEVIN_MODEL` 串台。
+- **8 大 AI 代理，即時本機目錄探索（`z1:` Zstd 解碼 + Devin 回退）**：支援 **Codex**、**Devin**（供應商 → 模型系列 → 思考強度三段式單模型，可選 `DEVIN_MODEL` Hook，優先 Devin Desktop 快取並支援 `orca-cache` 即時回退）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 原生解碼新版 Orca `agent-model-catalog.db` 的 `z1:` Zstd 壓縮列。
 - **英文基準，原生跟隨 Orca 11 種語言**：預設以英文為基準，並自動跟隨 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切換面板、狀態列、指令回饋與生成的評審報告語言；支援 `REVIEWDOCK_UI_LOCALE` 手動覆蓋。
 - **最大輪數品質門禁**：設定 `maxRounds`（`1–20`）與 **達上限自動通過** 開關。未解決 **Medium / High** 一律阻斷；達上限且無中高危時，開啟自動通過僅列出低優項不再阻斷。
 - **拆分雙修復開關、即時預判、反拉鋸收斂閘門與角色化補丁一鍵復原**：
@@ -98,8 +99,8 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 | 路徑 / 環境變數 | 說明 |
 | --- | --- |
-| `~/.orca/cr-models.json` | ReviewDock 持久化設定（全域預設、按工作區獨立的 `workspaceProfiles` 與焦點、模型/思考/速度、預設、配置、輪數門禁與修復策略）。 |
-| `~/.orca/cr-reports/<project>/<runId>/` | 每次執行的獨立目錄（`run-meta.json`、`spec-<agent>.md`、報告 `<agent>-review.md`、彙總 `review-summary.md` 與角色化回滾補丁 `fix-origin.patch` / `fix-reviewer-<agent>.patch`，相容舊 `fix-<agent>.patch`）。 |
+| `~/.orca/cr-models.json` | ReviewDock 持久化設定（全域預設、按工作區獨立的 `workspaceProfiles`、`extraSlots` 與焦點、模型/思考/速度、預設、配置、輪數門禁與修復策略）。 |
+| `~/.orca/cr-reports/<project>/<runId>/` | 每次執行的獨立目錄（`run-meta.json`、`spec-<slotId>.md`、報告 `<slotId>-review.md`、彙總 `review-summary.md` 與角色化回滾補丁 `fix-origin.patch` / `fix-reviewer-<slotId>.patch`，相容舊 `fix-<agent>.patch`）。 |
 | `~/.orca/cr-reports/<project>/HISTORY.md` | 冪等滾動 50 次評審台帳與 `LATEST-SUMMARY.md`（絕不修改專案 Git 倉庫）。 |
 | `REVIEWDOCK_UI_LOCALE` | 可選環境變數（如 `zh-Hant`、`zh`、`en`、`ja`），用於固定指定語言。 |
 
