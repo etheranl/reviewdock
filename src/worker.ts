@@ -8,6 +8,7 @@ import {
   buildStandardChoice,
   buildWorkspaceProfileEntry,
   DEFAULT_REVIEW_SCOPE,
+  findDirectWorkspaceProfile,
   formatStatusSummary,
   getConfigPath,
   inferSpeedFromModelId,
@@ -39,7 +40,6 @@ import type {
   CrReviewPolicy,
   CrStateSnapshot,
   CrWorkspaceProfile,
-  CrWorkspaceProfileSource,
   ReviewerSelection,
   ReviewScopeMode,
   SupportedUiLocale
@@ -534,10 +534,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Per-workspace profile state & sync cache for agent.launch.before
   const workspaceCtxById = new Map<string, WorkspaceProfileContext>()
-  let workspaceContextInitialized = false
+  let workspaceGeneration = 0
   let lastSnapshotWorkspaceKey: string | null = null
-  let lastSnapshotProfileSource: CrWorkspaceProfileSource = 'global'
-  let lastSnapshotFocus = ''
+  let lastVisibleProfile: string | undefined
+  let lastSnapshotRevision = 0
 
   // L9: Index non-focused rows in memory without running synchronous git rev-parse across all N rows.
   const buildProfileCtxFromRow = (row: {
@@ -614,13 +614,19 @@ export default function activate(orca: OrcaWorkerApi): void {
   const tryResolveProfileWorkspaceContext = async (): Promise<WorkspaceProfileContext | null> => {
     if (!orca.host.has('workspace.readContext') || !orca.host.has('workspace.list')) return null
     try {
-      const ctx = await orca.host.call('workspace.readContext')
-      if (!ctx) return null
-      const list = await orca.host.call('workspace.list')
-      if (!list || !Array.isArray(list.workspaces)) return null
-      indexWorkspaceListRows(list.workspaces)
-      const selected = selectWorkspace(ctx, list)
-      return buildProfileCtxFromFocusedWorkspace(selected)
+      // 切区通知或更新的面板快照可在两次主机查询之间到达。
+      // 只使用同一次工作区选择下读取的上下文和列表。
+      for (;;) {
+        const generation = workspaceGeneration
+        const ctx = await orca.host.call('workspace.readContext')
+        if (generation !== workspaceGeneration) continue
+        if (!ctx) return null
+        const list = await orca.host.call('workspace.list')
+        if (generation !== workspaceGeneration) continue
+        if (!list || !Array.isArray(list.workspaces)) return null
+        indexWorkspaceListRows(list.workspaces)
+        return buildProfileCtxFromFocusedWorkspace(selectWorkspace(ctx, list))
+      }
     } catch {
       return null
     }
@@ -639,29 +645,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     return current
   }
 
-  const snapshot = (wsCtx?: WorkspaceProfileContext | null, bumpOnWorkspaceSwitch = false): CrStateSnapshot => {
+  const snapshot = (wsCtx?: WorkspaceProfileContext | null): CrStateSnapshot => {
     const resolved = resolveEffectiveConfigForWorkspace(saved!.config, wsCtx ?? undefined)
-    if (bumpOnWorkspaceSwitch) {
-      if (
-        workspaceContextInitialized &&
-        (resolved.workspaceKey !== lastSnapshotWorkspaceKey ||
-          resolved.source !== lastSnapshotProfileSource ||
-          resolved.focus !== lastSnapshotFocus)
-      ) {
-        revision++
-      }
-      workspaceContextInitialized = true
-      lastSnapshotWorkspaceKey = resolved.workspaceKey
-      lastSnapshotProfileSource = resolved.source
-      lastSnapshotFocus = resolved.focus
-    } else {
-      workspaceContextInitialized = true
-      lastSnapshotWorkspaceKey = resolved.workspaceKey
-      lastSnapshotProfileSource = resolved.source
-      lastSnapshotFocus = resolved.focus
+    const { workspaceProfiles: _profiles, ...panelConfig } = resolved.config
+    const workspaceProfile = {
+      workspaceKey: resolved.workspaceKey,
+      repoKey: resolved.repoKey,
+      ...(resolved.displayName ? { displayName: resolved.displayName } : {}),
+      source: resolved.source,
+      hasOverride: resolved.hasOverride,
+      focus: resolved.focus
     }
-    // I1: Strip the full workspaceProfiles dictionary from panel IPC snapshots; panel only needs workspaceProfile metadata.
-    const { workspaceProfiles: _omittedWorkspaceProfiles, ...panelConfig } = resolved.config
+    // 面板修订号反映当前工作区可见的变化。磁盘修订号和其他工作区的使用时间不参与比较。
+    const visibleProfile = JSON.stringify([workspaceProfile, { ...panelConfig, revision: 0 }])
+    if (lastVisibleProfile !== undefined && resolved.workspaceKey !== lastSnapshotWorkspaceKey) workspaceGeneration++
+    if (lastVisibleProfile !== undefined && visibleProfile !== lastVisibleProfile && revision <= lastSnapshotRevision) {
+      revision = Math.max(revision + 1, saved!.config.revision)
+    }
+    lastSnapshotRevision = revision
+    lastVisibleProfile = visibleProfile
+    lastSnapshotWorkspaceKey = resolved.workspaceKey
     return {
       config: panelConfig,
       revision,
@@ -670,14 +673,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       catalog: cachedCatalog,
       configPath: getConfigPath(),
       pluginVersion,
-      workspaceProfile: {
-        workspaceKey: resolved.workspaceKey,
-        repoKey: resolved.repoKey,
-        ...(resolved.displayName ? { displayName: resolved.displayName } : {}),
-        source: resolved.source,
-        hasOverride: resolved.hasOverride,
-        focus: resolved.focus
-      }
+      workspaceProfile
     }
   }
 
@@ -721,7 +717,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       protectedWorkspaceKey: protectedWorkspaceKey ?? undefined
     })
     revision = Math.max(revision + 1, saved.config.revision)
-    const snap = snapshot(wsCtx, false)
+    const snap = snapshot(wsCtx)
     orca.panels.post('cr.stateChanged', snap)
     await syncStatusBar(wsCtx)
     return snap
@@ -794,10 +790,11 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   try {
     const wsSub = orca.events?.on?.('workspace.changed', async () => {
+      workspaceGeneration++
       try {
         reload()
         const wsCtx = await tryResolveProfileWorkspaceContext()
-        const snap = snapshot(wsCtx, true)
+        const snap = snapshot(wsCtx)
         orca.panels.post('cr.stateChanged', snap)
         await syncStatusBar(wsCtx)
       } catch {
@@ -819,22 +816,23 @@ export default function activate(orca: OrcaWorkerApi): void {
       revision++
     }
     const wsCtx = await tryResolveProfileWorkspaceContext()
-    const snap = snapshot(wsCtx, true)
+    const snap = snapshot(wsCtx)
     void syncStatusBar(wsCtx)
     return snap
   })
 
-  orca.panels.handle('cr.refreshCatalog', async () => {
+  const refreshCatalog = async (): Promise<CrStateSnapshot> => {
+    const wsCtx = await tryResolveProfileWorkspaceContext()
     reload()
     cachedCatalog = discoverCatalog()
     uiLocale = detectOrcaUiLocale()
     revision++
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    const snap = snapshot(wsCtx, false)
+    const snap = snapshot(wsCtx)
     orca.panels.post('cr.stateChanged', snap)
     await syncStatusBar(wsCtx)
     return snap
-  })
+  }
+  orca.panels.handle('cr.refreshCatalog', refreshCatalog)
 
   orca.panels.handle('cr.setDefaultAgent', async (input) => {
     const agent = assertAgentId(input?.agent)
@@ -1041,7 +1039,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
       if (!wsCtx || !resolved.workspaceKey) {
-        return snapshot(null, false)
+        return snapshot(null)
       }
       const now = Date.now()
       const nextFocus = sanitizeWorkspaceFocus(input.focus)
@@ -1105,7 +1103,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const ids = resolveWorkspaceProfileIdentifiers(wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, ids.workspaceKey)
       if (!wsCtx || !ids.workspaceKey) {
-        return snapshot(null, false)
+        return snapshot(null)
       }
       const resetToGlobal = !(input?.scope === 'inherit' || input?.toGlobal === false)
       const nextProfiles: Record<string, CrWorkspaceProfile> = { ...(currentGlobal.workspaceProfiles ?? {}) }
@@ -1486,9 +1484,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
     const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
     const launchInitialSource = resolved.source
-    const launchInitialEntry = resolved.workspaceKey
-      ? currentGlobal.workspaceProfiles?.[resolved.workspaceKey]
-      : undefined
+    const launchInitialEntry = findDirectWorkspaceProfile(currentGlobal, resolved.workspaceKey, wsCtx?.workspaceId)
     const effective = resolved.config
     const effectiveFocus = input.focus !== undefined ? sanitizeWorkspaceFocus(input.focus) : resolved.focus
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input.scope)
@@ -1525,11 +1521,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         return (await probeRunLiveStatesCached(reused)) ?? reused
       }
     }
-    // L2 + L5 + M04 + R3-04 + R3-05: Serialize profile materialization and reload latest disk state before writing.
-    // Detect concurrency strictly against workspace A's own entry so unrelated global/other-workspace writes
-    // (e.g. devinLaunchHook) never block A's materialization or focus persistence. After writing, if focus moved to B
-    // and either revision advanced or B's effective config changed (e.g. repo-inherited B now tracks A), broadcast B's
-    // fresh snapshot instead of A's stale one.
+    // 启动时只更新目标工作区的配置。并发编辑以磁盘上最新的条目为准。
     if (
       wsCtx &&
       resolved.workspaceKey &&
@@ -1546,47 +1538,17 @@ export default function activate(orca: OrcaWorkerApi): void {
         JSON.stringify(a.reviewPolicy) === JSON.stringify(b.reviewPolicy) &&
         JSON.stringify(a.agents) === JSON.stringify(b.agents)
 
-      const broadcastAfterLaunchProfileWrite = async (
-        beforeConfig: CrConfig,
-        afterSaved: { config: CrConfig; etag: string },
-        didMaterialize: boolean
-      ): Promise<void> => {
+      const broadcastAfterLaunchProfileWrite = async (didMaterialize: boolean): Promise<void> => {
         const liveWsCtx = await tryResolveProfileWorkspaceContext()
-        const stillFocusedOnLaunchTarget = Boolean(
-          liveWsCtx &&
-          (
-            (liveWsCtx.workspaceId && wsCtx.workspaceId &&
-              normalizeHostWorkspaceId(liveWsCtx.workspaceId) === normalizeHostWorkspaceId(wsCtx.workspaceId)) ||
-            (liveWsCtx.path && wsCtx.path && sameLocalWorkspacePath(liveWsCtx.path, wsCtx.path))
-          )
-        )
-        if (stillFocusedOnLaunchTarget && liveWsCtx) {
-          if (didMaterialize) {
-            revision = Math.max(revision + 1, afterSaved.config.revision)
-            const snap = snapshot(liveWsCtx, false)
-            orca.panels.post('cr.stateChanged', snap)
-            void syncStatusBar(liveWsCtx)
-          }
+        if (!liveWsCtx) {
+          if (didMaterialize) revision = Math.max(revision + 1, saved!.config.revision)
           return
         }
-        if (liveWsCtx) {
-          const beforeLive = resolveEffectiveConfigForWorkspace(beforeConfig, liveWsCtx)
-          const afterLive = resolveEffectiveConfigForWorkspace(afterSaved.config, liveWsCtx)
-          const effectiveChangedForLive =
-            beforeLive.source !== afterLive.source ||
-            beforeLive.hasOverride !== afterLive.hasOverride ||
-            beforeLive.focus !== afterLive.focus ||
-            JSON.stringify(beforeLive.config) !== JSON.stringify(afterLive.config)
-          if (didMaterialize || effectiveChangedForLive) {
-            revision = Math.max(revision + 1, afterSaved.config.revision)
-            const snap = snapshot(liveWsCtx, false)
-            orca.panels.post('cr.stateChanged', snap)
-            void syncStatusBar(liveWsCtx)
-          }
-          return
-        }
-        if (didMaterialize) {
-          revision = Math.max(revision + 1, afterSaved.config.revision)
+        const priorProfile = lastVisibleProfile
+        const snap = snapshot(liveWsCtx)
+        if (lastVisibleProfile !== priorProfile || didMaterialize) {
+          orca.panels.post('cr.stateChanged', snap)
+          void syncStatusBar(liveWsCtx)
         }
       }
 
@@ -1595,7 +1557,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           const latestGlobal = reload(false)
           const latestResolved = resolveEffectiveConfigForWorkspace(latestGlobal, wsCtx)
           const targetKey = latestResolved.workspaceKey ?? resolved.workspaceKey!
-          const existingEntry = latestGlobal.workspaceProfiles?.[targetKey]
+          const existingEntry = findDirectWorkspaceProfile(latestGlobal, targetKey, wsCtx.workspaceId)
           const entryMutatedConcurrently = launchInitialEntry
             ? (!existingEntry || !workspaceProfileCoreEquals(launchInitialEntry, existingEntry))
             : Boolean(existingEntry)
@@ -1605,7 +1567,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             if (existingEntry && !existingEntry.inheritGlobal && latestResolved.source === 'workspace') {
               const refreshedProfiles: Record<string, CrWorkspaceProfile> = {
                 ...(latestGlobal.workspaceProfiles ?? {}),
-                [targetKey]: {
+                [existingEntry.workspaceKey]: {
                   ...existingEntry,
                   lastUsedAt: Date.now()
                 }
@@ -1614,9 +1576,9 @@ export default function activate(orca: OrcaWorkerApi): void {
                 { ...latestGlobal, workspaceProfiles: refreshedProfiles },
                 saved!.etag,
                 getConfigPath(),
-                { preserveRevision: true, protectedWorkspaceKey: targetKey }
+                { preserveRevision: true, protectedWorkspaceKey: existingEntry.workspaceKey }
               )
-              await broadcastAfterLaunchProfileWrite(latestGlobal, saved, false)
+              await broadcastAfterLaunchProfileWrite(false)
             }
             return
           }
@@ -1659,7 +1621,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             getConfigPath(),
             { preserveRevision: !materialized, protectedWorkspaceKey: targetKey }
           )
-          await broadcastAfterLaunchProfileWrite(latestGlobal, saved, materialized)
+          await broadcastAfterLaunchProfileWrite(materialized)
         })
       } catch {
         // Non-fatal: failing to refresh lastUsedAt/profile cache must not block starting the review.
@@ -2201,13 +2163,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.commands.register('reviewdock.refreshCatalog', async () => {
-    cachedCatalog = discoverCatalog()
-    uiLocale = detectOrcaUiLocale()
-    revision++
-    const wsCtx = await tryResolveProfileWorkspaceContext()
-    const snap = snapshot(wsCtx, false)
-    orca.panels.post('cr.stateChanged', snap)
-    await syncStatusBar(wsCtx)
+    await refreshCatalog()
     const devinCount = cachedCatalog.devinVendors.reduce((acc, v) => acc + v.models.length, 0)
     return strings().refreshedCatalog(devinCount, cachedCatalog.agents.codex.length)
   })

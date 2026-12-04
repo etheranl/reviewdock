@@ -233,7 +233,9 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.fixWithReviewer, '改由 Reviewer 修复')
 })
 
-test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', (t) => {
+type ChromiumTestContext = { skip?: (message: string) => void }
+
+function runPanelInChromium(t: ChromiumTestContext | undefined, scenario: string): void {
   const chrome = process.env.CR_TEST_CHROME || [
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/usr/bin/chromium',
@@ -246,9 +248,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
     if (process.env.CR_TEST_REQUIRE_CHROME === '1') {
       assert.ok(chrome, 'Local Chromium or CR_TEST_CHROME is required when CR_TEST_REQUIRE_CHROME=1')
     }
-    if (typeof (t as { skip?: (msg?: string) => void } | undefined)?.skip === 'function') {
-      ;(t as { skip: (msg?: string) => void }).skip('Local Chromium or CR_TEST_CHROME not found; skipping headless DOM check')
-    }
+    t?.skip?.('本机未找到 Chromium，跳过浏览器测试')
     return
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-dom-'))
@@ -291,7 +291,19 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
       }}};
       Object.defineProperty(navigator,'clipboard',{value:{writeText: s => {window.copied = s;return Promise.resolve()}}});
     </script>`
-    const scenario = `<script>
+    fs.cpSync(path.resolve(process.cwd(), 'panel', 'logos'), path.join(dir, 'logos'), { recursive: true })
+    const page = readPanelHtml().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="' + csp + '">')
+      .replace('<script>', bridge + '<script>').replace('</body>', scenario + '</body>')
+    fs.writeFileSync(path.join(dir,'frame.html'),page)
+    const index = path.join(dir,'index.html')
+    fs.writeFileSync(index, '<!doctype html><meta charset="utf-8"><pre id="result">等待完成</pre><script>onmessage=e=>document.getElementById("result").textContent=e.data</script><iframe style="width:330px;height:720px;border:0" src="frame.html"></iframe>')
+    const result=execFileSync(chrome,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=8000','--dump-dom','file://'+index], {encoding:'utf8', timeout:30000,stdio:['ignore','pipe','pipe']})
+    assert.equal(result.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1], '通过')
+  } finally { fs.rmSync(dir,{recursive:true,force:true}) }
+}
+
+test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11-locale sync under host CSP at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
       const act = name => q('[data-action="'+name+'"]');
       const latest = method => calls.filter(c=>c.method===method).at(-1);
@@ -1154,17 +1166,149 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         await tick();
         act('clear-run').click(); await tick();
 
+        // 运行成功时磁盘仍是旧稿。面板须单独保存点击稿。
+        const finalFocus = q('#cr-focus-input');
+        finalFocus.focus();
+        finalFocus.value = '待保存的最终稿';
+        finalFocus.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        act('run-review').click();
+        await tick();
+        const finalRequest = latest('cr.runReview').input;
+        check(finalRequest.focus === finalFocus.value, '启动请求使用最终稿');
+        pending['cr.runReview'].ok({ ...run, clientRequestId: finalRequest.clientRequestId, reportsComplete: true,
+          launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
+        await tick();
+        const savedDraft = latest('cr.setWorkspaceFocus').input;
+        check(savedDraft.focus === '待保存的最终稿' && savedDraft.expectedWorkspaceKey === 'ws:epsilon', '运行成功后仍保存未确认的最终稿');
+        fixture.workspaceProfile.focus = savedDraft.focus;
+        fixture.revision = ++localeRevision;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+        await tick();
+        act('clear-run').click();
+        await tick();
+
+        // 切区后才到达的旧启动失败回执不能将新工作区置于查询状态。
+        act('run-review').click();
+        await tick();
+        const statusBeforeSwitch = calls.filter(c => c.method === 'cr.getRunStatus').length;
+        fixture.workspaceProfile = { workspaceKey: 'ws:zeta', source: 'global', hasOverride: false, focus: '' };
+        fixture.revision = ++localeRevision;
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws:zeta' } });
+        await tick();
+        pending['cr.runReview'].no(Object.assign(new Error('旧工作区的请求被拒绝'), { code: 'action_failed' }));
+        await tick(); await tick();
+        check(calls.filter(c => c.method === 'cr.getRunStatus').length === statusBeforeSwitch, '忽略旧回执，不查询空请求标识');
+        check(!act('run-review').disabled && act('run-review').textContent.includes('Start Review'), '新工作区可立即启动评审');
+
         check(errors.length===0,errors.join('|'));check(document.documentElement.scrollWidth===330,'最终宽度');
       }
       scenario().then(()=>parent.postMessage('通过','*'),e=>parent.postMessage(e.message+' '+e.stack,'*'));
     </script>`
-    fs.cpSync(path.resolve(process.cwd(), 'panel', 'logos'), path.join(dir, 'logos'), { recursive: true })
-    const page = readPanelHtml().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="' + csp + '">')
-      .replace('<script>', bridge + '<script>').replace('</body>', scenario + '</body>')
-    fs.writeFileSync(path.join(dir,'frame.html'),page)
-    const index = path.join(dir,'index.html')
-    fs.writeFileSync(index, '<!doctype html><meta charset="utf-8"><pre id="result">等待完成</pre><script>onmessage=e=>document.getElementById("result").textContent=e.data</script><iframe style="width:330px;height:720px;border:0" src="frame.html"></iframe>')
-    const result=execFileSync(chrome,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=8000','--dump-dom','file://'+index], {encoding:'utf8', timeout:30000,stdio:['ignore','pipe','pipe']})
-    assert.equal(result.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1], '通过')
-  } finally { fs.rmSync(dir,{recursive:true,force:true}) }
+  runPanelInChromium(t, scenario)
+})
+
+function checkWorkspaceFocus(t: ChromiumTestContext | undefined, source: 'workspace' | 'global', steps: string): void {
+  runPanelInChromium(t, `<script>
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const act = action => document.querySelector('[data-action="' + action + '"]');
+    const focusInput = () => document.querySelector('#cr-focus-input');
+    const requests = method => calls.filter(call => call.method === method).map(call => call.input);
+    function check(value, message) { if (!value) throw Error(message) }
+    function publishProfile(source, focus) {
+      fixture.workspaceProfile = { workspaceKey: 'ws:a', displayName: 'A', source, hasOverride: source === 'workspace', focus };
+      fixture.revision++;
+      events['cr.stateChanged'](copy(fixture));
+    }
+    function editFocus(text) {
+      const input = focusInput();
+      input.focus();
+      input.value = text;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      input.blur();
+    }
+    async function scenario() {
+      await wait(0);
+      fixture.config.reviewers = ['codex'];
+      publishProfile('${source}', '${source === 'workspace' ? '已保存的重点' : ''}');
+      await wait(0);
+      ${steps}
+      check(errors.length === 0, errors.join('|'));
+    }
+    scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+  </script>`)
+}
+
+test('启动被拒绝后保留同一工作区的显式重置', (t?: ChromiumTestContext) => {
+  checkWorkspaceFocus(t, 'workspace', `
+    editFocus('第一稿');
+    await wait(0);
+    check(requests('cr.setWorkspaceFocus')[0]?.focus === '第一稿', '第一稿应开始保存');
+    editFocus('最终稿');
+    act('run-review').click();
+    await wait(0);
+    check(requests('cr.runReview').length === 0, '启动应等待第一稿的保存回执');
+
+    fixture.workspaceProfile.focus = '第一稿';
+    fixture.revision++;
+    pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+    await wait(0);
+    check(requests('cr.runReview')[0]?.focus === '最终稿', '启动应携带最终稿');
+    publishProfile('global', '');
+    await wait(0);
+    pending['cr.runReview'].no(Object.assign(new Error('配置修订已变更'), { code: 'action_failed' }));
+    await wait(550);
+
+    const saved = requests('cr.setWorkspaceFocus').map(request => request.focus);
+    check(saved.length === 1, '重置后不应写回旧稿，实际保存的重点为 ' + JSON.stringify(saved));
+    check(focusInput().value === '', '启动被拒绝后，输入框应显示重置后的空值');
+    editFocus('重置后输入的新稿');
+    await wait(0);
+    const next = requests('cr.setWorkspaceFocus');
+    check(next.length === 2 && next[1].focus === '重置后输入的新稿' && next[1].expectedRevision === fixture.revision,
+      '用户在重置后输入的新稿应使用当前修订保存');
+  `)
+})
+
+test('并发修改最大轮数后保留草稿并在下一次启动时使用', (t?: ChromiumTestContext) => {
+  checkWorkspaceFocus(t, 'global', `
+    const draft = '尚未落盘的重点';
+    editFocus(draft);
+    await wait(0);
+    check(requests('cr.setWorkspaceFocus')[0]?.focus === draft, '应先尝试保存草稿');
+    act('run-review').click();
+    await wait(0);
+    pending['cr.setWorkspaceFocus'].no(new Error('配置文件正由其他进程写入'));
+    await wait(0);
+    const first = requests('cr.runReview')[0];
+    check(first?.focus === draft, '保存失败后首次启动仍应携带草稿');
+
+    // 其他入口只改轮数。新配置继承原来的空重点。
+    fixture.config.reviewPolicy.maxRounds = 6;
+    publishProfile('workspace', '');
+    await wait(0);
+    pending['cr.runReview'].ok({ clientRequestId: first.clientRequestId, runId: 'run-a', round: 1,
+      maxRounds: 3, revision: 1, startedAt: Date.now(), project: 'A', reportDir: '/tmp/demo',
+      reportsComplete: true, launched: [] });
+    await wait(550);
+    const shown = focusInput().value;
+    const saves = requests('cr.setWorkspaceFocus');
+    if (saves.length > 1) {
+      const retry = saves.at(-1);
+      check(retry.focus === draft && retry.expectedWorkspaceKey === 'ws:a' && retry.expectedRevision === fixture.revision,
+        '重试保存应携带原草稿和新配置的修订');
+      fixture.workspaceProfile.focus = retry.focus;
+      fixture.revision++;
+      pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+      await wait(0);
+    }
+    act('clear-run').click();
+    await wait(0);
+    act('run-review').click();
+    await wait(0);
+
+    const runs = requests('cr.runReview');
+    check(shown === draft && runs.length === 2 && runs[1].focus === draft,
+      '应保留输入框和第二次启动的重点，实际值为 ' + JSON.stringify([shown, runs.map(run => run.focus)]));
+    check(saves.length === 2, '首次保存失败后应使用新修订重试一次');
+  `)
 })

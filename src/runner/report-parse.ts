@@ -593,6 +593,51 @@ export function readReportFindings(reportPath: string): ReportFindingsSummary | 
   }
 }
 
+// 按列表项的内容缩进识别代码块，避免历史规格参与当前轮次和门禁的判断。
+function specProseLines(markdown: string): string[] {
+  const lines: string[] = []
+  const listIndents: number[] = []
+  const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/
+  const listItem = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?! )| |$)/
+  let fence = ''
+  let fenceIndent = 0
+  for (const raw of markdown.split(/\r?\n/)) {
+    const line = raw.includes('\t')
+      ? raw.split('\t').reduce((prefix, part) => prefix + ' '.repeat(4 - prefix.length % 4) + part)
+      : raw
+    if (!line.trim()) {
+      lines.push('')
+      continue
+    }
+    const indent = line.length - line.trimStart().length
+    if (fence && indent >= fenceIndent) {
+      const end = marker.exec(line.slice(fenceIndent))
+      if (end && end[1][0] === fence[0] && end[1].length >= fence.length && !end[2].trim()) fence = ''
+      continue
+    }
+    // 退出列表项时，其内部未关闭的围栏也随之结束。
+    fence = ''
+    while (listIndents.length && indent < listIndents[listIndents.length - 1]) listIndents.pop()
+    let contentIndent = listIndents[listIndents.length - 1] ?? 0
+    let content = line.slice(contentIndent)
+    let item: RegExpExecArray | null
+    while ((item = listItem.exec(content))) {
+      const width = item[0].length
+      contentIndent += width + (content.length === width && !content.endsWith(' ') ? 1 : 0)
+      listIndents.push(contentIndent)
+      content = line.slice(contentIndent)
+    }
+    const start = marker.exec(content)
+    if (start && (start[1][0] === '~' || !start[2].includes('`'))) {
+      fence = start[1]
+      fenceIndent = contentIndent
+    } else if (!content.startsWith('    ')) {
+      lines.push(line)
+    }
+  }
+  return lines
+}
+
 export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   workspacePath?: string
   expected?: AgentId[]
@@ -675,15 +720,11 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   const topHeadingLineRe = /^\s*#(?!#)\s+/
   const subHeadingLineRe = /^\s*#{2,3}(?!#)\s+/
   const explicitRoundMetaLineRe = /^\s*(?:[-*]\s+)?(?:\*{0,2})(?:Round|轮次|輪次)[^:：]*\*{0,2}\s*[:：]/i
-  const lines = markdown.split(/\r?\n/)
+  const lines = specProseLines(markdown)
+  const roundText = lines.join('\n')
   const scanLinesForRound = (predicate: (line: string) => boolean): { round: number; maxRounds: number } | null => {
-    let inFence = false
     for (const line of lines) {
-      if (/^\s*```/.test(line)) {
-        inFence = !inFence
-        continue
-      }
-      if (inFence || !predicate(line)) continue
+      if (!predicate(line)) continue
       const hit = pickEarliestRoundMatch(line)
       if (hit) return hit
     }
@@ -692,14 +733,14 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   const priorityHit =
     scanLinesForRound((line) => topHeadingLineRe.test(line) || explicitRoundMetaLineRe.test(line)) ??
     scanLinesForRound((line) => subHeadingLineRe.test(line)) ??
-    pickEarliestRoundMatch(markdown)
+    pickEarliestRoundMatch(roundText)
   if (priorityHit) {
     out.round = priorityHit.round
     out.maxRounds = priorityHit.maxRounds
   }
   if (!out.maxRounds) {
     const maxRe = /\b(?:Max\s+rounds|maxRounds)[*`]*\s*:\s*[*`]*(\d+)\b/gi
-    for (const maxMatch of markdown.matchAll(maxRe)) {
+    for (const maxMatch of roundText.matchAll(maxRe)) {
       const maxR = Number(maxMatch[1])
       if (Number.isSafeInteger(maxR) && maxR >= 1 && maxR <= 20) {
         out.maxRounds = maxR
@@ -713,8 +754,8 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     const f = focusMatch[1].trim()
     if (f && !/^(none|n\/a|无|無)$/i.test(f)) out.focus = f
   }
-  if (/pass without blocking/i.test(markdown)) out.allowPassAtMaxRoundsWithoutMediumOrHigh = true
-  else if (/explicitly confirmed by the user|remaining items still require fixes or explicit user confirmation/i.test(markdown)) {
+  if (/pass without blocking/i.test(roundText)) out.allowPassAtMaxRoundsWithoutMediumOrHigh = true
+  else if (/explicitly confirmed by the user|remaining items still require fixes or explicit user confirmation/i.test(roundText)) {
     out.allowPassAtMaxRoundsWithoutMediumOrHigh = false
   }
   return out

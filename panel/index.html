@@ -5339,6 +5339,7 @@
         var focusSaveRetries = 0
         var focusEditSeq = 0
         var focusSavedSeq = 0
+        var pendingLaunchFocus = null
         var restoreWorkspaceFn = null
         var lastFocusWorkspaceKey = null
         var lastSavedWorkspaceFocus = ''
@@ -8630,7 +8631,9 @@
             .then(function (next) {
               savedOk = true
               focusSaveRetries = 0
-              if (next && next.workspaceProfile && next.workspaceProfile.workspaceKey === targetKey) {
+              if (next && next.workspaceProfile && next.workspaceProfile.workspaceKey === targetKey &&
+                  state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey === targetKey &&
+                  next.revision >= state.snapshot.revision) {
                 lastSavedWorkspaceFocus = typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : nextFocus
                 if (focusEditSeq === saveStartEditSeq) {
                   focusSavedSeq = Math.max(focusSavedSeq, saveStartEditSeq)
@@ -8702,12 +8705,28 @@
           var focusInputEl = document.getElementById('cr-focus-input')
           var isEditingFocus = Boolean(focusInputEl && document.activeElement === focusInputEl)
           var wsChanged = hadPrev && prevWsKey !== nextWsKey
+          var prevProfile = hadPrev && state.snapshot.workspaceProfile
+          var nextProfile = next.workspaceProfile
+          if (!wsChanged && pendingLaunchFocus && pendingLaunchFocus.workspaceKey === nextWsKey &&
+              prevProfile && nextProfile && !focusComposing) {
+            var profileReset = prevProfile.source === 'workspace' && nextProfile.source !== 'workspace'
+            var focusReplaced = prevProfile.focus !== nextWsFocus && focusEditSeq === pendingLaunchFocus.editSeq
+            if (profileReset || focusReplaced) {
+              // 收到重置或重点变更时立即采用已确认的值。此后键入的文字属于新的草稿。
+              clearFocusSaveTimer()
+              focusSaveRetries = 0
+              focusSavedSeq = focusEditSeq
+              state.reviewFocus = nextWsFocus
+              if (focusInputEl) focusInputEl.value = nextWsFocus
+            }
+          }
           if (wsChanged) {
             // L4: Unconditionally reset focus & IME composing state on workspace change so text from A never leaks into B.
             clearFocusSaveTimer()
             focusSaveRetries = 0
             focusComposing = false
             focusSavedSeq = focusEditSeq
+            pendingLaunchFocus = null
           }
           lastFocusWorkspaceKey = nextWsKey
           lastSavedWorkspaceFocus = nextWsFocus
@@ -9324,7 +9343,6 @@
         async function submitOrCheck(snap) {
           var queryOnly = requestUncertain
           var shouldScrollProgress = false
-          var abortedDueToWorkspaceSwitch = false
           var launchSucceeded = false
           state.launching = true
           runEpoch++
@@ -9336,8 +9354,13 @@
           var clickedScope = getReviewScope(snap.config)
           var clickedScopeToken = state.scopePreview && state.scopePreview.scopeToken
           var clickedEditSeq = focusEditSeq
+          var dispatchFocus = null
           var clickedRawFocus = String(state.reviewFocus || '')
           var clickedFocus = clickedRawFocus.trim()
+          function workspaceChanged() {
+            var currentKey = (state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey) || null
+            return runEpoch !== launchRunEpoch || clickedWsKey !== currentKey
+          }
           try {
             if (!queryOnly) {
               // L4: Cancel pending focus debounce and await any in-flight focus save before launching
@@ -9348,12 +9371,7 @@
                 if (focusEditSeq === clickedEditSeq) {
                   clearFocusSaveTimer()
                 }
-                var currentWsKey = (state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey) || null
-                if (runEpoch !== launchRunEpoch || clickedWsKey !== currentWsKey) {
-                  // M01 + R3-01: Active workspace changed while awaiting focus save -> abort launch and restore current workspace.
-                  abortedDueToWorkspaceSwitch = true
-                  return
-                }
+                if (workspaceChanged()) return
                 if (state.snapshot) effectiveSnap = state.snapshot
                 // R3-02: Only restore click-time focus if the user has NOT typed a newer draft after clicking Start.
                 if (focusEditSeq === clickedEditSeq && state.reviewFocus !== clickedRawFocus) {
@@ -9370,14 +9388,16 @@
               state.progressSpotlight = false
             }
             render()
+            if (!queryOnly) {
+              dispatchFocus = { workspaceKey: clickedWsKey, editSeq: clickedEditSeq }
+              pendingLaunchFocus = dispatchFocus
+            }
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
               { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: effectiveSnap.revision, focus: clickedFocus, scope: clickedScope, expectedScopeToken: clickedScopeToken })
+            if (workspaceChanged()) return
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
-            }
-            if (!queryOnly && runEpoch !== launchRunEpoch) {
-              abortedDueToWorkspaceSwitch = true
-              return
+              if (workspaceChanged()) return
             }
             if (result) {
               if (!queryOnly) launchSucceeded = true
@@ -9390,6 +9410,7 @@
                 } catch (_) {
                   focusRes = null
                 }
+                if (workspaceChanged()) return
                 var focusedTerminal = Boolean(focusRes && focusRes.focused && focusRes.surface === 'terminal')
                 if (!focusedTerminal) {
                   if (focusRes && typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim()) {
@@ -9403,54 +9424,42 @@
             }
             else { requestUncertain = false; reuseRequestId = true; showToast(T('toastNoStatusRetry'), true) }
           } catch (err) {
+            if (workspaceChanged()) return
             if (!queryOnly && /REVIEW_SCOPE_CHANGED/.test(String(err && err.message || err))) {
               requestUncertain = false
               await refreshScopePreview(getReviewScope(effectiveSnap.config))
-              showToast(T('scopeChanged'), true)
+              if (!workspaceChanged()) showToast(T('scopeChanged'), true)
               return
             }
             requestUncertain = true
             try {
               var prior = await window.orca.plugin.request('cr.getRunStatus', { clientRequestId: requestId })
+              if (workspaceChanged()) return
               if (prior) { requestId = prior.clientRequestId; receiveRun(prior, true) }
               else if (!queryOnly && err && err.code === 'action_failed') {
                 requestUncertain = false
-                applySnapshot(await window.orca.plugin.request('cr.getState'))
+                var fresh = await window.orca.plugin.request('cr.getState')
+                if (workspaceChanged()) return
+                applySnapshot(fresh)
                 await refreshScopePreview(getReviewScope(state.snapshot.config))
               }
             } catch (_) {}
-            showToast((err && err.message) || T('toastStatusUnconfirmed'), true)
+            if (!workspaceChanged()) showToast((err && err.message) || T('toastStatusUnconfirmed'), true)
           } finally {
+            if (pendingLaunchFocus === dispatchFocus) pendingLaunchFocus = null
             state.launching = false
-            if (abortedDueToWorkspaceSwitch) {
-              // R3-01: Clear stale run state & patch undo controls from workspace A and immediately restore workspace B.
+            if (workspaceChanged()) {
+              // 旧工作区的回执已失效。重新加载当前工作区的运行和按钮状态。
               clearTransientRunUiState()
-              if (typeof restoreWorkspaceFn === 'function') {
-                restoreWorkspaceFn()
-              }
-            } else {
-              var hasPostClickDraft = !queryOnly && focusEditSeq > clickedEditSeq
-              if (
-                launchSucceeded &&
-                !hasPostClickDraft &&
-                state.snapshot &&
-                state.snapshot.workspaceProfile &&
-                state.snapshot.workspaceProfile.workspaceKey === clickedWsKey
-              ) {
-                lastSavedWorkspaceFocus = clickedRawFocus
-                focusSavedSeq = Math.max(focusSavedSeq, clickedEditSeq)
-              }
-              if (
-                hasPostClickDraft &&
-                !focusComposing &&
-                state.snapshot &&
-                state.snapshot.workspaceProfile &&
-                state.snapshot.workspaceProfile.workspaceKey === clickedWsKey &&
-                String(state.reviewFocus || '') !== lastSavedWorkspaceFocus &&
-                !focusSaveTimer &&
-                !savingWorkspaceFocus
-              ) {
-                // R3-02: Ensure any post-click draft typed while launching is persisted once launch settles.
+              if (typeof restoreWorkspaceFn === 'function') restoreWorkspaceFn()
+              shouldScrollProgress = false
+            } else if (!queryOnly && !focusComposing && focusEditSeq > focusSavedSeq &&
+                state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey &&
+                String(state.reviewFocus || '') !== lastSavedWorkspaceFocus) {
+              // 启动回执只确认派发。尚未收到保存回执的点击稿仍需写入，较新的输入沿用防抖保存。
+              if (launchSucceeded && focusEditSeq === clickedEditSeq) {
+                flushWorkspaceFocusSave()
+              } else if (!savingWorkspaceFocus && !focusSaveTimer) {
                 scheduleWorkspaceFocusSave()
               }
             }

@@ -725,6 +725,19 @@ export function pruneWorkspaceProfiles(
   return kept
 }
 
+// 旧版配置以工作区 ID 为键。读取策略和检测并发修改时须使用同一查找顺序。
+export function findDirectWorkspaceProfile(
+  config: CrConfig,
+  workspaceKey: string | null,
+  workspaceId?: string
+): CrWorkspaceProfile | undefined {
+  const profiles = config.workspaceProfiles
+  if (!profiles || !workspaceKey) return undefined
+  if (Object.hasOwn(profiles, workspaceKey)) return profiles[workspaceKey]
+  const id = workspaceId?.trim()
+  return id && Object.hasOwn(profiles, id) ? profiles[id] : undefined
+}
+
 export function resolveEffectiveConfigForWorkspace(
   config: CrConfig,
   wsCtx?: WorkspaceProfileContext
@@ -772,9 +785,7 @@ export function resolveEffectiveConfigForWorkspace(
   }
 
   // Layer 1: Direct workspace match (by canonical path key, or fallback workspaceId key)
-  const directMatch =
-    (Object.hasOwn(profiles, ids.workspaceKey) ? profiles[ids.workspaceKey] : undefined) ??
-    (wsCtx?.workspaceId && Object.hasOwn(profiles, wsCtx.workspaceId.trim()) ? profiles[wsCtx.workspaceId.trim()] : undefined)
+  const directMatch = findDirectWorkspaceProfile(config, ids.workspaceKey, wsCtx?.workspaceId)
   if (directMatch) {
     if (directMatch.inheritGlobal === true) {
       return {

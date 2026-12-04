@@ -1183,6 +1183,16 @@ test('v1.3.0 Wave 5 (R3-03): ## historical section headings never override expli
   ].join('\n')
   assert.equal(parseSpecMetadata(fencedSpec).round, 2, 'R3-03: fenced code block heading must not override explicit Round field')
 
+  // 历史示例中可以包含旧轮次、旧策略和较短的结束标记。
+  for (const fence of ['~~~', '````']) {
+    const example = [fence + 'markdown', '```', '# Round 1 / 2', 'pass without blocking', fence].join('\n')
+    const spec = [example, '## Round 2 / 2', 'explicitly confirmed by the user'].join('\n')
+    assert.equal(parseSpecMetadata(spec).round, 2)
+    assert.equal(parseSpecMetadata(spec).allowPassAtMaxRoundsWithoutMediumOrHigh, false)
+    assert.equal(parseSpecMetadata(example).round, undefined)
+    assert.equal(parseSpecMetadata([example, '本轮为 Round 2 / 2'].join('\n')).round, 2)
+  }
+
   // Top-level `#` heading beats later `##` section heading
   const topTitleBeatsSub = parseSpecMetadata('# 第 **2 / 2** 轮复审\n## 已修复问题（第 1 / 2 轮）\n')
   assert.equal(topTitleBeatsSub.round, 2)
@@ -1202,7 +1212,7 @@ test('v1.3.0 Wave 5 (R3-03): ## historical section headings never override expli
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
   fs.writeFileSync(
     path.join(runDir, 'spec-codex.md'),
-    `${r303Spec}\n- Project directory: ${proj}\n- Expected reviewers: codex\n`
+    `~~~markdown\n# Round 1 / 2\n~~~\n${r303Spec}\n- Project directory: ${proj}\n- Expected reviewers: codex\n`
   )
   fs.writeFileSync(
     path.join(runDir, 'codex-review.md'),
@@ -1218,7 +1228,41 @@ test('v1.3.0 Wave 5 (R3-03): ## historical section headings never override expli
   assert.equal(discovered.gate?.verdict, 'NEEDS_SIGN_OFF', 'R3-03: final round with Low finding and allowPass=false must enforce NEEDS_SIGN_OFF')
 }))
 
-test('v1.3.0 Wave 5 (R3-04 + R3-05): background write broadcasts fresh B snapshot for repo-inherited B; unrelated global write & pre-existing inheritGlobal+focus persist cleanly', async () => isolated(async (dir) => {
+test('R5-01：列表中的历史规格不改变末轮人工确认', async () => isolated(async dir => {
+  const ws = mkWorkspace(dir, 'ws-r501', 'r501')
+  const bucket = path.join(rootDir(true), sanitizeProjectKey(ws.project, workspaceKey(ws).slice(0, 16)))
+  const runDir = path.join(bucket, '20261204T100000Z-list-example-r2')
+  fs.mkdirSync(runDir, { recursive: true })
+  const example = [
+    '1. 历史规格示例',
+    '',
+    '    ```markdown',
+    '    # Round 1 / 2',
+    '    ```'
+  ].join('\n')
+  fs.writeFileSync(path.join(runDir, 'spec-codex.md'), [
+    '## Round 2 / 2', '', example, '', `Project directory: ${dir}`, 'Expected reviewers: codex'
+  ].join('\n'))
+  fs.writeFileSync(path.join(runDir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->\n')
+  const policy = normalizeReviewPolicy({ maxRounds: 2, allowPassAtMaxRoundsWithoutMediumOrHigh: false })
+  const run = latestWorkspaceRun(ws, policy)
+  assert.deepEqual([run?.round, run?.maxRounds, run?.gate?.verdict], [2, 2, 'NEEDS_SIGN_OFF'])
+
+  // 多位列表编号对应更深的内容缩进。较短的波浪号行仍属于示例。
+  const longerFence = ['10. 旧配置', '', '     ~~~~markdown', '     ~~~', '     # Round 1 / 2', '     ~~~~']
+  assert.equal(parseSpecMetadata([...longerFence, '', '本轮为 Round 2 / 2'].join('\n')).round, 2)
+
+  // 离开列表项后，顶层标题生效，即使示例缺少结束围栏。
+  const unclosed = ['- 历史记录', '', '    ```', '    # Round 1 / 2', '', '## Round 2 / 2']
+  assert.equal(parseSpecMetadata(unclosed.join('\n')).round, 2)
+
+  // 列表项首行也能打开围栏。
+  const firstLine = ['- ```markdown', '  # Round 1 / 2', '  ```', '', '## Round 2 / 2']
+  assert.equal(parseSpecMetadata(firstLine.join('\n')).round, 2)
+}))
+
+test('R3-04、R3-05、R5-02：切换工作区或刷新目录后，面板与派发使用同一继承策略，并保留并发编辑', async () => isolated(async (dir) => {
   const repoA = path.join(dir, 'w5-repo-a')
   const repoB = path.join(dir, 'w5-repo-b')
   const repoC = path.join(dir, 'w5-repo-c')
@@ -1311,7 +1355,23 @@ test('v1.3.0 Wave 5 (R3-04 + R3-05): background write broadcasts fresh B snapsho
     branch: activeWs.branch,
     terminals: []
   }))
-  host.respond('workspace.list', async () => ({ workspaces: allRows, truncated: false }))
+  let nextListGate: string | undefined
+  let nextStatusFile: string | undefined
+  host.respond('statusBar.update', async () => {
+    // worker 在快照就绪后更新状态栏。该信号不必等待其他并发请求结束。
+    if (nextStatusFile) fs.writeFileSync(nextStatusFile, '1')
+    nextStatusFile = undefined
+    return { ok: true }
+  })
+  host.respond('workspace.list', async () => {
+    const gate = nextListGate
+    nextListGate = undefined
+    if (gate) {
+      fs.writeFileSync(gate + '.entered', '1')
+      await waitForFile(gate + '.release')
+    }
+    return { workspaces: allRows, truncated: false }
+  })
 
   const waitForFile = async (filePath: string, timeoutMs = 4000) => {
     const deadline = Date.now() + timeoutMs
@@ -1399,6 +1459,72 @@ test('v1.3.0 Wave 5 (R3-04 + R3-05): background write broadcasts fresh B snapsho
       maxRounds: 6
     })
     assert.equal(sbEdited.config.reviewPolicy.maxRounds, 6, 'R3-04: B edit using broadcast revision succeeds without revision conflict')
+
+    // R5-02：目录刷新先于 A 的写后广播完成。B 的面板和下一次派发必须使用同一策略。
+    for (const entry of ['panel', 'command']) {
+      await worker.request('cr.resetWorkspaceProfile', { expectedWorkspaceKey: repoB, scope: 'inherit' })
+      activeWs = allRows[2]
+      await worker.request('cr.setReviewPolicy', { expectedWorkspaceKey: repoC, autoFixAndReReview: false })
+      activeWs = allRows[0]
+      const savedA = await worker.request('cr.getState')
+      const gateR502 = path.join(dir, 'gate-r502-' + entry)
+      fs.mkdirSync(gateR502)
+      process.env.CR_TEST_GIT_GATE_DIR = gateR502
+      const launchA = worker.request('cr.runReview', {
+        clientRequestId: randomUUID(), expectedRevision: savedA.revision,
+        focus: savedA.workspaceProfile!.focus, resetRound: true
+      })
+      await waitForFile(path.join(gateR502, 'entered'))
+
+      // 同时控制目录刷新和写后广播的回执，使 B 能在两次回执之间切入。
+      const catalogList = path.join(gateR502, 'catalog-list')
+      nextListGate = catalogList
+      const catalogRefresh = entry === 'panel'
+        ? worker.request('cr.refreshCatalog')
+        : worker.command('reviewdock.refreshCatalog')
+      await waitForFile(catalogList + '.entered')
+      activeWs = allRows[1]
+      const switchedFile = path.join(gateR502, 'b-snapshot')
+      nextStatusFile = switchedFile
+      const switched = worker.request('cr.getState')
+      await waitForFile(switchedFile)
+      const beforeRefresh = worker.posts.length
+      const afterWriteList = path.join(gateR502, 'after-write-list')
+      nextListGate = afterWriteList
+      fs.writeFileSync(path.join(gateR502, 'release'), '1')
+      await waitForFile(afterWriteList + '.entered')
+      const refreshedFile = path.join(gateR502, 'catalog-snapshot')
+      nextStatusFile = refreshedFile
+      fs.writeFileSync(catalogList + '.release', '1')
+      await waitForFile(refreshedFile)
+      const refreshedB = worker.posts.slice(beforeRefresh).find(p => p.event === 'cr.stateChanged')?.payload as typeof savedA
+      fs.writeFileSync(afterWriteList + '.release', '1')
+      const [initialB] = await Promise.all([switched, catalogRefresh, launchA])
+      delete process.env.CR_TEST_GIT_GATE_DIR
+      assert.equal(initialB.workspaceProfile?.source, 'repo-inherited')
+      assert.equal(initialB.config.reviewPolicy.autoFixAndReReview, false, 'B 切入时继承 C 的关闭策略')
+      assert.equal(refreshedB?.workspaceProfile?.workspaceKey, repoB)
+      assert.equal(refreshedB.config.reviewPolicy.autoFixAndReReview, true, 'A 更新最近使用时间后，目录刷新读到了 B 继承的新策略')
+
+      // 面板只接受更高修订。使用它保留的修订和实际范围令牌启动 B。
+      let acceptedB = initialB
+      for (const event of worker.posts.slice(beforeRefresh)) {
+        if (event.event !== 'cr.stateChanged') continue
+        const next = event.payload as typeof initialB
+        if (next.revision > acceptedB.revision) acceptedB = next
+      }
+      assert.equal(acceptedB.workspaceProfile?.workspaceKey, repoB)
+      const previewB = await worker.request('cr.getScopePreview')
+      assert.ok(previewB.scopeToken)
+      const launchedB = await worker.request('cr.runReview', {
+        clientRequestId: randomUUID(), expectedRevision: acceptedB.revision,
+        expectedScopeToken: previewB.scopeToken, resetRound: true
+      })
+      assert.equal(launchedB.workspacePath, repoB)
+      assert.equal(launchedB.autoFixAndReReview, true)
+      assert.equal(acceptedB.config.reviewPolicy.autoFixAndReReview, launchedB.autoFixAndReReview,
+        'R5-02：面板按修订接受的自动修复策略必须与 B 的实际派发策略一致')
+    }
 
     // --- R3-05a: A2 (fresh sibling repoD inheriting C read-only autoFix=false) launches with new focus while
     // unrelated global devinLaunchHook toggles concurrently -> BOTH devinLaunchHook AND A2's focus + read-only profile persist!
