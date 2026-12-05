@@ -2601,17 +2601,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     const COORD_TAIL_RE = /^(?:.*[\\/])?coordinator-spec\.md$/i
     const SLOT_TAIL_RE = /^(?:.*[\\/])?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/i
 
-    const classifyWholeToken = (raw: string) => {
-      const cleaned = raw.trim().replace(/^['"`]+|['"`.,;)\]}]+$/g, '')
-      if (!cleaned || /[\r\n]/.test(cleaned)) return
-      if (COORD_TAIL_RE.test(cleaned)) {
-        addCoord(cleaned)
-        return
-      }
-      const sm = cleaned.match(SLOT_TAIL_RE)
-      if (sm?.[1]) addSlot(cleaned, sm[1])
-    }
-
     // Refine an absolute match that may have spanned across an earlier absolute path (e.g. "compare /a b.ts with /review reports/r1/spec-devin__2.md")
     const refineAbsoluteSpecCandidate = (rawMatch: string): string => {
       const starts: number[] = [0]
@@ -2631,6 +2620,54 @@ export default function activate(orca: OrcaWorkerApi): void {
       return rawMatch.slice(starts[starts.length - 1])
     }
 
+    // Reject spurious absolute matches that merged an absolute executable path with a relative path
+    // (e.g. `/usr/local/bin/devin read docs/spec-devin.md`): a spaced absolute path is only accepted when
+    // the file or its parent directory actually exists on disk (or was passed as an explicit quoted/array path).
+    const isPlausibleAbsoluteSpecPath = (candidate: string, allowUnverifiedSpaced = false): boolean => {
+      if (!path.isAbsolute(candidate)) return false
+      if (!/\s/.test(candidate)) return true
+      if (/\s--?[a-zA-Z]/.test(candidate) || /\[CR(?:\s|\])/i.test(candidate)) return false
+      try {
+        if (fs.existsSync(candidate) || fs.existsSync(path.dirname(candidate))) return true
+      } catch { /* ignore */ }
+      return allowUnverifiedSpaced
+    }
+
+    const stripPairedOuterQuotes = (raw: string): string => {
+      let s = raw.trim()
+      while (s.length >= 2) {
+        const first = s[0]
+        const last = s[s.length - 1]
+        if ((first === '"' || first === "'" || first === '`') && last === first) {
+          s = s.slice(1, -1).trim()
+        } else {
+          break
+        }
+      }
+      return s
+    }
+
+    // Only accept a standalone file path argument (never a full command line containing an executable + prompt/flags).
+    const classifyStandalonePathArg = (raw: string, allowUnverifiedSpaced = false) => {
+      const stripped = stripPairedOuterQuotes(raw).replace(/[.,;:!?)\]}]+$/, '')
+      if (!stripped || /[\r\n"'`]/.test(stripped)) return
+      if (!path.isAbsolute(stripped) && /\s/.test(stripped)) return
+      if (/\s--?[a-zA-Z]/.test(stripped) || /\[CR(?:\s|\])/i.test(stripped)) return
+      const candidate = path.isAbsolute(stripped) ? refineAbsoluteSpecCandidate(stripped) : stripped
+      if (!candidate) return
+      if (path.isAbsolute(candidate) && !isPlausibleAbsoluteSpecPath(candidate, allowUnverifiedSpaced)) return
+      if (COORD_TAIL_RE.test(candidate)) {
+        addCoord(candidate)
+        return
+      }
+      const sm = candidate.match(SLOT_TAIL_RE)
+      if (sm?.[1]) addSlot(candidate, sm[1])
+    }
+
+    // Boundary after `.md`: end of string, whitespace, quotes, closing brackets, or sentence punctuation (e.g. `docs/spec-devin.md.`).
+    // Never matches alphanumeric suffixes such as `.mdx` or `.md5`.
+    const SPEC_BOUNDARY = String.raw`(?=$|[\s"'\x60,.;:!?)\]}])`
+
     const scanText = (text: string) => {
       if (!text) return
       // 1. Anchored prefix scan against active reportDir and its parent bucketDir (exact match for paths with spaces)
@@ -2645,13 +2682,14 @@ export default function activate(orca: OrcaWorkerApi): void {
           if (!baseDir) continue
           const escaped = escapeRegexLiteral(baseDir)
           const anchoredRe = new RegExp(
-            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md))(?=$|[\\s"'\\\`,;)\\]}])`,
+            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md))${SPEC_BOUNDARY}`,
             'gi'
           )
           let am: RegExpExecArray | null
           while ((am = anchoredRe.exec(text)) !== null) {
             if (!am[1]) continue
             const refined = refineAbsoluteSpecCandidate(am[1])
+            if (!isPlausibleAbsoluteSpecPath(refined, true)) continue
             if (am[3]) addSlot(refined, am[3])
             else addCoord(refined)
           }
@@ -2662,27 +2700,33 @@ export default function activate(orca: OrcaWorkerApi): void {
       const quotedRe = /(["'`])((?:\\.|(?!\1)[^\\\r\n])+)\1/g
       let qm: RegExpExecArray | null
       while ((qm = quotedRe.exec(text)) !== null) {
-        if (qm[2]) classifyWholeToken(qm[2])
+        if (qm[2]) classifyStandalonePathArg(qm[2], true)
       }
 
       // 3. General absolute paths (including spaces) ending in coordinator-spec.md or spec-devin*.md
-      const absSpecRe =
-        /(?:^|[\s"'`(=])((?:\/|[A-Za-z]:[\\/])[^"'`\r\n]*?[\\/](coordinator-spec\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md))(?=$|[\s"'`,;)\]}])/gi
+      const absSpecRe = new RegExp(
+        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md))${SPEC_BOUNDARY}`,
+        'gi'
+      )
       let abm: RegExpExecArray | null
       while ((abm = absSpecRe.exec(text)) !== null) {
         if (!abm[1]) continue
         const refined = refineAbsoluteSpecCandidate(abm[1])
+        if (!isPlausibleAbsoluteSpecPath(refined, false)) continue
         if (abm[3]) addSlot(refined, abm[3])
         else addCoord(refined)
       }
 
-      // 4. Relative paths (e.g. docs/spec-devin.md) and bare filenames (e.g. spec-devin.md)
-      const coordRe = /([^\s"'`]*?coordinator-spec\.md)(?=$|[\s"'`,;)\]}])/gi
+      // 4. Relative paths (e.g. docs/spec-devin.md.) and bare filenames (e.g. spec-devin.md)
+      const coordRe = new RegExp(`([^\\s"'\\\`]*?coordinator-spec\\.md)${SPEC_BOUNDARY}`, 'gi')
       let cm: RegExpExecArray | null
       while ((cm = coordRe.exec(text)) !== null) {
         if (cm[1]) addCoord(cm[1])
       }
-      const slotRe = /([^\s"'`]*?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md)(?=$|[\s"'`,;)\]}])/gi
+      const slotRe = new RegExp(
+        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md)${SPEC_BOUNDARY}`,
+        'gi'
+      )
       let sm: RegExpExecArray | null
       while ((sm = slotRe.exec(text)) !== null) {
         if (sm[1] && sm[2]) addSlot(sm[1], sm[2])
@@ -2701,11 +2745,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     for (const arg of argStrings) {
-      classifyWholeToken(arg)
+      classifyStandalonePathArg(arg, true)
       scanText(arg)
     }
     if (typeof rawCommand === 'string') {
-      classifyWholeToken(rawCommand)
+      // R3-2: Never classify a full command string (e.g. `/usr/local/bin/devin "[CR] ... /stopped/spec-devin__2.md"`)
+      // as a single path argument; rely on structured extraction in scanText (and standalone path check only when verified).
+      classifyStandalonePathArg(rawCommand, false)
       scanText(rawCommand)
     }
 

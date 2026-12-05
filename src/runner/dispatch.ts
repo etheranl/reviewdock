@@ -64,7 +64,7 @@ import {
   workspaceKey
 } from './paths'
 import { reconcileRunStatus } from './reconcile'
-import { parseLaunchReceipt, recomputeRunDedupedFindings } from './report-parse'
+import { parseLaunchReceipt, parseSpecMetadata, recomputeRunDedupedFindings } from './report-parse'
 import {
   collectCycleFixHistory,
   collectCycleRunIds,
@@ -910,48 +910,137 @@ function canScanFollowUpForRun(run: Run): boolean {
 }
 
 function collectLineageFollowUpCandidates(run: Run, now: number, maxAgeMs: number): FollowUpCandidateDir[] {
-  const isStoppedMeta = (subDir: string): Partial<Run> | null | 'stopped' => {
+  const MAX_SPEC_HINT_BYTES = 32 * 1024
+  const MAX_SPEC_HINT_FILES = 4
+
+  const readDirMetaState = (subDir: string): Partial<Run> | null | 'stopped' => {
     try {
       const metaPath = path.join(subDir, 'run-meta.json')
       if (!fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile()) return null
-      const subMeta = readJson(metaPath) as Partial<Run>
-      if (subMeta?.stopRequestedAt || subMeta?.stalledAt) return 'stopped'
+      const subMeta = readJson(metaPath) as Partial<Run> & { status?: unknown }
+      if (subMeta?.stopRequestedAt || subMeta?.stalledAt || subMeta?.status === 'stopped') return 'stopped'
       return subMeta
     } catch {
       return null
     }
   }
 
-  // 1. Explicit lineage pointers on the parent run (nextRunId / coordinator-state.json nextRoundDir)
-  const explicitDirs: FollowUpCandidateDir[] = []
-  const seenExplicit = new Set<string>()
-  const parentCoord = readCoordinatorState(run.reportDir)
-  for (const rawNext of [run.fixHandoff?.nextRunId, parentCoord?.nextRoundDir]) {
-    const resolved = resolveCoordinatorNextRoundDir(run.reportDir, rawNext)
-    if (!resolved || seenExplicit.has(resolved.dir)) continue
-    seenExplicit.add(resolved.dir)
-    if (readStopRequested(resolved.dir)) continue
-    const subCoord = readCoordinatorState(resolved.dir)
-    if (subCoord?.previousRunId && subCoord.previousRunId !== run.runId) continue
-    if (isStoppedMeta(resolved.dir) === 'stopped') continue
-    explicitDirs.push({ dir: resolved.dir, runId: resolved.runId })
-  }
-  if (explicitDirs.length > 0) return explicitDirs
+  const readSpecLineageHints = (
+    subDir: string,
+    bucketDir: string,
+    subId: string
+  ): { round?: number; previousRunIds: string[] } => {
+    const prevIds = new Set<string>()
+    let round: number | undefined
+    let names: string[] = []
+    try {
+      names = fs.readdirSync(subDir)
+    } catch {
+      return { previousRunIds: [] }
+    }
+    const specFiles = names
+      .filter(n => n === 'coordinator-spec.md' || /^spec-[a-z0-9_-]+\.md$/i.test(n))
+      .sort((a, b) => {
+        const rank = (name: string) =>
+          name === 'coordinator-spec.md' ? 0 : /^spec-devin(?:__|\.)/i.test(name) ? 1 : 2
+        return rank(a) - rank(b) || a.localeCompare(b)
+      })
+      .slice(0, MAX_SPEC_HINT_FILES)
 
-  // If the parent explicitly declared nextRunId / nextRoundDir and every target was stopped or mismatched,
-  // do NOT fall back to arbitrary sibling runs in the same project bucket.
-  if (run.fixHandoff?.nextRunId || parentCoord?.nextRoundDir) {
-    const anyTargetOnDisk = [run.fixHandoff?.nextRunId, parentCoord?.nextRoundDir].some(
-      rawNext => Boolean(resolveCoordinatorNextRoundDir(run.reportDir, rawNext))
-    )
-    if (anyTargetOnDisk) return []
+    for (const fileName of specFiles) {
+      const fullPath = path.join(subDir, fileName)
+      try {
+        const st = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+        if (!st?.isFile() || st.size <= 0) continue
+        const fd = fs.openSync(fullPath, 'r')
+        let text = ''
+        try {
+          const buf = Buffer.alloc(Math.min(st.size, MAX_SPEC_HINT_BYTES))
+          const readBytes = fs.readSync(fd, buf, 0, buf.length, 0)
+          text = buf.toString('utf8', 0, readBytes)
+        } finally {
+          fs.closeSync(fd)
+        }
+        const parsed = parseSpecMetadata(text, bucketDir)
+        if (round === undefined && typeof parsed.round === 'number' && Number.isSafeInteger(parsed.round)) {
+          round = parsed.round
+        }
+        for (const pid of parsed.previousRunIds ?? []) {
+          const trimmed = pid.trim()
+          if (trimmed && trimmed !== subId) prevIds.add(trimmed)
+        }
+        const mdPrevRe = /^(?:[-*]\s+)?\*{0,2}(?:(?:Previous|Parent)\s+run(?:\s+ID)?|previousRunId)\*{0,2}\s*:\s*`?([a-zA-Z0-9._-]+)`?\s*$/gmi
+        let pm: RegExpExecArray | null
+        while ((pm = mdPrevRe.exec(text)) !== null) {
+          const trimmed = pm[1]?.trim()
+          if (trimmed && trimmed !== subId) prevIds.add(trimmed)
+        }
+      } catch {
+        // Ignore unreadable spec files
+      }
+    }
+    return { ...(round !== undefined ? { round } : {}), previousRunIds: Array.from(prevIds) }
   }
 
-  // 2. Fallback bucket scan with strict lineage filtering
   const bucketDir = path.dirname(run.reportDir)
+  const maxRoundsNum = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
+  const maxHops = Math.max(20, maxRoundsNum)
+
+  // 1. Bounded multi-hop explicit lineage traversal (A1 -> A2 -> A3 ...)
+  const lineageRunIds = new Set<string>([run.runId])
+  const visitedDirs = new Set<string>([path.resolve(run.reportDir)])
+  const explicitChain: FollowUpCandidateDir[] = []
+  const explicitDirSet = new Set<string>()
+  let hadExplicitTargetOnDisk = false
+
+  let currentDir = run.reportDir
+  let currentMeta: Partial<Run> | null = run
+  let currentCoord = readCoordinatorState(run.reportDir)
+
+  for (let hop = 0; hop < maxHops; hop++) {
+    const rawPointers = [currentMeta?.fixHandoff?.nextRunId, currentCoord?.nextRoundDir]
+    let advanced = false
+    let hitStoppedTerminal = false
+    for (const rawNext of rawPointers) {
+      const resolved = resolveCoordinatorNextRoundDir(currentDir, rawNext)
+      if (!resolved) continue
+      const normResolvedDir = path.resolve(resolved.dir)
+      if (visitedDirs.has(normResolvedDir)) continue
+      hadExplicitTargetOnDisk = true
+      visitedDirs.add(normResolvedDir)
+
+      const subCoord = readCoordinatorState(resolved.dir)
+      if (subCoord?.previousRunId && !lineageRunIds.has(subCoord.previousRunId)) {
+        continue
+      }
+      const subMetaState = readDirMetaState(resolved.dir)
+      if (readStopRequested(resolved.dir) || subMetaState === 'stopped') {
+        hitStoppedTerminal = true
+        break
+      }
+      lineageRunIds.add(resolved.runId)
+      explicitChain.push({ dir: resolved.dir, runId: resolved.runId })
+      explicitDirSet.add(normResolvedDir)
+      currentDir = resolved.dir
+      currentMeta = subMetaState
+      currentCoord = subCoord
+      advanced = true
+      break
+    }
+    if (hitStoppedTerminal || !advanced) break
+  }
+
+  // 2. Scan recent bucket subdirectories and run a bounded oldest-to-newest fixed-point closure on previousRunId
   const recentSubs = selectRecentBucketEntries(bucketDir, resolveMaxBucketScanDirs())
-  const linkedTier: FollowUpCandidateDir[] = []
-  const unlinkedTier: FollowUpCandidateDir[] = []
+  type InspectedBucketSub = {
+    entry: { dir: string; runId: string; estTs?: number }
+    normDir: string
+    subCoord: ReturnType<typeof readCoordinatorState>
+    subMetaState: Partial<Run> | null
+    specHints: { round?: number; previousRunIds: string[] } | null
+    declaredPrevIds: string[]
+  }
+  const inspectedSubs: InspectedBucketSub[] = []
   for (const entry of recentSubs) {
     const subId = entry.runId
     if (!subId || subId.startsWith('.') || subId === run.runId) continue
@@ -959,25 +1048,73 @@ function collectLineageFollowUpCandidates(run: Run, now: number, maxAgeMs: numbe
     if (readStopRequested(subDir)) continue
     const idTs = parseRunIdTimestamp(subId)
     if (idTs && (idTs + 1000 < (run.startedAt || 0) || now - idTs > maxAgeMs)) continue
-
-    const subCoord = readCoordinatorState(subDir)
-    if (subCoord?.previousRunId && subCoord.previousRunId !== run.runId) continue
-
-    const subMetaState = isStoppedMeta(subDir)
+    const subMetaState = readDirMetaState(subDir)
     if (subMetaState === 'stopped') continue
+    const subCoord = readCoordinatorState(subDir)
+    const specHints = !subCoord && !subMetaState ? readSpecLineageHints(subDir, bucketDir, subId) : null
+    const declaredPrevIds = subCoord?.previousRunId
+      ? [subCoord.previousRunId]
+      : (specHints?.previousRunIds ?? [])
+    inspectedSubs.push({
+      entry,
+      normDir: path.resolve(subDir),
+      subCoord,
+      subMetaState,
+      specHints,
+      declaredPrevIds
+    })
+  }
 
-    const linkedToParent = subCoord?.previousRunId === run.runId
-    if (!linkedToParent) {
-      // Reject directories explicitly declaring themselves as an independent Round 1 run or another managed run.
-      if (subCoord && subCoord.round === 1) continue
-      if (subMetaState) {
-        if (subMetaState.round === 1) continue
-        if (subMetaState.clientRequestId && subMetaState.clientRequestId !== run.clientRequestId) continue
+  // Fixed-point closure (oldest -> newest) so A1 -> A2 -> A3 is captured even without nextRoundDir pointers
+  const oldestFirst = [...inspectedSubs].reverse()
+  const maxClosurePasses = Math.min(oldestFirst.length + 1, maxHops)
+  for (let pass = 0; pass < maxClosurePasses; pass++) {
+    let added = false
+    for (const sub of oldestFirst) {
+      if (lineageRunIds.has(sub.entry.runId)) continue
+      if (sub.declaredPrevIds.some(pid => lineageRunIds.has(pid))) {
+        lineageRunIds.add(sub.entry.runId)
+        added = true
       }
-      unlinkedTier.push({ dir: subDir, runId: subId, estTs: entry.estTs })
-    } else {
-      linkedTier.push({ dir: subDir, runId: subId, estTs: entry.estTs })
     }
+    if (!added) break
+  }
+
+  // 3. Explicit chain (newest hop first) takes strict precedence; only append explicitly lineage-linked bucket children
+  if (explicitChain.length > 0) {
+    const orderedExplicit = [...explicitChain].reverse()
+    const extraLinked: FollowUpCandidateDir[] = []
+    for (const sub of inspectedSubs) {
+      if (explicitDirSet.has(sub.normDir)) continue
+      if (sub.declaredPrevIds.some(pid => lineageRunIds.has(pid))) {
+        extraLinked.push({ dir: sub.entry.dir, runId: sub.entry.runId, estTs: sub.entry.estTs })
+      }
+    }
+    return [...orderedExplicit, ...extraLinked]
+  }
+
+  // If the parent explicitly declared a nextRunId / nextRoundDir on disk and every target was stopped or mismatched,
+  // do NOT fall back to arbitrary sibling runs in the same project bucket.
+  if (hadExplicitTargetOnDisk) return []
+
+  // 4. Fallback bucket scan with strict lineage & Round 1 exclusion (including spec-only directories)
+  const linkedTier: FollowUpCandidateDir[] = []
+  const unlinkedTier: FollowUpCandidateDir[] = []
+  for (const sub of inspectedSubs) {
+    const linkedToLineage = sub.declaredPrevIds.some(pid => lineageRunIds.has(pid))
+    if (linkedToLineage) {
+      linkedTier.push({ dir: sub.entry.dir, runId: sub.entry.runId, estTs: sub.entry.estTs })
+      continue
+    }
+    // Reject directories pointing to a different lineage or explicitly declaring an independent Round 1 run
+    if (sub.declaredPrevIds.length > 0) continue
+    if (sub.subCoord && sub.subCoord.round === 1) continue
+    if (sub.subMetaState) {
+      if (sub.subMetaState.round === 1) continue
+      if (sub.subMetaState.clientRequestId && sub.subMetaState.clientRequestId !== run.clientRequestId) continue
+    }
+    if (sub.specHints?.round === 1) continue
+    unlinkedTier.push({ dir: sub.entry.dir, runId: sub.entry.runId, estTs: sub.entry.estTs })
   }
   return [...linkedTier, ...unlinkedTier]
 }
