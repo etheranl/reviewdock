@@ -2,6 +2,22 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.4.0] - 2026-12-05
+
+### Added
+- **Same-Tool Multi-Slot Parallel Reviewers (`extraSlots`, e.g. Antigravity Opus + Antigravity Carbon)**:
+  - Added per-tool duplicate reviewer slots (`<agent>__2`..`__99`, capped at up to 4 total instances per tool and 12 extra slots overall) so multi-model harnesses like Antigravity, Cursor, Devin, Codex, Claude, OpenCode, and Pi can audit the same change in parallel with distinct models and reasoning efforts.
+  - Added a restrained `+` duplicate button on each primary agent card (auto-picking an unused model from the catalog and enrolling the copy in the active review) and compact `#2`/`#3` badges + `×` removal controls on copy cards with keyboard focus restoration and zero horizontal overflow at 330px across all 11 Orca UI languages.
+  - Persists `extraSlots` independently inside `workspaceProfiles` with 3-tier inheritance (`workspace` → `repo-inherited` → `global`), Save/Reset Global Default parity, preset-switch preservation, and strict prototype-pollution/orphan-slot guards.
+  - Isolates per-slot dispatch receipts (`dispatch-<slotId>.out`), specs (`spec-<slotId>.md`), reports (`<slotId>-review.md`), and reviewer patches (`fix-reviewer-<slotId>.patch`), disambiguates duplicate same-tool labels across progress rows, `2x` deduplicated consensus badges, `HISTORY.md`, and in-Orca Markdown report reader tabs, and keeps backward compatibility with legacy single-slot artifacts.
+- **Orca `z1:` Zstd Model Catalog Decoding & Devin `orca-cache` Fallback**:
+  - Added bounded RFC 8878 multi-frame Zstd decoding (`z1:` + Base64, supporting skippable frames, truncated-frame rejection, and a shared 64 MiB decompression cap) to `loadOrcaAgentCatalog`, restoring live `orca-cache` model discovery for Codex, Claude, Antigravity, Pi, OpenCode, and Cursor.
+  - Added `orca-cache` secondary fallback for Devin when Devin Desktop cache is unavailable, refined `seq ASC` metadata precedence (ignoring `default`-only service tiers), and updated built-in Cursor fallback models.
+
+### Fixed & Hardened
+- **Multi-Round Devin Multi-Slot Hook Isolation**: Hardened `agent.launch.before` and `collectLineageFollowUpCandidates` with coordinator exemption, bounded multi-hop `A1 → A2 → A3` lineage closure, spec-metadata fallback for JSON-less runs, whitespace/quoted/punctuation-safe spec path extraction, stopped-run & foreign-spec guards, client-default slot preservation, and fix-phase slot model lookup.
+- **Workspace Layout Preservation & Stop Attribution**: Preserved inherited `agentOrder` / `primaryAgents` when materializing workspace profiles, kept local drag reorder isolated from unrelated projects, prevented ambiguous slot attribution when stopping unreceipted dual-slot runs, suppressed unverified MiMo model attribution, aligned all 11 locales (including `removeSlotTitle`/`removeSlotAria` cleanup), and updated `skills/cr/SKILL.md` plus all 11 localized READMEs.
+
 ## [1.3.0] - 2026-12-05
 
 ### Added
