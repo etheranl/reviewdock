@@ -2,6 +2,23 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.4.2] - 2026-12-07
+
+### Fixed & Hardened
+- **Strict ReviewDock-Only Devin & Codex Session Cleanup (`src/runner/native-session-cleanup.ts`)**:
+  - Removed the unused `StrongFingerprints.all` / `reportDir` / `reportPath` collection so Devin session cleanup is structurally limited to `workerExclusive` identifiers (`spec-<slot>.md`, `taskId`, worker UUID) and cannot match user sessions that merely mention a report path.
+  - Required both `meta.cwd` and `meta.timestampMs` before matching Codex rollout files, preventing ambiguous rollouts missing metadata from being archived.
+- **Minimal Field Reads from Orca `profile-state.db` (`src/catalog.ts`)**:
+  - Updated `detectOrcaUiLocale` and `detectActiveChatSessionIdForWorkspace` to query only `uiLanguage` and active-tab routing fields via SQLite `json_extract` / `json_object` instead of transferring and parsing entire `profile-state.db` state rows.
+
+### Changed & Documented
+- **Complete Manifest Capability Declarations (`orca-plugin.json`)**:
+  - Declared `agent:read`, `agent:launch`, and `terminal:send` alongside `workspace:read` and `workspace:write` so the plugin manifest accurately reflects all runtime host APIs used.
+- **Explicit Session Cleanup, Local File Access & `DEVIN_MODEL` Disclosures (`panel/index.html`, `README.md`, `docs/README.*.md`)**:
+  - Updated the `autoCloseOn` setting description across all 11 Orca UI languages to clearly state that ReviewDock permanently deletes matching Devin CLI sessions, archives matching Codex sessions, and locally reads Devin's `sessions.db` (chat text) and `~/.codex/sessions`.
+  - Expanded **Permissions & Privacy** across `README.md` and all 10 localized READMEs to disclose read-only access to Orca's `agent-model-catalog.db` and `profile-state.db`, Devin's `acp-messages` / CLI model catalog, and `DEVIN_MODEL` scoping during active Devin reviews (`devin acp` launches before ACP prompts are sent).
+  - Pinned the `/cr` skill `curl` installation snippet across all 11 READMEs to release tag `v1.4.2` instead of floating `main`, and verified `skills/cr/SKILL.md` contains zero references to external helper scripts.
+
 ## [1.4.1] - 2026-12-07
 
 ### Fixed
