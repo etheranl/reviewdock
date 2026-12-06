@@ -2,6 +2,20 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.4.1] - 2026-12-07
+
+### Fixed
+- **Active Native Chat Reuse & Origin Auto-Fix Preservation**:
+  - Removed the erroneous `structuredHostOwned === true` exclusion in `detectFocusedConversation` (`src/runner/dispatch.ts`), which filtered out live Orca-hosted top-level user chats, caused false `no-origin-session` read-only downgrades under **Auto-fix & re-review**, and spawned an extra coordinator window using the first selected reviewer.
+  - Restricted `ps.prompt` ReviewDock-marker exclusion to untitled sessions only so titled user chats remain reusable across repeat review runs instead of being dropped after their first coordinated review.
+  - Added read-only WAL-safe `detectActiveChatSessionIdForWorkspace` (`src/catalog.ts`) reading Orca's `profile-state.db` (`workspaceSession` `tabGroups` / `activeTabIdByWorktree`) to disambiguate the focused tab fail-closed when multiple top-level user chats exist in the same workspace, and hardened `isPrimaryResultSession` (`src/runner/summary.ts`) to protect reused origin sessions across handle-prefix variants.
+- **Devin Model Catalog Discovery (WAL Closed DBs, CLI Fallback & Auto-Recheck)**:
+  - Fixed `querySqliteJson` (`src/catalog.ts`) to try `?mode=ro` first (reading active uncheckpointed `-wal` state) and automatically fall back to `?mode=ro&immutable=1` when opening closed WAL-mode databases without `-shm` sidecars (`SQLITE_CANTOPEN` error 14) without creating sidecar files.
+  - Added `parseDevinCliModelsList` and isolated `devin-cli` secondary fallback (`devin models list`) ahead of incomplete `orca-cache` entries, with localized `Devin CLI` source labels across all 11 Orca UI languages (`src/protocol.ts`, `panel/index.html`).
+  - Added throttled 30-second degraded catalog auto-recheck (`src/worker.ts`) so startup fallbacks (`orca-cache` / `builtin`) automatically upgrade when local caches become available while manual refresh bypasses cooldown immediately.
+- **Bundled `/cr` Skill Convergence & Explicit-Trigger Guardrails**:
+  - Updated `skills/cr/SKILL.md` to enforce explicit user-triggered reviews only, hard stop at `maxRounds`, oscillation/non-convergence circuit breaker, Round 2+ regression-only convergence lock, and Codex session reuse across follow-up rounds.
+
 ## [1.4.0] - 2026-12-05
 
 ### Added
