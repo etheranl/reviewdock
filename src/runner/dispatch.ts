@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { detectActiveChatSessionIdForWorkspace } from '../catalog'
 import {
   baseAgentOf,
   DEFAULT_AGENT_ORDER,
@@ -198,10 +199,16 @@ function inferKnownAgentId(raw?: string): AgentId | undefined {
   return undefined
 }
 
+type DetectFocusedConversationOptions = {
+  cacheHome?: string
+  allowHostProfileLookup?: boolean
+}
+
 async function detectFocusedConversation(
   run: Pick<Run, 'workspaceId' | 'workspacePath'>,
   invoke: Execute,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: DetectFocusedConversationOptions
 ): Promise<FocusedConversationDetection> {
   const cli = resolveOrcaCliBin()
   const selector = toWorktreeSelector(run.workspaceId)
@@ -319,9 +326,10 @@ async function detectFocusedConversation(
     }
   }
 
-  // 宿主未提供原生聊天焦点。只复用可确认的唯一顶层聊天。
+  // 宿主未提供原生聊天焦点时，优先复用唯一顶层用户对话；存在多个顶层对话时结合 profile-state.db 精准定位聚焦标签。
   if (hasNativeChat) {
     const psBySessionId = new Map<string, WorktreePsAgent>()
+    let matchedWorktreeId: string | undefined
     try {
       const { stdout } = await invoke(
         cli,
@@ -352,10 +360,15 @@ async function detectFocusedConversation(
             sameLocalWorkspacePath(w.path, run.workspacePath) &&
             (run.workspaceId.startsWith('identity:') || !w.worktreeId)
           )
-        if (wsRow && Array.isArray(wsRow.agents)) {
-          for (const entry of wsRow.agents) {
-            if (typeof entry.orcaSessionId === 'string' && entry.orcaSessionId.trim()) {
-              psBySessionId.set(entry.orcaSessionId.trim(), entry)
+        if (wsRow) {
+          if (typeof wsRow.worktreeId === 'string' && wsRow.worktreeId.trim()) {
+            matchedWorktreeId = wsRow.worktreeId.trim()
+          }
+          if (Array.isArray(wsRow.agents)) {
+            for (const entry of wsRow.agents) {
+              if (typeof entry.orcaSessionId === 'string' && entry.orcaSessionId.trim()) {
+                psBySessionId.set(entry.orcaSessionId.trim(), entry)
+              }
             }
           }
         }
@@ -366,17 +379,30 @@ async function detectFocusedConversation(
 
     if (signal?.aborted) return { found: false, hasNativeChat }
 
-    // L11: Only exclude sub-workers, host-owned orchestration sessions, and explicitly ReviewDock-tagged
-    // conversations (`[CR ...]` prefix or ReviewDock spec paths) — never drop user chats via broad
-    // keywords like "code review" or "复审".
+    // Exclude orchestration sub-workers (`parentPaneKey` / `activity.childOf`) and explicitly
+    // ReviewDock-tagged temporary sessions (`[CR ...]` prefix or ReviewDock spec paths).
+    // Note: `structuredHostOwned: true` is present on all active Orca top-level native chats,
+    // so it must never exclude candidates. Likewise, only inspect `ps.prompt` when every title
+    // field is empty/missing so titled user chats reused by ReviewDock remain reusable across rounds.
     const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-spec\.md|spec-(?:fix-)?[a-z0-9_-]+\.md/i
     const candidates = chatAgents.filter(chat => {
       const ps = psBySessionId.get(chat.orcaSessionId!.trim())
-      if (!ps || ps.activity?.listed !== true || ps.parentPaneKey || ps.activity.childOf || ps.structuredHostOwned === true) return false
-      if (ps.prompt && REVIEWDOCK_SPEC_MARKER_RE.test(ps.prompt)) return false
-      return ![chat.title, ps.taskTitle, ps.conversationName, ps.activity?.title].some(
-        title => title && (SUBWORKER_CR_TITLE_RE.test(title.trim()) || REVIEWDOCK_SPEC_MARKER_RE.test(title))
-      )
+      if (!ps || ps.activity?.listed !== true) return false
+      if (typeof ps.parentPaneKey === 'string' && ps.parentPaneKey.trim().length > 0) return false
+      if (typeof ps.activity.childOf === 'string' && ps.activity.childOf.trim().length > 0) return false
+      const titles = [chat.title, ps.taskTitle, ps.conversationName, ps.activity?.title]
+        .filter((title): title is string => typeof title === 'string' && title.trim().length > 0)
+        .map(title => title.trim())
+      if (titles.some(title => SUBWORKER_CR_TITLE_RE.test(title) || REVIEWDOCK_SPEC_MARKER_RE.test(title))) {
+        return false
+      }
+      if (titles.length === 0 && typeof ps.prompt === 'string') {
+        const trimmedPrompt = ps.prompt.trim()
+        if (trimmedPrompt && (SUBWORKER_CR_TITLE_RE.test(trimmedPrompt) || REVIEWDOCK_SPEC_MARKER_RE.test(trimmedPrompt))) {
+          return false
+        }
+      }
+      return true
     })
     const complete = chatAgents.every(chat => typeof psBySessionId.get(chat.orcaSessionId!.trim())?.activity?.listed === 'boolean')
     if (complete && candidates.length === 1) {
@@ -387,6 +413,44 @@ async function detectFocusedConversation(
         handle: 'orca_session_id:' + chosen.orcaSessionId!.trim(),
         agent: inferKnownAgentId(chosen.agent),
         hasNativeChat: true
+      }
+    }
+    if (complete && candidates.length > 1) {
+      const explicitCacheHome = options?.cacheHome?.trim() || undefined
+      const envCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME?.trim() || undefined
+      const allowProfileLookup = Boolean(explicitCacheHome || envCacheHome) || options?.allowHostProfileLookup !== false
+      if (allowProfileLookup) {
+        const workspaceIds = [run.workspaceId, matchedWorktreeId].filter(
+          (id): id is string => typeof id === 'string' && id.trim().length > 0
+        )
+        const activeSessionId = detectActiveChatSessionIdForWorkspace(
+          workspaceIds,
+          run.workspacePath,
+          explicitCacheHome
+        )
+        if (activeSessionId) {
+          const normalizedTarget = activeSessionId.trim().toLowerCase()
+          const matchedCandidates = candidates.filter(chat => {
+            const rawId = chat.orcaSessionId!.trim()
+            const strippedId = rawId.replace(/^(?:orca_session_id:|structured-agent-session-)/i, '')
+            return (
+              rawId === activeSessionId ||
+              rawId.toLowerCase() === normalizedTarget ||
+              strippedId === activeSessionId ||
+              strippedId.toLowerCase() === normalizedTarget
+            )
+          })
+          if (matchedCandidates.length === 1) {
+            const chosen = matchedCandidates[0]
+            return {
+              found: true,
+              surface: 'chat',
+              handle: 'orca_session_id:' + chosen.orcaSessionId!.trim(),
+              agent: inferKnownAgentId(chosen.agent),
+              hasNativeChat: true
+            }
+          }
+        }
       }
     }
   }
@@ -423,7 +487,8 @@ async function detectFocusedConversation(
 
 export async function detectFocusedConversationForWorkspace(
   workspace: Pick<FocusedWorkspaceInfo, 'workspaceId' | 'path'>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { cacheHome?: string }
 ): Promise<FocusedConversationDetection> {
   const previewInvoke: Execute = async (bin, args, cwd, sig) => {
     const out = await execCli(bin, args, {
@@ -437,7 +502,8 @@ export async function detectFocusedConversationForWorkspace(
   return detectFocusedConversation(
     { workspaceId: workspace.workspaceId, workspacePath: workspace.path },
     previewInvoke,
-    signal
+    signal,
+    options
   )
 }
 
@@ -580,7 +646,9 @@ async function dispatchOrchestratedRun(
   prevSpecOpts?: { previousReports?: string[]; previousRunId?: string; sameScopeConfirmed?: boolean }
 ): Promise<{ handled: boolean }> {
   const bin = resolveOrcaCliBin()
-  const focused = await detectFocusedConversation(run, invoke, signal)
+  const focused = await detectFocusedConversation(run, invoke, signal, {
+    allowHostProfileLookup: invoke === execute
+  })
   if (signal?.aborted || readStopRequested(run.reportDir)) {
     for (const item of run.launched) item.status = 'cancelled'
     return { handled: true }

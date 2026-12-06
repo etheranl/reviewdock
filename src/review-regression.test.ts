@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
-import { detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
+import { detectActiveChatSessionIdForWorkspace, detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
 import { buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, clearWorkspaceRun, evaluateConvergenceHalt, evaluateGate, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, mutateRunMeta, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, previewWorkspaceScope, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveGitScope, resolveGitScopeAsync, resolveNextRound, revertFixerPatch, roundGate, runMultiAgentReview, RunRevisionConflictError, saveRun, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import { getActiveProcessLockCount, isProcessAlive, tryAcquireExclusiveLock } from './lock'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
@@ -410,6 +410,7 @@ test('bundled English /cr skill gate parity and verifiable Git merge/squash/reba
   assert.match(bundledSkill, /\bNEEDS_SIGN_OFF\b[\s\S]*\bSTOPPED\b/)
   assert.match(bundledSkill, /codex archive/i)
   assert.match(bundledSkill, /rm --force/)
+  assert.match(bundledSkill, /Explicit-trigger only[\s\S]*Never[\s\S]*self-initiate an independent CR/i)
   const git = (...args: string[]) => execFileSync('git',['-C',dir,'-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false',...args],
     { encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_EDITOR:'true',GIT_SEQUENCE_EDITOR:'true'} }).trim()
   const write = (p:string,value:string) => fs.writeFileSync(path.join(dir,p),value+'\n')
@@ -3062,7 +3063,7 @@ test('antigravity 首轮自修：终端回执重放与取消信号、工作区�
   assert.equal(abortedRun.launched.every(x => x.status === 'cancelled'), true)
   assert.equal(abortedCalls.some(a => a[1] === 'send' || a[1] === 'launch'), false)
 
-  // 2. 遗留 CR 协调对话与宿主托管对话不会阻碍唯一真实用户对话复用，且仅剩遗留 CR 对话时绝不误复用
+  // 2. 遗留 CR 协调对话与编排子 worker 不会阻碍唯一活跃用户对话（structuredHostOwned: true）复用，且仅剩遗留 CR 对话时绝不误复用
   const identityWs = { ...ws, workspaceId: 'identity:wt2:local:demo-instance' }
   const chatCalls: string[][] = []
   const reusedWithLegacyCr = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
@@ -3081,7 +3082,8 @@ test('antigravity 首轮自修：终端回执重放与取消信号、工作区�
           agents: [
             { kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: 'user-dev-chat', title: '重构登录逻辑' },
             { kind: 'chat', agent: 'codex', state: 'done', orcaSessionId: 'legacy-cr-coord', title: '执行项目 ReviewDock 协调简报' },
-            { kind: 'chat', agent: 'claude', state: 'done', orcaSessionId: 'host-owned-coord', title: '调度任务' }
+            { kind: 'chat', agent: 'claude', state: 'done', orcaSessionId: 'sub-worker-by-pane', title: '调度任务' },
+            { kind: 'chat', agent: 'devin', state: 'done', orcaSessionId: 'sub-worker-by-childof', title: '子任务' }
           ]
         })
       }
@@ -3093,9 +3095,10 @@ test('antigravity 首轮自修：终端回执重放与取消信号、工作区�
             hostId: 'local',
             path: proj,
             agents: [
-              { orcaSessionId: 'user-dev-chat', parentPaneKey: null, conversationName: '重构登录逻辑', activity: { listed: true } },
-              { orcaSessionId: 'legacy-cr-coord', parentPaneKey: null, conversationName: '执行项目 ReviewDock 协调简报', activity: { listed: true } },
-              { orcaSessionId: 'host-owned-coord', parentPaneKey: null, structuredHostOwned: true, conversationName: '调度任务', activity: { listed: true } }
+              { orcaSessionId: 'user-dev-chat', parentPaneKey: null, structuredHostOwned: true, conversationName: '重构登录逻辑', activity: { listed: true } },
+              { orcaSessionId: 'legacy-cr-coord', parentPaneKey: null, structuredHostOwned: true, conversationName: '执行项目 ReviewDock 协调简报', activity: { listed: true } },
+              { orcaSessionId: 'sub-worker-by-pane', parentPaneKey: 'pane:user-dev-chat', structuredHostOwned: true, conversationName: '调度任务', activity: { listed: true } },
+              { orcaSessionId: 'sub-worker-by-childof', parentPaneKey: null, structuredHostOwned: true, conversationName: '子任务', activity: { listed: true, childOf: 'user-dev-chat' } }
             ]
           }]
         })
@@ -3107,6 +3110,7 @@ test('antigravity 首轮自修：终端回执重放与取消信号、工作区�
     }
   }))
   assert.equal(reusedWithLegacyCr.coordinator?.strategy, 'focused-chat')
+  assert.equal(reusedWithLegacyCr.coordinator?.reusedExisting, true)
   assert.equal(reusedWithLegacyCr.coordinator?.handle, 'orca_session_id:user-dev-chat')
 
   const onlyLegacyCrCalls: string[][] = []
@@ -4619,5 +4623,460 @@ sys.exit(proc.returncode)
     else process.env.FAKE_GIT_MODE = prevMode
     if (prevTimeout === undefined) delete process.env.CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS
     else process.env.CR_MODEL_SWITCHER_GIT_SCOPE_TIMEOUT_MS = prevTimeout
+  }
+}))
+
+test('v1.4.1 active native Chat reuse (structuredHostOwned: true), second-round coordinator prompt reuse, and untitled temporary CR exclusion', async () => isolated(async dir => {
+  const repo = path.join(dir, 'active-chat-reuse-repo')
+  fs.mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  }).trim()
+  git('init', '-b', 'main')
+  fs.writeFileSync(path.join(repo, 'firmware.ts'), 'export const version = "1.0.0"\n')
+  git('add', '.')
+  git('commit', '-m', 'init')
+  fs.writeFileSync(path.join(repo, 'firmware.ts'), 'export const version = "1.0.1"\n')
+
+  const ws = {
+    workspaceId: 'repo-fw::' + repo,
+    path: repo,
+    displayName: 'firmware-demo',
+    project: 'firmware-demo',
+    branch: 'main',
+    kind: 'worktree' as const,
+    hostId: 'local'
+  }
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['antigravity', 'devin']
+  cfg.agents.antigravity = { model: 'gemini-4-carbon', effort: 'high' }
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+  cfg.reviewPolicy.autoCloseCompletedSessions = true
+
+  const output = (result: unknown) => ({ stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+  const neonUuid = '11111111-2222-4333-8444-555555555551'
+  const sub1Uuid = '11111111-2222-4333-8444-555555555552'
+  const sub2Uuid = '11111111-2222-4333-8444-555555555553'
+  const tempCoordUuid = '11111111-2222-4333-8444-555555555554'
+
+  // 1. Active native top-level Chat with structuredHostOwned: true + 2 old sub-workers -> must reuse Neon with origin auto-fix
+  const firstCalls: string[][] = []
+  const firstRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    resetRound: true,
+    onSettled: resolve,
+    execute: async (_bin, args) => {
+      firstCalls.push(args)
+      const cmd = args.slice(0, 2).join(' ')
+      if (cmd === 'terminal list') return output({ terminals: [] })
+      if (cmd === 'agent list') {
+        return output({
+          agents: [
+            { kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: neonUuid, title: '看下现在固件是不是最新版本' },
+            { kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: sub1Uuid, title: 'Review worker 1' },
+            { kind: 'chat', agent: 'devin', state: 'done', orcaSessionId: sub2Uuid, title: 'Review worker 2' }
+          ]
+        })
+      }
+      if (cmd === 'worktree ps') {
+        return output({
+          worktrees: [{
+            worktreeId: ws.workspaceId,
+            hostId: 'local',
+            path: repo,
+            agents: [
+              {
+                orcaSessionId: neonUuid,
+                parentPaneKey: null,
+                structuredHostOwned: true,
+                conversationName: '看下现在固件是不是最新版本',
+                prompt: '看下现在固件是不是最新版本',
+                activity: { listed: true }
+              },
+              {
+                orcaSessionId: sub1Uuid,
+                parentPaneKey: 'pane:' + neonUuid,
+                structuredHostOwned: true,
+                conversationName: 'Review worker 1',
+                activity: { listed: true }
+              },
+              {
+                orcaSessionId: sub2Uuid,
+                parentPaneKey: null,
+                structuredHostOwned: true,
+                conversationName: 'Review worker 2',
+                activity: { listed: true, childOf: neonUuid }
+              }
+            ]
+          }]
+        })
+      }
+      if (cmd === 'agent send') {
+        return output({ status: 'accepted', receipt: { requestId: 'req-first-reuse', orcaSessionId: neonUuid, delivery: 'handed_to_agent' } })
+      }
+      throw Error('Unexpected command: ' + cmd)
+    }
+  }))
+  assert.equal(firstRun.coordinator?.strategy, 'focused-chat')
+  assert.equal(firstRun.coordinator?.reusedExisting, true)
+  assert.equal(firstRun.coordinator?.handle, 'orca_session_id:' + neonUuid)
+  assert.equal(firstRun.coordinator?.agent, 'antigravity')
+  assert.equal(firstRun.fixPlan?.executor, 'origin')
+  assert.equal(firstRun.fixPlan?.reason, 'ok')
+  assert.equal(firstCalls.some(a => a[0] === 'agent' && a[1] === 'send'), true)
+  assert.equal(firstCalls.some(a => a[0] === 'agent' && a[1] === 'launch'), false, 'must never spawn a new Carbon coordinator window')
+
+  // Verify finalizeRunLifecycle protects the reused original Chat while releasing sub-reviewers
+  fs.writeFileSync(firstRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  fs.writeFileSync(firstRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  fs.writeFileSync(path.join(firstRun.reportDir, 'dispatch-antigravity.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_sub_ag', handle: 'orca_session_id:' + sub1Uuid, mode: 'structured' } }))
+  fs.writeFileSync(path.join(firstRun.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_sub_dv', handle: 'orca_session_id:' + sub2Uuid, mode: 'structured' } }))
+  const reconciledFirst = reconcileRunStatus(firstRun.clientRequestId)!
+  const finalizeCalls: string[][] = []
+  await finalizeRunLifecycle({
+    run: reconciledFirst,
+    execute: async (_bin, args) => {
+      finalizeCalls.push(args)
+      return output({ releaseState: 'released' })
+    }
+  })
+  assert.equal(finalizeCalls.some(a => a.includes(neonUuid)), false, 'finalizeRunLifecycle must never touch or close the reused original Chat')
+  assert.equal(finalizeCalls.filter(a => a[1] === 'worker-release').length, 2)
+
+  // 2. Second reuse: same titled user Chat now has ReviewDock coordinator brief as its last ps.prompt,
+  //    alongside a brand-new untitled temporary coordinator chat whose prompt also contains coordinator-spec.md
+  const secondCalls: string[][] = []
+  const secondRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    resetRound: true,
+    onSettled: resolve,
+    execute: async (_bin, args) => {
+      secondCalls.push(args)
+      const cmd = args.slice(0, 2).join(' ')
+      if (cmd === 'terminal list') return output({ terminals: [] })
+      if (cmd === 'agent list') {
+        return output({
+          agents: [
+            { kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: neonUuid, title: '看下现在固件是不是最新版本' },
+            { kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: tempCoordUuid, title: '' }
+          ]
+        })
+      }
+      if (cmd === 'worktree ps') {
+        return output({
+          worktrees: [{
+            worktreeId: ws.workspaceId,
+            hostId: 'local',
+            path: repo,
+            agents: [
+              {
+                orcaSessionId: neonUuid,
+                parentPaneKey: null,
+                structuredHostOwned: true,
+                conversationName: '看下现在固件是不是最新版本',
+                prompt: '[CR] firmware-demo (main) — Read and execute the ReviewDock orchestration coordinator brief at /tmp/demo-reports/coordinator-spec.md',
+                activity: { listed: true }
+              },
+              {
+                orcaSessionId: tempCoordUuid,
+                parentPaneKey: null,
+                structuredHostOwned: true,
+                taskTitle: null,
+                conversationName: null,
+                prompt: 'Read and execute the ReviewDock orchestration coordinator brief at /tmp/demo-reports/coordinator-spec.md',
+                activity: { listed: true, title: null }
+              }
+            ]
+          }]
+        })
+      }
+      if (cmd === 'agent send') {
+        return output({ status: 'accepted', receipt: { requestId: 'req-second-reuse', orcaSessionId: neonUuid, delivery: 'handed_to_agent' } })
+      }
+      throw Error('Unexpected command: ' + cmd)
+    }
+  }))
+  assert.equal(secondRun.coordinator?.strategy, 'focused-chat')
+  assert.equal(secondRun.coordinator?.reusedExisting, true)
+  assert.equal(secondRun.coordinator?.handle, 'orca_session_id:' + neonUuid)
+  assert.equal(secondRun.fixPlan?.executor, 'origin')
+  assert.equal(secondCalls.some(a => a[0] === 'agent' && a[1] === 'launch'), false)
+
+  // 3. Brand-new untitled temporary coordinator chat alone (all title fields empty, prompt has coordinator-spec.md) must stay excluded
+  const untitledOnlyCalls: string[][] = []
+  const untitledOnlyRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: randomUUID(),
+    resetRound: true,
+    onSettled: resolve,
+    execute: async (_bin, args) => {
+      untitledOnlyCalls.push(args)
+      const cmd = args.slice(0, 2).join(' ')
+      if (cmd === 'terminal list') return output({ terminals: [] })
+      if (cmd === 'agent list') {
+        return output({
+          agents: [
+            { kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: tempCoordUuid, title: '' }
+          ]
+        })
+      }
+      if (cmd === 'worktree ps') {
+        return output({
+          worktrees: [{
+            worktreeId: ws.workspaceId,
+            hostId: 'local',
+            path: repo,
+            agents: [
+              {
+                orcaSessionId: tempCoordUuid,
+                parentPaneKey: null,
+                structuredHostOwned: true,
+                taskTitle: '',
+                conversationName: null,
+                prompt: 'Read and execute the ReviewDock orchestration coordinator brief at /tmp/demo-reports/coordinator-spec.md',
+                activity: { listed: true, title: '' }
+              }
+            ]
+          }]
+        })
+      }
+      if (cmd === 'agent launch') return { stdout: reply(), stderr: '' }
+      throw Error('Unexpected command: ' + cmd)
+    }
+  }))
+  assert.equal(untitledOnlyCalls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
+  assert.equal(untitledOnlyRun.coordinator?.strategy, 'launched-session')
+  assert.equal(untitledOnlyRun.coordinator?.reusedExisting, false)
+  assert.equal(untitledOnlyRun.fixPlan?.executor, 'none')
+  assert.equal(untitledOnlyRun.fixPlan?.reason, 'no-origin-session')
+}))
+
+test('v1.4.1 multi-chat workspace focus disambiguation via profile-state.db (tabGroups, activeTabIdByWorktree, closed WAL DB, fail-closed)', async () => isolated(async dir => {
+  const repo = path.join(dir, 'multi-chat-repo')
+  fs.mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  }).trim()
+  git('init', '-b', 'main')
+  fs.writeFileSync(path.join(repo, 'index.ts'), 'export const v = 1\n')
+  git('add', '.')
+  git('commit', '-m', 'init')
+  fs.writeFileSync(path.join(repo, 'index.ts'), 'export const v = 2\n')
+
+  const cacheHome = path.join(dir, 'orca-cache-home')
+  const profileDir = path.join(cacheHome, 'orca', 'profiles', 'local-default')
+  fs.mkdirSync(profileDir, { recursive: true })
+  const dbPath = path.join(profileDir, 'profile-state.db')
+  const sqlQuote = (s: string) => `'${s.replace(/'/g, "''")}'`
+  const writeWorkspaceSession = (doc: Record<string, unknown>, walMode = false) => {
+    for (const suffix of ['', '-shm', '-wal']) {
+      fs.rmSync(dbPath + suffix, { force: true })
+    }
+    const payload = JSON.stringify(doc)
+    const pragma = walMode ? 'PRAGMA journal_mode=WAL;' : ''
+    execFileSync('sqlite3', [
+      dbPath,
+      `${pragma} CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT); INSERT INTO profile_state_documents(domain, payload) VALUES('workspaceSession', ${sqlQuote(payload)});`
+    ], { stdio: 'ignore' })
+    if (walMode) {
+      fs.rmSync(dbPath + '-shm', { force: true })
+      fs.rmSync(dbPath + '-wal', { force: true })
+    }
+  }
+
+  const wsKey = 'repo-multi::' + repo
+  const identityWs = {
+    workspaceId: 'identity:wt2:local:multi-chat-instance',
+    path: repo,
+    displayName: 'multi-chat-repo',
+    project: 'multi-chat-repo',
+    branch: 'main',
+    kind: 'worktree' as const,
+    hostId: 'local'
+  }
+  const neonUuid = 'aaaaaaaa-1111-4222-8333-444444444441'
+  const codexUuid = 'bbbbbbbb-1111-4222-8333-444444444442'
+  const crUuid = 'cccccccc-1111-4222-8333-444444444443'
+  const termTabUuid = 'dddddddd-1111-4222-8333-444444444444'
+
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['antigravity', 'devin']
+  cfg.agents.antigravity = { model: 'gemini-4-carbon', effort: 'high' }
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+
+  const output = (result: unknown) => ({ stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+  const runWithTwoChats = async () => {
+    const calls: string[][] = []
+    const run = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+      workspace: identityWs,
+      config: cfg,
+      catalog,
+      clientRequestId: randomUUID(),
+      resetRound: true,
+      onSettled: resolve,
+      execute: async (_bin, args) => {
+        calls.push(args)
+        const cmd = args.slice(0, 2).join(' ')
+        if (cmd === 'terminal list') return output({ terminals: [] })
+        if (cmd === 'agent list') {
+          return output({
+            agents: [
+              { kind: 'chat', agent: 'antigravity', state: 'idle', orcaSessionId: neonUuid, title: '主开发对话' },
+              { kind: 'chat', agent: 'codex', state: 'idle', orcaSessionId: codexUuid, title: '日志排查对话' },
+              { kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: crUuid, title: '[CR] multi-chat-repo (main)' }
+            ]
+          })
+        }
+        if (cmd === 'worktree ps') {
+          return output({
+            worktrees: [{
+              worktreeId: wsKey,
+              hostId: 'local',
+              path: repo,
+              agents: [
+                { orcaSessionId: neonUuid, parentPaneKey: null, structuredHostOwned: true, conversationName: '主开发对话', activity: { listed: true } },
+                { orcaSessionId: codexUuid, parentPaneKey: null, structuredHostOwned: true, conversationName: '日志排查对话', activity: { listed: true } },
+                { orcaSessionId: crUuid, parentPaneKey: null, structuredHostOwned: true, conversationName: '[CR] multi-chat-repo (main)', activity: { listed: true } }
+              ]
+            }]
+          })
+        }
+        if (cmd === 'agent send') {
+          const targetIdx = args.indexOf('--id')
+          const rawTarget = targetIdx >= 0 ? args[targetIdx + 1] : ''
+          const sessionId = rawTarget.replace(/^orca_session_id:/, '')
+          return output({ status: 'accepted', receipt: { requestId: 'req-' + sessionId.slice(0, 8), orcaSessionId: sessionId, delivery: 'handed_to_agent' } })
+        }
+        if (cmd === 'agent launch') return { stdout: reply(), stderr: '' }
+        throw Error('Unexpected command: ' + cmd)
+      }
+    }))
+    return { run, calls }
+  }
+
+  // 1. Closed WAL DB + tabGroups + activeGroupIdByWorktree (multi-group split) + identity path suffix matching
+  writeWorkspaceSession({
+    activeWorktreeId: wsKey,
+    activeTabId: null,
+    activeGroupIdByWorktree: { [wsKey]: 'group-right' },
+    tabGroups: {
+      [wsKey]: [
+        { id: 'group-left', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + codexUuid },
+        { id: 'group-right', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + neonUuid }
+      ]
+    },
+    activeTabIdByWorktree: { [wsKey]: null }
+  }, true)
+
+  // Verify closed WAL DB header (bytes 18..19 === 2) and no -shm/-wal files before read
+  const header = fs.readFileSync(dbPath).subarray(0, 24)
+  assert.equal(header[18], 2)
+  assert.equal(header[19], 2)
+  assert.equal(fs.existsSync(dbPath + '-shm'), false)
+  assert.equal(fs.existsSync(dbPath + '-wal'), false)
+
+  // Test isolation: CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1' skips implicit lookup unless explicit cacheHome is passed
+  const prevCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  try {
+    process.env.CR_MODEL_SWITCHER_CACHE_HOME = cacheHome
+    process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+    assert.equal(detectActiveChatSessionIdForWorkspace([identityWs.workspaceId], repo), undefined)
+    assert.equal(detectActiveChatSessionIdForWorkspace([identityWs.workspaceId], repo, cacheHome), neonUuid)
+
+    // Enable live profile lookup against temp CR_MODEL_SWITCHER_CACHE_HOME
+    delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    const tabGroupHit = await runWithTwoChats()
+    assert.equal(tabGroupHit.run.coordinator?.strategy, 'focused-chat')
+    assert.equal(tabGroupHit.run.coordinator?.reusedExisting, true)
+    assert.equal(tabGroupHit.run.coordinator?.handle, 'orca_session_id:' + neonUuid)
+    assert.equal(tabGroupHit.run.coordinator?.agent, 'antigravity')
+    assert.equal(tabGroupHit.run.fixPlan?.executor, 'origin')
+    assert.equal(tabGroupHit.calls.some(a => a[0] === 'agent' && a[1] === 'launch'), false)
+    // Reading closed WAL DB via immutable=1 must not leave -shm/-wal sidecars behind
+    assert.equal(fs.existsSync(dbPath + '-shm'), false)
+    assert.equal(fs.existsSync(dbPath + '-wal'), false)
+
+    // 2. activeTabIdByWorktree fallback (orca_session_id:<uuid> format) -> selects Codex chat
+    writeWorkspaceSession({
+      activeTabIdByWorktree: { [wsKey]: 'orca_session_id:' + codexUuid }
+    })
+    const activeTabMapHit = await runWithTwoChats()
+    assert.equal(activeTabMapHit.run.coordinator?.strategy, 'focused-chat')
+    assert.equal(activeTabMapHit.run.coordinator?.reusedExisting, true)
+    assert.equal(activeTabMapHit.run.coordinator?.handle, 'orca_session_id:' + codexUuid)
+    assert.equal(activeTabMapHit.run.coordinator?.agent, 'codex')
+    assert.equal(activeTabMapHit.run.fixPlan?.executor, 'origin')
+
+    // 3. Top-level activeWorktreeId + bare UUID activeTabId fallback
+    writeWorkspaceSession({
+      activeWorktreeId: wsKey,
+      activeTabId: neonUuid.toUpperCase()
+    })
+    assert.equal(detectActiveChatSessionIdForWorkspace([identityWs.workspaceId], repo), neonUuid)
+    const topLevelHit = await runWithTwoChats()
+    assert.equal(topLevelHit.run.coordinator?.strategy, 'focused-chat')
+    assert.equal(topLevelHit.run.coordinator?.handle, 'orca_session_id:' + neonUuid)
+
+    // 4. Fail-closed when activeTabId points to a terminal tab (even if stale activeTabIdByWorktree points to a chat)
+    writeWorkspaceSession({
+      activeGroupIdByWorktree: { [wsKey]: 'group-main' },
+      tabGroups: {
+        [wsKey]: [{ id: 'group-main', worktreeId: wsKey, activeTabId: termTabUuid }]
+      },
+      unifiedTabs: {
+        [wsKey]: [{ id: termTabUuid, entityId: termTabUuid, contentType: 'terminal' }]
+      },
+      activeTabIdByWorktree: { [wsKey]: 'structured-agent-session-' + neonUuid }
+    })
+    assert.equal(detectActiveChatSessionIdForWorkspace([identityWs.workspaceId, wsKey], repo), undefined)
+    const terminalFocused = await runWithTwoChats()
+    assert.equal(terminalFocused.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
+    assert.equal(terminalFocused.run.coordinator?.strategy, 'launched-session')
+    assert.equal(terminalFocused.run.coordinator?.reusedExisting, false)
+    assert.equal(terminalFocused.run.fixPlan?.executor, 'none')
+    assert.equal(terminalFocused.run.fixPlan?.reason, 'no-origin-session')
+
+    // 5. Fail-closed when activeTabId points to an excluded [CR] session tab
+    writeWorkspaceSession({
+      activeGroupIdByWorktree: { [wsKey]: 'group-main' },
+      tabGroups: {
+        [wsKey]: [{ id: 'group-main', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + crUuid }]
+      }
+    })
+    const crTabFocused = await runWithTwoChats()
+    assert.equal(crTabFocused.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
+    assert.equal(crTabFocused.run.coordinator?.strategy, 'launched-session')
+    assert.equal(crTabFocused.run.fixPlan?.executor, 'none')
+
+    // 6. Fail-closed when activeTabId is missing / workspace absent from profile-state.db
+    writeWorkspaceSession({ tabGroups: {}, activeTabIdByWorktree: {} })
+    const missingTab = await runWithTwoChats()
+    assert.equal(missingTab.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
+    assert.equal(missingTab.run.coordinator?.strategy, 'launched-session')
+    assert.equal(missingTab.run.fixPlan?.executor, 'none')
+  } finally {
+    if (prevCacheHome === undefined) delete process.env.CR_MODEL_SWITCHER_CACHE_HOME
+    else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
   }
 }))

@@ -14,6 +14,7 @@ import type {
   CrGateVerdict,
   CrReadReportResult,
   CrReportDocEntry,
+  FixerRole,
   ReviewerSlotId,
   SessionCloseStatus,
   SupportedUiLocale
@@ -112,10 +113,21 @@ function computeRunSummaryVerdict(run: Run): {
 
 export function isPrimaryResultSession(
   run: Run,
-  entry: { launchRef?: string; dispatchId?: string }
+  entry: { launchRef?: string; dispatchId?: string; role?: FixerRole }
 ): boolean {
-  if (run.coordinator?.handle && entry.launchRef && entry.launchRef.trim() === run.coordinator.handle.trim()) {
+  if (entry.role === 'origin') {
     return true
+  }
+  if (run.coordinator?.handle && entry.launchRef) {
+    const coord = run.coordinator.handle.trim()
+    const ref = entry.launchRef.trim()
+    if (coord === ref) return true
+    const stripSessionPrefix = (v: string) => v.replace(/^(?:orca_session_id:|structured-agent-session-)/i, '')
+    const normCoord = stripSessionPrefix(coord)
+    const normRef = stripSessionPrefix(ref)
+    if (normCoord && normRef && normCoord.toLowerCase() === normRef.toLowerCase()) {
+      return true
+    }
   }
   if (
     !run.coordinator &&
@@ -132,7 +144,7 @@ export function isPrimaryResultSession(
 export function countClosedSessions(run: Run): { closed: number; totalOwned: number } {
   let closed = 0
   let totalOwned = 0
-  const inspect = (entry: { agent: AgentId; launchRef?: string; dispatchId?: string; sessionCloseStatus?: SessionCloseStatus }) => {
+  const inspect = (entry: { agent: AgentId; launchRef?: string; dispatchId?: string; role?: FixerRole; sessionCloseStatus?: SessionCloseStatus }) => {
     if (isPrimaryResultSession(run, entry)) return
     if (!entry.launchRef && !entry.dispatchId) return
     totalOwned++

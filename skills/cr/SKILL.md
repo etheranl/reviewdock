@@ -11,6 +11,8 @@ description: >-
 
 # ReviewDock `/cr` Multi-Agent Code Review Workflow
 
+**Explicit-trigger only**: Run this workflow **only** when explicitly initiated by the user (clicking Start Review in ReviewDock, typing `/cr`, `$cr`, `/skill:cr`, or explicitly requesting a code review in the current turn). **Never** self-initiate an independent CR or spawn review workers automatically after completing coding tasks without user action.
+
 When triggered by `/cr` (or `$cr`, `/skill:cr`), follow this workflow strictly.
 
 ## Language Policy

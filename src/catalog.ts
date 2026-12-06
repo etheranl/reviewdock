@@ -1108,10 +1108,7 @@ function defaultCacheHome(): string {
   return process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
 }
 
-export function detectOrcaUiLocale(cacheHome = defaultCacheHome(), budgetMs = 400): SupportedUiLocale {
-  const override = process.env.REVIEWDOCK_UI_LOCALE?.trim()
-  if (override) return normalizeUiLocale(override)
-  const deadline = Date.now() + budgetMs
+function collectOrcaProfileStateDbs(cacheHome: string): string[] {
   const candidateDbs: string[] = [
     path.join(cacheHome, 'orca', 'profiles', 'local-default', 'profile-state.db')
   ]
@@ -1126,6 +1123,14 @@ export function detectOrcaUiLocale(cacheHome = defaultCacheHome(), budgetMs = 40
   } catch {
     // Ignore unreadable profile directory.
   }
+  return candidateDbs
+}
+
+export function detectOrcaUiLocale(cacheHome = defaultCacheHome(), budgetMs = 400): SupportedUiLocale {
+  const override = process.env.REVIEWDOCK_UI_LOCALE?.trim()
+  if (override) return normalizeUiLocale(override)
+  const deadline = Date.now() + budgetMs
+  const candidateDbs = collectOrcaProfileStateDbs(cacheHome)
 
   for (const dbPath of candidateDbs) {
     if (Date.now() >= deadline) break
@@ -1145,6 +1150,333 @@ export function detectOrcaUiLocale(cacheHome = defaultCacheHome(), budgetMs = 40
     }
   }
   return normalizeUiLocale('system')
+}
+
+const STRICT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function sameLocalPathForProfile(candidatePath: string | undefined, targetPath: string | undefined): boolean {
+  if (!candidatePath || !targetPath || !path.isAbsolute(candidatePath) || !path.isAbsolute(targetPath)) {
+    return false
+  }
+  const normalize = (p: string): string => {
+    const resolved = (() => {
+      try {
+        return fs.realpathSync(p)
+      } catch {
+        return path.resolve(p)
+      }
+    })()
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  return normalize(candidatePath) === normalize(targetPath)
+}
+
+function normalizeWorktreeKeyId(raw: string): string {
+  return raw.trim().replace(/^id:/, '')
+}
+
+function matchesWorkspaceKeyExact(candidateKey: string, normalizedIds: readonly string[]): boolean {
+  const trimmed = candidateKey.trim()
+  if (!trimmed) return false
+  const stripped = normalizeWorktreeKeyId(trimmed)
+  for (const id of normalizedIds) {
+    if (trimmed === id || stripped === normalizeWorktreeKeyId(id)) {
+      return true
+    }
+  }
+  return false
+}
+
+function matchesWorkspaceKeyByPath(candidateKey: string, workspacePath: string): boolean {
+  if (!workspacePath) return false
+  const sepIdx = candidateKey.indexOf('::')
+  if (sepIdx < 0) return false
+  const suffixPath = candidateKey.slice(sepIdx + 2)
+  return sameLocalPathForProfile(suffixPath, workspacePath)
+}
+
+function findMatchingRecordKeys<T>(
+  record: Record<string, T> | undefined,
+  normalizedIds: readonly string[],
+  workspacePath: string
+): { exactKeys: string[]; pathKeys: string[] } {
+  const exactKeys: string[] = []
+  const pathKeys: string[] = []
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return { exactKeys, pathKeys }
+  }
+  const keys = Object.keys(record)
+  for (const id of normalizedIds) {
+    const idStripped = normalizeWorktreeKeyId(id)
+    for (const key of keys) {
+      if (exactKeys.includes(key)) continue
+      const trimmed = key.trim()
+      if (!trimmed) continue
+      if (trimmed === id || normalizeWorktreeKeyId(trimmed) === idStripped) {
+        exactKeys.push(key)
+      }
+    }
+  }
+  if (exactKeys.length === 0 && workspacePath) {
+    for (const key of keys) {
+      if (matchesWorkspaceKeyByPath(key, workspacePath)) {
+        pathKeys.push(key)
+      }
+    }
+  }
+  return { exactKeys, pathKeys }
+}
+
+function extractChatSessionIdFromTabId(tabId: string): string | undefined {
+  const trimmed = tabId.trim()
+  if (!trimmed) return undefined
+  const structuredMatch = trimmed.match(/^structured-agent-session-([a-zA-Z0-9._-]+)$/i)
+  if (structuredMatch?.[1]) {
+    return STRICT_UUID_RE.test(structuredMatch[1]) ? structuredMatch[1].toLowerCase() : structuredMatch[1]
+  }
+  const orcaPrefixMatch = trimmed.match(/^orca_session_id:([a-zA-Z0-9._-]+)$/i)
+  if (orcaPrefixMatch?.[1]) {
+    return STRICT_UUID_RE.test(orcaPrefixMatch[1]) ? orcaPrefixMatch[1].toLowerCase() : orcaPrefixMatch[1]
+  }
+  if (STRICT_UUID_RE.test(trimmed)) {
+    return trimmed.toLowerCase()
+  }
+  return undefined
+}
+
+type RawWorkspaceSessionTabGroup = {
+  id?: unknown
+  activeTabId?: unknown
+}
+
+type RawWorkspaceSessionUnifiedTab = {
+  id?: unknown
+  entityId?: unknown
+  contentType?: unknown
+}
+
+type RawWorkspaceSessionDoc = {
+  activeWorktreeId?: unknown
+  activeTabId?: unknown
+  tabGroups?: Record<string, unknown>
+  activeGroupIdByWorktree?: Record<string, unknown>
+  activeTabIdByWorktree?: Record<string, unknown>
+  unifiedTabs?: Record<string, unknown>
+}
+
+function resolveTabIdToChatSession(tabId: string, unifiedTabs: unknown): string | undefined {
+  const trimmedTabId = tabId.trim()
+  if (!trimmedTabId) return undefined
+  if (Array.isArray(unifiedTabs)) {
+    const matchedTab = unifiedTabs.find(
+      (t): t is RawWorkspaceSessionUnifiedTab =>
+        Boolean(
+          t &&
+          typeof t === 'object' &&
+          typeof (t as RawWorkspaceSessionUnifiedTab).id === 'string' &&
+          (t as RawWorkspaceSessionUnifiedTab).id === trimmedTabId
+        )
+    )
+    if (matchedTab) {
+      const contentType = typeof matchedTab.contentType === 'string' ? matchedTab.contentType.trim() : ''
+      if (contentType && contentType !== 'agent-session') {
+        return undefined
+      }
+      const fromId = extractChatSessionIdFromTabId(trimmedTabId)
+      if (fromId) return fromId
+      if (contentType === 'agent-session' && typeof matchedTab.entityId === 'string') {
+        return extractChatSessionIdFromTabId(matchedTab.entityId)
+      }
+      return undefined
+    }
+  }
+  return extractChatSessionIdFromTabId(trimmedTabId)
+}
+
+function resolveActiveChatFromWorkspaceSessionDoc(
+  doc: RawWorkspaceSessionDoc,
+  normalizedIds: readonly string[],
+  workspacePath: string
+): { matchedWorkspace: boolean; sessionId?: string } {
+  const unifiedTabsMap =
+    doc.unifiedTabs && typeof doc.unifiedTabs === 'object' && !Array.isArray(doc.unifiedTabs)
+      ? doc.unifiedTabs
+      : undefined
+  const activeGroupMap =
+    doc.activeGroupIdByWorktree && typeof doc.activeGroupIdByWorktree === 'object' && !Array.isArray(doc.activeGroupIdByWorktree)
+      ? doc.activeGroupIdByWorktree
+      : undefined
+
+  let matchedAny = false
+
+  // 1. Priority 1: tabGroups (paired with activeGroupIdByWorktree)
+  const tabGroupsMap =
+    doc.tabGroups && typeof doc.tabGroups === 'object' && !Array.isArray(doc.tabGroups)
+      ? doc.tabGroups
+      : undefined
+  if (tabGroupsMap) {
+    const { exactKeys, pathKeys } = findMatchingRecordKeys(tabGroupsMap, normalizedIds, workspacePath)
+    const keysToInspect = exactKeys.length > 0 ? exactKeys : pathKeys
+    if (keysToInspect.length > 0) {
+      matchedAny = true
+      const groupResults: Array<{ authoritative: boolean; sessionId?: string }> = []
+      for (const key of keysToInspect) {
+        const rawGroups = tabGroupsMap[key]
+        if (!Array.isArray(rawGroups)) continue
+        const groups = rawGroups.filter(
+          (g): g is RawWorkspaceSessionTabGroup => Boolean(g && typeof g === 'object')
+        )
+        if (groups.length === 0) continue
+        let rawActiveGroupId = activeGroupMap?.[key]
+        if (rawActiveGroupId === undefined && activeGroupMap) {
+          const fallbackGroupKeys = findMatchingRecordKeys(activeGroupMap, [key], '')
+          if (fallbackGroupKeys.exactKeys.length === 1) {
+            rawActiveGroupId = activeGroupMap[fallbackGroupKeys.exactKeys[0]]
+          }
+        }
+        const activeGroupId =
+          typeof rawActiveGroupId === 'string' && rawActiveGroupId.trim() ? rawActiveGroupId.trim() : undefined
+        let chosenGroup: RawWorkspaceSessionTabGroup | undefined
+        if (activeGroupId) {
+          chosenGroup = groups.find(g => typeof g.id === 'string' && g.id.trim() === activeGroupId)
+        }
+        if (!chosenGroup) {
+          if (groups.length === 1) {
+            chosenGroup = groups[0]
+          } else {
+            // Multiple tab groups without an identifiable active group -> fail closed.
+            groupResults.push({ authoritative: true, sessionId: undefined })
+            continue
+          }
+        }
+        const activeTabId = typeof chosenGroup.activeTabId === 'string' ? chosenGroup.activeTabId.trim() : ''
+        if (activeTabId) {
+          groupResults.push({
+            authoritative: true,
+            sessionId: resolveTabIdToChatSession(activeTabId, unifiedTabsMap?.[key])
+          })
+        }
+      }
+      const authoritative = groupResults.filter(r => r.authoritative)
+      if (authoritative.length === 1) {
+        return { matchedWorkspace: true, sessionId: authoritative[0].sessionId }
+      }
+      if (authoritative.length > 1) {
+        const distinct = new Set(authoritative.map(r => r.sessionId ?? ''))
+        if (distinct.size === 1) {
+          return { matchedWorkspace: true, sessionId: authoritative[0].sessionId }
+        }
+        return { matchedWorkspace: true, sessionId: undefined }
+      }
+    }
+  }
+
+  // 2. Priority 2: activeTabIdByWorktree[worktreeKey]
+  const activeTabMap =
+    doc.activeTabIdByWorktree && typeof doc.activeTabIdByWorktree === 'object' && !Array.isArray(doc.activeTabIdByWorktree)
+      ? doc.activeTabIdByWorktree
+      : undefined
+  if (activeTabMap) {
+    const { exactKeys, pathKeys } = findMatchingRecordKeys(activeTabMap, normalizedIds, workspacePath)
+    const keysToInspect = exactKeys.length > 0 ? exactKeys : pathKeys
+    if (keysToInspect.length > 0) {
+      matchedAny = true
+      const resolvedEntries: Array<{ sessionId?: string }> = []
+      for (const key of keysToInspect) {
+        const rawTabId = activeTabMap[key]
+        const tabId = typeof rawTabId === 'string' ? rawTabId.trim() : ''
+        if (tabId) {
+          resolvedEntries.push({
+            sessionId: resolveTabIdToChatSession(tabId, unifiedTabsMap?.[key])
+          })
+        }
+      }
+      if (resolvedEntries.length === 1) {
+        return { matchedWorkspace: true, sessionId: resolvedEntries[0].sessionId }
+      }
+      if (resolvedEntries.length > 1) {
+        const distinct = new Set(resolvedEntries.map(r => r.sessionId ?? ''))
+        if (distinct.size === 1) {
+          return { matchedWorkspace: true, sessionId: resolvedEntries[0].sessionId }
+        }
+        return { matchedWorkspace: true, sessionId: undefined }
+      }
+    }
+  }
+
+  // 3. Priority 3: top-level activeWorktreeId + activeTabId
+  const topWorktreeId = typeof doc.activeWorktreeId === 'string' ? doc.activeWorktreeId.trim() : ''
+  if (
+    topWorktreeId &&
+    (matchesWorkspaceKeyExact(topWorktreeId, normalizedIds) || matchesWorkspaceKeyByPath(topWorktreeId, workspacePath))
+  ) {
+    matchedAny = true
+    const topTabId = typeof doc.activeTabId === 'string' ? doc.activeTabId.trim() : ''
+    if (topTabId) {
+      return {
+        matchedWorkspace: true,
+        sessionId: resolveTabIdToChatSession(topTabId, unifiedTabsMap?.[topWorktreeId])
+      }
+    }
+  }
+
+  return { matchedWorkspace: matchedAny }
+}
+
+/**
+ * Read-only lookup of the currently focused native Chat `orcaSessionId` for a workspace
+ * from Orca's `profile-state.db` (`domain = 'workspaceSession'`).
+ *
+ * Respects `CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1'` unless an explicit `cacheHome` is provided.
+ */
+export function detectActiveChatSessionIdForWorkspace(
+  workspaceIds: readonly string[],
+  workspacePath: string,
+  cacheHome?: string,
+  budgetMs = 400
+): string | undefined {
+  const explicitCacheHome = typeof cacheHome === 'string' && cacheHome.trim() ? cacheHome.trim() : undefined
+  if (!explicitCacheHome && process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1') {
+    return undefined
+  }
+  const normalizedIds = Array.from(
+    new Set(
+      workspaceIds
+        .filter((id): id is string => typeof id === 'string')
+        .map(id => id.trim())
+        .filter(Boolean)
+    )
+  )
+  const cleanWorkspacePath = typeof workspacePath === 'string' ? workspacePath.trim() : ''
+  if (normalizedIds.length === 0 && !cleanWorkspacePath) {
+    return undefined
+  }
+  const resolvedCacheHome = explicitCacheHome ?? defaultCacheHome()
+  const deadline = Date.now() + budgetMs
+  const candidateDbs = collectOrcaProfileStateDbs(resolvedCacheHome)
+
+  for (const dbPath of candidateDbs) {
+    if (Date.now() >= deadline) break
+    const raw = querySqliteJson(
+      dbPath,
+      "SELECT payload FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1;",
+      deadline
+    )
+    if (!raw || !raw.trim()) continue
+    try {
+      const decoded = decodeOrcaCatalogRowValue(raw.trim())
+      if (!decoded) continue
+      const parsed = JSON.parse(decoded) as RawWorkspaceSessionDoc
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+      const resolved = resolveActiveChatFromWorkspaceSessionDoc(parsed, normalizedIds, cleanWorkspacePath)
+      if (resolved.matchedWorkspace) {
+        return resolved.sessionId
+      }
+    } catch {
+      continue
+    }
+  }
+  return undefined
 }
 
 export function discoverCatalog(
