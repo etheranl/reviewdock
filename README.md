@@ -92,7 +92,7 @@ Open the Orca Command Palette and search **ReviewDock**:
 Install the optional `/cr` multi-round chat skill (works even without cloning the repo):
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## Configuration & File Locations
@@ -106,11 +106,23 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 ## Permissions & Privacy
 
-ReviewDock runs as an Orca `trusted-worker` plugin with two minimal capabilities:
-- `workspace:read` — reads the focused workspace identity and local workspace list so reviews target the exact project you focused.
-- `workspace:write` — toggles Orca's right sidebar when clicking the status bar item.
+ReviewDock runs as an Orca `trusted-worker` plugin and declares five capabilities in `orca-plugin.json`:
+- `workspace:read` — reads the focused workspace identity and local workspace list so reviews target the exact project.
+- `workspace:write` — toggles Orca's right sidebar when clicking the status bar item and performs UI actions such as jumping to review findings in the editor.
+- `agent:read` — inspects active workspace agents and conversations to reuse your existing chat and track review progress.
+- `agent:launch` — launches coordinator sessions or reviewer agents natively through Orca.
+- `terminal:send` — delivers review instructions and stop signals to reusable running agent terminals or conversations.
 
-Enabling **Apply to new terminals** on the Devin card only sets `DEVIN_MODEL` on official `devin` launches; it never modifies global agent configs or injects proxies.
+### Auto-close sub-review sessions (enabled by default)
+- When enabled, ReviewDock releases finished sub-reviewers, **permanently deletes** matching ReviewDock Devin CLI sub-review sessions (`devin rm --force`), and recoverably **archives** matching Codex sub-review sessions (`codex archive`, never calling `delete`).
+- To match only ReviewDock-launched sub-reviewers (strictly by worker-exclusive fingerprints: `spec-<slotId>.md`, `taskId`, and worker session UUID — never plain report directories or report paths), the plugin performs **local read-only** reads of Devin's `sessions.db` (chat text) and Codex rollout files under `~/.codex/sessions`. No data is ever uploaded, and your coordinator conversation and unrelated user sessions are always preserved. Disable the toggle to pass `--keep-open` and skip all native cleanup.
+
+### Local read-only caches & state files
+- For model discovery and multi-chat focus disambiguation, ReviewDock performs local read-only reads of Orca's `agent-model-catalog.db`, Orca's `profile-state.db` (extracting only `uiLanguage` and the `workspaceSession` active-tab fields via SQLite `json_extract`), Devin Desktop's `acp-messages` metadata, and local `devin models list` CLI output when no Desktop cache is present. ReviewDock makes zero hidden outbound network requests, telemetry calls, or proxy changes.
+
+### `DEVIN_MODEL` launch hook (`agent.launch.before`)
+- **Apply to new terminals off (default, `devinLaunchHook: false`)**: ReviewDock injects the selected `DEVIN_MODEL` for ReviewDock-initiated Devin reviews and for Devin launches in a workspace **while an active ReviewDock Devin review is running** (because Orca launches `devin acp` and delivers prompts later over ACP, so the launch command line alone cannot distinguish them). Launches that explicitly pass `--model` or reference an unrelated spec path are left untouched.
+- **Apply to new terminals on (`devinLaunchHook: true`)**: Sets `DEVIN_MODEL` on all official `devin` launches in that workspace that do not explicitly pass `--model`. It never modifies global agent configs or injects proxies.
 
 ## FAQ
 

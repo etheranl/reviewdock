@@ -87,8 +87,8 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('cr.focusRunSession'))
   assert.ok(html.includes("checkStatus: 'Check Status'"))
   assert.ok(html.includes("checkStatus: '查看进度'"))
-  assert.ok(html.includes('Close other review tabs when done, keeping only the coordinator chat (Devin removes temp sessions; Codex archives recoverably; summaries always saved)'))
-  assert.ok(html.includes('审完关闭其他评审窗口，仅保留主控对话（Devin 清理临时会话、Codex 可恢复归档，纪要始终自动存档）'))
+  assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
+  assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
   for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
@@ -201,6 +201,13 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     assert.equal(dict.scopeAutoTip === dict.scopeAuto, false, `${loc}.scopeAutoTip must explain the option`)
     assert.equal(dict.scopeFullRepoTip === dict.scopeFullRepo, false, `${loc}.scopeFullRepoTip must explain the option`)
     assert.equal(/各自修复|各自修復|各自の自己修正|각자 수정|each reviewer fixes/i.test(dict.toastDirectFixOn), false, `${loc}.toastDirectFixOn must not contain obsolete multi-fixer text`)
+    assert.ok(
+      /Devin[- ]CLI/i.test(dict.autoCloseOn) &&
+      dict.autoCloseOn.includes('Codex') &&
+      dict.autoCloseOn.includes('sessions.db') &&
+      dict.autoCloseOn.includes('~/.codex/sessions'),
+      `${loc}.autoCloseOn must transparently disclose Devin CLI deletion, Codex archiving, sessions.db, and ~/.codex/sessions`
+    )
   }
   // Exact verified Simplified Chinese copy assertions
   assert.equal(i18nEval.zh.scopeBranch, '分支改动')
@@ -224,7 +231,8 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.toastDirectFixOn, '已开启自动修复并复审（发现中高危时自动修复，不自动提交）')
   assert.equal(i18nEval.zh.toastDirectFixOff, '已切回只读评审模式')
   assert.equal(i18nEval.zh.autoClose, '审完关闭子评审对话')
-  assert.equal(i18nEval.zh.autoCloseOn, '审完关闭其他评审窗口，仅保留主控对话（Devin 清理临时会话、Codex 可恢复归档，纪要始终自动存档）')
+  assert.equal(i18nEval.zh.autoCloseOn, '审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions')
+  assert.equal(i18nEval.en.autoCloseOn, "Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin's sessions.db (chat text) and ~/.codex/sessions.")
   assert.equal(i18nEval.zh.autoCloseOff, '审完保留全部评审窗口（纪要仍自动存档）')
   assert.equal(i18nEval.zh.toastAutoCloseOn, '已开启：审完关闭其他评审窗口，仅保留主控对话看结果')
   assert.equal(i18nEval.zh.toastAutoCloseOff, '已关闭：审完保留全部评审窗口（纪要仍自动存档）')
@@ -2031,6 +2039,21 @@ test('real Chromium renders devin-cli source label across all 11 locales with fu
           check(
             document.documentElement.scrollWidth === 330,
             loc + ' devin-cli 状态下 330px 应零横向溢出，实际: ' + document.documentElement.scrollWidth
+          );
+          const autoCloseBtn = q('[data-action="auto-close-sessions"]');
+          check(Boolean(autoCloseBtn) && autoCloseBtn.getAttribute('aria-checked') === 'true', loc + ' autoClose 开关应默认开启');
+          const autoCloseDescEl = autoCloseBtn.closest('.policy-toggle-row').querySelector('.policy-desc');
+          const autoCloseDesc = (autoCloseDescEl && autoCloseDescEl.textContent) || '';
+          check(
+            /Devin[- ]CLI/i.test(autoCloseDesc) &&
+              autoCloseDesc.includes('Codex') &&
+              autoCloseDesc.includes('sessions.db') &&
+              autoCloseDesc.includes('~/.codex/sessions'),
+            loc + ' autoCloseOn 披露文案不完整: ' + autoCloseDesc
+          );
+          check(
+            autoCloseDescEl.getBoundingClientRect().right <= 330,
+            loc + ' autoCloseOn 文本右边界超出 330px: ' + autoCloseDescEl.getBoundingClientRect().right
           );
         }
         check(errors.length === 0, errors.join('|'));

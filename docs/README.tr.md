@@ -92,7 +92,7 @@ Orca Komut Paleti'nde **ReviewDock** arayın:
 İsteğe bağlı `/cr` becerisini tek satırda kurun (repoyu klonlamadan):
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## Yapılandırma ve Yollar
@@ -106,11 +106,23 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 ## İzinler ve Gizlilik
 
-`trusted-worker` eklentisi olarak yalnızca iki asgari izin ister:
-- `workspace:read` — odaklanılan yerel projeyi doğru hedeflemek için.
-- `workspace:write` — durum çubuğundan sağ kenar çubuğunu açıp kapatmak için.
+ReviewDock bir Orca `trusted-worker` eklentisi olarak çalışır ve `orca-plugin.json` içinde beş izin beyan eder:
+- `workspace:read` — odaklanılan çalışma alanının kimliğini ve yerel çalışma alanları listesini okuyarak incelemenin tam olarak hedef projeye yönlenmesini sağlar.
+- `workspace:write` — durum çubuğu öğesine tıklandığında Orca sağ kenar çubuğunu açıp kapatır ve düzenleyicide inceleme bulgusuna atlama gibi arayüz işlemlerini gerçekleştirir.
+- `agent:read` — mevcut sohbetinizi yeniden kullanmak ve inceleme ilerleyişini izlemek için çalışma alanındaki etkin ajan/sohbet durumlarını sorgular.
+- `agent:launch` — koordinatör oturumlarını veya inceleyici ajanları Orca'nın yerel mekanizmasıyla başlatır.
+- `terminal:send` — yeniden kullanılabilir çalışan ajan terminallerine veya sohbetlerine inceleme talimatları ve durdurma sinyalleri iletir.
 
-Devin kartındaki **Yeni terminallere uygula** yalnızca resmi `devin` başlatmalarında `DEVIN_MODEL` tanımlar.
+### Alt inceleme oturumlarını otomatik kapatma (varsayılan açık)
+- Etkinleştirildiğinde ReviewDock tamamlanan alt inceleyici çalışanları serbest bırakır, eşleşen ReviewDock Devin CLI alt inceleme oturumlarını **kalıcı olarak siler** (`devin rm --force`) ve eşleşen Codex alt inceleme oturumlarını geri alınabilir şekilde **arşivler** (`codex archive`, asla `delete` çağırmaz).
+- Yalnızca ReviewDock tarafından başlatılan alt inceleyicilerle eşleşmek için (kesinlikle çalışana özgü parmak izleriyle: `spec-<slotId>.md`, `taskId` ve çalışan oturum UUID'si; düz rapor dizinleri veya rapor yolları eşleştirilmez) eklenti **yerel olarak salt okunur** biçimde Devin'in `sessions.db` (sohbet metni) dosyasını ve `~/.codex/sessions` altındaki Codex rollout dosyalarını okur. Hiçbir veri dışarı yüklenmez; koordinatör sohbeti ve ilgisiz kullanıcı oturumları her zaman korunur. Anahtarı kapatmak `--keep-open` iletir ve tüm yerel temizliği atlar.
+
+### Yerel salt okunur önbellekler ve durum dosyaları
+- Model seçici ve çoklu sohbet odak ayrımı için ReviewDock yerel olarak salt okunur biçimde Orca'nın `agent-model-catalog.db` dosyasını, Orca'nın `profile-state.db` dosyasını (SQLite `json_extract` ile yalnızca `uiLanguage` ayarını ve çoklu sohbet odağı için gereken `workspaceSession` etkin sekme alanlarını çıkararak), Devin Desktop'un `acp-messages` üst verilerini ve Desktop önbelleği yoksa yerel `devin models list` CLI çıktısını okur. Gizli dış ağ isteği, telemetri veya proxy değişikliği yoktur.
+
+### `DEVIN_MODEL` başlatma kancası (`agent.launch.before`)
+- **Yeni terminallere uygula kapalı (varsayılan, `devinLaunchHook: false`)**: ReviewDock, kendi başlattığı Devin incelemeleri ve **ilgili çalışma alanında etkin bir Devin incelemesi çalışırken yapılan Devin başlatmaları** için seçili `DEVIN_MODEL` değerini enjekte eder (Orca `devin acp` başlattığında istemler daha sonra ACP üzerinden gönderildiğinden tek başına komut satırıyla ayırt edilemez). Açıkça `--model` geçen veya ilgisiz bir spec yoluna işaret eden başlatmalara dokunulmaz.
+- **Yeni terminallere uygula açık (`devinLaunchHook: true`)**: o çalışma alanında açıkça `--model` geçmeyen tüm resmi `devin` başlatmalarında `DEVIN_MODEL` tanımlar; genel ajan yapılandırmalarını değiştirmez veya proxy enjekte etmez.
 
 ## Sık Sorulan Sorular
 

@@ -140,6 +140,7 @@ function writeCodexRollout(
   bodyLines: string[],
   metaTimestampIsoOrOpts?: string | {
     metaTimestampIso?: string
+    omitTimestamp?: boolean
     cwd?: string
     dirMode?: 'utc' | 'local'
     dirDateMs?: number
@@ -157,13 +158,14 @@ function writeCodexRollout(
   const dayDir = path.join(codexHome, 'sessions', yyyy, mm, dd)
   fs.mkdirSync(dayDir, { recursive: true })
   const fullPath = path.join(dayDir, fileName)
+  const tsValue = opts.metaTimestampIso ?? d.toISOString()
   const metaLine = JSON.stringify({
-    timestamp: opts.metaTimestampIso ?? d.toISOString(),
+    ...(opts.omitTimestamp ? {} : { timestamp: tsValue }),
     type: 'session_meta',
     payload: {
       session_id: sessionId,
       id: sessionId,
-      timestamp: opts.metaTimestampIso ?? d.toISOString(),
+      ...(opts.omitTimestamp ? {} : { timestamp: tsValue }),
       ...(opts.cwd ? { cwd: opts.cwd } : {})
     }
   })
@@ -628,7 +630,8 @@ test('Scenario 5: Codex native archiving calls only `codex archive <uuid>` (neve
     startedAt + 2_000,
     'rollout-match.jsonl',
     matchRolloutUuid,
-    [JSON.stringify({ type: 'response_item', payload: { text: `Your task ID is: task_codex_s5_99\nReport: ${run.launched[0].reportPath}` } })]
+    [JSON.stringify({ type: 'response_item', payload: { text: `Your task ID is: task_codex_s5_99\nReport: ${run.launched[0].reportPath}` } })],
+    { cwd: proj }
   )
   // 2) Unrelated user Codex conversation in same workspace & same day -> MUST NOT BE ARCHIVED!
   writeCodexRollout(
@@ -636,7 +639,8 @@ test('Scenario 5: Codex native archiving calls only `codex archive <uuid>` (neve
     startedAt + 3_000,
     'rollout-user.jsonl',
     unrelatedRolloutUuid,
-    [JSON.stringify({ type: 'response_item', payload: { text: `Working in ${proj} on regular feature development` } })]
+    [JSON.stringify({ type: 'response_item', payload: { text: `Working in ${proj} on regular feature development` } })],
+    { cwd: proj }
   )
   // 3) Coordinator's own Codex conversation referencing coordinator-spec.md & coordUuid -> MUST NOT BE ARCHIVED!
   writeCodexRollout(
@@ -644,7 +648,8 @@ test('Scenario 5: Codex native archiving calls only `codex archive <uuid>` (neve
     startedAt + 1_000,
     'rollout-coord.jsonl',
     coordRolloutUuid,
-    [JSON.stringify({ type: 'response_item', payload: { text: `Read and execute coordinator brief at ${path.join(run.reportDir, 'coordinator-spec.md')} (orca_session_id:${coordUuid})` } })]
+    [JSON.stringify({ type: 'response_item', payload: { text: `Read and execute coordinator brief at ${path.join(run.reportDir, 'coordinator-spec.md')} (orca_session_id:${coordUuid})` } })],
+    { cwd: proj }
   )
   // 4) Stale earlier session (> 60s before startedAt) -> MUST NOT BE ARCHIVED!
   writeCodexRollout(
@@ -653,7 +658,7 @@ test('Scenario 5: Codex native archiving calls only `codex archive <uuid>` (neve
     'rollout-old.jsonl',
     oldRolloutUuid,
     [JSON.stringify({ type: 'response_item', payload: { text: `Report dir: ${run.reportDir}` } })],
-    new Date(startedAt - 180_000).toISOString()
+    { metaTimestampIso: new Date(startedAt - 180_000).toISOString(), cwd: proj }
   )
 
   // Before review-summary.md exists on disk, normal completion item is NOT yet eligible for native archive!
@@ -728,8 +733,8 @@ test('Scenario 6: coordinator session is preserved across normal completion and 
 
   const codexSubUuid = randomUUID()
   const codexCoordRolloutUuid = randomUUID()
-  writeCodexRollout(codexHome, startedAt + 1_000, 'sub-codex.jsonl', codexSubUuid, [JSON.stringify({ text: `orca_session_id:${codexWorkerUuid}` })])
-  writeCodexRollout(codexHome, startedAt + 500, 'coord-codex.jsonl', codexCoordRolloutUuid, [JSON.stringify({ text: `orca_session_id:${reusedCoordUuid} ${path.join(runStop.reportDir, 'coordinator-spec.md')}` })])
+  writeCodexRollout(codexHome, startedAt + 1_000, 'sub-codex.jsonl', codexSubUuid, [JSON.stringify({ text: `orca_session_id:${codexWorkerUuid}` })], { cwd: proj })
+  writeCodexRollout(codexHome, startedAt + 500, 'coord-codex.jsonl', codexCoordRolloutUuid, [JSON.stringify({ text: `orca_session_id:${reusedCoordUuid} ${path.join(runStop.reportDir, 'coordinator-spec.md')}` })], { cwd: proj })
   createDevinTestDb(dbPath, {
     sessions: [{ id: 'devin-sub-s6', workingDirectory: proj, createdAtSec: startedSec + 1 }],
     messageNodes: [{ sessionId: 'devin-sub-s6', nodeId: 1, chatMessage: JSON.stringify({ role: 'user', content: `task_s6_devin ${runStop.launched[1].reportPath}` }), createdAtSec: startedSec + 1 }]
@@ -791,7 +796,7 @@ test('Scenario 6: coordinator session is preserved across normal completion and 
     })
   )
   const noCloseRolloutUuid = randomUUID()
-  writeCodexRollout(codexHome, Date.now() + 1_000, 'noclose-codex.jsonl', noCloseRolloutUuid, [JSON.stringify({ text: runNoClose.launched[0].reportPath })])
+  writeCodexRollout(codexHome, Date.now() + 1_000, 'noclose-codex.jsonl', noCloseRolloutUuid, [JSON.stringify({ text: runNoClose.launched[0].reportPath })], { cwd: proj })
   await stopActiveReview({
     run: runNoClose,
     execute: async () => ({ stdout: JSON.stringify({ ok: true, result: { status: 'accepted' } }), stderr: '' })
@@ -1090,4 +1095,169 @@ test('Scenario 8: Codex two-stage scan handles >300 KiB preamble, payload.cwd is
     resolveDevinBin('linux', { PATH: '', HOME: fakeHome }, p => p === '/usr/local/bin/devin'),
     '/usr/local/bin/devin'
   )
+}))
+
+// ── Scenario 9: Strict negative guards for missing Codex cwd/timestamp and user sessions mentioning only reportDir/reportPath ──
+test('Scenario 9: Codex rollouts missing cwd or timestamp are skipped even with workerExclusive fingerprints, and user Devin/Codex sessions mentioning only reportDir/reportPath are never deleted or archived', async () => isolated(async (dir) => {
+  const proj = path.join(dir, 'repo-s9')
+  fs.mkdirSync(proj, { recursive: true })
+  const startedAt = Date.now()
+  const startedSec = Math.floor(startedAt / 1000)
+  const runId = `${new Date(startedAt).toISOString().replace(/[-:.]/g, '')}-s9`
+  const reportDir = path.join(dir, 'reports', 'bucket', runId)
+  fs.mkdirSync(reportDir, { recursive: true })
+  const summaryPath = path.join(reportDir, 'review-summary.md')
+  fs.writeFileSync(summaryPath, '# Summary\nDone.\n', 'utf8')
+
+  const coordUuid = randomUUID()
+  const devinWorkerUuid = randomUUID()
+  const codexWorkerUuid = randomUUID()
+  const devinTaskId = 'task_s9_devin_only_11'
+  const codexTaskId = 'task_s9_codex_only_22'
+  const devinReportPath = path.join(reportDir, 'devin-review.md')
+  const codexReportPath = path.join(reportDir, 'codex-review.md')
+  const codexSpecPath = path.join(reportDir, 'spec-codex.md')
+  fs.writeFileSync(devinReportPath, '# devin report\n', 'utf8')
+  fs.writeFileSync(codexReportPath, '# codex report\n', 'utf8')
+
+  const run: CrReviewLaunchResult = {
+    runId,
+    revision: 1,
+    clientRequestId: `req_s9_${randomUUID().slice(0, 10)}`,
+    round: 1,
+    startedAt,
+    project: 'repo-s9',
+    workspacePath: proj,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    workspaceId: 'id:ws-s9',
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    reportDir,
+    summaryDocPath: summaryPath,
+    focus: '',
+    maxRounds: 3,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    autoCloseCompletedSessions: true,
+    dispatchMode: 'orchestrated',
+    coordinator: {
+      strategy: 'focused-chat',
+      reusedExisting: true,
+      agent: 'antigravity',
+      handle: `orca_session_id:${coordUuid}`,
+      launchSurface: 'chat',
+      specPath: path.join(reportDir, 'coordinator-spec.md')
+    },
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['devin', 'codex'],
+    actual: ['devin', 'codex'],
+    failed: [],
+    reportsComplete: true,
+    launched: [
+      {
+        agent: 'devin',
+        status: 'accepted',
+        stage: 'reportReady',
+        requested: {},
+        effective: {},
+        reportPath: devinReportPath,
+        launchRef: `structworker_${devinWorkerUuid}`,
+        dispatchId: 'ctx_s9_devin',
+        taskId: devinTaskId
+      },
+      {
+        agent: 'codex',
+        status: 'accepted',
+        stage: 'reportReady',
+        requested: {},
+        effective: {},
+        reportPath: codexReportPath,
+        launchRef: `structworker_${codexWorkerUuid}`,
+        dispatchId: 'ctx_s9_codex',
+        taskId: codexTaskId
+      }
+    ]
+  }
+
+  // Part A: Codex rollouts with missing cwd, missing timestamp (even with ALL workerExclusive fingerprints),
+  // AND a valid same-workspace user rollout mentioning ONLY reportDir + reportPath -> ALL MUST BE SKIPPED!
+  const codexHome = path.join(dir, 'codex-home-s9')
+  const codexLog = path.join(dir, 'codex-s9.log')
+  process.env.CODEX_HOME = codexHome
+  process.env.REVIEWDOCK_CODEX_BIN = createLoggingMockCli(path.join(dir, 'mock-codex-s9.sh'), codexLog)
+
+  const fullWorkerBody = [
+    JSON.stringify({
+      type: 'response_item',
+      payload: {
+        text: [
+          `Your task ID is: ${codexTaskId}`,
+          `Your Orca session ID is: orca_session_id:${codexWorkerUuid}`,
+          `Spec: ${codexSpecPath}`,
+          `Report: ${codexReportPath}`
+        ].join('\n')
+      }
+    })
+  ]
+
+  // 1) Missing cwd (has valid timestamp + complete workerExclusive fingerprints)
+  writeCodexRollout(codexHome, startedAt + 1_000, 'rollout-missing-cwd.jsonl', randomUUID(), fullWorkerBody)
+  // 2) Missing timestamp (has valid cwd + complete workerExclusive fingerprints)
+  writeCodexRollout(codexHome, startedAt + 2_000, 'rollout-missing-ts.jsonl', randomUUID(), fullWorkerBody, {
+    cwd: proj,
+    omitTimestamp: true
+  })
+  // 3) User manual Codex session (valid cwd + timestamp) referencing ONLY reportDir & item.reportPath
+  writeCodexRollout(
+    codexHome,
+    startedAt + 3_000,
+    'rollout-user-report-only.jsonl',
+    randomUUID(),
+    [
+      JSON.stringify({
+        type: 'response_item',
+        payload: {
+          text: `Please help me review the report at ${codexReportPath} inside ${reportDir}.`
+        }
+      })
+    ],
+    { cwd: proj }
+  )
+
+  const codexRes = await cleanupNativeClientSessionForItem(run, structuredClone(run.launched[1]), { now: startedAt + 8_000 })
+  assert.equal(codexRes.status, 'notFound', 'Codex must skip rollouts missing cwd/timestamp and user sessions mentioning only reportDir/reportPath')
+  assert.deepEqual(readLoggedCalls(codexLog), [], 'codex archive must never be invoked for missing-meta or report-only rollouts')
+
+  // Part B: User manual Devin session in same workspace & window mentioning ONLY reportDir & item.reportPath -> MUST NOT BE DELETED!
+  const devinDb = path.join(dir, 'devin-s9.db')
+  const devinLog = path.join(dir, 'devin-s9.log')
+  process.env.REVIEWDOCK_DEVIN_SESSIONS_DB = devinDb
+  process.env.REVIEWDOCK_DEVIN_BIN = createLoggingMockCli(path.join(dir, 'mock-devin-s9.sh'), devinLog)
+  createDevinTestDb(devinDb, {
+    sessions: [
+      { id: 'devin-user-report-only-msg', workingDirectory: proj, createdAtSec: startedSec + 1 },
+      { id: 'devin-user-report-only-prompt', workingDirectory: proj, createdAtSec: startedSec + 2 }
+    ],
+    messageNodes: [
+      {
+        sessionId: 'devin-user-report-only-msg',
+        nodeId: 1,
+        chatMessage: JSON.stringify({ role: 'user', content: `Summarize ${devinReportPath} in ${reportDir}` }),
+        createdAtSec: startedSec + 1
+      }
+    ],
+    promptHistory: [
+      {
+        sessionId: 'devin-user-report-only-prompt',
+        content: `Inspect findings in ${reportDir} (${devinReportPath})`,
+        timestampSec: startedSec + 2
+      }
+    ]
+  })
+
+  const devinRes = await cleanupNativeClientSessionForItem(run, structuredClone(run.launched[0]), { now: startedAt + 8_000 })
+  assert.equal(devinRes.status, 'notFound', 'Devin must never delete user sessions mentioning only reportDir/reportPath')
+  assert.deepEqual(readLoggedCalls(devinLog), [], 'devin rm must never be invoked for report-only user sessions')
 }))

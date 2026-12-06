@@ -92,7 +92,7 @@
 一行安裝可選 `/cr` 多輪聊天技能（無須 clone 倉庫）：
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## 設定檔與路徑
@@ -106,11 +106,23 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 ## 權限與隱私
 
-ReviewDock 作為 Orca `trusted-worker` 外掛僅申請兩項最小權限：
-- `workspace:read`：讀取聚焦工作區身分與本機專案清單，確保評審目標精確。
-- `workspace:write`：點擊狀態列時展開或收合 Orca 右側邊欄。
+ReviewDock 作為 Orca `trusted-worker` 外掛在 `orca-plugin.json` 中聲明以下 5 項權限：
+- `workspace:read` — 讀取目前聚焦的工作區識別與本機工作區清單，使評審準確命中目標專案。
+- `workspace:write` — 點擊狀態列入口時切換 Orca 右側邊欄，並執行評審位置跳轉等介面操作。
+- `agent:read` — 查詢工作區活躍代理與對話狀態，以複用原對話並追蹤評審進度。
+- `agent:launch` — 透過 Orca 原生機制啟動協調工作階段或評審代理。
+- `terminal:send` — 向可複用的執行中代理終端或對話投遞評審指令與停止訊號。
 
-Devin 卡片中的 **新建終端自動套用此模型** 僅向官方 `devin` 啟動傳遞 `DEVIN_MODEL`，不修改全域設定或注入代理。
+### 審完關閉子評審對話（預設開啟）
+- 開啟後，ReviewDock 會釋放已完成的子評審 worker，**永久刪除**符合的 ReviewDock Devin CLI 子評審工作階段（`devin rm --force`），並可還原**封存**符合的 Codex 子評審工作階段（`codex archive`，絕不呼叫 `delete`）。
+- 為確保僅比對 ReviewDock 自行啟動的子評審（嚴格依據 worker 專屬指紋：`spec-<slotId>.md`、`taskId`、worker 工作階段 UUID，絕不比對一般報告目錄或報告路徑），外掛會於**本機**唯讀存取 Devin 的 `sessions.db`（對話文字）與 `~/.codex/sessions` 下的 Codex rollout 檔案；絕不上傳任何資料，且始終保留主控對話與無關使用者工作階段。關閉此開關會傳遞 `--keep-open` 並略過所有清理。
+
+### 本機唯讀快取與狀態檔
+- 模型選擇器與多對話聚焦辨識僅於本機唯讀存取 Orca 的 `agent-model-catalog.db`、Orca 的 `profile-state.db`（透過 SQLite `json_extract` 僅擷取 `uiLanguage` 設定與多對話聚焦所需的 `workspaceSession` 活躍分頁欄位）、Devin Desktop 的 `acp-messages` 中繼資料，以及無 Desktop 快取時的本機 `devin models list` CLI 輸出；外掛沒有任何隱藏對外網路請求、遙測或代理修改。
+
+### `DEVIN_MODEL` 啟動掛鉤（`agent.launch.before`）
+- **新建終端自動套用此模型關閉時（預設，`devinLaunchHook: false`）**：ReviewDock 會為 ReviewDock 發起的 Devin 評審以及**在該工作區有活躍 Devin 評審執行期間的 Devin 啟動**注入所選 `DEVIN_MODEL`（因 Orca 啟動 `devin acp` 時提示詞係透過 ACP 後續送達，無法單靠命令列區分）；已明確傳遞 `--model` 或指向無關 spec 的啟動維持原樣。
+- **開啟「新建終端自動套用此模型」後（`devinLaunchHook: true`）**：會在該工作區所有未明確傳遞 `--model` 的官方 `devin` 啟動中設定 `DEVIN_MODEL`；絕不修改全域代理設定或注入反代。
 
 ## 常見問題
 

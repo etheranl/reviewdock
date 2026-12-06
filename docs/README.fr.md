@@ -92,7 +92,7 @@ Recherchez **ReviewDock** dans la palette de commandes Orca :
 Installer la compétence `/cr` en une ligne (sans cloner le dépôt) :
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## Configuration et emplacements
@@ -106,11 +106,23 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 ## Autorisations et confidentialité
 
-Plugin Orca `trusted-worker` ne demandant que deux autorisations minimales :
-- `workspace:read` — identifie le projet local actif à auditer.
-- `workspace:write` — ouvre ou ferme la barre latérale droite depuis la barre d'état.
+ReviewDock fonctionne en tant que plugin Orca `trusted-worker` et déclare cinq autorisations dans `orca-plugin.json` :
+- `workspace:read` — lit l'identité de l'espace de travail actif et la liste des espaces locaux afin de cibler exactement le bon projet.
+- `workspace:write` — ouvre ou ferme la barre latérale droite d'Orca depuis la barre d'état et exécute des actions d'interface telles que le saut vers un constat dans l'éditeur.
+- `agent:read` — interroge l'état des agents et conversations actives du projet afin de réutiliser votre chat existant et suivre la progression de la revue.
+- `agent:launch` — lance nativement les sessions coordinatrices ou les agents réviseurs via Orca.
+- `terminal:send` — envoie les instructions de revue et signaux d'arrêt aux terminaux ou conversations d'agents en cours réutilisables.
 
-Activer **Appliquer aux nouveaux terminaux** sur Devin définit uniquement `DEVIN_MODEL` lors des lancements officiels de `devin`.
+### Fermeture automatique des sous-revues (activée par défaut)
+- Lorsqu'elle est activée, ReviewDock libère les travailleurs terminés, **supprime définitivement** les sessions de sous-revue Devin CLI correspondantes (`devin rm --force`) et **archive** de manière récupérable les sessions Codex correspondantes (`codex archive`, sans jamais appeler `delete`).
+- Afin de ne cibler que les sous-réviseurs lancés par ReviewDock (uniquement via des empreintes propres au travailleur : `spec-<slotId>.md`, `taskId` et UUID de session du travailleur, jamais de simples dossiers ou chemins de rapports), le plugin lit **localement en lecture seule** `sessions.db` de Devin (texte du chat) et les fichiers rollout Codex sous `~/.codex/sessions`. Aucune donnée n'est jamais envoyée en ligne, et le chat coordinateur comme vos sessions utilisateur restent toujours préservés. Désactiver l'option transmet `--keep-open` et ignore tout nettoyage natif.
+
+### Caches locaux et fichiers d'état en lecture seule
+- Pour le sélecteur de modèles et la levée d'ambiguïté du focus multi-chats, ReviewDock lit localement en lecture seule `agent-model-catalog.db` d'Orca, `profile-state.db` d'Orca (en extrayant uniquement `uiLanguage` et les champs d'onglet actif de `workspaceSession` via SQLite `json_extract`), les métadonnées `acp-messages` de Devin Desktop et la sortie locale `devin models list` lorsqu'aucun cache Desktop n'est présent. Aucune requête réseau cachée, télémétrie ni modification de proxy.
+
+### Hook `DEVIN_MODEL` (`agent.launch.before`)
+- **Appliquer aux nouveaux terminaux désactivé (par défaut, `devinLaunchHook: false`)** : ReviewDock injecte le `DEVIN_MODEL` sélectionné pour les revues Devin lancées par ReviewDock ainsi que pour les lancements Devin dans un espace de travail **pendant qu'une revue Devin active est en cours** (car Orca lance `devin acp` puis transmet les prompts via ACP, ce qui empêche de les distinguer par la seule ligne de commande). Les lancements précisant `--model` ou pointant vers un spec sans lien restent inchangés.
+- **Appliquer aux nouveaux terminaux activé (`devinLaunchHook: true`)** : définit `DEVIN_MODEL` pour tous les lancements officiels de `devin` dans cet espace de travail sans `--model` explicite ; ne modifie jamais les configurations globales ni n'injecte de proxy.
 
 ## FAQ
 

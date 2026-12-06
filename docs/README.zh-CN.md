@@ -92,7 +92,7 @@
 一行安装可选 `/cr` 多轮聊天技能（无需 clone 仓库）：
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## 配置文件与路径
@@ -106,11 +106,23 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 ## 权限与隐私
 
-ReviewDock 作为 Orca `trusted-worker` 插件仅申请两项最小权限：
-- `workspace:read`：读取聚焦工作区身份与本地项目列表，确保评审目标精确无误。
-- `workspace:write`：点击状态栏时展开或收起 Orca 右侧边栏。
+ReviewDock 作为 Orca `trusted-worker` 插件在 `orca-plugin.json` 中声明以下 5 项权限：
+- `workspace:read` — 读取当前聚焦工作区标识与本地工作区列表，使评审准确命中目标项目。
+- `workspace:write` — 点击状态栏入口时切换 Orca 右侧边栏，并执行审阅问题跳转等界面操作。
+- `agent:read` — 查询工作区活跃代理与对话状态，以复用原对话并追踪评审进度。
+- `agent:launch` — 通过 Orca 原生机制启动协调会话或评审代理。
+- `terminal:send` — 向可复用的运行中代理终端或对话投递评审指令与停止信号。
 
-Devin 卡片中的 **新建终端自动应用此模型** 仅向官方 `devin` 启动传递 `DEVIN_MODEL`，不改动全局配置或注入代理。
+### 审完关闭子评审对话（默认开启）
+- 开启后，ReviewDock 会释放已完成的子评审 worker，**永久删除**匹配的 ReviewDock Devin CLI 子评审会话（`devin rm --force`），并可恢复**归档**匹配的 Codex 子评审会话（`codex archive`，从不调用 `delete`）。
+- 为确保只命中 ReviewDock 自己启动的子评审（严格基于 worker 专属指纹：`spec-<slotId>.md`、`taskId`、worker 会话 UUID，绝不匹配普通报告目录或报告路径），插件会在**本机**只读访问 Devin 的 `sessions.db`（对话文本）与 `~/.codex/sessions` 下的 Codex rollout 文件；绝不上传任何数据，且始终保留主控对话与无关用户会话。关闭此开关后会透传 `--keep-open` 并跳过所有清理。
+
+### 本机只读缓存与状态文件
+- 为提供模型选择器与多对话聚焦识别，ReviewDock 仅在本机只读访问 Orca 的 `agent-model-catalog.db`、Orca 的 `profile-state.db`（通过 SQLite `json_extract` 仅提取 `uiLanguage` 设置与多对话聚焦所需的 `workspaceSession` 活跃标签字段）、Devin Desktop 的 `acp-messages` 元数据，以及无 Desktop 缓存时的本地 `devin models list` CLI 输出；插件无任何隐藏外网请求、遥测或代理修改。
+
+### `DEVIN_MODEL` 启动钩子（`agent.launch.before`）
+- **新建终端自动应用此模型关闭时（默认，`devinLaunchHook: false`）**：ReviewDock 会为 ReviewDock 发起的 Devin 评审以及**在该工作区有活跃 Devin 评审运行期间的 Devin 启动**注入所选 `DEVIN_MODEL`（因 Orca 启动 `devin acp` 时提示词通过 ACP 后续送达，无法仅靠命令行区分）；已显式传 `--model` 或指向无关 spec 的启动保持原样。
+- **开启「新建终端自动应用此模型」后（`devinLaunchHook: true`）**：会在该工作区所有未显式传 `--model` 的官方 `devin` 启动中设置 `DEVIN_MODEL`；绝不修改全局代理配置或注入反代。
 
 ## 常见问题
 

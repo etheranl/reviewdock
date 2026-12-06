@@ -354,6 +354,27 @@ test('11 Orca UI locales alignment, profile-state.db detection, and legacy vendo
     assert.equal(detectOrcaUiLocale(dir), 'zh-Hant')
     sql(`UPDATE profile_state_documents SET payload = '{"uiLanguage":"ja"}' WHERE domain = 'settings';`)
     assert.equal(detectOrcaUiLocale(dir), 'ja')
+
+    // Optional #3: json_extract(payload, '$.uiLanguage') extracts only uiLanguage even when settings contains >9 MiB of unrelated fields (exceeding querySqliteJson 8 MiB maxBuffer)
+    sql(`UPDATE profile_state_documents SET payload = json_object('uiLanguage', 'fr', 'hugeUnrelated', replace(hex(zeroblob(9000000)), '00', 'A')) WHERE domain = 'settings';`)
+    assert.equal(detectOrcaUiLocale(dir, 1500), 'fr', 'detectOrcaUiLocale must read $.uiLanguage via json_extract without loading full settings payload')
+
+    // Optional #3: Missing uiLanguage (SQL NULL), explicit null, and non-string values fall back cleanly to next profile or system locale
+    sql(`UPDATE profile_state_documents SET payload = '{"theme":"dark","unrelated":"keep-private"}' WHERE domain = 'settings';`)
+    assert.equal(detectOrcaUiLocale(dir), normalizeUiLocale('system'))
+    sql(`UPDATE profile_state_documents SET payload = '{"uiLanguage":null}' WHERE domain = 'settings';`)
+    assert.equal(detectOrcaUiLocale(dir), normalizeUiLocale('system'))
+    sql(`UPDATE profile_state_documents SET payload = '{"uiLanguage":123}' WHERE domain = 'settings';`)
+    assert.equal(detectOrcaUiLocale(dir), normalizeUiLocale('system'))
+
+    // Secondary profile fallback when local-default has NULL uiLanguage
+    const secondProfileDir = path.join(dir, 'orca', 'profiles', 'secondary-profile')
+    fs.mkdirSync(secondProfileDir, { recursive: true })
+    execFileSync('sqlite3', [
+      path.join(secondProfileDir, 'profile-state.db'),
+      `CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT); INSERT INTO profile_state_documents VALUES('settings','{"uiLanguage":"de"}');`
+    ])
+    assert.equal(detectOrcaUiLocale(dir), 'de')
   } finally {
     if (prevOverride === undefined) delete process.env.REVIEWDOCK_UI_LOCALE
     else process.env.REVIEWDOCK_UI_LOCALE = prevOverride
@@ -1824,6 +1845,14 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
     ...docFiles.map(f => ({ label: `docs/${f}`, fullPath: path.join(docsDir, f) }))
   ]
   const stale4TierRe = /\b4-Tier\b|4\s*档|4\s*檔|4\s*段階|4단계|4-stufiger|4\s*niveles|4\s*niveaux|4\s*níveis|4\s*режима|4\s*Kademeli/i
+  const manifestJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'orca-plugin.json'), 'utf8')) as {
+    capabilities?: Array<{ kind?: string }>
+  }
+  const declaredCaps = new Set((manifestJson.capabilities ?? []).map(c => c.kind).filter((k): k is string => typeof k === 'string'))
+  for (const requiredCap of ['workspace:read', 'workspace:write', 'agent:read', 'agent:launch', 'terminal:send']) {
+    assert.equal(declaredCaps.has(requiredCap), true, `orca-plugin.json must declare capability ${requiredCap}`)
+  }
+
   for (const target of allReadmeTargets) {
     const content = fs.readFileSync(target.fullPath, 'utf8')
     assert.equal(content.includes('devin -p'), false, `${target.label} must not contain stale devin -p CLI description`)
@@ -1833,6 +1862,27 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
     assert.ok(content.includes('workspaceProfiles'), `${target.label} must document per-worktree workspaceProfiles`)
     assert.ok(content.includes('fix-origin.patch') && content.includes('fix-reviewer-'), `${target.label} must document role-named patch snapshots`)
     assert.ok(content.includes('rm --force') && content.includes('codex archive') && content.includes('--keep-open') && content.includes('STOPPED'), `${target.label} must document strict native cleanup, --keep-open, and STOPPED verdict`)
+    for (const cap of ['workspace:read', 'workspace:write', 'agent:read', 'agent:launch', 'terminal:send']) {
+      assert.ok(content.includes(cap), `${target.label} must document capability ${cap}`)
+    }
+    assert.ok(content.includes('sessions.db') && content.includes('~/.codex/sessions'), `${target.label} must disclose local sessions.db and ~/.codex/sessions reads`)
+    assert.ok(
+      content.includes('agent-model-catalog.db') &&
+      content.includes('profile-state.db') &&
+      content.includes('acp-messages') &&
+      content.includes('devin models list'),
+      `${target.label} must disclose local read-only caches and state files`
+    )
+    assert.ok(content.includes('devin acp') && content.includes('--model'), `${target.label} must accurately disclose devin acp DEVIN_MODEL hook behavior`)
+    assert.ok(
+      content.includes('https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md'),
+      `${target.label} must pin /cr skill curl URL to v1.4.2`
+    )
+    assert.equal(
+      content.includes('https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md'),
+      false,
+      `${target.label} must not use unpinned main branch /cr skill curl URL`
+    )
   }
 }))
 
@@ -5073,6 +5123,30 @@ test('v1.4.1 multi-chat workspace focus disambiguation via profile-state.db (tab
     assert.equal(missingTab.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
     assert.equal(missingTab.run.coordinator?.strategy, 'launched-session')
     assert.equal(missingTab.run.fixPlan?.executor, 'none')
+
+    // 7. Optional #3: json_object/json_extract extracts only active-tab routing fields even when workspaceSession contains >9 MiB scrollback/history
+    for (const suffix of ['', '-shm', '-wal']) {
+      fs.rmSync(dbPath + suffix, { force: true })
+    }
+    const baseSessionJson = JSON.stringify({
+      activeWorktreeId: wsKey,
+      activeGroupIdByWorktree: { [wsKey]: 'group-right' },
+      tabGroups: {
+        [wsKey]: [
+          { id: 'group-left', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + codexUuid },
+          { id: 'group-right', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + neonUuid }
+        ]
+      }
+    })
+    execFileSync('sqlite3', [
+      dbPath,
+      `CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT); INSERT INTO profile_state_documents(domain, payload) VALUES('workspaceSession', json_set(${sqlQuote(baseSessionJson)}, '$.scrollback', replace(hex(zeroblob(9000000)), '00', 'S'), '$.chatHistory', json_array('private-entry')));`
+    ], { stdio: 'ignore' })
+    assert.equal(
+      detectActiveChatSessionIdForWorkspace([identityWs.workspaceId], repo, cacheHome, 1500),
+      neonUuid,
+      'detectActiveChatSessionIdForWorkspace must extract active-tab fields via json_object/json_extract without loading >8 MiB scrollback/history'
+    )
   } finally {
     if (prevCacheHome === undefined) delete process.env.CR_MODEL_SWITCHER_CACHE_HOME
     else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome

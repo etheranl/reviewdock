@@ -92,7 +92,7 @@ Orca 명령 팔레트에서 **ReviewDock** 검색:
 선택적 `/cr` 다중 라운드 스킬 한 줄 설치(저장소 클론 불필요):
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## 설정 파일 및 경로
@@ -106,11 +106,23 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 ## 권한 및 개인정보 보호
 
-Orca `trusted-worker` 플러그인으로 최소 권한 2가지만 요청합니다:
-- `workspace:read` — 포커스된 로컬 워크스페이스를 정확히 식별하기 위함.
-- `workspace:write` — 상태 표시줄 클릭 시 오른쪽 사이드바를 토글하기 위함.
+ReviewDock은 Orca `trusted-worker` 플러그인으로 `orca-plugin.json`에 다음 5가지 권한을 선언합니다:
+- `workspace:read` — 포커스된 워크스페이스 식별자와 로컬 워크스페이스 목록을 읽어 정확한 대상 프로젝트를 지정합니다.
+- `workspace:write` — 상태 표시줄 클릭 시 Orca 오른쪽 사이드바를 토글하고 리뷰 위치 이동 등 UI 동작을 수행합니다.
+- `agent:read` — 워크스페이스의 활성 에이전트 및 대화 상태를 조회하여 기존 대화를 재사용하고 리뷰 진행률을 추적합니다.
+- `agent:launch` — Orca 네이티브 방식으로 코디네이터 세션 또는 리뷰어 에이전트를 실행합니다.
+- `terminal:send` — 재사용 가능한 실행 중 에이전트 터미널이나 대화로 리뷰 지시와 중지 신호를 전달합니다.
 
-Devin 카드의 **새 터미널에 자동 적용**은 공식 `devin` 실행 시 `DEVIN_MODEL`만 전달하며 전역 설정 변경이나 프록시 주입을 하지 않습니다.
+### 완료 시 하위 리뷰 세션 자동 닫기(기본 켜짐)
+- 활성화 시 완료된 하위 리뷰 워커를 해제하고 일치하는 ReviewDock Devin CLI 하위 리뷰 세션을 **영구 삭제**(`devin rm --force`)하며, 일치하는 Codex 하위 리뷰 세션을 복구 가능하게 **보관**(`codex archive`, `delete`는 호출하지 않음)합니다.
+- ReviewDock이 직접 시작한 하위 리뷰만 엄격히 식별하기 위해(워커 전용 지문인 `spec-<slotId>.md`, `taskId`, 워커 세션 UUID로만 매칭하며 일반 보고서 디렉터리·경로는 제외) **로컬**에서 Devin의 `sessions.db`(대화 텍스트)와 `~/.codex/sessions` 하위 Codex 롤아웃 파일을 읽기 전용으로 읽습니다. 어떠한 데이터도 업로드하지 않으며 코디네이터 대화와 무관한 사용자 세션은 항상 보존됩니다. 토글을 끄면 `--keep-open`을 전달하고 모든 정리를 건너뜁니다.
+
+### 로컬 읽기 전용 캐시 및 상태 파일
+- 모델 선택기와 다중 대화 포커스 판별을 위해 로컬에서 Orca의 `agent-model-catalog.db`, Orca의 `profile-state.db`(SQLite `json_extract`로 `uiLanguage` 설정 및 `workspaceSession` 활성 탭 필드만 추출), Devin Desktop의 `acp-messages` 메타데이터, 그리고 Desktop 캐시가 없을 때의 로컬 `devin models list` CLI 출력을 읽기 전용으로 읽습니다. 숨겨진 외부 네트워크 요청, 텔레메트리 또는 프록시 변경은 전혀 없습니다.
+
+### `DEVIN_MODEL` 실행 훅(`agent.launch.before`)
+- **새 터미널에 자동 적용 꺼짐(기본, `devinLaunchHook: false`)**: ReviewDock이 시작한 Devin 리뷰와 **해당 워크스페이스에서 활성 Devin 리뷰가 실행 중인 동안의 Devin 실행**에 선택한 `DEVIN_MODEL`을 주입합니다(Orca가 `devin acp` 실행 후 ACP로 프롬프트를 전달하므로 명령줄만으로 구분할 수 없기 때문입니다). `--model`을 명시했거나 무관한 spec 경로를 가리키는 실행은 그대로 둡니다.
+- **새 터미널에 자동 적용 켜짐(`devinLaunchHook: true`)**: 해당 워크스페이스에서 `--model`을 명시하지 않은 모든 공식 `devin` 실행에 `DEVIN_MODEL`을 설정합니다. 전역 에이전트 설정 변경이나 프록시 주입은 절대 하지 않습니다.
 
 ## 자주 묻는 질문
 

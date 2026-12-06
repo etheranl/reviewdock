@@ -92,7 +92,7 @@
 任意の `/cr` マルチラウンドスキルをワンライナーで導入（リポジトリの clone 不要）：
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## 設定ファイルと環境変数
@@ -106,11 +106,23 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/
 
 ## 権限とプライバシー
 
-Orca `trusted-worker` プラグインとして最小限の 2 権限のみ要求します：
-- `workspace:read` — フォーカス中のローカルワークスペースを正確に特定するため。
-- `workspace:write` — ステータスバークリック時に右サイドバーを開閉するため。
+ReviewDock は Orca `trusted-worker` プラグインとして、`orca-plugin.json` で以下の 5 権限を宣言します：
+- `workspace:read` — フォーカス中のワークスペース識別子とローカルワークスペース一覧を読み取り、対象プロジェクトを正確に特定するため。
+- `workspace:write` — ステータスバークリック時に右サイドバーを開閉し、指摘箇所へのエディタジャンプ等の UI 操作を行うため。
+- `agent:read` — ワークスペース内のアクティブなエージェント・会話状態を参照し、既存チャットの再利用とレビュー進捗の追跡を行うため。
+- `agent:launch` — Orca ネイティブ機構を通じてコーディネーターセッションやレビュー担当エージェントを起動するため。
+- `terminal:send` — 再利用可能な実行中エージェント端末や会話へレビュー指示および停止シグナルを送信するため。
 
-Devin の **新規ターミナルに自動適用** は公式 `devin` 起動時に `DEVIN_MODEL` を渡すのみで、グローバル設定変更やプロキシ注入は行いません。
+### 完了後にサブレビューセッションを自動終了（既定オン）
+- 有効時、完了したサブレビューワーカーを解放し、一致する ReviewDock の Devin CLI サブレビューセッションを**完全削除**（`devin rm --force`）し、一致する Codex サブレビューセッションを復元可能に**アーカイブ**（`codex archive`、`delete` は一切呼び出しません）します。
+- ReviewDock 自身が起動したサブレビューのみに厳密一致させるため（ワーカー専用指紋：`spec-<slotId>.md`、`taskId`、ワーカーセッション UUID のみで照合し、通常のレポートディレクトリやレポートパスでは一致させません）、**ローカル**で Devin の `sessions.db`（チャット本文）と `~/.codex/sessions` 配下の Codex ロールアウトファイルを読み取り専用で参照します。外部送信は一切行わず、コーディネーター会話や無関係なユーザーセッションは常に保護されます。オフにすると `--keep-open` を付与しすべてのクリーンアップを省略します。
+
+### ローカルの読み取り専用キャッシュと状態ファイル
+- モデル選択およびマルチチャットフォーカス判別のため、ローカルで Orca の `agent-model-catalog.db`、Orca の `profile-state.db`（SQLite `json_extract` により `uiLanguage` 設定とマルチチャットフォーカスに必要な `workspaceSession` のアクティブタブ項目のみ抽出）、Devin Desktop の `acp-messages` メタデータ、および Desktop キャッシュが無い場合のローカル `devin models list` CLI 出力を読み取り専用で参照します。隠れた外部通信・テレメトリ・プロキシ変更は一切ありません。
+
+### `DEVIN_MODEL` 起動フック（`agent.launch.before`）
+- **新規ターミナルに自動適用がオフ（既定、`devinLaunchHook: false`）**：ReviewDock 起点の Devin レビューおよび**そのワークスペースでアクティブな Devin レビュー実行中の Devin 起動**に選択中の `DEVIN_MODEL` を注入します（Orca は `devin acp` 起動後に ACP 経由でプロンプトを送信するため、起動コマンドラインだけでは区別できないため）。`--model` を明示指定した起動や無関係な spec を指す起動はそのまま保持します。
+- **新規ターミナルに自動適用がオン（`devinLaunchHook: true`）**：そのワークスペースで `--model` を明示指定しない公式 `devin` 起動すべてに `DEVIN_MODEL` を設定します。グローバルエージェント設定の変更やプロキシ注入は行いません。
 
 ## FAQ
 

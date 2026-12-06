@@ -210,20 +210,18 @@ export function isItemEligibleForNativeSessionCleanup(
 }
 
 type StrongFingerprints = {
-  all: string[]
   workerExclusive: string[]
   coordSessionUuid: string | null
   coordSpecPaths: string[]
 }
 
-function addPathVariants(target: Set<string>, raw: string | undefined, extraTarget?: Set<string>): void {
+function addPathVariants(target: Set<string>, raw: string | undefined): void {
   if (!raw || typeof raw !== 'string') return
   const trimmed = raw.trim()
   if (trimmed.length < 8) return
   const push = (value: string) => {
     if (value.length < 8) return
     target.add(value)
-    if (extraTarget) extraTarget.add(value)
   }
   push(trimmed)
   const resolved = path.resolve(trimmed)
@@ -242,16 +240,13 @@ function addPathVariants(target: Set<string>, raw: string | undefined, extraTarg
 }
 
 function collectStrongFingerprints(run: Run, item: AgentResult): StrongFingerprints {
-  const all = new Set<string>()
   const workerExclusive = new Set<string>()
   const coordSpecPaths = new Set<string>()
   const coordSessionUuid = extractOrcaSessionUuid(run.coordinator?.handle)
 
-  addPathVariants(all, run.reportDir)
-  addPathVariants(all, item.reportPath)
   if (typeof run.reportDir === 'string' && run.reportDir.trim()) {
     const slotKey = slotKeyOf(item)
-    addPathVariants(all, path.join(run.reportDir.trim(), `spec-${slotKey}.md`), workerExclusive)
+    addPathVariants(workerExclusive, path.join(run.reportDir.trim(), `spec-${slotKey}.md`))
     addPathVariants(coordSpecPaths, path.join(run.reportDir.trim(), 'coordinator-spec.md'))
   }
   addPathVariants(coordSpecPaths, run.coordinator?.specPath)
@@ -259,19 +254,16 @@ function collectStrongFingerprints(run: Run, item: AgentResult): StrongFingerpri
   if (typeof item.taskId === 'string') {
     const cleanTask = item.taskId.trim()
     if (SAFE_TASK_ID_RE.test(cleanTask)) {
-      all.add(cleanTask)
       workerExclusive.add(cleanTask)
     }
   }
 
   const itemSessionUuid = extractOrcaSessionUuid(item.launchRef)
   if (itemSessionUuid && itemSessionUuid !== coordSessionUuid) {
-    all.add(itemSessionUuid)
     workerExclusive.add(itemSessionUuid)
   }
 
   return {
-    all: Array.from(all),
     workerExclusive: Array.from(workerExclusive),
     coordSessionUuid,
     coordSpecPaths: Array.from(coordSpecPaths)
@@ -632,8 +624,8 @@ async function archiveCodexNativeSessions(
     if (!firstLine) continue
     const meta = parseCodexSessionMetaLine(firstLine)
     if (!meta) continue
-    if (meta.timestampMs !== undefined && meta.timestampMs < minMs) continue
-    if (meta.cwd && !sameLocalWorkspacePath(meta.cwd, run.workspacePath)) continue
+    if (meta.timestampMs === undefined || meta.timestampMs < minMs) continue
+    if (!meta.cwd || !sameLocalWorkspacePath(meta.cwd, run.workspacePath)) continue
 
     // Stage 2: Read up to 1 MiB for same-workspace, in-window candidates so prompts appearing after
     // large system instructions / AGENTS.md / skills headers (~250–305 KiB) are reliably inspected.

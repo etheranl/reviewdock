@@ -1136,17 +1136,28 @@ export function detectOrcaUiLocale(cacheHome = defaultCacheHome(), budgetMs = 40
     if (Date.now() >= deadline) break
     const raw = querySqliteJson(
       dbPath,
-      "SELECT payload FROM profile_state_documents WHERE domain = 'settings' LIMIT 1;",
+      "SELECT json_extract(payload, '$.uiLanguage') FROM profile_state_documents WHERE domain = 'settings' LIMIT 1;",
       deadline
     )
-    if (!raw || !raw.trim()) continue
-    try {
-      const parsed = JSON.parse(raw.trim()) as { uiLanguage?: unknown }
-      if (typeof parsed.uiLanguage === 'string' && parsed.uiLanguage.trim()) {
-        return normalizeUiLocale(parsed.uiLanguage)
+    if (!raw) continue
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    let candidate: unknown = trimmed
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      try {
+        candidate = JSON.parse(trimmed)
+      } catch {
+        continue
       }
-    } catch {
+    } else if (
+      trimmed.startsWith('{') ||
+      trimmed.startsWith('[') ||
+      /^(?:null|true|false|-?\d+(?:\.\d+)?)$/i.test(trimmed)
+    ) {
       continue
+    }
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return normalizeUiLocale(candidate.trim())
     }
   }
   return normalizeUiLocale('system')
@@ -1455,13 +1466,20 @@ export function detectActiveChatSessionIdForWorkspace(
   const deadline = Date.now() + budgetMs
   const candidateDbs = collectOrcaProfileStateDbs(resolvedCacheHome)
 
+  const workspaceSessionSql =
+    "SELECT CASE WHEN json_valid(payload) THEN json_object(" +
+    "'activeWorktreeId', json_extract(payload, '$.activeWorktreeId'), " +
+    "'activeTabId', json_extract(payload, '$.activeTabId'), " +
+    "'activeTabIdByWorktree', json_extract(payload, '$.activeTabIdByWorktree'), " +
+    "'activeGroupIdByWorktree', json_extract(payload, '$.activeGroupIdByWorktree'), " +
+    "'tabGroups', json_extract(payload, '$.tabGroups'), " +
+    "'unifiedTabs', json_extract(payload, '$.unifiedTabs')" +
+    ") WHEN substr(payload, 1, 3) = 'z1:' THEN payload ELSE NULL END " +
+    "FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1;"
+
   for (const dbPath of candidateDbs) {
     if (Date.now() >= deadline) break
-    const raw = querySqliteJson(
-      dbPath,
-      "SELECT payload FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1;",
-      deadline
-    )
+    const raw = querySqliteJson(dbPath, workspaceSessionSql, deadline)
     if (!raw || !raw.trim()) continue
     try {
       const decoded = decodeOrcaCatalogRowValue(raw.trim())
