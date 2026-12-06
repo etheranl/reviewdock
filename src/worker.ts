@@ -45,6 +45,7 @@ import { releaseAllProcessLocks } from './lock'
 import type {
   AgentId,
   AgentModelSelection,
+  CatalogSourceKind,
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
@@ -58,6 +59,7 @@ import type {
   ReviewerSelection,
   ReviewerSlotId,
   ReviewScopeMode,
+  StandardAgentId,
   SupportedUiLocale
 } from './protocol'
 import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
@@ -67,6 +69,7 @@ const activeWorkerDisposers = new Set<() => void>()
 // L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates so overlapping
 // panel (3s) and watcher (4s) polls do not duplicate Orca CLI spawns.
 const DEFAULT_LIVE_PROBE_CACHE_TTL_MS = 2200
+const DEFAULT_CATALOG_RECHECK_COOLDOWN_MS = 30_000
 
 function resolveLiveProbeCacheTtlMs(): number {
   const raw = process.env.CR_MODEL_SWITCHER_LIVE_PROBE_TTL_MS?.trim()
@@ -75,6 +78,72 @@ function resolveLiveProbeCacheTtlMs(): number {
     if (Number.isFinite(parsed) && parsed >= 0) return parsed
   }
   return DEFAULT_LIVE_PROBE_CACHE_TTL_MS
+}
+
+function resolveCatalogRecheckCooldownMs(): number {
+  const raw = process.env.CR_MODEL_SWITCHER_CATALOG_RECHECK_COOLDOWN_MS?.trim()
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10)
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  }
+  return DEFAULT_CATALOG_RECHECK_COOLDOWN_MS
+}
+
+export function isCatalogDegraded(catalog: CrCatalog): boolean {
+  if (catalog.devinSource === 'orca-cache' || catalog.devinSource === 'builtin') {
+    return true
+  }
+  for (const source of Object.values(catalog.sources)) {
+    if (source === 'builtin') return true
+  }
+  return false
+}
+
+function devinSourceQualityRank(source: CatalogSourceKind): number {
+  if (source === 'devin-cache') return 3
+  if (source === 'devin-cli') return 2
+  if (source === 'orca-cache') return 1
+  return 0
+}
+
+function standardSourceQualityRank(source: CatalogSourceKind): number {
+  return source === 'orca-cache' ? 1 : 0
+}
+
+export function mergeHigherQualityCatalog(
+  current: CrCatalog,
+  candidate: CrCatalog
+): { catalog: CrCatalog; upgraded: boolean } {
+  let upgraded = false
+  let devinVendors = current.devinVendors
+  let devinSource = current.devinSource
+  if (devinSourceQualityRank(candidate.devinSource) > devinSourceQualityRank(current.devinSource)) {
+    devinVendors = candidate.devinVendors
+    devinSource = candidate.devinSource
+    upgraded = true
+  }
+
+  const agents: CrCatalog['agents'] = { ...current.agents }
+  const sources: CrCatalog['sources'] = { ...current.sources }
+  for (const id of Object.keys(current.sources) as StandardAgentId[]) {
+    if (standardSourceQualityRank(candidate.sources[id]) > standardSourceQualityRank(current.sources[id])) {
+      agents[id] = candidate.agents[id]
+      sources[id] = candidate.sources[id]
+      upgraded = true
+    }
+  }
+
+  if (!upgraded) return { catalog: current, upgraded: false }
+  return {
+    catalog: {
+      devinVendors,
+      agents,
+      sources,
+      devinSource,
+      updatedAt: candidate.updatedAt
+    },
+    upgraded: true
+  }
 }
 
 // L4: Strict runtime input validators for panel config-mutating RPC handlers.
@@ -583,9 +652,29 @@ export default function activate(orca: OrcaWorkerApi): void {
   let saved: ReturnType<typeof readConfigFile> | undefined
   let revision = Date.now() * 1000
   let cachedCatalog: CrCatalog = discoverCatalog()
+  let lastCatalogCheckAt = Date.now()
   let uiLocale: SupportedUiLocale = detectOrcaUiLocale()
   const pluginVersion = readPluginVersion()
   const strings = () => WORKER_I18N[uiLocale] ?? WORKER_I18N.en
+
+  const maybeRecheckDegradedCatalog = (): boolean => {
+    if (process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1') return false
+    if (!isCatalogDegraded(cachedCatalog)) return false
+    const now = Date.now()
+    if (now - lastCatalogCheckAt < resolveCatalogRecheckCooldownMs()) return false
+    try {
+      const candidate = discoverCatalog()
+      const merged = mergeHigherQualityCatalog(cachedCatalog, candidate)
+      if (merged.upgraded) {
+        cachedCatalog = merged.catalog
+        revision++
+        return true
+      }
+      return false
+    } finally {
+      lastCatalogCheckAt = Date.now()
+    }
+  }
 
   // Per-workspace profile state & sync cache for agent.launch.before
   const workspaceCtxById = new Map<string, WorkspaceProfileContext>()
@@ -860,6 +949,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       workspaceGeneration++
       try {
         reload()
+        maybeRecheckDegradedCatalog()
         const wsCtx = await tryResolveProfileWorkspaceContext()
         const snap = snapshot(wsCtx)
         orca.panels.post('cr.stateChanged', snap)
@@ -882,6 +972,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       uiLocale = nextLocale
       revision++
     }
+    maybeRecheckDegradedCatalog()
     const wsCtx = await tryResolveProfileWorkspaceContext()
     const snap = snapshot(wsCtx)
     void syncStatusBar(wsCtx)
@@ -892,6 +983,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const wsCtx = await tryResolveProfileWorkspaceContext()
     reload()
     cachedCatalog = discoverCatalog()
+    lastCatalogCheckAt = Date.now()
     uiLocale = detectOrcaUiLocale()
     revision++
     const snap = snapshot(wsCtx)

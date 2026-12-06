@@ -561,7 +561,7 @@ export type SupportedUiLocale =
   | 'tr'
   | 'de'
 
-export type CatalogSourceKind = 'orca-cache' | 'devin-cache' | 'builtin'
+export type CatalogSourceKind = 'orca-cache' | 'devin-cache' | 'devin-cli' | 'builtin'
 
 export type CrCatalog = {
   devinVendors: DevinVendorGroup[]

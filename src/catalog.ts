@@ -100,29 +100,49 @@ export function cleanEffortLabel(familyName: string, fullLabel: string): string 
 }
 
 let sqliteMissingForPath: string | null = null
+let devinCliMissingForPath: string | null = null
+
+export type DevinCliRunner = (timeoutMs: number) => string | null
+
+export type DiscoverCatalogOptions = {
+  devinCliRunner?: DevinCliRunner
+  allowHostDevinCli?: boolean
+}
 
 function querySqliteJson(dbPath: string, sql: string, deadline: number): string | null {
+  const envPath = process.env.PATH ?? ''
+  if (sqliteMissingForPath === envPath) return null
+  if (Date.now() >= deadline || !fs.existsSync(dbPath)) return null
+  // L6: Cross-platform read-only SQLite URI (normalize Windows backslashes) + graceful fallback if sqlite3 CLI is absent.
+  const normalizedPath = process.platform === 'win32'
+    ? '/' + dbPath.replace(/\\/g, '/').replace(/^\/+/, '')
+    : dbPath
+  const runQuery = (uri: string): string => execFileSync('sqlite3', ['-cmd', '.timeout 1000', uri, sql], {
+    encoding: 'utf8',
+    timeout: Math.max(1, deadline - Date.now()),
+    maxBuffer: 8 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore']
+  })
   try {
-    const envPath = process.env.PATH ?? ''
-    if (sqliteMissingForPath === envPath) return null
-    if (Date.now() >= deadline || !fs.existsSync(dbPath)) return null
-    // L6: Cross-platform read-only SQLite URI (normalize Windows backslashes) + graceful fallback if sqlite3 CLI is absent.
-    const normalizedPath = process.platform === 'win32'
-      ? '/' + dbPath.replace(/\\/g, '/').replace(/^\/+/, '')
-      : dbPath
-    const uri = `file:${normalizedPath}?mode=ro`
-    const out = execFileSync('sqlite3', ['-cmd', '.timeout 1000', uri, sql], {
-      encoding: 'utf8',
-      timeout: Math.max(1, deadline - Date.now()),
-      maxBuffer: 8 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore']
-    })
-    return out
+    return runQuery(`file:${normalizedPath}?mode=ro`)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      sqliteMissingForPath = process.env.PATH ?? ''
+    const code = (err as NodeJS.ErrnoException)?.code
+    if (code === 'ENOENT') {
+      sqliteMissingForPath = envPath
+      return null
     }
-    return null
+    if (code === 'ETIMEDOUT' || Date.now() >= deadline) return null
+    // Closed WAL-mode databases without a -shm sidecar fail under ?mode=ro with
+    // SQLITE_CANTOPEN (14) because creating -shm requires write access. Retry once
+    // with &immutable=1 for a read-only snapshot without creating -shm/-wal files.
+    try {
+      return runQuery(`file:${normalizedPath}?mode=ro&immutable=1`)
+    } catch (fallbackErr) {
+      if ((fallbackErr as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        sqliteMissingForPath = envPath
+      }
+      return null
+    }
   }
 }
 
@@ -893,6 +913,107 @@ export function parseDevinConfigOptions(rawOptions: unknown): DevinVendorGroup[]
   return vendors
 }
 
+export function parseDevinCliModelsList(stdout: string): DevinVendorGroup[] {
+  if (typeof stdout !== 'string' || !stdout.trim()) return []
+  const cleaned = stdout.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+  const lines = cleaned.split(/\r?\n/)
+
+  type CliGroup = {
+    name: string
+    options: Array<{ value: string; name: string }>
+    seenIds: Set<string>
+  }
+  const groups: CliGroup[] = []
+  const groupByName = new Map<string, CliGroup>()
+  let currentGroup: CliGroup | null = null
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\s+$/, '')
+    if (!line.trim()) continue
+    if (/^Available models\b/i.test(line)) {
+      currentGroup = null
+      continue
+    }
+
+    if (!/^\s/.test(line)) {
+      const headerMatch = line.match(/^(.+?)\s+\(([A-Za-z0-9][A-Za-z0-9._:/-]*)\)\s*$/)
+      if (!headerMatch) {
+        currentGroup = null
+        continue
+      }
+      const familyName = headerMatch[1].trim()
+      const familySlug = headerMatch[2].trim()
+      if (!familyName || /fusion/i.test(familyName) || /fusion/i.test(familySlug)) {
+        currentGroup = null
+        continue
+      }
+      let entry = groupByName.get(familyName)
+      if (!entry) {
+        entry = { name: familyName, options: [], seenIds: new Set() }
+        groupByName.set(familyName, entry)
+        groups.push(entry)
+      }
+      currentGroup = entry
+      continue
+    }
+
+    if (!currentGroup) continue
+    if (/^\s+aliases:/i.test(line)) continue
+
+    const itemMatch = line.match(/^\s{2,}(\S+)\s{2,}(.+)$/)
+    if (!itemMatch) continue
+    const id = itemMatch[1].trim()
+    const rawDisplay = itemMatch[2].replace(/\s+\[[^\]]*\]\s*$/, '').trim()
+    const fullLabel = rawDisplay || id
+    if (!id || /fusion/i.test(id) || /fusion/i.test(fullLabel)) continue
+    if (currentGroup.seenIds.has(id)) continue
+    currentGroup.seenIds.add(id)
+    currentGroup.options.push({ value: id, name: fullLabel })
+  }
+
+  return parseDevinConfigOptions(groups)
+}
+
+function loadDevinCatalogFromCli(
+  timeoutMs: number,
+  options?: DiscoverCatalogOptions,
+  isCustomCacheHome = false
+): { vendors: DevinVendorGroup[]; source: 'devin-cli' } | null {
+  if (timeoutMs <= 0) return null
+  if (process.env.CR_MODEL_SWITCHER_SKIP_DEVIN_CLI === '1') return null
+
+  let stdout: string | null = null
+  if (options?.devinCliRunner) {
+    try {
+      stdout = options.devinCliRunner(timeoutMs)
+    } catch {
+      return null
+    }
+  } else {
+    if (isCustomCacheHome && options?.allowHostDevinCli !== true) return null
+    const envPath = process.env.PATH ?? ''
+    if (devinCliMissingForPath === envPath) return null
+    try {
+      stdout = execFileSync('devin', ['models', 'list'], {
+        encoding: 'utf8',
+        timeout: Math.max(1, timeoutMs),
+        maxBuffer: 4 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore']
+      })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        devinCliMissingForPath = envPath
+      }
+      return null
+    }
+  }
+
+  if (typeof stdout !== 'string' || !stdout.trim()) return null
+  const vendors = parseDevinCliModelsList(stdout)
+  if (vendors.length === 0) return null
+  return { vendors, source: 'devin-cli' }
+}
+
 function loadDevinCatalogFromDesktopCache(deadline: number, cacheHome: string): { vendors: DevinVendorGroup[]; source: CatalogSourceKind } | null {
   const dir = path.join(cacheHome, 'Devin', 'User', 'acp-messages')
   try {
@@ -980,6 +1101,8 @@ export function normalizeUiLocale(raw: unknown, systemLocale?: string): Supporte
 }
 
 function defaultCacheHome(): string {
+  const override = process.env.CR_MODEL_SWITCHER_CACHE_HOME?.trim()
+  if (override) return override
   if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support')
   if (process.platform === 'win32') return process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
   return process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
@@ -1024,8 +1147,18 @@ export function detectOrcaUiLocale(cacheHome = defaultCacheHome(), budgetMs = 40
   return normalizeUiLocale('system')
 }
 
-export function discoverCatalog(skipLiveDiscovery = false, cacheHome = defaultCacheHome(), budgetMs = 1200): CrCatalog {
+export function discoverCatalog(
+  skipLiveDiscovery = false,
+  cacheHome?: string,
+  budgetMs = 1200,
+  options?: DiscoverCatalogOptions
+): CrCatalog {
   const fallbackAgents = createFallbackAgents()
+  const effectiveDefaultCacheHome = defaultCacheHome()
+  const resolvedCacheHome = cacheHome ?? effectiveDefaultCacheHome
+  const isCustomCacheHome =
+    cacheHome !== undefined &&
+    path.resolve(cacheHome) !== path.resolve(effectiveDefaultCacheHome)
   const deadline = Date.now() + budgetMs
   const sources = Object.fromEntries(Object.keys(fallbackAgents).map(id => [id, 'builtin'])) as CrCatalog['sources']
   if (skipLiveDiscovery || process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1') {
@@ -1038,7 +1171,7 @@ export function discoverCatalog(skipLiveDiscovery = false, cacheHome = defaultCa
     }
   }
 
-  const liveOrca = loadOrcaAgentCatalog(deadline, cacheHome)
+  const liveOrca = loadOrcaAgentCatalog(deadline, resolvedCacheHome)
   for (const id of Object.keys(liveOrca.agents) as StandardAgentId[]) sources[id] = 'orca-cache'
   const agents: Record<StandardAgentId, CatalogModel[]> = {
     codex: liveOrca.agents.codex ?? fallbackAgents.codex,
@@ -1050,12 +1183,14 @@ export function discoverCatalog(skipLiveDiscovery = false, cacheHome = defaultCa
     opencode: liveOrca.agents.opencode ?? fallbackAgents.opencode
   }
 
-  const devinDesktop = loadDevinCatalogFromDesktopCache(deadline, cacheHome)
+  const devinDesktop = loadDevinCatalogFromDesktopCache(deadline, resolvedCacheHome)
+  const cliTimeoutMs = budgetMs <= 0 ? 0 : Math.min(3000, Math.max(2500, Math.max(0, deadline - Date.now())))
   const devinResolved = devinDesktop
     ? devinDesktop
-    : liveOrca.devinVendors && liveOrca.devinVendors.length > 0
-      ? { vendors: liveOrca.devinVendors, source: 'orca-cache' as const }
-      : null
+    : loadDevinCatalogFromCli(cliTimeoutMs, options, isCustomCacheHome)
+      ?? (liveOrca.devinVendors && liveOrca.devinVendors.length > 0
+        ? { vendors: liveOrca.devinVendors, source: 'orca-cache' as const }
+        : null)
   return {
     devinVendors: devinResolved?.vendors ?? createFallbackDevinVendors(),
     agents,

@@ -1,12 +1,15 @@
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import type { CrReviewLaunchResult } from './protocol'
+import { discoverCatalog, parseDevinCliModelsList, parseDevinConfigOptions } from './catalog'
+import type { CrCatalog, CrReviewLaunchResult, StandardAgentId } from './protocol'
 import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut, reconcileRunStatus } from './review-runner'
 import * as main from './worker'
+import { isCatalogDegraded, mergeHigherQualityCatalog } from './worker'
 
 const manifestPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
 const manifestVersion = String((JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { version?: string }).version || '').trim()
@@ -1268,3 +1271,647 @@ test('normalizes structured-agent-session handles and resolves identity workspac
   }
 })
 
+
+const ENV_KEYS = [
+  'CR_MODEL_SWITCHER_CONFIG_PATH',
+  'CR_MODEL_SWITCHER_CACHE_HOME',
+  'CR_MODEL_SWITCHER_SKIP_DISCOVERY',
+  'CR_MODEL_SWITCHER_SKIP_DEVIN_CLI',
+  'CR_MODEL_SWITCHER_CATALOG_RECHECK_COOLDOWN_MS',
+  'REVIEWDOCK_UI_LOCALE',
+  'PATH'
+] as const
+
+async function withIsolatedEnv<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-devin-cat-fix-'))
+  const saved: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {}
+  for (const key of ENV_KEYS) saved[key] = process.env[key]
+  try {
+    return await fn(dir)
+  } finally {
+    try { main.deactivate() } catch { /* ignore */ }
+    for (const key of ENV_KEYS) {
+      if (saved[key] === undefined) delete process.env[key]
+      else process.env[key] = saved[key]
+    }
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function sqlQuote(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`
+}
+
+const SAMPLE_OPUS_55_GROUP = {
+  group: 'claude-opus-5-5',
+  name: 'Claude Opus 5.5',
+  options: [
+    { value: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 Medium' },
+    { value: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 Low' },
+    { value: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 High' },
+    { value: 'claude-opus-5-5-xhigh', name: 'Claude Opus 5.5 XHigh' },
+    { value: 'claude-opus-5-5-max', name: 'Claude Opus 5.5 Max' },
+    { value: 'claude-opus-5-5-low-fast', name: 'Claude Opus 5.5 Low Fast' },
+    { value: 'claude-opus-5-5-medium-fast', name: 'Claude Opus 5.5 Medium Fast' },
+    { value: 'claude-opus-5-5-high-fast', name: 'Claude Opus 5.5 High Fast' },
+    { value: 'claude-opus-5-5-xhigh-fast', name: 'Claude Opus 5.5 XHigh Fast' },
+    { value: 'claude-opus-5-5-max-fast', name: 'Claude Opus 5.5 Max Fast' }
+  ]
+}
+
+const SAMPLE_DEVIN_INFO_JSON = JSON.stringify({
+  configOptions: [
+    {
+      id: 'model',
+      category: 'model',
+      options: [
+        {
+          group: 'adaptive',
+          name: 'Adaptive',
+          options: [{ value: 'adaptive', name: 'Adaptive' }]
+        },
+        {
+          group: 'swe-2-1',
+          name: 'SWE-2.1',
+          options: [
+            { value: 'swe-2-1-medium', name: 'SWE-2.1 Medium' },
+            { value: 'swe-2-1', name: 'SWE-2.1' },
+            { value: 'swe-2-1-low', name: 'SWE-2.1 Low' },
+            { value: 'swe-2-1-high', name: 'SWE-2.1 High' },
+            { value: 'swe-2-1-xhigh', name: 'SWE-2.1 XHigh' },
+            { value: 'swe-2-1-max', name: 'SWE-2.1 Max' },
+            { value: 'swe-2-1-low-lightning', name: 'SWE-2.1 Ultrafast Low' },
+            { value: 'swe-2-1-medium-lightning', name: 'SWE-2.1 Ultrafast Medium' },
+            { value: 'swe-2-1-lightning', name: 'SWE-2.1 Ultrafast' },
+            { value: 'swe-2-1-high-lightning', name: 'SWE-2.1 Ultrafast High' },
+            { value: 'swe-2-1-xhigh-lightning', name: 'SWE-2.1 Ultrafast XHigh' },
+            { value: 'swe-2-1-max-lightning', name: 'SWE-2.1 Ultrafast Max' }
+          ]
+        },
+        SAMPLE_OPUS_55_GROUP,
+        {
+          group: 'gpt-6-2-astra',
+          name: 'GPT-6.2 Astra',
+          options: [
+            { value: 'gpt-6-2-astra-medium', name: 'GPT-6.2 Astra Medium Thinking' },
+            { value: 'gpt-6-2-astra-low', name: 'GPT-6.2 Astra Low Thinking' },
+            { value: 'gpt-6-2-astra-high', name: 'GPT-6.2 Astra High Thinking' },
+            { value: 'gpt-6-2-astra-xhigh', name: 'GPT-6.2 Astra XHigh Thinking' },
+            { value: 'gpt-6-2-astra-max', name: 'GPT-6.2 Astra Max Thinking' },
+            { value: 'gpt-6-2-astra-low-priority', name: 'GPT-6.2 Astra Low Thinking Fast' },
+            { value: 'gpt-6-2-astra-medium-priority', name: 'GPT-6.2 Astra Medium Thinking Fast' },
+            { value: 'gpt-6-2-astra-high-priority', name: 'GPT-6.2 Astra High Thinking Fast' },
+            { value: 'gpt-6-2-astra-xhigh-priority', name: 'GPT-6.2 Astra XHigh Thinking Fast' },
+            { value: 'gpt-6-2-astra-max-priority', name: 'GPT-6.2 Astra Max Thinking Fast' }
+          ]
+        },
+        {
+          group: 'fusion',
+          name: 'Fusion',
+          options: [
+            {
+              value: 'fusion-claude-opus-5-5-medium-sidekick-swe-2-medium',
+              name: 'Fusion (Claude Opus 5.5 Medium + SWE-2 Medium)'
+            }
+          ]
+        }
+      ]
+    }
+  ]
+})
+
+const REALISTIC_DEVIN_CLI_STDOUT = [
+  'Available models (5 families)',
+  '',
+  'Adaptive (adaptive)',
+  '  adaptive                                                                   Adaptive  [$0.5 / 1M Input · $0.1 / 1M Cached input · $2 / 1M Output]',
+  '',
+  'SWE-2.1 (swe-2.1)',
+  '  aliases: swe',
+  '  swe-2-1-medium                                                             SWE-2.1 Medium  [262K context, Free]',
+  '  swe-2-1                                                                    SWE-2.1  [262K context, Free]',
+  '  swe-2-1-low                                                                SWE-2.1 Low  [262K context, Free]',
+  '  swe-2-1-high                                                               SWE-2.1 High  [262K context, Free]',
+  '  swe-2-1-xhigh                                                              SWE-2.1 XHigh  [262K context, Free]',
+  '  swe-2-1-max                                                                SWE-2.1 Max  [262K context, Free]',
+  '  swe-2-1-low-lightning                                                      SWE-2.1 Ultrafast Low  [262K context, $5 / 1M Input · $25 / 1M Output]',
+  '  swe-2-1-medium-lightning                                                   SWE-2.1 Ultrafast Medium  [262K context, $5 / 1M Input · $25 / 1M Output]',
+  '  swe-2-1-lightning                                                          SWE-2.1 Ultrafast  [262K context, $5 / 1M Input · $25 / 1M Output]',
+  '  swe-2-1-high-lightning                                                     SWE-2.1 Ultrafast High  [262K context, $5 / 1M Input · $25 / 1M Output]',
+  '  swe-2-1-xhigh-lightning                                                    SWE-2.1 Ultrafast XHigh  [262K context, $5 / 1M Input · $25 / 1M Output]',
+  '  swe-2-1-max-lightning                                                      SWE-2.1 Ultrafast Max  [262K context, $5 / 1M Input · $25 / 1M Output]',
+  '',
+  'Claude Opus 5.5 (claude-opus-5.5)',
+  '  aliases: opus, claude-opus',
+  '  claude-opus-5-5-medium                                                     Claude Opus 5.5 Medium  [1M context, $4 / 1M Input · $20 / 1M Output]',
+  '  claude-opus-5-5-low                                                        Claude Opus 5.5 Low  [1M context, $4 / 1M Input · $20 / 1M Output]',
+  '  claude-opus-5-5-high                                                       Claude Opus 5.5 High  [1M context, $4 / 1M Input · $20 / 1M Output]',
+  '  claude-opus-5-5-xhigh                                                      Claude Opus 5.5 XHigh  [1M context, $4 / 1M Input · $20 / 1M Output]',
+  '  claude-opus-5-5-max                                                        Claude Opus 5.5 Max  [1M context, $4 / 1M Input · $20 / 1M Output]',
+  '  claude-opus-5-5-low-fast                                                   Claude Opus 5.5 Low Fast  [1M context, $8 / 1M Input · $40 / 1M Output]',
+  '  claude-opus-5-5-medium-fast                                                Claude Opus 5.5 Medium Fast  [1M context, $8 / 1M Input · $40 / 1M Output]',
+  '  claude-opus-5-5-high-fast                                                  Claude Opus 5.5 High Fast  [1M context, $8 / 1M Input · $40 / 1M Output]',
+  '  claude-opus-5-5-xhigh-fast                                                 Claude Opus 5.5 XHigh Fast  [1M context, $8 / 1M Input · $40 / 1M Output]',
+  '  claude-opus-5-5-max-fast                                                   Claude Opus 5.5 Max Fast  [1M context, $8 / 1M Input · $40 / 1M Output]',
+  '  claude-opus-5-5-fusion-preview                                             Claude Opus 5.5 Fusion Preview  [1M context]',
+  '',
+  'GPT-6.2 Astra (gpt-6.2-astra)',
+  '  gpt-6-2-astra-medium                                                       GPT-6.2 Astra Medium Thinking  [1.05M context, $8 / 1M Input · $40 / 1M Output]',
+  '  gpt-6-2-astra-low                                                          GPT-6.2 Astra Low Thinking  [1.05M context, $8 / 1M Input · $40 / 1M Output]',
+  '  gpt-6-2-astra-high                                                         GPT-6.2 Astra High Thinking  [1.05M context, $8 / 1M Input · $40 / 1M Output]',
+  '  gpt-6-2-astra-xhigh                                                        GPT-6.2 Astra XHigh Thinking  [1.05M context, $8 / 1M Input · $40 / 1M Output]',
+  '  gpt-6-2-astra-max                                                          GPT-6.2 Astra Max Thinking  [1.05M context, $8 / 1M Input · $40 / 1M Output]',
+  '  gpt-6-2-astra-low-priority                                                 GPT-6.2 Astra Low Thinking Fast  [1.05M context, $16 / 1M Input · $80 / 1M Output]',
+  '  gpt-6-2-astra-medium-priority                                              GPT-6.2 Astra Medium Thinking Fast  [1.05M context, $16 / 1M Input · $80 / 1M Output]',
+  '  gpt-6-2-astra-high-priority                                                GPT-6.2 Astra High Thinking Fast  [1.05M context, $16 / 1M Input · $80 / 1M Output]',
+  '  gpt-6-2-astra-xhigh-priority                                               GPT-6.2 Astra XHigh Thinking Fast  [1.05M context, $16 / 1M Input · $80 / 1M Output]',
+  '  gpt-6-2-astra-max-priority                                                 GPT-6.2 Astra Max Thinking Fast  [1.05M context, $16 / 1M Input · $80 / 1M Output]',
+  '',
+  'Fusion (fusion)',
+  '  fusion-claude-opus-5-5-medium-sidekick-swe-2-medium                        Fusion (Claude Opus 5.5 Medium + SWE-2 Medium)  [1M context, Sidekick: Free]',
+  '',
+  'Pass a family slug, alias, or model UID to `--model` (e.g. `--model opus`)',
+  'or switch models in a session with `/model <name>`.'
+].join('\n')
+
+function createClosedWalDevinDb(cacheHome: string, filename = 'closed-wal.db', infoJson = SAMPLE_DEVIN_INFO_JSON): string {
+  const dir = path.join(cacheHome, 'Devin', 'User', 'acp-messages')
+  fs.mkdirSync(dir, { recursive: true })
+  const dbPath = path.join(dir, filename)
+  execFileSync(
+    'sqlite3',
+    [
+      dbPath,
+      [
+        'PRAGMA journal_mode=WAL;',
+        'CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);',
+        `INSERT INTO meta(key, value) VALUES('info', ${sqlQuote(infoJson)});`,
+        'PRAGMA wal_checkpoint(TRUNCATE);'
+      ].join('\n')
+    ],
+    { encoding: 'utf8' }
+  )
+  // Cleanly closed WAL DB should have no -shm/-wal sidecars; remove if sqlite3 left an empty one.
+  for (const suffix of ['-shm', '-wal']) {
+    const sidecar = `${dbPath}${suffix}`
+    if (fs.existsSync(sidecar)) fs.rmSync(sidecar, { force: true })
+  }
+  return dbPath
+}
+
+function createPartialOrcaCatalogDb(
+  cacheHome: string,
+  options?: { includeAllStandard?: boolean; includePartialDevin?: boolean }
+): string {
+  const orcaDir = path.join(cacheHome, 'orca')
+  fs.mkdirSync(orcaDir, { recursive: true })
+  const dbPath = path.join(orcaDir, 'agent-model-catalog.db')
+  const rows: string[] = []
+  if (options?.includeAllStandard) {
+    const stdAgents: StandardAgentId[] = ['codex', 'claude', 'antigravity', 'pi', 'mimo-code', 'cursor', 'opencode']
+    for (const agent of stdAgents) {
+      rows.push(
+        JSON.stringify({
+          agent,
+          discovered: {
+            models: [{ id: `${agent}-live-model`, label: `${agent} Live`, efforts: [{ value: 'high' }] }]
+          }
+        })
+      )
+    }
+  }
+  if (options?.includePartialDevin !== false) {
+    rows.push(
+      JSON.stringify({
+        agent: 'devin',
+        discovered: {
+          models: [
+            { id: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5', efforts: [] }
+          ]
+        }
+      })
+    )
+  }
+  const inserts = rows
+    .map((val, idx) => `INSERT INTO rows(seq, value) VALUES(${idx + 1}, ${sqlQuote(val)});`)
+    .join('\n')
+  execFileSync(
+    'sqlite3',
+    [dbPath, `CREATE TABLE rows(seq INTEGER, value TEXT);\n${inserts}`],
+    { encoding: 'utf8' }
+  )
+  return dbPath
+}
+
+function assertOpus55Complete(catalog: CrCatalog): void {
+  const claudeVendor = catalog.devinVendors.find((v) => v.vendor === 'Claude')
+  assert.ok(claudeVendor, 'Claude vendor must be present')
+  const opus = claudeVendor!.models.find((m) => m.family === 'Claude Opus 5.5')
+  assert.ok(opus, 'Claude Opus 5.5 family must be present')
+  assert.deepEqual(
+    opus!.efforts.map((e) => e.label),
+    ['Low', 'Medium', 'High', 'XHigh', 'Max'],
+    'Claude Opus 5.5 must expose all 5 thinking effort levels in standard order'
+  )
+  assert.deepEqual(
+    opus!.efforts.map((e) => e.id),
+    [
+      'claude-opus-5-5-low',
+      'claude-opus-5-5-medium',
+      'claude-opus-5-5-high',
+      'claude-opus-5-5-xhigh',
+      'claude-opus-5-5-max'
+    ]
+  )
+  for (const effort of opus!.efforts) {
+    assert.equal(effort.fastId, `${effort.id}-fast`, `${effort.id} must pair its -fast variant`)
+    assert.equal(effort.speeds?.length, 1)
+    assert.equal(effort.speeds?.[0]?.value, 'fast')
+    assert.equal(effort.speeds?.[0]?.label, 'Fast')
+    assert.equal(effort.speeds?.[0]?.modelId, `${effort.id}-fast`)
+  }
+}
+
+// ── Test 1: Closed WAL database reproduction & immutable=1 read-only fallback ──
+test('Devin catalog fix (1): reads closed WAL acp-messages DB without -shm/-wal and creates zero sidecar files', async () => withIsolatedEnv(async (dir) => {
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const cacheHome = path.join(dir, 'cache')
+  const dbPath = createClosedWalDevinDb(cacheHome)
+  const acpDir = path.dirname(dbPath)
+
+  // Confirm SQLite header indicates WAL mode (bytes 18..19 === 0x02, 0x02) and no -shm/-wal exist
+  const header = fs.readFileSync(dbPath).subarray(0, 24)
+  assert.equal(header[18], 2, 'WAL write version byte must be 2')
+  assert.equal(header[19], 2, 'WAL read version byte must be 2')
+  assert.equal(fs.existsSync(`${dbPath}-shm`), false, 'closed WAL DB must have no -shm file before read')
+  assert.equal(fs.existsSync(`${dbPath}-wal`), false, 'closed WAL DB must have no -wal file before read')
+
+  // Reproduce root cause: plain ?mode=ro fails on a closed WAL DB without -shm (SQLITE_CANTOPEN 14)
+  const normalized = process.platform === 'win32'
+    ? '/' + dbPath.replace(/\\/g, '/').replace(/^\/+/, '')
+    : dbPath
+  let plainRoFailed = false
+  try {
+    execFileSync('sqlite3', ['-cmd', '.timeout 1000', `file:${normalized}?mode=ro`, "SELECT value FROM meta WHERE key = 'info';"], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch {
+    plainRoFailed = true
+  }
+  assert.equal(plainRoFailed, true, 'plain ?mode=ro should fail on closed WAL DB without -shm')
+
+  // Also place a standard Orca DB alongside to confirm normal DB reads stay healthy
+  createPartialOrcaCatalogDb(cacheHome, { includeAllStandard: true, includePartialDevin: true })
+
+  let cliCalled = false
+  const catalog = discoverCatalog(false, cacheHome, 2500, {
+    devinCliRunner: () => {
+      cliCalled = true
+      return REALISTIC_DEVIN_CLI_STDOUT
+    }
+  })
+
+  assert.equal(catalog.devinSource, 'devin-cache', 'closed WAL DB must resolve via devin-cache immutable fallback')
+  assert.equal(cliCalled, false, 'devinCliRunner must not be invoked when devin-cache succeeds')
+  assert.equal(catalog.sources.codex, 'orca-cache', 'normal Orca SQLite DB reads must stay unaffected')
+  assertOpus55Complete(catalog)
+
+  // Verify zero -shm/-wal files were created inside acp-messages
+  const entriesAfter = fs.readdirSync(acpDir)
+  assert.deepEqual(
+    entriesAfter.filter((name) => name.endsWith('-shm') || name.endsWith('-wal')),
+    [],
+    'reading closed WAL DB via immutable=1 must not create any -shm or -wal files'
+  )
+}))
+
+// ── Test 2: Active uncheckpointed WAL database keeps ?mode=ro primary path ──
+test('Devin catalog fix (2): reads uncheckpointed active WAL DB via ?mode=ro before immutable=1', async () => withIsolatedEnv(async (dir) => {
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const cacheHome = path.join(dir, 'cache-active-wal')
+  const acpDir = path.join(cacheHome, 'Devin', 'User', 'acp-messages')
+  fs.mkdirSync(acpDir, { recursive: true })
+  const dbPath = path.join(acpDir, 'active-wal.db')
+
+  // Spawn an interactive sqlite3 writer that enables WAL with autocheckpoint disabled
+  // and keeps the connection open so `meta` exists ONLY in the -wal file.
+  const writer = spawn('sqlite3', [dbPath], { stdio: ['pipe', 'pipe', 'pipe'] })
+  try {
+    let stdoutBuf = ''
+    const ready = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for active WAL sqlite3 setup')), 5000)
+      writer.stdout.on('data', (chunk: Buffer) => {
+        stdoutBuf += chunk.toString('utf8')
+        if (stdoutBuf.includes('WAL_READY')) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      writer.on('error', (err) => {
+        clearTimeout(timer)
+        reject(err)
+      })
+      writer.on('exit', (code) => {
+        if (!stdoutBuf.includes('WAL_READY')) {
+          clearTimeout(timer)
+          reject(new Error(`sqlite3 writer exited early with code ${code}`))
+        }
+      })
+    })
+
+    writer.stdin.write(
+      [
+        'PRAGMA journal_mode=WAL;',
+        'PRAGMA wal_autocheckpoint=0;',
+        'CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);',
+        `INSERT INTO meta(key, value) VALUES('info', ${sqlQuote(SAMPLE_DEVIN_INFO_JSON)});`,
+        "SELECT 'WAL_READY';",
+        ''
+      ].join('\n')
+    )
+    await ready
+
+    assert.equal(fs.existsSync(`${dbPath}-wal`), true, 'active WAL DB must have a -wal file')
+    assert.ok(fs.statSync(`${dbPath}-wal`).size > 0, 'uncheckpointed data must live in -wal')
+    assert.equal(fs.existsSync(`${dbPath}-shm`), true, 'active WAL DB must have a -shm file')
+
+    // Prove immutable=1 alone CANNOT see the uncheckpointed meta table
+    const normalized = process.platform === 'win32'
+      ? '/' + dbPath.replace(/\\/g, '/').replace(/^\/+/, '')
+      : dbPath
+    let immutableFailed = false
+    try {
+      const immOut = execFileSync(
+        'sqlite3',
+        ['-cmd', '.timeout 1000', `file:${normalized}?mode=ro&immutable=1`, "SELECT value FROM meta WHERE key = 'info';"],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+      )
+      if (!immOut.trim()) immutableFailed = true
+    } catch {
+      immutableFailed = true
+    }
+    assert.equal(immutableFailed, true, 'immutable=1 must fail to read uncheckpointed WAL table, proving ?mode=ro ran first')
+
+    const catalog = discoverCatalog(false, cacheHome, 2500)
+    assert.equal(catalog.devinSource, 'devin-cache', 'active uncheckpointed WAL DB must succeed via ?mode=ro')
+    assertOpus55Complete(catalog)
+  } finally {
+    try {
+      writer.stdin.write('.quit\n')
+      writer.stdin.end()
+    } catch { /* ignore */ }
+    await new Promise<void>((resolve) => {
+      const killTimer = setTimeout(() => {
+        try { writer.kill('SIGKILL') } catch { /* ignore */ }
+        resolve()
+      }, 1500)
+      writer.once('close', () => {
+        clearTimeout(killTimer)
+        resolve()
+      })
+    })
+  }
+}))
+
+// ── Test 3: parseDevinCliModelsList parity + devin-cli priority, fallback & test isolation ──
+test('Devin catalog fix (3): parseDevinCliModelsList matches parseDevinConfigOptions and enforces 4-tier Devin fallback with strict test isolation', async () => withIsolatedEnv(async (dir) => {
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DEVIN_CLI
+
+  // 3a. Pure parser parity against parseDevinConfigOptions (including ANSI codes, aliases, pricing brackets, Fusion filtering, footer text)
+  const expectedFromDesktop = parseDevinConfigOptions(
+    (JSON.parse(SAMPLE_DEVIN_INFO_JSON) as { configOptions: Array<{ options: unknown }> }).configOptions[0].options
+  )
+  const ansiWrapped = `\x1b[1m${REALISTIC_DEVIN_CLI_STDOUT}\x1b[0m`
+  const parsedFromCli = parseDevinCliModelsList(ansiWrapped)
+  assert.deepEqual(
+    parsedFromCli,
+    expectedFromDesktop,
+    'parseDevinCliModelsList must produce identical vendor/family/effort/speed structure to parseDevinConfigOptions'
+  )
+  // Double-check vendor ordering & Fusion filtering
+  assert.deepEqual(
+    parsedFromCli.map((v) => v.vendor),
+    ['Claude', 'OpenAI', 'Cognition'],
+    'vendors must follow VENDOR_ORDER'
+  )
+  const allCliIds = parsedFromCli.flatMap((v) => v.models.flatMap((m) => m.efforts.flatMap((e) => [e.id, e.fastId ?? ''])))
+  assert.equal(allCliIds.some((id) => /fusion/i.test(id)), false, 'both Fusion family and in-family Fusion entries must be filtered out')
+
+  // Verify speed pairing for -fast, -priority, and -lightning
+  const gptAstra = parsedFromCli.find((v) => v.vendor === 'OpenAI')?.models.find((m) => m.family === 'GPT-6.2 Astra')
+  assert.ok(gptAstra)
+  assert.deepEqual(gptAstra!.efforts.map((e) => e.label), ['Low', 'Medium', 'High', 'XHigh', 'Max'])
+  assert.equal(gptAstra!.efforts[0]?.fastId, 'gpt-6-2-astra-low-priority')
+  assert.equal(gptAstra!.efforts[0]?.speeds?.[0]?.value, 'fast')
+
+  const swe21 = parsedFromCli.find((v) => v.vendor === 'Cognition')?.models.find((m) => m.family === 'SWE-2.1')
+  assert.ok(swe21)
+  assert.deepEqual(swe21!.efforts.map((e) => e.label), ['Default', 'Low', 'Medium', 'High', 'XHigh', 'Max'])
+  assert.equal(swe21!.efforts[0]?.id, 'swe-2-1')
+  assert.equal(swe21!.efforts[0]?.fastId, 'swe-2-1-lightning')
+  assert.equal(swe21!.efforts[0]?.speeds?.[0]?.value, 'ultrafast')
+
+  // Empty / garbage / fusion-only outputs return []
+  assert.deepEqual(parseDevinCliModelsList(''), [])
+  assert.deepEqual(parseDevinCliModelsList('Available models (1 families)\n\nFusion (fusion)\n  fusion-x  Fusion X  [1M]\n'), [])
+
+  // 3b. Without Desktop cache, discoverCatalog prefers devin-cli over partial orca-cache
+  const cacheHome = path.join(dir, 'cache-priority')
+  createPartialOrcaCatalogDb(cacheHome, { includeAllStandard: true, includePartialDevin: true })
+
+  let runnerCalls = 0
+  let seenTimeout = 0
+  const cliCat = discoverCatalog(false, cacheHome, 1200, {
+    devinCliRunner: (timeoutMs) => {
+      runnerCalls++
+      seenTimeout = timeoutMs
+      return REALISTIC_DEVIN_CLI_STDOUT
+    }
+  })
+  assert.equal(cliCat.devinSource, 'devin-cli', 'devin-cli must outrank partial orca-cache when desktop cache is absent')
+  assert.equal(runnerCalls, 1)
+  assert.ok(seenTimeout >= 1500 && seenTimeout <= 3000, `CLI timeout budget must be bounded in [1500, 3000], got ${seenTimeout}`)
+  assertOpus55Complete(cliCat)
+
+  // 3c. Strict test isolation: custom cacheHome without devinCliRunner must NOT call host devin binary
+  const isolatedOrcaCat = discoverCatalog(false, cacheHome, 1200)
+  assert.equal(isolatedOrcaCat.devinSource, 'orca-cache', 'custom cacheHome must not invoke host devin CLI implicitly')
+
+  // 3d. CR_MODEL_SWITCHER_SKIP_DEVIN_CLI=1 disables devin-cli even when runner is passed
+  process.env.CR_MODEL_SWITCHER_SKIP_DEVIN_CLI = '1'
+  let skippedRunnerCalled = false
+  const skippedCat = discoverCatalog(false, cacheHome, 1200, {
+    devinCliRunner: () => {
+      skippedRunnerCalled = true
+      return REALISTIC_DEVIN_CLI_STDOUT
+    }
+  })
+  assert.equal(skippedRunnerCalled, false)
+  assert.equal(skippedCat.devinSource, 'orca-cache')
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DEVIN_CLI
+
+  // 3e. budgetMs <= 0 skips devin-cli runner
+  let zeroBudgetRunnerCalled = false
+  const zeroBudgetCat = discoverCatalog(false, cacheHome, 0, {
+    devinCliRunner: () => {
+      zeroBudgetRunnerCalled = true
+      return REALISTIC_DEVIN_CLI_STDOUT
+    }
+  })
+  assert.equal(zeroBudgetRunnerCalled, false)
+  assert.equal(zeroBudgetCat.devinSource, 'builtin')
+
+  // 3f. devin-cli failure / empty output smoothly degrades to orca-cache -> builtin
+  const failingRunnerCat = discoverCatalog(false, cacheHome, 1200, {
+    devinCliRunner: () => { throw new Error('simulated cli failure') }
+  })
+  assert.equal(failingRunnerCat.devinSource, 'orca-cache', 'throwing CLI runner must degrade cleanly to orca-cache')
+
+  const emptyCache = path.join(dir, 'empty-cache')
+  fs.mkdirSync(emptyCache, { recursive: true })
+  const builtinFallbackCat = discoverCatalog(false, emptyCache, 1200, {
+    devinCliRunner: () => ''
+  })
+  assert.equal(builtinFallbackCat.devinSource, 'builtin', 'empty CLI output without orca-cache must degrade cleanly to builtin')
+
+  // 3g. ENOENT PATH caching when host devin binary is absent
+  const emptyBinDir = path.join(dir, 'no-devin-bin')
+  fs.mkdirSync(emptyBinDir, { recursive: true })
+  process.env.PATH = emptyBinDir
+  const missingCliCat1 = discoverCatalog(false, emptyCache, 1200, { allowHostDevinCli: true })
+  const missingCliCat2 = discoverCatalog(false, emptyCache, 1200, { allowHostDevinCli: true })
+  assert.equal(missingCliCat1.devinSource, 'builtin')
+  assert.equal(missingCliCat2.devinSource, 'builtin')
+
+  // 3h. Once Desktop cache is present, devin-cache wins and devinCliRunner is NEVER invoked
+  process.env.PATH = process.env.PATH ? `${emptyBinDir}:/usr/bin:/bin` : '/usr/bin:/bin'
+  createClosedWalDevinDb(cacheHome)
+  let runnerCallsWithDesktop = 0
+  const desktopWinsCat = discoverCatalog(false, cacheHome, 1200, {
+    devinCliRunner: () => {
+      runnerCallsWithDesktop++
+      return REALISTIC_DEVIN_CLI_STDOUT
+    }
+  })
+  assert.equal(desktopWinsCat.devinSource, 'devin-cache')
+  assert.equal(runnerCallsWithDesktop, 0, 'devinCliRunner must never run when devin-cache already succeeded')
+}))
+
+// ── Test 4: Throttled degraded catalog auto-recheck in worker.ts ──
+test('Devin catalog fix (4): worker throttles degraded auto-recheck, auto-recovers after cooldown, skips recheck when optimal, and honors immediate manual refresh', async () => withIsolatedEnv(async (dir) => {
+  // 4a. Pure helper semantics: isCatalogDegraded & mergeHigherQualityCatalog
+  const baseBuiltin = discoverCatalog(true)
+  assert.equal(isCatalogDegraded(baseBuiltin), true)
+
+  const allOrcaWithDevinCli: CrCatalog = {
+    ...baseBuiltin,
+    devinSource: 'devin-cli',
+    sources: {
+      codex: 'orca-cache',
+      claude: 'orca-cache',
+      antigravity: 'orca-cache',
+      pi: 'orca-cache',
+      'mimo-code': 'orca-cache',
+      cursor: 'orca-cache',
+      opencode: 'orca-cache'
+    }
+  }
+  assert.equal(isCatalogDegraded(allOrcaWithDevinCli), false, 'devin-cli + all orca-cache standard agents is not degraded')
+
+  const degradedDevinOnly: CrCatalog = { ...allOrcaWithDevinCli, devinSource: 'orca-cache' }
+  assert.equal(isCatalogDegraded(degradedDevinOnly), true, 'orca-cache Devin is considered degraded')
+
+  const upgraded = mergeHigherQualityCatalog(degradedDevinOnly, {
+    ...baseBuiltin,
+    devinSource: 'devin-cache',
+    updatedAt: degradedDevinOnly.updatedAt + 100
+  })
+  assert.equal(upgraded.upgraded, true)
+  assert.equal(upgraded.catalog.devinSource, 'devin-cache')
+  assert.equal(upgraded.catalog.sources.codex, 'orca-cache', 'higher-quality existing standard agents must never downgrade')
+
+  const noDowngrade = mergeHigherQualityCatalog(upgraded.catalog, baseBuiltin)
+  assert.equal(noDowngrade.upgraded, false, 'lower-quality candidate must not downgrade cachedCatalog')
+  assert.equal(noDowngrade.catalog, upgraded.catalog)
+
+  // 4b. End-to-end worker mount: degraded at startup -> throttled during cooldown -> auto-recovers after cooldown -> zero re-scan once optimal
+  const cacheHome = path.join(dir, 'worker-cache')
+  createPartialOrcaCatalogDb(cacheHome, { includeAllStandard: true, includePartialDevin: true })
+  // Pre-build the closed WAL DB in a staging location so activating it inside the cooldown window
+  // is an instantaneous renameSync rather than spawning sqlite3 while the cooldown clock ticks.
+  const stagedHome = path.join(dir, 'staged-wal')
+  const stagedWalDb = createClosedWalDevinDb(stagedHome, 'closed-wal.db')
+
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  process.env.CR_MODEL_SWITCHER_SKIP_DEVIN_CLI = '1'
+  process.env.CR_MODEL_SWITCHER_CONFIG_PATH = path.join(dir, 'cr-models.json')
+  process.env.CR_MODEL_SWITCHER_CACHE_HOME = cacheHome
+  process.env.CR_MODEL_SWITCHER_CATALOG_RECHECK_COOLDOWN_MS = '350'
+  process.env.REVIEWDOCK_UI_LOCALE = 'en'
+
+  const host = mockHost()
+  const worker = await mountWorker(main, { host })
+
+  const snap0 = await worker.request('cr.getState')
+  assert.equal(snap0.catalog.devinSource, 'orca-cache', 'startup should start degraded at orca-cache when desktop DB is missing')
+  assert.equal(snap0.catalog.sources.codex, 'orca-cache')
+
+  // Immediately move closed-WAL Devin Desktop cache into place while STILL inside cooldown window
+  const acpDir = path.join(cacheHome, 'Devin', 'User', 'acp-messages')
+  fs.mkdirSync(acpDir, { recursive: true })
+  const walDbPath = path.join(acpDir, 'closed-wal.db')
+  fs.renameSync(stagedWalDb, walDbPath)
+  const snapDuringCooldown = await worker.request('cr.getState')
+  assert.equal(
+    snapDuringCooldown.catalog.devinSource,
+    'orca-cache',
+    'must not rescan disk before cooldown interval elapses'
+  )
+  assert.equal(snapDuringCooldown.revision, snap0.revision)
+
+  // Wait past cooldown -> next cr.getState must auto-recheck and upgrade to devin-cache
+  await new Promise((resolve) => setTimeout(resolve, 420))
+  const snapRecovered = await worker.request('cr.getState')
+  assert.equal(
+    snapRecovered.catalog.devinSource,
+    'devin-cache',
+    'cr.getState after cooldown must auto-recover degraded Devin catalog to devin-cache'
+  )
+  assert.ok(snapRecovered.revision > snapDuringCooldown.revision, 'upgraded catalog must bump snapshot revision')
+  assertOpus55Complete(snapRecovered.catalog)
+
+  // Once optimal (devin-cache + all standard agents orca-cache), removing DB & waiting past cooldown must NOT re-scan
+  fs.rmSync(walDbPath, { force: true })
+  await new Promise((resolve) => setTimeout(resolve, 420))
+  const snapSteady = await worker.request('cr.getState')
+  assert.equal(snapSteady.catalog.devinSource, 'devin-cache')
+  assert.equal(snapSteady.catalog.updatedAt, snapRecovered.catalog.updatedAt, 'optimal catalog must reuse cache with zero rescan overhead')
+
+  // 4c. Manual cr.refreshCatalog & reviewdock.refreshCatalog ALWAYS bypass cooldown immediately
+  main.deactivate()
+  const cacheHome2 = path.join(dir, 'worker-cache-manual')
+  fs.mkdirSync(cacheHome2, { recursive: true })
+  process.env.CR_MODEL_SWITCHER_CACHE_HOME = cacheHome2
+  process.env.CR_MODEL_SWITCHER_CATALOG_RECHECK_COOLDOWN_MS = '60000'
+
+  const host2 = mockHost()
+  const worker2 = await mountWorker(main, { host: host2 })
+  const initialBuiltin = await worker2.request('cr.getState')
+  assert.equal(initialBuiltin.catalog.devinSource, 'builtin')
+
+  // Populate closed WAL DB right away and verify cr.refreshCatalog ignores the 60s cooldown
+  createClosedWalDevinDb(cacheHome2)
+  const stillThrottled = await worker2.request('cr.getState')
+  assert.equal(stillThrottled.catalog.devinSource, 'builtin', 'getState remains throttled inside 60s cooldown')
+
+  const manuallyRefreshed = await worker2.request('cr.refreshCatalog')
+  assert.equal(manuallyRefreshed.catalog.devinSource, 'devin-cache', 'cr.refreshCatalog must ignore cooldown and refresh immediately')
+  assertOpus55Complete(manuallyRefreshed.catalog)
+
+  // Also verify reviewdock.refreshCatalog command bypasses cooldown
+  const cmdResult = await worker2.command('reviewdock.refreshCatalog')
+  assert.equal(typeof cmdResult, 'string')
+  assert.ok((cmdResult as string).includes('4 Devin families'), `unexpected command output: ${cmdResult}`)
+}))

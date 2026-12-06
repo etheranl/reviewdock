@@ -181,7 +181,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     'fixPlanPolicyOff', 'fixPlanNoOrigin', 'fixPlanNonGit',
     'addSlotTitle', 'addSlotAria', 'removeSlotTitle', 'removeSlotAria',
     'slotLimitAgentTip', 'slotLimitTotalTip', 'toastSlotAdded', 'toastSlotRemoved',
-    'devinExtraHint', 'orcaCache'
+    'devinExtraHint', 'orcaCache', 'devinCli'
   ]
   const enKeys = Object.keys(i18nEval.en).sort()
   assert.ok(enKeys.length >= 250, `expected full en locale dictionary, got ${enKeys.length} keys`)
@@ -235,6 +235,8 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.wsResetGlobal, '恢复全局默认')
   assert.equal(i18nEval.zh.fixWithReviewer, '改由 Reviewer 修复')
   assert.equal(i18nEval.zh.orcaCache, 'Orca 本地缓存')
+  assert.equal(i18nEval.zh.devinCli, 'Devin CLI')
+  assert.equal(i18nEval.en.devinCli, 'Devin CLI')
   assert.ok(i18nEval.zh.toastSlotAdded.includes('{name}') && i18nEval.zh.toastSlotAdded.includes('{model}'))
   assert.ok(i18nEval.zh.toastSlotRemoved.includes('{name}'))
   assert.ok(html.includes('cr.addExtraSlot') && html.includes('cr.removeExtraSlot'))
@@ -1960,6 +1962,78 @@ test('v1.4.0 Wave 3 regression (L1, L3, M9): all 11 locales render clean removeS
         );
         check(errors.length === 0, errors.join('|'));
         check(document.documentElement.scrollWidth === 330, '最终宽度严格 330px');
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium renders devin-cli source label across all 11 locales with full Claude Opus 5.5 efforts and zero overflow at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        fixture.catalog.devinSource = 'devin-cli';
+        fixture.catalog.devinVendors = [
+          {
+            vendor: 'Claude',
+            models: [
+              {
+                family: 'Claude Opus 5.5',
+                efforts: [
+                  { id: 'claude-opus-5-5-low', label: 'Low', fastId: 'claude-opus-5-5-low-fast', speeds: [{ value: 'fast', label: 'Fast', kind: 'variant', modelId: 'claude-opus-5-5-low-fast' }] },
+                  { id: 'claude-opus-5-5-medium', label: 'Medium', fastId: 'claude-opus-5-5-medium-fast', speeds: [{ value: 'fast', label: 'Fast', kind: 'variant', modelId: 'claude-opus-5-5-medium-fast' }] },
+                  { id: 'claude-opus-5-5-high', label: 'High', fastId: 'claude-opus-5-5-high-fast', speeds: [{ value: 'fast', label: 'Fast', kind: 'variant', modelId: 'claude-opus-5-5-high-fast' }] },
+                  { id: 'claude-opus-5-5-xhigh', label: 'XHigh', fastId: 'claude-opus-5-5-xhigh-fast', speeds: [{ value: 'fast', label: 'Fast', kind: 'variant', modelId: 'claude-opus-5-5-xhigh-fast' }] },
+                  { id: 'claude-opus-5-5-max', label: 'Max', fastId: 'claude-opus-5-5-max-fast', speeds: [{ value: 'fast', label: 'Fast', kind: 'variant', modelId: 'claude-opus-5-5-max-fast' }] }
+                ]
+              }
+            ]
+          }
+        ];
+        fixture.config.agents.devin = {
+          vendor: 'Claude',
+          family: 'Claude Opus 5.5',
+          model: 'claude-opus-5-5-xhigh',
+          fast: false
+        };
+        const expectedCliLabels = {
+          en: 'Devin CLI',
+          zh: 'Devin CLI',
+          'zh-Hant': 'Devin CLI',
+          ja: 'Devin CLI',
+          ko: 'Devin CLI',
+          es: 'CLI de Devin',
+          fr: 'CLI Devin',
+          pt: 'CLI do Devin',
+          ru: 'CLI Devin',
+          tr: 'Devin CLI',
+          de: 'Devin-CLI'
+        };
+        for (const [loc, expectedLabel] of Object.entries(expectedCliLabels)) {
+          fixture.uiLocale = loc;
+          fixture.revision++;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const footerText = q('.footer-meta').textContent || '';
+          check(
+            footerText.includes(expectedLabel),
+            loc + ' 页脚应显示 ' + expectedLabel + '，实际: ' + footerText
+          );
+          const effortBtns = all('[data-agent-card="devin"] [data-action="set-effort"]');
+          check(effortBtns.length === 5, loc + ' Devin 卡片应展示 5 个思考档位，实际: ' + effortBtns.length);
+          check(
+            Boolean(q('[data-agent-card="devin"] [data-action="set-speed"][data-speed="fast"]')),
+            loc + ' Devin 卡片应展示 Fast 速度选项'
+          );
+          check(
+            document.documentElement.scrollWidth === 330,
+            loc + ' devin-cli 状态下 330px 应零横向溢出，实际: ' + document.documentElement.scrollWidth
+          );
+        }
+        check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
     </script>`
