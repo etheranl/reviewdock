@@ -92,7 +92,7 @@ Suche in der Orca-Befehlspalette nach **ReviewDock**:
 Optionalen `/cr`-Skill in einer Zeile installieren (ohne das Repo zu klonen):
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.3/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## Konfiguration & Pfade

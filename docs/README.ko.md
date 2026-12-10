@@ -92,7 +92,7 @@ Orca 명령 팔레트에서 **ReviewDock** 검색:
 선택적 `/cr` 다중 라운드 스킬 한 줄 설치(저장소 클론 불필요):
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.3/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## 설정 파일 및 경로

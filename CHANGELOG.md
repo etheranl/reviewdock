@@ -2,6 +2,15 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.4.3] - 2026-12-10
+
+### Fixed
+- **Orca 1.4.301+ Focused Active Window Resolution (`src/catalog.ts`, `src/runner/dispatch.ts`)**:
+  - Added `detectActiveWorkspaceTabForWorkspace` in `src/catalog.ts` supporting Orca `1.4.301+` sharded `profile_state_document_parts` (comparing `profile_state_document_parts_meta.revision` against frozen `profile_state_documents`), with minimal read-only SQLite queries, `worktreeIdentityAliases` expansion, closed WAL `immutable=1` fallback, and full backward compatibility with legacy monolithic `profile_state_documents`.
+  - Prioritized `tabGroups` + `activeGroupIdByWorktree` over `activeTabIdByWorktree` (which can be `null` on new workspaces or hold stale terminal IDs in mixed workspaces), and added terminal `activeLeafId` → `ptyIdsByLeafId` and `tabsByWorktree` resolution for split terminal panes.
+  - Updated `detectFocusedConversation` in `src/runner/dispatch.ts` to consult unified active-tab state before terminal-only `visualLayouts` (preventing background `active: true` terminals from overriding a focused native Chat), match Orca `1.4.301+` `<tabId>:<leafId>` terminal agent `paneKey` and `visualLayouts.worktreePath`, and fail closed when explicitly focused on non-agent or excluded tabs instead of hijacking unrelated background conversations.
+  - Updated pinned `/cr` skill installation URLs across `README.md` and all 10 localized `docs/README.*.md` files to tag `v1.4.3` and aligned manifest/README tag parity assertions in `src/review-regression.test.ts`.
+
 ## [1.4.2] - 2026-12-07
 
 ### Fixed & Hardened

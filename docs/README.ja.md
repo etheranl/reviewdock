@@ -92,7 +92,7 @@
 任意の `/cr` マルチラウンドスキルをワンライナーで導入（リポジトリの clone 不要）：
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.3/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## 設定ファイルと環境変数

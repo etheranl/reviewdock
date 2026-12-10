@@ -92,7 +92,7 @@ Recherchez **ReviewDock** dans la palette de commandes Orca :
 Installer la compétence `/cr` en une ligne (sans cloner le dépôt) :
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.3/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## Configuration et emplacements

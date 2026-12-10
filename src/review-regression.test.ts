@@ -1846,8 +1846,11 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   ]
   const stale4TierRe = /\b4-Tier\b|4\s*档|4\s*檔|4\s*段階|4단계|4-stufiger|4\s*niveles|4\s*niveaux|4\s*níveis|4\s*режима|4\s*Kademeli/i
   const manifestJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'orca-plugin.json'), 'utf8')) as {
+    version?: string
     capabilities?: Array<{ kind?: string }>
   }
+  const expectedSkillTag = `v${manifestJson.version ?? ''}`
+  assert.match(expectedSkillTag, /^v\d+\.\d+\.\d+/, 'orca-plugin.json must have a valid semver version')
   const declaredCaps = new Set((manifestJson.capabilities ?? []).map(c => c.kind).filter((k): k is string => typeof k === 'string'))
   for (const requiredCap of ['workspace:read', 'workspace:write', 'agent:read', 'agent:launch', 'terminal:send']) {
     assert.equal(declaredCaps.has(requiredCap), true, `orca-plugin.json must declare capability ${requiredCap}`)
@@ -1875,8 +1878,8 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
     )
     assert.ok(content.includes('devin acp') && content.includes('--model'), `${target.label} must accurately disclose devin acp DEVIN_MODEL hook behavior`)
     assert.ok(
-      content.includes('https://raw.githubusercontent.com/etheranl/reviewdock/v1.4.2/skills/cr/SKILL.md'),
-      `${target.label} must pin /cr skill curl URL to v1.4.2`
+      content.includes(`https://raw.githubusercontent.com/etheranl/reviewdock/${expectedSkillTag}/skills/cr/SKILL.md`),
+      `${target.label} must pin /cr skill curl URL to ${expectedSkillTag}`
     )
     assert.equal(
       content.includes('https://raw.githubusercontent.com/etheranl/reviewdock/main/skills/cr/SKILL.md'),
