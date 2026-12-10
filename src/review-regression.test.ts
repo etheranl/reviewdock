@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
-import { detectActiveChatSessionIdForWorkspace, detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
+import { detectActiveChatSessionIdForWorkspace, detectActiveWorkspaceTabForWorkspace, detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
 import { buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, clearWorkspaceRun, evaluateConvergenceHalt, evaluateGate, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, mutateRunMeta, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, previewWorkspaceScope, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveGitScope, resolveGitScopeAsync, resolveNextRound, revertFixerPatch, roundGate, runMultiAgentReview, RunRevisionConflictError, saveRun, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
 import { getActiveProcessLockCount, isProcessAlive, tryAcquireExclusiveLock } from './lock'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
@@ -5147,6 +5147,474 @@ test('v1.4.1 multi-chat workspace focus disambiguation via profile-state.db (tab
       neonUuid,
       'detectActiveChatSessionIdForWorkspace must extract active-tab fields via json_object/json_extract without loading >8 MiB scrollback/history'
     )
+  } finally {
+    if (prevCacheHome === undefined) delete process.env.CR_MODEL_SWITCHER_CACHE_HOME
+    else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+  }
+}))
+
+test('Orca 1.4.301+ sharded profile_state_document_parts active-window resolution: chat vs terminal precedence, split panes, aliases, folder workspaces, and closed WAL safety', async () => isolated(async dir => {
+  const repo = path.join(dir, 'sharded-focus-repo')
+  fs.mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }
+  }).trim()
+  git('init', '-b', 'main')
+  fs.writeFileSync(path.join(repo, 'app.ts'), 'export const step = 1\n')
+  git('add', '.')
+  git('commit', '-m', 'init')
+  fs.writeFileSync(path.join(repo, 'app.ts'), 'export const step = 2\n')
+
+  const cacheHome = path.join(dir, 'orca-cache-sharded')
+  const profileDir = path.join(cacheHome, 'orca', 'profiles', 'local-default')
+  fs.mkdirSync(profileDir, { recursive: true })
+  const dbPath = path.join(profileDir, 'profile-state.db')
+  const sqlQuote = (s: string) => `'${s.replace(/'/g, "''")}'`
+
+  const wsKey = 'repo-sharded-1111::' + repo
+  const folderId = 'folder:99999999-1111-4222-8333-444444444449'
+  const identityToken = 'wt2:local:77777777-1111-4222-8333-444444444447'
+  const identityWs = {
+    workspaceId: 'identity:' + identityToken,
+    path: repo,
+    displayName: 'sharded-focus-repo',
+    project: 'sharded-focus-repo',
+    branch: 'main',
+    kind: 'worktree' as const,
+    hostId: 'local'
+  }
+
+  const chatAUuid = '1a0b5098-1111-4222-8333-000000000001'
+  const chatBUuid = '4a8dd25d-1111-4222-8333-000000000002'
+  const chatStaleUuid = 'ea5b03b5-1111-4222-8333-000000000003'
+  const folderChatUuid = '1de096ad-1111-4222-8333-000000000004'
+  const termTabUuid = '2bbf63b9-1111-4222-8333-000000000005'
+  const leafZshUuid = '00863e1d-1111-4222-8333-000000000006'
+  const leafDevinUuid = '00863e1d-1111-4222-8333-000000000007'
+  const ptyZsh = `${wsKey}@@11111111`
+  const ptyDevin = `${wsKey}@@33727b91`
+
+  type ShardedDbSeed = {
+    partsRevision?: number
+    legacyRevision?: number
+    docsRevision?: number
+    legacyDoc?: Record<string, unknown>
+    parts?: Array<{ domain?: string; partKey: string[]; payload: unknown; rawSqlPayload?: string }>
+    walMode?: boolean
+    omitPartsTables?: boolean
+  }
+
+  const writeShardedDb = (seed: ShardedDbSeed) => {
+    for (const suffix of ['', '-shm', '-wal']) {
+      fs.rmSync(dbPath + suffix, { force: true })
+    }
+    const statements: string[] = []
+    if (seed.walMode) statements.push('PRAGMA journal_mode=WAL;')
+    statements.push(
+      'CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL, domain_version INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL DEFAULT 1, content_hash TEXT NOT NULL DEFAULT "");'
+    )
+    if (seed.legacyDoc) {
+      const rev = seed.docsRevision ?? 29346
+      statements.push(
+        `INSERT INTO profile_state_documents(domain, payload, domain_version, revision, updated_at, content_hash) VALUES('workspaceSession', ${sqlQuote(JSON.stringify(seed.legacyDoc))}, 1, ${rev}, ${rev * 1000}, 'h-legacy');`
+      )
+    }
+    if (!seed.omitPartsTables) {
+      statements.push(
+        'CREATE TABLE profile_state_document_parts_meta(domain TEXT PRIMARY KEY NOT NULL, domain_version INTEGER NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, content_hash TEXT NOT NULL, legacy_revision INTEGER);',
+        'CREATE TABLE profile_state_document_parts(domain TEXT NOT NULL, part_key TEXT NOT NULL, ordinal INTEGER NOT NULL, payload TEXT NOT NULL, content_hash TEXT NOT NULL, PRIMARY KEY (domain, part_key));'
+      )
+      if (seed.partsRevision !== undefined) {
+        const legRev = seed.legacyRevision ?? seed.docsRevision ?? 29346
+        statements.push(
+          `INSERT INTO profile_state_document_parts_meta(domain, domain_version, revision, updated_at, content_hash, legacy_revision) VALUES('workspaceSession', 1, ${seed.partsRevision}, ${seed.partsRevision * 1000}, 'h-parts', ${legRev});`
+        )
+      }
+      let ord = 0
+      for (const p of seed.parts ?? []) {
+        const domain = p.domain ?? 'workspaceSession'
+        const payloadExpr = p.rawSqlPayload ?? sqlQuote(JSON.stringify(p.payload))
+        statements.push(
+          `INSERT INTO profile_state_document_parts(domain, part_key, ordinal, payload, content_hash) VALUES(${sqlQuote(domain)}, ${sqlQuote(JSON.stringify(p.partKey))}, ${ord++}, ${payloadExpr}, 'h-${ord}');`
+        )
+      }
+    }
+    execFileSync('sqlite3', [dbPath, statements.join(' ')], { stdio: 'ignore' })
+    if (seed.walMode) {
+      fs.rmSync(dbPath + '-shm', { force: true })
+      fs.rmSync(dbPath + '-wal', { force: true })
+    }
+  }
+
+  const catalog = discoverCatalog(true)
+  const makeCfg = (reviewers: CrReviewLaunchResult['expected']) => {
+    const c = createDefaultConfig()
+    c.reviewers = [...reviewers]
+    c.reviewPolicy.autoFixAndReReview = true
+    c.reviewPolicy.allowDirectFixAndReReview = true
+    c.reviewPolicy.fixWithReviewer = false
+    return c
+  }
+  const output = (result: unknown) => ({ stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+
+  const prevCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  try {
+    process.env.CR_MODEL_SWITCHER_CACHE_HOME = cacheHome
+    delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+
+    // 1. Live Orca 1.4.301 reproduction: frozen profile_state_documents (rev 29346 -> chatStaleUuid)
+    //    superseded by live profile_state_document_parts (rev 29778 -> chatBUuid), with null activeTabIdByWorktree,
+    //    closed WAL mode (zero -shm/-wal created), AND >9 MiB unrelated scrollback part ignored.
+    writeShardedDb({
+      walMode: true,
+      docsRevision: 29346,
+      partsRevision: 29778,
+      legacyRevision: 29346,
+      legacyDoc: {
+        activeWorktreeId: wsKey,
+        activeGroupIdByWorktree: { [wsKey]: 'group-main' },
+        activeTabIdByWorktree: { [wsKey]: 'structured-agent-session-' + chatStaleUuid },
+        tabGroups: {
+          [wsKey]: [{ id: 'group-main', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + chatStaleUuid }]
+        }
+      },
+      parts: [
+        { partKey: ['activeGroupIdByWorktree', wsKey], payload: 'group-main' },
+        { partKey: ['activeTabIdByWorktree', wsKey], payload: null },
+        { partKey: ['activeTabTypeByWorktree', wsKey], payload: 'agent-session' },
+        {
+          partKey: ['tabGroups', wsKey],
+          payload: [{ id: 'group-main', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + chatBUuid }]
+        },
+        {
+          partKey: ['unifiedTabs', wsKey],
+          payload: [
+            { id: 'structured-agent-session-' + chatAUuid, entityId: chatAUuid, contentType: 'agent-session' },
+            { id: 'structured-agent-session-' + chatBUuid, entityId: chatBUuid, contentType: 'agent-session' },
+            { id: 'structured-agent-session-' + chatStaleUuid, entityId: chatStaleUuid, contentType: 'agent-session' }
+          ]
+        },
+        {
+          partKey: ['localOnlyScrollbackByTabId', 'huge-tab'],
+          payload: '',
+          rawSqlPayload: `json_quote(replace(hex(zeroblob(9000000)), '00', 'S'))`
+        },
+        {
+          domain: 'worktreeIdentityAliases',
+          partKey: ['local|' + wsKey],
+          payload: [identityToken]
+        }
+      ]
+    })
+
+    const walHeader = fs.readFileSync(dbPath).subarray(0, 24)
+    assert.equal(walHeader[18], 2)
+    assert.equal(walHeader[19], 2)
+    assert.equal(fs.existsSync(dbPath + '-shm'), false)
+    assert.equal(fs.existsSync(dbPath + '-wal'), false)
+
+    // Alias-only lookup (even with empty workspacePath!) resolves identity:wt2:local:... -> chatBUuid
+    const aliasOnlyTab = detectActiveWorkspaceTabForWorkspace([identityWs.workspaceId], '', cacheHome, 1500)
+    assert.equal(aliasOnlyTab.matchedWorkspace, true)
+    assert.equal(aliasOnlyTab.matchedWorkspace && aliasOnlyTab.kind, 'chat')
+    assert.equal(aliasOnlyTab.matchedWorkspace && aliasOnlyTab.kind === 'chat' ? aliasOnlyTab.sessionId : undefined, chatBUuid)
+    assert.equal(fs.existsSync(dbPath + '-shm'), false, 'closed WAL sharded read must not create -shm sidecar')
+    assert.equal(fs.existsSync(dbPath + '-wal'), false, 'closed WAL sharded read must not create -wal sidecar')
+
+    const runThreeChats = async (reviewers: CrReviewLaunchResult['expected']) => {
+      const calls: string[][] = []
+      const run = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+        workspace: identityWs,
+        config: makeCfg(reviewers),
+        catalog,
+        clientRequestId: randomUUID(),
+        resetRound: true,
+        onSettled: resolve,
+        execute: async (_bin, args) => {
+          calls.push(args)
+          const cmd = args.slice(0, 2).join(' ')
+          if (cmd === 'terminal list') return output({ terminals: [], visualLayouts: [] })
+          if (cmd === 'agent list') {
+            return output({
+              agents: [
+                { kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: chatAUuid, title: 'Chat A' },
+                { kind: 'chat', agent: 'claude', state: 'done', orcaSessionId: chatBUuid, title: 'Chat B' },
+                { kind: 'chat', agent: 'antigravity', state: 'done', orcaSessionId: chatStaleUuid, title: 'Old Chat' }
+              ]
+            })
+          }
+          if (cmd === 'worktree ps') {
+            return output({
+              worktrees: [{
+                worktreeId: wsKey,
+                hostId: 'local',
+                path: repo,
+                agents: [
+                  { orcaSessionId: chatAUuid, parentPaneKey: null, structuredHostOwned: true, conversationName: 'Chat A', activity: { listed: true } },
+                  { orcaSessionId: chatBUuid, parentPaneKey: null, structuredHostOwned: true, conversationName: 'Chat B', activity: { listed: true } },
+                  { orcaSessionId: chatStaleUuid, parentPaneKey: null, structuredHostOwned: true, conversationName: 'Old Chat', activity: { listed: true } }
+                ]
+              }]
+            })
+          }
+          if (cmd === 'agent send') {
+            const targetIdx = args.indexOf('--id')
+            const target = (targetIdx >= 0 ? args[targetIdx + 1] : '').replace(/^orca_session_id:/, '')
+            return output({ status: 'accepted', receipt: { requestId: 'req-' + target.slice(0, 8), orcaSessionId: target, delivery: 'handed_to_agent' } })
+          }
+          if (cmd === 'agent launch') return { stdout: reply(), stderr: '' }
+          throw Error('Unexpected command: ' + cmd)
+        }
+      }))
+      return { run, calls }
+    }
+
+    // Both multi-reviewer AND single-reviewer (with non-Antigravity focused chat `claude`) reuse exact focused chatBUuid
+    const multiSharded = await runThreeChats(['codex', 'devin'])
+    assert.equal(multiSharded.run.coordinator?.strategy, 'focused-chat')
+    assert.equal(multiSharded.run.coordinator?.handle, 'orca_session_id:' + chatBUuid)
+    assert.equal(multiSharded.run.coordinator?.agent, 'claude')
+    assert.equal(multiSharded.run.fixPlan?.executor, 'origin')
+
+    const singleSharded = await runThreeChats(['devin'])
+    assert.equal(singleSharded.run.coordinator?.strategy, 'focused-chat')
+    assert.equal(singleSharded.run.coordinator?.handle, 'orca_session_id:' + chatBUuid)
+    assert.equal(singleSharded.run.coordinator?.agent, 'claude')
+    assert.equal(singleSharded.calls.some(a => a[0] === 'agent' && a[1] === 'launch'), false)
+
+    // 2. Mixed terminal + native Chat workspace:
+    //    (a) Focused native Chat beats background idle Devin terminal EVEN WHEN terminal-only visualLayouts
+    //        falsely reports `active: true` AND `activeTabIdByWorktree` still holds the stale terminal tab UUID!
+    writeShardedDb({
+      docsRevision: 29346,
+      partsRevision: 29800,
+      parts: [
+        { partKey: ['activeGroupIdByWorktree', wsKey], payload: 'group-main' },
+        { partKey: ['activeTabIdByWorktree', wsKey], payload: termTabUuid },
+        { partKey: ['activeTabTypeByWorktree', wsKey], payload: 'agent-session' },
+        {
+          partKey: ['tabGroups', wsKey],
+          payload: [{ id: 'group-main', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + chatBUuid }]
+        },
+        {
+          partKey: ['unifiedTabs', wsKey],
+          payload: [
+            { id: termTabUuid, entityId: termTabUuid, contentType: 'terminal' },
+            { id: 'structured-agent-session-' + chatBUuid, entityId: chatBUuid, contentType: 'agent-session' }
+          ]
+        },
+        {
+          partKey: ['tabsByWorktree', wsKey],
+          payload: [{ id: termTabUuid, ptyId: ptyDevin, worktreeId: wsKey }]
+        },
+        {
+          partKey: ['terminalLayoutsByTabId', termTabUuid],
+          payload: { activeLeafId: leafDevinUuid, ptyIdsByLeafId: { [leafZshUuid]: ptyZsh, [leafDevinUuid]: ptyDevin } }
+        }
+      ]
+    })
+
+    const runMixedWorkspace = async () => {
+      const calls: string[][] = []
+      const run = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+        workspace: identityWs,
+        config: makeCfg(['codex', 'devin']),
+        catalog,
+        clientRequestId: randomUUID(),
+        resetRound: true,
+        onSettled: resolve,
+        execute: async (_bin, args) => {
+          calls.push(args)
+          const cmd = args.slice(0, 2).join(' ')
+          if (cmd === 'terminal list') {
+            return output({
+              terminals: [
+                { handle: 'term_zsh_leaf', ptyId: ptyZsh, worktreeId: wsKey, tabId: termTabUuid, leafId: leafZshUuid, title: 'zsh', connected: true, writable: true, orphaned: false },
+                { handle: 'term_devin_leaf', ptyId: ptyDevin, worktreeId: wsKey, tabId: termTabUuid, leafId: leafDevinUuid, title: 'Devin ready', connected: true, writable: true, orphaned: false }
+              ],
+              visualLayouts: [{
+                worktreeId: wsKey,
+                worktreePath: repo,
+                root: {
+                  type: 'group',
+                  activeTabId: termTabUuid,
+                  tabs: [{
+                    tabId: termTabUuid,
+                    activeLeafId: leafDevinUuid,
+                    panes: { type: 'terminal', handle: 'term_devin_leaf', tabId: termTabUuid, leafId: leafDevinUuid, active: true }
+                  }]
+                }
+              }]
+            })
+          }
+          if (cmd === 'agent list') {
+            return output({
+              agents: [
+                // Orca 1.4.301 terminal agent format: no terminalHandle/handle, paneKey is `<tabId>:<leafId>`
+                { kind: 'terminal', agent: 'devin', state: 'done', worktreeId: wsKey, paneKey: `${termTabUuid}:${leafDevinUuid}`, title: 'Devin CLI session' },
+                { kind: 'chat', agent: 'antigravity', state: 'working', worktreeId: wsKey, orcaSessionId: chatBUuid, title: 'Main Chat' }
+              ]
+            })
+          }
+          if (cmd === 'worktree ps') {
+            return output({
+              worktrees: [{
+                worktreeId: wsKey,
+                hostId: 'local',
+                path: repo,
+                agents: [
+                  { orcaSessionId: chatBUuid, parentPaneKey: null, structuredHostOwned: true, conversationName: 'Main Chat', activity: { listed: true } }
+                ]
+              }]
+            })
+          }
+          if (cmd === 'agent send') {
+            return output({ status: 'accepted', receipt: { requestId: 'req-chat-mixed', orcaSessionId: chatBUuid, delivery: 'queued' } })
+          }
+          if (cmd === 'terminal send') {
+            return output({ send: { accepted: true, terminal: 'term_devin_leaf', requestId: 'req-term-mixed', delivery: 'sent' } })
+          }
+          if (cmd === 'agent launch') return { stdout: reply(), stderr: '' }
+          throw Error('Unexpected command: ' + cmd)
+        }
+      }))
+      return { run, calls }
+    }
+
+    const chatBeatsBgTerm = await runMixedWorkspace()
+    assert.equal(chatBeatsBgTerm.run.coordinator?.strategy, 'focused-chat')
+    assert.equal(chatBeatsBgTerm.run.coordinator?.handle, 'orca_session_id:' + chatBUuid)
+    assert.equal(chatBeatsBgTerm.calls.some(a => a[0] === 'terminal' && a[1] === 'send'), false, 'background terminal must NOT override focused native chat')
+
+    //    (b) Focused agent terminal (resolved via terminalLayoutsByTabId.activeLeafId -> ptyIdsByLeafId
+    //        and Orca 1.4.301 `<tabId>:<leafId>` paneKey) beats background native chat!
+    writeShardedDb({
+      docsRevision: 29346,
+      partsRevision: 29805,
+      parts: [
+        { partKey: ['activeGroupIdByWorktree', wsKey], payload: 'group-main' },
+        { partKey: ['activeTabTypeByWorktree', wsKey], payload: 'terminal' },
+        {
+          partKey: ['tabGroups', wsKey],
+          payload: [{ id: 'group-main', worktreeId: wsKey, activeTabId: termTabUuid }]
+        },
+        {
+          partKey: ['unifiedTabs', wsKey],
+          payload: [
+            { id: termTabUuid, entityId: termTabUuid, contentType: 'terminal' },
+            { id: 'structured-agent-session-' + chatBUuid, entityId: chatBUuid, contentType: 'agent-session' }
+          ]
+        },
+        {
+          partKey: ['terminalLayoutsByTabId', termTabUuid],
+          payload: { activeLeafId: leafDevinUuid, ptyIdsByLeafId: { [leafZshUuid]: ptyZsh, [leafDevinUuid]: ptyDevin } }
+        }
+      ]
+    })
+    const termTabInfo = detectActiveWorkspaceTabForWorkspace([identityWs.workspaceId], repo, cacheHome)
+    assert.equal(termTabInfo.matchedWorkspace && termTabInfo.kind, 'terminal')
+    assert.equal(termTabInfo.matchedWorkspace && termTabInfo.kind === 'terminal' ? termTabInfo.leafId : undefined, leafDevinUuid)
+    assert.equal(termTabInfo.matchedWorkspace && termTabInfo.kind === 'terminal' ? termTabInfo.ptyId : undefined, ptyDevin)
+
+    const termBeatsBgChat = await runMixedWorkspace()
+    assert.equal(termBeatsBgChat.run.coordinator?.strategy, 'focused-terminal')
+    assert.equal(termBeatsBgChat.run.coordinator?.handle, 'term_devin_leaf')
+    assert.equal(termBeatsBgChat.run.coordinator?.agent, 'devin')
+    assert.equal(termBeatsBgChat.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false, 'background chat must NOT override focused agent terminal')
+
+    //    (c) Focused empty-shell leaf in split terminal tab fails closed (never hijacks sibling Devin leaf or background chat)
+    writeShardedDb({
+      docsRevision: 29346,
+      partsRevision: 29806,
+      parts: [
+        { partKey: ['activeGroupIdByWorktree', wsKey], payload: 'group-main' },
+        { partKey: ['activeTabTypeByWorktree', wsKey], payload: 'terminal' },
+        { partKey: ['tabGroups', wsKey], payload: [{ id: 'group-main', worktreeId: wsKey, activeTabId: termTabUuid }] },
+        { partKey: ['terminalLayoutsByTabId', termTabUuid], payload: { activeLeafId: leafZshUuid, ptyIdsByLeafId: { [leafZshUuid]: ptyZsh, [leafDevinUuid]: ptyDevin } } }
+      ]
+    })
+    const emptyShellFocused = await runMixedWorkspace()
+    assert.equal(emptyShellFocused.run.coordinator?.strategy, 'launched-session')
+    assert.equal(emptyShellFocused.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
+    assert.equal(emptyShellFocused.calls.some(a => a[0] === 'terminal' && a[1] === 'send'), false)
+
+    //    (d) Focused non-agent file editor tab fails closed (never hijacks background chat or terminal)
+    writeShardedDb({
+      docsRevision: 29346,
+      partsRevision: 29807,
+      parts: [
+        { partKey: ['activeGroupIdByWorktree', wsKey], payload: 'group-main' },
+        { partKey: ['tabGroups', wsKey], payload: [{ id: 'group-main', worktreeId: wsKey, activeTabId: 'file-tab-1' }] },
+        {
+          partKey: ['unifiedTabs', wsKey],
+          payload: [
+            { id: 'file-tab-1', entityId: 'app.ts', contentType: 'file' },
+            { id: 'structured-agent-session-' + chatBUuid, entityId: chatBUuid, contentType: 'agent-session' }
+          ]
+        }
+      ]
+    })
+    const fileTabFocused = await runMixedWorkspace()
+    assert.equal(fileTabFocused.run.coordinator?.strategy, 'launched-session')
+    assert.equal(fileTabFocused.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
+    assert.equal(fileTabFocused.calls.some(a => a[0] === 'terminal' && a[1] === 'send'), false)
+
+    // 3. Multi-group split panes + folder workspace (`folder:<uuid>`) + null activeTabIdByWorktree
+    writeShardedDb({
+      partsRevision: 29810,
+      parts: [
+        { partKey: ['activeGroupIdByWorktree', wsKey], payload: 'group-left' },
+        {
+          partKey: ['tabGroups', wsKey],
+          payload: [
+            { id: 'group-left', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + chatAUuid },
+            { id: 'group-right', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + chatBUuid }
+          ]
+        },
+        { partKey: ['activeTabIdByWorktree', folderId], payload: null },
+        { partKey: ['tabGroups', folderId], payload: [{ id: 'folder-g1', worktreeId: folderId, activeTabId: 'structured-agent-session-' + folderChatUuid }] }
+      ]
+    })
+    assert.equal(detectActiveChatSessionIdForWorkspace([wsKey], repo, cacheHome), chatAUuid)
+    assert.equal(detectActiveChatSessionIdForWorkspace([folderId], '', cacheHome), folderChatUuid)
+
+    // Ambiguous multi-group split without activeGroupIdByWorktree fails closed
+    writeShardedDb({
+      partsRevision: 29811,
+      parts: [
+        {
+          partKey: ['tabGroups', wsKey],
+          payload: [
+            { id: 'group-left', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + chatAUuid },
+            { id: 'group-right', worktreeId: wsKey, activeTabId: 'structured-agent-session-' + chatBUuid }
+          ]
+        }
+      ]
+    })
+    const ambigTab = detectActiveWorkspaceTabForWorkspace([wsKey], repo, cacheHome)
+    assert.equal(ambigTab.matchedWorkspace && ambigTab.kind, 'ambiguous')
+    const ambigRun = await runThreeChats(['codex', 'devin'])
+    assert.equal(ambigRun.run.coordinator?.strategy, 'launched-session')
+    assert.equal(ambigRun.calls.some(a => a[0] === 'agent' && a[1] === 'send'), false)
+
+    // 4. Legacy Orca DB without profile_state_document_parts tables cleanly falls back to profile_state_documents
+    writeShardedDb({
+      omitPartsTables: true,
+      docsRevision: 100,
+      legacyDoc: {
+        activeGroupIdByWorktree: { [wsKey]: 'g1' },
+        tabGroups: { [wsKey]: [{ id: 'g1', worktreeId: wsKey, activeTabId: termTabUuid }] },
+        tabsByWorktree: { [wsKey]: [{ id: termTabUuid, ptyId: ptyDevin, worktreeId: wsKey }] }
+      }
+    })
+    const legacyTerm = detectActiveWorkspaceTabForWorkspace([identityWs.workspaceId], repo, cacheHome)
+    assert.equal(legacyTerm.matchedWorkspace && legacyTerm.kind, 'terminal')
+    assert.equal(legacyTerm.matchedWorkspace && legacyTerm.kind === 'terminal' ? legacyTerm.ptyId : undefined, ptyDevin)
   } finally {
     if (prevCacheHome === undefined) delete process.env.CR_MODEL_SWITCHER_CACHE_HOME
     else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome

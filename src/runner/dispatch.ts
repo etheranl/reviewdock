@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { detectActiveChatSessionIdForWorkspace } from '../catalog'
+import { detectActiveWorkspaceTabForWorkspace } from '../catalog'
 import {
   baseAgentOf,
   DEFAULT_AGENT_ORDER,
@@ -214,6 +214,7 @@ async function detectFocusedConversation(
   const selector = toWorktreeSelector(run.workspaceId)
   let terminals: TerminalListEntry[] = []
   let activeHandle: string | undefined
+  let terminalWorktreeId: string | undefined
   let agents: ListedOrcaAgent[] = []
 
   const loadTerminals = async () => {
@@ -228,7 +229,7 @@ async function detectFocusedConversation(
         ok?: boolean
         result?: {
           terminals?: TerminalListEntry[]
-          visualLayouts?: Array<{ worktreeId?: string; root?: unknown }>
+          visualLayouts?: Array<{ worktreeId?: string; worktreePath?: string; root?: unknown }>
         }
       }
       if (parsed?.ok === true && parsed.result) {
@@ -240,13 +241,21 @@ async function detectFocusedConversation(
             t.writable !== false &&
             !t.orphaned
           )
+          const firstWt = terminals.find(t => typeof t.worktreeId === 'string' && t.worktreeId.trim())?.worktreeId?.trim()
+          if (firstWt) terminalWorktreeId = firstWt
         }
         if (Array.isArray(parsed.result.visualLayouts)) {
           const layout =
-            parsed.result.visualLayouts.find(v => matchesWorkspaceIdentity(v.worktreeId, run.workspaceId)) ||
+            parsed.result.visualLayouts.find(v =>
+              matchesWorkspaceIdentity(v.worktreeId, run.workspaceId) ||
+              sameLocalWorkspacePath(v.worktreePath, run.workspacePath)
+            ) ||
             (parsed.result.visualLayouts.length === 1 && !parsed.result.visualLayouts[0]?.worktreeId
               ? parsed.result.visualLayouts[0]
               : undefined)
+          if (typeof layout?.worktreeId === 'string' && layout.worktreeId.trim() && !terminalWorktreeId) {
+            terminalWorktreeId = layout.worktreeId.trim()
+          }
           if (layout?.root) {
             activeHandle = findActiveHandleInLayout(layout.root)
           }
@@ -284,52 +293,15 @@ async function detectFocusedConversation(
   )
   const hasNativeChat = chatAgents.length > 0
   const terminalAgents = agents.filter(a => a.kind === 'terminal')
+  const agentWorktreeId = agents.find(a => typeof a.worktreeId === 'string' && a.worktreeId.trim())?.worktreeId?.trim()
   let hasBusyTerminal = false
 
-  // M6: Only allow terminal prompt injection (`terminal send --enter`) when the terminal agent's
-  // observed state is explicitly 'done' or 'idle'. Reject 'working', 'waiting', 'permission',
-  // 'running', or missing/unknown states to avoid corrupting active prompts or auto-approving TUI prompts.
-  const isTerminalAgentReusableState = (state: unknown): boolean => {
-    if (typeof state !== 'string') return false
-    const normalized = state.trim().toLowerCase()
-    return normalized === 'done' || normalized === 'idle'
-  }
+  const psBySessionId = new Map<string, WorktreePsAgent>()
+  let matchedWorktreeId: string | undefined
+  let chatCandidates: ListedOrcaAgent[] = []
+  let chatCandidatesComplete = false
 
-  const matchAgentForTerminal = (term: TerminalListEntry): { agent?: AgentId; busy?: boolean } => {
-    // Only terminals corroborated by `orca agent list` may be treated as agent sessions.
-    // A plain shell whose title merely contains an agent token (`~/pi`, `cursor`, …)
-    // must NEVER receive a coordinator prompt — title heuristics only disambiguate the
-    // agent id on terminals already proven to belong to an agent.
-    const direct = terminalAgents.find(a =>
-      a.terminalHandle === term.handle ||
-      a.handle === term.handle ||
-      (term.ptyId && typeof a.paneKey === 'string' && a.paneKey.includes(term.ptyId))
-    )
-    if (!direct) return {}
-    if (!isTerminalAgentReusableState(direct.state)) {
-      return { busy: true }
-    }
-    return { agent: inferKnownAgentId(direct.agent) || inferKnownAgentId(direct.title) || 'codex' }
-  }
-
-  // Priority 1: An actively focused terminal pane proven to be running an idle/done agent.
-  if (activeHandle && terminals.length > 0) {
-    const activeTerm = terminals.find(t => t.handle === activeHandle)
-    if (activeTerm) {
-      const matched = matchAgentForTerminal(activeTerm)
-      if (matched.agent) {
-        return { found: true, surface: 'terminal', handle: activeHandle, agent: matched.agent, hasNativeChat }
-      }
-      if (matched.busy) {
-        hasBusyTerminal = true
-      }
-    }
-  }
-
-  // 宿主未提供原生聊天焦点时，优先复用唯一顶层用户对话；存在多个顶层对话时结合 profile-state.db 精准定位聚焦标签。
   if (hasNativeChat) {
-    const psBySessionId = new Map<string, WorktreePsAgent>()
-    let matchedWorktreeId: string | undefined
     try {
       const { stdout } = await invoke(
         cli,
@@ -374,7 +346,7 @@ async function detectFocusedConversation(
         }
       }
     } catch {
-      // 缺少层级信息时由独立会话调度。
+      // Missing hierarchy metadata falls back to independent session dispatch.
     }
 
     if (signal?.aborted) return { found: false, hasNativeChat }
@@ -385,7 +357,7 @@ async function detectFocusedConversation(
     // so it must never exclude candidates. Likewise, only inspect `ps.prompt` when every title
     // field is empty/missing so titled user chats reused by ReviewDock remain reusable across rounds.
     const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-spec\.md|spec-(?:fix-)?[a-z0-9_-]+\.md/i
-    const candidates = chatAgents.filter(chat => {
+    chatCandidates = chatAgents.filter(chat => {
       const ps = psBySessionId.get(chat.orcaSessionId!.trim())
       if (!ps || ps.activity?.listed !== true) return false
       if (typeof ps.parentPaneKey === 'string' && ps.parentPaneKey.trim().length > 0) return false
@@ -404,39 +376,83 @@ async function detectFocusedConversation(
       }
       return true
     })
-    const complete = chatAgents.every(chat => typeof psBySessionId.get(chat.orcaSessionId!.trim())?.activity?.listed === 'boolean')
-    if (complete && candidates.length === 1) {
-      const chosen = candidates[0]
-      return {
-        found: true,
-        surface: 'chat',
-        handle: 'orca_session_id:' + chosen.orcaSessionId!.trim(),
-        agent: inferKnownAgentId(chosen.agent),
-        hasNativeChat: true
+    chatCandidatesComplete = chatAgents.every(
+      chat => typeof psBySessionId.get(chat.orcaSessionId!.trim())?.activity?.listed === 'boolean'
+    )
+  }
+
+  // M6: Only allow terminal prompt injection (`terminal send --enter`) when the terminal agent's
+  // observed state is explicitly 'done' or 'idle'. Reject 'working', 'waiting', 'permission',
+  // 'running', or missing/unknown states to avoid corrupting active prompts or auto-approving TUI prompts.
+  const isTerminalAgentReusableState = (state: unknown): boolean => {
+    if (typeof state !== 'string') return false
+    const normalized = state.trim().toLowerCase()
+    return normalized === 'done' || normalized === 'idle'
+  }
+
+  const matchesTerminalAgent = (a: ListedOrcaAgent, term: TerminalListEntry): boolean => {
+    if (a.terminalHandle === term.handle || a.handle === term.handle) return true
+    const paneKey = typeof a.paneKey === 'string' ? a.paneKey.trim() : ''
+    if (!paneKey) return false
+    // Orca 1.4.301+ formats terminal agent paneKey as `<tabId>:<leafId>`.
+    if (term.tabId && term.leafId && paneKey === `${term.tabId}:${term.leafId}`) return true
+    if (term.ptyId && paneKey.includes(term.ptyId)) return true
+    return false
+  }
+
+  const matchAgentForTerminal = (term: TerminalListEntry): { agent?: AgentId; busy?: boolean } => {
+    // Only terminals corroborated by `orca agent list` may be treated as agent sessions.
+    // A plain shell whose title merely contains an agent token (`~/pi`, `cursor`, …)
+    // must NEVER receive a coordinator prompt — title heuristics only disambiguate the
+    // agent id on terminals already proven to belong to an agent.
+    const direct = terminalAgents.find(a => matchesTerminalAgent(a, term))
+    if (!direct) return {}
+    if (typeof direct.title === 'string' && SUBWORKER_CR_TITLE_RE.test(direct.title.trim())) {
+      return {}
+    }
+    if (typeof direct.orcaSessionId === 'string' && direct.orcaSessionId.trim()) {
+      const ps = psBySessionId.get(direct.orcaSessionId.trim())
+      if (
+        (typeof ps?.parentPaneKey === 'string' && ps.parentPaneKey.trim().length > 0) ||
+        (typeof ps?.activity?.childOf === 'string' && ps.activity.childOf.trim().length > 0)
+      ) {
+        return {}
       }
     }
-    if (complete && candidates.length > 1) {
-      const explicitCacheHome = options?.cacheHome?.trim() || undefined
-      const envCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME?.trim() || undefined
-      const allowProfileLookup = Boolean(explicitCacheHome || envCacheHome) || options?.allowHostProfileLookup !== false
-      if (allowProfileLookup) {
-        const workspaceIds = [run.workspaceId, matchedWorktreeId].filter(
-          (id): id is string => typeof id === 'string' && id.trim().length > 0
-        )
-        const activeSessionId = detectActiveChatSessionIdForWorkspace(
-          workspaceIds,
-          run.workspacePath,
-          explicitCacheHome
-        )
-        if (activeSessionId) {
-          const normalizedTarget = activeSessionId.trim().toLowerCase()
-          const matchedCandidates = candidates.filter(chat => {
+    if (!isTerminalAgentReusableState(direct.state)) {
+      return { busy: true }
+    }
+    return { agent: inferKnownAgentId(direct.agent) || inferKnownAgentId(direct.title) || 'codex' }
+  }
+
+  // Authoritative unified active-tab lookup from Orca's profile-state.db (supports Orca 1.4.301+
+  // sharded `profile_state_document_parts` and legacy `profile_state_documents`).
+  // Checked BEFORE terminal-only `visualLayouts`, because `orca terminal list --include-visual-layouts`
+  // keeps reporting `active: true` on a background terminal pane even when the user is focused on a
+  // native Chat, editor, or browser tab.
+  const explicitCacheHome = options?.cacheHome?.trim() || undefined
+  const envCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME?.trim() || undefined
+  const allowProfileLookup = Boolean(explicitCacheHome || envCacheHome) || options?.allowHostProfileLookup !== false
+  if (allowProfileLookup) {
+    const workspaceIds = [run.workspaceId, matchedWorktreeId, terminalWorktreeId, agentWorktreeId].filter(
+      (id): id is string => typeof id === 'string' && id.trim().length > 0
+    )
+    const activeTab = detectActiveWorkspaceTabForWorkspace(
+      workspaceIds,
+      run.workspacePath,
+      explicitCacheHome
+    )
+    if (activeTab.matchedWorkspace) {
+      if (activeTab.kind === 'chat') {
+        if (hasNativeChat && chatCandidatesComplete) {
+          const normalizedTarget = activeTab.sessionId.trim().toLowerCase()
+          const matchedCandidates = chatCandidates.filter(chat => {
             const rawId = chat.orcaSessionId!.trim()
             const strippedId = rawId.replace(/^(?:orca_session_id:|structured-agent-session-)/i, '')
             return (
-              rawId === activeSessionId ||
+              rawId === activeTab.sessionId ||
               rawId.toLowerCase() === normalizedTarget ||
-              strippedId === activeSessionId ||
+              strippedId === activeTab.sessionId ||
               strippedId.toLowerCase() === normalizedTarget
             )
           })
@@ -451,34 +467,98 @@ async function detectFocusedConversation(
             }
           }
         }
+        // Focused chat tab is excluded (e.g. [CR] / sub-worker) or not listed -> fail closed.
+        return { found: false, hasNativeChat }
+      }
+
+      if (activeTab.kind === 'terminal') {
+        let matchedTerm: TerminalListEntry | undefined
+        if (activeTab.ptyId) {
+          matchedTerm = terminals.find(t => t.ptyId === activeTab.ptyId)
+        }
+        if (!matchedTerm && activeTab.tabId && activeTab.leafId) {
+          matchedTerm = terminals.find(t => t.tabId === activeTab.tabId && t.leafId === activeTab.leafId)
+        }
+        if (!matchedTerm && activeTab.tabId) {
+          const sameTabTerms = terminals.filter(t => t.tabId === activeTab.tabId)
+          if (activeHandle) {
+            matchedTerm = sameTabTerms.find(t => t.handle === activeHandle)
+          }
+          if (!matchedTerm && sameTabTerms.length === 1) {
+            matchedTerm = sameTabTerms[0]
+          }
+        }
+        if (matchedTerm?.handle) {
+          const matched = matchAgentForTerminal(matchedTerm)
+          if (matched.agent) {
+            return {
+              found: true,
+              surface: 'terminal',
+              handle: matchedTerm.handle,
+              agent: matched.agent,
+              hasNativeChat
+            }
+          }
+          if (matched.busy) {
+            return { found: false, hasNativeChat, hasBusyTerminal: true }
+          }
+        }
+        // Focused terminal tab is an empty shell or closed/excluded -> fail closed (never hijack background chat).
+        return { found: false, hasNativeChat }
+      }
+
+      // Focused tab is explicitly non-agent (file/browser/diff) or multi-group ambiguous -> fail closed.
+      return { found: false, hasNativeChat }
+    }
+  }
+
+  // Fallback when profile-state.db active-tab metadata is unavailable:
+  // Priority 1: An actively focused terminal pane from visualLayouts proven to be running an idle/done agent.
+  if (activeHandle && terminals.length > 0) {
+    const activeTerm = terminals.find(t => t.handle === activeHandle)
+    if (activeTerm) {
+      const matched = matchAgentForTerminal(activeTerm)
+      if (matched.agent) {
+        return { found: true, surface: 'terminal', handle: activeHandle, agent: matched.agent, hasNativeChat }
+      }
+      if (matched.busy) {
+        hasBusyTerminal = true
       }
     }
   }
 
+  // Priority 2: Single unambiguous top-level user native Chat when profile-state.db had no active-tab record.
+  if (hasNativeChat && chatCandidatesComplete && chatCandidates.length === 1) {
+    const chosen = chatCandidates[0]
+    return {
+      found: true,
+      surface: 'chat',
+      handle: 'orca_session_id:' + chosen.orcaSessionId!.trim(),
+      agent: inferKnownAgentId(chosen.agent),
+      hasNativeChat: true
+    }
+  }
+
   // Priority 3: If no native chat is open and there is a single unambiguous idle/done terminal agent, reuse it.
-  // The candidate handle must still be corroborated — the agent's own term_ handle must be
-  // present in the live terminal list, or its paneKey must match a live terminal's ptyId —
+  // The candidate handle must still be corroborated — matching terminalHandle/handle or paneKey —
   // AND its observed state must be explicitly 'done' or 'idle' (M6).
   if (!hasNativeChat && terminals.length > 0 && terminalAgents.length === 1) {
     const ta = terminalAgents[0]
-    const handle = [ta.terminalHandle, ta.handle].find(h =>
-      typeof h === 'string' && /^term_[a-zA-Z0-9._-]+$/.test(h) && terminals.some(t => t.handle === h)
-    ) || (
-      typeof ta.paneKey === 'string' && ta.paneKey
-        ? terminals.find(t => t.ptyId && ta.paneKey!.includes(t.ptyId))?.handle
-        : undefined
-    )
-    if (handle) {
-      if (isTerminalAgentReusableState(ta.state)) {
+    const matchedTerm = terminals.find(t => matchesTerminalAgent(ta, t))
+    if (matchedTerm?.handle) {
+      const matched = matchAgentForTerminal(matchedTerm)
+      if (matched.agent) {
         return {
           found: true,
           surface: 'terminal',
-          handle,
-          agent: inferKnownAgentId(ta.agent) || inferKnownAgentId(ta.title) || 'codex',
+          handle: matchedTerm.handle,
+          agent: matched.agent,
           hasNativeChat
         }
       }
-      hasBusyTerminal = true
+      if (matched.busy) {
+        hasBusyTerminal = true
+      }
     }
   }
 

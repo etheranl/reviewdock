@@ -109,10 +109,20 @@ export type DiscoverCatalogOptions = {
   allowHostDevinCli?: boolean
 }
 
-function querySqliteJson(dbPath: string, sql: string, deadline: number): string | null {
+type SqliteQueryResult = {
+  raw: string | null
+  usedImmutable: boolean
+}
+
+function querySqliteJsonWithMode(
+  dbPath: string,
+  sql: string,
+  deadline: number,
+  preferImmutable = false
+): SqliteQueryResult {
   const envPath = process.env.PATH ?? ''
-  if (sqliteMissingForPath === envPath) return null
-  if (Date.now() >= deadline || !fs.existsSync(dbPath)) return null
+  if (sqliteMissingForPath === envPath) return { raw: null, usedImmutable: preferImmutable }
+  if (Date.now() >= deadline || !fs.existsSync(dbPath)) return { raw: null, usedImmutable: preferImmutable }
   // L6: Cross-platform read-only SQLite URI (normalize Windows backslashes) + graceful fallback if sqlite3 CLI is absent.
   const normalizedPath = process.platform === 'win32'
     ? '/' + dbPath.replace(/\\/g, '/').replace(/^\/+/, '')
@@ -123,27 +133,41 @@ function querySqliteJson(dbPath: string, sql: string, deadline: number): string 
     maxBuffer: 8 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'ignore']
   })
+  if (preferImmutable) {
+    try {
+      return { raw: runQuery(`file:${normalizedPath}?mode=ro&immutable=1`), usedImmutable: true }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        sqliteMissingForPath = envPath
+      }
+      return { raw: null, usedImmutable: true }
+    }
+  }
   try {
-    return runQuery(`file:${normalizedPath}?mode=ro`)
+    return { raw: runQuery(`file:${normalizedPath}?mode=ro`), usedImmutable: false }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code
     if (code === 'ENOENT') {
       sqliteMissingForPath = envPath
-      return null
+      return { raw: null, usedImmutable: false }
     }
-    if (code === 'ETIMEDOUT' || Date.now() >= deadline) return null
+    if (code === 'ETIMEDOUT' || Date.now() >= deadline) return { raw: null, usedImmutable: false }
     // Closed WAL-mode databases without a -shm sidecar fail under ?mode=ro with
     // SQLITE_CANTOPEN (14) because creating -shm requires write access. Retry once
     // with &immutable=1 for a read-only snapshot without creating -shm/-wal files.
     try {
-      return runQuery(`file:${normalizedPath}?mode=ro&immutable=1`)
+      return { raw: runQuery(`file:${normalizedPath}?mode=ro&immutable=1`), usedImmutable: true }
     } catch (fallbackErr) {
       if ((fallbackErr as NodeJS.ErrnoException)?.code === 'ENOENT') {
         sqliteMissingForPath = envPath
       }
-      return null
+      return { raw: null, usedImmutable: false }
     }
   }
+}
+
+function querySqliteJson(dbPath: string, sql: string, deadline: number): string | null {
+  return querySqliteJsonWithMode(dbPath, sql, deadline, false).raw
 }
 
 type RawOrcaCatalogModel = {
@@ -1255,6 +1279,38 @@ function extractChatSessionIdFromTabId(tabId: string): string | undefined {
   return undefined
 }
 
+export type ActiveWorkspaceTabMatch =
+  | {
+      matchedWorkspace: true
+      kind: 'chat'
+      tabId: string
+      sessionId: string
+      worktreeKey?: string
+    }
+  | {
+      matchedWorkspace: true
+      kind: 'terminal'
+      tabId: string
+      leafId?: string
+      ptyId?: string
+      worktreeKey?: string
+    }
+  | {
+      matchedWorkspace: true
+      kind: 'other'
+      tabId?: string
+      contentType?: string
+      worktreeKey?: string
+    }
+  | {
+      matchedWorkspace: true
+      kind: 'ambiguous'
+      worktreeKey?: string
+    }
+  | {
+      matchedWorkspace: false
+    }
+
 type RawWorkspaceSessionTabGroup = {
   id?: unknown
   activeTabId?: unknown
@@ -1266,71 +1322,286 @@ type RawWorkspaceSessionUnifiedTab = {
   contentType?: unknown
 }
 
+type RawWorkspaceSessionTerminalTab = {
+  id?: unknown
+  ptyId?: unknown
+  worktreeId?: unknown
+}
+
+type RawWorkspaceSessionTerminalLayout = {
+  activeLeafId?: unknown
+  ptyIdsByLeafId?: Record<string, unknown>
+}
+
 type RawWorkspaceSessionDoc = {
   activeWorktreeId?: unknown
   activeTabId?: unknown
   tabGroups?: Record<string, unknown>
   activeGroupIdByWorktree?: Record<string, unknown>
   activeTabIdByWorktree?: Record<string, unknown>
+  activeTabTypeByWorktree?: Record<string, unknown>
   unifiedTabs?: Record<string, unknown>
+  tabsByWorktree?: Record<string, unknown>
+  terminalLayoutsByTabId?: Record<string, unknown>
 }
 
-function resolveTabIdToChatSession(tabId: string, unifiedTabs: unknown): string | undefined {
-  const trimmedTabId = tabId.trim()
-  if (!trimmedTabId) return undefined
-  if (Array.isArray(unifiedTabs)) {
-    const matchedTab = unifiedTabs.find(
-      (t): t is RawWorkspaceSessionUnifiedTab =>
-        Boolean(
-          t &&
-          typeof t === 'object' &&
-          typeof (t as RawWorkspaceSessionUnifiedTab).id === 'string' &&
-          (t as RawWorkspaceSessionUnifiedTab).id === trimmedTabId
-        )
-    )
-    if (matchedTab) {
-      const contentType = typeof matchedTab.contentType === 'string' ? matchedTab.contentType.trim() : ''
-      if (contentType && contentType !== 'agent-session') {
-        return undefined
+const WORKSPACE_SESSION_MAP_FIELDS = new Set<string>([
+  'tabGroups',
+  'activeGroupIdByWorktree',
+  'activeTabIdByWorktree',
+  'activeTabTypeByWorktree',
+  'unifiedTabs',
+  'tabsByWorktree',
+  'terminalLayoutsByTabId'
+])
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function lookupRecordValueByWorktreeKey(
+  record: Record<string, unknown> | undefined,
+  worktreeKey: string
+): unknown {
+  if (!record || !worktreeKey) return undefined
+  if (Object.hasOwn(record, worktreeKey)) return record[worktreeKey]
+  const fallback = findMatchingRecordKeys(record, [worktreeKey], '')
+  if (fallback.exactKeys.length === 1) {
+    return record[fallback.exactKeys[0]]
+  }
+  return undefined
+}
+
+function resolveTerminalTabDetails(
+  tabId: string,
+  entityId: string | undefined,
+  terminalTabs: unknown,
+  terminalLayoutsByTabId: Record<string, unknown> | undefined
+): { leafId?: string; ptyId?: string } {
+  const candidateIds = [tabId, ...(entityId && entityId !== tabId ? [entityId] : [])]
+  let leafId: string | undefined
+  let ptyId: string | undefined
+
+  if (terminalLayoutsByTabId) {
+    for (const candidateId of candidateIds) {
+      const rawLayout = terminalLayoutsByTabId[candidateId]
+      if (!isPlainRecord(rawLayout)) continue
+      const layout = rawLayout as RawWorkspaceSessionTerminalLayout
+      if (!leafId && typeof layout.activeLeafId === 'string' && layout.activeLeafId.trim()) {
+        leafId = layout.activeLeafId.trim()
       }
-      const fromId = extractChatSessionIdFromTabId(trimmedTabId)
-      if (fromId) return fromId
-      if (contentType === 'agent-session' && typeof matchedTab.entityId === 'string') {
-        return extractChatSessionIdFromTabId(matchedTab.entityId)
+      if (!ptyId && leafId && isPlainRecord(layout.ptyIdsByLeafId)) {
+        const rawPty = layout.ptyIdsByLeafId[leafId]
+        if (typeof rawPty === 'string' && rawPty.trim()) {
+          ptyId = rawPty.trim()
+        }
       }
-      return undefined
+      if (leafId || ptyId) break
     }
   }
-  return extractChatSessionIdFromTabId(trimmedTabId)
+
+  if (!ptyId && Array.isArray(terminalTabs)) {
+    const matchedTerm = terminalTabs.find(
+      (t): t is RawWorkspaceSessionTerminalTab => {
+        if (!t || typeof t !== 'object') return false
+        const id = (t as RawWorkspaceSessionTerminalTab).id
+        return typeof id === 'string' && candidateIds.includes(id.trim())
+      }
+    )
+    if (matchedTerm && typeof matchedTerm.ptyId === 'string' && matchedTerm.ptyId.trim()) {
+      ptyId = matchedTerm.ptyId.trim()
+    }
+  }
+
+  return {
+    ...(leafId ? { leafId } : {}),
+    ...(ptyId ? { ptyId } : {})
+  }
 }
 
-function resolveActiveChatFromWorkspaceSessionDoc(
+function classifyActiveTab(
+  tabId: string,
+  worktreeKey: string,
+  doc: RawWorkspaceSessionDoc
+): Exclude<ActiveWorkspaceTabMatch, { matchedWorkspace: false }> {
+  const trimmedTabId = tabId.trim()
+  if (!trimmedTabId) {
+    return { matchedWorkspace: true, kind: 'other', ...(worktreeKey ? { worktreeKey } : {}) }
+  }
+
+  const unifiedTabsMap = isPlainRecord(doc.unifiedTabs) ? doc.unifiedTabs : undefined
+  const tabsByWorktreeMap = isPlainRecord(doc.tabsByWorktree) ? doc.tabsByWorktree : undefined
+  const activeTabTypeMap = isPlainRecord(doc.activeTabTypeByWorktree) ? doc.activeTabTypeByWorktree : undefined
+  const terminalLayoutsMap = isPlainRecord(doc.terminalLayoutsByTabId) ? doc.terminalLayoutsByTabId : undefined
+
+  const unifiedTabs = lookupRecordValueByWorktreeKey(unifiedTabsMap, worktreeKey)
+  const terminalTabs = lookupRecordValueByWorktreeKey(tabsByWorktreeMap, worktreeKey)
+  const rawActiveTabType = lookupRecordValueByWorktreeKey(activeTabTypeMap, worktreeKey)
+  const activeTabType = typeof rawActiveTabType === 'string' ? rawActiveTabType.trim().toLowerCase() : ''
+
+  // 1. Explicit unifiedTabs metadata takes top precedence.
+  if (Array.isArray(unifiedTabs)) {
+    const matchedTab = unifiedTabs.find(
+      (t): t is RawWorkspaceSessionUnifiedTab => {
+        if (!t || typeof t !== 'object') return false
+        const id = (t as RawWorkspaceSessionUnifiedTab).id
+        return typeof id === 'string' && id.trim() === trimmedTabId
+      }
+    )
+    if (matchedTab) {
+      const contentType = typeof matchedTab.contentType === 'string' ? matchedTab.contentType.trim().toLowerCase() : ''
+      const entityId = typeof matchedTab.entityId === 'string' && matchedTab.entityId.trim() ? matchedTab.entityId.trim() : undefined
+      if (contentType === 'agent-session') {
+        const sessionId = extractChatSessionIdFromTabId(trimmedTabId) ?? (entityId ? extractChatSessionIdFromTabId(entityId) : undefined)
+        if (sessionId) {
+          return {
+            matchedWorkspace: true,
+            kind: 'chat',
+            tabId: trimmedTabId,
+            sessionId,
+            ...(worktreeKey ? { worktreeKey } : {})
+          }
+        }
+        return {
+          matchedWorkspace: true,
+          kind: 'other',
+          tabId: trimmedTabId,
+          contentType,
+          ...(worktreeKey ? { worktreeKey } : {})
+        }
+      }
+      if (contentType === 'terminal') {
+        const details = resolveTerminalTabDetails(trimmedTabId, entityId, terminalTabs, terminalLayoutsMap)
+        return {
+          matchedWorkspace: true,
+          kind: 'terminal',
+          tabId: trimmedTabId,
+          ...details,
+          ...(worktreeKey ? { worktreeKey } : {})
+        }
+      }
+      if (contentType) {
+        return {
+          matchedWorkspace: true,
+          kind: 'other',
+          tabId: trimmedTabId,
+          contentType,
+          ...(worktreeKey ? { worktreeKey } : {})
+        }
+      }
+    }
+  }
+
+  // 2. Explicit structured chat prefixes are unambiguously native chat tabs.
+  if (/^(?:structured-agent-session-|orca_session_id:)/i.test(trimmedTabId)) {
+    const sessionId = extractChatSessionIdFromTabId(trimmedTabId)
+    if (sessionId) {
+      return {
+        matchedWorkspace: true,
+        kind: 'chat',
+        tabId: trimmedTabId,
+        sessionId,
+        ...(worktreeKey ? { worktreeKey } : {})
+      }
+    }
+  }
+
+  // 3. Explicit terminal tab / layout entries identify terminal tabs even when tabId is a bare UUID.
+  const hasTerminalTabEntry =
+    Array.isArray(terminalTabs) &&
+    terminalTabs.some(t => {
+      if (!t || typeof t !== 'object') return false
+      const id = (t as RawWorkspaceSessionTerminalTab).id
+      return typeof id === 'string' && id.trim() === trimmedTabId
+    })
+  const hasTerminalLayoutEntry = Boolean(terminalLayoutsMap && isPlainRecord(terminalLayoutsMap[trimmedTabId]))
+  if (hasTerminalTabEntry || hasTerminalLayoutEntry) {
+    const details = resolveTerminalTabDetails(trimmedTabId, undefined, terminalTabs, terminalLayoutsMap)
+    return {
+      matchedWorkspace: true,
+      kind: 'terminal',
+      tabId: trimmedTabId,
+      ...details,
+      ...(worktreeKey ? { worktreeKey } : {})
+    }
+  }
+
+  // 4. Fallback to activeTabTypeByWorktree when unifiedTabs/tabsByWorktree lacked the tab entry.
+  if (activeTabType === 'terminal') {
+    const details = resolveTerminalTabDetails(trimmedTabId, undefined, terminalTabs, terminalLayoutsMap)
+    return {
+      matchedWorkspace: true,
+      kind: 'terminal',
+      tabId: trimmedTabId,
+      ...details,
+      ...(worktreeKey ? { worktreeKey } : {})
+    }
+  }
+  if (activeTabType && activeTabType !== 'agent-session') {
+    return {
+      matchedWorkspace: true,
+      kind: 'other',
+      tabId: trimmedTabId,
+      contentType: activeTabType,
+      ...(worktreeKey ? { worktreeKey } : {})
+    }
+  }
+
+  // 5. Bare UUID fallback (legacy workspaceSession top-level activeTabId / activeTabIdByWorktree).
+  const fallbackSessionId = extractChatSessionIdFromTabId(trimmedTabId)
+  if (fallbackSessionId) {
+    return {
+      matchedWorkspace: true,
+      kind: 'chat',
+      tabId: trimmedTabId,
+      sessionId: fallbackSessionId,
+      ...(worktreeKey ? { worktreeKey } : {})
+    }
+  }
+
+  return {
+    matchedWorkspace: true,
+    kind: 'other',
+    tabId: trimmedTabId,
+    ...(worktreeKey ? { worktreeKey } : {})
+  }
+}
+
+function activeTabMatchSignature(match: Exclude<ActiveWorkspaceTabMatch, { matchedWorkspace: false }>): string {
+  if (match.kind === 'chat') return `chat:${match.sessionId}`
+  if (match.kind === 'terminal') return `terminal:${match.tabId}:${match.leafId ?? ''}:${match.ptyId ?? ''}`
+  if (match.kind === 'other') return `other:${match.contentType ?? ''}:${match.tabId ?? ''}`
+  return 'ambiguous'
+}
+
+function mergeActiveTabMatches(
+  results: Array<Exclude<ActiveWorkspaceTabMatch, { matchedWorkspace: false }>>
+): Exclude<ActiveWorkspaceTabMatch, { matchedWorkspace: false }> | null {
+  if (results.length === 0) return null
+  if (results.length === 1) return results[0]
+  if (results.some(r => r.kind === 'ambiguous')) {
+    return { matchedWorkspace: true, kind: 'ambiguous' }
+  }
+  const signatures = new Set(results.map(activeTabMatchSignature))
+  if (signatures.size === 1) return results[0]
+  return { matchedWorkspace: true, kind: 'ambiguous' }
+}
+
+function resolveActiveTabFromWorkspaceSessionDoc(
   doc: RawWorkspaceSessionDoc,
   normalizedIds: readonly string[],
   workspacePath: string
-): { matchedWorkspace: boolean; sessionId?: string } {
-  const unifiedTabsMap =
-    doc.unifiedTabs && typeof doc.unifiedTabs === 'object' && !Array.isArray(doc.unifiedTabs)
-      ? doc.unifiedTabs
-      : undefined
-  const activeGroupMap =
-    doc.activeGroupIdByWorktree && typeof doc.activeGroupIdByWorktree === 'object' && !Array.isArray(doc.activeGroupIdByWorktree)
-      ? doc.activeGroupIdByWorktree
-      : undefined
+): ActiveWorkspaceTabMatch {
+  const activeGroupMap = isPlainRecord(doc.activeGroupIdByWorktree) ? doc.activeGroupIdByWorktree : undefined
 
-  let matchedAny = false
-
-  // 1. Priority 1: tabGroups (paired with activeGroupIdByWorktree)
-  const tabGroupsMap =
-    doc.tabGroups && typeof doc.tabGroups === 'object' && !Array.isArray(doc.tabGroups)
-      ? doc.tabGroups
-      : undefined
+  // 1. Priority 1: tabGroups (paired with activeGroupIdByWorktree) — authoritative on Orca 1.4.301+
+  //    even when activeTabIdByWorktree is null or still holds an older terminal/chat tab ID.
+  const tabGroupsMap = isPlainRecord(doc.tabGroups) ? doc.tabGroups : undefined
   if (tabGroupsMap) {
     const { exactKeys, pathKeys } = findMatchingRecordKeys(tabGroupsMap, normalizedIds, workspacePath)
     const keysToInspect = exactKeys.length > 0 ? exactKeys : pathKeys
     if (keysToInspect.length > 0) {
-      matchedAny = true
-      const groupResults: Array<{ authoritative: boolean; sessionId?: string }> = []
+      const groupResults: Array<Exclude<ActiveWorkspaceTabMatch, { matchedWorkspace: false }>> = []
       for (const key of keysToInspect) {
         const rawGroups = tabGroupsMap[key]
         if (!Array.isArray(rawGroups)) continue
@@ -1338,13 +1609,7 @@ function resolveActiveChatFromWorkspaceSessionDoc(
           (g): g is RawWorkspaceSessionTabGroup => Boolean(g && typeof g === 'object')
         )
         if (groups.length === 0) continue
-        let rawActiveGroupId = activeGroupMap?.[key]
-        if (rawActiveGroupId === undefined && activeGroupMap) {
-          const fallbackGroupKeys = findMatchingRecordKeys(activeGroupMap, [key], '')
-          if (fallbackGroupKeys.exactKeys.length === 1) {
-            rawActiveGroupId = activeGroupMap[fallbackGroupKeys.exactKeys[0]]
-          }
-        }
+        const rawActiveGroupId = lookupRecordValueByWorktreeKey(activeGroupMap, key)
         const activeGroupId =
           typeof rawActiveGroupId === 'string' && rawActiveGroupId.trim() ? rawActiveGroupId.trim() : undefined
         let chosenGroup: RawWorkspaceSessionTabGroup | undefined
@@ -1356,62 +1621,36 @@ function resolveActiveChatFromWorkspaceSessionDoc(
             chosenGroup = groups[0]
           } else {
             // Multiple tab groups without an identifiable active group -> fail closed.
-            groupResults.push({ authoritative: true, sessionId: undefined })
+            groupResults.push({ matchedWorkspace: true, kind: 'ambiguous', worktreeKey: key })
             continue
           }
         }
         const activeTabId = typeof chosenGroup.activeTabId === 'string' ? chosenGroup.activeTabId.trim() : ''
         if (activeTabId) {
-          groupResults.push({
-            authoritative: true,
-            sessionId: resolveTabIdToChatSession(activeTabId, unifiedTabsMap?.[key])
-          })
+          groupResults.push(classifyActiveTab(activeTabId, key, doc))
         }
       }
-      const authoritative = groupResults.filter(r => r.authoritative)
-      if (authoritative.length === 1) {
-        return { matchedWorkspace: true, sessionId: authoritative[0].sessionId }
-      }
-      if (authoritative.length > 1) {
-        const distinct = new Set(authoritative.map(r => r.sessionId ?? ''))
-        if (distinct.size === 1) {
-          return { matchedWorkspace: true, sessionId: authoritative[0].sessionId }
-        }
-        return { matchedWorkspace: true, sessionId: undefined }
-      }
+      const merged = mergeActiveTabMatches(groupResults)
+      if (merged) return merged
     }
   }
 
-  // 2. Priority 2: activeTabIdByWorktree[worktreeKey]
-  const activeTabMap =
-    doc.activeTabIdByWorktree && typeof doc.activeTabIdByWorktree === 'object' && !Array.isArray(doc.activeTabIdByWorktree)
-      ? doc.activeTabIdByWorktree
-      : undefined
+  // 2. Priority 2: activeTabIdByWorktree[worktreeKey] (fallback only when tabGroups had no activeTabId)
+  const activeTabMap = isPlainRecord(doc.activeTabIdByWorktree) ? doc.activeTabIdByWorktree : undefined
   if (activeTabMap) {
     const { exactKeys, pathKeys } = findMatchingRecordKeys(activeTabMap, normalizedIds, workspacePath)
     const keysToInspect = exactKeys.length > 0 ? exactKeys : pathKeys
     if (keysToInspect.length > 0) {
-      matchedAny = true
-      const resolvedEntries: Array<{ sessionId?: string }> = []
+      const resolvedEntries: Array<Exclude<ActiveWorkspaceTabMatch, { matchedWorkspace: false }>> = []
       for (const key of keysToInspect) {
         const rawTabId = activeTabMap[key]
         const tabId = typeof rawTabId === 'string' ? rawTabId.trim() : ''
         if (tabId) {
-          resolvedEntries.push({
-            sessionId: resolveTabIdToChatSession(tabId, unifiedTabsMap?.[key])
-          })
+          resolvedEntries.push(classifyActiveTab(tabId, key, doc))
         }
       }
-      if (resolvedEntries.length === 1) {
-        return { matchedWorkspace: true, sessionId: resolvedEntries[0].sessionId }
-      }
-      if (resolvedEntries.length > 1) {
-        const distinct = new Set(resolvedEntries.map(r => r.sessionId ?? ''))
-        if (distinct.size === 1) {
-          return { matchedWorkspace: true, sessionId: resolvedEntries[0].sessionId }
-        }
-        return { matchedWorkspace: true, sessionId: undefined }
-      }
+      const merged = mergeActiveTabMatches(resolvedEntries)
+      if (merged) return merged
     }
   }
 
@@ -1421,17 +1660,302 @@ function resolveActiveChatFromWorkspaceSessionDoc(
     topWorktreeId &&
     (matchesWorkspaceKeyExact(topWorktreeId, normalizedIds) || matchesWorkspaceKeyByPath(topWorktreeId, workspacePath))
   ) {
-    matchedAny = true
     const topTabId = typeof doc.activeTabId === 'string' ? doc.activeTabId.trim() : ''
     if (topTabId) {
-      return {
-        matchedWorkspace: true,
-        sessionId: resolveTabIdToChatSession(topTabId, unifiedTabsMap?.[topWorktreeId])
+      return classifyActiveTab(topTabId, topWorktreeId, doc)
+    }
+  }
+
+  return { matchedWorkspace: false }
+}
+
+function expandWorkspaceIdsWithAliases(
+  normalizedIds: readonly string[],
+  aliases: Record<string, unknown> | undefined
+): string[] {
+  if (!aliases || normalizedIds.length === 0) return [...normalizedIds]
+  const out = new Set<string>(normalizedIds)
+  const targetTokens = new Set<string>()
+  for (const id of normalizedIds) {
+    targetTokens.add(id)
+    targetTokens.add(id.replace(/^identity:/, ''))
+    targetTokens.add(normalizeWorktreeKeyId(id))
+  }
+  for (const [rawKey, rawVal] of Object.entries(aliases)) {
+    const keyTrimmed = rawKey.trim()
+    if (!keyTrimmed) continue
+    const keyWithoutHost = keyTrimmed.replace(/^local\|/, '')
+    const aliasValues: string[] = Array.isArray(rawVal)
+      ? rawVal.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(Boolean)
+      : typeof rawVal === 'string' && rawVal.trim()
+        ? [rawVal.trim()]
+        : []
+    const matchedValue = aliasValues.some(v => targetTokens.has(v) || targetTokens.has(v.replace(/^identity:/, '')))
+    if (matchedValue) {
+      if (keyWithoutHost) out.add(keyWithoutHost)
+      out.add(keyTrimmed)
+    } else if (targetTokens.has(keyTrimmed) || targetTokens.has(keyWithoutHost)) {
+      for (const v of aliasValues) {
+        out.add(v)
+        if (!v.startsWith('identity:')) out.add('identity:' + v)
+      }
+    }
+  }
+  return Array.from(out)
+}
+
+function decodeMaybeCompressedJson(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw
+  const decoded = decodeOrcaCatalogRowValue(raw.trim())
+  if (!decoded) return undefined
+  try {
+    return JSON.parse(decoded)
+  } catch {
+    return undefined
+  }
+}
+
+function assembleWorkspaceSessionFromParts(
+  rawParts: unknown,
+  rawAliases: unknown
+): { doc: RawWorkspaceSessionDoc; aliases?: Record<string, unknown> } {
+  const doc: RawWorkspaceSessionDoc = {}
+  if (Array.isArray(rawParts)) {
+    for (const row of rawParts) {
+      if (!Array.isArray(row) || row.length < 2 || typeof row[0] !== 'string') continue
+      let keyParts: unknown
+      try {
+        keyParts = JSON.parse(row[0])
+      } catch {
+        continue
+      }
+      if (!Array.isArray(keyParts) || keyParts.length === 0 || typeof keyParts[0] !== 'string') continue
+      const field = keyParts[0]
+      const value = decodeMaybeCompressedJson(row[1])
+      if (value === undefined) continue
+      if ((field === 'activeWorktreeId' || field === 'activeTabId') && keyParts.length === 1) {
+        doc[field] = value
+        continue
+      }
+      if (!WORKSPACE_SESSION_MAP_FIELDS.has(field)) continue
+      const mapField = field as
+        | 'tabGroups'
+        | 'activeGroupIdByWorktree'
+        | 'activeTabIdByWorktree'
+        | 'activeTabTypeByWorktree'
+        | 'unifiedTabs'
+        | 'tabsByWorktree'
+        | 'terminalLayoutsByTabId'
+      if (!doc[mapField]) doc[mapField] = {}
+      if (keyParts.length === 1 && isPlainRecord(value)) {
+        Object.assign(doc[mapField]!, value)
+      } else if (keyParts.length >= 2 && typeof keyParts[1] === 'string' && keyParts[1].trim()) {
+        doc[mapField]![keyParts[1]] = value
       }
     }
   }
 
-  return { matchedWorkspace: matchedAny }
+  let aliases: Record<string, unknown> | undefined
+  if (Array.isArray(rawAliases) && rawAliases.length > 0) {
+    const map: Record<string, unknown> = {}
+    for (const row of rawAliases) {
+      if (!Array.isArray(row) || row.length < 2 || typeof row[0] !== 'string') continue
+      let keyParts: unknown
+      try {
+        keyParts = JSON.parse(row[0])
+      } catch {
+        continue
+      }
+      if (!Array.isArray(keyParts) || keyParts.length === 0 || typeof keyParts[0] !== 'string') continue
+      const value = decodeMaybeCompressedJson(row[1])
+      if (value === undefined) continue
+      if (keyParts.length === 1) {
+        map[keyParts[0]] = value
+      }
+    }
+    if (Object.keys(map).length > 0) aliases = map
+  }
+
+  return { doc, ...(aliases ? { aliases } : {}) }
+}
+
+type ProfileStateSchemaProbe = {
+  hasParts?: number
+  hasPartsMeta?: number
+  hasDocs?: number
+  partsMetaHasRev?: number
+  docsHasRev?: number
+}
+
+function loadWorkspaceSessionFromProfileDb(
+  dbPath: string,
+  deadline: number,
+  includeAliases: boolean
+): { doc: RawWorkspaceSessionDoc; aliases?: Record<string, unknown> } | null {
+  const schemaProbeSql =
+    "SELECT json_object(" +
+    "'hasParts', EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile_state_document_parts'), " +
+    "'hasPartsMeta', EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile_state_document_parts_meta'), " +
+    "'hasDocs', EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile_state_documents'), " +
+    "'partsMetaHasRev', EXISTS(SELECT 1 FROM pragma_table_info('profile_state_document_parts_meta') WHERE name = 'revision'), " +
+    "'docsHasRev', EXISTS(SELECT 1 FROM pragma_table_info('profile_state_documents') WHERE name = 'revision')" +
+    ");"
+
+  const probe = querySqliteJsonWithMode(dbPath, schemaProbeSql, deadline, false)
+  if (!probe.raw || !probe.raw.trim()) return null
+
+  let schema: ProfileStateSchemaProbe
+  try {
+    schema = JSON.parse(probe.raw.trim()) as ProfileStateSchemaProbe
+  } catch {
+    return null
+  }
+  const hasParts = schema.hasParts === 1
+  const hasPartsMeta = schema.hasPartsMeta === 1
+  const hasDocs = schema.hasDocs === 1
+  const partsMetaHasRev = schema.partsMetaHasRev === 1
+  const docsHasRev = schema.docsHasRev === 1
+
+  // 1. Orca 1.4.301+ sharded storage (`profile_state_document_parts`): read only active-tab routing parts
+  //    (and optional `worktreeIdentityAliases`), never scrollback/history/editor payloads.
+  if (hasParts && Date.now() < deadline) {
+    const partsRevExpr = hasPartsMeta && partsMetaHasRev
+      ? "(SELECT revision FROM profile_state_document_parts_meta WHERE domain = 'workspaceSession' LIMIT 1)"
+      : 'NULL'
+    const docsRevExpr = hasDocs && docsHasRev
+      ? "(SELECT revision FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1)"
+      : 'NULL'
+    const aliasesExpr = includeAliases
+      ? "COALESCE(json((SELECT json_group_array(json_array(part_key, payload)) FROM profile_state_document_parts WHERE domain = 'worktreeIdentityAliases')), json('[]'))"
+      : "json('[]')"
+    const shardedSql =
+      "SELECT json_object(" +
+      `'partsRev', ${partsRevExpr}, ` +
+      `'docsRev', ${docsRevExpr}, ` +
+      "'partsCount', (SELECT count(*) FROM profile_state_document_parts WHERE domain = 'workspaceSession'), " +
+      "'parts', COALESCE(json((SELECT json_group_array(json_array(part_key, payload)) FROM profile_state_document_parts " +
+      "WHERE domain = 'workspaceSession' AND json_valid(part_key) AND json_extract(part_key, '$[0]') IN (" +
+      "'activeWorktreeId', 'activeTabId', 'tabGroups', 'activeGroupIdByWorktree', 'activeTabIdByWorktree', " +
+      "'activeTabTypeByWorktree', 'unifiedTabs', 'tabsByWorktree', 'terminalLayoutsByTabId'" +
+      "))), json('[]')), " +
+      `'aliases', ${aliasesExpr}` +
+      ");"
+
+    const shardedRes = querySqliteJsonWithMode(dbPath, shardedSql, deadline, probe.usedImmutable)
+    if (shardedRes.raw && shardedRes.raw.trim()) {
+      try {
+        const parsed = JSON.parse(shardedRes.raw.trim()) as {
+          partsRev?: unknown
+          docsRev?: unknown
+          partsCount?: unknown
+          parts?: unknown
+          aliases?: unknown
+        }
+        const partsCount = typeof parsed.partsCount === 'number' ? parsed.partsCount : 0
+        const partsRev = typeof parsed.partsRev === 'number' ? parsed.partsRev : null
+        const docsRev = typeof parsed.docsRev === 'number' ? parsed.docsRev : null
+        const legacyStrictlyNewer = partsRev !== null && docsRev !== null && docsRev > partsRev
+        if (partsCount > 0 && !legacyStrictlyNewer) {
+          return assembleWorkspaceSessionFromParts(parsed.parts, parsed.aliases)
+        }
+      } catch {
+        // Fall through to legacy table only if sharded payload could not be parsed.
+      }
+    }
+  }
+
+  // 2. Legacy `profile_state_documents` fallback (or when legacy revision is strictly newer than sharded parts).
+  if (hasDocs && Date.now() < deadline) {
+    const legacyAliasesExpr = includeAliases
+      ? "(SELECT CASE WHEN json_valid(payload) THEN json(payload) WHEN substr(payload, 1, 3) = 'z1:' THEN payload ELSE NULL END FROM profile_state_documents WHERE domain = 'worktreeIdentityAliases' LIMIT 1)"
+      : 'NULL'
+    const legacySql =
+      "SELECT json_object(" +
+      "'session', (SELECT CASE WHEN json_valid(payload) THEN json_object(" +
+      "'activeWorktreeId', json_extract(payload, '$.activeWorktreeId'), " +
+      "'activeTabId', json_extract(payload, '$.activeTabId'), " +
+      "'activeTabIdByWorktree', json_extract(payload, '$.activeTabIdByWorktree'), " +
+      "'activeGroupIdByWorktree', json_extract(payload, '$.activeGroupIdByWorktree'), " +
+      "'activeTabTypeByWorktree', json_extract(payload, '$.activeTabTypeByWorktree'), " +
+      "'tabGroups', json_extract(payload, '$.tabGroups'), " +
+      "'unifiedTabs', json_extract(payload, '$.unifiedTabs'), " +
+      "'tabsByWorktree', json_extract(payload, '$.tabsByWorktree'), " +
+      "'terminalLayoutsByTabId', json_extract(payload, '$.terminalLayoutsByTabId')" +
+      ") WHEN substr(payload, 1, 3) = 'z1:' THEN payload ELSE NULL END " +
+      "FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1), " +
+      `'aliases', ${legacyAliasesExpr}` +
+      ");"
+
+    const legacyRes = querySqliteJsonWithMode(dbPath, legacySql, deadline, probe.usedImmutable)
+    if (legacyRes.raw && legacyRes.raw.trim()) {
+      try {
+        const envelope = JSON.parse(legacyRes.raw.trim()) as { session?: unknown; aliases?: unknown }
+        const sessionObj = typeof envelope.session === 'string'
+          ? decodeMaybeCompressedJson(envelope.session)
+          : envelope.session
+        if (!isPlainRecord(sessionObj)) return null
+        const aliasesObj = typeof envelope.aliases === 'string'
+          ? decodeMaybeCompressedJson(envelope.aliases)
+          : envelope.aliases
+        return {
+          doc: sessionObj as RawWorkspaceSessionDoc,
+          ...(isPlainRecord(aliasesObj) ? { aliases: aliasesObj } : {})
+        }
+      } catch {
+        return null
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Read-only lookup of the currently focused tab (native Chat, Terminal, or other non-agent tab)
+ * for a workspace from Orca's `profile-state.db` (`domain = 'workspaceSession'`).
+ *
+ * Supports both Orca 1.4.301+ sharded `profile_state_document_parts` (taking precedence over
+ * frozen `profile_state_documents` when revision is current) and legacy `profile_state_documents`.
+ * Respects `CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1'` unless an explicit `cacheHome` is provided.
+ */
+export function detectActiveWorkspaceTabForWorkspace(
+  workspaceIds: readonly string[],
+  workspacePath: string,
+  cacheHome?: string,
+  budgetMs = 400
+): ActiveWorkspaceTabMatch {
+  const explicitCacheHome = typeof cacheHome === 'string' && cacheHome.trim() ? cacheHome.trim() : undefined
+  if (!explicitCacheHome && process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1') {
+    return { matchedWorkspace: false }
+  }
+  const normalizedIds = Array.from(
+    new Set(
+      workspaceIds
+        .filter((id): id is string => typeof id === 'string')
+        .map(id => id.trim())
+        .filter(Boolean)
+    )
+  )
+  const cleanWorkspacePath = typeof workspacePath === 'string' ? workspacePath.trim() : ''
+  if (normalizedIds.length === 0 && !cleanWorkspacePath) {
+    return { matchedWorkspace: false }
+  }
+  const includeAliases = normalizedIds.some(id => /^(?:identity:|wt2:)/i.test(id))
+  const resolvedCacheHome = explicitCacheHome ?? defaultCacheHome()
+  const deadline = Date.now() + budgetMs
+  const candidateDbs = collectOrcaProfileStateDbs(resolvedCacheHome)
+
+  for (const dbPath of candidateDbs) {
+    if (Date.now() >= deadline) break
+    const loaded = loadWorkspaceSessionFromProfileDb(dbPath, deadline, includeAliases)
+    if (!loaded) continue
+    const expandedIds = expandWorkspaceIdsWithAliases(normalizedIds, loaded.aliases)
+    const resolved = resolveActiveTabFromWorkspaceSessionDoc(loaded.doc, expandedIds, cleanWorkspacePath)
+    if (resolved.matchedWorkspace) {
+      return resolved
+    }
+  }
+  return { matchedWorkspace: false }
 }
 
 /**
@@ -1446,55 +1970,8 @@ export function detectActiveChatSessionIdForWorkspace(
   cacheHome?: string,
   budgetMs = 400
 ): string | undefined {
-  const explicitCacheHome = typeof cacheHome === 'string' && cacheHome.trim() ? cacheHome.trim() : undefined
-  if (!explicitCacheHome && process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1') {
-    return undefined
-  }
-  const normalizedIds = Array.from(
-    new Set(
-      workspaceIds
-        .filter((id): id is string => typeof id === 'string')
-        .map(id => id.trim())
-        .filter(Boolean)
-    )
-  )
-  const cleanWorkspacePath = typeof workspacePath === 'string' ? workspacePath.trim() : ''
-  if (normalizedIds.length === 0 && !cleanWorkspacePath) {
-    return undefined
-  }
-  const resolvedCacheHome = explicitCacheHome ?? defaultCacheHome()
-  const deadline = Date.now() + budgetMs
-  const candidateDbs = collectOrcaProfileStateDbs(resolvedCacheHome)
-
-  const workspaceSessionSql =
-    "SELECT CASE WHEN json_valid(payload) THEN json_object(" +
-    "'activeWorktreeId', json_extract(payload, '$.activeWorktreeId'), " +
-    "'activeTabId', json_extract(payload, '$.activeTabId'), " +
-    "'activeTabIdByWorktree', json_extract(payload, '$.activeTabIdByWorktree'), " +
-    "'activeGroupIdByWorktree', json_extract(payload, '$.activeGroupIdByWorktree'), " +
-    "'tabGroups', json_extract(payload, '$.tabGroups'), " +
-    "'unifiedTabs', json_extract(payload, '$.unifiedTabs')" +
-    ") WHEN substr(payload, 1, 3) = 'z1:' THEN payload ELSE NULL END " +
-    "FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1;"
-
-  for (const dbPath of candidateDbs) {
-    if (Date.now() >= deadline) break
-    const raw = querySqliteJson(dbPath, workspaceSessionSql, deadline)
-    if (!raw || !raw.trim()) continue
-    try {
-      const decoded = decodeOrcaCatalogRowValue(raw.trim())
-      if (!decoded) continue
-      const parsed = JSON.parse(decoded) as RawWorkspaceSessionDoc
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
-      const resolved = resolveActiveChatFromWorkspaceSessionDoc(parsed, normalizedIds, cleanWorkspacePath)
-      if (resolved.matchedWorkspace) {
-        return resolved.sessionId
-      }
-    } catch {
-      continue
-    }
-  }
-  return undefined
+  const activeTab = detectActiveWorkspaceTabForWorkspace(workspaceIds, workspacePath, cacheHome, budgetMs)
+  return activeTab.matchedWorkspace && activeTab.kind === 'chat' ? activeTab.sessionId : undefined
 }
 
 export function discoverCatalog(
