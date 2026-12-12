@@ -83,6 +83,7 @@ export {
 
 export {
   buildRunSummaryMarkdown,
+  computeSummaryFingerprint,
   readRunReportDocument,
   writeRunSummaryArtifacts
 } from './runner/summary'

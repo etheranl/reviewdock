@@ -2177,7 +2177,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (needsPostReviewFinalization(reconciledPtr)) {
           await finalizeRunLifecycle({
             run: reconciledPtr,
-            uiLocale
+            uiLocale,
+            updateLatest: !current
           })
         }
       }

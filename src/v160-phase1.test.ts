@@ -7,15 +7,22 @@ import { discoverCatalog } from './catalog'
 import { clearGitCommonDirCache, createDefaultConfig } from './config'
 import type { CrReviewLaunchResult } from './protocol'
 import {
+  buildCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
   buildRunSummaryMarkdown,
   evaluateGate,
+  finalizeRunLifecycle,
+  needsPostReviewFinalization,
   parseReviewCoverageBlock,
   parseReviewReportSummary,
   reconcileRunStatus,
   runMultiAgentReview,
+  writeCoordinatorState,
+  writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
 } from './review-runner'
+import { reviewDocStrings } from './review-i18n'
+import type { SupportedUiLocale } from './protocol'
 
 async function isolated(job: (dir: string) => Promise<void>): Promise<void> {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-v160-fixture-')))
@@ -73,6 +80,45 @@ function makeWorkspace(proj: string, id = 'wt-v160'): FocusedWorkspaceInfo {
   }
 }
 
+function makeOriginChatExec(ws: FocusedWorkspaceInfo, proj: string, sessionId = 'o-chat-1', agent = 'claude') {
+  return async (_bin: string, args: string[]) => {
+    const cmd = args.slice(0, 2).join(' ')
+    if (cmd === 'terminal list') {
+      return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    }
+    if (cmd === 'agent list') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { agents: [{ kind: 'chat', agent, state: 'idle', orcaSessionId: sessionId, title: 'Main Chat' }] }
+        }),
+        stderr: ''
+      }
+    }
+    if (cmd === 'worktree ps') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [{ orcaSessionId: sessionId, activity: { listed: true } }] }]
+          }
+        }),
+        stderr: ''
+      }
+    }
+    if (cmd === 'agent send') {
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: { status: 'accepted', receipt: { requestId: `req-${sessionId}`, orcaSessionId: sessionId, delivery: 'immediate' } }
+        }),
+        stderr: ''
+      }
+    }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+}
+
 test('O1: unparsed reports fail closed as INCOMPLETE (unparsedReport), preserve blocked-unparsed, and block shouldPreInitFix', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir)
   const ws = makeWorkspace(proj)
@@ -83,23 +129,7 @@ test('O1: unparsed reports fail closed as INCOMPLETE (unparsedReport), preserve 
   cfg.reviewPolicy.fixWithReviewer = false
   cfg.reviewPolicy.maxRounds = 2
 
-  const execChat = async (_bin: string, args: string[]) => {
-    if (args[0] === 'agent' && args[1] === 'list') {
-      return {
-        stdout: JSON.stringify({
-          ok: true,
-          result: {
-            agents: [{ agent: 'claude', kind: 'chat', orcaSessionId: 'orca_session_id:o1-chat', state: 'idle', worktreeId: ws.workspaceId }]
-          }
-        }),
-        stderr: ''
-      }
-    }
-    if (args[0] === 'agent' && args[1] === 'send') {
-      return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', requestId: 'req-o1' } }), stderr: '' }
-    }
-    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
-  }
+  const execChat = makeOriginChatExec(ws, proj, 'o1-chat')
 
   // 1. One valid zero-finding report + one unparsed report -> INCOMPLETE (unparsedReport)
   const run1 = await new Promise<CrReviewLaunchResult>((resolve) => {
@@ -183,6 +213,7 @@ test('O1: unparsed reports fail closed as INCOMPLETE (unparsedReport), preserve 
     'Random text without structured verdict.\n'
   )
   const rec2 = reconcileRunStatus(run2.clientRequestId)!
+  assert.equal(rec2.fixPlan?.executor, 'origin')
   assert.equal(rec2.fixHandoff, undefined, 'must not pre-init fixing while another report is unparsed')
   assert.equal(rec2.gate?.verdict, 'INCOMPLETE')
   assert.equal(rec2.gate?.reason, 'unparsedReport')
@@ -363,4 +394,143 @@ test('O2: full-repo coverage parsing, JSON isolation, D2 PASS_WITH_NOTES downgra
     'en'
   )
   assert.ok(archSpec.includes('```reviewdock-coverage'), 'architecture-baseline spec must request coverage declaration')
+}))
+
+test('O3: single source of truth summary header, fingerprint-driven R1 HISTORY refresh, LATEST-SUMMARY protection, and coordinator spec parity', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+  cfg.reviewPolicy.maxRounds = 2
+  cfg.reviewPolicy.autoCloseCompletedSessions = false
+
+  const execChat = makeOriginChatExec(ws, proj, 'o3-chat')
+
+  const r1 = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: `o3-r1-${randomUUID()}`,
+      resetRound: true,
+      onSettled: resolve,
+      execute: execChat
+    })
+  })
+  assert.equal(r1.fixPlan?.executor, 'origin')
+
+  // Check coordinator specs across all 3 modes (read-only, origin-fix, reviewer-fix) contain NO self-declare PASS/PASS_WITH_NOTES instruction
+  const originCoordSpec = fs.readFileSync(r1.coordinator!.specPath, 'utf8')
+  assert.equal(/report\s+PASS\s*\/\s*PASS_WITH_NOTES/i.test(originCoordSpec), false)
+  assert.ok(originCoordSpec.includes('reconciledCoordinatorUpdatedAt'))
+  assert.ok(originCoordSpec.includes('final === true'))
+
+  const readOnlyCoordSpec = buildCoordinatorSpecMarkdown(
+    { ...r1, autoFixAndReReview: false, allowDirectFixAndReReview: false, fixPlan: { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false } },
+    cfg,
+    catalog,
+    'en'
+  )
+  assert.equal(/report\s+PASS\s*\/\s*PASS_WITH_NOTES/i.test(readOnlyCoordSpec), false)
+  assert.ok(readOnlyCoordSpec.includes('reviewdock-run-summary'))
+
+  const reviewerFixCoordSpec = buildCoordinatorSpecMarkdown(
+    { ...r1, fixWithReviewer: true, fixPlan: { executor: 'reviewer', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true } },
+    cfg,
+    catalog,
+    'en'
+  )
+  assert.equal(/report\s+PASS\s*\/\s*PASS_WITH_NOTES/i.test(reviewerFixCoordSpec), false)
+  assert.ok(reviewerFixCoordSpec.includes('reviewdock-run-summary'))
+
+  // All 11 locales coordFinalBody reference reviewdock-run-summary & summaryPath
+  const locales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+  for (const loc of locales) {
+    const bodyFix = reviewDocStrings(loc).coordFinalBody(true, '/tmp/review-summary.md')
+    const bodyRo = reviewDocStrings(loc).coordFinalBody(false, '/tmp/review-summary.md')
+    assert.ok(bodyFix.includes('reviewdock-run-summary') && bodyFix.includes('verdict'), `locale ${loc} fix body`)
+    assert.ok(bodyRo.includes('reviewdock-run-summary') && bodyRo.includes('verdict'), `locale ${loc} read-only body`)
+  }
+
+  // R1 reports arrive with 1 Medium -> auto-fix pre-inits fixing -> summary written with IN_PROGRESS, final: false
+  fs.writeFileSync(
+    r1.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"index.ts","line":1,"title":"Needs fix"}]\n```\n'
+  )
+  fs.writeFileSync(
+    r1.launched[1].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean.\n'
+  )
+  const r1Fixing = (await finalizeRunLifecycle({ run: reconcileRunStatus(r1.clientRequestId)!, uiLocale: 'en', execute: execChat }))!
+  assert.equal(r1Fixing.gate?.verdict, 'IN_PROGRESS')
+  const r1SumBefore = fs.readFileSync(path.join(r1.reportDir, 'review-summary.md'), 'utf8')
+  const hBefore = JSON.parse(r1SumBefore.match(/<!-- reviewdock-run-summary (\{[\s\S]*?\}) -->/)![1])
+  assert.equal(hBefore.final, false)
+  assert.equal(hBefore.verdict, 'IN_PROGRESS')
+  assert.equal(hBefore.handoffPhase, 'fixing')
+
+  // Coordinator applies fix and opens external Round 2 directory with its own LATEST-SUMMARY.md
+  const bucketDir = path.dirname(r1.reportDir)
+  const r2Name = `${new Date(Date.now() + 60_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-r2`
+  const r2Dir = path.join(bucketDir, r2Name)
+  fs.mkdirSync(r2Dir, { mode: 0o700 })
+  const fixTs = Date.now() + 2000
+  fs.writeFileSync(
+    path.join(r1.reportDir, 'fix-summary-claude.md'),
+    '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["index.ts"],"testsPassed":true} -->\nFixed.\n'
+  )
+  writeCoordinatorState(r1.reportDir, {
+    schemaVersion: 1,
+    runId: r1.runId,
+    round: 1,
+    maxRounds: 2,
+    projectDir: proj,
+    phase: 'verifying',
+    decision: 'fixed',
+    expectedReviewers: ['codex', 'antigravity'],
+    nextRoundDir: r2Name,
+    updatedAt: fixTs
+  })
+  writeCoordinatorState(r2Dir, {
+    schemaVersion: 1,
+    runId: r2Name,
+    round: 2,
+    maxRounds: 2,
+    projectDir: proj,
+    previousRunId: r1.runId,
+    phase: 'collecting',
+    expectedReviewers: ['codex', 'antigravity'],
+    updatedAt: fixTs + 100
+  })
+  // Simulate R2 already having written LATEST-SUMMARY.md
+  const latestSummaryPath = path.join(bucketDir, 'LATEST-SUMMARY.md')
+  fs.writeFileSync(latestSummaryPath, `<!-- reviewdock-run-summary {"runId":"${r2Name}","round":2,"verdict":"PASS","final":true} -->\nR2 latest\n`)
+
+  const r1Settled = reconcileRunStatus(r1.clientRequestId)!
+  assert.equal(r1Settled.fixHandoff?.phase, 'reReviewTriggered')
+  assert.equal(r1Settled.gate?.verdict, 'BLOCKED')
+  assert.ok((r1Settled.reconciledCoordinatorUpdatedAt ?? 0) >= fixTs)
+  assert.equal(needsPostReviewFinalization(r1Settled), true, 'verdict transition IN_PROGRESS -> BLOCKED must trigger summary rewrite via fingerprint')
+
+  const r1AfterFinal = (await finalizeRunLifecycle({ run: r1Settled, uiLocale: 'en', execute: execChat }))!
+  assert.equal(needsPostReviewFinalization(r1AfterFinal), false)
+
+  const r1SumAfter = fs.readFileSync(path.join(r1.reportDir, 'review-summary.md'), 'utf8')
+  const hAfter = JSON.parse(r1SumAfter.match(/<!-- reviewdock-run-summary (\{[\s\S]*?\}) -->/)![1])
+  assert.equal(hAfter.final, true)
+  assert.equal(hAfter.verdict, 'BLOCKED')
+  assert.equal(hAfter.handoffPhase, 'reReviewTriggered')
+  assert.ok(hAfter.reconciledCoordinatorUpdatedAt >= fixTs)
+
+  const historyMd = fs.readFileSync(path.join(bucketDir, 'HISTORY.md'), 'utf8')
+  assert.ok(historyMd.includes('BLOCKED') && !historyMd.includes('IN_PROGRESS'), 'HISTORY.md R1 entry must update from IN_PROGRESS to BLOCKED')
+
+  const latestAfterR1Refresh = fs.readFileSync(latestSummaryPath, 'utf8')
+  assert.ok(latestAfterR1Refresh.includes(r2Name), 're-finalizing superseded R1 must NOT overwrite R2 LATEST-SUMMARY.md')
+  // Explicit writeRunSummaryArtifacts with updateLatest: false also preserves LATEST-SUMMARY.md
+  writeRunSummaryArtifacts(r1AfterFinal, 'en', { updateLatest: false })
+  assert.ok(fs.readFileSync(latestSummaryPath, 'utf8').includes(r2Name))
 }))

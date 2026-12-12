@@ -541,6 +541,8 @@ export type CrReviewLaunchResult = {
   summaryDocPath?: string
   historyDocPath?: string
   summaryUpdatedAt?: number
+  summaryFingerprint?: string
+  reconciledCoordinatorUpdatedAt?: number
   sessionsClosedCount?: number
   sessionsClosedAt?: number
   selectionSource: 'configured' | 'explicit' | 'authorizedSubstitute'

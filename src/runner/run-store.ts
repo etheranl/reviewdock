@@ -974,6 +974,10 @@ export function synthesizeExternalRun(
     ...(sidecar?.summaryDocPath ? { summaryDocPath: sidecar.summaryDocPath } : {}),
     ...(sidecar?.historyDocPath ? { historyDocPath: sidecar.historyDocPath } : {}),
     ...(sidecar?.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: sidecar.summaryUpdatedAt } : {}),
+    ...(sidecar?.summaryFingerprint ? { summaryFingerprint: sidecar.summaryFingerprint } : {}),
+    ...(Math.max(sidecar?.reconciledCoordinatorUpdatedAt ?? 0, coordState?.updatedAt ?? 0) > 0
+      ? { reconciledCoordinatorUpdatedAt: Math.max(sidecar?.reconciledCoordinatorUpdatedAt ?? 0, coordState?.updatedAt ?? 0) }
+      : {}),
     ...(sidecar?.sessionsClosedCount !== undefined ? { sessionsClosedCount: sidecar.sessionsClosedCount } : {}),
     ...(sidecar?.sessionsClosedAt !== undefined ? { sessionsClosedAt: sidecar.sessionsClosedAt } : {}),
     selectionSource: 'configured',

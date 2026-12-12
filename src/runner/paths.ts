@@ -761,6 +761,8 @@ export function writeExternalRunSidecar(run: Run): void {
     ...(run.summaryDocPath ? { summaryDocPath: run.summaryDocPath } : {}),
     ...(run.historyDocPath ? { historyDocPath: run.historyDocPath } : {}),
     ...(run.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: run.summaryUpdatedAt } : {}),
+    ...(run.summaryFingerprint ? { summaryFingerprint: run.summaryFingerprint } : {}),
+    ...(run.reconciledCoordinatorUpdatedAt !== undefined ? { reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt } : {}),
     ...(run.sessionsClosedCount !== undefined ? { sessionsClosedCount: run.sessionsClosedCount } : {}),
     ...(run.sessionsClosedAt !== undefined ? { sessionsClosedAt: run.sessionsClosedAt } : {}),
     ...(run.fixHandoff ? { fixHandoff: run.fixHandoff } : {}),

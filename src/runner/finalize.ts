@@ -46,6 +46,7 @@ import {
 } from './reconcile'
 import { collectCycleFixHistory, mutateRunMeta } from './run-store'
 import {
+  computeSummaryFingerprint,
   countClosedSessions,
   isPrimaryResultSession,
   latestEvidenceTimestamp,
@@ -1433,7 +1434,11 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
   if (!auditSettled && !hasStopTerminalItem && !hasSettledFixStep) return false
 
   const evidenceTs = latestEvidenceTimestamp(run)
-  if (!run.summaryDocPath || (evidenceTs > 0 && evidenceTs > (run.summaryUpdatedAt || 0))) {
+  const fingerprintChanged = Boolean(
+    run.summaryFingerprint && run.summaryFingerprint !== computeSummaryFingerprint(run)
+  )
+  const missingSummaryHeaderState = !run.summaryDocPath || (!run.summaryFingerprint && !run.summaryUpdatedAt)
+  if (missingSummaryHeaderState || (evidenceTs > 0 && evidenceTs > (run.summaryUpdatedAt || 0)) || fingerprintChanged) {
     return true
   }
 
@@ -1475,6 +1480,7 @@ export async function finalizeRunLifecycle(options: {
   now?: number
   settleGraceMs?: number
   retryBackoffMs?: number
+  updateLatest?: boolean
 }): Promise<Run | null> {
   const { run } = options
   if (!run) return run
@@ -1497,19 +1503,25 @@ export async function finalizeRunLifecycle(options: {
     if (!needsPostReviewFinalization(fresh)) return fresh
 
     const evidenceTs = latestEvidenceTimestamp(fresh)
-    const needsSummaryWrite = !fresh.summaryDocPath || (evidenceTs > 0 && evidenceTs > (fresh.summaryUpdatedAt || 0))
+    const expectedFingerprint = computeSummaryFingerprint(fresh)
+    const needsSummaryWrite =
+      !fresh.summaryDocPath ||
+      (evidenceTs > 0 && evidenceTs > (fresh.summaryUpdatedAt || 0)) ||
+      (Boolean(fresh.summaryFingerprint) && fresh.summaryFingerprint !== expectedFingerprint) ||
+      (!fresh.summaryFingerprint && !fresh.summaryUpdatedAt)
 
     // Step 1: Always recompute deduplicated findings & persist concise review-summary.md + LATEST-SUMMARY.md + HISTORY.md BEFORE closing any tab!
     let preAwaitSummaryWritten = false
-    let preAwaitDocs: { summaryDocPath: string; historyDocPath: string; updatedAt: number } | undefined
+    let preAwaitDocs: { summaryDocPath: string; historyDocPath: string; updatedAt: number; summaryFingerprint: string } | undefined
     if (needsSummaryWrite) {
       recomputeRunDedupedFindings(fresh)
-      preAwaitDocs = writeRunSummaryArtifacts(fresh, uiLocale)
+      preAwaitDocs = writeRunSummaryArtifacts(fresh, uiLocale, { updateLatest: options.updateLatest })
       preAwaitSummaryWritten = true
       if (isExternal) {
         fresh.summaryDocPath = preAwaitDocs.summaryDocPath
         fresh.historyDocPath = preAwaitDocs.historyDocPath
         fresh.summaryUpdatedAt = Math.max(preAwaitDocs.updatedAt, evidenceTs)
+        fresh.summaryFingerprint = preAwaitDocs.summaryFingerprint
         fresh.sessionsClosedCount = countClosedSessions(fresh).closed
         writeExternalRunSidecar(fresh)
       } else {
@@ -1518,6 +1530,7 @@ export async function finalizeRunLifecycle(options: {
           disk.summaryDocPath = preAwaitDocs!.summaryDocPath
           disk.historyDocPath = preAwaitDocs!.historyDocPath
           disk.summaryUpdatedAt = Math.max(preAwaitDocs!.updatedAt, latestEvidenceTimestamp(disk))
+          disk.summaryFingerprint = preAwaitDocs!.summaryFingerprint
           disk.sessionsClosedCount = countClosedSessions(disk).closed
           return true
         })
@@ -1674,14 +1687,18 @@ export async function finalizeRunLifecycle(options: {
       target.sessionsClosedCount = counts.closed
       if (closedAnything && counts.closed > 0) {
         target.sessionsClosedAt = now
-        const refreshedDocs = writeRunSummaryArtifacts(target, uiLocale)
+        const refreshedDocs = writeRunSummaryArtifacts(target, uiLocale, { updateLatest: options.updateLatest })
         target.summaryDocPath = refreshedDocs.summaryDocPath
         target.historyDocPath = refreshedDocs.historyDocPath
         target.summaryUpdatedAt = Math.max(refreshedDocs.updatedAt, latestEvidenceTimestamp(target))
+        target.summaryFingerprint = refreshedDocs.summaryFingerprint
       } else if (!target.summaryDocPath && preAwaitDocs) {
         target.summaryDocPath = preAwaitDocs.summaryDocPath
         target.historyDocPath = preAwaitDocs.historyDocPath
         target.summaryUpdatedAt = Math.max(preAwaitDocs.updatedAt, latestEvidenceTimestamp(target))
+        target.summaryFingerprint = preAwaitDocs.summaryFingerprint
+      } else if (preAwaitDocs && target.summaryFingerprint !== preAwaitDocs.summaryFingerprint) {
+        target.summaryFingerprint = preAwaitDocs.summaryFingerprint
       }
     }
 

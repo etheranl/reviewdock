@@ -24,6 +24,7 @@ import { evaluateGate, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runR
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
+  digest,
   MAX_READER_BYTES,
   MAX_REPORT_PARSE_BYTES,
   readBoundedUtf8,
@@ -250,7 +251,64 @@ function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
   return map
 }
 
-export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 'en'): string {
+export function computeSummaryFingerprint(run: Run): string {
+  const gate = evaluateGate(run)
+  const sessions = countClosedSessions(run)
+  const evidenceTs = latestEvidenceTimestamp(run)
+  const coveragePairs = run.launched
+    .filter(x => x.stage === 'reportReady')
+    .map(x => [slotKeyOf(x), x.coverage?.status ?? 'undeclared', (x.coverage?.skipped || []).length])
+  const fixQueueState = Array.isArray(run.fixHandoff?.queue)
+    ? run.fixHandoff.queue.map(s => [
+        slotKeyOf(s),
+        s.phase,
+        s.revertedAt ?? 0,
+        s.filesChanged ?? -1,
+        s.testsPassed ?? null,
+        s.reason ?? ''
+      ])
+    : []
+  return digest(
+    JSON.stringify({
+      runId: run.runId,
+      round: run.round,
+      maxRounds: run.maxRounds,
+      verdict: gate.verdict,
+      reason: gate.reason,
+      counts: [gate.high, gate.medium, gate.low, gate.info, gate.parsedCount, gate.unparsedCount ?? 0],
+      unparsedSlots: gate.unparsedSlots ?? [],
+      coverageStatus: gate.coverageStatus ?? 'notApplicable',
+      coveragePairs,
+      needsNextRound: gate.needsNextRound,
+      fixPhase: run.fixHandoff?.phase ?? null,
+      fixReason: run.fixHandoff?.reason ?? '',
+      fixNextRunId: run.fixHandoff?.nextRunId ?? '',
+      fixHaltSource: run.fixHandoff?.haltSource ?? '',
+      fixQueueState,
+      stopRequestedAt: run.stopRequestedAt ?? 0,
+      stopReason: run.stopReason ?? '',
+      stalledAt: run.stalledAt ?? 0,
+      convergenceHalted: run.convergenceHalted
+        ? [
+            run.convergenceHalted.reason,
+            run.convergenceHalted.previousRound,
+            run.convergenceHalted.previousBlocking,
+            run.convergenceHalted.currentBlocking
+          ]
+        : null,
+      reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt ?? 0,
+      convergenceLocked: Boolean(run.convergenceLocked),
+      evidenceTs,
+      sessionsClosed: sessions.closed
+    })
+  )
+}
+
+export function buildRunSummaryMarkdown(
+  run: Run,
+  uiLocale: SupportedUiLocale = 'en',
+  options?: { summaryUpdatedAt?: number }
+): string {
   const str = reviewDocStrings(uiLocale)
   const isArch = run.reviewMode === 'architecture'
   const gate = evaluateGate(run)
@@ -268,12 +326,21 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
           ? (plan.hasIndependentReReview ? str.modes.multiFix : str.modes.singleDirectFix)
           : str.modes.readOnly
 
+  const summaryUpdatedAt = options?.summaryUpdatedAt ?? Date.now()
   const headerJson = JSON.stringify({
     runId: run.runId,
     ...(isArch ? { reviewMode: 'architecture' } : {}),
     round: run.round,
     maxRounds: run.maxRounds,
     verdict: stats.verdict,
+    reason: gate.reason,
+    final: stats.verdict !== 'IN_PROGRESS',
+    handoffPhase: run.fixHandoff?.phase ?? null,
+    ...(run.reconciledCoordinatorUpdatedAt !== undefined
+      ? { reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt }
+      : {}),
+    runRevision: run.revision,
+    summaryUpdatedAt,
     high: stats.high,
     medium: stats.medium,
     low: stats.low,
@@ -641,21 +708,31 @@ function upsertProjectHistoryMarkdown(bucketDir: string, run: Run, uiLocale: Sup
   return historyPath
 }
 
-export function writeRunSummaryArtifacts(run: Run, uiLocale: SupportedUiLocale = 'en'): {
+export function writeRunSummaryArtifacts(
+  run: Run,
+  uiLocale: SupportedUiLocale = 'en',
+  options?: { updateLatest?: boolean }
+): {
   summaryDocPath: string
   historyDocPath: string
   updatedAt: number
+  summaryFingerprint: string
 } {
   const reportDir = assertReportDirInsideRoot(run.reportDir)
   const bucketDir = path.dirname(reportDir)
   assertReportDirInsideRoot(bucketDir)
-  const markdown = buildRunSummaryMarkdown(run, uiLocale)
+  const updatedAt = Date.now()
+  const summaryFingerprint = computeSummaryFingerprint(run)
+  const markdown = buildRunSummaryMarkdown(run, uiLocale, { summaryUpdatedAt: updatedAt })
   const summaryDocPath = path.join(reportDir, 'review-summary.md')
   atomicWriteFile(summaryDocPath, markdown)
-  const latestSummaryPath = path.join(bucketDir, 'LATEST-SUMMARY.md')
-  atomicWriteFile(latestSummaryPath, markdown)
+  const shouldUpdateLatest = options?.updateLatest ?? !run.fixHandoff?.nextRunId
+  if (shouldUpdateLatest) {
+    const latestSummaryPath = path.join(bucketDir, 'LATEST-SUMMARY.md')
+    atomicWriteFile(latestSummaryPath, markdown)
+  }
   const historyDocPath = upsertProjectHistoryMarkdown(bucketDir, run, uiLocale)
-  return { summaryDocPath, historyDocPath, updatedAt: Date.now() }
+  return { summaryDocPath, historyDocPath, updatedAt, summaryFingerprint }
 }
 
 export function readRunReportDocument(

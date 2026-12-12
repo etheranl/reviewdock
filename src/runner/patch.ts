@@ -460,10 +460,11 @@ function persistPatchRevertedTimestamp(
       applyOnRun(disk)
       const history = collectCycleFixHistory(disk)
       if (history.length > 0) disk.fixHistory = history
-      const docs = writeRunSummaryArtifacts(disk, uiLocale)
+      const docs = writeRunSummaryArtifacts(disk, uiLocale, { updateLatest: targetDir === assertReportDirInsideRoot(activeRun.reportDir) })
       disk.summaryDocPath = docs.summaryDocPath
       disk.historyDocPath = docs.historyDocPath
       disk.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(disk))
+      disk.summaryFingerprint = docs.summaryFingerprint
       return true
     })
   }
@@ -486,6 +487,7 @@ function persistPatchRevertedTimestamp(
       refreshed.summaryDocPath = docs.summaryDocPath
       refreshed.historyDocPath = docs.historyDocPath
       refreshed.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(refreshed))
+      refreshed.summaryFingerprint = docs.summaryFingerprint
       writeExternalRunSidecar(refreshed)
     }
     summarize(refreshed)

@@ -134,6 +134,8 @@ export type ExternalRunSidecarState = {
   summaryDocPath?: string
   historyDocPath?: string
   summaryUpdatedAt?: number
+  summaryFingerprint?: string
+  reconciledCoordinatorUpdatedAt?: number
   sessionsClosedCount?: number
   sessionsClosedAt?: number
   fixHandoff?: CrFixHandoffState

@@ -305,6 +305,10 @@ export function refreshDispatchEvidenceFromDisk(
 export function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
   let changed = false
   const coordState = readCoordinatorState(dir)
+  if (coordState && coordState.updatedAt > (current.reconciledCoordinatorUpdatedAt ?? 0)) {
+    current.reconciledCoordinatorUpdatedAt = coordState.updatedAt
+    changed = true
+  }
   const stateDispatchMap = new Map(
     (coordState?.dispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
   )
@@ -463,6 +467,16 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       }
       detectedFixFiles.sort((a, b) => a.mtimeMs - b.mtimeMs)
       const decision = stateInfo.decision ?? readCoordinatorDecision(dir, current.round)
+      const latestCoordEvidenceTs = Math.max(
+        current.reconciledCoordinatorUpdatedAt ?? 0,
+        coordState?.updatedAt ?? 0,
+        decision?.mtimeMs ?? 0,
+        detectedFixFiles.reduce((acc, df) => Math.max(acc, df.mtimeMs), 0)
+      )
+      if (latestCoordEvidenceTs > (current.reconciledCoordinatorUpdatedAt ?? 0)) {
+        current.reconciledCoordinatorUpdatedAt = latestCoordEvidenceTs
+        changed = true
+      }
 
       // M7: Re-snapshot worktree tree right when all audit reports are ready and fixing is about to start,
       // shrinking the diff baseline window from the 10–30 min review start down to the fix start.
@@ -1352,6 +1366,15 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
   }
   detectedFixFiles.sort((a, b) => a.mtimeMs - b.mtimeMs)
   const decision = stateInfo.decision ?? readCoordinatorDecision(dir, run.round)
+  const latestExtCoordTs = Math.max(
+    run.reconciledCoordinatorUpdatedAt ?? 0,
+    decision?.mtimeMs ?? 0,
+    detectedFixFiles.reduce((acc, df) => Math.max(acc, df.mtimeMs), 0)
+  )
+  if (latestExtCoordTs > (run.reconciledCoordinatorUpdatedAt ?? 0)) {
+    run.reconciledCoordinatorUpdatedAt = latestExtCoordTs
+    changed = true
+  }
 
   // Prepare pre-fix cursor for this external round when reports land and no fix file exists yet.
   const cursorFile = path.join(dir, '.fix-tree-cursor.txt')
@@ -1694,10 +1717,17 @@ export function reconcileExternalRunState(run: Run): Run {
     if (sidecar.summaryDocPath) cloned.summaryDocPath = sidecar.summaryDocPath
     if (sidecar.historyDocPath) cloned.historyDocPath = sidecar.historyDocPath
     if (sidecar.summaryUpdatedAt !== undefined) cloned.summaryUpdatedAt = sidecar.summaryUpdatedAt
+    if (sidecar.summaryFingerprint) cloned.summaryFingerprint = sidecar.summaryFingerprint
+    if (sidecar.reconciledCoordinatorUpdatedAt !== undefined) {
+      cloned.reconciledCoordinatorUpdatedAt = sidecar.reconciledCoordinatorUpdatedAt
+    }
     if (sidecar.sessionsClosedCount !== undefined) cloned.sessionsClosedCount = sidecar.sessionsClosedCount
     if (sidecar.sessionsClosedAt !== undefined) cloned.sessionsClosedAt = sidecar.sessionsClosedAt
     if (!isReadOnlyLockedExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
     if (!isReadOnlyLockedExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
+  }
+  if (coordState && coordState.updatedAt > (cloned.reconciledCoordinatorUpdatedAt ?? 0)) {
+    cloned.reconciledCoordinatorUpdatedAt = coordState.updatedAt
   }
   let extStopSidecarDirty = false
   if (stopInfo) {

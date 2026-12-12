@@ -687,13 +687,13 @@ export function buildCoordinatorSpecMarkdown(
     [
       '1. Wait until every reviewer has sent `worker_done` (or escalated) and verify that every expected `<agent>-review.md` report file exists and is non-empty.',
       '2. Never fabricate a missing report or silently replace an unavailable reviewer with another agent; if any reviewer fails, report its exact error and keep the run incomplete.',
-      '3. Round gate: unresolved Medium/High findings block every round. ' + (
+      '3. Authoritative plugin gate: ReviewDock computes the canonical round gate verdict (unresolved High/Medium findings block every round; ' + (
         roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'
-          ? `At Round >= ${effectiveMaxRounds} with zero unresolved Medium/High findings, pass with notes and list remaining Low/Info items.`
+          ? `at Round >= ${effectiveMaxRounds} with zero unresolved Medium/High findings, remaining Low/Info items are advisory only).`
           : isArchitecture
-            ? `At Round >= ${effectiveMaxRounds}, remaining items require explicit user decision or sign-off before implementation.`
-            : `At Round >= ${effectiveMaxRounds}, remaining items still require fixes or explicit user confirmation.`
-      ),
+            ? `at Round >= ${effectiveMaxRounds}, remaining items require explicit user decision or sign-off before implementation).`
+            : `at Round >= ${effectiveMaxRounds}, remaining items still require resolution or explicit user confirmation).`
+      ) + ' Submit your triage disposition and rationale rather than self-declaring a final gate verdict.',
       keepSubReviewersOpen
         ? '4. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
         : '4. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
@@ -714,8 +714,8 @@ export function buildCoordinatorSpecMarkdown(
         `Direct-fix & verification mode is ENABLED under **Single-Author Convergence Rules** (original conversation agent \`${authorAgent}\` is the SOLE code author across ALL rounds; all reviewer workers stay strictly read-only in EVERY round to prevent A↔B edit ping-pong):`,
         '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
         '   - Triage all reports strictly against the Objective Severity Rubric. Discard false positives, style/refactoring preferences, and Low/Info nits (list Low/Info notes in your final summary without editing code).',
-        `   - If reviewers flagged High/Medium findings but your triage determines ALL of them are false positives (so NO code edits are needed), you MUST STILL atomically update \`${stateFile}\` with \`{"phase":"skipped","decision":"skipped","reason":"<concise triage reason>"}\` (and/or write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"skipped","filesChanged":0,"changedFiles":[],"reason":"<concise triage reason>"} -->\` OR \`${decisionFilePath}\` with \`{"decision":"skipped","reason":"<concise triage reason>","round":${round}}\`) — then STOP and report PASS / PASS_WITH_NOTES immediately.`,
-        '   - If ZERO objective **High / Medium** blocking defects were reported at all, **STOP and report PASS / PASS_WITH_NOTES immediately** — do NOT edit code or start another round for Low/Info items.',
+        `   - If reviewers flagged High/Medium findings but your triage determines ALL of them are false positives (so NO code edits are needed), you MUST STILL atomically update \`${stateFile}\` with \`{"phase":"skipped","decision":"skipped","reason":"<concise triage reason>"}\` (and/or write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"skipped","filesChanged":0,"changedFiles":[],"reason":"<concise triage reason>"} -->\` OR \`${decisionFilePath}\` with \`{"decision":"skipped","reason":"<concise triage reason>","round":${round}}\`) — then STOP without opening another round, do NOT self-declare a pass verdict, and quote the settled canonical verdict from ReviewDock's summary header.`,
+        `   - If ZERO objective **High / Medium** blocking defects were reported at all, do NOT edit code or start another round for Low/Info items; update \`${stateFile}\` with \`phase: "completed"\` and quote the settled canonical verdict from ReviewDock's summary header.`,
         '2. **Oscillation & Conflict Circuit Breaker (Hard Stop + Mandatory Halted Signal for Human Decision)**:',
         `   - If reviewers directly contradict each other on how to fix the same file/design, OR if in Round \`R >= 2\` the count of blocking (**High + Medium**) findings did **not decrease** compared to Round \`R - 1\`, **HALT the auto-fix loop immediately**. Do NOT keep editing; atomically update \`${stateFile}\` with \`{"phase":"halted","decision":"halted","reason":"<conflict or non-convergence reason>"}\` (and/or write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"halted","filesChanged":0,"changedFiles":[],"reason":"<conflict or non-convergence reason>"} -->\` OR \`${decisionFilePath}\` with \`{"decision":"halted","reason":"<conflict or non-convergence reason>","round":${round}}\`) and present the exact conflict or non-converging blockers to the user for human decision.`,
         `3. **Single-Author Minimal Surgical Fix (YOU — \`${authorAgent}\` — across ALL rounds)**:`,
@@ -761,8 +761,8 @@ export function buildCoordinatorSpecMarkdown(
         coordinatorGuard,
         '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
         '   - Triage all reports strictly against the Objective Severity Rubric. Discard false positives, style/refactoring preferences, and Low/Info nits.',
-        `   - If all flagged High/Medium items are false positives, atomically update \`${stateFile}\` with \`{"phase":"skipped","decision":"skipped","reason":"<concise triage reason>"}\` (and/or \`${fixerFixSummaryPath}\` / \`${decisionFilePath}\`) and STOP immediately.`,
-        '   - If ZERO objective **High / Medium** blocking defects were reported, **STOP and report PASS / PASS_WITH_NOTES immediately**.',
+        `   - If all flagged High/Medium items are false positives, atomically update \`${stateFile}\` with \`{"phase":"skipped","decision":"skipped","reason":"<concise triage reason>"}\` (and/or \`${fixerFixSummaryPath}\` / \`${decisionFilePath}\`), STOP without opening another round, and wait for ReviewDock's settled verdict instead of self-declaring a pass verdict.`,
+        `   - If ZERO objective **High / Medium** blocking defects were reported, do NOT edit code or open another round; update \`${stateFile}\` with \`phase: "completed"\` and quote the settled canonical verdict from ReviewDock's summary header.`,
         '2. **Oscillation & Conflict Circuit Breaker**:',
         `   - If reviewers contradict each other OR in Round \`R >= 2\` blocking findings did not decrease vs Round \`R - 1\`, **HALT immediately**, write \`halted\` to \`${stateFile}\` / \`${decisionFilePath}\`, and escalate to the user.`,
         `3. **Frozen Reviewer Minimal Surgical Fix (\`${fixerSlot}\`)**:`,
@@ -772,11 +772,18 @@ export function buildCoordinatorSpecMarkdown(
     )
   }
 
+  const summaryDocFile = path.join(run.reportDir, 'review-summary.md')
   sections.push(
+    '## Single Source of Truth For Final Verdict (`review-summary.md`)',
+    [
+      `- Do **NOT** invent or self-declare a final gate verdict. Submit your findings/disposition/rationale, then read line 1 of \`${summaryDocFile}\` (\`<!-- reviewdock-run-summary {...} -->\`) and quote its \`verdict\` verbatim.`,
+      `- Verify \`runId === "${run.runId}"\`, \`round === ${round}\`, and \`final === true\`. If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`,
+      '- If the summary file is missing, `runId`/`round` does not match, `final` is `false`, or `reconciledCoordinatorUpdatedAt` has not yet caught up: re-read up to 12 times (5 seconds apart). If still unsettled after retries, report that ReviewDock has not finalized yet and defer to the ReviewDock panel — never report a self-declared pass verdict.'
+    ].join('\n'),
     docStr.coordFinalHeading,
     isArchitecture
-      ? docStr.coordArchFinalBody(archBriefFile, path.join(run.reportDir, 'review-summary.md'))
-      : docStr.coordFinalBody(hasAutoFix, path.join(run.reportDir, 'review-summary.md'))
+      ? docStr.coordArchFinalBody(archBriefFile, summaryDocFile)
+      : docStr.coordFinalBody(hasAutoFix, summaryDocFile)
   )
 
   return sections.join('\n\n') + '\n'
