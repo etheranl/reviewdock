@@ -4,7 +4,7 @@ import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '..
 import { deduplicateFindings, extractStructuredFindings, normalizeWorkspaceRelativePath } from '../findings'
 import type { CrConvergenceHalt, CrStructuredFinding, ReviewerSlotId } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorNextRoundDir } from './coordinator-state'
-import { needsMoreCycles, orchestratedWaitStale } from './gate'
+import { collectUnparsedReportSlots, needsMoreCycles, orchestratedWaitStale } from './gate'
 import {
   assertReportDirInsideRoot,
   inspectRunDirSortTimestamp,
@@ -142,6 +142,7 @@ export function evaluateConvergenceHalt(run: Run): CrConvergenceHalt | undefined
   if (!Number.isSafeInteger(run.round) || run.round < 2) return undefined
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
   if (!allReady) return undefined
+  if (collectUnparsedReportSlots(run.launched).length > 0) return undefined
 
   const currentBlocking = countBlockingFromFindingsOrReports(run)
   if (currentBlocking <= 0) return undefined

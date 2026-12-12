@@ -330,6 +330,28 @@ export function orchestratedWaitStale(sinceTs: number | undefined | null, now = 
   return typeof sinceTs === 'number' && sinceTs > 0 && now - sinceTs > ORCHESTRATED_CONVERGENCE_STALE_MS
 }
 
+export function isUnparsedNonBlockedReport(
+  item: Pick<AgentResult, 'stage' | 'findings'>
+): boolean {
+  if (item.stage !== 'reportReady') return false
+  const f = item.findings
+  if (!f) return true
+  if (f.parsed) return false
+  return f.verdict !== 'blocked'
+}
+
+export function collectUnparsedReportSlots(
+  launched: readonly Pick<AgentResult, 'agent' | 'slotId' | 'stage' | 'findings'>[]
+): ReviewerSlotId[] {
+  const slots: ReviewerSlotId[] = []
+  for (const item of launched) {
+    if (isUnparsedNonBlockedReport(item)) {
+      slots.push(slotKeyOf(item))
+    }
+  }
+  return slots
+}
+
 export function evaluateGate(run: Pick<
   Run,
   | 'round'
@@ -357,6 +379,7 @@ export function evaluateGate(run: Pick<
   let doneCount = 0
   let failedCount = 0
   let activeCount = 0
+  const unparsedSlots: ReviewerSlotId[] = []
 
   for (const item of launched) {
     if (item.stage === 'reportReady') doneCount++
@@ -364,15 +387,16 @@ export function evaluateGate(run: Pick<
     else activeCount++
 
     const f = item.findings
-    if (!f) continue
-    if (f.parsed) {
+    if (f?.parsed) {
       parsedCount++
       high += Math.max(0, Math.trunc(f.high || 0))
       medium += Math.max(0, Math.trunc(f.medium || 0))
       low += Math.max(0, Math.trunc(f.low || 0))
       info += Math.max(0, Math.trunc(f.info || 0))
-    } else if (f.verdict === 'blocked') {
+    } else if (f?.verdict === 'blocked') {
       anyBlockedVerdict = true
+    } else if (item.stage === 'reportReady') {
+      unparsedSlots.push(slotKeyOf(item))
     }
   }
 
@@ -405,6 +429,8 @@ export function evaluateGate(run: Pick<
     advisory,
     total,
     parsedCount,
+    unparsedCount: unparsedSlots.length,
+    ...(unparsedSlots.length > 0 ? { unparsedSlots } : {}),
     reportsComplete,
     anyBlockedVerdict,
     needsNextRound,
@@ -437,6 +463,9 @@ export function evaluateGate(run: Pick<
   }
   if (!reportsComplete || failedCount > 0 || launched.length === 0) {
     return make('INCOMPLETE', 'incomplete', false, round)
+  }
+  if (unparsedSlots.length > 0) {
+    return make('INCOMPLETE', 'unparsedReport', false, round)
   }
   if (run.convergenceHalted) {
     return make('BLOCKED', 'convergenceHalted', false, round)

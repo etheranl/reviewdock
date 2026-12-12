@@ -17,6 +17,7 @@ import {
 } from './coordinator-state'
 import { applyMechanicalConvergenceHalt, evaluateConvergenceHalt, findFollowUpRunInBucket } from './convergence'
 import {
+  collectUnparsedReportSlots,
   evaluateGate,
   itemNeedsSelfFix,
   resolveEffectiveFixPlan,
@@ -495,9 +496,11 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         changed = true
       }
 
+      const unparsedSlots = collectUnparsedReportSlots(current.launched)
       const shouldPreInitFix =
         !current.fixHandoff &&
         !current.convergenceHalted &&
+        unparsedSlots.length === 0 &&
         current.round < current.maxRounds &&
         fixNeededSlots.length > 0
 

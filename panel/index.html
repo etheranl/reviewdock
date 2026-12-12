@@ -1627,6 +1627,17 @@
         word-break: break-word;
       }
 
+      .run-unparsed-note {
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--status-err);
+        background: color-mix(in srgb, var(--status-err) 9%, transparent);
+        border: 1px solid color-mix(in srgb, var(--status-err) 28%, transparent);
+        border-radius: 6px;
+        padding: 4px 7px;
+        word-break: break-word;
+      }
+
       @media (hover: hover) and (pointer: fine) {
         .run-finding-file-btn:hover {
           background: var(--accent-soft);
@@ -3520,7 +3531,7 @@
             refreshTitle: 'Refresh local Orca & Devin model catalogs', dragTitle: 'Drag to reorder or move between groups',
             gripAria: 'Arrow Up/Down to reorder, Left/Right to switch group',
             stPending: 'Queued', stAccepted: 'Started', stUnknown: 'Unconfirmed', stFailed: 'Failed', stCancelled: 'Cancelled',
-            stReport: 'Report saved',
+            stReport: 'Report saved', stUnparsed: 'Unparsed', unparsedNotice: 'Unparsed report ({slots}) — re-run this reviewer',
             toastAdded: 'Added {name} ({n} selected)', toastRemoved: 'Removed {name} ({n} left)',
             toastRounds: 'Max rounds set to {n}', toastAutoPassOn: 'Auto-pass at round limit enabled', toastAutoPassOff: 'Auto-pass disabled — low notes require sign-off',
             toastDevinOn: 'Enabled DEVIN_MODEL for new terminals', toastDevinOff: 'Disabled DEVIN_MODEL for new terminals',
@@ -3731,7 +3742,7 @@
             refreshTitle: '重新读取本机 Orca 与 Devin 模型列表', dragTitle: '按住拖动可排序或移入/移出其他代理',
             gripAria: '上下键排序，左右键切换分组',
             stPending: '准备中', stAccepted: '已启动', stUnknown: '状态待确认', stFailed: '启动失败', stCancelled: '已取消',
-            stReport: '评审完成',
+            stReport: '评审完成', stUnparsed: '无法解析', unparsedNotice: '报告无法解析（{slots}），请重跑对应评审者',
             toastAdded: '已加入评审：{name}（共 {n} 个代理）', toastRemoved: '已移出评审：{name}（剩余 {n} 个代理）',
             toastRounds: '最大评审轮数已设为 {n} 轮', toastAutoPassOn: '已开启满轮自动通过（无中高危缺陷时直接通过）', toastAutoPassOff: '已关闭满轮自动通过，仍有低优建议时需人工确认',
             toastDevinOn: '已开启 Devin 新终端自动应用模型', toastDevinOff: '已关闭 Devin 新终端自动应用模型',
@@ -3942,7 +3953,7 @@
             refreshTitle: '重新讀取本機 Orca 與 Devin 模型列表', dragTitle: '按住拖曳可排序或移入/移出其他代理',
             gripAria: '上下鍵排序，左右鍵切換分組',
             stPending: '準備中', stAccepted: '已啟動', stUnknown: '狀態待確認', stFailed: '啟動失敗', stCancelled: '已取消',
-            stReport: '評審完成',
+            stReport: '評審完成', stUnparsed: '無法解析', unparsedNotice: '報告無法解析（{slots}），請重跑對應評審者',
             toastAdded: '已加入評審：{name}（共 {n} 個代理）', toastRemoved: '已移出評審：{name}（剩餘 {n} 個代理）',
             toastRounds: '最大評審輪數已設為 {n} 輪', toastAutoPassOn: '已開啟滿輪自動通過（無中高危缺陷時直接通過）', toastAutoPassOff: '已關閉滿輪自動通過，仍有低優建議時須人工確認',
             toastDevinOn: '已開啟 Devin 新終端自動套用模型', toastDevinOff: '已關閉 Devin 新終端自動套用模型',
@@ -4153,7 +4164,7 @@
             refreshTitle: 'ローカルの Orca / Devin モデル一覧を更新', dragTitle: 'ドラッグして並替え・グループ移動',
             gripAria: '上下キーで並替え、左右キーでグループ移動',
             stPending: '待機中', stAccepted: '起動済み', stUnknown: '確認待ち', stFailed: '失敗', stCancelled: 'キャンセル',
-            stReport: 'レポート保存済み',
+            stReport: 'レポート保存済み', stUnparsed: '解析不能', unparsedNotice: 'レポートを解析できません（{slots}）。再実行してください',
             toastAdded: '{name} を追加（計 {n} 件）', toastRemoved: '{name} を除外（残り {n} 件）',
             toastRounds: '最大ラウンド数を {n} 回に設定しました', toastAutoPassOn: '上限時の自動承認を有効にしました', toastAutoPassOff: '自動承認を無効にしました',
             toastDevinOn: '新規ターミナルでの DEVIN_MODEL 自動設定を有効化', toastDevinOff: 'DEVIN_MODEL 自動設定を無効化',
@@ -4364,7 +4375,7 @@
             refreshTitle: '로컬 Orca 및 Devin 모델 목록 새로고침', dragTitle: '드래그하여 순서 변경 또는 그룹 이동',
             gripAria: '위/아래 키로 순서 변경, 좌/우 키로 그룹 이동',
             stPending: '대기 중', stAccepted: '시작됨', stUnknown: '확인 필요', stFailed: '실패', stCancelled: '취소됨',
-            stReport: '리포트 저장됨',
+            stReport: '리포트 저장됨', stUnparsed: '파싱 불가', unparsedNotice: '리포트를 파싱할 수 없음 ({slots}) — 다시 실행하세요',
             toastAdded: '{name} 추가됨 ({n}개 선택)', toastRemoved: '{name} 제거됨 ({n}개 남음)',
             toastRounds: '최대 라운드를 {n}회로 설정', toastAutoPassOn: '상한 자동 통과 켜짐', toastAutoPassOff: '상한 자동 통과 꺼짐',
             toastDevinOn: '새 터미널 DEVIN_MODEL 자동 적용 켜짐', toastDevinOff: '새 터미널 DEVIN_MODEL 자동 적용 꺼짐',
@@ -4575,7 +4586,7 @@
             refreshTitle: 'Actualizar catálogos locales de modelos', dragTitle: 'Arrastra para reordenar o mover de grupo',
             gripAria: 'Flechas arriba/abajo para ordenar, izquierda/derecha para grupo',
             stPending: 'En cola', stAccepted: 'Iniciado', stUnknown: 'Sin confirmar', stFailed: 'Error', stCancelled: 'Cancelado',
-            stReport: 'Informe guardado',
+            stReport: 'Informe guardado', stUnparsed: 'No analizable', unparsedNotice: 'Informe no analizable ({slots}): vuelve a ejecutar este revisor',
             toastAdded: '{name} añadido ({n})', toastRemoved: '{name} quitado ({n})',
             toastRounds: 'Máximo de rondas: {n}', toastAutoPassOn: 'Aprobación automática activada', toastAutoPassOff: 'Aprobación automática desactivada',
             toastDevinOn: 'DEVIN_MODEL activado en nuevas terminales', toastDevinOff: 'DEVIN_MODEL desactivado',
@@ -4786,7 +4797,7 @@
             refreshTitle: 'Actualiser les catalogues locaux', dragTitle: 'Glisser pour réordonner ou changer de groupe',
             gripAria: 'Flèches haut/bas pour ordonner, gauche/droite pour grouper',
             stPending: 'En attente', stAccepted: 'Lancé', stUnknown: 'À confirmer', stFailed: 'Échec', stCancelled: 'Annulé',
-            stReport: 'Rapport enregistré',
+            stReport: 'Rapport enregistré', stUnparsed: 'Non analysable', unparsedNotice: 'Rapport non analysable ({slots}) — relancez ce réviseur',
             toastAdded: '{name} ajouté ({n})', toastRemoved: '{name} retiré ({n})',
             toastRounds: 'Tours max : {n}', toastAutoPassOn: 'Validation auto activée', toastAutoPassOff: 'Validation auto désactivée',
             toastDevinOn: 'DEVIN_MODEL activé', toastDevinOff: 'DEVIN_MODEL désactivé',
@@ -4997,7 +5008,7 @@
             refreshTitle: 'Atualizar catálogos locais de modelos', dragTitle: 'Arraste para reordenar ou mover de grupo',
             gripAria: 'Setas cima/baixo para ordenar, esquerda/direita para grupo',
             stPending: 'Na fila', stAccepted: 'Iniciado', stUnknown: 'Não confirmado', stFailed: 'Falhou', stCancelled: 'Cancelado',
-            stReport: 'Relatório salvo',
+            stReport: 'Relatório salvo', stUnparsed: 'Não analisável', unparsedNotice: 'Relatório não analisável ({slots}) — execute novamente',
             toastAdded: '{name} adicionado ({n})', toastRemoved: '{name} removido ({n})',
             toastRounds: 'Máximo de rodadas: {n}', toastAutoPassOn: 'Aprovação automática ativada', toastAutoPassOff: 'Aprovação automática desativada',
             toastDevinOn: 'DEVIN_MODEL ativado', toastDevinOff: 'DEVIN_MODEL desativado',
@@ -5208,7 +5219,7 @@
             refreshTitle: 'Обновить локальные каталоги моделей', dragTitle: 'Перетащите для сортировки или переноса',
             gripAria: 'Стрелки вверх/вниз — порядок, влево/вправо — группа',
             stPending: 'В очереди', stAccepted: 'Запущено', stUnknown: 'Требует проверки', stFailed: 'Ошибка', stCancelled: 'Отменено',
-            stReport: 'Отчёт сохранён',
+            stReport: 'Отчёт сохранён', stUnparsed: 'Не разобран', unparsedNotice: 'Не удалось разобрать отчёт ({slots}) — перезапустите ревьюера',
             toastAdded: 'Добавлен {name} ({n})', toastRemoved: 'Удалён {name} ({n})',
             toastRounds: 'Макс. раундов: {n}', toastAutoPassOn: 'Автопропуск включён', toastAutoPassOff: 'Автопропуск выключен',
             toastDevinOn: 'DEVIN_MODEL включён', toastDevinOff: 'DEVIN_MODEL выключен',
@@ -5419,7 +5430,7 @@
             refreshTitle: 'Yerel Orca ve Devin model listelerini yenile', dragTitle: 'Sıralamak veya grup değiştirmek için sürükleyin',
             gripAria: 'Sıralamak için Yukarı/Aşağı, grup için Sol/Sağ',
             stPending: 'Sırada', stAccepted: 'Başlatıldı', stUnknown: 'Doğrulanmadı', stFailed: 'Başarısız', stCancelled: 'İptal edildi',
-            stReport: 'Rapor kaydedildi',
+            stReport: 'Rapor kaydedildi', stUnparsed: 'Ayrıştırılamadı', unparsedNotice: 'Rapor ayrıştırılamadı ({slots}) — inceleyiciyi yeniden çalıştırın',
             toastAdded: '{name} eklendi ({n})', toastRemoved: '{name} çıkarıldı ({n})',
             toastRounds: 'Maks. tur: {n}', toastAutoPassOn: 'Otomatik geçiş açıldı', toastAutoPassOff: 'Otomatik geçiş kapatıldı',
             toastDevinOn: 'Yeni terminaller için DEVIN_MODEL açıldı', toastDevinOff: 'DEVIN_MODEL kapatıldı',
@@ -5630,7 +5641,7 @@
             refreshTitle: 'Lokale Orca- & Devin-Modelllisten aktualisieren', dragTitle: 'Ziehen zum Sortieren oder Verschieben',
             gripAria: 'Pfeil hoch/runter zum Sortieren, links/rechts für Gruppe',
             stPending: 'Wartend', stAccepted: 'Gestartet', stUnknown: 'Unbestätigt', stFailed: 'Fehlgeschlagen', stCancelled: 'Abgebrochen',
-            stReport: 'Bericht gespeichert',
+            stReport: 'Bericht gespeichert', stUnparsed: 'Nicht parsbar', unparsedNotice: 'Bericht nicht parsbar ({slots}) — Prüfer erneut ausführen',
             toastAdded: '{name} hinzugefügt ({n})', toastRemoved: '{name} entfernt ({n})',
             toastRounds: 'Max. Runden: {n}', toastAutoPassOn: 'Auto-Freigabe aktiviert', toastAutoPassOff: 'Auto-Freigabe deaktiviert',
             toastDevinOn: 'DEVIN_MODEL für neue Terminals aktiviert', toastDevinOff: 'DEVIN_MODEL deaktiviert',
@@ -7607,14 +7618,16 @@
           if (x.status === 'cancelled') return { ratio: 1, label: T('stCancelled'), tone: 'err', isLive: false }
           if (x.stage === 'reportReady') {
             var f = x.findings
-            var tone = 'pass'
             if (f && f.parsed) {
+              var tone = 'pass'
               if (f.high > 0) tone = 'blocked'
               else if (f.medium > 0 || f.total > 0) tone = 'warn'
-            } else if (f && f.verdict === 'blocked') {
-              tone = 'blocked'
+              return { ratio: 1, label: T('stReport'), tone: tone, isLive: false }
             }
-            return { ratio: 1, label: T('stReport'), tone: tone, isLive: false }
+            if (f && f.verdict === 'blocked') {
+              return { ratio: 1, label: T('vBlocked'), tone: 'blocked', isLive: false }
+            }
+            return { ratio: 1, label: T('stUnparsed'), tone: 'err', isLive: false }
           }
           if (x.stage === 'queued' || x.status === 'pending') return { ratio: 0.1, label: T('stPending'), tone: 'live', isLive: true }
           if (x.stage === 'submitting') return { ratio: 0.25, label: T('stStarting'), tone: 'live', isLive: true }
@@ -7641,6 +7654,7 @@
           var info = 0
           var parsedCount = 0
           var anyBlockedVerdict = false
+          var fbUnparsedSlots = []
 
           for (var i = 0; i < launched.length; i++) {
             var x = launched[i]
@@ -7658,6 +7672,8 @@
               if (x.findings.verdict === 'blocked') anyBlockedVerdict = true
             } else if (x.findings && x.findings.verdict === 'blocked') {
               anyBlockedVerdict = true
+            } else if (x.stage === 'reportReady') {
+              fbUnparsedSlots.push(x.slotId || x.agent)
             }
           }
 
@@ -7692,6 +7708,9 @@
             } else if (!fbComplete || failedCount > 0 || launched.length === 0) {
               fbVerdict = 'INCOMPLETE'
               fbReason = 'incomplete'
+            } else if (fbUnparsedSlots.length > 0) {
+              fbVerdict = 'INCOMPLETE'
+              fbReason = 'unparsedReport'
             } else if (lr.convergenceHalted) {
               fbVerdict = 'BLOCKED'
               fbReason = 'convergenceHalted'
@@ -7729,6 +7748,8 @@
               advisory: fbAdvisory,
               total: fbTotal,
               parsedCount: parsedCount,
+              unparsedCount: fbUnparsedSlots.length,
+              unparsedSlots: fbUnparsedSlots.length > 0 ? fbUnparsedSlots : undefined,
               reportsComplete: fbComplete,
               anyBlockedVerdict: anyBlockedVerdict,
               needsNextRound: fbNeedsNext,
@@ -7753,6 +7774,9 @@
           var needsNextRound = false
           var retryCurrentRound = false
 
+          var unparsedSlots = Array.isArray(gate.unparsedSlots)
+            ? gate.unparsedSlots
+            : (gate.reason === 'unparsedReport' ? fbUnparsedSlots : [])
           if (gate.verdict === 'IN_PROGRESS') {
             if (lr.stopRequestedAt) {
               verdictLabel = T('vStopping')
@@ -7787,6 +7811,12 @@
             verdictLabel = T('vIncomplete')
             verdictClass = 'is-blocked'
             barClass = 'is-blocked'
+            if (gate.reason === 'unparsedReport' && unparsedSlots.length > 0) {
+              var unparsedSep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+              verdictTip = T('unparsedNotice', {
+                slots: unparsedSlots.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(unparsedSep)
+              })
+            }
             retryCurrentRound = true
           } else if (gate.verdict === 'BLOCKED') {
             if (lr.convergenceHalted || gate.reason === 'convergenceHalted') {
@@ -7832,10 +7862,18 @@
             barClass = 'is-warn'
             needsNextRound = false
           } else {
-            verdictLabel = parsedCount > 0 ? T('vPass') : T('vDone', { done: doneCount, total: launched.length })
-            verdictClass = 'is-pass'
-            barClass = 'is-pass'
-            needsNextRound = false
+            if (parsedCount > 0) {
+              verdictLabel = T('vPass')
+              verdictClass = 'is-pass'
+              barClass = 'is-pass'
+              needsNextRound = false
+            } else {
+              verdictLabel = T('vIncomplete')
+              verdictClass = 'is-blocked'
+              barClass = 'is-blocked'
+              needsNextRound = false
+              retryCurrentRound = true
+            }
           }
 
           return {
@@ -7852,6 +7890,7 @@
             blocking: blocking,
             totalIssues: totalIssues,
             parsedCount: parsedCount,
+            unparsedSlots: unparsedSlots,
             gateVerdict: gate.verdict,
             gateReason: gate.reason,
             verdictLabel: verdictLabel,
@@ -7938,7 +7977,8 @@
                   statusHtml = pills.join('')
                 }
               } else if (x.stage === 'reportReady') {
-                statusHtml = '<span class="run-stage-tag is-done">' + esc(prog.label) + '</span>'
+                var readyTagCls = prog.tone === 'err' || prog.tone === 'blocked' ? 'is-err' : 'is-done'
+                statusHtml = '<span class="run-stage-tag ' + readyTagCls + '">' + esc(prog.label) + '</span>'
               } else if (prog.tone === 'err') {
                 statusHtml = '<span class="run-stage-tag is-err">' + esc(prog.label) + '</span>'
               } else {
@@ -8446,6 +8486,19 @@
               '</div>'
             : ''
 
+          var unparsedNoteHtml =
+            ov.gateVerdict === 'INCOMPLETE' && ov.gateReason === 'unparsedReport' && Array.isArray(ov.unparsedSlots) && ov.unparsedSlots.length > 0
+              ? '<div class="run-unparsed-note" data-unparsed-notice="true">' +
+                esc(
+                  T('unparsedNotice', {
+                    slots: ov.unparsedSlots
+                      .map(function (id) { return resolveRunSlotLabel(lr, id) })
+                      .join(currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', ')
+                  })
+                ) +
+                '</div>'
+              : ''
+
           var stopCheckpointNoteHtml =
             lr.stopRequestedAt && lr.stopCoordinatorDelivery === 'checkpointOnly'
               ? '<div class="run-stop-checkpoint-note">' + esc(T('stopCheckpointNote')) + '</div>'
@@ -8505,6 +8558,7 @@
             fixRowHtml +
             '</div>' +
             findingsHtml +
+            unparsedNoteHtml +
             stopCheckpointNoteHtml +
             sessionNoteHtml +
             footHtml +

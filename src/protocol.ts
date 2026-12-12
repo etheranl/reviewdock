@@ -350,6 +350,7 @@ export type CrGateReason =
   | 'stopped'
   | 'stalled'
   | 'incomplete'
+  | 'unparsedReport'
   | 'fixFailed'
   | 'fixHalted'
   | 'convergenceHalted'
@@ -369,6 +370,8 @@ export type CrRunGate = {
   advisory: number
   total: number
   parsedCount: number
+  unparsedCount?: number
+  unparsedSlots?: ReviewerSlotId[]
   reportsComplete: boolean
   anyBlockedVerdict: boolean
   needsNextRound: boolean

@@ -20,7 +20,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings } from '../review-i18n'
-import { evaluateGate, resolveEffectiveFixPlan } from './gate'
+import { evaluateGate, isUnparsedNonBlockedReport, resolveEffectiveFixPlan } from './gate'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -253,6 +253,7 @@ function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
 export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 'en'): string {
   const str = reviewDocStrings(uiLocale)
   const isArch = run.reviewMode === 'architecture'
+  const gate = evaluateGate(run)
   const stats = computeRunSummaryVerdict(run)
   const sessions = countClosedSessions(run)
   const plan = resolveEffectiveFixPlan(run)
@@ -313,6 +314,10 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
   if (run.stopRequestedAt) {
     lines.push(`| ${str.stoppedField} | ${new Date(run.stopRequestedAt).toISOString()} |`)
   }
+  if (gate.unparsedSlots && gate.unparsedSlots.length > 0) {
+    const unparsedLabels = gate.unparsedSlots.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
+    lines.push(`| ${str.unparsedReportField} | **${str.unparsedReportNotice(unparsedLabels)}** |`)
+  }
   if (run.convergenceHalted) {
     const ch = run.convergenceHalted
     const filesNote = ch.files && ch.files.length > 0 ? ` · ${ch.files.slice(0, 3).map(f => `\`${f}\``).join(', ')}` : ''
@@ -339,7 +344,9 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
     const reviewerLabel = slotLabels.get(sKey) ?? item.agent
     const modelStr = [item.effective.model || item.requested.model || 'default', item.effective.effort || item.requested.effort].filter(Boolean).join(' · ')
     const f = item.findings
-    const verdictStr = item.stage === 'reportReady' ? (f?.verdict?.toUpperCase() || 'REPORT') : item.status.toUpperCase()
+    const verdictStr = item.stage === 'reportReady'
+      ? (isUnparsedNonBlockedReport(item) ? 'UNPARSED' : (f?.verdict?.toUpperCase() || 'REPORT'))
+      : item.status.toUpperCase()
     const countsStr = f?.parsed ? `${f.high} / ${f.medium} / ${f.low} / ${f.info}` : '-'
     const closeStr = formatCloseStatusLabel(item.sessionCloseStatus, item.agent, uiLocale)
     const relReport = path.basename(item.reportPath)
