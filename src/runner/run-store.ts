@@ -406,16 +406,67 @@ function resolveWorkspaceDefaultPolicy(
   return base
 }
 
-function readDeclaredPreviousRun(dir: string, id: string, w: FocusedWorkspaceInfo, realWorkspace: string): Run | null {
+const MAX_LINEAGE_HOPS = 20
+
+function readExternalDeclaredParent(dir: string, expectedRunId: string, realWorkspace: string): string | null {
+  const coordState = readCoordinatorState(dir)
+  const declaredParents = new Set<string | null>()
+  let parsedWorkspacePath: string | undefined = coordState?.projectDir
+  let parsedReviewMode: 'code' | 'architecture' | undefined
+  if (coordState) {
+    if (coordState.runId !== expectedRunId) return null
+    if (coordState.previousRunId) declaredParents.add(coordState.previousRunId)
+  }
+
+  let entries: string[]
+  try { entries = fs.readdirSync(dir) } catch { return null }
+  for (const name of entries) {
+    const specMatch = name.match(/^spec-([a-z0-9_-]+)\.md$/)
+    if (!specMatch || !isValidReviewerSlotId(specMatch[1])) continue
+    const full = path.join(dir, name)
+    const st = fs.lstatSync(full, { throwIfNoEntry: false })
+    if (!st?.isFile()) continue
+    const meta = parseSpecMetadata(readTextPrefix(full))
+    if (!coordState?.previousRunId) {
+      for (const id of meta.declaredPreviousRunIds ?? []) declaredParents.add(id)
+    }
+    if (!parsedWorkspacePath && meta.workspacePath) parsedWorkspacePath = meta.workspacePath
+    if (!parsedReviewMode && meta.reviewMode) parsedReviewMode = meta.reviewMode
+  }
+
+  if (parsedReviewMode === 'architecture') return null
+  if (parsedWorkspacePath) {
+    try {
+      if (fs.realpathSync(parsedWorkspacePath) !== realWorkspace) return null
+    } catch {
+      return null
+    }
+  }
+  return declaredParents.size === 1 ? [...declaredParents][0] ?? null : null
+}
+
+function readDeclaredPreviousRun(dir: string, currentRunId: string, id: string, w: FocusedWorkspaceInfo, realWorkspace: string): Run | null {
   try {
-    const previousDir = safeDir(path.dirname(assertReportDirInsideRoot(dir)), id, false)
-    const previous = readJson(path.join(previousDir, 'run-meta.json')) as Run
-    if (
-      previous.runId !== id || previous.reportDir !== previousDir || previous.workspacePath !== realWorkspace ||
-      previous.workspaceId !== w.workspaceId || previous.kind !== w.kind || previous.hostId !== w.hostId ||
-      typeof previous.clientRequestId !== 'string' || !Array.isArray(previous.expected)
-    ) return null
-    return previous
+    const bucketDir = path.dirname(assertReportDirInsideRoot(dir))
+    const visited = new Set<string>([currentRunId])
+    let curId: string | null = id
+    for (let hop = 0; hop < MAX_LINEAGE_HOPS && curId; hop++) {
+      if (visited.has(curId)) return null
+      visited.add(curId)
+      const previousDir = safeDir(bucketDir, curId, false)
+      const metaPath = path.join(previousDir, 'run-meta.json')
+      if (fs.lstatSync(metaPath, { throwIfNoEntry: false })) {
+        const previous = readJson(metaPath) as Run
+        if (
+          previous.runId !== curId || previous.reportDir !== previousDir || previous.workspacePath !== realWorkspace ||
+          previous.workspaceId !== w.workspaceId || previous.kind !== w.kind || previous.hostId !== w.hostId ||
+          typeof previous.clientRequestId !== 'string' || !Array.isArray(previous.expected)
+        ) return null
+        return previous
+      }
+      curId = readExternalDeclaredParent(previousDir, curId, realWorkspace)
+    }
+    return null
   } catch {
     return null
   }
@@ -665,9 +716,10 @@ export function synthesizeExternalRun(
   // A shared project pointer is only a fallback when no parent was declared.
   const hasDeclaredParent = declaredParents.size > 0
   const previousRunId = declaredParents.size === 1 ? [...declaredParents][0] ?? undefined : undefined
-  const pointerRun = previousRunId
-    ? readDeclaredPreviousRun(dir, previousRunId, w, realWorkspace)
-    : hasDeclaredParent ? null : workspacePointer
+  const declaredAncestorRun = previousRunId
+    ? readDeclaredPreviousRun(dir, runId, previousRunId, w, realWorkspace)
+    : null
+  const pointerRun = hasDeclaredParent ? declaredAncestorRun : workspacePointer
   const isBotReadOnlyExternal = Boolean(w.isBotHomeOnly || pointerRun?.isBotHomeOnly || pointerRun?.fixPlan?.reason === 'bot-home-readonly')
   const isArchExternal = parsedReviewMode === 'architecture'
   const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
@@ -692,7 +744,7 @@ export function synthesizeExternalRun(
     pointerFixEnabled &&
     pointerRun.fixHandoff &&
     (previousRunId
-      ? previousRunId === pointerRun.runId
+      ? Boolean(declaredAncestorRun)
       : effectiveRound > pointerRun.round && startedAt >= (pointerRun.startedAt || 0))
   )
 

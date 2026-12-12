@@ -1282,6 +1282,53 @@ test('R3-M03: continuous focus edits at the drain limit block a mode change', (t
   `)
 })
 
+test('L-1: unsaveable focus (null workspaceKey) and >4000-char truncated focus never deadlock mode switch', (t?: ChromiumTestContext) => {
+  checkWorkspaceFocus(t, 'global', `
+    fixture.workspaceProfile = { workspaceKey: null, displayName: null, source: 'global', hasOverride: false, focus: '' };
+    fixture.revision++;
+    events['cr.stateChanged'](copy(fixture));
+    await wait(0);
+
+    editFocus('unsaved local focus without workspaceKey');
+    document.querySelector('[data-action="set-review-mode"][data-mode="architecture"]').click();
+    await wait(0);
+    check(requests('cr.setWorkspaceFocus').length === 0, 'Must not attempt cr.setWorkspaceFocus when workspaceKey is null');
+    check(requests('cr.setReviewMode').length === 1 && requests('cr.setReviewMode')[0].reviewMode === 'architecture', 'Mode switch proceeds when workspaceKey is null');
+    check(!document.querySelector('#toast.is-error.is-visible'), 'No false save-failed error toast when workspaceKey is null');
+
+    fixture.config.reviewMode = 'architecture';
+    fixture.revision++;
+    pending['cr.setReviewMode'].ok(copy(fixture));
+    await wait(0);
+    check(document.querySelector('[data-action="set-review-mode"][data-mode="architecture"]').getAttribute('aria-checked') === 'true', 'Architecture mode active');
+    check(focusInput().value === 'unsaved local focus without workspaceKey', 'Local focus text preserved across mode switch');
+
+    publishProfile('workspace', '');
+    await wait(0);
+    const overlong = 'x'.repeat(4500);
+    const truncated = 'x'.repeat(4000);
+    editFocus(overlong);
+    document.querySelector('[data-action="set-review-mode"][data-mode="code"]').click();
+    await wait(0);
+    check(requests('cr.setWorkspaceFocus').length === 1, 'Overlong focus sends a single save request');
+    check(requests('cr.setWorkspaceFocus')[0].focus === truncated, 'Overlong focus normalized to 4000 chars before save');
+
+    fixture.workspaceProfile.focus = truncated;
+    fixture.revision++;
+    pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+    await wait(0);
+    check(requests('cr.setWorkspaceFocus').length === 1, 'Server-truncated 4000-char focus does not retry 12 times');
+    check(requests('cr.setReviewMode').length === 2 && requests('cr.setReviewMode')[1].reviewMode === 'code', 'Mode switch proceeds cleanly after 4000-char save');
+
+    fixture.config.reviewMode = 'code';
+    fixture.revision++;
+    pending['cr.setReviewMode'].ok(copy(fixture));
+    await wait(0);
+    check(document.querySelector('[data-action="set-review-mode"][data-mode="code"]').getAttribute('aria-checked') === 'true', 'Code mode active');
+    check(!document.querySelector('#toast.is-error.is-visible'), 'No error toast after truncated focus save');
+  `)
+})
+
 test('启动被拒绝后保留同一工作区的显式重置', (t?: ChromiumTestContext) => {
   checkWorkspaceFocus(t, 'workspace', `
     editFocus('第一稿');

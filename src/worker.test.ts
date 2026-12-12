@@ -2977,6 +2977,64 @@ if (cmd === 'worktree show') {
     fs.copyFileSync(path.join(runBotB.reportDir, 'run-meta.json'), path.join(wrongDir, 'run-meta.json'))
     assertNoCoordinator('missing-r1')
 
+    // R4-M01: Multi-hop external follow-up (managed R1 -> external R2 -> external R3) must inherit Bot A's
+    // coordinator, dispatchMode, fixPlan, and originReviewers while preserving R3.previousRunId === R2.runId,
+    // even when Bot B owns the shared workspace pointer; broken, cyclic, or foreign-workspace chains must not inherit.
+    declareParent(settledA.runId)
+    const r3Dir = path.join(path.dirname(settledA.reportDir), '20990101T120001Z-r3')
+    fs.mkdirSync(r3Dir)
+    const r2Id = path.basename(r2Dir)
+    const r3Id = path.basename(r3Dir)
+    writeCoordinatorState(r3Dir, {
+      schemaVersion: 1, runId: r3Id, projectDir: realProjP, round: 3, maxRounds: 5,
+      previousRunId: r2Id, phase: 'collecting', expectedReviewers: ['codex'], updatedAt: Date.now()
+    })
+    const assertR3FollowsA = () => {
+      const r3 = latestWorkspaceRun(viewerB)
+      assert.equal(r3?.runId, r3Id)
+      assert.equal(r3?.round, 3)
+      assert.equal(r3?.previousRunId, r2Id)
+      assert.equal(r3?.coordinatorWorkspaceId, 'folder:bot-a')
+      assert.equal(r3?.coordinatorWorkspacePath, realBotADir)
+      assert.equal(r3?.coordinator?.handle, 'term_a1')
+      assert.equal(r3?.dispatchMode, 'orchestrated')
+      assert.equal(r3?.fixPlan?.executor, 'origin')
+      assert.deepEqual(r3?.originReviewers, settledA.expected)
+      assert.equal(r3?.fixHistory?.some(h => h.runId === settledA.runId), true)
+      assert.equal(r3?.fixHistory?.some(h => h.runId === runBotB.runId), false)
+    }
+    const assertR3NoInheritance = () => {
+      const r3 = latestWorkspaceRun(viewerB)
+      assert.equal(r3?.runId, r3Id)
+      assert.equal(r3?.previousRunId, r2Id)
+      assert.equal(r3?.coordinatorWorkspaceId, undefined)
+      assert.equal(r3?.coordinatorWorkspacePath, undefined)
+      assert.equal(r3?.coordinator, undefined)
+      assert.equal(r3?.dispatchMode, undefined)
+      assert.equal(r3?.fixPlan, undefined)
+      assert.ok(!r3?.fixHistory?.some(h => h.runId === runBotB.runId))
+    }
+    assertR3FollowsA()
+
+    // Spec-only external R2 (without coordinator-state.json) must also resolve R1 cleanly.
+    fs.unlinkSync(path.join(r2Dir, 'coordinator-state.json'))
+    assertR3FollowsA()
+
+    // Broken multi-hop chain (R3 -> R2 -> missing-ancestor) must NOT fall back to Bot B's shared pointer.
+    declareParent('no-such-ancestor')
+    assertR3NoInheritance()
+
+    // Cyclic multi-hop chain (R3 -> R2 -> R3) must terminate safely and NOT fall back to Bot B's shared pointer.
+    declareParent(r3Id)
+    assertR3NoInheritance()
+
+    // Foreign-workspace intermediate external hop (R2 declares a different projectDir) must be rejected.
+    writeCoordinatorState(r2Dir, {
+      schemaVersion: 1, runId: r2Id, projectDir: realBotADir, round: 2, maxRounds: 5,
+      previousRunId: settledA.runId, phase: 'collecting', expectedReviewers: ['codex'], updatedAt: Date.now()
+    })
+    assertR3NoInheritance()
+
     // 6. Fable L-5: Bot with displayName containing '/' and '\' falls back safely to folder basename without throwing Invalid path segment!
     activeId = 'folder:bot-slash'
     const botSlashState = await worker.request('cr.getState')

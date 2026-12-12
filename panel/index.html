@@ -6418,6 +6418,10 @@
         var lastSavedWorkspaceFocus = ''
         var FOCUS_SAVE_DEBOUNCE_MS = 450
         var FOCUS_SAVE_MAX_RETRIES = 1
+        var MAX_WORKSPACE_FOCUS_CHARS = 4000
+        function normalizeFocusForSave(raw) {
+          return String(raw || '').replace(/\x00/g, '').slice(0, MAX_WORKSPACE_FOCUS_CHARS)
+        }
         var WORKSPACE_SCOPED_WRITE_METHODS = {
           'cr.setDefaultAgent': true,
           'cr.setReviewers': true,
@@ -10144,10 +10148,9 @@
           clearFocusSaveTimer()
           if (focusComposing || savingWorkspaceFocus || pendingWrites > 0 || state.launching) return focusSavePromise
           var snap = state.snapshot
-          var wp = snap && snap.workspaceProfile
-          if (!wp || !wp.workspaceKey) return null
-          var targetKey = wp.workspaceKey
-          var nextFocus = String(state.reviewFocus || '')
+          var targetKey = getSnapshotWorkspaceKey(snap)
+          if (!targetKey) return null
+          var nextFocus = normalizeFocusForSave(state.reviewFocus)
           if (nextFocus === lastSavedWorkspaceFocus) {
             focusSaveRetries = 0
             focusSavedSeq = focusEditSeq
@@ -10165,10 +10168,12 @@
             .then(function (next) {
               savedOk = true
               focusSaveRetries = 0
-              if (next && next.workspaceProfile && next.workspaceProfile.workspaceKey === targetKey &&
-                  state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey === targetKey &&
+              if (next && getSnapshotWorkspaceKey(next) === targetKey &&
+                  getSnapshotWorkspaceKey(state.snapshot) === targetKey &&
                   next.revision >= state.snapshot.revision) {
-                lastSavedWorkspaceFocus = typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : nextFocus
+                lastSavedWorkspaceFocus = typeof next.workspaceProfile.focus === 'string'
+                  ? normalizeFocusForSave(next.workspaceProfile.focus)
+                  : nextFocus
                 if (focusEditSeq === saveStartEditSeq && lastSavedWorkspaceFocus === nextFocus) {
                   focusSavedSeq = Math.max(focusSavedSeq, saveStartEditSeq)
                 }
@@ -10196,10 +10201,8 @@
                 focusEditSeq !== saveStartEditSeq &&
                 !focusComposing &&
                 !state.launching &&
-                state.snapshot &&
-                state.snapshot.workspaceProfile &&
-                state.snapshot.workspaceProfile.workspaceKey === targetKey &&
-                String(state.reviewFocus || '') !== lastSavedWorkspaceFocus
+                getSnapshotWorkspaceKey(state.snapshot) === targetKey &&
+                normalizeFocusForSave(state.reviewFocus) !== lastSavedWorkspaceFocus
               ) {
                 scheduleWorkspaceFocusSave()
               }
@@ -10211,8 +10214,7 @@
         function scheduleWorkspaceFocusSave() {
           clearFocusSaveTimer()
           if (focusComposing) return
-          var snap = state.snapshot
-          if (!snap || !snap.workspaceProfile || !snap.workspaceProfile.workspaceKey) return
+          if (!getSnapshotWorkspaceKey(state.snapshot)) return
           focusSaveTimer = setTimeout(function () {
             focusSaveTimer = null
             flushWorkspaceFocusSave()
@@ -10275,10 +10277,10 @@
               focusInputEl.value = nextWsFocus
             }
           } else {
-            if (String(state.reviewFocus || '') === nextWsFocus) {
+            if (normalizeFocusForSave(state.reviewFocus) === nextWsFocus) {
               focusSavedSeq = Math.max(focusSavedSeq, focusEditSeq)
             }
-            var hasUnsavedLocalDraft = focusEditSeq > focusSavedSeq && String(state.reviewFocus || '') !== nextWsFocus
+            var hasUnsavedLocalDraft = focusEditSeq > focusSavedSeq && normalizeFocusForSave(state.reviewFocus) !== nextWsFocus
             if (!focusComposing && !state.launching && !isEditingFocus && !focusSaveTimer && !hasUnsavedLocalDraft && (!hadPrev || nextWsFocus !== state.reviewFocus)) {
               if (!hadPrev || next.workspaceProfile) {
                 state.reviewFocus = nextWsFocus
@@ -10632,6 +10634,9 @@
           return targetKey
         }
         function workspaceFocusSaved() {
+          if (!getSnapshotWorkspaceKey(state.snapshot)) {
+            return !focusSavePromise && !savingWorkspaceFocus
+          }
           return focusEditSeq === focusSavedSeq && !focusComposing && !focusSaveTimer && !focusSavePromise && !savingWorkspaceFocus
         }
         async function drainWorkspaceFocusSaves(expectedEpoch, expectedWsKey) {
@@ -11281,8 +11286,8 @@
               if (typeof restoreWorkspaceFn === 'function') restoreWorkspaceFn()
               shouldScrollProgress = false
             } else if (!queryOnly && !focusComposing && focusEditSeq > focusSavedSeq &&
-                state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey &&
-                String(state.reviewFocus || '') !== lastSavedWorkspaceFocus) {
+                getSnapshotWorkspaceKey(state.snapshot) &&
+                normalizeFocusForSave(state.reviewFocus) !== lastSavedWorkspaceFocus) {
               // 启动回执只确认派发。尚未收到保存回执的点击稿仍需写入，较新的输入沿用防抖保存。
               if (launchSucceeded && focusEditSeq === clickedEditSeq) {
                 flushWorkspaceFocusSave()
