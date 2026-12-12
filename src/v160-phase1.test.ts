@@ -980,6 +980,8 @@ test('O8: reviewer specs forbid reading sibling reports in current round dir whi
     project: ws.project,
     workspaceId: ws.workspaceId,
     workspacePath: ws.path,
+    dispatchSettled: true,
+    ownerPid: process.pid,
     hostId: 'local',
     kind: 'worktree',
     branch: 'main',
@@ -1060,6 +1062,8 @@ test('O12 Req 9: single-reviewer reviewer-fix with applied fix surfaces unverifi
     project: ws.project,
     workspaceId: ws.workspaceId,
     workspacePath: ws.path,
+    dispatchSettled: true,
+    ownerPid: process.pid,
     hostId: 'local',
     kind: 'worktree',
     branch: 'main',
@@ -1112,7 +1116,7 @@ test('O12 Req 9: single-reviewer reviewer-fix with applied fix surfaces unverifi
       stage: 'reportReady',
       status: 'accepted',
       reportPath,
-      findings: { verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsed: true }
+      findings: { verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, parsed: true }
     }]
   }
 
@@ -1132,7 +1136,6 @@ test('O12 Req 9: single-reviewer reviewer-fix with applied fix surfaces unverifi
       ...baseRun.fixHandoff!,
       queue: [],
       filesChanged: 0,
-      patchPath: undefined,
       phase: 'completed'
     }
   }

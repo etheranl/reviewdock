@@ -402,7 +402,8 @@ export function isSingleReviewerUnverifiedFix(
   if (hasFixedStep) return true
   return (
     (fh.phase === 'completed' || fh.phase === 'fixApplied') &&
-    ((typeof fh.filesChanged === 'number' && fh.filesChanged > 0) || Boolean(fh.patchPath))
+    typeof fh.filesChanged === 'number' &&
+    fh.filesChanged > 0
   )
 }
 

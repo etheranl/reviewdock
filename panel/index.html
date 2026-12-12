@@ -8712,8 +8712,8 @@
                 return s.phase === 'fixed' && !s.revertedAt
               })) ||
               ((lr.fixHandoff.phase === 'completed' || lr.fixHandoff.phase === 'fixApplied') &&
-                ((typeof lr.fixHandoff.filesChanged === 'number' && lr.fixHandoff.filesChanged > 0) ||
-                  Boolean(lr.fixHandoff.patchPath))))
+                typeof lr.fixHandoff.filesChanged === 'number' &&
+                lr.fixHandoff.filesChanged > 0))
           ) {
             unverifiedFixNoteHtml =
               '<div class="run-info-note" data-unverified-fix-notice="true">' +
