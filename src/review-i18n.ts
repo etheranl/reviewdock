@@ -39,6 +39,9 @@ export type ReviewDocStrings = {
   coverageIncompleteNote: (details: string) => string
   rejectedFindingsField: string
   rejectedFindingsNotice: (reason?: string) => string
+  userSignOffField: string
+  userSignOffSummary: (iso: string, reason?: string) => string
+  historyUserSignOffLabel: string
   reviewerResultsHeading: string
   reviewerTableHeader: string
   dedupedFindingsHeading: string
@@ -133,6 +136,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: 'Undeclared',
     coverageIncompleteNote: (details) => `Full-repo coverage incomplete: ${details}`,
     rejectedFindingsField: 'Dismissed Blockers',
+    userSignOffField: 'User Sign-Off',
+    userSignOffSummary: (iso, reason) => (reason ? `Signed off by user at ${iso} (${reason})` : `Signed off by user at ${iso}`),
+    historyUserSignOffLabel: 'Signed off',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Blocking finding(s) dismissed as false positives — awaiting user confirmation (${reason})`
@@ -256,6 +262,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: '未声明',
     coverageIncompleteNote: (details) => `全仓覆盖不完整：${details}`,
     rejectedFindingsField: '误报驳回待确认',
+    userSignOffField: '用户签收',
+    userSignOffSummary: (iso, reason) => (reason ? `经用户确认通过（${iso} · ${reason}）` : `经用户确认通过（${iso}）`),
+    historyUserSignOffLabel: '用户签收',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `阻断级发现被判为误报，待用户确认（理由：${reason}）`
@@ -379,6 +388,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: '未聲明',
     coverageIncompleteNote: (details) => `全倉覆蓋不完整：${details}`,
     rejectedFindingsField: '誤報駁回待確認',
+    userSignOffField: '使用者簽收',
+    userSignOffSummary: (iso, reason) => (reason ? `經使用者確認通過（${iso} · ${reason}）` : `經使用者確認通過（${iso}）`),
+    historyUserSignOffLabel: '使用者簽收',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `阻斷級發現被判為誤報，待使用者確認（理由：${reason}）`
@@ -502,6 +514,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: '未宣言',
     coverageIncompleteNote: (details) => `全リポジトリのカバレッジが不完全です: ${details}`,
     rejectedFindingsField: '誤検知却下（確認待ち）',
+    userSignOffField: 'ユーザー承認',
+    userSignOffSummary: (iso, reason) => (reason ? `ユーザー確認により通過（${iso}・${reason}）` : `ユーザー確認により通過（${iso}）`),
+    historyUserSignOffLabel: 'ユーザー承認',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `ブロッキング指摘が誤検知として却下されました。ユーザー確認待ち（理由: ${reason}）`
@@ -625,6 +640,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: '미선언',
     coverageIncompleteNote: (details) => `전체 저장소 커버리지 불완전: ${details}`,
     rejectedFindingsField: '오탐 기각(승인 대기)',
+    userSignOffField: '사용자 승인',
+    userSignOffSummary: (iso, reason) => (reason ? `사용자 확인으로 통과 (${iso} · ${reason})` : `사용자 확인으로 통과 (${iso})`),
+    historyUserSignOffLabel: '사용자 승인',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `차단 결함이 오탐으로 기각되어 사용자 확인 대기 중입니다(사유: ${reason})`
@@ -748,6 +766,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: 'No declarada',
     coverageIncompleteNote: (details) => `Cobertura del repositorio incompleta: ${details}`,
     rejectedFindingsField: 'Bloqueadores descartados',
+    userSignOffField: 'Visto bueno del usuario',
+    userSignOffSummary: (iso, reason) => (reason ? `Aprobado por el usuario el ${iso} (${reason})` : `Aprobado por el usuario el ${iso}`),
+    historyUserSignOffLabel: 'Aprobado',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Hallazgos bloqueantes descartados como falsos positivos; pendiente de confirmación (${reason})`
@@ -871,6 +892,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: 'Non déclarée',
     coverageIncompleteNote: (details) => `Couverture complète du dépôt incomplète : ${details}`,
     rejectedFindingsField: 'Bloquants écartés',
+    userSignOffField: 'Validation utilisateur',
+    userSignOffSummary: (iso, reason) => (reason ? `Validé par l’utilisateur le ${iso} (${reason})` : `Validé par l’utilisateur le ${iso}`),
+    historyUserSignOffLabel: 'Validé',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Constats bloquants jugés faux positifs — en attente de validation (${reason})`
@@ -994,6 +1018,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: 'Não declarada',
     coverageIncompleteNote: (details) => `Cobertura do repositório incompleta: ${details}`,
     rejectedFindingsField: 'Bloqueadores descartados',
+    userSignOffField: 'Aprovação do usuário',
+    userSignOffSummary: (iso, reason) => (reason ? `Aprovado pelo usuário em ${iso} (${reason})` : `Aprovado pelo usuário em ${iso}`),
+    historyUserSignOffLabel: 'Aprovado',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Achados bloqueantes descartados como falsos positivos; aguardando confirmação (${reason})`
@@ -1117,6 +1144,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: 'Не заявлено',
     coverageIncompleteNote: (details) => `Неполное покрытие репозитория: ${details}`,
     rejectedFindingsField: 'Отклонённые блокеры',
+    userSignOffField: 'Подтверждение пользователя',
+    userSignOffSummary: (iso, reason) => (reason ? `Подтверждено пользователем ${iso} (${reason})` : `Подтверждено пользователем ${iso}`),
+    historyUserSignOffLabel: 'Подтверждено',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Блокирующие замечания отклонены как ложные — ожидается подтверждение (${reason})`
@@ -1240,6 +1270,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: 'Beyan edilmedi',
     coverageIncompleteNote: (details) => `Tam depo kapsamı eksik: ${details}`,
     rejectedFindingsField: 'Reddedilen Engelleyiciler',
+    userSignOffField: 'Kullanıcı Onayı',
+    userSignOffSummary: (iso, reason) => (reason ? `Kullanıcı tarafından onaylandı (${iso} · ${reason})` : `Kullanıcı tarafından onaylandı (${iso})`),
+    historyUserSignOffLabel: 'Onaylandı',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Engelleyici bulgular yanlış pozitif olarak reddedildi; kullanıcı onayı bekleniyor (${reason})`
@@ -1363,6 +1396,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coverageUndeclared: 'Nicht angegeben',
     coverageIncompleteNote: (details) => `Unvollständige Gesamt-Repo-Abdeckung: ${details}`,
     rejectedFindingsField: 'Verworfene Blocker',
+    userSignOffField: 'Benutzerfreigabe',
+    userSignOffSummary: (iso, reason) => (reason ? `Vom Benutzer freigegeben am ${iso} (${reason})` : `Vom Benutzer freigegeben am ${iso}`),
+    historyUserSignOffLabel: 'Freigegeben',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Blockierende Befunde als Fehlalarm verworfen — wartet auf Bestätigung (${reason})`

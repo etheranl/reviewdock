@@ -8,6 +8,7 @@ import type {
   CrFixHandoffState,
   CrFixStep,
   CrStopReviewResult,
+  CrUserSignOff,
   FixerRole,
   LiveAgentState,
   NativeSessionCleanStatus,
@@ -17,7 +18,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
-import { resolveEffectiveFixPlan, summarize } from './gate'
+import { evaluateGate, resolveEffectiveFixPlan, summarize } from './gate'
 import {
   cleanupNativeClientSessionForItem,
   extractOrcaSessionUuid,
@@ -1726,4 +1727,86 @@ export async function finalizeRunLifecycle(options: {
   } finally {
     finalizeLock.release()
   }
+}
+
+export function signOffReviewRun(options: {
+  clientRequestId: string
+  runId: string
+  round: number
+  reason?: string
+  fallbackRun?: Run | null
+  uiLocale?: SupportedUiLocale
+  now?: number
+}): Run {
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const now = options.now ?? Date.now()
+  const isExternal = options.clientRequestId.startsWith('external-')
+  const current = isExternal
+    ? (options.fallbackRun ? reconcileExternalRunState(options.fallbackRun) : null)
+    : (reconcileRunStatus(options.clientRequestId) ?? options.fallbackRun ?? null)
+  if (!current) {
+    throw Error('Review run not found for sign-off')
+  }
+  if (current.runId !== options.runId || current.round !== options.round) {
+    throw Error('Sign-off target does not match the active runId and round')
+  }
+  const cleanReason = typeof options.reason === 'string' && options.reason.trim()
+    ? options.reason.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 300)
+    : undefined
+
+  const currentGate = evaluateGate(current)
+  if (currentGate.reason === 'userSignedOff' && current.userSignOff?.runId === current.runId && current.userSignOff?.round === current.round) {
+    return current
+  }
+  if (currentGate.verdict !== 'NEEDS_SIGN_OFF') {
+    throw Error(`Run verdict is ${currentGate.verdict}; only NEEDS_SIGN_OFF runs can be signed off`)
+  }
+  const signOffRecord: CrUserSignOff = {
+    runId: current.runId,
+    round: current.round,
+    signedOffAt: now,
+    ...(cleanReason ? { reason: cleanReason } : {}),
+    previousReason: currentGate.reason === 'authorRejectedFindings' ? 'authorRejectedFindings' : 'manualSignOffRequired',
+    signedOffBlockingCount: currentGate.blocking,
+    signedOffLowCount: currentGate.low
+  }
+
+  if (isExternal) {
+    const updated = structuredClone(current)
+    updated.userSignOff = signOffRecord
+    summarize(updated)
+    const docs = writeRunSummaryArtifacts(updated, uiLocale)
+    updated.summaryDocPath = docs.summaryDocPath
+    updated.historyDocPath = docs.historyDocPath
+    updated.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(updated))
+    updated.summaryFingerprint = docs.summaryFingerprint
+    writeExternalRunSidecar(updated)
+    return updated
+  }
+
+  return mutateRunMeta(current.reportDir, (disk) => {
+    if (disk.runId !== options.runId || disk.round !== options.round) {
+      throw Error('Sign-off target does not match persisted run metadata')
+    }
+    const diskGate = evaluateGate(disk)
+    if (diskGate.reason === 'userSignedOff' && disk.userSignOff?.runId === disk.runId && disk.userSignOff?.round === disk.round) {
+      return false
+    }
+    if (diskGate.verdict !== 'NEEDS_SIGN_OFF') {
+      throw Error(`Run verdict is ${diskGate.verdict}; only NEEDS_SIGN_OFF runs can be signed off`)
+    }
+    disk.userSignOff = {
+      ...signOffRecord,
+      previousReason: diskGate.reason === 'authorRejectedFindings' ? 'authorRejectedFindings' : 'manualSignOffRequired',
+      signedOffBlockingCount: diskGate.blocking,
+      signedOffLowCount: diskGate.low
+    }
+    summarize(disk)
+    const docs = writeRunSummaryArtifacts(disk, uiLocale)
+    disk.summaryDocPath = docs.summaryDocPath
+    disk.historyDocPath = docs.historyDocPath
+    disk.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(disk))
+    disk.summaryFingerprint = docs.summaryFingerprint
+    return true
+  })
 }

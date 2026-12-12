@@ -7,6 +7,7 @@ import type {
   CrReviewAgentLaunchResult,
   CrReviewLaunchResult,
   CrScopePreview,
+  CrUserSignOff,
   FixDecisionStatus,
   FixerRole,
   NativeSessionCleanStatus,
@@ -140,6 +141,7 @@ export type ExternalRunSidecarState = {
   sessionsClosedAt?: number
   fixHandoff?: CrFixHandoffState
   convergenceHalted?: CrConvergenceHalt
+  userSignOff?: CrUserSignOff
   itemClosures?: Record<string, {
     sessionClosedAt?: number
     sessionCloseStatus?: SessionCloseStatus

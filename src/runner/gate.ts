@@ -393,7 +393,7 @@ export function evaluateGate(run: Pick<
   | 'fixedBy'
   | 'previousRunId'
   | 'isBotHomeOnly'
->): CrRunGate {
+> & Partial<Pick<Run, 'runId' | 'userSignOff'>>): CrRunGate {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   const canAutoPass = Boolean(run.allowPassAtMaxRoundsWithoutMediumOrHigh)
@@ -519,8 +519,22 @@ export function evaluateGate(run: Pick<
   if (fix?.phase === 'halted') {
     return make('BLOCKED', 'fixHalted', false, round)
   }
+  const hasValidUserSignOff = (expectedReason: 'authorRejectedFindings' | 'manualSignOffRequired'): boolean => {
+    const so = run.userSignOff
+    if (!so || typeof so.signedOffAt !== 'number' || !Number.isFinite(so.signedOffAt)) return false
+    if (run.runId && so.runId !== run.runId) return false
+    if (so.round !== round) return false
+    if (so.previousReason && so.previousReason !== expectedReason) return false
+    if (blocking > so.signedOffBlockingCount) return false
+    if (low > so.signedOffLowCount) return false
+    return true
+  }
+
   if (blocking > 0 || anyBlockedVerdict) {
     if (fix?.phase === 'skipped') {
+      if (hasValidUserSignOff('authorRejectedFindings')) {
+        return make('PASS_WITH_NOTES', 'userSignedOff', false, round)
+      }
       return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
     }
     return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
@@ -528,6 +542,9 @@ export function evaluateGate(run: Pick<
   // Low / Info findings are advisory only and NEVER block or force Round 2.
   if (low > 0) {
     if (round >= maxRounds && !canAutoPass) {
+      if (hasValidUserSignOff('manualSignOffRequired')) {
+        return make('PASS_WITH_NOTES', 'userSignedOff', false, 1)
+      }
       return make('NEEDS_SIGN_OFF', 'manualSignOffRequired', false, 1)
     }
     return make('PASS_WITH_NOTES', 'advisoryOnly', false, 1)

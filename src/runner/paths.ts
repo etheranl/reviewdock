@@ -767,6 +767,7 @@ export function writeExternalRunSidecar(run: Run): void {
     ...(run.sessionsClosedAt !== undefined ? { sessionsClosedAt: run.sessionsClosedAt } : {}),
     ...(run.fixHandoff ? { fixHandoff: run.fixHandoff } : {}),
     ...(run.convergenceHalted ? { convergenceHalted: run.convergenceHalted } : {}),
+    ...(run.userSignOff ? { userSignOff: run.userSignOff } : {}),
     ...(Object.keys(itemClosures).length > 0 ? { itemClosures } : {})
   }
   atomicWriteFile(path.join(dir, '.external-state.json'), JSON.stringify(payload, null, 2) + '\n')

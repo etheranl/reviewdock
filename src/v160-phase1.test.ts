@@ -12,11 +12,15 @@ import {
   buildRunSummaryMarkdown,
   evaluateGate,
   finalizeRunLifecycle,
+  getRunStatus,
+  latestWorkspaceRun,
   needsPostReviewFinalization,
   parseReviewCoverageBlock,
   parseReviewReportSummary,
+  reconcileExternalRunState,
   reconcileRunStatus,
   runMultiAgentReview,
+  signOffReviewRun,
   writeCoordinatorState,
   writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
@@ -614,4 +618,153 @@ test('O4: author/fixer rejecting blocking findings as false positives produces N
   assert.equal(gateReviewerSkip.verdict, 'NEEDS_SIGN_OFF')
   assert.equal(gateReviewerSkip.reason, 'authorRejectedFindings')
   assert.equal(gateReviewerSkip.needsNextRound, false)
+}))
+
+test('O5: user sign-off persists across managed & external runs, updates summary/HISTORY, and enforces (runId, round) & count-increase guards', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+  cfg.reviewPolicy.maxRounds = 2
+  const execChat = makeOriginChatExec(ws, proj, 'o5-chat')
+
+  // 1. Managed run: O4 skipped -> signOffReviewRun -> PASS_WITH_NOTES (userSignedOff), persists across reconcile
+  const run = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: `o5-managed-${randomUUID()}`,
+      resetRound: true,
+      onSettled: resolve,
+      execute: execChat
+    })
+  })
+  fs.writeFileSync(
+    run.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":2,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"index.ts","line":1,"title":"Schema check already enforced"},{"severity":"medium","file":"index.ts","line":15,"title":"Timeout handled upstream"}]\n```\n'
+  )
+  fs.writeFileSync(
+    run.launched[1].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n'
+  )
+  reconcileRunStatus(run.clientRequestId)
+  writeCoordinatorState(run.reportDir, {
+    schemaVersion: 1,
+    runId: run.runId,
+    round: 1,
+    maxRounds: 2,
+    projectDir: proj,
+    phase: 'skipped',
+    decision: 'skipped',
+    reason: 'Verified both constraints in caller middleware',
+    expectedReviewers: ['codex', 'antigravity'],
+    updatedAt: Date.now() + 100
+  })
+  const needsSign = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(needsSign.gate?.verdict, 'NEEDS_SIGN_OFF')
+
+  // Wrong runId/round must reject
+  assert.throws(() => signOffReviewRun({ clientRequestId: run.clientRequestId, runId: 'wrong-id', round: 1 }))
+  assert.throws(() => signOffReviewRun({ clientRequestId: run.clientRequestId, runId: run.runId, round: 2 }))
+
+  const signed = signOffReviewRun({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 1,
+    reason: 'Reviewed rationale, safe to ship',
+    uiLocale: 'en'
+  })
+  assert.equal(signed.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(signed.gate?.reason, 'userSignedOff')
+  assert.equal(signed.userSignOff?.runId, run.runId)
+  assert.equal(signed.userSignOff?.reason, 'Reviewed rationale, safe to ship')
+
+  // Reload from disk & re-reconcile -> sign-off persists
+  assert.equal(getRunStatus(run.clientRequestId)?.gate?.reason, 'userSignedOff')
+  assert.equal(reconcileRunStatus(run.clientRequestId)?.gate?.reason, 'userSignedOff')
+
+  const sumMd = fs.readFileSync(path.join(run.reportDir, 'review-summary.md'), 'utf8')
+  assert.ok(sumMd.includes('"verdict":"PASS_WITH_NOTES"') && sumMd.includes('"reason":"userSignedOff"'))
+  assert.ok(sumMd.includes('Signed off by user'))
+  assert.ok(sumMd.includes('Reviewed rationale, safe to ship'))
+  assert.ok(sumMd.includes('Verified both constraints in caller middleware'))
+  assert.ok(sumMd.includes('Schema check already enforced') && sumMd.includes('Timeout handled upstream'))
+
+  const histMd = fs.readFileSync(path.join(path.dirname(run.reportDir), 'HISTORY.md'), 'utf8')
+  assert.ok(histMd.includes('Signed off by user') && histMd.includes('PASS_WITH_NOTES'))
+
+  // Late report adding a new blocking finding invalidates earlier sign-off
+  const lateGate = evaluateGate({
+    ...signed,
+    launched: [
+      { ...signed.launched[0], findings: { parsed: true, verdict: 'blocked', high: 1, medium: 2, low: 0, info: 0, blocking: 3, total: 3 } },
+      signed.launched[1]
+    ]
+  })
+  assert.equal(lateGate.verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(lateGate.reason, 'authorRejectedFindings')
+
+  // New run never inherits sign-off
+  const run2 = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: `o5-fresh-${randomUUID()}`,
+      resetRound: true,
+      onSettled: resolve,
+      execute: execChat
+    })
+  })
+  assert.equal(run2.userSignOff, undefined)
+
+  // 2. External Round 2 run sign-off persists in .external-state.json across latestWorkspaceRun & reconcileExternalRunState
+  const bucketDir = path.dirname(run2.reportDir)
+  const extR2Name = `${new Date(Date.now() + 120_000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-r2-o5`
+  const extR2Dir = path.join(bucketDir, extR2Name)
+  fs.mkdirSync(extR2Dir, { mode: 0o700 })
+  writeCoordinatorState(extR2Dir, {
+    schemaVersion: 1,
+    runId: extR2Name,
+    round: 2,
+    maxRounds: 2,
+    projectDir: proj,
+    previousRunId: run2.runId,
+    phase: 'completed',
+    expectedReviewers: ['codex'],
+    updatedAt: Date.now() + 200
+  })
+  fs.writeFileSync(
+    path.join(extR2Dir, 'spec-codex.md'),
+    `# codex Review (Round 2 / 2)\nReview mode: code\nProject directory: ${proj}\nExpected reviewers: codex\nPrevious run: ${run2.runId}\nAt or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.\n`
+  )
+  fs.writeFileSync(
+    path.join(extR2Dir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->\nOne low nit.\n'
+  )
+  const extPolicy = { ...cfg.reviewPolicy, allowPassAtMaxRoundsWithoutMediumOrHigh: false }
+  const discovered = latestWorkspaceRun(ws, extPolicy)!
+  assert.equal(discovered.runId, extR2Name)
+  assert.equal(discovered.gate?.verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(discovered.gate?.reason, 'manualSignOffRequired')
+
+  const signedExt = signOffReviewRun({
+    clientRequestId: discovered.clientRequestId,
+    runId: discovered.runId,
+    round: 2,
+    reason: 'Acceptable nit',
+    fallbackRun: discovered,
+    uiLocale: 'en'
+  })
+  assert.equal(signedExt.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(signedExt.gate?.reason, 'userSignedOff')
+  // Reload fresh via latestWorkspaceRun & reconcileExternalRunState -> persists!
+  const reloadedExt = latestWorkspaceRun(ws, extPolicy)!
+  assert.equal(reloadedExt.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(reloadedExt.gate?.reason, 'userSignedOff')
+  assert.equal(reconcileExternalRunState(reloadedExt).gate?.reason, 'userSignedOff')
 }))

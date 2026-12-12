@@ -297,6 +297,8 @@ export function computeSummaryFingerprint(run: Run): string {
           ]
         : null,
       reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt ?? 0,
+      userSignOffAt: run.userSignOff?.signedOffAt ?? 0,
+      userSignOffReason: run.userSignOff?.reason ?? '',
       convergenceLocked: Boolean(run.convergenceLocked),
       evidenceTs,
       sessionsClosed: sessions.closed
@@ -414,6 +416,10 @@ export function buildRunSummaryMarkdown(
   if (run.fixHandoff?.phase === 'skipped' && (gate.blocking > 0 || gate.anyBlockedVerdict)) {
     const dismissReason = run.fixHandoff.reason || run.fixHandoff.queue?.find(s => s.phase === 'skipped' && s.reason)?.reason
     lines.push(`| ${str.rejectedFindingsField} | **${str.rejectedFindingsNotice(dismissReason ? truncateInline(dismissReason, 200) : undefined)}** |`)
+  }
+  if (gate.reason === 'userSignedOff' && run.userSignOff) {
+    const signIso = new Date(run.userSignOff.signedOffAt).toISOString().replace(/\.\d{3}Z$/, 'Z')
+    lines.push(`| ${str.userSignOffField} | **${str.userSignOffSummary(signIso, run.userSignOff.reason ? truncateInline(run.userSignOff.reason, 200) : undefined)}** |`)
   }
   if (run.convergenceHalted) {
     const ch = run.convergenceHalted
@@ -621,6 +627,7 @@ export function buildRunSummaryMarkdown(
 
 function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): string {
   const str = reviewDocStrings(uiLocale)
+  const gate = evaluateGate(run)
   const stats = computeRunSummaryVerdict(run)
   const sessions = countClosedSessions(run)
   const slotLabels = buildSlotLabelMap(run)
@@ -672,6 +679,10 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   }
   for (const h of topHighlights) {
     lines.push(`- ${h}`)
+  }
+  if (gate.reason === 'userSignedOff' && run.userSignOff) {
+    const signIso = new Date(run.userSignOff.signedOffAt).toISOString().replace(/\.\d{3}Z$/, 'Z')
+    lines.push(`- **${str.historyUserSignOffLabel}**: ${str.userSignOffSummary(signIso, run.userSignOff.reason ? truncateInline(run.userSignOff.reason, 140) : undefined)}`)
   }
   if (run.fixHandoff?.queue?.length) {
     const slotLabels = buildSlotLabelMap(run)

@@ -971,6 +971,9 @@ export function synthesizeExternalRun(
       : {}),
     ...(!isReadOnlyLockedExternal && projectedFixHandoff ? { fixHandoff: projectedFixHandoff } : {}),
     ...(!isReadOnlyLockedExternal && sidecar?.convergenceHalted ? { convergenceHalted: structuredClone(sidecar.convergenceHalted) } : {}),
+    ...(sidecar?.userSignOff && sidecar.userSignOff.runId === runId && sidecar.userSignOff.round === effectiveRound
+      ? { userSignOff: structuredClone(sidecar.userSignOff) }
+      : {}),
     ...(sidecar?.summaryDocPath ? { summaryDocPath: sidecar.summaryDocPath } : {}),
     ...(sidecar?.historyDocPath ? { historyDocPath: sidecar.historyDocPath } : {}),
     ...(sidecar?.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: sidecar.summaryUpdatedAt } : {}),

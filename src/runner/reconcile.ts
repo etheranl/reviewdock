@@ -1725,6 +1725,9 @@ export function reconcileExternalRunState(run: Run): Run {
     if (sidecar.sessionsClosedAt !== undefined) cloned.sessionsClosedAt = sidecar.sessionsClosedAt
     if (!isReadOnlyLockedExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
     if (!isReadOnlyLockedExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
+    if (sidecar.userSignOff && sidecar.userSignOff.runId === cloned.runId && sidecar.userSignOff.round === cloned.round) {
+      cloned.userSignOff = structuredClone(sidecar.userSignOff)
+    }
   }
   if (coordState && coordState.updatedAt > (cloned.reconciledCoordinatorUpdatedAt ?? 0)) {
     cloned.reconciledCoordinatorUpdatedAt = coordState.updatedAt

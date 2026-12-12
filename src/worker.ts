@@ -75,7 +75,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, signOffReviewRun, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const activeWorkerDisposers = new Set<() => void>()
 
@@ -3112,6 +3112,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const res = reapplyFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, fallbackRun, uiLocale })
     orca.panels.post('cr.runChanged', res.run)
     return res
+  })
+
+  orca.panels.handle('cr.signOffRun', async ({ clientRequestId, runId, round, reason }) => {
+    uiLocale = detectOrcaUiLocale()
+    const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
+    const updated = signOffReviewRun({ clientRequestId, runId, round, reason, fallbackRun, uiLocale })
+    orca.panels.post('cr.runChanged', updated)
+    return updated
   })
 
   type VisibilityProbe = {

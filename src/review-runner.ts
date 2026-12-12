@@ -109,6 +109,7 @@ export {
   finalizeRunLifecycle,
   markManagedAncestorStopped,
   needsPostReviewFinalization,
+  signOffReviewRun,
   stopActiveReview
 } from './runner/finalize'
 

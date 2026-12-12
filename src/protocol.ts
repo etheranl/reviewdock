@@ -368,6 +368,7 @@ export type CrGateReason =
   | 'blockingFindings'
   | 'authorRejectedFindings'
   | 'manualSignOffRequired'
+  | 'userSignedOff'
   | 'incompleteCoverage'
   | 'advisoryOnly'
   | 'clean'
@@ -473,6 +474,16 @@ export type CrFixHandoffState = {
   error?: string
 }
 
+export type CrUserSignOff = {
+  runId: string
+  round: number
+  signedOffAt: number
+  reason?: string
+  previousReason: 'authorRejectedFindings' | 'manualSignOffRequired'
+  signedOffBlockingCount: number
+  signedOffLowCount: number
+}
+
 export type CrConvergenceHalt = {
   reason: 'non-converging' | 'oscillation'
   previousRound: number
@@ -537,6 +548,7 @@ export type CrReviewLaunchResult = {
   fixHandoff?: CrFixHandoffState
   fixHistory?: CrFixHistoryEntry[]
   convergenceHalted?: CrConvergenceHalt
+  userSignOff?: CrUserSignOff
   gate?: CrRunGate
   dedupedFindings?: CrStructuredFinding[]
   summaryDocPath?: string
@@ -713,6 +725,15 @@ declare module 'orca' {
     'cr.getScopePreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrScopePreview }
     'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrFixPlan }
     'cr.stopReview': { input: { clientRequestId?: string } | undefined; output: CrStopReviewResult }
+    'cr.signOffRun': {
+      input: {
+        clientRequestId: string
+        runId: string
+        round: number
+        reason?: string
+      }
+      output: CrReviewLaunchResult
+    }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
