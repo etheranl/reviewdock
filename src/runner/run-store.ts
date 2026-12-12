@@ -52,9 +52,11 @@ import {
 } from './paths'
 import {
   assessReportFileReadiness,
+  countRunBlockingFindings,
   parseFixSummaryMarkdown,
   parseOrchestrationDispatchOut,
   parseSpecMetadata,
+  readRunDirBlockingCount,
   recomputeRunDedupedFindings
 } from './report-parse'
 import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
@@ -886,6 +888,29 @@ export function synthesizeExternalRun(
   }
 
   const effectivePreviousRunId = isReadOnlyLockedExternal ? undefined : (previousRunId ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined))
+  const externalConvergenceLocked = !isReadOnlyLockedExternal && (
+    sidecar?.convergenceLocked !== undefined
+      ? Boolean(sidecar.convergenceLocked)
+      : (isOrchestratedFollowUp || (effectiveRound >= 2 && Boolean(effectivePreviousRunId)))
+  )
+  let externalPreviousBlockingCount: number | undefined =
+    typeof sidecar?.previousBlockingCount === 'number' &&
+    Number.isSafeInteger(sidecar.previousBlockingCount) &&
+    sidecar.previousBlockingCount >= 0
+      ? sidecar.previousBlockingCount
+      : undefined
+  if (externalConvergenceLocked && externalPreviousBlockingCount === undefined) {
+    if (isOrchestratedFollowUp && pointerRun && (!effectivePreviousRunId || pointerRun.runId === effectivePreviousRunId)) {
+      externalPreviousBlockingCount = countRunBlockingFindings(pointerRun)
+    }
+    if (
+      externalPreviousBlockingCount === undefined &&
+      effectivePreviousRunId &&
+      path.basename(effectivePreviousRunId) === effectivePreviousRunId
+    ) {
+      externalPreviousBlockingCount = readRunDirBlockingCount(path.join(path.dirname(dir), effectivePreviousRunId), realWorkspace)
+    }
+  }
   const frozenLockedFixPlan = isReadOnlyLockedExternal
     ? {
         executor: 'none' as const,
@@ -946,6 +971,8 @@ export function synthesizeExternalRun(
         }
       : {}),
     ...(effectivePreviousRunId ? { previousRunId: effectivePreviousRunId } : {}),
+    ...(externalConvergenceLocked ? { convergenceLocked: true } : {}),
+    ...(externalPreviousBlockingCount !== undefined ? { previousBlockingCount: externalPreviousBlockingCount } : {}),
     ...(isOrchestratedFollowUp
       ? {
           dispatchMode: 'orchestrated' as const,

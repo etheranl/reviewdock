@@ -1092,3 +1092,93 @@ export function recomputeRunDedupedFindings(run: Run): CrStructuredFinding[] {
   run.dedupedFindings = deduped
   return deduped
 }
+
+export function countRunBlockingFindings(
+  run: Pick<Run, 'dedupedFindings' | 'launched' | 'workspacePath'>
+): number | undefined {
+  if (Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0) {
+    return run.dedupedFindings.filter(f => f.severity === 'high' || f.severity === 'medium').length
+  }
+  const readyItems = Array.isArray(run.launched)
+    ? run.launched.filter(x => x.stage === 'reportReady' || Boolean(x.findings))
+    : []
+  if (readyItems.length === 0) return undefined
+  const collected: CrStructuredFinding[] = []
+  for (const item of readyItems) {
+    if (item.reportPath && fs.lstatSync(item.reportPath, { throwIfNoEntry: false })?.isFile()) {
+      const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
+      if (raw) collected.push(...extractStructuredFindings(raw, slotKeyOf(item), run.workspacePath))
+    }
+  }
+  if (collected.length > 0) {
+    return deduplicateFindings(collected).filter(f => f.severity === 'high' || f.severity === 'medium').length
+  }
+  let total = 0
+  let anyEvidence = false
+  for (const item of readyItems) {
+    const fin = item.findings ?? (item.reportPath ? readReportFindings(item.reportPath) : undefined)
+    if (!fin) continue
+    if (fin.parsed) {
+      total += fin.blocking
+      anyEvidence = true
+    } else if (fin.verdict === 'blocked') {
+      total += 1
+      anyEvidence = true
+    }
+  }
+  return anyEvidence ? total : undefined
+}
+
+export function readRunDirBlockingCount(dir: string, workspacePath: string): number | undefined {
+  let entries: string[]
+  try {
+    const st = fs.lstatSync(dir)
+    if (!st.isDirectory()) return undefined
+    entries = fs.readdirSync(dir)
+  } catch {
+    return undefined
+  }
+  const metaPath = path.join(dir, 'run-meta.json')
+  try {
+    const st = fs.lstatSync(metaPath, { throwIfNoEntry: false })
+    if (st?.isFile() && st.size > 0) {
+      const prev = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Run
+      const fromMeta = countRunBlockingFindings({
+        dedupedFindings: prev.dedupedFindings,
+        launched: prev.launched,
+        workspacePath: prev.workspacePath || workspacePath
+      })
+      if (fromMeta !== undefined) return fromMeta
+    }
+  } catch {
+    // Fall through to scanning *-review.md files directly
+  }
+  const reports = entries.filter(f => {
+    const m = f.match(/^([a-z0-9_-]+)-review\.md$/i)
+    return Boolean(m && isValidReviewerSlotId(m[1]))
+  })
+  if (reports.length === 0) return undefined
+  let sumBlocking = 0
+  let anyEvidence = false
+  const collected: CrStructuredFinding[] = []
+  for (const rf of reports) {
+    const full = path.join(dir, rf)
+    const st = fs.lstatSync(full, { throwIfNoEntry: false })
+    if (!st?.isFile() || st.size === 0) continue
+    const slotId = rf.replace(/-review\.md$/i, '')
+    const raw = readTextPrefix(full, MAX_REPORT_PARSE_BYTES)
+    const fin = parseReviewReportSummary(raw)
+    if (fin.parsed) {
+      sumBlocking += fin.blocking
+      anyEvidence = true
+    } else if (fin.verdict === 'blocked') {
+      sumBlocking += 1
+      anyEvidence = true
+    }
+    collected.push(...extractStructuredFindings(raw, slotId, workspacePath))
+  }
+  if (collected.length > 0) {
+    return deduplicateFindings(collected).filter(f => f.severity === 'high' || f.severity === 'medium').length
+  }
+  return anyEvidence ? sumBlocking : undefined
+}

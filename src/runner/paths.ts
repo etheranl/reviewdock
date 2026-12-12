@@ -768,6 +768,10 @@ export function writeExternalRunSidecar(run: Run): void {
     ...(run.fixHandoff ? { fixHandoff: run.fixHandoff } : {}),
     ...(run.convergenceHalted ? { convergenceHalted: run.convergenceHalted } : {}),
     ...(run.userSignOff ? { userSignOff: run.userSignOff } : {}),
+    ...(run.convergenceLocked !== undefined ? { convergenceLocked: run.convergenceLocked } : {}),
+    ...(typeof run.previousBlockingCount === 'number' && Number.isSafeInteger(run.previousBlockingCount) && run.previousBlockingCount >= 0
+      ? { previousBlockingCount: run.previousBlockingCount }
+      : {}),
     ...(Object.keys(itemClosures).length > 0 ? { itemClosures } : {})
   }
   atomicWriteFile(path.join(dir, '.external-state.json'), JSON.stringify(payload, null, 2) + '\n')

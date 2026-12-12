@@ -829,3 +829,138 @@ test('O6 (D1 default): Low-only sign-off is round-independent across full truth 
     false
   )
 })
+
+test('O7: convergence-locked re-review pass states verified prior blocking count and caches it for external rounds', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex']
+  cfg.reviewPolicy.maxRounds = 3
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+
+  const execChat = makeOriginChatExec(ws, proj, 'o7-chat')
+  const r1ReqId = `o7-r1-${randomUUID()}`
+  const r1 = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      config: cfg,
+      workspace: ws,
+      catalog,
+      clientRequestId: r1ReqId,
+      dispatchMode: 'orchestrated',
+      resetRound: true,
+      onSettled: resolve,
+      execute: execChat
+    })
+  })
+  assert.equal(r1.convergenceLocked, undefined)
+  assert.equal(r1.previousBlockingCount, undefined)
+
+  // Write R1 report with 2 distinct blocking findings
+  fs.writeFileSync(
+    r1.launched[0].reportPath,
+    [
+      '<!-- reviewdock-summary {"round":1,"verdict":"blocked","high":1,"medium":1,"low":0,"info":0} -->',
+      '```reviewdock-findings',
+      '[{"severity":"high","file":"src/a.ts","line":10,"title":"Missing null check in parser"},{"severity":"medium","file":"src/b.ts","line":25,"title":"Unbounded retry loop"}]',
+      '```'
+    ].join('\n')
+  )
+  const r1Reconciled = reconcileRunStatus(r1ReqId)!
+  assert.equal(r1Reconciled.gate?.verdict, 'IN_PROGRESS')
+  assert.equal(r1Reconciled.dedupedFindings?.length, 2)
+
+  // Round 1 clean run should never show regression notice
+  const r1PassMock = {
+    ...r1Reconciled,
+    launched: [{
+      ...r1Reconciled.launched[0],
+      findings: { verdict: 'pass' as const, high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsed: true }
+    }],
+    fixHandoff: undefined
+  }
+  const r1PassSummary = buildRunSummaryMarkdown(r1PassMock, 'en')
+  assert.ok(!/Regression check passed/i.test(r1PassSummary))
+
+  // Managed Round 2 via handoffContext captures convergenceLocked & previousBlockingCount=2
+  const r2ReqId = `o7-r2-managed-${randomUUID()}`
+  const r2Managed = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      config: cfg,
+      workspace: ws,
+      catalog,
+      clientRequestId: r2ReqId,
+      dispatchMode: 'direct',
+      handoffContext: {
+        fixedBy: 'codex',
+        previousRunId: r1.runId,
+        previousReports: [r1.launched[0].reportPath],
+        fixReportPath: path.join(r1.reportDir, 'fix-summary-codex.md'),
+        originReviewers: ['codex'],
+        nextRound: 2
+      },
+      onSettled: resolve,
+      execute: async () => ({ stdout: JSON.stringify({ ok: true, result: { outcome: { kind: 'structured', handle: 'orca_session_id:o7-direct' }, prompt: { outcome: 'journaled' } } }), stderr: '' })
+    })
+  })
+  assert.equal(r2Managed.convergenceLocked, true)
+  assert.equal(r2Managed.previousBlockingCount, 2)
+  fs.writeFileSync(
+    r2Managed.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":2,"verdict":"pass","high":0,"medium":0,"low":0,"info":0} -->\nVerified fixes.\n'
+  )
+  const r2Settled = reconcileRunStatus(r2ReqId)!
+  assert.equal(r2Settled.gate?.verdict, 'PASS')
+  const r2SummaryEn = buildRunSummaryMarkdown(r2Settled, 'en')
+  assert.match(r2SummaryEn, /Regression check passed: verified 2 blocking findings from the previous round; full scope was not re-reviewed/i)
+  const r2SummaryZh = buildRunSummaryMarkdown(r2Settled, 'zh')
+  assert.match(r2SummaryZh, /回归复核通过：已验证上轮 2 项阻塞问题，未重新全量审阅/)
+
+  // External Round 2 synthesized from coordinator-state.json computes & caches previousBlockingCount in .external-state.json
+  const bucketDir = path.dirname(r1.reportDir)
+  const extR2Dir = path.join(bucketDir, '20261213T030000Z-r2')
+  fs.mkdirSync(extR2Dir, { recursive: true })
+  fs.writeFileSync(
+    path.join(extR2Dir, 'coordinator-state.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      runId: '20261213T030000Z-r2',
+      round: 2,
+      maxRounds: 3,
+      projectDir: fs.realpathSync(proj),
+      previousRunId: r1.runId,
+      expectedReviewers: ['codex'],
+      phase: 'completed',
+      updatedAt: Date.now()
+    })
+  )
+  fs.writeFileSync(
+    path.join(extR2Dir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"pass","high":0,"medium":0,"low":1,"info":0} -->\nAll blockers fixed; 1 low note.\n'
+  )
+  const extRun = latestWorkspaceRun(ws, 3)!
+  assert.equal(extRun.runId, '20261213T030000Z-r2')
+  assert.equal(extRun.convergenceLocked, true)
+  assert.equal(extRun.previousBlockingCount, 2)
+  await finalizeRunLifecycle({
+    run: extRun,
+    uiLocale: 'en',
+    execute: async () => ({ stdout: JSON.stringify({ ok: true }), stderr: '' })
+  })
+
+  // Verify cached in .external-state.json and survives even if R1 directory is removed
+  const sidecar = JSON.parse(fs.readFileSync(path.join(extR2Dir, '.external-state.json'), 'utf8'))
+  assert.equal(sidecar.convergenceLocked, true)
+  assert.equal(sidecar.previousBlockingCount, 2)
+  fs.rmSync(r1.reportDir, { recursive: true, force: true })
+  const extRunCached = latestWorkspaceRun(ws, 3)!
+  assert.equal(extRunCached.previousBlockingCount, 2)
+  const historyMd = fs.readFileSync(path.join(bucketDir, 'HISTORY.md'), 'utf8')
+  assert.match(historyMd, /verified 2 blocking findings from the previous round/i)
+
+  // Graceful fallback when previousBlockingCount is unavailable
+  const genericSummary = buildRunSummaryMarkdown({ ...extRun, previousBlockingCount: undefined }, 'en')
+  assert.match(genericSummary, /Regression check passed: verified fixes from the previous round; full scope was not re-reviewed/i)
+}))

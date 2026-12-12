@@ -778,7 +778,10 @@ export function buildCoordinatorSpecMarkdown(
     [
       `- Do **NOT** invent or self-declare a final gate verdict. Submit your findings/disposition/rationale, then read line 1 of \`${summaryDocFile}\` (\`<!-- reviewdock-run-summary {...} -->\`) and quote its \`verdict\` verbatim.`,
       `- Verify \`runId === "${run.runId}"\`, \`round === ${round}\`, and \`final === true\`. If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`,
-      '- If the summary file is missing, `runId`/`round` does not match, `final` is `false`, or `reconciledCoordinatorUpdatedAt` has not yet caught up: re-read up to 12 times (5 seconds apart). If still unsettled after retries, report that ReviewDock has not finalized yet and defer to the ReviewDock panel — never report a self-declared pass verdict.'
+      '- If the summary file is missing, `runId`/`round` does not match, `final` is `false`, or `reconciledCoordinatorUpdatedAt` has not yet caught up: re-read up to 12 times (5 seconds apart). If still unsettled after retries, report that ReviewDock has not finalized yet and defer to the ReviewDock panel — never report a self-declared pass verdict.',
+      ...(!isArchitecture && (hasAutoFix || round >= 2)
+        ? ['- When reporting a convergence-locked re-review pass (Round 2+), explicitly state what was verified (e.g., "Regression check passed: verified N blocking finding(s) from the previous round; full scope was not re-reviewed") rather than presenting it as a fresh full-scope pass.']
+        : [])
     ].join('\n'),
     docStr.coordFinalHeading,
     isArchitecture

@@ -20,7 +20,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings } from '../review-i18n'
-import { evaluateGate, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
+import { evaluateGate, isRunConvergenceLocked, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -299,7 +299,8 @@ export function computeSummaryFingerprint(run: Run): string {
       reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt ?? 0,
       userSignOffAt: run.userSignOff?.signedOffAt ?? 0,
       userSignOffReason: run.userSignOff?.reason ?? '',
-      convergenceLocked: Boolean(run.convergenceLocked),
+      convergenceLocked: isRunConvergenceLocked(run),
+      previousBlockingCount: run.previousBlockingCount ?? null,
       evidenceTs,
       sessionsClosed: sessions.closed
     })
@@ -420,6 +421,13 @@ export function buildRunSummaryMarkdown(
   if (gate.reason === 'userSignedOff' && run.userSignOff) {
     const signIso = new Date(run.userSignOff.signedOffAt).toISOString().replace(/\.\d{3}Z$/, 'Z')
     lines.push(`| ${str.userSignOffField} | **${str.userSignOffSummary(signIso, run.userSignOff.reason ? truncateInline(run.userSignOff.reason, 200) : undefined)}** |`)
+  }
+  if (isRunConvergenceLocked(run) && (stats.verdict === 'PASS' || stats.verdict === 'PASS_WITH_NOTES')) {
+    const regNote =
+      typeof run.previousBlockingCount === 'number' && run.previousBlockingCount > 0
+        ? str.regressionVerifiedWithCount(run.previousBlockingCount)
+        : str.regressionVerifiedGeneric
+    lines.push(`| ${str.regressionNoticeField} | ${regNote} |`)
   }
   if (run.convergenceHalted) {
     const ch = run.convergenceHalted
@@ -683,6 +691,13 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   if (gate.reason === 'userSignedOff' && run.userSignOff) {
     const signIso = new Date(run.userSignOff.signedOffAt).toISOString().replace(/\.\d{3}Z$/, 'Z')
     lines.push(`- **${str.historyUserSignOffLabel}**: ${str.userSignOffSummary(signIso, run.userSignOff.reason ? truncateInline(run.userSignOff.reason, 140) : undefined)}`)
+  }
+  if (isRunConvergenceLocked(run) && (stats.verdict === 'PASS' || stats.verdict === 'PASS_WITH_NOTES')) {
+    const regNote =
+      typeof run.previousBlockingCount === 'number' && run.previousBlockingCount > 0
+        ? str.regressionVerifiedWithCount(run.previousBlockingCount)
+        : str.regressionVerifiedGeneric
+    lines.push(`- **${str.historyRegressionNoteLabel}**: ${regNote}`)
   }
   if (run.fixHandoff?.queue?.length) {
     const slotLabels = buildSlotLabelMap(run)

@@ -68,7 +68,7 @@ import {
   workspaceKey
 } from './paths'
 import { reconcileRunStatus } from './reconcile'
-import { parseLaunchReceipt, parseSpecMetadata, recomputeRunDedupedFindings } from './report-parse'
+import { countRunBlockingFindings, parseLaunchReceipt, parseSpecMetadata, readRunDirBlockingCount, recomputeRunDedupedFindings } from './report-parse'
 import {
   collectCycleFixHistory,
   collectCycleRunIds,
@@ -1766,6 +1766,25 @@ export function runMultiAgentReview(options: StartOptions): Run {
   })
   const runAutoFix = isReadOnlyLocked ? false : storedAutoFix
   const runFixWithReviewer = isReadOnlyLocked ? false : storedFixWithReviewer
+  const convergenceLocked = Boolean(
+    !isReadOnlyLocked && (handoffContext || (round >= 2 && prevSpecOpts?.sameScopeConfirmed))
+  )
+  const resolvedPreviousRunId = !isReadOnlyLocked
+    ? (handoffContext?.previousRunId ?? prevSpecOpts?.previousRunId)
+    : undefined
+  let previousBlockingCount: number | undefined
+  if (convergenceLocked) {
+    if (previousRun && (!resolvedPreviousRunId || previousRun.runId === resolvedPreviousRunId)) {
+      previousBlockingCount = countRunBlockingFindings(previousRun)
+    }
+    if (
+      previousBlockingCount === undefined &&
+      resolvedPreviousRunId &&
+      path.basename(resolvedPreviousRunId) === resolvedPreviousRunId
+    ) {
+      previousBlockingCount = readRunDirBlockingCount(path.join(bucket, resolvedPreviousRunId), valid.resolved)
+    }
+  }
 
   const run: Run = {
     runId,
@@ -1799,6 +1818,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
     reviewScope: scopeMode,
     scopeToken: resolvedScope.preview.scopeToken,
     resolvedScopeSummary,
+    ...(convergenceLocked ? { convergenceLocked: true } : {}),
+    ...(previousBlockingCount !== undefined ? { previousBlockingCount } : {}),
     originReviewers,
     ...(!isReadOnlyLocked && handoffContext ? {
       fixedBy: handoffContext.fixedBy,

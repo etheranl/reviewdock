@@ -142,6 +142,8 @@ export type ExternalRunSidecarState = {
   fixHandoff?: CrFixHandoffState
   convergenceHalted?: CrConvergenceHalt
   userSignOff?: CrUserSignOff
+  convergenceLocked?: boolean
+  previousBlockingCount?: number
   itemClosures?: Record<string, {
     sessionClosedAt?: number
     sessionCloseStatus?: SessionCloseStatus

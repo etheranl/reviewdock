@@ -42,6 +42,10 @@ export type ReviewDocStrings = {
   userSignOffField: string
   userSignOffSummary: (iso: string, reason?: string) => string
   historyUserSignOffLabel: string
+  regressionNoticeField: string
+  regressionVerifiedWithCount: (count: number) => string
+  regressionVerifiedGeneric: string
+  historyRegressionNoteLabel: string
   reviewerResultsHeading: string
   reviewerTableHeader: string
   dedupedFindingsHeading: string
@@ -139,6 +143,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'User Sign-Off',
     userSignOffSummary: (iso, reason) => (reason ? `Signed off by user at ${iso} (${reason})` : `Signed off by user at ${iso}`),
     historyUserSignOffLabel: 'Signed off',
+    regressionNoticeField: 'Verification Scope',
+    regressionVerifiedWithCount: count =>
+      `Regression check passed: verified ${count} blocking finding${count === 1 ? '' : 's'} from the previous round; full scope was not re-reviewed.`,
+    regressionVerifiedGeneric:
+      'Regression check passed: verified fixes from the previous round; full scope was not re-reviewed.',
+    historyRegressionNoteLabel: 'Regression check',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Blocking finding(s) dismissed as false positives — awaiting user confirmation (${reason})`
@@ -265,6 +275,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: '用户签收',
     userSignOffSummary: (iso, reason) => (reason ? `经用户确认通过（${iso} · ${reason}）` : `经用户确认通过（${iso}）`),
     historyUserSignOffLabel: '用户签收',
+    regressionNoticeField: '复核范围',
+    regressionVerifiedWithCount: count =>
+      `回归复核通过：已验证上轮 ${count} 项阻塞问题，未重新全量审阅。`,
+    regressionVerifiedGeneric:
+      '回归复核通过：已验证上轮修复内容，未重新全量审阅。',
+    historyRegressionNoteLabel: '回归复核',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `阻断级发现被判为误报，待用户确认（理由：${reason}）`
@@ -391,6 +407,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: '使用者簽收',
     userSignOffSummary: (iso, reason) => (reason ? `經使用者確認通過（${iso} · ${reason}）` : `經使用者確認通過（${iso}）`),
     historyUserSignOffLabel: '使用者簽收',
+    regressionNoticeField: '覆核範圍',
+    regressionVerifiedWithCount: count =>
+      `回歸覆核通過：已驗證上輪 ${count} 項阻塞問題，未重新全量審閱。`,
+    regressionVerifiedGeneric:
+      '回歸覆核通過：已驗證上輪修復內容，未重新全量審閱。',
+    historyRegressionNoteLabel: '回歸覆核',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `阻斷級發現被判為誤報，待使用者確認（理由：${reason}）`
@@ -517,6 +539,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'ユーザー承認',
     userSignOffSummary: (iso, reason) => (reason ? `ユーザー確認により通過（${iso}・${reason}）` : `ユーザー確認により通過（${iso}）`),
     historyUserSignOffLabel: 'ユーザー承認',
+    regressionNoticeField: '再確認範囲',
+    regressionVerifiedWithCount: count =>
+      `回帰チェック通過：前回ラウンドのブロッキング指摘 ${count} 件を検証しました（全範囲の再レビューは未実施）。`,
+    regressionVerifiedGeneric:
+      '回帰チェック通過：前回ラウンドの修正を検証しました（全範囲の再レビューは未実施）。',
+    historyRegressionNoteLabel: '回帰チェック',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `ブロッキング指摘が誤検知として却下されました。ユーザー確認待ち（理由: ${reason}）`
@@ -643,6 +671,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: '사용자 승인',
     userSignOffSummary: (iso, reason) => (reason ? `사용자 확인으로 통과 (${iso} · ${reason})` : `사용자 확인으로 통과 (${iso})`),
     historyUserSignOffLabel: '사용자 승인',
+    regressionNoticeField: '재검토 범위',
+    regressionVerifiedWithCount: count =>
+      `회귀 검증 통과: 이전 라운드 차단 결함 ${count}건을 확인했으며 전체 범위는 다시 검토하지 않았습니다.`,
+    regressionVerifiedGeneric:
+      '회귀 검증 통과: 이전 라운드 수정 사항을 확인했으며 전체 범위는 다시 검토하지 않았습니다.',
+    historyRegressionNoteLabel: '회귀 검증',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `차단 결함이 오탐으로 기각되어 사용자 확인 대기 중입니다(사유: ${reason})`
@@ -769,6 +803,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'Visto bueno del usuario',
     userSignOffSummary: (iso, reason) => (reason ? `Aprobado por el usuario el ${iso} (${reason})` : `Aprobado por el usuario el ${iso}`),
     historyUserSignOffLabel: 'Aprobado',
+    regressionNoticeField: 'Alcance de verificación',
+    regressionVerifiedWithCount: count =>
+      `Verificación de regresión aprobada: se verificaron ${count} hallazgo${count === 1 ? '' : 's'} bloqueante${count === 1 ? '' : 's'} de la ronda anterior; no se revisó nuevamente todo el alcance.`,
+    regressionVerifiedGeneric:
+      'Verificación de regresión aprobada: se verificaron las correcciones de la ronda anterior; no se revisó nuevamente todo el alcance.',
+    historyRegressionNoteLabel: 'Verificación de regresión',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Hallazgos bloqueantes descartados como falsos positivos; pendiente de confirmación (${reason})`
@@ -895,6 +935,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'Validation utilisateur',
     userSignOffSummary: (iso, reason) => (reason ? `Validé par l’utilisateur le ${iso} (${reason})` : `Validé par l’utilisateur le ${iso}`),
     historyUserSignOffLabel: 'Validé',
+    regressionNoticeField: 'Périmètre vérifié',
+    regressionVerifiedWithCount: count =>
+      `Vérification de régression validée : ${count} anomalie${count === 1 ? '' : 's'} bloquante${count === 1 ? '' : 's'} du tour précédent vérifiée${count === 1 ? '' : 's'} ; le périmètre complet n’a pas été réexaminé.`,
+    regressionVerifiedGeneric:
+      'Vérification de régression validée : les correctifs du tour précédent ont été vérifiés ; le périmètre complet n’a pas été réexaminé.',
+    historyRegressionNoteLabel: 'Vérification de régression',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Constats bloquants jugés faux positifs — en attente de validation (${reason})`
@@ -1021,6 +1067,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'Aprovação do usuário',
     userSignOffSummary: (iso, reason) => (reason ? `Aprovado pelo usuário em ${iso} (${reason})` : `Aprovado pelo usuário em ${iso}`),
     historyUserSignOffLabel: 'Aprovado',
+    regressionNoticeField: 'Escopo verificado',
+    regressionVerifiedWithCount: count =>
+      `Verificação de regressão aprovada: ${count} problema${count === 1 ? '' : 's'} bloqueante${count === 1 ? '' : 's'} da rodada anterior verificado${count === 1 ? '' : 's'}; o escopo completo não foi revisado novamente.`,
+    regressionVerifiedGeneric:
+      'Verificação de regressão aprovada: as correções da rodada anterior foram verificadas; o escopo completo não foi revisado novamente.',
+    historyRegressionNoteLabel: 'Verificação de regressão',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Achados bloqueantes descartados como falsos positivos; aguardando confirmação (${reason})`
@@ -1147,6 +1199,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'Подтверждение пользователя',
     userSignOffSummary: (iso, reason) => (reason ? `Подтверждено пользователем ${iso} (${reason})` : `Подтверждено пользователем ${iso}`),
     historyUserSignOffLabel: 'Подтверждено',
+    regressionNoticeField: 'Область проверки',
+    regressionVerifiedWithCount: count =>
+      `Регрессионная проверка пройдена: проверено блокирующих замечаний прошлого раунда — ${count}; полный объём повторно не проверялся.`,
+    regressionVerifiedGeneric:
+      'Регрессионная проверка пройдена: исправления прошлого раунда проверены; полный объём повторно не проверялся.',
+    historyRegressionNoteLabel: 'Регрессионная проверка',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Блокирующие замечания отклонены как ложные — ожидается подтверждение (${reason})`
@@ -1273,6 +1331,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'Kullanıcı Onayı',
     userSignOffSummary: (iso, reason) => (reason ? `Kullanıcı tarafından onaylandı (${iso} · ${reason})` : `Kullanıcı tarafından onaylandı (${iso})`),
     historyUserSignOffLabel: 'Onaylandı',
+    regressionNoticeField: 'Doğrulama Kapsamı',
+    regressionVerifiedWithCount: count =>
+      `Regresyon kontrolü geçti: önceki turdaki ${count} engelleyici bulgu doğrulandı; tüm kapsam yeniden incelenmedi.`,
+    regressionVerifiedGeneric:
+      'Regresyon kontrolü geçti: önceki turdaki düzeltmeler doğrulandı; tüm kapsam yeniden incelenmedi.',
+    historyRegressionNoteLabel: 'Regresyon kontrolü',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Engelleyici bulgular yanlış pozitif olarak reddedildi; kullanıcı onayı bekleniyor (${reason})`
@@ -1399,6 +1463,12 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     userSignOffField: 'Benutzerfreigabe',
     userSignOffSummary: (iso, reason) => (reason ? `Vom Benutzer freigegeben am ${iso} (${reason})` : `Vom Benutzer freigegeben am ${iso}`),
     historyUserSignOffLabel: 'Freigegeben',
+    regressionNoticeField: 'Prüfumfang',
+    regressionVerifiedWithCount: count =>
+      `Regressionsprüfung bestanden: ${count} blockierende Befund${count === 1 ? '' : 'e'} aus der Vorrunde verifiziert; der Gesamtumfang wurde nicht erneut geprüft.`,
+    regressionVerifiedGeneric:
+      'Regressionsprüfung bestanden: Korrekturen aus der Vorrunde verifiziert; der Gesamtumfang wurde nicht erneut geprüft.',
+    historyRegressionNoteLabel: 'Regressionsprüfung',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Blockierende Befunde als Fehlalarm verworfen — wartet auf Bestätigung (${reason})`

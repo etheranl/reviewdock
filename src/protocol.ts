@@ -532,6 +532,7 @@ export type CrReviewLaunchResult = {
   resolvedScopeSummary?: string
   scopeToken?: string
   convergenceLocked?: boolean
+  previousBlockingCount?: number
   maxRounds: number
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   autoFixAndReReview?: boolean
