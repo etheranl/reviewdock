@@ -1638,6 +1638,41 @@
         word-break: break-word;
       }
 
+      .run-info-note {
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--status-warn);
+        background: color-mix(in srgb, var(--status-warn) 8%, transparent);
+        border: 1px solid color-mix(in srgb, var(--status-warn) 26%, transparent);
+        border-radius: 6px;
+        padding: 4px 7px;
+        word-break: break-word;
+      }
+
+      .run-cov-tag {
+        font-size: 9.5px;
+        line-height: 1.25;
+        padding: 0 4px;
+        border-radius: 4px;
+        border: 1px solid var(--hairline-subtle);
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .run-cov-tag.is-complete {
+        color: var(--status-ok);
+        border-color: color-mix(in srgb, var(--status-ok) 30%, transparent);
+        background: color-mix(in srgb, var(--status-ok) 8%, transparent);
+      }
+
+      .run-cov-tag.is-warn {
+        color: var(--status-warn);
+        border-color: color-mix(in srgb, var(--status-warn) 30%, transparent);
+        background: color-mix(in srgb, var(--status-warn) 8%, transparent);
+      }
+
       @media (hover: hover) and (pointer: fine) {
         .run-finding-file-btn:hover {
           background: var(--accent-soft);
@@ -3531,7 +3566,7 @@
             refreshTitle: 'Refresh local Orca & Devin model catalogs', dragTitle: 'Drag to reorder or move between groups',
             gripAria: 'Arrow Up/Down to reorder, Left/Right to switch group',
             stPending: 'Queued', stAccepted: 'Started', stUnknown: 'Unconfirmed', stFailed: 'Failed', stCancelled: 'Cancelled',
-            stReport: 'Report saved', stUnparsed: 'Unparsed', unparsedNotice: 'Unparsed report ({slots}) — re-run this reviewer',
+            stReport: 'Report saved', stUnparsed: 'Unparsed', unparsedNotice: 'Unparsed report ({slots}) — re-run this reviewer', covComplete: 'Full coverage', covPartial: 'Partial coverage', covUndeclared: 'Coverage undeclared', covIncompleteNote: 'Incomplete full-repo coverage: {details}',
             toastAdded: 'Added {name} ({n} selected)', toastRemoved: 'Removed {name} ({n} left)',
             toastRounds: 'Max rounds set to {n}', toastAutoPassOn: 'Auto-pass at round limit enabled', toastAutoPassOff: 'Auto-pass disabled — low notes require sign-off',
             toastDevinOn: 'Enabled DEVIN_MODEL for new terminals', toastDevinOff: 'Disabled DEVIN_MODEL for new terminals',
@@ -3742,7 +3777,7 @@
             refreshTitle: '重新读取本机 Orca 与 Devin 模型列表', dragTitle: '按住拖动可排序或移入/移出其他代理',
             gripAria: '上下键排序，左右键切换分组',
             stPending: '准备中', stAccepted: '已启动', stUnknown: '状态待确认', stFailed: '启动失败', stCancelled: '已取消',
-            stReport: '评审完成', stUnparsed: '无法解析', unparsedNotice: '报告无法解析（{slots}），请重跑对应评审者',
+            stReport: '评审完成', stUnparsed: '无法解析', unparsedNotice: '报告无法解析（{slots}），请重跑对应评审者', covComplete: '完整覆盖', covPartial: '部分覆盖', covUndeclared: '未声明覆盖', covIncompleteNote: '全仓覆盖不完整：{details}',
             toastAdded: '已加入评审：{name}（共 {n} 个代理）', toastRemoved: '已移出评审：{name}（剩余 {n} 个代理）',
             toastRounds: '最大评审轮数已设为 {n} 轮', toastAutoPassOn: '已开启满轮自动通过（无中高危缺陷时直接通过）', toastAutoPassOff: '已关闭满轮自动通过，仍有低优建议时需人工确认',
             toastDevinOn: '已开启 Devin 新终端自动应用模型', toastDevinOff: '已关闭 Devin 新终端自动应用模型',
@@ -3953,7 +3988,7 @@
             refreshTitle: '重新讀取本機 Orca 與 Devin 模型列表', dragTitle: '按住拖曳可排序或移入/移出其他代理',
             gripAria: '上下鍵排序，左右鍵切換分組',
             stPending: '準備中', stAccepted: '已啟動', stUnknown: '狀態待確認', stFailed: '啟動失敗', stCancelled: '已取消',
-            stReport: '評審完成', stUnparsed: '無法解析', unparsedNotice: '報告無法解析（{slots}），請重跑對應評審者',
+            stReport: '評審完成', stUnparsed: '無法解析', unparsedNotice: '報告無法解析（{slots}），請重跑對應評審者', covComplete: '完整覆蓋', covPartial: '部分覆蓋', covUndeclared: '未聲明覆蓋', covIncompleteNote: '全倉覆蓋不完整：{details}',
             toastAdded: '已加入評審：{name}（共 {n} 個代理）', toastRemoved: '已移出評審：{name}（剩餘 {n} 個代理）',
             toastRounds: '最大評審輪數已設為 {n} 輪', toastAutoPassOn: '已開啟滿輪自動通過（無中高危缺陷時直接通過）', toastAutoPassOff: '已關閉滿輪自動通過，仍有低優建議時須人工確認',
             toastDevinOn: '已開啟 Devin 新終端自動套用模型', toastDevinOff: '已關閉 Devin 新終端自動套用模型',
@@ -4164,7 +4199,7 @@
             refreshTitle: 'ローカルの Orca / Devin モデル一覧を更新', dragTitle: 'ドラッグして並替え・グループ移動',
             gripAria: '上下キーで並替え、左右キーでグループ移動',
             stPending: '待機中', stAccepted: '起動済み', stUnknown: '確認待ち', stFailed: '失敗', stCancelled: 'キャンセル',
-            stReport: 'レポート保存済み', stUnparsed: '解析不能', unparsedNotice: 'レポートを解析できません（{slots}）。再実行してください',
+            stReport: 'レポート保存済み', stUnparsed: '解析不能', unparsedNotice: 'レポートを解析できません（{slots}）。再実行してください', covComplete: '完全カバー', covPartial: '部分カバー', covUndeclared: '未宣言', covIncompleteNote: '全リポジトリのカバレッジ不足: {details}',
             toastAdded: '{name} を追加（計 {n} 件）', toastRemoved: '{name} を除外（残り {n} 件）',
             toastRounds: '最大ラウンド数を {n} 回に設定しました', toastAutoPassOn: '上限時の自動承認を有効にしました', toastAutoPassOff: '自動承認を無効にしました',
             toastDevinOn: '新規ターミナルでの DEVIN_MODEL 自動設定を有効化', toastDevinOff: 'DEVIN_MODEL 自動設定を無効化',
@@ -4375,7 +4410,7 @@
             refreshTitle: '로컬 Orca 및 Devin 모델 목록 새로고침', dragTitle: '드래그하여 순서 변경 또는 그룹 이동',
             gripAria: '위/아래 키로 순서 변경, 좌/우 키로 그룹 이동',
             stPending: '대기 중', stAccepted: '시작됨', stUnknown: '확인 필요', stFailed: '실패', stCancelled: '취소됨',
-            stReport: '리포트 저장됨', stUnparsed: '파싱 불가', unparsedNotice: '리포트를 파싱할 수 없음 ({slots}) — 다시 실행하세요',
+            stReport: '리포트 저장됨', stUnparsed: '파싱 불가', unparsedNotice: '리포트를 파싱할 수 없음 ({slots}) — 다시 실행하세요', covComplete: '전체 커버', covPartial: '부분 커버', covUndeclared: '미선언', covIncompleteNote: '전체 저장소 커버리지 불완전: {details}',
             toastAdded: '{name} 추가됨 ({n}개 선택)', toastRemoved: '{name} 제거됨 ({n}개 남음)',
             toastRounds: '최대 라운드를 {n}회로 설정', toastAutoPassOn: '상한 자동 통과 켜짐', toastAutoPassOff: '상한 자동 통과 꺼짐',
             toastDevinOn: '새 터미널 DEVIN_MODEL 자동 적용 켜짐', toastDevinOff: '새 터미널 DEVIN_MODEL 자동 적용 꺼짐',
@@ -4586,7 +4621,7 @@
             refreshTitle: 'Actualizar catálogos locales de modelos', dragTitle: 'Arrastra para reordenar o mover de grupo',
             gripAria: 'Flechas arriba/abajo para ordenar, izquierda/derecha para grupo',
             stPending: 'En cola', stAccepted: 'Iniciado', stUnknown: 'Sin confirmar', stFailed: 'Error', stCancelled: 'Cancelado',
-            stReport: 'Informe guardado', stUnparsed: 'No analizable', unparsedNotice: 'Informe no analizable ({slots}): vuelve a ejecutar este revisor',
+            stReport: 'Informe guardado', stUnparsed: 'No analizable', unparsedNotice: 'Informe no analizable ({slots}): vuelve a ejecutar este revisor', covComplete: 'Cobertura total', covPartial: 'Parcial', covUndeclared: 'Sin declarar', covIncompleteNote: 'Cobertura incompleta del repositorio: {details}',
             toastAdded: '{name} añadido ({n})', toastRemoved: '{name} quitado ({n})',
             toastRounds: 'Máximo de rondas: {n}', toastAutoPassOn: 'Aprobación automática activada', toastAutoPassOff: 'Aprobación automática desactivada',
             toastDevinOn: 'DEVIN_MODEL activado en nuevas terminales', toastDevinOff: 'DEVIN_MODEL desactivado',
@@ -4797,7 +4832,7 @@
             refreshTitle: 'Actualiser les catalogues locaux', dragTitle: 'Glisser pour réordonner ou changer de groupe',
             gripAria: 'Flèches haut/bas pour ordonner, gauche/droite pour grouper',
             stPending: 'En attente', stAccepted: 'Lancé', stUnknown: 'À confirmer', stFailed: 'Échec', stCancelled: 'Annulé',
-            stReport: 'Rapport enregistré', stUnparsed: 'Non analysable', unparsedNotice: 'Rapport non analysable ({slots}) — relancez ce réviseur',
+            stReport: 'Rapport enregistré', stUnparsed: 'Non analysable', unparsedNotice: 'Rapport non analysable ({slots}) — relancez ce réviseur', covComplete: 'Complète', covPartial: 'Partielle', covUndeclared: 'Non déclarée', covIncompleteNote: 'Couverture incomplète du dépôt : {details}',
             toastAdded: '{name} ajouté ({n})', toastRemoved: '{name} retiré ({n})',
             toastRounds: 'Tours max : {n}', toastAutoPassOn: 'Validation auto activée', toastAutoPassOff: 'Validation auto désactivée',
             toastDevinOn: 'DEVIN_MODEL activé', toastDevinOff: 'DEVIN_MODEL désactivé',
@@ -5008,7 +5043,7 @@
             refreshTitle: 'Atualizar catálogos locais de modelos', dragTitle: 'Arraste para reordenar ou mover de grupo',
             gripAria: 'Setas cima/baixo para ordenar, esquerda/direita para grupo',
             stPending: 'Na fila', stAccepted: 'Iniciado', stUnknown: 'Não confirmado', stFailed: 'Falhou', stCancelled: 'Cancelado',
-            stReport: 'Relatório salvo', stUnparsed: 'Não analisável', unparsedNotice: 'Relatório não analisável ({slots}) — execute novamente',
+            stReport: 'Relatório salvo', stUnparsed: 'Não analisável', unparsedNotice: 'Relatório não analisável ({slots}) — execute novamente', covComplete: 'Completa', covPartial: 'Parcial', covUndeclared: 'Não declarada', covIncompleteNote: 'Cobertura incompleta do repositório: {details}',
             toastAdded: '{name} adicionado ({n})', toastRemoved: '{name} removido ({n})',
             toastRounds: 'Máximo de rodadas: {n}', toastAutoPassOn: 'Aprovação automática ativada', toastAutoPassOff: 'Aprovação automática desativada',
             toastDevinOn: 'DEVIN_MODEL ativado', toastDevinOff: 'DEVIN_MODEL desativado',
@@ -5219,7 +5254,7 @@
             refreshTitle: 'Обновить локальные каталоги моделей', dragTitle: 'Перетащите для сортировки или переноса',
             gripAria: 'Стрелки вверх/вниз — порядок, влево/вправо — группа',
             stPending: 'В очереди', stAccepted: 'Запущено', stUnknown: 'Требует проверки', stFailed: 'Ошибка', stCancelled: 'Отменено',
-            stReport: 'Отчёт сохранён', stUnparsed: 'Не разобран', unparsedNotice: 'Не удалось разобрать отчёт ({slots}) — перезапустите ревьюера',
+            stReport: 'Отчёт сохранён', stUnparsed: 'Не разобран', unparsedNotice: 'Не удалось разобрать отчёт ({slots}) — перезапустите ревьюера', covComplete: 'Полное', covPartial: 'Частичное', covUndeclared: 'Не заявлено', covIncompleteNote: 'Неполное покрытие репозитория: {details}',
             toastAdded: 'Добавлен {name} ({n})', toastRemoved: 'Удалён {name} ({n})',
             toastRounds: 'Макс. раундов: {n}', toastAutoPassOn: 'Автопропуск включён', toastAutoPassOff: 'Автопропуск выключен',
             toastDevinOn: 'DEVIN_MODEL включён', toastDevinOff: 'DEVIN_MODEL выключен',
@@ -5430,7 +5465,7 @@
             refreshTitle: 'Yerel Orca ve Devin model listelerini yenile', dragTitle: 'Sıralamak veya grup değiştirmek için sürükleyin',
             gripAria: 'Sıralamak için Yukarı/Aşağı, grup için Sol/Sağ',
             stPending: 'Sırada', stAccepted: 'Başlatıldı', stUnknown: 'Doğrulanmadı', stFailed: 'Başarısız', stCancelled: 'İptal edildi',
-            stReport: 'Rapor kaydedildi', stUnparsed: 'Ayrıştırılamadı', unparsedNotice: 'Rapor ayrıştırılamadı ({slots}) — inceleyiciyi yeniden çalıştırın',
+            stReport: 'Rapor kaydedildi', stUnparsed: 'Ayrıştırılamadı', unparsedNotice: 'Rapor ayrıştırılamadı ({slots}) — inceleyiciyi yeniden çalıştırın', covComplete: 'Tam kapsam', covPartial: 'Kısmi', covUndeclared: 'Beyan yok', covIncompleteNote: 'Eksik tam depo kapsamı: {details}',
             toastAdded: '{name} eklendi ({n})', toastRemoved: '{name} çıkarıldı ({n})',
             toastRounds: 'Maks. tur: {n}', toastAutoPassOn: 'Otomatik geçiş açıldı', toastAutoPassOff: 'Otomatik geçiş kapatıldı',
             toastDevinOn: 'Yeni terminaller için DEVIN_MODEL açıldı', toastDevinOff: 'DEVIN_MODEL kapatıldı',
@@ -5641,7 +5676,7 @@
             refreshTitle: 'Lokale Orca- & Devin-Modelllisten aktualisieren', dragTitle: 'Ziehen zum Sortieren oder Verschieben',
             gripAria: 'Pfeil hoch/runter zum Sortieren, links/rechts für Gruppe',
             stPending: 'Wartend', stAccepted: 'Gestartet', stUnknown: 'Unbestätigt', stFailed: 'Fehlgeschlagen', stCancelled: 'Abgebrochen',
-            stReport: 'Bericht gespeichert', stUnparsed: 'Nicht parsbar', unparsedNotice: 'Bericht nicht parsbar ({slots}) — Prüfer erneut ausführen',
+            stReport: 'Bericht gespeichert', stUnparsed: 'Nicht parsbar', unparsedNotice: 'Bericht nicht parsbar ({slots}) — Prüfer erneut ausführen', covComplete: 'Vollständig', covPartial: 'Teilweise', covUndeclared: 'Nicht angegeben', covIncompleteNote: 'Unvollständige Gesamt-Repo-Abdeckung: {details}',
             toastAdded: '{name} hinzugefügt ({n})', toastRemoved: '{name} entfernt ({n})',
             toastRounds: 'Max. Runden: {n}', toastAutoPassOn: 'Auto-Freigabe aktiviert', toastAutoPassOff: 'Auto-Freigabe deaktiviert',
             toastDevinOn: 'DEVIN_MODEL für neue Terminals aktiviert', toastDevinOff: 'DEVIN_MODEL deaktiviert',
@@ -7682,6 +7717,31 @@
           var fix = lr.fixHandoff || null
           var isFixing = Boolean(fix && !lr.stopRequestedAt && !lr.stalledAt && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
 
+          var isConvLocked = Boolean(
+            lr.reviewMode !== 'architecture' &&
+            !lr.isBotHomeOnly &&
+            (lr.convergenceLocked !== undefined ? lr.convergenceLocked : (lr.fixedBy || (round >= 2 && lr.previousRunId)))
+          )
+          var coverageApplies = Boolean(
+            !lr.isBotHomeOnly && (
+              lr.reviewMode === 'architecture'
+                ? (lr.reviewScope === 'full-repo' || (lr.resolvedScopeSummary && /(?:architecture-baseline|full-repo)/i.test(lr.resolvedScopeSummary)))
+                : (lr.reviewScope === 'full-repo' && !isConvLocked)
+            )
+          )
+          var fbCoverageStatus = 'notApplicable'
+          if (coverageApplies && doneCount > 0) {
+            var fbAnyPartial = false
+            var fbAnyUndeclared = false
+            for (var ci = 0; ci < launched.length; ci++) {
+              if (launched[ci].stage !== 'reportReady') continue
+              var cst = launched[ci].coverage && launched[ci].coverage.status ? launched[ci].coverage.status : 'undeclared'
+              if (cst === 'partial') fbAnyPartial = true
+              else if (cst !== 'complete') fbAnyUndeclared = true
+            }
+            fbCoverageStatus = fbAnyPartial ? 'partial' : fbAnyUndeclared ? 'undeclared' : 'complete'
+          }
+
           // Authoritative gate consumption (M2): prefer backend lr.gate (flat CrRunGate), with exact client mirror for legacy mocks.
           var gate = lr.gate && lr.gate.verdict ? lr.gate : null
           if (!gate) {
@@ -7736,6 +7796,9 @@
             } else if (info > 0) {
               fbVerdict = 'PASS_WITH_NOTES'
               fbReason = 'advisoryOnly'
+            } else if (lr.reviewMode !== 'architecture' && coverageApplies && fbCoverageStatus !== 'complete') {
+              fbVerdict = 'PASS_WITH_NOTES'
+              fbReason = 'incompleteCoverage'
             }
             gate = {
               verdict: fbVerdict,
@@ -7750,6 +7813,7 @@
               parsedCount: parsedCount,
               unparsedCount: fbUnparsedSlots.length,
               unparsedSlots: fbUnparsedSlots.length > 0 ? fbUnparsedSlots : undefined,
+              coverageStatus: fbCoverageStatus,
               reportsComplete: fbComplete,
               anyBlockedVerdict: anyBlockedVerdict,
               needsNextRound: fbNeedsNext,
@@ -7891,6 +7955,8 @@
             totalIssues: totalIssues,
             parsedCount: parsedCount,
             unparsedSlots: unparsedSlots,
+            coverageApplies: coverageApplies,
+            coverageStatus: gate.coverageStatus || fbCoverageStatus,
             gateVerdict: gate.verdict,
             gateReason: gate.reason,
             verdictLabel: verdictLabel,
@@ -7993,6 +8059,17 @@
                   esc(prog.label) +
                   '</span>' +
                   elap
+              }
+
+              if (ov.coverageApplies && x.stage === 'reportReady') {
+                var xCov = x.coverage && x.coverage.status ? x.coverage.status : 'undeclared'
+                var covLbl = xCov === 'complete' ? T('covComplete') : xCov === 'partial' ? T('covPartial') : T('covUndeclared')
+                var covCls = xCov === 'complete' ? 'is-complete' : 'is-warn'
+                var covTip = covLbl
+                if (xCov === 'partial' && x.coverage && Array.isArray(x.coverage.skipped) && x.coverage.skipped.length > 0) {
+                  covTip += ': ' + x.coverage.skipped.slice(0, 5).map(function (s) { return s.reason ? s.path + ' (' + s.reason + ')' : s.path }).join(', ')
+                }
+                statusHtml = '<span class="run-cov-tag ' + covCls + '" data-coverage-status="' + esc(xCov) + '" title="' + esc(covTip) + '">' + esc(covLbl) + '</span>' + statusHtml
               }
 
               var agentIdInnerHtml =
@@ -8486,6 +8563,31 @@
               '</div>'
             : ''
 
+          var coverageNoteHtml = ''
+          if (ov.coverageApplies && (ov.coverageStatus === 'partial' || ov.coverageStatus === 'undeclared')) {
+            var covDetails = []
+            for (var cdi = 0; cdi < launched.length; cdi++) {
+              var cx = launched[cdi]
+              if (cx.stage !== 'reportReady') continue
+              var cSlot = cx.slotId || cx.agent
+              var cName = resolveRunSlotLabel(lr, cSlot)
+              var cSt = cx.coverage && cx.coverage.status ? cx.coverage.status : 'undeclared'
+              if (cSt === 'partial') {
+                var skList = cx.coverage && Array.isArray(cx.coverage.skipped) ? cx.coverage.skipped.slice(0, 3) : []
+                var skText = skList.map(function (s) { return s.reason ? s.path + ' (' + s.reason + ')' : s.path }).join(', ')
+                covDetails.push(skText ? cName + ': ' + skText : cName + ': ' + T('covPartial'))
+              } else if (cSt !== 'complete') {
+                covDetails.push(cName + ': ' + T('covUndeclared'))
+              }
+            }
+            if (covDetails.length > 0) {
+              coverageNoteHtml =
+                '<div class="run-info-note" data-coverage-notice="true">' +
+                esc(T('covIncompleteNote', { details: covDetails.join(' · ') })) +
+                '</div>'
+            }
+          }
+
           var unparsedNoteHtml =
             ov.gateVerdict === 'INCOMPLETE' && ov.gateReason === 'unparsedReport' && Array.isArray(ov.unparsedSlots) && ov.unparsedSlots.length > 0
               ? '<div class="run-unparsed-note" data-unparsed-notice="true">' +
@@ -8558,6 +8660,7 @@
             fixRowHtml +
             '</div>' +
             findingsHtml +
+            coverageNoteHtml +
             unparsedNoteHtml +
             stopCheckpointNoteHtml +
             sessionNoteHtml +

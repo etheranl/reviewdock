@@ -219,6 +219,16 @@ export type LaunchSettings = Partial<AgentModelChoice>
 export type ReviewState = 'pending' | 'accepted' | 'unknown' | 'failed' | 'cancelled'
 export type ReviewVerdict = 'pass' | 'passWithNotes' | 'blocked' | 'incomplete' | 'unknown'
 export type LiveAgentState = 'working' | 'waiting' | 'blocked' | 'done'
+export type ReportCoverageSkippedEntry = {
+  path: string
+  reason?: string
+}
+export type ReportCoverageStatus = 'complete' | 'partial' | 'undeclared'
+export type ReportCoverageSummary = {
+  status: ReportCoverageStatus
+  reviewed?: string[]
+  skipped?: ReportCoverageSkippedEntry[]
+}
 export type ReportFindingsSummary = {
   parsed: boolean
   verdict: ReviewVerdict
@@ -316,6 +326,7 @@ export type CrReviewAgentLaunchResult = {
   liveUpdatedAt?: number
   liveCheckedAt?: number
   findings?: ReportFindingsSummary
+  coverage?: ReportCoverageSummary
   reportMtimeMs?: number
   reportSize?: number
   sessionClosedAt?: number
@@ -356,6 +367,7 @@ export type CrGateReason =
   | 'convergenceHalted'
   | 'blockingFindings'
   | 'manualSignOffRequired'
+  | 'incompleteCoverage'
   | 'advisoryOnly'
   | 'clean'
 
@@ -372,6 +384,7 @@ export type CrRunGate = {
   parsedCount: number
   unparsedCount?: number
   unparsedSlots?: ReviewerSlotId[]
+  coverageStatus?: 'complete' | 'partial' | 'undeclared' | 'notApplicable'
   reportsComplete: boolean
   anyBlockedVerdict: boolean
   needsNextRound: boolean
@@ -506,6 +519,7 @@ export type CrReviewLaunchResult = {
   reviewScope?: ReviewScopeMode
   resolvedScopeSummary?: string
   scopeToken?: string
+  convergenceLocked?: boolean
   maxRounds: number
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   autoFixAndReReview?: boolean

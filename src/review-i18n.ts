@@ -32,6 +32,11 @@ export type ReviewDocStrings = {
   convergenceHaltText: (oscillation: boolean, prevRound: number, prevBlocking: number, round: number, curBlocking: number, filesNote: string) => string
   unparsedReportField: string
   unparsedReportNotice: (slots: string) => string
+  coverageField: string
+  coverageComplete: string
+  coveragePartial: string
+  coverageUndeclared: string
+  coverageIncompleteNote: (details: string) => string
   reviewerResultsHeading: string
   reviewerTableHeader: string
   dedupedFindingsHeading: string
@@ -120,6 +125,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: 'Convergence Halt',
     unparsedReportField: 'Unparsed Report',
     unparsedReportNotice: (slots) => `Unable to parse report(s) from ${slots}; re-run the affected reviewer(s)`,
+    coverageField: 'Coverage',
+    coverageComplete: 'Complete',
+    coveragePartial: 'Partial',
+    coverageUndeclared: 'Undeclared',
+    coverageIncompleteNote: (details) => `Full-repo coverage incomplete: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscillation detected' : 'Blocking count did not decrease'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); auto-fix paused for human decision`,
     reviewerResultsHeading: '## Reviewer Results',
@@ -233,6 +243,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: '收敛熔断',
     unparsedReportField: '报告解析失败',
     unparsedReportNotice: (slots) => `${slots} 的报告无法解析，请重跑对应评审者`,
+    coverageField: '覆盖声明',
+    coverageComplete: '完整覆盖',
+    coveragePartial: '部分覆盖',
+    coverageUndeclared: '未声明',
+    coverageIncompleteNote: (details) => `全仓覆盖不完整：${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '同文件震荡' : '连续两轮中高危未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），已停止自动修复并交由人工裁决`,
     reviewerResultsHeading: '## 各代理评审结果',
@@ -346,6 +361,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: '收斂熔斷',
     unparsedReportField: '報告解析失敗',
     unparsedReportNotice: (slots) => `${slots} 的報告無法解析，請重跑對應評審者`,
+    coverageField: '覆蓋聲明',
+    coverageComplete: '完整覆蓋',
+    coveragePartial: '部分覆蓋',
+    coverageUndeclared: '未聲明',
+    coverageIncompleteNote: (details) => `全倉覆蓋不完整：${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '同檔案震盪' : '連續兩輪中高危未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），已停止自動修復並交由人工裁決`,
     reviewerResultsHeading: '## 各代理評審結果',
@@ -459,6 +479,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: '収束サーキットブレーカー',
     unparsedReportField: '解析不能レポート',
     unparsedReportNotice: (slots) => `${slots} のレポートを解析できませんでした。該当レビュアーを再実行してください`,
+    coverageField: 'カバレッジ宣言',
+    coverageComplete: '完全カバー',
+    coveragePartial: '部分カバー',
+    coverageUndeclared: '未宣言',
+    coverageIncompleteNote: (details) => `全リポジトリのカバレッジが不完全です: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '同一ファイルの振動を検出' : 'ブロッキング件数が減少せず'}（R${pr}: ${pb} → R${r}: ${cb}${fn}）。自動修正を停止し人間の判断へ引き継ぎました`,
     reviewerResultsHeading: '## レビュアー別結果',
@@ -572,6 +597,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: '수렴 차단기',
     unparsedReportField: '파싱 불가 리포트',
     unparsedReportNotice: (slots) => `${slots} 리포트를 파싱할 수 없습니다. 해당 리뷰어를 다시 실행하세요`,
+    coverageField: '커버리지 선언',
+    coverageComplete: '전체 커버',
+    coveragePartial: '부분 커버',
+    coverageUndeclared: '미선언',
+    coverageIncompleteNote: (details) => `전체 저장소 커버리지 불완전: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '동일 파일 진동 감지' : '차단 결함 수 미감소'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); 자동 수정을 중지하고 사용자 결정을 요청합니다`,
     reviewerResultsHeading: '## 리뷰어별 결과',
@@ -685,6 +715,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: 'Corte por convergencia',
     unparsedReportField: 'Informe no analizable',
     unparsedReportNotice: (slots) => `No se pudo analizar el informe de ${slots}; vuelve a ejecutar ese revisor`,
+    coverageField: 'Cobertura',
+    coverageComplete: 'Completa',
+    coveragePartial: 'Parcial',
+    coverageUndeclared: 'No declarada',
+    coverageIncompleteNote: (details) => `Cobertura del repositorio incompleta: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscilación detectada' : 'Los bloqueos no disminuyeron'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); corrección automática pausada para decisión humana`,
     reviewerResultsHeading: '## Resultados por Revisor',
@@ -798,6 +833,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: 'Arrêt de convergence',
     unparsedReportField: 'Rapport non analysable',
     unparsedReportNotice: (slots) => `Impossible d’analyser le rapport de ${slots} ; relancez ce réviseur`,
+    coverageField: 'Couverture',
+    coverageComplete: 'Complète',
+    coveragePartial: 'Partielle',
+    coverageUndeclared: 'Non déclarée',
+    coverageIncompleteNote: (details) => `Couverture complète du dépôt incomplète : ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscillation détectée' : 'Le nombre de blocages n’a pas diminué'} (R${pr}: ${pb} → R${r}: ${cb}${fn}) ; correction auto suspendue pour décision humaine`,
     reviewerResultsHeading: '## Résultats par Relecteur',
@@ -911,6 +951,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: 'Interrupção por convergência',
     unparsedReportField: 'Relatório não analisável',
     unparsedReportNotice: (slots) => `Não foi possível analisar o relatório de ${slots}; execute novamente esse revisor`,
+    coverageField: 'Cobertura',
+    coverageComplete: 'Completa',
+    coveragePartial: 'Parcial',
+    coverageUndeclared: 'Não declarada',
+    coverageIncompleteNote: (details) => `Cobertura do repositório incompleta: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscilação detectada' : 'Bloqueios não diminuíram'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); correção automática pausada para decisão humana`,
     reviewerResultsHeading: '## Resultados por Revisor',
@@ -1024,6 +1069,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: 'Остановка по сходимости',
     unparsedReportField: 'Неразобранный отчёт',
     unparsedReportNotice: (slots) => `Не удалось разобрать отчёт от ${slots}; перезапустите этого ревьюера`,
+    coverageField: 'Покрытие',
+    coverageComplete: 'Полное',
+    coveragePartial: 'Частичное',
+    coverageUndeclared: 'Не заявлено',
+    coverageIncompleteNote: (details) => `Неполное покрытие репозитория: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Обнаружены колебания по файлам' : 'Число блокирующих дефектов не снизилось'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); автоисправление остановлено для решения пользователя`,
     reviewerResultsHeading: '## Результаты по ревьюерам',
@@ -1137,6 +1187,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: 'Yakınsama Kesici',
     unparsedReportField: 'Ayrıştırılamayan Rapor',
     unparsedReportNotice: (slots) => `${slots} raporu ayrıştırılamadı; ilgili inceleyiciyi yeniden çalıştırın`,
+    coverageField: 'Kapsam',
+    coverageComplete: 'Tam',
+    coveragePartial: 'Kısmi',
+    coverageUndeclared: 'Beyan edilmedi',
+    coverageIncompleteNote: (details) => `Tam depo kapsamı eksik: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Dosya salınımı algılandı' : 'Engelleyici sayısı azalmadı'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); otomatik düzeltme insan kararı için duraklatıldı`,
     reviewerResultsHeading: '## İnceleyici Sonuçları',
@@ -1250,6 +1305,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     convergenceHaltField: 'Konvergenz-Stopp',
     unparsedReportField: 'Nicht parsbare Berichte',
     unparsedReportNotice: (slots) => `Bericht von ${slots} konnte nicht geparst werden; bitte diesen Prüfer erneut ausführen`,
+    coverageField: 'Abdeckung',
+    coverageComplete: 'Vollständig',
+    coveragePartial: 'Teilweise',
+    coverageUndeclared: 'Nicht angegeben',
+    coverageIncompleteNote: (details) => `Unvollständige Gesamt-Repo-Abdeckung: ${details}`,
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oszillation erkannt' : 'Blocker-Anzahl nicht gesunken'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); Auto-Fix für menschliche Entscheidung pausiert`,
     reviewerResultsHeading: '## Ergebnisse pro Prüfer',

@@ -647,7 +647,8 @@ export function synthesizeExternalRun(
             completedAt: repInfo.mtimeMs,
             reportMtimeMs: repInfo.mtimeMs,
             reportSize: repInfo.size,
-            ...(findings ? { findings } : {})
+            ...(findings ? { findings } : {}),
+            ...(readiness.coverage ? { coverage: readiness.coverage } : {})
           }
         })()
       : {

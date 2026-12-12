@@ -185,6 +185,20 @@ export function buildReviewSpecMarkdown(
     focusNotesText
   ]
 
+  const archWholeRepoCoverage = Boolean(
+    isArchitecture &&
+    !isBotHomeOnly &&
+    (isFullRepo ||
+      scope.includes('Scope mode: architecture-baseline') ||
+      scope.includes('Scope mode: architecture · full-repo'))
+  )
+  const coverageBlockInstruction =
+    'Because this audit covers the full repository (not a narrow Git diff), ALSO include a compact fenced `reviewdock-coverage` JSON block declaring what you actually reviewed and any paths you skipped (with concise reasons):\n' +
+    '```reviewdock-coverage\n' +
+    '{"complete":true,"reviewed":["src","tests"],"skipped":[]}\n' +
+    '```\n' +
+    'If you did not inspect the entire repository, set `"complete": false` and list every skipped directory/file in `"skipped"` with a `"reason"` (e.g. `{"path":"panel","reason":"context limit"}`).'
+
   if (isArchitecture) {
     const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
     sections.push(
@@ -216,6 +230,7 @@ export function buildReviewSpecMarkdown(
       ].join('\n'),
       `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
       'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links. Use workspace-relative doc/module/file paths when applicable; set `"line": 0` (or omit `line`/`file`) for system-level or document-level findings, and use concrete `"line": <n>` (`n > 0`) whenever citing a specific line in code or an RFC:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change"}]\n```',
+      ...(archWholeRepoCoverage ? [coverageBlockInstruction] : []),
       `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly single-round and read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
       `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
       `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
@@ -344,6 +359,7 @@ export function buildReviewSpecMarkdown(
   sections.push(
     `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
     'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix"}]\n```',
+    ...(!isReadOnlyLocked && isFullRepo && !shouldApplyConvergenceLock ? [coverageBlockInstruction] : []),
     'Only objective unresolved **High / Medium** findings block and trigger fixes or follow-up rounds (Low / Info items are advisory only). Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
     `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. ` + (
       roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'

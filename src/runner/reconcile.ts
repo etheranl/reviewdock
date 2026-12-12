@@ -960,6 +960,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       if (item.stage === 'reportReady' && !available) {
         item.stage = 'promptDelivered'
         delete item.findings
+        delete item.coverage
         delete item.reportMtimeMs
         delete item.reportSize
         delete item.completedAt
@@ -982,6 +983,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
             }
             if (readiness.findings) {
               item.findings = readiness.findings
+              if (readiness.coverage) item.coverage = readiness.coverage
               item.reportMtimeMs = mtimeMs
               item.reportSize = info.size
               item.completedAt = item.completedAt ?? (
@@ -1649,6 +1651,7 @@ export function reconcileExternalRunState(run: Run): Run {
             )
           }
           if (readiness.findings) item.findings = readiness.findings
+          if (readiness.coverage) item.coverage = readiness.coverage
           item.reportMtimeMs = mtimeMs
           item.reportSize = repStat.size
           item.completedAt = item.completedAt ?? (

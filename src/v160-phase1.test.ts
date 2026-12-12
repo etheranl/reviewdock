@@ -7,8 +7,11 @@ import { discoverCatalog } from './catalog'
 import { clearGitCommonDirCache, createDefaultConfig } from './config'
 import type { CrReviewLaunchResult } from './protocol'
 import {
+  buildReviewSpecMarkdown,
   buildRunSummaryMarkdown,
   evaluateGate,
+  parseReviewCoverageBlock,
+  parseReviewReportSummary,
   reconcileRunStatus,
   runMultiAgentReview,
   type FocusedWorkspaceInfo
@@ -210,4 +213,154 @@ test('O1: unparsed reports fail closed as INCOMPLETE (unparsedReport), preserve 
   const recArch = reconcileRunStatus(runArch.clientRequestId)!
   assert.equal(recArch.gate?.verdict, 'INCOMPLETE')
   assert.equal(recArch.gate?.reason, 'unparsedReport')
+}))
+
+test('O2: full-repo coverage parsing, JSON isolation, D2 PASS_WITH_NOTES downgrade, and architecture/convergence-lock exemptions', async () => isolated(async (dir) => {
+  // 1. Standalone parser: complete, partial, missing, malformed JSON, contradiction
+  const covComplete = parseReviewCoverageBlock(
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-coverage\n{"complete":true,"reviewed":["src","tests"],"skipped":[]}\n```\n'
+  )
+  assert.equal(covComplete.status, 'complete')
+  assert.deepEqual(covComplete.reviewed, ['src', 'tests'])
+  assert.equal(covComplete.skipped, undefined)
+
+  const covPartial = parseReviewCoverageBlock(
+    '```reviewdock-coverage\n{"complete":false,"reviewed":["src/runner"],"skipped":[{"path":"panel","reason":"context limit"}]}\n```\n'
+  )
+  assert.equal(covPartial.status, 'partial')
+  assert.deepEqual(covPartial.skipped, [{ path: 'panel', reason: 'context limit' }])
+
+  const covContradiction = parseReviewCoverageBlock(
+    '```reviewdock-coverage\n{"complete":true,"reviewed":["src"],"skipped":[{"path":"panel","reason":"too large"}]}\n```\n'
+  )
+  assert.equal(covContradiction.status, 'partial')
+
+  assert.equal(parseReviewCoverageBlock('No coverage block here.\n').status, 'undeclared')
+
+  const malformedReport =
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-coverage\n{not valid json\n```\n'
+  assert.equal(parseReviewCoverageBlock(malformedReport).status, 'undeclared')
+  assert.equal(parseReviewReportSummary(malformedReport).parsed, true, 'malformed coverage JSON must never invalidate findings.parsed')
+
+  // 2. End-to-end full-repo code mode: 1 complete + 1 partial -> PASS_WITH_NOTES (incompleteCoverage)
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.reviewScope = 'full-repo'
+  cfg.reviewPolicy.autoFixAndReReview = false
+
+  const execOk = async () => ({ stdout: JSON.stringify({ ok: true }), stderr: '' })
+  const runFull = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: `o2-full-${randomUUID()}`,
+      resetRound: true,
+      onSettled: resolve,
+      execute: execOk
+    })
+  })
+  const specText = fs.readFileSync(path.join(runFull.reportDir, 'spec-codex.md'), 'utf8')
+  assert.ok(specText.includes('```reviewdock-coverage'), 'full-repo Round 1 code spec must request reviewdock-coverage')
+
+  fs.writeFileSync(
+    runFull.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-coverage\n{"complete":true,"reviewed":["index.ts"],"skipped":[]}\n```\n'
+  )
+  fs.writeFileSync(
+    runFull.launched[1].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-coverage\n{"complete":false,"reviewed":["index.ts"],"skipped":[{"path":"panel","reason":"context limit"}]}\n```\n'
+  )
+  const recFull = reconcileRunStatus(runFull.clientRequestId)!
+  assert.equal(recFull.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(recFull.gate?.reason, 'incompleteCoverage')
+  assert.equal(recFull.gate?.coverageStatus, 'partial')
+  const sumFull = buildRunSummaryMarkdown(recFull, 'en')
+  assert.ok(sumFull.includes('`panel` (context limit)'))
+
+  // 3. Both complete -> PASS (clean)
+  const gateBothComplete = evaluateGate({
+    round: 1,
+    maxRounds: 2,
+    reviewMode: 'code',
+    reviewScope: 'full-repo',
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }, coverage: { status: 'complete' } },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }, coverage: { status: 'complete' } }
+    ]
+  })
+  assert.equal(gateBothComplete.verdict, 'PASS')
+  assert.equal(gateBothComplete.reason, 'clean')
+  assert.equal(gateBothComplete.coverageStatus, 'complete')
+
+  // 4. Non-full-repo scope unaffected; convergence-locked R2 full-repo unaffected & spec omits coverage block
+  const gateDiff = evaluateGate({
+    round: 1,
+    maxRounds: 2,
+    reviewMode: 'code',
+    reviewScope: 'branch',
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+    ]
+  })
+  assert.equal(gateDiff.verdict, 'PASS')
+  assert.equal(gateDiff.coverageStatus, 'notApplicable')
+
+  const gateConvR2 = evaluateGate({
+    round: 2,
+    maxRounds: 2,
+    reviewMode: 'code',
+    reviewScope: 'full-repo',
+    previousRunId: runFull.runId,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+    ]
+  })
+  assert.equal(gateConvR2.verdict, 'PASS')
+  assert.equal(gateConvR2.coverageStatus, 'notApplicable')
+
+  const r2Spec = buildReviewSpecMarkdown(
+    'codex',
+    { ...recFull, round: 2, previousRunId: runFull.runId },
+    'Scope mode: full-repo',
+    path.join(runFull.reportDir, 'codex-review.md'),
+    'en',
+    undefined,
+    { sameScopeConfirmed: true, previousReports: [runFull.launched[0].reportPath], previousRunId: runFull.runId }
+  )
+  assert.equal(r2Spec.includes('```reviewdock-coverage'), false, 'convergence-locked Round 2 spec must not request coverage block')
+
+  // 5. Architecture mode whole-repo displays coverage but does NOT downgrade PASS
+  const gateArchFull = evaluateGate({
+    round: 1,
+    maxRounds: 1,
+    reviewMode: 'architecture',
+    reviewScope: 'auto',
+    resolvedScopeSummary: 'architecture-baseline (main@abc1234)',
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }, coverage: { status: 'partial', skipped: [{ path: 'docs', reason: 'brief' }] } }
+    ]
+  })
+  assert.equal(gateArchFull.verdict, 'PASS')
+  assert.equal(gateArchFull.coverageStatus, 'partial')
+
+  const archSpec = buildReviewSpecMarkdown(
+    'codex',
+    { ...recFull, reviewMode: 'architecture', reviewScope: 'auto' },
+    'Scope mode: architecture-baseline (auto requested; clean working tree)',
+    path.join(runFull.reportDir, 'codex-review.md'),
+    'en'
+  )
+  assert.ok(archSpec.includes('```reviewdock-coverage'), 'architecture-baseline spec must request coverage declaration')
 }))

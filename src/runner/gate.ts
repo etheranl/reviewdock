@@ -352,6 +352,28 @@ export function collectUnparsedReportSlots(
   return slots
 }
 
+export function isRunConvergenceLocked(
+  run: Pick<Run, 'round' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'reviewMode' | 'isBotHomeOnly'>
+): boolean {
+  if (run.reviewMode === 'architecture' || run.isBotHomeOnly) return false
+  if (run.convergenceLocked !== undefined) return Boolean(run.convergenceLocked)
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  return Boolean(run.fixedBy || (round >= 2 && Boolean(run.previousRunId)))
+}
+
+export function runRequiresCoverageDeclaration(
+  run: Pick<Run, 'round' | 'reviewMode' | 'reviewScope' | 'resolvedScopeSummary' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'isBotHomeOnly'>
+): boolean {
+  if (run.isBotHomeOnly) return false
+  if (run.reviewMode === 'architecture') {
+    return (
+      run.reviewScope === 'full-repo' ||
+      Boolean(run.resolvedScopeSummary && /(?:architecture-baseline|full-repo)/i.test(run.resolvedScopeSummary))
+    )
+  }
+  return run.reviewScope === 'full-repo' && !isRunConvergenceLocked(run)
+}
+
 export function evaluateGate(run: Pick<
   Run,
   | 'round'
@@ -364,6 +386,13 @@ export function evaluateGate(run: Pick<
   | 'convergenceHalted'
   | 'fixHandoff'
   | 'launched'
+  | 'reviewMode'
+  | 'reviewScope'
+  | 'resolvedScopeSummary'
+  | 'convergenceLocked'
+  | 'fixedBy'
+  | 'previousRunId'
+  | 'isBotHomeOnly'
 >): CrRunGate {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
@@ -404,6 +433,19 @@ export function evaluateGate(run: Pick<
   const advisory = low + info
   const total = blocking + advisory
   const reportsComplete = launched.length > 0 && doneCount === launched.length && failedCount === 0
+  const coverageApplies = runRequiresCoverageDeclaration(run)
+  let coverageStatus: CrRunGate['coverageStatus'] = 'notApplicable'
+  if (coverageApplies && doneCount > 0) {
+    let anyPartial = false
+    let anyUndeclared = false
+    for (const item of launched) {
+      if (item.stage !== 'reportReady') continue
+      const st = item.coverage?.status ?? 'undeclared'
+      if (st === 'partial') anyPartial = true
+      else if (st !== 'complete') anyUndeclared = true
+    }
+    coverageStatus = anyPartial ? 'partial' : anyUndeclared ? 'undeclared' : 'complete'
+  }
   const fix = run.fixHandoff
   const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
   const isFixing = Boolean(
@@ -431,6 +473,7 @@ export function evaluateGate(run: Pick<
     parsedCount,
     unparsedCount: unparsedSlots.length,
     ...(unparsedSlots.length > 0 ? { unparsedSlots } : {}),
+    coverageStatus,
     reportsComplete,
     anyBlockedVerdict,
     needsNextRound,
@@ -491,6 +534,15 @@ export function evaluateGate(run: Pick<
   }
   if (info > 0) {
     return make('PASS_WITH_NOTES', 'advisoryOnly', false, 1)
+  }
+  // O2 (D2 default): In full-repo code mode outside convergence lock, partial or undeclared
+  // coverage prevents an unqualified PASS and caps verdict at PASS_WITH_NOTES.
+  if (
+    run.reviewMode !== 'architecture' &&
+    coverageApplies &&
+    coverageStatus !== 'complete'
+  ) {
+    return make('PASS_WITH_NOTES', 'incompleteCoverage', false, 1)
   }
   return make('PASS', 'clean', false, 1)
 }

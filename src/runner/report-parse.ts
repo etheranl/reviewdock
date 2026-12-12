@@ -6,6 +6,8 @@ import type {
   CrStructuredFinding,
   FixDecisionStatus,
   LaunchSettings,
+  ReportCoverageSkippedEntry,
+  ReportCoverageSummary,
   ReportFindingsSummary,
   ReviewerSlotId,
   ReviewVerdict
@@ -510,6 +512,66 @@ export function parseReviewReportSummary(markdown: string): ReportFindingsSummar
   return makeSummary(false, topVerdict, { high: 0, medium: 0, low: 0, info: 0 })
 }
 
+// O2: Parse optional fenced ```reviewdock-coverage JSON block independently from findings parsing.
+// Missing or malformed blocks return `{ status: 'undeclared' }` and NEVER invalidate `findings.parsed`.
+export function parseReviewCoverageBlock(markdown: string): ReportCoverageSummary {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return { status: 'undeclared' }
+  const blockRe = /```reviewdock-coverage[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let parsedResult: ReportCoverageSummary | null = null
+  while ((match = blockRe.exec(raw)) !== null) {
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+      const obj = parsed as Record<string, unknown>
+      if (typeof obj.complete !== 'boolean') continue
+      const reviewed = Array.isArray(obj.reviewed)
+        ? Array.from(
+            new Set(
+              obj.reviewed
+                .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+                .map(x => x.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 260))
+            )
+          ).slice(0, 200)
+        : undefined
+      const skipped: ReportCoverageSkippedEntry[] = []
+      if (Array.isArray(obj.skipped)) {
+        const seenPaths = new Set<string>()
+        for (const entry of obj.skipped) {
+          if (skipped.length >= 100) break
+          if (typeof entry === 'string') {
+            const p = entry.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 260)
+            if (p && !seenPaths.has(p)) {
+              seenPaths.add(p)
+              skipped.push({ path: p })
+            }
+          } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            const rec = entry as Record<string, unknown>
+            const p = typeof rec.path === 'string' ? rec.path.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 260) : ''
+            if (!p || seenPaths.has(p)) continue
+            seenPaths.add(p)
+            const reason = typeof rec.reason === 'string' && rec.reason.trim()
+              ? rec.reason.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200)
+              : undefined
+            skipped.push(reason ? { path: p, reason } : { path: p })
+          }
+        }
+      }
+      // Guard contradictions: `complete: true` with non-empty `skipped` downgrades conservatively to `partial`.
+      const status = obj.complete && skipped.length === 0 ? 'complete' : 'partial'
+      parsedResult = {
+        status,
+        ...(reviewed && reviewed.length > 0 ? { reviewed } : {}),
+        ...(skipped.length > 0 ? { skipped } : {})
+      }
+    } catch {
+      // Malformed JSON inside reviewdock-coverage stays isolated and falls back to undeclared.
+    }
+  }
+  return parsedResult ?? { status: 'undeclared' }
+}
+
 // L3: Assess whether a non-empty report file is complete/stable enough to promote to 'reportReady'.
 // Prevents partial streaming writes from prematurely marking a reviewer done or triggering 45s force-stop.
 export function assessReportFileReadiness(
@@ -521,6 +583,7 @@ export function assessReportFileReadiness(
   ready: boolean
   activelyStreaming: boolean
   findings?: ReportFindingsSummary
+  coverage?: ReportCoverageSummary
   reportedModel?: string
   reportedEffort?: string
 } {
@@ -552,6 +615,7 @@ export function assessReportFileReadiness(
     ready: true,
     activelyStreaming: false,
     findings: parseReviewReportSummary(raw),
+    coverage: parseReviewCoverageBlock(raw),
     ...(header.reportedModel ? { reportedModel: header.reportedModel } : {}),
     ...(header.reportedEffort ? { reportedEffort: header.reportedEffort } : {})
   }

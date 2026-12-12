@@ -45,6 +45,7 @@ export {
   parseFixSummaryMarkdown,
   parseLaunchReceipt,
   parseOrchestrationDispatchOut,
+  parseReviewCoverageBlock,
   parseReviewReportSummary,
   readCoordinatorDecision,
   recomputeRunDedupedFindings

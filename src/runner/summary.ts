@@ -20,7 +20,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings } from '../review-i18n'
-import { evaluateGate, isUnparsedNonBlockedReport, resolveEffectiveFixPlan } from './gate'
+import { evaluateGate, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -317,6 +317,32 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
   if (gate.unparsedSlots && gate.unparsedSlots.length > 0) {
     const unparsedLabels = gate.unparsedSlots.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
     lines.push(`| ${str.unparsedReportField} | **${str.unparsedReportNotice(unparsedLabels)}** |`)
+  }
+  const showCoverage = runRequiresCoverageDeclaration(run) && run.launched.some(x => x.stage === 'reportReady')
+  if (showCoverage) {
+    const covParts: string[] = []
+    for (const item of run.launched) {
+      if (item.stage !== 'reportReady') continue
+      const label = slotLabels.get(slotKeyOf(item)) ?? item.agent
+      const cov = item.coverage
+      if (cov?.status === 'complete') {
+        covParts.push(`\`${label}\`: ${str.coverageComplete}`)
+      } else if (cov?.status === 'partial') {
+        const skippedStr = (cov.skipped || [])
+          .slice(0, 6)
+          .map(s => (s.reason ? `\`${s.path}\` (${truncateInline(s.reason, 60)})` : `\`${s.path}\``))
+          .join(', ')
+        covParts.push(skippedStr ? `\`${label}\`: ${str.coveragePartial} (${skippedStr})` : `\`${label}\`: ${str.coveragePartial}`)
+      } else {
+        covParts.push(`\`${label}\`: ${str.coverageUndeclared}`)
+      }
+    }
+    if (covParts.length > 0) {
+      const covSummary = covParts.join(' · ')
+      lines.push(
+        `| ${str.coverageField} | ${gate.reason === 'incompleteCoverage' ? `**${str.coverageIncompleteNote(covSummary)}**` : covSummary} |`
+      )
+    }
   }
   if (run.convergenceHalted) {
     const ch = run.convergenceHalted
