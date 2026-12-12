@@ -964,3 +964,76 @@ test('O7: convergence-locked re-review pass states verified prior blocking count
   const genericSummary = buildRunSummaryMarkdown({ ...extRun, previousBlockingCount: undefined }, 'en')
   assert.match(genericSummary, /Regression check passed: verified fixes from the previous round; full scope was not re-reviewed/i)
 }))
+
+test('O8: reviewer specs forbid reading sibling reports in current round dir while permitting spec-referenced artifacts', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const reportDir = path.join(dir, 'reports', 'run-o8')
+  fs.mkdirSync(reportDir, { recursive: true })
+  const baseRun: CrReviewLaunchResult = {
+    runId: 'run-o8',
+    revision: 1,
+    clientRequestId: 'o8-spec-check-req',
+    round: 1,
+    startedAt: Date.now(),
+    reportDir,
+    project: ws.project,
+    workspaceId: ws.workspaceId,
+    workspacePath: ws.path,
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    focus: '',
+    reviewMode: 'code',
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['codex', 'claude'],
+    actual: [],
+    failed: [],
+    reportsComplete: false,
+    launched: []
+  }
+
+  // 1. Code Round 1
+  const codeR1 = buildReviewSpecMarkdown('codex', baseRun, 'Changed files: index.ts', path.join(reportDir, 'codex-review.md'), 'en')
+  assert.match(codeR1, /Do NOT read, inspect, or reference sibling reviewers' `\*?-review\.md` or `spec-\*\.md` files inside the current round directory/i)
+  assert.ok(codeR1.includes(reportDir))
+  assert.match(codeR1, /previous-round reports from earlier directories/i)
+
+  // 2. Code Round 2 (still references previous round report & fix summary while isolating current round dir)
+  const prevReport = path.join(dir, 'reports', 'run-o8-r1', 'codex-review.md')
+  const prevFix = path.join(dir, 'reports', 'run-o8-r1', 'fix-summary-claude.md')
+  const codeR2 = buildReviewSpecMarkdown(
+    'codex',
+    { ...baseRun, round: 2 },
+    'Working tree fixes',
+    path.join(reportDir, 'codex-review.md'),
+    'en',
+    {
+      fixedBy: 'claude',
+      previousRunId: 'run-o8-r1',
+      previousReports: [prevReport],
+      fixReportPath: prevFix,
+      originReviewers: ['codex', 'claude'],
+      nextRound: 2
+    }
+  )
+  assert.ok(codeR2.includes(prevReport))
+  assert.ok(codeR2.includes(prevFix))
+  assert.match(codeR2, /Do NOT read, inspect, or reference sibling reviewers/i)
+  assert.ok(codeR2.includes(reportDir))
+
+  // 3. Architecture mode (still allows proposal-brief.md while isolating current round dir)
+  const archSpec = buildReviewSpecMarkdown(
+    'codex',
+    { ...baseRun, reviewMode: 'architecture', maxRounds: 1 },
+    'Architecture review',
+    path.join(reportDir, 'codex-review.md'),
+    'en'
+  )
+  assert.ok(archSpec.includes('proposal-brief.md'))
+  assert.match(archSpec, /Do NOT read, inspect, or reference sibling reviewers/i)
+  assert.ok(archSpec.includes(reportDir))
+}))
