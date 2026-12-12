@@ -3098,3 +3098,239 @@ test('real Chromium guards Bot target rapid P->Q->P switching, F1+F2 focus drain
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('real Chromium renders Phase 1 O1/O2/O4/O5/O7/O12-R9 states, sign-off RPC, and zero overflow across all 11 locales at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        await tick();
+        const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+        let rev = 10;
+
+        // 1. O1: unparsed non-blocked report -> warning row (never green is-done/is-pass), non-green banner, unparsed notice
+        const unparsedRun = {
+          runId: 'run-p1-o1',
+          revision: 1,
+          clientRequestId: 'p1-o1-req-0001',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 4000,
+          completedAt: Date.now() - 1000,
+          project: 'demo',
+          workspaceId: 'wt-p1',
+          workspacePath: '/tmp/demo',
+          dispatchSettled: true,
+          reportDir: '/tmp/reports/demo/run-p1-o1',
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          gate: {
+            verdict: 'INCOMPLETE',
+            reason: 'unparsedReport',
+            high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0,
+            parsedCount: 0, unparsedCount: 2, unparsedSlots: ['codex', 'claude'],
+            reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true
+          },
+          launched: [
+            {
+              agent: 'codex', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' },
+              reportPath: '/tmp/reports/demo/run-p1-o1/codex-review.md',
+              findings: { parsed: false, verdict: 'unknown', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0 }
+            },
+            {
+              agent: 'claude', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'claude-sonnet' }, effective: { model: 'claude-sonnet' },
+              reportPath: '/tmp/reports/demo/run-p1-o1/claude-review.md',
+              findings: { parsed: false, verdict: 'unknown', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0 }
+            }
+          ]
+        };
+        window.nextLatestRun = copy(unparsedRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'wt-p1', displayName: 'demo', branch: 'main' } });
+        await tick();
+        await tick();
+        await tick();
+        check(Boolean(q('[data-unparsed-notice="true"]')), 'O1: unparsed notice must render');
+        check(
+          !q('.run-verdict-badge').classList.contains('is-pass') &&
+            !q('.run-bar-fill').classList.contains('is-pass') &&
+            !q('.run-total-metric.is-pass'),
+          'O1: 0-parsed banner must NEVER have green is-pass styling'
+        );
+        const unparsedRows = all('.run-agent-row');
+        check(unparsedRows.length === 2, 'O1: both reviewer rows rendered');
+        for (const row of unparsedRows) {
+          check(!row.classList.contains('is-done') && !row.classList.contains('is-pass'), 'O1: unparsed row must NOT show green is-done/is-pass');
+        }
+        check(document.documentElement.scrollWidth === 330, 'O1: zero overflow at 330px');
+
+        // 2. O2: full-repo coverage tags + incomplete coverage notice
+        const coverageRun = {
+          ...copy(unparsedRun),
+          runId: 'run-p1-o2',
+          revision: 2,
+          reviewScope: 'full-repo',
+          gate: {
+            verdict: 'PASS_WITH_NOTES',
+            reason: 'incompleteCoverage',
+            high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0,
+            parsedCount: 2, coverageStatus: 'partial',
+            reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true
+          },
+          launched: [
+            {
+              agent: 'codex', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' },
+              reportPath: '/tmp/reports/demo/run-p1-o2/codex-review.md',
+              findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0 },
+              coverage: { status: 'complete', complete: true, skipped: [] }
+            },
+            {
+              agent: 'claude', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'claude-sonnet' }, effective: { model: 'claude-sonnet' },
+              reportPath: '/tmp/reports/demo/run-p1-o2/claude-review.md',
+              findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0 },
+              coverage: { status: 'partial', complete: false, skipped: [{ path: 'panel/index.html', reason: 'too large' }] }
+            }
+          ]
+        };
+        events['cr.runChanged'](copy(coverageRun));
+        await tick();
+        check(all('.run-cov-tag').length === 2, 'O2: per-reviewer coverage tags rendered');
+        check(Boolean(q('[data-coverage-notice="true"]')) && q('[data-coverage-notice="true"]').textContent.includes('panel/index.html'), 'O2: incomplete coverage notice lists skipped path');
+        check(document.documentElement.scrollWidth === 330, 'O2: zero overflow at 330px');
+
+        // 3. O4 + O5: authorRejectedFindings NEEDS_SIGN_OFF -> sign-off bar across 11 locales -> click invokes cr.signOffRun -> userSignedOff
+        const signOffRun = {
+          ...copy(unparsedRun),
+          runId: 'run-p1-o5',
+          revision: 3,
+          fixHandoff: {
+            mode: 'multiAgentCrossReview',
+            fixerRole: 'origin',
+            fixer: 'claude',
+            queue: [{ agent: 'claude', role: 'origin', phase: 'skipped', reportPath: '/tmp/reports/demo/run-p1-o5/fix-summary-claude.md', reason: 'Verified unreachable branch in unit tests' }],
+            reReviewers: ['codex'],
+            phase: 'skipped',
+            startedAt: Date.now() - 2000,
+            completedAt: Date.now() - 1000,
+            reportPath: '/tmp/reports/demo/run-p1-o5/fix-summary-claude.md',
+            reason: 'Verified unreachable branch in unit tests'
+          },
+          gate: {
+            verdict: 'NEEDS_SIGN_OFF',
+            reason: 'authorRejectedFindings',
+            high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1,
+            parsedCount: 1, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true
+          },
+          launched: [
+            {
+              agent: 'codex', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' },
+              reportPath: '/tmp/reports/demo/run-p1-o5/codex-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1 }
+            }
+          ]
+        };
+        events['cr.runChanged'](copy(signOffRun));
+        await tick();
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(Boolean(q('[data-signoff-bar="true"]')), 'O5: sign-off bar rendered in locale ' + loc);
+          check(document.documentElement.scrollWidth === 330, 'O5: zero overflow at 330px in locale ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+        // Click Approve & Pass button -> verify cr.signOffRun RPC call & transition to signed-off badge
+        q('[data-action="sign-off-run"]').click();
+        await tick();
+        const signCall = calls.filter(c => c.method === 'cr.signOffRun').at(-1);
+        check(Boolean(signCall) && signCall.input.runId === 'run-p1-o5' && signCall.input.round === 1, 'O5: clicking sign-off button calls cr.signOffRun with runId & round');
+        pending['cr.signOffRun'].ok({
+          ...copy(signOffRun),
+          revision: 4,
+          userSignOff: {
+            runId: 'run-p1-o5',
+            round: 1,
+            signedOffAt: Date.now(),
+            previousReason: 'authorRejectedFindings',
+            signedOffBlockingCount: 1,
+            signedOffLowCount: 0
+          },
+          gate: { ...signOffRun.gate, verdict: 'PASS_WITH_NOTES', reason: 'userSignedOff' }
+        });
+        await tick();
+        check(!q('[data-signoff-bar="true"]'), 'O5: sign-off bar hides after sign-off');
+        check(Boolean(q('[data-signoff-done="true"]')), 'O5: signed-off confirmation renders');
+
+        // 4. O7 + O12 Req 9: convergence-locked regression notice + single-reviewer unverified fix notice across all 11 locales
+        const regAndSingleRun = {
+          ...copy(signOffRun),
+          runId: 'run-p1-o7-o12',
+          revision: 5,
+          round: 2,
+          previousRunId: 'run-p1-prev',
+          convergenceLocked: true,
+          previousBlockingCount: 2,
+          fixPlan: {
+            executor: 'reviewer',
+            agent: 'codex',
+            slotId: 'codex',
+            reason: 'ok',
+            autoFixRequested: true,
+            fixWithReviewerRequested: true,
+            hasIndependentReReview: false
+          },
+          fixHandoff: {
+            mode: 'singleDirectFix',
+            fixerRole: 'reviewer',
+            fixer: 'codex',
+            queue: [{ agent: 'codex', role: 'reviewer', phase: 'fixed', filesChanged: 1, reportPath: '/tmp/reports/demo/run-p1-o7-o12/fix-summary-codex.md' }],
+            reReviewers: [],
+            phase: 'completed',
+            startedAt: Date.now() - 2000,
+            completedAt: Date.now() - 1000,
+            reportPath: '/tmp/reports/demo/run-p1-o7-o12/fix-summary-codex.md',
+            filesChanged: 1
+          },
+          gate: {
+            verdict: 'PASS',
+            reason: 'clean',
+            high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0,
+            parsedCount: 1, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true
+          },
+          launched: [
+            {
+              agent: 'codex', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' },
+              reportPath: '/tmp/reports/demo/run-p1-o7-o12/codex-review.md',
+              findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0 }
+            }
+          ]
+        };
+        events['cr.runChanged'](copy(regAndSingleRun));
+        await tick();
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const regEl = q('[data-regression-notice="true"]');
+          const unvEl = q('[data-unverified-fix-notice="true"]');
+          check(Boolean(regEl) && regEl.textContent.includes('2'), 'O7: regression notice with count 2 renders in locale ' + loc);
+          check(Boolean(unvEl), 'O12-R9: single-reviewer unverified fix notice renders in locale ' + loc);
+          check(document.documentElement.scrollWidth === 330, 'O7+O12-R9: zero overflow at 330px in locale ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
