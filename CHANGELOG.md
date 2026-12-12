@@ -2,6 +2,24 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.5.0] - 2026-12-13
+
+### Added
+- **2-Mode Review Switch — Code & Architecture / Technical Design (`reviewMode: 'code' | 'architecture'`)**:
+  - Added a restrained, keyboard-accessible **Code / Architecture** toggle in the sidebar panel (330px overflow-free across all 11 Orca UI languages), persisted per workspace in `~/.orca/cr-models.json` with 3-tier inheritance (`workspace` → `repo-inherited` → `global`), Save/Reset Global Default parity, and full backward compatibility (defaults to `code`).
+  - **Strictly Read-Only Single-Round Execution**: Switching to Architecture mode freezes `fixPlan` to `executor: 'none'` (`reason: 'architecture-mode'`), forces single-round read-only auditing (including server-side patch endpoint guards and external run recovery isolation with zero Git object writes), and preserves stored Code mode `autoFixAndReReview`, `fixWithReviewer`, and `maxRounds` values untouched.
+  - **Clean-Workspace & Focused-Chat Proposal Support**: Clean Git repositories no longer block review in Architecture mode; dirty design docs/RFCs are grounded against repository architecture; when reusing a focused conversation as coordinator, Step 0 distills relevant technical proposal context (excluding secrets/tokens/PII) into `<reportDir>/proposal-brief.md` for parallel read-only sub-reviewers.
+  - **Dedicated Architecture Rubric, `architecture-brief.md` Synthesis & Module Findings**: Replaces the code-bug rubric with architectural severity criteria (security/trust boundaries, data consistency, concurrency/scale, rollback/migration, coupling/over-engineering), merges coordinator-authored `architecture-brief.md` (Consensus Risks, Divergent Trade-offs, Open Decisions) into persistent `review-summary.md` with dedicated reader tabs for `proposal-brief.md` and `architecture-brief.md`, preserves `line: 0` document-level findings (opening at line 1), and distinguishes top-level module directories (`src/`, `backend/`) from clickable extensionless files (`CODEOWNERS`, `scripts/deploy`).
+- **Orca Bots Area Support (Invoke ReviewDock Directly Inside Bot Chats)**:
+  - Enabled opening and launching ReviewDock directly from local Orca Bot workspaces (`kind: 'folder'`, `~/.orca/bots/<bot>`) via a compact **Bot Target Bar** rendered only inside the Bots area (zero change to regular project workspaces).
+  - **Current Bot Chat Only (`__bot_chat__`, default)**: Strictly read-only single-round review (`reason: 'bot-home-readonly'`) with Step 0 conversation context distillation and strict protection of `SOUL.md`, `MEMORY.md`, and `bot.json` (zero Git writes, zero code edits, isolated from parent Git repo inheritance via `skipRepoInheritance`).
+  - **Target Local Project Workspace (`botTargets`)**: Select any local project/worktree once per Bot (persisted with CAS + 100-entry cap); reuses the active Bot chat as coordinator while dispatching sub-reviewers into the target project (`--worktree <target>`), focuses the reused Bot chat on "View Progress" (or the target project when Strategy 2 opens a fresh coordinator), opens findings in the target project, and preserves `DEVIN_MODEL` hook support.
+
+### Hardened
+- **Atomic Config CAS, Cross-Workspace Identity & Multi-Hop External Lineage**:
+  - Bound `cr.setBotTarget` to mandatory `expectedBotWorkspaceId`, bound workspace resolution to both `workspaceGeneration` and immutable `(config, etag, revision)` snapshots, restored mandatory `expectedRevision` checks on `cr.setAgentLayout` and `cr.runReview`, isolated active-run reuse by `coordinatorWorkspaceId` and `isBotHomeOnly`, preserved pre-v1.5.0 Code `scopeToken` hashes for seamless upgrade continuation, hardened panel mode/target switching against rapid clicks, stale poll revivals (`runPollEpoch`), and unsaved Focus drafts, and added bounded cycle-safe same-bucket multi-hop ancestor resolution (`R1 → external R2 → external R3`).
+  - Updated bundled `skills/cr/SKILL.md` and pinned `/cr` skill installation URLs across `README.md` and all 10 localized `docs/README.*.md` files to tag `v1.5.0` (zero new capabilities declared).
+
 ## [1.4.3] - 2026-12-10
 
 ### Fixed
