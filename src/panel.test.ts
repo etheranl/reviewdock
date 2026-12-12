@@ -220,9 +220,9 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.scopeFullRepoTip, '审阅整个仓库源码（自动跳过忽略项、依赖、构建产物与二进制文件）')
   assert.equal(i18nEval.zh.scopePreviewFullRepo, '全仓库源码（排除忽略与二进制文件）')
   assert.equal(i18nEval.zh.maxRounds, '最大评审轮数')
-  assert.equal(i18nEval.zh.autoPass, '满轮自动通过')
-  assert.equal(i18nEval.zh.autoPassOn, '达最大轮数且无中高危缺陷时直接通过，仅列低优建议')
-  assert.equal(i18nEval.zh.autoPassOff, '达最大轮数后，仍有低优建议时需人工确认')
+  assert.equal(i18nEval.zh.autoPass, '仅剩低优自动通过')
+  assert.equal(i18nEval.zh.autoPassOn, '无中高危缺陷时任意轮次直接通过，仅列低优建议')
+  assert.equal(i18nEval.zh.autoPassOff, '仅剩低优建议时，任意轮次均需人工确认')
   assert.equal(i18nEval.zh.directFix, '自动修复并复审')
   assert.equal(i18nEval.zh.directFixOff, '仅只读评审，不修改项目文件')
   assert.equal(i18nEval.zh.directFixSingle, '发现中高危缺陷时直接修复并验证（不自动提交）')
@@ -710,7 +710,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
             check(pills.map(p => p.textContent).join('|') === '自动|未提交|分支改动|最近提交|全仓库', '中文 5 档范围文案');
             check(q('.scope-preview').textContent === '将审：全仓库源码（排除忽略与二进制文件）', '中文全仓库预览行');
             const appText = q('#app').textContent;
-            check(appText.includes('最大评审轮数') && appText.includes('满轮自动通过') && appText.includes('达最大轮数后，仍有低优建议时需人工确认'), '中文最大轮数与满轮通过精修文案');
+            check(appText.includes('最大评审轮数') && appText.includes('仅剩低优自动通过') && appText.includes('仅剩低优建议时，任意轮次均需人工确认'), '中文最大轮数与仅剩低优自动通过精修文案');
             check(appText.includes('自动修复并复审') && appText.includes('审完关闭子评审对话') && appText.includes('审完保留全部评审窗口（纪要仍自动存档）'), '中文自动修复与审完关窗精修文案');
           }
         }

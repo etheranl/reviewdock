@@ -363,8 +363,8 @@ export function buildReviewSpecMarkdown(
     'Only objective unresolved **High / Medium** findings block and trigger fixes or follow-up rounds (Low / Info items are advisory only). Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
     `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. ` + (
       roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'
-        ? 'At or above the round limit with no unresolved Medium / High findings, pass without blocking and list remaining Low / Info items.'
-        : 'At or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.'
+        ? 'When no unresolved Medium / High findings remain, pass without blocking on any round and list remaining Low / Info items.'
+        : 'When only Low findings remain (no Medium / High), remaining items must be explicitly confirmed by the user on every round.'
     ),
     `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
     `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
@@ -689,10 +689,10 @@ export function buildCoordinatorSpecMarkdown(
       '2. Never fabricate a missing report or silently replace an unavailable reviewer with another agent; if any reviewer fails, report its exact error and keep the run incomplete.',
       '3. Authoritative plugin gate: ReviewDock computes the canonical round gate verdict (unresolved High/Medium findings block every round; ' + (
         roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'
-          ? `at Round >= ${effectiveMaxRounds} with zero unresolved Medium/High findings, remaining Low/Info items are advisory only).`
+          ? 'when zero unresolved Medium/High findings remain, remaining Low/Info items pass without blocking on any round).'
           : isArchitecture
-            ? `at Round >= ${effectiveMaxRounds}, remaining items require explicit user decision or sign-off before implementation).`
-            : `at Round >= ${effectiveMaxRounds}, remaining items still require resolution or explicit user confirmation).`
+            ? 'when only Low items remain, remaining items require explicit user decision or sign-off before implementation).'
+            : 'when only Low items remain, explicit user confirmation is required on every round).'
       ) + ' Submit your triage disposition and rationale rather than self-declaring a final gate verdict.',
       keepSubReviewersOpen
         ? '4. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'

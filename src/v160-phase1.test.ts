@@ -768,3 +768,64 @@ test('O5: user sign-off persists across managed & external runs, updates summary
   assert.equal(reloadedExt.gate?.reason, 'userSignedOff')
   assert.equal(reconcileExternalRunState(reloadedExt).gate?.reason, 'userSignedOff')
 }))
+
+test('O6 (D1 default): Low-only sign-off is round-independent across full truth table and parseSpecMetadata remains backward compatible', async () => {
+  const { parseSpecMetadata } = await import('./runner/report-parse')
+
+  // Complete 2 x 2 x 3 truth table: allowPass (true/false) x round (1 / maxRounds=2) x (low-only / info-only / zero)
+  for (const allowPass of [true, false]) {
+    for (const round of [1, 2]) {
+      const makeRun = (low: number, info: number) =>
+        evaluateGate({
+          round,
+          maxRounds: 2,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: allowPass,
+          dispatchSettled: true,
+          launched: [
+            {
+              agent: 'codex',
+              status: 'accepted',
+              stage: 'reportReady',
+              requested: {},
+              effective: {},
+              reportPath: '',
+              findings: { parsed: true, verdict: low + info > 0 ? 'passWithNotes' : 'pass', high: 0, medium: 0, low, info, blocking: 0, total: low + info }
+            }
+          ]
+        })
+
+      // Low-only
+      const gLow = makeRun(2, 0)
+      assert.equal(gLow.verdict, allowPass ? 'PASS_WITH_NOTES' : 'NEEDS_SIGN_OFF', `allow=${allowPass} round=${round} low-only`)
+      assert.equal(gLow.reason, allowPass ? 'advisoryOnly' : 'manualSignOffRequired')
+
+      // Info-only: always PASS_WITH_NOTES
+      const gInfo = makeRun(0, 3)
+      assert.equal(gInfo.verdict, 'PASS_WITH_NOTES', `allow=${allowPass} round=${round} info-only`)
+      assert.equal(gInfo.reason, 'advisoryOnly')
+
+      // Zero findings: always PASS
+      const gZero = makeRun(0, 0)
+      assert.equal(gZero.verdict, 'PASS', `allow=${allowPass} round=${round} zero`)
+      assert.equal(gZero.reason, 'clean')
+    }
+  }
+
+  // Backward-compatible parseSpecMetadata for BOTH legacy and new O6 wording
+  assert.equal(
+    parseSpecMetadata('# codex (Round 1 / 2)\nAt or above the round limit with no unresolved Medium / High findings, pass without blocking.\n').allowPassAtMaxRoundsWithoutMediumOrHigh,
+    true
+  )
+  assert.equal(
+    parseSpecMetadata('# codex (Round 1 / 2)\nWhen no unresolved Medium / High findings remain, pass without blocking on any round.\n').allowPassAtMaxRoundsWithoutMediumOrHigh,
+    true
+  )
+  assert.equal(
+    parseSpecMetadata('# codex (Round 1 / 2)\nAt or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.\n').allowPassAtMaxRoundsWithoutMediumOrHigh,
+    false
+  )
+  assert.equal(
+    parseSpecMetadata('# codex (Round 1 / 2)\nWhen only Low findings remain (no Medium / High), remaining items must be explicitly confirmed by the user on every round.\n').allowPassAtMaxRoundsWithoutMediumOrHigh,
+    false
+  )
+})

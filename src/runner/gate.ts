@@ -539,9 +539,10 @@ export function evaluateGate(run: Pick<
     }
     return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
   }
-  // Low / Info findings are advisory only and NEVER block or force Round 2.
+  // O6 (D1 default): Low / Info findings are advisory only and NEVER block or force Round 2.
+  // When allowPassAtMaxRoundsWithoutMediumOrHigh is false, Low-only runs require sign-off on EVERY round.
   if (low > 0) {
-    if (round >= maxRounds && !canAutoPass) {
+    if (!canAutoPass) {
       if (hasValidUserSignOff('manualSignOffRequired')) {
         return make('PASS_WITH_NOTES', 'userSignedOff', false, 1)
       }

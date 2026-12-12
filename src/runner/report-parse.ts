@@ -847,7 +847,9 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     if (f && !/^(none|n\/a|无|無)$/i.test(f)) out.focus = f
   }
   if (/pass without blocking/i.test(roundText)) out.allowPassAtMaxRoundsWithoutMediumOrHigh = true
-  else if (/explicitly confirmed by the user|remaining items still require fixes or explicit user confirmation/i.test(roundText)) {
+  else if (
+    /explicitly confirmed by the user|explicit user (?:confirmation|decision|sign-off)|remaining items still require fixes or explicit user confirmation/i.test(roundText)
+  ) {
     out.allowPassAtMaxRoundsWithoutMediumOrHigh = false
   }
   return out

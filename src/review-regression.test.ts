@@ -308,8 +308,8 @@ test('Git multi-commit, working tree, non-Git scope, locale-aware report languag
   await tick()
   for (const allow of [false,true]) for (const round of [1,2,3]) for (const maxRounds of [1,2]) {
     const p = { maxRounds, allowPassAtMaxRoundsWithoutMediumOrHigh: allow }
-    // M2: Low/Info findings are advisory-only — never BLOCKED or 'pending'; at maxRounds with allow=false require human sign-off.
-    assert.equal(roundGate(p, round, 0, 1, true), !allow && round >= maxRounds ? 'needsSignOff' : 'passWithNotes')
+    // O6 (D1 default): Low/Info findings are advisory-only — never BLOCKED; when allow=false, Low requires sign-off on every round.
+    assert.equal(roundGate(p, round, 0, 1, true), !allow ? 'needsSignOff' : 'passWithNotes')
     assert.equal(roundGate(p, round, 1, 0, true, true), 'blocked')
     assert.equal(roundGate(p, round, 0, 0, false), 'blocked')
     assert.equal(roundGate(p, round, 0, 0, true), 'pass')
@@ -3666,7 +3666,7 @@ test('M2: evaluateGate unifies roundGate, summary docs, HISTORY, and cycle conti
   const catalog = discoverCatalog(true)
   const execOk = async () => ({ stdout: reply(), stderr: '' })
 
-  // Case 1: Round 1 with ONLY Low findings (maxRounds=3, allowPass=false) -> PASS_WITH_NOTES everywhere, NEVER BLOCKED, NEVER Round 2
+  // Case 1: Round 1 with ONLY Low findings (maxRounds=3, allowPass=false) -> NEEDS_SIGN_OFF on every round (O6 D1), NEVER BLOCKED, NEVER Round 2
   const cfgLow = createDefaultConfig()
   cfgLow.reviewers = ['codex']
   cfgLow.reviewPolicy = { maxRounds: 3, allowPassAtMaxRoundsWithoutMediumOrHigh: false, allowDirectFixAndReReview: false, autoCloseCompletedSessions: false }
@@ -3674,16 +3674,16 @@ test('M2: evaluateGate unifies roundGate, summary docs, HISTORY, and cycle conti
   await tick()
   fs.writeFileSync(runLow.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":2,"info":0} -->\nMinor naming suggestions.\n')
   const settledLow = (await finalizeRunLifecycle({ run: reconcileRunStatus(runLow.clientRequestId)!, uiLocale: 'en', execute: execOk }))!
-  assert.equal(settledLow.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(settledLow.gate?.verdict, 'NEEDS_SIGN_OFF')
   assert.equal(settledLow.gate?.needsNextRound, false)
-  assert.equal(evaluateGate(settledLow).verdict, 'PASS_WITH_NOTES')
-  assert.equal(roundGate(cfgLow.reviewPolicy, 1, 0, 2, true), 'passWithNotes')
+  assert.equal(evaluateGate(settledLow).verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(roundGate(cfgLow.reviewPolicy, 1, 0, 2, true), 'needsSignOff')
   const lowSummary = fs.readFileSync(settledLow.summaryDocPath!, 'utf8')
   const lowHistory = fs.readFileSync(settledLow.historyDocPath!, 'utf8')
   const latestSummary = fs.readFileSync(path.join(path.dirname(settledLow.reportDir), 'LATEST-SUMMARY.md'), 'utf8')
-  assert.ok(lowSummary.includes('PASS_WITH_NOTES') && !lowSummary.includes('BLOCKED'), 'Low-only summary must NEVER say BLOCKED')
-  assert.ok(latestSummary.includes('PASS_WITH_NOTES') && !latestSummary.includes('BLOCKED'))
-  assert.ok(lowHistory.includes('PASS_WITH_NOTES') && !lowHistory.includes('BLOCKED'))
+  assert.ok(lowSummary.includes('NEEDS_SIGN_OFF') && !lowSummary.includes('BLOCKED'), 'Low-only summary must NEVER say BLOCKED')
+  assert.ok(latestSummary.includes('NEEDS_SIGN_OFF') && !latestSummary.includes('BLOCKED'))
+  assert.ok(lowHistory.includes('NEEDS_SIGN_OFF') && !lowHistory.includes('BLOCKED'))
   assert.equal(resolveNextRound(settledLow, ws, Date.now(), false, { scopeToken: settledLow.scopeToken, reviewScope: settledLow.reviewScope, maxRounds: 3 }), 1)
 
   // Case 2: At maxRounds with Low > 0 and allowPass=false -> NEEDS_SIGN_OFF (still NOT BLOCKED)
