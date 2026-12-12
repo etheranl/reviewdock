@@ -1155,3 +1155,106 @@ test('O12 Req 9: single-reviewer reviewer-fix with applied fix surfaces unverifi
   }
   assert.ok(!/not independently re-verified/i.test(buildRunSummaryMarkdown(originFixRun, 'en')))
 }))
+
+test('O2 coverage tip: 11-locale review-summary.md guidance renders only on partial/undeclared coverage and omits on complete/notApplicable', async () => isolated(async (dir) => {
+  const allLocales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+  const expectedEn = 'Tip: For large or skipped files, use diff or module-scoped reviews; splitting oversized core files by responsibility can also improve review depth.'
+  const expectedZh = '提示：对跳过或抽查的大文件，可改用变更范围或按模块定向深审；长期也可按职责拆分超大核心文件以提升审阅深度。'
+
+  assert.equal(reviewDocStrings('en').coverageIncompleteTip, expectedEn)
+  assert.equal(reviewDocStrings('zh').coverageIncompleteTip, expectedZh)
+  for (const loc of allLocales) {
+    const tip = reviewDocStrings(loc).coverageIncompleteTip
+    assert.ok(typeof tip === 'string' && tip.trim().length > 0, `${loc} must define non-empty coverageIncompleteTip`)
+    if (loc !== 'en') {
+      assert.notEqual(tip, expectedEn, `${loc}.coverageIncompleteTip must be localized, not untranslated English`)
+    }
+  }
+
+  const proj = initGitRepo(dir)
+  const reportDir = path.join(dir, 'reports', 'demo', 'run-cov-tip')
+  fs.mkdirSync(reportDir, { recursive: true })
+  const reportPath = path.join(reportDir, 'codex-review.md')
+  fs.writeFileSync(reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+
+  const makeRun = (
+    reviewScope: CrReviewLaunchResult['reviewScope'],
+    coverage: CrReviewLaunchResult['launched'][number]['coverage'],
+    extra?: Partial<Pick<CrReviewLaunchResult, 'round' | 'previousRunId' | 'convergenceLocked'>>
+  ): CrReviewLaunchResult => ({
+    runId: 'run-cov-tip',
+    revision: 1,
+    clientRequestId: 'cov-tip-req',
+    project: 'demo',
+    workspaceId: 'ws-cov-tip',
+    workspacePath: proj,
+    ownerPid: process.pid,
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    focus: '',
+    dispatchMode: 'direct',
+    dispatchSettled: true,
+    reviewScope,
+    reportDir,
+    startedAt: Date.now(),
+    round: 1,
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    allowDirectFixAndReReview: false,
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['codex'],
+    actual: ['codex'],
+    failed: [],
+    reportsComplete: true,
+    launched: [{
+      agent: 'codex',
+      requested: { model: 'gpt-5.4' },
+      effective: { model: 'gpt-5.4' },
+      stage: 'reportReady',
+      status: 'accepted',
+      reportPath,
+      findings: { verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, parsed: true },
+      ...(coverage !== undefined ? { coverage } : {})
+    }],
+    ...extra
+  })
+
+  // 1. Partial coverage on full-repo -> includes localized 1-line tip right below Overview table across all 11 locales
+  const partialRun = makeRun('full-repo', {
+    status: 'partial',
+    skipped: [{ path: 'panel/index.html', reason: 'oversized file sampled' }]
+  })
+  for (const loc of allLocales) {
+    const md = buildRunSummaryMarkdown(partialRun, loc)
+    const tip = reviewDocStrings(loc).coverageIncompleteTip
+    assert.ok(md.includes(`> ${tip}`), `${loc}: partial coverage summary must include tip`)
+    const covIdx = md.indexOf(`| ${reviewDocStrings(loc).coverageField} |`)
+    const tipIdx = md.indexOf(`> ${tip}`)
+    const revIdx = md.indexOf(reviewDocStrings(loc).reviewerResultsHeading)
+    assert.ok(covIdx > 0 && tipIdx > covIdx && tipIdx < revIdx, `${loc}: tip must appear between Overview coverage row and Reviewer Results`)
+  }
+
+  // 2. Undeclared coverage on full-repo -> includes localized tip
+  const undeclaredRun = makeRun('full-repo', undefined)
+  for (const loc of ['en', 'zh'] as SupportedUiLocale[]) {
+    const md = buildRunSummaryMarkdown(undeclaredRun, loc)
+    assert.ok(md.includes(`> ${reviewDocStrings(loc).coverageIncompleteTip}`), `${loc}: undeclared coverage summary must include tip`)
+  }
+
+  // 3. Complete coverage on full-repo -> omits tip
+  const completeRun = makeRun('full-repo', { status: 'complete' })
+  for (const loc of allLocales) {
+    const md = buildRunSummaryMarkdown(completeRun, loc)
+    assert.equal(md.includes(reviewDocStrings(loc).coverageIncompleteTip), false, `${loc}: complete coverage summary must omit tip`)
+  }
+
+  // 4. Non-full-repo scope (notApplicable) and convergence-locked R2 (notApplicable) -> omit tip
+  const branchRun = makeRun('branch', { status: 'partial', skipped: [{ path: 'a.ts', reason: 'large' }] })
+  assert.equal(buildRunSummaryMarkdown(branchRun, 'en').includes(expectedEn), false, 'branch scope (notApplicable) must omit tip')
+  assert.equal(buildRunSummaryMarkdown(branchRun, 'zh').includes(expectedZh), false, 'branch scope zh (notApplicable) must omit tip')
+
+  const convLockedRun = makeRun('full-repo', undefined, { round: 2, previousRunId: 'run-prev', convergenceLocked: true })
+  assert.equal(buildRunSummaryMarkdown(convLockedRun, 'en').includes(expectedEn), false, 'convergence-locked R2 (notApplicable) must omit tip')
+}))

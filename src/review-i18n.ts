@@ -37,6 +37,7 @@ export type ReviewDocStrings = {
   coveragePartial: string
   coverageUndeclared: string
   coverageIncompleteNote: (details: string) => string
+  coverageIncompleteTip: string
   rejectedFindingsField: string
   rejectedFindingsNotice: (reason?: string) => string
   userSignOffField: string
@@ -142,6 +143,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Partial',
     coverageUndeclared: 'Undeclared',
     coverageIncompleteNote: (details) => `Full-repo coverage incomplete: ${details}`,
+    coverageIncompleteTip: 'Tip: For large or skipped files, use diff or module-scoped reviews; splitting oversized core files by responsibility can also improve review depth.',
     rejectedFindingsField: 'Dismissed Blockers',
     userSignOffField: 'User Sign-Off',
     userSignOffSummary: (iso, reason) => (reason ? `Signed off by user at ${iso} (${reason})` : `Signed off by user at ${iso}`),
@@ -277,6 +279,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '部分覆盖',
     coverageUndeclared: '未声明',
     coverageIncompleteNote: (details) => `全仓覆盖不完整：${details}`,
+    coverageIncompleteTip: '提示：对跳过或抽查的大文件，可改用变更范围或按模块定向深审；长期也可按职责拆分超大核心文件以提升审阅深度。',
     rejectedFindingsField: '误报驳回待确认',
     userSignOffField: '用户签收',
     userSignOffSummary: (iso, reason) => (reason ? `经用户确认通过（${iso} · ${reason}）` : `经用户确认通过（${iso}）`),
@@ -412,6 +415,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '部分覆蓋',
     coverageUndeclared: '未聲明',
     coverageIncompleteNote: (details) => `全倉覆蓋不完整：${details}`,
+    coverageIncompleteTip: '提示：對跳過或抽查的大檔案，可改用變更範圍或依模組定向深審；長期亦可依職責拆分超大核心檔案，以提升審閱深度。',
     rejectedFindingsField: '誤報駁回待確認',
     userSignOffField: '使用者簽收',
     userSignOffSummary: (iso, reason) => (reason ? `經使用者確認通過（${iso} · ${reason}）` : `經使用者確認通過（${iso}）`),
@@ -547,6 +551,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '部分カバー',
     coverageUndeclared: '未宣言',
     coverageIncompleteNote: (details) => `全リポジトリのカバレッジが不完全です: ${details}`,
+    coverageIncompleteTip: 'ヒント：スキップまたは抜粋された大きなファイルには、差分レビューやモジュール単位のレビューが有効です。肥大化したコアファイルを責務ごとに分割すると、レビューの深度も高まります。',
     rejectedFindingsField: '誤検知却下（確認待ち）',
     userSignOffField: 'ユーザー承認',
     userSignOffSummary: (iso, reason) => (reason ? `ユーザー確認により通過（${iso}・${reason}）` : `ユーザー確認により通過（${iso}）`),
@@ -682,6 +687,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '부분 커버',
     coverageUndeclared: '미선언',
     coverageIncompleteNote: (details) => `전체 저장소 커버리지 불완전: ${details}`,
+    coverageIncompleteTip: '팁: 건너뛰거나 샘플링된 큰 파일에는 변경 범위(diff) 또는 모듈 단위 리뷰를 활용해 보세요. 비대한 핵심 파일을 역할별로 분리하면 리뷰 깊이도 높아집니다.',
     rejectedFindingsField: '오탐 기각(승인 대기)',
     userSignOffField: '사용자 승인',
     userSignOffSummary: (iso, reason) => (reason ? `사용자 확인으로 통과 (${iso} · ${reason})` : `사용자 확인으로 통과 (${iso})`),
@@ -817,6 +823,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Parcial',
     coverageUndeclared: 'No declarada',
     coverageIncompleteNote: (details) => `Cobertura del repositorio incompleta: ${details}`,
+    coverageIncompleteTip: 'Consejo: Para archivos grandes u omitidos, usa revisiones por diff o por módulo; dividir los archivos principales demasiado extensos por responsabilidad también mejora la profundidad de la revisión.',
     rejectedFindingsField: 'Bloqueadores descartados',
     userSignOffField: 'Visto bueno del usuario',
     userSignOffSummary: (iso, reason) => (reason ? `Aprobado por el usuario el ${iso} (${reason})` : `Aprobado por el usuario el ${iso}`),
@@ -952,6 +959,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Partielle',
     coverageUndeclared: 'Non déclarée',
     coverageIncompleteNote: (details) => `Couverture complète du dépôt incomplète : ${details}`,
+    coverageIncompleteTip: 'Conseil : Pour les fichiers volumineux ou ignorés, privilégiez une revue par diff ou par module ; découper les fichiers principaux trop longs par responsabilité améliore aussi la profondeur de la revue.',
     rejectedFindingsField: 'Bloquants écartés',
     userSignOffField: 'Validation utilisateur',
     userSignOffSummary: (iso, reason) => (reason ? `Validé par l’utilisateur le ${iso} (${reason})` : `Validé par l’utilisateur le ${iso}`),
@@ -1087,6 +1095,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Parcial',
     coverageUndeclared: 'Não declarada',
     coverageIncompleteNote: (details) => `Cobertura do repositório incompleta: ${details}`,
+    coverageIncompleteTip: 'Dica: Para arquivos grandes ou ignorados, use revisões por diff ou por módulo; dividir arquivos centrais muito extensos por responsabilidade também melhora a profundidade da revisão.',
     rejectedFindingsField: 'Bloqueadores descartados',
     userSignOffField: 'Aprovação do usuário',
     userSignOffSummary: (iso, reason) => (reason ? `Aprovado pelo usuário em ${iso} (${reason})` : `Aprovado pelo usuário em ${iso}`),
@@ -1222,6 +1231,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Частичное',
     coverageUndeclared: 'Не заявлено',
     coverageIncompleteNote: (details) => `Неполное покрытие репозитория: ${details}`,
+    coverageIncompleteTip: 'Совет: для крупных или пропущенных файлов используйте проверку по diff или по отдельным модулям; разделение слишком объёмных ключевых файлов по зонам ответственности также повысит глубину ревью.',
     rejectedFindingsField: 'Отклонённые блокеры',
     userSignOffField: 'Подтверждение пользователя',
     userSignOffSummary: (iso, reason) => (reason ? `Подтверждено пользователем ${iso} (${reason})` : `Подтверждено пользователем ${iso}`),
@@ -1357,6 +1367,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Kısmi',
     coverageUndeclared: 'Beyan edilmedi',
     coverageIncompleteNote: (details) => `Tam depo kapsamı eksik: ${details}`,
+    coverageIncompleteTip: 'İpucu: Büyük veya atlanan dosyalar için diff ya da modül kapsamlı incelemeler kullanın; aşırı büyümüş çekirdek dosyaları sorumluluklarına göre bölmek de inceleme derinliğini artırabilir.',
     rejectedFindingsField: 'Reddedilen Engelleyiciler',
     userSignOffField: 'Kullanıcı Onayı',
     userSignOffSummary: (iso, reason) => (reason ? `Kullanıcı tarafından onaylandı (${iso} · ${reason})` : `Kullanıcı tarafından onaylandı (${iso})`),
@@ -1492,6 +1503,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Teilweise',
     coverageUndeclared: 'Nicht angegeben',
     coverageIncompleteNote: (details) => `Unvollständige Gesamt-Repo-Abdeckung: ${details}`,
+    coverageIncompleteTip: 'Tipp: Nutze bei großen oder übersprungenen Dateien Diff- oder modulbezogene Reviews; das Aufteilen sehr großer Kerndateien nach Verantwortlichkeit verbessert ebenfalls die Prüftiefe.',
     rejectedFindingsField: 'Verworfene Blocker',
     userSignOffField: 'Benutzerfreigabe',
     userSignOffSummary: (iso, reason) => (reason ? `Vom Benutzer freigegeben am ${iso} (${reason})` : `Vom Benutzer freigegeben am ${iso}`),

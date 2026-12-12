@@ -182,7 +182,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     'fixPlanPolicyOff', 'fixPlanNoOrigin', 'fixPlanNonGit',
     'addSlotTitle', 'addSlotAria', 'removeSlotTitle', 'removeSlotAria',
     'slotLimitAgentTip', 'slotLimitTotalTip', 'toastSlotAdded', 'toastSlotRemoved',
-    'devinExtraHint', 'orcaCache', 'devinCli'
+    'devinExtraHint', 'orcaCache', 'devinCli', 'covIncompleteTip'
   ]
   const enKeys = Object.keys(i18nEval.en).sort()
   assert.ok(enKeys.length >= 250, `expected full en locale dictionary, got ${enKeys.length} keys`)
@@ -3016,7 +3016,68 @@ test('real Chromium renders Phase 1 O1/O2/O4/O5/O7/O12-R9 states, sign-off RPC, 
         await tick();
         check(all('.run-cov-tag').length === 2, 'O2: per-reviewer coverage tags rendered');
         check(Boolean(q('[data-coverage-notice="true"]')) && q('[data-coverage-notice="true"]').textContent.includes('panel/index.html'), 'O2: incomplete coverage notice lists skipped path');
-        check(document.documentElement.scrollWidth === 330, 'O2: zero overflow at 330px');
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const tipEl = q('[data-coverage-tip="true"]');
+          check(Boolean(tipEl) && tipEl.textContent.trim().length > 0, 'O2: incomplete coverage tip renders in locale ' + loc);
+          if (loc === 'en') {
+            check(
+              tipEl.textContent.trim() === 'Tip: For large or skipped files, use diff or module-scoped reviews; splitting oversized core files by responsibility can also improve review depth.',
+              'O2: en tip copy matches exact text'
+            );
+          } else if (loc === 'zh') {
+            check(
+              tipEl.textContent.trim() === '提示：对跳过或抽查的大文件，可改用变更范围或按模块定向深审；长期也可按职责拆分超大核心文件以提升审阅深度。',
+              'O2: zh tip copy matches exact text'
+            );
+          }
+          check(document.documentElement.scrollWidth === 330, 'O2: zero overflow at 330px with coverage tip in locale ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+        // O2 undeclared coverage also renders tip
+        const undeclaredCoverageRun = {
+          ...copy(coverageRun),
+          runId: 'run-p1-o2-undeclared',
+          revision: 201,
+          gate: { ...coverageRun.gate, coverageStatus: 'undeclared' },
+          launched: [
+            {
+              ...copy(coverageRun.launched[0]),
+              coverage: { status: 'undeclared' }
+            }
+          ]
+        };
+        events['cr.runChanged'](copy(undeclaredCoverageRun));
+        await tick();
+        check(Boolean(q('[data-coverage-tip="true"]')), 'O2: undeclared coverage renders tip');
+        check(document.documentElement.scrollWidth === 330, 'O2: zero overflow at 330px on undeclared coverage');
+        // O2 complete coverage hides notice & tip
+        const completeCoverageRun = {
+          ...copy(coverageRun),
+          runId: 'run-p1-o2-complete',
+          revision: 202,
+          gate: { ...coverageRun.gate, verdict: 'PASS', reason: 'clean', coverageStatus: 'complete' },
+          launched: [
+            { ...copy(coverageRun.launched[0]), coverage: { status: 'complete', complete: true, skipped: [] } },
+            { ...copy(coverageRun.launched[1]), coverage: { status: 'complete', complete: true, skipped: [] } }
+          ]
+        };
+        events['cr.runChanged'](copy(completeCoverageRun));
+        await tick();
+        check(!q('[data-coverage-notice="true"]') && !q('[data-coverage-tip="true"]'), 'O2: complete coverage hides notice and tip');
+        // O2 notApplicable (branch scope) hides notice & tip
+        const diffCoverageRun = {
+          ...copy(coverageRun),
+          runId: 'run-p1-o2-diff',
+          revision: 203,
+          reviewScope: 'branch',
+          gate: { ...coverageRun.gate, verdict: 'PASS', reason: 'clean', coverageStatus: 'notApplicable' }
+        };
+        events['cr.runChanged'](copy(diffCoverageRun));
+        await tick();
+        check(!q('[data-coverage-notice="true"]') && !q('[data-coverage-tip="true"]'), 'O2: notApplicable coverage hides notice and tip');
 
         // 3. O4 + O5: authorRejectedFindings NEEDS_SIGN_OFF -> sign-off bar across 11 locales -> click invokes cr.signOffRun -> userSignedOff
         const signOffRun = {

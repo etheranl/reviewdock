@@ -390,6 +390,7 @@ export function buildRunSummaryMarkdown(
     lines.push(`| ${str.unparsedReportField} | **${str.unparsedReportNotice(unparsedLabels)}** |`)
   }
   const showCoverage = runRequiresCoverageDeclaration(run) && run.launched.some(x => x.stage === 'reportReady')
+  let hasIncompleteCoverage = false
   if (showCoverage) {
     const covParts: string[] = []
     for (const item of run.launched) {
@@ -399,12 +400,14 @@ export function buildRunSummaryMarkdown(
       if (cov?.status === 'complete') {
         covParts.push(`\`${label}\`: ${str.coverageComplete}`)
       } else if (cov?.status === 'partial') {
+        hasIncompleteCoverage = true
         const skippedStr = (cov.skipped || [])
           .slice(0, 6)
           .map(s => (s.reason ? `\`${s.path}\` (${truncateInline(s.reason, 60)})` : `\`${s.path}\``))
           .join(', ')
         covParts.push(skippedStr ? `\`${label}\`: ${str.coveragePartial} (${skippedStr})` : `\`${label}\`: ${str.coveragePartial}`)
       } else {
+        hasIncompleteCoverage = true
         covParts.push(`\`${label}\`: ${str.coverageUndeclared}`)
       }
     }
@@ -445,6 +448,9 @@ export function buildRunSummaryMarkdown(
       filesNote
     )
     lines.push(`| ${str.convergenceHaltField} | **${haltText}** |`)
+  }
+  if (hasIncompleteCoverage) {
+    lines.push('', `> ${str.coverageIncompleteTip}`)
   }
 
   lines.push(
