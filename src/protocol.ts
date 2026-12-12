@@ -74,10 +74,11 @@ export type CrPresetEntry = {
   agents: CrAgentSelections
 }
 
+export type ReviewMode = 'code' | 'architecture'
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
 
 export type FixExecutorKind = 'none' | 'origin' | 'reviewer'
-export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'ok'
+export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'architecture-mode' | 'ok'
 export type FixerRole = 'origin' | 'reviewer'
 
 export type CrFixPlan = {
@@ -92,8 +93,9 @@ export type CrFixPlan = {
 
 export type CrScopePreview = {
   scopeToken?: string
+  reviewMode?: ReviewMode
   requestedMode: ReviewScopeMode
-  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'non-git' | 'empty'
+  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'non-git' | 'architecture-baseline' | 'empty'
   isGit: boolean
   branch?: string
   baseline?: string
@@ -137,6 +139,7 @@ export type CrWorkspaceProfile = {
   activePreset: PresetName | 'custom'
   agents: CrAgentSelections
   extraSlots?: Record<string, CrExtraSlot>
+  reviewMode?: ReviewMode
   reviewPolicy: CrReviewPolicy
   focus?: string
   inheritGlobal?: boolean
@@ -162,6 +165,7 @@ export type CrConfig = {
   primaryAgents: ReviewerSlotId[]
   activePreset: string
   devinLaunchHook: boolean
+  reviewMode: ReviewMode
   reviewPolicy: CrReviewPolicy
   agents: CrAgentSelections
   /** Optional extra reviewer slots for running multiple models of the same tool in parallel */
@@ -457,6 +461,7 @@ export type CrReviewLaunchResult = {
   branch: string
   reportDir: string
   focus: string
+  reviewMode?: ReviewMode
   reviewScope?: ReviewScopeMode
   resolvedScopeSummary?: string
   scopeToken?: string
@@ -629,9 +634,9 @@ declare module 'orca' {
       }
       output: CrStateSnapshot
     }
-    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
-    'cr.getScopePreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrScopePreview }
-    'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode } | undefined; output: CrFixPlan }
+    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; mode?: ReviewMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
+    'cr.getScopePreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrScopePreview }
+    'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrFixPlan }
     'cr.stopReview': { input: { clientRequestId?: string } | undefined; output: CrStopReviewResult }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
@@ -684,6 +689,16 @@ declare module 'orca' {
         allowDirectFixAndReReview?: boolean
         autoCloseCompletedSessions?: boolean
         reviewScope?: ReviewScopeMode
+        reviewMode?: ReviewMode
+      }
+      output: CrStateSnapshot
+    }
+    'cr.setReviewMode': {
+      input: {
+        expectedRevision?: number
+        expectedWorkspaceKey?: string
+        reviewMode?: ReviewMode
+        mode?: ReviewMode
       }
       output: CrStateSnapshot
     }

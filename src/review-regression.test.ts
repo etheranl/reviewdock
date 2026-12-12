@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { createDefaultConfig, DEFAULT_AGENT_ORDER, formatStatusSummary, readConfigFile, writeConfig } from './config'
 import { detectActiveChatSessionIdForWorkspace, detectActiveWorkspaceTabForWorkspace, detectOrcaUiLocale, discoverCatalog, normalizeUiLocale, SUPPORTED_UI_LOCALES } from './catalog'
-import { buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, clearWorkspaceRun, evaluateConvergenceHalt, evaluateGate, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, mutateRunMeta, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, previewWorkspaceScope, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveGitScope, resolveGitScopeAsync, resolveNextRound, revertFixerPatch, roundGate, runMultiAgentReview, RunRevisionConflictError, saveRun, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace } from './review-runner'
+import { buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, buildRunSummaryMarkdown, clearWorkspaceRun, evaluateConvergenceHalt, evaluateGate, finalizeRunLifecycle, getRunStatus, hasActiveReviewForAgent, isRunActive, latestWorkspaceRun, mutateRunMeta, needsMoreCycles, needsPostReviewFinalization, parseFixSummaryMarkdown, parseLaunchReceipt, parseReviewReportSummary, previewWorkspaceScope, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveEffectiveFixPlan, resolveFixPlan, resolveGitScope, resolveGitScopeAsync, resolveNextRound, revertFixerPatch, roundGate, runMultiAgentReview, RunRevisionConflictError, saveRun, selectWorkspace, stopActiveReview, validateProjectReviewPath, verifyWorkspace, writeRunSummaryArtifacts } from './review-runner'
 import { getActiveProcessLockCount, isProcessAlive, tryAcquireExclusiveLock } from './lock'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
 import type { CrReviewLaunchResult } from './protocol'
@@ -5624,4 +5624,280 @@ test('Orca 1.4.301+ sharded profile_state_document_parts active-window resolutio
     if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
     else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
   }
+}))
+
+test('Architecture review mode: read-only fixPlan, clean & dirty scope handling, architecture rubric & proposal-brief.md, line:0 findings, and summary/HISTORY labeling', async () => isolated(async (dir) => {
+  const catalog = discoverCatalog(true)
+
+  // 1. resolveFixPlan returns read-only 'architecture-mode' without mutating stored policy values
+  const storedPolicy = {
+    maxRounds: 5,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    autoFixAndReReview: true,
+    fixWithReviewer: true,
+    allowDirectFixAndReReview: true,
+    autoCloseCompletedSessions: true,
+    reviewScope: 'auto' as const
+  }
+  const archPlan = resolveFixPlan({
+    policy: storedPolicy,
+    isGitWorkspace: true,
+    dispatchMode: 'orchestrated',
+    coordinatorStrategy: 'focused-chat',
+    coordinatorAgent: 'claude',
+    reviewers: ['codex', 'antigravity'],
+    reviewMode: 'architecture'
+  })
+  assert.deepEqual(archPlan, {
+    executor: 'none',
+    reason: 'architecture-mode',
+    autoFixRequested: true,
+    fixWithReviewerRequested: true,
+    hasIndependentReReview: false
+  })
+  assert.equal(storedPolicy.autoFixAndReReview, true)
+  assert.equal(storedPolicy.fixWithReviewer, true)
+  assert.equal(storedPolicy.maxRounds, 5)
+
+  // 2. Scope resolution across clean Git repo (unborn & committed), dirty Git repo with RFC doc, and non-Git folder
+  const runGit = (cwd: string, ...args: string[]) => execFileSync(
+    'git',
+    ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }, stdio: ['ignore', 'pipe', 'pipe'] }
+  ).trim()
+
+  const nonGitDir = path.join(dir, 'plain-arch-dir')
+  fs.mkdirSync(nonGitDir, { recursive: true })
+  fs.writeFileSync(path.join(nonGitDir, 'design.md'), '# Design\n')
+  const nonGitArchAuto = await resolveGitScopeAsync(nonGitDir, 'auto', 'ws-plain', 'architecture')
+  assert.equal(nonGitArchAuto.preview.effectiveMode, 'non-git')
+  assert.equal(nonGitArchAuto.preview.reviewMode, 'architecture')
+  assert.ok(nonGitArchAuto.promptText.includes('proposal-brief.md'))
+  const nonGitArchFull = await resolveGitScopeAsync(nonGitDir, 'full-repo', 'ws-plain', 'architecture')
+  assert.equal(nonGitArchFull.preview.effectiveMode, 'full-repo')
+  assert.equal(nonGitArchFull.preview.reviewMode, 'architecture')
+
+  const repo = path.join(dir, 'arch-git-repo')
+  fs.mkdirSync(repo, { recursive: true })
+  runGit(repo, 'init', '-b', 'main')
+
+  // Unborn repo (0 commits, clean) must NOT fail or return 'empty' in architecture mode
+  for (const sc of ['auto', 'uncommitted', 'branch', 'last-commit'] as const) {
+    const unbornArch = await resolveGitScopeAsync(repo, sc, 'ws-arch', 'architecture')
+    assert.equal(unbornArch.preview.effectiveMode, 'architecture-baseline', `unborn repo ${sc} in architecture mode should fall back to architecture-baseline`)
+    assert.equal(unbornArch.preview.reviewMode, 'architecture')
+    assert.ok(unbornArch.preview.scopeToken)
+  }
+
+  // Clean committed main repo must NOT block or fall back to empty
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(repo, 'src', 'core.ts'), 'export const core = 1\n')
+  runGit(repo, 'add', '.')
+  runGit(repo, 'commit', '-m', 'initial architecture')
+
+  const cleanAutoArch = await resolveGitScopeAsync(repo, 'auto', 'ws-arch', 'architecture')
+  const cleanAutoCode = await resolveGitScopeAsync(repo, 'auto', 'ws-arch', 'code')
+  assert.equal(cleanAutoArch.preview.effectiveMode, 'architecture-baseline')
+  assert.equal(cleanAutoArch.preview.reviewMode, 'architecture')
+  assert.notEqual(cleanAutoArch.preview.scopeToken, cleanAutoCode.preview.scopeToken, 'scopeToken must distinguish code vs architecture mode')
+  assert.equal((await resolveGitScopeAsync(repo, 'uncommitted', 'ws-arch', 'architecture')).preview.effectiveMode, 'architecture-baseline')
+  assert.equal((await resolveGitScopeAsync(repo, 'branch', 'ws-arch', 'architecture')).preview.effectiveMode, 'architecture-baseline')
+  assert.equal((await resolveGitScopeAsync(repo, 'full-repo', 'ws-arch', 'architecture')).preview.effectiveMode, 'full-repo')
+
+  // Worker cr.getScopePreview aligns with architecture mode on clean repo
+  const host = mockHost()
+  host.respond('workspace.readContext', () => ({ workspaceId: 'ws-arch', displayName: 'arch-git-repo', branch: 'main', terminals: [] }))
+  host.respond('workspace.list', () => ({
+    workspaces: [{ id: 'ws-arch', name: 'arch-git-repo', path: repo, kind: 'worktree', hostId: 'local', project: 'arch-git-repo', branch: 'main' }],
+    truncated: false
+  }))
+  const worker = await mountWorker(main, { host })
+  const archPreviewClean = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'architecture' })
+  assert.equal(archPreviewClean.reviewMode, 'architecture')
+  assert.equal(archPreviewClean.effectiveMode, 'architecture-baseline')
+  assert.equal(archPreviewClean.fixPlanPreview?.executor, 'none')
+  assert.equal(archPreviewClean.fixPlanPreview?.reason, 'architecture-mode')
+
+  // Dirty repo with RFC doc: includes uncommitted RFC as primary proposal artifact
+  fs.mkdirSync(path.join(repo, 'docs'), { recursive: true })
+  fs.writeFileSync(path.join(repo, 'docs', 'rfc-sync.md'), '# RFC: Distributed Sync\n\nProposed lock-free replication.\n')
+  const dirtyAutoArch = await resolveGitScopeAsync(repo, 'auto', 'ws-arch', 'architecture')
+  assert.equal(dirtyAutoArch.preview.effectiveMode, 'uncommitted')
+  assert.equal(dirtyAutoArch.preview.uncommittedCount, 1)
+  assert.ok(dirtyAutoArch.promptText.includes('docs/rfc-sync.md'))
+  assert.ok(dirtyAutoArch.promptText.includes('proposal-brief.md'))
+  const archPreviewDirty = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'architecture' })
+  assert.equal(archPreviewDirty.effectiveMode, 'uncommitted')
+  assert.equal(archPreviewDirty.uncommittedCount, 1)
+  assert.equal(archPreviewDirty.fixPlanPreview?.reason, 'architecture-mode')
+  main.deactivate()
+
+  // Clean up dirty file to verify launching an architecture run on a CLEAN repo works end-to-end
+  fs.rmSync(path.join(repo, 'docs', 'rfc-sync.md'))
+  const cfg = createDefaultConfig()
+  cfg.reviewMode = 'architecture'
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy = { ...storedPolicy }
+  const wsInfo = {
+    workspaceId: 'ws-arch',
+    path: repo,
+    displayName: 'arch-git-repo',
+    project: 'arch-git-repo',
+    branch: 'main',
+    kind: 'worktree' as const,
+    hostId: 'local'
+  }
+  const executedCommands: string[][] = []
+  const launchedRun = runMultiAgentReview({
+    config: cfg,
+    workspace: wsInfo,
+    catalog,
+    clientRequestId: 'req-arch-clean-1',
+    uiLocale: 'en',
+    focus: 'Evaluate migrating state store to CRDT replication',
+    dispatchMode: 'orchestrated',
+    execute: async (_bin, args) => {
+      executedCommands.push(args)
+      if (args[0] === 'terminal' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: { agents: [{ kind: 'chat', agent: 'claude', orcaSessionId: 'sess-arch-1', title: 'Architecture brainstorm' }] }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'worktree' && args[1] === 'ps') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              worktrees: [{
+                worktreeId: 'ws-arch',
+                hostId: 'local',
+                path: repo,
+                agents: [{ orcaSessionId: 'sess-arch-1', activity: { listed: true, title: 'Architecture brainstorm' } }]
+              }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        return {
+          stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { orcaSessionId: 'orca_session_id:sess-arch-1', requestId: 'req-send-1', delivery: 'delivered' } } }),
+          stderr: ''
+        }
+      }
+      return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '' }
+    }
+  })
+
+  // Wait for async dispatch to settle
+  for (let i = 0; i < 40; i++) {
+    await tick()
+    const cur = getRunStatus('req-arch-clean-1')
+    if (cur?.dispatchSettled) break
+  }
+  const settledArch = getRunStatus('req-arch-clean-1')!
+  assert.equal(settledArch.reviewMode, 'architecture')
+  assert.equal(settledArch.round, 1)
+  assert.equal(settledArch.maxRounds, 1, 'architecture run must force single-round maxRounds = 1')
+  assert.equal(settledArch.autoFixAndReReview, false)
+  assert.equal(settledArch.fixWithReviewer, false)
+  assert.equal(settledArch.allowDirectFixAndReReview, false)
+  assert.equal(settledArch.fixPlan?.executor, 'none')
+  assert.equal(settledArch.fixPlan?.reason, 'architecture-mode')
+  assert.equal(resolveEffectiveFixPlan(settledArch).reason, 'architecture-mode')
+  assert.equal(needsMoreCycles(settledArch), false)
+  assert.equal(resolveNextRound(settledArch, wsInfo, Date.now(), false, { reviewMode: 'architecture', maxRounds: 5 }), 1)
+  assert.equal(fs.existsSync(path.join(settledArch.reportDir, '.fix-tree-start.txt')), false, 'architecture run must never capture git fix baseline tree')
+
+  // 3. Verify generated reviewer spec & coordinator spec content
+  const reviewerSpec = buildReviewSpecMarkdown(
+    'codex',
+    settledArch,
+    cleanAutoArch.promptText,
+    path.join(settledArch.reportDir, 'codex-review.md'),
+    'en'
+  )
+  assert.ok(reviewerSpec.includes('## Architecture & Technical Design Severity Rubric'))
+  assert.equal(reviewerSpec.includes('Objective Severity Rubric (Anti-Ping-Pong Policy)'), false, 'code-only rubric must be replaced')
+  assert.ok(reviewerSpec.includes('proposal-brief.md'), 'sub-reviewer spec must instruct reading proposal-brief.md')
+  assert.ok(reviewerSpec.includes('Blocking Design Flaws & Risks'))
+  assert.ok(reviewerSpec.includes('Hidden Assumptions & Failure Modes'))
+  assert.ok(reviewerSpec.includes('Trade-offs & Alternative Approaches'))
+  assert.ok(reviewerSpec.includes('Open Questions for Decision'))
+  assert.ok(reviewerSpec.includes('STRICTLY READ-ONLY'))
+  assert.ok(reviewerSpec.includes('"line": 0'))
+
+  const coordSpec = buildCoordinatorSpecMarkdown(
+    settledArch,
+    cfg,
+    catalog,
+    'en',
+    { reusedExisting: true, agent: 'claude', fixPlan: archPlan }
+  )
+  assert.ok(coordSpec.includes('Step 0 — Distill Conversation Proposal Into `proposal-brief.md`'))
+  assert.ok(coordSpec.includes('proposal-brief.md'))
+  assert.ok(coordSpec.includes('Multi-Reviewer Consensus Risks'))
+  assert.ok(coordSpec.includes('Divergent Trade-offs & Route Disagreements'))
+  assert.ok(coordSpec.includes('Open Decisions Needed From You'))
+  assert.equal(coordSpec.includes('Step 3 —'), false, 'architecture coordinator must never include auto-fix Step 3')
+  assert.ok(coordSpec.includes('Hard Read-Only Mode'))
+
+  // 4. line: 0 findings parsing, deduplication, and summary / HISTORY.md Architecture labeling
+  const r1Md = [
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->',
+    '## Blocking Design Flaws & Risks',
+    '```reviewdock-findings',
+    JSON.stringify([
+      { severity: 'high', file: 'docs/rfc-sync.md', line: 0, title: 'Split-brain consistency under network partition', detail: 'Dual-writer replication lacks quorum fencing' },
+      { severity: 'medium', file: 'src/runner/', line: 0, title: 'Missing idempotency contract for retry queue', detail: 'Duplicate delivery replays side effects' }
+    ]),
+    '```'
+  ].join('\n')
+  const r2Md = [
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":1,"info":0} -->',
+    '## Blocking Design Flaws & Risks',
+    '```reviewdock-findings',
+    JSON.stringify([
+      { severity: 'high', file: 'docs/rfc-sync.md', line: 0, title: 'Split-brain consistency under network partition', detail: 'No epoch token to fence stale leader' },
+      { severity: 'low', title: 'Clarify rollout metrics dashboard', detail: 'Add latency SLO target' }
+    ]),
+    '```'
+  ].join('\n')
+
+  const f1 = extractStructuredFindings(r1Md, 'codex', repo)
+  const f2 = extractStructuredFindings(r2Md, 'antigravity', repo)
+  assert.equal(f1[0].file, 'docs/rfc-sync.md')
+  assert.equal(f1[0].line, undefined, 'line: 0 should normalize cleanly without a fake line number')
+  assert.equal(f1[1].file, 'src/runner', 'trailing slash normalized on module path')
+  const deduped = deduplicateFindings([...f1, ...f2])
+  assert.equal(deduped.length, 3)
+  assert.equal(deduped[0].sources.length, 2, 'identical line:0 findings across 2 reviewers must deduplicate into 2x consensus')
+
+  fs.writeFileSync(path.join(settledArch.reportDir, 'codex-review.md'), r1Md)
+  fs.writeFileSync(path.join(settledArch.reportDir, 'antigravity-review.md'), r2Md)
+  const reconciled = reconcileRunStatus('req-arch-clean-1')!
+  assert.equal(reconciled.reportsComplete, true)
+  assert.equal(needsMoreCycles(reconciled), false, 'blocked architecture run must NEVER trigger Round 2')
+
+  const sumEn = buildRunSummaryMarkdown(reconciled, 'en')
+  assert.ok(sumEn.includes('# Architecture Review Summary ·'))
+  assert.ok(sumEn.includes('Architecture & design review (read-only)'))
+  assert.equal(sumEn.includes('docs/rfc-sync.md:0'), false, 'summary must never render :0')
+  assert.ok(sumEn.includes('`docs/rfc-sync.md`'))
+
+  const sumZh = buildRunSummaryMarkdown(reconciled, 'zh')
+  assert.ok(sumZh.includes('# 架构方案评审纪要 ·'))
+  assert.ok(sumZh.includes('架构方案评审（严格只读）'))
+
+  const written = writeRunSummaryArtifacts(reconciled, 'en')
+  const histContent = fs.readFileSync(written.historyDocPath, 'utf8')
+  assert.ok(histContent.includes('[Architecture]'), 'HISTORY.md must label Architecture runs clearly')
+  assert.equal(histContent.includes(':0`'), false, 'HISTORY.md must never render :0')
 }))

@@ -2,8 +2,8 @@ import { execFile, execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
-import { DEFAULT_REVIEW_SCOPE, isReviewScopeMode } from '../config'
-import type { CrScopePreview, ReviewScopeMode } from '../protocol'
+import { DEFAULT_REVIEW_MODE, DEFAULT_REVIEW_SCOPE, isReviewScopeMode, normalizeReviewMode } from '../config'
+import type { CrScopePreview, ReviewMode, ReviewScopeMode } from '../protocol'
 import { digest, GIT_SCOPE_MAX_BUFFER, resolveGitScopeTimeoutMs } from './paths'
 import type { ResolvedGitScope } from './types'
 
@@ -79,18 +79,28 @@ export function buildFullRepoDirectives(dir: string, hasFocus = false): string {
 
 function makeFullRepoScopeResult(
   dir: string,
-  gitFacts?: { head: string; branch: string; rawStatus: string }
+  gitFacts?: { head: string; branch: string; rawStatus: string },
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
 ): ResolvedGitScope {
+  const isArch = reviewMode === 'architecture'
   if (!gitFacts) {
+    const promptLines = isArch
+      ? [
+          'Scope mode: architecture · full-repo (entire project architecture, design docs & proposal — non-git)',
+          `Audit the technical proposal (in proposal-brief.md if present and/or Additional Focus Notes) grounded against the repository architecture, module boundaries, design docs/RFCs, and source inside ${dir}.`,
+          `Automatically skip ${FULL_REPO_SKIP_PATTERNS}.`
+        ]
+      : [buildFullRepoDirectives(dir)]
     return {
       preview: {
+        reviewMode,
         requestedMode: 'full-repo',
         effectiveMode: 'full-repo',
         isGit: false,
         uncommittedCount: 0,
-        summary: 'full-repo (non-git)'
+        summary: isArch ? 'architecture · full-repo (non-git)' : 'full-repo (non-git)'
       },
-      promptText: buildFullRepoDirectives(dir)
+      promptText: promptLines.join('\n')
     }
   }
   const { head, branch, rawStatus } = gitFacts
@@ -105,33 +115,67 @@ function makeFullRepoScopeResult(
   if (uncommittedCount > 0) summaryParts.push(`+${uncommittedCount} uncommitted`)
 
   const fencedBranch = formatFencedRepoMetadata([['Branch', branch]])
-  const lines = [
-    buildFullRepoDirectives(dir),
-    `Current HEAD: ${head || 'no commits yet'}`
-  ]
+  const lines = isArch
+    ? [
+        'Scope mode: architecture · full-repo (entire repository architecture, design docs & proposal)',
+        `Audit the technical proposal (in proposal-brief.md if present and/or Additional Focus Notes) grounded against the entire repository architecture, module boundaries, data flows, RFCs/design docs, and source inside ${dir}.`,
+        `Automatically skip ${FULL_REPO_SKIP_PATTERNS}.`,
+        `Current HEAD: ${head || 'no commits yet'}`
+      ]
+    : [
+        buildFullRepoDirectives(dir),
+        `Current HEAD: ${head || 'no commits yet'}`
+      ]
   if (fencedBranch) lines.push(fencedBranch)
   if (uncommittedCount > 0) {
-    lines.push(`Working tree currently has ${uncommittedCount} uncommitted path(s); review them together with the rest of the repository source.`)
+    lines.push(
+      isArch
+        ? `Working tree currently has ${uncommittedCount} uncommitted path(s); treat any changed design docs, RFCs, or prototypes as primary proposal artifacts grounded in the repository architecture.`
+        : `Working tree currently has ${uncommittedCount} uncommitted path(s); review them together with the rest of the repository source.`
+    )
   }
   return {
     preview: {
+      reviewMode,
       requestedMode: 'full-repo',
       effectiveMode: 'full-repo',
       isGit: true,
       ...(branch ? { branch } : {}),
       ...(headShort ? { headShort } : {}),
       uncommittedCount,
-      summary: summaryParts.join(' · ')
+      summary: (isArch ? 'architecture · ' : '') + summaryParts.join(' · ')
     },
     statusDigest: digest(rawStatus),
     promptText: lines.join('\n')
   }
 }
 
-function makeNonGitScopeResult(dir: string, requestedMode: ReviewScopeMode): ResolvedGitScope {
-  if (requestedMode === 'full-repo') return makeFullRepoScopeResult(dir)
+function makeNonGitScopeResult(
+  dir: string,
+  requestedMode: ReviewScopeMode,
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+): ResolvedGitScope {
+  if (requestedMode === 'full-repo') return makeFullRepoScopeResult(dir, undefined, reviewMode)
+  if (reviewMode === 'architecture') {
+    return {
+      preview: {
+        reviewMode: 'architecture',
+        requestedMode,
+        effectiveMode: 'non-git',
+        isGit: false,
+        uncommittedCount: 0,
+        summary: 'architecture · non-git (project architecture & proposal)'
+      },
+      promptText: [
+        `Scope mode: architecture · non-git (project architecture & proposal)`,
+        `Audit the technical proposal (in proposal-brief.md if present and/or Additional Focus Notes) grounded against the project structure, design docs/RFCs, and source files inside ${dir}.`,
+        `Automatically skip ${FULL_REPO_SKIP_PATTERNS}.`
+      ].join('\n')
+    }
+  }
   return {
     preview: {
+      reviewMode: 'code',
       requestedMode,
       effectiveMode: 'non-git',
       isGit: false,
@@ -165,6 +209,8 @@ function isGitStatusLimitOrTimeoutError(err: unknown): boolean {
 }
 
 type GitScopeFacts = {
+  dir: string
+  reviewMode: ReviewMode
   requestedMode: ReviewScopeMode
   head: string
   branch: string
@@ -180,6 +226,8 @@ type GitScopeFacts = {
 
 function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
   const {
+    dir,
+    reviewMode,
     requestedMode,
     head,
     branch,
@@ -192,6 +240,7 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
     parent,
     missingParentHistory
   } = facts
+  const isArch = reviewMode === 'architecture'
   const headShort = head ? head.slice(0, 7) : ''
   const baseShort = base ? base.slice(0, 7) : ''
   // I6: Strip control chars & fence untrusted repo strings (branch, commit subject, git status paths).
@@ -209,26 +258,75 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
     : ''
   const fencedBranchBlock = formatFencedRepoMetadata([['Branch', branch]])
 
+  const makeArchitectureBaselineResult = (reasonNote: string): ResolvedGitScope => {
+    const refTag =
+      branch && headShort
+        ? `${branch}@${headShort}`
+        : headShort
+          ? headShort
+          : branch
+            ? `${branch}, no commits yet`
+            : 'no commits yet'
+    const lines = [
+      `Scope mode: architecture-baseline (${requestedMode} requested; ${reasonNote})`,
+      `Current HEAD: ${head || 'no commits yet'}`
+    ]
+    if (fencedBranchBlock) lines.push(fencedBranchBlock)
+    lines.push(
+      `The working tree and target diff are clean — do NOT report "nothing to review". Audit the technical proposal / architecture plan in \`proposal-brief.md\` (if present in the report directory) and/or Additional Focus Notes grounded against the current repository architecture, module boundaries, data flows, and existing RFC/design docs inside ${dir}. If no separate proposal is supplied, audit the repository's current architecture and key trade-offs directly.`,
+      `Automatically skip ${FULL_REPO_SKIP_PATTERNS}.`
+    )
+    return {
+      preview: {
+        reviewMode: 'architecture',
+        requestedMode,
+        effectiveMode: 'architecture-baseline',
+        isGit: true,
+        ...(branch ? { branch } : {}),
+        ...(baseline ? { baseline } : {}),
+        ...(headShort ? { headShort } : {}),
+        uncommittedCount: 0,
+        commitCount: 0,
+        summary: `architecture-baseline (${refTag})`
+      },
+      statusDigest: digest(rawStatus),
+      promptText: lines.join('\n')
+    }
+  }
+
   const makeBranchResult = (autoTag: boolean): ResolvedGitScope => {
-    if (baseline && !base) throw Error(`Cannot compare HEAD with ${baseline}: no common ancestor is available locally.`)
+    if (baseline && !base) {
+      if (isArch) {
+        if (uncommittedCount > 0) return makeUncommittedResult(autoTag, `no common ancestor with ${baseline}`)
+        return makeArchitectureBaselineResult(`no common ancestor with ${baseline} and working tree is clean`)
+      }
+      throw Error(`Cannot compare HEAD with ${baseline}: no common ancestor is available locally.`)
+    }
     const modePrefix = autoTag ? 'auto → branch' : 'branch'
     const commitCount = !baseline && head ? reachableCommits : aheadCommits
     const hasCommitsAhead = Boolean(base && head && base !== head)
+    if (isArch && !hasCommitsAhead && uncommittedCount === 0 && (baseline || commitCount <= 0)) {
+      return makeArchitectureBaselineResult(baseline ? `0 commits ahead of ${baseline} and clean working tree` : 'clean working tree with no commits')
+    }
     const range = hasCommitsAhead ? `${baseShort}..${headShort}` : undefined
     const lines = [
-      `Scope mode: ${modePrefix} (branch commits vs mainline baseline + working tree)`,
+      `Scope mode: ${isArch ? 'architecture · ' : ''}${modePrefix} (branch commits vs mainline baseline + working tree)`,
       `Current HEAD: ${head || 'no commits yet'}`
     ]
     if (fencedBranchBlock) lines.push(fencedBranchBlock)
     if (hasCommitsAhead) {
       lines.push(
-        `Baseline: ${baseline} (merge-base ${base}). Review all ${aheadCommits || 1} commit(s) and the net diff in ${base}..${head}.`,
+        isArch
+          ? `Baseline: ${baseline} (merge-base ${base}). Treat all ${aheadCommits || 1} branch commit(s) and net diff in ${base}..${head} (plus any uncommitted files) as primary proposal/RFC/design artifacts, grounded against the surrounding repository architecture in ${dir} as well as \`proposal-brief.md\` and Additional Focus Notes.`
+          : `Baseline: ${baseline} (merge-base ${base}). Review all ${aheadCommits || 1} commit(s) and the net diff in ${base}..${head}.`,
         'Include staged, unstaged, and untracked project files.'
       )
     } else if (baseline) {
       if (uncommittedCount > 0) {
         lines.push(
-          `Baseline: ${baseline} (merge-base ${base} == HEAD). There are 0 committed changes ahead of ${baseline}; review all working-tree changes below.`,
+          isArch
+            ? `Baseline: ${baseline} (merge-base ${base} == HEAD). There are 0 committed changes ahead of ${baseline}; treat the working-tree changes below as primary proposal/design artifacts grounded against the repository architecture in ${dir}, alongside \`proposal-brief.md\` and Additional Focus Notes.`
+            : `Baseline: ${baseline} (merge-base ${base} == HEAD). There are 0 committed changes ahead of ${baseline}; review all working-tree changes below.`,
           'Include staged, unstaged, and untracked project files.'
         )
       } else {
@@ -239,7 +337,9 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
       }
     } else {
       lines.push(
-        'No mainline baseline detected; review all reachable commits on the current branch.',
+        isArch
+          ? `No mainline baseline detected; review the ${commitCount} reachable commit(s) and working-tree files as primary design/architecture artifacts grounded against the repository architecture in ${dir}, plus \`proposal-brief.md\` and Additional Focus Notes.`
+          : 'No mainline baseline detected; review all reachable commits on the current branch.',
         'Include staged, unstaged, and untracked project files.'
       )
     }
@@ -255,6 +355,7 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
     if (uncommittedCount > 0) summaryParts.push(`+${uncommittedCount} uncommitted`)
     return {
       preview: {
+        reviewMode,
         requestedMode,
         effectiveMode: 'branch',
         isGit: true,
@@ -264,7 +365,7 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
         ...(range ? { range } : {}),
         uncommittedCount,
         commitCount,
-        summary: summaryParts.join(' · ')
+        summary: (isArch ? 'architecture · ' : '') + summaryParts.join(' · ')
       },
       statusDigest: digest(rawStatus),
       promptText: lines.join('\n')
@@ -272,21 +373,28 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
   }
 
   const makeUncommittedResult = (autoTag: boolean, fallbackReason?: string): ResolvedGitScope => {
+    if (isArch && uncommittedCount === 0) {
+      return makeArchitectureBaselineResult(fallbackReason ? `${fallbackReason}; clean working tree` : 'clean working tree')
+    }
     const modePrefix = autoTag ? 'auto → uncommitted' : 'uncommitted'
     const lines = [
-      `Scope mode: ${modePrefix} (working tree changes only${fallbackReason ? `; ${fallbackReason}` : ''})`,
+      `Scope mode: ${isArch ? 'architecture · ' : ''}${modePrefix} (working tree changes${isArch ? ' + repository architecture context' : ' only'}${fallbackReason ? `; ${fallbackReason}` : ''})`,
       `Current HEAD: ${head || 'no commits yet'}`
     ]
     if (fencedBranchBlock) lines.push(fencedBranchBlock)
     lines.push(
       uncommittedCount > 0
-        ? `Review ONLY uncommitted working-tree changes (${uncommittedCount} path(s)): staged (\`git diff --cached\`), unstaged (\`git diff\`), and untracked project files. Do NOT expand scope to already-committed history.`
+        ? isArch
+          ? `Focus on the ${uncommittedCount} uncommitted working-tree path(s) (staged \`git diff --cached\`, unstaged \`git diff\`, and untracked design docs/RFCs/files) as primary proposal/design artifacts, grounded against the surrounding repository architecture in ${dir} alongside \`proposal-brief.md\` and Additional Focus Notes.`
+          : `Review ONLY uncommitted working-tree changes (${uncommittedCount} path(s)): staged (\`git diff --cached\`), unstaged (\`git diff\`), and untracked project files. Do NOT expand scope to already-committed history.`
         : 'Working tree is currently clean (0 staged, unstaged, or untracked changes). Report cleanly that there are no uncommitted changes unless Additional Focus Notes specify a target.'
     )
     if (statusBlock) lines.push(statusBlock)
     const baseSummary = uncommittedCount > 0 ? `uncommitted (${uncommittedCount} paths)` : 'uncommitted (clean)'
+    const archBaseSummary = isArch ? `architecture · ${baseSummary}` : baseSummary
     return {
       preview: {
+        reviewMode,
         requestedMode,
         effectiveMode: 'uncommitted',
         isGit: true,
@@ -294,7 +402,7 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
         ...(baseline ? { baseline } : {}),
         ...(headShort ? { headShort } : {}),
         uncommittedCount,
-        summary: fallbackReason ? `${baseSummary} · ${fallbackReason}` : baseSummary
+        summary: fallbackReason ? `${archBaseSummary} · ${fallbackReason}` : archBaseSummary
       },
       statusDigest: digest(rawStatus),
       promptText: lines.join('\n')
@@ -304,8 +412,12 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
   const makeLastCommitResult = (autoTag: boolean, fallbackReason?: string): ResolvedGitScope => {
     const modePrefix = autoTag ? 'auto → last-commit' : 'last-commit'
     if (!head) {
+      if (isArch) {
+        return makeArchitectureBaselineResult('no commits yet')
+      }
       return {
         preview: {
+          reviewMode: 'code',
           requestedMode,
           effectiveMode: 'empty',
           isGit: true,
@@ -329,19 +441,22 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
           ? '; HEAD equals mainline and working tree is clean'
           : ''
       const lines = [
-        `Scope mode: ${modePrefix} (latest commit only${reasonSuffix})`,
+        `Scope mode: ${isArch ? 'architecture · ' : ''}${modePrefix} (latest commit${isArch ? ' + repository architecture context' : ' only'}${reasonSuffix})`,
         `Current HEAD: ${head}`
       ]
       if (fencedCommitMeta) lines.push(fencedCommitMeta)
       lines.push(
-        `Target range: ${parent}..${head} (HEAD~1..HEAD). Review the full net diff of commit ${headShort} (\`git diff ${parent}..${head}\`). All reviewers MUST audit this exact commit range so verdicts stay consistent.`
+        isArch
+          ? `Target range: ${parent}..${head} (HEAD~1..HEAD). Review the architectural and design impact of commit ${headShort} (\`git diff ${parent}..${head}\`) grounded against the surrounding repository architecture in ${dir}, alongside \`proposal-brief.md\` and Additional Focus Notes.`
+          : `Target range: ${parent}..${head} (HEAD~1..HEAD). Review the full net diff of commit ${headShort} (\`git diff ${parent}..${head}\`). All reviewers MUST audit this exact commit range so verdicts stay consistent.`
       )
       if (!autoTag && uncommittedCount > 0) {
         lines.push(`Note: ${uncommittedCount} uncommitted working-tree path(s) also exist; mention them only if directly impacted or requested in Additional Focus Notes.`)
       }
-      const baseSummary = `last-commit ${range}`
+      const baseSummary = `${isArch ? 'architecture · ' : ''}last-commit ${range}`
       return {
         preview: {
+          reviewMode,
           requestedMode,
           effectiveMode: 'last-commit',
           isGit: true,
@@ -357,6 +472,9 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
       }
     }
     if (missingParentHistory) {
+      if (isArch) {
+        return makeArchitectureBaselineResult('parent commit history unavailable locally')
+      }
       if (fallbackReason) {
         // Shallow orphan with neither common ancestor nor local parent commit: fall back cleanly in auto mode.
         return makeUncommittedResult(true, `${fallbackReason}; parent commit unavailable`)
@@ -364,16 +482,19 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
       throw Error('The parent of the latest commit is unavailable locally. Load its history before reviewing this commit.')
     }
     const initLines = [
-      `Scope mode: ${modePrefix} (initial commit${fallbackReason ? `; ${fallbackReason}` : ''})`,
+      `Scope mode: ${isArch ? 'architecture · ' : ''}${modePrefix} (initial commit${fallbackReason ? `; ${fallbackReason}` : ''})`,
       `Current HEAD: ${head}`
     ]
     if (fencedCommitMeta) initLines.push(fencedCommitMeta)
     initLines.push(
-      `Review all files introduced in the initial commit (\`git show --root ${head}\`). All reviewers MUST audit this exact commit so verdicts stay consistent.`
+      isArch
+        ? `Review the architectural and design decisions introduced in the initial commit (\`git show --root ${head}\`) grounded against the repository in ${dir}, alongside \`proposal-brief.md\` and Additional Focus Notes.`
+        : `Review all files introduced in the initial commit (\`git show --root ${head}\`). All reviewers MUST audit this exact commit so verdicts stay consistent.`
     )
-    const initSummary = `initial-commit ${headShort}`
+    const initSummary = `${isArch ? 'architecture · ' : ''}initial-commit ${headShort}`
     return {
       preview: {
+        reviewMode,
         requestedMode,
         effectiveMode: 'last-commit',
         isGit: true,
@@ -393,6 +514,14 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
   if (requestedMode === 'branch') return makeBranchResult(false)
   if (requestedMode === 'last-commit') return makeLastCommitResult(false)
 
+  if (isArch) {
+    // Architecture auto mode: include branch or uncommitted diffs as primary proposal/RFC artifacts when present;
+    // when working tree and branch are clean (including unborn or shallow repos), fall back cleanly to architecture-baseline.
+    if (baseline && base && base !== head) return makeBranchResult(true)
+    if (uncommittedCount > 0) return makeUncommittedResult(true)
+    return makeArchitectureBaselineResult('clean working tree & branch')
+  }
+
   // L2: In auto mode, gracefully fall back when baseline exists but no common ancestor is locally available
   // (e.g. shallow clones or orphan branches) instead of throwing and blocking review launch.
   if (baseline && !base) {
@@ -405,6 +534,7 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
   if (head) return makeLastCommitResult(true)
   return {
     preview: {
+      reviewMode: 'code',
       requestedMode: 'auto',
       effectiveMode: 'empty',
       isGit: true,
@@ -422,8 +552,9 @@ function finalizeResolvedScope(dir: string, workspaceId: string, result: Resolve
   return result
 }
 
-function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedGitScope {
+function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode, reviewModeRaw: ReviewMode = DEFAULT_REVIEW_MODE): ResolvedGitScope {
   const requestedMode: ReviewScopeMode = isReviewScopeMode(requestedModeRaw) ? requestedModeRaw : DEFAULT_REVIEW_SCOPE
+  const reviewMode: ReviewMode = normalizeReviewMode(reviewModeRaw)
   const timeoutMs = resolveGitScopeTimeoutMs()
   // L2: Relax timeout to 10s and maxBuffer to 16 MiB for large repositories.
   const git = (...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, ...args], {
@@ -438,10 +569,10 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
     git('rev-parse', '--git-dir')
   } catch (err) {
     if (requestedMode === 'full-repo' && (isNonGitProbeError(err, dir) || (err as NodeJS.ErrnoException)?.code === 'ENOENT')) {
-      return makeFullRepoScopeResult(dir)
+      return makeFullRepoScopeResult(dir, undefined, reviewMode)
     }
     if (!isNonGitProbeError(err, dir)) throw err
-    return makeNonGitScopeResult(dir, requestedMode)
+    return makeNonGitScopeResult(dir, requestedMode, reviewMode)
   }
 
   const ref = (...args: string[]) => { try { return git(...args) } catch { return '' } }
@@ -462,7 +593,7 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
   const branch = ref('symbolic-ref', '--short', 'HEAD')
   if (requestedMode === 'full-repo') {
     const rawStatus = (() => { try { return readStatusWithFallback() } catch { return '' } })()
-    return makeFullRepoScopeResult(dir, { head, branch, rawStatus })
+    return makeFullRepoScopeResult(dir, { head, branch, rawStatus }, reviewMode)
   }
   const rawStatus = readStatusWithFallback()
   const refs = [ref('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), ...BASELINE_REF_CANDIDATES]
@@ -476,11 +607,13 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
     : 0
   const commitSubject = head ? ref('log', '-1', '--format=%s', head).slice(0, 120) : ''
   const autoWillTryBranch = Boolean(baseline && base && base !== head)
-  const needLastCommitCheck = Boolean(head && (requestedMode === 'last-commit' || (requestedMode === 'auto' && !autoWillTryBranch && !rawStatus)))
+  const needLastCommitCheck = Boolean(head && (requestedMode === 'last-commit' || (reviewMode !== 'architecture' && requestedMode === 'auto' && !autoWillTryBranch && !rawStatus)))
   const parent = needLastCommitCheck ? ref('rev-parse', '--verify', `${head}~1^{commit}`) : ''
   const missingParentHistory = Boolean(needLastCommitCheck && !parent && /^parent /m.test(git('cat-file', '-p', head).split('\n\n', 1)[0]))
 
   return assembleGitScopeResult({
+    dir,
+    reviewMode,
     requestedMode,
     head,
     branch,
@@ -496,8 +629,9 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode): ResolvedG
 }
 
 // 异步解析 Git 审阅范围，避免在插件 Worker 主线程同步串行阻塞事件循环。
-async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode): Promise<ResolvedGitScope> {
+async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode, reviewModeRaw: ReviewMode = DEFAULT_REVIEW_MODE): Promise<ResolvedGitScope> {
   const requestedMode: ReviewScopeMode = isReviewScopeMode(requestedModeRaw) ? requestedModeRaw : DEFAULT_REVIEW_SCOPE
+  const reviewMode: ReviewMode = normalizeReviewMode(reviewModeRaw)
   const timeoutMs = resolveGitScopeTimeoutMs()
   // L2: Relax timeout to 10s and maxBuffer to 16 MiB for large repositories.
   const gitAsync = async (...args: string[]) => {
@@ -513,10 +647,10 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode)
     await gitAsync('rev-parse', '--git-dir')
   } catch (err) {
     if (requestedMode === 'full-repo' && (isNonGitProbeError(err, dir) || (err as NodeJS.ErrnoException)?.code === 'ENOENT')) {
-      return makeFullRepoScopeResult(dir)
+      return makeFullRepoScopeResult(dir, undefined, reviewMode)
     }
     if (!isNonGitProbeError(err, dir)) throw err
-    return makeNonGitScopeResult(dir, requestedMode)
+    return makeNonGitScopeResult(dir, requestedMode, reviewMode)
   }
 
   const refAsync = async (...args: string[]) => {
@@ -541,7 +675,7 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode)
       refAsync('symbolic-ref', '--short', 'HEAD'),
       readStatusWithFallbackAsync().catch(() => '')
     ])
-    return makeFullRepoScopeResult(dir, { head, branch, rawStatus })
+    return makeFullRepoScopeResult(dir, { head, branch, rawStatus }, reviewMode)
   }
   const [head, branch, rawStatus, originHead] = await Promise.all([
     refAsync('rev-parse', '--verify', 'HEAD'),
@@ -572,7 +706,7 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode)
     ? Number(await gitAsync('rev-list', '--count', head))
     : 0
   const autoWillTryBranch = Boolean(baseline && base && base !== head)
-  const needLastCommitCheck = Boolean(head && (requestedMode === 'last-commit' || (requestedMode === 'auto' && !autoWillTryBranch && !rawStatus)))
+  const needLastCommitCheck = Boolean(head && (requestedMode === 'last-commit' || (reviewMode !== 'architecture' && requestedMode === 'auto' && !autoWillTryBranch && !rawStatus)))
   const parent = needLastCommitCheck ? await refAsync('rev-parse', '--verify', `${head}~1^{commit}`) : ''
   let missingParentHistory = false
   if (needLastCommitCheck && !parent) {
@@ -581,6 +715,8 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode)
   }
 
   return assembleGitScopeResult({
+    dir,
+    reviewMode,
     requestedMode,
     head,
     branch,
@@ -595,18 +731,38 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode)
   })
 }
 
-export function resolveGitScope(dir: string, mode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE, workspaceId = ''): ResolvedGitScope {
-  return finalizeResolvedScope(dir, workspaceId, readGitScope(dir, mode))
+export function resolveGitScope(
+  dir: string,
+  mode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
+  workspaceId = '',
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+): ResolvedGitScope {
+  return finalizeResolvedScope(dir, workspaceId, readGitScope(dir, mode, reviewMode))
 }
 
-export async function resolveGitScopeAsync(dir: string, mode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE, workspaceId = ''): Promise<ResolvedGitScope> {
-  return finalizeResolvedScope(dir, workspaceId, await readGitScopeAsync(dir, mode))
+export async function resolveGitScopeAsync(
+  dir: string,
+  mode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
+  workspaceId = '',
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+): Promise<ResolvedGitScope> {
+  return finalizeResolvedScope(dir, workspaceId, await readGitScopeAsync(dir, mode, reviewMode))
 }
 
-export function previewWorkspaceScope(dir: string, requestedMode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE, workspaceId = ''): CrScopePreview {
-  return resolveGitScope(dir, requestedMode, workspaceId).preview
+export function previewWorkspaceScope(
+  dir: string,
+  requestedMode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
+  workspaceId = '',
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+): CrScopePreview {
+  return resolveGitScope(dir, requestedMode, workspaceId, reviewMode).preview
 }
 
-export async function previewWorkspaceScopeAsync(dir: string, requestedMode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE, workspaceId = ''): Promise<CrScopePreview> {
-  return (await resolveGitScopeAsync(dir, requestedMode, workspaceId)).preview
+export async function previewWorkspaceScopeAsync(
+  dir: string,
+  requestedMode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
+  workspaceId = '',
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+): Promise<CrScopePreview> {
+  return (await resolveGitScopeAsync(dir, requestedMode, workspaceId, reviewMode)).preview
 }

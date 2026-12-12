@@ -74,6 +74,7 @@ export function shellSingleQuote(value: string): string {
 export function isSingleAuthorCoordinatorFix(
   run: Pick<
     Run,
+    | 'reviewMode'
     | 'fixPlan'
     | 'allowDirectFixAndReReview'
     | 'autoFixAndReReview'
@@ -105,7 +106,9 @@ export function buildReviewSpecMarkdown(
   }
 ): string {
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
-  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const isArchitecture = run.reviewMode === 'architecture'
+  const round = isArchitecture ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
+  const effectiveMaxRounds = isArchitecture ? 1 : run.maxRounds
   const plan = specOptions?.fixPlanOverride ?? resolveEffectiveFixPlan(run)
   const baseAgent = baseAgentOf(agent)
   const launchedList = Array.isArray(run.launched) ? run.launched : []
@@ -116,35 +119,39 @@ export function buildReviewSpecMarkdown(
       ? `${launchedItem.displayLabel} (${agent})`
       : agent
   const isSingleDirectFix = Boolean(
+    !isArchitecture &&
     !specOptions?.readOnlyOverride &&
     plan.executor === 'reviewer' &&
     plan.reason === 'single-reviewer-direct' &&
     !run.fixedBy
   )
-  const isOriginFixMode = Boolean(plan.executor === 'origin' && !run.fixedBy)
+  const isOriginFixMode = Boolean(!isArchitecture && plan.executor === 'origin' && !run.fixedBy)
   const isReviewerFixOrchestrated = Boolean(
+    !isArchitecture &&
     plan.executor === 'reviewer' &&
     plan.reason !== 'single-reviewer-direct' &&
     !run.fixedBy
   )
-  const title = isSingleDirectFix
-    ? `# ${headingSubject} Code Review & Direct Fix (Round ${round} / ${run.maxRounds})`
-    : run.fixedBy
-      ? `# ${headingSubject} Independent Cross-Review After Fix (Round ${round} / ${run.maxRounds})`
-      : `# ${headingSubject} Independent Read-Only Code Review (Round ${round} / ${run.maxRounds})`
+  const title = isArchitecture
+    ? `# ${headingSubject} Independent Read-Only Architecture & Design Review (Round ${round} / ${effectiveMaxRounds})`
+    : isSingleDirectFix
+      ? `# ${headingSubject} Code Review & Direct Fix (Round ${round} / ${effectiveMaxRounds})`
+      : run.fixedBy
+        ? `# ${headingSubject} Independent Cross-Review After Fix (Round ${round} / ${effectiveMaxRounds})`
+        : `# ${headingSubject} Independent Read-Only Code Review (Round ${round} / ${effectiveMaxRounds})`
 
   const previousReports = Array.isArray(specOptions?.previousReports)
     ? specOptions!.previousReports.filter(p => typeof p === 'string' && p.trim().length > 0)
     : []
-  const hasPreviousReportContext = Boolean(specOptions?.sameScopeConfirmed && previousReports.length > 0)
-  const shouldApplyConvergenceLock = Boolean(handoffContext) || (round >= 2 && hasPreviousReportContext)
+  const hasPreviousReportContext = Boolean(!isArchitecture && specOptions?.sameScopeConfirmed && previousReports.length > 0)
+  const shouldApplyConvergenceLock = !isArchitecture && (Boolean(handoffContext) || (round >= 2 && hasPreviousReportContext))
 
   const isFullRepo = run.reviewScope === 'full-repo'
-  const baselineScopeText = handoffContext
+  const baselineScopeText = handoffContext && !isArchitecture
     ? (handoffContext.baselineScopeSummary
         ? `Review the peer fixes listed below in the working tree (initial baseline scope reference: ${handoffContext.baselineScopeSummary}).`
         : 'Review the peer fixes listed below in the working tree.')
-    : isFullRepo && !shouldApplyConvergenceLock && !scope.includes('Scope mode: full-repo')
+    : !isArchitecture && isFullRepo && !shouldApplyConvergenceLock && !scope.includes('Scope mode: full-repo')
       ? [buildFullRepoDirectives(run.workspacePath, Boolean(run.focus)), scope].filter(Boolean).join('\n')
       : scope
   const focusNotesText = run.focus
@@ -155,11 +162,12 @@ export function buildReviewSpecMarkdown(
 
   const sections: string[] = [
     title,
+    ...(isArchitecture ? ['Review mode: architecture (strictly read-only, single-round)'] : []),
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
-    ...(handoffContext?.previousRunId
+    ...(!isArchitecture && handoffContext?.previousRunId
       ? [`Previous run: ${handoffContext.previousRunId}`]
-      : specOptions?.previousRunId
+      : !isArchitecture && specOptions?.previousRunId
         ? [`Previous run: ${specOptions.previousRunId}`]
         : []),
     `Before starting, check ${path.join(path.dirname(report), 'stop-requested.json')}. If it exists, end this task without starting a review or applying changes.`,
@@ -168,6 +176,39 @@ export function buildReviewSpecMarkdown(
     '## Additional Focus Notes',
     focusNotesText
   ]
+
+  if (isArchitecture) {
+    const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
+    sections.push(
+      '## Proposal & Design Context',
+      [
+        `1. Check \`${proposalBriefPath}\` first. If it exists, read it thoroughly — it contains the technical proposal, goals, constraints, and referenced RFC/design docs distilled from the user's conversation.`,
+        '2. Combine `proposal-brief.md` (if present), Additional Focus Notes, any changed or referenced RFC/design docs, and relevant repository architecture/code inside the project directory to ground every risk and trade-off in real system facts.',
+        `3. **STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only architecture audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
+      ].join('\n'),
+      [
+        '## Architecture & Technical Design Severity Rubric',
+        '- **High (Blocking Design Flaw)**: broken security or trust boundary, unrecoverable data loss/corruption or split-brain consistency flaw, fatal scaling/concurrency/deadlock bottleneck, incompatible protocol/migration path with no safe rollback, or violation of a core requirement.',
+        '- **Medium (Key Trade-off / Architectural Risk)**: unclear module ownership or tight coupling causing major maintenance/evolution cost, missing failure-mode/retry/idempotency/observability design, under-specified API/state contracts, or material over-engineering where a significantly simpler design exists — MUST cite concrete failure scenarios or trade-offs.',
+        '- **Low / Info (Advisory / Alternative Option)**: minor documentation polish, optional future-proofing, or alternative approaches worth considering.'
+      ].join('\n'),
+      [
+        '## Required Report Structure',
+        `Structure your ${reportLang} Markdown report into these four clear sections:`,
+        '1. **Blocking Design Flaws & Risks**',
+        '2. **Hidden Assumptions & Failure Modes** (scale, concurrency, security, migration/rollback)',
+        '3. **Trade-offs & Alternative Approaches**',
+        '4. **Open Questions for Decision**'
+      ].join('\n'),
+      `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+      'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links. Use workspace-relative doc/module/file paths when applicable; set `"line": 0` (or omit `line`/`file`) for system-level or document-level findings, and use concrete `"line": <n>` (`n > 0`) whenever citing a specific line in code or an RFC:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change"}]\n```',
+      `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly single-round and read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
+      `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
+      `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
+      ''
+    )
+    return sections.join('\n\n')
+  }
 
   if (handoffContext) {
     const allFixers = handoffContext.fixedByAgents && handoffContext.fixedByAgents.length > 0
@@ -296,16 +337,20 @@ export function buildCoordinatorSpecMarkdown(
   coordCtx?: { reusedExisting: boolean; agent?: AgentId; fixPlan?: CrFixPlan }
 ): string {
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
-  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const isArchitecture = run.reviewMode === 'architecture'
+  const round = isArchitecture ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
+  const effectiveMaxRounds = isArchitecture ? 1 : run.maxRounds
   const docStr = reviewDocStrings(uiLocale)
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
   const plan = coordCtx?.fixPlan ?? resolveEffectiveFixPlan(run)
-  const hasAutoFix = plan.executor !== 'none'
-  const effectiveVerifyReviewers = resolveReReviewersForFixPlan({ ...run, fixPlan: plan })
+  const hasAutoFix = !isArchitecture && plan.executor !== 'none'
+  const isReusedCoordinator = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
+  const effectiveVerifyReviewers = hasAutoFix ? resolveReReviewersForFixPlan({ ...run, fixPlan: plan }) : []
   const keepSubReviewersOpen = run.autoCloseCompletedSessions === false
   const runMetaFile = path.join(run.reportDir, 'orchestration-run.json')
   const stopFile = path.join(run.reportDir, 'stop-requested.json')
   const stateFile = path.join(run.reportDir, COORDINATOR_STATE_FILENAME)
+  const proposalBriefFile = path.join(run.reportDir, 'proposal-brief.md')
   const objective = `[CR R${round}] ${sanitizeInlineRepoValue(run.project)}`
   const coordRepoMeta = formatFencedRepoMetadata([
     ['Project', run.project],
@@ -423,7 +468,7 @@ export function buildCoordinatorSpecMarkdown(
     schemaVersion: 1,
     runId: run.runId,
     round,
-    maxRounds: run.maxRounds,
+    maxRounds: effectiveMaxRounds,
     projectDir: run.workspacePath,
     ...(run.previousRunId ? { previousRunId: run.previousRunId } : {}),
     phase: 'collecting',
@@ -454,12 +499,26 @@ export function buildCoordinatorSpecMarkdown(
         '## Hard Read-Only Mode (Zero Code Edits)',
         [
           '- **STRICTLY READ-ONLY**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply any patches, do **NOT** run `git commit`, `git push`, `git checkout`, or `git reset`, and do **NOT** open follow-up review rounds automatically.',
-          ...(plan.reason === 'no-origin-session'
-            ? ['- **Reason**: Auto-fix is downgraded to read-only because no reusable original user conversation was detected and fix-with-reviewer is disabled.']
-            : plan.reason === 'non-git'
-              ? ['- **Reason**: Auto-fix is downgraded to read-only because this workspace is not a Git repository (patch rollback protection unavailable).']
-              : []),
+          ...(isArchitecture || plan.reason === 'architecture-mode'
+            ? ['- **Reason**: Architecture & Technical Design Review mode is strictly read-only and single-round (`1 / 1`) — zero project file edits, zero patches, zero auto-fix loops, and zero Round 2 auto-triggers.']
+            : plan.reason === 'no-origin-session'
+              ? ['- **Reason**: Auto-fix is downgraded to read-only because no reusable original user conversation was detected and fix-with-reviewer is disabled.']
+              : plan.reason === 'non-git'
+                ? ['- **Reason**: Auto-fix is downgraded to read-only because this workspace is not a Git repository (patch rollback protection unavailable).']
+                : []),
           '- Collect all reviewer reports and present the consolidated findings directly to the user for manual review.'
+        ].join('\n')
+      ]
+    : []
+
+  const proposalDistillationSections: string[] = isArchitecture && isReusedCoordinator
+    ? [
+        '## Step 0 — Distill Conversation Proposal Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
+        [
+          `Before running Step 1 to dispatch sub-reviewers, distill any technical proposal, architecture plan, goals, non-goals, constraints, open trade-offs, and referenced RFC/design doc paths from this conversation into \`${proposalBriefFile}\`:`,
+          `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
+          '- Every sub-reviewer spec instructs workers to read `proposal-brief.md` alongside Additional Focus Notes, changed/referenced design docs, and repository code.',
+          '- If no architecture proposal was discussed in this conversation, write a short 2–3 line note in `proposal-brief.md` stating that no separate chat proposal was provided and pointing reviewers to Additional Focus Notes and the repository architecture.'
         ].join('\n')
       ]
     : []
@@ -485,7 +544,10 @@ export function buildCoordinatorSpecMarkdown(
   stateCheckpointBullets.push('```json', stateSchemaExample, '```')
 
   const sections: string[] = [
-    `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${run.maxRounds}`,
+    isArchitecture
+      ? `# ReviewDock Architecture & Technical Design Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`
+      : `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`,
+    ...(isArchitecture ? ['Review mode: architecture (strictly read-only, single-round)'] : []),
     ...(coordRepoMeta ? [coordRepoMeta] : []),
     `Workspace: ${run.workspacePath}`,
     `Report directory: ${run.reportDir}`,
@@ -498,6 +560,7 @@ export function buildCoordinatorSpecMarkdown(
     reviewerRows.join('\n'),
     '## Structured State Checkpoints (`coordinator-state.json`)',
     stateCheckpointBullets.join('\n'),
+    ...proposalDistillationSections,
     '## Step 1 — Dispatch All Reviewers In Parallel Via Orca Orchestration',
     [
       'Run the single parallel command below to create an Orca Orchestration Run and dispatch every frozen reviewer natively through Orca:',
@@ -533,7 +596,7 @@ export function buildCoordinatorSpecMarkdown(
     ].join('\n')
   ]
 
-  if (plan.executor === 'origin') {
+  if (hasAutoFix && plan.executor === 'origin') {
     const bucketDir = path.dirname(run.reportDir)
     const nextRound = Math.min(run.maxRounds, round + 1)
     const authorAgent: AgentId = coordCtx?.agent || run.coordinator?.agent || plan.agent || baseAgentOf(originLineup[0])
@@ -560,7 +623,7 @@ export function buildCoordinatorSpecMarkdown(
         `   - For Round 2 and every subsequent round \`<roundDir>\` (where \`R < ${run.maxRounds}\`): whenever you apply another fix or make a skip/halt triage decision after that round's reports land, you MUST ALSO atomically write \`<roundDir>/fix-summary-${authorAgent}.md\` (with \`changedFiles\` declared), \`<roundDir>/coordinator-decision.json\`, and \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` inside that round's own directory so ReviewDock captures a dedicated per-round patch \`<roundDir>/fix-origin.patch\` for cross-round Undo / Reapply.`
       ].join('\n')
     )
-  } else if (plan.executor === 'reviewer') {
+  } else if (hasAutoFix && plan.executor === 'reviewer') {
     const bucketDir = path.dirname(run.reportDir)
     const nextRound = Math.min(run.maxRounds, round + 1)
     const fixerSlot: ReviewerSlotId = plan.slotId || plan.agent || originLineup[0]
@@ -607,7 +670,9 @@ export function buildCoordinatorSpecMarkdown(
 
   sections.push(
     docStr.coordFinalHeading,
-    docStr.coordFinalBody(hasAutoFix, path.join(run.reportDir, 'review-summary.md'))
+    isArchitecture
+      ? docStr.coordArchFinalBody(path.join(run.reportDir, 'review-summary.md'))
+      : docStr.coordFinalBody(hasAutoFix, path.join(run.reportDir, 'review-summary.md'))
   )
 
   return sections.join('\n\n') + '\n'

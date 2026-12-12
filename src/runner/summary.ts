@@ -224,20 +224,24 @@ function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
 
 export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 'en'): string {
   const str = reviewDocStrings(uiLocale)
+  const isArch = run.reviewMode === 'architecture'
   const stats = computeRunSummaryVerdict(run)
   const sessions = countClosedSessions(run)
   const plan = resolveEffectiveFixPlan(run)
   const slotLabels = buildSlotLabelMap(run)
-  const modeLabel = run.fixedBy
-    ? str.modes.crossReview
-    : plan.executor === 'origin'
-      ? str.modes.singleAuthorFix
-      : plan.executor === 'reviewer'
-        ? (plan.hasIndependentReReview ? str.modes.multiFix : str.modes.singleDirectFix)
-        : str.modes.readOnly
+  const modeLabel = isArch
+    ? str.modes.architecture
+    : run.fixedBy
+      ? str.modes.crossReview
+      : plan.executor === 'origin'
+        ? str.modes.singleAuthorFix
+        : plan.executor === 'reviewer'
+          ? (plan.hasIndependentReReview ? str.modes.multiFix : str.modes.singleDirectFix)
+          : str.modes.readOnly
 
   const headerJson = JSON.stringify({
     runId: run.runId,
+    ...(isArch ? { reviewMode: 'architecture' } : {}),
     round: run.round,
     maxRounds: run.maxRounds,
     verdict: stats.verdict,
@@ -250,7 +254,9 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
 
   const lines: string[] = [
     `<!-- reviewdock-run-summary ${headerJson} -->`,
-    str.summaryTitle(run.project, run.round, run.maxRounds),
+    isArch
+      ? str.architectureSummaryTitle(run.project, run.round, run.maxRounds)
+      : str.summaryTitle(run.project, run.round, run.maxRounds),
     '',
     str.overviewHeading,
     '',
@@ -325,7 +331,7 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
     )
     for (const f of deduped.slice(0, 30)) {
       const sev = f.severity.toUpperCase()
-      const loc = f.file ? `\`${f.file}${f.line ? ':' + f.line : ''}\`` : '-'
+      const loc = f.file ? `\`${f.file}${f.line && f.line > 0 ? ':' + f.line : ''}\`` : '-'
       const title = truncateInline(f.title, 140).replace(/\|/g, '\\|')
       const consensus = f.sources.length >= 2 ? `**${f.sources.length}x** · ` : ''
       const sourcesStr = f.sources.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
@@ -429,7 +435,7 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     : recomputeRunDedupedFindings(run)
   if (deduped.length > 0) {
     for (const f of deduped.slice(0, 4)) {
-      const loc = f.file ? ` \`${f.file}${f.line ? ':' + f.line : ''}\`` : ''
+      const loc = f.file ? ` \`${f.file}${f.line && f.line > 0 ? ':' + f.line : ''}\`` : ''
       const srcStr = f.sources.map(s => slotLabels.get(s) ?? s).join('+')
       topHighlights.push(`**[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 130)} (${srcStr})`)
     }
@@ -446,9 +452,10 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     }
   }
 
+  const archPrefix = run.reviewMode === 'architecture' ? `[${str.historyArchitectureTag}] ` : ''
   const lines: string[] = [
     startMarker,
-    `## ${iso} · ${str.historyRoundLabel(run.round, run.maxRounds)} · ${stats.verdict} (${stats.high}H / ${stats.medium}M / ${stats.low}L)`,
+    `## ${iso} · ${archPrefix}${str.historyRoundLabel(run.round, run.maxRounds)} · ${stats.verdict} (${stats.high}H / ${stats.medium}M / ${stats.low}L)`,
     `- **${str.historyBranchLabel}**: \`${run.branch || '(detached)'}\` · **${str.historyReviewersLabel}**: \`${run.expected.join(', ')}\` · **${str.historyClosedLabel}**: ${sessions.closed}/${sessions.totalOwned} · [${str.historySummaryLinkLabel}](./${run.runId}/review-summary.md)`
   ]
   if (run.coordinator) {

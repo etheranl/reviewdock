@@ -17,6 +17,7 @@ import type {
   DevinModelChoice,
   LaunchSettings,
   ReviewerSlotId,
+  ReviewMode,
   ReviewScopeMode,
   StandardAgentId,
   SupportedUiLocale
@@ -25,6 +26,8 @@ import type {
 export const MIN_REVIEW_ROUNDS = 1
 export const MAX_REVIEW_ROUNDS = 20
 export const DEFAULT_MAX_REVIEW_ROUNDS = 3
+export const DEFAULT_REVIEW_MODE: ReviewMode = 'code'
+export const REVIEW_MODES: readonly ReviewMode[] = ['code', 'architecture']
 export const DEFAULT_REVIEW_SCOPE: ReviewScopeMode = 'auto'
 export const REVIEW_SCOPE_MODES: readonly ReviewScopeMode[] = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
 export const MAX_WORKSPACE_PROFILES = 200
@@ -33,6 +36,14 @@ export const MAX_EXTRA_SLOTS_PER_AGENT = 3
 export const MAX_TOTAL_EXTRA_SLOTS = 12
 export const EXTRA_SLOT_ID_RE = /^(codex|claude|devin|antigravity|pi|mimo-code|cursor|opencode)__([2-9]|[1-9]\d)$/
 const FORBIDDEN_EXTRA_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
+
+export function isReviewMode(value: unknown): value is ReviewMode {
+  return value === 'code' || value === 'architecture'
+}
+
+export function normalizeReviewMode(value: unknown, fallback: ReviewMode = DEFAULT_REVIEW_MODE): ReviewMode {
+  return isReviewMode(value) ? value : fallback
+}
 
 export function isReviewScopeMode(value: unknown): value is ReviewScopeMode {
   return typeof value === 'string' && REVIEW_SCOPE_MODES.includes(value as ReviewScopeMode)
@@ -104,6 +115,7 @@ export function createDefaultConfig(): CrConfig {
     activePreset: 'balanced',
     // L7: Default off so ordinary non-review Devin sessions are never modified unless explicitly opted in.
     devinLaunchHook: false,
+    reviewMode: DEFAULT_REVIEW_MODE,
     reviewPolicy: {
       maxRounds: DEFAULT_MAX_REVIEW_ROUNDS,
       allowPassAtMaxRoundsWithoutMediumOrHigh: true,
@@ -835,6 +847,7 @@ const KNOWN_CONFIG_TOP_KEYS = new Set<string>([
   'primaryAgents',
   'activePreset',
   'devinLaunchHook',
+  'reviewMode',
   'reviewPolicy',
   'agents',
   'extraSlots',
@@ -1016,6 +1029,7 @@ function normalizeWorkspaceProfileEntry(
   fallbackAgents: CrConfig['agents'],
   fallbackDefaultAgent: ReviewerSlotId,
   fallbackReviewers: readonly ReviewerSlotId[],
+  fallbackReviewMode: ReviewMode,
   fallbackReviewPolicy: CrReviewPolicy,
   fallbackPreset: string,
   presets: CrConfig['presets'],
@@ -1043,6 +1057,7 @@ function normalizeWorkspaceProfileEntry(
   if (obj.primaryAgents !== undefined && !Array.isArray(obj.primaryAgents)) return null
   if (obj.defaultAgent !== undefined && typeof obj.defaultAgent !== 'string') return null
   if (obj.activePreset !== undefined && typeof obj.activePreset !== 'string') return null
+  if (obj.reviewMode !== undefined && typeof obj.reviewMode !== 'string') return null
   if (obj.reviewPolicy !== undefined && (!obj.reviewPolicy || typeof obj.reviewPolicy !== 'object' || Array.isArray(obj.reviewPolicy))) return null
   if (obj.agents !== undefined && !isValidAgentsMapStrict(obj.agents)) return null
   if (obj.extraSlots !== undefined && (!obj.extraSlots || typeof obj.extraSlots !== 'object' || Array.isArray(obj.extraSlots))) return null
@@ -1078,6 +1093,7 @@ function normalizeWorkspaceProfileEntry(
     rawReviewerInput = hasValidEntryDefault ? undefined : fallbackRevOrDefault
   }
   const reviewerState = normalizeReviewers(rawReviewerInput, entryLayout.agentOrder, entryDefault)
+  const reviewMode = obj.reviewMode !== undefined ? normalizeReviewMode(obj.reviewMode, DEFAULT_REVIEW_MODE) : fallbackReviewMode
   const reviewPolicy = obj.reviewPolicy !== undefined ? normalizeReviewPolicy(obj.reviewPolicy) : { ...fallbackReviewPolicy }
   const activePreset =
     typeof obj.activePreset === 'string' && (obj.activePreset === 'custom' || Object.hasOwn(presets, obj.activePreset))
@@ -1102,6 +1118,7 @@ function normalizeWorkspaceProfileEntry(
     activePreset,
     agents,
     ...(extraSlots ? { extraSlots } : {}),
+    reviewMode,
     reviewPolicy,
     ...(focus !== undefined && focus.length > 0 ? { focus } : {}),
     ...(obj.inheritGlobal === true ? { inheritGlobal: true } : {})
@@ -1113,6 +1130,7 @@ function normalizeWorkspaceProfilesMap(
   fallbackAgents: CrConfig['agents'],
   fallbackDefaultAgent: ReviewerSlotId,
   fallbackReviewers: readonly ReviewerSlotId[],
+  fallbackReviewMode: ReviewMode,
   fallbackReviewPolicy: CrReviewPolicy,
   fallbackPreset: string,
   presets: CrConfig['presets'],
@@ -1129,6 +1147,7 @@ function normalizeWorkspaceProfilesMap(
       fallbackAgents,
       fallbackDefaultAgent,
       fallbackReviewers,
+      fallbackReviewMode,
       fallbackReviewPolicy,
       fallbackPreset,
       presets,
@@ -1258,6 +1277,7 @@ export function resolveEffectiveConfigForWorkspace(
       primaryAgents: resolvedLayout.primaryAgents,
       activePreset,
       agents: structuredClone(profile.agents),
+      reviewMode: profile.reviewMode !== undefined ? normalizeReviewMode(profile.reviewMode) : normalizeReviewMode(config.reviewMode),
       reviewPolicy: normalizeReviewPolicy(profile.reviewPolicy)
     }
     if (resolvedExtraSlots) {
@@ -1360,6 +1380,7 @@ export function buildWorkspaceProfileEntry(
     activePreset: effectiveConfig.activePreset,
     agents: clonedAgents,
     ...(extraSlots ? { extraSlots } : {}),
+    reviewMode: normalizeReviewMode(effectiveConfig.reviewMode),
     reviewPolicy: normalizeReviewPolicy(effectiveConfig.reviewPolicy),
     ...(focus.length > 0 ? { focus } : {}),
     ...(meta.inheritGlobal === true ? { inheritGlobal: true } : {})
@@ -1374,6 +1395,7 @@ export function workspaceProfileCoreEquals(a: CrWorkspaceProfile, b: CrWorkspace
     (a.repoKey ?? '') === (b.repoKey ?? '') &&
     a.defaultAgent === b.defaultAgent &&
     a.activePreset === b.activePreset &&
+    normalizeReviewMode(a.reviewMode) === normalizeReviewMode(b.reviewMode) &&
     JSON.stringify(a.reviewers) === JSON.stringify(b.reviewers) &&
     JSON.stringify(a.agentOrder ?? null) === JSON.stringify(b.agentOrder ?? null) &&
     JSON.stringify(a.primaryAgents ?? null) === JSON.stringify(b.primaryAgents ?? null) &&
@@ -1418,6 +1440,9 @@ export function validateConfigObject(data: unknown): asserts data is Record<stri
   }
   if (obj.devinLaunchHook !== undefined && typeof obj.devinLaunchHook !== 'boolean') {
     throw Error('Invalid devinLaunchHook flag')
+  }
+  if (obj.reviewMode !== undefined && typeof obj.reviewMode !== 'string') {
+    throw Error('Invalid reviewMode value')
   }
   for (const layoutKey of ['primaryAgents', 'agentOrder'] as const) {
     const val = obj[layoutKey]
@@ -1490,6 +1515,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
       : fallback.defaultAgent
   const devinLaunchHook =
     typeof obj.devinLaunchHook === 'boolean' ? obj.devinLaunchHook : fallback.devinLaunchHook
+  const reviewMode = normalizeReviewMode(obj.reviewMode, fallback.reviewMode)
 
   const stored = asRecord(obj.presets)
   const presets: CrConfig['presets'] = Object.create(null)
@@ -1519,6 +1545,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     agents,
     reviewerState.defaultAgent,
     reviewerState.reviewers,
+    reviewMode,
     reviewPolicy,
     activePreset,
     presets,
@@ -1551,6 +1578,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     primaryAgents: layout.primaryAgents,
     activePreset,
     devinLaunchHook,
+    reviewMode,
     reviewPolicy,
     agents,
     ...(extraSlots ? { extraSlots } : {}),
@@ -1601,6 +1629,7 @@ export function writeConfig(
   }
   const base: CrConfig = {
     ...config,
+    reviewMode: normalizeReviewMode(config.reviewMode),
     revision: options?.preserveRevision ? config.revision : Math.max(Date.now() * 1000, config.revision + 1)
   }
   if (prunedProfiles) {

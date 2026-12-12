@@ -31,7 +31,7 @@ export function normalizeWorkspaceRelativePath(rawFile: unknown, workspacePath?:
       clean = normalized.slice(ws.length + 1)
     }
   }
-  clean = clean.replace(/\\/g, '/').replace(/^\.\//, '')
+  clean = clean.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   if (!clean || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.includes('\0') || clean.split('/').some(seg => seg === '..')) return undefined
   if (!/[./]/.test(clean)) {
     // Extensionless single-segment names (Makefile, LICENSE, Dockerfile) are only
@@ -111,11 +111,12 @@ export function extractStructuredFindings(
         const title = typeof rec.title === 'string' ? rec.title.replace(/\s+/g, ' ').trim().slice(0, 180) : ''
         if (!severity || !title) continue
         const file = normalizeWorkspaceRelativePath(rec.file, workspacePath)
-        const lineNum = typeof rec.line === 'number' && Number.isSafeInteger(rec.line) && rec.line >= 1
+        const parsedLine = typeof rec.line === 'number' && Number.isSafeInteger(rec.line)
           ? rec.line
           : typeof rec.line === 'string' && /^\d+$/.test(rec.line.trim())
             ? Number(rec.line.trim())
             : undefined
+        const lineNum = parsedLine !== undefined && parsedLine >= 1 ? parsedLine : undefined
         const detail = typeof rec.detail === 'string' && rec.detail.trim()
           ? rec.detail.replace(/\s+/g, ' ').trim().slice(0, 260)
           : undefined

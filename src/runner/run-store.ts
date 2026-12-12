@@ -448,6 +448,7 @@ export function synthesizeExternalRun(
   let round: number | undefined = coordState?.round
   let maxRounds: number | undefined = coordState?.maxRounds
   let focus = ''
+  let parsedReviewMode: 'code' | 'architecture' | undefined
   let parsedAllowPass: boolean | undefined
   const previousRunIdFromState = coordState?.previousRunId
 
@@ -458,6 +459,7 @@ export function synthesizeExternalRun(
     if (!round && meta.round) round = meta.round
     if (!maxRounds && meta.maxRounds) maxRounds = meta.maxRounds
     if (!focus && meta.focus) focus = meta.focus
+    if (!parsedReviewMode && meta.reviewMode) parsedReviewMode = meta.reviewMode
     if (meta.allowPassAtMaxRoundsWithoutMediumOrHigh !== undefined) {
       parsedAllowPass = meta.allowPassAtMaxRoundsWithoutMediumOrHigh
     }
@@ -817,7 +819,8 @@ export function synthesizeExternalRun(
     branch: w.branch,
     reportDir: dir,
     focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
-    maxRounds: maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds),
+    ...(parsedReviewMode ? { reviewMode: parsedReviewMode } : isOrchestratedFollowUp && pointerRun!.reviewMode ? { reviewMode: pointerRun!.reviewMode } : {}),
+    maxRounds: parsedReviewMode === 'architecture' ? 1 : (maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)),
     // M5: Inherit allowPassAtMaxRoundsWithoutMediumOrHigh and autoCloseCompletedSessions from workspace effective config.
     allowPassAtMaxRoundsWithoutMediumOrHigh:
       parsedAllowPass ??

@@ -8,6 +8,7 @@ import {
   baseAgentOf,
   buildStandardChoice,
   buildWorkspaceProfileEntry,
+  DEFAULT_REVIEW_MODE,
   DEFAULT_REVIEW_SCOPE,
   findDirectWorkspaceProfile,
   formatStatusSummary,
@@ -18,6 +19,7 @@ import {
   isExtraSlotId,
   isFastSpeedValue,
   isKnownSlotInConfig,
+  isReviewMode,
   isReviewScopeMode,
   isStandardAgentId,
   isValidReviewerSlotId,
@@ -27,6 +29,7 @@ import {
   normalizeAgentLayout,
   normalizeDevinChoice,
   normalizeReviewers,
+  normalizeReviewMode,
   normalizeReviewPolicy,
   normalizeStandardChoice,
   pickDistinctChoiceForNewSlot,
@@ -58,6 +61,7 @@ import type {
   CrWorkspaceProfile,
   ReviewerSelection,
   ReviewerSlotId,
+  ReviewMode,
   ReviewScopeMode,
   StandardAgentId,
   SupportedUiLocale
@@ -928,6 +932,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         primaryAgents: nextEffective.primaryAgents,
         activePreset: nextEffective.activePreset,
         agents: nextEffective.agents,
+        reviewMode: normalizeReviewMode(nextEffective.reviewMode),
         reviewPolicy: nextEffective.reviewPolicy
       }
       if (nextEffective.extraSlots && Object.keys(nextEffective.extraSlots).length > 0) {
@@ -1520,6 +1525,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         agentOrder: nextLayout.agentOrder,
         activePreset: resolved.config.activePreset,
         agents: structuredClone(resolved.config.agents),
+        reviewMode: normalizeReviewMode(resolved.config.reviewMode),
         reviewPolicy: normalizeReviewPolicy(resolved.config.reviewPolicy)
       }
       if (nextExtraSlots) {
@@ -1821,16 +1827,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspace: FocusedWorkspaceInfo,
     effective: CrConfig,
     isGitWorkspace: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    reviewMode?: ReviewMode
   ): Promise<CrFixPlan> {
     const policy = effective.reviewPolicy
     const reviewers = effective.reviewers
+    const activeMode: ReviewMode = reviewMode ?? normalizeReviewMode(effective.reviewMode)
+    if (activeMode === 'architecture') {
+      return resolveFixPlan({
+        policy,
+        isGitWorkspace,
+        dispatchMode: 'orchestrated',
+        reviewers,
+        reviewMode: 'architecture'
+      })
+    }
     if (!policy.autoFixAndReReview || !isGitWorkspace) {
       return resolveFixPlan({
         policy,
         isGitWorkspace,
         dispatchMode: 'orchestrated',
-        reviewers
+        reviewers,
+        reviewMode: activeMode
       })
     }
     if (policy.fixWithReviewer && reviewers.length >= 2) {
@@ -1840,7 +1858,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         dispatchMode: 'orchestrated',
         coordinatorStrategy: 'launched-session',
         coordinatorAgent: baseAgentOf(reviewers[0]),
-        reviewers
+        reviewers,
+        reviewMode: activeMode
       })
     }
     const focused = await detectFocusedConversationForWorkspace(workspace, signal)
@@ -1854,7 +1873,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         policy,
         isGitWorkspace,
         dispatchMode: 'direct',
-        reviewers
+        reviewers,
+        reviewMode: activeMode
       })
     }
     const strategy: CoordinatorStrategy = focused.found
@@ -1867,7 +1887,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategy,
       coordinatorAgent: focused.found ? (focused.agent ?? fallbackCoordAgent) : fallbackCoordAgent,
-      reviewers
+      reviewers,
+      reviewMode: activeMode
     })
   }
 
@@ -1883,12 +1904,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
       ? input!.scope
       : (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
-    const preview = await previewWorkspaceScopeAsync(valid.resolved, requestedScope, workspace.workspaceId)
+    const requestedMode: ReviewMode = isReviewMode(input?.mode)
+      ? input!.mode
+      : normalizeReviewMode(effective.reviewMode)
+    const preview = await previewWorkspaceScopeAsync(valid.resolved, requestedScope, workspace.workspaceId, requestedMode)
     const fixPlanPreview = await computeFixPlanPreview(
       { ...workspace, path: valid.resolved },
       effective,
       preview.isGit,
-      context?.signal
+      context?.signal,
+      requestedMode
     )
     return { ...preview, fixPlanPreview }
   })
@@ -1905,16 +1930,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
       ? input!.scope
       : (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
-    const preview = await previewWorkspaceScopeAsync(valid.resolved, requestedScope, workspace.workspaceId)
+    const requestedMode: ReviewMode = isReviewMode(input?.mode)
+      ? input!.mode
+      : normalizeReviewMode(effective.reviewMode)
+    const preview = await previewWorkspaceScopeAsync(valid.resolved, requestedScope, workspace.workspaceId, requestedMode)
     return computeFixPlanPreview(
       { ...workspace, path: valid.resolved },
       effective,
       preview.isGit,
-      context?.signal
+      context?.signal,
+      requestedMode
     )
   })
 
-  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; expectedScopeToken?: string }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
+  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; mode?: ReviewMode; expectedScopeToken?: string }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
+    if (input.mode !== undefined && !isReviewMode(input.mode)) {
+      throw Error('Invalid review mode')
+    }
     const previous = input.clientRequestId.startsWith('external-') ? null : getRunStatus(input.clientRequestId)
     if (previous) return (await probeRunLiveStatesCached(previous)) ?? previous
     const workspace = await verifyWorkspace(await focusedWorkspace())
@@ -1930,7 +1962,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input.scope)
       ? input.scope
       : (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
-    const resolvedScope = await resolveGitScopeAsync(workspace.path, requestedScope, workspace.workspaceId)
+    const requestedMode: ReviewMode = isReviewMode(input.mode)
+      ? input.mode
+      : normalizeReviewMode(effective.reviewMode)
+    const isArchMode = requestedMode === 'architecture'
+    const effectiveMaxRounds = isArchMode ? 1 : effective.reviewPolicy.maxRounds
+    const effectiveAutoFix = isArchMode ? false : effective.reviewPolicy.autoFixAndReReview
+    const effectiveFixWithReviewer = isArchMode ? false : effective.reviewPolicy.fixWithReviewer
+    const resolvedScope = await resolveGitScopeAsync(workspace.path, requestedScope, workspace.workspaceId, requestedMode)
     if (input.expectedScopeToken !== undefined && input.expectedScopeToken !== resolvedScope.preview.scopeToken) {
       throw Error('REVIEW_SCOPE_CHANGED')
     }
@@ -1946,12 +1985,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const lastFixWithReviewer = Boolean(last?.fixWithReviewer)
       const equivalent = last && !last.stopRequestedAt && !last.clientRequestId.startsWith('external-') &&
         last.selectionSource === 'configured' && last.focus === effectiveFocus.trim() &&
+        (last.reviewMode ?? DEFAULT_REVIEW_MODE) === requestedMode &&
         (last.reviewScope ?? DEFAULT_REVIEW_SCOPE) === requestedScope &&
         (!last.scopeToken || last.scopeToken === resolvedScope.preview.scopeToken) &&
-        last.maxRounds === effective.reviewPolicy.maxRounds &&
+        last.maxRounds === effectiveMaxRounds &&
         last.allowPassAtMaxRoundsWithoutMediumOrHigh === effective.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
-        lastAutoFix === effective.reviewPolicy.autoFixAndReReview &&
-        lastFixWithReviewer === effective.reviewPolicy.fixWithReviewer &&
+        lastAutoFix === effectiveAutoFix &&
+        lastFixWithReviewer === effectiveFixWithReviewer &&
         (last.autoCloseCompletedSessions ?? true) === effective.reviewPolicy.autoCloseCompletedSessions &&
         JSON.stringify(last.expected) === JSON.stringify(effective.reviewers) &&
         last.launched.every(item => JSON.stringify(item.requested) === JSON.stringify(getSlotChoice(effective, slotKeyOf(item))))
@@ -2063,7 +2103,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const launched = runMultiAgentReview({ config: effective, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      uiLocale, focus: effectiveFocus, scope: requestedScope, resolvedScope, resetRound: input.resetRound, signal, selection: commandSelection,
+      uiLocale, focus: effectiveFocus, mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, signal, selection: commandSelection,
       notify: run => orca.panels.post('cr.runChanged', run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
     ensureRunWatcher(workspace, launched)
@@ -2324,11 +2364,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (policy.reviewScope !== undefined && !isReviewScopeMode(policy.reviewScope)) {
       throw Error('Invalid reviewScope')
     }
+    if (policy.reviewMode !== undefined && !isReviewMode(policy.reviewMode)) {
+      throw Error('Invalid reviewMode')
+    }
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(policy.expectedWorkspaceKey)
     return persistWorkspaceIndependentEdit(
       policy.expectedRevision,
       (effective) => {
-        const { expectedWorkspaceKey: _omitWsKey, expectedRevision: _omitRev, ...policyFields } = policy
+        const { expectedWorkspaceKey: _omitWsKey, expectedRevision: _omitRev, reviewMode: nextMode, ...policyFields } = policy
         const merged: Record<string, unknown> = { ...effective.reviewPolicy, ...policyFields }
         const hasNewAutoFix = typeof policy.autoFixAndReReview === 'boolean'
         const hasLegacyAutoFix = typeof policy.allowDirectFixAndReReview === 'boolean'
@@ -2348,10 +2391,27 @@ export default function activate(orca: OrcaWorkerApi): void {
         return {
           nextEffective: {
             ...effective,
+            ...(nextMode !== undefined ? { reviewMode: nextMode } : {}),
             reviewPolicy
           }
         }
       },
+      expectedWorkspaceKey
+    )
+  })
+
+  orca.panels.handle('cr.setReviewMode', async (input) => {
+    const candidate = input?.reviewMode ?? input?.mode
+    if (!isReviewMode(candidate)) throw Error('Invalid review mode')
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => ({
+        nextEffective: {
+          ...effective,
+          reviewMode: candidate
+        }
+      }),
       expectedWorkspaceKey
     )
   })
@@ -2389,7 +2449,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { opened: false, error: 'File not found in focused workspace' }
     }
 
-    const validLine = typeof line === 'number' && Number.isSafeInteger(line) && line >= 1 ? line : undefined
+    const validLine =
+      typeof line === 'number' && Number.isSafeInteger(line)
+        ? line >= 1
+          ? line
+          : line === 0
+            ? 1
+            : undefined
+        : undefined
     if (validLine) {
       try {
         const cli = resolveOrcaCliBin()

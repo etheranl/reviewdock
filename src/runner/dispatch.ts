@@ -11,8 +11,10 @@ import {
   getSlotChoice,
   isExtraSlotId,
   isKnownSlotInConfig,
+  isReviewMode,
   isReviewScopeMode,
   isValidReviewerSlotId,
+  normalizeReviewMode,
   parseReviewerSlotId,
   slotKeyOf
 } from '../config'
@@ -25,6 +27,7 @@ import type {
   CrFixPlan,
   LaunchSettings,
   ReviewerSlotId,
+  ReviewMode,
   ReviewScopeMode,
   SupportedUiLocale
 } from '../protocol'
@@ -753,7 +756,8 @@ async function dispatchOrchestratedRun(
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategy,
       coordinatorAgent: coordAgent,
-      reviewers: run.launched.map(x => slotKeyOf(x))
+      reviewers: run.launched.map(x => slotKeyOf(x)),
+      reviewMode: run.reviewMode
     })
     run.fixPlan = frozenPlan
     run.allowDirectFixAndReReview = frozenPlan.executor !== 'none'
@@ -975,11 +979,13 @@ async function dispatch(
   const safeProject = sanitizeInlineRepoValue(run.project, 80) || 'project'
   const safeBranch = sanitizeInlineRepoValue(run.branch, 80)
   const promptTitle = `[CR${roundTag}] ${safeProject}${safeBranch ? ' (' + safeBranch + ')' : ''}`
-  const promptBody = isSingleDirectFix
-    ? `${promptTitle} — Read and execute the code review & direct-fix spec file at ${spec}`
-    : run.fixedBy
-      ? `${promptTitle} — Read and execute the independent cross-review spec file at ${spec}`
-      : `${promptTitle} — Read and execute the read-only review spec file at ${spec}`
+  const promptBody = run.reviewMode === 'architecture'
+    ? `${promptTitle} — Read and execute the read-only architecture review spec file at ${spec}`
+    : isSingleDirectFix
+      ? `${promptTitle} — Read and execute the code review & direct-fix spec file at ${spec}`
+      : run.fixedBy
+        ? `${promptTitle} — Read and execute the independent cross-review spec file at ${spec}`
+        : `${promptTitle} — Read and execute the read-only review spec file at ${spec}`
   args.push('--prompt', promptBody, '--json')
   const bin = resolveOrcaCliBin()
   type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
@@ -1600,6 +1606,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const name = segment(w.project)
   const hash = workspaceKey(w).slice(0, 16)
   const projectKey = sanitizeProjectKey(w.project, hash)
+  const reviewMode: ReviewMode = isReviewMode(options.mode)
+    ? options.mode
+    : normalizeReviewMode(config.reviewMode)
+  const isArchitecture = reviewMode === 'architecture'
   const scopeMode: ReviewScopeMode = isReviewScopeMode(options.scope)
     ? options.scope
     : isReviewScopeMode(config.reviewPolicy.reviewScope)
@@ -1607,8 +1617,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
       : DEFAULT_REVIEW_SCOPE
   const resolvedScope =
     options.resolvedScope ??
-    resolveGitScope(valid.resolved, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId)
-  if (!handoffContext && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
+    resolveGitScope(valid.resolved, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId, reviewMode)
+  if (!handoffContext && !isArchitecture && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
     throw Error('There is no commit to review.')
   }
   const scope = resolvedScope.promptText
@@ -1618,21 +1628,26 @@ export function runMultiAgentReview(options: StartOptions): Run {
   if (previousRun && !previousRun.clientRequestId.startsWith('external-') && isRunActive(previousRun)) {
     previousRun = reconcileRunStatus(previousRun.clientRequestId) ?? previousRun
   }
-  const maxRounds = Math.max(1, config.reviewPolicy.maxRounds)
-  const round = handoffContext?.nextRound !== undefined
-    ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
-    : resolveNextRound(previousRun, w, nowMs, options.resetRound, {
-        scopeToken: resolvedScope.preview.scopeToken,
-        reviewScope: scopeMode,
-        maxRounds
-      })
+  const maxRounds = isArchitecture ? 1 : Math.max(1, config.reviewPolicy.maxRounds)
+  const round = isArchitecture
+    ? 1
+    : handoffContext?.nextRound !== undefined
+      ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
+      : resolveNextRound(previousRun, w, nowMs, options.resetRound, {
+          scopeToken: resolvedScope.preview.scopeToken,
+          reviewScope: scopeMode,
+          reviewMode,
+          maxRounds
+        })
   const sameScopePrevReports =
+    !isArchitecture &&
     !handoffContext &&
     round >= 2 &&
     previousRun &&
     previousRun.reportsComplete &&
     previousRun.failed.length === 0 &&
     !previousRun.stopRequestedAt &&
+    (previousRun.reviewMode ?? 'code') === reviewMode &&
     (!previousRun.reviewScope || previousRun.reviewScope === scopeMode) &&
     (!previousRun.scopeToken || previousRun.scopeToken === resolvedScope.preview.scopeToken)
       ? previousRun.launched.filter(x => x.stage === 'reportReady').map(x => x.reportPath)
@@ -1703,16 +1718,16 @@ export function runMultiAgentReview(options: StartOptions): Run {
     : resolvedScope.preview.summary
   const modeOption = options.dispatchMode ?? 'auto'
   const isGitWorkspace = Boolean(resolvedScope.preview.isGit)
-  const autoFixAndReReview =
+  const storedAutoFix =
     typeof config.reviewPolicy.autoFixAndReReview === 'boolean'
       ? config.reviewPolicy.autoFixAndReReview
       : Boolean(config.reviewPolicy.allowDirectFixAndReReview)
-  const fixWithReviewer = Boolean(config.reviewPolicy.fixWithReviewer)
+  const storedFixWithReviewer = Boolean(config.reviewPolicy.fixWithReviewer)
   config.reviewPolicy = {
     ...config.reviewPolicy,
-    autoFixAndReReview,
-    fixWithReviewer,
-    allowDirectFixAndReReview: autoFixAndReReview
+    autoFixAndReReview: storedAutoFix,
+    fixWithReviewer: storedFixWithReviewer,
+    allowDirectFixAndReReview: storedAutoFix
   }
   const initialFixPlan = resolveFixPlan({
     policy: config.reviewPolicy,
@@ -1720,8 +1735,11 @@ export function runMultiAgentReview(options: StartOptions): Run {
     dispatchMode: modeOption === 'direct' ? 'direct' : 'orchestrated',
     coordinatorStrategy: modeOption === 'direct' ? undefined : 'launched-session',
     coordinatorAgent: baseAgentOf(selected[0]),
-    reviewers: selected
+    reviewers: selected,
+    reviewMode
   })
+  const runAutoFix = isArchitecture ? false : storedAutoFix
+  const runFixWithReviewer = isArchitecture ? false : storedFixWithReviewer
 
   const run: Run = {
     runId,
@@ -1741,22 +1759,23 @@ export function runMultiAgentReview(options: StartOptions): Run {
     kind: w.kind,
     branch: w.branch,
     focus: options.focus?.trim() || '',
-    maxRounds: config.reviewPolicy.maxRounds,
+    reviewMode,
+    maxRounds,
     allowPassAtMaxRoundsWithoutMediumOrHigh: config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh,
-    autoFixAndReReview,
-    fixWithReviewer,
+    autoFixAndReReview: runAutoFix,
+    fixWithReviewer: runFixWithReviewer,
     fixPlan: initialFixPlan,
-    allowDirectFixAndReReview: initialFixPlan.executor !== 'none',
+    allowDirectFixAndReReview: isArchitecture ? false : initialFixPlan.executor !== 'none',
     autoCloseCompletedSessions: config.reviewPolicy.autoCloseCompletedSessions,
     reviewScope: scopeMode,
     scopeToken: resolvedScope.preview.scopeToken,
     resolvedScopeSummary,
     originReviewers,
-    ...(handoffContext ? {
+    ...(!isArchitecture && handoffContext ? {
       fixedBy: handoffContext.fixedBy,
       fixedByAgents: handoffContext.fixedByAgents ?? [handoffContext.fixedBy],
       previousRunId: handoffContext.previousRunId
-    } : prevSpecOpts?.previousRunId ? {
+    } : !isArchitecture && prevSpecOpts?.previousRunId ? {
       previousRunId: prevSpecOpts.previousRunId
     } : {}),
     selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured',
@@ -1767,7 +1786,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     reportsComplete: false,
     launched
   }
-  if (handoffContext || prevSpecOpts?.previousRunId) {
+  if (!isArchitecture && (handoffContext || prevSpecOpts?.previousRunId)) {
     const inheritedHistory = collectCycleFixHistory(run, previousRun ? [previousRun] : [])
     if (inheritedHistory.length > 0) run.fixHistory = inheritedHistory
   }
@@ -1785,7 +1804,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     )
   }
   // M7 + M8: Capture start baseline tree whenever auto-fix is requested on a Git workspace.
-  if (autoFixAndReReview && isGitWorkspace) {
+  if (runAutoFix && isGitWorkspace) {
     try {
       const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
       const baseTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
@@ -1841,7 +1860,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
       policy: config.reviewPolicy,
       isGitWorkspace,
       dispatchMode: 'direct',
-      reviewers: selected
+      reviewers: selected,
+      reviewMode: run.reviewMode
     })
     run.fixPlan = directPlan
     run.allowDirectFixAndReReview = directPlan.executor !== 'none'

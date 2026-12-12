@@ -8,8 +8,10 @@ export type ReviewDocStrings = {
     multiFix: string
     singleDirectFix: string
     readOnly: string
+    architecture: string
   }
   summaryTitle: (project: string, round: number, maxRounds: number) => string
+  architectureSummaryTitle: (project: string, round: number, maxRounds: number) => string
   overviewHeading: string
   fieldHeader: string
   valueHeader: string
@@ -44,6 +46,7 @@ export type ReviewDocStrings = {
   runMetadataLabel: string
   projectHistoryLabel: string
   historyHeader: (project: string) => string
+  historyArchitectureTag: string
   historyRoundLabel: (round: number, maxRounds: number) => string
   historyBranchLabel: string
   historyReviewersLabel: string
@@ -62,6 +65,7 @@ export type ReviewDocStrings = {
   convergenceHaltNotice: (round: number, maxRounds: number, oscillation: boolean, prevRound: number, prevBlocking: number, curBlocking: number, filesNote: string, stopFilePath: string) => string
   coordFinalHeading: string
   coordFinalBody: (hasFix: boolean, summaryPath: string) => string
+  coordArchFinalBody: (summaryPath: string) => string
 }
 
 export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
@@ -78,9 +82,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: 'Single-author minimal fix → regression-only verification',
       multiFix: 'Read-only audit → High/Medium fix → Regression verification',
       singleDirectFix: 'Single-agent direct fix & self-check',
-      readOnly: 'Read-only audit'
+      readOnly: 'Read-only audit',
+      architecture: 'Architecture & design review (read-only)'
     },
     summaryTitle: (p, r, m) => `# Code Review Summary · ${p} (Round ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# Architecture Review Summary · ${p} (Round ${r} / ${m})`,
     overviewHeading: '## Overview',
     fieldHeader: 'Field',
     valueHeader: 'Value',
@@ -116,6 +122,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: 'Run metadata',
     projectHistoryLabel: 'Project review history',
     historyHeader: (p) => `# ReviewDock History · ${p}\n\n> Concise rolling ledger of review rounds, key findings, self-fix outcomes, and report links so closing review tabs never loses context.\n\n`,
+    historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Round ${r}/${m}`,
     historyBranchLabel: 'Branch',
     historyReviewersLabel: 'Reviewers',
@@ -153,7 +160,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `Once all reviews (and any fix / verification rounds) finish, report a concise summary directly in this conversation (per-reviewer verdicts, deduplicated findings with file:line locations, fixes & verification results, and any circuit-breaker halt or reviewer disagreement needing human decision) and point to ReviewDock’s summary doc at \`${sp}\`. Never run \`git commit\` or \`git push\`.`
-        : `Once all reviews finish, report a concise read-only summary directly in this conversation (per-reviewer verdicts and deduplicated findings with file:line locations) and point to ReviewDock’s summary doc at \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, or run \`git commit\` / \`git push\`.`
+        : `Once all reviews finish, report a concise read-only summary directly in this conversation (per-reviewer verdicts and deduplicated findings with file:line locations) and point to ReviewDock’s summary doc at \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, or run \`git commit\` / \`git push\`.`,
+    coordArchFinalBody: (sp) =>
+      `Once all architecture reviews finish, synthesize a concise read-only decision brief directly in this conversation (and reflect key conclusions in ReviewDock's summary doc at \`${sp}\`) structured into three sections:\n1. **Multi-Reviewer Consensus Risks** — design flaws or risks flagged by 2+ reviewers;\n2. **Divergent Trade-offs & Route Disagreements** — where reviewers propose different architectures or trade-offs, with concise pros and cons;\n3. **Open Decisions Needed From You** — a crisp pre-implementation decision checklist.\nRemain strictly read-only: do NOT modify project files, apply patches, run \`git commit\` / \`git push\`, or open follow-up review rounds.`
   },
 
   zh: {
@@ -169,9 +178,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: '原对话单点修复 → 严格回归复核',
       multiFix: '只读评审 → 高中危最小修复 → 回归复核',
       singleDirectFix: '单代理直接修复并自检',
-      readOnly: '严格只读评审'
+      readOnly: '严格只读评审',
+      architecture: '架构方案评审（严格只读）'
     },
     summaryTitle: (p, r, m) => `# 代码评审纪要 · ${p}（第 ${r} / ${m} 轮）`,
+    architectureSummaryTitle: (p, r, m) => `# 架构方案评审纪要 · ${p}（第 ${r} / ${m} 轮）`,
     overviewHeading: '## 概要',
     fieldHeader: '项目',
     valueHeader: '内容',
@@ -207,6 +218,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: '运行元数据',
     projectHistoryLabel: '项目评审历史',
     historyHeader: (p) => `# ReviewDock 评审记录 · ${p}\n\n> 审阅完成后自动汇总各轮关键发现、修复结果与报告索引；审阅对话关闭后仍可在此完整回溯上下文。\n\n`,
+    historyArchitectureTag: '架构方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 轮`,
     historyBranchLabel: '分支',
     historyReviewersLabel: '代理',
@@ -244,7 +256,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `全部评审（及修复复核）完成后，直接在当前对话向用户汇报精炼总结（各评审结论、去重后的高/中/低危缺陷与文件行号、修复与验证结果；若触发震荡熔断或评审分歧请并排列出交由用户裁决），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。严禁自动执行 \`git commit\` 或 \`git push\`。`
-        : `全部评审完成后，直接在当前对话向用户汇报精炼只读总结（各评审结论、去重后的高/中/低危缺陷与文件行号），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁或执行 \`git commit\` / \`git push\`。`
+        : `全部评审完成后，直接在当前对话向用户汇报精炼只读总结（各评审结论、去重后的高/中/低危缺陷与文件行号），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁或执行 \`git commit\` / \`git push\`。`,
+    coordArchFinalBody: (sp) =>
+      `全部架构方案评审完成后，直接在当前对话输出精炼只读决策简报（并附上 ReviewDock 自动保存的纪要路径 \`${sp}\`），必须按以下三部分综合提炼：\n1. **多评审共识风险（Multi-Reviewer Consensus Risks）**——2 位及以上评审共同指出的核心设计缺陷或风险；\n2. **分歧权衡与路线争议（Divergent Trade-offs & Route Disagreements）**——各评审提出不同架构方案或权衡取舍之处，并列优缺点；\n3. **待你拍板的开放决策（Open Decisions Needed From You）**——编码实施前的精炼决策清单。\n全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或发起后续评审轮次。`
   },
 
   'zh-Hant': {
@@ -260,9 +274,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: '原對話單點修復 → 嚴格回歸複核',
       multiFix: '唯讀評審 → 高中危最小修復 → 回歸複核',
       singleDirectFix: '單代理直接修復並自檢',
-      readOnly: '嚴格唯讀評審'
+      readOnly: '嚴格唯讀評審',
+      architecture: '架構方案評審（嚴格唯讀）'
     },
     summaryTitle: (p, r, m) => `# 程式碼評審紀要 · ${p}（第 ${r} / ${m} 輪）`,
+    architectureSummaryTitle: (p, r, m) => `# 架構方案評審紀要 · ${p}（第 ${r} / ${m} 輪）`,
     overviewHeading: '## 概要',
     fieldHeader: '項目',
     valueHeader: '內容',
@@ -298,6 +314,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: '執行中繼資料',
     projectHistoryLabel: '專案評審歷史',
     historyHeader: (p) => `# ReviewDock 評審紀錄 · ${p}\n\n> 審閱完成後自動彙整各輪關鍵發現、修復結果與報告索引；評審對話關閉後仍可在此完整回溯上下文。\n\n`,
+    historyArchitectureTag: '架構方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 輪`,
     historyBranchLabel: '分支',
     historyReviewersLabel: '代理',
@@ -335,7 +352,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `全部評審（及修復複核）完成後，直接在目前對話向使用者彙報精煉總結（各評審結論、去重後的高/中/低危缺陷與檔案行號、修復與驗證結果；若觸發震盪熔斷或評審分歧請並列交由使用者裁決），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。嚴禁自動執行 \`git commit\` 或 \`git push\`。`
-        : `全部評審完成後，直接在目前對話向使用者彙報精煉唯讀總結（各評審結論、去重後的高/中/低危缺陷與檔案行號），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。全程保持嚴格唯讀：嚴禁修改任何專案檔案、套用修補或執行 \`git commit\` / \`git push\`。`
+        : `全部評審完成後，直接在目前對話向使用者彙報精煉唯讀總結（各評審結論、去重後的高/中/低危缺陷與檔案行號），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。全程保持嚴格唯讀：嚴禁修改任何專案檔案、套用修補或執行 \`git commit\` / \`git push\`。`,
+    coordArchFinalBody: (sp) =>
+      `全部架構方案評審完成後，直接在目前對話輸出精煉唯讀決策簡報（並附上 ReviewDock 紀要路徑 \`${sp}\`），依下列三部分彙整：\n1. **多評審共識風險（Multi-Reviewer Consensus Risks）**——2 位以上評審共同指出的設計缺陷或風險；\n2. **分歧權衡與路線爭議（Divergent Trade-offs & Route Disagreements）**——不同架構建議與優缺點對照；\n3. **待您拍板的開放決策（Open Decisions Needed From You）**——實作前的精煉決策清單。\n全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或開啟後續輪次。`
   },
 
   ja: {
@@ -351,9 +370,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: '単一修正 → 回帰限定検証',
       multiFix: '読み取り専用監査 → High/Medium 修正 → 回帰検証',
       singleDirectFix: '単一エージェント直接修正・自己検証',
-      readOnly: '読み取り専用監査'
+      readOnly: '読み取り専用監査',
+      architecture: '設計・構成レビュー（読み取り専用）'
     },
     summaryTitle: (p, r, m) => `# コードレビュー要約 · ${p}（ラウンド ${r} / ${m}）`,
+    architectureSummaryTitle: (p, r, m) => `# 設計・構成レビュー要約 · ${p}（ラウンド ${r} / ${m}）`,
     overviewHeading: '## 概要',
     fieldHeader: '項目',
     valueHeader: '内容',
@@ -389,6 +410,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: '実行メタデータ',
     projectHistoryLabel: 'プロジェクトレビュー履歴',
     historyHeader: (p) => `# ReviewDock 履歴 · ${p}\n\n> 各ラウンドの主要指摘・修正結果・レポート索引を自動記録します。レビュータブを閉じても文脈を保持します。\n\n`,
+    historyArchitectureTag: '設計・構成',
     historyRoundLabel: (r, m) => `ラウンド ${r}/${m}`,
     historyBranchLabel: 'ブランチ',
     historyReviewersLabel: 'レビュアー',
@@ -426,7 +448,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `すべてのレビュー（および修正・再検証）が完了したら、各レビュアーの判定・重複排除済み指摘（file:line 付き）・修正検証結果・人間の判断が必要な衝突を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。\`git commit\` や \`git push\` は絶対に実行しないでください。`
-        : `すべてのレビューが完了したら、各レビュアーの判定と重複排除済み指摘（file:line 付き）を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更や \`git commit\` / \`git push\` は絶対に実行しないでください。`
+        : `すべてのレビューが完了したら、各レビュアーの判定と重複排除済み指摘（file:line 付き）を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更や \`git commit\` / \`git push\` は絶対に実行しないでください。`,
+    coordArchFinalBody: (sp) =>
+      `すべての設計・構成レビューが完了したら、この会話で簡潔な読み取り専用サマリーを報告し（要約ファイル \`${sp}\` も案内）、次の3項目で統合してください：\n1. **Multi-Reviewer Consensus Risks（複数レビュアー合意リスク）** — 2名以上が指摘した重大な設計リスク；\n2. **Divergent Trade-offs & Route Disagreements（方針の相違とトレードオフ）** — 提案が分かれた論点の長所・短所；\n3. **Open Decisions Needed From You（実装前の確認・判断事項）** — 簡潔な意思決定チェックリスト。\n読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・後続ラウンド起動は行わないでください。`
   },
 
   ko: {
@@ -442,9 +466,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: '단일 작성자 최소 수정 → 회귀 전용 검증',
       multiFix: '읽기 전용 리뷰 → High/Medium 수정 → 회귀 검증',
       singleDirectFix: '단일 에이전트 직접 수정 및 자체 검증',
-      readOnly: '읽기 전용 리뷰'
+      readOnly: '읽기 전용 리뷰',
+      architecture: '아키텍처·설계 리뷰 (읽기 전용)'
     },
     summaryTitle: (p, r, m) => `# 코드 리뷰 요약 · ${p} (라운드 ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# 아키텍처 리뷰 요약 · ${p} (라운드 ${r} / ${m})`,
     overviewHeading: '## 개요',
     fieldHeader: '항목',
     valueHeader: '내용',
@@ -480,6 +506,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: '실행 메타데이터',
     projectHistoryLabel: '프로젝트 리뷰 이력',
     historyHeader: (p) => `# ReviewDock 이력 · ${p}\n\n> 각 라운드의 핵심 발견, 수정 결과, 리포트 링크를 자동 기록합니다.\n\n`,
+    historyArchitectureTag: '아키텍처',
     historyRoundLabel: (r, m) => `라운드 ${r}/${m}`,
     historyBranchLabel: '브랜치',
     historyReviewersLabel: '리뷰어',
@@ -517,7 +544,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `모든 리뷰(및 수정·회귀 검증)가 끝나면 리뷰어별 판정, 중복 제거된 결함(file:line), 수정·검증 결과 및 사용자 판단이 필요한 항목을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. \`git commit\`이나 \`git push\`는 실행하지 마세요.`
-        : `모든 리뷰가 끝나면 리뷰어별 판정과 중복 제거된 결함(file:line)을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하며 파일 수정이나 \`git commit\`/\`git push\`는 실행하지 마세요.`
+        : `모든 리뷰가 끝나면 리뷰어별 판정과 중복 제거된 결함(file:line)을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하며 파일 수정이나 \`git commit\`/\`git push\`는 실행하지 마세요.`,
+    coordArchFinalBody: (sp) =>
+      `모든 아키텍처 리뷰가 완료되면 요약 문서 \`${sp}\` 경로와 함께 다음 3개 섹션으로 간결한 읽기 전용 의사결정 브리핑을 보고하세요:\n1. **Multi-Reviewer Consensus Risks (다중 리뷰어 합의 리스크)** — 2명 이상이 공통 지적한 설계 결함·위험;\n2. **Divergent Trade-offs & Route Disagreements (설계 방향 이견 및 트레이드오프)** — 서로 다른 아키텍처 제안의 장단점 비교;\n3. **Open Decisions Needed From You (구현 전 결정 필요 항목)** — 간결한 의사결정 체크리스트.\n엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, 후속 라운드 실행을 금지합니다.`
   },
 
   es: {
@@ -533,9 +562,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: 'Corrección mínima de autor único → verificación de regresión',
       multiFix: 'Auditoría de solo lectura → Corrección High/Medium → Verificación de regresión',
       singleDirectFix: 'Corrección directa y autoverificación de un agente',
-      readOnly: 'Auditoría de solo lectura'
+      readOnly: 'Auditoría de solo lectura',
+      architecture: 'Revisión de arquitectura y diseño (solo lectura)'
     },
     summaryTitle: (p, r, m) => `# Resumen de Revisión de Código · ${p} (Ronda ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# Resumen de Revisión de Arquitectura · ${p} (Ronda ${r} / ${m})`,
     overviewHeading: '## Resumen General',
     fieldHeader: 'Campo',
     valueHeader: 'Valor',
@@ -571,6 +602,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: 'Metadatos de ejecución',
     projectHistoryLabel: 'Historial de revisiones del proyecto',
     historyHeader: (p) => `# Historial de ReviewDock · ${p}\n\n> Registro conciso de rondas, hallazgos clave, correcciones y enlaces a informes.\n\n`,
+    historyArchitectureTag: 'Arquitectura',
     historyRoundLabel: (r, m) => `Ronda ${r}/${m}`,
     historyBranchLabel: 'Rama',
     historyReviewersLabel: 'Revisores',
@@ -608,7 +640,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `Una vez terminadas todas las revisiones (y las rondas de corrección/verificación), presenta un resumen conciso aquí (veredictos, hallazgos deduplicados con file:line, correcciones y conflictos pendientes de decisión humana) y enlaza \`${sp}\`. Nunca ejecutes \`git commit\` ni \`git push\`.`
-        : `Una vez terminadas todas las revisiones, presenta un resumen conciso de solo lectura aquí (veredictos y hallazgos deduplicados con file:line) y enlaza \`${sp}\`. No modifiques ningún archivo ni ejecutes \`git commit\` ni \`git push\`.`
+        : `Una vez terminadas todas las revisiones, presenta un resumen conciso de solo lectura aquí (veredictos y hallazgos deduplicados con file:line) y enlaza \`${sp}\`. No modifiques ningún archivo ni ejecutes \`git commit\` ni \`git push\`.`,
+    coordArchFinalBody: (sp) =>
+      `Una vez terminadas todas las revisiones de arquitectura, presenta aquí un informe conciso de solo lectura (enlazando \`${sp}\`) en tres secciones:\n1. **Multi-Reviewer Consensus Risks** — riesgos de diseño señalados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — enfoques divergentes con pros y contras;\n3. **Open Decisions Needed From You** — lista breve de decisiones antes de implementar.\nMantente estrictamente en solo lectura: no modifiques archivos, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni abras nuevas rondas.`
   },
 
   fr: {
@@ -624,9 +658,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: 'Correctif minimal auteur unique → vérification de régression',
       multiFix: 'Audit lecture seule → Correctif High/Medium → Vérification de régression',
       singleDirectFix: 'Correctif direct et auto-vérification mono-agent',
-      readOnly: 'Audit en lecture seule'
+      readOnly: 'Audit en lecture seule',
+      architecture: 'Revue d’architecture et de conception (lecture seule)'
     },
     summaryTitle: (p, r, m) => `# Résumé de Revue de Code · ${p} (Tour ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# Résumé de Revue d’Architecture · ${p} (Tour ${r} / ${m})`,
     overviewHeading: '## Aperçu',
     fieldHeader: 'Champ',
     valueHeader: 'Valeur',
@@ -662,6 +698,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: 'Métadonnées d’exécution',
     projectHistoryLabel: 'Historique des revues du projet',
     historyHeader: (p) => `# Historique ReviewDock · ${p}\n\n> Journal concis des tours de revue, constats clés, correctifs et liens vers les rapports.\n\n`,
+    historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Tour ${r}/${m}`,
     historyBranchLabel: 'Branche',
     historyReviewersLabel: 'Relecteurs',
@@ -699,7 +736,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `Une fois toutes les revues (et tours de correction/vérification) terminées, présentez une synthèse concise ici (verdicts, constats dédupliqués avec file:line, correctifs et arbitrages humains requis) et pointez vers \`${sp}\`. N’exécutez jamais \`git commit\` ni \`git push\`.`
-        : `Une fois toutes les revues terminées, présentez une synthèse concise en lecture seule ici (verdicts et constats dédupliqués avec file:line) et pointez vers \`${sp}\`. Ne modifiez aucun fichier et n’exécutez jamais \`git commit\` ni \`git push\`.`
+        : `Une fois toutes les revues terminées, présentez une synthèse concise en lecture seule ici (verdicts et constats dédupliqués avec file:line) et pointez vers \`${sp}\`. Ne modifiez aucun fichier et n’exécutez jamais \`git commit\` ni \`git push\`.`,
+    coordArchFinalBody: (sp) =>
+      `Une fois toutes les revues d’architecture terminées, présentez une synthèse concise en lecture seule ici (en pointant vers \`${sp}\`) structurée en trois parties :\n1. **Multi-Reviewer Consensus Risks** — risques de conception signalés par 2+ relecteurs ;\n2. **Divergent Trade-offs & Route Disagreements** — divergences d’architecture avec avantages et inconvénients ;\n3. **Open Decisions Needed From You** — liste concise des arbitrages avant implémentation.\nRestez strictement en lecture seule : ne modifiez aucun fichier, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne lancez pas de tour suivant.`
   },
 
   pt: {
@@ -715,9 +754,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: 'Correção mínima de autor único → verificação de regressão',
       multiFix: 'Auditoria somente leitura → Correção High/Medium → Verificação de regressão',
       singleDirectFix: 'Correção direta e autoverificação de agente único',
-      readOnly: 'Auditoria somente leitura'
+      readOnly: 'Auditoria somente leitura',
+      architecture: 'Revisão de arquitetura e design (somente leitura)'
     },
     summaryTitle: (p, r, m) => `# Resumo da Revisão de Código · ${p} (Rodada ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# Resumo da Revisão de Arquitetura · ${p} (Rodada ${r} / ${m})`,
     overviewHeading: '## Visão Geral',
     fieldHeader: 'Campo',
     valueHeader: 'Valor',
@@ -753,6 +794,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: 'Metadados da execução',
     projectHistoryLabel: 'Histórico de revisões do projeto',
     historyHeader: (p) => `# Histórico ReviewDock · ${p}\n\n> Registro contínuo das rodadas de revisão, achados principais, correções e links de relatórios.\n\n`,
+    historyArchitectureTag: 'Arquitetura',
     historyRoundLabel: (r, m) => `Rodada ${r}/${m}`,
     historyBranchLabel: 'Branch',
     historyReviewersLabel: 'Revisores',
@@ -790,7 +832,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `Quando todas as revisões (e rodadas de correção/verificação) terminarem, apresente um resumo conciso aqui (vereditos, achados deduplicados com file:line, correções e decisões humanas pendentes) e indique \`${sp}\`. Nunca execute \`git commit\` ou \`git push\`.`
-        : `Quando todas as revisões terminarem, apresente um resumo conciso somente leitura aqui (vereditos e achados deduplicados com file:line) e indique \`${sp}\`. Não modifique nenhum arquivo nem execute \`git commit\` ou \`git push\`.`
+        : `Quando todas as revisões terminarem, apresente um resumo conciso somente leitura aqui (vereditos e achados deduplicados com file:line) e indique \`${sp}\`. Não modifique nenhum arquivo nem execute \`git commit\` ou \`git push\`.`,
+    coordArchFinalBody: (sp) =>
+      `Quando todas as revisões de arquitetura terminarem, apresente um resumo conciso somente leitura aqui (indicando \`${sp}\`) em três seções:\n1. **Multi-Reviewer Consensus Risks** — riscos de design apontados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — abordagens divergentes com prós e contras;\n3. **Open Decisions Needed From You** — checklist objetivo de decisões antes da implementação.\nPermaneça estritamente somente leitura: não modifique arquivos, não aplique patches, não execute \`git commit\`/\`git push\` nem abra novas rodadas.`
   },
 
   ru: {
@@ -806,9 +850,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: 'Минимальное исправление одним автором → регрессионная проверка',
       multiFix: 'Аудит только для чтения → исправление High/Medium → регрессионная проверка',
       singleDirectFix: 'Прямое исправление и самопроверка одним агентом',
-      readOnly: 'Аудит только для чтения'
+      readOnly: 'Аудит только для чтения',
+      architecture: 'Ревью архитектуры и дизайна (только чтение)'
     },
     summaryTitle: (p, r, m) => `# Сводка код-ревью · ${p} (Раунд ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# Сводка архитектурного ревью · ${p} (Раунд ${r} / ${m})`,
     overviewHeading: '## Обзор',
     fieldHeader: 'Поле',
     valueHeader: 'Значение',
@@ -844,6 +890,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: 'Метаданные запуска',
     projectHistoryLabel: 'История ревью проекта',
     historyHeader: (p) => `# История ReviewDock · ${p}\n\n> Краткий журнал раундов ревью, ключевых замечаний, исправлений и ссылок на отчёты.\n\n`,
+    historyArchitectureTag: 'Архитектура',
     historyRoundLabel: (r, m) => `Раунд ${r}/${m}`,
     historyBranchLabel: 'Ветка',
     historyReviewersLabel: 'Ревьюеры',
@@ -881,7 +928,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `После завершения всех проверок (и раундов исправления/регрессии) представьте краткий итог в этом чате (вердикты, дедуплицированные дефекты с file:line, исправления и спорные вопросы для решения пользователя) и укажите путь \`${sp}\`. Никогда не выполняйте \`git commit\` или \`git push\`.`
-        : `После завершения всех проверок представьте краткий итог в режиме только чтения (вердикты и дедуплицированные дефекты с file:line) и укажите путь \`${sp}\`. Не изменяйте файлы проекта и не выполняйте \`git commit\` или \`git push\`.`
+        : `После завершения всех проверок представьте краткий итог в режиме только чтения (вердикты и дедуплицированные дефекты с file:line) и укажите путь \`${sp}\`. Не изменяйте файлы проекта и не выполняйте \`git commit\` или \`git push\`.`,
+    coordArchFinalBody: (sp) =>
+      `После завершения всех архитектурных проверок представьте краткий итог в режиме только чтения (со ссылкой на \`${sp}\`) из трёх разделов:\n1. **Multi-Reviewer Consensus Risks** — риски проектирования, отмеченные 2+ ревьюерами;\n2. **Divergent Trade-offs & Route Disagreements** — расхождения по архитектуре с плюсами и минусами;\n3. **Open Decisions Needed From You** — краткий список решений перед реализацией.\nОставайтесь строго в режиме чтения: не изменяйте файлы, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не запускайте новые раунды.`
   },
 
   tr: {
@@ -897,9 +946,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: 'Tek yazar minimal düzeltme → regresyon doğrulaması',
       multiFix: 'Salt okunur denetim → High/Medium düzeltme → Regresyon doğrulaması',
       singleDirectFix: 'Tek ajan doğrudan düzeltme ve öz kontrol',
-      readOnly: 'Salt okunur denetim'
+      readOnly: 'Salt okunur denetim',
+      architecture: 'Mimari ve tasarım incelemesi (salt okunur)'
     },
     summaryTitle: (p, r, m) => `# Kod İnceleme Özeti · ${p} (Tur ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# Mimari İnceleme Özeti · ${p} (Tur ${r} / ${m})`,
     overviewHeading: '## Genel Bakış',
     fieldHeader: 'Alan',
     valueHeader: 'Değer',
@@ -935,6 +986,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: 'Çalıştırma üst verileri',
     projectHistoryLabel: 'Proje inceleme geçmişi',
     historyHeader: (p) => `# ReviewDock Geçmişi · ${p}\n\n> İnceleme turları, temel bulgular, düzeltmeler ve rapor bağlantılarının özlü kaydı.\n\n`,
+    historyArchitectureTag: 'Mimari',
     historyRoundLabel: (r, m) => `Tur ${r}/${m}`,
     historyBranchLabel: 'Dal',
     historyReviewersLabel: 'İnceleyiciler',
@@ -972,7 +1024,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `Tüm incelemeler (ve düzeltme/doğrulama turları) tamamlandığında burada özlü bir özet paylaşın (kararlar, file:line ile tekilleştirilmiş bulgular, düzeltmeler ve insan kararı gereken çakışmalar) ve \`${sp}\` belgesini gösterin. Asla \`git commit\` veya \`git push\` çalıştırmayın.`
-        : `Tüm incelemeler tamamlandığında burada salt okunur özlü bir özet paylaşın (kararlar ve file:line ile tekilleştirilmiş bulgular) ve \`${sp}\` belgesini gösterin. Hiçbir proje dosyasını değiştirmeyin ve asla \`git commit\` veya \`git push\` çalıştırmayın.`
+        : `Tüm incelemeler tamamlandığında burada salt okunur özlü bir özet paylaşın (kararlar ve file:line ile tekilleştirilmiş bulgular) ve \`${sp}\` belgesini gösterin. Hiçbir proje dosyasını değiştirmeyin ve asla \`git commit\` veya \`git push\` çalıştırmayın.`,
+    coordArchFinalBody: (sp) =>
+      `Tüm mimari incelemeler tamamlandığında burada salt okunur özlü bir karar özeti paylaşın (\`${sp}\` yolunu da gösterin) ve üç bölümde toplayın:\n1. **Multi-Reviewer Consensus Risks** — 2+ inceleyici tarafından işaretlenen tasarım riskleri;\n2. **Divergent Trade-offs & Route Disagreements** — farklı mimari yaklaşımlar ve artı/eksileri;\n3. **Open Decisions Needed From You** — uygulama öncesi kısa karar listesi.\nKesinlikle salt okunur kalın: dosya değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve yeni tur açmayın.`
   },
 
   de: {
@@ -988,9 +1042,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleAuthorFix: 'Minimaler Fix durch Einzelautor → Regressionsprüfung',
       multiFix: 'Nur-Lese-Audit → High/Medium-Fix → Regressionsprüfung',
       singleDirectFix: 'Direktfix & Selbstprüfung durch Einzelagent',
-      readOnly: 'Nur-Lese-Audit'
+      readOnly: 'Nur-Lese-Audit',
+      architecture: 'Architektur- & Design-Review (schreibgeschützt)'
     },
     summaryTitle: (p, r, m) => `# Code-Review-Zusammenfassung · ${p} (Runde ${r} / ${m})`,
+    architectureSummaryTitle: (p, r, m) => `# Architektur-Review-Zusammenfassung · ${p} (Runde ${r} / ${m})`,
     overviewHeading: '## Übersicht',
     fieldHeader: 'Feld',
     valueHeader: 'Wert',
@@ -1026,6 +1082,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     runMetadataLabel: 'Lauf-Metadaten',
     projectHistoryLabel: 'Projekt-Review-Verlauf',
     historyHeader: (p) => `# ReviewDock-Verlauf · ${p}\n\n> Kompaktes Protokoll aller Review-Runden, Kernbefunde, Fixes und Berichtslinks.\n\n`,
+    historyArchitectureTag: 'Architektur',
     historyRoundLabel: (r, m) => `Runde ${r}/${m}`,
     historyBranchLabel: 'Branch',
     historyReviewersLabel: 'Prüfer',
@@ -1063,7 +1120,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coordFinalBody: (hasFix, sp) =>
       hasFix
         ? `Sobald alle Reviews (und Fix-/Verifikationsrunden) abgeschlossen sind, gib hier eine knappe Zusammenfassung aus (Urteile, deduplizierte Befunde mit file:line, Fixes sowie Konflikte für eine menschliche Entscheidung) und verweise auf \`${sp}\`. Führe niemals \`git commit\` oder \`git push\` aus.`
-        : `Sobald alle Reviews abgeschlossen sind, gib hier eine knappe schreibgeschützte Zusammenfassung aus (Urteile und deduplizierte Befunde mit file:line) und verweise auf \`${sp}\`. Ändere keine Projektdateien und führe niemals \`git commit\` oder \`git push\` aus.`
+        : `Sobald alle Reviews abgeschlossen sind, gib hier eine knappe schreibgeschützte Zusammenfassung aus (Urteile und deduplizierte Befunde mit file:line) und verweise auf \`${sp}\`. Ändere keine Projektdateien und führe niemals \`git commit\` oder \`git push\` aus.`,
+    coordArchFinalBody: (sp) =>
+      `Sobald alle Architektur-Reviews abgeschlossen sind, gib hier eine knappe schreibgeschützte Entscheidungsvorlage aus (mit Verweis auf \`${sp}\`), gegliedert in drei Abschnitte:\n1. **Multi-Reviewer Consensus Risks** — von 2+ Prüfern gemeldete Design-Risiken;\n2. **Divergent Trade-offs & Route Disagreements** — unterschiedliche Architekturvorschläge mit Vor- und Nachteilen;\n3. **Open Decisions Needed From You** — kompakte Entscheidungs-Checkliste vor der Umsetzung.\nBleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und starte keine Folgerunde.`
   }
 }
 

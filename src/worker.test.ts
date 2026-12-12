@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { discoverCatalog, parseDevinCliModelsList, parseDevinConfigOptions } from './catalog'
+import { createDefaultConfig, normalizeConfig, readConfigFile, writeConfig } from './config'
 import type { CrCatalog, CrReviewLaunchResult, StandardAgentId } from './protocol'
 import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut, reconcileRunStatus } from './review-runner'
 import * as main from './worker'
@@ -1915,3 +1916,187 @@ test('Devin catalog fix (4): worker throttles degraded auto-recheck, auto-recove
   assert.equal(typeof cmdResult, 'string')
   assert.ok((cmdResult as string).includes('4 Devin families'), `unexpected command output: ${cmdResult}`)
 }))
+
+test('reviewMode persistence, 3-tier workspaceProfiles inheritance, Save/Reset Global Default, validation, and cr.openFindingFile line:0 handling', async () => {
+  const dir = fs.mkdtempSync(path.join(process.cwd(), '.cr-fixture-'))
+  const cfgPath = path.join(dir, 'cr-models.json')
+  const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const prevOrcaBin = process.env.CR_MODEL_SWITCHER_ORCA_BIN
+  const prevLocale = process.env.REVIEWDOCK_UI_LOCALE
+  process.env.CR_MODEL_SWITCHER_CONFIG_PATH = cfgPath
+  process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+  process.env.REVIEWDOCK_UI_LOCALE = 'en'
+
+  try {
+    // 1. Normalization & backward compatibility when reviewMode is omitted or unknown
+    const legacy = createDefaultConfig()
+    const legacyRaw = JSON.parse(JSON.stringify(legacy)) as Record<string, unknown>
+    delete legacyRaw.reviewMode
+    assert.equal(normalizeConfig(legacyRaw).reviewMode, 'code', 'omitted reviewMode must default to code')
+    assert.equal(normalizeConfig({ ...legacyRaw, reviewMode: 'architecture' }).reviewMode, 'architecture')
+    assert.equal(normalizeConfig({ ...legacyRaw, reviewMode: 'future-mode' }).reviewMode, 'code', 'unknown string reviewMode normalizes safely to code')
+
+    // Non-string reviewMode fails closed without corrupting config
+    fs.writeFileSync(cfgPath, JSON.stringify({ ...legacyRaw, reviewMode: 123 }, null, 2))
+    assert.throws(() => readConfigFile(cfgPath), /Invalid reviewMode/i)
+
+    // Unknown string on disk reads cleanly and normalizes to 'code'
+    fs.writeFileSync(cfgPath, JSON.stringify({ ...legacyRaw, reviewMode: 'experimental-future' }, null, 2))
+    const parsedUnknown = readConfigFile(cfgPath)
+    assert.equal(parsedUnknown.config.reviewMode, 'code')
+    // Restore clean default file
+    fs.rmSync(cfgPath, { force: true })
+
+    // Create a git repo with two worktrees (wsA, wsB) sharing repoKey + unrelated repo (wsC)
+    const repoMain = path.join(dir, 'repo-alpha-main')
+    const repoSibling = path.join(dir, 'repo-alpha-wt2')
+    const repoOther = path.join(dir, 'repo-beta')
+    fs.mkdirSync(repoMain, { recursive: true })
+    fs.mkdirSync(repoOther, { recursive: true })
+    const runGit = (cwd: string, ...args: string[]) => execFileSync(
+      'git',
+      ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+      { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull }, stdio: ['ignore', 'pipe', 'pipe'] }
+    ).trim()
+    runGit(repoMain, 'init', '-b', 'main')
+    fs.mkdirSync(path.join(repoMain, 'docs'), { recursive: true })
+    fs.writeFileSync(path.join(repoMain, 'docs', 'rfc.md'), '# RFC\n\nArchitecture design\n')
+    fs.mkdirSync(path.join(repoMain, 'src', 'runner'), { recursive: true })
+    fs.writeFileSync(path.join(repoMain, 'src', 'runner', 'index.ts'), 'export const ok = true\n')
+    runGit(repoMain, 'add', '.')
+    runGit(repoMain, 'commit', '-m', 'init alpha')
+    runGit(repoMain, 'worktree', 'add', '-b', 'feat/arch', repoSibling)
+
+    runGit(repoOther, 'init', '-b', 'main')
+    fs.writeFileSync(path.join(repoOther, 'app.ts'), 'export const beta = 1\n')
+    runGit(repoOther, 'add', '.')
+    runGit(repoOther, 'commit', '-m', 'init beta')
+
+    // Fake orca CLI recording `file open` arguments
+    const cliLog = path.join(dir, 'orca-cli.log')
+    const fakeOrca = path.join(dir, 'orca')
+    fs.writeFileSync(
+      fakeOrca,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify(args) + '\\n');
+process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }));
+`,
+      { mode: 0o755 }
+    )
+    process.env.CR_MODEL_SWITCHER_ORCA_BIN = fakeOrca
+
+    const workspaces = [
+      { id: 'repoA::wsA', name: 'alpha-main', path: repoMain, kind: 'worktree' as const, hostId: 'local', project: 'alpha', branch: 'main' },
+      { id: 'repoA::wsB', name: 'alpha-wt2', path: repoSibling, kind: 'worktree' as const, hostId: 'local', project: 'alpha', branch: 'feat/arch' },
+      { id: 'repoB::wsC', name: 'beta', path: repoOther, kind: 'worktree' as const, hostId: 'local', project: 'beta', branch: 'main' }
+    ]
+    let activeIdx = 0
+    const host = mockHost()
+    host.respond('workspace.readContext', () => ({
+      workspaceId: workspaces[activeIdx].id,
+      displayName: workspaces[activeIdx].name,
+      branch: workspaces[activeIdx].branch,
+      terminals: []
+    }))
+    host.respond('workspace.list', () => ({ workspaces, truncated: false }))
+
+    const worker = await mountWorker(main, { host })
+    const s0 = await worker.request('cr.getState')
+    assert.equal(s0.config.reviewMode, 'code')
+    assert.equal(s0.workspaceProfile?.source, 'global')
+
+    // 2. Reject invalid RPC payloads without corrupting config
+    await assert.rejects(
+      worker.request('cr.setReviewMode', { expectedRevision: s0.revision, reviewMode: 'invalid-mode' as never }),
+      /Invalid review mode/i
+    )
+    await assert.rejects(
+      worker.request('cr.setReviewPolicy', { expectedRevision: s0.revision, reviewMode: 'invalid-mode' as never }),
+      /Invalid reviewMode/i
+    )
+    await assert.rejects(
+      worker.request('cr.runReview', { clientRequestId: 'bad-mode-req', expectedRevision: s0.revision, mode: 'bogus' as never }),
+      /Invalid review mode/i
+    )
+
+    // Set non-default Code policy on wsA, then switch wsA to architecture mode
+    const sPol = await worker.request('cr.setReviewPolicy', {
+      expectedRevision: s0.revision,
+      maxRounds: 5,
+      autoFixAndReReview: true,
+      fixWithReviewer: true
+    })
+    const sArchA = await worker.request('cr.setReviewMode', {
+      expectedRevision: sPol.revision,
+      reviewMode: 'architecture'
+    })
+    assert.equal(sArchA.config.reviewMode, 'architecture')
+    assert.equal(sArchA.workspaceProfile?.source, 'workspace')
+    // Stored Code policy values remain untouched
+    assert.equal(sArchA.config.reviewPolicy.maxRounds, 5)
+    assert.equal(sArchA.config.reviewPolicy.autoFixAndReReview, true)
+    assert.equal(sArchA.config.reviewPolicy.fixWithReviewer, true)
+
+    // 3. Layer 2: Same-repo sibling wsB inherits reviewMode='architecture' (read-only)
+    activeIdx = 1
+    const sB = await worker.request('cr.getState')
+    assert.equal(sB.workspaceProfile?.source, 'repo-inherited')
+    assert.equal(sB.config.reviewMode, 'architecture')
+
+    // Layer 3: Unrelated repo wsC stays on global 'code'
+    activeIdx = 2
+    const sC = await worker.request('cr.getState')
+    assert.equal(sC.workspaceProfile?.source, 'global')
+    assert.equal(sC.config.reviewMode, 'code')
+
+    // 4. Save wsA as Global Default -> global becomes 'architecture', wsC inherits 'architecture'
+    activeIdx = 0
+    const sABack = await worker.request('cr.getState')
+    const sSavedGlobal = await worker.request('cr.saveWorkspaceAsGlobalDefault', { expectedRevision: sABack.revision })
+    assert.equal(sSavedGlobal.config.reviewMode, 'architecture')
+    activeIdx = 2
+    const sCAfterGlobal = await worker.request('cr.getState')
+    assert.equal(sCAfterGlobal.config.reviewMode, 'architecture')
+
+    // Reset global back to 'code' via wsC, then reset wsA to Global Default -> wsA restores 'code'
+    const sCBackCode = await worker.request('cr.setReviewMode', { expectedRevision: sCAfterGlobal.revision, reviewMode: 'code' })
+    const sGlobalCode = await worker.request('cr.saveWorkspaceAsGlobalDefault', { expectedRevision: sCBackCode.revision })
+    assert.equal(sGlobalCode.config.reviewMode, 'code')
+    activeIdx = 0
+    const sABeforeReset = await worker.request('cr.getState')
+    const sAReset = await worker.request('cr.resetWorkspaceProfile', { expectedRevision: sABeforeReset.revision, scope: 'global' })
+    assert.equal(sAReset.workspaceProfile?.source, 'global')
+    assert.equal(sAReset.config.reviewMode, 'code')
+
+    // 5. cr.openFindingFile handles line: 0 -> jumps to line 1 for a real file, fails gracefully on directories
+    const openZero = await worker.request('cr.openFindingFile', { file: 'docs/rfc.md', line: 0 })
+    assert.equal(openZero.opened, true)
+    const logged = fs.readFileSync(cliLog, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[])
+    assert.ok(
+      logged.some(a => a[0] === 'file' && a[1] === 'open' && a.includes('docs/rfc.md') && a.includes('--line') && a.includes('1')),
+      'line: 0 on a real file must jump to line 1'
+    )
+    const openDir = await worker.request('cr.openFindingFile', { file: 'src/runner', line: 0 })
+    assert.equal(openDir.opened, false, 'directory/module path must fail gracefully without throwing')
+
+    // Verify writeConfig CAS preserves valid reviewMode
+    const disk = readConfigFile(cfgPath)
+    const written = writeConfig({ ...disk.config, reviewMode: 'architecture' }, disk.etag, cfgPath)
+    assert.equal(written.config.reviewMode, 'architecture')
+    assert.equal(readConfigFile(cfgPath).config.reviewMode, 'architecture')
+  } finally {
+    main.deactivate()
+    if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+    else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+    if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
+    else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
+    if (prevLocale === undefined) delete process.env.REVIEWDOCK_UI_LOCALE
+    else process.env.REVIEWDOCK_UI_LOCALE = prevLocale
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

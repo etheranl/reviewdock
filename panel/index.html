@@ -620,6 +620,63 @@
         min-width: 0;
       }
 
+      .mode-seg {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-track);
+      }
+
+      .mode-pill {
+        appearance: none;
+        border: 1px solid transparent;
+        border-radius: calc(var(--radius-control) - 2px);
+        background: transparent;
+        color: var(--muted-fg);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.25;
+        padding: 4px 6px;
+        min-width: 0;
+        min-height: 24px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        transition:
+          background-color 140ms var(--ease-out),
+          color 140ms var(--ease-out),
+          box-shadow 140ms var(--ease-out),
+          transform 120ms var(--ease-out);
+      }
+
+      .mode-pill:active {
+        transform: scale(0.98);
+      }
+
+      .mode-pill.is-active {
+        background: var(--surface-thumb);
+        color: var(--fg);
+        font-weight: 600;
+        box-shadow: var(--shadow-thumb);
+      }
+
+      .mode-pill:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+        outline-offset: -1px;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .mode-pill:not(.is-active):hover {
+          color: var(--fg);
+          background: var(--surface-control-hover);
+        }
+      }
+
       .scope-seg {
         display: grid;
         grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1089,6 +1146,25 @@
         border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
       }
 
+      .run-mode-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 5px;
+        border-radius: 999px;
+        font-size: 9.5px;
+        font-weight: 600;
+        line-height: 1.3;
+        max-width: 84px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex-shrink: 1;
+        background: var(--accent-soft);
+        color: var(--primary);
+        border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
+      }
+
       .run-agent-top {
         display: flex;
         align-items: center;
@@ -1347,6 +1423,22 @@
 
       .run-finding-file-btn:active {
         transform: scale(0.96);
+      }
+
+      .run-finding-file-tag {
+        display: inline-block;
+        max-width: 100%;
+        padding: 1px 5px;
+        border-radius: 4px;
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-track);
+        color: var(--muted-fg);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        line-height: 1.35;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       .run-finding-consensus {
@@ -1669,8 +1761,15 @@
         transition: opacity 150ms var(--ease-out);
       }
 
+      .policy-row.is-disabled,
+      .policy-toggle-row.is-disabled,
       .policy-sub-toggle.is-disabled {
         opacity: 0.52;
+      }
+
+      .policy-row.is-disabled .stepper-btn,
+      .policy-toggle-row.is-disabled .switch-btn {
+        cursor: not-allowed;
       }
 
       .fix-plan-preview {
@@ -3511,7 +3610,21 @@
             toastSlotRemoved: 'Removed {name}',
             devinExtraHint: 'Uses serialized DEVIN_MODEL injection during multi-Devin reviews',
             orcaCache: 'Orca cache',
-            devinCli: 'Devin CLI'
+            devinCli: 'Devin CLI',
+            reviewModeAria: 'Review mode',
+            reviewModeCode: 'Code',
+            reviewModeArch: 'Architecture',
+            reviewModeCodeTip: 'Audit code diffs or repository source with optional auto-fix rounds',
+            reviewModeArchTip: 'Single-round read-only architecture & technical design review (RFCs, proposals, trade-offs)',
+            modeArchReadOnly: 'Architecture · read-only',
+            focusPhArch: 'Proposal, goals, constraints, or RFC path (optional · blank uses chat/repo)',
+            focusTipArch: 'Optional technical proposal, constraints, or RFC/design doc paths; leave blank to audit the current chat proposal or repository architecture',
+            toastMode: 'Review mode: {label}',
+            fixPlanArchMode: 'Architecture mode: strictly read-only, single-round (1 round; saved Code policy preserved)',
+            scopePreviewArchBaseline: 'Repo architecture & proposal (clean tree)',
+            scopePreviewArchFullRepo: 'Full repository architecture & proposal',
+            scopePreviewArchNonGit: 'Project architecture & proposal (non-Git)',
+            scopePreviewArchUncommitted: 'Uncommitted ({u} paths) + architecture'
           },
           zh: {
             jointReview: '联合评审', presets: '预设档位', syncsAll: '一键同步全部代理', custom: '自定义',
@@ -3694,7 +3807,21 @@
             toastSlotRemoved: '已移除 {name}',
             devinExtraHint: '多 Devin 联审时自动串行注入该槽位的 DEVIN_MODEL',
             orcaCache: 'Orca 本地缓存',
-            devinCli: 'Devin CLI'
+            devinCli: 'Devin CLI',
+            reviewModeAria: '评审模式',
+            reviewModeCode: '代码',
+            reviewModeArch: '架构方案',
+            reviewModeCodeTip: '审阅代码变更或仓库源码，支持多轮自动修复闭环',
+            reviewModeArchTip: '单轮严格只读架构与技术方案评审（RFC、方案权衡与风险决策）',
+            modeArchReadOnly: '架构方案 · 只读',
+            focusPhArch: '方案目标、约束或 RFC 路径（选填，留空评审当前对话方案/仓库架构）',
+            focusTipArch: '可选填写技术方案、目标约束或设计文档路径；留空则自动提炼当前对话方案或审阅仓库架构',
+            toastMode: '评审模式：{label}',
+            fixPlanArchMode: '架构方案模式：严格只读、单轮（1 轮，保留已存代码策略）',
+            scopePreviewArchBaseline: '仓库架构与方案（工作区干净）',
+            scopePreviewArchFullRepo: '全仓架构与方案',
+            scopePreviewArchNonGit: '项目架构与方案（非 Git）',
+            scopePreviewArchUncommitted: '未提交（{u} 项）+ 仓库架构'
           },
           'zh-Hant': {
             jointReview: '聯合評審', presets: '預設檔位', syncsAll: '一鍵同步所有代理', custom: '自訂',
@@ -3877,7 +4004,21 @@
             toastSlotRemoved: '已移除 {name}',
             devinExtraHint: '多 Devin 聯審時自動序列注入此槽位的 DEVIN_MODEL',
             orcaCache: 'Orca 本機快取',
-            devinCli: 'Devin CLI'
+            devinCli: 'Devin CLI',
+            reviewModeAria: '評審模式',
+            reviewModeCode: '程式碼',
+            reviewModeArch: '架構方案',
+            reviewModeCodeTip: '審閱程式碼變更或儲存庫原始碼，支援多輪自動修復閉環',
+            reviewModeArchTip: '單輪嚴格唯讀架構與技術方案評審（RFC、方案權衡與風險決策）',
+            modeArchReadOnly: '架構方案 · 唯讀',
+            focusPhArch: '方案目標、約束或 RFC 路徑（選填，留空評審目前對話方案/架構）',
+            focusTipArch: '可選填寫技術方案、目標約束或設計文件路徑；留空則提煉目前對話方案或審閱儲存庫架構',
+            toastMode: '評審模式：{label}',
+            fixPlanArchMode: '架構方案模式：嚴格唯讀、單輪（1 輪，保留已存程式碼策略）',
+            scopePreviewArchBaseline: '儲存庫架構與方案（工作區乾淨）',
+            scopePreviewArchFullRepo: '全倉架構與方案',
+            scopePreviewArchNonGit: '專案架構與方案（非 Git）',
+            scopePreviewArchUncommitted: '未提交（{u} 項）+ 儲存庫架構'
           },
           ja: {
             jointReview: '合同レビュー', presets: 'プリセット', syncsAll: '全エージェントを同期', custom: 'カスタム',
@@ -4060,7 +4201,21 @@
             toastSlotRemoved: '{name} を削除しました',
             devinExtraHint: '複数 Devin レビュー時はこのスロットの DEVIN_MODEL を順次適用',
             orcaCache: 'Orca キャッシュ',
-            devinCli: 'Devin CLI'
+            devinCli: 'Devin CLI',
+            reviewModeAria: 'レビューモード',
+            reviewModeCode: 'コード',
+            reviewModeArch: '設計・構成',
+            reviewModeCodeTip: 'コード差分やリポジトリ全体を監査（自動修正ラウンド対応）',
+            reviewModeArchTip: '1ラウンド読み取り専用の設計・アーキテクチャレビュー（RFC・設計案・トレードオフ）',
+            modeArchReadOnly: '設計・構成 · 読取専用',
+            focusPhArch: '設計案・制約・RFCパス（任意・空欄で会話案/構成を監査）',
+            focusTipArch: '任意の設計案・要件制約・RFCパスを入力。空欄なら現在の会話の提案やリポジトリ構成を監査します',
+            toastMode: 'レビューモード: {label}',
+            fixPlanArchMode: '設計モード: 厳格な読み取り専用・1ラウンド（コード設定は保持）',
+            scopePreviewArchBaseline: 'リポジトリ構成と設計案（差分なし）',
+            scopePreviewArchFullRepo: '全リポジトリ構成と設計案',
+            scopePreviewArchNonGit: 'プロジェクト構成と設計案（非Git）',
+            scopePreviewArchUncommitted: '未コミット ({u} 件) + 構成'
           },
           ko: {
             jointReview: '합동 리뷰', presets: '프리셋', syncsAll: '모든 에이전트 동기화', custom: '사용자 지정',
@@ -4243,7 +4398,21 @@
             toastSlotRemoved: '{name} 제거됨',
             devinExtraHint: '다중 Devin 리뷰 시 이 슬롯의 DEVIN_MODEL을 순차 주입',
             orcaCache: 'Orca 캐시',
-            devinCli: 'Devin CLI'
+            devinCli: 'Devin CLI',
+            reviewModeAria: '리뷰 모드',
+            reviewModeCode: '코드',
+            reviewModeArch: '아키텍처',
+            reviewModeCodeTip: '코드 변경이나 저장소 소스를 감사 (자동 수정 라운드 지원)',
+            reviewModeArchTip: '단일 라운드 읽기 전용 아키텍처·기술 설계 리뷰 (RFC, 제안서, 트레이드오프)',
+            modeArchReadOnly: '아키텍처 · 읽기 전용',
+            focusPhArch: '제안·목표·제약 또는 RFC 경로 (선택 · 비우면 대화/저장소 검토)',
+            focusTipArch: '기술 제안, 제약 조건 또는 RFC/설계 문서 경로를 입력하세요. 비워두면 현재 대화의 제안이나 저장소 아키텍처를 검토합니다',
+            toastMode: '리뷰 모드: {label}',
+            fixPlanArchMode: '아키텍처 모드: 엄격한 읽기 전용·단일 라운드 (코드 정책 유지)',
+            scopePreviewArchBaseline: '저장소 아키텍처 및 제안 (변경 없음)',
+            scopePreviewArchFullRepo: '전체 저장소 아키텍처 및 제안',
+            scopePreviewArchNonGit: '프로젝트 아키텍처 및 제안 (비 Git)',
+            scopePreviewArchUncommitted: '미커밋 ({u}개) + 아키텍처'
           },
           es: {
             jointReview: 'Revisión conjunta', presets: 'Preajustes', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -4426,7 +4595,21 @@
             toastSlotRemoved: 'Eliminado {name}',
             devinExtraHint: 'Inyecta DEVIN_MODEL en serie al usar varios Devin',
             orcaCache: 'Caché de Orca',
-            devinCli: 'CLI de Devin'
+            devinCli: 'CLI de Devin',
+            reviewModeAria: 'Modo de revisión',
+            reviewModeCode: 'Código',
+            reviewModeArch: 'Arquitectura',
+            reviewModeCodeTip: 'Audita cambios de código o el repositorio con correcciones opcionales',
+            reviewModeArchTip: 'Revisión de arquitectura y diseño de 1 ronda en solo lectura (RFC, propuestas, trade-offs)',
+            modeArchReadOnly: 'Arquitectura · solo lectura',
+            focusPhArch: 'Propuesta, restricciones o RFC (opcional · vacío usa chat/repo)',
+            focusTipArch: 'Describe la propuesta, objetivos, restricciones o rutas RFC; déjalo vacío para auditar el chat actual o la arquitectura del repositorio',
+            toastMode: 'Modo de revisión: {label}',
+            fixPlanArchMode: 'Modo Arquitectura: solo lectura, 1 ronda (política de Código intacta)',
+            scopePreviewArchBaseline: 'Arquitectura del repo y propuesta (limpio)',
+            scopePreviewArchFullRepo: 'Arquitectura completa del repo y propuesta',
+            scopePreviewArchNonGit: 'Arquitectura del proyecto y propuesta (sin Git)',
+            scopePreviewArchUncommitted: 'Sin confirmar ({u}) + arquitectura'
           },
           fr: {
             jointReview: 'Revue conjointe', presets: 'Préréglages', syncsAll: 'Synchronise tout', custom: 'Personnalisé',
@@ -4609,7 +4792,21 @@
             toastSlotRemoved: '{name} retiré',
             devinExtraHint: 'Injecte DEVIN_MODEL en série lors des revues multi-Devin',
             orcaCache: 'Cache Orca',
-            devinCli: 'CLI Devin'
+            devinCli: 'CLI Devin',
+            reviewModeAria: 'Mode de revue',
+            reviewModeCode: 'Code',
+            reviewModeArch: 'Architecture',
+            reviewModeCodeTip: 'Auditer les diffs ou le dépôt avec boucles de correction optionnelles',
+            reviewModeArchTip: 'Revue d’architecture et conception en 1 tour lecture seule (RFC, compromis, risques)',
+            modeArchReadOnly: 'Architecture · lecture seule',
+            focusPhArch: 'Proposition, contraintes ou RFC (facultatif · vide = chat/dépôt)',
+            focusTipArch: 'Décrivez la proposition, contraintes ou chemins RFC ; laissez vide pour auditer le chat actif ou l’architecture du dépôt',
+            toastMode: 'Mode de revue : {label}',
+            fixPlanArchMode: 'Mode Architecture : lecture seule, 1 tour (politique Code conservée)',
+            scopePreviewArchBaseline: 'Architecture du dépôt et proposition (propre)',
+            scopePreviewArchFullRepo: 'Architecture complète du dépôt et proposition',
+            scopePreviewArchNonGit: 'Architecture du projet et proposition (hors Git)',
+            scopePreviewArchUncommitted: 'Non validé ({u}) + architecture'
           },
           pt: {
             jointReview: 'Revisão conjunta', presets: 'Predefinições', syncsAll: 'Sincroniza todos', custom: 'Personalizado',
@@ -4792,7 +4989,21 @@
             toastSlotRemoved: '{name} removido',
             devinExtraHint: 'Injeta DEVIN_MODEL em série nas revisões multi-Devin',
             orcaCache: 'Cache do Orca',
-            devinCli: 'CLI do Devin'
+            devinCli: 'CLI do Devin',
+            reviewModeAria: 'Modo de revisão',
+            reviewModeCode: 'Código',
+            reviewModeArch: 'Arquitetura',
+            reviewModeCodeTip: 'Auditar diffs de código ou o repositório com rodadas de correção opcionais',
+            reviewModeArchTip: 'Revisão de arquitetura e design de 1 rodada somente leitura (RFCs, propostas, trade-offs)',
+            modeArchReadOnly: 'Arquitetura · somente leitura',
+            focusPhArch: 'Proposta, restrições ou RFC (opcional · vazio usa chat/repo)',
+            focusTipArch: 'Descreva a proposta, metas, restrições ou caminhos de RFC; deixe vazio para auditar o chat atual ou a arquitetura do repositório',
+            toastMode: 'Modo de revisão: {label}',
+            fixPlanArchMode: 'Modo Arquitetura: somente leitura, 1 rodada (política de Código mantida)',
+            scopePreviewArchBaseline: 'Arquitetura do repo e proposta (limpo)',
+            scopePreviewArchFullRepo: 'Arquitetura completa do repo e proposta',
+            scopePreviewArchNonGit: 'Arquitetura do projeto e proposta (sem Git)',
+            scopePreviewArchUncommitted: 'Não commitado ({u}) + arquitetura'
           },
           ru: {
             jointReview: 'Совместное ревью', presets: 'Пресеты', syncsAll: 'Синхр. все агенты', custom: 'Свой',
@@ -4975,7 +5186,21 @@
             toastSlotRemoved: 'Удалён {name}',
             devinExtraHint: 'Последовательная подстановка DEVIN_MODEL при мульти-Devin ревью',
             orcaCache: 'Кэш Orca',
-            devinCli: 'CLI Devin'
+            devinCli: 'CLI Devin',
+            reviewModeAria: 'Режим ревью',
+            reviewModeCode: 'Код',
+            reviewModeArch: 'Архитектура',
+            reviewModeCodeTip: 'Аудит диффов или кода репозитория с опциональными раундами правок',
+            reviewModeArchTip: 'Однораундовое архитектурное ревью только для чтения (RFC, дизайн, компромиссы)',
+            modeArchReadOnly: 'Архитектура · чтение',
+            focusPhArch: 'План, ограничения или путь RFC (пусто = чат/репо)',
+            focusTipArch: 'Опишите техническое предложение, цели, ограничения или пути к RFC; оставьте пустым для аудита плана из чата или архитектуры репо',
+            toastMode: 'Режим ревью: {label}',
+            fixPlanArchMode: 'Архитектура: только чтение, 1 раунд (политика Кода сохранена)',
+            scopePreviewArchBaseline: 'Архитектура репо и план (без изменений)',
+            scopePreviewArchFullRepo: 'Полная архитектура репо и план',
+            scopePreviewArchNonGit: 'Архитектура проекта и план (без Git)',
+            scopePreviewArchUncommitted: 'Незафиксировано ({u}) + архитектура'
           },
           tr: {
             jointReview: 'Ortak İnceleme', presets: 'Ön Ayarlar', syncsAll: 'Tüm ajanları eşitle', custom: 'Özel',
@@ -5158,7 +5383,21 @@
             toastSlotRemoved: '{name} kaldırıldı',
             devinExtraHint: 'Çoklu Devin incelemelerinde DEVIN_MODEL sırayla uygulanır',
             orcaCache: 'Orca önbelleği',
-            devinCli: 'Devin CLI'
+            devinCli: 'Devin CLI',
+            reviewModeAria: 'İnceleme modu',
+            reviewModeCode: 'Kod',
+            reviewModeArch: 'Mimari',
+            reviewModeCodeTip: 'Kod farklarını veya depoyu isteğe bağlı otomatik düzeltmeyle denetle',
+            reviewModeArchTip: 'Tek turlu salt okunur mimari ve teknik tasarım incelemesi (RFC, öneriler, ödünleşimler)',
+            modeArchReadOnly: 'Mimari · salt okunur',
+            focusPhArch: 'Öneri, kısıtlar veya RFC yolu (isteğe bağlı · boş = sohbet/depo)',
+            focusTipArch: 'Teknik öneri, hedefler, kısıtlar veya RFC/tasarım belge yolları; boş bırakırsanız mevcut sohbet önerisi veya depo mimarisi incelenir',
+            toastMode: 'İnceleme modu: {label}',
+            fixPlanArchMode: 'Mimari modu: salt okunur, tek tur (Kod politikası korunur)',
+            scopePreviewArchBaseline: 'Depo mimarisi ve öneri (temiz çalışma alanı)',
+            scopePreviewArchFullRepo: 'Tüm depo mimarisi ve öneri',
+            scopePreviewArchNonGit: 'Proje mimarisi ve öneri (Git dışı)',
+            scopePreviewArchUncommitted: 'Commit edilmemiş ({u}) + mimari'
           },
           de: {
             jointReview: 'Gemeinsames Review', presets: 'Profile', syncsAll: 'Synchronisiert alle', custom: 'Benutzerdefiniert',
@@ -5341,7 +5580,21 @@
             toastSlotRemoved: '{name} entfernt',
             devinExtraHint: 'Verwendet serielle DEVIN_MODEL-Injektion bei Multi-Devin-Reviews',
             orcaCache: 'Orca-Cache',
-            devinCli: 'Devin-CLI'
+            devinCli: 'Devin-CLI',
+            reviewModeAria: 'Review-Modus',
+            reviewModeCode: 'Code',
+            reviewModeArch: 'Architektur',
+            reviewModeCodeTip: 'Code-Diffs oder Repository mit optionalen Auto-Fix-Runden prüfen',
+            reviewModeArchTip: 'Einrundiges schreibgeschütztes Architektur- & Design-Review (RFCs, Konzepte, Abwägungen)',
+            modeArchReadOnly: 'Architektur · Nur-Lese',
+            focusPhArch: 'Konzept, Vorgaben oder RFC-Pfad (optional · leer = Chat/Repo)',
+            focusTipArch: 'Optionales technisches Konzept, Ziele, Vorgaben oder RFC-Pfade; leer lassen für aktuellen Chat-Vorschlag oder Repo-Architektur',
+            toastMode: 'Review-Modus: {label}',
+            fixPlanArchMode: 'Architektur-Modus: strikt schreibgeschützt, 1 Runde (Code-Regeln erhalten)',
+            scopePreviewArchBaseline: 'Repo-Architektur & Konzept (sauber)',
+            scopePreviewArchFullRepo: 'Gesamte Repo-Architektur & Konzept',
+            scopePreviewArchNonGit: 'Projekt-Architektur & Konzept (kein Git)',
+            scopePreviewArchUncommitted: 'Uncommittet ({u}) + Architektur'
           }
         }
 
@@ -5949,6 +6202,7 @@
           'cr.setDevinModel': true,
           'cr.setAgentLayout': true,
           'cr.setReviewPolicy': true,
+          'cr.setReviewMode': true,
           'cr.setReviewScope': true,
           'cr.setWorkspaceFocus': true,
           'cr.saveWorkspaceAsGlobalDefault': true,
@@ -6872,7 +7126,56 @@
         var MAX_REVIEW_ROUNDS = 20
         var DEFAULT_MAX_REVIEW_ROUNDS = 3
 
+        var REVIEW_MODE_OPTIONS = ['code', 'architecture']
         var REVIEW_SCOPE_OPTIONS = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
+
+        function getReviewMode(config) {
+          var raw = config && config.reviewMode
+          return raw === 'architecture' ? 'architecture' : 'code'
+        }
+
+        function getReviewModeLabel(mode) {
+          return mode === 'architecture' ? T('reviewModeArch') : T('reviewModeCode')
+        }
+
+        function getReviewModeTip(mode) {
+          return mode === 'architecture' ? T('reviewModeArchTip') : T('reviewModeCodeTip')
+        }
+
+        function isJumpableFindingPath(file, line) {
+          if (typeof file !== 'string' || !file.trim()) return false
+          if (Number.isSafeInteger(line) && line >= 1) return true
+          var trimmed = file.trim().replace(/\/+$/, '')
+          var base = trimmed.split('/').pop() || ''
+          if (/\.[A-Za-z0-9]{1,10}$/.test(base)) return true
+          return /^(?:Dockerfile|Makefile|LICENSE|README|Procfile|Vagrantfile|Gemfile|Rakefile|Justfile|Brewfile|Caddyfile|Jenkinsfile)$/i.test(base)
+        }
+
+        function renderFindingFileChipHtml(file, line) {
+          if (typeof file !== 'string' || !file.trim()) return ''
+          var cleanFile = file.trim()
+          var hasPositiveLine = Number.isSafeInteger(line) && line >= 1
+          var locLabel = hasPositiveLine ? cleanFile + ':' + line : cleanFile
+          if (!isJumpableFindingPath(cleanFile, line)) {
+            return '<span class="run-finding-file-tag" title="' + esc(locLabel) + '">' + esc(locLabel) + '</span>'
+          }
+          var lineAttr = hasPositiveLine
+            ? ' data-line="' + esc(line) + '"'
+            : line === 0
+              ? ' data-line="0"'
+              : ''
+          return (
+            '<button type="button" class="run-finding-file-btn" data-action="open-finding-file" data-file="' +
+            esc(cleanFile) +
+            '"' +
+            lineAttr +
+            ' title="' +
+            esc(T('openFileTip') + ' — ' + locLabel) +
+            '">' +
+            esc(locLabel) +
+            '</button>'
+          )
+        }
 
         function getReviewScope(config) {
           var raw = config && config.reviewPolicy && config.reviewPolicy.reviewScope
@@ -6898,14 +7201,18 @@
         function formatScopePreview(preview) {
           if (!preview || typeof preview !== 'object') return null
           var eff = preview.effectiveMode
+          var isArch = preview.reviewMode === 'architecture'
+          if (eff === 'architecture-baseline') {
+            return { text: T('scopePreviewArchBaseline'), warn: false }
+          }
           if (eff === 'full-repo') {
-            return { text: T('scopePreviewFullRepo'), warn: false }
+            return { text: isArch ? T('scopePreviewArchFullRepo') : T('scopePreviewFullRepo'), warn: false }
           }
           if (eff === 'non-git') {
-            return { text: T('scopePreviewNonGit'), warn: false }
+            return { text: isArch ? T('scopePreviewArchNonGit') : T('scopePreviewNonGit'), warn: false }
           }
           if (eff === 'empty') {
-            return { text: T('scopePreviewEmpty'), warn: true }
+            return { text: isArch ? T('scopePreviewArchBaseline') : T('scopePreviewEmpty'), warn: !isArch }
           }
           if (eff === 'last-commit') {
             var range = preview.range || preview.headShort || 'HEAD~1..HEAD'
@@ -6914,9 +7221,9 @@
           if (eff === 'uncommitted') {
             var u = Number(preview.uncommittedCount || 0)
             if (u <= 0) {
-              return { text: T('scopePreviewUncommittedClean'), warn: true }
+              return { text: isArch ? T('scopePreviewArchBaseline') : T('scopePreviewUncommittedClean'), warn: !isArch }
             }
-            return { text: T('scopePreviewUncommitted', { u: u }), warn: false }
+            return { text: isArch ? T('scopePreviewArchUncommitted', { u: u }) : T('scopePreviewUncommitted', { u: u }), warn: false }
           }
           if (eff === 'branch') {
             var base = preview.baseline
@@ -6929,7 +7236,7 @@
               return { text: text, warn: false }
             }
             if (c <= 0 && dirty <= 0) {
-              return { text: T('scopePreviewBranchClean', { base: base, head: head }), warn: true }
+              return { text: isArch ? T('scopePreviewArchBaseline') : T('scopePreviewBranchClean', { base: base, head: head }), warn: !isArch }
             }
             if (dirty > 0) {
               return { text: T('scopePreviewBranchDirty', { base: base, head: head, c: c, u: dirty }), warn: false }
@@ -6983,15 +7290,19 @@
         }
 
         var scopePreviewTicket = 0
-        function refreshScopePreview(overrideScope) {
+        function refreshScopePreview(overrideScope, overrideMode) {
           if (!window.orca || !window.orca.plugin) return Promise.resolve(null)
           var ticket = ++scopePreviewTicket
-          var payload = overrideScope ? { scope: overrideScope } : {}
+          var payload = {}
+          if (overrideScope) payload.scope = overrideScope
+          var effectiveMode = overrideMode || (state.snapshot ? getReviewMode(state.snapshot.config) : 'code')
+          if (effectiveMode) payload.mode = effectiveMode
           return window.orca.plugin
             .request('cr.getScopePreview', payload)
             .then(function (preview) {
               if (ticket !== scopePreviewTicket) return null
               if (state.snapshot && preview && preview.requestedMode !== getReviewScope(state.snapshot.config)) return null
+              if (state.snapshot && preview && preview.reviewMode && preview.reviewMode !== getReviewMode(state.snapshot.config)) return null
               state.scopeError = null
               state.scopePreview = preview && typeof preview === 'object' ? preview : null
               if (!drag && state.snapshot) updateRunProgressInPlace(true)
@@ -7779,18 +8090,7 @@
               .map(function (item) {
                 var sevCls = item.severity === 'high' ? 'is-high' : item.severity === 'medium' ? 'is-med' : 'is-low'
                 var sevShort = item.severity === 'high' ? 'H' : item.severity === 'medium' ? 'M' : item.severity === 'low' ? 'L' : 'I'
-                var locLabel = item.file ? (item.line ? item.file + ':' + item.line : item.file) : ''
-                var fileBtnHtml = item.file
-                  ? '<button type="button" class="run-finding-file-btn" data-action="open-finding-file" data-file="' +
-                    esc(item.file) +
-                    '"' +
-                    (item.line ? ' data-line="' + esc(item.line) + '"' : '') +
-                    ' title="' +
-                    esc(T('openFileTip') + ' — ' + locLabel) +
-                    '">' +
-                    esc(locLabel) +
-                    '</button>'
-                  : ''
+                var fileBtnHtml = renderFindingFileChipHtml(item.file, item.line)
                 var srcs = Array.isArray(item.sources) ? item.sources : []
                 var srcNames = srcs.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(sepList)
                 var consensusHtml = srcs.length >= 2
@@ -7906,6 +8206,15 @@
                 '</div>'
               : ''
 
+          var archModeBadgeHtml =
+            lr.reviewMode === 'architecture'
+              ? '<span class="run-mode-badge is-arch" data-run-mode="architecture" title="' +
+                esc(T('reviewModeArchTip')) +
+                '">' +
+                esc(T('reviewModeArch')) +
+                '</span>'
+              : ''
+
           return (
             '<div class="run-progress' +
             (state.progressSpotlight ? ' is-spotlight' : '') +
@@ -7915,6 +8224,7 @@
             '<span class="run-round-pill">' +
             esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) +
             '</span>' +
+            archModeBadgeHtml +
             crossBadgeHtml +
             '<span class="run-verdict-badge ' +
             ov.verdictClass +
@@ -7950,6 +8260,7 @@
 
         function renderScopePreviewInnerHtml(snap) {
           var activeScope = getReviewScope(snap.config)
+          var activeMode = getReviewMode(snap.config)
           var preview = state.scopePreview
           var formattedScope = null
           if (state.scopeError) {
@@ -7962,7 +8273,7 @@
               warn: true,
               isError: true
             }
-          } else if (preview && preview.requestedMode === activeScope) {
+          } else if (preview && preview.requestedMode === activeScope && (!preview.reviewMode || preview.reviewMode === activeMode)) {
             formattedScope = formatScopePreview(preview)
           }
           if (!formattedScope) return ''
@@ -7987,13 +8298,16 @@
         }
 
         function renderLaunchActionsInnerHtml(snap, runOverview) {
-          var rounds = getMaxReviewRounds(snap.config)
+          var activeMode = getReviewMode(snap.config)
+          var isArchMode = activeMode === 'architecture'
+          var rounds = isArchMode ? 1 : getMaxReviewRounds(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
           var activeScope = getReviewScope(snap.config)
           var preview = state.scopePreview
           var lr = state.lastLaunch
           var sameScopeAsLast = Boolean(
             lr &&
+              (lr.reviewMode || 'code') === activeMode &&
               (!preview || !lr.scopeToken || preview.scopeToken === lr.scopeToken) &&
               (!lr.reviewScope || lr.reviewScope === activeScope)
           )
@@ -8004,14 +8318,15 @@
                 ? T('checkStatus')
                 : runOverview && sameScopeAsLast && runOverview.retryCurrentRound
                   ? T('retryRound', { r: Math.min(rounds, runOverview.round), n: reviewers.length })
-                  : runOverview && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
+                  : !isArchMode && runOverview && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
                     ? T('startRound', { r: Math.min(rounds, runOverview.round + 1), n: reviewers.length })
                     : T('startReview', { n: reviewers.length })
           var scopeReady =
             preview &&
             preview.scopeToken &&
             preview.requestedMode === activeScope &&
-            !(preview.requestedMode === 'last-commit' && preview.effectiveMode === 'empty')
+            (!preview.reviewMode || preview.reviewMode === activeMode) &&
+            !(!isArchMode && preview.requestedMode === 'last-commit' && preview.effectiveMode === 'empty')
           var launchDisabled =
             state.launching ||
             state.stopping ||
@@ -8116,13 +8431,24 @@
         }
 
         function resolveDisplayedFixPlan(snap) {
+          var activeMode = getReviewMode(snap.config)
           var autoFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
+          if (activeMode === 'architecture') {
+            return {
+              executor: 'none',
+              reason: 'architecture-mode',
+              autoFixRequested: autoFix,
+              fixWithReviewerRequested: fixWithReviewer,
+              hasIndependentReReview: false
+            }
+          }
           var serverPlan = state.scopePreview && state.scopePreview.fixPlanPreview
           if (
             serverPlan &&
             typeof serverPlan === 'object' &&
+            serverPlan.reason !== 'architecture-mode' &&
             Boolean(serverPlan.autoFixRequested) === autoFix &&
             Boolean(serverPlan.fixWithReviewerRequested) === fixWithReviewer &&
             (serverPlan.executor !== 'reviewer' || !reviewers.length || (serverPlan.slotId || serverPlan.agent) === reviewers[0])
@@ -8182,6 +8508,9 @@
             } else {
               text = T('fixPlanReviewerPeer', { agent: agentLabel })
             }
+          } else if (plan.reason === 'architecture-mode') {
+            text = T('fixPlanArchMode')
+            toneCls = ' is-muted'
           } else if (plan.reason === 'no-origin-session') {
             text = T('fixPlanNoOrigin')
             toneCls = ' is-warn'
@@ -8294,6 +8623,8 @@
           var runOverview = state.lastLaunch ? computeRunOverview(state.lastLaunch) : null
           var launchActionsInnerHtml = renderLaunchActionsInnerHtml(snap, runOverview)
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
+          var activeMode = getReviewMode(snap.config)
+          var isArchMode = activeMode === 'architecture'
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var allowDirectFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
@@ -8303,12 +8634,32 @@
             : reviewers.length >= 2
               ? T('directFixMulti')
               : T('directFixSingle')
-          var modeMetaLabel = !allowDirectFix
-            ? T('singleLoop')
-            : reviewers.length >= 2
-              ? T('modeDirectFixMulti')
-              : T('modeDirectFixSingle')
+          var modeMetaLabel = isArchMode
+            ? T('modeArchReadOnly')
+            : !allowDirectFix
+              ? T('singleLoop')
+              : reviewers.length >= 2
+                ? T('modeDirectFixMulti')
+                : T('modeDirectFixSingle')
           var fixPlanPreviewHtml = renderFixPlanPreviewInnerHtml(snap)
+          var modePillsHtml = REVIEW_MODE_OPTIONS.map(function (modeVal) {
+            var active = modeVal === activeMode
+            return (
+              '<button type="button" class="mode-pill' +
+              (active ? ' is-active' : '') +
+              '" role="radio" aria-checked="' +
+              (active ? 'true' : 'false') +
+              '" tabindex="' +
+              (active ? '0' : '-1') +
+              '" data-action="set-review-mode" data-mode="' +
+              esc(modeVal) +
+              '" title="' +
+              esc(getReviewModeTip(modeVal)) +
+              '">' +
+              esc(getReviewModeLabel(modeVal)) +
+              '</button>'
+            )
+          }).join('')
           var activeScope = getReviewScope(snap.config)
           var scopePillsHtml = REVIEW_SCOPE_OPTIONS.map(function (mode) {
             var active = mode === activeScope
@@ -8333,6 +8684,11 @@
           var scopePreviewHtml = renderScopePreviewInnerHtml(snap)
           var scopeBlockHtml =
             '<div class="scope-block">' +
+            '<div class="mode-seg" role="radiogroup" aria-label="' +
+            esc(T('reviewModeAria')) +
+            '">' +
+            modePillsHtml +
+            '</div>' +
             '<div class="scope-seg" role="radiogroup" aria-label="' +
             esc(T('scopeAria')) +
             '">' +
@@ -8343,6 +8699,8 @@
             '</div>' +
             '</div>'
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
+          var focusPlaceholder = isArchMode ? T('focusPhArch') : T('focusPh')
+          var focusTitle = isArchMode ? T('focusTipArch') : T('focusTip')
           return (
             '<section class="section" aria-label="' +
             esc(T('reviewPolicy')) +
@@ -8387,9 +8745,9 @@
             '<input type="text" class="focus-input" id="cr-focus-input" value="' +
             esc(state.reviewFocus) +
             '" placeholder="' +
-            esc(T('focusPh')) +
+            esc(focusPlaceholder) +
             '" title="' +
-            esc(T('focusTip')) +
+            esc(focusTitle) +
             '" aria-label="' +
             esc(T('focusAria')) +
             '" />' +
@@ -8402,7 +8760,9 @@
             '</div>' +
             '<div class="policy-divider" aria-hidden="true"></div>' +
             '<div class="policy-rounds-wrap">' +
-            '<div class="policy-row">' +
+            '<div class="policy-row' +
+            (isArchMode ? ' is-disabled' : '') +
+            '" data-policy-control="max-rounds">' +
             '<span class="policy-title">' +
             esc(T('maxRounds')) +
             '</span>' +
@@ -8412,7 +8772,7 @@
             '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="-1" aria-label="' +
             esc(T('decRounds')) +
             '"' +
-            (rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
+            (isArchMode || rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
             '>' +
             MINUS_ICON +
             '</button>' +
@@ -8422,7 +8782,7 @@
             '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="1" aria-label="' +
             esc(T('incRounds')) +
             '"' +
-            (rounds >= MAX_REVIEW_ROUNDS ? ' disabled' : '') +
+            (isArchMode || rounds >= MAX_REVIEW_ROUNDS ? ' disabled' : '') +
             '>' +
             PLUS_ICON +
             '</button>' +
@@ -8445,7 +8805,9 @@
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
             '</div>' +
-            '<div class="policy-toggle-row">' +
+            '<div class="policy-toggle-row' +
+            (isArchMode ? ' is-disabled' : '') +
+            '" data-policy-control="auto-fix">' +
             '<div class="policy-toggle-meta">' +
             '<span class="policy-toggle-title">' +
             esc(T('directFix')) +
@@ -8458,13 +8820,15 @@
             (allowDirectFix ? 'true' : 'false') +
             '" aria-label="' +
             esc(T('directFix')) +
-            '">' +
+            '"' +
+            (isArchMode ? ' disabled' : '') +
+            '>' +
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
             '</div>' +
             '<div class="policy-toggle-row policy-sub-toggle' +
-            (allowDirectFix ? '' : ' is-disabled') +
-            '">' +
+            (isArchMode || !allowDirectFix ? ' is-disabled' : '') +
+            '" data-policy-control="fix-with-reviewer">' +
             '<div class="policy-toggle-meta">' +
             '<span class="policy-toggle-title">' +
             esc(T('fixWithReviewer')) +
@@ -8478,7 +8842,7 @@
             '" aria-label="' +
             esc(T('fixWithReviewer')) +
             '"' +
-            (allowDirectFix ? '' : ' disabled') +
+            (isArchMode || !allowDirectFix ? ' disabled' : '') +
             '>' +
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
@@ -8763,19 +9127,9 @@
                   var sevCls = sev === 'high' ? 'is-high' : sev === 'medium' ? 'is-med' : 'is-low'
                   var sevShort = sev === 'high' ? 'H' : sev === 'medium' ? 'M' : sev === 'low' ? 'L' : 'I'
                   var file = typeof item.file === 'string' ? item.file.trim() : ''
-                  var line = typeof item.line === 'number' && Number.isFinite(item.line) && item.line > 0 ? Math.trunc(item.line) : undefined
-                  var loc = file ? (line ? file + ':' + line : file) : ''
-                  var fileBtn = file
-                    ? '<div class="run-finding-meta"><button type="button" class="run-finding-file-btn" data-action="open-finding-file" data-file="' +
-                      esc(file) +
-                      '"' +
-                      (line ? ' data-line="' + esc(line) + '"' : '') +
-                      ' title="' +
-                      esc(T('openFileTip') + ' — ' + loc) +
-                      '">' +
-                      esc(loc) +
-                      '</button></div>'
-                    : ''
+                  var line = typeof item.line === 'number' && Number.isFinite(item.line) && item.line >= 0 ? Math.trunc(item.line) : undefined
+                  var fileChip = renderFindingFileChipHtml(file, line)
+                  var fileBtn = fileChip ? '<div class="run-finding-meta">' + fileChip + '</div>' : ''
                   var detail = typeof item.detail === 'string' && item.detail.trim() ? '<div class="run-agent-model">' + esc(item.detail.trim()) + '</div>' : ''
                   return (
                     '<div class="run-finding-row">' +
@@ -8987,8 +9341,10 @@
               return [d.id || '', d.kind || '', d.slotId || d.agent || '', d.displayLabel || '', d.fileName || ''].join(':')
             })
             .join('|')
+          var readerMode = state.lastLaunch && state.lastLaunch.reviewMode === 'architecture' ? 'architecture' : 'code'
           var renderKey = [
             currentLocale,
+            readerMode,
             rv.loading ? '1' : '0',
             rv.activeId || '',
             rv.fileName || '',
@@ -9046,6 +9402,10 @@
               renderReportMarkdown(rv.content || '')
           }
           var titleText = rv.fileName || (rv.kind === 'summary' ? 'review-summary.md' : T('openReport'))
+          var readerModeBadgeHtml =
+            readerMode === 'architecture'
+              ? '<span class="run-mode-badge is-arch" data-reader-mode="architecture">' + esc(T('reviewModeArch')) + '</span>'
+              : ''
           reportViewerEl.innerHTML =
             '<div class="report-viewer-head">' +
             '<button type="button" class="report-back-btn" data-action="close-report-viewer" aria-label="' +
@@ -9055,6 +9415,7 @@
             '<span>' +
             esc(T('readerBack')) +
             '</span></button>' +
+            readerModeBadgeHtml +
             '<span class="report-viewer-title" title="' +
             esc(titleText) +
             '">' +
@@ -9172,10 +9533,11 @@
             if (action === 'open-finding-file') {
               var file = target.getAttribute('data-file')
               var rawLine = target.getAttribute('data-line')
-              var lineNum = rawLine ? Number(rawLine) : undefined
+              var lineNum = rawLine !== null && rawLine !== '' ? Number(rawLine) : undefined
               if (!file) return
               var fp = { file: file }
-              if (lineNum && Number.isFinite(lineNum) && lineNum >= 1) fp.line = Math.trunc(lineNum)
+              if (Number.isSafeInteger(lineNum) && lineNum >= 1) fp.line = lineNum
+              else if (lineNum === 0) fp.line = 1
               window.orca.plugin
                 .request('cr.openFindingFile', fp)
                 .then(function (res) {
@@ -9257,6 +9619,7 @@
             run.runId || '',
             run.round || 1,
             run.scopeToken || '',
+            run.reviewMode || 'code',
             run.reviewScope || '',
             run.fixedBy || '',
             Array.isArray(run.fixedByAgents) ? run.fixedByAgents.join(',') : '',
@@ -9858,6 +10221,30 @@
             .then(function () { showToast(message, false) })
             .catch(function (err) { showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true) })
         }
+        function selectReviewMode(snap, nextMode, focusRadio) {
+          if (!snap || REVIEW_MODE_OPTIONS.indexOf(nextMode) < 0) return
+          var focusTarget = function (modeVal) {
+            if (!focusRadio) return
+            var pill = appEl.querySelector('[data-action="set-review-mode"][data-mode="' + modeVal + '"]')
+            if (pill) pill.focus()
+          }
+          if (getReviewMode(snap.config) === nextMode) {
+            focusTarget(nextMode)
+            refreshScopePreview(getReviewScope(snap.config), nextMode)
+            return
+          }
+          focusTarget(nextMode)
+          changeConfig('cr.setReviewMode', { reviewMode: nextMode })
+            .then(function (next) {
+              var activeMode = getReviewMode(next.config)
+              applySnapshot(next, T('toastMode', { label: getReviewModeLabel(activeMode) }))
+              focusTarget(activeMode)
+              refreshScopePreview(getReviewScope(next.config), activeMode)
+            })
+            .catch(function (err) {
+              showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+            })
+        }
         function selectReviewScope(snap, nextScope, focusRadio) {
           if (!snap || REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
           var focusTarget = function (scopeVal) {
@@ -9867,7 +10254,7 @@
           }
           if (getReviewScope(snap.config) === nextScope) {
             focusTarget(nextScope)
-            refreshScopePreview(nextScope)
+            refreshScopePreview(nextScope, getReviewMode(snap.config))
             return
           }
           focusTarget(nextScope)
@@ -9875,13 +10262,33 @@
             .then(function (next) {
               applySnapshot(next, T('toastScope', { label: getReviewScopeLabel(nextScope) }))
               focusTarget(getReviewScope(state.snapshot.config))
-              refreshScopePreview(getReviewScope(state.snapshot.config))
+              refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
             })
             .catch(function (err) {
               showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
             })
         }
         appEl.addEventListener('keydown', function (ev) {
+          var modePill = ev.target.closest('[data-action="set-review-mode"]')
+          if (modePill && /^(?:Arrow(?:Up|Down|Left|Right)|Home|End)$/.test(ev.key)) {
+            if (!state.snapshot || pendingWrites) return
+            ev.preventDefault()
+            var curMode = modePill.getAttribute('data-mode') || getReviewMode(state.snapshot.config)
+            var curModeIdx = REVIEW_MODE_OPTIONS.indexOf(curMode)
+            if (curModeIdx < 0) curModeIdx = 0
+            var nextModeIdx = curModeIdx
+            if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') {
+              nextModeIdx = (curModeIdx + 1) % REVIEW_MODE_OPTIONS.length
+            } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') {
+              nextModeIdx = (curModeIdx - 1 + REVIEW_MODE_OPTIONS.length) % REVIEW_MODE_OPTIONS.length
+            } else if (ev.key === 'Home') {
+              nextModeIdx = 0
+            } else if (ev.key === 'End') {
+              nextModeIdx = REVIEW_MODE_OPTIONS.length - 1
+            }
+            selectReviewMode(state.snapshot, REVIEW_MODE_OPTIONS[nextModeIdx], true)
+            return
+          }
           var scopePill = ev.target.closest('[data-action="set-review-scope"]')
           if (scopePill && /^(?:Arrow(?:Up|Down|Left|Right)|Home|End)$/.test(ev.key)) {
             if (!state.snapshot || pendingWrites) return
@@ -10147,6 +10554,7 @@
           // M01 + R3-01 + R3-02: Freeze click-time workspace, scope, scopeToken, edit sequence, and focus request
           // payload BEFORE awaiting any in-flight focus save, without ever reverting newer post-click drafts.
           var clickedWsKey = (snap && snap.workspaceProfile && snap.workspaceProfile.workspaceKey) || null
+          var clickedMode = getReviewMode(snap.config)
           var clickedScope = getReviewScope(snap.config)
           var clickedScopeToken = state.scopePreview && state.scopePreview.scopeToken
           var clickedEditSeq = focusEditSeq
@@ -10189,7 +10597,7 @@
               pendingLaunchFocus = dispatchFocus
             }
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
-              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: effectiveSnap.revision, focus: clickedFocus, scope: clickedScope, expectedScopeToken: clickedScopeToken })
+              { clientRequestId: requestId } : { clientRequestId: requestId, expectedRevision: effectiveSnap.revision, focus: clickedFocus, mode: clickedMode, scope: clickedScope, expectedScopeToken: clickedScopeToken })
             if (workspaceChanged()) return
             if (!result && queryOnly) {
               result = await window.orca.plugin.request('cr.getLatestRun')
@@ -10668,12 +11076,18 @@
             return
           }
 
+          if (action === 'set-review-mode') {
+            selectReviewMode(snap, target.getAttribute('data-mode'), false)
+            return
+          }
+
           if (action === 'set-review-scope') {
             selectReviewScope(snap, target.getAttribute('data-scope'), false)
             return
           }
 
           if (action === 'step-max-rounds') {
+            if (getReviewMode(snap.config) === 'architecture' || target.disabled) return
             var delta = Number(target.getAttribute('data-delta'))
             if (!Number.isFinite(delta) || delta === 0) return
             var currentRounds = getMaxReviewRounds(snap.config)
@@ -10705,6 +11119,7 @@
           }
 
           if (action === 'allow-direct-fix') {
+            if (getReviewMode(snap.config) === 'architecture' || target.disabled) return
             var curAutoFix = getAutoFixEnabled(snap.config)
             var nextDirectFix = !curAutoFix
             changeConfig('cr.setReviewPolicy', {
@@ -10722,7 +11137,7 @@
           }
 
           if (action === 'fix-with-reviewer') {
-            if (!getAutoFixEnabled(snap.config) || target.disabled) return
+            if (getReviewMode(snap.config) === 'architecture' || !getAutoFixEnabled(snap.config) || target.disabled) return
             var nextFixWithReviewer = !getFixWithReviewerEnabled(snap.config)
             changeConfig('cr.setReviewPolicy', {
               fixWithReviewer: nextFixWithReviewer
@@ -10746,10 +11161,11 @@
           if (action === 'open-finding-file') {
             var fileTarget = target.getAttribute('data-file')
             var lineRaw = target.getAttribute('data-line')
-            var lineNum = lineRaw ? Number(lineRaw) : undefined
+            var lineNum = lineRaw !== null && lineRaw !== '' ? Number(lineRaw) : undefined
             if (!fileTarget) return
             var openPayload = { file: fileTarget }
             if (Number.isSafeInteger(lineNum) && lineNum >= 1) openPayload.line = lineNum
+            else if (lineNum === 0) openPayload.line = 1
             window.orca.plugin
               .request('cr.openFindingFile', openPayload)
               .then(function (res) {
@@ -11151,6 +11567,7 @@
             var nextScope = next && next.config ? getReviewScope(next.config) : null
             var prevPlanSig = prevSnap
               ? [
+                  getReviewMode(prevSnap.config),
                   getAutoFixEnabled(prevSnap.config),
                   getFixWithReviewerEnabled(prevSnap.config),
                   getSelectedReviewers(prevSnap.config).join(','),
@@ -11159,6 +11576,7 @@
               : null
             var nextPlanSig = next && next.config
               ? [
+                  getReviewMode(next.config),
                   getAutoFixEnabled(next.config),
                   getFixWithReviewerEnabled(next.config),
                   getSelectedReviewers(next.config).join(','),

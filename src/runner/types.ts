@@ -12,6 +12,7 @@ import type {
   NativeSessionCleanStatus,
   ReviewerSelection,
   ReviewerSlotId,
+  ReviewMode,
   ReviewScopeMode,
   SessionCloseStatus,
   StopCoordinatorDelivery,
@@ -100,6 +101,7 @@ export type StartOptions = {
   clientRequestId: string
   uiLocale?: SupportedUiLocale
   focus?: string
+  mode?: ReviewMode
   scope?: ReviewScopeMode
   resolvedScope?: ResolvedGitScope
   resetRound?: boolean

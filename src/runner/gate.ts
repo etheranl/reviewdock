@@ -9,6 +9,7 @@ import type {
   CrRunGate,
   FixerRole,
   ReviewerSlotId,
+  ReviewMode,
   ReviewScopeMode
 } from '../protocol'
 import { ROUND_CARRYOVER_WINDOW_MS } from './paths'
@@ -26,6 +27,7 @@ export type ResolveFixPlanInput = {
   coordinatorStrategy?: CoordinatorStrategy
   coordinatorAgent?: AgentId
   reviewers: readonly ReviewerSlotId[]
+  reviewMode?: ReviewMode
 }
 
 /**
@@ -43,6 +45,16 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
       ? input.policy.autoFixAndReReview
       : Boolean((input.policy as { allowDirectFixAndReReview?: boolean }).allowDirectFixAndReReview)
   const fixWithReviewerRequested = Boolean(input.policy.fixWithReviewer)
+
+  if (input.reviewMode === 'architecture') {
+    return {
+      executor: 'none',
+      reason: 'architecture-mode',
+      autoFixRequested,
+      fixWithReviewerRequested,
+      hasIndependentReReview: false
+    }
+  }
 
   if (!autoFixRequested) {
     return {
@@ -124,6 +136,7 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
 export function resolveEffectiveFixPlan(
   run: Pick<
     Run,
+    | 'reviewMode'
     | 'fixPlan'
     | 'allowDirectFixAndReReview'
     | 'autoFixAndReReview'
@@ -134,6 +147,25 @@ export function resolveEffectiveFixPlan(
     | 'expected'
   >
 ): CrFixPlan {
+  if (run.reviewMode === 'architecture') {
+    const autoFixRequested =
+      typeof run.fixPlan?.autoFixRequested === 'boolean'
+        ? run.fixPlan.autoFixRequested
+        : typeof run.autoFixAndReReview === 'boolean'
+          ? run.autoFixAndReReview
+          : Boolean(run.allowDirectFixAndReReview)
+    const fixWithReviewerRequested =
+      typeof run.fixPlan?.fixWithReviewerRequested === 'boolean'
+        ? run.fixPlan.fixWithReviewerRequested
+        : Boolean(run.fixWithReviewer)
+    return {
+      executor: 'none',
+      reason: 'architecture-mode',
+      autoFixRequested,
+      fixWithReviewerRequested,
+      hasIndependentReReview: false
+    }
+  }
   if (run.fixPlan) return run.fixPlan
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
   const autoFixRequested =
@@ -214,6 +246,7 @@ export function resolveEffectiveFixPlan(
 export function resolveReReviewersForFixPlan(
   run: Pick<
     Run,
+    | 'reviewMode'
     | 'fixPlan'
     | 'allowDirectFixAndReReview'
     | 'autoFixAndReReview'
@@ -445,6 +478,7 @@ export function roundGate(
 
 export function needsMoreCycles(run: Pick<
   Run,
+  | 'reviewMode'
   | 'round'
   | 'maxRounds'
   | 'allowDirectFixAndReReview'
@@ -458,6 +492,7 @@ export function needsMoreCycles(run: Pick<
   | 'fixHandoff'
   | 'launched'
 >): boolean {
+  if (run.reviewMode === 'architecture') return false
   const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
   if (!fixEnabled) return false
   if (run.stopRequestedAt || run.stalledAt) return false
@@ -481,10 +516,13 @@ export function resolveNextRound(
   options?: {
     scopeToken?: string
     reviewScope?: ReviewScopeMode
+    reviewMode?: ReviewMode
     maxRounds?: number
   }
 ): number {
+  if (options?.reviewMode === 'architecture') return 1
   if (resetRound || !previous) return 1
+  if (options?.reviewMode && (previous.reviewMode ?? 'code') !== options.reviewMode) return 1
   if ((previous.branch || '') !== (w.branch || '')) return 1
   const prevRound = Number.isSafeInteger(previous.round) && previous.round >= 1 ? previous.round : 1
   const maxRounds = Math.max(

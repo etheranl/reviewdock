@@ -649,6 +649,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   round?: number
   maxRounds?: number
   focus?: string
+  reviewMode?: 'code' | 'architecture'
   allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
   previousRunIds?: string[]
 } {
@@ -658,9 +659,14 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     round?: number
     maxRounds?: number
     focus?: string
+    reviewMode?: 'code' | 'architecture'
     allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
     previousRunIds?: string[]
   } = {}
+  const modeMatch = markdown.match(/^(?:[-*]\s+)?Review mode:\s*(architecture|code)\b/mi)
+  if (modeMatch?.[1]) {
+    out.reviewMode = modeMatch[1].toLowerCase() === 'architecture' ? 'architecture' : 'code'
+  }
   const dirMatch = markdown.match(/^(?:[-*]\s+)?(?:Project directory|Workspace path):\s*(.+)$/mi)
   if (dirMatch?.[1]?.trim()) out.workspacePath = dirMatch[1].trim()
 
