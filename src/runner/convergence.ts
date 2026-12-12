@@ -312,7 +312,7 @@ export function findFollowUpRunInBucket(
         const meta = readJson(path.join(full, 'run-meta.json')) as Partial<Run>
         if (meta.workspacePath && current.workspacePath) {
           try {
-            if (fs.realpathSync(meta.workspacePath) !== fs.realpathSync(current.workspacePath)) continue
+            if (!sameLocalWorkspacePath(meta.workspacePath, current.workspacePath)) continue
           } catch {
             continue
           }

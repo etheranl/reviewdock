@@ -7,7 +7,7 @@ import type {
   FixDecisionStatus,
   ReviewerSlotId
 } from '../protocol'
-import { atomicWriteFile, resolveRegularFileInsideDir } from './paths'
+import { atomicWriteFile, isSameRealPath, resolveRegularFileInsideDir } from './paths'
 
 export const COORDINATOR_STATE_FILENAME = 'coordinator-state.json'
 const MAX_COORDINATOR_STATE_BYTES = 256 * 1024
@@ -84,14 +84,14 @@ function validateSafeNextRoundDir(raw: unknown, safeReportDir: string): string |
   if (path.isAbsolute(trimmed)) {
     const resolved = path.resolve(trimmed)
     const base = path.basename(resolved)
-    if (path.dirname(resolved) !== bucketDir || !base || base.startsWith('.') || base === currentBase) {
+    if (!isSameRealPath(path.dirname(resolved), bucketDir) || !base || base.startsWith('.') || base === currentBase) {
       return null
     }
     const st = fs.lstatSync(resolved, { throwIfNoEntry: false })
     if (st) {
       if (st.isSymbolicLink() || !st.isDirectory()) return null
       try {
-        if (fs.realpathSync(resolved) !== resolved) return null
+        if (!isSameRealPath(fs.realpathSync(resolved), resolved)) return null
       } catch {
         return null
       }
@@ -106,7 +106,7 @@ function validateSafeNextRoundDir(raw: unknown, safeReportDir: string): string |
   if (st) {
     if (st.isSymbolicLink() || !st.isDirectory()) return null
     try {
-      if (fs.realpathSync(resolved) !== resolved) return null
+      if (!isSameRealPath(fs.realpathSync(resolved), resolved)) return null
     } catch {
       return null
     }
@@ -283,7 +283,7 @@ export function resolveCoordinatorNextRoundDir(reportDir: string, nextRoundDir: 
     const bucketDir = path.dirname(safeDir)
     const full = path.isAbsolute(validated) ? path.resolve(validated) : path.join(bucketDir, validated)
     const st = fs.lstatSync(full, { throwIfNoEntry: false })
-    if (!st?.isDirectory() || fs.realpathSync(full) !== full) return null
+    if (!st?.isDirectory() || !isSameRealPath(fs.realpathSync(full), full)) return null
     return { dir: full, runId: path.basename(full) }
   } catch {
     return null
@@ -296,7 +296,7 @@ export function readCoordinatorState(reportDir: string): CrCoordinatorState | nu
     const dirStat = fs.lstatSync(reportDir, { throwIfNoEntry: false })
     if (!dirStat?.isDirectory()) return null
     const safeDir = fs.realpathSync(reportDir)
-    if (safeDir !== path.resolve(reportDir)) return null
+    if (!isSameRealPath(safeDir, path.resolve(reportDir))) return null
     const fileInfo = resolveRegularFileInsideDir(safeDir, path.join(safeDir, COORDINATOR_STATE_FILENAME))
     if (!fileInfo || fileInfo.size === 0 || fileInfo.size > MAX_COORDINATOR_STATE_BYTES) return null
     const parsed = JSON.parse(fs.readFileSync(fileInfo.path, 'utf8')) as unknown
@@ -315,7 +315,7 @@ export function writeCoordinatorState(reportDir: string, state: CrCoordinatorSta
     throw Error('Report directory does not exist or is not a regular directory')
   }
   const safeDir = fs.realpathSync(reportDir)
-  if (safeDir !== path.resolve(reportDir)) {
+  if (!isSameRealPath(safeDir, path.resolve(reportDir))) {
     throw Error('Report directory contains a symlink')
   }
   const validated = validateCoordinatorState(state, safeDir)

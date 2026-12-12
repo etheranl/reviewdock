@@ -1,11 +1,15 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { resolveCodexBin, resolveDevinBin, resolveSqlite3Bin } from '../cli-probe'
 import { slotKeyOf } from '../config'
 import type { NativeSessionCleanStatus } from '../protocol'
+import { isNodeSqliteAvailable, querySqliteRowsReadOnly } from '../sqlite-ro'
 import { execCli, readTextPrefix, sameLocalWorkspacePath } from './paths'
 import { isPrimaryResultSession } from './summary'
 import type { AgentResult, Execute, Run } from './types'
+
+export { resolveCodexBin, resolveDevinBin, resolveSqlite3Bin }
 
 const SAFE_DEVIN_SESSION_ID_RE = /^[a-zA-Z0-9._-]+$/
 const STRICT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -31,113 +35,6 @@ export type NativeSessionCleanupOptions = {
   platform?: NodeJS.Platform
   execute?: Execute
   pendingSelfFix?: boolean
-}
-
-function findBinInPath(
-  names: string[],
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-  existsSync: (p: string) => boolean
-): string | null {
-  const rawPath = platform === 'win32' ? (env.PATH || env.Path || '') : (env.PATH || '')
-  const sep = platform === 'win32' ? ';' : ':'
-  const pathMod = platform === 'win32' ? path.win32 : path.posix
-  const dirs = rawPath.split(sep).map(s => s.trim()).filter(Boolean)
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = pathMod.join(dir, name)
-      if (existsSync(candidate)) return candidate
-    }
-  }
-  return null
-}
-
-function resolveExplicitOrNamedBin(
-  explicit: string | undefined,
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-  existsSync: (p: string) => boolean
-): string | null | undefined {
-  if (!explicit) return undefined
-  const trimmed = explicit.trim()
-  if (!trimmed) return undefined
-  if (trimmed.includes('/') || trimmed.includes('\\')) {
-    return existsSync(trimmed) ? trimmed : null
-  }
-  const names = platform === 'win32' && !/\.(?:exe|cmd|bat)$/i.test(trimmed)
-    ? [trimmed, `${trimmed}.exe`, `${trimmed}.cmd`, `${trimmed}.bat`]
-    : [trimmed]
-  return findBinInPath(names, platform, env, existsSync)
-}
-
-export function resolveDevinBin(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-  existsSync: (p: string) => boolean = fs.existsSync
-): string | null {
-  const fromEnv = resolveExplicitOrNamedBin(env.REVIEWDOCK_DEVIN_BIN, platform, env, existsSync)
-  if (fromEnv !== undefined) return fromEnv
-
-  const names = platform === 'win32' ? ['devin.exe', 'devin.cmd', 'devin.bat', 'devin'] : ['devin']
-  const fromPath = findBinInPath(names, platform, env, existsSync)
-  if (fromPath) return fromPath
-
-  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
-  const localCandidates = platform === 'win32'
-    ? [path.win32.join(home, '.local', 'bin', 'devin.exe'), path.win32.join(home, '.local', 'bin', 'devin.cmd')]
-    : [
-        path.posix.join(home, '.local', 'bin', 'devin'),
-        '/opt/homebrew/bin/devin',
-        '/usr/local/bin/devin'
-      ]
-  for (const candidate of localCandidates) {
-    if (existsSync(candidate)) return candidate
-  }
-  return null
-}
-
-export function resolveCodexBin(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-  existsSync: (p: string) => boolean = fs.existsSync
-): string | null {
-  const fromEnv = resolveExplicitOrNamedBin(env.REVIEWDOCK_CODEX_BIN, platform, env, existsSync)
-  if (fromEnv !== undefined) return fromEnv
-
-  const names = platform === 'win32' ? ['codex.exe', 'codex.cmd', 'codex.bat', 'codex'] : ['codex']
-  const fromPath = findBinInPath(names, platform, env, existsSync)
-  if (fromPath) return fromPath
-
-  if (platform !== 'win32') {
-    const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
-    const fallbackCandidates = [
-      '/opt/homebrew/bin/codex',
-      '/usr/local/bin/codex',
-      path.posix.join(home, '.local', 'bin', 'codex')
-    ]
-    for (const candidate of fallbackCandidates) {
-      if (existsSync(candidate)) return candidate
-    }
-  }
-  return null
-}
-
-export function resolveSqlite3Bin(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-  existsSync: (p: string) => boolean = fs.existsSync
-): string | null {
-  const fromEnv = resolveExplicitOrNamedBin(env.REVIEWDOCK_SQLITE3_BIN, platform, env, existsSync)
-  if (fromEnv !== undefined) return fromEnv
-
-  const names = platform === 'win32' ? ['sqlite3.exe', 'sqlite3'] : ['sqlite3']
-  const fromPath = findBinInPath(names, platform, env, existsSync)
-  if (fromPath) return fromPath
-
-  if (platform !== 'win32' && existsSync('/usr/bin/sqlite3')) {
-    return '/usr/bin/sqlite3'
-  }
-  return null
 }
 
 export function extractOrcaSessionUuid(handle?: string): string | null {
@@ -329,23 +226,23 @@ type SqliteQueryResult =
   | { ok: false; transientLock: boolean; error: string }
 
 async function querySqliteReadOnlyJson(
-  sqlite3Bin: string,
+  sqlite3Bin: string | null,
   dbPath: string,
   sql: string,
   cwd: string,
-  invoke: Execute
+  invoke: Execute,
+  platform: NodeJS.Platform,
+  forceCli: boolean
 ): Promise<SqliteQueryResult> {
-  try {
-    const { stdout } = await invoke(sqlite3Bin, ['-readonly', '-json', dbPath, sql], cwd)
-    const trimmed = stdout.trim()
-    if (!trimmed) return { ok: true, rows: [] }
-    const parsed = JSON.parse(trimmed) as unknown
-    return { ok: true, rows: Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : [] }
-  } catch (err) {
-    const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim()
-    const transientLock = /database\s+is\s+locked|sqlite_busy|busy|temporarily\s+unavailable/i.test(msg)
-    return { ok: false, transientLock, error: msg.slice(0, 300) }
-  }
+  const res = await querySqliteRowsReadOnly(dbPath, sql, {
+    cwd,
+    platform,
+    sqlite3Bin,
+    invoke,
+    forceCli
+  })
+  if (res.ok) return { ok: true, rows: res.rows }
+  return { ok: false, transientLock: res.transientLock, error: res.error }
 }
 
 async function cleanupDevinNativeSessions(
@@ -354,7 +251,8 @@ async function cleanupDevinNativeSessions(
   now: number,
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
-  invoke: Execute
+  invoke: Execute,
+  forceCliSqlite: boolean
 ): Promise<NativeSessionCleanupOutcome> {
   const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
   const dbPath =
@@ -367,9 +265,13 @@ async function cleanupDevinNativeSessions(
     return { status: 'skipped', cleanedAt: now }
   }
 
-  const sqlite3Bin = resolveSqlite3Bin(platform, env)
   const devinBin = resolveDevinBin(platform, env)
-  if (!sqlite3Bin || !devinBin) {
+  if (!devinBin) {
+    return { status: 'skipped', cleanedAt: now }
+  }
+  const sqlite3Bin = resolveSqlite3Bin(platform, env)
+  const canUseNodeSqlite = !forceCliSqlite && isNodeSqliteAvailable()
+  if (!canUseNodeSqlite && !sqlite3Bin) {
     return { status: 'skipped', cleanedAt: now }
   }
 
@@ -383,7 +285,9 @@ async function cleanupDevinNativeSessions(
     dbPath,
     `SELECT id, working_directory, created_at FROM sessions WHERE created_at >= ${minCreatedAtSec} ORDER BY created_at DESC LIMIT 200;`,
     run.workspacePath,
-    invoke
+    invoke,
+    platform,
+    forceCliSqlite
   )
   if (!sessionQuery.ok) {
     if (sessionQuery.transientLock) {
@@ -409,7 +313,9 @@ async function cleanupDevinNativeSessions(
       dbPath,
       `SELECT substr(chat_message, 1, 65536) AS content FROM message_nodes WHERE session_id = '${rawId}' ORDER BY row_id ASC LIMIT 30;`,
       run.workspacePath,
-      invoke
+      invoke,
+      platform,
+      forceCliSqlite
     )
     if (msgQuery.ok) {
       for (const m of msgQuery.rows) {
@@ -423,7 +329,9 @@ async function cleanupDevinNativeSessions(
       dbPath,
       `SELECT substr(content, 1, 65536) AS content FROM prompt_history WHERE session_id = '${rawId}' ORDER BY id ASC LIMIT 30;`,
       run.workspacePath,
-      invoke
+      invoke,
+      platform,
+      forceCliSqlite
     )
     if (promptQuery.ok) {
       for (const p of promptQuery.rows) {
@@ -689,9 +597,10 @@ export async function cleanupNativeClientSessionForItem(
   }
 
   const invoke = options?.execute ?? defaultInvoke(env)
+  const forceCliSqlite = Boolean(env.REVIEWDOCK_SQLITE3_BIN?.trim() || options?.execute)
   try {
     if (item.agent === 'devin') {
-      return await cleanupDevinNativeSessions(run, fp, now, env, platform, invoke)
+      return await cleanupDevinNativeSessions(run, fp, now, env, platform, invoke, forceCliSqlite)
     }
     if (item.agent === 'codex') {
       return await archiveCodexNativeSessions(run, fp, now, env, platform, invoke)

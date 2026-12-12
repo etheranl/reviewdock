@@ -78,7 +78,50 @@ export function isOwnerInstanceAlive(
   return isProcessAlive(owner.pid)
 }
 
-function sameStats(a: fs.Stats, b: fs.Stats): boolean {
+const RETRYABLE_WIN_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const UNSUPPORTED_LINK_CODES = new Set(['EPERM', 'ENOTSUP', 'EXDEV'])
+
+function sleepSync(ms: number): void {
+  if (ms <= 0) return
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+  } catch {
+    const end = Date.now() + ms
+    while (Date.now() < end) { /* fallback */ }
+  }
+}
+
+export function renameSyncWithRetry(
+  src: string,
+  dest: string,
+  options: {
+    platform?: NodeJS.Platform
+    maxAttempts?: number
+    baseDelayMs?: number
+    renameSync?: (oldPath: string, newPath: string) => void
+  } = {}
+): void {
+  const platform = options.platform ?? process.platform
+  const doRename = options.renameSync ?? fs.renameSync
+  const maxAttempts = platform === 'win32' ? Math.max(1, options.maxAttempts ?? 5) : 1
+  const baseDelayMs = Math.max(1, options.baseDelayMs ?? 15)
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      doRename(src, dest)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (platform === 'win32' && attempt < maxAttempts && code && RETRYABLE_WIN_RENAME_CODES.has(code)) {
+        sleepSync(baseDelayMs * attempt)
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+function sameStats(a: fs.Stats | fs.BigIntStats, b: fs.Stats | fs.BigIntStats): boolean {
+  if (a.ino === 0 || a.ino === 0n || b.ino === 0 || b.ino === 0n) return false
   return a.dev === b.dev && a.ino === b.ino
 }
 
@@ -162,19 +205,41 @@ function inspectExistingLock(lockPath: string, fallbackTtlMs: number, now: numbe
   return { stale: false, stat, meta }
 }
 
-function tryAtomicLinkLock(lockPath: string, payload: string): { ok: true } | { ok: false; code?: string; err: unknown } {
+export type AtomicLinkLockFs = {
+  linkSync?: (existingPath: string, newPath: string) => void
+  writeFileSync?: typeof fs.writeFileSync
+  unlinkSync?: (filePath: string) => void
+}
+
+export function tryAtomicLinkLock(
+  lockPath: string,
+  payload: string,
+  fsOps?: AtomicLinkLockFs
+): { ok: true } | { ok: false; code?: string; err: unknown } {
+  const doLink = fsOps?.linkSync ?? fs.linkSync
+  const doWrite = fsOps?.writeFileSync ?? fs.writeFileSync
+  const doUnlink = fsOps?.unlinkSync ?? fs.unlinkSync
   const dir = path.dirname(lockPath)
   const tmp = path.join(dir, `.lock-tmp-${process.pid}-${randomUUID()}`)
   try {
-    fs.writeFileSync(tmp, payload, { flag: 'wx', mode: 0o600 })
+    doWrite(tmp, payload, { flag: 'wx', mode: 0o600 })
     try {
-      fs.linkSync(tmp, lockPath)
+      doLink(tmp, lockPath)
       return { ok: true }
     } catch (err) {
-      return { ok: false, code: (err as NodeJS.ErrnoException).code, err }
+      const code = (err as NodeJS.ErrnoException).code
+      if (code && UNSUPPORTED_LINK_CODES.has(code)) {
+        try {
+          doWrite(lockPath, payload, { flag: 'wx', mode: 0o600 })
+          return { ok: true }
+        } catch (wxErr) {
+          return { ok: false, code: (wxErr as NodeJS.ErrnoException).code, err: wxErr }
+        }
+      }
+      return { ok: false, code, err }
     }
   } finally {
-    try { fs.unlinkSync(tmp) } catch { /* ignore */ }
+    try { doUnlink(tmp) } catch { /* ignore */ }
   }
 }
 
@@ -250,7 +315,7 @@ export function tryAcquireExclusiveLock(lockPath: string, ttlMs: number): Acquir
           // Another process already replaced it; re-inspect on next iteration.
           continue
         }
-        fs.renameSync(lockPath, claimTmpPath)
+        renameSyncWithRetry(lockPath, claimTmpPath)
         renamed = true
         const claimedStat = fs.lstatSync(claimTmpPath, { throwIfNoEntry: false })
         const claimedInspection = inspectExistingLock(claimTmpPath, safeTtlMs, Date.now())

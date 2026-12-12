@@ -117,6 +117,8 @@ export type StartOptions = {
   notify?: (run: Run) => void
   onSettled?: (run: Run) => void
   execute?: Execute
+  resolveAgentCliBin?: (agent: AgentId) => string | null
+  platform?: NodeJS.Platform
   now?: Date
   uuid?: () => string
 }

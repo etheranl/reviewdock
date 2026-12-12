@@ -574,7 +574,8 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode, reviewMode
     timeout: timeoutMs,
     maxBuffer: GIT_SCOPE_MAX_BUFFER,
     env: { ...process.env, LC_ALL: 'C' },
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true
   }).replace(/\r?\n$/, '')
 
   try {
@@ -650,7 +651,8 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
     const { stdout } = await exec('git', ['--no-optional-locks', '-C', dir, ...args], {
       timeout: timeoutMs,
       maxBuffer: GIT_SCOPE_MAX_BUFFER,
-      env: { ...process.env, LC_ALL: 'C' }
+      env: { ...process.env, LC_ALL: 'C' },
+      windowsHide: true
     })
     return stdout.replace(/\r?\n$/, '')
   }

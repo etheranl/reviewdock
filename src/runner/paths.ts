@@ -4,7 +4,13 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
+import {
+  buildWindowsCmdCommandLine,
+  escapeWindowsCmdArg,
+  escapeWindowsCmdCommand
+} from '../cli-probe'
 import { isValidReviewerSlotId, slotKeyOf } from '../config'
+import { renameSyncWithRetry } from '../lock'
 import type {
   CrConvergenceHalt,
   ReviewerSlotId,
@@ -171,39 +177,7 @@ export function resolveOrcaCliBin(
   return 'orca'
 }
 
-const WINDOWS_CMD_META_RE = /([()[\]%!^"`<>&|;, ])/g
-
-/**
- * L-8: Escape a Windows command path for `cmd.exe /d /s /c` with `windowsVerbatimArguments: true`.
- * Rejects CR/LF/NUL control characters because cmd.exe treats newlines as command separators even when escaped.
- */
-export function escapeWindowsCmdCommand(command: string): string {
-  if (/[\r\n\0]/.test(command)) {
-    throw Error('Invalid control character in Windows CLI command path')
-  }
-  return command.replace(WINDOWS_CMD_META_RE, '^$1')
-}
-
-/**
- * L-8: Escape an arbitrary CLI argument for Windows `.cmd`/`.bat` execution via `cmd.exe /d /s /c`
- * with `windowsVerbatimArguments: true`. Applies Windows CRT quoting first, then caret-escapes
- * every cmd.exe shell metacharacter including `%`, `!`, `^`, `"`, `&`, `|`, `<`, `>`, `(`, `)`.
- */
-export function escapeWindowsCmdArg(arg: string): string {
-  if (/[\r\n\0]/.test(arg)) {
-    throw Error('Invalid control character in Windows CLI argument')
-  }
-  const crtQuoted = '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"'
-  return crtQuoted.replace(WINDOWS_CMD_META_RE, '^$1')
-}
-
-/**
- * L-8: Build the single verbatim command string passed to `cmd.exe /d /s /c` for `.cmd`/`.bat` binaries.
- */
-export function buildWindowsCmdCommandLine(bin: string, args: string[]): string {
-  const parts = [escapeWindowsCmdCommand(bin), ...args.map(escapeWindowsCmdArg)]
-  return '"' + parts.join(' ') + '"'
-}
+export { buildWindowsCmdCommandLine, escapeWindowsCmdArg, escapeWindowsCmdCommand }
 
 /**
  * L6 + L-8: Cross-platform child process execution helper that safely handles Windows `.cmd`/`.bat` wrappers
@@ -229,12 +203,31 @@ export function execCli(
 export const execute: Execute = (bin, args, cwd, signal) =>
   execCli(bin, args, { cwd, timeout: 120000, maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}) })
 
-export function sameFile(a: fs.Stats, b: fs.Stats): boolean { return a.dev === b.dev && a.ino === b.ino }
+export function sameFile(a: fs.Stats | fs.BigIntStats, b: fs.Stats | fs.BigIntStats): boolean {
+  const inoA = a.ino
+  const inoB = b.ino
+  if (inoA === 0 || inoA === 0n || inoB === 0 || inoB === 0n) return false
+  return a.dev === b.dev && inoA === inoB
+}
 
-function normalizePathForCompare(p: string, platform: NodeJS.Platform = process.platform): string {
-  const normalized = path.normalize(p).replace(/[\\/]+$/, '')
+export function normalizePathForCompare(p: string, platform: NodeJS.Platform = process.platform): string {
+  const pathMod = platform === 'win32' ? path.win32 : path
+  const normalized = pathMod.normalize(p).replace(/[\\/]+$/, '')
   return platform === 'win32' ? normalized.toLowerCase() : normalized
 }
+
+export function isSameRealPath(
+  actual: string,
+  expected: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (platform === 'win32') {
+    return normalizePathForCompare(actual, 'win32') === normalizePathForCompare(expected, 'win32')
+  }
+  return actual === expected
+}
+
+export { renameSyncWithRetry }
 
 function isSameOrDescendantPath(target: string, root: string, platform: NodeJS.Platform = process.platform): boolean {
   const normTarget = normalizePathForCompare(target, platform)
@@ -473,14 +466,28 @@ export function validateProjectReviewPath(
   } catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) } }
 }
 
-export function sameLocalWorkspacePath(candidatePath: string | undefined, targetPath: string | undefined): boolean {
-  if (!candidatePath || !targetPath || !path.isAbsolute(candidatePath) || !path.isAbsolute(targetPath)) return false
+export function sameLocalWorkspacePath(
+  candidatePath: string | undefined,
+  targetPath: string | undefined,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const isAbs = (p: string) =>
+    platform === 'win32'
+      ? path.win32.isAbsolute(p) || /^[a-zA-Z]:[\\/]/.test(p)
+      : path.isAbsolute(p)
+  if (!candidatePath || !targetPath || !isAbs(candidatePath) || !isAbs(targetPath)) return false
   const normalize = (p: string) => {
-    try {
-      return fs.realpathSync(p)
-    } catch {
-      return path.resolve(p)
+    let resolved: string
+    if (platform === process.platform) {
+      try {
+        resolved = fs.realpathSync(p)
+      } catch {
+        resolved = platform === 'win32' ? path.win32.resolve(p) : path.resolve(p)
+      }
+    } else {
+      resolved = platform === 'win32' ? path.win32.resolve(p) : path.posix.resolve(p)
     }
+    return normalizePathForCompare(resolved, platform)
   }
   return normalize(candidatePath) === normalize(targetPath)
 }
@@ -505,7 +512,7 @@ export function safeDir(parent: string, name: string, create: boolean): string {
   const dir = path.join(base, segment(name))
   if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const stat = fs.lstatSync(dir)
-  if (!stat.isDirectory() || fs.realpathSync(dir) !== dir) throw Error('Report path contains a symlink or invalid directory')
+  if (!stat.isDirectory() || !isSameRealPath(fs.realpathSync(dir), dir)) throw Error('Report path contains a symlink or invalid directory')
   return dir
 }
 
@@ -513,7 +520,7 @@ export function rootDir(create: boolean): string {
   const dir = reportsRoot()
   if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const stat = fs.lstatSync(dir)
-  if (!stat.isDirectory() || fs.realpathSync(dir) !== dir) throw Error('Reports directory contains a symlink')
+  if (!stat.isDirectory() || !isSameRealPath(fs.realpathSync(dir), dir)) throw Error('Reports directory contains a symlink')
   return dir
 }
 
@@ -534,7 +541,7 @@ export function sanitizeProjectKey(project: string, hash: string): string {
 export function assertReportDirInsideRoot(reportDir: string): string {
   const root = rootDir(false)
   const resolved = fs.realpathSync(reportDir)
-  if (resolved !== reportDir) throw Error('Report directory contains a symlink or is invalid')
+  if (!isSameRealPath(resolved, reportDir)) throw Error('Report directory contains a symlink or is invalid')
   const rel = path.relative(root, resolved)
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw Error('Report directory lies outside reports root')
   return resolved
@@ -549,7 +556,7 @@ export function resolveRegularFileInsideDir(
     const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
     if (!st?.isFile()) return null
     const resolved = fs.realpathSync(candidate)
-    if (resolved !== path.resolve(candidate)) return null
+    if (!isSameRealPath(resolved, path.resolve(candidate))) return null
     const rel = path.relative(baseDir, resolved)
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
     return { path: resolved, mtimeMs: Math.floor(st.mtimeMs), size: st.size }
@@ -565,10 +572,10 @@ export function readJson(file: string): unknown {
 
 export function atomicWriteFile(filePath: string, content: string): void {
   const dir = path.dirname(filePath)
-  if (fs.realpathSync(dir) !== dir) throw Error('Target directory contains a symlink or is invalid')
+  if (!isSameRealPath(fs.realpathSync(dir), dir)) throw Error('Target directory contains a symlink or is invalid')
   const tmp = `${filePath}.${randomUUID()}`
   fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 })
-  fs.renameSync(tmp, filePath)
+  renameSyncWithRetry(tmp, filePath)
 }
 
 export function readTextPrefix(file: string, maxBytes = 16 * 1024): string {
@@ -702,7 +709,7 @@ export function writeStopRequested(
     coordinatorError?: string
   }
 ): void {
-  if (fs.realpathSync(dir) !== dir) throw Error('Report directory identity changed')
+  if (!isSameRealPath(fs.realpathSync(dir), dir)) throw Error('Report directory identity changed')
   const file = path.join(dir, 'stop-requested.json')
   const tmp = file + '.' + randomUUID()
   const payload = {
@@ -715,7 +722,7 @@ export function writeStopRequested(
     ...(extra?.coordinatorError ? { coordinatorError: extra.coordinatorError } : {})
   }
   fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { flag: 'wx', mode: 0o600 })
-  fs.renameSync(tmp, file)
+  renameSyncWithRetry(tmp, file)
 }
 
 export function readExternalRunSidecar(dir: string): ExternalRunSidecarState | null {
@@ -788,7 +795,7 @@ export function listCandidateBucketDirs(root: string, w: FocusedWorkspaceInfo): 
     const full = path.join(root, name)
     try {
       const st = fs.lstatSync(full)
-      if (!st.isDirectory() || fs.realpathSync(full) !== full) return
+      if (!st.isDirectory() || !isSameRealPath(fs.realpathSync(full), full)) return
       seen.add(name)
       buckets.push({ dir: full, unhashed })
     } catch {
@@ -869,7 +876,7 @@ export function selectRecentBucketEntries(bucketDir: string, maxScan: number): A
     const full = path.join(bucketDir, entry.runId)
     try {
       const st = fs.lstatSync(full)
-      if (!st.isDirectory() || fs.realpathSync(full) !== full) continue
+      if (!st.isDirectory() || !isSameRealPath(fs.realpathSync(full), full)) continue
       candidates.push({ dir: full, runId: entry.runId, estTs: entry.estTs })
     } catch {
       continue
@@ -884,7 +891,7 @@ export function selectRecentBucketEntries(bucketDir: string, maxScan: number): A
       const full = path.join(bucketDir, runId)
       try {
         const st = fs.lstatSync(full)
-        if (!st.isDirectory() || fs.realpathSync(full) !== full) continue
+        if (!st.isDirectory() || !isSameRealPath(fs.realpathSync(full), full)) continue
         unstampedDirs.push({ dir: full, runId, estTs: Math.floor(st.mtimeMs) })
       } catch {
         continue

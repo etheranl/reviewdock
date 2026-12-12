@@ -1055,7 +1055,10 @@ export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'a
   const accepted = data?.ok === true && typeof launchRef === 'string' && !!launchRef && route === 'agent' && delivered
   const outcomeKind = res?.outcome?.kind
   const launchSurface: 'terminal' | 'chat' | undefined =
-    route === 'terminal' || outcomeKind === 'terminal' || (typeof launchRef === 'string' && /^term_/.test(launchRef))
+    route === 'terminal' ||
+    outcomeKind === 'terminal' ||
+    (typeof launchRef === 'string' && /^term_/.test(launchRef)) ||
+    res?.prompt?.outcome === 'handed-to-terminal'
       ? 'terminal'
       : outcomeKind === 'structured' || (typeof launchRef === 'string' && /^(?:structured-agent-session-|orca_session_id:)/.test(launchRef))
         ? 'chat'

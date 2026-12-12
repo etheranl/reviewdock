@@ -22,7 +22,8 @@ export function captureGitWorktreeTree(workspacePath: string, tmpIndexPath: stri
     const gitDir = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'rev-parse', '--absolute-git-dir'], {
       encoding: 'utf8',
       timeout: 3000,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
     }).trim()
     if (!gitDir) return null
     const env = { ...process.env, LC_ALL: 'C', GIT_INDEX_FILE: tmpIndexPath }
@@ -35,13 +36,15 @@ export function captureGitWorktreeTree(workspacePath: string, tmpIndexPath: stri
         encoding: 'utf8',
         timeout: 15000,
         env,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
       })
       const tree = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'write-tree'], {
         encoding: 'utf8',
         timeout: 5000,
         env,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
       }).trim()
       return /^[0-9a-f]{40,64}$/i.test(tree) ? tree : null
     } finally {
@@ -160,7 +163,7 @@ export function readDiffTouchedFilesFromTrees(workspacePath: string, beforeTree:
     const raw = execFileSync(
       'git',
       ['--no-optional-locks', '-C', workspacePath, 'diff', '--name-only', '-z', beforeTree, afterTree],
-      { encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
+      { encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
     )
     const files = raw.split('\0').filter(Boolean)
     return files.length > 0 ? Array.from(new Set(files)).slice(0, 500) : null
@@ -199,7 +202,7 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
     const diff = execFileSync(
       'git',
       ['--no-optional-locks', '-C', run.workspacePath, 'diff', '--binary', beforeTree, afterTree],
-      { encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }
+      { encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
     )
     // Only advance the baseline cursor once the diff is known to have succeeded — a
     // failed diff keeps the old baseline so a later reconcile can retry, instead of
@@ -268,7 +271,7 @@ export function validatePatchAgainstDeclaredFiles(
   let repoPrefix = ''
   try {
     const repoRoot = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe']
+      encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
     }).trim()
     if (repoRoot) repoPrefix = path.relative(repoRoot, fs.realpathSync(workspacePath)).replace(/\\/g, '/')
   } catch {
@@ -555,12 +558,14 @@ export function revertFixerPatch(options: {
     execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--reverse', '--check', resolvedPatch], {
       encoding: 'utf8',
       timeout: 10000,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
     })
     execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--reverse', resolvedPatch], {
       encoding: 'utf8',
       timeout: 10000,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
     })
   } catch (err) {
     const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim().slice(0, 400)
@@ -577,7 +582,8 @@ export function revertFixerPatch(options: {
       execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', resolvedPatch], {
         encoding: 'utf8',
         timeout: 10000,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
       })
       return {
         reverted: false,
@@ -637,12 +643,14 @@ export function reapplyFixerPatch(options: {
     execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--check', resolvedPatch], {
       encoding: 'utf8',
       timeout: 10000,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
     })
     execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', resolvedPatch], {
       encoding: 'utf8',
       timeout: 10000,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
     })
   } catch (err) {
     const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim().slice(0, 400)
@@ -659,7 +667,8 @@ export function reapplyFixerPatch(options: {
       execFileSync('git', ['--no-optional-locks', '-C', activeRun.workspacePath, 'apply', '--reverse', resolvedPatch], {
         encoding: 'utf8',
         timeout: 10000,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
       })
       return {
         reapplied: false,

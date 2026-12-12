@@ -3626,6 +3626,8 @@
             coordReusedTip: 'Reused your active conversation to dispatch all reviewers via Orca Orchestration (0 extra tabs)',
             coordOrcaTip: 'Dispatched via a single Orca coordinator session using Orca Orchestration (workers auto-release on completion)',
             coordNativeChatFallbackTip: 'Could not send directly to active chat (older Orca or closed tab) — opened 1 Orca coordinator to orchestrate all reviewers',
+            coordCliFallbackTip: 'First reviewer CLI was not found in PATH — selected an available reviewer as the Orca coordinator without changing your lineup',
+            coordCliMissingTip: 'Orca launched the coordinator in terminal CLI mode, but its executable was not found in PATH',
             findingsTitle: 'Deduplicated findings ({n})',
             findingsShowAll: 'Show all ({n})',
             findingsCollapse: 'Collapse',
@@ -3832,6 +3834,8 @@
             coordReusedTip: '已复用当前活跃对话并通过 Orca Orchestration 调度全部评审（0 新增标签，审完自动回收）',
             coordOrcaTip: '已通过单个 Orca 主控会话经 Orca Orchestration 调度全部评审（子评审审完自动释放）',
             coordNativeChatFallbackTip: '未能直投原对话（旧版 Orca 或原对话已关闭），已自动开启 1 个主控会话经 Orca Orchestration 调度全员',
+            coordCliFallbackTip: '首位评审代理未检测到本地 CLI，已自动优先选用可用代理作为主控协调器（评审员列表保持不变）',
+            coordCliMissingTip: 'Orca 以终端 CLI 模式启动了主控代理，但本机 PATH 中未找到对应可执行文件',
             findingsTitle: '去重缺陷（{n}）',
             findingsShowAll: '展开全部（{n}）',
             findingsCollapse: '收起',
@@ -4038,6 +4042,8 @@
             coordReusedTip: '已復用目前聚焦對話並透過 Orca Orchestration 排程全部評審（0 新增分頁，審完自動回收）',
             coordOrcaTip: '已透過單一 Orca 主控會話經 Orca Orchestration 排程全部評審（子評審完畢自動釋放）',
             coordNativeChatFallbackTip: '未能直投原對話（舊版 Orca 或原對話已關閉），已自動開啟 1 個主控會話經 Orca 排程全員',
+            coordCliFallbackTip: '首位評審代理未偵測到本機 CLI，已自動優先選用可用代理作為主控協調器（評審員清單保持不變）',
+            coordCliMissingTip: 'Orca 以終端 CLI 模式啟動了主控代理，但本機 PATH 中找不到對應執行檔',
             findingsTitle: '去重缺陷（{n}）',
             findingsShowAll: '展開全部（{n}）',
             findingsCollapse: '收起',
@@ -4244,6 +4250,8 @@
             coordReusedTip: 'フォーカス中の会話を再利用し Orca Orchestration で全レビュアーを起動しました（新規タブ0件）',
             coordOrcaTip: '単一の Orca コーディネーターから Orca Orchestration で並列実行します（完了後自動解放）',
             coordNativeChatFallbackTip: 'アクティブチャットへ直接送信できなかったため、1つの Orca コーディネーター経由で全レビュアーを起動しました',
+            coordCliFallbackTip: '先頭レビュアーの CLI が PATH に見つからないため、構成を変えずに利用可能なレビュアーをコーディネーターに選びました',
+            coordCliMissingTip: 'Orca がコーディネーターをターミナル CLI で起動しましたが、実行ファイルが PATH に見つかりません',
             findingsTitle: '重複統合済み指摘（{n}）',
             findingsShowAll: 'すべて表示（{n}）',
             findingsCollapse: '折りたたむ',
@@ -4450,6 +4458,8 @@
             coordReusedTip: '현재 포커스된 대화를 재사용해 Orca Orchestration으로 모든 리뷰어를 호출했습니다 (새 탭 0개)',
             coordOrcaTip: '단일 Orca 코디네이터가 Orca Orchestration으로 리뷰어를 실행합니다 (완료 시 자동 해제)',
             coordNativeChatFallbackTip: '활성 채팅으로 직접 전송하지 못해 단일 Orca 코디네이터로 리뷰어를 실행했습니다',
+            coordCliFallbackTip: '첫 리뷰어 CLI를 PATH에서 찾지 못해 리뷰어 구성을 유지한 채 사용 가능한 리뷰어를 코디네이터로 선택했습니다',
+            coordCliMissingTip: 'Orca가 코디네이터를 터미널 CLI 모드로 시작했지만 실행 파일을 PATH에서 찾지 못했습니다',
             findingsTitle: '중복 병합 이슈 ({n})',
             findingsShowAll: '모두 보기 ({n})',
             findingsCollapse: '접기',
@@ -4656,6 +4666,8 @@
             coordReusedTip: 'Se reutilizó tu conversación activa para despachar revisores vía Orca Orchestration (0 pestañas extra)',
             coordOrcaTip: 'Despachado con un único coordinador Orca vía Orca Orchestration (liberación automática al terminar)',
             coordNativeChatFallbackTip: 'No se pudo enviar al chat activo; se abrió 1 coordinador Orca para orquestar a todos',
+            coordCliFallbackTip: 'No se encontró la CLI del primer revisor en PATH; se eligió otro revisor disponible como coordinador sin cambiar tu selección',
+            coordCliMissingTip: 'Orca inició el coordinador en modo terminal CLI, pero no se encontró su ejecutable en PATH',
             findingsTitle: 'Hallazgos deduplicados ({n})',
             findingsShowAll: 'Ver todos ({n})',
             findingsCollapse: 'Ocultar',
@@ -4862,6 +4874,8 @@
             coordReusedTip: 'Conversation active réutilisée via Orca Orchestration (0 onglet supplémentaire)',
             coordOrcaTip: 'Orchestré par un seul coordinateur Orca (libération automatique des workers)',
             coordNativeChatFallbackTip: 'Envoi direct au chat actif impossible ; 1 coordinateur Orca a été lancé',
+            coordCliFallbackTip: 'CLI du premier relecteur introuvable dans le PATH ; un autre relecteur disponible a été choisi comme coordinateur sans modifier votre sélection',
+            coordCliMissingTip: 'Orca a lancé le coordinateur en mode terminal CLI, mais son exécutable est introuvable dans le PATH',
             findingsTitle: 'Points dédoublonnés ({n})',
             findingsShowAll: 'Tout afficher ({n})',
             findingsCollapse: 'Réduire',
@@ -5068,6 +5082,8 @@
             coordReusedTip: 'Conversa ativa reutilizada via Orca Orchestration (0 abas extras)',
             coordOrcaTip: 'Orquestrado por um único coordenador Orca (liberação automática ao concluir)',
             coordNativeChatFallbackTip: 'Não foi possível enviar ao chat ativo; 1 coordenador Orca foi aberto para orquestrar todos',
+            coordCliFallbackTip: 'CLI do primeiro revisor não encontrada no PATH; outro revisor disponível foi escolhido como coordenador sem alterar sua seleção',
+            coordCliMissingTip: 'O Orca iniciou o coordenador em modo terminal CLI, mas o executável não foi encontrado no PATH',
             findingsTitle: 'Achados deduplicados ({n})',
             findingsShowAll: 'Mostrar todos ({n})',
             findingsCollapse: 'Recolher',
@@ -5274,6 +5290,8 @@
             coordReusedTip: 'Использован активный диалог для запуска ревьюеров через Orca Orchestration (0 новых вкладок)',
             coordOrcaTip: 'Запущено через единый координатор Orca Orchestration (воркеры освобождаются автоматически)',
             coordNativeChatFallbackTip: 'Не удалось отправить в активный чат; открыт 1 координатор Orca',
+            coordCliFallbackTip: 'CLI первого ревьюера не найден в PATH; координатором выбран доступный ревьюер без изменения состава',
+            coordCliMissingTip: 'Orca запустил координатор в режиме терминального CLI, но исполняемый файл не найден в PATH',
             findingsTitle: 'Объединённые находки ({n})',
             findingsShowAll: 'Показать все ({n})',
             findingsCollapse: 'Свернуть',
@@ -5480,6 +5498,8 @@
             coordReusedTip: 'Odaktaki sohbet yeniden kullanılarak tüm inceleyiciler Orca Orchestration ile başlatıldı (0 yeni sekme)',
             coordOrcaTip: 'Tek bir Orca koordinatörü ile Orca Orchestration üzerinden yürütülür (bitince otomatik serbest kalır)',
             coordNativeChatFallbackTip: 'Aktif sohbete doğrudan gönderilemedi; 1 Orca koordinatörü açıldı',
+            coordCliFallbackTip: 'İlk inceleyicinin CLI dosyası PATH içinde bulunamadı; listeniz değişmeden kullanılabilir bir inceleyici koordinatör seçildi',
+            coordCliMissingTip: 'Orca koordinatörü terminal CLI modunda başlattı ancak yürütülebilir dosya PATH içinde bulunamadı',
             findingsTitle: 'Tekilleştirilmiş bulgular ({n})',
             findingsShowAll: 'Tümünü göster ({n})',
             findingsCollapse: 'Daralt',
@@ -5686,6 +5706,8 @@
             coordReusedTip: 'Aktive Unterhaltung wiederverwendet, alle Reviewer über Orca Orchestration gestartet (0 neue Tabs)',
             coordOrcaTip: 'Über einen einzelnen Orca-Koordinator via Orca Orchestration gestartet (automatische Freigabe)',
             coordNativeChatFallbackTip: 'Direktes Senden an den aktiven Chat fehlgeschlagen; 1 Orca-Koordinator wurde geöffnet',
+            coordCliFallbackTip: 'CLI des ersten Prüfers wurde im PATH nicht gefunden; ein verfügbarer Prüfer wurde als Koordinator gewählt, ohne die Auswahl zu ändern',
+            coordCliMissingTip: 'Orca hat den Koordinator im Terminal-CLI-Modus gestartet, aber die ausführbare Datei wurde im PATH nicht gefunden',
             findingsTitle: 'Deduplizierte Funde ({n})',
             findingsShowAll: 'Alle anzeigen ({n})',
             findingsCollapse: 'Einklappen',
@@ -8497,9 +8519,13 @@
             var coordTag = isReused ? T('coordReusedTag') : T('coordOrcaTag')
             var coordTip = isReused
               ? T('coordReusedTip')
-              : lr.coordinator.note === 'native-chat-fallback'
-                ? T('coordNativeChatFallbackTip')
-                : T('coordOrcaTip')
+              : lr.coordinator.note === 'cli-missing'
+                ? T('coordCliMissingTip')
+                : lr.coordinator.note === 'cli-fallback-coordinator'
+                  ? T('coordCliFallbackTip')
+                  : lr.coordinator.note === 'native-chat-fallback'
+                    ? T('coordNativeChatFallbackTip')
+                    : T('coordOrcaTip')
             coordMetaHtml = '<span class="run-closed-meta" title="' + esc(coordTip) + '">' + esc(coordTag) + '</span>'
           }
           var closedMetaHtml = coordMetaHtml

@@ -667,6 +667,126 @@ async function inspectAgentSessionFromList(handle: string, workspaceSelector?: s
   }
 }
 
+const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/
+const SHELL_QUOTE_SPLICE_RE = /'(?:"\\\\"|\\'|"'")'/
+
+function isAnyAbsolutePath(targetPath: string): boolean {
+  return path.isAbsolute(targetPath) || WINDOWS_DRIVE_PATH_RE.test(targetPath)
+}
+
+function canonicalizeExistingPath(targetPath: string): string {
+  const resolved = path.resolve(targetPath)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    try {
+      const parentReal = fs.realpathSync(path.dirname(resolved))
+      return path.join(parentReal, path.basename(resolved))
+    } catch {
+      return resolved
+    }
+  }
+}
+
+/**
+ * Tokenize a POSIX shell-quoted command string (including Orca's terminal launcher
+ * backslash splices `'"\\"'` and single-quote splices `'\''` / `'"'"'`) into unescaped
+ * argv-like tokens while preserving unquoted Windows backslashes (`C:\Users\...`).
+ */
+export function tokenizeOrcaShellCommand(raw: string): string[] {
+  const tokens: string[] = []
+  let current = ''
+  let hasToken = false
+  let mode: 'none' | 'single' | 'double' = 'none'
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (mode === 'single') {
+      if (ch === "'") {
+        mode = 'none'
+      } else {
+        current += ch
+      }
+      continue
+    }
+    if (mode === 'double') {
+      if (ch === '"') {
+        mode = 'none'
+      } else if (ch === '\\' && i + 1 < raw.length) {
+        const next = raw[i + 1]
+        if (next === '\\' || next === '"' || next === '$' || next === '`') {
+          current += next
+          i++
+        } else {
+          current += ch
+        }
+      } else {
+        current += ch
+      }
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current)
+        current = ''
+        hasToken = false
+      }
+      continue
+    }
+    if (ch === "'") {
+      mode = 'single'
+      hasToken = true
+      continue
+    }
+    if (ch === '"') {
+      mode = 'double'
+      hasToken = true
+      continue
+    }
+    if (ch === '\\' && i + 1 < raw.length) {
+      const next = raw[i + 1]
+      if (next === "'" || next === '"') {
+        current += next
+        hasToken = true
+        i++
+        continue
+      }
+    }
+    current += ch
+    hasToken = true
+  }
+  if (hasToken) {
+    tokens.push(current)
+  }
+  return tokens
+}
+
+export function isPathContainedInDirForPlatform(
+  candidatePath: string,
+  dirPath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const winMode =
+    platform === 'win32' ||
+    (WINDOWS_DRIVE_PATH_RE.test(candidatePath) && WINDOWS_DRIVE_PATH_RE.test(dirPath))
+  if (winMode) {
+    const resolveWin = (target: string): string => {
+      if (platform === 'win32' && process.platform === 'win32') {
+        return canonicalizeExistingPath(target)
+      }
+      return path.win32.resolve(target.replace(/\//g, '\\'))
+    }
+    const resolvedDir = resolveWin(dirPath).toLowerCase()
+    const resolvedCandidate = resolveWin(candidatePath).toLowerCase()
+    const rel = path.win32.relative(resolvedDir, resolvedCandidate)
+    return Boolean(rel) && !rel.startsWith('..') && !path.win32.isAbsolute(rel)
+  }
+  const resolvedDir = canonicalizeExistingPath(dirPath)
+  const resolvedCandidate = canonicalizeExistingPath(candidatePath)
+  const rel = path.relative(resolvedDir, resolvedCandidate)
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   let saved: ReturnType<typeof readConfigFile> | undefined
   let revision = Date.now() * 1000
@@ -3112,26 +3232,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return cursor
   }
 
-  const canonicalizeExistingPath = (targetPath: string): string => {
-    const resolved = path.resolve(targetPath)
-    try {
-      return fs.realpathSync(resolved)
-    } catch {
-      try {
-        const parentReal = fs.realpathSync(path.dirname(resolved))
-        return path.join(parentReal, path.basename(resolved))
-      } catch {
-        return resolved
-      }
-    }
-  }
-
-  const isPathContainedInDir = (candidatePath: string, dirPath: string): boolean => {
-    const resolvedDir = canonicalizeExistingPath(dirPath)
-    const resolvedCandidate = canonicalizeExistingPath(candidatePath)
-    const rel = path.relative(resolvedDir, resolvedCandidate)
-    return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
-  }
+  const isPathContainedInDir = (candidatePath: string, dirPath: string): boolean =>
+    isPathContainedInDirForPlatform(candidatePath, dirPath)
 
   const isStoppedReportDir = (dirPath: string): boolean => {
     try {
@@ -3200,7 +3302,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // (e.g. `/usr/local/bin/devin read docs/spec-devin.md`): a spaced absolute path is only accepted when
     // the file or its parent directory actually exists on disk (or was passed as an explicit quoted/array path).
     const isPlausibleAbsoluteSpecPath = (candidate: string, allowUnverifiedSpaced = false): boolean => {
-      if (!path.isAbsolute(candidate)) return false
+      if (!isAnyAbsolutePath(candidate)) return false
       if (!/\s/.test(candidate)) return true
       if (/\s--?[a-zA-Z]/.test(candidate) || /\[CR(?:\s|\])/i.test(candidate)) return false
       try {
@@ -3227,11 +3329,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     const classifyStandalonePathArg = (raw: string, allowUnverifiedSpaced = false) => {
       const stripped = stripPairedOuterQuotes(raw).replace(/[.,;:!?)\]}]+$/, '')
       if (!stripped || /[\r\n"'`]/.test(stripped)) return
-      if (!path.isAbsolute(stripped) && /\s/.test(stripped)) return
+      if (!isAnyAbsolutePath(stripped) && /\s/.test(stripped)) return
       if (/\s--?[a-zA-Z]/.test(stripped) || /\[CR(?:\s|\])/i.test(stripped)) return
-      const candidate = path.isAbsolute(stripped) ? refineAbsoluteSpecCandidate(stripped) : stripped
+      const candidate = isAnyAbsolutePath(stripped) ? refineAbsoluteSpecCandidate(stripped) : stripped
       if (!candidate) return
-      if (path.isAbsolute(candidate) && !isPlausibleAbsoluteSpecPath(candidate, allowUnverifiedSpaced)) return
+      if (isAnyAbsolutePath(candidate) && !isPlausibleAbsoluteSpecPath(candidate, allowUnverifiedSpaced)) return
       if (COORD_TAIL_RE.test(candidate)) {
         addCoord(candidate)
         return
@@ -3249,14 +3351,19 @@ export default function activate(orca: OrcaWorkerApi): void {
       // 1. Anchored prefix scan against active reportDir and its parent bucketDir (exact match for paths with spaces)
       if (activeReportDir) {
         const anchoredDirs = new Set<string>([
-          path.resolve(activeReportDir),
-          canonicalizeExistingPath(activeReportDir),
-          path.dirname(path.resolve(activeReportDir)),
-          path.dirname(canonicalizeExistingPath(activeReportDir))
+          activeReportDir,
+          ...(WINDOWS_DRIVE_PATH_RE.test(activeReportDir)
+            ? [path.win32.resolve(activeReportDir), path.win32.dirname(path.win32.resolve(activeReportDir))]
+            : [
+                path.resolve(activeReportDir),
+                canonicalizeExistingPath(activeReportDir),
+                path.dirname(path.resolve(activeReportDir)),
+                path.dirname(canonicalizeExistingPath(activeReportDir))
+              ])
         ])
         for (const baseDir of anchoredDirs) {
           if (!baseDir) continue
-          const escaped = escapeRegexLiteral(baseDir)
+          const escaped = escapeRegexLiteral(baseDir).replace(/\\\\|\//g, '[\\\\/]')
           const anchoredRe = new RegExp(
             `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md))${SPEC_BOUNDARY}`,
             'gi'
@@ -3327,17 +3434,38 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof rawCommand === 'string') {
       // R3-2: Never classify a full command string (e.g. `/usr/local/bin/devin "[CR] ... /stopped/spec-devin__2.md"`)
       // as a single path argument; rely on structured extraction in scanText (and standalone path check only when verified).
-      classifyStandalonePathArg(rawCommand, false)
-      scanText(rawCommand)
+      // Also tokenize POSIX shell-quoted commands (including Orca's `'"\\"'` Windows backslash splices) so
+      // escaped Windows absolute paths are reconstructed cleanly before spec extraction.
+      const hasShellSplice = SHELL_QUOTE_SPLICE_RE.test(rawCommand)
+      const shellTokens = hasShellSplice || /['"]/.test(rawCommand) ? tokenizeOrcaShellCommand(rawCommand) : []
+      if (hasShellSplice && shellTokens.length > 0) {
+        for (const tok of shellTokens) {
+          classifyStandalonePathArg(tok, true)
+          scanText(tok)
+        }
+      } else {
+        classifyStandalonePathArg(rawCommand, false)
+        scanText(rawCommand)
+        for (const tok of shellTokens) {
+          if (tok !== rawCommand) {
+            classifyStandalonePathArg(tok, true)
+            scanText(tok)
+          }
+        }
+      }
     }
 
     // Drop truncated non-absolute suffixes that are already covered by an extracted absolute path
     const pruneTruncatedSuffixes = <T extends { token: string }>(items: T[]): T[] => {
-      const absTokens = items.filter(i => path.isAbsolute(i.token)).map(i => i.token)
+      const absTokens = items.filter(i => isAnyAbsolutePath(i.token)).map(i => i.token)
       if (absTokens.length === 0) return items
       return items.filter(i => {
-        if (path.isAbsolute(i.token)) return true
-        return !absTokens.some(abs => abs.endsWith(i.token) && abs.length > i.token.length)
+        if (isAnyAbsolutePath(i.token)) return true
+        const lowerTok = i.token.toLowerCase()
+        return !absTokens.some(abs => {
+          const lowerAbs = abs.toLowerCase()
+          return lowerAbs.endsWith(lowerTok) && abs.length > i.token.length
+        })
       })
     }
 
@@ -3378,7 +3506,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     )
 
     const tokenBelongsToActiveDir = (token: string, reportDir: string): boolean => {
-      if (path.isAbsolute(token)) {
+      if (isAnyAbsolutePath(token)) {
         return isPathContainedInDir(token, reportDir)
       }
       if (!token.includes('/') && !token.includes('\\')) {
@@ -3405,7 +3533,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const isBareFilename = (token: string): boolean => !token.includes('/') && !token.includes('\\')
     if (!activeDevinRun && hasCrPrefix) {
       for (const s of slotTokens) {
-        if ((path.isAbsolute(s.token) && !isStoppedReportDir(path.dirname(s.token))) || isBareFilename(s.token)) {
+        if ((isAnyAbsolutePath(s.token) && !isStoppedReportDir(path.dirname(s.token))) || isBareFilename(s.token)) {
           legacyMatchedSlot = s.slotId
           isExplicitLegacyCrCmd = true
           break
@@ -3413,7 +3541,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       if (!isExplicitLegacyCrCmd) {
         for (const t of coordTokens) {
-          if ((path.isAbsolute(t) && !isStoppedReportDir(path.dirname(t))) || isBareFilename(t)) {
+          if ((isAnyAbsolutePath(t) && !isStoppedReportDir(path.dirname(t))) || isBareFilename(t)) {
             isExplicitLegacyCrCmd = true
             break
           }
@@ -3440,8 +3568,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         hasActiveReviewForAgent(event.workspaceId, 'devin'))
     if (!cachedConfig.devinLaunchHook && !isReviewDockLaunch) return
     // Do not override if the command already explicitly passes --model.
+    const parsedCmdTokens = typeof event.command === 'string' && /['"]/.test(event.command)
+      ? tokenizeOrcaShellCommand(event.command)
+      : []
     const hasExplicitModelFlag =
       /(?:^|\s)--model(?:=|\s)/.test(rawCommandText) ||
+      parsedCmdTokens.some(t => t === '--model' || t.startsWith('--model=')) ||
       (Array.isArray(rawArgs) &&
         rawArgs.some(a => typeof a === 'string' && (a === '--model' || a.startsWith('--model='))))
     if (hasExplicitModelFlag) {

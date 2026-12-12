@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
+import { execCliSync, resolveAgentCliBin } from './cli-probe'
+import { querySqliteScalarSync } from './sqlite-ro'
 import type {
   CatalogModel,
   CatalogSourceKind,
@@ -99,7 +100,6 @@ export function cleanEffortLabel(familyName: string, fullLabel: string): string 
   return s || 'Default'
 }
 
-let sqliteMissingForPath: string | null = null
 let devinCliMissingForPath: string | null = null
 
 export type DevinCliRunner = (timeoutMs: number) => string | null
@@ -120,50 +120,8 @@ function querySqliteJsonWithMode(
   deadline: number,
   preferImmutable = false
 ): SqliteQueryResult {
-  const envPath = process.env.PATH ?? ''
-  if (sqliteMissingForPath === envPath) return { raw: null, usedImmutable: preferImmutable }
-  if (Date.now() >= deadline || !fs.existsSync(dbPath)) return { raw: null, usedImmutable: preferImmutable }
-  // L6: Cross-platform read-only SQLite URI (normalize Windows backslashes) + graceful fallback if sqlite3 CLI is absent.
-  const normalizedPath = process.platform === 'win32'
-    ? '/' + dbPath.replace(/\\/g, '/').replace(/^\/+/, '')
-    : dbPath
-  const runQuery = (uri: string): string => execFileSync('sqlite3', ['-cmd', '.timeout 1000', uri, sql], {
-    encoding: 'utf8',
-    timeout: Math.max(1, deadline - Date.now()),
-    maxBuffer: 8 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'ignore']
-  })
-  if (preferImmutable) {
-    try {
-      return { raw: runQuery(`file:${normalizedPath}?mode=ro&immutable=1`), usedImmutable: true }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        sqliteMissingForPath = envPath
-      }
-      return { raw: null, usedImmutable: true }
-    }
-  }
-  try {
-    return { raw: runQuery(`file:${normalizedPath}?mode=ro`), usedImmutable: false }
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code
-    if (code === 'ENOENT') {
-      sqliteMissingForPath = envPath
-      return { raw: null, usedImmutable: false }
-    }
-    if (code === 'ETIMEDOUT' || Date.now() >= deadline) return { raw: null, usedImmutable: false }
-    // Closed WAL-mode databases without a -shm sidecar fail under ?mode=ro with
-    // SQLITE_CANTOPEN (14) because creating -shm requires write access. Retry once
-    // with &immutable=1 for a read-only snapshot without creating -shm/-wal files.
-    try {
-      return { raw: runQuery(`file:${normalizedPath}?mode=ro&immutable=1`), usedImmutable: true }
-    } catch (fallbackErr) {
-      if ((fallbackErr as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        sqliteMissingForPath = envPath
-      }
-      return { raw: null, usedImmutable: false }
-    }
-  }
+  const res = querySqliteScalarSync(dbPath, sql, deadline, { preferImmutable })
+  return { raw: res.raw, usedImmutable: res.usedImmutable }
 }
 
 function querySqliteJson(dbPath: string, sql: string, deadline: number): string | null {
@@ -1015,11 +973,15 @@ function loadDevinCatalogFromCli(
     }
   } else {
     if (isCustomCacheHome && options?.allowHostDevinCli !== true) return null
-    const envPath = process.env.PATH ?? ''
+    const envPath = `${process.env.REVIEWDOCK_DEVIN_BIN ?? ''}\0${process.env.PATH ?? process.env.Path ?? ''}`
     if (devinCliMissingForPath === envPath) return null
+    const devinBin = resolveAgentCliBin('devin', { env: process.env, pathOnly: true })
+    if (!devinBin) {
+      devinCliMissingForPath = envPath
+      return null
+    }
     try {
-      stdout = execFileSync('devin', ['models', 'list'], {
-        encoding: 'utf8',
+      stdout = execCliSync(devinBin, ['models', 'list'], {
         timeout: Math.max(1, timeoutMs),
         maxBuffer: 4 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'ignore']

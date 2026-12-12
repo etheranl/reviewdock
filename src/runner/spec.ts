@@ -71,6 +71,10 @@ export function shellSingleQuote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`
 }
 
+export function powershellSingleQuote(value: string): string {
+  return `'${String(value).replace(/'/g, `''`)}'`
+}
+
 export function isSingleAuthorCoordinatorFix(
   run: Pick<
     Run,
@@ -104,8 +108,10 @@ export function buildReviewSpecMarkdown(
     sameScopeConfirmed?: boolean
     fixPlanOverride?: CrFixPlan
     coordinatorReused?: boolean
+    platform?: NodeJS.Platform
   }
 ): string {
+  const isWin = (specOptions?.platform ?? process.platform) === 'win32'
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const isArchitecture = run.reviewMode === 'architecture'
   const plan = specOptions?.fixPlanOverride ?? resolveEffectiveFixPlan(run)
@@ -238,7 +244,9 @@ export function buildReviewSpecMarkdown(
       siblingIsolationInstruction,
       `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly single-round and read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
       `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
-      `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
+      isWin
+        ? `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report using \`orca\` (or the executable in \`ORCA_CLI_COMMAND\` if set): \`orca orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`
+        : `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
       ''
     )
     return sections.join('\n\n')
@@ -373,7 +381,9 @@ export function buildReviewSpecMarkdown(
         : 'When only Low findings remain (no Medium / High), remaining items must be explicitly confirmed by the user on every round.'
     ),
     `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
-    `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
+    isWin
+      ? `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report using \`orca\` (or the executable in \`ORCA_CLI_COMMAND\` if set): \`orca orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`
+      : `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`,
     ''
   )
 
@@ -385,8 +395,10 @@ export function buildCoordinatorSpecMarkdown(
   config: CrConfig,
   catalog: CrCatalog,
   uiLocale: SupportedUiLocale = 'en',
-  coordCtx?: { reusedExisting: boolean; agent?: AgentId; fixPlan?: CrFixPlan }
+  coordCtx?: { reusedExisting: boolean; agent?: AgentId; fixPlan?: CrFixPlan; platform?: NodeJS.Platform }
 ): string {
+  const isWin = (coordCtx?.platform ?? process.platform) === 'win32'
+  const quoteArg = isWin ? powershellSingleQuote : shellSingleQuote
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const isArchitecture = run.reviewMode === 'architecture'
   const docStr = reviewDocStrings(uiLocale)
@@ -405,7 +417,7 @@ export function buildCoordinatorSpecMarkdown(
     )
   )
   const targetWorktreeSelector = toWorktreeSelector(run.workspaceId)
-  const workerWorktreeArg = hasSeparateCoordinatorWorkspace ? shellSingleQuote(targetWorktreeSelector) : 'current'
+  const workerWorktreeArg = hasSeparateCoordinatorWorkspace ? quoteArg(targetWorktreeSelector) : 'current'
   const effectiveVerifyReviewers = hasAutoFix ? resolveReReviewersForFixPlan({ ...run, fixPlan: plan }) : []
   const keepSubReviewersOpen = run.autoCloseCompletedSessions === false
   const runMetaFile = path.join(run.reportDir, 'orchestration-run.json')
@@ -423,6 +435,7 @@ export function buildCoordinatorSpecMarkdown(
   const reviewerRows: string[] = []
   const parallelLaunchCmds: string[] = []
   const sequentialDevinLaunchCmds: string[] = []
+  const winLaunchCmds: string[] = []
   const waitVars: string[] = []
 
   const devinItems = run.launched.filter(x => x.agent === 'devin')
@@ -459,36 +472,61 @@ export function buildCoordinatorSpecMarkdown(
       : `\`${item.agent}\``
     reviewerRows.push(`- ${slotHeader}: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
 
-    const parts = [
-      `"$ORCA"`, 'orchestration', 'worker-start',
-      '--environment', 'local',
-      '--worktree', workerWorktreeArg,
-      '--agent', item.agent
-    ]
-    if (item.agent !== 'devin' && eff.model) {
-      parts.push('--model', shellSingleQuote(eff.model))
-      if (eff.effort) parts.push('--effort', shellSingleQuote(eff.effort))
-    }
-    parts.push(
-      '--spec-file', shellSingleQuote(specPath),
-      '--task-title', shellSingleQuote(`[CR R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : item.agent})`)
-    )
-    // L9: Preserve sub-reviewer conversations when autoCloseCompletedSessions is explicitly false.
-    if (keepSubReviewersOpen) {
-      parts.push('--keep-open')
-    }
-    parts.push(
-      '--json',
-      '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}'
-    )
-    if (staggerDevinLaunches && item.agent === 'devin') {
-      sequentialDevinLaunchCmds.push(
-        `[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)}`
+    const taskTitle = `[CR R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : item.agent})`
+    if (isWin) {
+      const psArgs: string[] = [
+        `'orchestration'`, `'worker-start'`,
+        `'--environment'`, `'local'`,
+        `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
+        `'--agent'`, powershellSingleQuote(item.agent)
+      ]
+      if (item.agent !== 'devin' && eff.model) {
+        psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
+        if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+      }
+      psArgs.push(
+        `'--spec-file'`, powershellSingleQuote(specPath),
+        `'--task-title'`, powershellSingleQuote(taskTitle)
+      )
+      if (keepSubReviewersOpen) {
+        psArgs.push(`'--keep-open'`)
+      }
+      psArgs.push(`'--json'`)
+      winLaunchCmds.push(
+        `if (-not (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)})) { [void](Invoke-OrcaCapture (@(${psArgs.join(', ')}) + $runArgs) ${powershellSingleQuote(outPath)} ${powershellSingleQuote(errPath)}) }`
       )
     } else {
-      const pVar = `p${idx + 1}`
-      waitVars.push(`"$${pVar}"`)
-      parallelLaunchCmds.push(`[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
+      const parts = [
+        `"$ORCA"`, 'orchestration', 'worker-start',
+        '--environment', 'local',
+        '--worktree', workerWorktreeArg,
+        '--agent', item.agent
+      ]
+      if (item.agent !== 'devin' && eff.model) {
+        parts.push('--model', shellSingleQuote(eff.model))
+        if (eff.effort) parts.push('--effort', shellSingleQuote(eff.effort))
+      }
+      parts.push(
+        '--spec-file', shellSingleQuote(specPath),
+        '--task-title', shellSingleQuote(taskTitle)
+      )
+      // L9: Preserve sub-reviewer conversations when autoCloseCompletedSessions is explicitly false.
+      if (keepSubReviewersOpen) {
+        parts.push('--keep-open')
+      }
+      parts.push(
+        '--json',
+        '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}'
+      )
+      if (staggerDevinLaunches && item.agent === 'devin') {
+        sequentialDevinLaunchCmds.push(
+          `[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)}`
+        )
+      } else {
+        const pVar = `p${idx + 1}`
+        waitVars.push(`"$${pVar}"`)
+        parallelLaunchCmds.push(`[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)} & ${pVar}=$!`)
+      }
     }
   })
 
@@ -680,14 +718,38 @@ export function buildCoordinatorSpecMarkdown(
         ? ['- **Staggered Devin launch guard**: multiple Devin slots with distinct models are present; launch each Devin slot sequentially (wait for the previous Devin `worker-start` receipt before starting the next Devin slot) so `DEVIN_MODEL` hook injection never races across Devin instances, while all other agents dispatch in parallel.']
         : []),
       '- After starting all workers, **end your turn immediately** and wait for Orca to wake you with each `worker_done` report (never poll or sleep).',
-      '```sh',
-      'ORCA="${ORCA_CLI_COMMAND:-orca}"',
-      `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
-      `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
-      `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
-      `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
-      ...launchScriptLines,
-      '```'
+      ...(isWin
+        ? [
+            '- On Windows, run the PowerShell block below (it writes UTF-8 without BOM receipts and avoids POSIX-only shell syntax; if you are in Git Bash or cmd, run the same `orca orchestration` subcommands directly).',
+            '```powershell',
+            `$orca = if ($env:ORCA_CLI_COMMAND) { $env:ORCA_CLI_COMMAND } else { 'orca' }`,
+            '$utf8 = [System.Text.UTF8Encoding]::new($false)',
+            'function Invoke-OrcaCapture([string[]]$CmdArgs, [string]$OutFile, [string]$ErrFile) {',
+            '  $errLines = @(); $outLines = @()',
+            '  & $orca @CmdArgs 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $errLines += $_.ToString() } else { $outLines += $_.ToString() } }',
+            '  $outText = ($outLines -join "`n")',
+            '  [System.IO.File]::WriteAllText($OutFile, $outText, $utf8)',
+            '  if ($ErrFile) { [System.IO.File]::WriteAllText($ErrFile, ($errLines -join "`n"), $utf8) }',
+            '  return $outText',
+            '}',
+            `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
+            `$runJson = Invoke-OrcaCapture @('orchestration', 'run-create', '--environment', 'local', '--objective', ${powershellSingleQuote(objective)}, '--json') ${powershellSingleQuote(runMetaFile)} ''`,
+            '$runMeta = try { $runJson | ConvertFrom-Json } catch { $null }',
+            '$runId = if ($runMeta -and $runMeta.result -and $runMeta.result.runId) { $runMeta.result.runId } elseif ($runMeta -and $runMeta.result -and $runMeta.result.id) { $runMeta.result.id } elseif ($runMeta -and $runMeta.runId) { $runMeta.runId } elseif ($runMeta -and $runMeta.id) { $runMeta.id } else { "" }',
+            '$runArgs = if ($runId) { @(\'--run\', "$runId") } else { @() }',
+            ...winLaunchCmds,
+            '```'
+          ]
+        : [
+            '```sh',
+            'ORCA="${ORCA_CLI_COMMAND:-orca}"',
+            `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
+            `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
+            `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+            `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+            ...launchScriptLines,
+            '```'
+          ])
     ].join('\n'),
     '## Step 2 — Collect All Reports & Verify Completeness',
     [
@@ -702,7 +764,9 @@ export function buildCoordinatorSpecMarkdown(
       ) + ' Submit your triage disposition and rationale rather than self-declaring a final gate verdict.',
       keepSubReviewersOpen
         ? '4. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
-        : '4. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
+        : isWin
+          ? '4. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (using `orca` or `$env:ORCA_CLI_COMMAND`, and keep this coordinator conversation open to present the final summary).'
+          : '4. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
     ].join('\n')
   ]
 
@@ -729,7 +793,7 @@ export function buildCoordinatorSpecMarkdown(
         '   - Run relevant build/typecheck/tests and never run `git commit`, `git push`, `git reset --hard`, or switch branches.',
         `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` (listing every modified workspace-relative file in \`changedFiles\` so ReviewDock captures \`${authorPatchPath}\` for one-click Undo/Reapply and refuses patches with missing or undeclared files), and update \`${stateFile}\` with \`decision\`, \`phase\`, and \`fixSummaryPath\`.`,
         `4. **Round ${nextRound}+ Strict Regression-Only Verification (Convergence Lock & Per-Round Fix Summaries)**:`,
-        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`$(date -u +%Y%m%dT%H%M%SZ)-r${nextRound}\`), update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, \`Previous run: ${run.runId}\`, referencing \`${authorFixSummaryPath}\` and \`${authorPatchPath}\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`,
+        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`${isWin ? `(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')` : `$(date -u +%Y%m%dT%H%M%SZ)`}-r${nextRound}\`), update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, \`Previous run: ${run.runId}\`, referencing \`${authorFixSummaryPath}\` and \`${authorPatchPath}\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`,
         `   - For Round 2 and every subsequent round \`<roundDir>\` (where \`R < ${run.maxRounds}\`): whenever you apply another fix or make a skip/halt triage decision after that round's reports land, you MUST ALSO atomically write \`<roundDir>/fix-summary-${authorAgent}.md\` (with \`changedFiles\` declared), \`<roundDir>/coordinator-decision.json\`, and \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` inside that round's own directory so ReviewDock captures a dedicated per-round patch \`<roundDir>/fix-origin.patch\` for cross-round Undo / Reapply.`
       ].join('\n')
     )
@@ -741,7 +805,7 @@ export function buildCoordinatorSpecMarkdown(
     const fixerSettings = launchSettings(fixerSlot, config, catalog)
     const fixerModelFlags =
       fixerBaseAgent !== 'devin' && fixerSettings.model
-        ? ` --model ${shellSingleQuote(fixerSettings.model)}${fixerSettings.effort ? ` --effort ${shellSingleQuote(fixerSettings.effort)}` : ''}`
+        ? ` --model ${quoteArg(fixerSettings.model)}${fixerSettings.effort ? ` --effort ${quoteArg(fixerSettings.effort)}` : ''}`
         : ''
     const fixerFixSummaryPath = path.join(run.reportDir, `fix-summary-${fixerSlot}.md`)
     const decisionFilePath = path.join(run.reportDir, 'coordinator-decision.json')

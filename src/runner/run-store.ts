@@ -29,6 +29,7 @@ import {
   digest,
   inspectRunDirSortTimestamp,
   isConcreteBotWorkspacePath,
+  isSameRealPath,
   listCandidateBucketDirs,
   MAX_REPORT_PARSE_BYTES,
   parseRunIdTimestamp,
@@ -36,6 +37,7 @@ import {
   readJson,
   readStopRequested,
   readTextPrefix,
+  renameSyncWithRetry,
   requestKey,
   resolveDispatchMaxAgeMs,
   resolveMaxBucketScanDirs,
@@ -73,7 +75,7 @@ export class RunRevisionConflictError extends Error {
 }
 
 export function saveRun(run: Run, expectedRevision?: number): void {
-  if (fs.realpathSync(run.reportDir) !== run.reportDir) throw Error('Report directory identity changed')
+  if (!isSameRealPath(fs.realpathSync(run.reportDir), run.reportDir)) throw Error('Report directory identity changed')
   summarize(run)
   const meta = path.join(run.reportDir, 'run-meta.json')
   const expected = expectedRevision ?? run.revision
@@ -87,7 +89,7 @@ export function saveRun(run: Run, expectedRevision?: number): void {
   run.revision = expected + 1
   const tmp = meta + '.' + randomUUID()
   fs.writeFileSync(tmp, JSON.stringify(run, null, 2), { flag: 'wx', mode: 0o600 })
-  fs.renameSync(tmp, meta)
+  renameSyncWithRetry(tmp, meta)
 }
 
 const LOCK_RETRY_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4))
@@ -164,7 +166,7 @@ export function getRunStatus(clientRequestId: string): Run | null {
   }
   const dir = safeDir(safeDir(rootDir(false), index.projectKey, false), index.runId, false)
   const run = readJson(path.join(dir, 'run-meta.json')) as Run
-  if (run.clientRequestId !== index.clientRequestId || run.reportDir !== dir || run.runId !== index.runId) {
+  if (run.clientRequestId !== index.clientRequestId || !isSameRealPath(run.reportDir, dir) || run.runId !== index.runId) {
     throw Error('Run record verification failed')
   }
   return summarize(run)
@@ -172,7 +174,20 @@ export function getRunStatus(clientRequestId: string): Run | null {
 
 export function reuseRunRequest(clientRequestId: string, previous: Run): Run {
   const index = safeDir(rootDir(false), '.requests', false)
-  try { fs.linkSync(path.join(index, requestKey(previous.clientRequestId)), path.join(index, requestKey(clientRequestId))) }
+  const prevIdx = path.join(index, requestKey(previous.clientRequestId))
+  const nextIdx = path.join(index, requestKey(clientRequestId))
+  try {
+    try {
+      fs.linkSync(prevIdx, nextIdx)
+    } catch (linkErr) {
+      const code = (linkErr as NodeJS.ErrnoException).code
+      if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EXDEV') {
+        fs.writeFileSync(nextIdx, fs.readFileSync(prevIdx, 'utf8'), { flag: 'wx', mode: 0o600 })
+      } else {
+        throw linkErr
+      }
+    }
+  }
   catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   const registered = getRunStatus(clientRequestId)
   if (!registered) throw Error('Registered request not found')
@@ -439,7 +454,7 @@ function readExternalDeclaredParent(dir: string, expectedRunId: string, realWork
   if (parsedReviewMode === 'architecture') return null
   if (parsedWorkspacePath) {
     try {
-      if (fs.realpathSync(parsedWorkspacePath) !== realWorkspace) return null
+      if (!isSameRealPath(fs.realpathSync(parsedWorkspacePath), realWorkspace)) return null
     } catch {
       return null
     }
@@ -556,7 +571,7 @@ export function synthesizeExternalRun(
   if (requireWorkspaceMatch) {
     if (!parsedWorkspacePath) return null
     try {
-      if (fs.realpathSync(parsedWorkspacePath) !== realWorkspace) return null
+      if (!isSameRealPath(fs.realpathSync(parsedWorkspacePath), realWorkspace)) return null
     } catch {
       return null
     }
@@ -1063,7 +1078,7 @@ function scanLatestBucketRun(
         try {
           const meta = readJson(path.join(cand.dir, 'run-meta.json')) as { clientRequestId?: unknown; workspacePath?: unknown }
           if (bucket.unhashed && typeof meta?.workspacePath === 'string') {
-            try { if (fs.realpathSync(meta.workspacePath) !== realWorkspace) continue } catch { continue }
+            try { if (!isSameRealPath(fs.realpathSync(meta.workspacePath), realWorkspace)) continue } catch { continue }
           }
           if (typeof meta?.clientRequestId === 'string') run = getRunStatus(meta.clientRequestId)
         } catch {
@@ -1168,7 +1183,7 @@ export function pruneOldRunsInBucket(
     const full = path.join(bucketDir, runId)
     try {
       const st = fs.lstatSync(full)
-      if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(full) !== full) continue
+      if (!st.isDirectory() || st.isSymbolicLink() || !isSameRealPath(fs.realpathSync(full), full)) continue
       const metaPath = path.join(full, 'run-meta.json')
       const metaSt = fs.lstatSync(metaPath, { throwIfNoEntry: false })
       if (!metaSt?.isFile() || metaSt.isSymbolicLink()) continue
@@ -1279,6 +1294,6 @@ export function clearWorkspaceRun(w: FocusedWorkspaceInfo): boolean {
   const clearedAt = Math.max(Date.now(), existing ? runActivityTimestamp(existing) : 0)
   const tmp = file + '.' + randomUUID()
   fs.writeFileSync(tmp, JSON.stringify({ clearedAt }), { flag: 'wx', mode: 0o600 })
-  fs.renameSync(tmp, file)
+  renameSyncWithRetry(tmp, file)
   return true
 }

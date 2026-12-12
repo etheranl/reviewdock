@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { tryAcquireExclusiveLock } from './lock'
+import { renameSyncWithRetry, tryAcquireExclusiveLock } from './lock'
 import type {
   AgentId,
   AgentModelChoice,
@@ -930,7 +930,8 @@ export function resolveGitCommonDirRepoKey(workspacePath: string): string | unde
           encoding: 'utf8',
           timeout: 1500,
           env: { ...process.env, LC_ALL: 'C' },
-          stdio: ['ignore', 'pipe', 'pipe']
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true
         }
       ).trim()
       if (raw) {
@@ -1741,7 +1742,7 @@ export function writeConfig(
     const raw = JSON.stringify(next, null, 2) + '\n'
     fs.writeFileSync(temp, raw, { flag: 'wx', mode: 0o600 })
     if (readConfigFile(configPath).etag !== expectedEtag) throw Error('Config was modified externally. Refresh and retry.')
-    fs.renameSync(temp, configPath)
+    renameSyncWithRetry(temp, configPath)
     return { config: next, etag: createHash('sha256').update(raw).digest('hex') }
   } finally {
     try { fs.rmSync(temp, { force: true }) } finally { lock.release() }

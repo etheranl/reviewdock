@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { detectActiveWorkspaceTabForWorkspace } from '../catalog'
+import { resolveAgentCliBin } from '../cli-probe'
 import {
   baseAgentOf,
   DEFAULT_AGENT_ORDER,
@@ -31,6 +32,7 @@ import type {
   ReviewScopeMode,
   SupportedUiLocale
 } from '../protocol'
+import { reviewDocStrings } from '../review-i18n'
 import {
   readCoordinatorState,
   resolveCoordinatorNextRoundDir
@@ -51,6 +53,7 @@ import {
   parseRunIdTimestamp,
   readJson,
   readStopRequested,
+  renameSyncWithRetry,
   requestKey,
   resolveDispatchMaxAgeMs,
   resolveManagedRunMaxAgeMs,
@@ -154,7 +157,12 @@ export async function verifyWorkspace(
   const valid = validateProjectReviewPath(w.path, otherBotHomes, { allowBotWorkspace })
   if (!valid.ok) throw Error(valid.reason)
   for (const candidate of [actual.path, match[0].path]) {
-    if (!path.isAbsolute(candidate) || !sameFile(fs.statSync(valid.resolved), fs.statSync(candidate))) throw Error('Workspace directory changed during verification')
+    if (
+      !path.isAbsolute(candidate) ||
+      !(sameFile(fs.statSync(valid.resolved, { bigint: true }), fs.statSync(candidate, { bigint: true })) || sameLocalWorkspacePath(valid.resolved, candidate))
+    ) {
+      throw Error('Workspace directory changed during verification')
+    }
   }
   return { ...w, path: valid.resolved }
 }
@@ -742,7 +750,9 @@ async function dispatchOrchestratedRun(
   scope = '',
   handoffContext?: CrossReviewHandoffContext,
   signal?: AbortSignal,
-  prevSpecOpts?: { previousReports?: string[]; previousRunId?: string; sameScopeConfirmed?: boolean }
+  prevSpecOpts?: { previousReports?: string[]; previousRunId?: string; sameScopeConfirmed?: boolean },
+  cliProbe?: (agent: AgentId) => string | null,
+  platform: NodeJS.Platform = process.platform
 ): Promise<{ handled: boolean }> {
   const bin = resolveOrcaCliBin()
   const focused = await detectFocusedConversation(run, invoke, signal, {
@@ -783,7 +793,8 @@ async function dispatchOrchestratedRun(
       buildCoordinatorSpecMarkdown(run, config, catalog, uiLocale, {
         reusedExisting,
         agent: coordAgent,
-        fixPlan: frozenPlan
+        fixPlan: frozenPlan,
+        platform
       })
     )
     if (scope) {
@@ -795,7 +806,8 @@ async function dispatchOrchestratedRun(
             ...prevSpecOpts,
             readOnlyOverride: true,
             fixPlanOverride: frozenPlan,
-            coordinatorReused: reusedExisting
+            coordinatorReused: reusedExisting,
+            platform
           })
         )
       }
@@ -914,8 +926,19 @@ async function dispatchOrchestratedRun(
     return { handled: true }
   }
   // Strategy 2: Fallback to launching ONE Orca coordinator session (honoring user's Chat/CLI setting) that fans out all reviewers via Orca Orchestration.
-  const coordinatorSlot: ReviewerSlotId = slotKeyOf(run.launched[0])
-  const coordinatorAgent: AgentId = run.launched[0].agent
+  // When multiple reviewers are selected and the first slot's local CLI binary is not found, prefer a reviewer
+  // whose local CLI is available as coordinator without mutating the user's frozen reviewer lineup.
+  let coordinatorItem = run.launched[0]
+  let cliFallbackFromSlot: ReviewerSlotId | undefined
+  if (cliProbe && run.launched.length >= 2 && !cliProbe(coordinatorItem.agent)) {
+    const availableCandidate = run.launched.slice(1).find(item => Boolean(cliProbe(item.agent)))
+    if (availableCandidate) {
+      cliFallbackFromSlot = slotKeyOf(coordinatorItem)
+      coordinatorItem = availableCandidate
+    }
+  }
+  const coordinatorSlot: ReviewerSlotId = slotKeyOf(coordinatorItem)
+  const coordinatorAgent: AgentId = coordinatorItem.agent
   writeSpecsForStrategy('launched-session', false, coordinatorAgent)
   const coordSettings = launchSettings(coordinatorSlot, config, catalog)
   // L12: Always normalize --worktree selector via toWorktreeSelector across all Orca CLI calls.
@@ -933,11 +956,32 @@ async function dispatchOrchestratedRun(
     : 'receipt-coordinator.json'
   const evidence = path.join(run.reportDir, evidenceName)
   try {
-    fs.writeFileSync(evidence, JSON.stringify({ strategy: 'launched-session', bin, args: launchArgs, cwd: run.workspacePath, stdout, stderr, error: failure?.message }), { flag: 'wx', mode: 0o600 })
+    fs.writeFileSync(
+      evidence,
+      JSON.stringify({
+        strategy: 'launched-session',
+        selectedCoordinatorSlot: coordinatorSlot,
+        ...(cliFallbackFromSlot ? { cliFallbackFromSlot } : {}),
+        bin,
+        args: launchArgs,
+        cwd: run.workspacePath,
+        stdout,
+        stderr,
+        error: failure?.message
+      }),
+      { flag: 'wx', mode: 0o600 }
+    )
   } catch { /* ignore */ }
 
   const receipt = parseLaunchReceipt(stdout || stderr)
   const nowMs = Date.now()
+  const missingTerminalCli = Boolean(
+    !failure &&
+    receipt.status === 'accepted' &&
+    receipt.launchSurface === 'terminal' &&
+    cliProbe &&
+    !cliProbe(coordinatorAgent)
+  )
   run.dispatchMode = 'orchestrated'
   run.coordinator = {
     strategy: 'launched-session',
@@ -946,8 +990,28 @@ async function dispatchOrchestratedRun(
     ...(receipt.launchRef ? { handle: receipt.launchRef } : {}),
     ...(receipt.launchSurface === 'chat' || receipt.launchSurface === 'terminal' ? { launchSurface: receipt.launchSurface } : {}),
     specPath: coordSpecPath,
-    ...(receipt.status === 'accepted' ? { deliveredAt: nowMs } : {}),
-    ...(focused.hasNativeChat ? { note: 'native-chat-fallback' } : {})
+    ...(receipt.status === 'accepted' && !missingTerminalCli ? { deliveredAt: nowMs } : {}),
+    ...(missingTerminalCli
+      ? { note: 'cli-missing' }
+      : cliFallbackFromSlot
+        ? { note: 'cli-fallback-coordinator' }
+        : focused.hasNativeChat
+          ? { note: 'native-chat-fallback' }
+          : {})
+  }
+
+  if (missingTerminalCli) {
+    const missingErr = reviewDocStrings(uiLocale).missingTerminalCliError(coordinatorAgent)
+    for (const item of run.launched) {
+      item.effective = launchSettings(slotKeyOf(item), config, catalog)
+      item.effectiveVerified = false
+      item.status = 'failed'
+      item.stage = 'cliExited'
+      item.error = missingErr
+      item.recovery = receipt.recovery || evidence
+      if (receipt.operationId) item.operationId = receipt.operationId
+    }
+    return { handled: true }
   }
 
   if (failure) {
@@ -983,7 +1047,9 @@ async function dispatch(
   item: AgentResult,
   run: Run,
   settings: LaunchSettings,
-  invoke: Execute
+  invoke: Execute,
+  uiLocale: SupportedUiLocale = 'en',
+  cliProbe?: (agent: AgentId) => string | null
 ) {
   const slotKey = slotKeyOf(item)
   const spec = path.join(run.reportDir, 'spec-' + slotKey + '.md')
@@ -1021,6 +1087,16 @@ async function dispatch(
     return { ...receipt, exitCode: code, status: knownFailure ? 'failed' : 'unknown', stage: receipt.stage,
       error: (stderr || failure.message).slice(0, 1000),
       recovery: receipt.recovery || evidence } as Partial<AgentResult>
+  }
+  if (receipt.status === 'accepted' && receipt.launchSurface === 'terminal' && cliProbe && !cliProbe(item.agent)) {
+    return {
+      ...receipt,
+      exitCode: 0,
+      status: 'failed',
+      stage: 'cliExited',
+      error: reviewDocStrings(uiLocale).missingTerminalCliError(item.agent),
+      recovery: receipt.recovery || evidence
+    } as Partial<AgentResult>
   }
   return { ...receipt, exitCode: 0 }
 }
@@ -1842,6 +1918,12 @@ export function runMultiAgentReview(options: StartOptions): Run {
   }
   summarize(run)
   const meta = path.join(dir, 'run-meta.json')
+  const effectivePlatform: NodeJS.Platform = options.platform ?? process.platform
+  const effectiveInvoke: Execute = options.execute || execute
+  const effectiveCliProbe =
+    options.resolveAgentCliBin ??
+    (effectiveInvoke === execute ? (agent: AgentId) => resolveAgentCliBin(agent, { platform: effectivePlatform }) : undefined)
+
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
   for (const item of launched) {
     const sKey = slotKeyOf(item)
@@ -1849,7 +1931,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
       path.join(dir, 'spec-' + sKey + '.md'),
       buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
         ...prevSpecOpts,
-        fixPlanOverride: initialFixPlan
+        fixPlanOverride: initialFixPlan,
+        platform: effectivePlatform
       })
     )
   }
@@ -1866,8 +1949,21 @@ export function runMultiAgentReview(options: StartOptions): Run {
   }
   writeNew(meta, JSON.stringify(run, null, 2))
   const locator = path.join(dir, 'request.json')
-  writeNew(locator, JSON.stringify({ projectKey, runId, clientRequestId }))
-  try { fs.linkSync(locator, path.join(index, requestKey(clientRequestId))) }
+  const locatorJson = JSON.stringify({ projectKey, runId, clientRequestId })
+  writeNew(locator, locatorJson)
+  const indexPath = path.join(index, requestKey(clientRequestId))
+  try {
+    try {
+      fs.linkSync(locator, indexPath)
+    } catch (linkErr) {
+      const code = (linkErr as NodeJS.ErrnoException).code
+      if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EXDEV') {
+        fs.writeFileSync(indexPath, locatorJson, { flag: 'wx', mode: 0o600 })
+      } else {
+        throw linkErr
+      }
+    }
+  }
   catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
     fs.rmSync(dir, { recursive: true })
@@ -1879,7 +1975,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const pointerTemp = pointer + '.' + randomUUID()
   try {
     writeNew(pointerTemp, JSON.stringify({ clientRequestId }))
-    fs.renameSync(pointerTemp, pointer)
+    renameSyncWithRetry(pointerTemp, pointer)
   } catch (err) {
     fs.rmSync(pointerTemp, { force: true })
     for (const item of launched) {
@@ -1923,7 +2019,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
         buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
           ...prevSpecOpts,
           fixPlanOverride: directPlan,
-          coordinatorReused: false
+          coordinatorReused: false,
+          platform: effectivePlatform
         })
       )
     }
@@ -1949,7 +2046,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
                 if (dItem) Object.assign(dItem, item)
               })
             }
-            const patch = await dispatch(item, run, expectedSettings, options.execute || execute)
+            const patch = await dispatch(item, run, expectedSettings, effectiveInvoke, uiLocale, effectiveCliProbe)
             const mergedEffective = patch.effectiveVerified && patch.effective ? patch.effective : expectedSettings
             Object.assign(item, patch, {
               effective: mergedEffective,
@@ -2008,7 +2105,21 @@ export function runMultiAgentReview(options: StartOptions): Run {
       return
     }
     try {
-      const outcome = await dispatchOrchestratedRun(run, config, options.catalog, uiLocale, modeOption, options.execute || execute, isGitWorkspace, scope, handoffContext, signal, prevSpecOpts)
+      const outcome = await dispatchOrchestratedRun(
+        run,
+        config,
+        options.catalog,
+        uiLocale,
+        modeOption,
+        effectiveInvoke,
+        isGitWorkspace,
+        scope,
+        handoffContext,
+        signal,
+        prevSpecOpts,
+        effectiveCliProbe,
+        effectivePlatform
+      )
       if (!outcome.handled) {
         runDirectDispatch()
         return
