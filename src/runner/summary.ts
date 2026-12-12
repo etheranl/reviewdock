@@ -437,6 +437,8 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
           const loc = f.file ? ` \`${f.file}${f.line && f.line > 0 ? ':' + f.line : ''}\`` : ''
           lines.push(`- [ ] **[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 140)}`)
         }
+      } else if (stats.blocking > 0 || stats.verdict === 'BLOCKED') {
+        lines.push(str.archOpenDecisionsUnparsedBlocking(stats.blocking))
       } else {
         lines.push(str.archOpenDecisionsClean)
       }

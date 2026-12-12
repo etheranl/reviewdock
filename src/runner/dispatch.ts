@@ -794,7 +794,8 @@ async function dispatchOrchestratedRun(
           buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
             ...prevSpecOpts,
             readOnlyOverride: true,
-            fixPlanOverride: frozenPlan
+            fixPlanOverride: frozenPlan,
+            coordinatorReused: reusedExisting
           })
         )
       }
@@ -1900,7 +1901,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
         path.join(dir, 'spec-' + sKey + '.md'),
         buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
           ...prevSpecOpts,
-          fixPlanOverride: directPlan
+          fixPlanOverride: directPlan,
+          coordinatorReused: false
         })
       )
     }

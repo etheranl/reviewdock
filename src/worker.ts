@@ -718,6 +718,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     coordinatorWorkspacePath?: string
   }
 
+  const safeBotDisplayName = (rawName: string | undefined, resolvedPath: string): string => {
+    const fallback = path.basename(resolvedPath) || 'Bot'
+    if (typeof rawName !== 'string') return fallback
+    const trimmed = rawName.trim()
+    if (!trimmed || trimmed === 'Bots' || trimmed === '.' || trimmed === '..' || /[/\\\x00-\x1f]/.test(trimmed)) {
+      return fallback
+    }
+    return trimmed
+  }
+
   const isLocalBotFolderRow = (row: { kind?: string; project?: string | null; path?: string; hostId?: string | null }): boolean => {
     if (!row?.path || row.kind !== 'folder') return false
     if (row.hostId !== 'local' && row.hostId !== null) return false
@@ -743,7 +753,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       return {
         workspaceId: row.id,
         path: validBot.resolved,
-        displayName: (row.name && row.name !== 'Bots' ? row.name : path.basename(validBot.resolved)) || undefined
+        displayName: safeBotDisplayName(row.name, validBot.resolved),
+        skipRepoInheritance: true
       }
     }
     const valid = validateProjectReviewPath(row.path)
@@ -775,7 +786,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       const ctx: WorkspaceProfileContext = {
         workspaceId: w.workspaceId,
         path: validBot.resolved,
-        displayName: (w.displayName && w.displayName !== 'Bots' ? w.displayName : path.basename(validBot.resolved)) || undefined
+        displayName: safeBotDisplayName(w.displayName, validBot.resolved),
+        skipRepoInheritance: true
       }
       workspaceCtxById.set(w.workspaceId, ctx)
       const normId = normalizeHostWorkspaceId(w.workspaceId)
@@ -899,10 +911,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const botResolvedPath = (validBot as { ok: true; resolved: string }).resolved
     const botKey = normalizeBotWorkspaceKey(rawWorkspace.workspaceId)
-    const botName =
-      (rawWorkspace.displayName && rawWorkspace.displayName !== 'Bots'
-        ? rawWorkspace.displayName
-        : path.basename(botResolvedPath)) || 'Bot'
+    const botName = safeBotDisplayName(rawWorkspace.displayName, botResolvedPath)
     const { targets: availableTargets, rowByKey } = buildAvailableBotTargets(list.workspaces, botName, config)
     const savedTargetRaw = botKey && config?.botTargets && Object.hasOwn(config.botTargets, botKey)
       ? config.botTargets[botKey]
@@ -974,48 +983,91 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  type ConfigSnapshot = {
+    config: CrConfig
+    etag: string
+    revision: number
+  }
+
+  const currentConfigSnapshot = (): ConfigSnapshot | null => {
+    if (!saved) return null
+    return { config: saved.config, etag: saved.etag, revision }
+  }
+
   const tryResolveFocusedState = async (
-    config?: CrConfig
-  ): Promise<{ wsCtx: WorkspaceProfileContext | null; focusedCtx: ResolvedFocusedContext | null }> => {
+    pinnedConfigSnap?: ConfigSnapshot
+  ): Promise<{
+    wsCtx: WorkspaceProfileContext | null
+    focusedCtx: ResolvedFocusedContext | null
+    configSnap: ConfigSnapshot | null
+  }> => {
     if (!orca.host.has('workspace.readContext') || !orca.host.has('workspace.list')) {
-      return { wsCtx: null, focusedCtx: null }
+      return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
     }
     try {
-      // 切区通知或更新的面板快照可在两次主机查询之间到达。
-      // 只使用同一次工作区选择下读取的上下文和列表。
-      for (;;) {
+      // 切区通知或配置更新可在两次主机查询之间到达。
+      // 只使用同一工作区代次与同一配置版本下读取的上下文和列表，重试时始终重新读取最新配置。
+      for (let attempt = 0; attempt < 20; attempt++) {
         const generation = workspaceGeneration
+        const snapBefore = pinnedConfigSnap ?? currentConfigSnapshot()
+        const etagBefore = snapBefore?.etag
+        const revBefore = snapBefore?.revision
         const ctx = await orca.host.call('workspace.readContext')
         if (generation !== workspaceGeneration) continue
-        if (!ctx) return { wsCtx: null, focusedCtx: null }
+        if (!pinnedConfigSnap && (saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) continue
+        if (!ctx) return { wsCtx: null, focusedCtx: null, configSnap: snapBefore }
         const list = await orca.host.call('workspace.list')
         if (generation !== workspaceGeneration) continue
-        if (!list || !Array.isArray(list.workspaces)) return { wsCtx: null, focusedCtx: null }
+        if (!pinnedConfigSnap && (saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) continue
+        if (!list || !Array.isArray(list.workspaces)) return { wsCtx: null, focusedCtx: null, configSnap: snapBefore }
         indexWorkspaceListRows(list.workspaces)
-        const focusedCtx = resolveFocusedContextFromList(ctx, list, config ?? saved?.config)
+        const activeSnap = pinnedConfigSnap ?? currentConfigSnapshot()
+        const focusedCtx = resolveFocusedContextFromList(ctx, list, activeSnap?.config)
         const wsCtx = buildProfileCtxFromFocusedWorkspace(focusedCtx.targetWorkspace)
-        return { wsCtx, focusedCtx }
+        return { wsCtx, focusedCtx, configSnap: activeSnap }
       }
+      return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
     } catch {
-      return { wsCtx: null, focusedCtx: null }
+      return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
     }
   }
 
-  const reload = (requireSame = false) => {
+  const reloadSnapshot = (requireSame = false): ConfigSnapshot => {
     const file = readConfigFile()
     if (requireSame && saved && saved.etag !== file.etag) throw Error('Config was modified elsewhere. Refresh and retry.')
     if (!saved || saved.etag !== file.etag) revision = Math.max(revision + 1, file.config.revision)
     saved = file
-    return file.config
+    return { config: file.config, etag: file.etag, revision }
   }
-  const forEdit = (expectedRevision?: number) => {
-    const current = reload(true)
-    if (expectedRevision !== undefined && revision !== expectedRevision) throw Error('Config revision changed. Refresh and retry.')
-    return current
+  const reload = (requireSame = false) => reloadSnapshot(requireSame).config
+  const forEditSnapshot = (expectedRevision?: number, conflictMessage?: string): ConfigSnapshot => {
+    const snap = reloadSnapshot(true)
+    if (expectedRevision !== undefined && snap.revision !== expectedRevision) {
+      throw Error(conflictMessage ?? 'Config revision changed. Refresh and retry.')
+    }
+    return snap
+  }
+  const assertEditSnapshotStillCurrent = (
+    base: ConfigSnapshot,
+    expectedRevision?: number,
+    conflictMessage?: string
+  ): void => {
+    if (!saved || saved.etag !== base.etag) {
+      throw Error('Config was modified elsewhere. Refresh and retry.')
+    }
+    if (expectedRevision !== undefined && revision !== expectedRevision) {
+      throw Error(conflictMessage ?? 'Config revision changed. Refresh and retry.')
+    }
   }
 
-  const snapshot = (wsCtx?: WorkspaceProfileContext | null, focusedCtx?: ResolvedFocusedContext | null): CrStateSnapshot => {
-    const resolved = resolveEffectiveConfigForWorkspace(saved!.config, wsCtx ?? undefined)
+  const snapshot = (
+    wsCtx?: WorkspaceProfileContext | null,
+    focusedCtx?: ResolvedFocusedContext | null,
+    configSnap?: ConfigSnapshot | null
+  ): CrStateSnapshot => {
+    const activeConfig = configSnap?.config ?? saved!.config
+    const isStaleConfigSnap = Boolean(configSnap && saved && configSnap.etag !== saved.etag)
+    const resolved = resolveEffectiveConfigForWorkspace(activeConfig, wsCtx ?? undefined)
     const { workspaceProfiles: _profiles, botTargets: _botTargets, ...panelConfig } = resolved.config
     const workspaceProfile = {
       workspaceKey: resolved.workspaceKey,
@@ -1033,24 +1085,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const botWorkspaceMeta = isBotWorkspace ? focusedCtx?.botWorkspace : undefined
     const nextBotTargetKey = botWorkspaceMeta ? `${botWorkspaceMeta.workspaceId}::${botWorkspaceMeta.selectedTargetKey}` : null
-    // 面板修订号反映当前工作区可见的变化。磁盘修订号和其他工作区的使用时间不参与比较。
-    const visibleProfile = JSON.stringify([workspaceProfile, botWorkspaceMeta ?? null, { ...panelConfig, revision: 0 }])
-    if (
-      lastVisibleProfile !== undefined &&
-      (resolved.workspaceKey !== lastSnapshotWorkspaceKey || nextBotTargetKey !== lastSnapshotBotTargetKey)
-    ) {
-      workspaceGeneration++
+    let snapRevision = isStaleConfigSnap && configSnap ? configSnap.revision : revision
+    if (!isStaleConfigSnap) {
+      // 面板修订号反映当前工作区可见的变化。磁盘修订号和其他工作区的使用时间不参与比较。
+      const visibleProfile = JSON.stringify([workspaceProfile, botWorkspaceMeta ?? null, { ...panelConfig, revision: 0 }])
+      if (
+        lastVisibleProfile !== undefined &&
+        (resolved.workspaceKey !== lastSnapshotWorkspaceKey || nextBotTargetKey !== lastSnapshotBotTargetKey)
+      ) {
+        workspaceGeneration++
+      }
+      if (lastVisibleProfile !== undefined && visibleProfile !== lastVisibleProfile && revision <= lastSnapshotRevision) {
+        revision = Math.max(revision + 1, activeConfig.revision)
+      }
+      lastSnapshotRevision = revision
+      lastVisibleProfile = visibleProfile
+      lastSnapshotWorkspaceKey = resolved.workspaceKey
+      lastSnapshotBotTargetKey = nextBotTargetKey
+      snapRevision = revision
     }
-    if (lastVisibleProfile !== undefined && visibleProfile !== lastVisibleProfile && revision <= lastSnapshotRevision) {
-      revision = Math.max(revision + 1, saved!.config.revision)
-    }
-    lastSnapshotRevision = revision
-    lastVisibleProfile = visibleProfile
-    lastSnapshotWorkspaceKey = resolved.workspaceKey
-    lastSnapshotBotTargetKey = nextBotTargetKey
     return {
       config: panelConfig,
-      revision,
+      revision: snapRevision,
       uiLocale,
       launchCapabilities,
       catalog: cachedCatalog,
@@ -1071,13 +1127,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     return next
   }
 
-  const syncStatusBar = async (wsCtx?: WorkspaceProfileContext | null): Promise<void> => {
+  const syncStatusBar = async (
+    wsCtx?: WorkspaceProfileContext | null,
+    focusedCtx?: ResolvedFocusedContext | null
+  ): Promise<void> => {
     const dict = strings()
     const effectiveConfig = saved
       ? resolveEffectiveConfigForWorkspace(saved.config, wsCtx ?? undefined).config
       : undefined
     const { text, tooltip } = effectiveConfig
-      ? formatStatusSummary(effectiveConfig, uiLocale)
+      ? formatStatusSummary(effectiveConfig, uiLocale, {
+          isBotHomeOnly: Boolean(focusedCtx?.isBotHomeOnly)
+        })
       : {
           text: dict.statusErrorText,
           tooltip: dict.statusErrorTooltip
@@ -1096,19 +1157,22 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   const persistAndBroadcast = async (
     next: CrConfig,
+    expectedEtag: string,
     wsCtx?: WorkspaceProfileContext | null,
     protectedWorkspaceKey?: string | null,
     focusedCtx?: ResolvedFocusedContext | null,
     protectedBotKey?: string | null
   ): Promise<CrStateSnapshot> => {
-    saved = writeConfig(next, saved!.etag, getConfigPath(), {
+    const written = writeConfig(next, expectedEtag, getConfigPath(), {
       protectedWorkspaceKey: protectedWorkspaceKey ?? undefined,
       protectedBotKey: protectedBotKey ?? undefined
     })
-    revision = Math.max(revision + 1, saved.config.revision)
-    const snap = snapshot(wsCtx, focusedCtx)
+    saved = written
+    revision = Math.max(revision + 1, written.config.revision)
+    const writtenSnap: ConfigSnapshot = { config: written.config, etag: written.etag, revision }
+    const snap = snapshot(wsCtx, focusedCtx, writtenSnap)
     orca.panels.post('cr.stateChanged', snap)
-    await syncStatusBar(wsCtx)
+    await syncStatusBar(wsCtx, focusedCtx)
     return snap
   }
 
@@ -1122,8 +1186,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     expectedWorkspaceKey?: string
   ): Promise<CrStateSnapshot> => {
     return enqueueConfigWrite(async () => {
-      const currentGlobal = forEdit(expectedRevision)
-      const { wsCtx, focusedCtx } = await tryResolveFocusedState(currentGlobal)
+      const base = forEditSnapshot(expectedRevision)
+      const currentGlobal = base.config
+      const { wsCtx, focusedCtx } = await tryResolveFocusedState(base)
+      assertEditSnapshotStillCurrent(base, expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
       const { nextEffective, focus, includeLayout } = mutate(resolved.config, currentGlobal, wsCtx)
@@ -1161,6 +1227,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             ...currentGlobal,
             workspaceProfiles: nextProfiles
           },
+          base.etag,
           wsCtx,
           resolved.workspaceKey,
           focusedCtx
@@ -1182,25 +1249,25 @@ export default function activate(orca: OrcaWorkerApi): void {
       } else {
         delete nextGlobal.extraSlots
       }
-      return persistAndBroadcast(nextGlobal, null, null, focusedCtx)
+      return persistAndBroadcast(nextGlobal, base.etag, null, null, focusedCtx)
     })
   }
 
   try { reload() } catch { /* Detailed error will be surfaced when the panel reads state. */ }
   void tryResolveFocusedState()
-    .then(({ wsCtx }) => syncStatusBar(wsCtx))
+    .then(({ wsCtx, focusedCtx }) => syncStatusBar(wsCtx, focusedCtx))
     .catch(() => syncStatusBar(null))
 
   try {
     const wsSub = orca.events?.on?.('workspace.changed', async () => {
       workspaceGeneration++
       try {
-        const cfg = reload()
+        reloadSnapshot()
         maybeRecheckDegradedCatalog()
-        const { wsCtx, focusedCtx } = await tryResolveFocusedState(cfg)
-        const snap = snapshot(wsCtx, focusedCtx)
+        const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
+        const snap = snapshot(wsCtx, focusedCtx, configSnap)
         orca.panels.post('cr.stateChanged', snap)
-        await syncStatusBar(wsCtx)
+        await syncStatusBar(wsCtx, focusedCtx)
       } catch {
         // Ignore transient errors while workspace switches.
       }
@@ -1213,29 +1280,29 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('cr.getState', async () => {
-    const cfg = reload()
+    reloadSnapshot()
     const nextLocale = detectOrcaUiLocale()
     if (nextLocale !== uiLocale) {
       uiLocale = nextLocale
       revision++
     }
     maybeRecheckDegradedCatalog()
-    const { wsCtx, focusedCtx } = await tryResolveFocusedState(cfg)
-    const snap = snapshot(wsCtx, focusedCtx)
-    void syncStatusBar(wsCtx)
+    const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
+    const snap = snapshot(wsCtx, focusedCtx, configSnap)
+    void syncStatusBar(wsCtx, focusedCtx)
     return snap
   })
 
   const refreshCatalog = async (): Promise<CrStateSnapshot> => {
-    const cfg = reload()
-    const { wsCtx, focusedCtx } = await tryResolveFocusedState(cfg)
+    reloadSnapshot()
     cachedCatalog = discoverCatalog()
     lastCatalogCheckAt = Date.now()
     uiLocale = detectOrcaUiLocale()
     revision++
-    const snap = snapshot(wsCtx, focusedCtx)
+    const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
+    const snap = snapshot(wsCtx, focusedCtx, configSnap)
     orca.panels.post('cr.stateChanged', snap)
-    await syncStatusBar(wsCtx)
+    await syncStatusBar(wsCtx, focusedCtx)
     return snap
   }
   orca.panels.handle('cr.refreshCatalog', refreshCatalog)
@@ -1542,13 +1609,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('cr.setDevinLaunchHook', async (input) => {
     if (typeof input?.enabled !== 'boolean') throw Error('Invalid enabled flag: expected a boolean')
     return enqueueConfigWrite(async () => {
-      const current = forEdit(input?.expectedRevision)
-      const { wsCtx, focusedCtx } = await tryResolveFocusedState(current)
+      const base = forEditSnapshot(input?.expectedRevision)
+      const current = base.config
+      const { wsCtx, focusedCtx } = await tryResolveFocusedState(base)
+      assertEditSnapshotStillCurrent(base, input?.expectedRevision)
       return persistAndBroadcast(
         {
           ...current,
           devinLaunchHook: input.enabled
         },
+        base.etag,
         wsCtx,
         null,
         focusedCtx
@@ -1564,21 +1634,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (before !== null && !isValidReviewerSlotId(before)) throw Error('Invalid target position')
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return enqueueConfigWrite(async () => {
-      const current = reload(true)
-      if (revision !== input?.expectedRevision) throw Error('Agent layout changed. Refresh and retry.')
-      const { wsCtx, focusedCtx } = await tryResolveFocusedState(current)
+      const base = forEditSnapshot(input?.expectedRevision, 'Agent layout changed. Refresh and retry.')
+      const current = base.config
+      const { wsCtx, focusedCtx } = await tryResolveFocusedState(base)
+      assertEditSnapshotStillCurrent(base, input?.expectedRevision, 'Agent layout changed. Refresh and retry.')
       const resolved = resolveEffectiveConfigForWorkspace(current, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
       if (!resolved.config.agentOrder.includes(slotId)) throw Error('Invalid agent move')
 
-      const reorderLayout = (base: Pick<CrConfig, 'primaryAgents' | 'agentOrder' | 'extraSlots'>) => {
-        const primary = base.primaryAgents.filter(id => id !== slotId)
-        const secondary = base.agentOrder.filter(id => id !== slotId && !base.primaryAgents.includes(id))
+      const reorderLayout = (baseLayout: Pick<CrConfig, 'primaryAgents' | 'agentOrder' | 'extraSlots'>) => {
+        const primary = baseLayout.primaryAgents.filter(id => id !== slotId)
+        const secondary = baseLayout.agentOrder.filter(id => id !== slotId && !baseLayout.primaryAgents.includes(id))
         const target = group === 'primary' ? primary : secondary
         const at = before === null ? target.length : target.indexOf(before)
         if (at < 0) return null
         target.splice(at, 0, slotId)
-        return normalizeAgentLayout(primary, [...primary, ...secondary], base.extraSlots)
+        return normalizeAgentLayout(primary, [...primary, ...secondary], baseLayout.extraSlots)
       }
 
       const existingEntry = wsCtx && resolved.workspaceKey
@@ -1636,6 +1707,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             ...current,
             workspaceProfiles: nextProfiles
           },
+          base.etag,
           wsCtx,
           resolved.workspaceKey,
           focusedCtx
@@ -1686,6 +1758,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           defaultAgent: nextGlobalRev.defaultAgent,
           ...(nextProfiles ? { workspaceProfiles: nextProfiles } : {})
         },
+        base.etag,
         wsCtx,
         resolved.workspaceKey,
         focusedCtx
@@ -1697,12 +1770,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof input?.focus !== 'string') throw Error('Invalid focus: expected a string')
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return enqueueConfigWrite(async () => {
-      const currentGlobal = forEdit(input?.expectedRevision)
-      const { wsCtx, focusedCtx } = await tryResolveFocusedState(currentGlobal)
+      const base = forEditSnapshot(input?.expectedRevision)
+      const currentGlobal = base.config
+      const { wsCtx, focusedCtx } = await tryResolveFocusedState(base)
+      assertEditSnapshotStillCurrent(base, input?.expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
       if (!wsCtx || !resolved.workspaceKey) {
-        return snapshot(null, focusedCtx)
+        return snapshot(null, focusedCtx, base)
       }
       const now = Date.now()
       const existingEntry = findDirectWorkspaceProfile(currentGlobal, resolved.workspaceKey, wsCtx.workspaceId)
@@ -1736,6 +1811,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           ...currentGlobal,
           workspaceProfiles: nextProfiles
         },
+        base.etag,
         wsCtx,
         resolved.workspaceKey,
         focusedCtx
@@ -1746,8 +1822,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('cr.saveWorkspaceAsGlobalDefault', async (input) => {
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return enqueueConfigWrite(async () => {
-      const currentGlobal = forEdit(input?.expectedRevision)
-      const { wsCtx, focusedCtx } = await tryResolveFocusedState(currentGlobal)
+      const base = forEditSnapshot(input?.expectedRevision)
+      const currentGlobal = base.config
+      const { wsCtx, focusedCtx } = await tryResolveFocusedState(base)
+      assertEditSnapshotStillCurrent(base, input?.expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
       const nextExtraSlots =
@@ -1780,19 +1858,21 @@ export default function activate(orca: OrcaWorkerApi): void {
       } else {
         delete nextGlobal.extraSlots
       }
-      return persistAndBroadcast(nextGlobal, wsCtx, resolved.workspaceKey, focusedCtx)
+      return persistAndBroadcast(nextGlobal, base.etag, wsCtx, resolved.workspaceKey, focusedCtx)
     })
   })
 
   orca.panels.handle('cr.resetWorkspaceProfile', async (input) => {
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
     return enqueueConfigWrite(async () => {
-      const currentGlobal = forEdit(input?.expectedRevision)
-      const { wsCtx, focusedCtx } = await tryResolveFocusedState(currentGlobal)
+      const base = forEditSnapshot(input?.expectedRevision)
+      const currentGlobal = base.config
+      const { wsCtx, focusedCtx } = await tryResolveFocusedState(base)
+      assertEditSnapshotStillCurrent(base, input?.expectedRevision)
       const ids = resolveWorkspaceProfileIdentifiers(wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, ids.workspaceKey)
       if (!wsCtx || !ids.workspaceKey) {
-        return snapshot(null, focusedCtx)
+        return snapshot(null, focusedCtx, base)
       }
       const resetToGlobal = !(input?.scope === 'inherit' || input?.toGlobal === false)
       const nextProfiles: Record<string, CrWorkspaceProfile> = { ...(currentGlobal.workspaceProfiles ?? {}) }
@@ -1821,7 +1901,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       } else {
         delete nextGlobal.workspaceProfiles
       }
-      return persistAndBroadcast(nextGlobal, wsCtx, ids.workspaceKey, focusedCtx)
+      return persistAndBroadcast(nextGlobal, base.etag, wsCtx, ids.workspaceKey, focusedCtx)
     })
   })
 
@@ -1829,15 +1909,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof input?.expectedRevision !== 'number' || !Number.isSafeInteger(input.expectedRevision)) {
       throw Error('Invalid expectedRevision: expected a safe integer')
     }
+    const expectedBotKey = normalizeBotWorkspaceKey(input?.expectedBotWorkspaceId)
+    const expectedBotNorm = normalizeHostWorkspaceId(expectedBotKey)
+    if (!expectedBotKey || !expectedBotNorm) {
+      throw Error('Invalid expectedBotWorkspaceId: expected a valid Bot workspace identifier')
+    }
     const normalizedTarget = normalizeBotTargetValue(input?.targetKey)
     if (!normalizedTarget) {
       throw Error('Invalid targetKey: expected a valid target workspace key')
     }
     return enqueueConfigWrite(async () => {
-      const currentGlobal = forEdit(input.expectedRevision)
-      const { focusedCtx } = await tryResolveFocusedState(currentGlobal)
+      const base = forEditSnapshot(input.expectedRevision)
+      const currentGlobal = base.config
+      const { focusedCtx } = await tryResolveFocusedState(base)
+      assertEditSnapshotStillCurrent(base, input.expectedRevision)
       if (!focusedCtx?.isBotWorkspace || !focusedCtx.botWorkspace) {
-        throw Error('Active workspace is not a Bot workspace')
+        throw Error('WORKSPACE_CHANGED: Active workspace is no longer a Bot workspace')
+      }
+      const resolvedBotNorm = normalizeHostWorkspaceId(focusedCtx.botWorkspace.workspaceId)
+      if (!resolvedBotNorm || resolvedBotNorm !== expectedBotNorm) {
+        throw Error('WORKSPACE_CHANGED: Active Bot workspace changed. Refresh and retry.')
       }
       const botKey = normalizeBotWorkspaceKey(focusedCtx.botWorkspace.workspaceId)
       if (!botKey) {
@@ -1874,30 +1965,60 @@ export default function activate(orca: OrcaWorkerApi): void {
         ...currentGlobal,
         botTargets: nextBotTargets
       }
-      saved = writeConfig(nextGlobal, saved!.etag, getConfigPath(), {
+      const written = writeConfig(nextGlobal, base.etag, getConfigPath(), {
         protectedBotKey: botKey
       })
-      revision = Math.max(revision + 1, saved.config.revision)
-      const { wsCtx: nextWsCtx, focusedCtx: nextFocusedCtx } = await tryResolveFocusedState(saved.config)
-      const snap = snapshot(nextWsCtx, nextFocusedCtx)
+      saved = written
+      revision = Math.max(revision + 1, written.config.revision)
+      const { wsCtx: nextWsCtx, focusedCtx: nextFocusedCtx, configSnap: nextConfigSnap } = await tryResolveFocusedState()
+      const snap = snapshot(nextWsCtx, nextFocusedCtx, nextConfigSnap)
       orca.panels.post('cr.stateChanged', snap)
-      await syncStatusBar(nextWsCtx)
+      await syncStatusBar(nextWsCtx, nextFocusedCtx)
       return snap
     })
   })
 
-  async function resolveFocusedContextForAction(config?: CrConfig): Promise<ResolvedFocusedContext> {
+  async function resolveFocusedContextForAction(
+    pinnedConfigSnap?: ConfigSnapshot
+  ): Promise<{ focusedCtx: ResolvedFocusedContext; configSnap: ConfigSnapshot | null }> {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const generation = workspaceGeneration
+      const snapBefore = pinnedConfigSnap ?? currentConfigSnapshot()
+      const etagBefore = snapBefore?.etag
+      const revBefore = snapBefore?.revision
+      const ctx = await orca.host.call('workspace.readContext')
+      if (!pinnedConfigSnap && (generation !== workspaceGeneration || saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) {
+        continue
+      }
+      if (!ctx) throw Error('Focus a target project workspace first')
+      const list = await orca.host.call('workspace.list')
+      if (!pinnedConfigSnap && (generation !== workspaceGeneration || saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) {
+        continue
+      }
+      if (list && Array.isArray(list.workspaces)) {
+        indexWorkspaceListRows(list.workspaces)
+      }
+      const activeSnap = pinnedConfigSnap ?? currentConfigSnapshot()
+      return {
+        focusedCtx: resolveFocusedContextFromList(ctx, list, activeSnap?.config),
+        configSnap: activeSnap
+      }
+    }
     const ctx = await orca.host.call('workspace.readContext')
     if (!ctx) throw Error('Focus a target project workspace first')
     const list = await orca.host.call('workspace.list')
     if (list && Array.isArray(list.workspaces)) {
       indexWorkspaceListRows(list.workspaces)
     }
-    return resolveFocusedContextFromList(ctx, list, config ?? saved?.config)
+    const activeSnap = pinnedConfigSnap ?? currentConfigSnapshot()
+    return {
+      focusedCtx: resolveFocusedContextFromList(ctx, list, activeSnap?.config),
+      configSnap: activeSnap
+    }
   }
 
-  async function focusedWorkspace(config?: CrConfig): Promise<FocusedWorkspaceInfo> {
-    return (await resolveFocusedContextForAction(config)).targetWorkspace
+  async function focusedWorkspace(pinnedConfigSnap?: ConfigSnapshot): Promise<FocusedWorkspaceInfo> {
+    return (await resolveFocusedContextForAction(pinnedConfigSnap)).focusedCtx.targetWorkspace
   }
   const effectivePolicyForWorkspace = (workspace?: FocusedWorkspaceInfo | null): CrReviewPolicy => {
     if (!saved?.config) return normalizeReviewPolicy(undefined)
@@ -2140,14 +2261,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     effective: CrConfig,
     isGitWorkspace: boolean,
     signal?: AbortSignal,
-    reviewMode?: ReviewMode
+    reviewMode?: ReviewMode,
+    focus?: string
   ): Promise<CrFixPlan> {
     const policy = effective.reviewPolicy
     const reviewers = effective.reviewers
     const activeMode: ReviewMode = reviewMode ?? normalizeReviewMode(effective.reviewMode)
     const isBotHomeOnly = Boolean(workspace.isBotHomeOnly)
     if (isBotHomeOnly) {
-      return resolveFixPlan({
+      const plan = resolveFixPlan({
         policy,
         isGitWorkspace: false,
         dispatchMode: 'orchestrated',
@@ -2155,6 +2277,23 @@ export default function activate(orca: OrcaWorkerApi): void {
         reviewMode: activeMode,
         isBotHomeOnly: true
       })
+      if (!focus?.trim()) {
+        try {
+          const focused = await detectFocusedConversationForWorkspace(workspace, signal)
+          if (!focused.found) {
+            return {
+              ...plan,
+              contextHint: 'No reusable Bot conversation or Additional Focus Notes detected; add Focus Notes or keep the Bot chat active so reviewers receive review context.'
+            }
+          }
+        } catch {
+          return {
+            ...plan,
+            contextHint: 'No reusable Bot conversation or Additional Focus Notes detected; add Focus Notes or keep the Bot chat active so reviewers receive review context.'
+          }
+        }
+      }
+      return plan
     }
     if (activeMode === 'architecture') {
       return resolveFixPlan({
@@ -2216,8 +2355,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('cr.getScopePreview', async (input, context) => {
-    const currentGlobal = reload()
-    const focusedCtx = await resolveFocusedContextForAction(currentGlobal)
+    reloadSnapshot()
+    const { focusedCtx, configSnap } = await resolveFocusedContextForAction()
+    const currentGlobal = configSnap?.config ?? saved!.config
     const workspace = focusedCtx.targetWorkspace
     const isBotHomeOnly = focusedCtx.isBotHomeOnly
     const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: isBotHomeOnly })
@@ -2226,7 +2366,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const resolvedWs: FocusedWorkspaceInfo = { ...workspace, path: valid.resolved }
     const wsCtx = buildProfileCtxFromFocusedWorkspace(resolvedWs)
-    const effective = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined).config
+    const resolvedProfile = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+    const effective = resolvedProfile.config
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
       ? input!.scope
       : (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
@@ -2245,14 +2386,28 @@ export default function activate(orca: OrcaWorkerApi): void {
       effective,
       isBotHomeOnly ? false : preview.isGit,
       context?.signal,
-      requestedMode
+      requestedMode,
+      resolvedProfile.focus
     )
-    return { ...preview, fixPlanPreview }
+    return {
+      ...preview,
+      workspaceKey: resolvedProfile.workspaceKey,
+      targetWorkspaceId: resolvedWs.workspaceId,
+      ...(focusedCtx.isBotWorkspace && focusedCtx.botWorkspace
+        ? {
+            botWorkspaceId: focusedCtx.botWorkspace.workspaceId,
+            botTargetKey: focusedCtx.botWorkspace.selectedTargetKey
+          }
+        : {}),
+      ...(fixPlanPreview.contextHint ? { contextHint: fixPlanPreview.contextHint } : {}),
+      fixPlanPreview
+    }
   })
 
   orca.panels.handle('cr.getFixPlanPreview', async (input, context) => {
-    const currentGlobal = reload()
-    const focusedCtx = await resolveFocusedContextForAction(currentGlobal)
+    reloadSnapshot()
+    const { focusedCtx, configSnap } = await resolveFocusedContextForAction()
+    const currentGlobal = configSnap?.config ?? saved!.config
     const workspace = focusedCtx.targetWorkspace
     const isBotHomeOnly = focusedCtx.isBotHomeOnly
     const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: isBotHomeOnly })
@@ -2261,7 +2416,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const resolvedWs: FocusedWorkspaceInfo = { ...workspace, path: valid.resolved }
     const wsCtx = buildProfileCtxFromFocusedWorkspace(resolvedWs)
-    const effective = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined).config
+    const resolvedProfile = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+    const effective = resolvedProfile.config
     const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
       ? input!.scope
       : (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
@@ -2280,19 +2436,54 @@ export default function activate(orca: OrcaWorkerApi): void {
       effective,
       isBotHomeOnly ? false : preview.isGit,
       context?.signal,
-      requestedMode
+      requestedMode,
+      resolvedProfile.focus
     )
   })
 
-  async function executeReview(input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; mode?: ReviewMode; expectedScopeToken?: string }, signal?: AbortSignal, commandSelection?: ReviewerSelection): Promise<CrReviewLaunchResult> {
+  async function executeReview(
+    input: {
+      clientRequestId: string
+      expectedRevision: number
+      focus?: string
+      resetRound?: boolean
+      scope?: ReviewScopeMode
+      mode?: ReviewMode
+      expectedScopeToken?: string
+      expectedTargetWorkspaceKey?: string
+      expectedBotWorkspaceId?: string
+    },
+    signal?: AbortSignal,
+    commandSelection?: ReviewerSelection
+  ): Promise<CrReviewLaunchResult> {
     if (input.mode !== undefined && !isReviewMode(input.mode)) {
       throw Error('Invalid review mode')
     }
+    const expectedTargetWorkspaceKey = assertOptionalWorkspaceKey(input.expectedTargetWorkspaceKey)
+    let expectedBotNorm: string | undefined
+    if (input.expectedBotWorkspaceId !== undefined) {
+      const botKey = normalizeBotWorkspaceKey(input.expectedBotWorkspaceId)
+      const norm = normalizeHostWorkspaceId(botKey)
+      if (!botKey || !norm) {
+        throw Error('Invalid expectedBotWorkspaceId: expected a valid Bot workspace identifier')
+      }
+      expectedBotNorm = norm
+    }
     const previous = input.clientRequestId.startsWith('external-') ? null : getRunStatus(input.clientRequestId)
     if (previous) return (await probeRunLiveStatesCached(previous)) ?? previous
-    const currentGlobal = reload(true)
-    if (input.expectedRevision !== revision) throw Error('Config revision changed. Refresh before starting.')
-    const focusedCtx = await resolveFocusedContextForAction(currentGlobal)
+    const base = forEditSnapshot(input.expectedRevision, 'Config revision changed. Refresh before starting.')
+    const currentGlobal = base.config
+    const { focusedCtx } = await resolveFocusedContextForAction(base)
+    assertEditSnapshotStillCurrent(base, input.expectedRevision, 'Config revision changed. Refresh before starting.')
+    if (expectedBotNorm !== undefined) {
+      if (!focusedCtx.isBotWorkspace || !focusedCtx.botWorkspace) {
+        throw Error('WORKSPACE_CHANGED: Active workspace is no longer a Bot workspace. Refresh before starting.')
+      }
+      const actualBotNorm = normalizeHostWorkspaceId(focusedCtx.botWorkspace.workspaceId)
+      if (!actualBotNorm || actualBotNorm !== expectedBotNorm) {
+        throw Error('WORKSPACE_CHANGED: Active Bot workspace changed. Refresh before starting.')
+      }
+    }
     const isBotHomeOnly = focusedCtx.isBotHomeOnly
     const verifiedTarget = await verifyWorkspace(focusedCtx.targetWorkspace, { allowBotWorkspace: isBotHomeOnly })
     const workspace: FocusedWorkspaceInfo = {
@@ -2308,6 +2499,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     uiLocale = detectOrcaUiLocale()
     const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
     const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+    assertExpectedWorkspaceMatch(expectedTargetWorkspaceKey, resolved.workspaceKey)
     const launchInitialSource = resolved.source
     const launchInitialEntry = findDirectWorkspaceProfile(currentGlobal, resolved.workspaceKey, wsCtx?.workspaceId)
     const effective = resolved.config
@@ -2339,12 +2531,17 @@ export default function activate(orca: OrcaWorkerApi): void {
         last = reconcileRunStatus(last.clientRequestId) ?? last
       }
       // 命令入口未传 expectedScopeToken 时仍需核对实时解析出的 scopeToken，避免新提交产生后误复用旧范围活跃运行。
+      // 同时隔离主控来源（coordinatorWorkspaceId 与 isBotHomeOnly），防止 Bot B 跨主控复用 Bot A 或项目本体的活跃运行。
       const lastAutoFix = typeof last?.autoFixAndReReview === 'boolean'
         ? last.autoFixAndReReview
         : Boolean(last?.allowDirectFixAndReReview)
       const lastFixWithReviewer = Boolean(last?.fixWithReviewer)
+      const currentCoordWsNorm = normalizeHostWorkspaceId(workspace.coordinatorWorkspaceId)
+      const lastCoordWsNorm = normalizeHostWorkspaceId(last?.coordinatorWorkspaceId)
       const equivalent = last && !last.stopRequestedAt && !last.clientRequestId.startsWith('external-') &&
         last.selectionSource === 'configured' && last.focus === effectiveFocus.trim() &&
+        lastCoordWsNorm === currentCoordWsNorm &&
+        Boolean(last.isBotHomeOnly) === Boolean(workspace.isBotHomeOnly) &&
         (last.reviewMode ?? DEFAULT_REVIEW_MODE) === requestedMode &&
         (last.reviewScope ?? DEFAULT_REVIEW_SCOPE) === requestedScope &&
         (!last.scopeToken || last.scopeToken === resolvedScope.preview.scopeToken) &&
@@ -2368,22 +2565,23 @@ export default function activate(orca: OrcaWorkerApi): void {
       (resolved.source === 'repo-inherited' || resolved.source === 'workspace' || effectiveFocus !== resolved.focus)
     ) {
       const broadcastAfterLaunchProfileWrite = async (didMaterialize: boolean): Promise<void> => {
-        const { wsCtx: liveWsCtx, focusedCtx: liveFocusedCtx } = await tryResolveFocusedState(saved?.config)
+        const { wsCtx: liveWsCtx, focusedCtx: liveFocusedCtx, configSnap: liveConfigSnap } = await tryResolveFocusedState()
         if (!liveWsCtx) {
           if (didMaterialize) revision = Math.max(revision + 1, saved!.config.revision)
           return
         }
         const priorProfile = lastVisibleProfile
-        const snap = snapshot(liveWsCtx, liveFocusedCtx)
+        const snap = snapshot(liveWsCtx, liveFocusedCtx, liveConfigSnap)
         if (lastVisibleProfile !== priorProfile || didMaterialize) {
           orca.panels.post('cr.stateChanged', snap)
-          void syncStatusBar(liveWsCtx)
+          void syncStatusBar(liveWsCtx, liveFocusedCtx)
         }
       }
 
       try {
         await enqueueConfigWrite(async () => {
-          const latestGlobal = reload(false)
+          const latestSnap = reloadSnapshot(false)
+          const latestGlobal = latestSnap.config
           const latestResolved = resolveEffectiveConfigForWorkspace(latestGlobal, wsCtx)
           const targetKey = latestResolved.workspaceKey ?? resolved.workspaceKey!
           const existingEntry = findDirectWorkspaceProfile(latestGlobal, targetKey, wsCtx.workspaceId)
@@ -2403,7 +2601,7 @@ export default function activate(orca: OrcaWorkerApi): void {
               }
               saved = writeConfig(
                 { ...latestGlobal, workspaceProfiles: refreshedProfiles },
-                saved!.etag,
+                latestSnap.etag,
                 getConfigPath(),
                 { preserveRevision: true, protectedWorkspaceKey: existingEntry.workspaceKey }
               )
@@ -2452,7 +2650,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           }
           saved = writeConfig(
             { ...latestGlobal, workspaceProfiles: nextProfiles },
-            saved!.etag,
+            latestSnap.etag,
             getConfigPath(),
             { preserveRevision: !materialized, protectedWorkspaceKey: targetKey }
           )
@@ -2543,12 +2741,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     const hasReport = Boolean(run.summaryDocPath || (Array.isArray(run.launched) && run.launched.some(item => item.stage === 'reportReady')))
 
     // 1. Resolve the true host workspaceId via workspace.list before checking sameWorkspace or calling workspace.open.
-    //    When a review was orchestrated from a Bot chat (coordinatorWorkspaceId), focus the coordinator's workspace
-    //    so clicking "View Progress" keeps the user in (or returns to) the Bot conversation instead of yanking them away.
+    //    When a review was orchestrated from a REUSED Bot chat (coordinatorWorkspaceId + coordinator.reusedExisting),
+    //    focus the coordinator's Bot workspace so clicking "View Progress" keeps the user in (or returns to) the Bot
+    //    conversation. When Strategy 2 launched a fresh coordinator session in run.workspaceId, focus run.workspaceId.
     const targets = collectRunFocusTargets(run)
     const preferCoordinatorWorkspace = Boolean(
       run.coordinatorWorkspaceId &&
-      (run.coordinator || targets.sessions[0]?.role === 'coordinator' || targets.terminals[0]?.role === 'coordinator')
+      run.coordinator?.reusedExisting
     )
     let workspaceSwitched = false
     const listedWorkspaces = await readWorkspaceList()
@@ -2824,6 +3023,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       targetPath = workspace.path
       targetWorkspaceId = workspace.workspaceId
     }
+    const validTarget = validateProjectReviewPath(targetPath, [], { allowBotWorkspace: true })
+    if (!validTarget.ok) {
+      return { opened: false, error: 'Invalid workspace path: ' + validTarget.reason }
+    }
+    targetPath = validTarget.resolved
     const rel = normalizeWorkspaceRelativePath(file, targetPath)
     if (!rel) return { opened: false, error: 'Invalid workspace file path' }
     let realWs: string
@@ -3331,10 +3535,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (activeDevinRun?.workspacePath && (!wsCtx || !wsCtx.path)) {
       const validActivePath = validateProjectReviewPath(activeDevinRun.workspacePath, [], { allowBotWorkspace: true })
       if (validActivePath.ok) {
+        const isBotPath = isConcreteBotWorkspacePath(validActivePath.resolved)
         wsCtx = {
           ...(wsCtx ?? {}),
           ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
-          path: validActivePath.resolved
+          path: validActivePath.resolved,
+          ...(isBotPath ? { skipRepoInheritance: true } : {})
         }
       }
     }
@@ -3423,7 +3629,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     // M05: Lazily resolve canonical git common-dir repoKey for a never-focused sibling worktree
     // when agent.launch.before actually fires, keeping workspace.list enumeration free of sync git calls.
-    if (wsCtx?.path && !isConcreteBotWorkspacePath(wsCtx.path) && (!wsCtx.repoKey || !wsCtx.repoKey.startsWith('git:'))) {
+    if (wsCtx?.path && isConcreteBotWorkspacePath(wsCtx.path)) {
+      wsCtx = { ...wsCtx, skipRepoInheritance: true }
+    } else if (wsCtx?.path && !wsCtx.skipRepoInheritance && (!wsCtx.repoKey || !wsCtx.repoKey.startsWith('git:'))) {
       const gitRepoKey = resolveGitCommonDirRepoKey(wsCtx.path)
       if (gitRepoKey) {
         wsCtx = { ...wsCtx, repoKey: gitRepoKey }

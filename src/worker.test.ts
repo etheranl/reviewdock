@@ -2321,11 +2321,11 @@ else:
 
     // 2. cr.setBotTarget CAS & strict validation
     await assert.rejects(
-      worker.request('cr.setBotTarget', { expectedRevision: initBot.revision - 1, targetKey: tradeContractDir }),
+      worker.request('cr.setBotTarget', { expectedRevision: initBot.revision - 1, expectedBotWorkspaceId: 'folder:bot-trade', targetKey: tradeContractDir }),
       /revision/i
     )
     await assert.rejects(
-      worker.request('cr.setBotTarget', { expectedRevision: initBot.revision, targetKey: '/nonexistent/target' }),
+      worker.request('cr.setBotTarget', { expectedRevision: initBot.revision, expectedBotWorkspaceId: 'folder:bot-trade', targetKey: '/nonexistent/target' }),
       /unavailable|invalid/i
     )
 
@@ -2333,6 +2333,7 @@ else:
     const tradeTargetKey = initBot.botWorkspace!.availableTargets[0].key
     const targetedSnap = await worker.request('cr.setBotTarget', {
       expectedRevision: initBot.revision,
+      expectedBotWorkspaceId: 'folder:bot-trade',
       targetKey: tradeTargetKey
     })
     assert.equal(targetedSnap.botWorkspace?.selectedTargetKey, tradeTargetKey)
@@ -2411,6 +2412,7 @@ else:
     const beforeBotOnly = await worker.request('cr.getState')
     const backToBotChat = await worker.request('cr.setBotTarget', {
       expectedRevision: beforeBotOnly.revision,
+      expectedBotWorkspaceId: 'folder:bot-trade',
       targetKey: BOT_CHAT_TARGET_KEY
     })
     assert.equal(backToBotChat.botWorkspace?.selectedTargetKey, BOT_CHAT_TARGET_KEY)
@@ -2450,25 +2452,427 @@ else:
 
     // 5. Stale/removed saved target gracefully falls back to __bot_chat__
     const curState = await worker.request('cr.getState')
-    await worker.request('cr.setBotTarget', { expectedRevision: curState.revision, targetKey: tradeTargetKey })
+    await worker.request('cr.setBotTarget', {
+      expectedRevision: curState.revision,
+      expectedBotWorkspaceId: 'folder:bot-trade',
+      targetKey: tradeTargetKey
+    })
     rows = rows.filter(r => r.id !== 'wt-trade-contract')
     const afterRemovedTarget = await worker.request('cr.getState')
     assert.equal(afterRemovedTarget.botWorkspace?.selectedTargetKey, BOT_CHAT_TARGET_KEY, 'removed saved target must gracefully fall back to __bot_chat__')
 
-    // 6. botTargets LRU cap (100) + prototype-pollution sanitization
-    const manyTargets: Record<string, string> = {}
+    // 6. botTargets LRU cap (100) + prototype-pollution sanitization (parsed directly from JSON fixture with own __proto__ key)
+    const manyEntries: string[] = []
     for (let i = 0; i < MAX_BOT_TARGETS + 25; i++) {
-      manyTargets[`folder:bot-${i}`] = `/repo/proj-${i}`
+      manyEntries.push(`"folder:bot-${i}":"/repo/proj-${i}"`)
     }
-    const rawWithProto = JSON.parse(JSON.stringify({ botTargets: manyTargets })) as Record<string, unknown>
-    ;(rawWithProto.botTargets as Record<string, unknown>)['__proto__'] = '/evil'
-    ;(rawWithProto.botTargets as Record<string, unknown>)['constructor'] = '/evil2'
+    manyEntries.push(`"__proto__":"/evil"`, `"constructor":"/evil2"`, `"prototype":"/evil3"`)
+    const rawWithProto = JSON.parse(`{"botTargets":{${manyEntries.join(',')}}}`) as Record<string, unknown>
     const normalized = normalizeConfig(rawWithProto)
     assert.equal(Object.keys(normalized.botTargets ?? {}).length, MAX_BOT_TARGETS, 'botTargets must cap at 100 entries')
     assert.equal(Object.hasOwn(normalized.botTargets ?? {}, '__proto__'), false)
     assert.equal(Object.hasOwn(normalized.botTargets ?? {}, 'constructor'), false)
-    assert.equal(normalized.botTargets?.[`folder:bot-${MAX_BOT_TARGETS + 24}`], `/repo/proj-${MAX_BOT_TARGETS + 24}`, 'LRU keeps newest entries')
+    assert.equal(Object.hasOwn(normalized.botTargets ?? {}, 'prototype'), false)
+    assert.equal(
+      normalized.botTargets?.[`folder:bot-${MAX_BOT_TARGETS + 24}`],
+      String(`/repo/proj-${MAX_BOT_TARGETS + 24}`),
+      'LRU keeps newest entries'
+    )
     assert.equal(normalized.botTargets?.['folder:bot-0'], undefined, 'LRU evicts oldest entries')
+  } finally {
+    main.deactivate()
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+    if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+    else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+    if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
+    if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
+    else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
+    if (prevLocale === undefined) delete process.env.REVIEWDOCK_UI_LOCALE
+    else process.env.REVIEWDOCK_UI_LOCALE = prevLocale
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('R2 security & concurrency guards: B-H01 Bot switch rejection, B-H02 atomic CAS etag, B-H03 stale-config retry + launch identity, B-M01 cross-Bot reuse isolation, B-M04 Strategy 2 focus, B-M05 Bot parent-Git isolation, B-L02 tooltip, Fable L-5 displayName', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-bots-r2-')))
+  const fakeHome = path.join(dir, 'home')
+  // Place Bot Home INSIDE a parent Git repo to test B-M05 isolation!
+  fs.mkdirSync(fakeHome, { recursive: true })
+  execFileSync('git', ['init', '-b', 'main'], { cwd: fakeHome })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: fakeHome })
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: fakeHome })
+  fs.writeFileSync(path.join(fakeHome, 'parent.txt'), 'parent\n')
+  execFileSync('git', ['add', '.'], { cwd: fakeHome })
+  execFileSync('git', ['commit', '-m', 'parent init'], { cwd: fakeHome })
+
+  const botADir = path.join(fakeHome, '.orca', 'bots', 'bot-a')
+  const botBDir = path.join(fakeHome, '.orca', 'bots', 'bot-b')
+  const botSlashDir = path.join(fakeHome, '.orca', 'bots', 'bot-slash')
+  fs.mkdirSync(botADir, { recursive: true })
+  fs.mkdirSync(botBDir, { recursive: true })
+  fs.mkdirSync(botSlashDir, { recursive: true })
+  fs.writeFileSync(path.join(botADir, 'SOUL.md'), '# Bot A\n')
+  fs.writeFileSync(path.join(botBDir, 'SOUL.md'), '# Bot B\n')
+  fs.writeFileSync(path.join(botSlashDir, 'SOUL.md'), '# Bot Slash\n')
+
+  const projP = path.join(dir, 'proj-p')
+  const projQ = path.join(dir, 'proj-q')
+  for (const repo of [projP, projQ]) {
+    fs.mkdirSync(repo, { recursive: true })
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repo })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo })
+    fs.writeFileSync(path.join(repo, 'index.ts'), 'export const x = 1\n')
+    execFileSync('git', ['add', '.'], { cwd: repo })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo })
+  }
+
+  const cfgPath = path.join(dir, 'cr-models.json')
+  const reportsDir = path.join(dir, 'reports')
+  fs.mkdirSync(reportsDir, { recursive: true })
+
+  // Fake Orca CLI that simulates Strategy 2 (no focused chat in Bot workspace -> launched-session in target project!)
+  const fakeCli = path.join(dir, 'fake-orca-r2.js')
+  const cliScript = `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const cmd = args.slice(0, 2).join(' ');
+if (cmd === 'worktree show') {
+  const wtIdx = args.indexOf('--worktree');
+  const wt = wtIdx >= 0 ? args[wtIdx + 1] : (args[2] || '');
+  const map = ${JSON.stringify({
+    'folder:bot-a': fs.realpathSync(botADir),
+    'folder:bot-b': fs.realpathSync(botBDir),
+    'folder:bot-slash': fs.realpathSync(botSlashDir),
+    'id:wt-proj-p': fs.realpathSync(projP),
+    'wt-proj-p': fs.realpathSync(projP),
+    'id:wt-proj-q': fs.realpathSync(projQ),
+    'wt-proj-q': fs.realpathSync(projQ)
+  })};
+  const p = map[wt] || ${JSON.stringify(fs.realpathSync(projP))};
+  process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: wt.replace(/^id:/, ''), hostId: 'local', path: p } } }));
+} else if (cmd === 'terminal list') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }));
+} else if (cmd === 'agent list') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { agents: [] } }));
+} else if (cmd === 'worktree ps') {
+  process.stdout.write(JSON.stringify({
+    ok: true,
+    result: {
+      truncated: false,
+      worktrees: [
+        { worktreeId: 'folder:bot-a', hostId: 'local', path: ${JSON.stringify(fs.realpathSync(botADir))}, workspaceKind: 'folder-workspace', repo: 'Bots', botHome: true },
+        { worktreeId: 'folder:bot-b', hostId: 'local', path: ${JSON.stringify(fs.realpathSync(botBDir))}, workspaceKind: 'folder-workspace', repo: 'Bots', botHome: true },
+        { worktreeId: 'folder:bot-slash', hostId: 'local', path: ${JSON.stringify(fs.realpathSync(botSlashDir))}, workspaceKind: 'folder-workspace', repo: 'Bots', botHome: true },
+        { worktreeId: 'wt-proj-p', hostId: 'local', path: ${JSON.stringify(fs.realpathSync(projP))}, workspaceKind: 'git', repo: 'proj-p', botHome: false },
+        { worktreeId: 'wt-proj-q', hostId: 'local', path: ${JSON.stringify(fs.realpathSync(projQ))}, workspaceKind: 'git', repo: 'proj-q', botHome: false }
+      ]
+    }
+  }));
+} else if (cmd === 'agent launch') {
+  const wtIdx = args.indexOf('--worktree');
+  const wt = wtIdx >= 0 ? args[wtIdx + 1] : '';
+  process.stdout.write(JSON.stringify({ ok: true, result: { status: 'accepted', launchSurface: 'chat', launchRef: 'orca_session_id:coord-' + wt.replace(/[^a-zA-Z0-9_-]/g, '_') } }));
+} else if (cmd === 'agent show') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { state: 'working', title: 'Strategy 2 Coord Session' } }));
+} else {
+  process.stdout.write(JSON.stringify({ ok: true, result: {} }));
+}
+`
+  fs.writeFileSync(fakeCli, cliScript, { mode: 0o755 })
+
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+  const prevOrcaBin = process.env.CR_MODEL_SWITCHER_ORCA_BIN
+  const prevLocale = process.env.REVIEWDOCK_UI_LOCALE
+  process.env.HOME = fakeHome
+  process.env.USERPROFILE = fakeHome
+  process.env.CR_MODEL_SWITCHER_CONFIG_PATH = cfgPath
+  process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+  process.env.CR_MODEL_SWITCHER_REPORTS_DIR = reportsDir
+  process.env.CR_MODEL_SWITCHER_ORCA_BIN = fakeCli
+  process.env.REVIEWDOCK_UI_LOCALE = 'en'
+
+  const realFakeHome = fs.realpathSync(fakeHome)
+  const realProjP = fs.realpathSync(projP)
+  const realProjQ = fs.realpathSync(projQ)
+  const realBotADir = fs.realpathSync(botADir)
+  const realBotBDir = fs.realpathSync(botBDir)
+  const realBotSlashDir = fs.realpathSync(botSlashDir)
+
+  // Seed parent Git repo sibling profile (for B-M05 test) + maxRounds=5 (for B-L02 tooltip test)
+  const parentRepoKey = `git:${path.join(realFakeHome, '.git')}`
+  const seedCfg = createDefaultConfig()
+  seedCfg.reviewPolicy.maxRounds = 5
+  seedCfg.workspaceProfiles = {
+    [realFakeHome]: {
+      workspaceKey: realFakeHome,
+      repoKey: parentRepoKey,
+      displayName: 'parent-home',
+      updatedAt: 1000,
+      lastUsedAt: 1000,
+      defaultAgent: 'claude',
+      reviewers: ['claude', 'devin'],
+      activePreset: 'deep',
+      agents: structuredClone(seedCfg.agents),
+      reviewMode: 'architecture',
+      reviewPolicy: { ...seedCfg.reviewPolicy, maxRounds: 9 },
+      focus: 'PARENT-GIT-SECRET-FOCUS'
+    }
+  }
+  writeConfig(seedCfg, readConfigFile(cfgPath).etag, cfgPath)
+
+  let activeId = 'folder:bot-a'
+  const rows = [
+    { id: 'folder:bot-a', kind: 'folder' as const, path: realBotADir, hostId: 'local' as const, name: 'Bot A', project: 'Bots', branch: null },
+    { id: 'folder:bot-b', kind: 'folder' as const, path: realBotBDir, hostId: 'local' as const, name: 'Bot B', project: 'Bots', branch: null },
+    { id: 'folder:bot-slash', kind: 'folder' as const, path: realBotSlashDir, hostId: 'local' as const, name: 'Team/Alpha\\Bot', project: 'Bots', branch: null },
+    { id: 'wt-proj-p', kind: 'worktree' as const, path: realProjP, hostId: 'local' as const, name: 'main', project: 'proj-p', branch: 'main' },
+    { id: 'wt-proj-q', kind: 'worktree' as const, path: realProjQ, hostId: 'local' as const, name: 'main', project: 'proj-q', branch: 'main' }
+  ]
+
+  let pauseNextReadContext: (() => void) | null = null
+  let holdReadContext = false
+  const openedWorkspaces: string[] = []
+  const statusUpdates: Array<{ text?: string; tooltip?: string }> = []
+
+  const host = mockHost()
+  host.respond('workspace.readContext', async () => {
+    if (holdReadContext) {
+      holdReadContext = false
+      await new Promise<void>(resolve => { pauseNextReadContext = resolve })
+    }
+    const cur = rows.find(r => r.id === activeId)!
+    return { workspaceId: cur.id, displayName: cur.name, branch: cur.branch || '', terminals: [] }
+  })
+  host.respond('workspace.list', () => ({ workspaces: rows, truncated: false }))
+  host.respond('workspace.open', (arg: { workspaceId: string }) => {
+    openedWorkspaces.push(arg.workspaceId)
+    activeId = arg.workspaceId
+    return { opened: true }
+  })
+  host.respond('statusBar.update', (arg: { text?: string; tooltip?: string }) => {
+    statusUpdates.push({ text: arg?.text, tooltip: arg?.tooltip })
+    return { ok: true }
+  })
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // 1. B-M05: Bot Home inside a parent Git repo must NEVER inherit parent repo's workspaceProfiles!
+    const botAInit = await worker.request('cr.getState')
+    assert.equal(botAInit.isBotWorkspace, true)
+    assert.equal(botAInit.workspaceProfile?.source, 'global', 'B-M05: Bot Home must NOT inherit parent Git repo sibling profile')
+    assert.equal(botAInit.workspaceProfile?.repoKey, null, 'B-M05: Bot Home must have repoKey=null')
+    assert.equal(botAInit.workspaceProfile?.focus, '', 'B-M05: parent Git repo focus must not leak into Bot Home')
+    assert.deepEqual(botAInit.config.reviewers, ['codex'], 'B-M05: parent Git repo reviewers must not leak into Bot Home')
+
+    // B-L02: Status bar tooltip in Bot-chat-only Code mode shows read-only 1-round instead of saved maxRounds=5!
+    const lastStatus = statusUpdates[statusUpdates.length - 1]
+    assert.ok(lastStatus?.tooltip?.includes('Bot Chat (read-only · 1 round'), 'B-L02: Bot-chat-only tooltip must report read-only 1 round, got: ' + lastStatus?.tooltip)
+    assert.equal(lastStatus?.tooltip?.includes('Max rounds: 5'), false, 'B-L02: Bot-chat-only tooltip must not report saved Code maxRounds=5')
+    const directBotTip = formatStatusSummary(botAInit.config, 'zh', { isBotHomeOnly: true }).tooltip
+    assert.ok(directBotTip.includes('Bot 对话（严格只读 · 1 轮'), 'B-L02: zh tooltip reports Bot read-only 1 round')
+
+    // B-M02: Scope preview for __bot_chat__ without focus & without reusable chat surfaces contextHint!
+    const botChatPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    assert.equal(botChatPreview.botWorkspaceId, 'folder:bot-a')
+    assert.equal(botChatPreview.botTargetKey, BOT_CHAT_TARGET_KEY)
+    assert.ok(typeof botChatPreview.contextHint === 'string' && botChatPreview.contextHint.length > 0, 'B-M02: scope preview surfaces contextHint when no focus and no reusable chat')
+
+    // 2. B-H01: cr.setBotTarget initiated for Bot A while user switches to Bot B mid-await MUST reject with WORKSPACE_CHANGED and leave botTargets[B] untouched!
+    holdReadContext = true
+    const setTargetBotAPromise = worker.request('cr.setBotTarget', {
+      expectedRevision: botAInit.revision,
+      expectedBotWorkspaceId: 'folder:bot-a',
+      targetKey: realProjP
+    })
+    for (let i = 0; i < 30 && !pauseNextReadContext; i++) await new Promise(r => setTimeout(r, 5))
+    assert.ok(pauseNextReadContext, 'setBotTarget must be paused on workspace.readContext')
+    activeId = 'folder:bot-b'
+    const resumeA = pauseNextReadContext!
+    pauseNextReadContext = null
+    resumeA()
+    await assert.rejects(setTargetBotAPromise, /WORKSPACE_CHANGED/i)
+    assert.equal(readConfigFile(cfgPath).config.botTargets?.['folder:bot-b'], undefined, 'B-H01: botTargets[B] must remain untouched')
+    assert.equal(readConfigFile(cfgPath).config.botTargets?.['folder:bot-a'], undefined, 'B-H01: rejected write must not persist botTargets[A]')
+
+    // 3. B-H02: External disk update (E2) during async workspace lookup + interleaved cr.getState reload() MUST NOT be overwritten by stale C1!
+    activeId = 'folder:bot-a'
+    const snapBeforeExt = await worker.request('cr.getState')
+    holdReadContext = true
+    const staleWritePromise = worker.request('cr.setReviewers', {
+      expectedRevision: snapBeforeExt.revision,
+      reviewers: ['claude']
+    })
+    for (let i = 0; i < 30 && !pauseNextReadContext; i++) await new Promise(r => setTimeout(r, 5))
+    assert.ok(pauseNextReadContext, 'cr.setReviewers paused on workspace.readContext')
+
+    // Simulate external process writing C2 (E2) to disk while write is paused, AND cr.getState refreshing shared `saved` to E2!
+    const onDisk = readConfigFile(cfgPath)
+    const externalUpdated = structuredClone(onDisk.config)
+    externalUpdated.devinLaunchHook = true
+    externalUpdated.botTargets = { 'folder:bot-ext': realProjQ }
+    writeConfig(externalUpdated, onDisk.etag, cfgPath)
+    // Fire cr.getState without awaiting its test-harness settle() before resuming pauseNextReadContext:
+    // cr.getState executes reloadSnapshot() synchronously at handler entry, refreshing shared `saved` to E2!
+    const getStateWhilePaused = worker.request('cr.getState')
+    await new Promise(r => setTimeout(r, 20))
+
+    const resumeWrite = pauseNextReadContext!
+    pauseNextReadContext = null
+    resumeWrite()
+    await assert.rejects(staleWritePromise, /modified elsewhere|revision/i)
+    await getStateWhilePaused
+    const afterCas = readConfigFile(cfgPath).config
+    assert.equal(afterCas.devinLaunchHook, true, 'B-H02: external disk update devinLaunchHook=true must NOT be overwritten')
+    assert.equal(afterCas.botTargets?.['folder:bot-ext'], realProjQ, 'B-H02: external disk update botTargets must NOT be overwritten')
+
+    // 4. B-H03: In-flight cr.getState while cr.setBotTarget switches P -> Q must retry with latest config and NEVER emit higher revision with stale target P!
+    const botAForSwitch = await worker.request('cr.getState')
+    const botAToP = await worker.request('cr.setBotTarget', {
+      expectedRevision: botAForSwitch.revision,
+      expectedBotWorkspaceId: 'folder:bot-a',
+      targetKey: realProjP
+    })
+    assert.equal(botAToP.botWorkspace?.selectedTargetKey, realProjP)
+
+    holdReadContext = true
+    const slowGetStatePromise = worker.request('cr.getState')
+    for (let i = 0; i < 30 && !pauseNextReadContext; i++) await new Promise(r => setTimeout(r, 5))
+    assert.ok(pauseNextReadContext, 'cr.getState paused while Bot A still pointed to P')
+
+    // Switch Bot A from P -> Q while slowGetState is paused! Wait until disk reflects Q before resuming slowGetState.
+    const botAToQPromise = worker.request('cr.setBotTarget', {
+      expectedRevision: botAToP.revision,
+      expectedBotWorkspaceId: 'folder:bot-a',
+      targetKey: realProjQ
+    })
+    for (let i = 0; i < 60 && readConfigFile(cfgPath).config.botTargets?.['folder:bot-a'] !== realProjQ; i++) {
+      await new Promise(r => setTimeout(r, 10))
+    }
+    assert.equal(readConfigFile(cfgPath).config.botTargets?.['folder:bot-a'], realProjQ, 'cr.setBotTarget wrote Q while slowGetState was still paused')
+
+    const resumeGetState = pauseNextReadContext!
+    pauseNextReadContext = null
+    resumeGetState()
+    const [botAToQ, slowSnap] = await Promise.all([botAToQPromise, slowGetStatePromise])
+    assert.equal(botAToQ.botWorkspace?.selectedTargetKey, realProjQ)
+    assert.equal(slowSnap.botWorkspace?.selectedTargetKey, realProjQ, 'B-H03: retried cr.getState must resolve latest target Q, never stale P')
+    assert.equal(slowSnap.workspaceProfile?.workspaceKey, realProjQ, 'B-H03: retried cr.getState workspaceKey must match Q')
+
+    // B-H03: cr.runReview rejects mismatched expectedTargetWorkspaceKey or expectedBotWorkspaceId!
+    const qPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    assert.equal(qPreview.workspaceKey, realProjQ)
+    assert.equal(qPreview.targetWorkspaceId, 'wt-proj-q')
+    assert.equal(qPreview.botWorkspaceId, 'folder:bot-a')
+    assert.equal(qPreview.botTargetKey, realProjQ)
+    await assert.rejects(
+      worker.request('cr.runReview', {
+        clientRequestId: 'req-mismatch-target-1',
+        expectedRevision: slowSnap.revision,
+        mode: 'code',
+        scope: 'auto',
+        expectedScopeToken: qPreview.scopeToken,
+        expectedTargetWorkspaceKey: realProjP,
+        expectedBotWorkspaceId: 'folder:bot-a'
+      }),
+      /WORKSPACE_CHANGED/i
+    )
+    await assert.rejects(
+      worker.request('cr.runReview', {
+        clientRequestId: 'req-mismatch-bot-1',
+        expectedRevision: slowSnap.revision,
+        mode: 'code',
+        scope: 'auto',
+        expectedScopeToken: qPreview.scopeToken,
+        expectedTargetWorkspaceKey: realProjQ,
+        expectedBotWorkspaceId: 'folder:bot-b'
+      }),
+      /WORKSPACE_CHANGED/i
+    )
+
+    // 5. B-M01 + B-M04: Bot A & Bot B both target project P (2 reviewers -> Strategy 2 launched-session in proj-p):
+    //    - Bot A's run uses Strategy 2 (reusedExisting=false) -> cr.focusRunSession focuses wt-proj-p (NOT Bot A) and coordinator-spec omits reused-Bot note!
+    //    - Bot B targeting proj-p with identical config does NOT reuse Bot A's active run!
+    const botABackToP = await worker.request('cr.setBotTarget', {
+      expectedRevision: slowSnap.revision,
+      expectedBotWorkspaceId: 'folder:bot-a',
+      targetKey: realProjP
+    })
+    const twoRevSnap = await worker.request('cr.setReviewers', {
+      expectedRevision: botABackToP.revision,
+      reviewers: ['codex', 'claude']
+    })
+    const pPreviewA = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    const runBotA = await worker.request('cr.runReview', {
+      clientRequestId: 'req-bota-strat2-1',
+      expectedRevision: twoRevSnap.revision,
+      mode: 'code',
+      scope: 'auto',
+      expectedScopeToken: pPreviewA.scopeToken,
+      expectedTargetWorkspaceKey: realProjP,
+      expectedBotWorkspaceId: 'folder:bot-a'
+    })
+    for (let i = 0; i < 60 && !getRunStatus('req-bota-strat2-1')?.dispatchSettled; i++) {
+      await new Promise(r => setTimeout(r, 15))
+    }
+    const settledA = getRunStatus('req-bota-strat2-1') ?? runBotA
+    assert.equal(settledA.coordinator?.strategy, 'launched-session', 'B-M04: Strategy 2 launched-session when Bot chat is not reusable')
+    assert.equal(settledA.coordinator?.reusedExisting, false)
+    const coordSpecA = fs.readFileSync(path.join(settledA.reportDir, 'coordinator-spec.md'), 'utf8')
+    assert.equal(coordSpecA.includes('Cross-Workspace Coordinator Context'), false, 'B-M04 / I-1: Strategy 2 coordinator in target project must omit reused-Bot cross-workspace note')
+
+    // B-M04: Clicking "View Progress" while in Bot A switches to wt-proj-p where Strategy 2 coordinator lives!
+    openedWorkspaces.length = 0
+    const focusStrat2 = await worker.request('cr.focusRunSession', { clientRequestId: 'req-bota-strat2-1' })
+    assert.equal(focusStrat2.workspaceId, 'wt-proj-p', 'B-M04: Strategy 2 focusRunSession must target wt-proj-p, not folder:bot-a')
+    assert.equal(focusStrat2.workspaceSwitched, true)
+    assert.deepEqual(openedWorkspaces, ['wt-proj-p'])
+
+    // B-M01: Switch to Bot B, target same project P -> launching review MUST NOT reuse Bot A's active run!
+    activeId = 'folder:bot-b'
+    const botBState = await worker.request('cr.getState')
+    const botBToP = await worker.request('cr.setBotTarget', {
+      expectedRevision: botBState.revision,
+      expectedBotWorkspaceId: 'folder:bot-b',
+      targetKey: realProjP
+    })
+    const pPreviewB = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    const runBotB = await worker.request('cr.runReview', {
+      clientRequestId: 'req-botb-isolated-1',
+      expectedRevision: botBToP.revision,
+      mode: 'code',
+      scope: 'auto',
+      expectedScopeToken: pPreviewB.scopeToken,
+      expectedTargetWorkspaceKey: realProjP,
+      expectedBotWorkspaceId: 'folder:bot-b'
+    })
+    assert.notEqual(runBotB.runId, settledA.runId, 'B-M01: Bot B targeting project P must NOT reuse Bot A active run')
+    assert.equal(runBotB.coordinatorWorkspaceId, 'folder:bot-b')
+
+    // 6. Fable L-5: Bot with displayName containing '/' and '\' falls back safely to folder basename without throwing Invalid path segment!
+    activeId = 'folder:bot-slash'
+    const botSlashState = await worker.request('cr.getState')
+    assert.equal(botSlashState.botWorkspace?.name, 'bot-slash', 'Fable L-5: invalid Bot displayName with / or \\ falls back to basename')
+    const botSlashPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    const botSlashRun = await worker.request('cr.runReview', {
+      clientRequestId: 'req-bot-slash-name-1',
+      expectedRevision: botSlashState.revision,
+      mode: 'code',
+      scope: 'auto',
+      expectedScopeToken: botSlashPreview.scopeToken,
+      expectedBotWorkspaceId: 'folder:bot-slash'
+    })
+    assert.equal(botSlashRun.project, 'bot-slash', 'Fable L-5: run launch succeeds cleanly with sanitized folder basename')
+    assert.equal(botSlashRun.isBotHomeOnly, true)
   } finally {
     main.deactivate()
     if (prevHome === undefined) delete process.env.HOME

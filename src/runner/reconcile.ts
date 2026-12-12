@@ -98,13 +98,19 @@ export function resolveOrchestrationTarget(
   return null
 }
 
-async function listWorkspaceAgents(run: Run, invoke: Execute = execute): Promise<ListedOrcaAgent[]> {
+async function listWorkspaceAgents(
+  run: Run,
+  invoke: Execute = execute,
+  overrideWorkspace?: { workspaceId: string; workspacePath: string }
+): Promise<ListedOrcaAgent[]> {
+  const wsId = overrideWorkspace?.workspaceId || run.workspaceId
+  const wsPath = overrideWorkspace?.workspacePath || run.workspacePath
   try {
     const cli = resolveOrcaCliBin()
     const { stdout } = await invoke(
       cli,
-      ['agent', 'list', '--worktree', toWorktreeSelector(run.workspaceId), '--environment', 'local', '--json'],
-      run.workspacePath
+      ['agent', 'list', '--worktree', toWorktreeSelector(wsId), '--environment', 'local', '--json'],
+      wsPath
     )
     const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[] } }
     if (parsed?.ok === true && Array.isArray(parsed.result?.agents)) {
@@ -1776,24 +1782,44 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
       ? customExec(cli, args, run.workspacePath)
       : execCli(cli, args, { timeout: 1500, maxBuffer: 2 * 1024 * 1024 })
   const enriched = structuredClone(run)
-  // L11: Only query workspace agent list when an explicit term_* handle needs live terminal state lookup.
-  // Never guess or bind to unrelated sessions by title heuristics.
-  const hasExplicitTerminalToProbe =
-    enriched.launched.some(x => x.status === 'accepted' && x.stage !== 'reportReady' && typeof x.launchRef === 'string' && /^term_/.test(x.launchRef.trim())) ||
-    Boolean(
-      activeFix &&
-      (() => {
-        const isOriginFix =
-          activeFix.fixerRole === 'origin' ||
-          (!activeFix.fixerRole && activeFix.owner === 'originalSession')
-        const ref =
-          activeFix.queue?.find(s => s.phase === 'fixing')?.launchRef ||
-          activeFix.launchRef ||
-          (isOriginFix ? enriched.coordinator?.handle : undefined)
-        return typeof ref === 'string' && /^term_/.test(ref.trim())
-      })()
+  // L11 + Fable L-4: Only query workspace agent list when an explicit term_* handle needs live terminal state lookup.
+  // When probing a reused coordinator terminal in a separate Bot workspace, query coordinatorWorkspaceId as well.
+  const hasReviewerTerminalToProbe = enriched.launched.some(
+    x => x.status === 'accepted' && x.stage !== 'reportReady' && typeof x.launchRef === 'string' && /^term_/.test(x.launchRef.trim())
+  )
+  const activeFixIsOrigin = Boolean(
+    activeFix && (
+      activeFix.fixerRole === 'origin' ||
+      (!activeFix.fixerRole && activeFix.owner === 'originalSession')
     )
-  const discoveredAgents = hasExplicitTerminalToProbe && !customExec ? await listWorkspaceAgents(enriched) : []
+  )
+  const activeFixTermRef = activeFix
+    ? (
+        activeFix.queue?.find(s => s.phase === 'fixing')?.launchRef ||
+        activeFix.launchRef ||
+        (activeFixIsOrigin ? enriched.coordinator?.handle : undefined)
+      )
+    : undefined
+  const hasActiveFixTerminalToProbe = typeof activeFixTermRef === 'string' && /^term_/.test(activeFixTermRef.trim())
+  const coordinatorUsesSeparateWorkspace = Boolean(
+    activeFixIsOrigin &&
+    enriched.coordinator?.reusedExisting &&
+    enriched.coordinatorWorkspaceId &&
+    enriched.coordinatorWorkspaceId !== enriched.workspaceId
+  )
+  const listInvoke = customExec ?? execute
+  const needsTargetWorkspaceList = hasReviewerTerminalToProbe || (hasActiveFixTerminalToProbe && !coordinatorUsesSeparateWorkspace)
+  const needsCoordinatorWorkspaceList = hasActiveFixTerminalToProbe && coordinatorUsesSeparateWorkspace
+  const [targetDiscoveredAgents, coordDiscoveredAgents] = await Promise.all([
+    needsTargetWorkspaceList ? listWorkspaceAgents(enriched, listInvoke) : Promise.resolve([]),
+    needsCoordinatorWorkspaceList
+      ? listWorkspaceAgents(enriched, listInvoke, {
+          workspaceId: enriched.coordinatorWorkspaceId!,
+          workspacePath: enriched.coordinatorWorkspacePath || enriched.workspacePath
+        })
+      : Promise.resolve([])
+  ])
+  const discoveredAgents = [...coordDiscoveredAgents, ...targetDiscoveredAgents]
 
   const matchTerminalInDiscovered = (ref: string, agent: AgentId): ListedOrcaAgent | null => {
     const clean = ref.trim()

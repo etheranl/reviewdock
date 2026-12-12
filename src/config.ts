@@ -863,6 +863,8 @@ export type WorkspaceProfileContext = {
   path?: string
   repoKey?: string
   displayName?: string
+  /** When true (e.g. Orca Bot Home), never run git common-dir discovery or inherit/donate repo-level sibling profiles. */
+  skipRepoInheritance?: boolean
 }
 
 export type ResolvedWorkspaceConfig = {
@@ -974,13 +976,15 @@ export function resolveWorkspaceProfileIdentifiers(wsCtx?: WorkspaceProfileConte
       : null
 
   let repoKey: string | null = null
-  if (typeof wsCtx.repoKey === 'string' && wsCtx.repoKey.trim()) {
-    const rawRepo = wsCtx.repoKey.trim()
-    repoKey = isAbsoluteLocalPath(rawRepo) ? `git:${canonicalizeWorkspacePath(rawRepo)}` : rawRepo
-  } else if (rawPath) {
-    repoKey = resolveGitCommonDirRepoKey(rawPath) ?? extractRepoKeyFromWorkspaceId(rawWsId) ?? null
-  } else if (rawWsId) {
-    repoKey = extractRepoKeyFromWorkspaceId(rawWsId) ?? null
+  if (!wsCtx.skipRepoInheritance) {
+    if (typeof wsCtx.repoKey === 'string' && wsCtx.repoKey.trim()) {
+      const rawRepo = wsCtx.repoKey.trim()
+      repoKey = isAbsoluteLocalPath(rawRepo) ? `git:${canonicalizeWorkspacePath(rawRepo)}` : rawRepo
+    } else if (rawPath) {
+      repoKey = resolveGitCommonDirRepoKey(rawPath) ?? extractRepoKeyFromWorkspaceId(rawWsId) ?? null
+    } else if (rawWsId) {
+      repoKey = extractRepoKeyFromWorkspaceId(rawWsId) ?? null
+    }
   }
 
   const displayName =
@@ -1765,6 +1769,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: string
     rounds: (n: number, autoPass: boolean) => string
     archRounds: (autoPass: boolean) => string
+    botReadOnlyRounds: (autoPass: boolean) => string
     hint: string
   }
 > = {
@@ -1776,6 +1781,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'Other',
     rounds: (n, ok) => `Max rounds: ${n} (${ok ? 'auto-pass if no Medium/High' : 'manual sign-off required'})`,
     archRounds: (ok) => `Mode: Architecture (read-only · 1 round · ${ok ? 'auto-pass if no Medium/High' : 'manual sign-off required'})`,
+    botReadOnlyRounds: (ok) => `Mode: Bot Chat (read-only · 1 round · ${ok ? 'auto-pass if no Medium/High' : 'manual sign-off required'})`,
     hint: 'Click to toggle the ReviewDock sidebar panel'
   },
   zh: {
@@ -1786,6 +1792,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: '其他',
     rounds: (n, ok) => `最大评审轮数：${n} 轮（${ok ? '无中高危自动通过' : '低优建议需人工确认'}）`,
     archRounds: (ok) => `模式：架构方案（严格只读 · 1 轮 · ${ok ? '无中高危自动通过' : '低优建议需人工确认'}）`,
+    botReadOnlyRounds: (ok) => `模式：Bot 对话（严格只读 · 1 轮 · ${ok ? '无中高危自动通过' : '低优建议需人工确认'}）`,
     hint: '点击打开或关闭右侧 ReviewDock 面板'
   },
   'zh-Hant': {
@@ -1796,6 +1803,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: '其他',
     rounds: (n, ok) => `最大評審輪數：${n} 輪（${ok ? '無中高危自動通過' : '低優建議須人工確認'}）`,
     archRounds: (ok) => `模式：架構方案（嚴格唯讀 · 1 輪 · ${ok ? '無中高危自動通過' : '低優建議須人工確認'}）`,
+    botReadOnlyRounds: (ok) => `模式：Bot 對話（嚴格唯讀 · 1 輪 · ${ok ? '無中高危自動通過' : '低優建議須人工確認'}）`,
     hint: '點擊開啟或關閉右側 ReviewDock 面板'
   },
   ja: {
@@ -1806,6 +1814,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'その他',
     rounds: (n, ok) => `最大ラウンド数: ${n} 回（${ok ? '中・高問題なしで自動承認' : '低優先度も手動確認'}）`,
     archRounds: (ok) => `モード: 設計・構成（読み取り専用・1 回・${ok ? '中・高問題なしで自動承認' : '低優先度も手動確認'}）`,
+    botReadOnlyRounds: (ok) => `モード: Bot チャット（読み取り専用・1 回・${ok ? '中・高問題なしで自動承認' : '低優先度も手動確認'}）`,
     hint: 'クリックして右側の ReviewDock パネルを開閉'
   },
   ko: {
@@ -1816,6 +1825,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: '기타',
     rounds: (n, ok) => `최대 라운드: ${n}회 (${ok ? '중/고위험 없으면 자동 통과' : '저위험도 수동 확인'})`,
     archRounds: (ok) => `모드: 아키텍처 (읽기 전용 · 1회 · ${ok ? '중/고위험 없으면 자동 통과' : '저위험도 수동 확인'})`,
+    botReadOnlyRounds: (ok) => `모드: Bot 채팅 (읽기 전용 · 1회 · ${ok ? '중/고위험 없으면 자동 통과' : '저위험도 수동 확인'})`,
     hint: '클릭하여 오른쪽 ReviewDock 패널 열기/닫기'
   },
   es: {
@@ -1826,6 +1836,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'Otros',
     rounds: (n, ok) => `Rondas máx.: ${n} (${ok ? 'aprobación auto sin Medium/High' : 'requiere confirmación'})`,
     archRounds: (ok) => `Modo: Arquitectura (solo lectura · 1 ronda · ${ok ? 'aprobación auto sin Medium/High' : 'requiere confirmación'})`,
+    botReadOnlyRounds: (ok) => `Modo: Chat de Bot (solo lectura · 1 ronda · ${ok ? 'aprobación auto sin Medium/High' : 'requiere confirmación'})`,
     hint: 'Haz clic para abrir o cerrar el panel lateral de ReviewDock'
   },
   fr: {
@@ -1836,6 +1847,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'Autres',
     rounds: (n, ok) => `Tours max : ${n} (${ok ? 'validation auto sans Medium/High' : 'validation manuelle requise'})`,
     archRounds: (ok) => `Mode : Architecture (lecture seule · 1 tour · ${ok ? 'validation auto sans Medium/High' : 'validation manuelle requise'})`,
+    botReadOnlyRounds: (ok) => `Mode : Chat Bot (lecture seule · 1 tour · ${ok ? 'validation auto sans Medium/High' : 'validation manuelle requise'})`,
     hint: 'Cliquer pour afficher ou masquer le panneau ReviewDock'
   },
   pt: {
@@ -1846,6 +1858,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'Outros',
     rounds: (n, ok) => `Máx. rodadas: ${n} (${ok ? 'aprovar auto sem Medium/High' : 'confirmação manual necessária'})`,
     archRounds: (ok) => `Modo: Arquitetura (somente leitura · 1 rodada · ${ok ? 'aprovar auto sem Medium/High' : 'confirmação manual necessária'})`,
+    botReadOnlyRounds: (ok) => `Modo: Chat do Bot (somente leitura · 1 rodada · ${ok ? 'aprovar auto sem Medium/High' : 'confirmação manual necessária'})`,
     hint: 'Clique para abrir ou fechar o painel lateral ReviewDock'
   },
   ru: {
@@ -1856,6 +1869,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'Другие',
     rounds: (n, ok) => `Макс. раундов: ${n} (${ok ? 'автопропуск без Medium/High' : 'требуется подтверждение'})`,
     archRounds: (ok) => `Режим: Архитектура (только чтение · 1 раунд · ${ok ? 'автопропуск без Medium/High' : 'требуется подтверждение'})`,
+    botReadOnlyRounds: (ok) => `Режим: Чат бота (только чтение · 1 раунд · ${ok ? 'автопропуск без Medium/High' : 'требуется подтверждение'})`,
     hint: 'Нажмите, чтобы открыть или скрыть панель ReviewDock'
   },
   tr: {
@@ -1866,6 +1880,7 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'Diğer',
     rounds: (n, ok) => `Maks. tur: ${n} (${ok ? 'Medium/High yoksa otomatik geç' : 'manuel onay gerekli'})`,
     archRounds: (ok) => `Mod: Mimari (salt okunur · 1 tur · ${ok ? 'Medium/High yoksa otomatik geç' : 'manuel onay gerekli'})`,
+    botReadOnlyRounds: (ok) => `Mod: Bot Sohbeti (salt okunur · 1 tur · ${ok ? 'Medium/High yoksa otomatik geç' : 'manuel onay gerekli'})`,
     hint: 'ReviewDock yan panelini açmak veya kapatmak için tıklayın'
   },
   de: {
@@ -1876,11 +1891,16 @@ const TOOLTIP_I18N: Record<
     otherVendor: 'Sonstige',
     rounds: (n, ok) => `Max. Runden: ${n} (${ok ? 'Auto-Freigabe ohne Medium/High' : 'manuelle Bestätigung nötig'})`,
     archRounds: (ok) => `Modus: Architektur (schreibgeschützt · 1 Runde · ${ok ? 'Auto-Freigabe ohne Medium/High' : 'manuelle Bestätigung nötig'})`,
+    botReadOnlyRounds: (ok) => `Modus: Bot-Chat (schreibgeschützt · 1 Runde · ${ok ? 'Auto-Freigabe ohne Medium/High' : 'manuelle Bestätigung nötig'})`,
     hint: 'Klicken, um die ReviewDock-Seitenleiste umzuschalten'
   }
 }
 
-export function formatStatusSummary(config: CrConfig, uiLocale: SupportedUiLocale = 'en'): { text: string; tooltip: string } {
+export function formatStatusSummary(
+  config: CrConfig,
+  uiLocale: SupportedUiLocale = 'en',
+  options?: { isBotHomeOnly?: boolean }
+): { text: string; tooltip: string } {
   const reviewers = config.reviewers
   const dict = TOOLTIP_I18N[uiLocale] ?? TOOLTIP_I18N.en
   const sep = uiLocale === 'zh' || uiLocale === 'zh-Hant' ? '、' : ', '
@@ -1925,7 +1945,9 @@ export function formatStatusSummary(config: CrConfig, uiLocale: SupportedUiLocal
   const devinVendor = config.agents.devin.vendor === 'Other' ? dict.otherVendor : config.agents.devin.vendor
   const roundsLine = config.reviewMode === 'architecture'
     ? dict.archRounds(config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
-    : dict.rounds(config.reviewPolicy.maxRounds, config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+    : options?.isBotHomeOnly
+      ? dict.botReadOnlyRounds(config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+      : dict.rounds(config.reviewPolicy.maxRounds, config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
   const tooltip = [
     firstLine,
     `Codex: ${formatAgentSummary(config.agents.codex)}`,

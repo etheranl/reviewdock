@@ -814,6 +814,19 @@ export function synthesizeExternalRun(
       }
     : undefined
 
+  const hasConfirmedPrevRound = Boolean(
+    isOrchestratedFollowUp ||
+    (pointerRun &&
+      path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
+      previousRunIdFromState &&
+      previousRunIdFromState === pointerRun.runId)
+  )
+  const inheritedCoordinatorWorkspaceId = hasConfirmedPrevRound
+    ? pointerRun!.coordinatorWorkspaceId
+    : w.coordinatorWorkspaceId
+  const inheritedCoordinatorWorkspacePath = hasConfirmedPrevRound
+    ? pointerRun!.coordinatorWorkspacePath
+    : w.coordinatorWorkspacePath
   const run: Run = {
     runId,
     revision,
@@ -835,8 +848,8 @@ export function synthesizeExternalRun(
     dispatchSettled: true,
     ownerPid: process.pid,
     workspaceId: w.workspaceId,
-    ...(w.coordinatorWorkspaceId ? { coordinatorWorkspaceId: w.coordinatorWorkspaceId } : {}),
-    ...(w.coordinatorWorkspacePath ? { coordinatorWorkspacePath: w.coordinatorWorkspacePath } : {}),
+    ...(inheritedCoordinatorWorkspaceId ? { coordinatorWorkspaceId: inheritedCoordinatorWorkspaceId } : {}),
+    ...(inheritedCoordinatorWorkspacePath ? { coordinatorWorkspacePath: inheritedCoordinatorWorkspacePath } : {}),
     ...(isBotReadOnlyExternal ? { isBotHomeOnly: true } : {}),
     hostId: w.hostId,
     kind: w.kind,
@@ -901,7 +914,7 @@ export function synthesizeExternalRun(
     reportsComplete: false,
     launched
   }
-  if (!isArchExternal) {
+  if (!isReadOnlyLockedExternal) {
     const history = collectCycleFixHistory(run, isOrchestratedFollowUp ? [pointerRun] : [])
     if (history.length > 0) run.fixHistory = history
   }

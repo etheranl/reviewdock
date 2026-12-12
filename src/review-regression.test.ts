@@ -6686,3 +6686,297 @@ test('Bots area: validateProjectReviewPath boundaries, bot-home-readonly mode, a
     else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome
   }
 }))
+
+test('R2 runner regression: B-M02 Bot-chat Code Step 0 distillation, B-M07 Architecture fallback blocking gate across 11 locales, B-M08 Bot-only external lifecycle, L-2 follow-up coordinator inheritance, L-3 read-only patch rejection, L-4 watchdog coordinator lookup', async () => isolated(async (dir) => {
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  const prevCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME
+  try {
+    const fakeHome = path.join(dir, 'home')
+    const botDir = path.join(fakeHome, '.orca', 'bots', 'coach')
+    fs.mkdirSync(botDir, { recursive: true })
+    fs.writeFileSync(path.join(botDir, 'SOUL.md'), '# Coach Bot\n')
+    fs.writeFileSync(path.join(botDir, 'MEMORY.md'), '# Private Memory\n')
+    fs.writeFileSync(path.join(botDir, 'bot.json'), '{"name":"coach"}\n')
+    process.env.HOME = fakeHome
+    process.env.USERPROFILE = fakeHome
+
+    const catalog = discoverCatalog(true)
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'claude']
+    cfg.reviewPolicy.maxRounds = 5
+    cfg.reviewPolicy.autoFixAndReReview = true
+    cfg.reviewPolicy.fixWithReviewer = true
+
+    const botWsId = 'folder:bot-coach-1'
+    const botChatUuid = 'coach-chat-77'
+    const cacheHome = path.join(dir, 'orca-cache')
+    const profileDir = path.join(cacheHome, 'orca', 'profiles', 'local-default')
+    fs.mkdirSync(profileDir, { recursive: true })
+    const dbPath = path.join(profileDir, 'profile-state.db')
+    execFileSync('sqlite3', [
+      dbPath,
+      `CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT, revision INTEGER);
+       INSERT INTO profile_state_documents VALUES(
+         'workspaceLayouts',
+         '${JSON.stringify({
+           activeWorktreeId: botWsId,
+           activeGroupIdByWorktree: { [botWsId]: 'g-coach' },
+           activeTabIdByWorktree: { [botWsId]: 'structured-agent-session-' + botChatUuid },
+           activeTabTypeByWorktree: { [botWsId]: 'agent-session' },
+           tabGroups: { [botWsId]: [{ id: 'g-coach', worktreeId: botWsId, activeTabId: 'structured-agent-session-' + botChatUuid }] },
+           unifiedTabs: { [botWsId]: [{ id: 'structured-agent-session-' + botChatUuid, entityId: botChatUuid, contentType: 'agent-session' }] }
+         })}',
+         10
+       );`
+    ])
+    process.env.CR_MODEL_SWITCHER_CACHE_HOME = cacheHome
+
+    const botOnlyWs = {
+      workspaceId: botWsId,
+      path: fs.realpathSync(botDir),
+      displayName: 'coach',
+      project: 'coach',
+      branch: '',
+      kind: 'folder' as const,
+      hostId: 'local',
+      isBotWorkspace: true,
+      isBotHomeOnly: true
+    }
+
+    // 1. B-M02: __bot_chat__ + Code mode orchestrated dispatch with reused Bot chat MUST emit Step 0 proposal-brief.md distillation with data-minimization & zero Bot Home writes!
+    const botCodeRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+      workspace: botOnlyWs,
+      config: cfg,
+      catalog,
+      clientRequestId: 'req-bm02-bot-code-orch-1',
+      mode: 'code',
+      dispatchMode: 'orchestrated',
+      onSettled: resolve,
+      execute: async (_bin, args) => {
+        const cmd = args.slice(0, 2).join(' ')
+        if (cmd === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+        if (cmd === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'claude', state: 'done', orcaSessionId: botChatUuid, worktreeId: botWsId, title: 'Coach Chat' }] } }), stderr: '' }
+        if (cmd === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: botWsId, hostId: 'local', path: botOnlyWs.path, agents: [{ orcaSessionId: botChatUuid, activity: { listed: true, title: 'Coach Chat' } }] }] } }), stderr: '' }
+        if (cmd === 'agent send') return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-send-coach', orcaSessionId: botChatUuid, delivery: 'delivered' } } }), stderr: '' }
+        return { stdout: reply('journaled'), stderr: '' }
+      }
+    }))
+    const botCodeCoordSpec = fs.readFileSync(path.join(botCodeRun.reportDir, 'coordinator-spec.md'), 'utf8')
+    assert.ok(botCodeCoordSpec.includes('Step 0 — Distill Bot Conversation Review Brief Into `proposal-brief.md`'), 'B-M02: Code mode __bot_chat__ orchestrated run must emit Step 0 context distillation')
+    assert.ok(botCodeCoordSpec.includes('Data minimization & privacy') && botCodeCoordSpec.includes('SOUL.md') && botCodeCoordSpec.includes('MEMORY.md'), 'B-M02: Step 0 must enforce data-minimization and Bot Home protection')
+    const botCodeSubSpec = fs.readFileSync(path.join(botCodeRun.reportDir, 'spec-codex.md'), 'utf8')
+    assert.ok(botCodeSubSpec.includes('proposal-brief.md') && botCodeSubSpec.includes('distilled from the active Bot conversation'), 'B-M02: sub-reviewer spec references distilled proposal-brief.md when coordinator is reused')
+
+    // Direct non-reused __bot_chat__ dispatch MUST explicitly state no conversation transcript was distilled!
+    const singleCfg = structuredClone(cfg)
+    singleCfg.reviewers = ['codex']
+    const botDirectRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+      workspace: botOnlyWs,
+      config: singleCfg,
+      catalog,
+      clientRequestId: 'req-bm02-bot-code-direct-1',
+      mode: 'code',
+      dispatchMode: 'direct',
+      onSettled: resolve,
+      execute: async () => ({ stdout: reply('journaled'), stderr: '' })
+    }))
+    const botDirectSpec = fs.readFileSync(path.join(botDirectRun.reportDir, 'spec-codex.md'), 'utf8')
+    assert.ok(botDirectSpec.includes('No conversation transcript was distilled'), 'B-M02: direct non-reused Bot-chat spec must clearly state no transcript was distilled')
+
+    // 2. B-M07: Architecture fallback summary with stats.blocking > 0 and 0 structured findings MUST NEVER claim clean across all 11 locales!
+    const extBucket = path.dirname(botDirectRun.reportDir)
+    const archDir = path.join(extBucket, '20990101-110000-archbm07')
+    fs.mkdirSync(archDir, { recursive: true })
+    const unparsedReportPath = path.join(archDir, 'codex-review.md')
+    fs.writeFileSync(
+      unparsedReportPath,
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->\n\n# Architecture Audit\n\nBlocking design flaw in split-brain replication protocol.\n'
+    )
+    const archFallbackRun: CrReviewLaunchResult = {
+      ...botDirectRun,
+      runId: 'run-arch-bm07',
+      reviewMode: 'architecture',
+      reportDir: archDir,
+      expected: ['codex'],
+      actual: ['codex'],
+      failed: [],
+      reportsComplete: true,
+      dedupedFindings: [],
+      launched: [{
+        agent: 'codex',
+        status: 'accepted',
+        stage: 'reportReady',
+        requested: { model: 'gpt-6.2-astra', effort: 'high' },
+        effective: { model: 'gpt-6.2-astra', effort: 'high' },
+        reportPath: unparsedReportPath,
+        findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 0, info: 0, blocking: 2, total: 2, round: 1 }
+      }]
+    }
+    const allLocales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'] as const
+    for (const loc of allLocales) {
+      const md = buildRunSummaryMarkdown(archFallbackRun, loc)
+      assert.equal(md.includes('No blocking High/Medium architectural risks'), false, `B-M07 (${loc}): must never emit English clean claim`)
+      assert.equal(md.includes('未检出阻断级高/中危架构风险'), false, `B-M07 (${loc}): must never emit zh clean claim`)
+      assert.ok(md.includes('2'), `B-M07 (${loc}): fallback brief must surface blocking count 2`)
+    }
+
+    // 3. B-M08 + Fable I-4: Bot-chat-only EXTERNAL run full synthesis -> reconcile -> finalize lifecycle (zero Git writes, zero fixHandoff, zero fixHistory!)
+    const extRunDir = path.join(extBucket, '20990101-120000-extbot')
+    fs.mkdirSync(extRunDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(extRunDir, 'spec-codex.md'),
+      '# codex Independent Read-Only Code Review (Round 1 / 1)\n\nReview mode: code (bot-home-readonly: strictly read-only, single-round)\n\nProject directory: ' + botOnlyWs.path + '\n\nExpected reviewers: codex\n'
+    )
+    fs.writeFileSync(
+      path.join(extRunDir, 'codex-review.md'),
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n\n```reviewdock-findings\n[{"severity":"high","file":"notes.md","line":1,"title":"Missing guard"}]\n```\n'
+    )
+    // Drop a decoy fix summary & patch to prove bot-home-readonly completely ignores them!
+    fs.writeFileSync(path.join(extRunDir, 'fix-summary-codex.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["SOUL.md"],"testsPassed":true} -->\n')
+    fs.writeFileSync(path.join(extRunDir, 'fix-codex.patch'), 'diff --git a/SOUL.md b/SOUL.md\n')
+
+    const extLatest = latestWorkspaceRun(botOnlyWs, cfg.reviewPolicy)
+    assert.ok(extLatest && extLatest.clientRequestId.startsWith('external-'), 'B-M08: external Bot-chat-only run must be synthesized')
+    assert.equal(extLatest!.isBotHomeOnly, true)
+    assert.equal(extLatest!.maxRounds, 1)
+    assert.equal(extLatest!.fixPlan?.reason, 'bot-home-readonly')
+    assert.equal(extLatest!.fixHandoff, undefined, 'B-M08: Bot-chat-only external run must have zero fixHandoff')
+    assert.equal(extLatest!.fixHistory, undefined, 'Fable I-4: Bot-chat-only external run must have zero fixHistory')
+    const extReconciled = reconcileExternalRunState(extLatest!)
+    assert.equal(extReconciled.fixHandoff, undefined)
+    const extFinalized = await finalizeRunLifecycle({ run: extReconciled, uiLocale: 'en' })
+    assert.ok(extFinalized?.summaryDocPath && fs.existsSync(extFinalized.summaryDocPath), 'B-M08: Bot-chat-only external run finalizes summary cleanly')
+    assert.equal(fs.readFileSync(path.join(botDir, 'SOUL.md'), 'utf8'), '# Coach Bot\n', 'SOUL.md untouched')
+
+    // 4. Fable L-3: Server-side hard rejection of revertFixerPatch & reapplyFixerPatch on read-only Architecture and Bot-chat-only runs!
+    const botPatchRev = revertFixerPatch({ clientRequestId: extLatest!.clientRequestId, agent: 'codex', fallbackRun: extLatest })
+    assert.equal(botPatchRev.reverted, false, 'Fable L-3: revertFixerPatch must reject bot-home-readonly run')
+    assert.match(botPatchRev.error || '', /read-only|Bot chat/i)
+    const botPatchReapp = reapplyFixerPatch({ clientRequestId: extLatest!.clientRequestId, agent: 'codex', fallbackRun: extLatest })
+    assert.equal(botPatchReapp.reapplied, false, 'Fable L-3: reapplyFixerPatch must reject bot-home-readonly run')
+    assert.match(botPatchReapp.error || '', /read-only|Bot chat/i)
+
+    const archPatchRev = revertFixerPatch({ clientRequestId: 'external-arch-ro', agent: 'codex', fallbackRun: archFallbackRun })
+    assert.equal(archPatchRev.reverted, false, 'Fable L-3: revertFixerPatch must reject architecture run')
+    assert.match(archPatchRev.error || '', /read-only|architecture/i)
+    const archPatchReapp = reapplyFixerPatch({ clientRequestId: 'external-arch-ro', agent: 'codex', fallbackRun: archFallbackRun })
+    assert.equal(archPatchReapp.reapplied, false, 'Fable L-3: reapplyFixerPatch must reject architecture run')
+    assert.match(archPatchReapp.error || '', /read-only|architecture/i)
+
+    // 5. Fable L-2: External Round 2+ follow-up run inherits coordinatorWorkspaceId & coordinatorWorkspacePath from Round 1 pointerRun, NOT the viewer!
+    const projRepo = path.join(dir, 'proj-followup')
+    fs.mkdirSync(projRepo, { recursive: true })
+    execFileSync('git', ['-C', projRepo, 'init', '-b', 'main'], { encoding: 'utf8' })
+    execFileSync('git', ['-C', projRepo, 'config', 'user.email', 'test@example.com'], { encoding: 'utf8' })
+    execFileSync('git', ['-C', projRepo, 'config', 'user.name', 'Test'], { encoding: 'utf8' })
+    fs.writeFileSync(path.join(projRepo, 'app.ts'), 'export const a = 1\n')
+    execFileSync('git', ['-C', projRepo, 'add', '.'], { encoding: 'utf8' })
+    execFileSync('git', ['-C', projRepo, 'commit', '-m', 'init'], { encoding: 'utf8' })
+    const r1BotWs = {
+      workspaceId: 'wt-proj-followup',
+      path: fs.realpathSync(projRepo),
+      displayName: 'main',
+      project: 'proj-followup',
+      branch: 'main',
+      kind: 'worktree' as const,
+      hostId: 'local',
+      coordinatorWorkspaceId: 'folder:bot-origin-a',
+      coordinatorWorkspacePath: botOnlyWs.path
+    }
+    const r1Run = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+      workspace: r1BotWs,
+      config: cfg,
+      catalog,
+      clientRequestId: 'req-fl2-r1-bot-a',
+      mode: 'code',
+      dispatchMode: 'orchestrated',
+      onSettled: resolve,
+      execute: async () => ({ stdout: reply('journaled'), stderr: '' })
+    }))
+    const r2Dir = path.join(path.dirname(r1Run.reportDir), '20990102-120000-r2follow')
+    fs.mkdirSync(r2Dir, { recursive: true })
+    fs.writeFileSync(
+      path.join(r2Dir, 'coordinator-state.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        runId: '20990102-120000-r2follow',
+        round: 2,
+        maxRounds: 5,
+        projectDir: r1BotWs.path,
+        previousRunId: r1Run.runId,
+        phase: 'collecting',
+        expectedReviewers: ['codex', 'claude'],
+        updatedAt: Date.now()
+      })
+    )
+    fs.writeFileSync(
+      path.join(r2Dir, 'spec-codex.md'),
+      `# codex Independent Cross-Review After Fix (Round 2 / 5)\n\nReview mode: code\n\nProject directory: ${r1BotWs.path}\n\nExpected reviewers: codex, claude\n\nPrevious run: ${r1Run.runId}\n`
+    )
+    // Query latestWorkspaceRun as a viewer from Bot B (or direct project P) — must inherit Bot A's coordinatorWorkspaceId!
+    const viewerAsBotB = {
+      ...r1BotWs,
+      coordinatorWorkspaceId: 'folder:bot-viewer-b',
+      coordinatorWorkspacePath: path.join(fakeHome, '.orca', 'bots', 'other')
+    }
+    const r2Synthesized = latestWorkspaceRun(viewerAsBotB, cfg.reviewPolicy)
+    assert.ok(r2Synthesized && r2Synthesized.round === 2, 'Fable L-2: Round 2 external follow-up synthesized')
+    assert.equal(r2Synthesized!.coordinatorWorkspaceId, 'folder:bot-origin-a', 'Fable L-2: Round 2 follow-up must inherit coordinatorWorkspaceId from Round 1 pointerRun, not viewer Bot B')
+    assert.equal(r2Synthesized!.coordinatorWorkspacePath, botOnlyWs.path, 'Fable L-2: Round 2 follow-up must inherit coordinatorWorkspacePath from Round 1 pointerRun')
+
+    // 6. Fable L-4: Watchdog probeRunLiveStates queries coordinatorWorkspaceId when probing a reused coordinator terminal in a Bot workspace!
+    const probeCalls: string[][] = []
+    const fixingRun = mutateRunMeta(r1Run.reportDir, (disk) => {
+      disk.dispatchMode = 'orchestrated'
+      disk.coordinatorWorkspaceId = 'folder:bot-origin-a'
+      disk.coordinatorWorkspacePath = botOnlyWs.path
+      disk.coordinator = {
+        strategy: 'focused-terminal',
+        reusedExisting: true,
+        agent: 'codex',
+        handle: 'term_bot_coord_99',
+        launchSurface: 'terminal',
+        specPath: path.join(r1Run.reportDir, 'coordinator-spec.md')
+      }
+      disk.fixHandoff = {
+        mode: 'multiAgentCrossReview',
+        owner: 'originalSession',
+        fixerRole: 'origin',
+        fixer: 'codex',
+        reReviewers: ['codex', 'claude'],
+        phase: 'fixing',
+        startedAt: Date.now() - 1000,
+        reportPath: path.join(r1Run.reportDir, 'fix-summary-codex.md')
+      }
+      return true
+    })
+    const probedFix = await probeRunLiveStates(fixingRun, async (_bin, args) => {
+      probeCalls.push(args)
+      if (args[0] === 'agent' && args[1] === 'list' && args.includes('folder:bot-origin-a')) {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              agents: [{ agent: 'codex', terminalHandle: 'term_bot_coord_99', state: 'working', updatedAt: Date.now() }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+    })
+    assert.ok(
+      probeCalls.some(a => a[0] === 'agent' && a[1] === 'list' && a.includes('folder:bot-origin-a')),
+      'Fable L-4: watchdog must query agent list against coordinatorWorkspaceId for reused Bot coordinator terminal'
+    )
+    assert.equal(probedFix?.fixHandoff?.liveState, 'working', 'Fable L-4: watchdog observes coordinator terminal liveState from Bot workspace')
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+    if (prevCacheHome === undefined) delete process.env.CR_MODEL_SWITCHER_CACHE_HOME
+    else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome
+  }
+}))

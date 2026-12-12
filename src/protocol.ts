@@ -89,6 +89,8 @@ export type CrFixPlan = {
   autoFixRequested: boolean
   fixWithReviewerRequested: boolean
   hasIndependentReReview: boolean
+  /** Optional advisory hint (e.g. Bot-chat-only mode with neither reusable chat nor focus notes) */
+  contextHint?: string
 }
 
 export type CrScopePreview = {
@@ -104,6 +106,16 @@ export type CrScopePreview = {
   uncommittedCount: number
   commitCount?: number
   summary: string
+  /** Canonical workspaceKey of the resolved target workspace this preview belongs to */
+  workspaceKey?: string | null
+  /** Host workspaceId of the resolved target workspace */
+  targetWorkspaceId?: string
+  /** When resolved from a Bot workspace, the Bot's own workspaceId */
+  botWorkspaceId?: string
+  /** When resolved from a Bot workspace, the selected target key ('__bot_chat__' or canonical target path) */
+  botTargetKey?: string
+  /** Optional advisory hint (e.g. Bot-chat-only mode with neither reusable chat nor focus notes) */
+  contextHint?: string
   fixPlanPreview?: CrFixPlan
 }
 
@@ -667,7 +679,20 @@ declare module 'orca' {
       }
       output: CrStateSnapshot
     }
-    'cr.runReview': { input: { clientRequestId: string; expectedRevision: number; focus?: string; resetRound?: boolean; scope?: ReviewScopeMode; mode?: ReviewMode; expectedScopeToken?: string }; output: CrReviewLaunchResult }
+    'cr.runReview': {
+      input: {
+        clientRequestId: string
+        expectedRevision: number
+        focus?: string
+        resetRound?: boolean
+        scope?: ReviewScopeMode
+        mode?: ReviewMode
+        expectedScopeToken?: string
+        expectedTargetWorkspaceKey?: string
+        expectedBotWorkspaceId?: string
+      }
+      output: CrReviewLaunchResult
+    }
     'cr.getScopePreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrScopePreview }
     'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrFixPlan }
     'cr.stopReview': { input: { clientRequestId?: string } | undefined; output: CrStopReviewResult }
@@ -771,6 +796,7 @@ declare module 'orca' {
     'cr.setBotTarget': {
       input: {
         expectedRevision: number
+        expectedBotWorkspaceId: string
         targetKey: string
       }
       output: CrStateSnapshot

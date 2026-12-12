@@ -2620,9 +2620,20 @@ test('real Chromium renders Bot Target Bar only in Bots workspaces, switches rea
         botSnap.revision = 60;
         events['cr.stateChanged'](copy(botSnap));
         await tick();
+        while (deferred.getScope.length > 0) deferred.getScope.shift().ok({
+          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'non-git', isGit: false, uncommittedCount: 0,
+          summary: 'bot-chat (read-only)', scopeToken: 'tok-bot-en-60',
+          workspaceKey: '/home/.orca/bots/trade', botWorkspaceId: 'folder:bot-trade', botTargetKey: '__bot_chat__',
+          fixPlanPreview: { executor: 'none', reason: 'bot-home-readonly', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
+        });
         while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(null);
-        // Keep one in-flight stale scope preview for __bot_chat__
+        await tick();
+
+        // Explicitly trigger an in-flight __bot_chat__ scope preview (zero conditional skip!)
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick();
         const staleBotScopeReq = deferred.getScope.pop();
+        check(Boolean(staleBotScopeReq), '必须显式捕获在途 __bot_chat__ 范围预览请求（不得条件跳过）');
 
         const focusEl = q('#cr-focus-input');
         focusEl.focus();
@@ -2631,6 +2642,7 @@ test('real Chromium renders Bot Target Bar only in Bots workspaces, switches rea
         focusEl.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
 
         const selectEl = q('#cr-bot-target-select');
+        selectEl.focus();
         selectEl.value = '/work/trade-contract';
         selectEl.dispatchEvent(new Event('change', { bubbles: true }));
         await tick();
@@ -2647,6 +2659,7 @@ test('real Chromium renders Bot Target Bar only in Bots workspaces, switches rea
 
         check(deferred.setBotTarget.length === 1, 'focus 保存完成后发出 cr.setBotTarget');
         check(deferred.setBotTarget[0].input.expectedRevision === 61, 'cr.setBotTarget 携带最新 revision=61，实际: ' + deferred.setBotTarget[0].input.expectedRevision);
+        check(deferred.setBotTarget[0].input.expectedBotWorkspaceId === 'folder:bot-trade', 'cr.setBotTarget 必须绑定冻结的 expectedBotWorkspaceId');
         check(deferred.setBotTarget[0].input.targetKey === '/work/trade-contract', 'cr.setBotTarget 传递选中项目 targetKey');
 
         // Resolve cr.setBotTarget with trade-contract snapshot (rev 62)
@@ -2658,15 +2671,14 @@ test('real Chromium renders Bot Target Bar only in Bots workspaces, switches rea
         await tick();
         await tick();
 
-        // Stale __bot_chat__ scope response arrives LATE -> MUST be discarded!
-        if (staleBotScopeReq) {
-          staleBotScopeReq.ok({
-            reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'non-git', isGit: false, uncommittedCount: 0,
-            summary: 'stale-bot-chat', scopeToken: 'tok-stale-bot',
-            fixPlanPreview: { executor: 'none', reason: 'bot-home-readonly', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
-          });
-          await tick();
-        }
+        // Stale __bot_chat__ scope response arrives LATE -> MUST be unconditionally asserted and discarded!
+        staleBotScopeReq.ok({
+          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'non-git', isGit: false, uncommittedCount: 0,
+          summary: 'stale-bot-chat', scopeToken: 'tok-stale-bot',
+          workspaceKey: '/home/.orca/bots/trade', botWorkspaceId: 'folder:bot-trade', botTargetKey: '__bot_chat__',
+          fixPlanPreview: { executor: 'none', reason: 'bot-home-readonly', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
+        });
+        await tick();
         check(q('.fix-plan-preview').getAttribute('data-fix-plan-reason') !== 'bot-home-readonly', '过期 __bot_chat__ 范围预览不得污染目标项目');
 
         // Resolve trade-contract's fresh scope preview and latest run
@@ -2675,6 +2687,7 @@ test('real Chromium renders Bot Target Bar only in Bots workspaces, switches rea
         freshTargetScopeReq.ok({
           reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/escrow-v2', baseline: 'main', commitCount: 3, uncommittedCount: 0,
           summary: 'main..feat/escrow-v2 (3 commits)', scopeToken: 'tok-trade-contract',
+          workspaceKey: '/work/trade-contract', targetWorkspaceId: 'wt-trade-contract', botWorkspaceId: 'folder:bot-trade', botTargetKey: '/work/trade-contract',
           fixPlanPreview: { executor: 'reviewer', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true }
         });
         while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(null);
@@ -2682,10 +2695,238 @@ test('real Chromium renders Bot Target Bar only in Bots workspaces, switches rea
         await tick();
 
         check(q('#cr-bot-target-select').value === '/work/trade-contract', '下拉框保持选中 trade-contract');
+        check(document.activeElement && document.activeElement.id === 'cr-bot-target-select', '切换目标重绘后必须保留 #cr-bot-target-select 键盘焦点');
         check(!q('[data-action="allow-direct-fix"]').disabled && q('[data-action="allow-direct-fix"]').getAttribute('aria-checked') === 'true', '切到目标项目后恢复 Auto-fix 开关');
         check(!q('[data-policy-control="max-rounds"]').classList.contains('is-disabled') && q('.stepper-val').textContent.includes('5'), '切到目标项目后恢复 maxRounds=5');
         check(q('.scope-preview-text').textContent.includes('feat/escrow-v2'), '切到目标项目后展示 trade-contract 审阅范围');
         check(!q('[data-action="run-review"]').disabled, '切到目标项目后 Start Review 可用');
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium guards Bot target rapid P->Q->P switching, F1+F2 focus drain, failed restore UI clearing, preview mismatch rejection, and launch target identity', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+
+        const deferred = { setBotTarget: [], setFocus: [], getScope: [], getLatest: [], getRunStatus: [], runReview: [], getState: [] };
+        const origRequest = window.orca.plugin.request;
+        const safeCopy = v => v === undefined ? undefined : copy(v);
+        window.orca.plugin.request = function (method, input) {
+          if (method === 'cr.setBotTarget') return new Promise((ok, fail) => deferred.setBotTarget.push({ input: safeCopy(input), ok, fail }));
+          if (method === 'cr.setWorkspaceFocus') return new Promise((ok, fail) => deferred.setFocus.push({ input: safeCopy(input), ok, fail }));
+          if (method === 'cr.getScopePreview') return new Promise((ok, fail) => deferred.getScope.push({ input: safeCopy(input), ok, fail }));
+          if (method === 'cr.getLatestRun') return new Promise((ok, fail) => deferred.getLatest.push({ input: safeCopy(input), ok, fail }));
+          if (method === 'cr.getRunStatus') return new Promise((ok, fail) => deferred.getRunStatus.push({ input: safeCopy(input), ok, fail }));
+          if (method === 'cr.runReview') return new Promise((ok, fail) => deferred.runReview.push({ input: safeCopy(input), ok, fail }));
+          if (method === 'cr.getState') return new Promise((ok, fail) => deferred.getState.push({ input: safeCopy(input), ok, fail }));
+          return origRequest.call(this, method, input);
+        };
+
+        const makeBotSnap = (rev, targetKey, focusText) => {
+          const s = copy(fixture);
+          s.revision = rev;
+          s.uiLocale = 'en';
+          s.config.reviewMode = 'code';
+          s.isBotWorkspace = true;
+          s.focusedWorkspace = { isBotWorkspace: true, workspaceId: 'folder:bot-alpha', name: 'alpha' };
+          s.workspaceProfile = {
+            workspaceKey: targetKey === '__bot_chat__' ? '/home/.orca/bots/alpha' : targetKey,
+            repoKey: targetKey === '__bot_chat__' ? null : 'git:' + targetKey + '/.git',
+            displayName: targetKey === '__bot_chat__' ? 'alpha' : 'main',
+            source: 'workspace',
+            hasOverride: true,
+            focus: focusText || ''
+          };
+          s.botWorkspace = {
+            workspaceId: 'folder:bot-alpha',
+            name: 'alpha',
+            path: '/home/.orca/bots/alpha',
+            selectedTargetKey: targetKey,
+            availableTargets: [
+              { key: '/work/proj-p', workspaceId: 'wt-p', name: 'main', project: 'proj-p', branch: 'feat/p', path: '/work/proj-p', kind: 'worktree' },
+              { key: '/work/proj-q', workspaceId: 'wt-q', name: 'main', project: 'proj-q', branch: 'feat/q', path: '/work/proj-q', kind: 'worktree' }
+            ]
+          };
+          return s;
+        };
+
+        // Start in Bot Alpha targeting proj-p with an active running review for P
+        events['cr.stateChanged'](makeBotSnap(100, '/work/proj-p', 'initial'));
+        await tick();
+        while (deferred.getScope.length > 0) {
+          deferred.getScope.shift().ok({
+            reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/p', baseline: 'main', commitCount: 1, uncommittedCount: 0,
+            summary: 'main..feat/p (1 commit)', scopeToken: 'tok-p-100',
+            workspaceKey: '/work/proj-p', targetWorkspaceId: 'wt-p', botWorkspaceId: 'folder:bot-alpha', botTargetKey: '/work/proj-p',
+            fixPlanPreview: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false }
+          });
+        }
+        const activeRunForP = {
+          runId: 'run-proj-p-active',
+          revision: 1,
+          clientRequestId: 'req-proj-p-active',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 5000,
+          project: 'proj-p',
+          workspacePath: '/work/proj-p',
+          workspaceId: 'wt-p',
+          coordinatorWorkspaceId: 'folder:bot-alpha',
+          dispatchSettled: true,
+          ownerPid: 1,
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'feat/p',
+          reportDir: '/tmp/reports/proj-p/run-proj-p-active',
+          focus: 'initial',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex'],
+          actual: [],
+          failed: [],
+          reportsComplete: false,
+          launched: [{
+            agent: 'codex', status: 'accepted', stage: 'promptDelivered',
+            requested: { model: 'gpt-6.2-astra', effort: 'high' }, effective: { model: 'gpt-6.2-astra', effort: 'high' },
+            reportPath: '/tmp/reports/proj-p/run-proj-p-active/codex-review.md', liveState: 'working'
+          }]
+        };
+        while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(copy(activeRunForP));
+        await tick();
+        await tick();
+        check(Boolean(q('.run-progress')), '目标 P 活跃运行卡片应渲染');
+
+        // 1. B-M06: Focus F1 save in flight + type F2 + immediately switch Bot target P -> Q -> F2 MUST be saved before cr.setBotTarget!
+        const focusEl = q('#cr-focus-input');
+        focusEl.focus();
+        focusEl.value = 'Draft F1';
+        focusEl.dispatchEvent(new Event('input', { bubbles: true }));
+        focusEl.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        await tick();
+        check(deferred.setFocus.length === 1 && deferred.setFocus[0].input.focus === 'Draft F1', 'F1 失焦触发首次保存');
+
+        // Type F2 while F1 save is still in flight, then switch target to Q immediately
+        focusEl.focus();
+        focusEl.value = 'Draft F2 final';
+        focusEl.dispatchEvent(new Event('input', { bubbles: true }));
+        const selEl = q('#cr-bot-target-select');
+        selEl.focus();
+        selEl.value = '/work/proj-q';
+        selEl.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+
+        check(deferred.setBotTarget.length === 0, 'F1 在途时不得提前发出 cr.setBotTarget');
+
+        // Resolve F1 save (rev 100 -> 101)
+        deferred.setFocus.shift().ok(makeBotSnap(101, '/work/proj-p', 'Draft F1'));
+        await tick();
+        await tick();
+
+        // B-M06: Queue must drain F2 BEFORE switching Bot target!
+        check(deferred.setFocus.length === 1 && deferred.setFocus[0].input.focus === 'Draft F2 final', 'F1 完成后必须继续保存 F2 草稿，不得丢失 F2');
+        check(deferred.setFocus[0].input.expectedRevision === 101, 'F2 保存必须携带 rev 101');
+        check(deferred.setBotTarget.length === 0, 'F2 在途时仍不得提前发出 cr.setBotTarget');
+
+        // Resolve F2 save (rev 101 -> 102)
+        deferred.setFocus.shift().ok(makeBotSnap(102, '/work/proj-p', 'Draft F2 final'));
+        await tick();
+        await tick();
+
+        check(deferred.setBotTarget.length === 1, 'F2 完整落盘后才发出 cr.setBotTarget');
+        check(deferred.setBotTarget[0].input.expectedRevision === 102, 'cr.setBotTarget 携带 F2 落盘后的 rev 102');
+        check(deferred.setBotTarget[0].input.expectedBotWorkspaceId === 'folder:bot-alpha', 'cr.setBotTarget 绑定 Bot 身份');
+        check(deferred.setBotTarget[0].input.targetKey === '/work/proj-q', 'cr.setBotTarget 切换到 Q');
+
+        // 2. B-M03: Resolve switch to Q, then FAIL cr.getLatestRun for Q -> old P run UI MUST already be gone and never polled!
+        deferred.setBotTarget.shift().ok(makeBotSnap(103, '/work/proj-q', 'q focus'));
+        await tick();
+        await tick();
+
+        check(!q('.run-progress'), 'B-M03: 切换到 Q 后必须立即清除 P 的旧运行卡片，不得等待 cr.getLatestRun');
+        check(deferred.getLatest.length >= 1, '切换到 Q 发起 cr.getLatestRun');
+        while (deferred.getLatest.length > 0) deferred.getLatest.shift().fail(new Error('Q getLatestRun timeout'));
+        await tick();
+        await tick();
+
+        check(!q('.run-progress'), 'B-M03: Q 的 cr.getLatestRun 失败后依然不得残留 P 的运行状态');
+        check(deferred.getRunStatus.length === 0, 'B-M03: 不得用旧 requestId 轮询 P 的状态');
+        check(document.activeElement && document.activeElement.id === 'cr-bot-target-select', 'B-L01: 切到 Q 后仍保持 #cr-bot-target-select 焦点');
+
+        // 3. B-H03: Mismatched target workspaceKey in cr.getScopePreview response MUST be rejected by panel!
+        const scopeReqForQ = deferred.getScope.pop();
+        check(Boolean(scopeReqForQ), '切到 Q 后存在待处理 cr.getScopePreview');
+        scopeReqForQ.ok({
+          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/p', baseline: 'main', commitCount: 9, uncommittedCount: 0,
+          summary: 'MISMATCHED-PROJ-P-PREVIEW', scopeToken: 'tok-wrong-p',
+          workspaceKey: '/work/proj-p', targetWorkspaceId: 'wt-p', botWorkspaceId: 'folder:bot-alpha', botTargetKey: '/work/proj-p',
+          fixPlanPreview: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false }
+        });
+        await tick();
+        check(!q('.scope-preview-text') || !q('.scope-preview-text').textContent.includes('MISMATCHED-PROJ-P-PREVIEW'), 'B-H03: 面板必须丢弃 workspaceKey/botTargetKey 不匹配的 scope 预览');
+
+        // 4. Rapid P -> Q -> P (currently at Q, rapid switch Q -> P -> Q) + mid-sequence failure recovery
+        const sel2 = q('#cr-bot-target-select');
+        sel2.focus();
+        sel2.value = '/work/proj-p';
+        sel2.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        check(deferred.setBotTarget.length === 1 && deferred.setBotTarget[0].input.targetKey === '/work/proj-p', '快速连切第一步发出 P');
+
+        // Before P resolves, rapidly switch back to Q!
+        sel2.value = '/work/proj-q';
+        sel2.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        check(deferred.setBotTarget.length === 1, '串行队列等待第一个写入完成');
+
+        // Resolve P (rev 104) -> queue must immediately send Q (rev 104)!
+        deferred.setBotTarget.shift().ok(makeBotSnap(104, '/work/proj-p', 'Draft F2 final'));
+        await tick();
+        await tick();
+        check(deferred.setBotTarget.length === 1 && deferred.setBotTarget[0].input.targetKey === '/work/proj-q' && deferred.setBotTarget[0].input.expectedRevision === 104, '快速连切第二步携带 rev 104 发回 Q');
+
+        // Mid-sequence failure: fail Q write -> changeConfig calls cr.getState, panel recovers cleanly to P!
+        deferred.setBotTarget.shift().fail(new Error('simulated transient write error'));
+        await tick();
+        check(deferred.getState.length === 1, '写入失败后应调用 cr.getState 同步真实状态');
+        deferred.getState.shift().ok(makeBotSnap(105, '/work/proj-p', 'Draft F2 final'));
+        await tick();
+        await tick();
+        check(q('#cr-bot-target-select').value === '/work/proj-p', '中间失败后状态干净恢复至服务端最新的 P');
+
+        // Refresh valid scope for P and click Start Review -> verify expectedTargetWorkspaceKey & expectedBotWorkspaceId are sent!
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick();
+        const validScopeP = deferred.getScope.pop();
+        check(Boolean(validScopeP), 'P 应有可解析的 scope preview');
+        validScopeP.ok({
+          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/p', baseline: 'main', commitCount: 2, uncommittedCount: 0,
+          summary: 'main..feat/p (2 commits)', scopeToken: 'tok-p-valid',
+          workspaceKey: '/work/proj-p', targetWorkspaceId: 'wt-p', botWorkspaceId: 'folder:bot-alpha', botTargetKey: '/work/proj-p',
+          fixPlanPreview: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false }
+        });
+        while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(null);
+        await tick();
+        await tick();
+
+        const runBtn = q('[data-action="run-review"]');
+        check(!runBtn.disabled, '有效预览到达后 Start Review 可点击');
+        runBtn.click();
+        await tick();
+        await tick();
+        check(deferred.runReview.length === 1, '点击 Start Review 触发 cr.runReview');
+        check(deferred.runReview[0].input.expectedTargetWorkspaceKey === '/work/proj-p', 'B-H03: cr.runReview 必须携带 expectedTargetWorkspaceKey');
+        check(deferred.runReview[0].input.expectedBotWorkspaceId === 'folder:bot-alpha', 'B-H03: cr.runReview 必须携带 expectedBotWorkspaceId');
+        check(deferred.runReview[0].input.expectedScopeToken === 'tok-p-valid', 'cr.runReview 必须携带最新 scopeToken');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));

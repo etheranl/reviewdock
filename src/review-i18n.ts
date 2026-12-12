@@ -56,6 +56,7 @@ export type ReviewDocStrings = {
   archDivergentFallback: string
   archSingleDivergentFallback: string
   archOpenDecisionsClean: string
+  archOpenDecisionsUnparsedBlocking: (count: number) => string
   historyHeader: (project: string) => string
   historyArchitectureTag: string
   historyRoundLabel: (round: number, maxRounds: number) => string
@@ -143,6 +144,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- Compare individual reviewer reports for alternative architectural trade-offs and route comparisons.',
     archSingleDivergentFallback: '- Single-reviewer perspective only; inspect the full report’s Trade-offs & Alternative Approaches section.',
     archOpenDecisionsClean: '- No blocking High/Medium architectural risks; review any advisory notes and Open Questions before implementation.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- ${n} blocking High/Medium architectural risk(s) reported by the summary gate could not be extracted into structured findings; inspect the individual reviewer reports above before proceeding.`
+        : '- Blocking architectural risk(s) were reported by the summary gate without structured findings; inspect the individual reviewer reports above before proceeding.',
     historyHeader: (p) => `# ReviewDock History · ${p}\n\n> Concise rolling ledger of review rounds, key findings, self-fix outcomes, and report links so closing review tabs never loses context.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Round ${r}/${m}`,
@@ -250,6 +255,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- 请结合各评审完整报告中的「权衡与替代方案」章节比较不同路线取舍。',
     archSingleDivergentFallback: '- 本轮为单评审视角；请查阅完整报告中的「权衡与替代方案」章节。',
     archOpenDecisionsClean: '- 未检出阻断级高/中危架构风险；编码实施前请确认其余建议项与开放问题。',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- 摘要门禁共报告 ${n} 项阻断级高/中危架构风险，但未能解析为结构化缺陷条目；请在实施前逐一核查上方各评审完整报告。`
+        : '- 摘要门禁已报告阻断级架构风险，但未能解析为结构化缺陷条目；请在实施前逐一核查上方各评审完整报告。',
     historyHeader: (p) => `# ReviewDock 评审记录 · ${p}\n\n> 审阅完成后自动汇总各轮关键发现、修复结果与报告索引；审阅对话关闭后仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架构方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 轮`,
@@ -357,6 +366,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- 請對照各評審完整報告中的權衡與替代方案章節比較路線取捨。',
     archSingleDivergentFallback: '- 本輪為單評審視角；請檢視完整報告中的權衡與替代方案章節。',
     archOpenDecisionsClean: '- 未檢出阻斷級高/中危架構風險；實作前請確認其餘建議與開放問題。',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- 摘要門禁共回報 ${n} 項阻斷級高/中危架構風險，但未能解析為結構化缺陷條目；請於實作前檢視上方各評審完整報告。`
+        : '- 摘要門禁已回報阻斷級架構風險，但未能解析為結構化缺陷條目；請於實作前檢視上方各評審完整報告。',
     historyHeader: (p) => `# ReviewDock 評審紀錄 · ${p}\n\n> 審閱完成後自動彙整各輪關鍵發現、修復結果與報告索引；評審對話關閉後仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架構方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 輪`,
@@ -464,6 +477,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- 各レビュアーの詳細レポートで代替案やトレードオフを比較してください。',
     archSingleDivergentFallback: '- 単一レビュアー視点のみです。詳細レポートのトレードオフ・代替案セクションを参照してください。',
     archOpenDecisionsClean: '- ブロッキングの High/Medium 設計リスクはありません。実装前に参考項目と未決事項を確認してください。',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- サマリーゲートで ${n} 件のブロッキング High/Medium 設計リスクが報告されましたが、構造化指摘として抽出できませんでした。実装前に上記の各レビュアー詳細レポートを確認してください。`
+        : '- サマリーゲートでブロッキング設計リスクが報告されましたが、構造化指摘として抽出できませんでした。実装前に上記の各レビュアー詳細レポートを確認してください。',
     historyHeader: (p) => `# ReviewDock 履歴 · ${p}\n\n> 各ラウンドの主要指摘・修正結果・レポート索引を自動記録します。レビュータブを閉じても文脈を保持します。\n\n`,
     historyArchitectureTag: '設計・構成',
     historyRoundLabel: (r, m) => `ラウンド ${r}/${m}`,
@@ -571,6 +588,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- 개별 리뷰어 리포트에서 대안 설계와 트레이드오프를 비교하세요.',
     archSingleDivergentFallback: '- 단일 리뷰어 관점입니다. 전체 리포트의 트레이드오프 및 대안 섹션을 확인하세요.',
     archOpenDecisionsClean: '- 차단 수준의 High/Medium 아키텍처 리스크가 없습니다. 구현 전 참고 항목과 미결 질문을 확인하세요.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- 요약 게이트에서 차단 수준의 High/Medium 아키텍처 리스크 ${n}건이 보고되었으나 구조화된 결함 항목으로 추출되지 않았습니다. 진행 전에 위 개별 리뷰어 리포트를 확인하세요.`
+        : '- 요약 게이트에서 차단 수준의 아키텍처 리스크가 보고되었으나 구조화된 결함 항목으로 추출되지 않았습니다. 진행 전에 위 개별 리뷰어 리포트를 확인하세요.',
     historyHeader: (p) => `# ReviewDock 이력 · ${p}\n\n> 각 라운드의 핵심 발견, 수정 결과, 리포트 링크를 자동 기록합니다.\n\n`,
     historyArchitectureTag: '아키텍처',
     historyRoundLabel: (r, m) => `라운드 ${r}/${m}`,
@@ -678,6 +699,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- Compara los informes individuales para evaluar compromisos y alternativas arquitectónicas.',
     archSingleDivergentFallback: '- Perspectiva de un solo revisor; consulta la sección de compromisos y alternativas del informe.',
     archOpenDecisionsClean: '- Sin riesgos bloqueantes High/Medium; revisa las notas y preguntas abiertas antes de implementar.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- La puerta de resumen reportó ${n} riesgo(s) arquitectónico(s) bloqueante(s) High/Medium sin hallazgos estructurados extraíbles; inspecciona los informes individuales de los revisores antes de continuar.`
+        : '- La puerta de resumen reportó riesgo(s) arquitectónico(s) bloqueante(s) sin hallazgos estructurados; inspecciona los informes individuales de los revisores antes de continuar.',
     historyHeader: (p) => `# Historial de ReviewDock · ${p}\n\n> Registro conciso de rondas, hallazgos clave, correcciones y enlaces a informes.\n\n`,
     historyArchitectureTag: 'Arquitectura',
     historyRoundLabel: (r, m) => `Ronda ${r}/${m}`,
@@ -785,6 +810,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- Comparez les rapports individuels pour examiner les compromis et approches alternatives.',
     archSingleDivergentFallback: '- Perspective mono-relecteur ; consultez la section compromis et alternatives du rapport complet.',
     archOpenDecisionsClean: '- Aucun risque bloquant High/Medium ; vérifiez les notes et questions ouvertes avant l’implémentation.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- La porte de synthèse signale ${n} risque(s) architectural(aux) bloquant(s) High/Medium sans constat structuré exploitable ; consultez les rapports individuels des relecteurs ci-dessus avant de poursuivre.`
+        : '- La porte de synthèse signale un ou plusieurs risques architecturaux bloquants sans constat structuré ; consultez les rapports individuels des relecteurs ci-dessus avant de poursuivre.',
     historyHeader: (p) => `# Historique ReviewDock · ${p}\n\n> Journal concis des tours de revue, constats clés, correctifs et liens vers les rapports.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Tour ${r}/${m}`,
@@ -892,6 +921,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- Compare os relatórios individuais para avaliar trade-offs e alternativas arquiteturais.',
     archSingleDivergentFallback: '- Perspectiva de revisor único; consulte a seção de trade-offs e alternativas do relatório.',
     archOpenDecisionsClean: '- Sem riscos bloqueantes High/Medium; revise notas consultivas e perguntas abertas antes da implementação.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- O gate de resumo reportou ${n} risco(s) arquitetural(is) bloqueante(s) High/Medium que não puderam ser extraídos em achados estruturados; inspecione os relatórios individuais acima antes de prosseguir.`
+        : '- O gate de resumo reportou risco(s) arquitetural(is) bloqueante(s) sem achados estruturados; inspecione os relatórios individuais acima antes de prosseguir.',
     historyHeader: (p) => `# Histórico ReviewDock · ${p}\n\n> Registro contínuo das rodadas de revisão, achados principais, correções e links de relatórios.\n\n`,
     historyArchitectureTag: 'Arquitetura',
     historyRoundLabel: (r, m) => `Rodada ${r}/${m}`,
@@ -999,6 +1032,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- Сравните индивидуальные отчёты ревьюеров для оценки компромиссов и альтернативных подходов.',
     archSingleDivergentFallback: '- Оценка одного ревьюера; см. раздел компромиссов и альтернатив в полном отчёте.',
     archOpenDecisionsClean: '- Блокирующих рисков High/Medium не выявлено; проверьте рекомендации и открытые вопросы перед реализацией.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- Сводный гейт сообщил о ${n} блокирующем(их) архитектурном(ых) риске(ах) High/Medium, которые не удалось извлечь в структурированный список; изучите отдельные отчёты ревьюеров выше перед продолжением.`
+        : '- Сводный гейт сообщил о блокирующих архитектурных рисках без структурированных записей; изучите отдельные отчёты ревьюеров выше перед продолжением.',
     historyHeader: (p) => `# История ReviewDock · ${p}\n\n> Краткий журнал раундов ревью, ключевых замечаний, исправлений и ссылок на отчёты.\n\n`,
     historyArchitectureTag: 'Архитектура',
     historyRoundLabel: (r, m) => `Раунд ${r}/${m}`,
@@ -1106,6 +1143,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- Alternatif mimari yaklaşımlar ve ödünleşimler için bireysel raporları karşılaştırın.',
     archSingleDivergentFallback: '- Tek inceleyici bakış açısı; tam rapordaki ödünleşimler ve alternatifler bölümüne bakın.',
     archOpenDecisionsClean: '- Engelleyici High/Medium mimari risk yok; uygulama öncesi önerileri ve açık soruları gözden geçirin.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- Özet kapısı yapısal bulgu olarak çıkarılamayan ${n} engelleyici High/Medium mimari risk bildirdi; devam etmeden önce yukarıdaki bireysel inceleyici raporlarını inceleyin.`
+        : '- Özet kapısı yapısal bulgu olmadan engelleyici mimari risk(ler) bildirdi; devam etmeden önce yukarıdaki bireysel inceleyici raporlarını inceleyin.',
     historyHeader: (p) => `# ReviewDock Geçmişi · ${p}\n\n> İnceleme turları, temel bulgular, düzeltmeler ve rapor bağlantılarının özlü kaydı.\n\n`,
     historyArchitectureTag: 'Mimari',
     historyRoundLabel: (r, m) => `Tur ${r}/${m}`,
@@ -1213,6 +1254,10 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archDivergentFallback: '- Vergleiche die Einzelberichte für alternative Architektur-Trade-offs und Lösungswege.',
     archSingleDivergentFallback: '- Einzelprüfer-Perspektive; siehe Abschnitt zu Trade-offs & Alternativen im vollständigen Bericht.',
     archOpenDecisionsClean: '- Keine blockierenden High/Medium-Architekturrisiken; prüfe verbleibende Hinweise und offene Fragen vor der Umsetzung.',
+    archOpenDecisionsUnparsedBlocking: (n) =>
+      n > 0
+        ? `- Das Zusammenfassungs-Gate meldete ${n} blockierende High/Medium-Architekturrisiken, die nicht als strukturierte Befunde extrahiert werden konnten; prüfe vor der Umsetzung die einzelnen Prüferberichte oben.`
+        : '- Das Zusammenfassungs-Gate meldete blockierende Architekturrisiken ohne strukturierte Befunde; prüfe vor der Umsetzung die einzelnen Prüferberichte oben.',
     historyHeader: (p) => `# ReviewDock-Verlauf · ${p}\n\n> Kompaktes Protokoll aller Review-Runden, Kernbefunde, Fixes und Berichtslinks.\n\n`,
     historyArchitectureTag: 'Architektur',
     historyRoundLabel: (r, m) => `Runde ${r}/${m}`,

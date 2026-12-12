@@ -502,6 +502,15 @@ function persistPatchRevertedTimestamp(
   return getRunStatus(activeRun.clientRequestId) ?? activeRun
 }
 
+function readOnlyPatchRejectionReason(run: Run, action: 'revert' | 'reapply'): string | null {
+  const isArch = run.reviewMode === 'architecture' || run.fixPlan?.reason === 'architecture-mode'
+  const isBotReadOnly = Boolean(run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly')
+  if (isArch || isBotReadOnly) {
+    return `Patch ${action} is rejected for strictly read-only ${isArch ? 'architecture' : 'Bot chat'} reviews`
+  }
+  return null
+}
+
 export function revertFixerPatch(options: {
   clientRequestId: string
   agent: ReviewerSlotId
@@ -513,6 +522,10 @@ export function revertFixerPatch(options: {
 }): { reverted: boolean; run: Run; error?: string } {
   const resolved = resolvePatchTarget(options)
   const { activeRun, targetDir, step } = resolved
+  const readOnlyErr = readOnlyPatchRejectionReason(activeRun, 'revert')
+  if (readOnlyErr) {
+    return { reverted: false, run: activeRun, error: readOnlyErr }
+  }
   if (!step || !step.patchPath) {
     return { reverted: false, run: activeRun, error: 'No saved patch snapshot found for this fixer' }
   }
@@ -591,6 +604,10 @@ export function reapplyFixerPatch(options: {
 }): { reapplied: boolean; run: Run; error?: string } {
   const resolved = resolvePatchTarget(options)
   const { activeRun, targetDir, step } = resolved
+  const readOnlyErr = readOnlyPatchRejectionReason(activeRun, 'reapply')
+  if (readOnlyErr) {
+    return { reapplied: false, run: activeRun, error: readOnlyErr }
+  }
   if (!step || !step.patchPath) {
     return { reapplied: false, run: activeRun, error: 'No saved patch snapshot found for this fixer' }
   }
