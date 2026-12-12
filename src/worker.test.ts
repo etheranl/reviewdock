@@ -8,7 +8,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { discoverCatalog, parseDevinCliModelsList, parseDevinConfigOptions } from './catalog'
 import { BOT_CHAT_TARGET_KEY, createDefaultConfig, formatStatusSummary, MAX_BOT_TARGETS, normalizeConfig, readConfigFile, writeConfig } from './config'
 import type { CrCatalog, CrReviewLaunchResult, StandardAgentId } from './protocol'
-import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut, reconcileRunStatus } from './review-runner'
+import { finalizeRunLifecycle, getRunStatus, latestWorkspaceRun, mutateRunMeta, needsPostReviewFinalization, parseOrchestrationDispatchOut, reconcileRunStatus, workspacePointerRun, writeCoordinatorState } from './review-runner'
 import * as main from './worker'
 import { isCatalogDegraded, mergeHigherQualityCatalog } from './worker'
 
@@ -2539,9 +2539,11 @@ test('R2 security & concurrency guards: B-H01 Bot switch rejection, B-H02 atomic
 
   // Fake Orca CLI that simulates Strategy 2 (no focused chat in Bot workspace -> launched-session in target project!)
   const fakeCli = path.join(dir, 'fake-orca-r2.js')
+  const probeLog = path.join(dir, 'conversation-probes')
   const cliScript = `#!/usr/bin/env node
 const args = process.argv.slice(2);
 const cmd = args.slice(0, 2).join(' ');
+if (cmd === 'terminal list' || cmd === 'agent list') require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, cmd + '\\n');
 if (cmd === 'worktree show') {
   const wtIdx = args.indexOf('--worktree');
   const wt = wtIdx >= 0 ? args[wtIdx + 1] : (args[2] || '');
@@ -2624,7 +2626,7 @@ if (cmd === 'worktree show') {
       activePreset: 'deep',
       agents: structuredClone(seedCfg.agents),
       reviewMode: 'architecture',
-      reviewPolicy: { ...seedCfg.reviewPolicy, maxRounds: 9 },
+      reviewPolicy: { ...seedCfg.reviewPolicy, maxRounds: 9, autoCloseCompletedSessions: false, allowPassAtMaxRoundsWithoutMediumOrHigh: false },
       focus: 'PARENT-GIT-SECRET-FOCUS'
     }
   }
@@ -2641,11 +2643,13 @@ if (cmd === 'worktree show') {
 
   let pauseNextReadContext: (() => void) | null = null
   let holdReadContext = false
+  let duringLookup: ((method: string) => void) | undefined
   const openedWorkspaces: string[] = []
   const statusUpdates: Array<{ text?: string; tooltip?: string }> = []
 
   const host = mockHost()
   host.respond('workspace.readContext', async () => {
+    duringLookup?.('workspace.readContext')
     if (holdReadContext) {
       holdReadContext = false
       await new Promise<void>(resolve => { pauseNextReadContext = resolve })
@@ -2653,7 +2657,10 @@ if (cmd === 'worktree show') {
     const cur = rows.find(r => r.id === activeId)!
     return { workspaceId: cur.id, displayName: cur.name, branch: cur.branch || '', terminals: [] }
   })
-  host.respond('workspace.list', () => ({ workspaces: rows, truncated: false }))
+  host.respond('workspace.list', () => {
+    duringLookup?.('workspace.list')
+    return { workspaces: rows, truncated: false }
+  })
   host.respond('workspace.open', (arg: { workspaceId: string }) => {
     openedWorkspaces.push(arg.workspaceId)
     activeId = arg.workspaceId
@@ -2664,7 +2671,7 @@ if (cmd === 'worktree show') {
     return { ok: true }
   })
 
-  const worker = await mountWorker(main, { host })
+  const worker = await mountWorker(main, { host, events: ['workspace.changed'] })
   try {
     // 1. B-M05: Bot Home inside a parent Git repo must NEVER inherit parent repo's workspaceProfiles!
     const botAInit = await worker.request('cr.getState')
@@ -2674,6 +2681,15 @@ if (cmd === 'worktree show') {
     assert.equal(botAInit.workspaceProfile?.focus, '', 'B-M05: parent Git repo focus must not leak into Bot Home')
     assert.deepEqual(botAInit.config.reviewers, ['codex'], 'B-M05: parent Git repo reviewers must not leak into Bot Home')
 
+    const botExternal = path.join(reportsDir, 'bot-a', 'external-bot-run')
+    fs.mkdirSync(botExternal, { recursive: true })
+    fs.writeFileSync(path.join(botExternal, 'spec-codex.md'), `# Review\nProject directory: ${realBotADir}\n`)
+    const botDefaults = latestWorkspaceRun({
+      workspaceId: activeId, path: realBotADir, kind: 'folder', hostId: 'local', project: 'bot-a', displayName: 'Bot A', branch: ''
+    }, 1)
+    assert.equal(botDefaults?.autoCloseCompletedSessions, true, 'L01: external Bot Home defaults skip the parent Git profile')
+    assert.equal(botDefaults?.allowPassAtMaxRoundsWithoutMediumOrHigh, true)
+
     // B-L02: Status bar tooltip in Bot-chat-only Code mode shows read-only 1-round instead of saved maxRounds=5!
     const lastStatus = statusUpdates[statusUpdates.length - 1]
     assert.ok(lastStatus?.tooltip?.includes('Bot Chat (read-only · 1 round'), 'B-L02: Bot-chat-only tooltip must report read-only 1 round, got: ' + lastStatus?.tooltip)
@@ -2681,11 +2697,24 @@ if (cmd === 'worktree show') {
     const directBotTip = formatStatusSummary(botAInit.config, 'zh', { isBotHomeOnly: true }).tooltip
     assert.ok(directBotTip.includes('Bot 对话（严格只读 · 1 轮'), 'B-L02: zh tooltip reports Bot read-only 1 round')
 
-    // B-M02: Scope preview for __bot_chat__ without focus & without reusable chat surfaces contextHint!
+    // N-L1: A read-only Bot preview does not need a live conversation probe.
     const botChatPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
     assert.equal(botChatPreview.botWorkspaceId, 'folder:bot-a')
     assert.equal(botChatPreview.botTargetKey, BOT_CHAT_TARGET_KEY)
-    assert.ok(typeof botChatPreview.contextHint === 'string' && botChatPreview.contextHint.length > 0, 'B-M02: scope preview surfaces contextHint when no focus and no reusable chat')
+    assert.equal(botChatPreview.fixPlanPreview?.reason, 'bot-home-readonly')
+    assert.equal((await worker.request('cr.getFixPlanPreview')).reason, 'bot-home-readonly')
+    assert.equal(fs.existsSync(probeLog), false, 'Bot previews must not list terminals or agents')
+
+    const readsBefore = host.callsOf('workspace.readContext').length
+    for (const invalid of [{}, { expectedRevision: '1' }, { expectedRevision: 1.5 }, { expectedRevision: Number.MAX_SAFE_INTEGER + 1 }]) {
+      await assert.rejects(worker.request('cr.setAgentLayout', {
+        agent: 'claude', group: 'primary', before: 'codex', ...invalid
+      } as never), /Invalid expectedRevision/)
+      await assert.rejects(worker.request('cr.runReview', {
+        clientRequestId: 'req-missing-revision', ...invalid
+      } as never), /Invalid expectedRevision/)
+    }
+    assert.equal(host.callsOf('workspace.readContext').length, readsBefore, 'R3-M05: reject before workspace lookup')
 
     // 2. B-H01: cr.setBotTarget initiated for Bot A while user switches to Bot B mid-await MUST reject with WORKSPACE_CHANGED and leave botTargets[B] untouched!
     holdReadContext = true
@@ -2774,6 +2803,36 @@ if (cmd === 'worktree show') {
     assert.equal(qPreview.targetWorkspaceId, 'wt-proj-q')
     assert.equal(qPreview.botWorkspaceId, 'folder:bot-a')
     assert.equal(qPreview.botTargetKey, realProjQ)
+    const launchQ = {
+      clientRequestId: 'req-stale-generation',
+      expectedRevision: slowSnap.revision,
+      expectedTargetWorkspaceKey: realProjQ,
+      expectedScopeToken: qPreview.scopeToken,
+      expectedBotWorkspaceId: 'folder:bot-a'
+    }
+    // R3-M01: A generation change alone invalidates pinned reads even if the same workspace is visible again.
+    const assertGenerationGuard = async (method: string, request: () => Promise<unknown>) => {
+      let notification: Promise<void> | undefined
+      duringLookup = current => {
+        if (current !== method) return
+        duringLookup = undefined
+        notification = worker.emit('workspace.changed', { context: null })
+      }
+      await assert.rejects(request(), /WORKSPACE_CHANGED/)
+      assert.ok(notification)
+      await notification
+      assert.equal((await worker.request('cr.getState')).revision, slowSnap.revision)
+    }
+    await assertGenerationGuard('workspace.readContext', () => worker.request('cr.runReview', launchQ))
+    await assertGenerationGuard('workspace.list', () => worker.request('cr.runReview', launchQ))
+    assert.equal(getRunStatus(launchQ.clientRequestId), null)
+    await assertGenerationGuard('workspace.list', () => worker.request('cr.setAgentLayout', {
+      agent: 'claude', group: 'primary', before: 'codex', expectedRevision: slowSnap.revision
+    }))
+    await assert.rejects(worker.request('cr.runReview', {
+      ...launchQ, clientRequestId: 'req-direct-project-q', expectedBotWorkspaceId: null
+    }), /WORKSPACE_CHANGED/)
+    assert.equal(getRunStatus('req-direct-project-q'), null)
     await assert.rejects(
       worker.request('cr.runReview', {
         clientRequestId: 'req-mismatch-target-1',
@@ -2857,6 +2916,66 @@ if (cmd === 'worktree show') {
     })
     assert.notEqual(runBotB.runId, settledA.runId, 'B-M01: Bot B targeting project P must NOT reuse Bot A active run')
     assert.equal(runBotB.coordinatorWorkspaceId, 'folder:bot-b')
+
+    // R3-M04: Both R1s qualify for the time/round heuristic, but B1 now owns P's shared pointer.
+    for (let i = 0; i < 60 && !getRunStatus(runBotB.clientRequestId)?.dispatchSettled; i++) {
+      await new Promise(r => setTimeout(r, 15))
+    }
+    for (const [run, handle] of [[settledA, 'term_a1'], [runBotB, 'term_b1']] as const) {
+      mutateRunMeta(run.reportDir, disk => {
+        assert.ok(disk.dispatchSettled && disk.round === 1 && disk.dispatchMode === 'orchestrated')
+        disk.coordinator = { strategy: 'focused-terminal', reusedExisting: true, handle, agent: 'codex', specPath: path.join(disk.reportDir, 'coordinator-spec.md') }
+        disk.allowDirectFixAndReReview = true
+        disk.fixPlan = { executor: 'origin', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true }
+        disk.fixHandoff = {
+          mode: 'multiAgentCrossReview', owner: 'originalSession', fixer: 'codex', phase: 'fixApplied',
+          startedAt: Date.now(), reReviewers: ['codex', 'claude'], reportPath: path.join(disk.reportDir, 'fix-summary-codex.md')
+        }
+      })
+    }
+    const viewerB = {
+      workspaceId: runBotB.workspaceId, path: realProjP, hostId: runBotB.hostId, kind: runBotB.kind,
+      project: runBotB.project, displayName: 'main', branch: 'main',
+      coordinatorWorkspaceId: 'folder:bot-b', coordinatorWorkspacePath: realBotBDir
+    }
+    assert.equal(workspacePointerRun(viewerB)?.runId, runBotB.runId)
+    const r2Dir = path.join(path.dirname(settledA.reportDir), '20990101T120000Z-r2')
+    fs.mkdirSync(r2Dir)
+    const declareParent = (previousRunId: string) => writeCoordinatorState(r2Dir, {
+      schemaVersion: 1, runId: path.basename(r2Dir), projectDir: realProjP, round: 2, maxRounds: 5,
+      previousRunId, phase: 'collecting', expectedReviewers: ['codex'], updatedAt: Date.now()
+    })
+    const assertFollowsA = () => {
+      const r2 = latestWorkspaceRun(viewerB)
+      assert.equal(r2?.previousRunId, settledA.runId)
+      assert.equal(r2?.coordinatorWorkspaceId, 'folder:bot-a')
+      assert.equal(r2?.coordinatorWorkspacePath, realBotADir)
+      assert.equal(r2?.coordinator?.handle, 'term_a1')
+      assert.equal(r2?.fixHistory?.some(h => h.runId === runBotB.runId), false)
+    }
+    const assertNoCoordinator = (parent?: string) => {
+      const r2 = latestWorkspaceRun(viewerB)
+      assert.equal(r2?.runId, path.basename(r2Dir))
+      assert.equal(r2?.previousRunId, parent)
+      assert.equal(r2?.coordinatorWorkspaceId, undefined)
+      assert.equal(r2?.coordinatorWorkspacePath, undefined)
+      assert.equal(r2?.coordinator, undefined)
+      assert.ok(!r2?.fixHistory?.some(h => h.runId === runBotB.runId))
+    }
+    const r2Spec = path.join(r2Dir, 'spec-codex.md')
+    fs.writeFileSync(r2Spec, '# Review (Round 2 / 5)\nPrevious run: ../invalid\n')
+    assertNoCoordinator()
+    fs.writeFileSync(r2Spec,
+      `# Review (Round 2 / 5)\nReview mode: code\nPrevious run: ${settledA.runId}\n## Additional Focus Notes\nPrevious run: ${runBotB.runId}\n`)
+    assertFollowsA()
+    declareParent(settledA.runId)
+    assertFollowsA()
+    declareParent('missing-r1')
+    assertNoCoordinator('missing-r1')
+    const wrongDir = path.join(path.dirname(r2Dir), 'missing-r1')
+    fs.mkdirSync(wrongDir)
+    fs.copyFileSync(path.join(runBotB.reportDir, 'run-meta.json'), path.join(wrongDir, 'run-meta.json'))
+    assertNoCoordinator('missing-r1')
 
     // 6. Fable L-5: Bot with displayName containing '/' and '\' falls back safely to folder basename without throwing Invalid path segment!
     activeId = 'folder:bot-slash'

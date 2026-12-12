@@ -651,6 +651,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   focus?: string
   reviewMode?: 'code' | 'architecture'
   allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+  declaredPreviousRunIds?: Array<string | null>
   previousRunIds?: string[]
 } {
   const out: {
@@ -661,6 +662,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     focus?: string
     reviewMode?: 'code' | 'architecture'
     allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
+    declaredPreviousRunIds?: Array<string | null>
     previousRunIds?: string[]
   } = {}
   // M-08: Parse `Review mode:` strictly from the top header metadata section (before the first `## ` heading),
@@ -670,9 +672,16 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     if (/^\s*#{2,6}\s+/.test(line)) break
     if (/^\s*>/.test(line)) continue
     const modeMatch = line.match(/^\s*(?:[-*]\s+)?(?:\*{0,2})Review mode(?:\*{0,2})\s*:\s*(?:\*{0,2})(architecture|code)\b/i)
-    if (modeMatch?.[1]) {
+    if (!out.reviewMode && modeMatch?.[1]) {
       out.reviewMode = modeMatch[1].toLowerCase() === 'architecture' ? 'architecture' : 'code'
-      break
+    }
+    // Artifact links are hints, not parents. Even an invalid header must preclude guessing a parent.
+    const parent = line.match(/^\s*(?:[-*]\s+)?\*{0,2}(?:Previous run(?: ID)?|previousRunId)\*{0,2}\s*:\s*(.*)$/i)
+    if (parent) {
+      const id = parent[1].trim().replace(/^`(.*)`$/, '$1')
+      const valid = /^[\w.-]+$/.test(id) && id !== '.' && id !== '..'
+      out.declaredPreviousRunIds ??= []
+      out.declaredPreviousRunIds.push(valid ? id : null)
     }
   }
   const dirMatch = markdown.match(/^(?:[-*]\s+)?(?:Project directory|Workspace path):\s*(.+)$/mi)

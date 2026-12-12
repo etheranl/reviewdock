@@ -1034,6 +1034,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         await tick(); await tick();
         check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeLaunch + 1, 'L4：在途 focus 保存完成后自动继续发起评审');
         check(latest('cr.runReview').input.expectedRevision === localeRevision && latest('cr.runReview').input.focus === 'Gamma launch focus', 'L4：发起评审携带保存后的最新 revision，避免首次点击报 revision 冲突');
+        check(latest('cr.runReview').input.expectedBotWorkspaceId === null, 'R3-M01: direct project launches explicitly exclude Bot coordinators');
         pending['cr.runReview'].ok({ ...run, clientRequestId: latest('cr.runReview').input.clientRequestId, runId: 'run-gamma-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady' }] });
         await tick();
         act('clear-run').click(); await tick();
@@ -1263,6 +1264,23 @@ function checkWorkspaceFocus(t: ChromiumTestContext | undefined, source: 'worksp
     scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
   </script>`)
 }
+
+test('R3-M03: continuous focus edits at the drain limit block a mode change', (t?: ChromiumTestContext) => {
+  checkWorkspaceFocus(t, 'workspace', `
+    editFocus('draft 1');
+    document.querySelector('[data-action="set-review-mode"][data-mode="architecture"]').click();
+    for (let n = 1; n <= 12; n++) {
+      check(requests('cr.setWorkspaceFocus').at(-1)?.focus === 'draft ' + n, 'Expected an in-flight save for draft ' + n);
+      editFocus('draft ' + (n + 1));
+      fixture.workspaceProfile.focus = 'draft ' + n;
+      fixture.revision++;
+      pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+      await wait(0);
+    }
+    check(!requests('cr.setReviewMode').length && focusInput().value === 'draft 13', 'Keep the unsaved draft and original mode');
+    check(document.querySelector('#toast.is-error.is-visible'), 'Report the unfinished save');
+  `)
+})
 
 test('启动被拒绝后保留同一工作区的显式重置', (t?: ChromiumTestContext) => {
   checkWorkspaceFocus(t, 'workspace', `
@@ -2504,6 +2522,18 @@ test('real Chromium hardens M-02/M-03/M-04 mode toggle races: focus blur CAS, ra
         await tick();
         await tick();
         check(!q('[data-action="run-review"]').disabled, 'M-02: Workspace B 范围预览完整生效且启动按钮保持可用');
+
+        // N-L2: A temporarily missing workspace key must not delay recovery until the idle poll.
+        const latestCount = () => reqLog.filter(c => c.method === 'cr.getLatestRun').length;
+        const beforeRecovery = latestCount();
+        const degraded = copy(wsBFixture);
+        degraded.revision = 21;
+        degraded.workspaceProfile.workspaceKey = null;
+        events['cr.stateChanged'](degraded);
+        check(latestCount() === beforeRecovery, 'No restore without a workspace');
+        events['cr.stateChanged']({ ...wsBFixture, revision: 22 });
+        await tick();
+        check(latestCount() === beforeRecovery + 1, 'Restore the recovered workspace exactly once');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
@@ -2758,7 +2788,7 @@ test('real Chromium guards Bot target rapid P->Q->P switching, F1+F2 focus drain
         };
 
         // Start in Bot Alpha targeting proj-p with an active running review for P
-        events['cr.stateChanged'](makeBotSnap(100, '/work/proj-p', 'initial'));
+        events['cr.stateChanged'](makeBotSnap(98, '/work/proj-p', 'initial'));
         await tick();
         while (deferred.getScope.length > 0) {
           deferred.getScope.shift().ok({
@@ -2805,6 +2835,51 @@ test('real Chromium guards Bot target rapid P->Q->P switching, F1+F2 focus drain
         await tick();
         await tick();
         check(Boolean(q('.run-progress')), '目标 P 活跃运行卡片应渲染');
+
+        // R3-M03: F1 succeeds, but F2 exhausts its retry. Neither a target nor a mode change may discard F2.
+        const draft = q('#cr-focus-input');
+        const edit = value => {
+          draft.focus();
+          draft.value = value;
+          draft.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        edit('Saved F1');
+        draft.blur();
+        edit('  Unsaved F2  ');
+        const target = q('#cr-bot-target-select');
+        target.focus();
+        target.value = '/work/proj-q';
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+        check(deferred.setFocus[0]?.input.focus === 'Saved F1', 'F1 must be in flight');
+        deferred.setFocus.shift().ok(makeBotSnap(99, '/work/proj-p', 'Saved F1'));
+        await tick();
+        for (let attempt = 0; attempt < 2; attempt++) {
+          check(deferred.setFocus[0]?.input.focus === '  Unsaved F2  ', 'Drain the exact F2 draft');
+          deferred.setFocus.shift().fail(new Error('Focus write lock busy'));
+          await tick();
+        }
+        check(!deferred.setFocus.length && !deferred.setBotTarget.length, 'Stop switching after the last retry');
+        check(q('#cr-bot-target-select').value === '/work/proj-p' && q('#cr-focus-input').value === '  Unsaved F2  ', 'Restore P and retain F2');
+        check(q('#toast.is-error.is-visible')?.textContent.includes('Focus write lock busy'), 'Show the save error');
+
+        const code = q('[data-action="set-review-mode"][data-mode="code"]');
+        code.focus();
+        code.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        await tick();
+        check(deferred.setFocus[0]?.input.focus === '  Unsaved F2  ', 'Mode change must also drain F2');
+        deferred.setFocus.shift().fail(new Error('Config revision changed'));
+        await tick();
+        deferred.getState.shift().ok(makeBotSnap(100, '/work/proj-p', 'Saved F1'));
+        await tick();
+        check(!calls.some(c => c.method === 'cr.setReviewMode'), 'A conflicting snapshot is not an F2 acknowledgement');
+        check(document.activeElement?.dataset.mode === 'code' && document.activeElement.getAttribute('aria-checked') === 'true', 'Restore the active mode');
+        check(q('#cr-focus-input').value === '  Unsaved F2  ' && q('#toast.is-error.is-visible')?.textContent.includes('revision'), 'Preserve F2 on conflict and report the error');
+
+        q('[data-action="poll-run"]').click();
+        deferred.getLatest.shift().ok(null);
+        await tick();
+        const lateStatusP = deferred.getRunStatus.shift();
+        check(lateStatusP?.input.clientRequestId === activeRunForP.clientRequestId, 'Capture an outstanding P status poll');
 
         // 1. B-M06: Focus F1 save in flight + type F2 + immediately switch Bot target P -> Q -> F2 MUST be saved before cr.setBotTarget!
         const focusEl = q('#cr-focus-input');
@@ -2853,6 +2928,7 @@ test('real Chromium guards Bot target rapid P->Q->P switching, F1+F2 focus drain
         await tick();
 
         check(!q('.run-progress'), 'B-M03: 切换到 Q 后必须立即清除 P 的旧运行卡片，不得等待 cr.getLatestRun');
+        lateStatusP.ok(copy(activeRunForP));
         check(deferred.getLatest.length >= 1, '切换到 Q 发起 cr.getLatestRun');
         while (deferred.getLatest.length > 0) deferred.getLatest.shift().fail(new Error('Q getLatestRun timeout'));
         await tick();
@@ -2866,13 +2942,21 @@ test('real Chromium guards Bot target rapid P->Q->P switching, F1+F2 focus drain
         const scopeReqForQ = deferred.getScope.pop();
         check(Boolean(scopeReqForQ), '切到 Q 后存在待处理 cr.getScopePreview');
         scopeReqForQ.ok({
-          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/p', baseline: 'main', commitCount: 9, uncommittedCount: 0,
+          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/rejected-p', baseline: 'main', commitCount: 9, uncommittedCount: 0,
           summary: 'MISMATCHED-PROJ-P-PREVIEW', scopeToken: 'tok-wrong-p',
           workspaceKey: '/work/proj-p', targetWorkspaceId: 'wt-p', botWorkspaceId: 'folder:bot-alpha', botTargetKey: '/work/proj-p',
           fixPlanPreview: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false }
         });
         await tick();
-        check(!q('.scope-preview-text') || !q('.scope-preview-text').textContent.includes('MISMATCHED-PROJ-P-PREVIEW'), 'B-H03: 面板必须丢弃 workspaceKey/botTargetKey 不匹配的 scope 预览');
+        check(!q('#app').textContent.includes('feat/rejected-p'), 'B-H03: the wrong branch must not render');
+        check(q('[data-action="run-review"]').disabled, 'L02: Start Review stays disabled without a matching preview');
+        q('[data-action="set-review-scope"][data-scope="auto"]').click();
+        deferred.getScope.pop().ok({
+          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/q', baseline: 'main', commitCount: 2, uncommittedCount: 0,
+          scopeToken: 'tok-q', workspaceKey: '/work/proj-q', botWorkspaceId: 'folder:bot-alpha', botTargetKey: '/work/proj-q'
+        });
+        await tick();
+        check(q('.scope-preview-text').textContent.includes('feat/q') && !q('[data-action="run-review"]').disabled, 'Enable Start Review only for the matching Q preview');
 
         // 4. Rapid P -> Q -> P (currently at Q, rapid switch Q -> P -> Q) + mid-sequence failure recovery
         const sel2 = q('#cr-bot-target-select');
@@ -2903,8 +2987,42 @@ test('real Chromium guards Bot target rapid P->Q->P switching, F1+F2 focus drain
         await tick();
         check(q('#cr-bot-target-select').value === '/work/proj-p', '中间失败后状态干净恢复至服务端最新的 P');
 
-        // Refresh valid scope for P and click Start Review -> verify expectedTargetWorkspaceKey & expectedBotWorkspaceId are sent!
+        // R3-M02: Keep a P poll outstanding across P -> Q -> P. The return to P fails.
+        check(deferred.getLatest.length === 1, 'Restore P once after the failed return to Q');
+        deferred.getLatest.shift().ok(copy(activeRunForP));
+        await tick();
+        q('[data-action="poll-run"]').click();
+        const lateLatestP = deferred.getLatest.shift();
+        check(Boolean(lateLatestP), 'Capture the in-flight P poll');
+        const rapid = q('#cr-bot-target-select');
+        for (const key of ['/work/proj-q', '/work/proj-p']) {
+          rapid.value = key;
+          rapid.dispatchEvent(new Event('change', { bubbles: true }));
+          await tick();
+        }
+        check(deferred.setBotTarget.length === 1 && deferred.setBotTarget[0].input.targetKey === '/work/proj-q', 'Serialize the Q write');
+        deferred.setBotTarget.shift().ok(makeBotSnap(106, '/work/proj-q', 'q focus'));
+        await tick();
+        check(!q('.run-progress') && deferred.setBotTarget[0]?.input.targetKey === '/work/proj-p', 'Drop P without cancelling the return intent');
+        deferred.setBotTarget.shift().fail(new Error('Return to P failed'));
+        await tick();
+        lateLatestP.ok(copy(activeRunForP));
+        await tick();
+        check(!q('.run-progress') && !deferred.getLatest.length, 'The stale poll cannot revive P before recovery');
+        deferred.getState.shift().ok(makeBotSnap(107, '/work/proj-q', 'q focus'));
+        await tick();
+        check(deferred.getLatest.length === 1, 'Only restore the final confirmed target Q');
+        deferred.getLatest.shift().ok(null);
+        await tick();
         document.dispatchEvent(new Event('visibilitychange'));
+        await tick();
+        check(deferred.getLatest.length === 1, 'Q can poll normally');
+        deferred.getLatest.shift().ok(null);
+        await tick();
+        check(!q('.run-progress') && !deferred.getRunStatus.length && q('#cr-bot-target-select').value === '/work/proj-q', 'Never resume polling the stale P request');
+
+        // Refresh valid scope for P and click Start Review -> verify expectedTargetWorkspaceKey & expectedBotWorkspaceId are sent!
+        events['cr.stateChanged'](makeBotSnap(108, '/work/proj-p', 'Draft F2 final'));
         await tick();
         const validScopeP = deferred.getScope.pop();
         check(Boolean(validScopeP), 'P 应有可解析的 scope preview');

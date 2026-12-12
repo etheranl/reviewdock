@@ -89,8 +89,6 @@ export type CrFixPlan = {
   autoFixRequested: boolean
   fixWithReviewerRequested: boolean
   hasIndependentReReview: boolean
-  /** Optional advisory hint (e.g. Bot-chat-only mode with neither reusable chat nor focus notes) */
-  contextHint?: string
 }
 
 export type CrScopePreview = {
@@ -114,8 +112,6 @@ export type CrScopePreview = {
   botWorkspaceId?: string
   /** When resolved from a Bot workspace, the selected target key ('__bot_chat__' or canonical target path) */
   botTargetKey?: string
-  /** Optional advisory hint (e.g. Bot-chat-only mode with neither reusable chat nor focus notes) */
-  contextHint?: string
   fixPlanPreview?: CrFixPlan
 }
 
@@ -689,7 +685,8 @@ declare module 'orca' {
         mode?: ReviewMode
         expectedScopeToken?: string
         expectedTargetWorkspaceKey?: string
-        expectedBotWorkspaceId?: string
+        /** null pins a direct project launch; omission leaves the origin unspecified. */
+        expectedBotWorkspaceId?: string | null
       }
       output: CrReviewLaunchResult
     }

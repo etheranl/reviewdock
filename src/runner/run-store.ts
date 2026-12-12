@@ -28,6 +28,7 @@ import {
   assertReportDirInsideRoot,
   digest,
   inspectRunDirSortTimestamp,
+  isConcreteBotWorkspacePath,
   listCandidateBucketDirs,
   MAX_REPORT_PARSE_BYTES,
   parseRunIdTimestamp,
@@ -307,8 +308,9 @@ export function collectCycleFixHistory(run: Run, extraAncestors: Array<Run | nul
     const safeName = path.basename(prevId)
     if (!safeName || safeName === '.' || safeName === '..' || safeName !== prevId) return
     visited.add(prevId)
-    const loaded = readHistoricalRunFixInfo(path.join(bucketDir, safeName))
-    if (loaded) queue.push(loaded)
+    const previousDir = path.join(bucketDir, safeName)
+    const loaded = readHistoricalRunFixInfo(previousDir)
+    if (loaded?.runId === prevId && loaded.reportDir === previousDir) queue.push(loaded)
   }
   enqueueRunId(run.previousRunId)
 
@@ -389,7 +391,8 @@ function resolveWorkspaceDefaultPolicy(
     base = resolveEffectiveConfigForWorkspace(config, {
       workspaceId: w.workspaceId,
       path: w.path,
-      displayName: w.displayName
+      displayName: w.displayName,
+      skipRepoInheritance: w.isBotHomeOnly || (w.kind === 'folder' && isConcreteBotWorkspacePath(w.path))
     }).config.reviewPolicy
   } catch {
     base = createDefaultConfig().reviewPolicy
@@ -401,6 +404,21 @@ function resolveWorkspaceDefaultPolicy(
     return { ...base, ...defaultPolicyOrMaxRounds }
   }
   return base
+}
+
+function readDeclaredPreviousRun(dir: string, id: string, w: FocusedWorkspaceInfo, realWorkspace: string): Run | null {
+  try {
+    const previousDir = safeDir(path.dirname(assertReportDirInsideRoot(dir)), id, false)
+    const previous = readJson(path.join(previousDir, 'run-meta.json')) as Run
+    if (
+      previous.runId !== id || previous.reportDir !== previousDir || previous.workspacePath !== realWorkspace ||
+      previous.workspaceId !== w.workspaceId || previous.kind !== w.kind || previous.hostId !== w.hostId ||
+      typeof previous.clientRequestId !== 'string' || !Array.isArray(previous.expected)
+    ) return null
+    return previous
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -416,7 +434,7 @@ export function synthesizeExternalRun(
   requireWorkspaceMatch: boolean,
   fallbackRound = 1,
   defaultPolicyOrMaxRounds?: number | Partial<CrReviewPolicy>,
-  pointerRun?: Run | null
+  workspacePointer?: Run | null
 ): Run | null {
   const effectivePolicy = resolveWorkspaceDefaultPolicy(w, defaultPolicyOrMaxRounds)
   const nowMs = Date.now()
@@ -450,10 +468,14 @@ export function synthesizeExternalRun(
   let focus = ''
   let parsedReviewMode: 'code' | 'architecture' | undefined
   let parsedAllowPass: boolean | undefined
-  const previousRunIdFromState = coordState?.previousRunId
+  const declaredParents = new Set<string | null>()
+  if (coordState?.previousRunId) declaredParents.add(coordState.previousRunId)
 
   for (const [, info] of specAgents) {
     const meta = parseSpecMetadata(readTextPrefix(info.file))
+    if (!coordState?.previousRunId) {
+      for (const id of meta.declaredPreviousRunIds ?? []) declaredParents.add(id)
+    }
     if (!parsedWorkspacePath && meta.workspacePath) parsedWorkspacePath = meta.workspacePath
     if (!parsedExpected && meta.expected) parsedExpected = meta.expected
     if (!round && meta.round) round = meta.round
@@ -640,6 +662,12 @@ export function synthesizeExternalRun(
     return item
   })
 
+  // A shared project pointer is only a fallback when no parent was declared.
+  const hasDeclaredParent = declaredParents.size > 0
+  const previousRunId = declaredParents.size === 1 ? [...declaredParents][0] ?? undefined : undefined
+  const pointerRun = previousRunId
+    ? readDeclaredPreviousRun(dir, previousRunId, w, realWorkspace)
+    : hasDeclaredParent ? null : workspacePointer
   const isBotReadOnlyExternal = Boolean(w.isBotHomeOnly || pointerRun?.isBotHomeOnly || pointerRun?.fixPlan?.reason === 'bot-home-readonly')
   const isArchExternal = parsedReviewMode === 'architecture'
   const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
@@ -663,8 +691,9 @@ export function synthesizeExternalRun(
     pointerRun.dispatchMode === 'orchestrated' &&
     pointerFixEnabled &&
     pointerRun.fixHandoff &&
-    (previousRunIdFromState === pointerRun.runId ||
-      (effectiveRound > pointerRun.round && startedAt >= (pointerRun.startedAt || 0)))
+    (previousRunId
+      ? previousRunId === pointerRun.runId
+      : effectiveRound > pointerRun.round && startedAt >= (pointerRun.startedAt || 0))
   )
 
   const stopInfo = readStopRequested(dir)
@@ -803,7 +832,7 @@ export function synthesizeExternalRun(
     }
   }
 
-  const effectivePreviousRunId = isReadOnlyLockedExternal ? undefined : (previousRunIdFromState ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined))
+  const effectivePreviousRunId = isReadOnlyLockedExternal ? undefined : (previousRunId ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined))
   const frozenLockedFixPlan = isReadOnlyLockedExternal
     ? {
         executor: 'none' as const,
@@ -814,19 +843,7 @@ export function synthesizeExternalRun(
       }
     : undefined
 
-  const hasConfirmedPrevRound = Boolean(
-    isOrchestratedFollowUp ||
-    (pointerRun &&
-      path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
-      previousRunIdFromState &&
-      previousRunIdFromState === pointerRun.runId)
-  )
-  const inheritedCoordinatorWorkspaceId = hasConfirmedPrevRound
-    ? pointerRun!.coordinatorWorkspaceId
-    : w.coordinatorWorkspaceId
-  const inheritedCoordinatorWorkspacePath = hasConfirmedPrevRound
-    ? pointerRun!.coordinatorWorkspacePath
-    : w.coordinatorWorkspacePath
+  const coordinatorOrigin = hasDeclaredParent || isOrchestratedFollowUp ? pointerRun : w
   const run: Run = {
     runId,
     revision,
@@ -848,8 +865,8 @@ export function synthesizeExternalRun(
     dispatchSettled: true,
     ownerPid: process.pid,
     workspaceId: w.workspaceId,
-    ...(inheritedCoordinatorWorkspaceId ? { coordinatorWorkspaceId: inheritedCoordinatorWorkspaceId } : {}),
-    ...(inheritedCoordinatorWorkspacePath ? { coordinatorWorkspacePath: inheritedCoordinatorWorkspacePath } : {}),
+    ...(coordinatorOrigin?.coordinatorWorkspaceId ? { coordinatorWorkspaceId: coordinatorOrigin.coordinatorWorkspaceId } : {}),
+    ...(coordinatorOrigin?.coordinatorWorkspacePath ? { coordinatorWorkspacePath: coordinatorOrigin.coordinatorWorkspacePath } : {}),
     ...(isBotReadOnlyExternal ? { isBotHomeOnly: true } : {}),
     hostId: w.hostId,
     kind: w.kind,

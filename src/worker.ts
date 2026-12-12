@@ -235,12 +235,24 @@ function assertOptionalWorkspaceKey(value: unknown): string | undefined {
   return value.trim()
 }
 
+function assertRequiredRevision(value: unknown): void {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw Error('Invalid expectedRevision: expected a safe integer')
+  }
+}
+
+class WorkspaceChangedError extends Error {
+  constructor() {
+    super('WORKSPACE_CHANGED: Active workspace changed. Refresh and retry.')
+  }
+}
+
 function assertExpectedWorkspaceMatch(
   expectedWorkspaceKey: string | undefined,
   resolvedWorkspaceKey: string | null
 ): void {
   if (expectedWorkspaceKey !== undefined && expectedWorkspaceKey !== resolvedWorkspaceKey) {
-    throw Error('WORKSPACE_CHANGED: Active workspace changed. Refresh and retry.')
+    throw new WorkspaceChangedError()
   }
 }
 
@@ -994,6 +1006,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { config: saved.config, etag: saved.etag, revision }
   }
 
+  const shouldRetryFocusedRead = (generation: number, snap: ConfigSnapshot | null, pinned?: ConfigSnapshot): boolean => {
+    if (generation !== workspaceGeneration) {
+      // Reads can follow the new workspace; an edit or launch cannot.
+      if (pinned) throw new WorkspaceChangedError()
+      return true
+    }
+    return !pinned && (saved?.etag !== snap?.etag || (snap !== null && revision !== snap.revision))
+  }
+
   const tryResolveFocusedState = async (
     pinnedConfigSnap?: ConfigSnapshot
   ): Promise<{
@@ -1004,21 +1025,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!orca.host.has('workspace.readContext') || !orca.host.has('workspace.list')) {
       return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
     }
+    const initialGeneration = workspaceGeneration
     try {
       // 切区通知或配置更新可在两次主机查询之间到达。
       // 只使用同一工作区代次与同一配置版本下读取的上下文和列表，重试时始终重新读取最新配置。
       for (let attempt = 0; attempt < 20; attempt++) {
         const generation = workspaceGeneration
         const snapBefore = pinnedConfigSnap ?? currentConfigSnapshot()
-        const etagBefore = snapBefore?.etag
-        const revBefore = snapBefore?.revision
         const ctx = await orca.host.call('workspace.readContext')
-        if (generation !== workspaceGeneration) continue
-        if (!pinnedConfigSnap && (saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) continue
+        if (shouldRetryFocusedRead(generation, snapBefore, pinnedConfigSnap)) continue
         if (!ctx) return { wsCtx: null, focusedCtx: null, configSnap: snapBefore }
         const list = await orca.host.call('workspace.list')
-        if (generation !== workspaceGeneration) continue
-        if (!pinnedConfigSnap && (saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) continue
+        if (shouldRetryFocusedRead(generation, snapBefore, pinnedConfigSnap)) continue
         if (!list || !Array.isArray(list.workspaces)) return { wsCtx: null, focusedCtx: null, configSnap: snapBefore }
         indexWorkspaceListRows(list.workspaces)
         const activeSnap = pinnedConfigSnap ?? currentConfigSnapshot()
@@ -1028,6 +1046,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
     } catch {
+      // A failed host call after a switch must not turn a pinned edit into a global edit.
+      if (pinnedConfigSnap && initialGeneration !== workspaceGeneration) throw new WorkspaceChangedError()
       return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
     }
   }
@@ -1627,6 +1647,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('cr.setAgentLayout', async (input) => {
+    assertRequiredRevision(input?.expectedRevision)
     const slotId = assertValidSlotId(input?.agent)
     const group = input?.group
     if (group !== 'primary' && group !== 'secondary') throw Error('Invalid agent move')
@@ -1906,9 +1927,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('cr.setBotTarget', async (input) => {
-    if (typeof input?.expectedRevision !== 'number' || !Number.isSafeInteger(input.expectedRevision)) {
-      throw Error('Invalid expectedRevision: expected a safe integer')
-    }
+    assertRequiredRevision(input?.expectedRevision)
     const expectedBotKey = normalizeBotWorkspaceKey(input?.expectedBotWorkspaceId)
     const expectedBotNorm = normalizeHostWorkspaceId(expectedBotKey)
     if (!expectedBotKey || !expectedBotNorm) {
@@ -1984,17 +2003,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (let attempt = 0; attempt < 20; attempt++) {
       const generation = workspaceGeneration
       const snapBefore = pinnedConfigSnap ?? currentConfigSnapshot()
-      const etagBefore = snapBefore?.etag
-      const revBefore = snapBefore?.revision
       const ctx = await orca.host.call('workspace.readContext')
-      if (!pinnedConfigSnap && (generation !== workspaceGeneration || saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) {
-        continue
-      }
+      if (shouldRetryFocusedRead(generation, snapBefore, pinnedConfigSnap)) continue
       if (!ctx) throw Error('Focus a target project workspace first')
       const list = await orca.host.call('workspace.list')
-      if (!pinnedConfigSnap && (generation !== workspaceGeneration || saved?.etag !== etagBefore || (revBefore !== undefined && revision !== revBefore))) {
-        continue
-      }
+      if (shouldRetryFocusedRead(generation, snapBefore, pinnedConfigSnap)) continue
       if (list && Array.isArray(list.workspaces)) {
         indexWorkspaceListRows(list.workspaces)
       }
@@ -2261,15 +2274,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     effective: CrConfig,
     isGitWorkspace: boolean,
     signal?: AbortSignal,
-    reviewMode?: ReviewMode,
-    focus?: string
+    reviewMode?: ReviewMode
   ): Promise<CrFixPlan> {
     const policy = effective.reviewPolicy
     const reviewers = effective.reviewers
     const activeMode: ReviewMode = reviewMode ?? normalizeReviewMode(effective.reviewMode)
     const isBotHomeOnly = Boolean(workspace.isBotHomeOnly)
     if (isBotHomeOnly) {
-      const plan = resolveFixPlan({
+      return resolveFixPlan({
         policy,
         isGitWorkspace: false,
         dispatchMode: 'orchestrated',
@@ -2277,23 +2289,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         reviewMode: activeMode,
         isBotHomeOnly: true
       })
-      if (!focus?.trim()) {
-        try {
-          const focused = await detectFocusedConversationForWorkspace(workspace, signal)
-          if (!focused.found) {
-            return {
-              ...plan,
-              contextHint: 'No reusable Bot conversation or Additional Focus Notes detected; add Focus Notes or keep the Bot chat active so reviewers receive review context.'
-            }
-          }
-        } catch {
-          return {
-            ...plan,
-            contextHint: 'No reusable Bot conversation or Additional Focus Notes detected; add Focus Notes or keep the Bot chat active so reviewers receive review context.'
-          }
-        }
-      }
-      return plan
     }
     if (activeMode === 'architecture') {
       return resolveFixPlan({
@@ -2386,8 +2381,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       effective,
       isBotHomeOnly ? false : preview.isGit,
       context?.signal,
-      requestedMode,
-      resolvedProfile.focus
+      requestedMode
     )
     return {
       ...preview,
@@ -2399,7 +2393,6 @@ export default function activate(orca: OrcaWorkerApi): void {
             botTargetKey: focusedCtx.botWorkspace.selectedTargetKey
           }
         : {}),
-      ...(fixPlanPreview.contextHint ? { contextHint: fixPlanPreview.contextHint } : {}),
       fixPlanPreview
     }
   })
@@ -2436,8 +2429,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       effective,
       isBotHomeOnly ? false : preview.isGit,
       context?.signal,
-      requestedMode,
-      resolvedProfile.focus
+      requestedMode
     )
   })
 
@@ -2451,17 +2443,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       mode?: ReviewMode
       expectedScopeToken?: string
       expectedTargetWorkspaceKey?: string
-      expectedBotWorkspaceId?: string
+      expectedBotWorkspaceId?: string | null
     },
     signal?: AbortSignal,
     commandSelection?: ReviewerSelection
   ): Promise<CrReviewLaunchResult> {
+    assertRequiredRevision(input?.expectedRevision)
     if (input.mode !== undefined && !isReviewMode(input.mode)) {
       throw Error('Invalid review mode')
     }
     const expectedTargetWorkspaceKey = assertOptionalWorkspaceKey(input.expectedTargetWorkspaceKey)
     let expectedBotNorm: string | undefined
-    if (input.expectedBotWorkspaceId !== undefined) {
+    if (input.expectedBotWorkspaceId != null) {
       const botKey = normalizeBotWorkspaceKey(input.expectedBotWorkspaceId)
       const norm = normalizeHostWorkspaceId(botKey)
       if (!botKey || !norm) {
@@ -2475,6 +2468,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const currentGlobal = base.config
     const { focusedCtx } = await resolveFocusedContextForAction(base)
     assertEditSnapshotStillCurrent(base, input.expectedRevision, 'Config revision changed. Refresh before starting.')
+    if (input.expectedBotWorkspaceId === null && focusedCtx.isBotWorkspace) throw new WorkspaceChangedError()
     if (expectedBotNorm !== undefined) {
       if (!focusedCtx.isBotWorkspace || !focusedCtx.botWorkspace) {
         throw Error('WORKSPACE_CHANGED: Active workspace is no longer a Bot workspace. Refresh before starting.')

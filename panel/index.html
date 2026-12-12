@@ -9946,6 +9946,8 @@
         var elapsedTimer = null
         var pollInFlight = false
         var runEpoch = 0
+        var runPollEpoch = 0
+        var runRestorePending = false
 
         function runLiveSignature(run) {
           if (!run || !Array.isArray(run.launched)) return ''
@@ -10046,14 +10048,15 @@
         }
 
         function pollLatestRun() {
-          if (pollInFlight || state.launching || state.stopping || restoringRun || drag || !window.orca || !window.orca.plugin) return
+          if (pollInFlight || state.launching || state.stopping || restoringRun || runRestorePending || drag || !window.orca || !window.orca.plugin) return
           if (document.visibilityState !== 'visible') return
           pollInFlight = true
           var epoch = runEpoch
+          var pollEpoch = runPollEpoch
           window.orca.plugin
             .request('cr.getLatestRun')
             .then(function (latest) {
-              if (epoch !== runEpoch) return
+              if (epoch !== runEpoch || pollEpoch !== runPollEpoch) return
               if (latest) {
                 receiveRun(latest, true)
                 return
@@ -10062,13 +10065,13 @@
                 return window.orca.plugin
                   .request('cr.getRunStatus', { clientRequestId: requestId })
                   .then(function (res) {
-                    if (epoch === runEpoch && res) receiveRun(res, false)
+                    if (epoch === runEpoch && pollEpoch === runPollEpoch && res) receiveRun(res, false)
                   })
               }
             })
             .catch(function () {})
             .finally(function () {
-              pollInFlight = false
+              if (pollEpoch === runPollEpoch) pollInFlight = false
             })
         }
 
@@ -10113,6 +10116,9 @@
         }
 
         function clearTransientRunUiState() {
+          // Invalidate outstanding queries without cancelling queued target selections.
+          runPollEpoch++
+          pollInFlight = false
           stopProgressTimers()
           state.lastLaunch = null
           state.findingsExpanded = false
@@ -10128,6 +10134,12 @@
           reuseRequestId = false
         }
 
+        function restorePendingRun() {
+          if (runRestorePending && !restoringRun && !botTargetWriteInFlight && restoreWorkspaceFn) {
+            restoreWorkspaceFn()
+          }
+        }
+
         function flushWorkspaceFocusSave() {
           clearFocusSaveTimer()
           if (focusComposing || savingWorkspaceFocus || pendingWrites > 0 || state.launching) return focusSavePromise
@@ -10138,6 +10150,7 @@
           var nextFocus = String(state.reviewFocus || '')
           if (nextFocus === lastSavedWorkspaceFocus) {
             focusSaveRetries = 0
+            focusSavedSeq = focusEditSeq
             return null
           }
           savingWorkspaceFocus = true
@@ -10156,38 +10169,31 @@
                   state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey === targetKey &&
                   next.revision >= state.snapshot.revision) {
                 lastSavedWorkspaceFocus = typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : nextFocus
-                if (focusEditSeq === saveStartEditSeq) {
+                if (focusEditSeq === saveStartEditSeq && lastSavedWorkspaceFocus === nextFocus) {
                   focusSavedSeq = Math.max(focusSavedSeq, saveStartEditSeq)
                 }
               }
               if (next) applySnapshot(next)
             })
-            .catch(function (err) {
+            .catch(async function (err) {
               var errText = String((err && err.message) || err || '')
               var isConflict = /revision|WORKSPACE_CHANGED|modified elsewhere|workspace changed/i.test(errText)
               if (isConflict) {
-                // L4: On revision/workspace conflict, refresh authoritative state once and stop retrying stale revisions.
+                // Only a matching snapshot can confirm the draft after a conflict.
                 focusSaveRetries = 0
-                return window.orca.plugin
-                  .request('cr.getState')
-                  .then(function (fresh) {
-                    if (focusEditSeq === saveStartEditSeq) {
-                      focusSavedSeq = Math.max(focusSavedSeq, saveStartEditSeq)
-                    }
-                    applySnapshot(fresh)
-                  })
-                  .catch(function () {})
-              }
-              if (focusSaveRetries < FOCUS_SAVE_MAX_RETRIES) {
+                try { applySnapshot(await window.orca.plugin.request('cr.getState')) } catch (_) {}
+              } else if (focusSaveRetries < FOCUS_SAVE_MAX_RETRIES) {
                 focusSaveRetries++
                 scheduleWorkspaceFocusSave()
               }
+              return { editSeq: saveStartEditSeq, error: errText }
             })
             .finally(function () {
               savingWorkspaceFocus = false
               if (focusSavePromise === p) focusSavePromise = null
               if (
                 savedOk &&
+                focusEditSeq !== saveStartEditSeq &&
                 !focusComposing &&
                 !state.launching &&
                 state.snapshot &&
@@ -10234,6 +10240,9 @@
             // cr.getLatestRun for the new target can never leave old target P's run or requestId visible/polling.
             closeReportViewer()
             clearTransientRunUiState()
+            state.scopePreview = null
+            state.scopeError = null
+            runRestorePending = Boolean(getSnapshotWorkspaceKey(next))
           }
           var prevProfile = hadPrev && state.snapshot.workspaceProfile
           var nextProfile = next.workspaceProfile
@@ -10281,6 +10290,7 @@
           }
           if (drag) finishDrag(true)
           state.snapshot = next
+          restorePendingRun()
           render()
           if (toastMsg) showToast(toastMsg, false)
           return true
@@ -10621,33 +10631,26 @@
           }
           return targetKey
         }
+        function workspaceFocusSaved() {
+          return focusEditSeq === focusSavedSeq && !focusComposing && !focusSaveTimer && !focusSavePromise && !savingWorkspaceFocus
+        }
         async function drainWorkspaceFocusSaves(expectedEpoch, expectedWsKey) {
-          // B-M06: Drain both in-flight saves and any newly typed F2 draft until focus state is settled.
-          var lastAttemptedSeq = -1
+          var failure
           for (var iter = 0; iter < 12; iter++) {
-            if (runEpoch !== expectedEpoch) return
-            if (expectedWsKey !== undefined && getSnapshotWorkspaceKey(state.snapshot) !== expectedWsKey) return
-            if (focusSavePromise) {
-              try { await focusSavePromise } catch (_) {}
-              continue
-            }
-            if (runEpoch !== expectedEpoch) return
-            if (expectedWsKey !== undefined && getSnapshotWorkspaceKey(state.snapshot) !== expectedWsKey) return
-            var hasDirtyDraft =
-              Boolean(state.snapshot && state.snapshot.workspaceProfile && state.snapshot.workspaceProfile.workspaceKey) &&
-              (Boolean(focusSaveTimer) || focusEditSeq > focusSavedSeq) &&
-              String(state.reviewFocus || '') !== lastSavedWorkspaceFocus
-            if (!hasDirtyDraft || focusComposing || pendingWrites > 0 || state.launching) {
-              return
-            }
-            if (focusEditSeq === lastAttemptedSeq && !focusSaveTimer && focusSaveRetries >= FOCUS_SAVE_MAX_RETRIES) {
-              return
-            }
-            lastAttemptedSeq = focusEditSeq
-            var p = flushWorkspaceFocusSave()
-            if (!p) return
-            try { await p } catch (_) {}
+            if (runEpoch !== expectedEpoch || getSnapshotWorkspaceKey(state.snapshot) !== expectedWsKey) return { ok: false }
+            if (workspaceFocusSaved()) return { ok: true }
+            if (!focusSavePromise && (focusComposing || pendingWrites > 0 || state.launching)) break
+            var p = focusSavePromise || flushWorkspaceFocusSave()
+            if (!p) break
+            failure = await p
+            // An older failed edit does not settle the newer draft. A scheduled retry still needs draining.
+            if (failure && failure.editSeq === focusEditSeq && !focusSaveTimer) break
           }
+          return workspaceFocusSaved() ? { ok: true } : { ok: false, error: failure && failure.error }
+        }
+        function showFocusSaveFailure(result) {
+          render()
+          showToast(T('toastSaveFailed', { err: result.error || T('focusAria') }), true)
         }
         function focusBotTargetSelect() {
           var sel = document.getElementById('cr-bot-target-select')
@@ -10660,7 +10663,7 @@
             while (pendingBotTarget) {
               var req = pendingBotTarget
               pendingBotTarget = null
-              await drainWorkspaceFocusSaves(req.epoch, req.outgoingWorkspaceKey)
+              var focusResult = await drainWorkspaceFocusSaves(req.epoch, req.outgoingWorkspaceKey)
               var curSnap = state.snapshot
               if (
                 !curSnap ||
@@ -10669,6 +10672,12 @@
                 curSnap.botWorkspace.workspaceId !== req.botWorkspaceId
               ) {
                 continue
+              }
+              if (!focusResult.ok || !workspaceFocusSaved()) {
+                pendingBotTarget = null
+                showFocusSaveFailure(focusResult)
+                if (req.focusSelect) focusBotTargetSelect()
+                break
               }
               if (pendingBotTarget) {
                 continue
@@ -10699,17 +10708,11 @@
                   continue
                 }
                 if (pendingBotTarget) {
+                  pendingBotTarget.outgoingWorkspaceKey = getSnapshotWorkspaceKey(state.snapshot)
                   continue
                 }
-                closeReportViewer()
-                clearTransientRunUiState()
                 if (req.focusSelect) focusBotTargetSelect()
                 showToast(T('toastBotTarget', { label: resolveBotTargetDisplayLabel(state.snapshot, req.targetKey) }), false)
-                if (restoreWorkspaceFn) {
-                  restoreWorkspaceFn()
-                } else {
-                  refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
-                }
               } catch (err) {
                 var stillSameBotOnErr =
                   Boolean(state.snapshot) &&
@@ -10725,13 +10728,14 @@
             }
           } finally {
             botTargetWriteInFlight = false
+            restorePendingRun()
           }
         }
         function selectBotTarget(snap, targetKey) {
           var baseSnap = state.snapshot || snap
           if (!baseSnap || !isBotWorkspaceActive(baseSnap) || !targetKey) return
           var focusSelect = Boolean(document.activeElement && document.activeElement.id === 'cr-bot-target-select')
-          if (!botTargetWriteInFlight && !focusSavePromise && !focusSaveTimer && focusEditSeq <= focusSavedSeq && baseSnap.botWorkspace.selectedTargetKey === targetKey) {
+          if (!botTargetWriteInFlight && workspaceFocusSaved() && baseSnap.botWorkspace.selectedTargetKey === targetKey) {
             if (focusSelect) focusBotTargetSelect()
             refreshScopePreview(getReviewScope(baseSnap.config), getReviewMode(baseSnap.config))
             return
@@ -10770,9 +10774,15 @@
               pendingModeTarget = null
               // M-04 + B-M06: Drain any pending/in-flight workspace focus saves (including F2 drafts)
               // before sending cr.setReviewMode so no draft is lost and revision stays aligned.
-              await drainWorkspaceFocusSaves(req.epoch, req.workspaceKey)
+              var focusResult = await drainWorkspaceFocusSaves(req.epoch, req.workspaceKey)
               if (!state.snapshot || runEpoch !== req.epoch || getSnapshotWorkspaceKey(state.snapshot) !== req.workspaceKey) {
                 continue
+              }
+              if (!focusResult.ok || !workspaceFocusSaved()) {
+                pendingModeTarget = null
+                showFocusSaveFailure(focusResult)
+                if (req.focusRadio) focusModePill(getReviewMode(state.snapshot.config))
+                break
               }
               if (pendingModeTarget) {
                 continue
@@ -10829,7 +10839,7 @@
           if (!baseSnap || REVIEW_MODE_OPTIONS.indexOf(nextMode) < 0) return
           // M-03: Never discard a rapid click by comparing against a stale confirmed snapshot while a write
           // or focus save is in flight. Queue the latest requested intent and serialize writes strictly.
-          if (!modeWriteInFlight && !focusSavePromise && !focusSaveTimer && getReviewMode(baseSnap.config) === nextMode) {
+          if (!modeWriteInFlight && workspaceFocusSaved() && getReviewMode(baseSnap.config) === nextMode) {
             if (focusRadio) focusModePill(nextMode)
             refreshScopePreview(getReviewScope(baseSnap.config), nextMode)
             return
@@ -11202,13 +11212,13 @@
             var runPayload = {
               clientRequestId: requestId,
               expectedRevision: effectiveSnap.revision,
+              expectedBotWorkspaceId: clickedBotWsId,
               focus: clickedFocus,
               mode: clickedMode,
               scope: clickedScope,
               expectedScopeToken: clickedScopeToken
             }
             if (clickedWsKey) runPayload.expectedTargetWorkspaceKey = clickedWsKey
-            if (clickedBotWsId) runPayload.expectedBotWorkspaceId = clickedBotWsId
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
               { clientRequestId: requestId } : runPayload)
             if (workspaceChanged()) return
@@ -12137,20 +12147,26 @@
           var lookup = 0
           function restoreWorkspace() {
             var ticket = ++lookup
+            var pollEpoch = runPollEpoch
             runEpoch++
+            runRestorePending = false
             restoringRun = true
             state.scopePreview = null
             state.scopeError = null
             refreshScopePreview(state.snapshot ? getReviewScope(state.snapshot.config) : undefined)
             return window.orca.plugin.request('cr.getLatestRun').then(function (last) {
-              if (ticket !== lookup || state.launching) return
+              if (ticket !== lookup || pollEpoch !== runPollEpoch || state.launching) return
               clearTransientRunUiState()
               if (last) {
                 requestId = last.clientRequestId
                 receiveRun(last)
               }
             }).catch(function () {}).finally(function () {
-              if (ticket === lookup) { restoringRun = false; if (!drag) render() }
+              if (ticket === lookup) {
+                restoringRun = false
+                restorePendingRun()
+                if (!drag) render()
+              }
             })
           }
           restoreWorkspaceFn = restoreWorkspace
@@ -12208,12 +12224,10 @@
                   nextBotTarget || ''
                 ].join('|')
               : null
+            var prevTicket = scopePreviewTicket
             applySnapshot(next)
-            if (next === state.snapshot && prevBotTarget !== nextBotTarget && !botTargetWriteInFlight) {
-              closeReportViewer()
-              clearTransientRunUiState()
-              restoreWorkspace()
-            } else if (nextScope && next === state.snapshot && (nextScope !== prevScope || nextPlanSig !== prevPlanSig)) {
+            if (nextScope && next === state.snapshot && prevTicket === scopePreviewTicket && !runRestorePending &&
+                (nextScope !== prevScope || nextPlanSig !== prevPlanSig)) {
               refreshScopePreview(nextScope)
             }
           })
