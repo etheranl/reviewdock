@@ -521,7 +521,7 @@ export function evaluateGate(run: Pick<
   }
   if (blocking > 0 || anyBlockedVerdict) {
     if (fix?.phase === 'skipped') {
-      return make('BLOCKED', 'blockingFindings', false, round)
+      return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
     }
     return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
   }

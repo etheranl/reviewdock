@@ -37,6 +37,8 @@ export type ReviewDocStrings = {
   coveragePartial: string
   coverageUndeclared: string
   coverageIncompleteNote: (details: string) => string
+  rejectedFindingsField: string
+  rejectedFindingsNotice: (reason?: string) => string
   reviewerResultsHeading: string
   reviewerTableHeader: string
   dedupedFindingsHeading: string
@@ -130,6 +132,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Partial',
     coverageUndeclared: 'Undeclared',
     coverageIncompleteNote: (details) => `Full-repo coverage incomplete: ${details}`,
+    rejectedFindingsField: 'Dismissed Blockers',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `Blocking finding(s) dismissed as false positives — awaiting user confirmation (${reason})`
+        : 'Blocking finding(s) dismissed as false positives — awaiting user confirmation',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscillation detected' : 'Blocking count did not decrease'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); auto-fix paused for human decision`,
     reviewerResultsHeading: '## Reviewer Results',
@@ -248,6 +255,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '部分覆盖',
     coverageUndeclared: '未声明',
     coverageIncompleteNote: (details) => `全仓覆盖不完整：${details}`,
+    rejectedFindingsField: '误报驳回待确认',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `阻断级发现被判为误报，待用户确认（理由：${reason}）`
+        : '阻断级发现被判为误报，待用户确认',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '同文件震荡' : '连续两轮中高危未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），已停止自动修复并交由人工裁决`,
     reviewerResultsHeading: '## 各代理评审结果',
@@ -366,6 +378,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '部分覆蓋',
     coverageUndeclared: '未聲明',
     coverageIncompleteNote: (details) => `全倉覆蓋不完整：${details}`,
+    rejectedFindingsField: '誤報駁回待確認',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `阻斷級發現被判為誤報，待使用者確認（理由：${reason}）`
+        : '阻斷級發現被判為誤報，待使用者確認',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '同檔案震盪' : '連續兩輪中高危未下降'}（R${pr}: ${pb} → R${r}: ${cb}${fn}），已停止自動修復並交由人工裁決`,
     reviewerResultsHeading: '## 各代理評審結果',
@@ -484,6 +501,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '部分カバー',
     coverageUndeclared: '未宣言',
     coverageIncompleteNote: (details) => `全リポジトリのカバレッジが不完全です: ${details}`,
+    rejectedFindingsField: '誤検知却下（確認待ち）',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `ブロッキング指摘が誤検知として却下されました。ユーザー確認待ち（理由: ${reason}）`
+        : 'ブロッキング指摘が誤検知として却下されました。ユーザー確認待ち',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '同一ファイルの振動を検出' : 'ブロッキング件数が減少せず'}（R${pr}: ${pb} → R${r}: ${cb}${fn}）。自動修正を停止し人間の判断へ引き継ぎました`,
     reviewerResultsHeading: '## レビュアー別結果',
@@ -602,6 +624,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: '부분 커버',
     coverageUndeclared: '미선언',
     coverageIncompleteNote: (details) => `전체 저장소 커버리지 불완전: ${details}`,
+    rejectedFindingsField: '오탐 기각(승인 대기)',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `차단 결함이 오탐으로 기각되어 사용자 확인 대기 중입니다(사유: ${reason})`
+        : '차단 결함이 오탐으로 기각되어 사용자 확인 대기 중입니다',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? '동일 파일 진동 감지' : '차단 결함 수 미감소'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); 자동 수정을 중지하고 사용자 결정을 요청합니다`,
     reviewerResultsHeading: '## 리뷰어별 결과',
@@ -720,6 +747,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Parcial',
     coverageUndeclared: 'No declarada',
     coverageIncompleteNote: (details) => `Cobertura del repositorio incompleta: ${details}`,
+    rejectedFindingsField: 'Bloqueadores descartados',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `Hallazgos bloqueantes descartados como falsos positivos; pendiente de confirmación (${reason})`
+        : 'Hallazgos bloqueantes descartados como falsos positivos; pendiente de confirmación',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscilación detectada' : 'Los bloqueos no disminuyeron'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); corrección automática pausada para decisión humana`,
     reviewerResultsHeading: '## Resultados por Revisor',
@@ -838,6 +870,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Partielle',
     coverageUndeclared: 'Non déclarée',
     coverageIncompleteNote: (details) => `Couverture complète du dépôt incomplète : ${details}`,
+    rejectedFindingsField: 'Bloquants écartés',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `Constats bloquants jugés faux positifs — en attente de validation (${reason})`
+        : 'Constats bloquants jugés faux positifs — en attente de validation',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscillation détectée' : 'Le nombre de blocages n’a pas diminué'} (R${pr}: ${pb} → R${r}: ${cb}${fn}) ; correction auto suspendue pour décision humaine`,
     reviewerResultsHeading: '## Résultats par Relecteur',
@@ -956,6 +993,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Parcial',
     coverageUndeclared: 'Não declarada',
     coverageIncompleteNote: (details) => `Cobertura do repositório incompleta: ${details}`,
+    rejectedFindingsField: 'Bloqueadores descartados',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `Achados bloqueantes descartados como falsos positivos; aguardando confirmação (${reason})`
+        : 'Achados bloqueantes descartados como falsos positivos; aguardando confirmação',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oscilação detectada' : 'Bloqueios não diminuíram'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); correção automática pausada para decisão humana`,
     reviewerResultsHeading: '## Resultados por Revisor',
@@ -1074,6 +1116,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Частичное',
     coverageUndeclared: 'Не заявлено',
     coverageIncompleteNote: (details) => `Неполное покрытие репозитория: ${details}`,
+    rejectedFindingsField: 'Отклонённые блокеры',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `Блокирующие замечания отклонены как ложные — ожидается подтверждение (${reason})`
+        : 'Блокирующие замечания отклонены как ложные — ожидается подтверждение',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Обнаружены колебания по файлам' : 'Число блокирующих дефектов не снизилось'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); автоисправление остановлено для решения пользователя`,
     reviewerResultsHeading: '## Результаты по ревьюерам',
@@ -1192,6 +1239,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Kısmi',
     coverageUndeclared: 'Beyan edilmedi',
     coverageIncompleteNote: (details) => `Tam depo kapsamı eksik: ${details}`,
+    rejectedFindingsField: 'Reddedilen Engelleyiciler',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `Engelleyici bulgular yanlış pozitif olarak reddedildi; kullanıcı onayı bekleniyor (${reason})`
+        : 'Engelleyici bulgular yanlış pozitif olarak reddedildi; kullanıcı onayı bekleniyor',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Dosya salınımı algılandı' : 'Engelleyici sayısı azalmadı'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); otomatik düzeltme insan kararı için duraklatıldı`,
     reviewerResultsHeading: '## İnceleyici Sonuçları',
@@ -1310,6 +1362,11 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     coveragePartial: 'Teilweise',
     coverageUndeclared: 'Nicht angegeben',
     coverageIncompleteNote: (details) => `Unvollständige Gesamt-Repo-Abdeckung: ${details}`,
+    rejectedFindingsField: 'Verworfene Blocker',
+    rejectedFindingsNotice: (reason) =>
+      reason
+        ? `Blockierende Befunde als Fehlalarm verworfen — wartet auf Bestätigung (${reason})`
+        : 'Blockierende Befunde als Fehlalarm verworfen — wartet auf Bestätigung',
     convergenceHaltText: (osc, pr, pb, r, cb, fn) =>
       `${osc ? 'Oszillation erkannt' : 'Blocker-Anzahl nicht gesunken'} (R${pr}: ${pb} → R${r}: ${cb}${fn}); Auto-Fix für menschliche Entscheidung pausiert`,
     reviewerResultsHeading: '## Ergebnisse pro Prüfer',

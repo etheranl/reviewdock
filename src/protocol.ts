@@ -366,6 +366,7 @@ export type CrGateReason =
   | 'fixHalted'
   | 'convergenceHalted'
   | 'blockingFindings'
+  | 'authorRejectedFindings'
   | 'manualSignOffRequired'
   | 'incompleteCoverage'
   | 'advisoryOnly'

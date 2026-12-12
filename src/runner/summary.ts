@@ -411,6 +411,10 @@ export function buildRunSummaryMarkdown(
       )
     }
   }
+  if (run.fixHandoff?.phase === 'skipped' && (gate.blocking > 0 || gate.anyBlockedVerdict)) {
+    const dismissReason = run.fixHandoff.reason || run.fixHandoff.queue?.find(s => s.phase === 'skipped' && s.reason)?.reason
+    lines.push(`| ${str.rejectedFindingsField} | **${str.rejectedFindingsNotice(dismissReason ? truncateInline(dismissReason, 200) : undefined)}** |`)
+  }
   if (run.convergenceHalted) {
     const ch = run.convergenceHalted
     const filesNote = ch.files && ch.files.length > 0 ? ` · ${ch.files.slice(0, 3).map(f => `\`${f}\``).join(', ')}` : ''

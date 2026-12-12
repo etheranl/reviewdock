@@ -534,3 +534,84 @@ test('O3: single source of truth summary header, fingerprint-driven R1 HISTORY r
   writeRunSummaryArtifacts(r1AfterFinal, 'en', { updateLatest: false })
   assert.ok(fs.readFileSync(latestSummaryPath, 'utf8').includes(r2Name))
 }))
+
+test('O4: author/fixer rejecting blocking findings as false positives produces NEEDS_SIGN_OFF (authorRejectedFindings)', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+  cfg.reviewPolicy.maxRounds = 2
+  const execChat = makeOriginChatExec(ws, proj, 'o4-chat')
+
+  const run = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: `o4-skip-${randomUUID()}`,
+      resetRound: true,
+      onSettled: resolve,
+      execute: execChat
+    })
+  })
+  fs.writeFileSync(
+    run.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":2,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"index.ts","line":1,"title":"Null pointer dereference on empty payload"},{"severity":"medium","file":"index.ts","line":20,"title":"Missing timeout on network socket read"}]\n```\n'
+  )
+  fs.writeFileSync(
+    run.launched[1].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n'
+  )
+  reconcileRunStatus(run.clientRequestId)
+  writeCoordinatorState(run.reportDir, {
+    schemaVersion: 1,
+    runId: run.runId,
+    round: 1,
+    maxRounds: 2,
+    projectDir: proj,
+    phase: 'skipped',
+    decision: 'skipped',
+    reason: 'Both items are guarded at runtime by upstream schema validation',
+    expectedReviewers: ['codex', 'antigravity'],
+    updatedAt: Date.now() + 100
+  })
+  const settled = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(settled.fixHandoff?.phase, 'skipped')
+  assert.equal(settled.gate?.verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(settled.gate?.reason, 'authorRejectedFindings')
+  assert.equal(settled.gate?.needsNextRound, false)
+  const summaryMd = buildRunSummaryMarkdown(settled, 'en')
+  assert.ok(summaryMd.includes('"verdict":"NEEDS_SIGN_OFF"'))
+  assert.ok(summaryMd.includes('"reason":"authorRejectedFindings"'))
+  assert.ok(summaryMd.includes('Both items are guarded at runtime by upstream schema validation'))
+  assert.ok(summaryMd.includes('Null pointer dereference on empty payload') && summaryMd.includes('Missing timeout on network socket read'))
+
+  // Reviewer-fix mode skipped also produces NEEDS_SIGN_OFF (authorRejectedFindings)
+  const gateReviewerSkip = evaluateGate({
+    round: 1,
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    fixHandoff: {
+      mode: 'multiAgentCrossReview',
+      fixerRole: 'reviewer',
+      fixer: 'codex',
+      reReviewers: ['antigravity'],
+      phase: 'skipped',
+      startedAt: Date.now() - 1000,
+      completedAt: Date.now(),
+      reportPath: path.join(run.reportDir, 'fix-summary-codex.md'),
+      reason: 'Reviewer fixer confirmed false positives'
+    },
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'blocked', high: 0, medium: 2, low: 0, info: 0, blocking: 2, total: 2 } },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+    ]
+  })
+  assert.equal(gateReviewerSkip.verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(gateReviewerSkip.reason, 'authorRejectedFindings')
+  assert.equal(gateReviewerSkip.needsNextRound, false)
+}))
