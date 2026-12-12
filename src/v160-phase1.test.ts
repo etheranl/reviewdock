@@ -1037,3 +1037,118 @@ test('O8: reviewer specs forbid reading sibling reports in current round dir whi
   assert.match(archSpec, /Do NOT read, inspect, or reference sibling reviewers/i)
   assert.ok(archSpec.includes(reportDir))
 }))
+
+test('O12 Req 9: single-reviewer reviewer-fix with applied fix surfaces unverified-fix notice in summary and HISTORY', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const reportDir = path.join(dir, 'reports', 'repo-o12', '20261213T040000Z-r1')
+  fs.mkdirSync(reportDir, { recursive: true })
+  const reportPath = path.join(reportDir, 'codex-review.md')
+  fs.writeFileSync(
+    reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"pass","high":0,"medium":0,"low":0,"info":0} -->\nFixed issue.\n'
+  )
+
+  const baseRun: CrReviewLaunchResult = {
+    runId: '20261213T040000Z-r1',
+    revision: 2,
+    clientRequestId: 'o12-r9-test-req',
+    round: 1,
+    startedAt: Date.now(),
+    completedAt: Date.now(),
+    reportDir,
+    project: ws.project,
+    workspaceId: ws.workspaceId,
+    workspacePath: ws.path,
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    focus: '',
+    reviewMode: 'code',
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    autoFixAndReReview: true,
+    fixWithReviewer: true,
+    allowDirectFixAndReReview: true,
+    fixPlan: {
+      executor: 'reviewer',
+      agent: 'codex',
+      slotId: 'codex',
+      reason: 'ok',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    },
+    fixHandoff: {
+      mode: 'singleDirectFix',
+      fixerRole: 'reviewer',
+      fixer: 'codex',
+      queue: [{
+        agent: 'codex',
+        role: 'reviewer',
+        phase: 'fixed',
+        reportPath: path.join(reportDir, 'fix-summary-codex.md'),
+        filesChanged: 1,
+        changedFiles: ['index.ts'],
+        completedAt: Date.now()
+      }],
+      reReviewers: [],
+      phase: 'completed',
+      startedAt: Date.now(),
+      completedAt: Date.now(),
+      reportPath: path.join(reportDir, 'fix-summary-codex.md'),
+      filesChanged: 1
+    },
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['codex'],
+    actual: ['codex'],
+    failed: [],
+    reportsComplete: true,
+    launched: [{
+      agent: 'codex',
+      requested: { model: 'gpt-5.4' },
+      effective: { model: 'gpt-5.4' },
+      stage: 'reportReady',
+      status: 'accepted',
+      reportPath,
+      findings: { verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsed: true }
+    }]
+  }
+
+  // 1. Single-reviewer reviewer-fix with applied fix -> shows notice in EN, ZH, and HISTORY.md
+  const sumEn = buildRunSummaryMarkdown(baseRun, 'en')
+  assert.match(sumEn, /Fix was not independently re-verified \(single-reviewer fix mode\)/i)
+  const sumZh = buildRunSummaryMarkdown(baseRun, 'zh')
+  assert.match(sumZh, /该修复未经独立复审验证（单评审者直接修复模式）/)
+  writeRunSummaryArtifacts(baseRun, 'en')
+  const historyMd = fs.readFileSync(path.join(path.dirname(reportDir), 'HISTORY.md'), 'utf8')
+  assert.match(historyMd, /Fix was not independently re-verified/i)
+
+  // 2. Single-reviewer clean run (no fix applied) -> no unverified-fix warning
+  const noFixRun: CrReviewLaunchResult = {
+    ...baseRun,
+    fixHandoff: {
+      ...baseRun.fixHandoff!,
+      queue: [],
+      filesChanged: 0,
+      patchPath: undefined,
+      phase: 'completed'
+    }
+  }
+  assert.ok(!/not independently re-verified/i.test(buildRunSummaryMarkdown(noFixRun, 'en')))
+
+  // 3. Multi-reviewer reviewer-fix (hasIndependentReReview: true) -> no unverified-fix warning
+  const multiRevRun: CrReviewLaunchResult = {
+    ...baseRun,
+    fixPlan: { ...baseRun.fixPlan!, hasIndependentReReview: true }
+  }
+  assert.ok(!/not independently re-verified/i.test(buildRunSummaryMarkdown(multiRevRun, 'en')))
+
+  // 4. Origin-fix mode -> no unverified-fix warning
+  const originFixRun: CrReviewLaunchResult = {
+    ...baseRun,
+    fixPlan: { ...baseRun.fixPlan!, executor: 'origin', hasIndependentReReview: true }
+  }
+  assert.ok(!/not independently re-verified/i.test(buildRunSummaryMarkdown(originFixRun, 'en')))
+}))

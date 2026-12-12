@@ -20,7 +20,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings } from '../review-i18n'
-import { evaluateGate, isRunConvergenceLocked, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
+import { evaluateGate, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -301,6 +301,7 @@ export function computeSummaryFingerprint(run: Run): string {
       userSignOffReason: run.userSignOff?.reason ?? '',
       convergenceLocked: isRunConvergenceLocked(run),
       previousBlockingCount: run.previousBlockingCount ?? null,
+      singleReviewerUnverifiedFix: isSingleReviewerUnverifiedFix(run),
       evidenceTs,
       sessionsClosed: sessions.closed
     })
@@ -428,6 +429,9 @@ export function buildRunSummaryMarkdown(
         ? str.regressionVerifiedWithCount(run.previousBlockingCount)
         : str.regressionVerifiedGeneric
     lines.push(`| ${str.regressionNoticeField} | ${regNote} |`)
+  }
+  if (isSingleReviewerUnverifiedFix(run)) {
+    lines.push(`| ${str.unverifiedFixField} | **${str.unverifiedFixNotice}** |`)
   }
   if (run.convergenceHalted) {
     const ch = run.convergenceHalted
@@ -698,6 +702,9 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
         ? str.regressionVerifiedWithCount(run.previousBlockingCount)
         : str.regressionVerifiedGeneric
     lines.push(`- **${str.historyRegressionNoteLabel}**: ${regNote}`)
+  }
+  if (isSingleReviewerUnverifiedFix(run)) {
+    lines.push(`- **${str.historyUnverifiedFixLabel}**: ${str.unverifiedFixNotice}`)
   }
   if (run.fixHandoff?.queue?.length) {
     const slotLabels = buildSlotLabelMap(run)

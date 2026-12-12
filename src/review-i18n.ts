@@ -46,6 +46,9 @@ export type ReviewDocStrings = {
   regressionVerifiedWithCount: (count: number) => string
   regressionVerifiedGeneric: string
   historyRegressionNoteLabel: string
+  unverifiedFixField: string
+  unverifiedFixNotice: string
+  historyUnverifiedFixLabel: string
   reviewerResultsHeading: string
   reviewerTableHeader: string
   dedupedFindingsHeading: string
@@ -149,6 +152,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       'Regression check passed: verified fixes from the previous round; full scope was not re-reviewed.',
     historyRegressionNoteLabel: 'Regression check',
+    unverifiedFixField: 'Independent Re-Review',
+    unverifiedFixNotice: 'Fix was not independently re-verified (single-reviewer fix mode).',
+    historyUnverifiedFixLabel: 'Verification warning',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Blocking finding(s) dismissed as false positives — awaiting user confirmation (${reason})`
@@ -281,6 +287,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       '回归复核通过：已验证上轮修复内容，未重新全量审阅。',
     historyRegressionNoteLabel: '回归复核',
+    unverifiedFixField: '独立复核',
+    unverifiedFixNotice: '该修复未经独立复审验证（单评审者直接修复模式）。',
+    historyUnverifiedFixLabel: '复核提示',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `阻断级发现被判为误报，待用户确认（理由：${reason}）`
@@ -413,6 +422,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       '回歸覆核通過：已驗證上輪修復內容，未重新全量審閱。',
     historyRegressionNoteLabel: '回歸覆核',
+    unverifiedFixField: '獨立覆核',
+    unverifiedFixNotice: '該修復未經獨立覆審驗證（單一評審者直接修復模式）。',
+    historyUnverifiedFixLabel: '覆核提示',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `阻斷級發現被判為誤報，待使用者確認（理由：${reason}）`
@@ -545,6 +557,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       '回帰チェック通過：前回ラウンドの修正を検証しました（全範囲の再レビューは未実施）。',
     historyRegressionNoteLabel: '回帰チェック',
+    unverifiedFixField: '独立再レビュー',
+    unverifiedFixNotice: '修正は独立した再レビューで検証されていません（単一レビュアー修正モード）。',
+    historyUnverifiedFixLabel: '検証警告',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `ブロッキング指摘が誤検知として却下されました。ユーザー確認待ち（理由: ${reason}）`
@@ -677,6 +692,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       '회귀 검증 통과: 이전 라운드 수정 사항을 확인했으며 전체 범위는 다시 검토하지 않았습니다.',
     historyRegressionNoteLabel: '회귀 검증',
+    unverifiedFixField: '독립 재검토',
+    unverifiedFixNotice: '수정 사항은 독립 재검토로 검증되지 않았습니다(단일 리뷰어 수정 모드).',
+    historyUnverifiedFixLabel: '검증 경고',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `차단 결함이 오탐으로 기각되어 사용자 확인 대기 중입니다(사유: ${reason})`
@@ -809,6 +827,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       'Verificación de regresión aprobada: se verificaron las correcciones de la ronda anterior; no se revisó nuevamente todo el alcance.',
     historyRegressionNoteLabel: 'Verificación de regresión',
+    unverifiedFixField: 'Revisión independiente',
+    unverifiedFixNotice: 'La corrección no fue re-verificada de forma independiente (modo de corrección con un solo revisor).',
+    historyUnverifiedFixLabel: 'Aviso de verificación',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Hallazgos bloqueantes descartados como falsos positivos; pendiente de confirmación (${reason})`
@@ -941,6 +962,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       'Vérification de régression validée : les correctifs du tour précédent ont été vérifiés ; le périmètre complet n’a pas été réexaminé.',
     historyRegressionNoteLabel: 'Vérification de régression',
+    unverifiedFixField: 'Revue indépendante',
+    unverifiedFixNotice: 'Le correctif n’a pas été revérifié de manière indépendante (mode correctif à un seul réviseur).',
+    historyUnverifiedFixLabel: 'Avertissement de vérification',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Constats bloquants jugés faux positifs — en attente de validation (${reason})`
@@ -1073,6 +1097,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       'Verificação de regressão aprovada: as correções da rodada anterior foram verificadas; o escopo completo não foi revisado novamente.',
     historyRegressionNoteLabel: 'Verificação de regressão',
+    unverifiedFixField: 'Revisão independente',
+    unverifiedFixNotice: 'A correção não foi reverificada de forma independente (modo de correção com um único revisor).',
+    historyUnverifiedFixLabel: 'Aviso de verificação',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Achados bloqueantes descartados como falsos positivos; aguardando confirmação (${reason})`
@@ -1205,6 +1232,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       'Регрессионная проверка пройдена: исправления прошлого раунда проверены; полный объём повторно не проверялся.',
     historyRegressionNoteLabel: 'Регрессионная проверка',
+    unverifiedFixField: 'Независимая проверка',
+    unverifiedFixNotice: 'Исправление не прошло независимую повторную проверку (режим исправления одним ревьюером).',
+    historyUnverifiedFixLabel: 'Предупреждение проверки',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Блокирующие замечания отклонены как ложные — ожидается подтверждение (${reason})`
@@ -1337,6 +1367,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       'Regresyon kontrolü geçti: önceki turdaki düzeltmeler doğrulandı; tüm kapsam yeniden incelenmedi.',
     historyRegressionNoteLabel: 'Regresyon kontrolü',
+    unverifiedFixField: 'Bağımsız Yeniden İnceleme',
+    unverifiedFixNotice: 'Düzeltme bağımsız olarak yeniden doğrulanmadı (tek inceleyici düzeltme modu).',
+    historyUnverifiedFixLabel: 'Doğrulama uyarısı',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Engelleyici bulgular yanlış pozitif olarak reddedildi; kullanıcı onayı bekleniyor (${reason})`
@@ -1469,6 +1502,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionVerifiedGeneric:
       'Regressionsprüfung bestanden: Korrekturen aus der Vorrunde verifiziert; der Gesamtumfang wurde nicht erneut geprüft.',
     historyRegressionNoteLabel: 'Regressionsprüfung',
+    unverifiedFixField: 'Unabhängige Gegenprüfung',
+    unverifiedFixNotice: 'Die Korrektur wurde nicht unabhängig erneut geprüft (Einzelprüfer-Korrekturmodus).',
+    historyUnverifiedFixLabel: 'Prüfhinweis',
     rejectedFindingsNotice: (reason) =>
       reason
         ? `Blockierende Befunde als Fehlalarm verworfen — wartet auf Bestätigung (${reason})`

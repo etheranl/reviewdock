@@ -759,7 +759,7 @@ export function buildCoordinatorSpecMarkdown(
           ]
         : [
             `4. **Single-Reviewer Self-Check Closure (No Independent Peer Re-Reviewers)**:`,
-            `   - There are no other independent peer reviewers in this lineup (\`hasIndependentReReview: false\`). Once \`${fixerSlot}\` applies minimal fixes, runs tests, self-checks its net diff, and writes \`${fixerFixSummaryPath}\`, update \`${stateFile}\` with \`phase: "completed"\` and report the final result without spawning another review round.`
+            `   - There are no other independent peer reviewers in this lineup (\`hasIndependentReReview: false\`). Once \`${fixerSlot}\` applies minimal fixes, runs tests, self-checks its net diff, and writes \`${fixerFixSummaryPath}\`, update \`${stateFile}\` with \`phase: "completed"\` and report the final result without spawning another review round — explicitly noting that the fix was not independently re-verified.`
           ]
     sections.push(
       `## Step 3 — Dedicated Reviewer Fix (\`${fixerSlot}\`), Convergence Lock & Circuit Breaker (Enabled)`,

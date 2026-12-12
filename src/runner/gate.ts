@@ -374,6 +374,38 @@ export function runRequiresCoverageDeclaration(
   return run.reviewScope === 'full-repo' && !isRunConvergenceLocked(run)
 }
 
+export function isSingleReviewerUnverifiedFix(
+  run: Pick<
+    Run,
+    | 'reviewMode'
+    | 'isBotHomeOnly'
+    | 'fixPlan'
+    | 'allowDirectFixAndReReview'
+    | 'autoFixAndReReview'
+    | 'fixWithReviewer'
+    | 'dispatchMode'
+    | 'coordinator'
+    | 'originReviewers'
+    | 'expected'
+    | 'fixHandoff'
+  >
+): boolean {
+  if (run.reviewMode === 'architecture' || run.isBotHomeOnly) return false
+  const plan = resolveEffectiveFixPlan(run)
+  if (plan.executor !== 'reviewer' || plan.hasIndependentReReview !== false) return false
+  const fh = run.fixHandoff
+  if (!fh) return false
+  if (fh.phase === 'skipped' || fh.phase === 'halted' || fh.phase === 'failed' || fh.phase === 'stopped') {
+    return false
+  }
+  const hasFixedStep = Array.isArray(fh.queue) && fh.queue.some(s => s.phase === 'fixed' && !s.revertedAt)
+  if (hasFixedStep) return true
+  return (
+    (fh.phase === 'completed' || fh.phase === 'fixApplied') &&
+    ((typeof fh.filesChanged === 'number' && fh.filesChanged > 0) || Boolean(fh.patchPath))
+  )
+}
+
 export function evaluateGate(run: Pick<
   Run,
   | 'round'
