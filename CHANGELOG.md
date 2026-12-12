@@ -2,6 +2,35 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.6.0] - 2026-12-13
+
+### Added
+- **Fail-Closed Unparsed Report Gate (`unparsedReport`, O1)**:
+  - Ready reports that fail structured parsing without an explicit `blocked` verdict now settle as `INCOMPLETE` (`reason: 'unparsedReport'`, listing `unparsedSlots`) instead of being misclassified as zero-finding `PASS`, and block auto-fix pre-initialization (`shouldPreInitFix`) across both Code and Architecture modes. Unparsed reports with an explicit `blocked` verdict continue to produce `BLOCKED`.
+  - Updated `review-summary.md` and the sidebar panel across all 11 locales so unparsed reviewer rows and 0-parsed runs never display green pass styling and prompt re-running the affected reviewer(s).
+- **Full-Repo Coverage Declaration & `incompleteCoverage` Cap (`reviewdock-coverage`, O2)**:
+  - Added isolated `parseReviewCoverageBlock` parsing for fenced `reviewdock-coverage` JSON blocks (`complete`, `skipped`), strictly decoupled from `findings.parsed` so missing or malformed coverage JSON marks coverage as `undeclared` without triggering `unparsedReport`.
+  - Non-convergence-locked `full-repo` Code reviews cap clean `PASS` verdicts with `partial` or `undeclared` coverage to `PASS_WITH_NOTES` (`reason: 'incompleteCoverage'`); whole-repo Architecture reviews display per-reviewer coverage status without altering the verdict.
+- **Single Source of Truth For Final Verdict & Settlement Metadata (O3)**:
+  - Extended line 1 of `review-summary.md` (`<!-- reviewdock-run-summary {...} -->`) with `final`, `reason`, `handoffPhase`, `reconciledCoordinatorUpdatedAt`, `runRevision`, and `summaryUpdatedAt`, backed by deterministic `computeSummaryFingerprint` re-finalization and `updateLatest` protection so superseded rounds update their own summary and `HISTORY.md` without clobbering `LATEST-SUMMARY.md`.
+  - Removed all self-declared pass instructions from coordinator specs across all 11 locales; coordinators now verify settled summary headers before quoting the canonical verdict.
+- **Persisted One-Click User Sign-Off (`cr.signOffRun`, `userSignedOff`, O5)**:
+  - Added `cr.signOffRun` RPC and a compact 330px-verified `.run-signoff-bar` (**Approve & Pass**) across all 11 locales whenever `gate.verdict === 'NEEDS_SIGN_OFF'`, persisting `userSignOff` in both `run-meta.json` (managed runs) and `.external-state.json` (external Round 2+ runs), scoped strictly to `(runId, round)` with count guards so late-arriving findings cannot bypass an earlier sign-off.
+- **Regression Verification Scope, Sibling Isolation & Single-Reviewer Warning (O7, O8, O12 Req 9)**:
+  - Convergence-locked Round 2+ passes persist and cache `previousBlockingCount` and explicitly state what was verified (e.g., *"Regression check passed: verified N blocking finding(s) from the previous round; full scope was not re-reviewed"*) in `review-summary.md`, `HISTORY.md`, and the sidebar panel.
+  - Added explicit sibling-report isolation instructions in Code and Architecture reviewer specs forbidding reading current-round sibling `*-review.md` / `spec-*.md` files while preserving access to spec-referenced artifacts (`proposal-brief.md`, previous-round reports, fix summaries/patches).
+  - Single-reviewer `reviewer-fix` runs with applied fixes (`hasIndependentReReview: false`) now display a localized *"Fix was not independently re-verified"* notice in `review-summary.md`, `HISTORY.md`, and the sidebar panel.
+
+### Changed (Behavior Changes)
+- **Author/Fixer False-Positive Dismissal Now Settles At `NEEDS_SIGN_OFF` (`authorRejectedFindings`, O4)**:
+  - When blocking (`High / Medium`) findings are reported and the author or fixer rejects all of them as false positives (`fixHandoff.phase === 'skipped'`), the round gate now settles at `NEEDS_SIGN_OFF` (`reason: 'authorRejectedFindings'`, `needsNextRound: false`) awaiting explicit user sign-off via ReviewDock instead of remaining silently unresolved or allowing a self-declared pass.
+- **Round-Independent Low-Only Sign-Off Policy (`allowPassAtMaxRoundsWithoutMediumOrHigh`, O6)**:
+  - The existing `reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh` toggle (default `true`, backward-compatible key) now applies consistently on **every round** rather than only when `round >= maxRounds`: when set to `false` and only `Low` findings remain (zero `Medium / High`), the gate returns `NEEDS_SIGN_OFF` (`manualSignOffRequired`) on Round 1 as well as later rounds (`Info`-only remains `PASS_WITH_NOTES`). Legacy external spec metadata remains backward-compatible.
+
+### Fixed & Aligned
+- **Skill, Docs & Chromium Parity (O9)**:
+  - Corrected convergence circuit-breaker wording in `skills/cr/SKILL.md` to match `src/runner/convergence.ts` (strictly non-decreasing blocking count triggers halt; file overlap distinguishes `oscillation` vs `non-converging`), synced all Phase 1 gate rules into `skills/cr/SKILL.md` and all 11 localized READMEs (pinned `/cr` install URLs updated to `v1.6.0`, zero new capabilities declared), and added comprehensive unit + 11-locale 330px real Chromium UI tests.
+
 ## [1.5.0] - 2026-12-13
 
 ### Added
