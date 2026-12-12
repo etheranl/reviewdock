@@ -124,7 +124,11 @@ export function selectWorkspace(
   }
 }
 
-export async function verifyWorkspace(w: FocusedWorkspaceInfo): Promise<FocusedWorkspaceInfo> {
+export async function verifyWorkspace(
+  w: FocusedWorkspaceInfo,
+  options?: { allowBotWorkspace?: boolean }
+): Promise<FocusedWorkspaceInfo> {
+  const allowBotWorkspace = Boolean(options?.allowBotWorkspace)
   const cli = resolveOrcaCliBin()
   const query = async (args: string[]) => {
     const out = await execCli(cli, ['worktree', ...args, '--environment', 'local', '--json'], { timeout: 8000, maxBuffer: 16 * 1024 * 1024 })
@@ -141,8 +145,13 @@ export async function verifyWorkspace(w: FocusedWorkspaceInfo): Promise<FocusedW
     actual.id === w.workspaceId.replace(/^id:/, '')
   if (!identityMatches) throw Error('Host returned a different workspace identity')
   const bot = (r: MetaRow) => r.botHome === true || (r.workspaceKind === 'folder-workspace' && (r.repo === 'Bots' || !!r.bot))
-  if (match.length !== 1 || match[0].workspaceKind !== (w.kind === 'folder' ? 'folder-workspace' : 'git') || bot(match[0])) throw Error('Workspace identity changed or points to a Bot Home')
-  const valid = validateProjectReviewPath(w.path, rows.filter(r => r.hostId === 'local' && bot(r)).map(r => r.path))
+  if (match.length !== 1 || match[0].workspaceKind !== (w.kind === 'folder' ? 'folder-workspace' : 'git') || (!allowBotWorkspace && bot(match[0]))) {
+    throw Error('Workspace identity changed or points to a Bot Home')
+  }
+  const otherBotHomes = rows
+    .filter(r => r.hostId === 'local' && bot(r) && (!allowBotWorkspace || r.worktreeId !== match[0].worktreeId))
+    .map(r => r.path)
+  const valid = validateProjectReviewPath(w.path, otherBotHomes, { allowBotWorkspace })
   if (!valid.ok) throw Error(valid.reason)
   for (const candidate of [actual.path, match[0].path]) {
     if (!path.isAbsolute(candidate) || !sameFile(fs.statSync(valid.resolved), fs.statSync(candidate))) throw Error('Workspace directory changed during verification')
@@ -208,13 +217,15 @@ type DetectFocusedConversationOptions = {
 }
 
 async function detectFocusedConversation(
-  run: Pick<Run, 'workspaceId' | 'workspacePath'>,
+  run: Pick<Run, 'workspaceId' | 'workspacePath' | 'coordinatorWorkspaceId' | 'coordinatorWorkspacePath'>,
   invoke: Execute,
   signal?: AbortSignal,
   options?: DetectFocusedConversationOptions
 ): Promise<FocusedConversationDetection> {
   const cli = resolveOrcaCliBin()
-  const selector = toWorktreeSelector(run.workspaceId)
+  const coordWorkspaceId = run.coordinatorWorkspaceId?.trim() || run.workspaceId
+  const coordWorkspacePath = run.coordinatorWorkspacePath?.trim() || run.workspacePath
+  const selector = toWorktreeSelector(coordWorkspaceId)
   let terminals: TerminalListEntry[] = []
   let activeHandle: string | undefined
   let terminalWorktreeId: string | undefined
@@ -225,7 +236,7 @@ async function detectFocusedConversation(
       const { stdout } = await invoke(
         cli,
         ['terminal', 'list', '--worktree', selector, '--include-visual-layouts', '--environment', 'local', '--json'],
-        run.workspacePath,
+        coordWorkspacePath,
         signal
       )
       const parsed = JSON.parse(stdout) as {
@@ -250,8 +261,8 @@ async function detectFocusedConversation(
         if (Array.isArray(parsed.result.visualLayouts)) {
           const layout =
             parsed.result.visualLayouts.find(v =>
-              matchesWorkspaceIdentity(v.worktreeId, run.workspaceId) ||
-              sameLocalWorkspacePath(v.worktreePath, run.workspacePath)
+              matchesWorkspaceIdentity(v.worktreeId, coordWorkspaceId) ||
+              sameLocalWorkspacePath(v.worktreePath, coordWorkspacePath)
             ) ||
             (parsed.result.visualLayouts.length === 1 && !parsed.result.visualLayouts[0]?.worktreeId
               ? parsed.result.visualLayouts[0]
@@ -274,7 +285,7 @@ async function detectFocusedConversation(
       const { stdout } = await invoke(
         cli,
         ['agent', 'list', '--worktree', selector, '--environment', 'local', '--json'],
-        run.workspacePath,
+        coordWorkspacePath,
         signal
       )
       const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[]; truncated?: boolean } }
@@ -309,7 +320,7 @@ async function detectFocusedConversation(
       const { stdout } = await invoke(
         cli,
         ['worktree', 'ps', '--limit', '1000', '--environment', 'local', '--json'],
-        run.workspacePath,
+        coordWorkspacePath,
         signal
       )
       const parsed = JSON.parse(stdout) as {
@@ -327,13 +338,13 @@ async function detectFocusedConversation(
       if (parsed?.ok === true && Array.isArray(parsed.result?.worktrees)) {
         const wsRow =
           parsed.result.worktrees.find(w =>
-            matchesWorkspaceIdentity(w.worktreeId, run.workspaceId) ||
-            matchesWorkspaceIdentity(w.address?.worktree, run.workspaceId)
+            matchesWorkspaceIdentity(w.worktreeId, coordWorkspaceId) ||
+            matchesWorkspaceIdentity(w.address?.worktree, coordWorkspaceId)
           ) ||
           parsed.result.worktrees.find(w =>
             (!w.hostId || w.hostId === 'local') &&
-            sameLocalWorkspacePath(w.path, run.workspacePath) &&
-            (run.workspaceId.startsWith('identity:') || !w.worktreeId)
+            sameLocalWorkspacePath(w.path, coordWorkspacePath) &&
+            (coordWorkspaceId.startsWith('identity:') || !w.worktreeId)
           )
         if (wsRow) {
           if (typeof wsRow.worktreeId === 'string' && wsRow.worktreeId.trim()) {
@@ -437,12 +448,12 @@ async function detectFocusedConversation(
   const envCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME?.trim() || undefined
   const allowProfileLookup = Boolean(explicitCacheHome || envCacheHome) || options?.allowHostProfileLookup !== false
   if (allowProfileLookup) {
-    const workspaceIds = [run.workspaceId, matchedWorktreeId, terminalWorktreeId, agentWorktreeId].filter(
+    const workspaceIds = [coordWorkspaceId, matchedWorktreeId, terminalWorktreeId, agentWorktreeId].filter(
       (id): id is string => typeof id === 'string' && id.trim().length > 0
     )
     const activeTab = detectActiveWorkspaceTabForWorkspace(
       workspaceIds,
-      run.workspacePath,
+      coordWorkspacePath,
       explicitCacheHome
     )
     if (activeTab.matchedWorkspace) {
@@ -569,7 +580,7 @@ async function detectFocusedConversation(
 }
 
 export async function detectFocusedConversationForWorkspace(
-  workspace: Pick<FocusedWorkspaceInfo, 'workspaceId' | 'path'>,
+  workspace: Pick<FocusedWorkspaceInfo, 'workspaceId' | 'path' | 'coordinatorWorkspaceId' | 'coordinatorWorkspacePath'>,
   signal?: AbortSignal,
   options?: { cacheHome?: string }
 ): Promise<FocusedConversationDetection> {
@@ -583,7 +594,12 @@ export async function detectFocusedConversationForWorkspace(
     return { stdout: out.stdout, stderr: out.stderr }
   }
   return detectFocusedConversation(
-    { workspaceId: workspace.workspaceId, workspacePath: workspace.path },
+    {
+      workspaceId: workspace.workspaceId,
+      workspacePath: workspace.path,
+      ...(workspace.coordinatorWorkspaceId ? { coordinatorWorkspaceId: workspace.coordinatorWorkspaceId } : {}),
+      ...(workspace.coordinatorWorkspacePath ? { coordinatorWorkspacePath: workspace.coordinatorWorkspacePath } : {})
+    },
     previewInvoke,
     signal,
     options
@@ -757,7 +773,8 @@ async function dispatchOrchestratedRun(
       coordinatorStrategy: strategy,
       coordinatorAgent: coordAgent,
       reviewers: run.launched.map(x => slotKeyOf(x)),
-      reviewMode: run.reviewMode
+      reviewMode: run.reviewMode,
+      isBotHomeOnly: Boolean(run.isBotHomeOnly)
     })
     run.fixPlan = frozenPlan
     run.allowDirectFixAndReReview = frozenPlan.executor !== 'none'
@@ -1016,6 +1033,7 @@ export type ActiveDevinSlotEntry = {
 export type ActiveDevinLaunchSlots = {
   runId: string
   reportDir: string
+  workspacePath?: string
   phase?: 'review' | 'fix' | 'followUp'
   coordinatorStarting?: boolean
   coordinatorSlotId?: ReviewerSlotId
@@ -1351,6 +1369,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
               data: {
                 runId: run.runId,
                 reportDir: run.reportDir,
+                workspacePath: run.workspacePath,
                 phase: 'review',
                 ...(coordinatorStarting ? { coordinatorStarting: true } : {}),
                 ...(coordSlotId ? { coordinatorSlotId: coordSlotId } : {}),
@@ -1396,6 +1415,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
                 data: {
                   runId: `${run.runId}:fix:${activeFixSlotId}`,
                   reportDir: run.reportDir,
+                  workspacePath: run.workspacePath,
                   phase: 'fix',
                   slots: [fixEntry]
                 }
@@ -1456,6 +1476,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
                 data: {
                   runId: `${run.runId}:followup:${subId}`,
                   reportDir: subDir,
+                  workspacePath: run.workspacePath,
                   phase: 'followUp',
                   slots: followUpSlots
                 }
@@ -1587,7 +1608,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const config = structuredClone(options.config)
   const existing = getRunStatus(clientRequestId)
   if (existing) return existing
-  const valid = validateProjectReviewPath(w.path)
+  const isBotHomeOnly = Boolean(w.isBotHomeOnly)
+  const valid = validateProjectReviewPath(w.path, [], { allowBotWorkspace: isBotHomeOnly })
   if (!valid.ok || w.hostId !== 'local') throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
   const expected = options.selection?.reviewers ?? config.reviewers
   const authorizedSubstitutes = options.selection?.authorizedSubstitutes ?? []
@@ -1610,6 +1632,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     ? options.mode
     : normalizeReviewMode(config.reviewMode)
   const isArchitecture = reviewMode === 'architecture'
+  const isReadOnlyLocked = isArchitecture || isBotHomeOnly
   const scopeMode: ReviewScopeMode = isReviewScopeMode(options.scope)
     ? options.scope
     : isReviewScopeMode(config.reviewPolicy.reviewScope)
@@ -1617,8 +1640,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
       : DEFAULT_REVIEW_SCOPE
   const resolvedScope =
     options.resolvedScope ??
-    resolveGitScope(valid.resolved, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId, reviewMode)
-  if (!handoffContext && !isArchitecture && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
+    resolveGitScope(valid.resolved, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId, reviewMode, { isBotHomeOnly })
+  if (!handoffContext && !isReadOnlyLocked && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
     throw Error('There is no commit to review.')
   }
   const scope = resolvedScope.promptText
@@ -1628,8 +1651,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
   if (previousRun && !previousRun.clientRequestId.startsWith('external-') && isRunActive(previousRun)) {
     previousRun = reconcileRunStatus(previousRun.clientRequestId) ?? previousRun
   }
-  const maxRounds = isArchitecture ? 1 : Math.max(1, config.reviewPolicy.maxRounds)
-  const round = isArchitecture
+  const maxRounds = isReadOnlyLocked ? 1 : Math.max(1, config.reviewPolicy.maxRounds)
+  const round = isReadOnlyLocked
     ? 1
     : handoffContext?.nextRound !== undefined
       ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
@@ -1637,10 +1660,11 @@ export function runMultiAgentReview(options: StartOptions): Run {
           scopeToken: resolvedScope.preview.scopeToken,
           reviewScope: scopeMode,
           reviewMode,
+          isBotHomeOnly,
           maxRounds
         })
   const sameScopePrevReports =
-    !isArchitecture &&
+    !isReadOnlyLocked &&
     !handoffContext &&
     round >= 2 &&
     previousRun &&
@@ -1717,7 +1741,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
         : 'Peer fixes in the working tree')
     : resolvedScope.preview.summary
   const modeOption = options.dispatchMode ?? 'auto'
-  const isGitWorkspace = Boolean(resolvedScope.preview.isGit)
+  const isGitWorkspace = isBotHomeOnly ? false : Boolean(resolvedScope.preview.isGit)
   const storedAutoFix =
     typeof config.reviewPolicy.autoFixAndReReview === 'boolean'
       ? config.reviewPolicy.autoFixAndReReview
@@ -1736,10 +1760,11 @@ export function runMultiAgentReview(options: StartOptions): Run {
     coordinatorStrategy: modeOption === 'direct' ? undefined : 'launched-session',
     coordinatorAgent: baseAgentOf(selected[0]),
     reviewers: selected,
-    reviewMode
+    reviewMode,
+    isBotHomeOnly
   })
-  const runAutoFix = isArchitecture ? false : storedAutoFix
-  const runFixWithReviewer = isArchitecture ? false : storedFixWithReviewer
+  const runAutoFix = isReadOnlyLocked ? false : storedAutoFix
+  const runFixWithReviewer = isReadOnlyLocked ? false : storedFixWithReviewer
 
   const run: Run = {
     runId,
@@ -1750,6 +1775,9 @@ export function runMultiAgentReview(options: StartOptions): Run {
     reportDir: dir,
     project: name,
     workspaceId: w.workspaceId,
+    ...(w.coordinatorWorkspaceId ? { coordinatorWorkspaceId: w.coordinatorWorkspaceId } : {}),
+    ...(w.coordinatorWorkspacePath ? { coordinatorWorkspacePath: w.coordinatorWorkspacePath } : {}),
+    ...(isBotHomeOnly ? { isBotHomeOnly: true } : {}),
     workspacePath: valid.resolved,
     dispatchSettled: false,
     ownerPid: process.pid,
@@ -1765,17 +1793,17 @@ export function runMultiAgentReview(options: StartOptions): Run {
     autoFixAndReReview: runAutoFix,
     fixWithReviewer: runFixWithReviewer,
     fixPlan: initialFixPlan,
-    allowDirectFixAndReReview: isArchitecture ? false : initialFixPlan.executor !== 'none',
+    allowDirectFixAndReReview: isReadOnlyLocked ? false : initialFixPlan.executor !== 'none',
     autoCloseCompletedSessions: config.reviewPolicy.autoCloseCompletedSessions,
     reviewScope: scopeMode,
     scopeToken: resolvedScope.preview.scopeToken,
     resolvedScopeSummary,
     originReviewers,
-    ...(!isArchitecture && handoffContext ? {
+    ...(!isReadOnlyLocked && handoffContext ? {
       fixedBy: handoffContext.fixedBy,
       fixedByAgents: handoffContext.fixedByAgents ?? [handoffContext.fixedBy],
       previousRunId: handoffContext.previousRunId
-    } : !isArchitecture && prevSpecOpts?.previousRunId ? {
+    } : !isReadOnlyLocked && prevSpecOpts?.previousRunId ? {
       previousRunId: prevSpecOpts.previousRunId
     } : {}),
     selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured',
@@ -1786,7 +1814,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     reportsComplete: false,
     launched
   }
-  if (!isArchitecture && (handoffContext || prevSpecOpts?.previousRunId)) {
+  if (!isReadOnlyLocked && (handoffContext || prevSpecOpts?.previousRunId)) {
     const inheritedHistory = collectCycleFixHistory(run, previousRun ? [previousRun] : [])
     if (inheritedHistory.length > 0) run.fixHistory = inheritedHistory
   }
@@ -1861,7 +1889,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
       isGitWorkspace,
       dispatchMode: 'direct',
       reviewers: selected,
-      reviewMode: run.reviewMode
+      reviewMode: run.reviewMode,
+      isBotHomeOnly
     })
     run.fixPlan = directPlan
     run.allowDirectFixAndReReview = directPlan.executor !== 'none'

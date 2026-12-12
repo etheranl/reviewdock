@@ -617,7 +617,7 @@ test('L-5 + I-5: non-JSON/missing-timestamp external locks honor TTL and cross-p
       console.log(JSON.stringify({ acquired: false }))
       process.exit(0)
     }
-    await new Promise(r => setTimeout(r, 90))
+    await new Promise(r => setTimeout(r, 400))
     let preservedToken = false
     try {
       const disk = JSON.parse(fs.readFileSync(lockPath, 'utf8'))

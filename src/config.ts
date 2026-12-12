@@ -31,6 +31,8 @@ export const REVIEW_MODES: readonly ReviewMode[] = ['code', 'architecture']
 export const DEFAULT_REVIEW_SCOPE: ReviewScopeMode = 'auto'
 export const REVIEW_SCOPE_MODES: readonly ReviewScopeMode[] = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
 export const MAX_WORKSPACE_PROFILES = 200
+export const MAX_BOT_TARGETS = 100
+export const BOT_CHAT_TARGET_KEY = '__bot_chat__' as const
 export const MAX_WORKSPACE_FOCUS_CHARS = 4000
 export const MAX_EXTRA_SLOTS_PER_AGENT = 3
 export const MAX_TOTAL_EXTRA_SLOTS = 12
@@ -852,7 +854,8 @@ const KNOWN_CONFIG_TOP_KEYS = new Set<string>([
   'agents',
   'extraSlots',
   'presets',
-  'workspaceProfiles'
+  'workspaceProfiles',
+  'botTargets'
 ])
 
 export type WorkspaceProfileContext = {
@@ -1021,6 +1024,61 @@ function normalizeStoredWorkspaceKey(rawKey: string): string {
     return process.platform === 'win32' ? withoutTrailing.toLowerCase() : withoutTrailing
   }
   return trimmed
+}
+
+export function normalizeBotWorkspaceKey(rawKey: unknown): string {
+  if (typeof rawKey !== 'string') return ''
+  const trimmed = rawKey.trim()
+  if (!trimmed || trimmed.length > 256 || FORBIDDEN_EXTRA_KEYS.has(trimmed) || /[\x00-\x1f]/.test(trimmed)) return ''
+  return trimmed
+}
+
+export function normalizeBotTargetValue(rawTarget: unknown): string {
+  if (typeof rawTarget !== 'string') return ''
+  const trimmed = rawTarget.trim()
+  if (!trimmed || trimmed.length > 512 || FORBIDDEN_EXTRA_KEYS.has(trimmed) || /[\x00-\x1f]/.test(trimmed)) return ''
+  if (trimmed === BOT_CHAT_TARGET_KEY) return BOT_CHAT_TARGET_KEY
+  return normalizeStoredWorkspaceKey(trimmed)
+}
+
+export function pruneBotTargets(
+  rawTargets: Record<string, string>,
+  options?: { maxEntries?: number; protectedKey?: string | null }
+): Record<string, string> {
+  const maxEntries = Math.max(1, Math.trunc(options?.maxEntries ?? MAX_BOT_TARGETS))
+  const entries: Array<[string, string]> = []
+  for (const [k, v] of Object.entries(rawTargets)) {
+    const botKey = normalizeBotWorkspaceKey(k)
+    const targetVal = normalizeBotTargetValue(v)
+    if (!botKey || !targetVal) continue
+    entries.push([botKey, targetVal])
+  }
+  const protectedKey = options?.protectedKey ? normalizeBotWorkspaceKey(options.protectedKey) : ''
+  // Keep most-recent entries (tail of insertion-ordered object), always preserving protectedKey.
+  const keptEntries = entries.length <= maxEntries
+    ? entries
+    : (() => {
+        const dropCount = entries.length - maxEntries
+        const out: Array<[string, string]> = []
+        let dropped = 0
+        for (const entry of entries) {
+          if (dropped < dropCount && (!protectedKey || entry[0] !== protectedKey)) {
+            dropped++
+            continue
+          }
+          out.push(entry)
+        }
+        return out.slice(-maxEntries)
+      })()
+  const out: Record<string, string> = {}
+  for (const [k, v] of keptEntries) out[k] = v
+  return out
+}
+
+export function normalizeBotTargets(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const pruned = pruneBotTargets(raw as Record<string, string>)
+  return Object.keys(pruned).length > 0 ? pruned : undefined
 }
 
 function normalizeWorkspaceProfileEntry(
@@ -1422,6 +1480,9 @@ export function validateConfigObject(data: unknown): asserts data is Record<stri
   if (obj.extraSlots !== undefined && (!obj.extraSlots || typeof obj.extraSlots !== 'object' || Array.isArray(obj.extraSlots))) {
     throw Error('Invalid format for "extraSlots"')
   }
+  if (obj.botTargets !== undefined && (!obj.botTargets || typeof obj.botTargets !== 'object' || Array.isArray(obj.botTargets))) {
+    throw Error('Invalid format for "botTargets"')
+  }
   if (obj.reviewers !== undefined && (!Array.isArray(obj.reviewers) || !obj.reviewers.every(isValidReviewerSlotId))) {
     throw Error('Reviewers list contains an unrecognized agent; check the config file')
   }
@@ -1552,6 +1613,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     layout.primaryAgents,
     layout.agentOrder
   )
+  const botTargets = normalizeBotTargets(obj.botTargets)
 
   // L13: Preserve valid schema version (>= 1) and any unknown top-level extension fields for forward compatibility.
   const preservedVersion =
@@ -1582,7 +1644,8 @@ export function normalizeConfig(raw: unknown): CrConfig {
     reviewPolicy,
     agents,
     ...(extraSlots ? { extraSlots } : {}),
-    ...(workspaceProfiles ? { workspaceProfiles } : {})
+    ...(workspaceProfiles ? { workspaceProfiles } : {}),
+    ...(botTargets ? { botTargets } : {})
   } as CrConfig
 }
 
@@ -1613,6 +1676,8 @@ export function writeConfig(
     preserveRevision?: boolean
     maxWorkspaceProfiles?: number
     protectedWorkspaceKey?: string | null
+    maxBotTargets?: number
+    protectedBotKey?: string | null
     pathExists?: (p: string) => boolean
   }
 ) {
@@ -1627,6 +1692,16 @@ export function writeConfig(
       prunedProfiles = pruned
     }
   }
+  let prunedBotTargets: Record<string, string> | undefined
+  if (config.botTargets && typeof config.botTargets === 'object' && !Array.isArray(config.botTargets)) {
+    const pruned = pruneBotTargets(config.botTargets, {
+      maxEntries: options?.maxBotTargets,
+      protectedKey: options?.protectedBotKey
+    })
+    if (Object.keys(pruned).length > 0) {
+      prunedBotTargets = pruned
+    }
+  }
   if (config.reviewMode !== undefined && typeof config.reviewMode !== 'string') {
     throw Error('Invalid reviewMode value')
   }
@@ -1639,6 +1714,11 @@ export function writeConfig(
     base.workspaceProfiles = prunedProfiles
   } else {
     delete base.workspaceProfiles
+  }
+  if (prunedBotTargets) {
+    base.botTargets = prunedBotTargets
+  } else {
+    delete base.botTargets
   }
   if (!base.extraSlots || Object.keys(base.extraSlots).length === 0) {
     delete base.extraSlots

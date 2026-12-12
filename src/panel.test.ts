@@ -2510,3 +2510,185 @@ test('real Chromium hardens M-02/M-03/M-04 mode toggle races: focus blur CAS, ra
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('real Chromium renders Bot Target Bar only in Bots workspaces, switches read-only vs target project, guards focus blur + stale scope, and has zero overflow across all 11 locales at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+
+        // 1. Normal project workspace: Bot Target Bar MUST be completely hidden
+        check(!q('.bot-target-bar'), '普通项目工作区不得渲染 Bot Target Bar');
+        check(!q('#cr-bot-target-select'), '普通项目工作区不得渲染 Bot 目标下拉框');
+
+        // Intercept cr.setBotTarget, cr.setWorkspaceFocus, cr.getScopePreview, cr.getLatestRun
+        const deferred = { setBotTarget: [], setFocus: [], getScope: [], getLatest: [] };
+        const origRequest = window.orca.plugin.request;
+        const safeCopy = v => v === undefined ? undefined : copy(v);
+        window.orca.plugin.request = function (method, input) {
+          if (method === 'cr.setBotTarget') {
+            return new Promise((ok, fail) => deferred.setBotTarget.push({ input: safeCopy(input), ok, fail }));
+          }
+          if (method === 'cr.setWorkspaceFocus') {
+            return new Promise((ok, fail) => deferred.setFocus.push({ input: safeCopy(input), ok, fail }));
+          }
+          if (method === 'cr.getScopePreview') {
+            return new Promise((ok, fail) => deferred.getScope.push({ input: safeCopy(input), ok, fail }));
+          }
+          if (method === 'cr.getLatestRun') {
+            return new Promise((ok, fail) => deferred.getLatest.push({ input: safeCopy(input), ok, fail }));
+          }
+          return origRequest.call(this, method, input);
+        };
+
+        // 2. Focus a Bot workspace in __bot_chat__ (read-only) mode with saved Code policy (autoFix=true, fixWithReviewer=true, maxRounds=5)
+        const botSnap = copy(fixture);
+        botSnap.revision = 30;
+        botSnap.config.reviewMode = 'code';
+        botSnap.config.reviewPolicy.autoFixAndReReview = true;
+        botSnap.config.reviewPolicy.allowDirectFixAndReReview = true;
+        botSnap.config.reviewPolicy.fixWithReviewer = true;
+        botSnap.config.reviewPolicy.maxRounds = 5;
+        botSnap.workspaceProfile = { workspaceKey: '/home/.orca/bots/trade', repoKey: null, displayName: 'trade', source: 'global', hasOverride: false, focus: '' };
+        botSnap.focusedWorkspace = { isBotWorkspace: true, workspaceId: 'folder:bot-trade', name: 'trade' };
+        botSnap.isBotWorkspace = true;
+        botSnap.botWorkspace = {
+          workspaceId: 'folder:bot-trade',
+          name: 'trade',
+          path: '/home/.orca/bots/trade',
+          selectedTargetKey: '__bot_chat__',
+          availableTargets: [
+            { key: '/work/trade-contract', workspaceId: 'wt-trade-contract', name: 'main', project: 'trade-contract', branch: 'feat/escrow-v2', path: '/work/trade-contract', kind: 'worktree' },
+            { key: '/work/nocturne-wallet', workspaceId: 'wt-nocturne', name: 'main', project: 'nocturne-wallet', branch: 'main', path: '/work/nocturne-wallet', kind: 'worktree' }
+          ]
+        };
+        events['cr.stateChanged'](copy(botSnap));
+        await tick();
+
+        // Drain initial scope/latest requests for __bot_chat__
+        while (deferred.getScope.length > 0) {
+          deferred.getScope.shift().ok({
+            reviewMode: 'code',
+            requestedMode: 'auto',
+            effectiveMode: 'non-git',
+            isGit: false,
+            uncommittedCount: 0,
+            summary: 'bot-chat (read-only)',
+            scopeToken: 'tok-bot-chat-1',
+            fixPlanPreview: { executor: 'none', reason: 'bot-home-readonly', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
+          });
+        }
+        while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(null);
+        await tick();
+        await tick();
+
+        check(Boolean(q('.bot-target-bar')), 'Bot 工作区必须渲染 Bot Target Bar');
+        check(q('#cr-bot-target-select').value === '__bot_chat__', '默认选中 __bot_chat__');
+        check(q('.fix-plan-preview').getAttribute('data-fix-plan-reason') === 'bot-home-readonly', '__bot_chat__ 展示 bot-home-readonly 提示');
+        check(q('[data-action="allow-direct-fix"]').disabled && q('[data-action="allow-direct-fix"]').getAttribute('aria-checked') === 'true', '__bot_chat__ 禁用 Auto-fix 同时保留原值 true');
+        check(q('[data-action="fix-with-reviewer"]').disabled && q('[data-action="fix-with-reviewer"]').getAttribute('aria-checked') === 'true', '__bot_chat__ 禁用 Fix-with-reviewer 同时保留原值 true');
+        check(q('[data-policy-control="max-rounds"]').classList.contains('is-disabled') && q('.stepper-val').textContent.includes('5'), '__bot_chat__ 禁用 maxRounds 同时保留原值 5');
+        check(!q('[data-action="run-review"]').disabled, '__bot_chat__ 模式下 Start Review 立即可点击');
+
+        // 3. Verify ZERO horizontal overflow at 330px across ALL 11 Orca UI locales in Bot mode
+        const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+        for (const loc of locales) {
+          botSnap.uiLocale = loc;
+          botSnap.revision++;
+          events['cr.stateChanged'](copy(botSnap));
+          await tick();
+          while (deferred.getScope.length > 0) {
+            deferred.getScope.shift().ok({
+              reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'non-git', isGit: false, uncommittedCount: 0,
+              summary: 'bot-chat (read-only)', scopeToken: 'tok-bot-' + loc,
+              fixPlanPreview: { executor: 'none', reason: 'bot-home-readonly', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
+            });
+          }
+          while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(null);
+          await tick();
+          const barRect = q('.bot-target-bar').getBoundingClientRect();
+          const selRect = q('#cr-bot-target-select').getBoundingClientRect();
+          check(barRect.right <= 330, loc + ' Bot Target Bar 超出 330px: ' + barRect.right);
+          check(selRect.right <= 330 && selRect.width >= 100, loc + ' Bot 目标下拉框宽度异常: ' + selRect.width);
+          check(document.documentElement.scrollWidth === 330, loc + ' Bot 模式 330px 零横向溢出，实际: ' + document.documentElement.scrollWidth);
+        }
+
+        // 4. Focus blur + immediate Bot target switch waits for focusSavePromise (zero CAS conflict) and guards stale scope responses
+        botSnap.uiLocale = 'en';
+        botSnap.revision = 60;
+        events['cr.stateChanged'](copy(botSnap));
+        await tick();
+        while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(null);
+        // Keep one in-flight stale scope preview for __bot_chat__
+        const staleBotScopeReq = deferred.getScope.pop();
+
+        const focusEl = q('#cr-focus-input');
+        focusEl.focus();
+        focusEl.value = 'Audit escrow invariants';
+        focusEl.dispatchEvent(new Event('input', { bubbles: true }));
+        focusEl.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+
+        const selectEl = q('#cr-bot-target-select');
+        selectEl.value = '/work/trade-contract';
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+
+        check(deferred.setFocus.length === 1, 'focusout 触发 cr.setWorkspaceFocus');
+        check(deferred.setBotTarget.length === 0, 'cr.setBotTarget 必须等待 focusSavePromise 完成，避免 CAS 冲突');
+
+        // Resolve focus save (rev 60 -> 61)
+        botSnap.revision = 61;
+        botSnap.workspaceProfile.focus = 'Audit escrow invariants';
+        deferred.setFocus.shift().ok(copy(botSnap));
+        await tick();
+        await tick();
+
+        check(deferred.setBotTarget.length === 1, 'focus 保存完成后发出 cr.setBotTarget');
+        check(deferred.setBotTarget[0].input.expectedRevision === 61, 'cr.setBotTarget 携带最新 revision=61，实际: ' + deferred.setBotTarget[0].input.expectedRevision);
+        check(deferred.setBotTarget[0].input.targetKey === '/work/trade-contract', 'cr.setBotTarget 传递选中项目 targetKey');
+
+        // Resolve cr.setBotTarget with trade-contract snapshot (rev 62)
+        const targetSnap = copy(botSnap);
+        targetSnap.revision = 62;
+        targetSnap.botWorkspace.selectedTargetKey = '/work/trade-contract';
+        targetSnap.workspaceProfile = { workspaceKey: '/work/trade-contract', repoKey: 'git:/work/trade-contract/.git', displayName: 'main', source: 'workspace', hasOverride: true, focus: 'Check vault reentrancy' };
+        deferred.setBotTarget.shift().ok(copy(targetSnap));
+        await tick();
+        await tick();
+
+        // Stale __bot_chat__ scope response arrives LATE -> MUST be discarded!
+        if (staleBotScopeReq) {
+          staleBotScopeReq.ok({
+            reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'non-git', isGit: false, uncommittedCount: 0,
+            summary: 'stale-bot-chat', scopeToken: 'tok-stale-bot',
+            fixPlanPreview: { executor: 'none', reason: 'bot-home-readonly', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
+          });
+          await tick();
+        }
+        check(q('.fix-plan-preview').getAttribute('data-fix-plan-reason') !== 'bot-home-readonly', '过期 __bot_chat__ 范围预览不得污染目标项目');
+
+        // Resolve trade-contract's fresh scope preview and latest run
+        const freshTargetScopeReq = deferred.getScope.pop();
+        check(Boolean(freshTargetScopeReq), '切换目标项目后应刷新 cr.getScopePreview');
+        freshTargetScopeReq.ok({
+          reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'branch', isGit: true, branch: 'feat/escrow-v2', baseline: 'main', commitCount: 3, uncommittedCount: 0,
+          summary: 'main..feat/escrow-v2 (3 commits)', scopeToken: 'tok-trade-contract',
+          fixPlanPreview: { executor: 'reviewer', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true }
+        });
+        while (deferred.getLatest.length > 0) deferred.getLatest.shift().ok(null);
+        await tick();
+        await tick();
+
+        check(q('#cr-bot-target-select').value === '/work/trade-contract', '下拉框保持选中 trade-contract');
+        check(!q('[data-action="allow-direct-fix"]').disabled && q('[data-action="allow-direct-fix"]').getAttribute('aria-checked') === 'true', '切到目标项目后恢复 Auto-fix 开关');
+        check(!q('[data-policy-control="max-rounds"]').classList.contains('is-disabled') && q('.stepper-val').textContent.includes('5'), '切到目标项目后恢复 maxRounds=5');
+        check(q('.scope-preview-text').textContent.includes('feat/escrow-v2'), '切到目标项目后展示 trade-contract 审阅范围');
+        check(!q('[data-action="run-review"]').disabled, '切到目标项目后 Start Review 可用');
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})

@@ -266,10 +266,83 @@ function resolvePathEvenIfMissing(p: string): string {
   }
 }
 
-export function validateProjectReviewPath(raw: string, botHomes: string[] = []): { ok: true; resolved: string } | { ok: false; reason: string } {
+export type ValidateProjectReviewPathOptions = {
+  allowBotWorkspace?: boolean
+  botHomes?: string[]
+}
+
+function resolveBotsContainerCandidates(): {
+  resolvedPaths: string[]
+  stats: fs.Stats[]
+} {
+  const home = os.homedir()
+  const realHome = (() => { try { return fs.realpathSync(home) } catch { return home } })()
+  const uniquePaths = Array.from(new Set([
+    path.join(home, '.orca', 'bots'),
+    path.join(realHome, '.orca', 'bots')
+  ].filter(Boolean)))
+  const stats = uniquePaths
+    .map(p => fs.statSync(p, { throwIfNoEntry: false }))
+    .filter((s): s is fs.Stats => !!s)
+  const resolvedPaths = Array.from(
+    new Set(uniquePaths.flatMap(p => [p, resolvePathEvenIfMissing(p)]))
+  )
+  return { resolvedPaths, stats }
+}
+
+function trimTrailingSeparators(raw: string): string {
+  const root = path.parse(raw).root
+  return raw === root ? raw : raw.replace(/[\\/]+$/, '')
+}
+
+/**
+ * Returns true ONLY when `raw` is a concrete, non-symlink single-segment subdirectory
+ * directly under `<home>/.orca/bots/<single-bot-dir>` (never the container itself, never nested deeper,
+ * and never a symlink escaping outside `~/.orca/bots`).
+ */
+export function isConcreteBotWorkspacePath(raw: string | undefined): boolean {
+  if (!raw || typeof raw !== 'string') return false
+  if (!path.isAbsolute(raw) && !/^[a-zA-Z]:[\\/]/.test(raw)) return false
   try {
+    const cleaned = trimTrailingSeparators(raw)
+    const lstat = fs.lstatSync(cleaned, { throwIfNoEntry: false })
+    if (!lstat || lstat.isSymbolicLink() || !lstat.isDirectory()) return false
+    const resolved = fs.realpathSync(cleaned)
+    const parent = path.dirname(resolved)
+    const base = path.basename(resolved)
+    if (!base || base === '.' || base === '..' || parent === resolved) return false
+    const { resolvedPaths, stats } = resolveBotsContainerCandidates()
+    const parentStat = fs.statSync(parent, { throwIfNoEntry: false })
+    const parentMatchesContainer =
+      (parentStat ? stats.some(st => sameFile(st, parentStat)) : false) ||
+      resolvedPaths.some(bp => normalizePathForCompare(parent) === normalizePathForCompare(bp))
+    if (!parentMatchesContainer) return false
+    // Also verify the container directory itself is not a symlink redirecting out of ~/.orca/bots
+    const rawParent = path.dirname(path.resolve(cleaned))
+    const rawParentLstat = fs.lstatSync(rawParent, { throwIfNoEntry: false })
+    if (rawParentLstat?.isSymbolicLink()) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function validateProjectReviewPath(
+  raw: string,
+  botHomesOrOpts: string[] | ValidateProjectReviewPathOptions = [],
+  extraOpts?: { allowBotWorkspace?: boolean }
+): { ok: true; resolved: string } | { ok: false; reason: string } {
+  try {
+    const botHomes = Array.isArray(botHomesOrOpts)
+      ? botHomesOrOpts
+      : (Array.isArray(botHomesOrOpts?.botHomes) ? botHomesOrOpts.botHomes : [])
+    const allowBotWorkspace = Array.isArray(botHomesOrOpts)
+      ? Boolean(extraOpts?.allowBotWorkspace)
+      : Boolean(botHomesOrOpts?.allowBotWorkspace)
     if (!raw || typeof raw !== 'string') throw Error('Target path must be an absolute directory')
     if (!path.isAbsolute(raw) && !/^[a-zA-Z]:[\\/]/.test(raw)) throw Error('Target path must be an absolute directory')
+    const cleanedRaw = trimTrailingSeparators(raw)
+    const rawLstat = fs.lstatSync(cleanedRaw, { throwIfNoEntry: false })
     const resolved = fs.realpathSync(raw)
     const target = fs.statSync(resolved)
     if (!target.isDirectory()) throw Error('Target path must be a directory')
@@ -298,16 +371,8 @@ export function validateProjectReviewPath(raw: string, botHomes: string[] = []):
     const sysTmp = os.tmpdir()
     const realTmp = (() => { try { return fs.realpathSync(sysTmp) } catch { return sysTmp } })()
 
-    // Descendant-blocked guards grouped by category for stable error classification.
-    const blockedGroups: Array<{ paths: string[]; message: string }> = [
-      {
-        paths: [
-          path.join(home, '.orca', 'bots'),
-          path.join(realHome, '.orca', 'bots'),
-          ...botHomes
-        ],
-        message: 'Bot Home directories cannot be reviewed. Switch to a project workspace.'
-      },
+    // Always-blocked internal and temporary directory guards (never bypassed even with allowBotWorkspace).
+    const alwaysBlockedGroups: Array<{ paths: string[]; message: string }> = [
       {
         paths: [
           path.join(orcaWorkspacesDir, '.orca-preparing'),
@@ -323,23 +388,25 @@ export function validateProjectReviewPath(raw: string, botHomes: string[] = []):
       }
     ]
 
-    const preparedGroups = blockedGroups.map(group => {
-      const uniquePaths = Array.from(new Set(group.paths.filter(Boolean)))
+    const prepareGroup = (paths: string[], message: string) => {
+      const uniquePaths = Array.from(new Set(paths.filter(Boolean)))
       const roots = uniquePaths
         .map(p => fs.statSync(p, { throwIfNoEntry: false }))
         .filter((s): s is fs.Stats => !!s)
       const resolvedPaths = Array.from(
         new Set(uniquePaths.flatMap(p => [p, resolvePathEvenIfMissing(p)]))
       )
-      return { roots, resolvedPaths, message: group.message }
-    })
+      return { roots, resolvedPaths, message }
+    }
+
+    const preparedAlwaysBlocked = alwaysBlockedGroups.map(g => prepareGroup(g.paths, g.message))
 
     const ancestors: Array<{ p: string; stat: fs.Stats }> = []
     for (let p = resolved; p !== path.dirname(p); p = path.dirname(p)) {
       ancestors.push({ p, stat: fs.statSync(p) })
     }
 
-    for (const group of preparedGroups) {
+    for (const group of preparedAlwaysBlocked) {
       for (const anc of ancestors) {
         if (
           group.roots.some(root => sameFile(root, anc.stat)) ||
@@ -349,6 +416,59 @@ export function validateProjectReviewPath(raw: string, botHomes: string[] = []):
         }
       }
     }
+
+    // Bot Home guard:
+    // - `~/.orca/bots` container itself is ALWAYS blocked.
+    // - Any symlink placed inside `~/.orca/bots` escaping outside is ALWAYS blocked.
+    // - When allowBotWorkspace is false (default), `~/.orca/bots/<bot>` and all `botHomes` are blocked.
+    // - When allowBotWorkspace is true, ONLY a concrete single-segment subdirectory `<home>/.orca/bots/<bot>`
+    //   (non-symlink, not container, not nested deeper) is allowed.
+    const botsContainer = resolveBotsContainerCandidates()
+    const botHomeError = 'Bot Home directories cannot be reviewed. Switch to a project workspace.'
+    const rawLexical = path.resolve(cleanedRaw)
+    const rawParentResolved = resolvePathEvenIfMissing(path.dirname(rawLexical))
+    const rawInsideBotsContainer = botsContainer.resolvedPaths.some(
+      bp => isSameOrDescendantPath(rawLexical, bp) || isSameOrDescendantPath(rawParentResolved, bp)
+    )
+    if (rawInsideBotsContainer && rawLstat?.isSymbolicLink()) {
+      throw Error(botHomeError)
+    }
+    const isBotsContainerItself =
+      botsContainer.stats.some(st => sameFile(st, target)) ||
+      botsContainer.resolvedPaths.some(bp => normalizePathForCompare(resolved) === normalizePathForCompare(bp))
+    if (isBotsContainerItself) {
+      throw Error(botHomeError)
+    }
+
+    const botPathsToBlock = [
+      path.join(home, '.orca', 'bots'),
+      path.join(realHome, '.orca', 'bots'),
+      ...botHomes
+    ]
+    const botGroup = prepareGroup(botPathsToBlock, botHomeError)
+    const hitsBotHome = ancestors.some(
+      anc =>
+        botGroup.roots.some(root => sameFile(root, anc.stat)) ||
+        botGroup.resolvedPaths.some(bp => isSameOrDescendantPath(anc.p, bp))
+    )
+    if (hitsBotHome) {
+      if (!allowBotWorkspace || !isConcreteBotWorkspacePath(cleanedRaw)) {
+        throw Error(botHomeError)
+      }
+      // Even with allowBotWorkspace, ensure resolved does not lie inside a DIFFERENT explicit botHome.
+      const extraBotGroup = prepareGroup(botHomes, botHomeError)
+      const hitsOtherExtraBot = ancestors.some(anc => {
+        if (sameFile(anc.stat, target)) return false
+        return (
+          extraBotGroup.roots.some(root => sameFile(root, anc.stat)) ||
+          extraBotGroup.resolvedPaths.some(bp => isSameOrDescendantPath(anc.p, bp))
+        )
+      })
+      if (hitsOtherExtraBot) {
+        throw Error(botHomeError)
+      }
+    }
+
     return { ok: true, resolved }
   } catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) } }
 }

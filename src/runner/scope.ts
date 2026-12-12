@@ -743,12 +743,61 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
   })
 }
 
+export type ResolveScopeOptions = {
+  isBotHomeOnly?: boolean
+}
+
+function makeBotChatScopeResult(
+  dir: string,
+  requestedMode: ReviewScopeMode,
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+): ResolvedGitScope {
+  if (reviewMode === 'architecture') {
+    return {
+      preview: {
+        reviewMode: 'architecture',
+        requestedMode,
+        effectiveMode: 'non-git',
+        isGit: false,
+        uncommittedCount: 0,
+        summary: 'architecture · bot-chat (read-only)'
+      },
+      promptText: [
+        'Scope mode: architecture · bot-chat (strictly read-only Bot conversation & proposal review)',
+        `Audit the technical proposal (in proposal-brief.md if present in the report directory), Additional Focus Notes, and any referenced design notes or workspace files grounded against ${dir}.`,
+        'Strictly read-only Bot Home protection: NEVER modify, create, or delete `SOUL.md`, `MEMORY.md`, `bot.json`, or any file in the Bot Home directory.'
+      ].join('\n')
+    }
+  }
+  return {
+    preview: {
+      reviewMode: 'code',
+      requestedMode,
+      effectiveMode: 'non-git',
+      isGit: false,
+      uncommittedCount: 0,
+      summary: 'bot-chat (read-only)'
+    },
+    promptText: [
+      'Scope mode: bot-chat (strictly read-only Bot conversation & workspace audit — non-git)',
+      `Review the active Bot conversation context, Additional Focus Notes, and any referenced files inside ${dir} in strictly read-only mode.`,
+      'Strictly read-only Bot Home protection: NEVER modify, create, or delete `SOUL.md`, `MEMORY.md`, `bot.json`, or any file in the Bot Home directory. Skip generated artifacts, dependency caches, and symlinks pointing outside the directory.'
+    ].join('\n')
+  }
+}
+
 export function resolveGitScope(
   dir: string,
   mode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
   workspaceId = '',
-  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE,
+  options?: ResolveScopeOptions
 ): ResolvedGitScope {
+  if (options?.isBotHomeOnly) {
+    const requestedMode: ReviewScopeMode = isReviewScopeMode(mode) ? mode : DEFAULT_REVIEW_SCOPE
+    const normalizedMode: ReviewMode = normalizeReviewMode(reviewMode)
+    return finalizeResolvedScope(dir, workspaceId, makeBotChatScopeResult(dir, requestedMode, normalizedMode))
+  }
   return finalizeResolvedScope(dir, workspaceId, readGitScope(dir, mode, reviewMode))
 }
 
@@ -756,8 +805,14 @@ export async function resolveGitScopeAsync(
   dir: string,
   mode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
   workspaceId = '',
-  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE,
+  options?: ResolveScopeOptions
 ): Promise<ResolvedGitScope> {
+  if (options?.isBotHomeOnly) {
+    const requestedMode: ReviewScopeMode = isReviewScopeMode(mode) ? mode : DEFAULT_REVIEW_SCOPE
+    const normalizedMode: ReviewMode = normalizeReviewMode(reviewMode)
+    return finalizeResolvedScope(dir, workspaceId, makeBotChatScopeResult(dir, requestedMode, normalizedMode))
+  }
   return finalizeResolvedScope(dir, workspaceId, await readGitScopeAsync(dir, mode, reviewMode))
 }
 
@@ -765,16 +820,18 @@ export function previewWorkspaceScope(
   dir: string,
   requestedMode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
   workspaceId = '',
-  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE,
+  options?: ResolveScopeOptions
 ): CrScopePreview {
-  return resolveGitScope(dir, requestedMode, workspaceId, reviewMode).preview
+  return resolveGitScope(dir, requestedMode, workspaceId, reviewMode, options).preview
 }
 
 export async function previewWorkspaceScopeAsync(
   dir: string,
   requestedMode: ReviewScopeMode = DEFAULT_REVIEW_SCOPE,
   workspaceId = '',
-  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE,
+  options?: ResolveScopeOptions
 ): Promise<CrScopePreview> {
-  return (await resolveGitScopeAsync(dir, requestedMode, workspaceId, reviewMode)).preview
+  return (await resolveGitScopeAsync(dir, requestedMode, workspaceId, reviewMode, options)).preview
 }

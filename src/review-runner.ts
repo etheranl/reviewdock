@@ -16,10 +16,12 @@ export {
   buildWindowsCmdCommandLine,
   escapeWindowsCmdArg,
   execCli,
+  isConcreteBotWorkspacePath,
   resolveOrcaCliBin,
   resolveStopConvergenceTimeoutMs,
   sameLocalWorkspacePath,
-  validateProjectReviewPath
+  validateProjectReviewPath,
+  type ValidateProjectReviewPathOptions
 } from './runner/paths'
 
 export {

@@ -26,7 +26,7 @@ import {
   resolveReReviewersForFixPlan,
   roundGate
 } from './gate'
-import { readTextPrefix, REPORT_LANGUAGE_NAMES } from './paths'
+import { readTextPrefix, REPORT_LANGUAGE_NAMES, sameLocalWorkspacePath, toWorktreeSelector } from './paths'
 import {
   buildFullRepoDirectives,
   formatFencedRepoMetadata,
@@ -107,9 +107,11 @@ export function buildReviewSpecMarkdown(
 ): string {
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const isArchitecture = run.reviewMode === 'architecture'
-  const round = isArchitecture ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
-  const effectiveMaxRounds = isArchitecture ? 1 : run.maxRounds
   const plan = specOptions?.fixPlanOverride ?? resolveEffectiveFixPlan(run)
+  const isBotHomeOnly = Boolean(run.isBotHomeOnly || plan.reason === 'bot-home-readonly')
+  const isReadOnlyLocked = isArchitecture || isBotHomeOnly
+  const round = isReadOnlyLocked ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
+  const effectiveMaxRounds = isReadOnlyLocked ? 1 : run.maxRounds
   const baseAgent = baseAgentOf(agent)
   const launchedList = Array.isArray(run.launched) ? run.launched : []
   const launchedItem = launchedList.find(x => slotKeyOf(x) === agent)
@@ -119,15 +121,15 @@ export function buildReviewSpecMarkdown(
       ? `${launchedItem.displayLabel} (${agent})`
       : agent
   const isSingleDirectFix = Boolean(
-    !isArchitecture &&
+    !isReadOnlyLocked &&
     !specOptions?.readOnlyOverride &&
     plan.executor === 'reviewer' &&
     plan.reason === 'single-reviewer-direct' &&
     !run.fixedBy
   )
-  const isOriginFixMode = Boolean(!isArchitecture && plan.executor === 'origin' && !run.fixedBy)
+  const isOriginFixMode = Boolean(!isReadOnlyLocked && plan.executor === 'origin' && !run.fixedBy)
   const isReviewerFixOrchestrated = Boolean(
-    !isArchitecture &&
+    !isReadOnlyLocked &&
     plan.executor === 'reviewer' &&
     plan.reason !== 'single-reviewer-direct' &&
     !run.fixedBy
@@ -143,8 +145,8 @@ export function buildReviewSpecMarkdown(
   const previousReports = Array.isArray(specOptions?.previousReports)
     ? specOptions!.previousReports.filter(p => typeof p === 'string' && p.trim().length > 0)
     : []
-  const hasPreviousReportContext = Boolean(!isArchitecture && specOptions?.sameScopeConfirmed && previousReports.length > 0)
-  const shouldApplyConvergenceLock = !isArchitecture && (Boolean(handoffContext) || (round >= 2 && hasPreviousReportContext))
+  const hasPreviousReportContext = Boolean(!isReadOnlyLocked && specOptions?.sameScopeConfirmed && previousReports.length > 0)
+  const shouldApplyConvergenceLock = !isReadOnlyLocked && (Boolean(handoffContext) || (round >= 2 && hasPreviousReportContext))
 
   const isFullRepo = run.reviewScope === 'full-repo'
   const baselineScopeText = handoffContext && !isArchitecture
@@ -162,12 +164,16 @@ export function buildReviewSpecMarkdown(
 
   const sections: string[] = [
     title,
-    isArchitecture ? 'Review mode: architecture (strictly read-only, single-round)' : 'Review mode: code',
+    isArchitecture
+      ? 'Review mode: architecture (strictly read-only, single-round)'
+      : isBotHomeOnly
+        ? 'Review mode: code (bot-home-readonly: strictly read-only, single-round)'
+        : 'Review mode: code',
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
-    ...(!isArchitecture && handoffContext?.previousRunId
+    ...(!isReadOnlyLocked && handoffContext?.previousRunId
       ? [`Previous run: ${handoffContext.previousRunId}`]
-      : !isArchitecture && specOptions?.previousRunId
+      : !isReadOnlyLocked && specOptions?.previousRunId
         ? [`Previous run: ${specOptions.previousRunId}`]
         : []),
     `Before starting, check ${path.join(path.dirname(report), 'stop-requested.json')}. If it exists, end this task without starting a review or applying changes.`,
@@ -183,8 +189,12 @@ export function buildReviewSpecMarkdown(
       '## Proposal & Design Context',
       [
         `1. Check \`${proposalBriefPath}\` first. If it exists, read it thoroughly — it contains the technical proposal, goals, constraints, and referenced RFC/design docs distilled from the user's conversation.`,
-        '2. Combine `proposal-brief.md` (if present), Additional Focus Notes, any changed or referenced RFC/design docs, and relevant repository architecture/code inside the project directory to ground every risk and trade-off in real system facts.',
-        `3. **STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only architecture audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
+        isBotHomeOnly
+          ? '2. Combine `proposal-brief.md` (if present), Additional Focus Notes, and any referenced design notes or workspace files to ground every risk and trade-off in real system facts.'
+          : '2. Combine `proposal-brief.md` (if present), Additional Focus Notes, any changed or referenced RFC/design docs, and relevant repository architecture/code inside the project directory to ground every risk and trade-off in real system facts.',
+        isBotHomeOnly
+          ? `3. **STRICTLY READ-ONLY (BOT HOME PROTECTED)**: NEVER modify, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`). Do NOT apply patches and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
+          : `3. **STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only architecture audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
       ].join('\n'),
       [
         '## Architecture & Technical Design Severity Rubric',
@@ -275,9 +285,22 @@ export function buildReviewSpecMarkdown(
       ].join('\n')
     )
   } else {
-    sections.push(
-      `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`
-    )
+    if (isBotHomeOnly) {
+      const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
+      sections.push(
+        [
+          '## Strictly Read-Only Bot Chat Review (Bot Home Protected)',
+          `- Check \`${proposalBriefPath}\` if present, together with Additional Focus Notes and any referenced files.`,
+          `- **HARD GUARDRAIL**: NEVER modify, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`).`,
+          `- Do NOT apply patches, do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`, and do NOT trigger fixes or follow-up rounds (single-round \`1 / 1\`).`,
+          `- Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations (when applicable), and verification steps.`
+        ].join('\n')
+      )
+    } else {
+      sections.push(
+        `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`
+      )
+    }
     if (isOriginFixMode) {
       sections.push(
         `Direct-fix & cross-review mode is ENABLED (Single-Author mode): stay strictly read-only across EVERY round — only the coordinator / original conversation agent edits code so reviewers never fight over edits. Once all audit reports land, the single author triages and applies minimal patches ONLY for confirmed High/Medium findings, then dispatches Round ${Math.min(round + 1, run.maxRounds)} regression verification.`
@@ -316,8 +339,8 @@ export function buildReviewSpecMarkdown(
     `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
     'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix"}]\n```',
     'Only objective unresolved **High / Medium** findings block and trigger fixes or follow-up rounds (Low / Info items are advisory only). Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
-    `Round: ${round} / ${run.maxRounds}. Max rounds: ${run.maxRounds}. ` + (
-      roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes'
+    `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. ` + (
+      roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'
         ? 'At or above the round limit with no unresolved Medium / High findings, pass without blocking and list remaining Low / Info items.'
         : 'At or above the round limit, remaining items must still be resolved or explicitly confirmed by the user.'
     ),
@@ -338,13 +361,21 @@ export function buildCoordinatorSpecMarkdown(
 ): string {
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const isArchitecture = run.reviewMode === 'architecture'
-  const round = isArchitecture ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
-  const effectiveMaxRounds = isArchitecture ? 1 : run.maxRounds
   const docStr = reviewDocStrings(uiLocale)
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
   const plan = coordCtx?.fixPlan ?? resolveEffectiveFixPlan(run)
-  const hasAutoFix = !isArchitecture && plan.executor !== 'none'
+  const isBotHomeOnly = Boolean(run.isBotHomeOnly || plan.reason === 'bot-home-readonly')
+  const isReadOnlyLocked = isArchitecture || isBotHomeOnly
+  const round = isReadOnlyLocked ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
+  const effectiveMaxRounds = isReadOnlyLocked ? 1 : run.maxRounds
+  const hasAutoFix = !isReadOnlyLocked && plan.executor !== 'none'
   const isReusedCoordinator = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
+  const hasSeparateCoordinatorWorkspace = Boolean(
+    (run.coordinatorWorkspaceId && run.coordinatorWorkspaceId !== run.workspaceId) ||
+    (run.coordinatorWorkspacePath && !sameLocalWorkspacePath(run.coordinatorWorkspacePath, run.workspacePath))
+  )
+  const targetWorktreeSelector = toWorktreeSelector(run.workspaceId)
+  const workerWorktreeArg = hasSeparateCoordinatorWorkspace ? shellSingleQuote(targetWorktreeSelector) : 'current'
   const effectiveVerifyReviewers = hasAutoFix ? resolveReReviewersForFixPlan({ ...run, fixPlan: plan }) : []
   const keepSubReviewersOpen = run.autoCloseCompletedSessions === false
   const runMetaFile = path.join(run.reportDir, 'orchestration-run.json')
@@ -401,7 +432,7 @@ export function buildCoordinatorSpecMarkdown(
     const parts = [
       `"$ORCA"`, 'orchestration', 'worker-start',
       '--environment', 'local',
-      '--worktree', 'current',
+      '--worktree', workerWorktreeArg,
       '--agent', item.agent
     ]
     if (item.agent !== 'devin' && eff.model) {
@@ -510,14 +541,18 @@ export function buildCoordinatorSpecMarkdown(
     ? [
         '## Hard Read-Only Mode (Zero Code Edits)',
         [
-          '- **STRICTLY READ-ONLY**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply any patches, do **NOT** run `git commit`, `git push`, `git checkout`, or `git reset`, and do **NOT** open follow-up review rounds automatically.',
-          ...(isArchitecture || plan.reason === 'architecture-mode'
-            ? ['- **Reason**: Architecture & Technical Design Review mode is strictly read-only and single-round (`1 / 1`) — zero project file edits, zero patches, zero auto-fix loops, and zero Round 2 auto-triggers.']
-            : plan.reason === 'no-origin-session'
-              ? ['- **Reason**: Auto-fix is downgraded to read-only because no reusable original user conversation was detected and fix-with-reviewer is disabled.']
-              : plan.reason === 'non-git'
-                ? ['- **Reason**: Auto-fix is downgraded to read-only because this workspace is not a Git repository (patch rollback protection unavailable).']
-                : []),
+          isBotHomeOnly
+            ? `- **STRICTLY READ-ONLY (BOT HOME PROTECTED)**: NEVER modify, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`). Do **NOT** apply any patches, do **NOT** run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`, and do **NOT** open follow-up review rounds automatically.`
+            : '- **STRICTLY READ-ONLY**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply any patches, do **NOT** run `git commit`, `git push`, `git checkout`, or `git reset`, and do **NOT** open follow-up review rounds automatically.',
+          ...(isBotHomeOnly
+            ? ['- **Reason**: Bot chat review mode (`bot-home-readonly`) is strictly read-only and single-round (`1 / 1`) to protect Bot Home files — zero edits, zero patches, zero Git writes, and zero Round 2 auto-triggers.']
+            : isArchitecture || plan.reason === 'architecture-mode'
+              ? ['- **Reason**: Architecture & Technical Design Review mode is strictly read-only and single-round (`1 / 1`) — zero project file edits, zero patches, zero auto-fix loops, and zero Round 2 auto-triggers.']
+              : plan.reason === 'no-origin-session'
+                ? ['- **Reason**: Auto-fix is downgraded to read-only because no reusable original user conversation was detected and fix-with-reviewer is disabled.']
+                : plan.reason === 'non-git'
+                  ? ['- **Reason**: Auto-fix is downgraded to read-only because this workspace is not a Git repository (patch rollback protection unavailable).']
+                  : []),
           '- Collect all reviewer reports and present the consolidated findings directly to the user for manual review.'
         ].join('\n')
       ]
@@ -528,7 +563,9 @@ export function buildCoordinatorSpecMarkdown(
         '## Step 0 — Distill Conversation Proposal Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
         [
           `Before running Step 1 to dispatch sub-reviewers, distill any technical proposal, architecture plan, goals, non-goals, constraints, open trade-offs, and referenced RFC/design doc paths from this conversation into \`${proposalBriefFile}\`:`,
-          `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
+          hasSeparateCoordinatorWorkspace || isBotHomeOnly
+            ? `- Write atomically strictly inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the Bot Home directory (\`${run.coordinatorWorkspacePath || run.workspacePath}\`, including \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`) or the project workspace (\`${run.workspacePath}\`).`
+            : `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
           '- **Data minimization & privacy**: distill ONLY technical architecture facts relevant to this review using workspace-relative paths; strictly exclude secrets, API keys, tokens, credentials, unrelated personal information, or PII (this brief is shared with sub-reviewers).',
           '- Every sub-reviewer spec instructs workers to read `proposal-brief.md` alongside Additional Focus Notes, changed/referenced design docs, and repository code.',
           '- If no architecture proposal was discussed in this conversation, write a short 2–3 line note in `proposal-brief.md` stating that no separate chat proposal was provided and pointing reviewers to Additional Focus Notes and the repository architecture.'
@@ -556,17 +593,34 @@ export function buildCoordinatorSpecMarkdown(
   }
   stateCheckpointBullets.push('```json', stateSchemaExample, '```')
 
+  const crossWorkspaceNoteSections: string[] = hasSeparateCoordinatorWorkspace
+    ? [
+        '## Cross-Workspace Coordinator Context (Bot Chat → Target Project)',
+        [
+          `- You are orchestrating this review from the user's Bot chat (\`${run.coordinatorWorkspacePath || run.coordinatorWorkspaceId}\`) while auditing the target project workspace \`${run.workspacePath}\`.`,
+          `- Dispatch EVERY sub-reviewer (and any follow-up verification or reviewer-fixer worker) explicitly into the target project workspace via \`--worktree ${targetWorktreeSelector}\` (do not target the Bot workspace).`,
+          `- **Bot Home Protection**: NEVER write, edit, or delete files inside the Bot Home directory (\`${run.coordinatorWorkspacePath || run.coordinatorWorkspaceId}\`, including \`SOUL.md\`, \`MEMORY.md\`, or \`bot.json\`). Write \`proposal-brief.md\`, \`architecture-brief.md\`, \`coordinator-state.json\`, and all review artifacts strictly inside \`${run.reportDir}\`.`
+        ].join('\n')
+      ]
+    : []
+
   const sections: string[] = [
     isArchitecture
       ? `# ReviewDock Architecture & Technical Design Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`
       : `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`,
-    isArchitecture ? 'Review mode: architecture (strictly read-only, single-round)' : 'Review mode: code',
+    isArchitecture
+      ? 'Review mode: architecture (strictly read-only, single-round)'
+      : isBotHomeOnly
+        ? 'Review mode: code (bot-home-readonly: strictly read-only, single-round)'
+        : 'Review mode: code',
     ...(coordRepoMeta ? [coordRepoMeta] : []),
     `Workspace: ${run.workspacePath}`,
+    ...(hasSeparateCoordinatorWorkspace ? [`Coordinator workspace: ${run.coordinatorWorkspacePath || run.coordinatorWorkspaceId}`] : []),
     `Report directory: ${run.reportDir}`,
     `Report language: ${reportLang}`,
     ...(run.focus ? [`Additional review focus: ${run.focus}`] : []),
     stopCheckDirective,
+    ...crossWorkspaceNoteSections,
     ...readOnlyGuardSections,
     ...fullRepoCoordSections,
     '## Frozen Reviewer Lineup (Do NOT Substitute Silently)',
@@ -634,7 +688,7 @@ export function buildCoordinatorSpecMarkdown(
         '   - Run relevant build/typecheck/tests and never run `git commit`, `git push`, `git reset --hard`, or switch branches.',
         `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` (listing every modified workspace-relative file in \`changedFiles\` so ReviewDock captures \`${authorPatchPath}\` for one-click Undo/Reapply and refuses patches with missing or undeclared files), and update \`${stateFile}\` with \`decision\`, \`phase\`, and \`fixSummaryPath\`.`,
         `4. **Round ${nextRound}+ Strict Regression-Only Verification (Convergence Lock & Per-Round Fix Summaries)**:`,
-        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`$(date -u +%Y%m%dT%H%M%SZ)-r${nextRound}\`), update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, \`Previous run: ${run.runId}\`, referencing \`${authorFixSummaryPath}\` and \`${authorPatchPath}\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start${keepOpenFlag}\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`,
+        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`$(date -u +%Y%m%dT%H%M%SZ)-r${nextRound}\`), update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, \`Previous run: ${run.runId}\`, referencing \`${authorFixSummaryPath}\` and \`${authorPatchPath}\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`,
         `   - For Round 2 and every subsequent round \`<roundDir>\` (where \`R < ${run.maxRounds}\`): whenever you apply another fix or make a skip/halt triage decision after that round's reports land, you MUST ALSO atomically write \`<roundDir>/fix-summary-${authorAgent}.md\` (with \`changedFiles\` declared), \`<roundDir>/coordinator-decision.json\`, and \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` inside that round's own directory so ReviewDock captures a dedicated per-round patch \`<roundDir>/fix-origin.patch\` for cross-round Undo / Reapply.`
       ].join('\n')
     )
@@ -654,7 +708,7 @@ export function buildCoordinatorSpecMarkdown(
     const isReusedOrig = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
     const keepOpenFlag = keepSubReviewersOpen ? ' --keep-open' : ''
     const coordinatorGuard = isReusedOrig
-      ? `**Coordinator Guardrail (Original Conversation Read-Only)**: Because \`fixWithReviewer\` is enabled, YOU (the original conversation) act **strictly as orchestrator** — do **NOT** edit project workspace files directly yourself! Delegate all confirmed High/Medium fixes exclusively to the frozen reviewer fixer \`${fixerSlot}\` (via \`orca orchestration worker-start --agent ${fixerBaseAgent}${fixerModelFlags}${keepOpenFlag}\`).`
+      ? `**Coordinator Guardrail (Original Conversation Read-Only)**: Because \`fixWithReviewer\` is enabled, YOU (the original conversation) act **strictly as orchestrator** — do **NOT** edit project workspace files directly yourself! Delegate all confirmed High/Medium fixes exclusively to the frozen reviewer fixer \`${fixerSlot}\` (via \`orca orchestration worker-start --worktree ${workerWorktreeArg} --agent ${fixerBaseAgent}${fixerModelFlags}${keepOpenFlag}\`).`
       : `**Frozen Reviewer Fixer**: \`${fixerSlot}\` is the sole designated fixer across all rounds; never allow multiple reviewers to edit code concurrently.`
     const verifyClause =
       effectiveVerifyReviewers.length > 0

@@ -640,19 +640,25 @@ export function synthesizeExternalRun(
     return item
   })
 
+  const isBotReadOnlyExternal = Boolean(w.isBotHomeOnly || pointerRun?.isBotHomeOnly || pointerRun?.fixPlan?.reason === 'bot-home-readonly')
   const isArchExternal = parsedReviewMode === 'architecture'
+  const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
   // L10: Fall back to Round 1 when round cannot be resolved from state/spec/report (never bucket dir count).
-  // H-01: Architecture mode external runs are strictly single-round read-only (round=1, maxRounds=1, no follow-up lineage).
-  const effectiveRound = isArchExternal ? 1 : (round ?? Math.max(1, fallbackRound))
+  // H-01: Architecture mode and Bot-chat-only external runs are strictly single-round read-only (round=1, maxRounds=1, no follow-up lineage).
+  const effectiveRound = isReadOnlyLockedExternal ? 1 : (round ?? Math.max(1, fallbackRound))
   const pointerFixEnabled = Boolean(
     pointerRun &&
     pointerRun.reviewMode !== 'architecture' &&
+    !pointerRun.isBotHomeOnly &&
+    pointerRun.fixPlan?.reason !== 'bot-home-readonly' &&
     (pointerRun.fixPlan ? pointerRun.fixPlan.executor !== 'none' : pointerRun.allowDirectFixAndReReview)
   )
   const isOrchestratedFollowUp = Boolean(
-    !isArchExternal &&
+    !isReadOnlyLockedExternal &&
     pointerRun &&
     pointerRun.reviewMode !== 'architecture' &&
+    !pointerRun.isBotHomeOnly &&
+    pointerRun.fixPlan?.reason !== 'bot-home-readonly' &&
     path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
     pointerRun.dispatchMode === 'orchestrated' &&
     pointerFixEnabled &&
@@ -705,9 +711,9 @@ export function synthesizeExternalRun(
     : []
 
   // Project read-only in-memory fixHandoff from coordinator-state.json when sidecar has not been persisted yet.
-  // H-01: Never project fixHandoff on Architecture mode external runs.
-  let projectedFixHandoff: CrFixHandoffState | undefined = !isArchExternal && sidecar?.fixHandoff ? structuredClone(sidecar.fixHandoff) : undefined
-  if (!isArchExternal && !projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
+  // H-01: Never project fixHandoff on Architecture mode or Bot-chat-only external runs.
+  let projectedFixHandoff: CrFixHandoffState | undefined = !isReadOnlyLockedExternal && sidecar?.fixHandoff ? structuredClone(sidecar.fixHandoff) : undefined
+  if (!isReadOnlyLockedExternal && !projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
     const inheritedPlan = isOrchestratedFollowUp && pointerRun ? resolveEffectiveFixPlan(pointerRun) : undefined
     const fixerRole: FixerRole = inheritedPlan?.executor === 'reviewer' ? 'reviewer' : 'origin'
     const fixerSlot: ReviewerSlotId =
@@ -797,11 +803,11 @@ export function synthesizeExternalRun(
     }
   }
 
-  const effectivePreviousRunId = isArchExternal ? undefined : (previousRunIdFromState ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined))
-  const frozenArchFixPlan = isArchExternal
+  const effectivePreviousRunId = isReadOnlyLockedExternal ? undefined : (previousRunIdFromState ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined))
+  const frozenLockedFixPlan = isReadOnlyLockedExternal
     ? {
         executor: 'none' as const,
-        reason: 'architecture-mode' as const,
+        reason: isBotReadOnlyExternal ? ('bot-home-readonly' as const) : ('architecture-mode' as const),
         autoFixRequested: false,
         fixWithReviewerRequested: false,
         hasIndependentReReview: false
@@ -829,13 +835,16 @@ export function synthesizeExternalRun(
     dispatchSettled: true,
     ownerPid: process.pid,
     workspaceId: w.workspaceId,
+    ...(w.coordinatorWorkspaceId ? { coordinatorWorkspaceId: w.coordinatorWorkspaceId } : {}),
+    ...(w.coordinatorWorkspacePath ? { coordinatorWorkspacePath: w.coordinatorWorkspacePath } : {}),
+    ...(isBotReadOnlyExternal ? { isBotHomeOnly: true } : {}),
     hostId: w.hostId,
     kind: w.kind,
     branch: w.branch,
     reportDir: dir,
     focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
     ...(parsedReviewMode ? { reviewMode: parsedReviewMode } : isOrchestratedFollowUp && pointerRun!.reviewMode ? { reviewMode: pointerRun!.reviewMode } : {}),
-    maxRounds: isArchExternal ? 1 : (maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)),
+    maxRounds: isReadOnlyLockedExternal ? 1 : (maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)),
     // M5: Inherit allowPassAtMaxRoundsWithoutMediumOrHigh and autoCloseCompletedSessions from workspace effective config.
     allowPassAtMaxRoundsWithoutMediumOrHigh:
       parsedAllowPass ??
@@ -845,12 +854,12 @@ export function synthesizeExternalRun(
     autoCloseCompletedSessions: isOrchestratedFollowUp
       ? (pointerRun!.autoCloseCompletedSessions ?? effectivePolicy.autoCloseCompletedSessions)
       : effectivePolicy.autoCloseCompletedSessions,
-    ...(isArchExternal
+    ...(isReadOnlyLockedExternal
       ? {
           allowDirectFixAndReReview: false,
           autoFixAndReReview: false,
           fixWithReviewer: false,
-          fixPlan: frozenArchFixPlan
+          fixPlan: frozenLockedFixPlan
         }
       : {}),
     ...(effectivePreviousRunId ? { previousRunId: effectivePreviousRunId } : {}),
@@ -877,8 +886,8 @@ export function synthesizeExternalRun(
             : {})
         }
       : {}),
-    ...(!isArchExternal && projectedFixHandoff ? { fixHandoff: projectedFixHandoff } : {}),
-    ...(!isArchExternal && sidecar?.convergenceHalted ? { convergenceHalted: structuredClone(sidecar.convergenceHalted) } : {}),
+    ...(!isReadOnlyLockedExternal && projectedFixHandoff ? { fixHandoff: projectedFixHandoff } : {}),
+    ...(!isReadOnlyLockedExternal && sidecar?.convergenceHalted ? { convergenceHalted: structuredClone(sidecar.convergenceHalted) } : {}),
     ...(sidecar?.summaryDocPath ? { summaryDocPath: sidecar.summaryDocPath } : {}),
     ...(sidecar?.historyDocPath ? { historyDocPath: sidecar.historyDocPath } : {}),
     ...(sidecar?.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: sidecar.summaryUpdatedAt } : {}),

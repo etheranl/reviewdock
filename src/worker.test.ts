@@ -6,7 +6,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { discoverCatalog, parseDevinCliModelsList, parseDevinConfigOptions } from './catalog'
-import { createDefaultConfig, formatStatusSummary, normalizeConfig, readConfigFile, writeConfig } from './config'
+import { BOT_CHAT_TARGET_KEY, createDefaultConfig, formatStatusSummary, MAX_BOT_TARGETS, normalizeConfig, readConfigFile, writeConfig } from './config'
 import type { CrCatalog, CrReviewLaunchResult, StandardAgentId } from './protocol'
 import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut, reconcileRunStatus } from './review-runner'
 import * as main from './worker'
@@ -2183,6 +2183,304 @@ if (args[0] === 'terminal' && args[1] === 'list') {
     else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
     if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
     else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+    if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
+    else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
+    if (prevLocale === undefined) delete process.env.REVIEWDOCK_UI_LOCALE
+    else process.env.REVIEWDOCK_UI_LOCALE = prevLocale
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Orca Bots area: cr.setBotTarget persistence/LRU/CAS, target preview, coordinator focus, openFindingFile, stale target fallback, and DEVIN_MODEL hook', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-bots-worker-')))
+  const fakeHome = path.join(dir, 'fake-home')
+  const tradeBotDir = path.join(fakeHome, '.orca', 'bots', 'trade')
+  const tradeContractDir = path.join(fakeHome, 'orca', 'workspaces', 'trade-contract', 'main')
+  const nocturneDir = path.join(fakeHome, 'orca', 'workspaces', 'nocturne-wallet', 'main')
+  const cfgPath = path.join(dir, 'cr-models.json')
+  const reportsDir = path.join(dir, 'reports')
+  const cliLog = path.join(dir, 'cli.jsonl')
+  const fakeCli = path.join(dir, 'fake-orca')
+
+  for (const d of [tradeBotDir, tradeContractDir, nocturneDir]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(tradeBotDir, 'SOUL.md'), '# Trade Bot\n')
+  fs.writeFileSync(path.join(tradeContractDir, 'README.md'), '# Trade Contract\n')
+  fs.mkdirSync(path.join(tradeContractDir, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(tradeContractDir, 'src', 'vault.ts'), 'export const vault = true\n')
+
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+  for (const repo of [tradeContractDir, nocturneDir]) {
+    git(repo, 'init', '-b', 'main')
+    git(repo, 'config', 'user.email', 'test@example.com')
+    git(repo, 'config', 'user.name', 'Test')
+    fs.writeFileSync(path.join(repo, 'init.txt'), 'init\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'init')
+  }
+
+  fs.writeFileSync(
+    fakeCli,
+    `#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+with open(${JSON.stringify(cliLog)}, "a") as f:
+  f.write(json.dumps(args) + "\\n")
+if args[:2] == ["worktree", "show"]:
+  wt = args[args.index("--worktree") + 1]
+  if wt == "folder:bot-trade":
+    print(json.dumps({"ok": True, "result": {"worktree": {"id": "folder:bot-trade", "hostId": "local", "path": ${JSON.stringify(tradeBotDir)}}}}))
+  else:
+    print(json.dumps({"ok": True, "result": {"worktree": {"id": "wt-trade-contract", "hostId": "local", "path": ${JSON.stringify(tradeContractDir)}}}}))
+elif args[:2] == ["worktree", "ps"]:
+  print(json.dumps({"ok": True, "result": {"truncated": False, "worktrees": [
+    {"worktreeId": "folder:bot-trade", "workspaceKind": "folder-workspace", "repo": "Bots", "bot": "trade", "path": ${JSON.stringify(tradeBotDir)}, "hostId": "local", "agents": [{"orcaSessionId": "bot-chat-42", "activity": {"listed": True, "title": "Trade Strategy"}}]},
+    {"worktreeId": "wt-trade-contract", "workspaceKind": "git", "repo": "trade-contract", "path": ${JSON.stringify(tradeContractDir)}, "hostId": "local", "agents": []}
+  ]}}))
+elif args[:2] == ["terminal", "list"]:
+  print(json.dumps({"ok": True, "result": {"terminals": [], "visualLayouts": []}}))
+elif args[:2] == ["agent", "list"]:
+  wt = args[args.index("--worktree") + 1] if "--worktree" in args else ""
+  if wt == "folder:bot-trade":
+    print(json.dumps({"ok": True, "result": {"agents": [{"kind": "chat", "agent": "claude", "state": "done", "orcaSessionId": "bot-chat-42", "worktreeId": "folder:bot-trade", "title": "Trade Strategy"}]}}))
+  else:
+    print(json.dumps({"ok": True, "result": {"agents": []}}))
+elif args[:2] == ["agent", "send"]:
+  print(json.dumps({"ok": True, "result": {"status": "accepted", "receipt": {"requestId": "req-bot-send", "orcaSessionId": "bot-chat-42", "delivery": "delivered"}}}))
+elif args[:2] == ["agent", "show"]:
+  print(json.dumps({"ok": True, "result": {"title": "Trade Strategy"}}))
+elif args[:2] == ["file", "open"]:
+  print(json.dumps({"ok": True}))
+else:
+  print(json.dumps({"ok": True, "result": {"outcome": {"kind": "structured", "handle": "orca_session_id:sub-1"}, "prompt": {"outcome": "journaled"}, "operationId": "op-1"}}))
+`,
+    { mode: 0o700 }
+  )
+
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+  const prevOrcaBin = process.env.CR_MODEL_SWITCHER_ORCA_BIN
+  const prevLocale = process.env.REVIEWDOCK_UI_LOCALE
+
+  process.env.HOME = fakeHome
+  process.env.USERPROFILE = fakeHome
+  process.env.CR_MODEL_SWITCHER_CONFIG_PATH = cfgPath
+  process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+  process.env.CR_MODEL_SWITCHER_REPORTS_DIR = reportsDir
+  process.env.CR_MODEL_SWITCHER_ORCA_BIN = fakeCli
+  process.env.REVIEWDOCK_UI_LOCALE = 'en'
+
+  type MockRow = {
+    id: string
+    name: string
+    kind: 'worktree' | 'folder'
+    path: string
+    branch: string | null
+    hostId: string | null
+    project?: string | null
+  }
+  let rows: MockRow[] = [
+    { id: 'folder:bot-trade', name: 'trade', kind: 'folder', path: tradeBotDir, branch: null, hostId: null, project: 'Bots' },
+    { id: 'wt-nocturne', name: 'main', kind: 'worktree', path: nocturneDir, branch: 'main', hostId: 'local', project: 'nocturne-wallet' },
+    { id: 'wt-trade-contract', name: 'main', kind: 'worktree', path: tradeContractDir, branch: 'main', hostId: 'local', project: 'trade-contract' }
+  ]
+  let activeId = 'folder:bot-trade'
+  const openedWorkspaces: string[] = []
+
+  const host = mockHost()
+  host.respond('workspace.readContext', () => {
+    const row = rows.find(r => r.id === activeId)
+    return row ? { workspaceId: row.id, displayName: row.name, branch: row.branch ?? '', terminals: [] } : null
+  })
+  host.respond('workspace.list', () => ({ workspaces: rows, truncated: false }))
+  host.respond('workspace.open', (arg: { workspaceId: string }) => {
+    openedWorkspaces.push(arg.workspaceId)
+    activeId = arg.workspaceId
+    return { opened: true }
+  })
+
+  const worker = await mountWorker(main, { host })
+  try {
+    // 1. Default Bot state: recognized as Bot workspace, defaults to __bot_chat__, smart-sorts matching trade-contract first
+    const initBot = await worker.request('cr.getState')
+    assert.equal(initBot.isBotWorkspace, true)
+    assert.equal(initBot.focusedWorkspace?.isBotWorkspace, true)
+    assert.equal(initBot.botWorkspace?.workspaceId, 'folder:bot-trade')
+    assert.equal(initBot.botWorkspace?.selectedTargetKey, BOT_CHAT_TARGET_KEY)
+    assert.equal(initBot.botWorkspace?.availableTargets.length, 2)
+    assert.equal(initBot.botWorkspace?.availableTargets[0].project, 'trade-contract', 'matching Bot name must sort first')
+
+    // Scope preview in __bot_chat__ mode returns non-git bot-home-readonly (never blocked!)
+    const botScope = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    assert.equal(botScope.isGit, false)
+    assert.equal(botScope.fixPlanPreview?.executor, 'none')
+    assert.equal(botScope.fixPlanPreview?.reason, 'bot-home-readonly')
+
+    // 2. cr.setBotTarget CAS & strict validation
+    await assert.rejects(
+      worker.request('cr.setBotTarget', { expectedRevision: initBot.revision - 1, targetKey: tradeContractDir }),
+      /revision/i
+    )
+    await assert.rejects(
+      worker.request('cr.setBotTarget', { expectedRevision: initBot.revision, targetKey: '/nonexistent/target' }),
+      /unavailable|invalid/i
+    )
+
+    // Switch Bot target to trade-contract
+    const tradeTargetKey = initBot.botWorkspace!.availableTargets[0].key
+    const targetedSnap = await worker.request('cr.setBotTarget', {
+      expectedRevision: initBot.revision,
+      targetKey: tradeTargetKey
+    })
+    assert.equal(targetedSnap.botWorkspace?.selectedTargetKey, tradeTargetKey)
+    assert.equal(readConfigFile(cfgPath).config.botTargets?.['folder:bot-trade'], tradeTargetKey)
+
+    // Scope preview now targets trade-contract Git repo!
+    const targetScope = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    assert.equal(targetScope.isGit, true)
+    assert.equal(targetScope.branch, 'main')
+
+    // Configure Devin for trade-contract via the Bot panel
+    const devinConfigured = await worker.request('cr.setReviewers', {
+      expectedRevision: targetedSnap.revision,
+      reviewers: ['devin']
+    })
+    const devinModelSnap = await worker.request('cr.setDevinModel', {
+      expectedRevision: devinConfigured.revision,
+      vendor: 'Claude',
+      family: 'Claude Opus 5.5',
+      model: 'claude-opus-5-5-xhigh'
+    })
+
+    // cr.openFindingFile validates against trade-contract while focused on Bot!
+    const openTargetFile = await worker.request('cr.openFindingFile', { file: 'src/vault.ts', line: 1 })
+    assert.equal(openTargetFile.opened, true)
+    assert.equal(openTargetFile.path, 'src/vault.ts')
+
+    // 3. Launch Bot-targeted review of trade-contract -> coordinator reuses Bot chat, focusRunSession stays on Bot, DEVIN_MODEL hook fires for trade-contract!
+    const freshScope = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    const targetedLaunch = await worker.request('cr.runReview', {
+      clientRequestId: 'req-bot-target-devin-1',
+      expectedRevision: devinModelSnap.revision,
+      mode: 'code',
+      scope: 'auto',
+      expectedScopeToken: freshScope.scopeToken
+    })
+    for (let i = 0; i < 60 && !getRunStatus('req-bot-target-devin-1')?.dispatchSettled; i++) {
+      await new Promise(r => setTimeout(r, 15))
+    }
+    const settledTargetRun = getRunStatus('req-bot-target-devin-1') ?? targetedLaunch
+    assert.equal(settledTargetRun.workspaceId, 'wt-trade-contract')
+    assert.equal(settledTargetRun.coordinatorWorkspaceId, 'folder:bot-trade')
+    assert.equal(settledTargetRun.coordinator?.strategy, 'focused-chat')
+    assert.equal(settledTargetRun.coordinator?.handle, 'orca_session_id:bot-chat-42')
+
+    // cr.focusRunSession focuses the Bot workspace (no unexpected switch to trade-contract!)
+    openedWorkspaces.length = 0
+    const focusFromBot = await worker.request('cr.focusRunSession', { clientRequestId: 'req-bot-target-devin-1' })
+    assert.equal(focusFromBot.ok, true)
+    assert.equal(focusFromBot.workspaceId, 'folder:bot-trade')
+    assert.equal(focusFromBot.workspaceSwitched, false, 'already in Bot workspace — must NOT yank user away')
+    assert.equal(openedWorkspaces.length, 0)
+
+    // When user navigated away to nocturne, focusRunSession switches back to folder:bot-trade!
+    activeId = 'wt-nocturne'
+    const focusFromOther = await worker.request('cr.focusRunSession', { clientRequestId: 'req-bot-target-devin-1' })
+    assert.equal(focusFromOther.workspaceId, 'folder:bot-trade')
+    assert.equal(focusFromOther.workspaceSwitched, true)
+    assert.deepEqual(openedWorkspaces, ['folder:bot-trade'])
+
+    // agent.launch.before DEVIN_MODEL hook fires for active Devin run in trade-contract (even with devinLaunchHook=false)
+    const hookTarget = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: 'wt-trade-contract',
+      workspaceKind: 'worktree',
+      command: 'devin',
+      env: {}
+    })
+    assert.equal(hookTarget.kind, 'continue')
+    if (hookTarget.kind === 'continue') {
+      assert.equal(hookTarget.event.env.DEVIN_MODEL, 'claude-opus-5-5-xhigh')
+    }
+
+    // 4. Switch back to __bot_chat__, configure Bot Devin model, launch Bot-chat-only Devin review -> DEVIN_MODEL hook fires cleanly in folder:bot-trade!
+    activeId = 'folder:bot-trade'
+    const beforeBotOnly = await worker.request('cr.getState')
+    const backToBotChat = await worker.request('cr.setBotTarget', {
+      expectedRevision: beforeBotOnly.revision,
+      targetKey: BOT_CHAT_TARGET_KEY
+    })
+    assert.equal(backToBotChat.botWorkspace?.selectedTargetKey, BOT_CHAT_TARGET_KEY)
+    const botRevSnap = await worker.request('cr.setReviewers', {
+      expectedRevision: backToBotChat.revision,
+      reviewers: ['devin']
+    })
+    const botDevinSnap = await worker.request('cr.setDevinModel', {
+      expectedRevision: botRevSnap.revision,
+      vendor: 'Claude',
+      family: 'Claude Sonnet 5.5',
+      model: 'claude-sonnet-5-5-high'
+    })
+    const botOnlyPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'architecture' })
+    assert.equal(botOnlyPreview.fixPlanPreview?.reason, 'bot-home-readonly')
+    const botOnlyLaunch = await worker.request('cr.runReview', {
+      clientRequestId: 'req-bot-only-devin-1',
+      expectedRevision: botDevinSnap.revision,
+      mode: 'architecture',
+      scope: 'auto',
+      expectedScopeToken: botOnlyPreview.scopeToken
+    })
+    assert.equal(botOnlyLaunch.isBotHomeOnly, true)
+    assert.equal(botOnlyLaunch.fixPlan?.reason, 'bot-home-readonly')
+
+    const hookBotOnly = await worker.hooks.fire('agent.launch.before', {
+      agent: 'devin',
+      workspaceId: 'folder:bot-trade',
+      workspaceKind: 'folder',
+      command: 'devin',
+      env: {}
+    })
+    assert.equal(hookBotOnly.kind, 'continue')
+    if (hookBotOnly.kind === 'continue') {
+      assert.equal(hookBotOnly.event.env.DEVIN_MODEL, 'claude-sonnet-5-5-high', 'DEVIN_MODEL hook must fire for active Bot-chat-only Devin runs')
+    }
+
+    // 5. Stale/removed saved target gracefully falls back to __bot_chat__
+    const curState = await worker.request('cr.getState')
+    await worker.request('cr.setBotTarget', { expectedRevision: curState.revision, targetKey: tradeTargetKey })
+    rows = rows.filter(r => r.id !== 'wt-trade-contract')
+    const afterRemovedTarget = await worker.request('cr.getState')
+    assert.equal(afterRemovedTarget.botWorkspace?.selectedTargetKey, BOT_CHAT_TARGET_KEY, 'removed saved target must gracefully fall back to __bot_chat__')
+
+    // 6. botTargets LRU cap (100) + prototype-pollution sanitization
+    const manyTargets: Record<string, string> = {}
+    for (let i = 0; i < MAX_BOT_TARGETS + 25; i++) {
+      manyTargets[`folder:bot-${i}`] = `/repo/proj-${i}`
+    }
+    const rawWithProto = JSON.parse(JSON.stringify({ botTargets: manyTargets })) as Record<string, unknown>
+    ;(rawWithProto.botTargets as Record<string, unknown>)['__proto__'] = '/evil'
+    ;(rawWithProto.botTargets as Record<string, unknown>)['constructor'] = '/evil2'
+    const normalized = normalizeConfig(rawWithProto)
+    assert.equal(Object.keys(normalized.botTargets ?? {}).length, MAX_BOT_TARGETS, 'botTargets must cap at 100 entries')
+    assert.equal(Object.hasOwn(normalized.botTargets ?? {}, '__proto__'), false)
+    assert.equal(Object.hasOwn(normalized.botTargets ?? {}, 'constructor'), false)
+    assert.equal(normalized.botTargets?.[`folder:bot-${MAX_BOT_TARGETS + 24}`], `/repo/proj-${MAX_BOT_TARGETS + 24}`, 'LRU keeps newest entries')
+    assert.equal(normalized.botTargets?.['folder:bot-0'], undefined, 'LRU evicts oldest entries')
+  } finally {
+    main.deactivate()
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+    if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+    else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+    if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
     if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
     else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
     if (prevLocale === undefined) delete process.env.REVIEWDOCK_UI_LOCALE

@@ -1304,9 +1304,9 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
 }
 
 export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parentDir?: string): boolean {
-  // H-01: Architecture mode is strictly read-only — never capture git worktree trees,
+  // H-01: Architecture mode and Bot-chat-only mode are strictly read-only — never capture git worktree trees,
   // write `.fix-tree-cursor.txt`, or project fixHandoff artifacts.
-  if (run.reviewMode === 'architecture') return false
+  if (run.reviewMode === 'architecture' || run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   let changed = false
   if (run.stopRequestedAt && run.stopReason !== 'convergence_halted') return false
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
@@ -1657,8 +1657,10 @@ export function reconcileExternalRunState(run: Run): Run {
       }
     }
   }
+  const isBotReadOnlyExternal = Boolean(cloned.isBotHomeOnly || cloned.fixPlan?.reason === 'bot-home-readonly')
   const isArchExternal = cloned.reviewMode === 'architecture'
-  if (isArchExternal) {
+  const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
+  if (isReadOnlyLockedExternal) {
     cloned.round = 1
     cloned.maxRounds = 1
     cloned.allowDirectFixAndReReview = false
@@ -1666,7 +1668,7 @@ export function reconcileExternalRunState(run: Run): Run {
     cloned.fixWithReviewer = false
     cloned.fixPlan = {
       executor: 'none',
-      reason: 'architecture-mode',
+      reason: isBotReadOnlyExternal ? 'bot-home-readonly' : 'architecture-mode',
       autoFixRequested: false,
       fixWithReviewerRequested: false,
       hasIndependentReReview: false
@@ -1682,8 +1684,8 @@ export function reconcileExternalRunState(run: Run): Run {
     if (sidecar.summaryUpdatedAt !== undefined) cloned.summaryUpdatedAt = sidecar.summaryUpdatedAt
     if (sidecar.sessionsClosedCount !== undefined) cloned.sessionsClosedCount = sidecar.sessionsClosedCount
     if (sidecar.sessionsClosedAt !== undefined) cloned.sessionsClosedAt = sidecar.sessionsClosedAt
-    if (!isArchExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
-    if (!isArchExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
+    if (!isReadOnlyLockedExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
+    if (!isReadOnlyLockedExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
   }
   let extStopSidecarDirty = false
   if (stopInfo) {
@@ -1739,15 +1741,15 @@ export function reconcileExternalRunState(run: Run): Run {
   if (allTerm && !cloned.completedAt) {
     cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || cloned.startedAt || nowMs
   }
-  const parentDir = !isArchExternal && cloned.previousRunId ? path.join(path.dirname(dir), path.basename(cloned.previousRunId)) : undefined
-  const fixArtifactsChanged = isArchExternal ? false : reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)
-  if (fixArtifactsChanged || extStopSidecarDirty || (!isArchExternal && !sidecar?.fixHandoff && cloned.fixHandoff)) {
+  const parentDir = !isReadOnlyLockedExternal && cloned.previousRunId ? path.join(path.dirname(dir), path.basename(cloned.previousRunId)) : undefined
+  const fixArtifactsChanged = isReadOnlyLockedExternal ? false : reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)
+  if (fixArtifactsChanged || extStopSidecarDirty || (!isReadOnlyLockedExternal && !sidecar?.fixHandoff && cloned.fixHandoff)) {
     try { writeExternalRunSidecar(cloned) } catch { /* ignore */ }
   }
   if (cloned.launched.some(x => x.stage === 'reportReady')) {
     recomputeRunDedupedFindings(cloned)
   }
-  if (allTerm && !isArchExternal) {
+  if (allTerm && !isReadOnlyLockedExternal) {
     const halt = evaluateConvergenceHalt(cloned)
     if (halt) {
       if (applyMechanicalConvergenceHalt(cloned, dir, halt)) {
@@ -1755,7 +1757,7 @@ export function reconcileExternalRunState(run: Run): Run {
       }
     }
   }
-  if (!isArchExternal) {
+  if (!isReadOnlyLockedExternal) {
     const history = collectCycleFixHistory(cloned)
     if (history.length > 0) cloned.fixHistory = history
   }

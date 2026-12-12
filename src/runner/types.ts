@@ -31,6 +31,10 @@ export type FocusedWorkspaceInfo = {
   branch: string
   kind: 'folder' | 'worktree'
   hostId: string
+  isBotWorkspace?: boolean
+  isBotHomeOnly?: boolean
+  coordinatorWorkspaceId?: string
+  coordinatorWorkspacePath?: string
 }
 
 export type WorkspaceRow = {

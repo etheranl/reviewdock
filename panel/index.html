@@ -1823,6 +1823,77 @@
         max-width: 100%;
       }
 
+      /* Bot Target Selector Bar (shown ONLY in Orca Bots workspaces) */
+      .bot-target-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        padding: 5px 8px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface-card);
+      }
+
+      .bot-target-label {
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        flex-shrink: 0;
+        max-width: 88px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .bot-target-select-wrap {
+        position: relative;
+        flex: 1 1 0;
+        min-width: 0;
+        width: 100%;
+      }
+
+      .bot-target-select {
+        appearance: none;
+        -webkit-appearance: none;
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        height: 24px;
+        padding: 0 22px 0 8px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 22px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .bot-target-select:hover:not(:disabled) {
+        border-color: var(--accent-border);
+      }
+
+      .bot-target-select:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .bot-target-select-wrap .select-chevron {
+        right: 6px;
+        width: 12px;
+        height: 12px;
+      }
+
       /* Workspace Profile Status Bar */
       .ws-profile-bar {
         display: flex;
@@ -3627,6 +3698,16 @@
             readerProposalBriefTab: 'Proposal',
             toastMode: 'Review mode: {label}',
             fixPlanArchMode: 'Architecture mode: strictly read-only, single-round (1 round; saved Code policy preserved)',
+            fixPlanBotReadOnly: 'Bot chat mode: strictly read-only · Bot files protected (1 round; saved Code policy preserved)',
+            botTargetAria: 'Bot review target workspace',
+            botTargetLabel: 'Target',
+            botTargetChatOnly: 'Current Bot chat (read-only)',
+            botTargetTip: 'Select a local project workspace to audit from this Bot chat, or review the current Bot chat read-only',
+            toastBotTarget: 'Target: {label}',
+            modeBotReadOnly: 'Bot chat · read-only',
+            botReadOnlyPolicyInactive: 'Saved Code policy — inactive in read-only Bot chat mode',
+            scopePreviewBotArch: 'Bot chat proposal & context (read-only)',
+            scopePreviewBotCode: 'Bot chat & context (read-only)',
             scopePreviewArchBaseline: 'Repo architecture & proposal (clean tree)',
             scopePreviewArchFullRepo: 'Full repository architecture & proposal',
             scopePreviewArchNonGit: 'Project architecture & proposal (non-Git)',
@@ -3828,6 +3909,16 @@
             readerProposalBriefTab: '方案摘要',
             toastMode: '评审模式：{label}',
             fixPlanArchMode: '架构方案模式：严格只读、单轮（1 轮，保留已存代码策略）',
+            fixPlanBotReadOnly: 'Bot 对话模式：严格只读 · 保护 Bot 文件（单轮，保留已存代码策略）',
+            botTargetAria: 'Bot 审阅目标工作区',
+            botTargetLabel: '审阅目标',
+            botTargetChatOnly: '当前 Bot 对话（只读）',
+            botTargetTip: '选择要从当前 Bot 对话审阅的本地项目工作区，或以严格只读方式审阅当前 Bot 对话',
+            toastBotTarget: '审阅目标：{label}',
+            modeBotReadOnly: 'Bot 对话 · 只读',
+            botReadOnlyPolicyInactive: '已保存的代码评审策略（Bot 对话只读模式不生效）',
+            scopePreviewBotArch: 'Bot 对话方案与上下文（只读）',
+            scopePreviewBotCode: 'Bot 对话与上下文（只读）',
             scopePreviewArchBaseline: '仓库架构与方案（工作区干净）',
             scopePreviewArchFullRepo: '全仓架构与方案',
             scopePreviewArchNonGit: '项目架构与方案（非 Git）',
@@ -4029,6 +4120,16 @@
             readerProposalBriefTab: '方案摘要',
             toastMode: '評審模式：{label}',
             fixPlanArchMode: '架構方案模式：嚴格唯讀、單輪（1 輪，保留已存程式碼策略）',
+            fixPlanBotReadOnly: 'Bot 對話模式：嚴格唯讀 · 保護 Bot 檔案（單輪，保留已存程式碼策略）',
+            botTargetAria: 'Bot 審閱目標工作區',
+            botTargetLabel: '審閱目標',
+            botTargetChatOnly: '目前 Bot 對話（唯讀）',
+            botTargetTip: '選擇要從目前 Bot 對話審閱的本機專案工作區，或以嚴格唯讀模式審閱目前 Bot 對話',
+            toastBotTarget: '審閱目標：{label}',
+            modeBotReadOnly: 'Bot 對話 · 唯讀',
+            botReadOnlyPolicyInactive: '已儲存的程式碼評審策略（Bot 對話唯讀模式不生效）',
+            scopePreviewBotArch: 'Bot 對話方案與上下文（唯讀）',
+            scopePreviewBotCode: 'Bot 對話與上下文（唯讀）',
             scopePreviewArchBaseline: '儲存庫架構與方案（工作區乾淨）',
             scopePreviewArchFullRepo: '全倉架構與方案',
             scopePreviewArchNonGit: '專案架構與方案（非 Git）',
@@ -4230,6 +4331,16 @@
             readerProposalBriefTab: '提案要約',
             toastMode: 'レビューモード: {label}',
             fixPlanArchMode: '設計モード: 厳格な読み取り専用・1ラウンド（コード設定は保持）',
+            fixPlanBotReadOnly: 'Botチャット: 厳格な読み取り専用・Botファイル保護（1ラウンド）',
+            botTargetAria: 'Botレビュー対象ワークスペース',
+            botTargetLabel: '対象',
+            botTargetChatOnly: '現在のBotチャット（読取専用）',
+            botTargetTip: 'このBotチャットから監査するローカルプロジェクトを選ぶか、Botチャット自体を読み取り専用でレビュー',
+            toastBotTarget: '対象: {label}',
+            modeBotReadOnly: 'Botチャット · 読取専用',
+            botReadOnlyPolicyInactive: '保存済みのコード設定（Bot読取専用モードでは無効）',
+            scopePreviewBotArch: 'Botチャットの設計案と文脈（読取専用）',
+            scopePreviewBotCode: 'Botチャットと文脈（読取専用）',
             scopePreviewArchBaseline: 'リポジトリ構成と設計案（差分なし）',
             scopePreviewArchFullRepo: '全リポジトリ構成と設計案',
             scopePreviewArchNonGit: 'プロジェクト構成と設計案（非Git）',
@@ -4431,6 +4542,16 @@
             readerProposalBriefTab: '제안 요약',
             toastMode: '리뷰 모드: {label}',
             fixPlanArchMode: '아키텍처 모드: 엄격한 읽기 전용·단일 라운드 (코드 정책 유지)',
+            fixPlanBotReadOnly: 'Bot 채팅 모드: 엄격한 읽기 전용 · Bot 파일 보호 (단일 라운드)',
+            botTargetAria: 'Bot 리뷰 대상 워크스페이스',
+            botTargetLabel: '대상',
+            botTargetChatOnly: '현재 Bot 채팅 (읽기 전용)',
+            botTargetTip: '이 Bot 채팅에서 검토할 로컬 프로젝트 워크스페이스를 선택하거나 현재 Bot 채팅만 읽기 전용으로 검토합니다',
+            toastBotTarget: '대상: {label}',
+            modeBotReadOnly: 'Bot 채팅 · 읽기 전용',
+            botReadOnlyPolicyInactive: '저장된 코드 정책 (Bot 읽기 전용 모드에서는 비활성)',
+            scopePreviewBotArch: 'Bot 채팅 제안 및 컨텍스트 (읽기 전용)',
+            scopePreviewBotCode: 'Bot 채팅 및 컨텍스트 (읽기 전용)',
             scopePreviewArchBaseline: '저장소 아키텍처 및 제안 (변경 없음)',
             scopePreviewArchFullRepo: '전체 저장소 아키텍처 및 제안',
             scopePreviewArchNonGit: '프로젝트 아키텍처 및 제안 (비 Git)',
@@ -4632,6 +4753,16 @@
             readerProposalBriefTab: 'Propuesta',
             toastMode: 'Modo de revisión: {label}',
             fixPlanArchMode: 'Modo Arquitectura: solo lectura, 1 ronda (política de Código intacta)',
+            fixPlanBotReadOnly: 'Chat del Bot: solo lectura · archivos del Bot protegidos (1 ronda)',
+            botTargetAria: 'Espacio de trabajo objetivo del Bot',
+            botTargetLabel: 'Objetivo',
+            botTargetChatOnly: 'Chat del Bot actual (solo lectura)',
+            botTargetTip: 'Elige un proyecto local para auditar desde este Bot o revisa el chat del Bot en solo lectura',
+            toastBotTarget: 'Objetivo: {label}',
+            modeBotReadOnly: 'Bot · solo lectura',
+            botReadOnlyPolicyInactive: 'Política de Código guardada — inactiva en modo solo lectura del Bot',
+            scopePreviewBotArch: 'Propuesta y contexto del Bot (solo lectura)',
+            scopePreviewBotCode: 'Chat y contexto del Bot (solo lectura)',
             scopePreviewArchBaseline: 'Arquitectura del repo y propuesta (limpio)',
             scopePreviewArchFullRepo: 'Arquitectura completa del repo y propuesta',
             scopePreviewArchNonGit: 'Arquitectura del proyecto y propuesta (sin Git)',
@@ -4833,6 +4964,16 @@
             readerProposalBriefTab: 'Proposition',
             toastMode: 'Mode de revue : {label}',
             fixPlanArchMode: 'Mode Architecture : lecture seule, 1 tour (politique Code conservée)',
+            fixPlanBotReadOnly: 'Chat du Bot : lecture seule · fichiers du Bot protégés (1 tour)',
+            botTargetAria: 'Espace cible de revue du Bot',
+            botTargetLabel: 'Cible',
+            botTargetChatOnly: 'Chat Bot actuel (lecture seule)',
+            botTargetTip: 'Choisissez un projet local à auditer depuis ce Bot ou examinez le chat Bot en lecture seule',
+            toastBotTarget: 'Cible : {label}',
+            modeBotReadOnly: 'Bot · lecture seule',
+            botReadOnlyPolicyInactive: 'Règle Code enregistrée — inactive en mode lecture seule du Bot',
+            scopePreviewBotArch: 'Proposition et contexte du Bot (lecture seule)',
+            scopePreviewBotCode: 'Chat et contexte du Bot (lecture seule)',
             scopePreviewArchBaseline: 'Architecture du dépôt et proposition (propre)',
             scopePreviewArchFullRepo: 'Architecture complète du dépôt et proposition',
             scopePreviewArchNonGit: 'Architecture du projet et proposition (hors Git)',
@@ -5034,6 +5175,16 @@
             readerProposalBriefTab: 'Proposta',
             toastMode: 'Modo de revisão: {label}',
             fixPlanArchMode: 'Modo Arquitetura: somente leitura, 1 rodada (política de Código mantida)',
+            fixPlanBotReadOnly: 'Chat do Bot: somente leitura · arquivos do Bot protegidos (1 rodada)',
+            botTargetAria: 'Workspace alvo do Bot',
+            botTargetLabel: 'Alvo',
+            botTargetChatOnly: 'Chat atual do Bot (somente leitura)',
+            botTargetTip: 'Selecione um projeto local para auditar a partir deste Bot ou revise o chat do Bot em somente leitura',
+            toastBotTarget: 'Alvo: {label}',
+            modeBotReadOnly: 'Bot · somente leitura',
+            botReadOnlyPolicyInactive: 'Política de Código salva — inativa no modo somente leitura do Bot',
+            scopePreviewBotArch: 'Proposta e contexto do Bot (somente leitura)',
+            scopePreviewBotCode: 'Chat e contexto do Bot (somente leitura)',
             scopePreviewArchBaseline: 'Arquitetura do repo e proposta (limpo)',
             scopePreviewArchFullRepo: 'Arquitetura completa do repo e proposta',
             scopePreviewArchNonGit: 'Arquitetura do projeto e proposta (sem Git)',
@@ -5235,6 +5386,16 @@
             readerProposalBriefTab: 'Предложение',
             toastMode: 'Режим ревью: {label}',
             fixPlanArchMode: 'Архитектура: только чтение, 1 раунд (политика Кода сохранена)',
+            fixPlanBotReadOnly: 'Чат бота: только чтение · файлы бота защищены (1 раунд)',
+            botTargetAria: 'Целевое пространство ревью бота',
+            botTargetLabel: 'Цель',
+            botTargetChatOnly: 'Текущий чат бота (чтение)',
+            botTargetTip: 'Выберите локальный проект для аудита из этого чата бота или проверьте сам чат в режиме чтения',
+            toastBotTarget: 'Цель: {label}',
+            modeBotReadOnly: 'Чат бота · чтение',
+            botReadOnlyPolicyInactive: 'Сохранённая политика кода — неактивна в режиме чтения бота',
+            scopePreviewBotArch: 'План и контекст чата бота (чтение)',
+            scopePreviewBotCode: 'Чат бота и контекст (чтение)',
             scopePreviewArchBaseline: 'Архитектура репо и план (без изменений)',
             scopePreviewArchFullRepo: 'Полная архитектура репо и план',
             scopePreviewArchNonGit: 'Архитектура проекта и план (без Git)',
@@ -5436,6 +5597,16 @@
             readerProposalBriefTab: 'Öneri',
             toastMode: 'İnceleme modu: {label}',
             fixPlanArchMode: 'Mimari modu: salt okunur, tek tur (Kod politikası korunur)',
+            fixPlanBotReadOnly: 'Bot sohbeti: salt okunur · Bot dosyaları korunur (tek tur)',
+            botTargetAria: 'Bot inceleme hedef çalışma alanı',
+            botTargetLabel: 'Hedef',
+            botTargetChatOnly: 'Mevcut Bot sohbeti (salt okunur)',
+            botTargetTip: 'Bu Bot sohbetinden denetlenecek yerel projeyi seçin veya sohbeti salt okunur inceleyin',
+            toastBotTarget: 'Hedef: {label}',
+            modeBotReadOnly: 'Bot · salt okunur',
+            botReadOnlyPolicyInactive: 'Kayıtlı Kod politikası — Bot salt okunur modunda devre dışı',
+            scopePreviewBotArch: 'Bot sohbeti önerisi ve bağlam (salt okunur)',
+            scopePreviewBotCode: 'Bot sohbeti ve bağlam (salt okunur)',
             scopePreviewArchBaseline: 'Depo mimarisi ve öneri (temiz çalışma alanı)',
             scopePreviewArchFullRepo: 'Tüm depo mimarisi ve öneri',
             scopePreviewArchNonGit: 'Proje mimarisi ve öneri (Git dışı)',
@@ -5637,6 +5808,16 @@
             readerProposalBriefTab: 'Konzept',
             toastMode: 'Review-Modus: {label}',
             fixPlanArchMode: 'Architektur-Modus: strikt schreibgeschützt, 1 Runde (Code-Regeln erhalten)',
+            fixPlanBotReadOnly: 'Bot-Chat: strikt schreibgeschützt · Bot-Dateien geschützt (1 Runde)',
+            botTargetAria: 'Ziel-Workspace für Bot-Prüfung',
+            botTargetLabel: 'Ziel',
+            botTargetChatOnly: 'Aktueller Bot-Chat (Nur-Lese)',
+            botTargetTip: 'Lokales Projekt zur Prüfung aus diesem Bot-Chat wählen oder den Bot-Chat schreibgeschützt prüfen',
+            toastBotTarget: 'Ziel: {label}',
+            modeBotReadOnly: 'Bot-Chat · Nur-Lese',
+            botReadOnlyPolicyInactive: 'Gespeicherte Code-Regel — im schreibgeschützten Bot-Modus inaktiv',
+            scopePreviewBotArch: 'Bot-Chat-Konzept & Kontext (Nur-Lese)',
+            scopePreviewBotCode: 'Bot-Chat & Kontext (Nur-Lese)',
             scopePreviewArchBaseline: 'Repo-Architektur & Konzept (sauber)',
             scopePreviewArchFullRepo: 'Gesamte Repo-Architektur & Konzept',
             scopePreviewArchNonGit: 'Projekt-Architektur & Konzept (kein Git)',
@@ -7261,6 +7442,12 @@
             return { text: isArch ? T('scopePreviewArchFullRepo') : T('scopePreviewFullRepo'), warn: false }
           }
           if (eff === 'non-git') {
+            if (
+              isBotChatOnlyMode(state.snapshot) ||
+              (preview.fixPlanPreview && preview.fixPlanPreview.reason === 'bot-home-readonly')
+            ) {
+              return { text: isArch ? T('scopePreviewBotArch') : T('scopePreviewBotCode'), warn: false }
+            }
             return { text: isArch ? T('scopePreviewArchNonGit') : T('scopePreviewNonGit'), warn: false }
           }
           if (eff === 'empty') {
@@ -7345,6 +7532,8 @@
         function refreshScopePreview(overrideScope, overrideMode) {
           if (!window.orca || !window.orca.plugin) return Promise.resolve(null)
           var ticket = ++scopePreviewTicket
+          var reqWsKey = getSnapshotWorkspaceKey(state.snapshot)
+          var reqBotTarget = getSnapshotBotTargetKey(state.snapshot)
           var payload = {}
           if (overrideScope) payload.scope = overrideScope
           var effectiveMode = overrideMode || (state.snapshot ? getReviewMode(state.snapshot.config) : 'code')
@@ -7353,6 +7542,8 @@
             .request('cr.getScopePreview', payload)
             .then(function (preview) {
               if (ticket !== scopePreviewTicket) return null
+              if (getSnapshotWorkspaceKey(state.snapshot) !== reqWsKey) return null
+              if (getSnapshotBotTargetKey(state.snapshot) !== reqBotTarget) return null
               if (state.snapshot && preview && preview.requestedMode !== getReviewScope(state.snapshot.config)) return null
               if (state.snapshot && preview && preview.reviewMode && preview.reviewMode !== getReviewMode(state.snapshot.config)) return null
               state.scopeError = null
@@ -7362,6 +7553,8 @@
             })
             .catch(function (err) {
               if (ticket !== scopePreviewTicket) return null
+              if (getSnapshotWorkspaceKey(state.snapshot) !== reqWsKey) return null
+              if (getSnapshotBotTargetKey(state.snapshot) !== reqBotTarget) return null
               state.scopePreview = null
               state.scopeError = classifyScopePreviewError(err)
               if (!drag && state.snapshot) updateRunProgressInPlace(true)
@@ -8352,7 +8545,8 @@
         function renderLaunchActionsInnerHtml(snap, runOverview) {
           var activeMode = getReviewMode(snap.config)
           var isArchMode = activeMode === 'architecture'
-          var rounds = isArchMode ? 1 : getMaxReviewRounds(snap.config)
+          var isBotReadOnly = isBotChatOnlyMode(snap)
+          var rounds = isArchMode || isBotReadOnly ? 1 : getMaxReviewRounds(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
           var activeScope = getReviewScope(snap.config)
           var preview = state.scopePreview
@@ -8370,7 +8564,7 @@
                 ? T('checkStatus')
                 : runOverview && sameScopeAsLast && runOverview.retryCurrentRound
                   ? T('retryRound', { r: Math.min(rounds, runOverview.round), n: reviewers.length })
-                  : !isArchMode && runOverview && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
+                  : !isArchMode && !isBotReadOnly && runOverview && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
                     ? T('startRound', { r: Math.min(rounds, runOverview.round + 1), n: reviewers.length })
                     : T('startReview', { n: reviewers.length })
           var scopeReady =
@@ -8424,6 +8618,90 @@
 
         function getFixWithReviewerEnabled(config) {
           return Boolean(config && config.reviewPolicy && config.reviewPolicy.fixWithReviewer)
+        }
+
+        var BOT_CHAT_TARGET_KEY = '__bot_chat__'
+
+        function isBotWorkspaceActive(snap) {
+          return Boolean(
+            snap &&
+              snap.botWorkspace &&
+              ((snap.focusedWorkspace && snap.focusedWorkspace.isBotWorkspace === true) || snap.isBotWorkspace === true)
+          )
+        }
+
+        function isBotChatOnlyMode(snap) {
+          return Boolean(isBotWorkspaceActive(snap) && snap.botWorkspace.selectedTargetKey === BOT_CHAT_TARGET_KEY)
+        }
+
+        function getSnapshotBotTargetKey(snap) {
+          if (!isBotWorkspaceActive(snap)) return null
+          return (snap.botWorkspace.workspaceId || '') + '::' + (snap.botWorkspace.selectedTargetKey || BOT_CHAT_TARGET_KEY)
+        }
+
+        function formatBotTargetOptionLabel(target) {
+          if (!target) return ''
+          var proj = typeof target.project === 'string' ? target.project.trim() : ''
+          var name = typeof target.name === 'string' ? target.name.trim() : ''
+          var branch = typeof target.branch === 'string' ? target.branch.trim() : ''
+          var primary = proj || name || target.key
+          if (branch && branch !== primary) return primary + ' · ' + branch
+          if (name && name !== primary) return primary + ' · ' + name
+          return primary
+        }
+
+        function renderBotTargetBarHtml(snap) {
+          if (!isBotWorkspaceActive(snap)) return ''
+          var bw = snap.botWorkspace
+          var selectedKey = bw.selectedTargetKey || BOT_CHAT_TARGET_KEY
+          var targets = Array.isArray(bw.availableTargets) ? bw.availableTargets : []
+          var selectDisabled = pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : ''
+          var optionsHtml =
+            '<option value="' +
+            esc(BOT_CHAT_TARGET_KEY) +
+            '"' +
+            (selectedKey === BOT_CHAT_TARGET_KEY ? ' selected' : '') +
+            '>' +
+            esc(T('botTargetChatOnly')) +
+            '</option>'
+          for (var i = 0; i < targets.length; i++) {
+            var t = targets[i]
+            if (!t || !t.key) continue
+            var label = formatBotTargetOptionLabel(t)
+            optionsHtml +=
+              '<option value="' +
+              esc(t.key) +
+              '"' +
+              (selectedKey === t.key ? ' selected' : '') +
+              '>' +
+              esc(label) +
+              '</option>'
+          }
+          return (
+            '<div class="bot-target-bar" data-bot-workspace-id="' +
+            esc(bw.workspaceId || '') +
+            '" data-bot-target-key="' +
+            esc(selectedKey) +
+            '" role="region" aria-label="' +
+            esc(T('botTargetAria')) +
+            '">' +
+            '<label class="bot-target-label" for="cr-bot-target-select">' +
+            esc(T('botTargetLabel')) +
+            '</label>' +
+            '<div class="bot-target-select-wrap">' +
+            '<select class="bot-target-select" id="cr-bot-target-select" data-action="set-bot-target" title="' +
+            esc(T('botTargetTip')) +
+            '" aria-label="' +
+            esc(T('botTargetAria')) +
+            '"' +
+            selectDisabled +
+            '>' +
+            optionsHtml +
+            '</select>' +
+            CHEVRON_DOWN +
+            '</div>' +
+            '</div>'
+          )
         }
 
         function renderWorkspaceProfileBarHtml(snap) {
@@ -8487,6 +8765,15 @@
           var autoFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
+          if (isBotChatOnlyMode(snap)) {
+            return {
+              executor: 'none',
+              reason: 'bot-home-readonly',
+              autoFixRequested: autoFix,
+              fixWithReviewerRequested: fixWithReviewer,
+              hasIndependentReReview: false
+            }
+          }
           if (activeMode === 'architecture') {
             return {
               executor: 'none',
@@ -8501,6 +8788,7 @@
             serverPlan &&
             typeof serverPlan === 'object' &&
             serverPlan.reason !== 'architecture-mode' &&
+            serverPlan.reason !== 'bot-home-readonly' &&
             Boolean(serverPlan.autoFixRequested) === autoFix &&
             Boolean(serverPlan.fixWithReviewerRequested) === fixWithReviewer &&
             (serverPlan.executor !== 'reviewer' || !reviewers.length || (serverPlan.slotId || serverPlan.agent) === reviewers[0])
@@ -8560,6 +8848,9 @@
             } else {
               text = T('fixPlanReviewerPeer', { agent: agentLabel })
             }
+          } else if (plan.reason === 'bot-home-readonly') {
+            text = T('fixPlanBotReadOnly')
+            toneCls = ' is-muted'
           } else if (plan.reason === 'architecture-mode') {
             text = T('fixPlanArchMode')
             toneCls = ' is-muted'
@@ -8677,25 +8968,30 @@
           var receiptHtml = state.lastLaunch && runOverview ? renderRunProgressHtml(state.lastLaunch, runOverview) : ''
           var activeMode = getReviewMode(snap.config)
           var isArchMode = activeMode === 'architecture'
+          var isBotReadOnly = isBotChatOnlyMode(snap)
+          var isCodePolicyDisabled = isArchMode || isBotReadOnly
+          var codePolicyInactiveText = isBotReadOnly ? T('botReadOnlyPolicyInactive') : T('archCodePolicyInactive')
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var allowDirectFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var autoCloseSessions = snap.config.reviewPolicy.autoCloseCompletedSessions !== false
-          var directFixDesc = isArchMode
-            ? T('archCodePolicyInactive')
+          var directFixDesc = isCodePolicyDisabled
+            ? codePolicyInactiveText
             : !allowDirectFix
               ? T('directFixOff')
               : reviewers.length >= 2
                 ? T('directFixMulti')
                 : T('directFixSingle')
-          var fixWithReviewerDescText = isArchMode ? T('archCodePolicyInactive') : T('fixWithReviewerDesc')
+          var fixWithReviewerDescText = isCodePolicyDisabled ? codePolicyInactiveText : T('fixWithReviewerDesc')
           var modeMetaLabel = isArchMode
             ? T('modeArchReadOnly')
-            : !allowDirectFix
-              ? T('singleLoop')
-              : reviewers.length >= 2
-                ? T('modeDirectFixMulti')
-                : T('modeDirectFixSingle')
+            : isBotReadOnly
+              ? T('modeBotReadOnly')
+              : !allowDirectFix
+                ? T('singleLoop')
+                : reviewers.length >= 2
+                  ? T('modeDirectFixMulti')
+                  : T('modeDirectFixSingle')
           var fixPlanPreviewHtml = renderFixPlanPreviewInnerHtml(snap)
           var modePillsHtml = REVIEW_MODE_OPTIONS.map(function (modeVal) {
             var active = modeVal === activeMode
@@ -8816,9 +9112,9 @@
             '<div class="policy-divider" aria-hidden="true"></div>' +
             '<div class="policy-rounds-wrap">' +
             '<div class="policy-row' +
-            (isArchMode ? ' is-disabled' : '') +
+            (isCodePolicyDisabled ? ' is-disabled' : '') +
             '" data-policy-control="max-rounds"' +
-            (isArchMode ? ' title="' + esc(T('archCodePolicyInactive')) + '"' : '') +
+            (isCodePolicyDisabled ? ' title="' + esc(codePolicyInactiveText) + '"' : '') +
             '>' +
             '<span class="policy-title">' +
             esc(T('maxRounds')) +
@@ -8829,7 +9125,7 @@
             '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="-1" aria-label="' +
             esc(T('decRounds')) +
             '"' +
-            (isArchMode || rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
+            (isCodePolicyDisabled || rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
             '>' +
             MINUS_ICON +
             '</button>' +
@@ -8839,7 +9135,7 @@
             '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="1" aria-label="' +
             esc(T('incRounds')) +
             '"' +
-            (isArchMode || rounds >= MAX_REVIEW_ROUNDS ? ' disabled' : '') +
+            (isCodePolicyDisabled || rounds >= MAX_REVIEW_ROUNDS ? ' disabled' : '') +
             '>' +
             PLUS_ICON +
             '</button>' +
@@ -8863,7 +9159,7 @@
             '</button>' +
             '</div>' +
             '<div class="policy-toggle-row' +
-            (isArchMode ? ' is-disabled' : '') +
+            (isCodePolicyDisabled ? ' is-disabled' : '') +
             '" data-policy-control="auto-fix">' +
             '<div class="policy-toggle-meta">' +
             '<span class="policy-toggle-title">' +
@@ -8878,13 +9174,13 @@
             '" aria-label="' +
             esc(T('directFix')) +
             '"' +
-            (isArchMode ? ' disabled' : '') +
+            (isCodePolicyDisabled ? ' disabled' : '') +
             '>' +
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
             '</div>' +
             '<div class="policy-toggle-row policy-sub-toggle' +
-            (isArchMode || !allowDirectFix ? ' is-disabled' : '') +
+            (isCodePolicyDisabled || !allowDirectFix ? ' is-disabled' : '') +
             '" data-policy-control="fix-with-reviewer">' +
             '<div class="policy-toggle-meta">' +
             '<span class="policy-toggle-title">' +
@@ -8899,7 +9195,7 @@
             '" aria-label="' +
             esc(T('fixWithReviewer')) +
             '"' +
-            (isArchMode || !allowDirectFix ? ' disabled' : '') +
+            (isCodePolicyDisabled || !allowDirectFix ? ' disabled' : '') +
             '>' +
             '<span class="switch-knob" aria-hidden="true"></span>' +
             '</button>' +
@@ -8989,6 +9285,7 @@
           appEl.className = 'page'
           var nextPage = document.createElement('div')
           nextPage.innerHTML =
+            renderBotTargetBarHtml(snap) +
             renderWorkspaceProfileBarHtml(snap) +
             renderPresetSectionHtml(snap) +
             renderReviewPolicySectionHtml(snap) +
@@ -9602,6 +9899,7 @@
               var fp = { file: file }
               if (Number.isSafeInteger(lineNum) && lineNum >= 1) fp.line = lineNum
               else if (lineNum === 0) fp.line = 1
+              if (state.lastLaunch && state.lastLaunch.clientRequestId) fp.clientRequestId = state.lastLaunch.clientRequestId
               window.orca.plugin
                 .request('cr.openFindingFile', fp)
                 .then(function (res) {
@@ -10285,6 +10583,106 @@
           return changeConfig('cr.setAgentLayout', { agent: agent, group: group, before: before, expectedRevision: state.snapshot.revision })
             .then(function () { showToast(message, false) })
             .catch(function (err) { showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true) })
+        }
+        var pendingBotTarget = null
+        var botTargetWriteInFlight = false
+        function resolveBotTargetDisplayLabel(snap, targetKey) {
+          if (targetKey === BOT_CHAT_TARGET_KEY) return T('botTargetChatOnly')
+          var targets = (snap && snap.botWorkspace && Array.isArray(snap.botWorkspace.availableTargets))
+            ? snap.botWorkspace.availableTargets
+            : []
+          for (var i = 0; i < targets.length; i++) {
+            if (targets[i] && targets[i].key === targetKey) {
+              return formatBotTargetOptionLabel(targets[i])
+            }
+          }
+          return targetKey
+        }
+        async function drainBotTargetWriteQueue() {
+          if (botTargetWriteInFlight) return
+          botTargetWriteInFlight = true
+          try {
+            while (pendingBotTarget) {
+              var req = pendingBotTarget
+              pendingBotTarget = null
+              if (focusSaveTimer && !focusComposing && !pendingWrites && !state.launching) {
+                flushWorkspaceFocusSave()
+              }
+              if (focusSavePromise) {
+                try { await focusSavePromise } catch (_) {}
+              }
+              var curSnap = state.snapshot
+              if (
+                !curSnap ||
+                !isBotWorkspaceActive(curSnap) ||
+                runEpoch !== req.epoch ||
+                curSnap.botWorkspace.workspaceId !== req.botWorkspaceId
+              ) {
+                continue
+              }
+              if (pendingBotTarget) {
+                continue
+              }
+              if (curSnap.botWorkspace.selectedTargetKey === req.targetKey) {
+                refreshScopePreview(getReviewScope(curSnap.config), getReviewMode(curSnap.config))
+                continue
+              }
+              pendingModeTarget = null
+              try {
+                var next = await changeConfig('cr.setBotTarget', { targetKey: req.targetKey })
+                var stillSameBot =
+                  Boolean(state.snapshot) &&
+                  isBotWorkspaceActive(state.snapshot) &&
+                  runEpoch === req.epoch &&
+                  state.snapshot.botWorkspace.workspaceId === req.botWorkspaceId
+                var receiptMatchesCurrent =
+                  stillSameBot &&
+                  next &&
+                  Number.isSafeInteger(next.revision) &&
+                  state.snapshot.revision === next.revision &&
+                  state.snapshot.botWorkspace.selectedTargetKey === req.targetKey
+                if (!receiptMatchesCurrent) {
+                  continue
+                }
+                if (pendingBotTarget) {
+                  continue
+                }
+                closeReportViewer()
+                showToast(T('toastBotTarget', { label: resolveBotTargetDisplayLabel(state.snapshot, req.targetKey) }), false)
+                if (restoreWorkspaceFn) {
+                  restoreWorkspaceFn()
+                } else {
+                  refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
+                }
+              } catch (err) {
+                var stillSameBotOnErr =
+                  Boolean(state.snapshot) &&
+                  isBotWorkspaceActive(state.snapshot) &&
+                  runEpoch === req.epoch &&
+                  state.snapshot.botWorkspace.workspaceId === req.botWorkspaceId
+                if (stillSameBotOnErr) {
+                  showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+                }
+                pendingBotTarget = null
+              }
+            }
+          } finally {
+            botTargetWriteInFlight = false
+          }
+        }
+        function selectBotTarget(snap, targetKey) {
+          var baseSnap = state.snapshot || snap
+          if (!baseSnap || !isBotWorkspaceActive(baseSnap) || !targetKey) return
+          if (!botTargetWriteInFlight && !focusSavePromise && !focusSaveTimer && baseSnap.botWorkspace.selectedTargetKey === targetKey) {
+            refreshScopePreview(getReviewScope(baseSnap.config), getReviewMode(baseSnap.config))
+            return
+          }
+          pendingBotTarget = {
+            targetKey: targetKey,
+            botWorkspaceId: baseSnap.botWorkspace.workspaceId,
+            epoch: runEpoch
+          }
+          void drainBotTargetWriteQueue()
         }
         var pendingModeTarget = null
         var modeWriteInFlight = false
@@ -11309,6 +11707,7 @@
             var openPayload = { file: fileTarget }
             if (Number.isSafeInteger(lineNum) && lineNum >= 1) openPayload.line = lineNum
             else if (lineNum === 0) openPayload.line = 1
+            if (state.lastLaunch && state.lastLaunch.clientRequestId) openPayload.clientRequestId = state.lastLaunch.clientRequestId
             window.orca.plugin
               .request('cr.openFindingFile', openPayload)
               .then(function (res) {
@@ -11453,6 +11852,11 @@
           if (!snap) return
           var action = selectEl.getAttribute('data-action')
           var value = selectEl.value
+
+          if (action === 'set-bot-target') {
+            selectBotTarget(snap, value)
+            return
+          }
 
           if (action === 'select-model') {
             var slotId = selectEl.getAttribute('data-agent')
@@ -11689,6 +12093,7 @@
                 clearFocusSaveTimer()
                 focusSaveRetries = 0
                 pendingModeTarget = null
+                pendingBotTarget = null
                 closeReportViewer()
                 clearTransientRunUiState()
                 window.orca.plugin
@@ -11709,13 +12114,16 @@
             var prevSnap = state.snapshot
             var prevScope = prevSnap ? getReviewScope(prevSnap.config) : null
             var nextScope = next && next.config ? getReviewScope(next.config) : null
+            var prevBotTarget = getSnapshotBotTargetKey(prevSnap)
+            var nextBotTarget = getSnapshotBotTargetKey(next)
             var prevPlanSig = prevSnap
               ? [
                   getReviewMode(prevSnap.config),
                   getAutoFixEnabled(prevSnap.config),
                   getFixWithReviewerEnabled(prevSnap.config),
                   getSelectedReviewers(prevSnap.config).join(','),
-                  prevSnap.workspaceProfile ? prevSnap.workspaceProfile.workspaceKey : ''
+                  prevSnap.workspaceProfile ? prevSnap.workspaceProfile.workspaceKey : '',
+                  prevBotTarget || ''
                 ].join('|')
               : null
             var nextPlanSig = next && next.config
@@ -11724,11 +12132,14 @@
                   getAutoFixEnabled(next.config),
                   getFixWithReviewerEnabled(next.config),
                   getSelectedReviewers(next.config).join(','),
-                  next.workspaceProfile ? next.workspaceProfile.workspaceKey : ''
+                  next.workspaceProfile ? next.workspaceProfile.workspaceKey : '',
+                  nextBotTarget || ''
                 ].join('|')
               : null
             applySnapshot(next)
-            if (nextScope && next === state.snapshot && (nextScope !== prevScope || nextPlanSig !== prevPlanSig)) {
+            if (next === state.snapshot && prevBotTarget !== nextBotTarget && !botTargetWriteInFlight) {
+              restoreWorkspace()
+            } else if (nextScope && next === state.snapshot && (nextScope !== prevScope || nextPlanSig !== prevPlanSig)) {
               refreshScopePreview(nextScope)
             }
           })

@@ -78,7 +78,7 @@ export type ReviewMode = 'code' | 'architecture'
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
 
 export type FixExecutorKind = 'none' | 'origin' | 'reviewer'
-export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'architecture-mode' | 'ok'
+export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'architecture-mode' | 'bot-home-readonly' | 'ok'
 export type FixerRole = 'origin' | 'reviewer'
 
 export type CrFixPlan = {
@@ -154,6 +154,30 @@ export type CrWorkspaceProfileMeta = {
   focus: string
 }
 
+export type CrBotTargetOption = {
+  key: string
+  workspaceId: string
+  name: string
+  project?: string
+  branch?: string
+  path: string
+  kind: 'worktree' | 'folder'
+}
+
+export type CrBotWorkspaceMeta = {
+  workspaceId: string
+  name: string
+  path: string
+  selectedTargetKey: string
+  availableTargets: CrBotTargetOption[]
+}
+
+export type CrFocusedWorkspaceMeta = {
+  isBotWorkspace: boolean
+  workspaceId?: string
+  name?: string
+}
+
 export type CrConfig = {
   revision: number
   version: number
@@ -173,6 +197,8 @@ export type CrConfig = {
   presets: Record<string, CrPresetEntry>
   /** Per-project / per-worktree independent configuration overrides stored centrally in ~/.orca/cr-models.json */
   workspaceProfiles?: Record<string, CrWorkspaceProfile>
+  /** Per-Bot selected review target workspace key (or '__bot_chat__' for strictly read-only Bot chat mode) */
+  botTargets?: Record<string, string>
 }
 
 export type ReviewerSelection = {
@@ -457,6 +483,9 @@ export type CrReviewLaunchResult = {
   ownerInstanceId?: string
   ownerStartedAt?: number
   workspaceId: string
+  coordinatorWorkspaceId?: string
+  coordinatorWorkspacePath?: string
+  isBotHomeOnly?: boolean
   hostId: string
   kind: 'folder' | 'worktree'
   branch: string
@@ -607,6 +636,9 @@ export type CrStateSnapshot = {
   uiLocale: SupportedUiLocale
   launchCapabilities: Record<AgentId, LaunchCapability>
   workspaceProfile?: CrWorkspaceProfileMeta
+  focusedWorkspace?: CrFocusedWorkspaceMeta
+  isBotWorkspace?: boolean
+  botWorkspace?: CrBotWorkspaceMeta
 }
 
 declare module 'orca' {
@@ -736,8 +768,15 @@ declare module 'orca' {
       } | undefined
       output: CrStateSnapshot
     }
+    'cr.setBotTarget': {
+      input: {
+        expectedRevision: number
+        targetKey: string
+      }
+      output: CrStateSnapshot
+    }
     'cr.openFindingFile': {
-      input: { file: string; line?: number }
+      input: { file: string; line?: number; clientRequestId?: string }
       output: { opened: boolean; path?: string; error?: string }
     }
     'cr.readReport': {

@@ -28,11 +28,14 @@ export type ResolveFixPlanInput = {
   coordinatorAgent?: AgentId
   reviewers: readonly ReviewerSlotId[]
   reviewMode?: ReviewMode
+  isBotHomeOnly?: boolean
 }
 
 /**
  * Pure dispatch-time resolver that determines and freezes who (if anyone) may edit code.
  * Guarantees:
+ * - Bot-chat-only mode (`isBotHomeOnly`) -> strictly read-only (`bot-home-readonly`, protects Bot Home files)
+ * - Architecture mode -> strictly read-only (`architecture-mode`)
  * - autoFixAndReReview=false -> read-only (`policy-off`)
  * - non-Git workspace -> read-only (`non-git`, never mutate without patch rollback protection)
  * - autoFix=true, fixWithReviewer=false -> `origin` ONLY when a reusable user chat/terminal exists;
@@ -45,6 +48,16 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
       ? input.policy.autoFixAndReReview
       : Boolean((input.policy as { allowDirectFixAndReReview?: boolean }).allowDirectFixAndReReview)
   const fixWithReviewerRequested = Boolean(input.policy.fixWithReviewer)
+
+  if (input.isBotHomeOnly) {
+    return {
+      executor: 'none',
+      reason: 'bot-home-readonly',
+      autoFixRequested,
+      fixWithReviewerRequested,
+      hasIndependentReReview: false
+    }
+  }
 
   if (input.reviewMode === 'architecture') {
     return {
@@ -137,6 +150,7 @@ export function resolveEffectiveFixPlan(
   run: Pick<
     Run,
     | 'reviewMode'
+    | 'isBotHomeOnly'
     | 'fixPlan'
     | 'allowDirectFixAndReReview'
     | 'autoFixAndReReview'
@@ -147,6 +161,25 @@ export function resolveEffectiveFixPlan(
     | 'expected'
   >
 ): CrFixPlan {
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') {
+    const autoFixRequested =
+      typeof run.fixPlan?.autoFixRequested === 'boolean'
+        ? run.fixPlan.autoFixRequested
+        : typeof run.autoFixAndReReview === 'boolean'
+          ? run.autoFixAndReReview
+          : Boolean(run.allowDirectFixAndReReview)
+    const fixWithReviewerRequested =
+      typeof run.fixPlan?.fixWithReviewerRequested === 'boolean'
+        ? run.fixPlan.fixWithReviewerRequested
+        : Boolean(run.fixWithReviewer)
+    return {
+      executor: 'none',
+      reason: 'bot-home-readonly',
+      autoFixRequested,
+      fixWithReviewerRequested,
+      hasIndependentReReview: false
+    }
+  }
   if (run.reviewMode === 'architecture') {
     const autoFixRequested =
       typeof run.fixPlan?.autoFixRequested === 'boolean'
@@ -247,6 +280,7 @@ export function resolveReReviewersForFixPlan(
   run: Pick<
     Run,
     | 'reviewMode'
+    | 'isBotHomeOnly'
     | 'fixPlan'
     | 'allowDirectFixAndReReview'
     | 'autoFixAndReReview'
@@ -479,6 +513,7 @@ export function roundGate(
 export function needsMoreCycles(run: Pick<
   Run,
   | 'reviewMode'
+  | 'isBotHomeOnly'
   | 'round'
   | 'maxRounds'
   | 'allowDirectFixAndReReview'
@@ -492,7 +527,7 @@ export function needsMoreCycles(run: Pick<
   | 'fixHandoff'
   | 'launched'
 >): boolean {
-  if (run.reviewMode === 'architecture') return false
+  if (run.reviewMode === 'architecture' || run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
   if (!fixEnabled) return false
   if (run.stopRequestedAt || run.stalledAt) return false
@@ -517,10 +552,11 @@ export function resolveNextRound(
     scopeToken?: string
     reviewScope?: ReviewScopeMode
     reviewMode?: ReviewMode
+    isBotHomeOnly?: boolean
     maxRounds?: number
   }
 ): number {
-  if (options?.reviewMode === 'architecture') return 1
+  if (options?.reviewMode === 'architecture' || options?.isBotHomeOnly || w.isBotHomeOnly) return 1
   if (resetRound || !previous) return 1
   if (options?.reviewMode && (previous.reviewMode ?? 'code') !== options.reviewMode) return 1
   if ((previous.branch || '') !== (w.branch || '')) return 1

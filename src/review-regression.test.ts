@@ -11,6 +11,7 @@ import { buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, buildRunSummaryM
 import { getActiveProcessLockCount, isProcessAlive, tryAcquireExclusiveLock } from './lock'
 import { deduplicateFindings, extractStructuredFindings } from './findings'
 import { parseSpecMetadata } from './runner/report-parse'
+import { reconcileExternalRoundFixArtifacts } from './runner/reconcile'
 import type { CrReviewLaunchResult } from './protocol'
 import * as main from './worker'
 
@@ -6415,4 +6416,273 @@ test('M-01, M-05, M-06 & direct dispatch: single-reviewer Architecture direct di
   assert.equal(safeSumAfterSymlink.includes('TOP SECRET'), false, 'symlinked architecture-brief.md outside reportDir must never be read')
   const safeBriefRead = readRunReportDocument(finalizedMulti!, { kind: 'brief' })
   assert.equal(safeBriefRead.ok, false, 'symlinked architecture-brief.md must be rejected by reader')
+}))
+
+test('Bots area: validateProjectReviewPath boundaries, bot-home-readonly mode, and Bot-chat coordinator targeting a project workspace', async () => isolated(async dir => {
+  const fakeHome = path.join(dir, 'fake-home')
+  const botsRoot = path.join(fakeHome, '.orca', 'bots')
+  const tradeBotDir = path.join(botsRoot, 'trade')
+  const tradeBotNested = path.join(tradeBotDir, 'subdir')
+  const codexDir = path.join(fakeHome, '.codex')
+  const workspacesRoot = path.join(fakeHome, 'orca', 'workspaces')
+  const preparingDir = path.join(workspacesRoot, '.orca-preparing')
+  const projectDir = path.join(workspacesRoot, 'trade-contract', 'main')
+  for (const d of [tradeBotNested, codexDir, preparingDir, projectDir]) {
+    fs.mkdirSync(d, { recursive: true })
+  }
+  fs.writeFileSync(path.join(tradeBotDir, 'SOUL.md'), '# Trade Bot\n')
+  fs.writeFileSync(path.join(tradeBotDir, 'MEMORY.md'), '# Memory\n')
+  fs.writeFileSync(path.join(tradeBotDir, 'bot.json'), '{"name":"trade"}\n')
+
+  // Create a symlink inside ~/.orca/bots escaping outside to a valid project dir
+  const escapeLink = path.join(botsRoot, 'escape-link')
+  fs.symlinkSync(projectDir, escapeLink)
+
+  // Initialize projectDir as a real Git repo
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+  git(projectDir, 'init', '-b', 'main')
+  git(projectDir, 'config', 'user.email', 'test@example.com')
+  git(projectDir, 'config', 'user.name', 'Test')
+  fs.writeFileSync(path.join(projectDir, 'contract.ts'), 'export const fee = 1\n')
+  git(projectDir, 'add', '.')
+  git(projectDir, 'commit', '-m', 'init')
+
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  const prevCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME
+  process.env.HOME = fakeHome
+  process.env.USERPROFILE = fakeHome
+
+  try {
+    // 1. validateProjectReviewPath strict security boundaries
+    assert.equal(validateProjectReviewPath(botsRoot).ok, false, 'default blocks ~/.orca/bots')
+    assert.equal(validateProjectReviewPath(tradeBotDir).ok, false, 'default blocks ~/.orca/bots/trade')
+    assert.equal(validateProjectReviewPath(projectDir).ok, true, 'default allows valid project worktree')
+
+    const allowedBot = validateProjectReviewPath(tradeBotDir, { allowBotWorkspace: true })
+    assert.equal(allowedBot.ok, true, 'allowBotWorkspace allows concrete ~/.orca/bots/<bot>')
+    assert.equal(validateProjectReviewPath(botsRoot, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks ~/.orca/bots container')
+    assert.equal(validateProjectReviewPath(tradeBotNested, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks nested ~/.orca/bots/<bot>/sub')
+    assert.equal(validateProjectReviewPath(escapeLink, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks symlink escape')
+    assert.equal(validateProjectReviewPath(escapeLink + path.sep, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks trailing-slash symlink escape')
+    assert.equal(validateProjectReviewPath(codexDir, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks ~/.codex')
+    assert.equal(validateProjectReviewPath(fakeHome, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks ~')
+    assert.equal(validateProjectReviewPath(path.parse(fakeHome).root, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks /')
+    assert.equal(validateProjectReviewPath(workspacesRoot, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks ~/orca/workspaces container')
+    assert.equal(validateProjectReviewPath(preparingDir, { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks .orca-preparing')
+    assert.equal(validateProjectReviewPath(os.tmpdir(), { allowBotWorkspace: true }).ok, false, 'allowBotWorkspace STILL blocks tmpdir')
+
+    // 2. resolveFixPlan + bot-home-readonly mode (both Code and Architecture modes)
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'antigravity']
+    cfg.reviewPolicy.autoFixAndReReview = true
+    cfg.reviewPolicy.fixWithReviewer = true
+    cfg.reviewPolicy.maxRounds = 5
+
+    const codeBotPlan = resolveFixPlan({
+      policy: cfg.reviewPolicy,
+      isGitWorkspace: false,
+      dispatchMode: 'orchestrated',
+      coordinatorStrategy: 'focused-chat',
+      coordinatorAgent: 'claude',
+      reviewers: cfg.reviewers,
+      reviewMode: 'code',
+      isBotHomeOnly: true
+    })
+    assert.equal(codeBotPlan.executor, 'none')
+    assert.equal(codeBotPlan.reason, 'bot-home-readonly')
+    assert.equal(codeBotPlan.hasIndependentReReview, false)
+    assert.equal(codeBotPlan.autoFixRequested, true, 'preserves stored autoFixRequested')
+    assert.equal(codeBotPlan.fixWithReviewerRequested, true, 'preserves stored fixWithReviewerRequested')
+
+    const archBotPlan = resolveFixPlan({
+      policy: cfg.reviewPolicy,
+      isGitWorkspace: false,
+      dispatchMode: 'orchestrated',
+      reviewers: cfg.reviewers,
+      reviewMode: 'architecture',
+      isBotHomeOnly: true
+    })
+    assert.equal(archBotPlan.executor, 'none')
+    assert.equal(archBotPlan.reason, 'bot-home-readonly')
+
+    // Scope resolution for bot-home-only never treats Bot Home as a Git repo (even inside parent repo)
+    const botScopeCode = resolveGitScope(tradeBotDir, 'auto', 'folder:bot-trade-1', 'code', { isBotHomeOnly: true })
+    assert.equal(botScopeCode.preview.isGit, false)
+    assert.equal(botScopeCode.preview.effectiveMode, 'non-git')
+    assert.ok(botScopeCode.promptText.includes('SOUL.md') && botScopeCode.promptText.includes('MEMORY.md') && botScopeCode.promptText.includes('bot.json'))
+
+    const botScopeArch = await resolveGitScopeAsync(tradeBotDir, 'last-commit', 'folder:bot-trade-1', 'architecture', { isBotHomeOnly: true })
+    assert.equal(botScopeArch.preview.isGit, false)
+    assert.equal(botScopeArch.preview.effectiveMode, 'non-git')
+    assert.ok(botScopeArch.preview.summary.includes('architecture'))
+
+    // Launch a bot-home-only run in Code mode and verify zero git baselines, maxRounds=1, bot-home-readonly specs
+    const botOnlyWs = {
+      workspaceId: 'folder:bot-trade-1',
+      path: tradeBotDir,
+      displayName: 'trade',
+      project: 'trade',
+      branch: '',
+      kind: 'folder' as const,
+      hostId: 'local',
+      isBotWorkspace: true,
+      isBotHomeOnly: true
+    }
+    const catalog = discoverCatalog(true)
+    const botOnlyRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+      workspace: botOnlyWs,
+      config: cfg,
+      catalog,
+      clientRequestId: 'req-bot-home-readonly-1',
+      mode: 'code',
+      dispatchMode: 'direct',
+      onSettled: resolve,
+      execute: async () => ({ stdout: reply('journaled'), stderr: '' })
+    }))
+    assert.equal(botOnlyRun.isBotHomeOnly, true)
+    assert.equal(botOnlyRun.maxRounds, 1)
+    assert.equal(botOnlyRun.round, 1)
+    assert.equal(botOnlyRun.fixPlan?.executor, 'none')
+    assert.equal(botOnlyRun.fixPlan?.reason, 'bot-home-readonly')
+    assert.equal(botOnlyRun.allowDirectFixAndReReview, false)
+    assert.equal(fs.existsSync(path.join(botOnlyRun.reportDir, '.fix-tree-start.txt')), false, 'bot-home-readonly must never capture git fix baselines')
+    assert.equal(needsMoreCycles(botOnlyRun), false)
+    assert.equal(reconcileExternalRoundFixArtifacts(botOnlyRun, botOnlyRun.reportDir), false)
+    const botSpecText = fs.readFileSync(path.join(botOnlyRun.reportDir, 'spec-codex.md'), 'utf8')
+    assert.ok(botSpecText.includes('SOUL.md') && botSpecText.includes('MEMORY.md') && botSpecText.includes('bot.json'), 'bot-home-readonly spec must explicitly forbid editing SOUL.md/MEMORY.md/bot.json')
+
+    // Also verify Architecture mode in bot-home-readonly
+    const botArchRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+      workspace: botOnlyWs,
+      config: cfg,
+      catalog,
+      clientRequestId: 'req-bot-home-readonly-arch-1',
+      mode: 'architecture',
+      dispatchMode: 'direct',
+      onSettled: resolve,
+      execute: async () => ({ stdout: reply('journaled'), stderr: '' })
+    }))
+    assert.equal(botArchRun.reviewMode, 'architecture')
+    assert.equal(botArchRun.fixPlan?.reason, 'bot-home-readonly')
+    const botArchSpec = fs.readFileSync(path.join(botArchRun.reportDir, 'spec-codex.md'), 'utf8')
+    assert.ok(botArchSpec.includes('SOUL.md') && botArchSpec.includes('MEMORY.md') && botArchSpec.includes('bot.json'))
+
+    // 3. Bot-targeted project mode: reuse active Bot chat (`folder:<uuid>` in profile-state.db + orca agent list)
+    //    as coordinator while dispatching sub-reviewers into trade-contract (`--worktree id:wt-trade-contract`)
+    const cacheHome = path.join(dir, 'orca-cache')
+    const profileDir = path.join(cacheHome, 'orca', 'profiles', 'local-default')
+    fs.mkdirSync(profileDir, { recursive: true })
+    const dbPath = path.join(profileDir, 'profile-state.db')
+    const botWsId = 'folder:bot-trade-uuid-1'
+    const botChatUuid = 'bot-chat-session-99'
+    execFileSync('sqlite3', [
+      dbPath,
+      `CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT, revision INTEGER);
+       INSERT INTO profile_state_documents VALUES(
+         'workspaceLayouts',
+         '${JSON.stringify({
+           activeWorktreeId: botWsId,
+           activeGroupIdByWorktree: { [botWsId]: 'g-bot' },
+           activeTabIdByWorktree: { [botWsId]: 'structured-agent-session-' + botChatUuid },
+           activeTabTypeByWorktree: { [botWsId]: 'agent-session' },
+           tabGroups: { [botWsId]: [{ id: 'g-bot', worktreeId: botWsId, activeTabId: 'structured-agent-session-' + botChatUuid }] },
+           unifiedTabs: { [botWsId]: [{ id: 'structured-agent-session-' + botChatUuid, entityId: botChatUuid, contentType: 'agent-session' }] }
+         })}',
+         10
+       );`
+    ])
+    process.env.CR_MODEL_SWITCHER_CACHE_HOME = cacheHome
+
+    const targetProjectWs = {
+      workspaceId: 'wt-trade-contract',
+      path: projectDir,
+      displayName: 'main',
+      project: 'trade-contract',
+      branch: 'main',
+      kind: 'worktree' as const,
+      hostId: 'local',
+      coordinatorWorkspaceId: botWsId,
+      coordinatorWorkspacePath: tradeBotDir
+    }
+    const cliCalls: string[][] = []
+    const targetedRun = await new Promise<CrReviewLaunchResult>(resolve => runMultiAgentReview({
+      workspace: targetProjectWs,
+      config: cfg,
+      catalog,
+      clientRequestId: 'req-bot-targeted-project-1',
+      mode: 'architecture',
+      dispatchMode: 'orchestrated',
+      onSettled: resolve,
+      execute: async (_bin, args) => {
+        cliCalls.push(args)
+        const cmd = args.slice(0, 2).join(' ')
+        if (cmd === 'terminal list') {
+          return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+        }
+        if (cmd === 'agent list') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                agents: [{ kind: 'chat', agent: 'claude', state: 'done', orcaSessionId: botChatUuid, worktreeId: botWsId, title: 'Trade Bot Chat' }]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        if (cmd === 'worktree ps') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                worktrees: [{
+                  worktreeId: botWsId,
+                  hostId: 'local',
+                  path: tradeBotDir,
+                  agents: [{ orcaSessionId: botChatUuid, activity: { listed: true, title: 'Trade Bot Chat' } }]
+                }]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        if (cmd === 'agent send') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: { status: 'accepted', receipt: { requestId: 'req-send-bot-1', orcaSessionId: botChatUuid, delivery: 'delivered' } }
+            }),
+            stderr: ''
+          }
+        }
+        return { stdout: reply('journaled'), stderr: '' }
+      }
+    }))
+
+    assert.equal(targetedRun.workspaceId, 'wt-trade-contract')
+    assert.equal(targetedRun.coordinatorWorkspaceId, botWsId)
+    assert.equal(targetedRun.coordinator?.strategy, 'focused-chat', 'must reuse active Bot chat as coordinator')
+    assert.equal(targetedRun.coordinator?.handle, `orca_session_id:${botChatUuid}`)
+    assert.ok(
+      cliCalls.some(a => a[0] === 'agent' && a[1] === 'list' && a.includes('--worktree') && a.includes(botWsId)),
+      'detectFocusedConversation must query agent list against the Bot folder selector'
+    )
+    assert.ok(
+      cliCalls.some(a => a[0] === 'agent' && a[1] === 'send' && a.includes(`orca_session_id:${botChatUuid}`)),
+      'coordinator brief must be sent into the active Bot conversation'
+    )
+    const coordSpec = fs.readFileSync(path.join(targetedRun.reportDir, 'coordinator-spec.md'), 'utf8')
+    assert.ok(coordSpec.includes("--worktree 'id:wt-trade-contract'"), 'coordinator-spec must dispatch sub-reviewers into trade-contract via --worktree selector')
+    assert.equal(coordSpec.includes('--worktree current'), false, 'cross-workspace Bot coordinator must NEVER dispatch sub-reviewers to --worktree current')
+    assert.ok(coordSpec.includes('SOUL.md') && coordSpec.includes('MEMORY.md') && coordSpec.includes('bot.json'), 'coordinator-spec must protect Bot Home files')
+    assert.ok(coordSpec.includes('proposal-brief.md'), 'Architecture mode from reused Bot chat includes Step 0 proposal distillation')
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+    if (prevCacheHome === undefined) delete process.env.CR_MODEL_SWITCHER_CACHE_HOME
+    else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome
+  }
 }))
