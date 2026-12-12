@@ -47,7 +47,7 @@
 - **復用目前活躍對話 + Orca 原生編排調度（0 新增分頁）**：預設優先復用你目前開啟且最活躍的原生 Orca Chat（基於 Orca `1.4.287+` `orca agent send`）或聚焦執行中代理終端，透過 **Orca Orchestration**（`orca orchestration worker-start`）原生並行調度全部 8 大評審代理（含 **Codex** 與 **Devin**）；審完由 Orca 自動釋放子評審並保留原對話（舊版 Orca 或空工作區自動回退為單開 1 個主控會話）。
 - **按專案 / worktree 獨立儲存設定（`workspaceProfiles`）**：自動為每個專案 worktree 獨立儲存評審陣容、模型/思考/速度、預設、評審策略及專屬評審焦點，集中儲存於 `~/.orca/cr-models.json` 絕不污染目標 Git 倉庫。採三層解析（**目前工作區覆寫 → 同倉最新 sibling 繼承（編輯或發起前純唯讀）→ 全域預設**），並提供頂部精簡狀態條一鍵 **設為全域預設** 與 **還原全域預設**。
 - **雙模式評審切換（`程式碼` / `架構方案`）**：在一般 **程式碼** 評審與單輪嚴格唯讀 **架構方案** 技術設計評審間一鍵切換（依工作區三層繼承持久化）。進入 **架構方案** 模式後，乾淨的 Git 工作區絕不阻擋啟動（自動回落至儲存庫架構與目前對話方案），複用對話主控在派發前先將對話提案提煉寫入 `<reportDir>/proposal-brief.md`，自動修復與最大輪數控制項自動停用並保留既有程式碼策略，最終彙整多評審共識風險、分歧權衡與待拍板決策清單。
-- **Orca Bots 區域原生支援**：支援直接從 Orca Bot 對話開啟 ReviewDock 發起評審，並在 Bot 工作區提供精簡的依 Bot 持久化 **審閱目標** 選擇器（一般專案工作區完全隱藏）。可選擇任一本機專案工作區（複用目前 Bot 對話為主控並將子評審派發至目標專案），或選擇 **目前 Bot 對話（唯讀）**（`bot-home-readonly`，嚴格單輪唯讀，保護 `SOUL.md`、`MEMORY.md`、`bot.json` 與 Bot Home 檔案不被修改）。
+- **Orca Bots 區域原生支援**：支援直接從 Orca Bot 對話開啟 ReviewDock，無需額外選擇目標專案，預設直接評審**目前 Bot 對話**（`bot-home-readonly`，嚴格單輪唯讀，自動將目前對話上下文提煉為 `proposal-brief.md`，完整保護 `SOUL.md`、`MEMORY.md`、`bot.json` 與所有 Bot Home 檔案不被修改）。
 - **5 檔審閱範圍切換 + 即時範圍與修復者預判**：提供 **自動**（預設）/ **未提交** / **相對主分支** / **最近提交** / **全倉**（`Full repo`）5 檔切換與即時預覽；智慧「自動」檔在特性分支審 `merge-base..HEAD`、主分支有改動審工作區、主分支乾淨時統一鎖定 `HEAD~1..HEAD`；**全倉**（`Full repo`）同時支援 Git 與非 Git 目錄，自動略過 `.gitignore`、相依套件、建置快取與二進位檔案。
 - **內建 Orca 風格 Markdown 報告閱讀器**：點擊 **紀要**、**報告** 或已完成代理列，直接在 ReviewDock 面板內切換頁籤閱讀 `review-summary.md`、各代理報告、自修紀錄與 `HISTORY.md`，並可點擊 `file:line` 直跳 Orca 編輯器。
 - **跨代理結構化缺陷去重與點擊直跳程式碼行**：自動解析 `reviewdock-findings` 結構化清單（相容 Markdown 回退），跨代理合併重複缺陷並標註共識（`2x`），在側邊欄點擊 `file:line` 即可直跳 Orca 編輯器對應行號。

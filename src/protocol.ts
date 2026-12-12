@@ -110,8 +110,6 @@ export type CrScopePreview = {
   targetWorkspaceId?: string
   /** When resolved from a Bot workspace, the Bot's own workspaceId */
   botWorkspaceId?: string
-  /** When resolved from a Bot workspace, the selected target key ('__bot_chat__' or canonical target path) */
-  botTargetKey?: string
   fixPlanPreview?: CrFixPlan
 }
 
@@ -162,22 +160,10 @@ export type CrWorkspaceProfileMeta = {
   focus: string
 }
 
-export type CrBotTargetOption = {
-  key: string
-  workspaceId: string
-  name: string
-  project?: string
-  branch?: string
-  path: string
-  kind: 'worktree' | 'folder'
-}
-
 export type CrBotWorkspaceMeta = {
   workspaceId: string
   name: string
   path: string
-  selectedTargetKey: string
-  availableTargets: CrBotTargetOption[]
 }
 
 export type CrFocusedWorkspaceMeta = {
@@ -205,7 +191,7 @@ export type CrConfig = {
   presets: Record<string, CrPresetEntry>
   /** Per-project / per-worktree independent configuration overrides stored centrally in ~/.orca/cr-models.json */
   workspaceProfiles?: Record<string, CrWorkspaceProfile>
-  /** Per-Bot selected review target workspace key (or '__bot_chat__' for strictly read-only Bot chat mode) */
+  /** Legacy per-Bot target map retained strictly for backward-compatible config load/save (unused at runtime) */
   botTargets?: Record<string, string>
 }
 
@@ -830,14 +816,6 @@ declare module 'orca' {
         scope?: 'global' | 'inherit'
         toGlobal?: boolean
       } | undefined
-      output: CrStateSnapshot
-    }
-    'cr.setBotTarget': {
-      input: {
-        expectedRevision: number
-        expectedBotWorkspaceId: string
-        targetKey: string
-      }
       output: CrStateSnapshot
     }
     'cr.openFindingFile': {
