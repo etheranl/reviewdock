@@ -162,7 +162,7 @@ export function buildReviewSpecMarkdown(
 
   const sections: string[] = [
     title,
-    ...(isArchitecture ? ['Review mode: architecture (strictly read-only, single-round)'] : []),
+    isArchitecture ? 'Review mode: architecture (strictly read-only, single-round)' : 'Review mode: code',
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
     ...(!isArchitecture && handoffContext?.previousRunId
@@ -351,6 +351,7 @@ export function buildCoordinatorSpecMarkdown(
   const stopFile = path.join(run.reportDir, 'stop-requested.json')
   const stateFile = path.join(run.reportDir, COORDINATOR_STATE_FILENAME)
   const proposalBriefFile = path.join(run.reportDir, 'proposal-brief.md')
+  const archBriefFile = path.join(run.reportDir, 'architecture-brief.md')
   const objective = `[CR R${round}] ${sanitizeInlineRepoValue(run.project)}`
   const coordRepoMeta = formatFencedRepoMetadata([
     ['Project', run.project],
@@ -439,29 +440,40 @@ export function buildCoordinatorSpecMarkdown(
   const isFullRepo = run.reviewScope === 'full-repo'
   const isRegressionRound = Boolean(run.fixedBy || run.previousRunId)
   const fullRepoCoordSections: string[] = isFullRepo
-    ? (!isRegressionRound && round < 2
-        ? [
-            '## Full-Repository Review Scope',
-            [
-              '- **Entire repository source**: reviewers audit the entire repository source code, configuration, and tests — do NOT limit the review to any Git diff, branch range, or latest commit.',
-              `- **Automatic exclusions**: skip ${FULL_REPO_SKIP_PATTERNS}.`,
-              run.focus
-                ? '- **Layered focus notes**: prioritize the Additional review focus notes above on top of the full-repository baseline without losing repository-wide context.'
-                : '- **Layered focus notes**: if Additional review focus notes are given, layer those directories, modules, or concerns on top of the full-repository baseline.'
-            ].join('\n')
-          ]
-        : isRegressionRound
+    ? isArchitecture
+      ? [
+          '## Full-Repository Architecture Scope',
+          [
+            '- **Entire repository architecture**: reviewers audit the technical proposal grounded against the entire repository architecture, module boundaries, design docs/RFCs, and source — do NOT limit the review to any Git diff, branch range, or latest commit.',
+            `- **Automatic exclusions**: skip ${FULL_REPO_SKIP_PATTERNS}.`,
+            run.focus
+              ? '- **Layered focus notes**: prioritize the Additional review focus notes above on top of the full-repository architectural baseline without losing repository-wide context.'
+              : '- **Layered focus notes**: if Additional review focus notes are given, layer those directories, modules, or concerns on top of the full-repository architectural baseline.'
+          ].join('\n')
+        ]
+      : (!isRegressionRound && round < 2
           ? [
-              '## Round 2+ Full-Repository Convergence Lock',
-              '- Do **NOT** re-scan the entire repository from Round 2 onward: verify only that prior confirmed High/Medium findings are fixed and that the fix patch introduced no new objective High/Medium regressions.'
-            ]
-          : [
               '## Full-Repository Review Scope',
               [
                 '- **Entire repository source**: reviewers audit the entire repository source code, configuration, and tests — do NOT limit the review to any Git diff, branch range, or latest commit.',
-                `- **Automatic exclusions**: skip ${FULL_REPO_SKIP_PATTERNS}.`
+                `- **Automatic exclusions**: skip ${FULL_REPO_SKIP_PATTERNS}.`,
+                run.focus
+                  ? '- **Layered focus notes**: prioritize the Additional review focus notes above on top of the full-repository baseline without losing repository-wide context.'
+                  : '- **Layered focus notes**: if Additional review focus notes are given, layer those directories, modules, or concerns on top of the full-repository baseline.'
               ].join('\n')
-            ])
+            ]
+          : isRegressionRound
+            ? [
+                '## Round 2+ Full-Repository Convergence Lock',
+                '- Do **NOT** re-scan the entire repository from Round 2 onward: verify only that prior confirmed High/Medium findings are fixed and that the fix patch introduced no new objective High/Medium regressions.'
+              ]
+            : [
+                '## Full-Repository Review Scope',
+                [
+                  '- **Entire repository source**: reviewers audit the entire repository source code, configuration, and tests — do NOT limit the review to any Git diff, branch range, or latest commit.',
+                  `- **Automatic exclusions**: skip ${FULL_REPO_SKIP_PATTERNS}.`
+                ].join('\n')
+              ])
     : []
 
   const stateSchemaExample = JSON.stringify({
@@ -517,6 +529,7 @@ export function buildCoordinatorSpecMarkdown(
         [
           `Before running Step 1 to dispatch sub-reviewers, distill any technical proposal, architecture plan, goals, non-goals, constraints, open trade-offs, and referenced RFC/design doc paths from this conversation into \`${proposalBriefFile}\`:`,
           `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
+          '- **Data minimization & privacy**: distill ONLY technical architecture facts relevant to this review using workspace-relative paths; strictly exclude secrets, API keys, tokens, credentials, unrelated personal information, or PII (this brief is shared with sub-reviewers).',
           '- Every sub-reviewer spec instructs workers to read `proposal-brief.md` alongside Additional Focus Notes, changed/referenced design docs, and repository code.',
           '- If no architecture proposal was discussed in this conversation, write a short 2–3 line note in `proposal-brief.md` stating that no separate chat proposal was provided and pointing reviewers to Additional Focus Notes and the repository architecture.'
         ].join('\n')
@@ -547,7 +560,7 @@ export function buildCoordinatorSpecMarkdown(
     isArchitecture
       ? `# ReviewDock Architecture & Technical Design Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`
       : `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`,
-    ...(isArchitecture ? ['Review mode: architecture (strictly read-only, single-round)'] : []),
+    isArchitecture ? 'Review mode: architecture (strictly read-only, single-round)' : 'Review mode: code',
     ...(coordRepoMeta ? [coordRepoMeta] : []),
     `Workspace: ${run.workspacePath}`,
     `Report directory: ${run.reportDir}`,
@@ -586,9 +599,11 @@ export function buildCoordinatorSpecMarkdown(
       '1. Wait until every reviewer has sent `worker_done` (or escalated) and verify that every expected `<agent>-review.md` report file exists and is non-empty.',
       '2. Never fabricate a missing report or silently replace an unavailable reviewer with another agent; if any reviewer fails, report its exact error and keep the run incomplete.',
       '3. Round gate: unresolved Medium/High findings block every round. ' + (
-        roundGate(run, run.maxRounds, 0, 1, true) === 'passWithNotes'
-          ? `At Round >= ${run.maxRounds} with zero unresolved Medium/High findings, pass with notes and list remaining Low/Info items.`
-          : `At Round >= ${run.maxRounds}, remaining items still require fixes or explicit user confirmation.`
+        roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'
+          ? `At Round >= ${effectiveMaxRounds} with zero unresolved Medium/High findings, pass with notes and list remaining Low/Info items.`
+          : isArchitecture
+            ? `At Round >= ${effectiveMaxRounds}, remaining items require explicit user decision or sign-off before implementation.`
+            : `At Round >= ${effectiveMaxRounds}, remaining items still require fixes or explicit user confirmation.`
       ),
       keepSubReviewersOpen
         ? '4. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
@@ -671,7 +686,7 @@ export function buildCoordinatorSpecMarkdown(
   sections.push(
     docStr.coordFinalHeading,
     isArchitecture
-      ? docStr.coordArchFinalBody(path.join(run.reportDir, 'review-summary.md'))
+      ? docStr.coordArchFinalBody(archBriefFile, path.join(run.reportDir, 'review-summary.md'))
       : docStr.coordFinalBody(hasAutoFix, path.join(run.reportDir, 'review-summary.md'))
   )
 

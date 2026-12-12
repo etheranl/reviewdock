@@ -38,7 +38,7 @@ export const EXTRA_SLOT_ID_RE = /^(codex|claude|devin|antigravity|pi|mimo-code|c
 const FORBIDDEN_EXTRA_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
 
 export function isReviewMode(value: unknown): value is ReviewMode {
-  return value === 'code' || value === 'architecture'
+  return typeof value === 'string' && REVIEW_MODES.includes(value as ReviewMode)
 }
 
 export function normalizeReviewMode(value: unknown, fallback: ReviewMode = DEFAULT_REVIEW_MODE): ReviewMode {
@@ -1627,6 +1627,9 @@ export function writeConfig(
       prunedProfiles = pruned
     }
   }
+  if (config.reviewMode !== undefined && typeof config.reviewMode !== 'string') {
+    throw Error('Invalid reviewMode value')
+  }
   const base: CrConfig = {
     ...config,
     reviewMode: normalizeReviewMode(config.reviewMode),
@@ -1681,6 +1684,7 @@ const TOOLTIP_I18N: Record<
     single: (agent: string) => string
     otherVendor: string
     rounds: (n: number, autoPass: boolean) => string
+    archRounds: (autoPass: boolean) => string
     hint: string
   }
 > = {
@@ -1691,6 +1695,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `Default reviewer: ${a}`,
     otherVendor: 'Other',
     rounds: (n, ok) => `Max rounds: ${n} (${ok ? 'auto-pass if no Medium/High' : 'manual sign-off required'})`,
+    archRounds: (ok) => `Mode: Architecture (read-only · 1 round · ${ok ? 'auto-pass if no Medium/High' : 'manual sign-off required'})`,
     hint: 'Click to toggle the ReviewDock sidebar panel'
   },
   zh: {
@@ -1700,6 +1705,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `默认评审代理：${a}`,
     otherVendor: '其他',
     rounds: (n, ok) => `最大评审轮数：${n} 轮（${ok ? '无中高危自动通过' : '低优建议需人工确认'}）`,
+    archRounds: (ok) => `模式：架构方案（严格只读 · 1 轮 · ${ok ? '无中高危自动通过' : '低优建议需人工确认'}）`,
     hint: '点击打开或关闭右侧 ReviewDock 面板'
   },
   'zh-Hant': {
@@ -1709,6 +1715,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `預設評審代理：${a}`,
     otherVendor: '其他',
     rounds: (n, ok) => `最大評審輪數：${n} 輪（${ok ? '無中高危自動通過' : '低優建議須人工確認'}）`,
+    archRounds: (ok) => `模式：架構方案（嚴格唯讀 · 1 輪 · ${ok ? '無中高危自動通過' : '低優建議須人工確認'}）`,
     hint: '點擊開啟或關閉右側 ReviewDock 面板'
   },
   ja: {
@@ -1718,6 +1725,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `既定のレビュー担当: ${a}`,
     otherVendor: 'その他',
     rounds: (n, ok) => `最大ラウンド数: ${n} 回（${ok ? '中・高問題なしで自動承認' : '低優先度も手動確認'}）`,
+    archRounds: (ok) => `モード: 設計・構成（読み取り専用・1 回・${ok ? '中・高問題なしで自動承認' : '低優先度も手動確認'}）`,
     hint: 'クリックして右側の ReviewDock パネルを開閉'
   },
   ko: {
@@ -1727,6 +1735,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `기본 리뷰어: ${a}`,
     otherVendor: '기타',
     rounds: (n, ok) => `최대 라운드: ${n}회 (${ok ? '중/고위험 없으면 자동 통과' : '저위험도 수동 확인'})`,
+    archRounds: (ok) => `모드: 아키텍처 (읽기 전용 · 1회 · ${ok ? '중/고위험 없으면 자동 통과' : '저위험도 수동 확인'})`,
     hint: '클릭하여 오른쪽 ReviewDock 패널 열기/닫기'
   },
   es: {
@@ -1736,6 +1745,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `Revisor predeterminado: ${a}`,
     otherVendor: 'Otros',
     rounds: (n, ok) => `Rondas máx.: ${n} (${ok ? 'aprobación auto sin Medium/High' : 'requiere confirmación'})`,
+    archRounds: (ok) => `Modo: Arquitectura (solo lectura · 1 ronda · ${ok ? 'aprobación auto sin Medium/High' : 'requiere confirmación'})`,
     hint: 'Haz clic para abrir o cerrar el panel lateral de ReviewDock'
   },
   fr: {
@@ -1745,6 +1755,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `Réviseur par défaut : ${a}`,
     otherVendor: 'Autres',
     rounds: (n, ok) => `Tours max : ${n} (${ok ? 'validation auto sans Medium/High' : 'validation manuelle requise'})`,
+    archRounds: (ok) => `Mode : Architecture (lecture seule · 1 tour · ${ok ? 'validation auto sans Medium/High' : 'validation manuelle requise'})`,
     hint: 'Cliquer pour afficher ou masquer le panneau ReviewDock'
   },
   pt: {
@@ -1754,6 +1765,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `Revisor padrão: ${a}`,
     otherVendor: 'Outros',
     rounds: (n, ok) => `Máx. rodadas: ${n} (${ok ? 'aprovar auto sem Medium/High' : 'confirmação manual necessária'})`,
+    archRounds: (ok) => `Modo: Arquitetura (somente leitura · 1 rodada · ${ok ? 'aprovar auto sem Medium/High' : 'confirmação manual necessária'})`,
     hint: 'Clique para abrir ou fechar o painel lateral ReviewDock'
   },
   ru: {
@@ -1763,6 +1775,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `Ревьюер по умолчанию: ${a}`,
     otherVendor: 'Другие',
     rounds: (n, ok) => `Макс. раундов: ${n} (${ok ? 'автопропуск без Medium/High' : 'требуется подтверждение'})`,
+    archRounds: (ok) => `Режим: Архитектура (только чтение · 1 раунд · ${ok ? 'автопропуск без Medium/High' : 'требуется подтверждение'})`,
     hint: 'Нажмите, чтобы открыть или скрыть панель ReviewDock'
   },
   tr: {
@@ -1772,6 +1785,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `Varsayılan inceleyici: ${a}`,
     otherVendor: 'Diğer',
     rounds: (n, ok) => `Maks. tur: ${n} (${ok ? 'Medium/High yoksa otomatik geç' : 'manuel onay gerekli'})`,
+    archRounds: (ok) => `Mod: Mimari (salt okunur · 1 tur · ${ok ? 'Medium/High yoksa otomatik geç' : 'manuel onay gerekli'})`,
     hint: 'ReviewDock yan panelini açmak veya kapatmak için tıklayın'
   },
   de: {
@@ -1781,6 +1795,7 @@ const TOOLTIP_I18N: Record<
     single: (a) => `Standard-Prüfer: ${a}`,
     otherVendor: 'Sonstige',
     rounds: (n, ok) => `Max. Runden: ${n} (${ok ? 'Auto-Freigabe ohne Medium/High' : 'manuelle Bestätigung nötig'})`,
+    archRounds: (ok) => `Modus: Architektur (schreibgeschützt · 1 Runde · ${ok ? 'Auto-Freigabe ohne Medium/High' : 'manuelle Bestätigung nötig'})`,
     hint: 'Klicken, um die ReviewDock-Seitenleiste umzuschalten'
   }
 }
@@ -1828,11 +1843,14 @@ export function formatStatusSummary(config: CrConfig, uiLocale: SupportedUiLocal
     firstLine = dict.single(isExtraSlotId(slotId) ? formatSlotDisplayLabel(slotId, choice, undefined, reviewers, config.extraSlots?.[slotId]?.label) : base)
   }
   const devinVendor = config.agents.devin.vendor === 'Other' ? dict.otherVendor : config.agents.devin.vendor
+  const roundsLine = config.reviewMode === 'architecture'
+    ? dict.archRounds(config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+    : dict.rounds(config.reviewPolicy.maxRounds, config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
   const tooltip = [
     firstLine,
     `Codex: ${formatAgentSummary(config.agents.codex)}`,
     `Devin: ${devinVendor} / ${config.agents.devin.model}`,
-    dict.rounds(config.reviewPolicy.maxRounds, config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh),
+    roundsLine,
     dict.hint
   ].join('\n')
   return { text, tooltip }

@@ -45,6 +45,17 @@ export type ReviewDocStrings = {
   artifactsHeading: string
   runMetadataLabel: string
   projectHistoryLabel: string
+  architectureBriefLabel: string
+  proposalBriefLabel: string
+  archSynthesisHeading: string
+  archConsensusHeading: string
+  archDivergentHeading: string
+  archOpenDecisionsHeading: string
+  archSingleReviewerNote: string
+  archNoConsensusItems: string
+  archDivergentFallback: string
+  archSingleDivergentFallback: string
+  archOpenDecisionsClean: string
   historyHeader: (project: string) => string
   historyArchitectureTag: string
   historyRoundLabel: (round: number, maxRounds: number) => string
@@ -65,7 +76,7 @@ export type ReviewDocStrings = {
   convergenceHaltNotice: (round: number, maxRounds: number, oscillation: boolean, prevRound: number, prevBlocking: number, curBlocking: number, filesNote: string, stopFilePath: string) => string
   coordFinalHeading: string
   coordFinalBody: (hasFix: boolean, summaryPath: string) => string
-  coordArchFinalBody: (summaryPath: string) => string
+  coordArchFinalBody: (briefPath: string, summaryPath: string) => string
 }
 
 export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
@@ -121,6 +132,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## Artifacts',
     runMetadataLabel: 'Run metadata',
     projectHistoryLabel: 'Project review history',
+    architectureBriefLabel: 'Architecture decision brief',
+    proposalBriefLabel: 'Distilled proposal brief',
+    archSynthesisHeading: '## Architecture Decision Synthesis',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You',
+    archSingleReviewerNote: 'Single-reviewer architecture audit — multi-reviewer cross-consensus does not apply.',
+    archNoConsensusItems: '- No findings were independently flagged by 2+ reviewers in this round.',
+    archDivergentFallback: '- Compare individual reviewer reports for alternative architectural trade-offs and route comparisons.',
+    archSingleDivergentFallback: '- Single-reviewer perspective only; inspect the full report’s Trade-offs & Alternative Approaches section.',
+    archOpenDecisionsClean: '- No blocking High/Medium architectural risks; review any advisory notes and Open Questions before implementation.',
     historyHeader: (p) => `# ReviewDock History · ${p}\n\n> Concise rolling ledger of review rounds, key findings, self-fix outcomes, and report links so closing review tabs never loses context.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Round ${r}/${m}`,
@@ -161,8 +183,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `Once all reviews (and any fix / verification rounds) finish, report a concise summary directly in this conversation (per-reviewer verdicts, deduplicated findings with file:line locations, fixes & verification results, and any circuit-breaker halt or reviewer disagreement needing human decision) and point to ReviewDock’s summary doc at \`${sp}\`. Never run \`git commit\` or \`git push\`.`
         : `Once all reviews finish, report a concise read-only summary directly in this conversation (per-reviewer verdicts and deduplicated findings with file:line locations) and point to ReviewDock’s summary doc at \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, or run \`git commit\` / \`git push\`.`,
-    coordArchFinalBody: (sp) =>
-      `Once all architecture reviews finish, synthesize a concise read-only decision brief directly in this conversation (and reflect key conclusions in ReviewDock's summary doc at \`${sp}\`) structured into three sections:\n1. **Multi-Reviewer Consensus Risks** — design flaws or risks flagged by 2+ reviewers;\n2. **Divergent Trade-offs & Route Disagreements** — where reviewers propose different architectures or trade-offs, with concise pros and cons;\n3. **Open Decisions Needed From You** — a crisp pre-implementation decision checklist.\nRemain strictly read-only: do NOT modify project files, apply patches, run \`git commit\` / \`git push\`, or open follow-up review rounds.`
+    coordArchFinalBody: (bp, sp) =>
+      `Once all architecture reviews finish, synthesize a concise read-only decision brief structured into three sections:\n1. **Multi-Reviewer Consensus Risks** — design flaws or risks flagged by 2+ reviewers;\n2. **Divergent Trade-offs & Route Disagreements** — where reviewers propose different architectures or trade-offs, with concise pros and cons;\n3. **Open Decisions Needed From You** — a crisp pre-implementation decision checklist.\nAtomically write this 3-section brief inside the report directory (temp file + rename) to \`${bp}\` (do **NOT** edit \`${sp}\` directly — ReviewDock auto-generates it and embeds \`architecture-brief.md\` automatically), then present the same 3-section brief directly in this conversation and point to \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, run \`git commit\` / \`git push\`, or open follow-up review rounds.`
   },
 
   zh: {
@@ -217,6 +239,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## 归档索引',
     runMetadataLabel: '运行元数据',
     projectHistoryLabel: '项目评审历史',
+    architectureBriefLabel: '架构决策简报',
+    proposalBriefLabel: '提炼方案摘要',
+    archSynthesisHeading: '## 架构决策综合',
+    archConsensusHeading: '### 1. 多评审共识风险（Multi-Reviewer Consensus Risks）',
+    archDivergentHeading: '### 2. 分歧权衡与路线争议（Divergent Trade-offs & Route Disagreements）',
+    archOpenDecisionsHeading: '### 3. 待你拍板的开放决策（Open Decisions Needed From You）',
+    archSingleReviewerNote: '单评审架构方案审计——仅有一位评审参与，不适用多评审交叉共识。',
+    archNoConsensusItems: '- 本轮未出现 2 位及以上评审共同指出的共识风险。',
+    archDivergentFallback: '- 请结合各评审完整报告中的「权衡与替代方案」章节比较不同路线取舍。',
+    archSingleDivergentFallback: '- 本轮为单评审视角；请查阅完整报告中的「权衡与替代方案」章节。',
+    archOpenDecisionsClean: '- 未检出阻断级高/中危架构风险；编码实施前请确认其余建议项与开放问题。',
     historyHeader: (p) => `# ReviewDock 评审记录 · ${p}\n\n> 审阅完成后自动汇总各轮关键发现、修复结果与报告索引；审阅对话关闭后仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架构方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 轮`,
@@ -257,8 +290,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `全部评审（及修复复核）完成后，直接在当前对话向用户汇报精炼总结（各评审结论、去重后的高/中/低危缺陷与文件行号、修复与验证结果；若触发震荡熔断或评审分歧请并排列出交由用户裁决），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。严禁自动执行 \`git commit\` 或 \`git push\`。`
         : `全部评审完成后，直接在当前对话向用户汇报精炼只读总结（各评审结论、去重后的高/中/低危缺陷与文件行号），并附上 ReviewDock 自动保存的精炼纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁或执行 \`git commit\` / \`git push\`。`,
-    coordArchFinalBody: (sp) =>
-      `全部架构方案评审完成后，直接在当前对话输出精炼只读决策简报（并附上 ReviewDock 自动保存的纪要路径 \`${sp}\`），必须按以下三部分综合提炼：\n1. **多评审共识风险（Multi-Reviewer Consensus Risks）**——2 位及以上评审共同指出的核心设计缺陷或风险；\n2. **分歧权衡与路线争议（Divergent Trade-offs & Route Disagreements）**——各评审提出不同架构方案或权衡取舍之处，并列优缺点；\n3. **待你拍板的开放决策（Open Decisions Needed From You）**——编码实施前的精炼决策清单。\n全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或发起后续评审轮次。`
+    coordArchFinalBody: (bp, sp) =>
+      `全部架构方案评审完成后，请按以下三部分综合提炼精炼只读决策简报：\n1. **多评审共识风险（Multi-Reviewer Consensus Risks）**——2 位及以上评审共同指出的核心设计缺陷或风险；\n2. **分歧权衡与路线争议（Divergent Trade-offs & Route Disagreements）**——各评审提出不同架构方案或权衡取舍之处，并列优缺点；\n3. **待你拍板的开放决策（Open Decisions Needed From You）**——编码实施前的精炼决策清单。\n请先在报告目录内以临时文件 + 原子重命名写入 \`${bp}\`（**严禁**直接编辑 \`${sp}\`，该文件由 ReviewDock 自动生成并自动嵌入 \`architecture-brief.md\`），随后在当前对话直接呈现该三段式简报并附上纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或发起后续评审轮次。`
   },
 
   'zh-Hant': {
@@ -313,6 +346,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## 歸檔索引',
     runMetadataLabel: '執行中繼資料',
     projectHistoryLabel: '專案評審歷史',
+    architectureBriefLabel: '架構決策簡報',
+    proposalBriefLabel: '提煉方案摘要',
+    archSynthesisHeading: '## 架構決策綜合',
+    archConsensusHeading: '### 1. 多評審共識風險（Multi-Reviewer Consensus Risks）',
+    archDivergentHeading: '### 2. 分歧權衡與路線爭議（Divergent Trade-offs & Route Disagreements）',
+    archOpenDecisionsHeading: '### 3. 待您拍板的開放決策（Open Decisions Needed From You）',
+    archSingleReviewerNote: '單評審架構方案稽核——僅有一位評審參與，不適用多評審交叉共識。',
+    archNoConsensusItems: '- 本輪未出現 2 位以上評審共同指出的共識風險。',
+    archDivergentFallback: '- 請對照各評審完整報告中的權衡與替代方案章節比較路線取捨。',
+    archSingleDivergentFallback: '- 本輪為單評審視角；請檢視完整報告中的權衡與替代方案章節。',
+    archOpenDecisionsClean: '- 未檢出阻斷級高/中危架構風險；實作前請確認其餘建議與開放問題。',
     historyHeader: (p) => `# ReviewDock 評審紀錄 · ${p}\n\n> 審閱完成後自動彙整各輪關鍵發現、修復結果與報告索引；評審對話關閉後仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架構方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 輪`,
@@ -353,8 +397,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `全部評審（及修復複核）完成後，直接在目前對話向使用者彙報精煉總結（各評審結論、去重後的高/中/低危缺陷與檔案行號、修復與驗證結果；若觸發震盪熔斷或評審分歧請並列交由使用者裁決），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。嚴禁自動執行 \`git commit\` 或 \`git push\`。`
         : `全部評審完成後，直接在目前對話向使用者彙報精煉唯讀總結（各評審結論、去重後的高/中/低危缺陷與檔案行號），並附上 ReviewDock 自動儲存的精煉紀要路徑 \`${sp}\`。全程保持嚴格唯讀：嚴禁修改任何專案檔案、套用修補或執行 \`git commit\` / \`git push\`。`,
-    coordArchFinalBody: (sp) =>
-      `全部架構方案評審完成後，直接在目前對話輸出精煉唯讀決策簡報（並附上 ReviewDock 紀要路徑 \`${sp}\`），依下列三部分彙整：\n1. **多評審共識風險（Multi-Reviewer Consensus Risks）**——2 位以上評審共同指出的設計缺陷或風險；\n2. **分歧權衡與路線爭議（Divergent Trade-offs & Route Disagreements）**——不同架構建議與優缺點對照；\n3. **待您拍板的開放決策（Open Decisions Needed From You）**——實作前的精煉決策清單。\n全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或開啟後續輪次。`
+    coordArchFinalBody: (bp, sp) =>
+      `全部架構方案評審完成後，依下列三部分彙整精煉唯讀決策簡報：\n1. **多評審共識風險（Multi-Reviewer Consensus Risks）**——2 位以上評審共同指出的設計缺陷或風險；\n2. **分歧權衡與路線爭議（Divergent Trade-offs & Route Disagreements）**——不同架構建議與優缺點對照；\n3. **待您拍板的開放決策（Open Decisions Needed From You）**——實作前的精煉決策清單。\n請先於報告目錄內以暫存檔＋原子重新命名寫入 \`${bp}\`（**切勿**直接編輯 \`${sp}\`，該檔由 ReviewDock 自動產生並嵌入 \`architecture-brief.md\`），再於目前對話直接呈現並附上紀要路徑 \`${sp}\`。全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或開啟後續輪次。`
   },
 
   ja: {
@@ -409,6 +453,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## アーカイブ索引',
     runMetadataLabel: '実行メタデータ',
     projectHistoryLabel: 'プロジェクトレビュー履歴',
+    architectureBriefLabel: '設計判断ブリーフ',
+    proposalBriefLabel: '抽出提案ブリーフ',
+    archSynthesisHeading: '## 設計・構成の意思決定統合',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks（複数レビュアー合意リスク）',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements（方針の相違とトレードオフ）',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You（実装前の確認・判断事項）',
+    archSingleReviewerNote: '単一レビュアーによる設計監査のため、複数レビュアー合意は該当しません。',
+    archNoConsensusItems: '- このラウンドで 2 名以上が共通して指摘したリスクはありません。',
+    archDivergentFallback: '- 各レビュアーの詳細レポートで代替案やトレードオフを比較してください。',
+    archSingleDivergentFallback: '- 単一レビュアー視点のみです。詳細レポートのトレードオフ・代替案セクションを参照してください。',
+    archOpenDecisionsClean: '- ブロッキングの High/Medium 設計リスクはありません。実装前に参考項目と未決事項を確認してください。',
     historyHeader: (p) => `# ReviewDock 履歴 · ${p}\n\n> 各ラウンドの主要指摘・修正結果・レポート索引を自動記録します。レビュータブを閉じても文脈を保持します。\n\n`,
     historyArchitectureTag: '設計・構成',
     historyRoundLabel: (r, m) => `ラウンド ${r}/${m}`,
@@ -449,8 +504,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `すべてのレビュー（および修正・再検証）が完了したら、各レビュアーの判定・重複排除済み指摘（file:line 付き）・修正検証結果・人間の判断が必要な衝突を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。\`git commit\` や \`git push\` は絶対に実行しないでください。`
         : `すべてのレビューが完了したら、各レビュアーの判定と重複排除済み指摘（file:line 付き）を簡潔に報告し、ReviewDock の要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更や \`git commit\` / \`git push\` は絶対に実行しないでください。`,
-    coordArchFinalBody: (sp) =>
-      `すべての設計・構成レビューが完了したら、この会話で簡潔な読み取り専用サマリーを報告し（要約ファイル \`${sp}\` も案内）、次の3項目で統合してください：\n1. **Multi-Reviewer Consensus Risks（複数レビュアー合意リスク）** — 2名以上が指摘した重大な設計リスク；\n2. **Divergent Trade-offs & Route Disagreements（方針の相違とトレードオフ）** — 提案が分かれた論点の長所・短所；\n3. **Open Decisions Needed From You（実装前の確認・判断事項）** — 簡潔な意思決定チェックリスト。\n読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・後続ラウンド起動は行わないでください。`
+    coordArchFinalBody: (bp, sp) =>
+      `すべての設計・構成レビューが完了したら、次の3項目で簡潔な読み取り専用ブリーフを統合してください：\n1. **Multi-Reviewer Consensus Risks（複数レビュアー合意リスク）** — 2名以上が指摘した重大な設計リスク；\n2. **Divergent Trade-offs & Route Disagreements（方針の相違とトレードオフ）** — 提案が分かれた論点の長所・短所；\n3. **Open Decisions Needed From You（実装前の確認・判断事項）** — 簡潔な意思決定チェックリスト。\nレポートディレクトリ内で一時ファイル作成→リネームにより \`${bp}\` へ原子書き込みしてください（\`${sp}\` は ReviewDock が自動生成し \`architecture-brief.md\` を組み込むため**直接編集しないでください**）。そのうえでこの会話に同じ3項目を報告し、要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・後続ラウンド起動は行わないでください。`
   },
 
   ko: {
@@ -505,6 +560,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## 아카이브 인덱스',
     runMetadataLabel: '실행 메타데이터',
     projectHistoryLabel: '프로젝트 리뷰 이력',
+    architectureBriefLabel: '아키텍처 의사결정 브리핑',
+    proposalBriefLabel: '요약된 제안 브리핑',
+    archSynthesisHeading: '## 아키텍처 의사결정 종합',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks (다중 리뷰어 합의 리스크)',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements (설계 방향 이견 및 트레이드오프)',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You (구현 전 결정 필요 항목)',
+    archSingleReviewerNote: '단일 리뷰어 아키텍처 감사이므로 다중 리뷰어 교차 합의는 적용되지 않습니다.',
+    archNoConsensusItems: '- 이번 라운드에서 2명 이상이 공통 지적한 리스크가 없습니다.',
+    archDivergentFallback: '- 개별 리뷰어 리포트에서 대안 설계와 트레이드오프를 비교하세요.',
+    archSingleDivergentFallback: '- 단일 리뷰어 관점입니다. 전체 리포트의 트레이드오프 및 대안 섹션을 확인하세요.',
+    archOpenDecisionsClean: '- 차단 수준의 High/Medium 아키텍처 리스크가 없습니다. 구현 전 참고 항목과 미결 질문을 확인하세요.',
     historyHeader: (p) => `# ReviewDock 이력 · ${p}\n\n> 각 라운드의 핵심 발견, 수정 결과, 리포트 링크를 자동 기록합니다.\n\n`,
     historyArchitectureTag: '아키텍처',
     historyRoundLabel: (r, m) => `라운드 ${r}/${m}`,
@@ -545,8 +611,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `모든 리뷰(및 수정·회귀 검증)가 끝나면 리뷰어별 판정, 중복 제거된 결함(file:line), 수정·검증 결과 및 사용자 판단이 필요한 항목을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. \`git commit\`이나 \`git push\`는 실행하지 마세요.`
         : `모든 리뷰가 끝나면 리뷰어별 판정과 중복 제거된 결함(file:line)을 간결하게 보고하고 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하며 파일 수정이나 \`git commit\`/\`git push\`는 실행하지 마세요.`,
-    coordArchFinalBody: (sp) =>
-      `모든 아키텍처 리뷰가 완료되면 요약 문서 \`${sp}\` 경로와 함께 다음 3개 섹션으로 간결한 읽기 전용 의사결정 브리핑을 보고하세요:\n1. **Multi-Reviewer Consensus Risks (다중 리뷰어 합의 리스크)** — 2명 이상이 공통 지적한 설계 결함·위험;\n2. **Divergent Trade-offs & Route Disagreements (설계 방향 이견 및 트레이드오프)** — 서로 다른 아키텍처 제안의 장단점 비교;\n3. **Open Decisions Needed From You (구현 전 결정 필요 항목)** — 간결한 의사결정 체크리스트.\n엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, 후속 라운드 실행을 금지합니다.`
+    coordArchFinalBody: (bp, sp) =>
+      `모든 아키텍처 리뷰가 완료되면 다음 3개 섹션으로 간결한 읽기 전용 의사결정 브리핑을 종합하세요:\n1. **Multi-Reviewer Consensus Risks (다중 리뷰어 합의 리스크)** — 2명 이상이 공통 지적한 설계 결함·위험;\n2. **Divergent Trade-offs & Route Disagreements (설계 방향 이견 및 트레이드오프)** — 서로 다른 아키텍처 제안의 장단점 비교;\n3. **Open Decisions Needed From You (구현 전 결정 필요 항목)** — 간결한 의사결정 체크리스트.\n리포트 디렉터리 내부에 임시 파일 후 이름 변경으로 \`${bp}\`에 원자적으로 기록하고(\`${sp}\`는 ReviewDock이 자동 생성하여 \`architecture-brief.md\`를 병합하므로 **직접 수정하지 마세요**), 이 대화에도 동일한 3개 섹션을 보고하며 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, 후속 라운드 실행을 금지합니다.`
   },
 
   es: {
@@ -601,6 +667,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## Artefactos',
     runMetadataLabel: 'Metadatos de ejecución',
     projectHistoryLabel: 'Historial de revisiones del proyecto',
+    architectureBriefLabel: 'Resumen de decisiones de arquitectura',
+    proposalBriefLabel: 'Resumen de propuesta',
+    archSynthesisHeading: '## Síntesis de Decisiones de Arquitectura',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You',
+    archSingleReviewerNote: 'Auditoría de arquitectura de un solo revisor — no aplica consenso entre múltiples revisores.',
+    archNoConsensusItems: '- No se señalaron hallazgos por 2 o más revisores en esta ronda.',
+    archDivergentFallback: '- Compara los informes individuales para evaluar compromisos y alternativas arquitectónicas.',
+    archSingleDivergentFallback: '- Perspectiva de un solo revisor; consulta la sección de compromisos y alternativas del informe.',
+    archOpenDecisionsClean: '- Sin riesgos bloqueantes High/Medium; revisa las notas y preguntas abiertas antes de implementar.',
     historyHeader: (p) => `# Historial de ReviewDock · ${p}\n\n> Registro conciso de rondas, hallazgos clave, correcciones y enlaces a informes.\n\n`,
     historyArchitectureTag: 'Arquitectura',
     historyRoundLabel: (r, m) => `Ronda ${r}/${m}`,
@@ -641,8 +718,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `Una vez terminadas todas las revisiones (y las rondas de corrección/verificación), presenta un resumen conciso aquí (veredictos, hallazgos deduplicados con file:line, correcciones y conflictos pendientes de decisión humana) y enlaza \`${sp}\`. Nunca ejecutes \`git commit\` ni \`git push\`.`
         : `Una vez terminadas todas las revisiones, presenta un resumen conciso de solo lectura aquí (veredictos y hallazgos deduplicados con file:line) y enlaza \`${sp}\`. No modifiques ningún archivo ni ejecutes \`git commit\` ni \`git push\`.`,
-    coordArchFinalBody: (sp) =>
-      `Una vez terminadas todas las revisiones de arquitectura, presenta aquí un informe conciso de solo lectura (enlazando \`${sp}\`) en tres secciones:\n1. **Multi-Reviewer Consensus Risks** — riesgos de diseño señalados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — enfoques divergentes con pros y contras;\n3. **Open Decisions Needed From You** — lista breve de decisiones antes de implementar.\nMantente estrictamente en solo lectura: no modifiques archivos, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni abras nuevas rondas.`
+    coordArchFinalBody: (bp, sp) =>
+      `Una vez terminadas todas las revisiones de arquitectura, sintetiza un informe conciso de solo lectura en tres secciones:\n1. **Multi-Reviewer Consensus Risks** — riesgos de diseño señalados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — enfoques divergentes con pros y contras;\n3. **Open Decisions Needed From You** — lista breve de decisiones antes de implementar.\nEscribe este resumen de forma atómica dentro del directorio de informes (archivo temporal + renombrado) en \`${bp}\` (**NO** edites \`${sp}\` directamente; ReviewDock lo genera e incrusta \`architecture-brief.md\` automáticamente), y luego compártelo aquí enlazando \`${sp}\`. Mantente estrictamente en solo lectura: no modifiques archivos del proyecto, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni abras nuevas rondas.`
   },
 
   fr: {
@@ -697,6 +774,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## Artefacts',
     runMetadataLabel: 'Métadonnées d’exécution',
     projectHistoryLabel: 'Historique des revues du projet',
+    architectureBriefLabel: 'Note de décision d’architecture',
+    proposalBriefLabel: 'Synthèse de proposition',
+    archSynthesisHeading: '## Synthèse des Décisions d’Architecture',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You',
+    archSingleReviewerNote: 'Audit d’architecture par un seul relecteur — aucun consensus multi-relecteurs applicable.',
+    archNoConsensusItems: '- Aucun risque signalé par 2 relecteurs ou plus lors de ce tour.',
+    archDivergentFallback: '- Comparez les rapports individuels pour examiner les compromis et approches alternatives.',
+    archSingleDivergentFallback: '- Perspective mono-relecteur ; consultez la section compromis et alternatives du rapport complet.',
+    archOpenDecisionsClean: '- Aucun risque bloquant High/Medium ; vérifiez les notes et questions ouvertes avant l’implémentation.',
     historyHeader: (p) => `# Historique ReviewDock · ${p}\n\n> Journal concis des tours de revue, constats clés, correctifs et liens vers les rapports.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Tour ${r}/${m}`,
@@ -737,8 +825,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `Une fois toutes les revues (et tours de correction/vérification) terminées, présentez une synthèse concise ici (verdicts, constats dédupliqués avec file:line, correctifs et arbitrages humains requis) et pointez vers \`${sp}\`. N’exécutez jamais \`git commit\` ni \`git push\`.`
         : `Une fois toutes les revues terminées, présentez une synthèse concise en lecture seule ici (verdicts et constats dédupliqués avec file:line) et pointez vers \`${sp}\`. Ne modifiez aucun fichier et n’exécutez jamais \`git commit\` ni \`git push\`.`,
-    coordArchFinalBody: (sp) =>
-      `Une fois toutes les revues d’architecture terminées, présentez une synthèse concise en lecture seule ici (en pointant vers \`${sp}\`) structurée en trois parties :\n1. **Multi-Reviewer Consensus Risks** — risques de conception signalés par 2+ relecteurs ;\n2. **Divergent Trade-offs & Route Disagreements** — divergences d’architecture avec avantages et inconvénients ;\n3. **Open Decisions Needed From You** — liste concise des arbitrages avant implémentation.\nRestez strictement en lecture seule : ne modifiez aucun fichier, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne lancez pas de tour suivant.`
+    coordArchFinalBody: (bp, sp) =>
+      `Une fois toutes les revues d’architecture terminées, rédigez une synthèse concise en lecture seule structurée en trois parties :\n1. **Multi-Reviewer Consensus Risks** — risques de conception signalés par 2+ relecteurs ;\n2. **Divergent Trade-offs & Route Disagreements** — divergences d’architecture avec avantages et inconvénients ;\n3. **Open Decisions Needed From You** — liste concise des arbitrages avant implémentation.\nÉcrivez cette synthèse de manière atomique dans le répertoire de rapports (fichier temporaire + renommage) vers \`${bp}\` (ne modifiez **PAS** \`${sp}\` directement — ReviewDock le génère et y intègre \`architecture-brief.md\` automatiquement), puis présentez-la ici en pointant vers \`${sp}\`. Restez strictement en lecture seule : ne modifiez aucun fichier du projet, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne lancez pas de tour suivant.`
   },
 
   pt: {
@@ -793,6 +881,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## Artefatos',
     runMetadataLabel: 'Metadados da execução',
     projectHistoryLabel: 'Histórico de revisões do projeto',
+    architectureBriefLabel: 'Resumo de decisões de arquitetura',
+    proposalBriefLabel: 'Resumo da proposta',
+    archSynthesisHeading: '## Síntese de Decisões de Arquitetura',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You',
+    archSingleReviewerNote: 'Auditoria de arquitetura com revisor único — consenso entre múltiplos revisores não se aplica.',
+    archNoConsensusItems: '- Nenhum risco foi apontado por 2 ou mais revisores nesta rodada.',
+    archDivergentFallback: '- Compare os relatórios individuais para avaliar trade-offs e alternativas arquiteturais.',
+    archSingleDivergentFallback: '- Perspectiva de revisor único; consulte a seção de trade-offs e alternativas do relatório.',
+    archOpenDecisionsClean: '- Sem riscos bloqueantes High/Medium; revise notas consultivas e perguntas abertas antes da implementação.',
     historyHeader: (p) => `# Histórico ReviewDock · ${p}\n\n> Registro contínuo das rodadas de revisão, achados principais, correções e links de relatórios.\n\n`,
     historyArchitectureTag: 'Arquitetura',
     historyRoundLabel: (r, m) => `Rodada ${r}/${m}`,
@@ -833,8 +932,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `Quando todas as revisões (e rodadas de correção/verificação) terminarem, apresente um resumo conciso aqui (vereditos, achados deduplicados com file:line, correções e decisões humanas pendentes) e indique \`${sp}\`. Nunca execute \`git commit\` ou \`git push\`.`
         : `Quando todas as revisões terminarem, apresente um resumo conciso somente leitura aqui (vereditos e achados deduplicados com file:line) e indique \`${sp}\`. Não modifique nenhum arquivo nem execute \`git commit\` ou \`git push\`.`,
-    coordArchFinalBody: (sp) =>
-      `Quando todas as revisões de arquitetura terminarem, apresente um resumo conciso somente leitura aqui (indicando \`${sp}\`) em três seções:\n1. **Multi-Reviewer Consensus Risks** — riscos de design apontados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — abordagens divergentes com prós e contras;\n3. **Open Decisions Needed From You** — checklist objetivo de decisões antes da implementação.\nPermaneça estritamente somente leitura: não modifique arquivos, não aplique patches, não execute \`git commit\`/\`git push\` nem abra novas rodadas.`
+    coordArchFinalBody: (bp, sp) =>
+      `Quando todas as revisões de arquitetura terminarem, sintetize um resumo conciso somente leitura em três seções:\n1. **Multi-Reviewer Consensus Risks** — riscos de design apontados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — abordagens divergentes com prós e contras;\n3. **Open Decisions Needed From You** — checklist objetivo de decisões antes da implementação.\nEscreva este resumo atomicamente no diretório de relatórios (arquivo temporário + renomear) em \`${bp}\` (**NÃO** edite \`${sp}\` diretamente — o ReviewDock gera e incorpora \`architecture-brief.md\` automaticamente), depois apresente-o aqui indicando \`${sp}\`. Permaneça estritamente somente leitura: não modifique arquivos do projeto, não aplique patches, não execute \`git commit\`/\`git push\` nem abra novas rodadas.`
   },
 
   ru: {
@@ -889,6 +988,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## Артефакты',
     runMetadataLabel: 'Метаданные запуска',
     projectHistoryLabel: 'История ревью проекта',
+    architectureBriefLabel: 'Бриф архитектурных решений',
+    proposalBriefLabel: 'Выжимка предложения',
+    archSynthesisHeading: '## Синтез архитектурных решений',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You',
+    archSingleReviewerNote: 'Архитектурный аудит с одним ревьюером — консенсус нескольких ревьюеров не применяется.',
+    archNoConsensusItems: '- В этом раунде нет замечаний, отмеченных 2 и более ревьюерами.',
+    archDivergentFallback: '- Сравните индивидуальные отчёты ревьюеров для оценки компромиссов и альтернативных подходов.',
+    archSingleDivergentFallback: '- Оценка одного ревьюера; см. раздел компромиссов и альтернатив в полном отчёте.',
+    archOpenDecisionsClean: '- Блокирующих рисков High/Medium не выявлено; проверьте рекомендации и открытые вопросы перед реализацией.',
     historyHeader: (p) => `# История ReviewDock · ${p}\n\n> Краткий журнал раундов ревью, ключевых замечаний, исправлений и ссылок на отчёты.\n\n`,
     historyArchitectureTag: 'Архитектура',
     historyRoundLabel: (r, m) => `Раунд ${r}/${m}`,
@@ -929,8 +1039,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `После завершения всех проверок (и раундов исправления/регрессии) представьте краткий итог в этом чате (вердикты, дедуплицированные дефекты с file:line, исправления и спорные вопросы для решения пользователя) и укажите путь \`${sp}\`. Никогда не выполняйте \`git commit\` или \`git push\`.`
         : `После завершения всех проверок представьте краткий итог в режиме только чтения (вердикты и дедуплицированные дефекты с file:line) и укажите путь \`${sp}\`. Не изменяйте файлы проекта и не выполняйте \`git commit\` или \`git push\`.`,
-    coordArchFinalBody: (sp) =>
-      `После завершения всех архитектурных проверок представьте краткий итог в режиме только чтения (со ссылкой на \`${sp}\`) из трёх разделов:\n1. **Multi-Reviewer Consensus Risks** — риски проектирования, отмеченные 2+ ревьюерами;\n2. **Divergent Trade-offs & Route Disagreements** — расхождения по архитектуре с плюсами и минусами;\n3. **Open Decisions Needed From You** — краткий список решений перед реализацией.\nОставайтесь строго в режиме чтения: не изменяйте файлы, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не запускайте новые раунды.`
+    coordArchFinalBody: (bp, sp) =>
+      `После завершения всех архитектурных проверок подготовьте краткий итог в режиме только чтения из трёх разделов:\n1. **Multi-Reviewer Consensus Risks** — риски проектирования, отмеченные 2+ ревьюерами;\n2. **Divergent Trade-offs & Route Disagreements** — расхождения по архитектуре с плюсами и минусами;\n3. **Open Decisions Needed From You** — краткий список решений перед реализацией.\nАтомарно запишите этот бриф в каталог отчётов (временный файл + переименование) по пути \`${bp}\` (**НЕ** редактируйте \`${sp}\` напрямую — ReviewDock формирует его сам и автоматически встраивает \`architecture-brief.md\`), затем представьте его в этом чате со ссылкой на \`${sp}\`. Оставайтесь строго в режиме чтения: не изменяйте файлы проекта, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не запускайте новые раунды.`
   },
 
   tr: {
@@ -985,6 +1095,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## Arşiv',
     runMetadataLabel: 'Çalıştırma üst verileri',
     projectHistoryLabel: 'Proje inceleme geçmişi',
+    architectureBriefLabel: 'Mimari karar özeti',
+    proposalBriefLabel: 'Özetlenmiş öneri belgesi',
+    archSynthesisHeading: '## Mimari Karar Sentezi',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You',
+    archSingleReviewerNote: 'Tek inceleyicili mimari denetim — çoklu inceleyici uzlaşısı uygulanmaz.',
+    archNoConsensusItems: '- Bu turda 2 veya daha fazla inceleyici tarafından ortak işaretlenen bulgu yok.',
+    archDivergentFallback: '- Alternatif mimari yaklaşımlar ve ödünleşimler için bireysel raporları karşılaştırın.',
+    archSingleDivergentFallback: '- Tek inceleyici bakış açısı; tam rapordaki ödünleşimler ve alternatifler bölümüne bakın.',
+    archOpenDecisionsClean: '- Engelleyici High/Medium mimari risk yok; uygulama öncesi önerileri ve açık soruları gözden geçirin.',
     historyHeader: (p) => `# ReviewDock Geçmişi · ${p}\n\n> İnceleme turları, temel bulgular, düzeltmeler ve rapor bağlantılarının özlü kaydı.\n\n`,
     historyArchitectureTag: 'Mimari',
     historyRoundLabel: (r, m) => `Tur ${r}/${m}`,
@@ -1025,8 +1146,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `Tüm incelemeler (ve düzeltme/doğrulama turları) tamamlandığında burada özlü bir özet paylaşın (kararlar, file:line ile tekilleştirilmiş bulgular, düzeltmeler ve insan kararı gereken çakışmalar) ve \`${sp}\` belgesini gösterin. Asla \`git commit\` veya \`git push\` çalıştırmayın.`
         : `Tüm incelemeler tamamlandığında burada salt okunur özlü bir özet paylaşın (kararlar ve file:line ile tekilleştirilmiş bulgular) ve \`${sp}\` belgesini gösterin. Hiçbir proje dosyasını değiştirmeyin ve asla \`git commit\` veya \`git push\` çalıştırmayın.`,
-    coordArchFinalBody: (sp) =>
-      `Tüm mimari incelemeler tamamlandığında burada salt okunur özlü bir karar özeti paylaşın (\`${sp}\` yolunu da gösterin) ve üç bölümde toplayın:\n1. **Multi-Reviewer Consensus Risks** — 2+ inceleyici tarafından işaretlenen tasarım riskleri;\n2. **Divergent Trade-offs & Route Disagreements** — farklı mimari yaklaşımlar ve artı/eksileri;\n3. **Open Decisions Needed From You** — uygulama öncesi kısa karar listesi.\nKesinlikle salt okunur kalın: dosya değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve yeni tur açmayın.`
+    coordArchFinalBody: (bp, sp) =>
+      `Tüm mimari incelemeler tamamlandığında üç bölümde salt okunur özlü bir karar özeti hazırlayın:\n1. **Multi-Reviewer Consensus Risks** — 2+ inceleyici tarafından işaretlenen tasarım riskleri;\n2. **Divergent Trade-offs & Route Disagreements** — farklı mimari yaklaşımlar ve artı/eksileri;\n3. **Open Decisions Needed From You** — uygulama öncesi kısa karar listesi.\nBu 3 bölümlü özeti rapor dizini içinde atomik olarak (geçici dosya + yeniden adlandırma) \`${bp}\` konumuna yazın (\`${sp}\` dosyasını doğrudan **düzenlemeyin** — ReviewDock bunu otomatik üretir ve \`architecture-brief.md\` içeriğini gömer), ardından burada paylaşın ve \`${sp}\` yolunu gösterin. Kesinlikle salt okunur kalın: proje dosyalarını değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve yeni tur açmayın.`
   },
 
   de: {
@@ -1081,6 +1202,17 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     artifactsHeading: '## Artefakte',
     runMetadataLabel: 'Lauf-Metadaten',
     projectHistoryLabel: 'Projekt-Review-Verlauf',
+    architectureBriefLabel: 'Architektur-Entscheidungsbrief',
+    proposalBriefLabel: 'Destillierter Konzept-Brief',
+    archSynthesisHeading: '## Architektur-Entscheidungssynthese',
+    archConsensusHeading: '### 1. Multi-Reviewer Consensus Risks',
+    archDivergentHeading: '### 2. Divergent Trade-offs & Route Disagreements',
+    archOpenDecisionsHeading: '### 3. Open Decisions Needed From You',
+    archSingleReviewerNote: 'Architektur-Audit mit einem einzelnen Prüfer — kein Mehr-Prüfer-Konsens anwendbar.',
+    archNoConsensusItems: '- In dieser Runde wurden keine Risiken von 2+ Prüfern gemeinsam gemeldet.',
+    archDivergentFallback: '- Vergleiche die Einzelberichte für alternative Architektur-Trade-offs und Lösungswege.',
+    archSingleDivergentFallback: '- Einzelprüfer-Perspektive; siehe Abschnitt zu Trade-offs & Alternativen im vollständigen Bericht.',
+    archOpenDecisionsClean: '- Keine blockierenden High/Medium-Architekturrisiken; prüfe verbleibende Hinweise und offene Fragen vor der Umsetzung.',
     historyHeader: (p) => `# ReviewDock-Verlauf · ${p}\n\n> Kompaktes Protokoll aller Review-Runden, Kernbefunde, Fixes und Berichtslinks.\n\n`,
     historyArchitectureTag: 'Architektur',
     historyRoundLabel: (r, m) => `Runde ${r}/${m}`,
@@ -1121,8 +1253,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       hasFix
         ? `Sobald alle Reviews (und Fix-/Verifikationsrunden) abgeschlossen sind, gib hier eine knappe Zusammenfassung aus (Urteile, deduplizierte Befunde mit file:line, Fixes sowie Konflikte für eine menschliche Entscheidung) und verweise auf \`${sp}\`. Führe niemals \`git commit\` oder \`git push\` aus.`
         : `Sobald alle Reviews abgeschlossen sind, gib hier eine knappe schreibgeschützte Zusammenfassung aus (Urteile und deduplizierte Befunde mit file:line) und verweise auf \`${sp}\`. Ändere keine Projektdateien und führe niemals \`git commit\` oder \`git push\` aus.`,
-    coordArchFinalBody: (sp) =>
-      `Sobald alle Architektur-Reviews abgeschlossen sind, gib hier eine knappe schreibgeschützte Entscheidungsvorlage aus (mit Verweis auf \`${sp}\`), gegliedert in drei Abschnitte:\n1. **Multi-Reviewer Consensus Risks** — von 2+ Prüfern gemeldete Design-Risiken;\n2. **Divergent Trade-offs & Route Disagreements** — unterschiedliche Architekturvorschläge mit Vor- und Nachteilen;\n3. **Open Decisions Needed From You** — kompakte Entscheidungs-Checkliste vor der Umsetzung.\nBleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und starte keine Folgerunde.`
+    coordArchFinalBody: (bp, sp) =>
+      `Sobald alle Architektur-Reviews abgeschlossen sind, erstelle eine knappe schreibgeschützte Entscheidungsvorlage in drei Abschnitten:\n1. **Multi-Reviewer Consensus Risks** — von 2+ Prüfern gemeldete Design-Risiken;\n2. **Divergent Trade-offs & Route Disagreements** — unterschiedliche Architekturvorschläge mit Vor- und Nachteilen;\n3. **Open Decisions Needed From You** — kompakte Entscheidungs-Checkliste vor der Umsetzung.\nSchreibe diese 3-teilige Vorlage atomar im Berichtsverzeichnis (temporäre Datei + Umbenennen) nach \`${bp}\` (bearbeite \`${sp}\` **NICHT** direkt — ReviewDock erzeugt diese Datei automatisch und bettet \`architecture-brief.md\` ein), gib sie anschließend hier im Chat aus und verweise auf \`${sp}\`. Bleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und starte keine Folgerunde.`
   }
 }
 

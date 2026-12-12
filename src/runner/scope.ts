@@ -413,6 +413,7 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
     const modePrefix = autoTag ? 'auto → last-commit' : 'last-commit'
     if (!head) {
       if (isArch) {
+        if (uncommittedCount > 0) return makeUncommittedResult(autoTag, 'no commits yet')
         return makeArchitectureBaselineResult('no commits yet')
       }
       return {
@@ -473,6 +474,7 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
     }
     if (missingParentHistory) {
       if (isArch) {
+        if (uncommittedCount > 0) return makeUncommittedResult(autoTag, 'parent commit history unavailable locally')
         return makeArchitectureBaselineResult('parent commit history unavailable locally')
       }
       if (fallbackReason) {
@@ -548,7 +550,17 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
 }
 
 function finalizeResolvedScope(dir: string, workspaceId: string, result: ResolvedGitScope): ResolvedGitScope {
-  result.preview.scopeToken = digest(JSON.stringify([workspaceId, fs.realpathSync(dir), result.preview, result.promptText, result.statusDigest]))
+  // H-02: Omit `reviewMode` when hashing Code mode previews so Code `scopeToken` stays 100%
+  // compatible with pre-v1.5.0 runs, while Architecture mode retains `reviewMode: 'architecture'`
+  // in its hash so Code and Architecture tokens remain strictly distinct.
+  const previewForHash =
+    result.preview.reviewMode === 'architecture'
+      ? result.preview
+      : (() => {
+          const { reviewMode: _omitCodeMode, ...legacyPreview } = result.preview
+          return legacyPreview
+        })()
+  result.preview.scopeToken = digest(JSON.stringify([workspaceId, fs.realpathSync(dir), previewForHash, result.promptText, result.statusDigest]))
   return result
 }
 

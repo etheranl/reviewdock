@@ -640,14 +640,19 @@ export function synthesizeExternalRun(
     return item
   })
 
+  const isArchExternal = parsedReviewMode === 'architecture'
   // L10: Fall back to Round 1 when round cannot be resolved from state/spec/report (never bucket dir count).
-  const effectiveRound = round ?? Math.max(1, fallbackRound)
+  // H-01: Architecture mode external runs are strictly single-round read-only (round=1, maxRounds=1, no follow-up lineage).
+  const effectiveRound = isArchExternal ? 1 : (round ?? Math.max(1, fallbackRound))
   const pointerFixEnabled = Boolean(
     pointerRun &&
+    pointerRun.reviewMode !== 'architecture' &&
     (pointerRun.fixPlan ? pointerRun.fixPlan.executor !== 'none' : pointerRun.allowDirectFixAndReReview)
   )
   const isOrchestratedFollowUp = Boolean(
+    !isArchExternal &&
     pointerRun &&
+    pointerRun.reviewMode !== 'architecture' &&
     path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
     pointerRun.dispatchMode === 'orchestrated' &&
     pointerFixEnabled &&
@@ -700,8 +705,9 @@ export function synthesizeExternalRun(
     : []
 
   // Project read-only in-memory fixHandoff from coordinator-state.json when sidecar has not been persisted yet.
-  let projectedFixHandoff: CrFixHandoffState | undefined = sidecar?.fixHandoff ? structuredClone(sidecar.fixHandoff) : undefined
-  if (!projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
+  // H-01: Never project fixHandoff on Architecture mode external runs.
+  let projectedFixHandoff: CrFixHandoffState | undefined = !isArchExternal && sidecar?.fixHandoff ? structuredClone(sidecar.fixHandoff) : undefined
+  if (!isArchExternal && !projectedFixHandoff && coordState && (coordState.decision || coordState.phase === 'skipped' || coordState.phase === 'halted' || coordState.phase === 'fixing')) {
     const inheritedPlan = isOrchestratedFollowUp && pointerRun ? resolveEffectiveFixPlan(pointerRun) : undefined
     const fixerRole: FixerRole = inheritedPlan?.executor === 'reviewer' ? 'reviewer' : 'origin'
     const fixerSlot: ReviewerSlotId =
@@ -791,7 +797,16 @@ export function synthesizeExternalRun(
     }
   }
 
-  const effectivePreviousRunId = previousRunIdFromState ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined)
+  const effectivePreviousRunId = isArchExternal ? undefined : (previousRunIdFromState ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined))
+  const frozenArchFixPlan = isArchExternal
+    ? {
+        executor: 'none' as const,
+        reason: 'architecture-mode' as const,
+        autoFixRequested: false,
+        fixWithReviewerRequested: false,
+        hasIndependentReReview: false
+      }
+    : undefined
 
   const run: Run = {
     runId,
@@ -820,7 +835,7 @@ export function synthesizeExternalRun(
     reportDir: dir,
     focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
     ...(parsedReviewMode ? { reviewMode: parsedReviewMode } : isOrchestratedFollowUp && pointerRun!.reviewMode ? { reviewMode: pointerRun!.reviewMode } : {}),
-    maxRounds: parsedReviewMode === 'architecture' ? 1 : (maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)),
+    maxRounds: isArchExternal ? 1 : (maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)),
     // M5: Inherit allowPassAtMaxRoundsWithoutMediumOrHigh and autoCloseCompletedSessions from workspace effective config.
     allowPassAtMaxRoundsWithoutMediumOrHigh:
       parsedAllowPass ??
@@ -830,6 +845,14 @@ export function synthesizeExternalRun(
     autoCloseCompletedSessions: isOrchestratedFollowUp
       ? (pointerRun!.autoCloseCompletedSessions ?? effectivePolicy.autoCloseCompletedSessions)
       : effectivePolicy.autoCloseCompletedSessions,
+    ...(isArchExternal
+      ? {
+          allowDirectFixAndReReview: false,
+          autoFixAndReReview: false,
+          fixWithReviewer: false,
+          fixPlan: frozenArchFixPlan
+        }
+      : {}),
     ...(effectivePreviousRunId ? { previousRunId: effectivePreviousRunId } : {}),
     ...(isOrchestratedFollowUp
       ? {
@@ -854,8 +877,8 @@ export function synthesizeExternalRun(
             : {})
         }
       : {}),
-    ...(projectedFixHandoff ? { fixHandoff: projectedFixHandoff } : {}),
-    ...(sidecar?.convergenceHalted ? { convergenceHalted: structuredClone(sidecar.convergenceHalted) } : {}),
+    ...(!isArchExternal && projectedFixHandoff ? { fixHandoff: projectedFixHandoff } : {}),
+    ...(!isArchExternal && sidecar?.convergenceHalted ? { convergenceHalted: structuredClone(sidecar.convergenceHalted) } : {}),
     ...(sidecar?.summaryDocPath ? { summaryDocPath: sidecar.summaryDocPath } : {}),
     ...(sidecar?.historyDocPath ? { historyDocPath: sidecar.historyDocPath } : {}),
     ...(sidecar?.summaryUpdatedAt !== undefined ? { summaryUpdatedAt: sidecar.summaryUpdatedAt } : {}),
@@ -869,8 +892,10 @@ export function synthesizeExternalRun(
     reportsComplete: false,
     launched
   }
-  const history = collectCycleFixHistory(run, isOrchestratedFollowUp ? [pointerRun] : [])
-  if (history.length > 0) run.fixHistory = history
+  if (!isArchExternal) {
+    const history = collectCycleFixHistory(run, isOrchestratedFollowUp ? [pointerRun] : [])
+    if (history.length > 0) run.fixHistory = history
+  }
   summarize(run)
   if (run.launched.some(x => x.stage === 'reportReady')) {
     recomputeRunDedupedFindings(run)

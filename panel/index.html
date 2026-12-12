@@ -976,7 +976,9 @@
       .run-progress-left {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        flex-wrap: wrap;
+        row-gap: 4px;
+        column-gap: 5px;
         min-width: 0;
       }
 
@@ -1154,12 +1156,12 @@
         font-size: 9.5px;
         font-weight: 600;
         line-height: 1.3;
-        max-width: 84px;
+        max-width: 120px;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        flex-shrink: 1;
+        flex-shrink: 0;
         background: var(--accent-soft);
         color: var(--primary);
         border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
@@ -3617,8 +3619,12 @@
             reviewModeCodeTip: 'Audit code diffs or repository source with optional auto-fix rounds',
             reviewModeArchTip: 'Single-round read-only architecture & technical design review (RFCs, proposals, trade-offs)',
             modeArchReadOnly: 'Architecture · read-only',
-            focusPhArch: 'Proposal, goals, constraints, or RFC path (optional · blank uses chat/repo)',
+            focusPhArch: 'Proposal or RFC path (blank = chat/repo)',
             focusTipArch: 'Optional technical proposal, constraints, or RFC/design doc paths; leave blank to audit the current chat proposal or repository architecture',
+            archCodePolicyInactive: 'Saved Code policy — inactive in Architecture mode',
+            scopeArchFallbackSuffix: ' (Architecture mode: clean repos fall back to architecture baseline)',
+            readerArchBriefTab: 'Arch Brief',
+            readerProposalBriefTab: 'Proposal',
             toastMode: 'Review mode: {label}',
             fixPlanArchMode: 'Architecture mode: strictly read-only, single-round (1 round; saved Code policy preserved)',
             scopePreviewArchBaseline: 'Repo architecture & proposal (clean tree)',
@@ -3814,8 +3820,12 @@
             reviewModeCodeTip: '审阅代码变更或仓库源码，支持多轮自动修复闭环',
             reviewModeArchTip: '单轮严格只读架构与技术方案评审（RFC、方案权衡与风险决策）',
             modeArchReadOnly: '架构方案 · 只读',
-            focusPhArch: '方案目标、约束或 RFC 路径（选填，留空评审当前对话方案/仓库架构）',
+            focusPhArch: '方案要点或 RFC 路径（留空审对话/仓库）',
             focusTipArch: '可选填写技术方案、目标约束或设计文档路径；留空则自动提炼当前对话方案或审阅仓库架构',
+            archCodePolicyInactive: '已保存的代码评审策略（架构方案模式不生效）',
+            scopeArchFallbackSuffix: '（架构方案模式：干净仓库自动回退至架构基线）',
+            readerArchBriefTab: '架构简报',
+            readerProposalBriefTab: '方案摘要',
             toastMode: '评审模式：{label}',
             fixPlanArchMode: '架构方案模式：严格只读、单轮（1 轮，保留已存代码策略）',
             scopePreviewArchBaseline: '仓库架构与方案（工作区干净）',
@@ -4011,8 +4021,12 @@
             reviewModeCodeTip: '審閱程式碼變更或儲存庫原始碼，支援多輪自動修復閉環',
             reviewModeArchTip: '單輪嚴格唯讀架構與技術方案評審（RFC、方案權衡與風險決策）',
             modeArchReadOnly: '架構方案 · 唯讀',
-            focusPhArch: '方案目標、約束或 RFC 路徑（選填，留空評審目前對話方案/架構）',
+            focusPhArch: '方案要點或 RFC 路徑（留空審對話/倉庫）',
             focusTipArch: '可選填寫技術方案、目標約束或設計文件路徑；留空則提煉目前對話方案或審閱儲存庫架構',
+            archCodePolicyInactive: '已儲存的程式碼評審策略（架構方案模式不生效）',
+            scopeArchFallbackSuffix: '（架構方案模式：乾淨儲存庫自動回退至架構基線）',
+            readerArchBriefTab: '架構簡報',
+            readerProposalBriefTab: '方案摘要',
             toastMode: '評審模式：{label}',
             fixPlanArchMode: '架構方案模式：嚴格唯讀、單輪（1 輪，保留已存程式碼策略）',
             scopePreviewArchBaseline: '儲存庫架構與方案（工作區乾淨）',
@@ -4208,8 +4222,12 @@
             reviewModeCodeTip: 'コード差分やリポジトリ全体を監査（自動修正ラウンド対応）',
             reviewModeArchTip: '1ラウンド読み取り専用の設計・アーキテクチャレビュー（RFC・設計案・トレードオフ）',
             modeArchReadOnly: '設計・構成 · 読取専用',
-            focusPhArch: '設計案・制約・RFCパス（任意・空欄で会話案/構成を監査）',
+            focusPhArch: '設計案・RFCパス（空欄=会話/構成）',
             focusTipArch: '任意の設計案・要件制約・RFCパスを入力。空欄なら現在の会話の提案やリポジトリ構成を監査します',
+            archCodePolicyInactive: '保存済みのコード設定（設計・構成モードでは無効）',
+            scopeArchFallbackSuffix: '（設計・構成モード：クリーン時は構成ベースラインへ切替）',
+            readerArchBriefTab: '設計ブリーフ',
+            readerProposalBriefTab: '提案要約',
             toastMode: 'レビューモード: {label}',
             fixPlanArchMode: '設計モード: 厳格な読み取り専用・1ラウンド（コード設定は保持）',
             scopePreviewArchBaseline: 'リポジトリ構成と設計案（差分なし）',
@@ -4405,8 +4423,12 @@
             reviewModeCodeTip: '코드 변경이나 저장소 소스를 감사 (자동 수정 라운드 지원)',
             reviewModeArchTip: '단일 라운드 읽기 전용 아키텍처·기술 설계 리뷰 (RFC, 제안서, 트레이드오프)',
             modeArchReadOnly: '아키텍처 · 읽기 전용',
-            focusPhArch: '제안·목표·제약 또는 RFC 경로 (선택 · 비우면 대화/저장소 검토)',
+            focusPhArch: '설계안/RFC 경로 (비우면 대화/저장소)',
             focusTipArch: '기술 제안, 제약 조건 또는 RFC/설계 문서 경로를 입력하세요. 비워두면 현재 대화의 제안이나 저장소 아키텍처를 검토합니다',
+            archCodePolicyInactive: '저장된 코드 정책 (아키텍처 모드에서는 비활성)',
+            scopeArchFallbackSuffix: ' (아키텍처 모드: 변경 없을 시 아키텍처 기준선으로 대체)',
+            readerArchBriefTab: '아키텍처 요약',
+            readerProposalBriefTab: '제안 요약',
             toastMode: '리뷰 모드: {label}',
             fixPlanArchMode: '아키텍처 모드: 엄격한 읽기 전용·단일 라운드 (코드 정책 유지)',
             scopePreviewArchBaseline: '저장소 아키텍처 및 제안 (변경 없음)',
@@ -4602,8 +4624,12 @@
             reviewModeCodeTip: 'Audita cambios de código o el repositorio con correcciones opcionales',
             reviewModeArchTip: 'Revisión de arquitectura y diseño de 1 ronda en solo lectura (RFC, propuestas, trade-offs)',
             modeArchReadOnly: 'Arquitectura · solo lectura',
-            focusPhArch: 'Propuesta, restricciones o RFC (opcional · vacío usa chat/repo)',
+            focusPhArch: 'Propuesta o RFC (vacío = chat/repo)',
             focusTipArch: 'Describe la propuesta, objetivos, restricciones o rutas RFC; déjalo vacío para auditar el chat actual o la arquitectura del repositorio',
+            archCodePolicyInactive: 'Política de Código guardada — inactiva en modo Arquitectura',
+            scopeArchFallbackSuffix: ' (Modo Arquitectura: repos limpios usan la base de arquitectura)',
+            readerArchBriefTab: 'Resumen arq.',
+            readerProposalBriefTab: 'Propuesta',
             toastMode: 'Modo de revisión: {label}',
             fixPlanArchMode: 'Modo Arquitectura: solo lectura, 1 ronda (política de Código intacta)',
             scopePreviewArchBaseline: 'Arquitectura del repo y propuesta (limpio)',
@@ -4799,8 +4825,12 @@
             reviewModeCodeTip: 'Auditer les diffs ou le dépôt avec boucles de correction optionnelles',
             reviewModeArchTip: 'Revue d’architecture et conception en 1 tour lecture seule (RFC, compromis, risques)',
             modeArchReadOnly: 'Architecture · lecture seule',
-            focusPhArch: 'Proposition, contraintes ou RFC (facultatif · vide = chat/dépôt)',
+            focusPhArch: 'Proposition ou RFC (vide = chat/dépôt)',
             focusTipArch: 'Décrivez la proposition, contraintes ou chemins RFC ; laissez vide pour auditer le chat actif ou l’architecture du dépôt',
+            archCodePolicyInactive: 'Règle Code enregistrée — inactive en mode Architecture',
+            scopeArchFallbackSuffix: ' (Mode Architecture : un dépôt propre bascule sur la base architecture)',
+            readerArchBriefTab: 'Brief archi',
+            readerProposalBriefTab: 'Proposition',
             toastMode: 'Mode de revue : {label}',
             fixPlanArchMode: 'Mode Architecture : lecture seule, 1 tour (politique Code conservée)',
             scopePreviewArchBaseline: 'Architecture du dépôt et proposition (propre)',
@@ -4996,8 +5026,12 @@
             reviewModeCodeTip: 'Auditar diffs de código ou o repositório com rodadas de correção opcionais',
             reviewModeArchTip: 'Revisão de arquitetura e design de 1 rodada somente leitura (RFCs, propostas, trade-offs)',
             modeArchReadOnly: 'Arquitetura · somente leitura',
-            focusPhArch: 'Proposta, restrições ou RFC (opcional · vazio usa chat/repo)',
+            focusPhArch: 'Proposta ou RFC (vazio = chat/repo)',
             focusTipArch: 'Descreva a proposta, metas, restrições ou caminhos de RFC; deixe vazio para auditar o chat atual ou a arquitetura do repositório',
+            archCodePolicyInactive: 'Política de Código salva — inativa no modo Arquitetura',
+            scopeArchFallbackSuffix: ' (Modo Arquitetura: repos limpos usam a linha de base de arquitetura)',
+            readerArchBriefTab: 'Brief arq.',
+            readerProposalBriefTab: 'Proposta',
             toastMode: 'Modo de revisão: {label}',
             fixPlanArchMode: 'Modo Arquitetura: somente leitura, 1 rodada (política de Código mantida)',
             scopePreviewArchBaseline: 'Arquitetura do repo e proposta (limpo)',
@@ -5193,8 +5227,12 @@
             reviewModeCodeTip: 'Аудит диффов или кода репозитория с опциональными раундами правок',
             reviewModeArchTip: 'Однораундовое архитектурное ревью только для чтения (RFC, дизайн, компромиссы)',
             modeArchReadOnly: 'Архитектура · чтение',
-            focusPhArch: 'План, ограничения или путь RFC (пусто = чат/репо)',
+            focusPhArch: 'План или RFC (пусто = чат/репо)',
             focusTipArch: 'Опишите техническое предложение, цели, ограничения или пути к RFC; оставьте пустым для аудита плана из чата или архитектуры репо',
+            archCodePolicyInactive: 'Сохранённая политика кода — неактивна в режиме Архитектуры',
+            scopeArchFallbackSuffix: ' (Режим Архитектуры: чистый репо переходит к базовому аудиту)',
+            readerArchBriefTab: 'Арх. бриф',
+            readerProposalBriefTab: 'Предложение',
             toastMode: 'Режим ревью: {label}',
             fixPlanArchMode: 'Архитектура: только чтение, 1 раунд (политика Кода сохранена)',
             scopePreviewArchBaseline: 'Архитектура репо и план (без изменений)',
@@ -5390,8 +5428,12 @@
             reviewModeCodeTip: 'Kod farklarını veya depoyu isteğe bağlı otomatik düzeltmeyle denetle',
             reviewModeArchTip: 'Tek turlu salt okunur mimari ve teknik tasarım incelemesi (RFC, öneriler, ödünleşimler)',
             modeArchReadOnly: 'Mimari · salt okunur',
-            focusPhArch: 'Öneri, kısıtlar veya RFC yolu (isteğe bağlı · boş = sohbet/depo)',
+            focusPhArch: 'Öneri veya RFC (boş = sohbet/depo)',
             focusTipArch: 'Teknik öneri, hedefler, kısıtlar veya RFC/tasarım belge yolları; boş bırakırsanız mevcut sohbet önerisi veya depo mimarisi incelenir',
+            archCodePolicyInactive: 'Kayıtlı Kod politikası — Mimari modda devre dışı',
+            scopeArchFallbackSuffix: ' (Mimari mod: temiz depolar mimari temele düşer)',
+            readerArchBriefTab: 'Mimari özet',
+            readerProposalBriefTab: 'Öneri',
             toastMode: 'İnceleme modu: {label}',
             fixPlanArchMode: 'Mimari modu: salt okunur, tek tur (Kod politikası korunur)',
             scopePreviewArchBaseline: 'Depo mimarisi ve öneri (temiz çalışma alanı)',
@@ -5587,8 +5629,12 @@
             reviewModeCodeTip: 'Code-Diffs oder Repository mit optionalen Auto-Fix-Runden prüfen',
             reviewModeArchTip: 'Einrundiges schreibgeschütztes Architektur- & Design-Review (RFCs, Konzepte, Abwägungen)',
             modeArchReadOnly: 'Architektur · Nur-Lese',
-            focusPhArch: 'Konzept, Vorgaben oder RFC-Pfad (optional · leer = Chat/Repo)',
+            focusPhArch: 'Konzept oder RFC (leer = Chat/Repo)',
             focusTipArch: 'Optionales technisches Konzept, Ziele, Vorgaben oder RFC-Pfade; leer lassen für aktuellen Chat-Vorschlag oder Repo-Architektur',
+            archCodePolicyInactive: 'Gespeicherte Code-Regel — im Architektur-Modus inaktiv',
+            scopeArchFallbackSuffix: ' (Architektur-Modus: saubere Repos fallen auf Architektur-Basis zurück)',
+            readerArchBriefTab: 'Arch.-Brief',
+            readerProposalBriefTab: 'Konzept',
             toastMode: 'Review-Modus: {label}',
             fixPlanArchMode: 'Architektur-Modus: strikt schreibgeschützt, 1 Runde (Code-Regeln erhalten)',
             scopePreviewArchBaseline: 'Repo-Architektur & Konzept (sauber)',
@@ -7142,21 +7188,25 @@
           return mode === 'architecture' ? T('reviewModeArchTip') : T('reviewModeCodeTip')
         }
 
-        function isJumpableFindingPath(file, line) {
+        function isJumpableFindingPath(file, line, isDirectory) {
           if (typeof file !== 'string' || !file.trim()) return false
+          if (isDirectory === true) return false
+          var raw = file.trim()
+          if (raw.endsWith('/') || raw.endsWith('\\')) return false
+          if (isDirectory === false) return true
           if (Number.isSafeInteger(line) && line >= 1) return true
-          var trimmed = file.trim().replace(/\/+$/, '')
+          var trimmed = raw.replace(/\/+$/, '')
           var base = trimmed.split('/').pop() || ''
           if (/\.[A-Za-z0-9]{1,10}$/.test(base)) return true
-          return /^(?:Dockerfile|Makefile|LICENSE|README|Procfile|Vagrantfile|Gemfile|Rakefile|Justfile|Brewfile|Caddyfile|Jenkinsfile)$/i.test(base)
+          return /^(?:Dockerfile|Makefile|CODEOWNERS|Pipfile|LICENSE|README|Procfile|Vagrantfile|Gemfile|Rakefile|Justfile|Brewfile|Caddyfile|Jenkinsfile|AUTHORS|NOTICE|CHANGELOG|CONTRIBUTING|SECURITY)$/i.test(base)
         }
 
-        function renderFindingFileChipHtml(file, line) {
+        function renderFindingFileChipHtml(file, line, isDirectory) {
           if (typeof file !== 'string' || !file.trim()) return ''
           var cleanFile = file.trim()
           var hasPositiveLine = Number.isSafeInteger(line) && line >= 1
           var locLabel = hasPositiveLine ? cleanFile + ':' + line : cleanFile
-          if (!isJumpableFindingPath(cleanFile, line)) {
+          if (!isJumpableFindingPath(cleanFile, line, isDirectory)) {
             return '<span class="run-finding-file-tag" title="' + esc(locLabel) + '">' + esc(locLabel) + '</span>'
           }
           var lineAttr = hasPositiveLine
@@ -7190,12 +7240,14 @@
           return T('scopeAuto')
         }
 
-        function getReviewScopeTip(mode) {
-          if (mode === 'uncommitted') return T('scopeUncommittedTip')
-          if (mode === 'branch') return T('scopeBranchTip')
-          if (mode === 'last-commit') return T('scopeLastCommitTip')
-          if (mode === 'full-repo') return T('scopeFullRepoTip')
-          return T('scopeAutoTip')
+        function getReviewScopeTip(mode, isArchMode) {
+          var baseTip
+          if (mode === 'uncommitted') baseTip = T('scopeUncommittedTip')
+          else if (mode === 'branch') baseTip = T('scopeBranchTip')
+          else if (mode === 'last-commit') baseTip = T('scopeLastCommitTip')
+          else if (mode === 'full-repo') baseTip = T('scopeFullRepoTip')
+          else baseTip = T('scopeAutoTip')
+          return isArchMode && mode !== 'full-repo' ? baseTip + T('scopeArchFallbackSuffix') : baseTip
         }
 
         function formatScopePreview(preview) {
@@ -8090,7 +8142,7 @@
               .map(function (item) {
                 var sevCls = item.severity === 'high' ? 'is-high' : item.severity === 'medium' ? 'is-med' : 'is-low'
                 var sevShort = item.severity === 'high' ? 'H' : item.severity === 'medium' ? 'M' : item.severity === 'low' ? 'L' : 'I'
-                var fileBtnHtml = renderFindingFileChipHtml(item.file, item.line)
+                var fileBtnHtml = renderFindingFileChipHtml(item.file, item.line, item.isDirectory)
                 var srcs = Array.isArray(item.sources) ? item.sources : []
                 var srcNames = srcs.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(sepList)
                 var consensusHtml = srcs.length >= 2
@@ -8629,11 +8681,14 @@
           var allowDirectFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var autoCloseSessions = snap.config.reviewPolicy.autoCloseCompletedSessions !== false
-          var directFixDesc = !allowDirectFix
-            ? T('directFixOff')
-            : reviewers.length >= 2
-              ? T('directFixMulti')
-              : T('directFixSingle')
+          var directFixDesc = isArchMode
+            ? T('archCodePolicyInactive')
+            : !allowDirectFix
+              ? T('directFixOff')
+              : reviewers.length >= 2
+                ? T('directFixMulti')
+                : T('directFixSingle')
+          var fixWithReviewerDescText = isArchMode ? T('archCodePolicyInactive') : T('fixWithReviewerDesc')
           var modeMetaLabel = isArchMode
             ? T('modeArchReadOnly')
             : !allowDirectFix
@@ -8664,7 +8719,7 @@
           var scopePillsHtml = REVIEW_SCOPE_OPTIONS.map(function (mode) {
             var active = mode === activeScope
             var label = getReviewScopeLabel(mode)
-            var tip = getReviewScopeTip(mode)
+            var tip = getReviewScopeTip(mode, isArchMode)
             return (
               '<button type="button" class="scope-pill' +
               (active ? ' is-active' : '') +
@@ -8762,7 +8817,9 @@
             '<div class="policy-rounds-wrap">' +
             '<div class="policy-row' +
             (isArchMode ? ' is-disabled' : '') +
-            '" data-policy-control="max-rounds">' +
+            '" data-policy-control="max-rounds"' +
+            (isArchMode ? ' title="' + esc(T('archCodePolicyInactive')) + '"' : '') +
+            '>' +
             '<span class="policy-title">' +
             esc(T('maxRounds')) +
             '</span>' +
@@ -8834,7 +8891,7 @@
             esc(T('fixWithReviewer')) +
             '</span>' +
             '<span class="policy-desc">' +
-            esc(T('fixWithReviewerDesc')) +
+            esc(fixWithReviewerDescText) +
             '</span>' +
             '</div>' +
             '<button type="button" class="switch-btn" role="switch" data-action="fix-with-reviewer" aria-checked="' +
@@ -9283,6 +9340,8 @@
 
         function formatReportTabLabel(doc) {
           if (doc.kind === 'summary') return T('openSummary')
+          if (doc.kind === 'brief') return T('readerArchBriefTab')
+          if (doc.kind === 'proposal') return T('readerProposalBriefTab')
           if (doc.kind === 'history') return T('readerHistoryTab')
           var docSlot = doc.slotId || doc.agent || ''
           var slotText = ''
@@ -9341,7 +9400,8 @@
               return [d.id || '', d.kind || '', d.slotId || d.agent || '', d.displayLabel || '', d.fileName || ''].join(':')
             })
             .join('|')
-          var readerMode = state.lastLaunch && state.lastLaunch.reviewMode === 'architecture' ? 'architecture' : 'code'
+          var isHistoryDoc = rv.activeId === 'history' || rv.kind === 'history'
+          var readerMode = !isHistoryDoc && state.lastLaunch && state.lastLaunch.reviewMode === 'architecture' ? 'architecture' : 'code'
           var renderKey = [
             currentLocale,
             readerMode,
@@ -9457,13 +9517,17 @@
           var nextActiveId =
             payload.kind === 'summary'
               ? 'summary'
-              : payload.kind === 'history'
-                ? 'history'
-                : payload.kind === 'agent' && targetSlot
-                  ? 'agent:' + targetSlot
-                  : payload.kind === 'fix' && targetSlot
-                    ? 'fix:' + targetSlot
-                    : state.reportViewer && state.reportViewer.activeId
+              : payload.kind === 'brief'
+                ? 'brief'
+                : payload.kind === 'proposal'
+                  ? 'proposal'
+                  : payload.kind === 'history'
+                    ? 'history'
+                    : payload.kind === 'agent' && targetSlot
+                      ? 'agent:' + targetSlot
+                      : payload.kind === 'fix' && targetSlot
+                        ? 'fix:' + targetSlot
+                        : state.reportViewer && state.reportViewer.activeId
           state.reportViewer = {
             loading: true,
             kind: payload.kind,
@@ -9841,10 +9905,10 @@
         }
 
         function applySnapshot(next, toastMsg) {
-          if (!next || !Number.isSafeInteger(next.revision)) return
+          if (!next || !Number.isSafeInteger(next.revision)) return false
           if (state.snapshot && next.revision <= state.snapshot.revision) {
             if (toastMsg && next.revision === state.snapshot.revision) showToast(toastMsg, false)
-            return
+            return false
           }
           var hadPrev = Boolean(state.snapshot)
           var prevWsKey = lastFocusWorkspaceKey
@@ -9901,6 +9965,7 @@
           state.snapshot = next
           render()
           if (toastMsg) showToast(toastMsg, false)
+          return true
         }
 
         function arraysEqual(a, b) {
@@ -10221,29 +10286,107 @@
             .then(function () { showToast(message, false) })
             .catch(function (err) { showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true) })
         }
-        function selectReviewMode(snap, nextMode, focusRadio) {
-          if (!snap || REVIEW_MODE_OPTIONS.indexOf(nextMode) < 0) return
-          var focusTarget = function (modeVal) {
-            if (!focusRadio) return
-            var pill = appEl.querySelector('[data-action="set-review-mode"][data-mode="' + modeVal + '"]')
-            if (pill) pill.focus()
+        var pendingModeTarget = null
+        var modeWriteInFlight = false
+        function getSnapshotWorkspaceKey(snap) {
+          var key =
+            snap &&
+            snap.workspaceProfile &&
+            typeof snap.workspaceProfile.workspaceKey === 'string' &&
+            snap.workspaceProfile.workspaceKey.trim()
+              ? snap.workspaceProfile.workspaceKey.trim()
+              : null
+          return key
+        }
+        function focusModePill(modeVal) {
+          var pill = appEl.querySelector('[data-action="set-review-mode"][data-mode="' + modeVal + '"]')
+          if (pill) pill.focus()
+        }
+        async function drainModeWriteQueue() {
+          if (modeWriteInFlight) return
+          modeWriteInFlight = true
+          try {
+            while (pendingModeTarget) {
+              var req = pendingModeTarget
+              pendingModeTarget = null
+              // M-04: Flush/await any pending workspace focus save first so cr.setReviewMode always submits
+              // the post-save revision instead of colliding on expectedRevision with blur-triggered saves.
+              if (focusSaveTimer && !focusComposing && !pendingWrites && !state.launching) {
+                flushWorkspaceFocusSave()
+              }
+              if (focusSavePromise) {
+                try { await focusSavePromise } catch (_) {}
+              }
+              if (!state.snapshot || runEpoch !== req.epoch || getSnapshotWorkspaceKey(state.snapshot) !== req.workspaceKey) {
+                continue
+              }
+              if (pendingModeTarget) {
+                continue
+              }
+              var latestSnap = state.snapshot
+              if (getReviewMode(latestSnap.config) === req.mode) {
+                if (req.focusRadio) focusModePill(req.mode)
+                refreshScopePreview(getReviewScope(latestSnap.config), req.mode)
+                continue
+              }
+              if (req.focusRadio) focusModePill(req.mode)
+              try {
+                var writePayload = { reviewMode: req.mode }
+                if (req.workspaceKey) writePayload.expectedWorkspaceKey = req.workspaceKey
+                var next = await changeConfig('cr.setReviewMode', writePayload)
+                // M-02: Verify receipt actually applied AND still matches current workspace, revision, and mode
+                // before refreshing scope preview or restoring focus; always read from state.snapshot.config.
+                var stillSameWs =
+                  Boolean(state.snapshot) &&
+                  runEpoch === req.epoch &&
+                  getSnapshotWorkspaceKey(state.snapshot) === req.workspaceKey
+                var receiptMatchesCurrent =
+                  stillSameWs &&
+                  next &&
+                  Number.isSafeInteger(next.revision) &&
+                  state.snapshot.revision === next.revision &&
+                  getReviewMode(state.snapshot.config) === req.mode
+                if (!receiptMatchesCurrent) {
+                  continue
+                }
+                if (pendingModeTarget) {
+                  continue
+                }
+                showToast(T('toastMode', { label: getReviewModeLabel(req.mode) }), false)
+                if (req.focusRadio) focusModePill(req.mode)
+                refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
+              } catch (err) {
+                var stillSameWsOnErr =
+                  Boolean(state.snapshot) &&
+                  runEpoch === req.epoch &&
+                  getSnapshotWorkspaceKey(state.snapshot) === req.workspaceKey
+                if (stillSameWsOnErr) {
+                  showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+                }
+                pendingModeTarget = null
+              }
+            }
+          } finally {
+            modeWriteInFlight = false
           }
-          if (getReviewMode(snap.config) === nextMode) {
-            focusTarget(nextMode)
-            refreshScopePreview(getReviewScope(snap.config), nextMode)
+        }
+        function selectReviewMode(snap, nextMode, focusRadio) {
+          var baseSnap = state.snapshot || snap
+          if (!baseSnap || REVIEW_MODE_OPTIONS.indexOf(nextMode) < 0) return
+          // M-03: Never discard a rapid click by comparing against a stale confirmed snapshot while a write
+          // or focus save is in flight. Queue the latest requested intent and serialize writes strictly.
+          if (!modeWriteInFlight && !focusSavePromise && !focusSaveTimer && getReviewMode(baseSnap.config) === nextMode) {
+            if (focusRadio) focusModePill(nextMode)
+            refreshScopePreview(getReviewScope(baseSnap.config), nextMode)
             return
           }
-          focusTarget(nextMode)
-          changeConfig('cr.setReviewMode', { reviewMode: nextMode })
-            .then(function (next) {
-              var activeMode = getReviewMode(next.config)
-              applySnapshot(next, T('toastMode', { label: getReviewModeLabel(activeMode) }))
-              focusTarget(activeMode)
-              refreshScopePreview(getReviewScope(next.config), activeMode)
-            })
-            .catch(function (err) {
-              showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
-            })
+          pendingModeTarget = {
+            mode: nextMode,
+            workspaceKey: getSnapshotWorkspaceKey(baseSnap),
+            epoch: runEpoch,
+            focusRadio: Boolean(focusRadio)
+          }
+          void drainModeWriteQueue()
         }
         function selectReviewScope(snap, nextScope, focusRadio) {
           if (!snap || REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
@@ -11545,6 +11688,7 @@
                 // L1 + L4 + R3-01: Immediately clear pending focus timers and prior workspace run/undo UI on workspace switch.
                 clearFocusSaveTimer()
                 focusSaveRetries = 0
+                pendingModeTarget = null
                 closeReportViewer()
                 clearTransientRunUiState()
                 window.orca.plugin

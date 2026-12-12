@@ -34,17 +34,47 @@ export function normalizeWorkspaceRelativePath(rawFile: unknown, workspacePath?:
   clean = clean.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   if (!clean || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.includes('\0') || clean.split('/').some(seg => seg === '..')) return undefined
   if (!/[./]/.test(clean)) {
-    // Extensionless single-segment names (Makefile, LICENSE, Dockerfile) are only
-    // accepted when the file actually exists inside the workspace — otherwise the
-    // token is too likely to be prose rather than a path.
+    // Extensionless single-segment names (Makefile, LICENSE, Dockerfile, CODEOWNERS)
+    // and existing top-level module directories (src, backend, frontend, docs) are
+    // accepted when they actually exist inside the workspace — otherwise the token
+    // is too likely to be prose rather than a path.
     if (!workspacePath) return undefined
     try {
-      if (!fs.lstatSync(path.join(workspacePath, clean)).isFile()) return undefined
+      const st = fs.lstatSync(path.join(workspacePath, clean))
+      if (!st.isFile() && !st.isDirectory()) return undefined
     } catch {
       return undefined
     }
   }
   return clean.slice(0, 260)
+}
+
+function detectWorkspacePathIsDirectory(relPath: string, rawFile: unknown, workspacePath?: string): boolean | undefined {
+  if (workspacePath) {
+    try {
+      const realWs = fs.realpathSync(workspacePath)
+      const full = path.join(realWs, relPath)
+      const st = fs.lstatSync(full)
+      if (st.isDirectory()) return true
+      if (st.isFile()) return false
+      if (st.isSymbolicLink()) {
+        const realTarget = fs.realpathSync(full)
+        const checkRel = path.relative(realWs, realTarget)
+        if (checkRel && !checkRel.startsWith('..') && !path.isAbsolute(checkRel)) {
+          const targetSt = fs.lstatSync(realTarget)
+          if (targetSt.isDirectory()) return true
+          if (targetSt.isFile()) return false
+        }
+      }
+    } catch {
+      // Path does not exist on disk yet; fall through to trailing-slash hint.
+    }
+  }
+  if (typeof rawFile === 'string') {
+    const trimmed = rawFile.trim().replace(/^`+|`+$/g, '').replace(/^["']+|["']+$/g, '')
+    if (trimmed.endsWith('/') || trimmed.endsWith('\\')) return true
+  }
+  return undefined
 }
 
 const EN_STOP_WORDS = /^(the|and|for|with|that|this|from|into|when|not|are|was|were|have|has|can|should|issue|bug|fix|high|medium|low|info)$/
@@ -111,12 +141,14 @@ export function extractStructuredFindings(
         const title = typeof rec.title === 'string' ? rec.title.replace(/\s+/g, ' ').trim().slice(0, 180) : ''
         if (!severity || !title) continue
         const file = normalizeWorkspaceRelativePath(rec.file, workspacePath)
+        const isDirectory = file ? detectWorkspacePathIsDirectory(file, rec.file, workspacePath) : undefined
         const parsedLine = typeof rec.line === 'number' && Number.isSafeInteger(rec.line)
           ? rec.line
           : typeof rec.line === 'string' && /^\d+$/.test(rec.line.trim())
             ? Number(rec.line.trim())
             : undefined
-        const lineNum = parsedLine !== undefined && parsedLine >= 1 ? parsedLine : undefined
+        // M-05: Preserve explicit `line: 0` (document/module-level finding) alongside concrete positive lines.
+        const lineNum = parsedLine !== undefined && parsedLine >= 0 ? parsedLine : undefined
         const detail = typeof rec.detail === 'string' && rec.detail.trim()
           ? rec.detail.replace(/\s+/g, ' ').trim().slice(0, 260)
           : undefined
@@ -124,7 +156,8 @@ export function extractStructuredFindings(
           id: fingerprintFinding(severity, file, lineNum, title),
           severity,
           ...(file ? { file } : {}),
-          ...(lineNum ? { line: lineNum } : {}),
+          ...(lineNum !== undefined ? { line: lineNum } : {}),
+          ...(isDirectory !== undefined ? { isDirectory } : {}),
           title,
           ...(detail ? { detail } : {}),
           sources: [agent],
@@ -176,7 +209,9 @@ export function extractStructuredFindings(
 
     const pathMatch = trimmed.match(/`?([A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)+\.[A-Za-z0-9]{1,8})(?::(\d+))?`?/)
     const file = pathMatch ? normalizeWorkspaceRelativePath(pathMatch[1], workspacePath) : undefined
-    const lineNum = pathMatch?.[2] ? Number(pathMatch[2]) : undefined
+    const isDirectory = file ? detectWorkspacePathIsDirectory(file, pathMatch?.[1], workspacePath) : undefined
+    const rawLineNum = pathMatch?.[2] !== undefined ? Number(pathMatch[2]) : undefined
+    const lineNum = rawLineNum !== undefined && Number.isSafeInteger(rawLineNum) && rawLineNum >= 0 ? rawLineNum : undefined
 
     const cleanedTitle = trimmed
       .replace(/^(?:[-*+]\s+|\d+[.)]\s+|#{2,4}\s+)/, '')
@@ -194,7 +229,8 @@ export function extractStructuredFindings(
       id: fingerprintFinding(severity, file, lineNum, cleanedTitle),
       severity,
       ...(file ? { file } : {}),
-      ...(lineNum ? { line: lineNum } : {}),
+      ...(lineNum !== undefined ? { line: lineNum } : {}),
+      ...(isDirectory !== undefined ? { isDirectory } : {}),
       title: cleanedTitle,
       sources: [agent],
       status: 'open'
@@ -215,7 +251,7 @@ export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStruc
         const sim = jaccardSimilarity(existing._tokens, tokens)
         // Adjacent lines in the same file only merge when titles share some overlap —
         // two genuinely different defects next to each other must both be reported.
-        if (existing.line && f.line && Math.abs(existing.line - f.line) <= 6 && sim >= 0.15) return true
+        if (existing.line && existing.line > 0 && f.line && f.line > 0 && Math.abs(existing.line - f.line) <= 6 && sim >= 0.15) return true
         if (sim >= 0.45) return true
       }
       if (!existing.file || !f.file || existing.file === f.file) {
@@ -231,8 +267,18 @@ export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStruc
       if (SEVERITY_RANK[f.severity] < SEVERITY_RANK[match.severity]) {
         match.severity = f.severity
       }
-      if (!match.file && f.file) match.file = f.file
-      if (!match.line && f.line) match.line = f.line
+      if (!match.file && f.file) {
+        match.file = f.file
+        if (f.isDirectory !== undefined) match.isDirectory = f.isDirectory
+      } else if (match.file && f.file && match.file === f.file && match.isDirectory === undefined && f.isDirectory !== undefined) {
+        match.isDirectory = f.isDirectory
+      }
+      // M-05: Prefer concrete positive line > 0 over document-level line === 0 or undefined.
+      if (f.line !== undefined) {
+        if (match.line === undefined || (match.line === 0 && f.line > 0)) {
+          match.line = f.line
+        }
+      }
       if (!match.detail && f.detail) match.detail = f.detail
       if (f.title.length > match.title.length && match.title.length < 24) {
         match.title = f.title

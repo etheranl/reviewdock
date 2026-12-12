@@ -38,6 +38,30 @@ const HISTORY_MAX_ENTRIES = 50
 const SUMMARY_MAX_HIGHLIGHTS_PER_REPORT = 8
 const SUMMARY_MAX_HIGHLIGHTS_PER_FIX = 6
 const SUMMARY_LINE_MAX_CHARS = 160
+const MAX_ARCH_BRIEF_BYTES = 64 * 1024
+
+function readSafeArchitectureBrief(reportDir: string): { path: string; content: string; mtimeMs: number } | null {
+  try {
+    const safeDir = assertReportDirInsideRoot(reportDir)
+    const info = resolveRegularFileInsideDir(safeDir, path.join(safeDir, 'architecture-brief.md'))
+    if (!info) return null
+    const { content } = readBoundedUtf8(info.path, MAX_ARCH_BRIEF_BYTES)
+    const trimmed = content.trim()
+    if (!trimmed) return null
+    return { path: info.path, content: trimmed, mtimeMs: info.mtimeMs }
+  } catch {
+    return null
+  }
+}
+
+function hasSafeRunArtifact(reportDir: string, fileName: string): boolean {
+  try {
+    const safeDir = assertReportDirInsideRoot(reportDir)
+    return Boolean(resolveRegularFileInsideDir(safeDir, path.join(safeDir, fileName)))
+  } catch {
+    return false
+  }
+}
 
 function truncateInline(text: string, maxLen = SUMMARY_LINE_MAX_CHARS): string {
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -178,6 +202,10 @@ export function latestEvidenceTimestamp(run: Run): number {
     }
   } else if (run.fixHandoff?.completedAt) {
     maxTs = Math.max(maxTs, run.fixHandoff.completedAt)
+  }
+  if (run.reviewMode === 'architecture') {
+    const archBrief = readSafeArchitectureBrief(run.reportDir)
+    if (archBrief) maxTs = Math.max(maxTs, archBrief.mtimeMs)
   }
   return maxTs
 }
@@ -357,6 +385,65 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
     }
   }
 
+  if (isArch) {
+    const archBrief = readSafeArchitectureBrief(run.reportDir)
+    lines.push('', str.archSynthesisHeading, '')
+    if (archBrief) {
+      // Embed the coordinator-authored 3-section architecture-brief.md deterministically so post-session-close
+      // rewrites of review-summary.md and LATEST-SUMMARY.md always preserve it without write races.
+      const normalizedBody = archBrief.content
+        .replace(/^<!--[\s\S]*?-->\s*/g, '')
+        .replace(/^#\s+[^\r\n]+\r?\n+/, '')
+        .trim()
+      lines.push(normalizedBody || archBrief.content)
+    } else {
+      const isSingleReviewer = run.expected.length <= 1 && run.launched.length <= 1
+      if (isSingleReviewer) {
+        lines.push(`> ${str.archSingleReviewerNote}`, '')
+      }
+      const consensusItems = deduped.filter(f => f.sources.length >= 2)
+      const singleSourceBlocking = deduped.filter(f => f.sources.length < 2 && (f.severity === 'high' || f.severity === 'medium'))
+      const blockingItems = deduped.filter(f => f.severity === 'high' || f.severity === 'medium')
+
+      lines.push(str.archConsensusHeading)
+      if (isSingleReviewer) {
+        lines.push(`- ${str.archSingleReviewerNote}`)
+      } else if (consensusItems.length > 0) {
+        for (const f of consensusItems.slice(0, 12)) {
+          const loc = f.file ? ` \`${f.file}${f.line && f.line > 0 ? ':' + f.line : ''}\`` : ''
+          const srcs = f.sources.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
+          lines.push(`- **[${f.severity.toUpperCase()} · ${f.sources.length}x]**${loc} ${truncateInline(f.title, 140)} (${srcs})`)
+        }
+      } else {
+        lines.push(str.archNoConsensusItems)
+      }
+
+      lines.push('', str.archDivergentHeading)
+      if (isSingleReviewer) {
+        lines.push(str.archSingleDivergentFallback)
+      } else if (singleSourceBlocking.length > 0) {
+        for (const f of singleSourceBlocking.slice(0, 10)) {
+          const loc = f.file ? ` \`${f.file}${f.line && f.line > 0 ? ':' + f.line : ''}\`` : ''
+          const srcs = f.sources.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
+          lines.push(`- **[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 140)} (${srcs})`)
+        }
+      } else {
+        lines.push(str.archDivergentFallback)
+      }
+
+      lines.push('', str.archOpenDecisionsHeading)
+      if (blockingItems.length > 0) {
+        for (const f of blockingItems.slice(0, 12)) {
+          const loc = f.file ? ` \`${f.file}${f.line && f.line > 0 ? ':' + f.line : ''}\`` : ''
+          lines.push(`- [ ] **[${f.severity.toUpperCase()}]**${loc} ${truncateInline(f.title, 140)}`)
+        }
+      } else {
+        lines.push(str.archOpenDecisionsClean)
+      }
+    }
+    lines.push('')
+  }
+
   if (run.fixHandoff) {
     const steps: CrFixStep[] = Array.isArray(run.fixHandoff.queue) && run.fixHandoff.queue.length > 0
       ? run.fixHandoff.queue
@@ -412,6 +499,12 @@ export function buildRunSummaryMarkdown(run: Run, uiLocale: SupportedUiLocale = 
   }
 
   lines.push(str.artifactsHeading, '')
+  if (hasSafeRunArtifact(run.reportDir, 'architecture-brief.md')) {
+    lines.push(`- ${str.architectureBriefLabel}: [\`architecture-brief.md\`](./architecture-brief.md)`)
+  }
+  if (hasSafeRunArtifact(run.reportDir, 'proposal-brief.md')) {
+    lines.push(`- ${str.proposalBriefLabel}: [\`proposal-brief.md\`](./proposal-brief.md)`)
+  }
   if (!run.clientRequestId.startsWith('external-')) {
     lines.push(`- ${str.runMetadataLabel}: [\`run-meta.json\`](./run-meta.json)`)
   }
@@ -532,7 +625,7 @@ export function writeRunSummaryArtifacts(run: Run, uiLocale: SupportedUiLocale =
 
 export function readRunReportDocument(
   run: Run,
-  options: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+  options: { kind: 'summary' | 'brief' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
 ): CrReadReportResult {
   let reportDir: string
   let bucketDir: string
@@ -610,6 +703,30 @@ export function readRunReportDocument(
       mtimeMs: summaryInfo.mtimeMs,
       size: summaryInfo.size,
       fullPath: summaryInfo.path
+    })
+  }
+
+  const archBriefInfo = resolveRegularFileInsideDir(reportDir, path.join(reportDir, 'architecture-brief.md'))
+  if (archBriefInfo) {
+    pushDoc({
+      id: 'brief',
+      kind: 'brief',
+      fileName: path.basename(archBriefInfo.path),
+      mtimeMs: archBriefInfo.mtimeMs,
+      size: archBriefInfo.size,
+      fullPath: archBriefInfo.path
+    })
+  }
+
+  const proposalBriefInfo = resolveRegularFileInsideDir(reportDir, path.join(reportDir, 'proposal-brief.md'))
+  if (proposalBriefInfo) {
+    pushDoc({
+      id: 'proposal',
+      kind: 'proposal',
+      fileName: path.basename(proposalBriefInfo.path),
+      mtimeMs: proposalBriefInfo.mtimeMs,
+      size: proposalBriefInfo.size,
+      fullPath: proposalBriefInfo.path
     })
   }
 
@@ -695,6 +812,12 @@ export function readRunReportDocument(
     }
     selected = docs.find(d => d.id === `fix:${targetSlot}`)
     if (!selected) return { ok: false, error: 'Fix summary file is not ready yet' }
+  } else if (options.kind === 'brief') {
+    selected = docs.find(d => d.id === 'brief')
+    if (!selected) return { ok: false, error: 'Architecture brief is not available yet' }
+  } else if (options.kind === 'proposal') {
+    selected = docs.find(d => d.id === 'proposal')
+    if (!selected) return { ok: false, error: 'Proposal brief is not available yet' }
   } else if (options.kind === 'history') {
     selected = docs.find(d => d.id === 'history')
     if (!selected) return { ok: false, error: 'History document is not available yet' }

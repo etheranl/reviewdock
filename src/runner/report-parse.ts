@@ -663,9 +663,17 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
     previousRunIds?: string[]
   } = {}
-  const modeMatch = markdown.match(/^(?:[-*]\s+)?Review mode:\s*(architecture|code)\b/mi)
-  if (modeMatch?.[1]) {
-    out.reviewMode = modeMatch[1].toLowerCase() === 'architecture' ? 'architecture' : 'code'
+  // M-08: Parse `Review mode:` strictly from the top header metadata section (before the first `## ` heading),
+  // using specProseLines() so fenced code blocks, blockquotes, and Focus Notes can never hijack mode classification.
+  const proseLines = specProseLines(markdown)
+  for (const line of proseLines) {
+    if (/^\s*#{2,6}\s+/.test(line)) break
+    if (/^\s*>/.test(line)) continue
+    const modeMatch = line.match(/^\s*(?:[-*]\s+)?(?:\*{0,2})Review mode(?:\*{0,2})\s*:\s*(?:\*{0,2})(architecture|code)\b/i)
+    if (modeMatch?.[1]) {
+      out.reviewMode = modeMatch[1].toLowerCase() === 'architecture' ? 'architecture' : 'code'
+      break
+    }
   }
   const dirMatch = markdown.match(/^(?:[-*]\s+)?(?:Project directory|Workspace path):\s*(.+)$/mi)
   if (dirMatch?.[1]?.trim()) out.workspacePath = dirMatch[1].trim()
@@ -731,7 +739,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   const topHeadingLineRe = /^\s*#(?!#)\s+/
   const subHeadingLineRe = /^\s*#{2,3}(?!#)\s+/
   const explicitRoundMetaLineRe = /^\s*(?:[-*]\s+)?(?:\*{0,2})(?:Round|轮次|輪次)[^:：]*\*{0,2}\s*[:：]/i
-  const lines = specProseLines(markdown)
+  const lines = proseLines
   const roundText = lines.join('\n')
   const scanLinesForRound = (predicate: (line: string) => boolean): { round: number; maxRounds: number } | null => {
     for (const line of lines) {

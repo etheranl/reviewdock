@@ -1304,6 +1304,9 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
 }
 
 export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parentDir?: string): boolean {
+  // H-01: Architecture mode is strictly read-only — never capture git worktree trees,
+  // write `.fix-tree-cursor.txt`, or project fixHandoff artifacts.
+  if (run.reviewMode === 'architecture') return false
   let changed = false
   if (run.stopRequestedAt && run.stopReason !== 'convergence_halted') return false
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
@@ -1654,14 +1657,33 @@ export function reconcileExternalRunState(run: Run): Run {
       }
     }
   }
+  const isArchExternal = cloned.reviewMode === 'architecture'
+  if (isArchExternal) {
+    cloned.round = 1
+    cloned.maxRounds = 1
+    cloned.allowDirectFixAndReReview = false
+    cloned.autoFixAndReReview = false
+    cloned.fixWithReviewer = false
+    cloned.fixPlan = {
+      executor: 'none',
+      reason: 'architecture-mode',
+      autoFixRequested: false,
+      fixWithReviewerRequested: false,
+      hasIndependentReReview: false
+    }
+    delete cloned.fixHandoff
+    delete cloned.convergenceHalted
+    delete cloned.previousRunId
+    delete cloned.fixHistory
+  }
   if (sidecar) {
     if (sidecar.summaryDocPath) cloned.summaryDocPath = sidecar.summaryDocPath
     if (sidecar.historyDocPath) cloned.historyDocPath = sidecar.historyDocPath
     if (sidecar.summaryUpdatedAt !== undefined) cloned.summaryUpdatedAt = sidecar.summaryUpdatedAt
     if (sidecar.sessionsClosedCount !== undefined) cloned.sessionsClosedCount = sidecar.sessionsClosedCount
     if (sidecar.sessionsClosedAt !== undefined) cloned.sessionsClosedAt = sidecar.sessionsClosedAt
-    if (sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
-    if (sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
+    if (!isArchExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
+    if (!isArchExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
   }
   let extStopSidecarDirty = false
   if (stopInfo) {
@@ -1717,15 +1739,15 @@ export function reconcileExternalRunState(run: Run): Run {
   if (allTerm && !cloned.completedAt) {
     cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || cloned.startedAt || nowMs
   }
-  const parentDir = cloned.previousRunId ? path.join(path.dirname(dir), path.basename(cloned.previousRunId)) : undefined
-  const fixArtifactsChanged = reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)
-  if (fixArtifactsChanged || extStopSidecarDirty || (!sidecar?.fixHandoff && cloned.fixHandoff)) {
+  const parentDir = !isArchExternal && cloned.previousRunId ? path.join(path.dirname(dir), path.basename(cloned.previousRunId)) : undefined
+  const fixArtifactsChanged = isArchExternal ? false : reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)
+  if (fixArtifactsChanged || extStopSidecarDirty || (!isArchExternal && !sidecar?.fixHandoff && cloned.fixHandoff)) {
     try { writeExternalRunSidecar(cloned) } catch { /* ignore */ }
   }
   if (cloned.launched.some(x => x.stage === 'reportReady')) {
     recomputeRunDedupedFindings(cloned)
   }
-  if (allTerm) {
+  if (allTerm && !isArchExternal) {
     const halt = evaluateConvergenceHalt(cloned)
     if (halt) {
       if (applyMechanicalConvergenceHalt(cloned, dir, halt)) {
@@ -1733,8 +1755,10 @@ export function reconcileExternalRunState(run: Run): Run {
       }
     }
   }
-  const history = collectCycleFixHistory(cloned)
-  if (history.length > 0) cloned.fixHistory = history
+  if (!isArchExternal) {
+    const history = collectCycleFixHistory(cloned)
+    if (history.length > 0) cloned.fixHistory = history
+  }
   summarize(cloned)
   return cloned
 }

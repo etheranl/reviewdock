@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import * as os from 'node:os'
 import { createDefaultConfig } from './config'
 import { discoverCatalog } from './catalog'
+import { deduplicateFindings, extractStructuredFindings } from './findings'
 import { launchCapabilities } from './review-runner'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -2069,8 +2070,40 @@ test('real Chromium renders devin-cli source label across all 11 locales with fu
   runPanelInChromium(t, scenario)
 })
 
-test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, preserved Code policy, badges, line:0 findings, and zero overflow across all 11 locales at 330px', (t?: ChromiumTestContext) => {
+test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, preserved Code policy, badges, real parsed line:0/module/extensionless findings, reader tabs, and zero overflow across all 11 locales at 330px', (t?: ChromiumTestContext) => {
+  // Build real workspace and run real extractStructuredFindings + deduplicateFindings (M-05 + M-06 contract alignment)
+  const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-panel-arch-findings-'))
+  let realDedupedFindingsJson = '[]'
+  try {
+    fs.mkdirSync(path.join(tmpWs, 'docs'), { recursive: true })
+    fs.mkdirSync(path.join(tmpWs, 'backend'), { recursive: true })
+    fs.mkdirSync(path.join(tmpWs, 'frontend'), { recursive: true })
+    fs.mkdirSync(path.join(tmpWs, 'scripts'), { recursive: true })
+    fs.writeFileSync(path.join(tmpWs, 'docs', 'rfc.md'), '# RFC\n')
+    fs.writeFileSync(path.join(tmpWs, 'CODEOWNERS'), '* @team\n')
+    fs.writeFileSync(path.join(tmpWs, 'scripts', 'deploy'), '#!/bin/sh\necho deploy\n')
+    const md1 = '```reviewdock-findings\n' + JSON.stringify([
+      { severity: 'high', file: 'docs/rfc.md', line: 0, title: 'Split-brain leader election' },
+      { severity: 'medium', file: 'backend/', line: 0, title: 'Missing idempotency contract' },
+      { severity: 'medium', file: 'scripts/deploy', line: 0, title: 'Missing rollback guard in deploy' },
+      { severity: 'medium', file: 'CODEOWNERS', line: 0, title: 'Missing security reviewers' }
+    ]) + '\n```'
+    const md2 = '```reviewdock-findings\n' + JSON.stringify([
+      { severity: 'high', file: 'docs/rfc.md', line: 0, title: 'Split-brain leader election' },
+      { severity: 'medium', file: 'frontend/', line: 0, title: 'Missing idempotency contract' },
+      { severity: 'low', title: 'Add migration rollback runbook' }
+    ]) + '\n```'
+    const realDeduped = deduplicateFindings([
+      ...extractStructuredFindings(md1, 'codex', tmpWs),
+      ...extractStructuredFindings(md2, 'antigravity', tmpWs)
+    ])
+    realDedupedFindingsJson = JSON.stringify(realDeduped)
+  } finally {
+    fs.rmSync(tmpWs, { recursive: true, force: true })
+  }
+
   const scenario = `<script>
+      const REAL_DEDUPED_FINDINGS = ${realDedupedFindingsJson};
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
       const tick = () => new Promise(ok => setTimeout(ok, 0));
       const latest = method => [...calls].reverse().find(c => c.method === method);
@@ -2106,20 +2139,25 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
 
         check(archPill().getAttribute('aria-checked') === 'true' && codePill().getAttribute('aria-checked') === 'false', '切换后 Architecture 激活');
         const archPlaceholder = q('#cr-focus-input').placeholder;
-        check(archPlaceholder !== codePlaceholder && /proposal|RFC/i.test(archPlaceholder), 'Architecture 模式下 focus placeholder 动态切换: ' + archPlaceholder);
+        check(archPlaceholder !== codePlaceholder && /proposal|RFC/i.test(archPlaceholder) && /blank/i.test(archPlaceholder), 'Architecture 模式下 focus placeholder 动态切换且保留留空提示: ' + archPlaceholder);
 
-        // Verify scope preview refreshed with mode: 'architecture' and clean tree is non-warning & launchable
+        // Verify scope preview refreshed with mode: 'architecture', scope tooltip includes clean-repo fallback, and clean tree is launchable
         check(latest('cr.getScopePreview')?.input?.mode === 'architecture', '切换模式触发 cr.getScopePreview(mode: architecture)');
         check(!q('.scope-preview').classList.contains('is-warn'), '干净仓库 Architecture 预览不标告警');
         check(!q('[data-action="run-review"]').disabled, '干净仓库 Architecture 模式可直接启动评审');
+        const autoScopeTip = q('[data-action="set-review-scope"][data-scope="auto"]').getAttribute('title') || '';
+        check(/architecture baseline/i.test(autoScopeTip), 'Architecture 模式下范围 tooltip 说明干净仓库回退基线: ' + autoScopeTip);
 
-        // Verify maxRounds, Auto-fix, and Fix with reviewer controls are disabled while preserving stored values
+        // Verify maxRounds, Auto-fix, and Fix with reviewer controls are disabled, show inactive-in-Architecture copy, and preserve stored values
         const stepBtns = all('[data-action="step-max-rounds"]');
         const autoFixBtn = q('[data-action="allow-direct-fix"]');
         const reviewerFixBtn = q('[data-action="fix-with-reviewer"]');
         check(stepBtns.length === 2 && stepBtns.every(b => b.disabled), 'Architecture 模式下 maxRounds 步进按钮置灰禁用');
         check(autoFixBtn.disabled && autoFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下 Auto-fix 禁用且保留原值 true');
         check(reviewerFixBtn.disabled && reviewerFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下 Fix-with-reviewer 禁用且保留原值 true');
+        const autoFixDesc = autoFixBtn.closest('.policy-toggle-row').querySelector('.policy-desc').textContent || '';
+        const reviewerFixDesc = reviewerFixBtn.closest('.policy-toggle-row').querySelector('.policy-desc').textContent || '';
+        check(/inactive in Architecture/i.test(autoFixDesc) && /inactive in Architecture/i.test(reviewerFixDesc), 'Architecture 模式下禁用策略提示已保存代码策略不生效: ' + autoFixDesc);
         check(q('.fix-plan-preview').dataset.fixPlanReason === 'architecture-mode', 'fixPlanPreview 展示 architecture-mode 说明');
         const policyCallsBefore = calls.filter(c => c.method === 'cr.setReviewPolicy').length;
         autoFixBtn.click();
@@ -2128,7 +2166,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
         await tick();
         check(calls.filter(c => c.method === 'cr.setReviewPolicy').length === policyCallsBefore, '点击禁用控件不得修改已保存的代码策略');
 
-        // 2. Launch an Architecture run (verifying cr.runReview sends mode: 'architecture') and render progress card badge + line:0 real file + module dir path + system-level finding + Markdown reader badge
+        // 2. Launch an Architecture run with REAL parsed+deduped findings (expand all to test all 6 findings)
         q('[data-action="run-review"]').click();
         await tick();
         const runCall = latest('cr.runReview');
@@ -2164,51 +2202,114 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           failed: [],
           reportsComplete: true,
           summaryDocPath: '/reports/demo-arch/20261212T100000Z-arch1/review-summary.md',
-          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 1, low: 1, info: 0, blocking: 2, advisory: 1, total: 3, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true },
-          dedupedFindings: [
-            { id: 'f-rfc', severity: 'high', file: 'docs/rfc.md', line: 0, title: 'Split-brain leader election', sources: ['codex', 'antigravity'], status: 'open' },
-            { id: 'f-mod', severity: 'medium', file: 'src/runner', line: 0, title: 'Tight coupling between runner stages', sources: ['codex'], status: 'open' },
-            { id: 'f-sys', severity: 'low', title: 'Add migration rollback runbook', sources: ['antigravity'], status: 'open' }
-          ],
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 4, low: 1, info: 0, blocking: 5, advisory: 1, total: 6, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          dedupedFindings: copy(REAL_DEDUPED_FINDINGS),
           launched: [
-            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: { model: 'gpt-6.2-astra', effort: 'high' }, effective: { model: 'gpt-6.2-astra', effort: 'high' }, reportPath: '/reports/demo-arch/20261212T100000Z-arch1/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 0, info: 0, blocking: 2, total: 2, round: 1 } },
-            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: { model: 'gemini-4-neon', effort: 'high' }, effective: { model: 'gemini-4-neon', effort: 'high' }, reportPath: '/reports/demo-arch/20261212T100000Z-arch1/antigravity-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 1, info: 0, blocking: 1, total: 2, round: 1 } }
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: { model: 'gpt-6.2-astra', effort: 'high' }, effective: { model: 'gpt-6.2-astra', effort: 'high' }, reportPath: '/reports/demo-arch/20261212T100000Z-arch1/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 3, low: 0, info: 0, blocking: 4, total: 4, round: 1 } },
+            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: { model: 'gemini-4-neon', effort: 'high' }, effective: { model: 'gemini-4-neon', effort: 'high' }, reportPath: '/reports/demo-arch/20261212T100000Z-arch1/antigravity-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 1, info: 0, blocking: 2, total: 3, round: 1 } }
           ]
         };
         pending['cr.runReview'].ok(copy(archRun));
         await tick();
         await tick();
 
+        // Expand findings list so all 6 real deduped findings are visible
+        const toggleBtn = q('[data-action="toggle-findings-list"]');
+        if (toggleBtn) { toggleBtn.click(); await tick(); }
+
+        const rowByFile = f => all('.run-finding-row').find(r => {
+          const chip = r.querySelector('.run-finding-file-btn, .run-finding-file-tag');
+          return chip && chip.textContent === f;
+        });
+
         check(Boolean(q('[data-run-mode="architecture"]')), '进度卡应渲染 Architecture 模式徽章');
-        const rfcBtn = q('[data-finding-id="f-rfc"] .run-finding-file-btn');
-        check(Boolean(rfcBtn) && rfcBtn.textContent === 'docs/rfc.md', 'line:0 真实文件渲染为 docs/rfc.md（不显示 :0）');
+        const rfcRow = rowByFile('docs/rfc.md');
+        const rfcBtn = rfcRow && rfcRow.querySelector('.run-finding-file-btn');
+        check(Boolean(rfcBtn) && rfcBtn.textContent === 'docs/rfc.md', 'M-05: 真实解析的 line:0 文件渲染为 docs/rfc.md（不显示 :0）');
         rfcBtn.click();
         await tick();
-        check(latest('cr.openFindingFile')?.input?.file === 'docs/rfc.md' && latest('cr.openFindingFile')?.input?.line === 1, '点击 line:0 真实文件应跳转到第 1 行');
+        check(latest('cr.openFindingFile')?.input?.file === 'docs/rfc.md' && latest('cr.openFindingFile')?.input?.line === 1, 'M-05: 点击真实 line:0 文件应跳转到第 1 行');
         pending['cr.openFindingFile'].ok({ opened: true, path: 'docs/rfc.md' });
         await tick();
 
-        const modTag = q('[data-finding-id="f-mod"] .run-finding-file-tag');
-        check(Boolean(modTag) && !q('[data-finding-id="f-mod"] .run-finding-file-btn'), '模块目录路径渲染为不可点击标签，避免无效跳转');
-        check(!q('[data-finding-id="f-sys"] .run-finding-file-btn') && !q('[data-finding-id="f-sys"] .run-finding-file-tag'), '无文件名的系统级发现优雅渲染无文件芯片');
+        // Extensionless files (scripts/deploy & CODEOWNERS) stay clickable and jump to line 1
+        const deployRow = rowByFile('scripts/deploy');
+        const deployBtn = deployRow && deployRow.querySelector('.run-finding-file-btn');
+        check(Boolean(deployBtn), 'M-06: 无扩展名文件 scripts/deploy 保持可点击');
+        deployBtn.click();
+        await tick();
+        check(latest('cr.openFindingFile')?.input?.file === 'scripts/deploy' && latest('cr.openFindingFile')?.input?.line === 1, 'M-06: 点击 scripts/deploy 应发送 line: 1');
+        pending['cr.openFindingFile'].ok({ opened: true, path: 'scripts/deploy' });
+        await tick();
+        check(Boolean(rowByFile('CODEOWNERS')?.querySelector('.run-finding-file-btn')), 'M-06: 顶层无扩展名文件 CODEOWNERS 保持可点击');
 
-        // Open Markdown reader and verify Architecture badge + 330px fit
+        // Top-level directories backend & frontend stay separate non-clickable tags with NO 2x consensus
+        const backendRow = rowByFile('backend');
+        const frontendRow = rowByFile('frontend');
+        check(Boolean(backendRow?.querySelector('.run-finding-file-tag')) && !backendRow?.querySelector('.run-finding-file-btn'), 'M-06: 顶层目录 backend 渲染为不可点击标签');
+        check(Boolean(frontendRow?.querySelector('.run-finding-file-tag')) && !frontendRow?.querySelector('.run-finding-file-btn'), 'M-06: 顶层目录 frontend 渲染为不可点击标签');
+        check(!backendRow?.querySelector('.run-finding-consensus') && !frontendRow?.querySelector('.run-finding-consensus'), 'M-06: backend 与 frontend 不会误合为 2x 共识');
+
+        const sysRow = all('.run-finding-row').find(r => (r.textContent || '').includes('Add migration rollback runbook'));
+        check(Boolean(sysRow) && !sysRow.querySelector('.run-finding-file-btn') && !sysRow.querySelector('.run-finding-file-tag'), '无文件名的系统级发现优雅渲染无文件芯片');
+
+        // Open Markdown reader: verify brief/proposal tabs, Architecture badge on summary, and NO Architecture badge on HISTORY.md
         q('[data-action="open-summary-doc"]').click();
         await tick();
         pending['cr.readReport'].ok({
           ok: true,
           activeId: 'summary',
           fileName: 'review-summary.md',
-          content: '# Architecture Review Summary · demo-arch (Round 1 / 1)\\n\\n## Multi-Reviewer Consensus Risks\\n- Split-brain risk in \`docs/rfc.md\`',
-          docs: [{ id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 100 }]
+          content: '# Architecture Review Summary · demo-arch (Round 1 / 1)\\n\\n### 1. Multi-Reviewer Consensus Risks\\n- Split-brain risk in \`docs/rfc.md\`',
+          docs: [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 100 },
+            { id: 'brief', kind: 'brief', fileName: 'architecture-brief.md', mtimeMs: 2, size: 80 },
+            { id: 'proposal', kind: 'proposal', fileName: 'proposal-brief.md', mtimeMs: 3, size: 60 },
+            { id: 'history', kind: 'history', fileName: 'HISTORY.md', mtimeMs: 4, size: 200 }
+          ]
         });
         await tick();
-        check(Boolean(q('[data-reader-mode="architecture"]')), 'Markdown 阅读器顶栏应展示 Architecture 徽章');
+        check(Boolean(q('[data-reader-mode="architecture"]')), 'Markdown 阅读器顶栏在纪要页展示 Architecture 徽章');
+        check(Boolean(q('[data-action="switch-report-tab"][data-kind="brief"]')), 'M-01: 阅读器展示 architecture-brief.md 页签');
+        check(Boolean(q('[data-action="switch-report-tab"][data-kind="proposal"]')), 'M-01: 阅读器展示 proposal-brief.md 页签');
         check(document.documentElement.scrollWidth === 330, 'Architecture 阅读器在 330px 零横向溢出');
+
+        // Switch to HISTORY.md tab -> Architecture badge must hide (Fable I6)
+        q('[data-action="switch-report-tab"][data-kind="history"]').click();
+        await tick();
+        pending['cr.readReport'].ok({
+          ok: true,
+          activeId: 'history',
+          fileName: 'HISTORY.md',
+          content: '# ReviewDock History · demo-arch',
+          docs: [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 100 },
+            { id: 'brief', kind: 'brief', fileName: 'architecture-brief.md', mtimeMs: 2, size: 80 },
+            { id: 'proposal', kind: 'proposal', fileName: 'proposal-brief.md', mtimeMs: 3, size: 60 },
+            { id: 'history', kind: 'history', fileName: 'HISTORY.md', mtimeMs: 4, size: 200 }
+          ]
+        });
+        await tick();
+        check(!q('[data-reader-mode="architecture"]'), 'Fable I6: 查看 HISTORY.md 时不显示 Architecture 模式徽章');
         q('[data-action="close-report-viewer"]').click();
         await tick();
 
-        // 3. Verify all 11 locales exact labels, pill non-truncation, and zero horizontal overflow at 330px
+        // 3. Verify active IN-PROGRESS Architecture run header (timer + stop button + .run-mode-badge) across ALL 11 locales at 330px
+        const activeArchRun = {
+          ...copy(archRun),
+          revision: 3,
+          startedAt: Date.now() - 42_000,
+          reportsComplete: false,
+          gate: { verdict: 'IN_PROGRESS', reason: 'active', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          dedupedFindings: [],
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', startedAt: Date.now() - 42_000, requested: { model: 'gpt-6.2-astra', effort: 'high' }, effective: { model: 'gpt-6.2-astra', effort: 'high' }, reportPath: '/reports/demo-arch/20261212T100000Z-arch1/codex-review.md' },
+            { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', startedAt: Date.now() - 40_000, requested: { model: 'gemini-4-neon', effort: 'high' }, effective: { model: 'gemini-4-neon', effort: 'high' }, reportPath: '/reports/demo-arch/20261212T100000Z-arch1/antigravity-review.md' }
+          ]
+        };
+        events['cr.runChanged'](copy(activeArchRun));
+        await tick();
+
         const expectedModeLabels = {
           en: ['Code', 'Architecture'],
           zh: ['代码', '架构方案'],
@@ -2231,7 +2332,13 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           check(archPill().textContent.trim() === expArch, loc + ' Architecture 标签不匹配: ' + archPill().textContent);
           check(codePill().scrollWidth <= codePill().clientWidth + 1, loc + ' Code 按钮文本截断');
           check(archPill().scrollWidth <= archPill().clientWidth + 1, loc + ' Architecture 按钮文本截断');
-          check(document.documentElement.scrollWidth === 330, loc + ' Architecture 模式 330px 零横向溢出，实际: ' + document.documentElement.scrollWidth);
+          const modeBadge = q('[data-run-mode="architecture"]');
+          const stopBtn = q('[data-action="stop-review"]');
+          const elapsed = q('.run-elapsed');
+          check(Boolean(modeBadge) && Boolean(stopBtn) && Boolean(elapsed), loc + ' 进行中 Architecture 头部需同时展示徽章、计时与停止按钮');
+          check(modeBadge.scrollWidth <= modeBadge.clientWidth + 1, loc + ' 进行中 .run-mode-badge 文本截断: ' + modeBadge.textContent + ' (' + modeBadge.scrollWidth + '>' + modeBadge.clientWidth + ')');
+          check(stopBtn.getBoundingClientRect().right <= 330, loc + ' 停止按钮超出 330px 视口');
+          check(document.documentElement.scrollWidth === 330, loc + ' Architecture 进行中 330px 零横向溢出，实际: ' + document.documentElement.scrollWidth);
         }
 
         // 4. Keyboard ArrowLeft switches back Architecture -> Code and restores controls & stored values
@@ -2254,6 +2361,149 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
         check(!q('[data-action="allow-direct-fix"]').disabled && q('[data-action="allow-direct-fix"]').getAttribute('aria-checked') === 'true', '切回 Code 后恢复 Auto-fix 开关与原值');
         check(!q('[data-action="fix-with-reviewer"]').disabled && q('[data-action="fix-with-reviewer"]').getAttribute('aria-checked') === 'true', '切回 Code 后恢复 Fix-with-reviewer 开关与原值');
         check(q('.stepper-val').textContent.includes('5'), '切回 Code 后完整保留原 maxRounds=5');
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium hardens M-02/M-03/M-04 mode toggle races: focus blur CAS, rapid mouse round-trip, and delayed receipt across workspace switch', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        const codePill = () => q('[data-action="set-review-mode"][data-mode="code"]');
+        const archPill = () => q('[data-action="set-review-mode"][data-mode="architecture"]');
+
+        // Prepare Workspace A in Code mode with rev 10
+        fixture.workspaceProfile = { workspaceKey: '/repo/ws-a', repoKey: '/repo/ws-a', displayName: 'ws-a', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.config.reviewMode = 'code';
+        fixture.revision = 10;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // Intercept cr.setReviewMode, cr.setWorkspaceFocus, cr.getState, cr.getScopePreview with manual deferred queues
+        const deferred = { setMode: [], setFocus: [], getState: [], getScope: [] };
+        const origRequest = window.orca.plugin.request;
+        const reqLog = [];
+        const safeCopy = v => v === undefined ? undefined : copy(v);
+        window.orca.plugin.request = function (method, input) {
+          reqLog.push({ method, input: safeCopy(input) });
+          if (method === 'cr.setReviewMode') {
+            return new Promise((ok, fail) => deferred.setMode.push({ input: safeCopy(input), ok, fail }));
+          }
+          if (method === 'cr.setWorkspaceFocus') {
+            return new Promise((ok, fail) => deferred.setFocus.push({ input: safeCopy(input), ok, fail }));
+          }
+          if (method === 'cr.getState') {
+            return new Promise((ok, fail) => deferred.getState.push({ input: safeCopy(input), ok, fail }));
+          }
+          if (method === 'cr.getScopePreview') {
+            return new Promise((ok, fail) => deferred.getScope.push({ input: safeCopy(input), ok, fail }));
+          }
+          return origRequest.call(this, method, input);
+        };
+
+        // 1. M-04: Focus edit + blur + immediate Architecture click waits for focus save (zero CAS conflict)
+        const focusEl = q('#cr-focus-input');
+        focusEl.focus();
+        focusEl.value = 'Check multi-region failover';
+        focusEl.dispatchEvent(new Event('input', { bubbles: true }));
+        focusEl.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        archPill().click();
+        await tick();
+        check(deferred.setFocus.length === 1, 'M-04: focusout 触发 cr.setWorkspaceFocus');
+        check(deferred.setMode.length === 0, 'M-04: cr.setReviewMode 必须等待 focusSavePromise 完成，不得并发提交旧 revision');
+
+        // Resolve focus save (rev 10 -> 11)
+        fixture.revision = 11;
+        fixture.workspaceProfile.focus = 'Check multi-region failover';
+        deferred.setFocus.shift().ok(copy(fixture));
+        await tick();
+        await tick();
+
+        check(deferred.setMode.length === 1, 'M-04: focus 保存完成后发出 cr.setReviewMode');
+        check(deferred.setMode[0].input.expectedRevision === 11, 'M-04: cr.setReviewMode 携带最新 revision=11，实际: ' + deferred.setMode[0].input.expectedRevision);
+        fixture.revision = 12;
+        fixture.config.reviewMode = 'architecture';
+        deferred.setMode.shift().ok(copy(fixture));
+        await tick();
+        await tick();
+        check(archPill().getAttribute('aria-checked') === 'true', 'M-04: 切换 Architecture 成功且无 CAS 冲突');
+        while (deferred.getScope.length > 0) {
+          deferred.getScope.shift().ok({ reviewMode: 'architecture', requestedMode: 'auto', effectiveMode: 'architecture-baseline', isGit: true, uncommittedCount: 0, summary: 'arch clean', scopeToken: 'tok-a-arch' });
+        }
+        await tick();
+
+        // 2. M-03: Rapid mouse round-trip Architecture -> Code -> Architecture while write 1 is in flight
+        codePill().click();
+        await tick();
+        check(deferred.setMode.length === 1 && deferred.setMode[0].input.reviewMode === 'code', 'M-03: 第一次点击发出 code 写入');
+        // User immediately clicks Architecture before code write returns!
+        archPill().click();
+        await tick();
+        check(deferred.setMode.length === 1, 'M-03: 第二次点击不得并发发出第二个 RPC（严格串行）');
+
+        // Write 1 resolves (rev 12 -> 13, mode = code)
+        fixture.revision = 13;
+        fixture.config.reviewMode = 'code';
+        deferred.setMode.shift().ok(copy(fixture));
+        await tick();
+        await tick();
+
+        // Queue immediately dispatches final intent (architecture) with rev 13!
+        check(deferred.setMode.length === 1 && deferred.setMode[0].input.reviewMode === 'architecture' && deferred.setMode[0].input.expectedRevision === 13, 'M-03: 串行队列紧接着提交最后意图 architecture 且使用最新 rev=13');
+        fixture.revision = 14;
+        fixture.config.reviewMode = 'architecture';
+        deferred.setMode.shift().ok(copy(fixture));
+        await tick();
+        await tick();
+        check(archPill().getAttribute('aria-checked') === 'true', 'M-03: 快速往返点击后最终状态精确停留在用户最后点击的 Architecture');
+        while (deferred.getScope.length > 0) {
+          deferred.getScope.shift().ok({ reviewMode: 'architecture', requestedMode: 'auto', effectiveMode: 'architecture-baseline', isGit: true, uncommittedCount: 0, summary: 'arch clean', scopeToken: 'tok-a-arch-2' });
+        }
+        await tick();
+
+        // 3. M-02: Delayed cr.setReviewMode receipt from Workspace A must NOT cancel Workspace B's valid scope preview
+        codePill().click();
+        await tick();
+        check(deferred.setMode.length === 1, 'M-02: Workspace A 发起延迟的 cr.setReviewMode');
+        const delayedWsAModeWrite = deferred.setMode.shift();
+
+        // Switch to Workspace B (Code mode, rev 20) BEFORE Workspace A's write resolves
+        const wsBFixture = copy(fixture);
+        wsBFixture.revision = 20;
+        wsBFixture.config.reviewMode = 'code';
+        wsBFixture.workspaceProfile = { workspaceKey: '/repo/ws-b', repoKey: '/repo/ws-b', displayName: 'ws-b', source: 'workspace', hasOverride: true, focus: '' };
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws:b', displayName: 'ws-b', branch: 'main' } });
+        await tick();
+        check(deferred.getState.length >= 1, 'M-02: 切到 Workspace B 触发 cr.getState');
+        deferred.getState.shift().ok(copy(wsBFixture));
+        await tick();
+        // Capture Workspace B's pending scope preview request
+        const wsBScopeReq = deferred.getScope.pop();
+        check(Boolean(wsBScopeReq) && wsBScopeReq.input.mode === 'code', 'M-02: Workspace B 发出 mode=code 范围预览');
+        const scopeCountBeforeStaleReceipt = deferred.getScope.length;
+
+        // Now resolve Workspace A's stale delayed write receipt (rev 15 < rev 20, ws-a)
+        const staleWsAReceipt = copy(fixture);
+        staleWsAReceipt.revision = 15;
+        staleWsAReceipt.config.reviewMode = 'code';
+        delayedWsAModeWrite.ok(staleWsAReceipt);
+        await tick();
+        await tick();
+
+        // Stale receipt must NOT have triggered a new cr.getScopePreview (which would bump scopePreviewTicket and cancel wsBScopeReq!)
+        check(deferred.getScope.length === scopeCountBeforeStaleReceipt, 'M-02: 过期模式回执不得发出额外 cr.getScopePreview 冲掉 B 的票号');
+
+        // Now resolve Workspace B's scope preview -> must apply cleanly and enable Start Review!
+        wsBScopeReq.ok({ reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 2, summary: 'uncommitted (2 paths)', scopeToken: 'tok-b-code' });
+        await tick();
+        await tick();
+        check(!q('[data-action="run-review"]').disabled, 'M-02: Workspace B 范围预览完整生效且启动按钮保持可用');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));

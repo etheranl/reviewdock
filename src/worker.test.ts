@@ -6,7 +6,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { discoverCatalog, parseDevinCliModelsList, parseDevinConfigOptions } from './catalog'
-import { createDefaultConfig, normalizeConfig, readConfigFile, writeConfig } from './config'
+import { createDefaultConfig, formatStatusSummary, normalizeConfig, readConfigFile, writeConfig } from './config'
 import type { CrCatalog, CrReviewLaunchResult, StandardAgentId } from './protocol'
 import { finalizeRunLifecycle, getRunStatus, needsPostReviewFinalization, parseOrchestrationDispatchOut, reconcileRunStatus } from './review-runner'
 import * as main from './worker'
@@ -1973,16 +1973,29 @@ test('reviewMode persistence, 3-tier workspaceProfiles inheritance, Save/Reset G
     runGit(repoOther, 'add', '.')
     runGit(repoOther, 'commit', '-m', 'init beta')
 
-    // Fake orca CLI recording `file open` arguments
+    // Fake orca CLI recording invocations and answering `file open` / `agent` / `terminal` / `worktree`
     const cliLog = path.join(dir, 'orca-cli.log')
     const fakeOrca = path.join(dir, 'orca')
+    const realMain = fs.realpathSync(repoMain)
     fs.writeFileSync(
       fakeOrca,
       `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(cliLog)}, JSON.stringify(args) + '\\n');
-process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }));
+if (args[0] === 'terminal' && args[1] === 'list') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }));
+} else if (args[0] === 'agent' && args[1] === 'list') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { agents: [] } }));
+} else if (args[0] === 'worktree' && args[1] === 'show') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: 'repoA::wsA', hostId: 'local', path: ${JSON.stringify(realMain)} } } }));
+} else if (args[0] === 'worktree' && args[1] === 'ps') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { truncated: false, worktrees: [{ worktreeId: 'repoA::wsA', hostId: 'local', path: ${JSON.stringify(realMain)}, workspaceKind: 'git' }] } }));
+} else if (args[0] === 'file' && args[1] === 'open') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }));
+} else {
+  process.stdout.write(JSON.stringify({ ok: true, result: { outcome: { kind: 'structured', handle: 'orca_session_id:fake-worker' }, prompt: { outcome: 'journaled' }, operationId: 'op-1', dispatchId: 'disp-1' } }));
+}
 `,
       { mode: 0o755 }
     )
@@ -2071,22 +2084,99 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }));
     assert.equal(sAReset.workspaceProfile?.source, 'global')
     assert.equal(sAReset.config.reviewMode, 'code')
 
-    // 5. cr.openFindingFile handles line: 0 -> jumps to line 1 for a real file, fails gracefully on directories
+    // 5. cr.openFindingFile handles line: 0 -> jumps to line 1 for real & extensionless files, fails gracefully on directories
+    fs.writeFileSync(path.join(repoMain, 'CODEOWNERS'), '* @arch-reviewers\n')
+    fs.mkdirSync(path.join(repoMain, 'scripts'), { recursive: true })
+    fs.writeFileSync(path.join(repoMain, 'scripts', 'deploy'), '#!/bin/sh\necho ok\n')
+    fs.mkdirSync(path.join(repoMain, 'backend'), { recursive: true })
+
     const openZero = await worker.request('cr.openFindingFile', { file: 'docs/rfc.md', line: 0 })
     assert.equal(openZero.opened, true)
+    const openExtlessTop = await worker.request('cr.openFindingFile', { file: 'CODEOWNERS', line: 0 })
+    assert.equal(openExtlessTop.opened, true, 'M-06: top-level extensionless file CODEOWNERS must open')
+    const openExtlessNested = await worker.request('cr.openFindingFile', { file: 'scripts/deploy', line: 0 })
+    assert.equal(openExtlessNested.opened, true, 'M-06: nested extensionless file scripts/deploy must open')
     const logged = fs.readFileSync(cliLog, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[])
     assert.ok(
       logged.some(a => a[0] === 'file' && a[1] === 'open' && a.includes('docs/rfc.md') && a.includes('--line') && a.includes('1')),
       'line: 0 on a real file must jump to line 1'
     )
+    assert.ok(
+      logged.some(a => a[0] === 'file' && a[1] === 'open' && a.includes('scripts/deploy') && a.includes('--line') && a.includes('1')),
+      'line: 0 on extensionless scripts/deploy must jump to line 1'
+    )
     const openDir = await worker.request('cr.openFindingFile', { file: 'src/runner', line: 0 })
     assert.equal(openDir.opened, false, 'directory/module path must fail gracefully without throwing')
+    const openTopDir = await worker.request('cr.openFindingFile', { file: 'backend', line: 0 })
+    assert.equal(openTopDir.opened, false, 'M-06: top-level directory backend must fail gracefully without opening as file')
 
-    // Verify writeConfig CAS preserves valid reviewMode
+    // 6. H-02 + Fable M2: cr.runReview rejects mismatched expectedScopeToken across modes, does NOT cross-reuse active runs across modes, and reuses legacy Code active run
+    const sNow = await worker.request('cr.getState')
+    const codePreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+    const archPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'architecture' })
+    assert.ok(codePreview.scopeToken && archPreview.scopeToken)
+    assert.notEqual(codePreview.scopeToken, archPreview.scopeToken, 'Code and Architecture scopeTokens must differ')
+    await assert.rejects(
+      worker.request('cr.runReview', {
+        clientRequestId: 'req-mismatch-token',
+        expectedRevision: sNow.revision,
+        mode: 'architecture',
+        scope: 'auto',
+        expectedScopeToken: codePreview.scopeToken
+      }),
+      /REVIEW_SCOPE_CHANGED/
+    )
+
+    // Launch a real Code run and verify: (a) equivalent Code request reuses active run, (b) Architecture request does NOT cross-reuse active Code run
+    const reportsDir = path.join(dir, 'reports')
+    const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    process.env.CR_MODEL_SWITCHER_REPORTS_DIR = reportsDir
+    try {
+      const codeLaunch = await worker.request('cr.runReview', {
+        clientRequestId: 'req-code-active-1',
+        expectedRevision: sNow.revision,
+        mode: 'code',
+        scope: 'auto',
+        expectedScopeToken: codePreview.scopeToken
+      })
+      assert.equal(codeLaunch.reviewMode ?? 'code', 'code')
+      const codeReuse = await worker.request('cr.runReview', {
+        clientRequestId: 'req-code-active-reuse',
+        expectedRevision: sNow.revision,
+        mode: 'code',
+        scope: 'auto',
+        expectedScopeToken: codePreview.scopeToken
+      })
+      assert.equal(codeReuse.runId, codeLaunch.runId, 'Equivalent active Code run must be reused')
+
+      const archSeparate = await worker.request('cr.runReview', {
+        clientRequestId: 'req-arch-separate-1',
+        expectedRevision: sNow.revision,
+        mode: 'architecture',
+        scope: 'auto',
+        expectedScopeToken: archPreview.scopeToken
+      })
+      assert.notEqual(archSeparate.runId, codeLaunch.runId, 'Active Code run must NEVER be cross-reused by Architecture mode')
+      assert.equal(archSeparate.reviewMode, 'architecture')
+      assert.equal(archSeparate.maxRounds, 1)
+    } finally {
+      if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+      else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
+    }
+
+    // 7. L-02 + I3: writeConfig rejects non-string reviewMode cleanly (matching readConfigFile), and status bar tooltip shows read-only 1-round in Architecture mode
     const disk = readConfigFile(cfgPath)
+    assert.throws(
+      () => writeConfig({ ...disk.config, reviewMode: 123 as unknown as 'code' }, disk.etag, cfgPath),
+      /Invalid reviewMode value/i
+    )
     const written = writeConfig({ ...disk.config, reviewMode: 'architecture' }, disk.etag, cfgPath)
     assert.equal(written.config.reviewMode, 'architecture')
     assert.equal(readConfigFile(cfgPath).config.reviewMode, 'architecture')
+    const archTipEn = formatStatusSummary(written.config, 'en').tooltip
+    const archTipZh = formatStatusSummary(written.config, 'zh').tooltip
+    assert.ok(/Architecture.*read-only.*1 round/i.test(archTipEn), 'I3: EN status bar tooltip shows Architecture read-only 1 round: ' + archTipEn)
+    assert.ok(archTipZh.includes('架构方案') && archTipZh.includes('1 轮'), 'I3: ZH status bar tooltip shows Architecture read-only 1 round: ' + archTipZh)
   } finally {
     main.deactivate()
     if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH

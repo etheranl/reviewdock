@@ -202,6 +202,7 @@ export type CrStructuredFinding = {
   severity: FindingSeverity
   file?: string
   line?: number
+  isDirectory?: boolean
   title: string
   detail?: string
   sources: ReviewerSlotId[]
@@ -576,7 +577,7 @@ export type CrCatalog = {
   updatedAt: number
 }
 
-export type CrReportDocKind = 'summary' | 'agent' | 'fix' | 'history'
+export type CrReportDocKind = 'summary' | 'brief' | 'proposal' | 'agent' | 'fix' | 'history'
 export type CrReportDocEntry = {
   id: string
   kind: CrReportDocKind
@@ -740,7 +741,7 @@ declare module 'orca' {
       output: { opened: boolean; path?: string; error?: string }
     }
     'cr.readReport': {
-      input: { kind: 'summary' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+      input: { kind: 'summary' | 'brief' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
       output: CrReadReportResult
     }
     'cr.revertFixPatch': {
