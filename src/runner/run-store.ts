@@ -382,6 +382,7 @@ export function collectCycleFixHistory(run: Run, extraAncestors: Array<Run | nul
 
 export function collectCycleRunIds(run: Run): Set<string> {
   const ids = new Set<string>([run.runId])
+  if (run.retryOfRunId) ids.add(run.retryOfRunId)
   let bucketDir = ''
   try {
     bucketDir = path.dirname(assertReportDirInsideRoot(run.reportDir))
@@ -1228,6 +1229,14 @@ export function pruneOldRunsInBucket(
       const meta = readJson(entry.metaPath) as Partial<CrReviewLaunchResult>
       if (typeof meta.previousRunId === 'string' && meta.previousRunId) {
         protectedIds.add(meta.previousRunId)
+      }
+      if (typeof meta.retryOfRunId === 'string' && meta.retryOfRunId) {
+        protectedIds.add(meta.retryOfRunId)
+      }
+      if (Array.isArray(meta.carriedForwardSlots)) {
+        for (const cf of meta.carriedForwardSlots) {
+          if (typeof cf?.sourceRunId === 'string' && cf.sourceRunId) protectedIds.add(cf.sourceRunId)
+        }
       }
       if (Array.isArray(meta.fixHistory)) {
         for (const h of meta.fixHistory) {

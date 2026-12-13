@@ -60,6 +60,7 @@ import {
   resolveManagedRunMaxAgeMs,
   resolveMaxBucketScanDirs,
   resolveOrcaCliBin,
+  resolveRegularFileInsideDir,
   rootDir,
   safeDir,
   sameFile,
@@ -89,7 +90,9 @@ import {
   launchCapabilities,
   launchSettings
 } from './spec'
-import { readFindingsLedger } from './ledger'
+import { buildSeededLedgerForRetry, readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger } from './ledger'
+import { planRetryCarryForward } from './retry-plan'
+import { writeRunSummaryArtifacts } from './summary'
 import { writePrepareTriageScript } from './triage-script'
 import type {
   AgentResult,
@@ -758,11 +761,12 @@ async function dispatchOrchestratedRun(
   platform: NodeJS.Platform = process.platform
 ): Promise<{ handled: boolean }> {
   const bin = resolveOrcaCliBin()
+  const rerunItems = run.launched.filter(x => x.carriedForward !== true)
   const focused = await detectFocusedConversation(run, invoke, signal, {
     allowHostProfileLookup: invoke === execute
   })
   if (signal?.aborted || readStopRequested(run.reportDir)) {
-    for (const item of run.launched) item.status = 'cancelled'
+    for (const item of rerunItems) item.status = 'cancelled'
     return { handled: true }
   }
   const shouldOrchestrate =
@@ -779,6 +783,8 @@ async function dispatchOrchestratedRun(
     reusedExisting: boolean,
     coordAgent?: AgentId
   ): CrFixPlan => {
+    // Always compute fixPlan over the FULL selected lineup (carried-forward + rerun),
+    // never just the rerun subset, so multi-reviewer fix legality is preserved accurately.
     const frozenPlan = resolveFixPlan({
       policy: config.reviewPolicy,
       isGitWorkspace,
@@ -801,7 +807,7 @@ async function dispatchOrchestratedRun(
       })
     )
     if (scope) {
-      for (const item of run.launched) {
+      for (const item of rerunItems) {
         const sKey = slotKeyOf(item)
         atomicWriteFile(
           path.join(run.reportDir, 'spec-' + sKey + '.md'),
@@ -855,7 +861,7 @@ async function dispatchOrchestratedRun(
         sendDelivery: result.delivery,
         ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
       }
-      for (const item of run.launched) {
+      for (const item of rerunItems) {
         item.effective = launchSettings(slotKeyOf(item), config, catalog)
         item.effectiveVerified = false
         item.status = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
@@ -874,7 +880,7 @@ async function dispatchOrchestratedRun(
   // Strategy 1b: Reuse the user's currently focused running agent terminal (zero extra tabs!).
   if (focused.found && focused.surface === 'terminal' && focused.handle) {
     if (signal?.aborted || readStopRequested(run.reportDir)) {
-      for (const item of run.launched) item.status = 'cancelled'
+      for (const item of rerunItems) item.status = 'cancelled'
       return { handled: true }
     }
     writeSpecsForStrategy('focused-terminal', true, focused.agent)
@@ -908,7 +914,7 @@ async function dispatchOrchestratedRun(
         ...(result.delivery ? { sendDelivery: result.delivery } : {}),
         ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
       }
-      for (const item of run.launched) {
+      for (const item of rerunItems) {
         item.effective = launchSettings(slotKeyOf(item), config, catalog)
         item.effectiveVerified = false
         item.status = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
@@ -925,16 +931,19 @@ async function dispatchOrchestratedRun(
   }
 
   if (signal?.aborted || readStopRequested(run.reportDir)) {
-    for (const item of run.launched) item.status = 'cancelled'
+    for (const item of rerunItems) item.status = 'cancelled'
     return { handled: true }
   }
   // Strategy 2: Fallback to launching ONE Orca coordinator session (honoring user's Chat/CLI setting) that fans out all reviewers via Orca Orchestration.
-  // When multiple reviewers are selected and the first slot's local CLI binary is not found, prefer a reviewer
-  // whose local CLI is available as coordinator without mutating the user's frozen reviewer lineup.
-  let coordinatorItem = run.launched[0]
+  // For partial retries, prefer picking the fallback coordinator from rerunItems so carried-forward slots
+  // (e.g. a carried-forward Devin slot) do not trigger unnecessary launches or hook bindings.
+  const coordCandidatePool = rerunItems.length > 0 ? rerunItems : run.launched
+  let coordinatorItem = coordCandidatePool[0]
   let cliFallbackFromSlot: ReviewerSlotId | undefined
   if (cliProbe && run.launched.length >= 2 && !cliProbe(coordinatorItem.agent)) {
-    const availableCandidate = run.launched.slice(1).find(item => Boolean(cliProbe(item.agent)))
+    const availableCandidate =
+      coordCandidatePool.slice(1).find(item => Boolean(cliProbe(item.agent))) ??
+      run.launched.find(item => item !== coordinatorItem && Boolean(cliProbe(item.agent)))
     if (availableCandidate) {
       cliFallbackFromSlot = slotKeyOf(coordinatorItem)
       coordinatorItem = availableCandidate
@@ -1005,7 +1014,7 @@ async function dispatchOrchestratedRun(
 
   if (missingTerminalCli) {
     const missingErr = reviewDocStrings(uiLocale).missingTerminalCliError(coordinatorAgent)
-    for (const item of run.launched) {
+    for (const item of rerunItems) {
       item.effective = launchSettings(slotKeyOf(item), config, catalog)
       item.effectiveVerified = false
       item.status = 'failed'
@@ -1022,7 +1031,7 @@ async function dispatchOrchestratedRun(
     const knownFailure = failure.code === 'ENOENT' ||
       (!timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef)
     const errText = (stderr || failure.message).slice(0, 1000)
-    for (const item of run.launched) {
+    for (const item of rerunItems) {
       item.effective = launchSettings(slotKeyOf(item), config, catalog)
       item.effectiveVerified = false
       item.status = knownFailure ? 'failed' : 'unknown'
@@ -1034,7 +1043,7 @@ async function dispatchOrchestratedRun(
     return { handled: true }
   }
 
-  for (const item of run.launched) {
+  for (const item of rerunItems) {
     item.effective = launchSettings(slotKeyOf(item), config, catalog)
     item.effectiveVerified = false
     item.status = receipt.status ?? 'unknown'
@@ -1417,9 +1426,9 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           ownerDead = !alive || dispatchExpired
         }
 
-        const firstItem = run.launched[0]
-        const coordSlotId = firstItem?.agent === 'devin' ? slotKeyOf(firstItem) : undefined
-        const coordRawModel = firstItem?.agent === 'devin'
+        const firstItem = run.launched.find(x => x.carriedForward !== true) ?? run.launched[0]
+        const coordSlotId = firstItem?.agent === 'devin' && firstItem.carriedForward !== true ? slotKeyOf(firstItem) : undefined
+        const coordRawModel = coordSlotId && firstItem
           ? (firstItem.effective?.model || firstItem.requested?.model || '').trim()
           : ''
         const coordinatorUseClientDefault = Boolean(coordSlotId && (!coordRawModel || coordRawModel === 'default'))
@@ -1427,15 +1436,16 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
         const coordinatorStarting = Boolean(
           !ownerDead &&
           !run.dispatchSettled &&
-          firstItem?.agent === 'devin' &&
+          coordSlotId &&
           (run.launched.length >= 2 || fileReady(path.join(run.reportDir, 'coordinator-spec.md'))) &&
           (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'devin' && !run.coordinator.deliveredAt))
         )
 
-        // 1. Active review slots in the primary round (preserving default-model slots in order).
+        // 1. Active review slots in the primary round (excluding carried-forward slots; preserving default-model slots in order).
         const reviewSlots: ActiveDevinSlotEntry[] = []
         for (const item of run.launched) {
           if (item.agent !== 'devin') continue
+          if (item.carriedForward === true) continue
           if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
           if (ownerDead && (item.status === 'pending' || item.status === 'unknown')) continue
           if (fileReady(item.reportPath)) continue
@@ -1620,6 +1630,7 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
         const itemActive = run.launched.some(
           item =>
             item.agent === agent &&
+            item.carriedForward !== true &&
             item.stage !== 'reportReady' &&
             item.status !== 'failed' &&
             item.status !== 'cancelled' &&
@@ -1732,20 +1743,121 @@ export function runMultiAgentReview(options: StartOptions): Run {
     previousRun = reconcileRunStatus(previousRun.clientRequestId) ?? previousRun
   }
   const maxRounds = isReadOnlyLocked ? 1 : Math.max(1, config.reviewPolicy.maxRounds)
+  const sourceRun = options.sourceRun !== undefined ? options.sourceRun : previousRun
   const round = isReadOnlyLocked
     ? 1
     : handoffContext?.nextRound !== undefined
       ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
-      : resolveNextRound(previousRun, w, nowMs, options.resetRound, {
+      : resolveNextRound(sourceRun, w, nowMs, options.resetRound, {
           scopeToken: resolvedScope.preview.scopeToken,
           reviewScope: scopeMode,
           reviewMode,
           isBotHomeOnly,
           maxRounds
         })
+  const retryPlan = !handoffContext && authorizedSubstitutes.length === 0
+    ? planRetryCarryForward({
+        sourceRun,
+        selectedSlots: selected,
+        config,
+        catalog: options.catalog,
+        workspace: {
+          workspaceId: w.workspaceId,
+          path: valid.resolved,
+          branch: w.branch,
+          isBotHomeOnly,
+          ...(w.coordinatorWorkspaceId ? { coordinatorWorkspaceId: w.coordinatorWorkspaceId } : {})
+        },
+        reviewMode,
+        reviewScope: scopeMode,
+        targetRound: round,
+        scopeToken: resolvedScope.preview.scopeToken,
+        headSha: resolvedScope.headSha,
+        baselineDigest: resolvedScope.baselineDigest,
+        retryScope: options.retryScope,
+        resetRound: options.resetRound,
+        nowMs
+      })
+    : null
+  const isRetryOfPrevious = Boolean(
+    sourceRun &&
+    retryPlan &&
+    (retryPlan.eligible ||
+      retryPlan.fallbackReason === 'forced-all' ||
+      retryPlan.fallbackReason === 'baseline-changed' ||
+      retryPlan.fallbackReason === 'no-eligible-reports')
+  )
+  const root = rootDir(true)
+  const index = safeDir(root, '.requests', true)
+  const pointers = safeDir(root, '.workspaces', true)
+  const bucket = safeDir(root, projectKey, true)
+
+  // Reconstruct R2+ convergence context when retrying a convergence-locked round so rerun reviewers
+  // receive the exact same prior-round reports, fix summaries, tracked issueIds, and O12 disputes.
+  let effectiveHandoffContext: CrossReviewHandoffContext | undefined = handoffContext
+  const inheritedPrevRunId = !isReadOnlyLocked && retryPlan?.inheritConvergenceContext
+    ? retryPlan.inheritedPreviousRunId
+    : undefined
+  let inheritedPrevReports: string[] = []
+  if (
+    !effectiveHandoffContext &&
+    !isReadOnlyLocked &&
+    inheritedPrevRunId &&
+    path.basename(inheritedPrevRunId) === inheritedPrevRunId
+  ) {
+    const prevDir = path.join(bucket, inheritedPrevRunId)
+    try {
+      const names = fs.readdirSync(prevDir).sort()
+      const prevBySlot: Partial<Record<ReviewerSlotId, string>> = {}
+      const fixBySlot: Partial<Record<ReviewerSlotId, string>> = {}
+      for (const fname of names) {
+        const rm = fname.match(/^([a-z0-9_-]+)-review\.md$/i)
+        if (rm && isValidReviewerSlotId(rm[1])) {
+          const full = path.join(prevDir, fname)
+          if (fs.lstatSync(full, { throwIfNoEntry: false })?.isFile()) {
+            inheritedPrevReports.push(full)
+            prevBySlot[rm[1]] = full
+          }
+          continue
+        }
+        const fm = fname.match(/^fix-summary-([a-z0-9_-]+)\.md$/i)
+        if (fm && isValidReviewerSlotId(fm[1])) {
+          const full = path.join(prevDir, fname)
+          if (fs.lstatSync(full, { throwIfNoEntry: false })?.isFile()) {
+            fixBySlot[fm[1]] = full
+          }
+        }
+      }
+      if (retryPlan?.inheritedFixedBy) {
+        const primaryFixPath =
+          fixBySlot[retryPlan.inheritedFixedBy] ??
+          Object.values(fixBySlot)[0] ??
+          path.join(prevDir, `fix-summary-${retryPlan.inheritedFixedBy}.md`)
+        if (fs.lstatSync(primaryFixPath, { throwIfNoEntry: false })?.isFile()) {
+          effectiveHandoffContext = {
+            fixedBy: retryPlan.inheritedFixedBy,
+            ...(retryPlan.inheritedFixedByAgents ? { fixedByAgents: retryPlan.inheritedFixedByAgents } : {}),
+            previousRunId: inheritedPrevRunId,
+            previousReports: inheritedPrevReports,
+            ...(Object.keys(prevBySlot).length > 0 ? { previousReportsByAgent: prevBySlot } : {}),
+            fixReportPath: primaryFixPath,
+            ...(Object.keys(fixBySlot).length > 0 ? { fixReportsByAgent: fixBySlot } : {}),
+            originReviewers: retryPlan.inheritedOriginReviewers ?? [...selected],
+            nextRound: round,
+            ...(retryPlan.inheritedResolvedScopeSummary
+              ? { baselineScopeSummary: retryPlan.inheritedResolvedScopeSummary }
+              : {})
+          }
+        }
+      }
+    } catch {
+      // Fall back cleanly if ancestor directory is unreadable.
+    }
+  }
+
   const sameScopePrevReports =
     !isReadOnlyLocked &&
-    !handoffContext &&
+    !effectiveHandoffContext &&
     round >= 2 &&
     previousRun &&
     previousRun.reportsComplete &&
@@ -1756,17 +1868,20 @@ export function runMultiAgentReview(options: StartOptions): Run {
     (!previousRun.scopeToken || previousRun.scopeToken === resolvedScope.preview.scopeToken)
       ? previousRun.launched.filter(x => x.stage === 'reportReady').map(x => x.reportPath)
       : []
-  const prevSpecOpts = sameScopePrevReports.length > 0
-    ? {
-        sameScopeConfirmed: true,
-        previousReports: sameScopePrevReports,
-        previousRunId: previousRun!.runId
-      }
-    : undefined
-  const root = rootDir(true)
-  const index = safeDir(root, '.requests', true)
-  const pointers = safeDir(root, '.workspaces', true)
-  const bucket = safeDir(root, projectKey, true)
+  const prevSpecOpts =
+    sameScopePrevReports.length > 0
+      ? {
+          sameScopeConfirmed: true,
+          previousReports: sameScopePrevReports,
+          previousRunId: previousRun!.runId
+        }
+      : !effectiveHandoffContext && retryPlan?.inheritConvergenceContext && inheritedPrevRunId
+        ? {
+            sameScopeConfirmed: true,
+            previousReports: inheritedPrevReports,
+            previousRunId: inheritedPrevRunId
+          }
+        : undefined
   const stamp = nowDate.toISOString().replace(/[-:.]/g, '')
   let runId: string, dir: string
   for (;;) {
@@ -1776,6 +1891,23 @@ export function runMultiAgentReview(options: StartOptions): Run {
     catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   }
   safeDir(bucket, runId, false)
+
+  // Copy proposal-brief.md from sourceRun when carrying forward (e.g. architecture or bot-chat mode)
+  // so rerun reviewers audit the exact same distilled proposal brief without mutating sourceRun.
+  if (retryPlan?.eligible && sourceRun?.reportDir) {
+    try {
+      const srcBrief = resolveRegularFileInsideDir(
+        sourceRun.reportDir,
+        path.join(sourceRun.reportDir, 'proposal-brief.md')
+      )
+      if (srcBrief && srcBrief.size > 0) {
+        fs.copyFileSync(srcBrief.path, path.join(dir, 'proposal-brief.md'))
+      }
+    } catch {
+      // Non-fatal if proposal-brief.md is absent or unreadable.
+    }
+  }
+
   const multiSlotLabelInputs: Array<{
     slotId: ReviewerSlotId
     baseLabel: string
@@ -1797,11 +1929,49 @@ export function runMultiAgentReview(options: StartOptions): Run {
   }
   const disambiguatedLabels = disambiguateSlotDisplayLabels(multiSlotLabelInputs, options.catalog)
 
+  const carriedMetaBySlot = new Map(
+    (retryPlan?.eligible ? retryPlan.carriedForwardMeta : []).map(m => [m.slotId, m] as const)
+  )
+  const sourceItemBySlot = new Map(
+    (sourceRun?.launched ?? []).map(item => [slotKeyOf(item), item] as const)
+  )
+
   const launched: AgentResult[] = selected.map(slotId => {
     const baseAgent = baseAgentOf(slotId)
     const choice = getSlotChoice(config, slotId) ?? config.agents[baseAgent]
     const sameBaseCount = selected.filter(s => baseAgentOf(s) === baseAgent).length
     const displayLabel = sameBaseCount > 1 ? disambiguatedLabels.get(slotId) : undefined
+    const destReportPath = path.join(dir, slotId + '-review.md')
+    const carriedMeta = carriedMetaBySlot.get(slotId)
+    const srcItem = carriedMeta ? sourceItemBySlot.get(slotId) : undefined
+
+    if (carriedMeta && srcItem && sourceRun) {
+      const srcReportPath = carriedMeta.sourceReportPath || srcItem.reportPath || path.join(sourceRun.reportDir, `${slotId}-review.md`)
+      fs.copyFileSync(srcReportPath, destReportPath)
+      const destStat = fs.lstatSync(destReportPath)
+      return {
+        agent: baseAgent,
+        ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
+        ...(displayLabel ? { displayLabel } : {}),
+        requested: { ...choice },
+        effective: srcItem.effective ? structuredClone(srcItem.effective) : {},
+        ...(srcItem.effectiveVerified !== undefined ? { effectiveVerified: srcItem.effectiveVerified } : {}),
+        stage: 'reportReady',
+        status: 'accepted',
+        startedAt: carriedMeta.startedAt ?? srcItem.startedAt ?? sourceRun.startedAt ?? nowMs,
+        completedAt: carriedMeta.completedAt ?? srcItem.completedAt ?? srcItem.reportMtimeMs ?? nowMs,
+        ...(carriedMeta.elapsedMs !== undefined ? { carriedForwardElapsedMs: carriedMeta.elapsedMs } : {}),
+        carriedForward: true,
+        carriedForwardFromRunId: carriedMeta.sourceRunId,
+        reportPath: destReportPath,
+        reportMtimeMs: Math.floor(destStat.mtimeMs),
+        reportSize: destStat.size,
+        ...(srcItem.findings ? { findings: structuredClone(srcItem.findings) } : {}),
+        ...(srcItem.coverage ? { coverage: structuredClone(srcItem.coverage) } : {}),
+        ...(srcItem.verification ? { verification: structuredClone(srcItem.verification) } : {})
+      }
+    }
+
     return {
       agent: baseAgent,
       ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
@@ -1811,15 +1981,21 @@ export function runMultiAgentReview(options: StartOptions): Run {
       stage: 'queued',
       status: 'pending',
       startedAt: nowMs,
-      reportPath: path.join(dir, slotId + '-review.md')
+      reportPath: destReportPath
     }
   })
-  const originReviewers = handoffContext?.originReviewers ? [...handoffContext.originReviewers] : [...selected]
-  const resolvedScopeSummary = handoffContext
-    ? (handoffContext.baselineScopeSummary
-        ? `${handoffContext.baselineScopeSummary} → Peer fixes in the working tree`
+  const rerunItems = launched.filter(x => x.carriedForward !== true)
+  const isZeroRerunSettle = Boolean(retryPlan?.eligible && retryPlan.mode === 'zero-rerun' && rerunItems.length === 0)
+  const originReviewers = effectiveHandoffContext?.originReviewers
+    ? [...effectiveHandoffContext.originReviewers]
+    : [...selected]
+  const resolvedScopeSummary = effectiveHandoffContext
+    ? (effectiveHandoffContext.baselineScopeSummary
+        ? `${effectiveHandoffContext.baselineScopeSummary} → Peer fixes in the working tree`
         : 'Peer fixes in the working tree')
-    : resolvedScope.preview.summary
+    : (retryPlan?.inheritConvergenceContext && retryPlan.inheritedResolvedScopeSummary
+        ? retryPlan.inheritedResolvedScopeSummary
+        : resolvedScope.preview.summary)
   const modeOption = options.dispatchMode ?? 'auto'
   const isGitWorkspace = isBotHomeOnly ? false : Boolean(resolvedScope.preview.isGit)
   const storedAutoFix =
@@ -1833,11 +2009,13 @@ export function runMultiAgentReview(options: StartOptions): Run {
     fixWithReviewer: storedFixWithReviewer,
     allowDirectFixAndReReview: storedAutoFix
   }
+  // Always evaluate resolveFixPlan against the FULL selected lineup (`selected = carriedForward + rerun`),
+  // never just `rerunSlots`, and strictly enforce `reviewer-fix-needs-peer` when zero-rerun shrinks to 1 slot.
   const initialFixPlan = resolveFixPlan({
     policy: config.reviewPolicy,
     isGitWorkspace,
-    dispatchMode: modeOption === 'direct' ? 'direct' : 'orchestrated',
-    coordinatorStrategy: modeOption === 'direct' ? undefined : 'launched-session',
+    dispatchMode: modeOption === 'direct' || isZeroRerunSettle ? 'direct' : 'orchestrated',
+    coordinatorStrategy: modeOption === 'direct' || isZeroRerunSettle ? undefined : 'launched-session',
     coordinatorAgent: baseAgentOf(selected[0]),
     reviewers: selected,
     reviewMode,
@@ -1846,10 +2024,11 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const runAutoFix = isReadOnlyLocked ? false : storedAutoFix
   const runFixWithReviewer = isReadOnlyLocked ? false : storedFixWithReviewer
   const convergenceLocked = Boolean(
-    !isReadOnlyLocked && (handoffContext || (round >= 2 && prevSpecOpts?.sameScopeConfirmed))
+    !isReadOnlyLocked &&
+    (effectiveHandoffContext || retryPlan?.inheritConvergenceContext || (round >= 2 && prevSpecOpts?.sameScopeConfirmed))
   )
   const resolvedPreviousRunId = !isReadOnlyLocked
-    ? (handoffContext?.previousRunId ?? prevSpecOpts?.previousRunId)
+    ? (effectiveHandoffContext?.previousRunId ?? prevSpecOpts?.previousRunId ?? inheritedPrevRunId)
     : undefined
   const previousLedger =
     !isReadOnlyLocked && resolvedPreviousRunId && path.basename(resolvedPreviousRunId) === resolvedPreviousRunId
@@ -1864,7 +2043,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
       : undefined
   let previousBlockingCount: number | undefined
   if (convergenceLocked) {
-    if (previousRun && (!resolvedPreviousRunId || previousRun.runId === resolvedPreviousRunId)) {
+    if (retryPlan?.inheritConvergenceContext && typeof retryPlan.inheritedPreviousBlockingCount === 'number') {
+      previousBlockingCount = retryPlan.inheritedPreviousBlockingCount
+    }
+    if (previousBlockingCount === undefined && previousRun && (!resolvedPreviousRunId || previousRun.runId === resolvedPreviousRunId)) {
       previousBlockingCount = countRunBlockingFindings(previousRun)
     }
     if (
@@ -1882,6 +2064,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     clientRequestId,
     round,
     startedAt: nowMs,
+    ...(isZeroRerunSettle ? { completedAt: nowMs } : {}),
     reportDir: dir,
     project: name,
     workspaceId: w.workspaceId,
@@ -1889,7 +2072,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
     ...(w.coordinatorWorkspacePath ? { coordinatorWorkspacePath: w.coordinatorWorkspacePath } : {}),
     ...(isBotHomeOnly ? { isBotHomeOnly: true } : {}),
     workspacePath: valid.resolved,
-    dispatchSettled: false,
+    dispatchSettled: isZeroRerunSettle,
+    ...(isZeroRerunSettle ? { dispatchMode: 'direct' as const } : {}),
     ownerPid: process.pid,
     ownerInstanceId: PROCESS_INSTANCE_ID,
     ownerStartedAt: PROCESS_STARTED_AT,
@@ -1907,16 +2091,27 @@ export function runMultiAgentReview(options: StartOptions): Run {
     autoCloseCompletedSessions: config.reviewPolicy.autoCloseCompletedSessions,
     reviewScope: scopeMode,
     scopeToken: resolvedScope.preview.scopeToken,
+    ...(resolvedScope.headSha ? { headSha: resolvedScope.headSha } : {}),
+    ...(resolvedScope.baselineDigest ? { baselineDigest: resolvedScope.baselineDigest } : {}),
+    ...(isRetryOfPrevious && sourceRun ? { retryOfRunId: sourceRun.runId } : {}),
+    ...(retryPlan && (retryPlan.eligible || isRetryOfPrevious) ? { retryScope: retryPlan.effectiveRetryScope } : {}),
+    ...(retryPlan?.eligible && retryPlan.carriedForwardMeta.length > 0
+      ? { carriedForwardSlots: structuredClone(retryPlan.carriedForwardMeta) }
+      : {}),
+    ...(retryPlan && (retryPlan.eligible || isRetryOfPrevious) ? { rerunSlots: [...retryPlan.rerunSlots] } : {}),
+    ...(retryPlan?.fallbackReason && isRetryOfPrevious ? { retryFallbackReason: retryPlan.fallbackReason } : {}),
     resolvedScopeSummary,
     ...(convergenceLocked ? { convergenceLocked: true } : {}),
     ...(previousBlockingCount !== undefined ? { previousBlockingCount } : {}),
     originReviewers,
-    ...(!isReadOnlyLocked && handoffContext ? {
-      fixedBy: handoffContext.fixedBy,
-      fixedByAgents: handoffContext.fixedByAgents ?? [handoffContext.fixedBy],
-      previousRunId: handoffContext.previousRunId
-    } : !isReadOnlyLocked && prevSpecOpts?.previousRunId ? {
-      previousRunId: prevSpecOpts.previousRunId
+    ...(!isReadOnlyLocked && effectiveHandoffContext ? {
+      fixedBy: effectiveHandoffContext.fixedBy,
+      fixedByAgents: effectiveHandoffContext.fixedByAgents ?? [effectiveHandoffContext.fixedBy],
+      previousRunId: effectiveHandoffContext.previousRunId
+    } : !isReadOnlyLocked && (prevSpecOpts?.previousRunId || inheritedPrevRunId) ? {
+      ...(retryPlan?.inheritedFixedBy ? { fixedBy: retryPlan.inheritedFixedBy } : {}),
+      ...(retryPlan?.inheritedFixedByAgents ? { fixedByAgents: retryPlan.inheritedFixedByAgents } : {}),
+      previousRunId: prevSpecOpts?.previousRunId ?? inheritedPrevRunId
     } : {}),
     selectionSource: replacements.size ? 'authorizedSubstitute' : options.selection?.reviewers ? 'explicit' : 'configured',
     authorizedSubstitutes,
@@ -1926,9 +2121,35 @@ export function runMultiAgentReview(options: StartOptions): Run {
     reportsComplete: false,
     launched
   }
-  if (!isReadOnlyLocked && (handoffContext || prevSpecOpts?.previousRunId)) {
-    const inheritedHistory = collectCycleFixHistory(run, previousRun ? [previousRun] : [])
+  if (!isReadOnlyLocked && (effectiveHandoffContext || prevSpecOpts?.previousRunId || inheritedPrevRunId)) {
+    const inheritedHistory = collectCycleFixHistory(run, sourceRun ? [sourceRun] : previousRun ? [previousRun] : [])
     if (inheritedHistory.length > 0) run.fixHistory = inheritedHistory
+  }
+
+  // Seed findings-ledger.json from sourceRun when carrying forward so persisted user triage decisions
+  // (`actor === 'user'`) survive partial retry and zero-rerun settlement cleanly.
+  if (retryPlan?.eligible && sourceRun?.reportDir) {
+    const srcLedger = readFindingsLedger(sourceRun.reportDir)
+    if (srcLedger) {
+      const seeded = buildSeededLedgerForRetry({
+        sourceLedger: srcLedger,
+        newRunId: runId,
+        round,
+        previousRunId: resolvedPreviousRunId,
+        carriedForwardSlots: retryPlan.carriedForwardSlots,
+        nowIso: nowDate.toISOString()
+      })
+      if (seeded) {
+        writeFindingsLedger(dir, seeded)
+        run.findingsLedger = seeded
+      }
+    }
+  }
+  if (retryPlan?.eligible) {
+    recomputeRunDedupedFindings(run)
+  }
+  if (isZeroRerunSettle) {
+    syncRunFindingsLedger(run, dir, { force: false, nowIso: nowDate.toISOString() })
   }
   summarize(run)
   const meta = path.join(dir, 'run-meta.json')
@@ -1939,11 +2160,11 @@ export function runMultiAgentReview(options: StartOptions): Run {
     (effectiveInvoke === execute ? (agent: AgentId) => resolveAgentCliBin(agent, { platform: effectivePlatform }) : undefined)
 
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
-  for (const item of launched) {
+  for (const item of rerunItems) {
     const sKey = slotKeyOf(item)
     writeNew(
       path.join(dir, 'spec-' + sKey + '.md'),
-      buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
+      buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, effectiveHandoffContext, {
         ...effectivePrevSpecOpts,
         fixPlanOverride: initialFixPlan,
         platform: effectivePlatform
@@ -1952,7 +2173,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
   }
   writePrepareTriageScript(dir)
   // M7 + M8: Capture start baseline tree whenever auto-fix is requested on a Git workspace.
-  if (runAutoFix && isGitWorkspace) {
+  if (runAutoFix && isGitWorkspace && !isZeroRerunSettle) {
     try {
       const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
       const baseTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
@@ -1993,7 +2214,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     renameSyncWithRetry(pointerTemp, pointer)
   } catch (err) {
     fs.rmSync(pointerTemp, { force: true })
-    for (const item of launched) {
+    for (const item of rerunItems) {
       item.status = 'cancelled'
       item.error = 'Failed to update workspace run pointer; dispatch aborted. ' + String(err)
     }
@@ -2005,6 +2226,24 @@ export function runMultiAgentReview(options: StartOptions): Run {
   try {
     pruneOldRunsInBucket(bucket, { protectedRunIds: collectCycleRunIds(run) })
   } catch { /* non-fatal retention cleanup */ }
+
+  // Zero-rerun immediate settlement: all selected slots were carried forward cleanly (e.g. user unchecked
+  // the failed reviewer and retried). Generate summary/HISTORY immediately with zero agent sessions launched.
+  if (isZeroRerunSettle) {
+    const docs = writeRunSummaryArtifacts(run, uiLocale)
+    run.summaryDocPath = docs.summaryDocPath
+    run.historyDocPath = docs.historyDocPath
+    run.summaryUpdatedAt = docs.updatedAt
+    run.summaryFingerprint = docs.summaryFingerprint
+    saveRun(run)
+    const settledSnapshot = structuredClone(run)
+    setImmediate(() => {
+      try { options.notify?.(structuredClone(settledSnapshot)) } catch { /* ignore */ }
+      try { options.onSettled?.(structuredClone(settledSnapshot)) } catch { /* ignore */ }
+    })
+    return settledSnapshot
+  }
+
   const persistSnapshot = (apply: (disk: Run) => void): Run => {
     const savedRun = mutateRunMeta(run.reportDir, (disk) => {
       apply(disk)
@@ -2027,11 +2266,11 @@ export function runMultiAgentReview(options: StartOptions): Run {
     })
     run.fixPlan = directPlan
     run.allowDirectFixAndReReview = directPlan.executor !== 'none'
-    for (const item of launched) {
+    for (const item of rerunItems) {
       const sKey = slotKeyOf(item)
       atomicWriteFile(
         path.join(dir, 'spec-' + sKey + '.md'),
-        buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
+        buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, effectiveHandoffContext, {
           ...effectivePrevSpecOpts,
           fixPlanOverride: directPlan,
           coordinatorReused: false,
@@ -2039,8 +2278,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
         })
       )
     }
-    let remaining = launched.length
-    for (const item of launched) {
+    let remaining = rerunItems.length
+    for (const item of rerunItems) {
       const sKey = slotKeyOf(item)
       setImmediate(async () => {
         try {
@@ -2058,7 +2297,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
                 disk.fixPlan = structuredClone(directPlan)
                 disk.allowDirectFixAndReReview = directPlan.executor !== 'none'
                 const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
-                if (dItem) Object.assign(dItem, item)
+                if (dItem && dItem.carriedForward !== true) Object.assign(dItem, item)
               })
             }
             const patch = await dispatch(item, run, expectedSettings, effectiveInvoke, uiLocale, effectiveCliProbe)
@@ -2082,7 +2321,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
                 disk.fixPlan = structuredClone(directPlan)
                 disk.allowDirectFixAndReReview = directPlan.executor !== 'none'
                 const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
-                if (dItem) Object.assign(dItem, item)
+                if (dItem && dItem.carriedForward !== true) Object.assign(dItem, item)
                 if (settledNow) disk.dispatchSettled = true
                 if (settledNow || item.stage === 'reportReady') recomputeRunDedupedFindings(disk)
               })
@@ -2103,13 +2342,15 @@ export function runMultiAgentReview(options: StartOptions): Run {
 
   setImmediate(async () => {
     if (signal?.aborted) {
-      for (const item of launched) item.status = 'cancelled'
+      for (const item of rerunItems) item.status = 'cancelled'
       run.dispatchSettled = true
       if (fs.existsSync(run.reportDir)) {
         let persisted: Run | undefined
         try {
           persisted = persistSnapshot((disk) => {
-            for (const dItem of disk.launched) dItem.status = 'cancelled'
+            for (const dItem of disk.launched) {
+              if (dItem.carriedForward !== true) dItem.status = 'cancelled'
+            }
             disk.dispatchSettled = true
           })
         } catch (saveError) { console.error('Failed to persist run state', run.runId, saveError) }
@@ -2129,7 +2370,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
         effectiveInvoke,
         isGitWorkspace,
         scope,
-        handoffContext,
+        effectiveHandoffContext,
         signal,
         effectivePrevSpecOpts,
         effectiveCliProbe,
@@ -2150,10 +2391,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
             disk.allowDirectFixAndReReview = run.allowDirectFixAndReReview
             disk.autoFixAndReReview = run.autoFixAndReReview
             disk.fixWithReviewer = run.fixWithReviewer
-            for (const item of launched) {
+            for (const item of rerunItems) {
               const sKey = slotKeyOf(item)
               const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
-              if (dItem) Object.assign(dItem, item)
+              if (dItem && dItem.carriedForward !== true) Object.assign(dItem, item)
             }
             disk.dispatchSettled = true
             recomputeRunDedupedFindings(disk)
@@ -2164,7 +2405,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
         }
       }
     } catch (err) {
-      for (const item of launched) {
+      for (const item of rerunItems) {
         item.error = String(err)
         item.status = 'unknown'
       }
@@ -2173,10 +2414,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
         let persisted: Run | undefined
         try {
           persisted = persistSnapshot((disk) => {
-            for (const item of launched) {
+            for (const item of rerunItems) {
               const sKey = slotKeyOf(item)
               const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
-              if (dItem) Object.assign(dItem, item)
+              if (dItem && dItem.carriedForward !== true) Object.assign(dItem, item)
             }
             disk.dispatchSettled = true
           })

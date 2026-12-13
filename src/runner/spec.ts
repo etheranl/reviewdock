@@ -163,7 +163,10 @@ export function buildReviewSpecMarkdown(
     ? specOptions!.previousReports.filter(p => typeof p === 'string' && p.trim().length > 0)
     : []
   const hasPreviousReportContext = Boolean(!isReadOnlyLocked && specOptions?.sameScopeConfirmed && previousReports.length > 0)
-  const shouldApplyConvergenceLock = !isReadOnlyLocked && (Boolean(handoffContext) || (round >= 2 && hasPreviousReportContext))
+  const shouldApplyConvergenceLock = !isReadOnlyLocked && (
+    Boolean(handoffContext) ||
+    (round >= 2 && (hasPreviousReportContext || Boolean(specOptions?.previousLedger)))
+  )
 
   const isFullRepo = run.reviewScope === 'full-repo'
   const baselineScopeText = handoffContext && !isArchitecture
@@ -484,13 +487,18 @@ export function buildCoordinatorSpecMarkdown(
     ['Review scope', run.resolvedScopeSummary]
   ])
 
+  const carriedItems = run.launched.filter(x => x.carriedForward === true)
+  const rerunItems = run.launched.filter(x => x.carriedForward !== true)
+  const hasCarriedForward = carriedItems.length > 0
+
+  const carriedReviewerRows: string[] = []
   const reviewerRows: string[] = []
   const parallelLaunchCmds: string[] = []
   const sequentialDevinLaunchCmds: string[] = []
   const winLaunchCmds: string[] = []
   const waitVars: string[] = []
 
-  const devinItems = run.launched.filter(x => x.agent === 'devin')
+  const devinItems = rerunItems.filter(x => x.agent === 'devin')
   const distinctDevinModels = new Set(
     devinItems.map(x => launchSettings(slotKeyOf(x), config, catalog).model || x.requested.model || 'default')
   )
@@ -499,7 +507,33 @@ export function buildCoordinatorSpecMarkdown(
     item => isExtraSlotId(slotKeyOf(item)) || run.launched.filter(x => x.agent === item.agent).length > 1
   )
 
-  run.launched.forEach((item, idx) => {
+  for (const item of carriedItems) {
+    const slotId = slotKeyOf(item)
+    const eff = item.effective?.model ? item.effective : launchSettings(slotId, config, catalog)
+    const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+    const sameBaseCount = run.launched.filter(x => x.agent === item.agent).length
+    const canSpecifyModel = launchCapabilities[item.agent].model
+    const labelChoice = canSpecifyModel || (item.effectiveVerified && item.effective?.model)
+      ? (item.effectiveVerified && item.effective?.model ? item.effective : item.requested)
+      : undefined
+    const displayLabel =
+      item.displayLabel ||
+      (sameBaseCount > 1
+        ? formatSlotDisplayLabel(slotId, labelChoice, catalog, run.expected, customLabel)
+        : slotId)
+    const modelNote = eff.model
+      ? `${eff.model}${eff.effort ? ' · ' + eff.effort : ''}`
+      : 'default'
+    const slotHeader = sameBaseCount > 1 || isExtraSlotId(slotId)
+      ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
+      : `\`${item.agent}\``
+    const fromRunNote = item.carriedForwardFromRunId || run.retryOfRunId
+    carriedReviewerRows.push(
+      `- ${slotHeader}: model=\`${modelNote}\`, status=\`carried-forward-ready\`${fromRunNote ? ` (from \`${fromRunNote}\`)` : ''}, report=\`${item.reportPath}\` (**DO NOT re-dispatch**)`
+    )
+  }
+
+  rerunItems.forEach((item, idx) => {
     const slotId = slotKeyOf(item)
     const eff = launchSettings(slotId, config, catalog)
     const specPath = path.join(run.reportDir, `spec-${slotId}.md`)
@@ -637,7 +671,7 @@ export function buildCoordinatorSpecMarkdown(
     phase: 'collecting',
     expectedReviewers: run.expected,
     ...(hasMultiSlotSameBase ? { expectedSlots: run.expected } : {}),
-    dispatches: run.launched.map(item => {
+    dispatches: rerunItems.map(item => {
       const slotId = slotKeyOf(item)
       return {
         agent: item.agent,
@@ -678,8 +712,18 @@ export function buildCoordinatorSpecMarkdown(
       ]
     : []
 
+  const proposalBriefAlreadyCarried = Boolean(
+    hasCarriedForward &&
+    fs.lstatSync(proposalBriefFile, { throwIfNoEntry: false })?.isFile() &&
+    (fs.lstatSync(proposalBriefFile, { throwIfNoEntry: false })?.size ?? 0) > 0
+  )
   const proposalDistillationSections: string[] = isReusedCoordinator && (isArchitecture || isBotHomeOnly)
-    ? isArchitecture
+    ? proposalBriefAlreadyCarried
+      ? [
+          '## Step 0 — Reuse Carried-Forward `proposal-brief.md`',
+          `- \`${proposalBriefFile}\` was already carried forward from the previous attempt in this round so rerun reviewer(s) audit the exact same distilled proposal brief. Keep it as-is without overwriting it.`
+        ]
+      : isArchitecture
       ? [
           '## Step 0 — Distill Conversation Proposal Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
           [
@@ -755,13 +799,27 @@ export function buildCoordinatorSpecMarkdown(
     ...readOnlyGuardSections,
     ...fullRepoCoordSections,
     '## Frozen Reviewer Lineup (Do NOT Substitute Silently)',
-    reviewerRows.join('\n'),
+    hasCarriedForward
+      ? [
+          `This is a **partial retry** of Round ${round}${run.retryOfRunId ? ` (retrying \`${run.retryOfRunId}\`)` : ''}. Valid reports from completed reviewer(s) have already been copied into \`${run.reportDir}\`.`,
+          '',
+          '### Carried-Forward Valid Reports (Already Ready On Disk — DO NOT Re-Dispatch)',
+          ...carriedReviewerRows,
+          '',
+          '### Missing / To-Rerun Reviewers (Dispatch & Wait ONLY For These)',
+          ...reviewerRows
+        ].join('\n')
+      : reviewerRows.join('\n'),
     '## Structured State Checkpoints (`coordinator-state.json`)',
     stateCheckpointBullets.join('\n'),
     ...proposalDistillationSections,
-    '## Step 1 — Dispatch All Reviewers In Parallel Via Orca Orchestration',
+    hasCarriedForward
+      ? '## Step 1 — Dispatch ONLY Missing / To-Rerun Reviewers Via Orca Orchestration'
+      : '## Step 1 — Dispatch All Reviewers In Parallel Via Orca Orchestration',
     [
-      'Run the single parallel command below to create an Orca Orchestration Run and dispatch every frozen reviewer natively through Orca:',
+      hasCarriedForward
+        ? 'Run the command below to create an Orca Orchestration Run and dispatch **ONLY the missing / to-rerun reviewer(s)** listed above. **NEVER re-dispatch carried-forward reviewer(s)** whose valid reports are already ready on disk:'
+        : 'Run the single parallel command below to create an Orca Orchestration Run and dispatch every frozen reviewer natively through Orca:',
       keepSubReviewersOpen
         ? '- Orca runs each reviewer using the user’s Orca Chat/CLI preference with `--keep-open` so finished sub-reviewer conversations remain open for inspection.'
         : '- Orca automatically runs each reviewer using the user’s Orca Chat/CLI preference (background structured chat or managed terminal) and automatically releases finished workers when done (zero leftover tabs).',
@@ -813,9 +871,13 @@ export function buildCoordinatorSpecMarkdown(
   sections.push(
     '## Step 2 — Collect All Reports, Generate Deterministic Ledger & Verify Completeness',
     [
-      '1. Wait until every reviewer has sent `worker_done` (or escalated) and verify that every expected `<agent>-review.md` report file exists and is non-empty.',
+      hasCarriedForward
+        ? `1. Wait until every dispatched rerun reviewer (${rerunItems.map(x => `\`${slotKeyOf(x)}\``).join(', ')}) has sent \`worker_done\` (or escalated) and verify that **ALL** expected \`<slotId>-review.md\` report files (both carried-forward and newly generated: ${run.expected.map(s => `\`${s}\``).join(', ')}) exist on disk and are non-empty.`
+        : '1. Wait until every reviewer has sent `worker_done` (or escalated) and verify that every expected `<agent>-review.md` report file exists and is non-empty.',
       '2. Never fabricate a missing report or silently replace an unavailable reviewer with another agent; if any reviewer fails, report its exact error and keep the run incomplete.',
-      `3. **Synchronous Pre-Triage Ledger (\`${FINDINGS_LEDGER_FILENAME}\`)**: Once all expected reports are on disk — BEFORE writing \`fix-summary\` or opening Round 2 — synchronously run \`${prepareTriageCmd}\`. This zero-dependency script deterministically writes \`${ledgerPath}\` and prints every stable \`issueId\` (\`RD-001\`, \`RD-002\`, …) to stdout immediately with zero polling wait, while preserving any user triage decisions (\`actor === "user"\`, e.g. \`to_fix\`, \`rejected\`, \`accepted_risk\`) already saved from the ReviewDock panel. Honor all persisted user decisions during triage and fixes.`,
+      hasCarriedForward
+        ? `3. **Synchronous Pre-Triage Ledger (\`${FINDINGS_LEDGER_FILENAME}\`)**: Once all expected reports (carried-forward + newly generated) are on disk — BEFORE writing \`fix-summary\` or opening Round 2 — synchronously run \`${prepareTriageCmd}\`. This zero-dependency script deterministically merges all carried-forward and newly generated reports into \`${ledgerPath}\` and prints every stable \`issueId\` (\`RD-001\`, \`RD-002\`, …) to stdout immediately with zero polling wait, while preserving any user triage decisions (\`actor === "user"\`, e.g. \`to_fix\`, \`rejected\`, \`accepted_risk\`) carried over or saved from the ReviewDock panel. Honor all persisted user decisions during triage and fixes.`
+        : `3. **Synchronous Pre-Triage Ledger (\`${FINDINGS_LEDGER_FILENAME}\`)**: Once all expected reports are on disk — BEFORE writing \`fix-summary\` or opening Round 2 — synchronously run \`${prepareTriageCmd}\`. This zero-dependency script deterministically writes \`${ledgerPath}\` and prints every stable \`issueId\` (\`RD-001\`, \`RD-002\`, …) to stdout immediately with zero polling wait, while preserving any user triage decisions (\`actor === "user"\`, e.g. \`to_fix\`, \`rejected\`, \`accepted_risk\`) already saved from the ReviewDock panel. Honor all persisted user decisions during triage and fixes.`,
       '4. Authoritative plugin gate: ReviewDock computes the canonical round gate verdict (unresolved High/Medium findings block every round; ' + (
         roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'
           ? 'when zero unresolved Medium/High findings remain, remaining Low/Info items pass without blocking on any round).'

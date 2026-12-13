@@ -1164,3 +1164,84 @@ export function syncRunFindingsLedger(
   run.findingsLedger = next
   return { ledger: next, changed: true }
 }
+
+/**
+ * Seed a retry run's `findings-ledger.json` from its source run's ledger so user triage
+ * decisions (`actor === 'user'`) on carried-forward or inherited prior-round entries are
+ * deterministically preserved, while observations and verification votes belonging to
+ * rerun or dropped slots are stripped.
+ */
+export function buildSeededLedgerForRetry(options: {
+  sourceLedger: CrFindingsLedger
+  newRunId: string
+  round: number
+  previousRunId?: string
+  carriedForwardSlots: readonly ReviewerSlotId[]
+  nowIso?: string
+}): CrFindingsLedger | null {
+  const { sourceLedger, newRunId, round, previousRunId } = options
+  if (!sourceLedger || !Array.isArray(sourceLedger.entries) || sourceLedger.entries.length === 0) {
+    return null
+  }
+  const carriedSet = new Set<ReviewerSlotId>(options.carriedForwardSlots)
+  const nowIso = options.nowIso ?? new Date().toISOString()
+  const seededEntries: LedgerFindingEntry[] = []
+
+  for (const rawEntry of sourceLedger.entries) {
+    const entry = structuredClone(rawEntry)
+    const isInheritedFromPriorRound = entry.firstSeenRound < round
+
+    if (isInheritedFromPriorRound) {
+      // Keep inherited prior-round entry (including user decisions), but drop any current-round
+      // observations or verification votes from slots that are being rerun or were unchecked.
+      entry.observations = entry.observations.filter(
+        o => o.round < round || carriedSet.has(o.slotId)
+      )
+      if (Array.isArray(entry.verifications)) {
+        entry.verifications = entry.verifications.filter(
+          v => v.round < round || carriedSet.has(v.slotId)
+        )
+        if (entry.verifications.length === 0) delete entry.verifications
+      }
+      if (entry.requiresVerification && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
+        // Re-evaluate verification once all retry reports are reconciled.
+        entry.verification = 'unverified'
+        delete entry.verificationActor
+        delete entry.verificationReason
+        delete entry.verificationUpdatedAt
+      }
+      seededEntries.push(entry)
+      continue
+    }
+
+    // Current-round entry: keep only if at least one carried-forward slot reported it.
+    const keptObs = entry.observations.filter(o => carriedSet.has(o.slotId))
+    const keptSources = entry.sources.filter(s => carriedSet.has(s))
+    if (keptObs.length === 0 && keptSources.length === 0) {
+      continue
+    }
+    entry.observations = keptObs
+    entry.sources = keptSources.length > 0
+      ? keptSources
+      : Array.from(new Set(keptObs.map(o => o.slotId)))
+    const bestEvidence = keptObs.find(o => Boolean(o.evidence))?.evidence ?? entry.evidence
+    if (bestEvidence) {
+      entry.evidence = bestEvidence
+      delete entry.missingEvidence
+    } else if (isBlockingSeverity(entry.severity)) {
+      entry.missingEvidence = true
+    }
+    seededEntries.push(entry)
+  }
+
+  if (seededEntries.length === 0) return null
+
+  return {
+    schemaVersion: 1,
+    runId: newRunId,
+    round,
+    ...(previousRunId ? { previousRunId } : {}),
+    updatedAt: nowIso,
+    entries: seededEntries
+  }
+}
