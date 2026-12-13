@@ -21,6 +21,11 @@ All notable changes to **ReviewDock** are documented in this file.
   - Convergence-locked Round 2+ passes persist and cache `previousBlockingCount` and explicitly state what was verified (e.g., *"Regression check passed: verified N blocking finding(s) from the previous round; full scope was not re-reviewed"*) in `review-summary.md`, `HISTORY.md`, and the sidebar panel.
   - Added explicit sibling-report isolation instructions in Code and Architecture reviewer specs forbidding reading current-round sibling `*-review.md` / `spec-*.md` files while preserving access to spec-referenced artifacts (`proposal-brief.md`, previous-round reports, fix summaries/patches).
   - Single-reviewer `reviewer-fix` runs with applied fixes (`hasIndependentReReview: false`) now display a localized *"Fix was not independently re-verified"* notice in `review-summary.md`, `HISTORY.md`, and the sidebar panel.
+- **Per-Agent Preset Apply Results & Local-Catalog Skip (`cr.applyPreset`)**:
+  - Applying a preset now returns a per-agent result (`changed` with from/to, `unchanged`, `skipped`) rendered in the panel preset bar as a compact localized summary (e.g., *"Applied Fast: 3 changed, 4 unchanged, 1 skipped"*) with an expandable per-agent breakdown across all 11 locales.
+  - When an agent's model catalog source is not `builtin` (e.g., live `orca-cache`) and the preset's model ID is absent from that local catalog, the agent is skipped and keeps its current selection instead of silently writing a stale preset model; special `default`/`auto` values and `builtin`-sourced agents always apply, and `extraSlots` remain untouched.
+- **Per-Reviewer Elapsed Time In Summary & HISTORY**:
+  - `review-summary.md` and `HISTORY.md` entries now include a per-reviewer elapsed line (e.g., `耗时：antigravity 26m · devin 40m`) across all 11 locales, computed only from fixed `startedAt`/`completedAt` timestamps in `run-meta.json`; reviewers missing either timestamp and external runs are omitted, and the line is skipped entirely when no timestamps exist so `summaryFingerprint` regeneration stays deterministic.
 
 ### Changed (Behavior Changes)
 - **Author/Fixer False-Positive Dismissal Now Settles At `NEEDS_SIGN_OFF` (`authorRejectedFindings`, O4)**:
@@ -29,6 +34,19 @@ All notable changes to **ReviewDock** are documented in this file.
   - The existing `reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh` toggle (default `true`, backward-compatible key) now applies consistently on **every round** rather than only when `round >= maxRounds`: when set to `false` and only `Low` findings remain (zero `Medium / High`), the gate returns `NEEDS_SIGN_OFF` (`manualSignOffRequired`) on Round 1 as well as later rounds (`Info`-only remains `PASS_WITH_NOTES`). Legacy external spec metadata remains backward-compatible.
 - **Simplified Orca Bot Workspace Review Target (`bot-home-readonly`)**:
   - Removed the Bot Target Bar (`cr.setBotTarget` / cross-workspace project picker) and hid the inapplicable Git repository scope selector (`.scope-seg`) inside Orca Bot workspaces (`~/.orca/bots/<bot>`). Reviews launched from a Bot workspace now always target the **current Bot conversation** in strictly read-only single-round mode (`bot-home-readonly`, distilling conversation context into `proposal-brief.md` while strictly protecting `SOUL.md`, `MEMORY.md`, `bot.json`, and all Bot Home files), ignoring any legacy `botTargets` entries at runtime while preserving full backward-compatible load/save of `~/.orca/cr-models.json`.
+- **Reviewer Fix Requires At Least 2 Reviewers (`reviewer-fix-needs-peer`)**:
+  - `resolveFixPlan` now resolves `executor: 'none'` with the new `reviewer-fix-needs-peer` reason when `autoFixAndReReview` + `fixWithReviewer` are enabled on a Git workspace with fewer than 2 selected reviewer slots (extra slots count) — the run stays strictly read-only instead of falling back to a single-reviewer self-checked direct fix, and the panel Fixer Preview shows a localized warning across all 11 locales.
+  - New runs no longer emit the *Direct Fix & Verification Mode (Single Reviewer)* spec section or `single-reviewer-direct` fix plans; the reason value is retained in `FixPlanReason` strictly for reading legacy `run-meta.json` so old runs still load, display the "not independently re-verified" notice, and support patch Undo/Reapply.
+- **Panel Max-Rounds Stepper Capped At 1–5**:
+  - The panel stepper now caps `maxRounds` at `5` (config validation still accepts up to `20`); saved values above 5 display unchanged and can be decreased but never increased, documented across all 11 localized READMEs.
+
+### Deprecated
+- **`devinLaunchHook` Global Terminal Switch (`cr.setDevinLaunchHook`)**:
+  - The **Apply to new terminals** Devin-card switch is deprecated and will be removed in a future version: the panel only renders it when `devinLaunchHook: true` is already configured (with a localized deprecation hint across all 11 locales), `cr.setDevinLaunchHook` now rejects `enabled: true` with a deprecation error while still accepting `enabled: false`, and existing enabled configurations keep working unchanged.
+
+### Removed
+- **`reviewdock.cyclePreset` Command**:
+  - Removed the `ReviewDock: Cycle Review Preset` command (manifest contribution, worker handler, and localized command strings across all 11 locales) which blindly rotated all 8 agent models at once with no diff preview; panel preset buttons (`cr.applyPreset`) are unchanged.
 
 ### Fixed & Aligned
 - **Skill, Docs & Chromium Parity (O9)**:
