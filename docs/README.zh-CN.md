@@ -50,11 +50,11 @@
 - **Orca Bots 区域原生支持**：支持直接在 Orca Bot 对话中打开 ReviewDock，无需额外选择目标项目，默认直接评审**当前 Bot 对话**（`bot-home-readonly`，严格单轮只读，自动将当前对话上下文提炼为 `proposal-brief.md`，全面保护 `SOUL.md`、`MEMORY.md`、`bot.json` 等 Bot Home 文件不被修改）。
 - **5 档审阅范围切换 + 实时范围与修复者预判**：在面板发起区提供 **自动**（默认）/ **未提交** / **相对主分支** / **最近提交** / **全仓**（`Full repo`）5 档切换与实时预览；智能「自动」档在特性分支审 `merge-base..HEAD`、主分支有改动审工作区、主分支干净时统一锁定 `HEAD~1..HEAD`；**全仓**（`Full repo`）同时支持 Git 与非 Git 目录，自动跳过 `.gitignore`、依赖、构建缓存与二进制文件。
 - **内置 Orca 风格 Markdown 报告阅读器**：点击 **纪要**、**报告**、报告路径或已完成代理行，直接在 ReviewDock 面板内切换标签阅读 `review-summary.md`、各代理详细报告、自修记录与 `HISTORY.md`，并支持点击 `file:line` 直跳 Orca 编辑器。
-- **跨代理结构化缺陷去重与点击直跳代码行**：自动解析 `reviewdock-findings` 结构化清单（并兼容 Markdown 回退），按文件、邻近行号与标题相似度跨代理去重并标注多代理共识（`2x`），侧边栏直接点击 `file:line` 标签即可跳转至 Orca 编辑器对应代码行。
+- **逐条发现台账（`findings-ledger.json`）、稳定跨轮 `RD-NNN` 与面板逐条处置**：自动解析 `reviewdock-findings` 结构化清单（支持可选 `evidence` 证据字段并兼容 Markdown 回退），通过 `<reportDir>/findings-ledger.json` 与同步生成脚本 `<reportDir>/prepare-triage.mjs` 分配跨轮稳定的 `RD-001`… 编号，对缺少证据的阻断项标注「无证据」，独立记录真实性 / 处置 / 验证三维状态并标注多代理共识（`2x`）；侧边栏既可点击 `file:line` 直跳 Orca 编辑器，也可对每条发现直接执行 **选修 / 驳回 / 接受风险**（支持内联填写简短理由并即时持久化）。
 - **同工具多模型并行联审槽位（`+` 添加副本）**：点击任意代理卡片右上角 `+` 即可在当前工作区独立添加同工具副本槽位（`<agent>__2`，单工具最多 4 份 / 全局最多 12 个副本），让同一工具同时用不同模型并排联审（如 **Antigravity** 同时运行 **Claude Opus** 与 **Gemini**），各槽位独立配置模型/思考/速度、独立落盘 `<slotId>-review.md` 并参与跨模型 `2x` 去重共识；同批包含多个不同模型 Devin 槽位时自动串行派发，防止 `DEVIN_MODEL` 串台。
 - **8 大 AI 代理，实时本地目录发现（`z1:` Zstd 解码 + Devin 回退）**：支持 **Codex**、**Devin**（供应商 → 模型系列 → 思考强度三段式单模型，可选 `DEVIN_MODEL` Hook，优先 Devin Desktop 缓存并支持 `orca-cache` 实时回退）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 原生解码新版 Orca `agent-model-catalog.db` 的 `z1:` Zstd 压缩行。
 - **英文基准，原生跟随 Orca 11 种语言**：默认以英文为基准，并自动跟随 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切换面板、状态栏、命令返回和生成的评审报告语言；支持 `REVIEWDOCK_UI_LOCALE` 手动覆盖。
-- **确定性质量门禁、全仓覆盖度与一键人工签收**：独立配置 `maxRounds`（面板步进 `1–5`，旧配置中最大 `20` 的值仍然生效）与 **仅剩低优自动通过** 开关（对所有轮次生效）。任意未决 **Medium / High** 一律阻断；无法解析的非阻断报告强制 fail-closed 为 `INCOMPLETE`（绝不误判为 `PASS`）；全仓（`Full repo`）首轮自动解析 `reviewdock-coverage` 覆盖声明，覆盖不完整或未声明时将无缺陷结论降级为 `PASS_WITH_NOTES`；作者/修复者将阻断发现判为误报（`skipped`）时落为 `NEEDS_SIGN_OFF`，面板直接提供 **确认通过** 签收条；第 2 轮起回归通过明确标注已验证的上轮阻塞数，单评审直接修复同步标注未经独立复审验证；以 `review-summary.md` 作为最终结论的唯一权威来源。
+- **确定性质量门禁、逐条验证、全仓覆盖度与一键人工签收**：独立配置 `maxRounds`（面板步进 `1–5`，旧配置中最大 `20` 的值仍然生效）与 **仅剩低优自动通过** 开关（对所有轮次生效）。任意未决 **Medium / High** 一律阻断；无法解析的非阻断报告及第 2 轮起漏写必需 `reviewdock-verification` 的报告强制 fail-closed 为 `INCOMPLETE`（`unparsedReport` / `missingVerification`，绝不误判 `PASS` 或误触发收敛熔断）；全仓（`Full repo`）首轮追踪 `reviewdock-coverage`，覆盖不完整或未声明时降级为 `PASS_WITH_NOTES`；作者/修复者将阻断项判为误报（`skipped`）或第 2 轮争议项落为 `NEEDS_SIGN_OFF`（复审撤回必须附带已核对反证）并提供 **确认通过** 签收条；用户逐条驳回或接受风险后可落为 `PASS_WITH_NOTES` 并永久保留完整理由；第 2 轮起回归摘要展示 `已验证 n / N 条阻断级发现` 与各评审者报告/独有且被确认发现数，单评审直接修复同步标注未经独立复审验证；以 `review-summary.md` 作为最终结论的唯一权威来源。
 - **拆分双修复开关、实时预判、反拉锯收敛闸门与角色化补丁一键撤销**：
   - **自动修复并复审**（新装默认 **开启**；老配置若显式设为 `false` 迁移时保持只读）：仅允许**复用的当前原对话**在 Git 工作区做最小外科手术式修复，后台评审全程严格只读。若当前无可用原对话或目录非 Git，运行自动降级为只读（绝不默默让评审代理改代码），并在开关下方实时展示当前修复执行者预判。
   - 从属开关 **允许评审代理修复**（默认 **关闭**；主开关关闭时禁用并保留已存勾选态）：开启后固定由首位评审员（`reviewers[0]`）执行修复并交由同伴独立复审（需至少 2 个已选评审者，否则本次只读评审）。
@@ -101,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.0/skills/c
 | 路径 / 环境变量 | 说明 |
 | --- | --- |
 | `~/.orca/cr-models.json` | ReviewDock 持久化配置（全局默认、按工作区独立的 `workspaceProfiles`、`extraSlots` 与焦点、模型/思考/速度、预设、布局、轮数门禁与修复策略）。 |
-| `~/.orca/cr-reports/<project>/<runId>/` | 每次运行的独立目录（`run-meta.json`、`spec-<slotId>.md`、报告 `<slotId>-review.md`、汇总 `review-summary.md` 及角色化回滚补丁 `fix-origin.patch` / `fix-reviewer-<slotId>.patch`，兼容旧 `fix-<agent>.patch`）。 |
+| `~/.orca/cr-reports/<project>/<runId>/` | 每次运行的独立目录（`run-meta.json`、逐条台账 `findings-ledger.json`、同步台账脚本 `prepare-triage.mjs`、`spec-<slotId>.md`、报告 `<slotId>-review.md`、汇总 `review-summary.md` 及角色化回滚补丁 `fix-origin.patch` / `fix-reviewer-<slotId>.patch`，兼容旧 `fix-<agent>.patch`）。 |
 | `~/.orca/cr-reports/<project>/HISTORY.md` | 幂等滚动 50 次评审台账与 `LATEST-SUMMARY.md`（绝不修改项目 Git 仓库）。 |
 | `REVIEWDOCK_UI_LOCALE` | 可选环境变量（如 `zh`、`en`、`ja`），用于固定指定语言。 |
 

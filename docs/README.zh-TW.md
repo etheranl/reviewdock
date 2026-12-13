@@ -50,11 +50,11 @@
 - **Orca Bots 區域原生支援**：支援直接從 Orca Bot 對話開啟 ReviewDock，無需額外選擇目標專案，預設直接評審**目前 Bot 對話**（`bot-home-readonly`，嚴格單輪唯讀，自動將目前對話上下文提煉為 `proposal-brief.md`，完整保護 `SOUL.md`、`MEMORY.md`、`bot.json` 與所有 Bot Home 檔案不被修改）。
 - **5 檔審閱範圍切換 + 即時範圍與修復者預判**：提供 **自動**（預設）/ **未提交** / **相對主分支** / **最近提交** / **全倉**（`Full repo`）5 檔切換與即時預覽；智慧「自動」檔在特性分支審 `merge-base..HEAD`、主分支有改動審工作區、主分支乾淨時統一鎖定 `HEAD~1..HEAD`；**全倉**（`Full repo`）同時支援 Git 與非 Git 目錄，自動略過 `.gitignore`、相依套件、建置快取與二進位檔案。
 - **內建 Orca 風格 Markdown 報告閱讀器**：點擊 **紀要**、**報告** 或已完成代理列，直接在 ReviewDock 面板內切換頁籤閱讀 `review-summary.md`、各代理報告、自修紀錄與 `HISTORY.md`，並可點擊 `file:line` 直跳 Orca 編輯器。
-- **跨代理結構化缺陷去重與點擊直跳程式碼行**：自動解析 `reviewdock-findings` 結構化清單（相容 Markdown 回退），跨代理合併重複缺陷並標註共識（`2x`），在側邊欄點擊 `file:line` 即可直跳 Orca 編輯器對應行號。
+- **逐條發現台帳（`findings-ledger.json`）、穩定跨輪 `RD-NNN` 與面板逐條處置**：自動解析 `reviewdock-findings` 結構化清單（支援可選 `evidence` 證據欄位並相容 Markdown 回退），透過 `<reportDir>/findings-ledger.json` 與同步腳本 `<reportDir>/prepare-triage.mjs` 分配跨輪穩定的 `RD-001`… 編號，對缺少證據的阻斷項標註「無證據」，獨立追蹤真實性 / 處置 / 驗證三維狀態並標註共識（`2x`）；在側邊欄可點擊 `file:line` 直跳 Orca 編輯器，亦可對每條發現直接執行 **選修 / 駁回 / 接受風險**（支援內聯填寫簡短理由並即時持久化）。
 - **同工具多模型並行聯審槽位（`+` 新增副本）**：點擊任意代理卡片右上角 `+` 即可於目前工作區獨立新增同工具副本槽位（`<agent>__2`，單工具最多 4 份 / 全域最多 12 個副本），讓同一工具以不同模型並行互審（例如 **Antigravity** 同時執行 **Claude Opus** 與 **Gemini**），各槽位獨立設定模型/思考/速度、各自輸出 `<slotId>-review.md` 並參與跨模型 `2x` 去重共識；同批有多個不同模型 Devin 槽位時自動序列派發，防止 `DEVIN_MODEL` 串台。
 - **8 大 AI 代理，即時本機目錄探索（`z1:` Zstd 解碼 + Devin 回退）**：支援 **Codex**、**Devin**（供應商 → 模型系列 → 思考強度三段式單模型，可選 `DEVIN_MODEL` Hook，優先 Devin Desktop 快取並支援 `orca-cache` 即時回退）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 原生解碼新版 Orca `agent-model-catalog.db` 的 `z1:` Zstd 壓縮列。
 - **英文基準，原生跟隨 Orca 11 種語言**：預設以英文為基準，並自動跟隨 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切換面板、狀態列、指令回饋與生成的評審報告語言；支援 `REVIEWDOCK_UI_LOCALE` 手動覆蓋。
-- **確定性品質門禁、全倉覆蓋度與一鍵人工簽收**：獨立設定 `maxRounds`（面板步進 `1–5`，舊設定中最大 `20` 的值仍然生效）與 **僅剩低優自動通過** 開關（適用於每一輪）。未解決的 **Medium / High** 一律阻斷；無法解析的非阻斷報告強制 fail-closed 為 `INCOMPLETE`（絕不誤判為 `PASS`）；全倉（`Full repo`）首輪追蹤 `reviewdock-coverage`，覆蓋不完整或未聲明時將通過降級為 `PASS_WITH_NOTES`；作者/修復者將阻斷項判為誤報（`skipped`）時落為 `NEEDS_SIGN_OFF` 並提供 **確認通過** 簽收列；回歸通過明確標註已驗證的上輪阻斷數，單評審直接修復亦標註未經獨立覆審驗證，並以 `review-summary.md` 為最終結論唯一來源。
+- **確定性品質門禁、逐條驗證、全倉覆蓋度與一鍵人工簽收**：獨立設定 `maxRounds`（面板步進 `1–5`，舊設定中最大 `20` 的值仍然生效）與 **僅剩低優自動通過** 開關（適用於每一輪）。未解決的 **Medium / High** 一律阻斷；無法解析的非阻斷報告及第 2 輪起漏寫必需 `reviewdock-verification` 的報告強制 fail-closed 為 `INCOMPLETE`（`unparsedReport` / `missingVerification`，絕不誤判 `PASS` 或誤觸發收斂熔斷）；全倉（`Full repo`）首輪追蹤 `reviewdock-coverage`，覆蓋不完整或未聲明時降級為 `PASS_WITH_NOTES`；作者/修復者將阻斷項判為誤報（`skipped`）或第 2 輪爭議項落為 `NEEDS_SIGN_OFF`（覆審撤回須附帶已核對反證）並提供 **確認通過** 簽收列；使用者逐條駁回或接受風險後可落為 `PASS_WITH_NOTES` 並保留完整理由；第 2 輪起回歸摘要顯示 `已驗證 n / N 條阻斷級發現` 與各評審者報告/獨有且被確認發現數，單評審直接修復亦標註未經獨立覆審驗證，並以 `review-summary.md` 為最終結論唯一來源。
 - **拆分雙修復開關、即時預判、反拉鋸收斂閘門與角色化補丁一鍵復原**：
   - **自動修復並複審**（新安裝預設 **開啟**；舊設定若顯式設為 `false` 遷移時保持唯讀）：僅允許**復用的目前原對話**在 Git 工作區做最小外科手術式修復，背景評審全程唯讀。若無可用原對話或非 Git 目錄，執行自動降級為唯讀（絕不默默讓評審代理改碼），並在下方即時顯示修復執行者預判。
   - 從屬開關 **允許評審代理修復**（預設 **關閉**；主開關關閉時停用但保留既有勾選態）：開啟後固定由首位評審員（`reviewers[0]`）執行修復並由同伴獨立複審（需至少 2 個已選評審者，否則本次唯讀）。
@@ -101,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.0/skills/c
 | 路徑 / 環境變數 | 說明 |
 | --- | --- |
 | `~/.orca/cr-models.json` | ReviewDock 持久化設定（全域預設、按工作區獨立的 `workspaceProfiles`、`extraSlots` 與焦點、模型/思考/速度、預設、配置、輪數門禁與修復策略）。 |
-| `~/.orca/cr-reports/<project>/<runId>/` | 每次執行的獨立目錄（`run-meta.json`、`spec-<slotId>.md`、報告 `<slotId>-review.md`、彙總 `review-summary.md` 與角色化回滾補丁 `fix-origin.patch` / `fix-reviewer-<slotId>.patch`，相容舊 `fix-<agent>.patch`）。 |
+| `~/.orca/cr-reports/<project>/<runId>/` | 每次執行的獨立目錄（`run-meta.json`、逐條台帳 `findings-ledger.json`、同步腳本 `prepare-triage.mjs`、`spec-<slotId>.md`、報告 `<slotId>-review.md`、彙總 `review-summary.md` 與角色化回滾補丁 `fix-origin.patch` / `fix-reviewer-<slotId>.patch`，相容舊 `fix-<agent>.patch`）。 |
 | `~/.orca/cr-reports/<project>/HISTORY.md` | 冪等滾動 50 次評審台帳與 `LATEST-SUMMARY.md`（絕不修改專案 Git 倉庫）。 |
 | `REVIEWDOCK_UI_LOCALE` | 可選環境變數（如 `zh-Hant`、`zh`、`en`、`ja`），用於固定指定語言。 |
 

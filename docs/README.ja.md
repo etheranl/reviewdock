@@ -50,11 +50,11 @@
 - **Orca Bots エリア対応**：Orca の Bot チャット内から直接 ReviewDock を起動し、追加の対象プロジェクト選択なしで**現在の Bot 会話**をそのままレビューできます（`bot-home-readonly`：厳格な 1 ラウンド読み取り専用で会話コンテキストを `proposal-brief.md` に整理しつつ、`SOUL.md`・`MEMORY.md`・`bot.json` などすべての Bot Home ファイルを確実に保護）。
 - **5 段階レビュー範囲＆リアルタイムプレビュー**：**自動**（デフォルト）・**未コミット**・**ブランチ**・**最新コミット**・**リポジトリ全体**（`Full repo`）の 5 段階を切り替え、解決済み範囲と修正担当のプレビューを即座に表示。スマート「自動」はクリーンな `main` でも `HEAD~1..HEAD` を統一指定し、**Full repo** は Git / 非 Git フォルダ双方で `.gitignore`・依存パッケージ・ビルド成果物・バイナリを自動除外して全ソースを監査します。
 - **パネル内蔵 Markdown レポートリーダー**：**サマリー**・**レポート**・完了済みエージェント行をクリックすると、ReviewDock 内でタブ切替（サマリー／各エージェント／修正／履歴）と `file:line` ジャンプ付きで直接閲覧できます。
-- **エージェント横断の重複排除＆行ジャンプ**：構造化 `reviewdock-findings` JSON（Markdown フォールバック対応）を解析し、複数エージェント間の重複指摘を統合して合意バッジ（`2x`）を表示。サイドバーの `file:line` クリックで Orca エディタの該当行へ直接ジャンプできます。
+- **項目別指摘台帳（`findings-ledger.json`）・安定 `RD-NNN` ID＆パネル個別トリアージ**：構造化 `reviewdock-findings` JSON（任意 `evidence`・Markdown フォールバック対応）を解析し、`<reportDir>/findings-ledger.json` と同期スクリプト `<reportDir>/prepare-triage.mjs` でラウンド横断の安定 ID（`RD-001`…）を割り当てます。根拠欠落のブロッキング指摘には「根拠なし」を付与し、妥当性・対応・検証の 3 軸状態と合意バッジ（`2x`）を追跡。サイドバーの `file:line` クリックでエディタへジャンプでき、各指摘の **修正 / 却下 / リスク受容**（任意の短い理由付き）を即座に永続化できます。
 - **同一ツールでの複数モデル並列レビュースロット（`+` で複製追加）**：任意のエージェントカードの `+` からワークスペース独立の追加スロット（`<agent>__2`、ツールあたり最大 4 スロット／合計追加 12 スロット）を作成可能。例えば **Antigravity** で **Claude Opus** と **Gemini** を同時実行し、スロット別にモデル/推論/速度・独立レポート（`<slotId>-review.md`）・モデル横断 `2x` 重複排除合意を利用できます。異なるモデルの複数 Devin スロットは `DEVIN_MODEL` 混線を防ぐため自動で直列起動します。
 - **8 大 AI エージェント & リアルタイムローカルカタログ検出（`z1:` Zstd 復号 + Devin フォールバック）**：**Codex**、**Devin**（プロバイダー → モデル系列 → 推論強度の 3 段階単一モデル、任意 `DEVIN_MODEL` フック、Devin Desktop キャッシュ優先 + `orca-cache` フォールバック）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode** に対応し、macOS / Linux / Windows で新しい Orca `agent-model-catalog.db` の `z1:` Zstd 圧縮行をそのまま復号します。
 - **英語ベース＆Orca 11 言語自動追従**：既定は英語ベースで、Orca の `uiLanguage`（`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`）に応じてパネル・ステータスバー・コマンド出力・生成レポート言語を自動同期します（`REVIEWDOCK_UI_LOCALE` で上書き可能）。
-- **確定的品質ゲート・カバレッジ宣言・ワンクリック承認**：`maxRounds`（パネルでは `1〜5`。保存済みの `20` までの値は引き続き有効）と **低優先のみ自動通過**（全ラウンド適用）を独立設定。未解決の **Medium / High** は常にブロックし、解析不能な非ブロックレポートは `INCOMPLETE` として fail-closed 処理します。`Full repo` 初回レビューは `reviewdock-coverage` を検証し、未宣言・部分カバー時はクリーン通過を `PASS_WITH_NOTES` に制限します。誤検知却下（`skipped`）時は `NEEDS_SIGN_OFF` となりパネルの **承認して通過** で確定可能。回帰通過時は検証済みの前回ブロッキング件数を明示し、単一レビュアー修正時は独立再レビュー未実施を通知します（`review-summary.md` が最終判定の単一ソース）。
+- **確定的品質ゲート・項目別検証・カバレッジ宣言・ワンクリック承認**：`maxRounds`（パネルでは `1〜5`。保存済みの `20` までの値は引き続き有効）と **低優先のみ自動通過**（全ラウンド適用）を独立設定。未解決の **Medium / High** は常にブロックし、解析不能な非ブロックレポートや第 2 ラウンド以降に必須の `reviewdock-verification` を欠くレポートは `INCOMPLETE`（`unparsedReport` / `missingVerification`、収束ブレーカー誤作動なし）として fail-closed 処理します。`Full repo` 初回レビューは `reviewdock-coverage` を検証し、未宣言・部分カバー時は `PASS_WITH_NOTES` に制限。誤検知却下（`skipped`）や第 2 ラウンド係争項目は `NEEDS_SIGN_OFF`（撤回には確認済み根拠が必須）となり **承認して通過** で確定でき、ユーザーによる却下・リスク受容は理由を保持したまま `PASS_WITH_NOTES` になります。回帰サマリーは `n / N` 検証進捗とレビュアー別の報告数・独自確認済み件数を記録し、単一レビュアー修正時は独立再レビュー未実施を通知します（`review-summary.md` が最終判定の単一ソース）。
 - **分離された 2 段階修正スイッチ、リアルタイム予判、反往復収束ガード＆ロール別パッチ元に戻す**：
   - **自動修正＆再レビュー**（新規導入時既定 **オン**；既存設定で明示的 `false` の場合は移行時も読み取り専用を維持）：Git ワークスペース上で**再利用された元の会話のみ**が最小限の修正を実行し、バックグラウンドの全レビュアーは厳格に読み取り専用を維持。再利用可能な元の会話がない場合や非 Git フォルダでは自動で読み取り専用へ降格し（レビュアーが無断編集することはありません）、トグル直下にリアルタイムの修正担当プレビューを表示します。
   - サブスイッチ **レビュアーによる修正を許可**（既定 **オフ**；親スイッチオフ時は無効化されつつ保存状態を保持）：オン時は先頭レビュアー（`reviewers[0]`）を修正担当に固定し、別レビュアーによる独立回帰検証を行います（選択済みレビュアーが 2 名以上必要。未満ならその実行は読み取り専用）。
@@ -101,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.0/skills/c
 | パス / 変数 | 用途 |
 | --- | --- |
 | `~/.orca/cr-models.json` | ReviewDock 永続設定（グローバル既定、worktree 別 `workspaceProfiles`・`extraSlots`・フォーカス、モデル/推論/速度、プリセット、並び順、ラウンド・修正方針）。 |
-| `~/.orca/cr-reports/<project>/<runId>/` | 実行ごとの独立ディレクトリ（`run-meta.json`、`spec-<slotId>.md`、`<slotId>-review.md`、`review-summary.md`、ロール別ロールバックパッチ `fix-origin.patch` / `fix-reviewer-<slotId>.patch`、旧 `fix-<agent>.patch` 互換）。 |
+| `~/.orca/cr-reports/<project>/<runId>/` | 実行ごとの独立ディレクトリ（`run-meta.json`、指摘台帳 `findings-ledger.json`、同期スクリプト `prepare-triage.mjs`、`spec-<slotId>.md`、`<slotId>-review.md`、`review-summary.md`、ロール別ロールバックパッチ `fix-origin.patch` / `fix-reviewer-<slotId>.patch`、旧 `fix-<agent>.patch` 互換）。 |
 | `~/.orca/cr-reports/<project>/HISTORY.md` | 冪等な直近 50 回レビュー台帳および `LATEST-SUMMARY.md`（Git リポジトリは変更しません）。 |
 | `REVIEWDOCK_UI_LOCALE` | 任意環境変数（例：`ja`, `en`, `zh`, `ko`, `de`）で固定言語を指定。 |
 
