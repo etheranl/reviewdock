@@ -981,6 +981,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         delete item.findings
         delete item.coverage
         delete item.verification
+        delete item.architectureLensReport
         delete item.reportMtimeMs
         delete item.reportSize
         delete item.completedAt
@@ -1006,6 +1007,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
               if (readiness.coverage) item.coverage = readiness.coverage
               if (readiness.verification) item.verification = readiness.verification
               else delete item.verification
+              if (readiness.architectureLensReport) item.architectureLensReport = readiness.architectureLensReport
+              else delete item.architectureLensReport
               item.reportMtimeMs = mtimeMs
               item.reportSize = info.size
               item.completedAt = item.completedAt ?? (
@@ -1691,6 +1694,8 @@ export function reconcileExternalRunState(run: Run): Run {
           if (readiness.coverage) item.coverage = readiness.coverage
           if (readiness.verification) item.verification = readiness.verification
           else delete item.verification
+          if (readiness.architectureLensReport) item.architectureLensReport = readiness.architectureLensReport
+          else delete item.architectureLensReport
           item.reportMtimeMs = mtimeMs
           item.reportSize = repStat.size
           item.completedAt = item.completedAt ?? (

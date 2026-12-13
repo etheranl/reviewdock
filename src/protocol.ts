@@ -90,6 +90,12 @@ export type CrPresetApplyResult = {
 }
 
 export type ReviewMode = 'code' | 'architecture'
+export type ArchitectureLensId =
+  | 'failure-consistency'
+  | 'security-trust'
+  | 'simplicity-alternatives'
+  | 'evolution-operability'
+  | 'balanced-synthesis'
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
 export type RetryScope = 'missing' | 'all'
 export type RetryFallbackReason =
@@ -110,6 +116,7 @@ export type CrCarriedForwardSlotMeta = {
   startedAt?: number
   completedAt?: number
   elapsedMs?: number
+  architectureLens?: ArchitectureLensId
 }
 
 export type CrRetryPreview = {
@@ -314,6 +321,13 @@ export type ReportVerificationSummary = {
   items: ParsedVerificationItem[]
 }
 
+export type ReportArchitectureLensSummary = {
+  lens?: ArchitectureLensId
+  coreVerdict?: string
+  simplerAlternative?: string
+  falsificationCondition?: string
+}
+
 export type FindingStateTransition = {
   field: 'validity' | 'disposition' | 'verification'
   from: string
@@ -463,6 +477,8 @@ export type CrReviewAgentLaunchResult = {
   carriedForward?: boolean
   carriedForwardFromRunId?: string
   carriedForwardElapsedMs?: number
+  architectureLens?: ArchitectureLensId
+  architectureLensReport?: ReportArchitectureLensSummary
   liveState?: LiveAgentState
   liveUpdatedAt?: number
   liveCheckedAt?: number
@@ -676,6 +692,7 @@ export type CrReviewLaunchResult = {
   reportDir: string
   focus: string
   reviewMode?: ReviewMode
+  architectureLenses?: Partial<Record<ReviewerSlotId, ArchitectureLensId>>
   reviewScope?: ReviewScopeMode
   resolvedScopeSummary?: string
   scopeToken?: string

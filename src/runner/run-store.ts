@@ -14,6 +14,7 @@ import {
 import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
+  ArchitectureLensId,
   CrFixHandoffState,
   CrFixHistoryEntry,
   CrFixStep,
@@ -540,10 +541,11 @@ export function synthesizeExternalRun(
   let focus = ''
   let parsedReviewMode: 'code' | 'architecture' | undefined
   let parsedAllowPass: boolean | undefined
+  const parsedSpecLenses = new Map<ReviewerSlotId, ArchitectureLensId>()
   const declaredParents = new Set<string | null>()
   if (coordState?.previousRunId) declaredParents.add(coordState.previousRunId)
 
-  for (const [, info] of specAgents) {
+  for (const [slotId, info] of specAgents) {
     const meta = parseSpecMetadata(readTextPrefix(info.file))
     if (!coordState?.previousRunId) {
       for (const id of meta.declaredPreviousRunIds ?? []) declaredParents.add(id)
@@ -554,6 +556,7 @@ export function synthesizeExternalRun(
     if (!maxRounds && meta.maxRounds) maxRounds = meta.maxRounds
     if (!focus && meta.focus) focus = meta.focus
     if (!parsedReviewMode && meta.reviewMode) parsedReviewMode = meta.reviewMode
+    if (meta.architectureLens) parsedSpecLenses.set(slotId, meta.architectureLens)
     if (meta.allowPassAtMaxRoundsWithoutMediumOrHigh !== undefined) {
       parsedAllowPass = meta.allowPassAtMaxRoundsWithoutMediumOrHigh
     }
@@ -670,7 +673,9 @@ export function synthesizeExternalRun(
             reportSize: repInfo.size,
             ...(findings ? { findings } : {}),
             ...(readiness.coverage ? { coverage: readiness.coverage } : {}),
-            ...(readiness.verification ? { verification: readiness.verification } : {})
+            ...(readiness.verification ? { verification: readiness.verification } : {}),
+            ...(parsedSpecLenses.get(slotId) ? { architectureLens: parsedSpecLenses.get(slotId) } : {}),
+            ...(readiness.architectureLensReport ? { architectureLensReport: readiness.architectureLensReport } : {})
           }
         })()
       : {
@@ -681,7 +686,8 @@ export function synthesizeExternalRun(
           requested: {},
           effective: {},
           reportPath,
-          startedAt: specInfo?.mtimeMs ?? startedAt
+          startedAt: specInfo?.mtimeMs ?? startedAt,
+          ...(parsedSpecLenses.get(slotId) ? { architectureLens: parsedSpecLenses.get(slotId) } : {})
         }
 
     // Consume structured coordinator-state.json dispatch entry first.
@@ -972,6 +978,9 @@ export function synthesizeExternalRun(
     reportDir: dir,
     focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
     ...(parsedReviewMode ? { reviewMode: parsedReviewMode } : isOrchestratedFollowUp && pointerRun!.reviewMode ? { reviewMode: pointerRun!.reviewMode } : {}),
+    ...(parsedSpecLenses.size > 0
+      ? { architectureLenses: Object.fromEntries(parsedSpecLenses.entries()) as Partial<Record<ReviewerSlotId, ArchitectureLensId>> }
+      : {}),
     maxRounds: isReadOnlyLockedExternal ? 1 : (maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)),
     // M5: Inherit allowPassAtMaxRoundsWithoutMediumOrHigh and autoCloseCompletedSessions from workspace effective config.
     allowPassAtMaxRoundsWithoutMediumOrHigh:

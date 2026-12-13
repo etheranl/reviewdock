@@ -40,11 +40,23 @@ export {
 } from './runner/scope'
 
 export {
+  ALL_ARCHITECTURE_LENS_IDS,
+  ARCHITECTURE_LENS_CATALOG,
+  MULTI_REVIEWER_ARCHITECTURE_LENSES,
+  SINGLE_REVIEWER_ARCHITECTURE_LENS,
+  assignArchitectureLenses,
+  isArchitectureLensId,
+  normalizeArchitectureLensId,
+  type ArchitectureLensSpec
+} from './runner/architecture-lens'
+
+export {
   assessReportFileReadiness,
   isReportActivelyBeingWritten,
   parseFixSummaryMarkdown,
   parseLaunchReceipt,
   parseOrchestrationDispatchOut,
+  parseReviewArchitectureLensBlock,
   parseReviewCoverageBlock,
   parseReviewReportSummary,
   parseReviewVerificationBlock,

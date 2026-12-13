@@ -3,11 +3,13 @@ import * as path from 'node:path'
 import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
 import { deduplicateFindings, extractStructuredFindings, normalizeIssueId } from '../findings'
 import type {
+  ArchitectureLensId,
   CrStructuredFinding,
   FixDecisionStatus,
   FixSummaryDisposition,
   LaunchSettings,
   ParsedVerificationItem,
+  ReportArchitectureLensSummary,
   ReportCoverageSkippedEntry,
   ReportCoverageSummary,
   ReportFindingsSummary,
@@ -16,6 +18,7 @@ import type {
   ReviewVerificationResult,
   ReviewVerdict
 } from '../protocol'
+import { normalizeArchitectureLensId } from './architecture-lens'
 import {
   MAX_REPORT_PARSE_BYTES,
   readTextPrefix,
@@ -717,6 +720,47 @@ export function parseReviewVerificationBlock(markdown: string): ReportVerificati
   }
 }
 
+// A1: Independently parse optional fenced ```reviewdock-architecture-lens JSON block.
+// Strictly isolated from reviewdock-findings / coverage / verification: missing or malformed JSON
+// returns undefined and NEVER affects findings.parsed or triggers unparsedReport.
+export function parseReviewArchitectureLensBlock(markdown: string): ReportArchitectureLensSummary | undefined {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return undefined
+  const blockRe = /```reviewdock-architecture-lens[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let parsedResult: ReportArchitectureLensSummary | undefined
+  const cleanField = (value: unknown, maxLen: number): string | undefined => {
+    if (typeof value !== 'string') return undefined
+    const cleaned = value.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!cleaned || /^<[^<>]+>$/.test(cleaned)) return undefined
+    return cleaned.slice(0, maxLen)
+  }
+  while ((match = blockRe.exec(raw)) !== null) {
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+      const obj = parsed as Record<string, unknown>
+      const lens = normalizeArchitectureLensId(obj.lens ?? obj.lensId ?? obj.perspective)
+      const coreVerdict = cleanField(obj.coreVerdict ?? obj.verdictSummary ?? obj.summary, 400)
+      const simplerAlternative = cleanField(obj.simplerAlternative ?? obj.simplerAlternatives ?? obj.alternative, 600)
+      const falsificationCondition = cleanField(
+        obj.falsificationCondition ?? obj.reversalCondition ?? obj.falsification,
+        600
+      )
+      if (!lens && !coreVerdict && !simplerAlternative && !falsificationCondition) continue
+      parsedResult = {
+        ...(lens ? { lens } : {}),
+        ...(coreVerdict ? { coreVerdict } : {}),
+        ...(simplerAlternative ? { simplerAlternative } : {}),
+        ...(falsificationCondition ? { falsificationCondition } : {})
+      }
+    } catch {
+      // Malformed JSON inside reviewdock-architecture-lens stays strictly isolated.
+    }
+  }
+  return parsedResult
+}
+
 // L3: Assess whether a non-empty report file is complete/stable enough to promote to 'reportReady'.
 // Prevents partial streaming writes from prematurely marking a reviewer done or triggering 45s force-stop.
 export function assessReportFileReadiness(
@@ -730,6 +774,7 @@ export function assessReportFileReadiness(
   findings?: ReportFindingsSummary
   coverage?: ReportCoverageSummary
   verification?: ReportVerificationSummary
+  architectureLensReport?: ReportArchitectureLensSummary
   reportedModel?: string
   reportedEffort?: string
 } {
@@ -758,12 +803,14 @@ export function assessReportFileReadiness(
   }
 
   const verification = parseReviewVerificationBlock(raw)
+  const architectureLensReport = parseReviewArchitectureLensBlock(raw)
   return {
     ready: true,
     activelyStreaming: false,
     findings: parseReviewReportSummary(raw),
     coverage: parseReviewCoverageBlock(raw),
     ...(verification.present ? { verification } : {}),
+    ...(architectureLensReport ? { architectureLensReport } : {}),
     ...(header.reportedModel ? { reportedModel: header.reportedModel } : {}),
     ...(header.reportedEffort ? { reportedEffort: header.reportedEffort } : {})
   }
@@ -862,6 +909,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
   maxRounds?: number
   focus?: string
   reviewMode?: 'code' | 'architecture'
+  architectureLens?: ArchitectureLensId
   allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
   declaredPreviousRunIds?: Array<string | null>
   previousRunIds?: string[]
@@ -873,6 +921,7 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     maxRounds?: number
     focus?: string
     reviewMode?: 'code' | 'architecture'
+    architectureLens?: ArchitectureLensId
     allowPassAtMaxRoundsWithoutMediumOrHigh?: boolean
     declaredPreviousRunIds?: Array<string | null>
     previousRunIds?: string[]
@@ -886,6 +935,11 @@ export function parseSpecMetadata(markdown: string, bucketDir?: string): {
     const modeMatch = line.match(/^\s*(?:[-*]\s+)?(?:\*{0,2})Review mode(?:\*{0,2})\s*:\s*(?:\*{0,2})(architecture|code)\b/i)
     if (!out.reviewMode && modeMatch?.[1]) {
       out.reviewMode = modeMatch[1].toLowerCase() === 'architecture' ? 'architecture' : 'code'
+    }
+    const lensMatch = line.match(/^\s*(?:[-*]\s+)?(?:\*{0,2})Assigned architecture lens(?:\*{0,2})\s*:\s*`?([a-z0-9_-]+)`?/i)
+    if (!out.architectureLens && lensMatch?.[1]) {
+      const normalizedLens = normalizeArchitectureLensId(lensMatch[1])
+      if (normalizedLens) out.architectureLens = normalizedLens
     }
     // Artifact links are hints, not parents. Even an invalid header must preclude guessing a parent.
     const parent = line.match(/^\s*(?:[-*]\s+)?\*{0,2}(?:Previous run(?: ID)?|previousRunId)\*{0,2}\s*:\s*(.*)$/i)
