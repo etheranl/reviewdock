@@ -5,20 +5,31 @@ import { baseAgentOf, DEFAULT_AGENT_ORDER, isExtraSlotId, slotKeyOf } from '../c
 import { tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
+  CrFindingsLedger,
   CrFixHandoffState,
   CrFixStep,
   CrStopReviewResult,
   CrUserSignOff,
   FixerRole,
+  LedgerFindingEntry,
   LiveAgentState,
   NativeSessionCleanStatus,
   ReviewerSlotId,
   SessionCloseStatus,
   StopCoordinatorDelivery,
-  SupportedUiLocale
+  SupportedUiLocale,
+  UserFindingDecisionAction
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
 import { evaluateGate, resolveEffectiveFixPlan, summarize } from './gate'
+import {
+  applyUserFindingDecision,
+  buildOrReconcileFindingsLedger,
+  collectRunLedgerInputs,
+  readFindingsLedger,
+  syncRunFindingsLedger,
+  writeFindingsLedger
+} from './ledger'
 import {
   cleanupNativeClientSessionForItem,
   extractOrcaSessionUuid,
@@ -1807,6 +1818,187 @@ export function signOffReviewRun(options: {
     disk.historyDocPath = docs.historyDocPath
     disk.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(disk))
     disk.summaryFingerprint = docs.summaryFingerprint
+    return true
+  })
+}
+
+const VALID_FINDING_DECISION_ACTIONS = new Set<UserFindingDecisionAction>([
+  'to_fix',
+  'rejected',
+  'accepted_risk',
+  'reset'
+])
+
+function isLatestRunInBucket(run: Run, reportDir: string): boolean {
+  if (run.fixHandoff?.nextRunId) return false
+  const bucketDir = path.dirname(reportDir)
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(bucketDir, { withFileTypes: true })
+  } catch {
+    return true
+  }
+  const isoPrefixRe = /^\d{8}T\d{6,9}Z/
+  const curHasIso = isoPrefixRe.test(run.runId)
+  for (const ent of entries) {
+    if (!ent.isDirectory() || ent.name === run.runId || ent.name.startsWith('.')) continue
+    const siblingDir = path.join(bucketDir, ent.name)
+    const siblingMetaPath = path.join(siblingDir, 'run-meta.json')
+    const metaStat = fs.lstatSync(siblingMetaPath, { throwIfNoEntry: false })
+    if (metaStat?.isFile()) {
+      try {
+        const siblingMeta = readJson(siblingMetaPath) as Partial<Run>
+        if (typeof siblingMeta.startedAt === 'number' && siblingMeta.startedAt > run.startedAt) {
+          return false
+        }
+        if (siblingMeta.previousRunId === run.runId) {
+          return false
+        }
+      } catch {
+        // Fall through to lexicographical check
+      }
+    }
+    const siblingSummaryStat = fs.lstatSync(path.join(siblingDir, 'review-summary.md'), { throwIfNoEntry: false })
+    if (
+      (metaStat?.isFile() || siblingSummaryStat?.isFile()) &&
+      curHasIso &&
+      isoPrefixRe.test(ent.name) &&
+      ent.name > run.runId
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function computeResetBaselineEntry(
+  run: Run,
+  reportDir: string,
+  currentLedger: CrFindingsLedger,
+  issueId: string,
+  nowIso: string
+): LedgerFindingEntry | undefined {
+  const sanitized = structuredClone(currentLedger)
+  const target = sanitized.entries.find(e => e.issueId === issueId)
+  if (!target) return undefined
+  target.validity = 'pending'
+  delete target.validityActor
+  delete target.validityReason
+  delete target.counterEvidence
+  delete target.withdrawnWithEvidence
+  target.disposition = 'none'
+  delete target.dispositionActor
+  delete target.dispositionReason
+
+  let previousLedger: CrFindingsLedger | null = null
+  if (run.previousRunId) {
+    const safePrev = path.basename(run.previousRunId)
+    if (safePrev && safePrev === run.previousRunId && safePrev !== '.' && safePrev !== '..') {
+      previousLedger = readFindingsLedger(path.join(path.dirname(reportDir), safePrev))
+    }
+  }
+  const { reports, fixes } = collectRunLedgerInputs(run, reportDir)
+  const allReportsReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+  const rebuilt = buildOrReconcileFindingsLedger({
+    runId: run.runId,
+    round: Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1,
+    ...(run.previousRunId ? { previousRunId: run.previousRunId } : {}),
+    previousLedger,
+    existingLedger: sanitized,
+    reports,
+    fixes,
+    allReportsReady,
+    nowIso
+  })
+  return rebuilt.entries.find(e => e.issueId === issueId)
+}
+
+export function setRunFindingDecision(options: {
+  clientRequestId: string
+  runId: string
+  round: number
+  issueId: string
+  action: UserFindingDecisionAction
+  reason?: string
+  fallbackRun?: Run | null
+  uiLocale?: SupportedUiLocale
+  now?: number
+}): Run {
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const now = options.now ?? Date.now()
+  const nowIso = new Date(now).toISOString()
+
+  if (!options.clientRequestId || typeof options.clientRequestId !== 'string') {
+    throw Error('Missing clientRequestId for finding decision')
+  }
+  if (!options.runId || typeof options.runId !== 'string') {
+    throw Error('Missing runId for finding decision')
+  }
+  if (!Number.isSafeInteger(options.round) || options.round < 1) {
+    throw Error('Invalid round for finding decision')
+  }
+  if (!options.issueId || typeof options.issueId !== 'string') {
+    throw Error('Missing issueId for finding decision')
+  }
+  if (!VALID_FINDING_DECISION_ACTIONS.has(options.action)) {
+    throw Error(`Unsupported finding decision action: ${String(options.action)}`)
+  }
+
+  const isExternal = options.clientRequestId.startsWith('external-')
+  const current = isExternal
+    ? (options.fallbackRun ? reconcileExternalRunState(options.fallbackRun) : null)
+    : (reconcileRunStatus(options.clientRequestId) ?? options.fallbackRun ?? null)
+  if (!current) {
+    throw Error('Review run not found for finding decision')
+  }
+  if (current.runId !== options.runId || current.round !== options.round) {
+    throw Error('Finding decision target does not match the active runId and round')
+  }
+
+  const reportDir = assertReportDirInsideRoot(current.reportDir)
+  const applyOnRun = (target: Run): void => {
+    let currentLedger = readFindingsLedger(reportDir)
+    if (!currentLedger) {
+      currentLedger = syncRunFindingsLedger(target, reportDir, { force: false, nowIso }).ledger
+    }
+    if (!currentLedger || currentLedger.entries.length === 0) {
+      throw Error('Findings ledger not found for this run')
+    }
+    const normalizedIssueId = options.issueId.trim().toUpperCase()
+    const resetBaseline =
+      options.action === 'reset'
+        ? computeResetBaselineEntry(target, reportDir, currentLedger, normalizedIssueId, nowIso)
+        : undefined
+    const updatedLedger = applyUserFindingDecision(currentLedger, {
+      issueId: normalizedIssueId,
+      action: options.action,
+      reason: options.reason,
+      nowIso,
+      resetBaseline
+    })
+    writeFindingsLedger(reportDir, updatedLedger)
+    target.findingsLedger = updatedLedger
+    summarize(target)
+    const updateLatest = isLatestRunInBucket(target, reportDir)
+    const docs = writeRunSummaryArtifacts(target, uiLocale, { updateLatest })
+    target.summaryDocPath = docs.summaryDocPath
+    target.historyDocPath = docs.historyDocPath
+    target.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(target))
+    target.summaryFingerprint = docs.summaryFingerprint
+  }
+
+  if (isExternal) {
+    const updated = structuredClone(current)
+    applyOnRun(updated)
+    writeExternalRunSidecar(updated)
+    return updated
+  }
+
+  return mutateRunMeta(reportDir, (disk) => {
+    if (disk.runId !== options.runId || disk.round !== options.round) {
+      throw Error('Finding decision target does not match persisted run metadata')
+    }
+    applyOnRun(disk)
     return true
   })
 }

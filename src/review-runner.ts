@@ -113,13 +113,9 @@ export {
 } from './runner/reconcile'
 
 export {
-  buildStopReviewPrompt,
-  buildStopSingleLinePrompt,
-  finalizeRunLifecycle,
-  markManagedAncestorStopped,
-  needsPostReviewFinalization,
-  signOffReviewRun,
-  stopActiveReview
+  buildStopReviewPrompt, buildStopSingleLinePrompt, finalizeRunLifecycle,
+  markManagedAncestorStopped, needsPostReviewFinalization, setRunFindingDecision,
+  signOffReviewRun, stopActiveReview
 } from './runner/finalize'
 
 export {

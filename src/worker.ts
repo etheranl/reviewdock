@@ -72,7 +72,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, signOffReviewRun, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const activeWorkerDisposers = new Set<() => void>()
 
@@ -3055,6 +3055,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
     const updated = signOffReviewRun({ clientRequestId, runId, round, reason, fallbackRun, uiLocale })
+    orca.panels.post('cr.runChanged', updated)
+    return updated
+  })
+
+  orca.panels.handle('cr.setFindingDecision', async ({ clientRequestId, runId, round, issueId, action, reason }) => {
+    uiLocale = detectOrcaUiLocale()
+    const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
+    const updated = setRunFindingDecision({ clientRequestId, runId, round, issueId, action, reason, fallbackRun, uiLocale })
     orca.panels.post('cr.runChanged', updated)
     return updated
   })

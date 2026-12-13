@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -3263,6 +3263,221 @@ test('real Chromium renders Phase 1 O1/O2/O4/O5/O7/O12-R9 states, sign-off RPC, 
           check(Boolean(unvEl), 'O12-R9: single-reviewer unverified fix notice renders in locale ' + loc);
           check(document.documentElement.scrollWidth === 330, 'O7+O12-R9: zero overflow at 330px in locale ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium renders Batch 2 per-finding ledger triage, missingVerification, O7 n/N progress, inline reason, legacy compatibility, and zero overflow across 11 locales at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        await tick();
+        const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+        let rev = 50;
+
+        // 1. Ledger run with 2 blocking findings (RD-001 with evidence, RD-002 missing evidence) + missingVerification notice + O7 1/2 progress
+        const baseLedgerRun = {
+          runId: 'run-b2-ledger',
+          revision: 1,
+          clientRequestId: 'b2-ledger-req-0001',
+          round: 2,
+          maxRounds: 3,
+          previousRunId: 'run-b2-r1',
+          convergenceLocked: true,
+          previousBlockingCount: 2,
+          startedAt: Date.now() - 4000,
+          completedAt: Date.now() - 1000,
+          project: 'demo',
+          workspaceId: 'wt-b2',
+          workspacePath: '/tmp/demo',
+          dispatchSettled: true,
+          reportDir: '/tmp/reports/demo/run-b2-ledger',
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          findingsLedger: {
+            schemaVersion: 1,
+            runId: 'run-b2-ledger',
+            round: 2,
+            previousRunId: 'run-b2-r1',
+            updatedAt: '2026-01-02T00:00:00.000Z',
+            missingVerificationSlots: ['claude'],
+            missingVerificationIssueIds: ['RD-002'],
+            entries: [
+              {
+                issueId: 'RD-001',
+                severity: 'high',
+                file: 'src/auth.ts',
+                line: 42,
+                title: 'Missing signature check on refresh token',
+                evidence: 'Unsigned JWT bypasses line 42',
+                sources: ['codex', 'claude'],
+                firstSeenRound: 1,
+                lastSeenRound: 2,
+                observations: [],
+                validity: 'confirmed',
+                disposition: 'fixed',
+                verification: 'passed',
+                requiresVerification: true,
+                history: []
+              },
+              {
+                issueId: 'RD-002',
+                severity: 'medium',
+                file: 'src/client.ts',
+                line: 18,
+                title: 'Missing HTTP timeout guard',
+                missingEvidence: true,
+                sources: ['codex'],
+                firstSeenRound: 1,
+                lastSeenRound: 2,
+                observations: [],
+                validity: 'disputed',
+                validityActor: 'codex',
+                validityReason: 'Direct caller still bypasses timeout',
+                disposition: 'none',
+                verification: 'unverified',
+                requiresVerification: true,
+                history: []
+              }
+            ]
+          },
+          gate: {
+            verdict: 'INCOMPLETE',
+            reason: 'missingVerification',
+            high: 0, medium: 1, low: 0, info: 0, blocking: 1, advisory: 0, total: 1,
+            parsedCount: 2,
+            missingVerificationSlots: ['claude'],
+            missingVerificationIssueIds: ['RD-002'],
+            verifiedBlockingCount: 1,
+            trackedBlockingCount: 2,
+            reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true
+          },
+          launched: [
+            {
+              agent: 'codex', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' },
+              reportPath: '/tmp/reports/demo/run-b2-ledger/codex-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, advisory: 0, total: 1 }
+            },
+            {
+              agent: 'claude', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'claude-sonnet' }, effective: { model: 'claude-sonnet' },
+              reportPath: '/tmp/reports/demo/run-b2-ledger/claude-review.md',
+              findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0 }
+            }
+          ]
+        };
+
+        window.nextLatestRun = copy(baseLedgerRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'wt-b2', displayName: 'demo', branch: 'main' } });
+        await tick();
+        await tick();
+        await tick();
+
+        check(Boolean(q('[data-ledger-findings="true"]')), 'Ledger findings container must render');
+        check(all('.run-finding-row.is-ledger').length === 2, 'Both RD-001 and RD-002 ledger rows must render');
+        check(q('[data-issue-id="RD-001"]').textContent.includes('RD-001'), 'RD-001 issueId rendered');
+        check(Boolean(q('[data-issue-id="RD-002"] [data-no-evidence="true"]')), 'RD-002 missingEvidence pill rendered');
+        check(Boolean(q('[data-missing-verification-notice="true"]')), 'missingVerification notice rendered');
+        check(q('[data-missing-verification-notice="true"]').textContent.includes('RD-002'), 'missingVerification names RD-002');
+        check(Boolean(q('[data-regression-notice="true"]')) && q('[data-regression-notice="true"]').textContent.includes('1 / 2'), 'O7 n/N progress rendered');
+
+        // 2. Click Fix on RD-002 -> calls cr.setFindingDecision(to_fix), then toggle active Fix -> reset
+        const fixBtn = q('[data-issue-id="RD-002"] [data-action="triage-finding"][data-triage-action="to_fix"]');
+        check(Boolean(fixBtn), 'Fix button present on RD-002');
+        fixBtn.click();
+        await tick();
+        const fixCall = calls.filter(c => c.method === 'cr.setFindingDecision').at(-1);
+        check(Boolean(fixCall) && fixCall.input.issueId === 'RD-002' && fixCall.input.action === 'to_fix', 'Fix click invokes cr.setFindingDecision(to_fix)');
+        const afterFixRun = copy(baseLedgerRun);
+        afterFixRun.revision = 2;
+        afterFixRun.findingsLedger.entries[1].validity = 'confirmed';
+        afterFixRun.findingsLedger.entries[1].validityActor = 'user';
+        afterFixRun.findingsLedger.entries[1].disposition = 'to_fix';
+        afterFixRun.findingsLedger.entries[1].dispositionActor = 'user';
+        pending['cr.setFindingDecision'].ok(afterFixRun);
+        await tick();
+        const activeFixBtn = q('[data-issue-id="RD-002"] [data-action="triage-finding"][data-triage-action="reset"]');
+        check(Boolean(activeFixBtn) && activeFixBtn.classList.contains('is-active'), 'Active Fix button switches to toggle-reset');
+
+        // 3. Click Reject on RD-002 -> opens compact inline reason form -> verify 330px zero overflow across ALL 11 locales with open form!
+        const rejectBtn = q('[data-issue-id="RD-002"] [data-action="triage-finding"][data-triage-action="rejected"]');
+        rejectBtn.click();
+        await tick();
+        check(Boolean(q('[data-triage-reason-form="RD-002"]')), 'Clicking Reject opens inline reason form');
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(document.documentElement.scrollWidth === 330, 'Batch 2 ledger + open reason form zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+        // Switch back to en, type reason, click Apply -> calls cr.setFindingDecision(rejected, reason)
+        fixture.uiLocale = 'en';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        const reasonInput = q('[data-triage-reason-input="RD-002"]');
+        reasonInput.value = 'Internal only';
+        reasonInput.dispatchEvent(new Event('input', { bubbles: true }));
+        q('[data-action="triage-finding-confirm"][data-issue-id="RD-002"]').click();
+        await tick();
+        const rejectCall = calls.filter(c => c.method === 'cr.setFindingDecision').at(-1);
+        check(Boolean(rejectCall) && rejectCall.input.action === 'rejected' && rejectCall.input.reason === 'Internal only', 'Apply submits rejected decision with inline reason');
+        const passedRun = copy(baseLedgerRun);
+        passedRun.revision = 3;
+        delete passedRun.findingsLedger.missingVerificationSlots;
+        delete passedRun.findingsLedger.missingVerificationIssueIds;
+        passedRun.findingsLedger.entries[1].validity = 'rejected';
+        passedRun.findingsLedger.entries[1].validityActor = 'user';
+        passedRun.findingsLedger.entries[1].validityReason = 'Internal only';
+        passedRun.gate = {
+          verdict: 'PASS_WITH_NOTES',
+          reason: 'userTriaged',
+          high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0,
+          parsedCount: 2, verifiedBlockingCount: 1, trackedBlockingCount: 2,
+          reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true
+        };
+        pending['cr.setFindingDecision'].ok(passedRun);
+        await tick();
+        check(!q('[data-triage-reason-form="RD-002"]'), 'Inline reason form closes after submit');
+        check(q('.run-verdict-badge').textContent.includes('Pass w/ notes'), 'Verdict updates immediately to Pass w/ notes');
+
+        // 4. Accept risk + Enter key submission
+        q('[data-issue-id="RD-002"] [data-action="triage-finding"][data-triage-action="accepted_risk"]').click();
+        await tick();
+        const riskInput = q('[data-triage-reason-input="RD-002"]');
+        riskInput.value = 'Acceptable risk';
+        riskInput.dispatchEvent(new Event('input', { bubbles: true }));
+        riskInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await tick();
+        const riskCall = calls.filter(c => c.method === 'cr.setFindingDecision').at(-1);
+        check(Boolean(riskCall) && riskCall.input.action === 'accepted_risk' && riskCall.input.reason === 'Acceptable risk', 'Enter submits accepted_risk with reason');
+        pending['cr.setFindingDecision'].ok(copy(passedRun));
+        await tick();
+
+        // 5. Legacy no-ledger run compatibility: renders dedupedFindings cleanly without ledger controls
+        const legacyRun = copy(passedRun);
+        legacyRun.runId = 'run-b2-legacy';
+        legacyRun.revision = 4;
+        delete legacyRun.findingsLedger;
+        legacyRun.dedupedFindings = [
+          { id: 'f1', severity: 'medium', file: 'src/old.ts', line: 10, title: 'Legacy finding without ledger', sources: ['codex'], status: 'open' }
+        ];
+        events['cr.runChanged'](legacyRun);
+        await tick();
+        check(!q('[data-ledger-findings="true"]'), 'Legacy run does not render ledger container');
+        check(all('.run-finding-row').length === 1 && q('.run-finding-title').textContent.includes('Legacy finding without ledger'), 'Legacy dedupedFindings still render cleanly');
+        check(document.documentElement.scrollWidth === 330, 'Legacy run zero overflow at 330px');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));

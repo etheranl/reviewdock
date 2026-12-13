@@ -27,6 +27,7 @@ import {
   readFindingsLedger,
   reconcileRunStatus,
   runMultiAgentReview,
+  setRunFindingDecision,
   writeFindingsLedger,
   writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
@@ -765,4 +766,220 @@ test('O11-4 + O7 + A3: ledger gate handles missingVerification without convergen
       assert.notEqual(d.regressionVerifiedProgress(2, 3), enDoc.regressionVerifiedProgress(2, 3), `${loc} O7 progress must be localized`)
     }
   }
+}))
+
+test('O11-5: setRunFindingDecision RPC persists triage across managed & external runs, updates gate/summary/HISTORY, restores baseline on reset, and protects newer LATEST-SUMMARY.md', async () => isolated(async (dir) => {
+  const proj = initGitRepoForLedger(dir)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy = { ...cfg.reviewPolicy, autoFixAndReReview: false, maxRounds: 3 }
+  const catalog = discoverCatalog(cfg)
+  const ws: FocusedWorkspaceInfo = {
+    workspaceId: 'ws-rpc-ledger',
+    project: 'demo-rpc',
+    branch: 'main',
+    path: proj,
+    hostId: 'local',
+    kind: 'worktree'
+  }
+  const mockExec = (cmd: string, args: string[]) => {
+    if (cmd.endsWith('mock-orca')) {
+      if (args[0] === 'terminal' && args[1] === 'create') return { ok: true, stdout: '{"terminalId":"term-rpc-1"}\n', stderr: '' }
+      return { ok: true, stdout: '{}\n', stderr: '' }
+    }
+    return { ok: true, stdout: '', stderr: '' }
+  }
+
+  // 1. Managed Round 1 run with 2 blocking findings (1 without evidence)
+  const run = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: randomUUID(),
+      resetRound: true,
+      uiLocale: 'en',
+      onSettled: resolve,
+      execute: mockExec
+    })
+  })
+  fs.writeFileSync(
+    run.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"index.ts","line":1,"title":"Unchecked token signature","evidence":"Forged JWT accepted"},{"severity":"medium","file":"src/http.ts","line":12,"title":"Missing request timeout"}]\n```\n'
+  )
+  fs.writeFileSync(
+    run.launched[1].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nNo findings.\n'
+  )
+  const ready = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(ready.findingsLedger?.entries.length, 2)
+  assert.equal(ready.gate?.verdict, 'BLOCKED')
+
+  // Validation guards
+  assert.throws(
+    () => setRunFindingDecision({ clientRequestId: run.clientRequestId, runId: 'wrong-id', round: 1, issueId: 'RD-001', action: 'to_fix' }),
+    /does not match/
+  )
+  assert.throws(
+    () => setRunFindingDecision({ clientRequestId: run.clientRequestId, runId: run.runId, round: 1, issueId: 'RD-999', action: 'to_fix' }),
+    /not found/
+  )
+  assert.throws(
+    () => setRunFindingDecision({ clientRequestId: run.clientRequestId, runId: run.runId, round: 1, issueId: 'RD-001', action: 'bogus' as never }),
+    /Unsupported/
+  )
+
+  // Mark RD-001 to_fix -> still BLOCKED
+  const afterFix = setRunFindingDecision({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 1,
+    issueId: 'RD-001',
+    action: 'to_fix',
+    uiLocale: 'en',
+    now: 1700000100000
+  })
+  assert.equal(afterFix.findingsLedger?.entries[0].validity, 'confirmed')
+  assert.equal(afterFix.findingsLedger?.entries[0].disposition, 'to_fix')
+  assert.equal(afterFix.findingsLedger?.entries[0].dispositionActor, 'user')
+  assert.equal(afterFix.gate?.verdict, 'BLOCKED')
+
+  // Reject RD-001 & accept risk on RD-002 -> gate becomes PASS_WITH_NOTES (userTriaged), persisted on disk + summary + HISTORY
+  const afterReject = setRunFindingDecision({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 1,
+    issueId: 'RD-001',
+    action: 'rejected',
+    reason: 'Verified upstream gateway signs token',
+    uiLocale: 'en',
+    now: 1700000200000
+  })
+  assert.equal(afterReject.gate?.verdict, 'BLOCKED', 'RD-002 is still unresolved')
+
+  const afterAccept = setRunFindingDecision({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 1,
+    issueId: 'RD-002',
+    action: 'accepted_risk',
+    reason: 'Internal dev tool only',
+    uiLocale: 'en',
+    now: 1700000300000
+  })
+  assert.equal(afterAccept.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(afterAccept.gate?.reason, 'userTriaged')
+  const persistedLedger = readFindingsLedger(run.reportDir)!
+  assert.equal(persistedLedger.entries.find(e => e.issueId === 'RD-001')?.validity, 'rejected')
+  assert.equal(persistedLedger.entries.find(e => e.issueId === 'RD-001')?.validityActor, 'user')
+  assert.equal(persistedLedger.entries.find(e => e.issueId === 'RD-002')?.disposition, 'accepted_risk')
+  assert.equal(persistedLedger.entries.find(e => e.issueId === 'RD-002')?.validity, 'confirmed')
+
+  const summaryMd = fs.readFileSync(afterAccept.summaryDocPath!, 'utf8')
+  const historyMd = fs.readFileSync(afterAccept.historyDocPath!, 'utf8')
+  assert.ok(summaryMd.includes('PASS_WITH_NOTES') && summaryMd.includes('Verified upstream gateway signs token'))
+  assert.ok(summaryMd.includes('Internal dev tool only') && summaryMd.includes('[No evidence]'))
+  assert.ok(historyMd.includes('RD-001') && historyMd.includes('RD-002'))
+
+  // Reset RD-002 -> restores pending/none and returns gate to BLOCKED
+  const afterReset = setRunFindingDecision({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 1,
+    issueId: 'RD-002',
+    action: 'reset',
+    uiLocale: 'en',
+    now: 1700000400000
+  })
+  const resetRd2 = afterReset.findingsLedger?.entries.find(e => e.issueId === 'RD-002')!
+  assert.equal(resetRd2.validity, 'pending')
+  assert.equal(resetRd2.disposition, 'none')
+  assert.equal(afterReset.gate?.verdict, 'BLOCKED')
+
+  // 2. Superseded LATEST-SUMMARY.md protection: create a newer sibling run directory & LATEST-SUMMARY.md
+  const bucketDir = path.dirname(run.reportDir)
+  const newerRunId = `${Number(run.runId.slice(0, 4)) + 1}${run.runId.slice(4, 19)}-newer`
+  const newerDir = path.join(bucketDir, newerRunId)
+  fs.mkdirSync(newerDir, { recursive: true })
+  fs.writeFileSync(path.join(newerDir, 'review-summary.md'), '# Newer Round 2 Summary\n')
+  const latestPath = path.join(bucketDir, 'LATEST-SUMMARY.md')
+  fs.writeFileSync(latestPath, '# Newer Round 2 Summary\n')
+
+  setRunFindingDecision({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 1,
+    issueId: 'RD-002',
+    action: 'accepted_risk',
+    reason: 'Keep older round triaged',
+    uiLocale: 'en',
+    now: 1700000500000
+  })
+  assert.equal(fs.readFileSync(latestPath, 'utf8'), '# Newer Round 2 Summary\n', 'Updating an older round MUST NOT overwrite a newer LATEST-SUMMARY.md')
+
+  // 3. External run support via fallbackRun
+  const extDir = path.join(dir, 'reports', 'ext-demo', '20260103T000000Z-r2')
+  fs.mkdirSync(extDir, { recursive: true })
+  const extRep = path.join(extDir, 'codex-review.md')
+  fs.writeFileSync(
+    extRep,
+    '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"index.ts","line":1,"title":"External run blocker","evidence":"repro"}]\n```\n'
+  )
+  const extLedger = buildOrReconcileFindingsLedger({
+    runId: '20260103T000000Z-r2',
+    round: 2,
+    reports: [{ slotId: 'codex', parsed: true, findings: [{ id: '1', severity: 'high', file: 'index.ts', line: 1, title: 'External run blocker', evidence: 'repro', sources: ['codex'], status: 'open' }] }],
+    nowIso: '2026-01-03T00:00:00.000Z'
+  })
+  writeFindingsLedger(extDir, extLedger)
+  const extFallback: CrReviewLaunchResult = {
+    runId: '20260103T000000Z-r2',
+    revision: 1,
+    clientRequestId: 'external-20260103T000000Z-r2',
+    round: 2,
+    maxRounds: 3,
+    startedAt: 1700001000000,
+    completedAt: 1700001050000,
+    reportDir: extDir,
+    project: 'ext-demo',
+    workspaceId: 'ws-ext',
+    workspacePath: proj,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    expected: ['codex'],
+    actual: ['codex'],
+    failed: [],
+    reportsComplete: true,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    findingsLedger: extLedger,
+    launched: [
+      {
+        agent: 'codex',
+        status: 'accepted',
+        stage: 'reportReady',
+        requested: { model: 'gpt-5.4' },
+        effective: { model: 'gpt-5.4' },
+        reportPath: extRep,
+        findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1 }
+      }
+    ]
+  }
+  const extUpdated = setRunFindingDecision({
+    clientRequestId: extFallback.clientRequestId,
+    runId: extFallback.runId,
+    round: 2,
+    issueId: 'RD-001',
+    action: 'rejected',
+    reason: 'External false positive',
+    fallbackRun: extFallback,
+    uiLocale: 'en',
+    now: 1700001100000
+  })
+  assert.equal(extUpdated.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(extUpdated.gate?.reason, 'userTriaged')
+  assert.equal(readFindingsLedger(extDir)?.entries[0].validity, 'rejected')
+  assert.ok(fs.existsSync(path.join(extDir, '.external-state.json')))
 }))
