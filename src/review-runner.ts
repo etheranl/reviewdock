@@ -58,6 +58,7 @@ export {
   isBlockingEntryResolved, isBlockingSeverity, isEntryAuthorRejectedOrDisputed, isEntryConfirmedValid,
   readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger, type ReviewerContributionStat
 } from './runner/ledger'
+export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareTriageScript } from './runner/triage-script'
 
 export {
   evaluateGate,

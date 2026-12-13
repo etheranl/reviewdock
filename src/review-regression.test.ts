@@ -3013,8 +3013,13 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   assert.ok(r2CoordSpec.includes('Single-Author Minimal Fix, Convergence Lock & Circuit Breaker'), 'Round 2+ must keep Single-Author coordinator fix across ALL rounds')
 
   // Round 2 drops blocking from 2 -> 1 (converging!) -> NO convergence halt, and Antigravity (NOT codex/devin) owns Round 2 fix!
-  fs.writeFileSync(r2St.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"src/b.ts","line":1,"title":"Remaining bug in b.ts"}]\n```\n')
-  fs.writeFileSync(r2St.launched[1].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n```reviewdock-findings\n[{"severity":"low","file":"src/b.ts","line":1,"title":"Style nit"}]\n```\n')
+  const r1BlockingIds = (afterSingleAudit.findingsLedger?.entries ?? [])
+    .filter(e => e.severity === 'high' || e.severity === 'medium')
+    .map(e => e.issueId)
+  const r2VerCodex = JSON.stringify(r1BlockingIds.map((id, i) => ({ issueId: id, result: i === 0 ? 'fixed' : 'not_fixed' })))
+  const r2VerDevin = JSON.stringify(r1BlockingIds.map((id) => ({ issueId: id, result: 'fixed' })))
+  fs.writeFileSync(r2St.launched[0].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"medium","file":"src/b.ts","line":1,"title":"Remaining bug in b.ts"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerCodex}\n\`\`\`\n`)
+  fs.writeFileSync(r2St.launched[1].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"low","file":"src/b.ts","line":1,"title":"Style nit"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerDevin}\n\`\`\`\n`)
   const r2Converging = reconcileRunStatus(r2Run.clientRequestId)!
   assert.equal(r2Converging.convergenceHalted, undefined, 'Strictly fewer blocking findings (2 -> 1) must NOT trip convergence breaker')
   assert.equal(r2Converging.fixHandoff?.owner, 'originalSession')
@@ -3051,8 +3056,13 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   assert.equal(r3St.round, 3)
 
   // Case A — Oscillation: blocking stays 1 (not < R2's 1) on `src/b.ts`, which was just patched in Round 2!
-  fs.writeFileSync(r3St.launched[0].reportPath, '<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src/b.ts","line":1,"title":"Re-flagged b.ts after R2 patch"}]\n```\n')
-  fs.writeFileSync(r3St.launched[1].reportPath, '<!-- reviewdock-summary {"round":3,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  const r2UnresolvedIds = (afterR2Agy.findingsLedger?.entries ?? [])
+    .filter(e => (e.severity === 'high' || e.severity === 'medium') && e.verification !== 'passed')
+    .map(e => e.issueId)
+  const r3VerCodex = JSON.stringify(r2UnresolvedIds.map((id, i) => ({ issueId: id, result: i === 0 ? 'regressed' : 'fixed' })))
+  const r3VerDevin = JSON.stringify(r2UnresolvedIds.map((id) => ({ issueId: id, result: 'fixed' })))
+  fs.writeFileSync(r3St.launched[0].reportPath, `<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"high","file":"src/b.ts","line":1,"title":"Re-flagged b.ts after R2 patch"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r3VerCodex}\n\`\`\`\n`)
+  fs.writeFileSync(r3St.launched[1].reportPath, `<!-- reviewdock-summary {"round":3,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n\`\`\`reviewdock-verification\n${r3VerDevin}\n\`\`\`\n`)
   const r3Osc = reconcileRunStatus(r3Run.clientRequestId)!
   assert.equal(r3Osc.convergenceHalted?.reason, 'oscillation')
   assert.equal(r3Osc.convergenceHalted?.previousRound, 2)

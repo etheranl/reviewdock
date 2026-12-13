@@ -12,6 +12,7 @@ import type {
   AgentId,
   CrCatalog,
   CrConfig,
+  CrFindingsLedger,
   CrFixPlan,
   LaunchCapability,
   LaunchSettings,
@@ -26,6 +27,12 @@ import {
   resolveReReviewersForFixPlan,
   roundGate
 } from './gate'
+import {
+  FINDINGS_LEDGER_FILENAME,
+  isBlockingEntryResolved,
+  isBlockingSeverity,
+  isEntryAuthorRejectedOrDisputed
+} from './ledger'
 import { readTextPrefix, REPORT_LANGUAGE_NAMES, sameLocalWorkspacePath, toWorktreeSelector } from './paths'
 import {
   buildFullRepoDirectives,
@@ -33,6 +40,7 @@ import {
   FULL_REPO_SKIP_PATTERNS,
   sanitizeInlineRepoValue
 } from './scope'
+import { PREPARE_TRIAGE_SCRIPT_FILENAME } from './triage-script'
 import type { CrossReviewHandoffContext, Run } from './types'
 
 const orcaAgent = (effort: boolean): LaunchCapability => ({
@@ -105,6 +113,7 @@ export function buildReviewSpecMarkdown(
     readOnlyOverride?: boolean
     previousReports?: string[]
     previousRunId?: string
+    previousLedger?: CrFindingsLedger | null
     sameScopeConfirmed?: boolean
     fixPlanOverride?: CrFixPlan
     coordinatorReused?: boolean
@@ -239,7 +248,7 @@ export function buildReviewSpecMarkdown(
         '4. **Open Questions for Decision**'
       ].join('\n'),
       `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
-      'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links. Use workspace-relative doc/module/file paths when applicable; set `"line": 0` (or omit `line`/`file`) for system-level or document-level findings, and use concrete `"line": <n>` (`n > 0`) whenever citing a specific line in code or an RFC:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change"}]\n```',
+      'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links. For every **High / Medium** blocking finding, include `"evidence"` citing the concrete failure scenario, contract violation, or reproduction condition (omitting `"evidence"` flags the finding as "No evidence" without changing severity). Use workspace-relative doc/module/file paths when applicable; set `"line": 0` (or omit `line`/`file`) for system-level or document-level findings, and use concrete `"line": <n>` (`n > 0`) whenever citing a specific line in code or an RFC:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change","evidence":"Concrete trigger condition or invariant broken in docs/rfc.md"}]\n```',
       ...(archWholeRepoCoverage ? [coverageBlockInstruction] : []),
       siblingIsolationInstruction,
       `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly single-round and read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
@@ -346,18 +355,75 @@ export function buildReviewSpecMarkdown(
     sections.push(
       [
         '## Round 2+ Convergence Lock (Strict Regression-Only Verification)',
-        '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium findings are actually resolved, and (b) whether the fix patch itself introduced any **new, objectively demonstrable High/Medium regression**.',
+        '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium findings are actually resolved (and adjudicate any author-rejected findings listed below), and (b) whether the fix patch itself introduced any **new, objectively demonstrable High/Medium regression**.',
         isFullRepo
           ? '2. **Do NOT expand scope or re-scan the entire repository**: never re-scan the full repository or re-audit untouched code from earlier rounds to hunt for fresh issues.'
           : '2. **Do NOT expand scope**: never re-audit untouched code from earlier rounds to hunt for fresh issues.',
         '3. **Never block on style or alternative designs**: if the fix is correct, safe, and tests pass — even if you would implement it differently — rate `PASS` or `PASS_WITH_NOTES` and place alternative suggestions under `Info` (NEVER `Medium` or `High`).'
       ].join('\n')
     )
+
+    const prevLedger = specOptions?.previousLedger
+    const trackedBlockers = prevLedger
+      ? prevLedger.entries.filter(e => isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e))
+      : []
+    const userTriagedItems = prevLedger
+      ? prevLedger.entries.filter(e => e.validityActor === 'user' || e.dispositionActor === 'user')
+      : []
+    const fixItems = trackedBlockers.filter(e => !isEntryAuthorRejectedOrDisputed(e))
+    const disputedItems = trackedBlockers.filter(e => isEntryAuthorRejectedOrDisputed(e))
+
+    const verificationLines: string[] = [
+      '## Required Per-Issue Verification (`reviewdock-verification`)',
+      'Report the verification status of EVERY tracked `issueId` from the previous round in a dedicated fenced `reviewdock-verification` JSON block (strictly separate from `reviewdock-findings`). Omitting the `reviewdock-verification` block or omitting any required `issueId` causes the round gate to settle as `INCOMPLETE` (`missingVerification`):'
+    ]
+    if (fixItems.length > 0) {
+      verificationLines.push('### Items To Verify Fix (`fixed` | `not_fixed` | `regressed`)')
+      for (const e of fixItems) {
+        const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
+        const note = e.dispositionReason ? ` — note: ${e.dispositionReason}` : ''
+        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]${loc}: ${e.title}${note}`)
+      }
+    }
+    if (disputedItems.length > 0) {
+      verificationLines.push(
+        '### Author-Rejected / Disputed Items To Adjudicate (`upheld` | `withdrawn`)',
+        'Independently inspect the code and the author’s counter-evidence below. Vote `"upheld"` if the defect still stands, or `"withdrawn"` **ONLY with concrete verified `"evidence"`** (a `"withdrawn"` vote without verified `"evidence"` is conservatively treated as `"upheld"` / `disputed`):'
+      )
+      for (const e of disputedItems) {
+        const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
+        const reasonPart = e.validityReason ? ` | Author reason: ${e.validityReason}` : ''
+        const counterPart = e.counterEvidence ? ` | Author counter-evidence: ${e.counterEvidence}` : ''
+        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]${loc}: ${e.title}${reasonPart}${counterPart}`)
+      }
+    }
+    if (userTriagedItems.length > 0) {
+      verificationLines.push('### Persisted User Triage Decisions (Honor These Decisions)')
+      for (const e of userTriagedItems) {
+        const decisionDesc =
+          e.validity === 'rejected' && e.validityActor === 'user'
+            ? 'user-rejected'
+            : e.disposition === 'accepted_risk'
+              ? 'user-accepted-risk'
+              : e.disposition === 'to_fix'
+                ? 'user-selected-to-fix'
+                : `${e.validity}/${e.disposition}`
+        const reasonPart = e.dispositionReason || e.validityReason ? ` (${e.dispositionReason || e.validityReason})` : ''
+        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]: ${decisionDesc}${reasonPart}`)
+      }
+    }
+    verificationLines.push(
+      '```reviewdock-verification',
+      '[{"issueId":"RD-001","result":"fixed","note":"Verified guard added"},{"issueId":"RD-002","result":"upheld","note":"Still reachable on empty input","evidence":"src/example.ts:42 has no null guard"}]',
+      '```',
+      '- Report ONLY **new** regressions introduced by the fix patch in `reviewdock-findings` (do not duplicate prior `issueId`s as new findings).'
+    )
+    sections.push(verificationLines.join('\n'))
   }
 
   sections.push(
     `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
-    'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix"}]\n```',
+    'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths). For every **High / Medium** blocking finding, include `"evidence"` describing the concrete trigger path or reproduction condition (omitting `"evidence"` flags the finding as "No evidence" without changing its severity):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix","evidence":"Calling parse(null) at src/example.ts:42 throws TypeError"}]\n```',
     ...(!isReadOnlyLocked && isFullRepo && !shouldApplyConvergenceLock ? [coverageBlockInstruction] : []),
     siblingIsolationInstruction,
     'Only objective unresolved **High / Medium** findings block and trigger fixes or follow-up rounds (Low / Info items are advisory only). Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
@@ -736,12 +802,21 @@ export function buildCoordinatorSpecMarkdown(
             ...launchScriptLines,
             '```'
           ])
-    ].join('\n'),
-    '## Step 2 — Collect All Reports & Verify Completeness',
+    ].join('\n')
+  ]
+  const prepareTriagePath = path.join(run.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME)
+  const ledgerPath = path.join(run.reportDir, FINDINGS_LEDGER_FILENAME)
+  const prepareTriageCmd = isWin
+    ? `node ${powershellSingleQuote(prepareTriagePath)}`
+    : `node ${shellSingleQuote(prepareTriagePath)}`
+
+  sections.push(
+    '## Step 2 — Collect All Reports, Generate Deterministic Ledger & Verify Completeness',
     [
       '1. Wait until every reviewer has sent `worker_done` (or escalated) and verify that every expected `<agent>-review.md` report file exists and is non-empty.',
       '2. Never fabricate a missing report or silently replace an unavailable reviewer with another agent; if any reviewer fails, report its exact error and keep the run incomplete.',
-      '3. Authoritative plugin gate: ReviewDock computes the canonical round gate verdict (unresolved High/Medium findings block every round; ' + (
+      `3. **Synchronous Pre-Triage Ledger (\`${FINDINGS_LEDGER_FILENAME}\`)**: Once all expected reports are on disk — BEFORE writing \`fix-summary\` or opening Round 2 — synchronously run \`${prepareTriageCmd}\`. This zero-dependency script deterministically writes \`${ledgerPath}\` and prints every stable \`issueId\` (\`RD-001\`, \`RD-002\`, …) to stdout immediately with zero polling wait, while preserving any user triage decisions (\`actor === "user"\`, e.g. \`to_fix\`, \`rejected\`, \`accepted_risk\`) already saved from the ReviewDock panel. Honor all persisted user decisions during triage and fixes.`,
+      '4. Authoritative plugin gate: ReviewDock computes the canonical round gate verdict (unresolved High/Medium findings block every round; ' + (
         roundGate(run, effectiveMaxRounds, 0, 1, true) === 'passWithNotes'
           ? 'when zero unresolved Medium/High findings remain, remaining Low/Info items pass without blocking on any round).'
           : isArchitecture
@@ -749,12 +824,12 @@ export function buildCoordinatorSpecMarkdown(
             : 'when only Low items remain, explicit user confirmation is required on every round).'
       ) + ' Submit your triage disposition and rationale rather than self-declaring a final gate verdict.',
       keepSubReviewersOpen
-        ? '4. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
+        ? '5. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
         : isWin
-          ? '4. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (using `orca` or `$env:ORCA_CLI_COMMAND`, and keep this coordinator conversation open to present the final summary).'
-          : '4. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
+          ? '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (using `orca` or `$env:ORCA_CLI_COMMAND`, and keep this coordinator conversation open to present the final summary).'
+          : '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
     ].join('\n')
-  ]
+  )
 
   if (hasAutoFix && plan.executor === 'origin') {
     const bucketDir = path.dirname(run.reportDir)
@@ -777,9 +852,9 @@ export function buildCoordinatorSpecMarkdown(
         `3. **Single-Author Minimal Surgical Fix (YOU — \`${authorAgent}\` — across ALL rounds)**:`,
         `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain (and the circuit breaker did not trip): fix them directly in the working tree yourself using the **minimal surgical patch** needed (no opportunistic refactoring of untouched code). Never delegate code edits to background reviewer workers.`,
         '   - Run relevant build/typecheck/tests and never run `git commit`, `git push`, `git reset --hard`, or switch branches.',
-        `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` (listing every modified workspace-relative file in \`changedFiles\` so ReviewDock captures \`${authorPatchPath}\` for one-click Undo/Reapply and refuses patches with missing or undeclared files), and update \`${stateFile}\` with \`decision\`, \`phase\`, and \`fixSummaryPath\`.`,
-        `4. **Round ${nextRound}+ Strict Regression-Only Verification (Convergence Lock & Per-Round Fix Summaries)**:`,
-        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`${isWin ? `(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')` : `$(date -u +%Y%m%dT%H%M%SZ)`}-r${nextRound}\`), update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, \`Previous run: ${run.runId}\`, referencing \`${authorFixSummaryPath}\` and \`${authorPatchPath}\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`,
+        `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` AND a fenced \`reviewdock-dispositions\` JSON array (or inline \`dispositions\` field) giving an explicit per-item disposition for **every** blocking \`issueId\` from \`${FINDINGS_LEDGER_FILENAME}\`: \`[{"issueId":"RD-001","action":"accepted","reason":"Fixed guard"},{"issueId":"RD-002","action":"rejected","reason":"Guarded upstream","counterEvidence":"src/middleware.ts:15"}]\` (any omitted blocking \`issueId\` remains \`pending\` and is never silently dropped; honor any persisted \`actor === "user"\` decisions). Update \`${stateFile}\` with \`decision\`, \`phase\`, and \`fixSummaryPath\`.`,
+        `4. **Round ${nextRound}+ Strict Regression-Only Verification, Partial-Rejection Dispute Adjudication (O12) & Per-Round Fix Summaries**:`,
+        `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`${isWin ? `(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')` : `$(date -u +%Y%m%dT%H%M%SZ)`}-r${nextRound}\`), update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, \`Previous run: ${run.runId}\`, referencing \`${authorFixSummaryPath}\`, \`${authorPatchPath}\`, and \`${ledgerPath}\`, listing EVERY fixed \`issueId\` for \`fixed|not_fixed|regressed\` verification AND — if you accepted/fixed some blockers while rejecting others — listing every author-rejected \`issueId\` with your reason and \`counterEvidence\` for independent \`upheld|withdrawn\` adjudication requiring verified \`evidence\` to withdraw, requiring a fenced \`reviewdock-verification\` JSON block so omitting it marks \`INCOMPLETE (missingVerification)\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + adjudicate author-rejected disputes + check whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}. After Round ${nextRound} reports arrive, synchronously run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\` to materialize Round ${nextRound}'s \`${FINDINGS_LEDGER_FILENAME}\`.`,
         `   - For Round 2 and every subsequent round \`<roundDir>\` (where \`R < ${run.maxRounds}\`): whenever you apply another fix or make a skip/halt triage decision after that round's reports land, you MUST ALSO atomically write \`<roundDir>/fix-summary-${authorAgent}.md\` (with \`changedFiles\` declared), \`<roundDir>/coordinator-decision.json\`, and \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` inside that round's own directory so ReviewDock captures a dedicated per-round patch \`<roundDir>/fix-origin.patch\` for cross-round Undo / Reapply.`
       ].join('\n')
     )
@@ -804,8 +879,8 @@ export function buildCoordinatorSpecMarkdown(
     const verifyClause =
       effectiveVerifyReviewers.length > 0
         ? [
-            `4. **Round ${nextRound}+ Strict Peer Regression Verification (Excluding Fixer \`${fixerSlot}\`)**:`,
-            `   - Once \`${fixerFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, and dispatch strictly read-only regression verification ONLY to peer reviewer(s) \`${effectiveVerifyReviewers.join(', ')}\` (never letting \`${fixerSlot}\` verify its own patch), referencing \`${fixerFixSummaryPath}\` and \`${fixerPatchPath}\`, with the **Round 2+ Convergence Lock** until clean, halted by the circuit breaker, or Round ${run.maxRounds}.`
+            `4. **Round ${nextRound}+ Strict Peer Regression Verification & Dispute Adjudication (Excluding Fixer \`${fixerSlot}\`)**:`,
+            `   - Once \`${fixerFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, and dispatch strictly read-only regression verification ONLY to peer reviewer(s) \`${effectiveVerifyReviewers.join(', ')}\` (never letting \`${fixerSlot}\` verify its own patch), referencing \`${fixerFixSummaryPath}\`, \`${fixerPatchPath}\`, and \`${ledgerPath}\`, listing EVERY fixed \`issueId\` and any rejected \`issueId\` (with reason & \`counterEvidence\`) and requiring a fenced \`reviewdock-verification\` JSON block (\`fixed|not_fixed|regressed\` and \`upheld|withdrawn\` with verified \`evidence\`), with the **Round 2+ Convergence Lock** until clean, halted by the circuit breaker, or Round ${run.maxRounds}. After Round ${nextRound} reports land, run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\`.`
           ]
         : [
             `4. **Single-Reviewer Self-Check Closure (No Independent Peer Re-Reviewers)**:`,
@@ -822,7 +897,7 @@ export function buildCoordinatorSpecMarkdown(
         '2. **Oscillation & Conflict Circuit Breaker**:',
         `   - If reviewers contradict each other OR in Round \`R >= 2\` blocking findings did not decrease vs Round \`R - 1\`, **HALT immediately**, write \`halted\` to \`${stateFile}\` / \`${decisionFilePath}\`, and escalate to the user.`,
         `3. **Frozen Reviewer Minimal Surgical Fix (\`${fixerSlot}\`)**:`,
-        `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain: have \`${fixerSlot}\` apply the minimal surgical patch in the working tree, run relevant tests, never run \`git commit\` / \`git push\` / \`git reset --hard\`, and atomically write \`${fixerFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` so ReviewDock captures \`${fixerPatchPath}\` for one-click Undo/Reapply.`,
+        `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain: have \`${fixerSlot}\` apply the minimal surgical patch in the working tree (honoring any persisted \`actor === "user"\` decisions in \`${FINDINGS_LEDGER_FILENAME}\`), run relevant tests, never run \`git commit\` / \`git push\` / \`git reset --hard\`, and atomically write \`${fixerFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` plus per-item \`reviewdock-dispositions\` covering every blocking \`issueId\` (\`accepted\` or \`rejected\` with \`reason\` & \`counterEvidence\`) so ReviewDock captures \`${fixerPatchPath}\` for one-click Undo/Reapply.`,
         ...verifyClause
       ].join('\n')
     )
@@ -836,7 +911,7 @@ export function buildCoordinatorSpecMarkdown(
       `- Verify \`runId === "${run.runId}"\`, \`round === ${round}\`, and \`final === true\`. If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`,
       '- If the summary file is missing, `runId`/`round` does not match, `final` is `false`, or `reconciledCoordinatorUpdatedAt` has not yet caught up: re-read up to 12 times (5 seconds apart). If still unsettled after retries, report that ReviewDock has not finalized yet and defer to the ReviewDock panel — never report a self-declared pass verdict.',
       ...(!isArchitecture && (hasAutoFix || round >= 2)
-        ? ['- When reporting a convergence-locked re-review pass (Round 2+), explicitly state what was verified (e.g., "Regression check passed: verified N blocking finding(s) from the previous round; full scope was not re-reviewed") rather than presenting it as a fresh full-scope pass.']
+        ? ['- When reporting a convergence-locked re-review pass (Round 2+), explicitly state what was verified: when a findings ledger is present, report `"Verified n / N blocking findings; full scope was not re-reviewed"` (otherwise `"Regression check passed: verified N blocking finding(s) from the previous round; full scope was not re-reviewed"`) rather than presenting it as a fresh full-scope pass.']
         : [])
     ].join('\n'),
     docStr.coordFinalHeading,

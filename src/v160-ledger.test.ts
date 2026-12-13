@@ -1,12 +1,17 @@
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
-import { clearGitCommonDirCache } from './config'
+import { discoverCatalog } from './catalog'
+import { clearGitCommonDirCache, createDefaultConfig } from './config'
 import { extractStructuredFindings } from './findings'
+import type { CrReviewLaunchResult } from './protocol'
 import {
   applyUserFindingDecision,
+  buildCoordinatorSpecMarkdown,
   buildOrReconcileFindingsLedger,
+  buildReviewSpecMarkdown,
   computeLedgerVerificationProgress,
   computeReviewerContributions,
   FINDINGS_LEDGER_FILENAME,
@@ -14,8 +19,12 @@ import {
   parseFixSummaryMarkdown,
   parseReviewReportSummary,
   parseReviewVerificationBlock,
+  PREPARE_TRIAGE_SCRIPT_FILENAME,
   readFindingsLedger,
-  writeFindingsLedger
+  reconcileRunStatus,
+  runMultiAgentReview,
+  writeFindingsLedger,
+  type FocusedWorkspaceInfo
 } from './review-runner'
 
 async function isolated(job: (dir: string) => Promise<void>): Promise<void> {
@@ -410,3 +419,168 @@ test('O11-2: reviewdock-verification parsing is isolated from findings.parsed an
   assert.equal(rd3AfterMerge.dispositionActor, 'user')
   assert.equal(rd3AfterMerge.validity, 'confirmed')
 })
+
+test('O11-3 + O12: prepare-triage.mjs matches reconcile.ts deterministically, preserves user decisions, and R2 specs carry both fixed & rejected items', async () => isolated(async (dir) => {
+  const proj = initGitRepoForLedger(dir)
+  const ws: FocusedWorkspaceInfo = {
+    workspaceId: 'wt-ledger-triage',
+    path: proj,
+    displayName: path.basename(proj),
+    project: path.basename(proj),
+    branch: 'main',
+    kind: 'worktree',
+    hostId: 'local'
+  }
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+  cfg.reviewPolicy.maxRounds = 3
+
+  const execChat = async (_bin: string, args: string[]) => {
+    const cmd = args.slice(0, 2).join(' ')
+    if (cmd === 'terminal list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+    if (cmd === 'agent list') return { stdout: JSON.stringify({ ok: true, result: { agents: [{ kind: 'chat', agent: 'claude', state: 'idle', orcaSessionId: 'chat-triage-1', title: 'Main' }] } }), stderr: '' }
+    if (cmd === 'worktree ps') return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, path: proj, hostId: 'local', agents: [{ orcaSessionId: 'chat-triage-1', activity: { listed: true } }] }] } }), stderr: '' }
+    if (cmd === 'agent send') return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-triage', orcaSessionId: 'chat-triage-1', delivery: 'immediate' } } }), stderr: '' }
+    return { stdout: JSON.stringify({ ok: true }), stderr: '' }
+  }
+
+  const run = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: `triage-${randomUUID()}`,
+      resetRound: true,
+      onSettled: resolve,
+      execute: execChat
+    })
+  })
+
+  // prepare-triage.mjs is written into reportDir at launch
+  const scriptPath = path.join(run.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME)
+  assert.ok(fs.existsSync(scriptPath), 'prepare-triage.mjs must be created in reportDir')
+
+  // Coordinator spec references prepare-triage.mjs on both POSIX and Windows
+  const coordSpecPosix = fs.readFileSync(run.coordinator!.specPath, 'utf8')
+  assert.ok(coordSpecPosix.includes(PREPARE_TRIAGE_SCRIPT_FILENAME))
+  assert.ok(coordSpecPosix.includes('reviewdock-dispositions'))
+  assert.ok(coordSpecPosix.includes('reviewdock-verification'))
+  const coordSpecWin = buildCoordinatorSpecMarkdown(run, cfg, catalog, 'en', { reusedExisting: true, agent: 'claude', platform: 'win32' })
+  assert.ok(coordSpecWin.includes(`node '${scriptPath.replace(/'/g, "''")}'`))
+
+  // Write R1 reports with 2 blocking findings (1 High, 1 Medium)
+  fs.writeFileSync(
+    run.launched[0].reportPath,
+    [
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->',
+      '```reviewdock-findings',
+      JSON.stringify([
+        { severity: 'high', file: 'index.ts', line: 1, title: 'Null deref on empty config', evidence: 'load(null) throws' },
+        { severity: 'medium', file: 'index.ts', line: 1, title: 'Missing timeout on retry loop' }
+      ]),
+      '```'
+    ].join('\n')
+  )
+  fs.writeFileSync(
+    run.launched[1].reportPath,
+    [
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->',
+      '```reviewdock-findings',
+      JSON.stringify([
+        { severity: 'high', file: 'index.ts', line: 1, title: 'Null deref on empty config' }
+      ]),
+      '```'
+    ].join('\n')
+  )
+
+  // Synchronously run prepare-triage.mjs BEFORE reconcileRunStatus -> immediate deterministic ledger
+  const stdout = execFileSync(process.execPath, [scriptPath], { encoding: 'utf8', windowsHide: true })
+  const triageOut = JSON.parse(stdout)
+  assert.equal(triageOut.ok, true)
+  assert.equal(triageOut.blockingCount, 2)
+  assert.deepEqual(triageOut.issues.map((i: { issueId: string }) => i.issueId), ['RD-001', 'RD-002'])
+  assert.equal(triageOut.issues[0].sources.length, 2)
+  assert.equal(triageOut.issues[1].missingEvidence, true)
+
+  // Simulate user clicking "Accept risk" on RD-002 before reconcile runs
+  const diskLedger = readFindingsLedger(run.reportDir)!
+  const userUpdated = applyUserFindingDecision(diskLedger, {
+    issueId: 'RD-002',
+    action: 'accepted_risk',
+    reason: 'Local-only retry bounded by caller'
+  })
+  writeFindingsLedger(run.reportDir, userUpdated)
+
+  // Now reconcileRunStatus runs -> must produce identical RD-001/RD-002 IDs AND preserve user's RD-002 decision!
+  const reconciled = reconcileRunStatus(run.clientRequestId)!
+  assert.deepEqual(reconciled.findingsLedger?.entries.map(e => e.issueId), ['RD-001', 'RD-002'])
+  assert.equal(reconciled.findingsLedger?.entries[1].disposition, 'accepted_risk')
+  assert.equal(reconciled.findingsLedger?.entries[1].dispositionActor, 'user')
+
+  // Re-running prepare-triage.mjs again ALSO preserves user's RD-002 decision!
+  execFileSync(process.execPath, [scriptPath], { encoding: 'utf8', windowsHide: true })
+  const afterSecondScript = readFindingsLedger(run.reportDir)!
+  assert.equal(afterSecondScript.entries[1].disposition, 'accepted_risk')
+  assert.equal(afterSecondScript.entries[1].dispositionActor, 'user')
+
+  // O12 partial rejection in R1 -> R2 spec lists both fixed RD-001 and author-rejected RD-002 with counterEvidence
+  const partialLedger = buildOrReconcileFindingsLedger({
+    runId: run.runId,
+    round: 1,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [
+          { id: 'a', severity: 'high', file: 'index.ts', line: 1, title: 'Null deref on empty config', evidence: 'throws', sources: ['codex'], status: 'open' },
+          { id: 'b', severity: 'medium', file: 'index.ts', line: 1, title: 'Missing timeout on retry loop', evidence: 'loops', sources: ['codex'], status: 'open' }
+        ]
+      }
+    ],
+    fixes: [
+      {
+        actor: 'origin',
+        status: 'fixed',
+        dispositions: [
+          { issueId: 'RD-001', action: 'accepted', reason: 'Added guard' },
+          { issueId: 'RD-002', action: 'rejected', reason: 'Bounded by AbortSignal upstream', counterEvidence: 'caller.ts:12 passes 5s timeout signal' }
+        ]
+      }
+    ]
+  })
+  const r2Spec = buildReviewSpecMarkdown(
+    'codex',
+    { ...reconciled, round: 2, previousRunId: run.runId },
+    'Working tree fixes',
+    path.join(run.reportDir, 'codex-review.md'),
+    'en',
+    {
+      fixedBy: 'claude',
+      previousRunId: run.runId,
+      previousReports: [run.launched[0].reportPath],
+      fixReportPath: path.join(run.reportDir, 'fix-summary-claude.md'),
+      originReviewers: ['codex', 'antigravity'],
+      nextRound: 2
+    },
+    { previousLedger: partialLedger }
+  )
+  assert.ok(r2Spec.includes('Items To Verify Fix'))
+  assert.ok(r2Spec.includes('**RD-001**'))
+  assert.ok(r2Spec.includes('Author-Rejected / Disputed Items To Adjudicate'))
+  assert.ok(r2Spec.includes('**RD-002**'))
+  assert.ok(r2Spec.includes('caller.ts:12 passes 5s timeout signal'))
+  assert.ok(r2Spec.includes('```reviewdock-verification'))
+  assert.ok(r2Spec.includes('missingVerification'))
+
+  // Bundled English skills/cr/SKILL.md parity assertions for Batch 2
+  const skillMd = fs.readFileSync(path.resolve('skills/cr/SKILL.md'), 'utf8')
+  assert.ok(skillMd.includes('findings-ledger.json'))
+  assert.ok(skillMd.includes('prepare-triage.mjs'))
+  assert.ok(skillMd.includes('reviewdock-dispositions'))
+  assert.ok(skillMd.includes('reviewdock-verification'))
+  assert.ok(skillMd.includes('missingVerification'))
+  assert.ok(skillMd.includes('"evidence"'))
+}))

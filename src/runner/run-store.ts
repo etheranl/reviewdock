@@ -24,6 +24,7 @@ import type {
 } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorFixSummaryPath } from './coordinator-state'
 import { isRunActive, resolveEffectiveFixPlan, resolveReReviewersForFixPlan, summarize } from './gate'
+import { readFindingsLedger } from './ledger'
 import {
   assertReportDirInsideRoot,
   digest,
@@ -169,6 +170,8 @@ export function getRunStatus(clientRequestId: string): Run | null {
   if (run.clientRequestId !== index.clientRequestId || !isSameRealPath(run.reportDir, dir) || run.runId !== index.runId) {
     throw Error('Run record verification failed')
   }
+  const diskLedger = readFindingsLedger(dir)
+  if (diskLedger) run.findingsLedger = diskLedger
   return summarize(run)
 }
 
@@ -665,7 +668,8 @@ export function synthesizeExternalRun(
             reportMtimeMs: repInfo.mtimeMs,
             reportSize: repInfo.size,
             ...(findings ? { findings } : {}),
-            ...(readiness.coverage ? { coverage: readiness.coverage } : {})
+            ...(readiness.coverage ? { coverage: readiness.coverage } : {}),
+            ...(readiness.verification ? { verification: readiness.verification } : {})
           }
         })()
       : {
@@ -1037,6 +1041,8 @@ export function synthesizeExternalRun(
     const history = collectCycleFixHistory(run, isOrchestratedFollowUp ? [pointerRun] : [])
     if (history.length > 0) run.fixHistory = history
   }
+  const extLedger = readFindingsLedger(dir)
+  if (extLedger) run.findingsLedger = extLedger
   summarize(run)
   if (run.launched.some(x => x.stage === 'reportReady')) {
     recomputeRunDedupedFindings(run)

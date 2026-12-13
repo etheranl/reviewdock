@@ -24,6 +24,7 @@ import {
   resolveReReviewersForFixPlan,
   summarize
 } from './gate'
+import { syncRunFindingsLedger } from './ledger'
 import { captureIncrementalFixPatch, captureGitWorktreeTree } from './patch'
 import {
   assertReportDirInsideRoot,
@@ -511,10 +512,14 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       }
 
       const unparsedSlots = collectUnparsedReportSlots(current.launched)
+      const hasMissingVerification = Boolean(
+        current.findingsLedger?.missingVerificationSlots && current.findingsLedger.missingVerificationSlots.length > 0
+      )
       const shouldPreInitFix =
         !current.fixHandoff &&
         !current.convergenceHalted &&
         unparsedSlots.length === 0 &&
+        !hasMissingVerification &&
         current.round < current.maxRounds &&
         fixNeededSlots.length > 0
 
@@ -975,6 +980,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         item.stage = 'promptDelivered'
         delete item.findings
         delete item.coverage
+        delete item.verification
         delete item.reportMtimeMs
         delete item.reportSize
         delete item.completedAt
@@ -998,6 +1004,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
             if (readiness.findings) {
               item.findings = readiness.findings
               if (readiness.coverage) item.coverage = readiness.coverage
+              if (readiness.verification) item.verification = readiness.verification
+              else delete item.verification
               item.reportMtimeMs = mtimeMs
               item.reportSize = info.size
               item.completedAt = item.completedAt ?? (
@@ -1021,7 +1029,13 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         }
       }
     }
+    if (syncRunFindingsLedger(current, dir).changed) {
+      changed = true
+    }
     if (reconcileOrchestrationArtifacts(current, dir)) {
+      changed = true
+    }
+    if (syncRunFindingsLedger(current, dir).changed) {
       changed = true
     }
     // Single-reviewer direct dispatch direct-fix patch snapshot (M8 + L-1):
@@ -1675,6 +1689,8 @@ export function reconcileExternalRunState(run: Run): Run {
           }
           if (readiness.findings) item.findings = readiness.findings
           if (readiness.coverage) item.coverage = readiness.coverage
+          if (readiness.verification) item.verification = readiness.verification
+          else delete item.verification
           item.reportMtimeMs = mtimeMs
           item.reportSize = repStat.size
           item.completedAt = item.completedAt ?? (
@@ -1794,6 +1810,7 @@ export function reconcileExternalRunState(run: Run): Run {
   if (cloned.launched.some(x => x.stage === 'reportReady')) {
     recomputeRunDedupedFindings(cloned)
   }
+  syncRunFindingsLedger(cloned, dir)
   if (allTerm && !isReadOnlyLockedExternal) {
     const halt = evaluateConvergenceHalt(cloned)
     if (halt) {

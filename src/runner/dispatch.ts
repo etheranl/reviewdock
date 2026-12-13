@@ -25,6 +25,7 @@ import type {
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
+  CrFindingsLedger,
   CrFixPlan,
   LaunchSettings,
   ReviewerSlotId,
@@ -88,6 +89,8 @@ import {
   launchCapabilities,
   launchSettings
 } from './spec'
+import { readFindingsLedger } from './ledger'
+import { writePrepareTriageScript } from './triage-script'
 import type {
   AgentResult,
   ChatSendResult,
@@ -750,7 +753,7 @@ async function dispatchOrchestratedRun(
   scope = '',
   handoffContext?: CrossReviewHandoffContext,
   signal?: AbortSignal,
-  prevSpecOpts?: { previousReports?: string[]; previousRunId?: string; sameScopeConfirmed?: boolean },
+  prevSpecOpts?: { previousReports?: string[]; previousRunId?: string; previousLedger?: CrFindingsLedger | null; sameScopeConfirmed?: boolean },
   cliProbe?: (agent: AgentId) => string | null,
   platform: NodeJS.Platform = process.platform
 ): Promise<{ handled: boolean }> {
@@ -1848,6 +1851,17 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const resolvedPreviousRunId = !isReadOnlyLocked
     ? (handoffContext?.previousRunId ?? prevSpecOpts?.previousRunId)
     : undefined
+  const previousLedger =
+    !isReadOnlyLocked && resolvedPreviousRunId && path.basename(resolvedPreviousRunId) === resolvedPreviousRunId
+      ? readFindingsLedger(path.join(bucket, resolvedPreviousRunId))
+      : null
+  const effectivePrevSpecOpts =
+    prevSpecOpts || previousLedger
+      ? {
+          ...(prevSpecOpts ?? {}),
+          ...(previousLedger ? { previousLedger } : {})
+        }
+      : undefined
   let previousBlockingCount: number | undefined
   if (convergenceLocked) {
     if (previousRun && (!resolvedPreviousRunId || previousRun.runId === resolvedPreviousRunId)) {
@@ -1930,12 +1944,13 @@ export function runMultiAgentReview(options: StartOptions): Run {
     writeNew(
       path.join(dir, 'spec-' + sKey + '.md'),
       buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
-        ...prevSpecOpts,
+        ...effectivePrevSpecOpts,
         fixPlanOverride: initialFixPlan,
         platform: effectivePlatform
       })
     )
   }
+  writePrepareTriageScript(dir)
   // M7 + M8: Capture start baseline tree whenever auto-fix is requested on a Git workspace.
   if (runAutoFix && isGitWorkspace) {
     try {
@@ -2017,7 +2032,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
       atomicWriteFile(
         path.join(dir, 'spec-' + sKey + '.md'),
         buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, handoffContext, {
-          ...prevSpecOpts,
+          ...effectivePrevSpecOpts,
           fixPlanOverride: directPlan,
           coordinatorReused: false,
           platform: effectivePlatform
@@ -2116,7 +2131,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
         scope,
         handoffContext,
         signal,
-        prevSpecOpts,
+        effectivePrevSpecOpts,
         effectiveCliProbe,
         effectivePlatform
       )
