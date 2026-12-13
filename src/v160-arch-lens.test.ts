@@ -5,7 +5,8 @@ import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import { discoverCatalog } from './catalog'
 import { clearGitCommonDirCache, createDefaultConfig } from './config'
-import type { CrReviewLaunchResult } from './protocol'
+import type { CrReviewLaunchResult, SupportedUiLocale } from './protocol'
+import { reviewDocStrings } from './review-i18n'
 import {
   ALL_ARCHITECTURE_LENS_IDS,
   ARCHITECTURE_LENS_CATALOG,
@@ -14,6 +15,7 @@ import {
   assessReportFileReadiness,
   assignArchitectureLenses,
   buildCoordinatorSpecMarkdown,
+  buildRunSummaryMarkdown,
   isArchitectureLensId,
   normalizeArchitectureLensId,
   parseReviewArchitectureLensBlock,
@@ -22,6 +24,7 @@ import {
   reconcileRunStatus,
   resolveGitScope,
   runMultiAgentReview,
+  writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
 } from './review-runner'
 
@@ -470,4 +473,89 @@ test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carrie
     codex: 'failure-consistency',
     antigravity: 'security-trust'
   })
+}))
+
+test('Batch 4.5: review-summary.md and HISTORY.md render 11-locale lenses and alternatives/falsification conditions while keeping legacy architecture runs compatible', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewMode = 'architecture'
+  cfg.reviewers = ['codex', 'antigravity']
+
+  const run = runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: 'req-arch-summary-11',
+    mode: 'architecture',
+    dispatchMode: 'direct',
+    resetRound: true,
+    now: new Date('2026-01-02T12:00:00.000Z'),
+    execute: async () => ({ stdout: replyAccepted('sum-1'), stderr: '' })
+  })
+  await tick()
+
+  fs.writeFileSync(
+    run.launched[0].reportPath,
+    [
+      '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->',
+      'Failure-mode audit complete.',
+      '```reviewdock-architecture-lens',
+      JSON.stringify({
+        lens: 'failure-consistency',
+        coreVerdict: 'Acceptable with idempotency key.',
+        simplerAlternative: 'Keep synchronous atomic rename instead of background worker queue.',
+        falsificationCondition: 'If write throughput exceeds 100 ops/sec, introduce a dedicated queue.'
+      }),
+      '```'
+    ].join('\n')
+  )
+  fs.writeFileSync(
+    run.launched[1].reportPath,
+    [
+      '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->',
+      'Security boundary audit complete.'
+    ].join('\n')
+  )
+  const reconciled = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(reconciled.reportsComplete, true)
+
+  const locales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+  for (const loc of locales) {
+    const str = reviewDocStrings(loc)
+    const summaryMd = buildRunSummaryMarkdown(reconciled, loc, { summaryUpdatedAt: 1_767_355_500_000 })
+    assert.ok(summaryMd.includes(`| ${str.archLensesField} |`), `${loc}: summary Overview must include archLensesField`)
+    assert.ok(summaryMd.includes(str.archLensNames['failure-consistency']), `${loc}: summary must include failure-consistency localized name`)
+    assert.ok(summaryMd.includes(str.archLensNames['security-trust']), `${loc}: summary must include security-trust localized name`)
+    assert.ok(summaryMd.includes(str.archAlternativesHeading), `${loc}: summary must include alternatives/falsification heading`)
+    assert.ok(summaryMd.includes(str.archSimplerAltLabel), `${loc}: summary must include simplerAlternative label`)
+    assert.ok(summaryMd.includes(str.archFalsificationLabel), `${loc}: summary must include falsificationCondition label`)
+    assert.ok(summaryMd.includes('Keep synchronous atomic rename instead of background worker queue.'))
+    assert.ok(summaryMd.includes('If write throughput exceeds 100 ops/sec, introduce a dedicated queue.'))
+
+    // Upgraded coordinator arch synthesis body preserves 3-section structure across all 11 locales
+    const archBody = str.coordArchFinalBody('/tmp/brief.md', '/tmp/summary.md')
+    assert.ok(archBody.includes('Multi-Reviewer Consensus Risks'), `${loc}: coordArchFinalBody keeps section 1`)
+    assert.ok(archBody.includes('Divergent Trade-offs & Route Disagreements'), `${loc}: coordArchFinalBody keeps section 2`)
+    assert.ok(archBody.includes('Open Decisions Needed From You'), `${loc}: coordArchFinalBody keeps section 3`)
+  }
+
+  // Write artifacts & verify HISTORY.md includes localized Lenses line
+  const docs = writeRunSummaryArtifacts(reconciled, 'zh')
+  const historyMd = fs.readFileSync(docs.historyDocPath, 'utf8')
+  assert.ok(historyMd.includes('**视角**: `codex` (失败与一致性) · `antigravity` (安全与信任边界)'))
+
+  // Legacy architecture run without architectureLenses / architectureLens / lens block stays clean and omits empty sections
+  const legacyRun: CrReviewLaunchResult = structuredClone(reconciled)
+  delete legacyRun.architectureLenses
+  for (const item of legacyRun.launched) {
+    delete item.architectureLens
+    delete item.architectureLensReport
+    item.reportPath = path.join(run.reportDir, 'antigravity-review.md')
+  }
+  const legacySummaryEn = buildRunSummaryMarkdown(legacyRun, 'en', { summaryUpdatedAt: 1_767_355_500_000 })
+  assert.equal(legacySummaryEn.includes('| Review Lenses |'), false)
+  assert.equal(legacySummaryEn.includes('### Simpler Alternatives & Falsification Conditions'), false)
+  assert.equal(legacySummaryEn.includes('(Failure & Consistency)'), false)
 }))

@@ -1,4 +1,4 @@
-import type { SessionCloseStatus, SupportedUiLocale } from './protocol'
+import type { ArchitectureLensId, SessionCloseStatus, SupportedUiLocale } from './protocol'
 
 export type ReviewDocStrings = {
   closeStatus: Record<'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed' | 'open', string>
@@ -106,6 +106,12 @@ export type ReviewDocStrings = {
   archSingleDivergentFallback: string
   archOpenDecisionsClean: string
   archOpenDecisionsUnparsedBlocking: (count: number) => string
+  archLensesField: string
+  historyArchLensesLabel: string
+  archLensNames: Record<ArchitectureLensId, string>
+  archAlternativesHeading: string
+  archSimplerAltLabel: string
+  archFalsificationLabel: string
   historyHeader: (project: string) => string
   historyArchitectureTag: string
   historyRoundLabel: (round: number, maxRounds: number) => string
@@ -257,6 +263,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- ${n} blocking High/Medium architectural risk(s) reported by the summary gate could not be extracted into structured findings; inspect the individual reviewer reports above before proceeding.`
         : '- Blocking architectural risk(s) were reported by the summary gate without structured findings; inspect the individual reviewer reports above before proceeding.',
+    archLensesField: 'Review Lenses',
+    historyArchLensesLabel: 'Lenses',
+    archLensNames: {
+      'failure-consistency': 'Failure & Consistency',
+      'security-trust': 'Security & Trust',
+      'simplicity-alternatives': 'Simplicity & Alternatives',
+      'evolution-operability': 'Evolvability & Operability',
+      'balanced-synthesis': 'Balanced Synthesis'
+    },
+    archAlternativesHeading: '### Simpler Alternatives & Falsification Conditions',
+    archSimplerAltLabel: 'Simpler alternative',
+    archFalsificationLabel: 'Reversal condition',
     historyHeader: (p) => `# ReviewDock History · ${p}\n\n> Concise rolling ledger of review rounds, key findings, self-fix outcomes, and report links so closing review tabs never loses context.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Round ${r}/${m}`,
@@ -300,7 +318,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Once all reviews (and any fix / verification rounds) finish, read line 1 of \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirm \`runId\`, \`round\`, \`final: true\`, and that your latest disposition is reconciled, then quote its \`verdict\` verbatim in this conversation alongside deduplicated findings (with file:line), fixes/dispositions & rationale, and any items needing human decision. If the plugin has not settled yet after retries, defer to the ReviewDock panel instead of declaring a verdict yourself. Never run \`git commit\` or \`git push\`.`
         : `Once all reviews finish, read line 1 of \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirm \`runId\`, \`round\`, and \`final: true\`, then quote its \`verdict\` verbatim in this conversation alongside per-reviewer results and deduplicated findings (with file:line). If the plugin has not settled yet after retries, defer to the ReviewDock panel instead of declaring a verdict yourself. Remain strictly read-only: do NOT modify project files, apply patches, or run \`git commit\` / \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Once all architecture reviews finish, synthesize a concise read-only decision brief structured into three sections:\n1. **Multi-Reviewer Consensus Risks** — design flaws or risks flagged by 2+ reviewers;\n2. **Divergent Trade-offs & Route Disagreements** — where reviewers propose different architectures or trade-offs, with concise pros and cons;\n3. **Open Decisions Needed From You** — a crisp pre-implementation decision checklist.\nAtomically write this 3-section brief inside the report directory (temp file + rename) to \`${bp}\` (do **NOT** edit \`${sp}\` directly — ReviewDock auto-generates it and embeds \`architecture-brief.md\` automatically), then present the same 3-section brief directly in this conversation and point to \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, run \`git commit\` / \`git push\`, or open follow-up review rounds.`,
+      `Once all architecture reviews finish, synthesize a concise read-only decision brief structured into three sections:\n1. **Multi-Reviewer Consensus Risks** — explicitly separate genuine consensus on the shared core baseline (flagged by 2+ reviewers) from specialist-lens-only findings;\n2. **Divergent Trade-offs & Route Disagreements** — key specialist-lens risks, architectural trade-offs, and divergent route proposals with concise pros and cons;\n3. **Open Decisions Needed From You** — simpler alternatives, concrete falsification/reversal conditions raised by reviewers, and a crisp pre-implementation decision checklist.\nAtomically write this 3-section brief inside the report directory (temp file + rename) to \`${bp}\` (do **NOT** edit \`${sp}\` directly — ReviewDock auto-generates it and embeds \`architecture-brief.md\` automatically), then present the same 3-section brief directly in this conversation and point to \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, run \`git commit\` / \`git push\`, or open follow-up review rounds.`,
     missingTerminalCliError: (agent) =>
       `Orca launched ${agent} in terminal CLI mode, but the '${agent}' executable was not found in PATH. Switch ${agent} to native Chat in Orca, install its CLI into your terminal PATH, or move an available agent first.`
   },
@@ -429,6 +447,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- 摘要门禁共报告 ${n} 项阻断级高/中危架构风险，但未能解析为结构化缺陷条目；请在实施前逐一核查上方各评审完整报告。`
         : '- 摘要门禁已报告阻断级架构风险，但未能解析为结构化缺陷条目；请在实施前逐一核查上方各评审完整报告。',
+    archLensesField: '评审视角',
+    historyArchLensesLabel: '视角',
+    archLensNames: {
+      'failure-consistency': '失败与一致性',
+      'security-trust': '安全与信任边界',
+      'simplicity-alternatives': '简洁性与替代方案',
+      'evolution-operability': '可演进与可运维',
+      'balanced-synthesis': '综合视角'
+    },
+    archAlternativesHeading: '### 替代方案与推翻条件',
+    archSimplerAltLabel: '更简替代方案',
+    archFalsificationLabel: '推翻条件',
     historyHeader: (p) => `# ReviewDock 评审记录 · ${p}\n\n> 审阅完成后自动汇总各轮关键发现、修复结果与报告索引；审阅对话关闭后仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架构方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 轮`,
@@ -472,7 +502,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `全部评审（及修复复核）完成后，先读取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核对 \`runId\`、\`round\`、\`final: true\` 且已对账你最新提交的处置，再原样引用其中的 \`verdict\` 向用户汇报（附去重缺陷与文件行号、处置/修复与验证结果，以及需人工确认事项）；若重试后仍未结算，请说明“插件尚未结算，以 ReviewDock 面板为准”，严禁自行宣布通过。严禁自动执行 \`git commit\` 或 \`git push\`。`
         : `全部评审完成后，先读取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核对 \`runId\`、\`round\` 与 \`final: true\`，再原样引用其中的 \`verdict\` 向用户汇报只读总结（各评审结果与去重缺陷/文件行号）；若重试后仍未结算，请说明“插件尚未结算，以 ReviewDock 面板为准”，严禁自行宣布通过。全程保持严格只读：严禁修改任何项目文件、应用补丁或执行 \`git commit\` / \`git push\`。`,
     coordArchFinalBody: (bp, sp) =>
-      `全部架构方案评审完成后，请按以下三部分综合提炼精炼只读决策简报：\n1. **多评审共识风险（Multi-Reviewer Consensus Risks）**——2 位及以上评审共同指出的核心设计缺陷或风险；\n2. **分歧权衡与路线争议（Divergent Trade-offs & Route Disagreements）**——各评审提出不同架构方案或权衡取舍之处，并列优缺点；\n3. **待你拍板的开放决策（Open Decisions Needed From You）**——编码实施前的精炼决策清单。\n请先在报告目录内以临时文件 + 原子重命名写入 \`${bp}\`（**严禁**直接编辑 \`${sp}\`，该文件由 ReviewDock 自动生成并自动嵌入 \`architecture-brief.md\`），随后在当前对话直接呈现该三段式简报并附上纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或发起后续评审轮次。`,
+      `全部架构方案评审完成后，请按以下三部分综合提炼精炼只读决策简报：\n1. **多评审共识风险（Multi-Reviewer Consensus Risks）**——明确区分共同基线问题上的多方共识（2 位及以上评审指出）与单一专项视角独有发现；\n2. **分歧权衡与路线争议（Divergent Trade-offs & Route Disagreements）**——各专项视角关键风险、架构权衡与不同路线优缺点对比；\n3. **待你拍板的开放决策（Open Decisions Needed From You）**——汇总更简单的替代方案、各评审给出的具体推翻条件，以及编码实施前的精炼决策清单。\n请先在报告目录内以临时文件 + 原子重命名写入 \`${bp}\`（**严禁**直接编辑 \`${sp}\`，该文件由 ReviewDock 自动生成并自动嵌入 \`architecture-brief.md\`），随后在当前对话直接呈现该三段式简报并附上纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或发起后续评审轮次。`,
     missingTerminalCliError: (agent) =>
       `Orca 以终端 CLI 方式启动了 ${agent}，但本机 PATH 中未找到 '${agent}' 可执行文件。请在 Orca 中将 ${agent} 切换为原生 Chat、安装其 CLI 并加入终端 PATH，或调整首位评审代理。`
   },
@@ -601,6 +631,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- 摘要門禁共回報 ${n} 項阻斷級高/中危架構風險，但未能解析為結構化缺陷條目；請於實作前檢視上方各評審完整報告。`
         : '- 摘要門禁已回報阻斷級架構風險，但未能解析為結構化缺陷條目；請於實作前檢視上方各評審完整報告。',
+    archLensesField: '評審視角',
+    historyArchLensesLabel: '視角',
+    archLensNames: {
+      'failure-consistency': '失敗與一致性',
+      'security-trust': '安全與信任邊界',
+      'simplicity-alternatives': '簡潔性與替代方案',
+      'evolution-operability': '可演進與可維運',
+      'balanced-synthesis': '綜合視角'
+    },
+    archAlternativesHeading: '### 替代方案與推翻條件',
+    archSimplerAltLabel: '更簡替代方案',
+    archFalsificationLabel: '推翻條件',
     historyHeader: (p) => `# ReviewDock 評審紀錄 · ${p}\n\n> 審閱完成後自動彙整各輪關鍵發現、修復結果與報告索引；評審對話關閉後仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架構方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 輪`,
@@ -644,7 +686,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `全部評審（及修復複核）完成後，先讀取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核對 \`runId\`、\`round\`、\`final: true\` 且已對帳最新處置，再原樣引用其中的 \`verdict\` 向使用者彙報（附去重缺陷與檔案行號、處置/修復與驗證結果，以及需人工確認事項）；若重試後仍未結算，請說明「外掛尚未結算，以 ReviewDock 面板為準」，嚴禁自行宣告通過。嚴禁自動執行 \`git commit\` 或 \`git push\`。`
         : `全部評審完成後，先讀取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核對 \`runId\`、\`round\` 與 \`final: true\`，再原樣引用其中的 \`verdict\` 向使用者彙報唯讀總結（各評審結果與去重缺陷/檔案行號）；若重試後仍未結算，請說明「外掛尚未結算，以 ReviewDock 面板為準」，嚴禁自行宣告通過。全程保持嚴格唯讀：嚴禁修改任何專案檔案、套用修補或執行 \`git commit\` / \`git push\`。`,
     coordArchFinalBody: (bp, sp) =>
-      `全部架構方案評審完成後，依下列三部分彙整精煉唯讀決策簡報：\n1. **多評審共識風險（Multi-Reviewer Consensus Risks）**——2 位以上評審共同指出的設計缺陷或風險；\n2. **分歧權衡與路線爭議（Divergent Trade-offs & Route Disagreements）**——不同架構建議與優缺點對照；\n3. **待您拍板的開放決策（Open Decisions Needed From You）**——實作前的精煉決策清單。\n請先於報告目錄內以暫存檔＋原子重新命名寫入 \`${bp}\`（**切勿**直接編輯 \`${sp}\`，該檔由 ReviewDock 自動產生並嵌入 \`architecture-brief.md\`），再於目前對話直接呈現並附上紀要路徑 \`${sp}\`。全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或開啟後續輪次。`,
+      `全部架構方案評審完成後，依下列三部分彙整精煉唯讀決策簡報：\n1. **多評審共識風險（Multi-Reviewer Consensus Risks）**——明確區分共同基線上的多方共識（2 位以上評審指出）與單一專項視角獨有發現；\n2. **分歧權衡與路線爭議（Divergent Trade-offs & Route Disagreements）**——各專項視角關鍵風險、權衡與不同路線優缺點對照；\n3. **待您拍板的開放決策（Open Decisions Needed From You）**——彙整更簡替代方案、各評審提出的具體推翻條件，以及實作前的精煉決策清單。\n請先於報告目錄內以暫存檔＋原子重新命名寫入 \`${bp}\`（**切勿**直接編輯 \`${sp}\`，該檔由 ReviewDock 自動產生並嵌入 \`architecture-brief.md\`），再於目前對話直接呈現並附上紀要路徑 \`${sp}\`。全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或開啟後續輪次。`,
     missingTerminalCliError: (agent) =>
       `Orca 以終端 CLI 模式啟動了 ${agent}，但本機 PATH 中找不到 '${agent}' 執行檔。請在 Orca 中將 ${agent} 切換為原生 Chat、安裝其 CLI 並加入終端 PATH，或調整首位評審代理。`
   },
@@ -773,6 +815,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- サマリーゲートで ${n} 件のブロッキング High/Medium 設計リスクが報告されましたが、構造化指摘として抽出できませんでした。実装前に上記の各レビュアー詳細レポートを確認してください。`
         : '- サマリーゲートでブロッキング設計リスクが報告されましたが、構造化指摘として抽出できませんでした。実装前に上記の各レビュアー詳細レポートを確認してください。',
+    archLensesField: 'レビュー視点',
+    historyArchLensesLabel: '視点',
+    archLensNames: {
+      'failure-consistency': '障害・整合性',
+      'security-trust': 'セキュリティ・信頼境界',
+      'simplicity-alternatives': '簡潔性・代替案',
+      'evolution-operability': '拡張性・運用性',
+      'balanced-synthesis': '総合視点'
+    },
+    archAlternativesHeading: '### より単純な代替案と覆し条件',
+    archSimplerAltLabel: '単純な代替案',
+    archFalsificationLabel: '覆し条件',
     historyHeader: (p) => `# ReviewDock 履歴 · ${p}\n\n> 各ラウンドの主要指摘・修正結果・レポート索引を自動記録します。レビュータブを閉じても文脈を保持します。\n\n`,
     historyArchitectureTag: '設計・構成',
     historyRoundLabel: (r, m) => `ラウンド ${r}/${m}`,
@@ -816,7 +870,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `すべてのレビュー（および修正・再検証）が完了したら、\`${sp}\` の 1 行目（\`<!-- reviewdock-run-summary {...} -->\`）で \`runId\`・\`round\`・\`final: true\` と最新処置の反映を確認し、その \`verdict\` をそのまま引用して重複排除済み指摘（file:line 付き）・処置/修正結果・確認事項を報告してください。未確定のままなら独自に合格と宣言せず ReviewDock パネルを案内してください。\`git commit\` や \`git push\` は絶対に実行しないでください。`
         : `すべてのレビューが完了したら、\`${sp}\` の 1 行目（\`<!-- reviewdock-run-summary {...} -->\`）で \`runId\`・\`round\`・\`final: true\` を確認し、その \`verdict\` をそのまま引用して読み取り専用の要約（各結果と重複排除済み指摘・file:line）を報告してください。未確定なら独自に合格と宣言せず ReviewDock パネルを案内してください。読み取り専用を厳守し、ファイル変更や \`git commit\` / \`git push\` は絶対に実行しないでください。`,
     coordArchFinalBody: (bp, sp) =>
-      `すべての設計・構成レビューが完了したら、次の3項目で簡潔な読み取り専用ブリーフを統合してください：\n1. **Multi-Reviewer Consensus Risks（複数レビュアー合意リスク）** — 2名以上が指摘した重大な設計リスク；\n2. **Divergent Trade-offs & Route Disagreements（方針の相違とトレードオフ）** — 提案が分かれた論点の長所・短所；\n3. **Open Decisions Needed From You（実装前の確認・判断事項）** — 簡潔な意思決定チェックリスト。\nレポートディレクトリ内で一時ファイル作成→リネームにより \`${bp}\` へ原子書き込みしてください（\`${sp}\` は ReviewDock が自動生成し \`architecture-brief.md\` を組み込むため**直接編集しないでください**）。そのうえでこの会話に同じ3項目を報告し、要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・後続ラウンド起動は行わないでください。`,
+      `すべての設計・構成レビューが完了したら、次の3項目で簡潔な読み取り専用ブリーフを統合してください：\n1. **Multi-Reviewer Consensus Risks（複数レビュアー合意リスク）** — 共通ベースラインでの合意（2名以上の指摘）と担当視点固有の指摘を明確に区別；\n2. **Divergent Trade-offs & Route Disagreements（方針の相違とトレードオフ）** — 各専門視点の主要リスクと方針比較の長所・短所；\n3. **Open Decisions Needed From You（実装前の確認・判断事項）** — より単純な代替案、各レビュアーが示した結論の覆し条件、および簡潔な意思決定チェックリスト。\nレポートディレクトリ内で一時ファイル作成→リネームにより \`${bp}\` へ原子書き込みしてください（\`${sp}\` は ReviewDock が自動生成し \`architecture-brief.md\` を組み込むため**直接編集しないでください**）。そのうえでこの会話に同じ3項目を報告し、要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・後続ラウンド起動は行わないでください。`,
     missingTerminalCliError: (agent) =>
       `Orca は ${agent} をターミナル CLI モードで起動しましたが、PATH に '${agent}' 実行ファイルが見つかりません。Orca で ${agent} をネイティブ Chat に切り替えるか、CLI をターミナルの PATH に追加するか、利用可能なエージェントを先頭に移動してください。`
   },
@@ -945,6 +999,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- 요약 게이트에서 차단 수준의 High/Medium 아키텍처 리스크 ${n}건이 보고되었으나 구조화된 결함 항목으로 추출되지 않았습니다. 진행 전에 위 개별 리뷰어 리포트를 확인하세요.`
         : '- 요약 게이트에서 차단 수준의 아키텍처 리스크가 보고되었으나 구조화된 결함 항목으로 추출되지 않았습니다. 진행 전에 위 개별 리뷰어 리포트를 확인하세요.',
+    archLensesField: '리뷰 관점',
+    historyArchLensesLabel: '관점',
+    archLensNames: {
+      'failure-consistency': '장애·일관성',
+      'security-trust': '보안·신뢰 경계',
+      'simplicity-alternatives': '단순성·대안',
+      'evolution-operability': '확장성·운영성',
+      'balanced-synthesis': '종합 관점'
+    },
+    archAlternativesHeading: '### 더 단순한 대안 및 번복 조건',
+    archSimplerAltLabel: '단순 대안',
+    archFalsificationLabel: '번복 조건',
     historyHeader: (p) => `# ReviewDock 이력 · ${p}\n\n> 각 라운드의 핵심 발견, 수정 결과, 리포트 링크를 자동 기록합니다.\n\n`,
     historyArchitectureTag: '아키텍처',
     historyRoundLabel: (r, m) => `라운드 ${r}/${m}`,
@@ -988,7 +1054,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `모든 리뷰(및 수정·회귀 검증)가 끝나면 \`${sp}\` 첫 줄(\`<!-- reviewdock-run-summary {...} -->\`)에서 \`runId\`·\`round\`·\`final: true\`와 최신 조치 반영을 확인한 뒤 해당 \`verdict\`를 그대로 인용해 중복 제거 결함(file:line), 조치/수정 결과 및 확인 필요 항목을 보고하세요. 정산 전이면 임의로 통과를 선언하지 말고 ReviewDock 패널을 안내하세요. \`git commit\`이나 \`git push\`는 실행하지 마세요.`
         : `모든 리뷰가 끝나면 \`${sp}\` 첫 줄(\`<!-- reviewdock-run-summary {...} -->\`)에서 \`runId\`·\`round\`·\`final: true\`를 확인한 뒤 해당 \`verdict\`를 그대로 인용해 읽기 전용 요약(리뷰어 결과 및 중복 제거 결함 file:line)을 보고하세요. 정산 전이면 임의로 통과를 선언하지 말고 ReviewDock 패널을 안내하세요. 엄격한 읽기 전용을 유지하며 파일 수정이나 \`git commit\`/\`git push\`는 실행하지 마세요.`,
     coordArchFinalBody: (bp, sp) =>
-      `모든 아키텍처 리뷰가 완료되면 다음 3개 섹션으로 간결한 읽기 전용 의사결정 브리핑을 종합하세요:\n1. **Multi-Reviewer Consensus Risks (다중 리뷰어 합의 리스크)** — 2명 이상이 공통 지적한 설계 결함·위험;\n2. **Divergent Trade-offs & Route Disagreements (설계 방향 이견 및 트레이드오프)** — 서로 다른 아키텍처 제안의 장단점 비교;\n3. **Open Decisions Needed From You (구현 전 결정 필요 항목)** — 간결한 의사결정 체크리스트.\n리포트 디렉터리 내부에 임시 파일 후 이름 변경으로 \`${bp}\`에 원자적으로 기록하고(\`${sp}\`는 ReviewDock이 자동 생성하여 \`architecture-brief.md\`를 병합하므로 **직접 수정하지 마세요**), 이 대화에도 동일한 3개 섹션을 보고하며 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, 후속 라운드 실행을 금지합니다.`,
+      `모든 아키텍처 리뷰가 완료되면 다음 3개 섹션으로 간결한 읽기 전용 의사결정 브리핑을 종합하세요:\n1. **Multi-Reviewer Consensus Risks (다중 리뷰어 합의 리스크)** — 공통 핵심 질문의 다자 합의(2명 이상 지적)와 전문 관점 단독 지적을 명확히 구분;\n2. **Divergent Trade-offs & Route Disagreements (설계 방향 이견 및 트레이드오프)** — 전문 관점별 핵심 리스크 및 서로 다른 아키텍처 제안의 장단점 비교;\n3. **Open Decisions Needed From You (구현 전 결정 필요 항목)** — 더 단순한 대안, 리뷰어별 결론 번복 조건, 그리고 간결한 의사결정 체크리스트.\n리포트 디렉터리 내부에 임시 파일 후 이름 변경으로 \`${bp}\`에 원자적으로 기록하고(\`${sp}\`는 ReviewDock이 자동 생성하여 \`architecture-brief.md\`를 병합하므로 **직접 수정하지 마세요**), 이 대화에도 동일한 3개 섹션을 보고하며 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, 후속 라운드 실행을 금지합니다.`,
     missingTerminalCliError: (agent) =>
       `Orca가 ${agent}을(를) 터미널 CLI 모드로 시작했지만 PATH에서 '${agent}' 실행 파일을 찾지 못했습니다. Orca에서 ${agent}을(를) 네이티브 Chat으로 전환하거나 CLI를 터미널 PATH에 설치하거나 사용 가능한 에이전트를 맨 앞으로 이동하세요.`
   },
@@ -1117,6 +1183,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- La puerta de resumen reportó ${n} riesgo(s) arquitectónico(s) bloqueante(s) High/Medium sin hallazgos estructurados extraíbles; inspecciona los informes individuales de los revisores antes de continuar.`
         : '- La puerta de resumen reportó riesgo(s) arquitectónico(s) bloqueante(s) sin hallazgos estructurados; inspecciona los informes individuales de los revisores antes de continuar.',
+    archLensesField: 'Enfoques de revisión',
+    historyArchLensesLabel: 'Enfoques',
+    archLensNames: {
+      'failure-consistency': 'Fallos y consistencia',
+      'security-trust': 'Seguridad y confianza',
+      'simplicity-alternatives': 'Simplicidad y alternativas',
+      'evolution-operability': 'Evolución y operabilidad',
+      'balanced-synthesis': 'Enfoque integral'
+    },
+    archAlternativesHeading: '### Alternativas más simples y condiciones de revocación',
+    archSimplerAltLabel: 'Alternativa más simple',
+    archFalsificationLabel: 'Condición de revocación',
     historyHeader: (p) => `# Historial de ReviewDock · ${p}\n\n> Registro conciso de rondas, hallazgos clave, correcciones y enlaces a informes.\n\n`,
     historyArchitectureTag: 'Arquitectura',
     historyRoundLabel: (r, m) => `Ronda ${r}/${m}`,
@@ -1160,7 +1238,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Una vez terminadas todas las revisiones (y rondas de corrección/verificación), lee la línea 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), verifica \`runId\`, \`round\`, \`final: true\` y la conciliación de tu última decisión, y cita literalmente su \`verdict\` junto con los hallazgos deduplicados (file:line), correcciones y puntos pendientes de decisión humana. Si el complemento aún no ha cerrado el resultado, remite al panel de ReviewDock sin declarar un aprobado propio. Nunca ejecutes \`git commit\` ni \`git push\`.`
         : `Una vez terminadas todas las revisiones, lee la línea 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), verifica \`runId\`, \`round\` y \`final: true\`, y cita literalmente su \`verdict\` en un resumen de solo lectura (resultados y hallazgos deduplicados con file:line). Si el complemento aún no ha cerrado el resultado, remite al panel de ReviewDock sin declarar un aprobado propio. No modifiques ningún archivo ni ejecutes \`git commit\` ni \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Una vez terminadas todas las revisiones de arquitectura, sintetiza un informe conciso de solo lectura en tres secciones:\n1. **Multi-Reviewer Consensus Risks** — riesgos de diseño señalados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — enfoques divergentes con pros y contras;\n3. **Open Decisions Needed From You** — lista breve de decisiones antes de implementar.\nEscribe este resumen de forma atómica dentro del directorio de informes (archivo temporal + renombrado) en \`${bp}\` (**NO** edites \`${sp}\` directamente; ReviewDock lo genera e incrusta \`architecture-brief.md\` automáticamente), y luego compártelo aquí enlazando \`${sp}\`. Mantente estrictamente en solo lectura: no modifiques archivos del proyecto, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni abras nuevas rondas.`,
+      `Una vez terminadas todas las revisiones de arquitectura, sintetiza un informe conciso de solo lectura en tres secciones:\n1. **Multi-Reviewer Consensus Risks** — separa explícitamente el consenso sobre las preguntas base compartidas (2+ revisores) de los hallazgos propios de un enfoque especializado;\n2. **Divergent Trade-offs & Route Disagreements** — riesgos clave por enfoque especializado y rutas divergentes con pros y contras;\n3. **Open Decisions Needed From You** — alternativas más simples, condiciones concretas que revertirían cada conclusión y una lista breve de decisiones antes de implementar.\nEscribe este resumen de forma atómica dentro del directorio de informes (archivo temporal + renombrado) en \`${bp}\` (**NO** edites \`${sp}\` directamente; ReviewDock lo genera e incrusta \`architecture-brief.md\` automáticamente), y luego compártelo aquí enlazando \`${sp}\`. Mantente estrictamente en solo lectura: no modifiques archivos del proyecto, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni abras nuevas rondas.`,
     missingTerminalCliError: (agent) =>
       `Orca inició ${agent} en modo terminal CLI, pero no se encontró el ejecutable '${agent}' en PATH. Cambia ${agent} a Chat nativo en Orca, instala su CLI en el PATH del terminal o coloca primero un agente disponible.`
   },
@@ -1289,6 +1367,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- La porte de synthèse signale ${n} risque(s) architectural(aux) bloquant(s) High/Medium sans constat structuré exploitable ; consultez les rapports individuels des relecteurs ci-dessus avant de poursuivre.`
         : '- La porte de synthèse signale un ou plusieurs risques architecturaux bloquants sans constat structuré ; consultez les rapports individuels des relecteurs ci-dessus avant de poursuivre.',
+    archLensesField: 'Angles de revue',
+    historyArchLensesLabel: 'Angles',
+    archLensNames: {
+      'failure-consistency': 'Pannes et cohérence',
+      'security-trust': 'Sécurité et confiance',
+      'simplicity-alternatives': 'Simplicité et alternatives',
+      'evolution-operability': 'Évolution et exploitation',
+      'balanced-synthesis': 'Synthèse équilibrée'
+    },
+    archAlternativesHeading: '### Alternatives plus simples et conditions de remise en cause',
+    archSimplerAltLabel: 'Alternative plus simple',
+    archFalsificationLabel: 'Condition de révision',
     historyHeader: (p) => `# Historique ReviewDock · ${p}\n\n> Journal concis des tours de revue, constats clés, correctifs et liens vers les rapports.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Tour ${r}/${m}`,
@@ -1332,7 +1422,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Une fois toutes les revues (et tours de correction/vérification) terminées, lisez la ligne 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), vérifiez \`runId\`, \`round\`, \`final: true\` et la prise en compte de votre dernière décision, puis citez exactement son \`verdict\` avec les constats dédupliqués (file:line), correctifs et arbitrages humains requis. Si le plugin n’a pas encore tranché, renvoyez au panneau ReviewDock sans déclarer vous-même une validation. N’exécutez jamais \`git commit\` ni \`git push\`.`
         : `Une fois toutes les revues terminées, lisez la ligne 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), vérifiez \`runId\`, \`round\` et \`final: true\`, puis citez exactement son \`verdict\` dans une synthèse en lecture seule (résultats et constats dédupliqués avec file:line). Si le plugin n’a pas encore tranché, renvoyez au panneau ReviewDock sans déclarer vous-même une validation. Ne modifiez aucun fichier et n’exécutez jamais \`git commit\` ni \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Une fois toutes les revues d’architecture terminées, rédigez une synthèse concise en lecture seule structurée en trois parties :\n1. **Multi-Reviewer Consensus Risks** — risques de conception signalés par 2+ relecteurs ;\n2. **Divergent Trade-offs & Route Disagreements** — divergences d’architecture avec avantages et inconvénients ;\n3. **Open Decisions Needed From You** — liste concise des arbitrages avant implémentation.\nÉcrivez cette synthèse de manière atomique dans le répertoire de rapports (fichier temporaire + renommage) vers \`${bp}\` (ne modifiez **PAS** \`${sp}\` directement — ReviewDock le génère et y intègre \`architecture-brief.md\` automatiquement), puis présentez-la ici en pointant vers \`${sp}\`. Restez strictement en lecture seule : ne modifiez aucun fichier du projet, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne lancez pas de tour suivant.`,
+      `Une fois toutes les revues d’architecture terminées, rédigez une synthèse concise en lecture seule structurée en trois parties :\n1. **Multi-Reviewer Consensus Risks** — distinguez explicitement le consensus sur la base commune (2+ relecteurs) des constats propres à un angle spécialisé ;\n2. **Divergent Trade-offs & Route Disagreements** — risques clés par angle spécialisé et divergences d’architecture avec avantages et inconvénients ;\n3. **Open Decisions Needed From You** — alternatives plus simples, conditions concrètes qui inverseraient chaque conclusion et liste concise des arbitrages avant implémentation.\nÉcrivez cette synthèse de manière atomique dans le répertoire de rapports (fichier temporaire + renommage) vers \`${bp}\` (ne modifiez **PAS** \`${sp}\` directement — ReviewDock le génère et y intègre \`architecture-brief.md\` automatiquement), puis présentez-la ici en pointant vers \`${sp}\`. Restez strictement en lecture seule : ne modifiez aucun fichier du projet, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne lancez pas de tour suivant.`,
     missingTerminalCliError: (agent) =>
       `Orca a lancé ${agent} en mode terminal CLI, mais l'exécutable '${agent}' est introuvable dans le PATH. Passez ${agent} en Chat natif dans Orca, installez son CLI dans le PATH du terminal ou placez un agent disponible en premier.`
   },
@@ -1461,6 +1551,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- O gate de resumo reportou ${n} risco(s) arquitetural(is) bloqueante(s) High/Medium que não puderam ser extraídos em achados estruturados; inspecione os relatórios individuais acima antes de prosseguir.`
         : '- O gate de resumo reportou risco(s) arquitetural(is) bloqueante(s) sem achados estruturados; inspecione os relatórios individuais acima antes de prosseguir.',
+    archLensesField: 'Perspectivas de revisão',
+    historyArchLensesLabel: 'Perspectivas',
+    archLensNames: {
+      'failure-consistency': 'Falhas e consistência',
+      'security-trust': 'Segurança e confiança',
+      'simplicity-alternatives': 'Simplicidade e alternativas',
+      'evolution-operability': 'Evolução e operabilidade',
+      'balanced-synthesis': 'Visão equilibrada'
+    },
+    archAlternativesHeading: '### Alternativas mais simples e condições de reversão',
+    archSimplerAltLabel: 'Alternativa mais simples',
+    archFalsificationLabel: 'Condição de reversão',
     historyHeader: (p) => `# Histórico ReviewDock · ${p}\n\n> Registro contínuo das rodadas de revisão, achados principais, correções e links de relatórios.\n\n`,
     historyArchitectureTag: 'Arquitetura',
     historyRoundLabel: (r, m) => `Rodada ${r}/${m}`,
@@ -1504,7 +1606,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Quando todas as revisões (e rodadas de correção/verificação) terminarem, leia a linha 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirme \`runId\`, \`round\`, \`final: true\` e a reconciliação da sua última decisão, e cite exatamente o \`verdict\` junto aos achados deduplicados (file:line), correções e decisões humanas pendentes. Se o plugin ainda não tiver concluído, indique o painel do ReviewDock sem declarar aprovação por conta própria. Nunca execute \`git commit\` ou \`git push\`.`
         : `Quando todas as revisões terminarem, leia a linha 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirme \`runId\`, \`round\` e \`final: true\`, e cite exatamente o \`verdict\` em um resumo somente leitura (resultados e achados deduplicados com file:line). Se o plugin ainda não tiver concluído, indique o painel do ReviewDock sem declarar aprovação por conta própria. Não modifique nenhum arquivo nem execute \`git commit\` ou \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Quando todas as revisões de arquitetura terminarem, sintetize um resumo conciso somente leitura em três seções:\n1. **Multi-Reviewer Consensus Risks** — riscos de design apontados por 2+ revisores;\n2. **Divergent Trade-offs & Route Disagreements** — abordagens divergentes com prós e contras;\n3. **Open Decisions Needed From You** — checklist objetivo de decisões antes da implementação.\nEscreva este resumo atomicamente no diretório de relatórios (arquivo temporário + renomear) em \`${bp}\` (**NÃO** edite \`${sp}\` diretamente — o ReviewDock gera e incorpora \`architecture-brief.md\` automaticamente), depois apresente-o aqui indicando \`${sp}\`. Permaneça estritamente somente leitura: não modifique arquivos do projeto, não aplique patches, não execute \`git commit\`/\`git push\` nem abra novas rodadas.`,
+      `Quando todas as revisões de arquitetura terminarem, sintetize um resumo conciso somente leitura em três seções:\n1. **Multi-Reviewer Consensus Risks** — separe explicitamente o consenso na base comum (2+ revisores) dos achados exclusivos de uma perspectiva especializada;\n2. **Divergent Trade-offs & Route Disagreements** — principais riscos por perspectiva especializada e abordagens divergentes com prós e contras;\n3. **Open Decisions Needed From You** — alternativas mais simples, condições concretas que reverteriam cada conclusão e checklist objetivo de decisões antes da implementação.\nEscreva este resumo atomicamente no diretório de relatórios (arquivo temporário + renomear) em \`${bp}\` (**NÃO** edite \`${sp}\` diretamente — o ReviewDock gera e incorpora \`architecture-brief.md\` automaticamente), depois apresente-o aqui indicando \`${sp}\`. Permaneça estritamente somente leitura: não modifique arquivos do projeto, não aplique patches, não execute \`git commit\`/\`git push\` nem abra novas rodadas.`,
     missingTerminalCliError: (agent) =>
       `O Orca iniciou ${agent} em modo terminal CLI, mas o executável '${agent}' não foi encontrado no PATH. Altere ${agent} para Chat nativo no Orca, instale a CLI no PATH do terminal ou mova um agente disponível para primeiro.`
   },
@@ -1633,6 +1735,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- Сводный гейт сообщил о ${n} блокирующем(их) архитектурном(ых) риске(ах) High/Medium, которые не удалось извлечь в структурированный список; изучите отдельные отчёты ревьюеров выше перед продолжением.`
         : '- Сводный гейт сообщил о блокирующих архитектурных рисках без структурированных записей; изучите отдельные отчёты ревьюеров выше перед продолжением.',
+    archLensesField: 'Фокусы ревью',
+    historyArchLensesLabel: 'Фокусы',
+    archLensNames: {
+      'failure-consistency': 'Отказы и согласованность',
+      'security-trust': 'Безопасность и границы доверия',
+      'simplicity-alternatives': 'Простота и альтернативы',
+      'evolution-operability': 'Эволюция и эксплуатация',
+      'balanced-synthesis': 'Сбалансированный обзор'
+    },
+    archAlternativesHeading: '### Более простые альтернативы и условия пересмотра',
+    archSimplerAltLabel: 'Проще альтернатива',
+    archFalsificationLabel: 'Условие пересмотра',
     historyHeader: (p) => `# История ReviewDock · ${p}\n\n> Краткий журнал раундов ревью, ключевых замечаний, исправлений и ссылок на отчёты.\n\n`,
     historyArchitectureTag: 'Архитектура',
     historyRoundLabel: (r, m) => `Раунд ${r}/${m}`,
@@ -1676,7 +1790,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `После завершения всех проверок (и раундов исправления/регрессии) прочитайте строку 1 файла \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), проверьте \`runId\`, \`round\`, \`final: true\` и учёт последнего решения, затем дословно процитируйте его \`verdict\` вместе с дедуплицированными дефектами (file:line), исправлениями и вопросами для человека. Если плагин ещё не завершил расчёт, сошлитесь на панель ReviewDock и не объявляйте прохождение самостоятельно. Никогда не выполняйте \`git commit\` или \`git push\`.`
         : `После завершения всех проверок прочитайте строку 1 файла \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), проверьте \`runId\`, \`round\` и \`final: true\`, затем дословно процитируйте его \`verdict\` в кратком итоге только для чтения (результаты и дедуплицированные дефекты с file:line). Если плагин ещё не завершил расчёт, сошлитесь на панель ReviewDock и не объявляйте прохождение самостоятельно. Не изменяйте файлы проекта и не выполняйте \`git commit\` или \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `После завершения всех архитектурных проверок подготовьте краткий итог в режиме только чтения из трёх разделов:\n1. **Multi-Reviewer Consensus Risks** — риски проектирования, отмеченные 2+ ревьюерами;\n2. **Divergent Trade-offs & Route Disagreements** — расхождения по архитектуре с плюсами и минусами;\n3. **Open Decisions Needed From You** — краткий список решений перед реализацией.\nАтомарно запишите этот бриф в каталог отчётов (временный файл + переименование) по пути \`${bp}\` (**НЕ** редактируйте \`${sp}\` напрямую — ReviewDock формирует его сам и автоматически встраивает \`architecture-brief.md\`), затем представьте его в этом чате со ссылкой на \`${sp}\`. Оставайтесь строго в режиме чтения: не изменяйте файлы проекта, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не запускайте новые раунды.`,
+      `После завершения всех архитектурных проверок подготовьте краткий итог в режиме только чтения из трёх разделов:\n1. **Multi-Reviewer Consensus Risks** — явно отделите консенсус по общим базовым вопросам (2+ ревьюера) от замечаний, уникальных для профильного фокуса;\n2. **Divergent Trade-offs & Route Disagreements** — ключевые риски по профильным фокусам и расхождения по архитектуре с плюсами и минусами;\n3. **Open Decisions Needed From You** — более простые альтернативы, конкретные условия пересмотра выводов и краткий список решений перед реализацией.\nАтомарно запишите этот бриф в каталог отчётов (временный файл + переименование) по пути \`${bp}\` (**НЕ** редактируйте \`${sp}\` напрямую — ReviewDock формирует его сам и автоматически встраивает \`architecture-brief.md\`), затем представьте его в этом чате со ссылкой на \`${sp}\`. Оставайтесь строго в режиме чтения: не изменяйте файлы проекта, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не запускайте новые раунды.`,
     missingTerminalCliError: (agent) =>
       `Orca запустил ${agent} в режиме терминального CLI, но исполняемый файл '${agent}' не найден в PATH. Переключите ${agent} на встроенный Chat в Orca, добавьте его CLI в PATH терминала или поставьте первым доступного агента.`
   },
@@ -1805,6 +1919,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- Özet kapısı yapısal bulgu olarak çıkarılamayan ${n} engelleyici High/Medium mimari risk bildirdi; devam etmeden önce yukarıdaki bireysel inceleyici raporlarını inceleyin.`
         : '- Özet kapısı yapısal bulgu olmadan engelleyici mimari risk(ler) bildirdi; devam etmeden önce yukarıdaki bireysel inceleyici raporlarını inceleyin.',
+    archLensesField: 'İnceleme Odakları',
+    historyArchLensesLabel: 'Odaklar',
+    archLensNames: {
+      'failure-consistency': 'Hata ve Tutarlılık',
+      'security-trust': 'Güvenlik ve Güven Sınırı',
+      'simplicity-alternatives': 'Sadelik ve Alternatifler',
+      'evolution-operability': 'Evrim ve İşletilebilirlik',
+      'balanced-synthesis': 'Dengeli Özet'
+    },
+    archAlternativesHeading: '### Daha Basit Alternatifler ve Tersine Çevirme Koşulları',
+    archSimplerAltLabel: 'Daha basit alternatif',
+    archFalsificationLabel: 'Tersine çevirme koşulu',
     historyHeader: (p) => `# ReviewDock Geçmişi · ${p}\n\n> İnceleme turları, temel bulgular, düzeltmeler ve rapor bağlantılarının özlü kaydı.\n\n`,
     historyArchitectureTag: 'Mimari',
     historyRoundLabel: (r, m) => `Tur ${r}/${m}`,
@@ -1848,7 +1974,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Tüm incelemeler (ve düzeltme/doğrulama turları) tamamlandığında \`${sp}\` dosyasının 1. satırını (\`<!-- reviewdock-run-summary {...} -->\`) okuyun; \`runId\`, \`round\`, \`final: true\` ve son kararınızın uzlaştırıldığını doğrulayıp \`verdict\` değerini aynen alıntılayın (file:line ile tekilleştirilmiş bulgular, düzeltmeler ve insan kararı gerekenler ile). Eklenti henüz kesinleştirmediyse kendi başınıza geçti ilan etmeyip ReviewDock panelini işaret edin. Asla \`git commit\` veya \`git push\` çalıştırmayın.`
         : `Tüm incelemeler tamamlandığında \`${sp}\` dosyasının 1. satırını (\`<!-- reviewdock-run-summary {...} -->\`) okuyun; \`runId\`, \`round\` ve \`final: true\` değerlerini doğrulayıp \`verdict\` sonucunu salt okunur özetle (sonuçlar ve file:line ile tekilleştirilmiş bulgular) aynen alıntılayın. Eklenti henüz kesinleştirmediyse kendi başınıza geçti ilan etmeyip ReviewDock panelini işaret edin. Hiçbir proje dosyasını değiştirmeyin ve asla \`git commit\` veya \`git push\` çalıştırmayın.`,
     coordArchFinalBody: (bp, sp) =>
-      `Tüm mimari incelemeler tamamlandığında üç bölümde salt okunur özlü bir karar özeti hazırlayın:\n1. **Multi-Reviewer Consensus Risks** — 2+ inceleyici tarafından işaretlenen tasarım riskleri;\n2. **Divergent Trade-offs & Route Disagreements** — farklı mimari yaklaşımlar ve artı/eksileri;\n3. **Open Decisions Needed From You** — uygulama öncesi kısa karar listesi.\nBu 3 bölümlü özeti rapor dizini içinde atomik olarak (geçici dosya + yeniden adlandırma) \`${bp}\` konumuna yazın (\`${sp}\` dosyasını doğrudan **düzenlemeyin** — ReviewDock bunu otomatik üretir ve \`architecture-brief.md\` içeriğini gömer), ardından burada paylaşın ve \`${sp}\` yolunu gösterin. Kesinlikle salt okunur kalın: proje dosyalarını değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve yeni tur açmayın.`,
+      `Tüm mimari incelemeler tamamlandığında üç bölümde salt okunur özlü bir karar özeti hazırlayın:\n1. **Multi-Reviewer Consensus Risks** — ortak temel sorulardaki uzlaşmayı (2+ inceleyici) uzmanlık odağına özgü bulgulardan açıkça ayırın;\n2. **Divergent Trade-offs & Route Disagreements** — uzmanlık odaklarına göre temel riskler ve farklı mimari yaklaşımların artı/eksileri;\n3. **Open Decisions Needed From You** — daha basit alternatifler, her inceleyicinin kararını tersine çevirecek somut koşullar ve uygulama öncesi kısa karar listesi.\nBu 3 bölümlü özeti rapor dizini içinde atomik olarak (geçici dosya + yeniden adlandırma) \`${bp}\` konumuna yazın (\`${sp}\` dosyasını doğrudan **düzenlemeyin** — ReviewDock bunu otomatik üretir ve \`architecture-brief.md\` içeriğini gömer), ardından burada paylaşın ve \`${sp}\` yolunu gösterin. Kesinlikle salt okunur kalın: proje dosyalarını değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve yeni tur açmayın.`,
     missingTerminalCliError: (agent) =>
       `Orca, ${agent} ajanını terminal CLI modunda başlattı ancak '${agent}' yürütülebilir dosyası PATH içinde bulunamadı. Orca'da ${agent} için yerel Chat moduna geçin, CLI'yı terminal PATH'ine ekleyin veya kullanılabilir bir ajanı ilk sıraya alın.`
   },
@@ -1977,6 +2103,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       n > 0
         ? `- Das Zusammenfassungs-Gate meldete ${n} blockierende High/Medium-Architekturrisiken, die nicht als strukturierte Befunde extrahiert werden konnten; prüfe vor der Umsetzung die einzelnen Prüferberichte oben.`
         : '- Das Zusammenfassungs-Gate meldete blockierende Architekturrisiken ohne strukturierte Befunde; prüfe vor der Umsetzung die einzelnen Prüferberichte oben.',
+    archLensesField: 'Review-Fokus',
+    historyArchLensesLabel: 'Fokus',
+    archLensNames: {
+      'failure-consistency': 'Fehler & Konsistenz',
+      'security-trust': 'Sicherheit & Vertrauen',
+      'simplicity-alternatives': 'Einfachheit & Alternativen',
+      'evolution-operability': 'Wandel & Betrieb',
+      'balanced-synthesis': 'Gesamtblick'
+    },
+    archAlternativesHeading: '### Einfachere Alternativen & Widerlegungsbedingungen',
+    archSimplerAltLabel: 'Einfachere Alternative',
+    archFalsificationLabel: 'Widerlegungsbedingung',
     historyHeader: (p) => `# ReviewDock-Verlauf · ${p}\n\n> Kompaktes Protokoll aller Review-Runden, Kernbefunde, Fixes und Berichtslinks.\n\n`,
     historyArchitectureTag: 'Architektur',
     historyRoundLabel: (r, m) => `Runde ${r}/${m}`,
@@ -2020,7 +2158,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Sobald alle Reviews (und Fix-/Verifikationsrunden) abgeschlossen sind, lies Zeile 1 von \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), prüfe \`runId\`, \`round\`, \`final: true\` sowie den Abgleich deiner letzten Entscheidung und zitiere das \`verdict\` wörtlich zusammen mit deduplizierten Befunden (file:line), Fixes und offenen menschlichen Entscheidungen. Falls das Plugin noch nicht abgeschlossen hat, verweise auf das ReviewDock-Panel statt selbst ein Bestehen zu verkünden. Führe niemals \`git commit\` oder \`git push\` aus.`
         : `Sobald alle Reviews abgeschlossen sind, lies Zeile 1 von \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), prüfe \`runId\`, \`round\` und \`final: true\` und zitiere das \`verdict\` wörtlich in einer schreibgeschützten Zusammenfassung (Ergebnisse und deduplizierte Befunde mit file:line). Falls das Plugin noch nicht abgeschlossen hat, verweise auf das ReviewDock-Panel statt selbst ein Bestehen zu verkünden. Ändere keine Projektdateien und führe niemals \`git commit\` oder \`git push\` aus.`,
     coordArchFinalBody: (bp, sp) =>
-      `Sobald alle Architektur-Reviews abgeschlossen sind, erstelle eine knappe schreibgeschützte Entscheidungsvorlage in drei Abschnitten:\n1. **Multi-Reviewer Consensus Risks** — von 2+ Prüfern gemeldete Design-Risiken;\n2. **Divergent Trade-offs & Route Disagreements** — unterschiedliche Architekturvorschläge mit Vor- und Nachteilen;\n3. **Open Decisions Needed From You** — kompakte Entscheidungs-Checkliste vor der Umsetzung.\nSchreibe diese 3-teilige Vorlage atomar im Berichtsverzeichnis (temporäre Datei + Umbenennen) nach \`${bp}\` (bearbeite \`${sp}\` **NICHT** direkt — ReviewDock erzeugt diese Datei automatisch und bettet \`architecture-brief.md\` ein), gib sie anschließend hier im Chat aus und verweise auf \`${sp}\`. Bleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und starte keine Folgerunde.`,
+      `Sobald alle Architektur-Reviews abgeschlossen sind, erstelle eine knappe schreibgeschützte Entscheidungsvorlage in drei Abschnitten:\n1. **Multi-Reviewer Consensus Risks** — trenne Konsens zu den gemeinsamen Kernfragen (2+ Prüfer) klar von Befunden einzelner Spezialfoki;\n2. **Divergent Trade-offs & Route Disagreements** — zentrale Risiken je Spezialfokus sowie unterschiedliche Architekturvorschläge mit Vor- und Nachteilen;\n3. **Open Decisions Needed From You** — einfachere Alternativen, konkrete Widerlegungsbedingungen je Prüfer und eine kompakte Entscheidungs-Checkliste vor der Umsetzung.\nSchreibe diese 3-teilige Vorlage atomar im Berichtsverzeichnis (temporäre Datei + Umbenennen) nach \`${bp}\` (bearbeite \`${sp}\` **NICHT** direkt — ReviewDock erzeugt diese Datei automatisch und bettet \`architecture-brief.md\` ein), gib sie anschließend hier im Chat aus und verweise auf \`${sp}\`. Bleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und starte keine Folgerunde.`,
     missingTerminalCliError: (agent) =>
       `Orca hat ${agent} im Terminal-CLI-Modus gestartet, aber die ausführbare Datei '${agent}' wurde im PATH nicht gefunden. Stelle ${agent} in Orca auf nativen Chat um, installiere die CLI im Terminal-PATH oder setze einen verfügbaren Agenten an die erste Stelle.`
   }

@@ -10,12 +10,14 @@ import {
 } from '../config'
 import type {
   AgentId,
+  ArchitectureLensId,
   CrFixStep,
   CrGateVerdict,
   CrReadReportResult,
   CrReportDocEntry,
   FixerRole,
   LedgerFindingEntry,
+  ReportArchitectureLensSummary,
   ReviewerSlotId,
   SessionCloseStatus,
   SupportedUiLocale
@@ -33,7 +35,7 @@ import {
   readTextPrefix,
   resolveRegularFileInsideDir
 } from './paths'
-import { recomputeRunDedupedFindings } from './report-parse'
+import { parseReviewArchitectureLensBlock, recomputeRunDedupedFindings } from './report-parse'
 import { launchCapabilities } from './spec'
 import type { Run } from './types'
 
@@ -243,6 +245,41 @@ function reviewerElapsedSummary(run: Run, slotLabels: Map<ReviewerSlotId, string
   return parts.join(' · ')
 }
 
+function resolveItemArchitectureLens(
+  run: Run,
+  item: Run['launched'][number]
+): ArchitectureLensId | undefined {
+  if (run.reviewMode !== 'architecture') return undefined
+  return item.architectureLens ?? run.architectureLenses?.[slotKeyOf(item)]
+}
+
+function resolveItemArchitectureLensReport(
+  run: Run,
+  item: Run['launched'][number]
+): ReportArchitectureLensSummary | undefined {
+  if (run.reviewMode !== 'architecture') return undefined
+  if (item.architectureLensReport) return item.architectureLensReport
+  if (item.stage !== 'reportReady' || !item.reportPath) return undefined
+  const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
+  return raw ? parseReviewArchitectureLensBlock(raw) : undefined
+}
+
+function buildArchitectureLensesSummaryText(
+  run: Run,
+  slotLabels: Map<ReviewerSlotId, string>,
+  str: ReviewDocStrings
+): string {
+  if (run.reviewMode !== 'architecture') return ''
+  const parts: string[] = []
+  for (const item of run.launched) {
+    const lensId = resolveItemArchitectureLens(run, item)
+    if (!lensId) continue
+    const label = slotLabels.get(slotKeyOf(item)) ?? item.agent
+    parts.push(`\`${label}\` (${str.archLensNames[lensId]})`)
+  }
+  return parts.join(' · ')
+}
+
 function buildCarriedForwardSummaryText(run: Run, slotLabels: Map<ReviewerSlotId, string>, str: ReviewDocStrings): string {
   const carriedItems = run.launched.filter(x => x.carriedForward === true)
   if (carriedItems.length === 0) return ''
@@ -413,6 +450,18 @@ export function computeSummaryFingerprint(run: Run): string {
       singleReviewerUnverifiedFix: isSingleReviewerUnverifiedFix(run),
       retryOfRunId: run.retryOfRunId ?? '',
       carriedForwardSlots: (run.carriedForwardSlots ?? []).map(c => c.slotId),
+      architectureLensPairs:
+        run.reviewMode === 'architecture'
+          ? run.launched.map(x => {
+              const lensReport = x.architectureLensReport
+              return [
+                slotKeyOf(x),
+                resolveItemArchitectureLens(run, x) ?? '',
+                lensReport?.simplerAlternative ?? '',
+                lensReport?.falsificationCondition ?? ''
+              ]
+            })
+          : [],
       evidenceTs,
       sessionsClosed: sessions.closed
     })
@@ -503,6 +552,10 @@ export function buildRunSummaryMarkdown(
   const carriedForwardSummary = buildCarriedForwardSummaryText(run, slotLabels, str)
   if (carriedForwardSummary) {
     lines.push(`| ${str.carriedForwardField} | ${carriedForwardSummary} |`)
+  }
+  const archLensesSummary = buildArchitectureLensesSummaryText(run, slotLabels, str)
+  if (archLensesSummary) {
+    lines.push(`| ${str.archLensesField} | ${archLensesSummary} |`)
   }
   const contribSummary = reviewerContributionSummary(run, slotLabels, str)
   if (contribSummary) {
@@ -611,7 +664,9 @@ export function buildRunSummaryMarkdown(
       ? str.carriedForwardTag
       : formatCloseStatusLabel(item.sessionCloseStatus, item.agent, uiLocale)
     const relReport = path.basename(item.reportPath)
-    lines.push(`| \`${reviewerLabel}\` | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
+    const lensId = resolveItemArchitectureLens(run, item)
+    const lensSuffix = lensId ? ` (${str.archLensNames[lensId]})` : ''
+    lines.push(`| \`${reviewerLabel}\`${lensSuffix} | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
   }
 
   const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
@@ -731,6 +786,27 @@ export function buildRunSummaryMarkdown(
       } else {
         lines.push(str.archOpenDecisionsClean)
       }
+    }
+    const lensReflections: string[] = []
+    for (const item of run.launched) {
+      if (item.stage !== 'reportReady') continue
+      const reportMeta = resolveItemArchitectureLensReport(run, item)
+      if (!reportMeta?.simplerAlternative && !reportMeta?.falsificationCondition) continue
+      const sKey = slotKeyOf(item)
+      const label = slotLabels.get(sKey) ?? item.agent
+      const lensId = resolveItemArchitectureLens(run, item) ?? reportMeta.lens
+      const lensTag = lensId ? ` (${str.archLensNames[lensId]})` : ''
+      const details: string[] = []
+      if (reportMeta.simplerAlternative) {
+        details.push(`**${str.archSimplerAltLabel}**: ${truncateInline(reportMeta.simplerAlternative, 260)}`)
+      }
+      if (reportMeta.falsificationCondition) {
+        details.push(`**${str.archFalsificationLabel}**: ${truncateInline(reportMeta.falsificationCondition, 260)}`)
+      }
+      lensReflections.push(`- **\`${label}\`**${lensTag} — ${details.join(' · ')}`)
+    }
+    if (lensReflections.length > 0) {
+      lines.push('', str.archAlternativesHeading, ...lensReflections)
     }
     lines.push('')
   }
@@ -888,6 +964,10 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   const historyCarried = buildCarriedForwardSummaryText(run, slotLabels, str)
   if (historyCarried) {
     lines.push(`- **${str.historyCarriedForwardLabel}**: ${historyCarried}`)
+  }
+  const historyArchLenses = buildArchitectureLensesSummaryText(run, slotLabels, str)
+  if (historyArchLenses) {
+    lines.push(`- **${str.historyArchLensesLabel}**: ${historyArchLenses}`)
   }
   const historyContrib = reviewerContributionSummary(run, slotLabels, str)
   if (historyContrib) {
