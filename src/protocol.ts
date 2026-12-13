@@ -74,6 +74,21 @@ export type CrPresetEntry = {
   agents: CrAgentSelections
 }
 
+export type CrPresetApplyAgentResult = {
+  agent: AgentId
+  status: 'changed' | 'unchanged' | 'skipped'
+  from?: string
+  to?: string
+}
+
+export type CrPresetApplyResult = {
+  preset: string
+  changed: number
+  unchanged: number
+  skipped: number
+  agents: CrPresetApplyAgentResult[]
+}
+
 export type ReviewMode = 'code' | 'architecture'
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
 
@@ -725,7 +740,7 @@ declare module 'orca' {
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
     'cr.focusRunSession': { input: { clientRequestId?: string } | undefined; output: CrFocusRunSessionResult }
-    'cr.applyPreset': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; preset: string }; output: CrStateSnapshot }
+    'cr.applyPreset': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; preset: string }; output: { snapshot: CrStateSnapshot; result: CrPresetApplyResult } }
     'cr.setAgentModel': {
       input: {
         expectedRevision?: number

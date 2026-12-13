@@ -249,11 +249,11 @@ test('corrupted config fail-closed, permissions, lock contention, and custom pre
   fs.writeFileSync(file, JSON.stringify(config))
   const worker = await mountWorker(main, { host: mockHost() })
   await worker.request('cr.setReviewPolicy', { maxRounds: 5 })
-  const applied = await worker.request('cr.applyPreset', { preset: 'deep' })
+  const applied = (await worker.request('cr.applyPreset', { preset: 'deep' })).snapshot
   assert.equal(applied.config.agents.codex.model, '未收录模型'); assert.equal(applied.config.agents.codex.effort, undefined)
   assert.equal(applied.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh, false)
   assert.equal(readConfigFile().config.presets.deep.label, '自定义深度')
-  assert.equal((await worker.request('cr.applyPreset', { preset: '另一套预设' })).config.agents.pi.model, 'special/pi')
+  assert.equal((await worker.request('cr.applyPreset', { preset: '另一套预设' })).snapshot.config.agents.pi.model, 'special/pi')
   const before = readConfigFile()
   fs.writeFileSync(file + '.lock', '')
   await assert.rejects(worker.request('cr.setReviewPolicy', { maxRounds: 9 }))
@@ -280,6 +280,48 @@ test('corrupted config fail-closed, permissions, lock contention, and custom pre
   assert.throws(() => readConfigFile())
   fs.unlinkSync(file); fs.mkdirSync(file)
   assert.throws(() => readConfigFile())
+}))
+
+test('applyPreset per-agent results: skips model missing from non-builtin catalog, applies special values', async () => isolated(async dir => {
+  const prevCacheHome = process.env.CR_MODEL_SWITCHER_CACHE_HOME
+  const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  process.env.CR_MODEL_SWITCHER_CACHE_HOME = dir
+  delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+  try {
+    fs.mkdirSync(path.join(dir, 'orca'))
+    execFileSync('sqlite3', [path.join(dir, 'orca', 'agent-model-catalog.db'),
+      `CREATE TABLE rows(seq INTEGER,value TEXT); INSERT INTO rows VALUES(1,'{"agent":"mimo-code","discovered":{"models":[{"id":"xiaomi/local-only","efforts":[]}]}}');`])
+    const worker = await mountWorker(main, { host: mockHost() })
+    const applied = await worker.request('cr.applyPreset', { preset: 'fast' })
+    assert.equal(applied.result.preset, 'fast')
+    assert.equal(applied.result.skipped, 1)
+    assert.equal(applied.result.changed, 4)
+    assert.equal(applied.result.unchanged, 3)
+    assert.equal(applied.result.agents.length, 8)
+    const byAgent = Object.fromEntries(applied.result.agents.map((a: { agent: string }) => [a.agent, a]))
+    assert.equal(byAgent['mimo-code'].status, 'skipped')
+    assert.equal(byAgent.codex.status, 'changed'); assert.equal(byAgent.codex.from, 'gpt-6.2-astra'); assert.equal(byAgent.codex.to, 'gpt-6.2-sol')
+    assert.equal(byAgent.pi.status, 'unchanged')
+    // Skipped agent keeps its current selection; builtin-sourced agents still apply.
+    assert.equal(applied.snapshot.config.agents['mimo-code'].model, 'xiaomi/mimo-v2.6-pro')
+    assert.equal(applied.snapshot.config.agents.codex.model, 'gpt-6.2-sol')
+    assert.equal(applied.snapshot.config.activePreset, 'fast')
+    await worker.deactivate()
+
+    // Fully builtin catalog: nothing skipped.
+    process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+    const worker2 = await mountWorker(main, { host: mockHost() })
+    const applied2 = await worker2.request('cr.applyPreset', { preset: 'deep' })
+    assert.equal(applied2.result.skipped, 0)
+    assert.equal(applied2.result.changed + applied2.result.unchanged, 8)
+    assert.equal(applied2.snapshot.config.agents['mimo-code'].model, 'xiaomi/mimo-v2.6-pro')
+    await worker2.deactivate()
+  } finally {
+    if (prevCacheHome === undefined) delete process.env.CR_MODEL_SWITCHER_CACHE_HOME
+    else process.env.CR_MODEL_SWITCHER_CACHE_HOME = prevCacheHome
+    if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+  }
 }))
 
 test('Git multi-commit, working tree, non-Git scope, locale-aware report language, and round gate', async () => isolated(async dir => {

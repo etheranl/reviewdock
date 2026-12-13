@@ -8,6 +8,7 @@ import {
   baseAgentOf,
   buildStandardChoice,
   buildWorkspaceProfileEntry,
+  DEFAULT_AGENT_ORDER,
   DEFAULT_REVIEW_MODE,
   DEFAULT_REVIEW_SCOPE,
   findDirectWorkspaceProfile,
@@ -58,10 +59,12 @@ import type {
   CrFixPlan,
   CrFocusedWorkspaceMeta,
   CrFocusRunSessionResult,
+  CrPresetApplyResult,
   CrReviewLaunchResult,
   CrReviewPolicy,
   CrStateSnapshot,
   CrWorkspaceProfile,
+  DevinModelChoice,
   ReviewerSelection,
   ReviewerSlotId,
   ReviewMode,
@@ -151,6 +154,24 @@ export function mergeHigherQualityCatalog(
     },
     upgraded: true
   }
+}
+
+// Returns true when the preset's model selection exists in the given catalog
+// for the agent. Used to skip preset writes for models missing from a
+// non-builtin (locally discovered) catalog source.
+export function presetModelInCatalog(catalog: CrCatalog, agent: AgentId, wanted: AgentModelSelection): boolean {
+  if (agent === 'devin') {
+    const devinWanted = wanted as DevinModelChoice
+    return catalog.devinVendors.some(
+      (v) =>
+        v.vendor === devinWanted.vendor &&
+        v.models.some(
+          (m) => m.family === devinWanted.family && m.efforts.some((e) => e.id === devinWanted.model)
+        )
+    )
+  }
+  const entries = (catalog.agents as Record<string, { id: string }[]> | undefined)?.[agent]
+  return Array.isArray(entries) && entries.some((m) => m.id === wanted.model)
 }
 
 // L4: Strict runtime input validators for panel config-mutating RPC handlers.
@@ -1463,31 +1484,43 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('cr.applyPreset', async (input) => {
     const preset = assertNonEmptyString(input?.preset, 'preset')
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
-    return persistWorkspaceIndependentEdit(
+    const result: CrPresetApplyResult = { preset, changed: 0, unchanged: 0, skipped: 0, agents: [] }
+    const snapshot = await persistWorkspaceIndependentEdit(
       input?.expectedRevision,
       (effective, currentGlobal) => {
         if (!Object.hasOwn(currentGlobal.presets, preset)) throw Error('Preset does not exist')
         const entry = currentGlobal.presets[preset as keyof CrConfig['presets']]
+        const nextAgents = { ...effective.agents }
+        for (const id of DEFAULT_AGENT_ORDER) {
+          const wanted = entry.agents[id]
+          const source = id === 'devin' ? cachedCatalog.devinSource : cachedCatalog.sources[id]
+          const isSpecialValue = wanted.model === 'default' || wanted.model === 'auto'
+          if (source !== 'builtin' && !isSpecialValue && !presetModelInCatalog(cachedCatalog, id, wanted)) {
+            result.agents.push({ agent: id, status: 'skipped' })
+            result.skipped++
+            continue
+          }
+          const prev = effective.agents[id]
+          if (JSON.stringify(prev) === JSON.stringify(wanted)) {
+            result.agents.push({ agent: id, status: 'unchanged', to: wanted.model })
+            result.unchanged++
+          } else {
+            result.agents.push({ agent: id, status: 'changed', from: prev.model, to: wanted.model })
+            result.changed++
+          }
+          nextAgents[id] = { ...wanted }
+        }
         return {
           nextEffective: {
             ...effective,
             activePreset: preset as 'fast' | 'balanced' | 'deep',
-            agents: {
-              ...effective.agents,
-              codex: { ...entry.agents.codex },
-              devin: { ...entry.agents.devin },
-              claude: { ...entry.agents.claude },
-              antigravity: { ...entry.agents.antigravity },
-              pi: { ...entry.agents.pi },
-              'mimo-code': { ...entry.agents['mimo-code'] },
-              cursor: { ...entry.agents.cursor },
-              opencode: { ...entry.agents.opencode }
-            }
+            agents: nextAgents
           }
         }
       },
       expectedWorkspaceKey
     )
+    return { snapshot, result }
   })
 
   orca.panels.handle('cr.setAgentModel', async (input) => {

@@ -451,6 +451,30 @@
         opacity: 0.65;
       }
 
+      .preset-apply-result {
+        margin-top: 6px;
+        font-size: 10px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+      }
+
+      .preset-apply-result.is-warn summary {
+        color: var(--status-warn);
+      }
+
+      .preset-apply-result summary {
+        cursor: pointer;
+        white-space: normal;
+        overflow-wrap: break-word;
+      }
+
+      .preset-apply-line {
+        padding-left: 12px;
+        color: var(--muted-fg);
+        opacity: 0.9;
+        overflow-wrap: break-word;
+      }
+
       /* Review Policy & Multi-Agent Launch Card */
       .policy-card {
         background: var(--surface-card);
@@ -3571,7 +3595,7 @@
             toastAdded: 'Added {name} ({n} selected)', toastRemoved: 'Removed {name} ({n} left)',
             toastRounds: 'Max rounds set to {n}', toastAutoPassOn: 'Auto-pass for Low-only results enabled', toastAutoPassOff: 'Auto-pass disabled — Low notes require sign-off on every round',
             toastDevinOn: 'Enabled DEVIN_MODEL for new terminals', toastDevinOff: 'Disabled DEVIN_MODEL for new terminals',
-            toastRefreshed: 'Refreshed local model catalogs', toastPreset: 'Applied "{name}"', toastMinOne: 'At least 1 reviewer is required',
+            toastRefreshed: 'Refreshed local model catalogs', toastPreset: 'Applied "{name}"', presetApplySummary: 'Applied {name}: {changed} changed, {unchanged} unchanged, {skipped} skipped', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: unchanged', presetApplySkipped: '{agent}: skipped — preset model not in local catalog', toastMinOne: 'At least 1 reviewer is required',
             removeChipTip: 'Click to remove from review', decRounds: 'Decrease max rounds', incRounds: 'Increase max rounds', devinVendor: 'Vendor',
             toastOrderSaved: 'Agent order updated', toastMovedPrimary: 'Moved {name} to Primary Agents', toastMovedOther: 'Moved {name} to Other Agents',
             toastSwitched: '{name} → {model}', toastDefaultSet: 'Default reviewer set to {name}',
@@ -3781,7 +3805,7 @@
             toastAdded: '已加入评审：{name}（共 {n} 个代理）', toastRemoved: '已移出评审：{name}（剩余 {n} 个代理）',
             toastRounds: '最大评审轮数已设为 {n} 轮', toastAutoPassOn: '已开启仅剩低优自动通过（无中高危缺陷时直接通过）', toastAutoPassOff: '已关闭仅剩低优自动通过，仍有低优建议时需人工确认',
             toastDevinOn: '已开启 Devin 新终端自动应用模型', toastDevinOff: '已关闭 Devin 新终端自动应用模型',
-            toastRefreshed: '已刷新本机模型列表', toastPreset: '已应用「{name}」', toastMinOne: '至少保留 1 个评审代理',
+            toastRefreshed: '已刷新本机模型列表', toastPreset: '已应用「{name}」', presetApplySummary: '已应用「{name}」：改 {changed} 项，未变 {unchanged} 项，跳过 {skipped} 项', presetApplyChanged: '{agent}：{from} → {to}', presetApplyUnchanged: '{agent}：未变', presetApplySkipped: '{agent}：已跳过（本机模型目录中没有该模型）', toastMinOne: '至少保留 1 个评审代理',
             removeChipTip: '点击移出本次联合 CR', decRounds: '减少最大轮数', incRounds: '增加最大轮数', devinVendor: '供应商',
             toastOrderSaved: '已调整代理显示顺序', toastMovedPrimary: '已将 {name} 移至主力代理', toastMovedOther: '已将 {name} 收纳至其他代理',
             toastSwitched: '{name} 已切换：{model}', toastDefaultSet: '默认 CR 代理已设为 {name}',
@@ -3991,7 +4015,7 @@
             toastAdded: '已加入評審：{name}（共 {n} 個代理）', toastRemoved: '已移出評審：{name}（剩餘 {n} 個代理）',
             toastRounds: '最大評審輪數已設為 {n} 輪', toastAutoPassOn: '已開啟僅剩低優自動通過（無中高危缺陷時直接通過）', toastAutoPassOff: '已關閉僅剩低優自動通過，仍有低優建議時須人工確認',
             toastDevinOn: '已開啟 Devin 新終端自動套用模型', toastDevinOff: '已關閉 Devin 新終端自動套用模型',
-            toastRefreshed: '已重新整理本機模型列表', toastPreset: '已套用「{name}」', toastMinOne: '至少保留 1 個評審代理',
+            toastRefreshed: '已重新整理本機模型列表', toastPreset: '已套用「{name}」', presetApplySummary: '已套用「{name}」：變更 {changed} 項，未變 {unchanged} 項，略過 {skipped} 項', presetApplyChanged: '{agent}：{from} → {to}', presetApplyUnchanged: '{agent}：未變', presetApplySkipped: '{agent}：已略過（本機模型目錄中沒有該模型）', toastMinOne: '至少保留 1 個評審代理',
             removeChipTip: '點擊移出本次聯合 CR', decRounds: '減少最大輪數', incRounds: '增加最大輪數', devinVendor: '供應商',
             toastOrderSaved: '已調整代理顯示順序', toastMovedPrimary: '已將 {name} 移至主力代理', toastMovedOther: '已將 {name} 收納至其他代理',
             toastSwitched: '{name} 已切換：{model}', toastDefaultSet: '預設 CR 代理已設為 {name}',
@@ -4201,7 +4225,7 @@
             toastAdded: '{name} を追加（計 {n} 件）', toastRemoved: '{name} を除外（残り {n} 件）',
             toastRounds: '最大ラウンド数を {n} 回に設定しました', toastAutoPassOn: '低優先度のみの自動承認を有効にしました', toastAutoPassOff: '自動承認を無効にしました（低優先度は手動確認）',
             toastDevinOn: '新規ターミナルでの DEVIN_MODEL 自動設定を有効化', toastDevinOff: 'DEVIN_MODEL 自動設定を無効化',
-            toastRefreshed: 'モデル一覧を更新しました', toastPreset: '「{name}」を適用しました', toastMinOne: '少なくとも 1 つのエージェントが必要です',
+            toastRefreshed: 'モデル一覧を更新しました', toastPreset: '「{name}」を適用しました', presetApplySummary: '「{name}」を適用：変更 {changed}、未変更 {unchanged}、スキップ {skipped}', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: 変更なし', presetApplySkipped: '{agent}: スキップ（ローカルカタログにモデルがありません）', toastMinOne: '少なくとも 1 つのエージェントが必要です',
             removeChipTip: 'クリックしてレビューから除外', decRounds: '最大ラウンド数を減らす', incRounds: '最大ラウンド数を増やす', devinVendor: 'プロバイダー',
             toastOrderSaved: 'エージェント順序を保存しました', toastMovedPrimary: '{name} を主要エージェントへ移動', toastMovedOther: '{name} をその他へ格納',
             toastSwitched: '{name} → {model}', toastDefaultSet: '既定のレビュー担当を {name} に設定',
@@ -4411,7 +4435,7 @@
             toastAdded: '{name} 추가됨 ({n}개 선택)', toastRemoved: '{name} 제거됨 ({n}개 남음)',
             toastRounds: '최대 라운드를 {n}회로 설정', toastAutoPassOn: '저위험만 있을 때 자동 통과 켜짐', toastAutoPassOff: '자동 통과 꺼짐 — 저위험 제안 수동 확인 필요',
             toastDevinOn: '새 터미널 DEVIN_MODEL 자동 적용 켜짐', toastDevinOff: '새 터미널 DEVIN_MODEL 자동 적용 꺼짐',
-            toastRefreshed: '모델 목록을 새로고침했습니다', toastPreset: '"{name}" 적용됨', toastMinOne: '최소 1명의 리뷰어가 필요합니다',
+            toastRefreshed: '모델 목록을 새로고침했습니다', toastPreset: '"{name}" 적용됨', presetApplySummary: '"{name}" 적용됨: 변경 {changed}개, 유지 {unchanged}개, 건너뜀 {skipped}개', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: 변경 없음', presetApplySkipped: '{agent}: 건너뜀(로컬 카탈로그에 모델 없음)', toastMinOne: '최소 1명의 리뷰어가 필요합니다',
             removeChipTip: '클릭하여 리뷰에서 제거', decRounds: '최대 라운드 줄이기', incRounds: '최대 라운드 늘리기', devinVendor: '공급업체',
             toastOrderSaved: '에이전트 순서가 저장되었습니다', toastMovedPrimary: '{name}을(를) 주요 에이전트로 이동', toastMovedOther: '{name}을(를) 기타 에이전트로 이동',
             toastSwitched: '{name} → {model}', toastDefaultSet: '기본 리뷰어가 {name}(으)로 설정됨',
@@ -4621,7 +4645,7 @@
             toastAdded: '{name} añadido ({n})', toastRemoved: '{name} quitado ({n})',
             toastRounds: 'Máximo de rondas: {n}', toastAutoPassOn: 'Aprobación automática activada', toastAutoPassOff: 'Aprobación automática desactivada',
             toastDevinOn: 'DEVIN_MODEL activado en nuevas terminales', toastDevinOff: 'DEVIN_MODEL desactivado',
-            toastRefreshed: 'Catálogo actualizado', toastPreset: 'Aplicado "{name}"', toastMinOne: 'Se requiere al menos 1 revisor',
+            toastRefreshed: 'Catálogo actualizado', toastPreset: 'Aplicado "{name}"', presetApplySummary: 'Aplicado "{name}": {changed} cambiados, {unchanged} sin cambios, {skipped} omitidos', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: sin cambios', presetApplySkipped: '{agent}: omitido (modelo no está en el catálogo local)', toastMinOne: 'Se requiere al menos 1 revisor',
             removeChipTip: 'Clic para quitar de la revisión', decRounds: 'Reducir rondas máximas', incRounds: 'Aumentar rondas máximas', devinVendor: 'Proveedor',
             toastOrderSaved: 'Orden de agentes guardado', toastMovedPrimary: '{name} movido a Principales', toastMovedOther: '{name} movido a Otros',
             toastSwitched: '{name} → {model}', toastDefaultSet: 'Revisor predeterminado: {name}',
@@ -4831,7 +4855,7 @@
             toastAdded: '{name} ajouté ({n})', toastRemoved: '{name} retiré ({n})',
             toastRounds: 'Tours max : {n}', toastAutoPassOn: 'Validation auto activée', toastAutoPassOff: 'Validation auto désactivée',
             toastDevinOn: 'DEVIN_MODEL activé', toastDevinOff: 'DEVIN_MODEL désactivé',
-            toastRefreshed: 'Catalogues actualisés', toastPreset: '"{name}" appliqué', toastMinOne: 'Au moins 1 agent requis',
+            toastRefreshed: 'Catalogues actualisés', toastPreset: '"{name}" appliqué', presetApplySummary: '"{name}" appliqué : {changed} modifiés, {unchanged} inchangés, {skipped} ignorés', presetApplyChanged: '{agent} : {from} → {to}', presetApplyUnchanged: '{agent} : inchangé', presetApplySkipped: '{agent} : ignoré (modèle absent du catalogue local)', toastMinOne: 'Au moins 1 agent requis',
             removeChipTip: 'Cliquer pour retirer de la revue', decRounds: 'Réduire les tours max', incRounds: 'Augmenter les tours max', devinVendor: 'Fournisseur',
             toastOrderSaved: 'Ordre des agents enregistré', toastMovedPrimary: '{name} déplacé vers Principaux', toastMovedOther: '{name} déplacé vers Autres',
             toastSwitched: '{name} → {model}', toastDefaultSet: 'Agent par défaut : {name}',
@@ -5041,7 +5065,7 @@
             toastAdded: '{name} adicionado ({n})', toastRemoved: '{name} removido ({n})',
             toastRounds: 'Máximo de rodadas: {n}', toastAutoPassOn: 'Aprovação automática ativada', toastAutoPassOff: 'Aprovação automática desativada',
             toastDevinOn: 'DEVIN_MODEL ativado', toastDevinOff: 'DEVIN_MODEL desativado',
-            toastRefreshed: 'Catálogos atualizados', toastPreset: '"{name}" aplicado', toastMinOne: 'Pelo menos 1 revisor é obrigatório',
+            toastRefreshed: 'Catálogos atualizados', toastPreset: '"{name}" aplicado', presetApplySummary: '"{name}" aplicado: {changed} alterados, {unchanged} inalterados, {skipped} ignorados', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: inalterado', presetApplySkipped: '{agent}: ignorado (modelo ausente no catálogo local)', toastMinOne: 'Pelo menos 1 revisor é obrigatório',
             removeChipTip: 'Clique para remover da revisão', decRounds: 'Diminuir rodadas máximas', incRounds: 'Aumentar rodadas máximas', devinVendor: 'Provedor',
             toastOrderSaved: 'Ordem dos agentes atualizada', toastMovedPrimary: '{name} movido para Principais', toastMovedOther: '{name} movido para Outros',
             toastSwitched: '{name} → {model}', toastDefaultSet: 'Revisor padrão: {name}',
@@ -5251,7 +5275,7 @@
             toastAdded: 'Добавлен {name} ({n})', toastRemoved: 'Удалён {name} ({n})',
             toastRounds: 'Макс. раундов: {n}', toastAutoPassOn: 'Автопропуск включён', toastAutoPassOff: 'Автопропуск выключен',
             toastDevinOn: 'DEVIN_MODEL включён', toastDevinOff: 'DEVIN_MODEL выключен',
-            toastRefreshed: 'Каталог обновлён', toastPreset: 'Применён «{name}»', toastMinOne: 'Нужен хотя бы 1 ревьюер',
+            toastRefreshed: 'Каталог обновлён', toastPreset: 'Применён «{name}»', presetApplySummary: 'Применён «{name}»: изменено {changed}, без изменений {unchanged}, пропущено {skipped}', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: без изменений', presetApplySkipped: '{agent}: пропущен (модель отсутствует в локальном каталоге)', toastMinOne: 'Нужен хотя бы 1 ревьюер',
             removeChipTip: 'Нажмите, чтобы убрать из ревью', decRounds: 'Уменьшить макс. раундов', incRounds: 'Увеличить макс. раундов', devinVendor: 'Провайдер',
             toastOrderSaved: 'Порядок агентов сохранён', toastMovedPrimary: '{name} перенесён в Основные', toastMovedOther: '{name} перенесён в Другие',
             toastSwitched: '{name} → {model}', toastDefaultSet: 'Агент по умолчанию: {name}',
@@ -5461,7 +5485,7 @@
             toastAdded: '{name} eklendi ({n})', toastRemoved: '{name} çıkarıldı ({n})',
             toastRounds: 'Maks. tur: {n}', toastAutoPassOn: 'Otomatik geçiş açıldı', toastAutoPassOff: 'Otomatik geçiş kapatıldı',
             toastDevinOn: 'Yeni terminaller için DEVIN_MODEL açıldı', toastDevinOff: 'DEVIN_MODEL kapatıldı',
-            toastRefreshed: 'Model listeleri yenilendi', toastPreset: '"{name}" uygulandı', toastMinOne: 'En az 1 inceleyici gerekir',
+            toastRefreshed: 'Model listeleri yenilendi', toastPreset: '"{name}" uygulandı', presetApplySummary: '"{name}" uygulandı: {changed} değişti, {unchanged} değişmedi, {skipped} atlandı', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: değişmedi', presetApplySkipped: '{agent}: atlandı (yerel katalogda model yok)', toastMinOne: 'En az 1 inceleyici gerekir',
             removeChipTip: 'İncelemeden çıkarmak için tıklayın', decRounds: 'Maks. turu azalt', incRounds: 'Maks. turu artır', devinVendor: 'Sağlayıcı',
             toastOrderSaved: 'Ajan sırası güncellendi', toastMovedPrimary: '{name} Ana Ajanlara taşındı', toastMovedOther: '{name} Diğer Ajanlara taşındı',
             toastSwitched: '{name} → {model}', toastDefaultSet: 'Varsayılan inceleyici: {name}',
@@ -5671,7 +5695,7 @@
             toastAdded: '{name} hinzugefügt ({n})', toastRemoved: '{name} entfernt ({n})',
             toastRounds: 'Max. Runden: {n}', toastAutoPassOn: 'Auto-Freigabe aktiviert', toastAutoPassOff: 'Auto-Freigabe deaktiviert',
             toastDevinOn: 'DEVIN_MODEL für neue Terminals aktiviert', toastDevinOff: 'DEVIN_MODEL deaktiviert',
-            toastRefreshed: 'Modelllisten aktualisiert', toastPreset: '„{name}“ angewendet', toastMinOne: 'Mindestens 1 Prüfer erforderlich',
+            toastRefreshed: 'Modelllisten aktualisiert', toastPreset: '„{name}“ angewendet', presetApplySummary: '„{name}“ angewendet: {changed} geändert, {unchanged} unverändert, {skipped} übersprungen', presetApplyChanged: '{agent}: {from} → {to}', presetApplyUnchanged: '{agent}: unverändert', presetApplySkipped: '{agent}: übersprungen (Modell nicht im lokalen Katalog)', toastMinOne: 'Mindestens 1 Prüfer erforderlich',
             removeChipTip: 'Klicken zum Entfernen aus dem Review', decRounds: 'Max. Runden verringern', incRounds: 'Max. Runden erhöhen', devinVendor: 'Anbieter',
             toastOrderSaved: 'Agentenreihenfolge gespeichert', toastMovedPrimary: '{name} zu Primären verschoben', toastMovedOther: '{name} zu Weiteren verschoben',
             toastSwitched: '{name} → {model}', toastDefaultSet: 'Standard-Prüfer: {name}',
@@ -6435,6 +6459,7 @@
           scopePreview: null,
           scopeError: null,
           lastLaunch: null,
+          lastPresetApply: null,
           progressSpotlight: false,
           sessionFocusHint: null
         }
@@ -7330,7 +7355,43 @@
             '<div class="preset-thumb" aria-hidden="true"></div>' +
             btns +
             '</div>' +
+            presetApplyResultHtml(snap) +
             '</section>'
+          )
+        }
+
+        function presetApplyResultHtml(snap) {
+          var r = state.lastPresetApply
+          if (!r || !Array.isArray(r.agents)) return ''
+          var rEntry = snap.config.presets[r.preset]
+          var rLabel = displayPresetField(r.preset, 'label', (rEntry && rEntry.label) || r.preset)
+          var detailLines = r.agents.map(function (a) {
+            var text =
+              a.status === 'changed'
+                ? T('presetApplyChanged', { agent: a.agent, from: a.from || '', to: a.to || '' })
+                : a.status === 'skipped'
+                  ? T('presetApplySkipped', { agent: a.agent })
+                  : T('presetApplyUnchanged', { agent: a.agent })
+            return '<div class="preset-apply-line">' + esc(text) + '</div>'
+          }).join('')
+          return (
+            '<div class="preset-apply-result' +
+            (r.skipped > 0 ? ' is-warn' : '') +
+            '">' +
+            '<details>' +
+            '<summary>' +
+            esc(
+              T('presetApplySummary', {
+                name: rLabel,
+                changed: r.changed,
+                unchanged: r.unchanged,
+                skipped: r.skipped
+              })
+            ) +
+            '</summary>' +
+            detailLines +
+            '</details>' +
+            '</div>'
           )
         }
 
@@ -10444,6 +10505,7 @@
             clearTransientRunUiState()
             state.scopePreview = null
             state.scopeError = null
+            state.lastPresetApply = null
             runRestorePending = Boolean(getSnapshotWorkspaceKey(next))
           }
           var prevProfile = hadPrev && state.snapshot.workspaceProfile
@@ -11539,9 +11601,10 @@
             if (!preset) return
             changeConfig('cr.applyPreset', { preset: preset })
               .then(function (next) {
-                var entry = next.config.presets[preset]
+                var entry = next.snapshot.config.presets[preset]
                 var label = displayPresetField(preset, 'label', (entry && entry.label) || preset)
-                applySnapshot(next, T('toastPreset', { name: label }))
+                state.lastPresetApply = next.result
+                if (!applySnapshot(next.snapshot, T('toastPreset', { name: label }))) render()
               })
               .catch(function (err) {
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)

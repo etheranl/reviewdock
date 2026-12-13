@@ -658,11 +658,11 @@ test('v1.4.0 Wave 1 (Task B): workspace-isolated extraSlots, same-repo inheritan
     assert.equal(setExtraAg.config.extraSlots?.antigravity__2.choice.model, 'gemini-4-carbon')
 
     // 3. Applying preset updates primary agents while preserving extraSlots intact
-    const appliedFast = await worker.request('cr.applyPreset', {
+    const appliedFast = (await worker.request('cr.applyPreset', {
       preset: 'fast',
       expectedRevision: setExtraAg.revision,
       expectedWorkspaceKey: keyA!
-    })
+    })).snapshot
     assert.equal(appliedFast.config.activePreset, 'fast')
     assert.equal(appliedFast.config.agents.codex.model, 'gpt-6.2-sol')
     assert.equal(appliedFast.config.extraSlots?.antigravity__2.choice.model, 'gemini-4-carbon', 'applyPreset must preserve extraSlots')

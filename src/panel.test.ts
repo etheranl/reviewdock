@@ -968,6 +968,32 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.config.reviewPolicy.maxRounds = 3;
         broadcast(++localeRevision); await tick();
 
+        // Preset apply result: compact summary + expandable per-agent detail; skipped agents highlight warn color.
+        fixture.uiLocale = 'en';
+        broadcast(++localeRevision); await tick();
+        act('apply-preset').click(); await tick();
+        check(latest('cr.applyPreset').input.preset === 'fast', '点击预设按钮发起 cr.applyPreset');
+        pending['cr.applyPreset'].ok({
+          snapshot: copy(fixture),
+          result: {
+            preset: 'fast', changed: 4, unchanged: 3, skipped: 1,
+            agents: [
+              { agent: 'codex', status: 'changed', from: 'gpt-6.2-astra', to: 'gpt-6.2-sol' },
+              { agent: 'devin', status: 'changed', from: 'claude-fable-5-2-high', to: 'claude-sonnet-5-5-medium' },
+              { agent: 'antigravity', status: 'changed', from: 'gemini-4-neon', to: 'gemini-4-carbon' },
+              { agent: 'claude', status: 'changed', from: 'claude-opus-5-5', to: 'claude-sonnet-5-5' },
+              { agent: 'pi', status: 'unchanged', to: 'default' },
+              { agent: 'mimo-code', status: 'skipped' },
+              { agent: 'cursor', status: 'unchanged', to: 'auto' },
+              { agent: 'opencode', status: 'unchanged', to: 'default' }
+            ]
+          }
+        }); await tick();
+        check(q('.preset-apply-result') && q('.preset-apply-result').classList.contains('is-warn'), '套用结果显示且存在跳过时高亮警告色');
+        check(all('.preset-apply-line').length === 8, '逐代理明细展示 8 个代理');
+        check(q('.preset-apply-result summary').textContent.includes('4 changed') && q('.preset-apply-result summary').textContent.includes('1 skipped'), '套用结果汇总计数正确');
+        check(q('.preset-apply-line').textContent.includes('gpt-6.2-astra') && all('.preset-apply-line')[5].textContent.includes('skipped'), '明细行展示变更来源与跳过原因');
+        check(document.documentElement.scrollWidth === 330, '套用结果行 330px 无横向溢出');
 
         // Wave 3 (L1 + L3 + L4): expectedWorkspaceKey binding, workspace switch with different reviewScope enables Start Review,
         // IME reset on workspace switch, focus conflict & transient failure bounded retry, and in-flight focus await before runReview.
