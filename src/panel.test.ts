@@ -953,6 +953,22 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         }
         window.nextFixPlanPreview = null;
 
+        // Max rounds stepper: panel caps at 5 (config validation still allows up to 20); legacy >5 values display and can decrease but never increase
+        fixture.config.reviewPolicy.maxRounds = 5;
+        broadcast(++localeRevision); await tick();
+        check(q('[data-delta="1"]').disabled && !q('[data-delta="-1"]').disabled, '轮数 5 时步进加号禁用、减号可用');
+        fixture.config.reviewPolicy.maxRounds = 8;
+        broadcast(++localeRevision); await tick();
+        check(q('.stepper-val').textContent.trim().startsWith('8') && q('[data-delta="1"]').disabled, '旧配置值 8 照常显示且加号仍禁用');
+        q('[data-delta="-1"]').click(); await tick();
+        check(latest('cr.setReviewPolicy').input.maxRounds === 7, '旧值 8 可减小为 7');
+        fixture.config.reviewPolicy.maxRounds = 7;
+        fixture.revision = ++localeRevision;
+        pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick();
+        fixture.config.reviewPolicy.maxRounds = 3;
+        broadcast(++localeRevision); await tick();
+
+
         // Wave 3 (L1 + L3 + L4): expectedWorkspaceKey binding, workspace switch with different reviewScope enables Start Review,
         // IME reset on workspace switch, focus conflict & transient failure bounded retry, and in-flight focus await before runReview.
         fixture.uiLocale = 'en';

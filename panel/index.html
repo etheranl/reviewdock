@@ -7394,6 +7394,7 @@
 
         var MIN_REVIEW_ROUNDS = 1
         var MAX_REVIEW_ROUNDS = 20
+        var PANEL_MAX_REVIEW_ROUNDS = 5
         var DEFAULT_MAX_REVIEW_ROUNDS = 3
 
         var REVIEW_MODE_OPTIONS = ['code', 'architecture']
@@ -9350,7 +9351,7 @@
             '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="1" aria-label="' +
             esc(T('incRounds')) +
             '"' +
-            (isCodePolicyDisabled || rounds >= MAX_REVIEW_ROUNDS ? ' disabled' : '') +
+            (isCodePolicyDisabled || rounds >= PANEL_MAX_REVIEW_ROUNDS ? ' disabled' : '') +
             '>' +
             PLUS_ICON +
             '</button>' +
@@ -11803,7 +11804,8 @@
             var delta = Number(target.getAttribute('data-delta'))
             if (!Number.isFinite(delta) || delta === 0) return
             var currentRounds = getMaxReviewRounds(snap.config)
-            var nextRounds = Math.min(MAX_REVIEW_ROUNDS, Math.max(MIN_REVIEW_ROUNDS, currentRounds + delta))
+            var nextRounds = Math.max(MIN_REVIEW_ROUNDS, currentRounds + delta)
+            if (delta > 0 && nextRounds > PANEL_MAX_REVIEW_ROUNDS) nextRounds = PANEL_MAX_REVIEW_ROUNDS
             if (nextRounds === currentRounds) return
 
 
