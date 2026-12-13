@@ -10,6 +10,7 @@ import {
 } from '../config'
 import type {
   AgentId,
+  ArchitectureLensId,
   CrCatalog,
   CrConfig,
   CrFindingsLedger,
@@ -20,6 +21,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
+import { ARCHITECTURE_LENS_CATALOG, assignArchitectureLenses } from './architecture-lens'
 import { COORDINATOR_STATE_FILENAME } from './coordinator-state'
 import {
   resolveEffectiveFixPlan,
@@ -182,6 +184,19 @@ export function buildReviewSpecMarkdown(
         : run.focus)
     : 'None'
 
+  const archLineup =
+    run.expected.length > 0
+      ? run.expected
+      : launchedList.length > 0
+        ? launchedList.map(x => slotKeyOf(x))
+        : [agent]
+  const resolvedArchLensId: ArchitectureLensId | undefined = isArchitecture
+    ? (launchedItem?.architectureLens ??
+        run.architectureLenses?.[agent] ??
+        assignArchitectureLenses(archLineup, 'architecture')[agent])
+    : undefined
+  const resolvedArchLens = resolvedArchLensId ? ARCHITECTURE_LENS_CATALOG[resolvedArchLensId] : undefined
+
   const sections: string[] = [
     title,
     isArchitecture
@@ -189,6 +204,7 @@ export function buildReviewSpecMarkdown(
       : isBotHomeOnly
         ? 'Review mode: code (bot-home-readonly: strictly read-only, single-round)'
         : 'Review mode: code',
+    ...(resolvedArchLens ? [`Assigned architecture lens: \`${resolvedArchLens.id}\` (${resolvedArchLens.title})`] : []),
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
     ...(!isReadOnlyLocked && handoffContext?.previousRunId
@@ -223,6 +239,21 @@ export function buildReviewSpecMarkdown(
 
   if (isArchitecture) {
     const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
+    const lensSpec = resolvedArchLens ?? ARCHITECTURE_LENS_CATALOG['balanced-synthesis']
+    const isMultiArchLineup = archLineup.length >= 2
+    const partBSection = [
+      `## Part B · Your Assigned Specialist Lens: ${lensSpec.title} (\`${lensSpec.id}\`)`,
+      lensSpec.summary,
+      ...lensSpec.checklist.map((item, idx) => `${idx + 1}. ${item}`),
+      isMultiArchLineup
+        ? `- **Complementary Parallel Coverage (Zero Cross-Reading)**: Other reviewers in this round hold complementary specialist lenses, while everyone independently answers Part A first. Do **NOT** read, inspect, or reference sibling reviewers' \`*-review.md\` or \`spec-*.md\` files inside \`${currentReportDir}\`.`
+        : `- **Single-Reviewer Balanced Coverage**: As the sole architecture reviewer in this round, cover all Part A core baseline questions and apply balanced scrutiny across the checklist above.`
+    ].join('\n')
+    const archLensBlockInstruction =
+      'Optionally, you may also include a compact fenced `reviewdock-architecture-lens` JSON object (strictly separate from `reviewdock-findings`; omitting it never affects report parsing) summarizing your lens judgment, simpler alternative, and falsification/reversal condition:\n' +
+      '```reviewdock-architecture-lens\n' +
+      `{"lens":"${lensSpec.id}","coreVerdict":"One-sentence overall architectural judgment","simplerAlternative":"Concrete simpler or phased alternative (or why none is viable)","falsificationCondition":"Concrete evidence, scale threshold, or constraint change that would reverse your conclusion"}\n` +
+      '```'
     sections.push(
       '## Proposal & Design Context',
       [
@@ -237,6 +268,15 @@ export function buildReviewSpecMarkdown(
           : `3. **STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only architecture audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
       ].join('\n'),
       [
+        '## Part A · Shared Core Decision Baseline (Required For Every Reviewer)',
+        'Answer ALL four core decision questions independently before diving into your specialist lens so synthesis can distinguish genuine multi-reviewer consensus from specialist-only findings:',
+        '1. **Goals, Invariants & Constraints**: Does the proposal satisfy its stated goals, system invariants, and declared constraints?',
+        '2. **Top Risks, Key Trade-offs & Unverified Premises**: What are the highest-impact architectural risks, trade-offs, and unverified assumptions?',
+        '3. **Simpler / Lower-Cost Alternative**: Is there a meaningfully simpler, smaller, or phased alternative that achieves the core goal at lower cost or risk?',
+        '4. **Falsification / Reversal Condition**: Under what concrete evidence, scale/latency threshold, or constraint change would you reverse your current judgment or recommendation?'
+      ].join('\n'),
+      partBSection,
+      [
         '## Architecture & Technical Design Severity Rubric',
         '- **High (Blocking Design Flaw)**: broken security or trust boundary, unrecoverable data loss/corruption or split-brain consistency flaw, fatal scaling/concurrency/deadlock bottleneck, incompatible protocol/migration path with no safe rollback, or violation of a core requirement.',
         '- **Medium (Key Trade-off / Architectural Risk)**: unclear module ownership or tight coupling causing major maintenance/evolution cost, missing failure-mode/retry/idempotency/observability design, under-specified API/state contracts, or material over-engineering where a significantly simpler design exists — MUST cite concrete failure scenarios or trade-offs.',
@@ -244,14 +284,15 @@ export function buildReviewSpecMarkdown(
       ].join('\n'),
       [
         '## Required Report Structure',
-        `Structure your ${reportLang} Markdown report into these four clear sections:`,
+        `Structure your ${reportLang} Markdown report into these four clear sections (covering both your Part A core baseline answers and your Part B \`${lensSpec.id}\` deep-dive):`,
         '1. **Blocking Design Flaws & Risks**',
         '2. **Hidden Assumptions & Failure Modes** (scale, concurrency, security, migration/rollback)',
-        '3. **Trade-offs & Alternative Approaches**',
+        '3. **Trade-offs, Simpler Alternatives & Falsification Conditions** (including concrete conditions that would reverse your conclusion)',
         '4. **Open Questions for Decision**'
       ].join('\n'),
       `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
       'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links. For every **High / Medium** blocking finding, include `"evidence"` citing the concrete failure scenario, contract violation, or reproduction condition (omitting `"evidence"` flags the finding as "No evidence" without changing severity). Use workspace-relative doc/module/file paths when applicable; set `"line": 0` (or omit `line`/`file`) for system-level or document-level findings, and use concrete `"line": <n>` (`n > 0`) whenever citing a specific line in code or an RFC:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change","evidence":"Concrete trigger condition or invariant broken in docs/rfc.md"}]\n```',
+      archLensBlockInstruction,
       ...(archWholeRepoCoverage ? [coverageBlockInstruction] : []),
       siblingIsolationInstruction,
       `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly single-round and read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
@@ -507,6 +548,18 @@ export function buildCoordinatorSpecMarkdown(
     item => isExtraSlotId(slotKeyOf(item)) || run.launched.filter(x => x.agent === item.agent).length > 1
   )
 
+  const coordFallbackLenses = isArchitecture
+    ? assignArchitectureLenses(
+        run.expected.length > 0 ? run.expected : run.launched.map(x => slotKeyOf(x)),
+        'architecture'
+      )
+    : {}
+  const resolveCoordItemLens = (item: Run['launched'][number]): ArchitectureLensId | undefined => {
+    if (!isArchitecture) return undefined
+    const sKey = slotKeyOf(item)
+    return item.architectureLens ?? run.architectureLenses?.[sKey] ?? coordFallbackLenses[sKey]
+  }
+
   for (const item of carriedItems) {
     const slotId = slotKeyOf(item)
     const eff = item.effective?.model ? item.effective : launchSettings(slotId, config, catalog)
@@ -528,8 +581,10 @@ export function buildCoordinatorSpecMarkdown(
       ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
       : `\`${item.agent}\``
     const fromRunNote = item.carriedForwardFromRunId || run.retryOfRunId
+    const carriedLens = resolveCoordItemLens(item)
+    const lensSuffix = carriedLens ? `, lens=\`${carriedLens}\`` : ''
     carriedReviewerRows.push(
-      `- ${slotHeader}: model=\`${modelNote}\`, status=\`carried-forward-ready\`${fromRunNote ? ` (from \`${fromRunNote}\`)` : ''}, report=\`${item.reportPath}\` (**DO NOT re-dispatch**)`
+      `- ${slotHeader}: model=\`${modelNote}\`${lensSuffix}, status=\`carried-forward-ready\`${fromRunNote ? ` (from \`${fromRunNote}\`)` : ''}, report=\`${item.reportPath}\` (**DO NOT re-dispatch**)`
     )
   }
 
@@ -556,7 +611,9 @@ export function buildCoordinatorSpecMarkdown(
     const slotHeader = sameBaseCount > 1 || isExtraSlotId(slotId)
       ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
       : `\`${item.agent}\``
-    reviewerRows.push(`- ${slotHeader}: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
+    const rerunLens = resolveCoordItemLens(item)
+    const lensSuffix = rerunLens ? `, lens=\`${rerunLens}\`` : ''
+    reviewerRows.push(`- ${slotHeader}: model=\`${modelNote}\`${lensSuffix}, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
 
     const taskTitle = `[CR R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : item.agent})`
     if (isWin) {
@@ -779,6 +836,29 @@ export function buildCoordinatorSpecMarkdown(
       ]
     : []
 
+  const archLensCoordSections: string[] = isArchitecture
+    ? (() => {
+        const lensLines = run.launched.map(item => {
+          const sKey = slotKeyOf(item)
+          const lensId = resolveCoordItemLens(item) ?? 'balanced-synthesis'
+          const spec = ARCHITECTURE_LENS_CATALOG[lensId]
+          return `- \`${sKey}\` → **${spec.title}** (\`${spec.id}\`)`
+        })
+        return [
+          '## Architecture Lens Allocation & Synthesis Discipline',
+          [
+            'Every reviewer independently answers the same **Part A · Shared Core Decision Baseline** (goal/invariant fit, top risks/trade-offs, simpler alternatives, and falsification/reversal conditions) before deep-diving into their assigned **Part B · Specialist Lens**:',
+            ...lensLines,
+            '',
+            'When synthesizing `architecture-brief.md` and your final reply, explicitly distinguish:',
+            '1. **Shared Baseline Consensus vs. Disagreement**: separate genuine multi-reviewer consensus on the shared core questions from specialist-only findings (never treat an issue raised only by the assigned specialist lens as "other reviewers disagreed").',
+            '2. **Specialist-Lens Risks & Trade-offs**: attribute key failure/consistency, security/trust, simplicity/cost, or evolvability/operability risks to their lenses.',
+            '3. **Simpler Alternatives & Falsification Conditions**: consolidate concrete simpler/phased alternatives and the specific conditions under which each reviewer would reverse their conclusion.'
+          ].join('\n')
+        ]
+      })()
+    : []
+
   const sections: string[] = [
     isArchitecture
       ? `# ReviewDock Architecture & Technical Design Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`
@@ -810,6 +890,7 @@ export function buildCoordinatorSpecMarkdown(
           ...reviewerRows
         ].join('\n')
       : reviewerRows.join('\n'),
+    ...archLensCoordSections,
     '## Structured State Checkpoints (`coordinator-state.json`)',
     stateCheckpointBullets.join('\n'),
     ...proposalDistillationSections,

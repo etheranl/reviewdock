@@ -22,6 +22,7 @@ import {
 import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT } from '../lock'
 import type {
   AgentId,
+  ArchitectureLensId,
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
@@ -34,6 +35,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
+import { assignArchitectureLenses } from './architecture-lens'
 import {
   readCoordinatorState,
   resolveCoordinatorNextRoundDir
@@ -1937,6 +1939,9 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const sourceItemBySlot = new Map(
     (sourceRun?.launched ?? []).map(item => [slotKeyOf(item), item] as const)
   )
+  // Always compute architecture lenses over the FULL selected lineup (`selected = carriedForward + rerun`),
+  // never just `rerunSlots`, so partial retry preserves each rerun slot's exact specialist lens.
+  const targetArchitectureLenses = assignArchitectureLenses(selected, reviewMode)
 
   const launched: AgentResult[] = selected.map(slotId => {
     const baseAgent = baseAgentOf(slotId)
@@ -1951,6 +1956,9 @@ export function runMultiAgentReview(options: StartOptions): Run {
       const srcReportPath = carriedMeta.sourceReportPath || srcItem.reportPath || path.join(sourceRun.reportDir, `${slotId}-review.md`)
       fs.copyFileSync(srcReportPath, destReportPath)
       const destStat = fs.lstatSync(destReportPath)
+      const preservedLens = isArchitecture
+        ? (carriedMeta.architectureLens ?? srcItem.architectureLens ?? sourceRun.architectureLenses?.[slotId])
+        : undefined
       return {
         agent: baseAgent,
         ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
@@ -1965,6 +1973,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
         ...(carriedMeta.elapsedMs !== undefined ? { carriedForwardElapsedMs: carriedMeta.elapsedMs } : {}),
         carriedForward: true,
         carriedForwardFromRunId: carriedMeta.sourceRunId,
+        ...(preservedLens ? { architectureLens: preservedLens } : {}),
+        ...(srcItem.architectureLensReport ? { architectureLensReport: structuredClone(srcItem.architectureLensReport) } : {}),
         reportPath: destReportPath,
         reportMtimeMs: Math.floor(destStat.mtimeMs),
         reportSize: destStat.size,
@@ -1974,10 +1984,12 @@ export function runMultiAgentReview(options: StartOptions): Run {
       }
     }
 
+    const assignedLens = isArchitecture ? targetArchitectureLenses[slotId] : undefined
     return {
       agent: baseAgent,
       ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
       ...(displayLabel ? { displayLabel } : {}),
+      ...(assignedLens ? { architectureLens: assignedLens } : {}),
       requested: { ...choice },
       effective: {},
       stage: 'queued',
@@ -1986,6 +1998,14 @@ export function runMultiAgentReview(options: StartOptions): Run {
       reportPath: destReportPath
     }
   })
+  const runArchitectureLenses: Partial<Record<ReviewerSlotId, ArchitectureLensId>> = {}
+  if (isArchitecture) {
+    for (const item of launched) {
+      if (item.architectureLens) {
+        runArchitectureLenses[slotKeyOf(item)] = item.architectureLens
+      }
+    }
+  }
   const rerunItems = launched.filter(x => x.carriedForward !== true)
   const isZeroRerunSettle = Boolean(retryPlan?.eligible && retryPlan.mode === 'zero-rerun' && rerunItems.length === 0)
   const originReviewers = effectiveHandoffContext?.originReviewers
@@ -2084,6 +2104,9 @@ export function runMultiAgentReview(options: StartOptions): Run {
     branch: w.branch,
     focus: options.focus?.trim() || '',
     reviewMode,
+    ...(isArchitecture && Object.keys(runArchitectureLenses).length > 0
+      ? { architectureLenses: runArchitectureLenses }
+      : {}),
     maxRounds,
     allowPassAtMaxRoundsWithoutMediumOrHigh: config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh,
     autoFixAndReReview: runAutoFix,
