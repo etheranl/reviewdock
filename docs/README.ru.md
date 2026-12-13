@@ -88,7 +88,6 @@
 Найдите **ReviewDock** в палитре команд Orca:
 - `ReviewDock: Toggle Panel` — открыть/скрыть боковую панель
 - `ReviewDock: Start Workspace Review` — запустить read-only ревью активного проекта
-- `ReviewDock: Cycle Review Preset` — переключить Быстро / Баланс / Глубоко
 - `ReviewDock: Refresh Model Catalog` — обновить локальные кэши и язык
 
 Установка `/cr` в одну строку (без клонирования репозитория):

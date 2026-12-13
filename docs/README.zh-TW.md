@@ -88,7 +88,6 @@
 開啟 Orca 命令面板搜尋 **ReviewDock**：
 - `ReviewDock: Toggle Panel` — 展開 / 收合側邊欄（亦可點擊狀態列）
 - `ReviewDock: Start Workspace Review` — 對聚焦工作區發起唯讀評審
-- `ReviewDock: Cycle Review Preset` — 循環切換快速 / 均衡 / 深度預設
 - `ReviewDock: Refresh Model Catalog` — 重新讀取本機 Orca / Devin 快取與介面語言
 
 一行安裝可選 `/cr` 多輪聊天技能（無須 clone 倉庫）：

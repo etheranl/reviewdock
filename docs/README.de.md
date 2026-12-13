@@ -88,7 +88,6 @@
 Suche in der Orca-Befehlspalette nach **ReviewDock**:
 - `ReviewDock: Toggle Panel` — Seitenleisten-Panel ein-/ausblenden
 - `ReviewDock: Start Workspace Review` — schreibgeschütztes Review im aktiven Projekt starten
-- `ReviewDock: Cycle Review Preset` — zwischen Schnell / Ausgewogen / Gründlich wechseln
 - `ReviewDock: Refresh Model Catalog` — lokale Caches und Sprache aktualisieren
 
 Optionalen `/cr`-Skill in einer Zeile installieren (ohne das Repo zu klonen):

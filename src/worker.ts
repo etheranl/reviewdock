@@ -258,15 +258,12 @@ export function deactivate(): void {
   // Release any exclusive file locks held by this worker process (M5).
   try { releaseAllProcessLocks() } catch { /* ignore */ }
 }
-const PRESET_CYCLE: readonly ('fast' | 'balanced' | 'deep')[] = ['fast', 'balanced', 'deep']
 const DEFAULT_PROBE_TIMEOUT_MS = 140
 
 type WorkerStrings = {
   statusErrorText: string
   statusErrorTooltip: string
-  presetLabels: Record<'fast' | 'balanced' | 'deep', string>
   startedReview: (agents: string, dir: string) => string
-  switchedPreset: (label: string) => string
   refreshedCatalog: (devinCount: number, codexCount: number) => string
 }
 
@@ -274,105 +271,71 @@ const WORKER_I18N: Record<SupportedUiLocale, WorkerStrings> = {
   en: {
     statusErrorText: 'ReviewDock error',
     statusErrorTooltip: 'Open ReviewDock panel for details',
-    presetLabels: { fast: 'Fast', balanced: 'Balanced', deep: 'Deep' },
     startedReview: (a, dir) => `Started ${a}. Report directory: ${dir}`,
-    switchedPreset: (label) => `ReviewDock switched to "${label}"`,
     refreshedCatalog: (d, c) => `Refreshed model catalogs (${d} Devin families, ${c} Codex models)`
   },
   zh: {
     statusErrorText: 'ReviewDock 读取失败',
     statusErrorTooltip: '打开面板查看原因',
-    presetLabels: { fast: '快速 CR', balanced: '均衡 CR', deep: '深度 CR' },
     startedReview: (a, dir) => `已启动 ${a}。报告目录：${dir}`,
-    switchedPreset: (label) => `ReviewDock 已切换为「${label}」`,
     refreshedCatalog: (d, c) => `已刷新模型目录（Devin ${d} 个模型系列，Codex ${c} 个模型）`
   },
   'zh-Hant': {
     statusErrorText: 'ReviewDock 讀取失敗',
     statusErrorTooltip: '開啟面板查看原因',
-    presetLabels: { fast: '快速 CR', balanced: '均衡 CR', deep: '深度 CR' },
     startedReview: (a, dir) => `已啟動 ${a}。報告目錄：${dir}`,
-    switchedPreset: (label) => `ReviewDock 已切換為「${label}」`,
     refreshedCatalog: (d, c) => `已重新整理模型目錄（Devin ${d} 個模型系列，Codex ${c} 個模型）`
   },
   ja: {
     statusErrorText: 'ReviewDock エラー',
     statusErrorTooltip: 'パネルを開いて詳細を確認してください',
-    presetLabels: { fast: '高速', balanced: 'バランス', deep: '詳細' },
     startedReview: (a, dir) => `${a} を起動しました。レポート出力先: ${dir}`,
-    switchedPreset: (label) => `ReviewDock を「${label}」に切り替えました`,
     refreshedCatalog: (d, c) => `モデル一覧を更新しました（Devin ${d} シリーズ、Codex ${c} モデル）`
   },
   ko: {
     statusErrorText: 'ReviewDock 오류',
     statusErrorTooltip: '패널을 열어 세부 정보를 확인하세요',
-    presetLabels: { fast: '빠름', balanced: '균형', deep: '정밀' },
     startedReview: (a, dir) => `${a} 시작됨. 리포트 경로: ${dir}`,
-    switchedPreset: (label) => `ReviewDock 프리셋을 "${label}"(으)로 전환했습니다`,
     refreshedCatalog: (d, c) => `모델 목록 새로고침 완료 (Devin ${d}개 제품군, Codex ${c}개 모델)`
   },
   es: {
     statusErrorText: 'Error de ReviewDock',
     statusErrorTooltip: 'Abre el panel de ReviewDock para ver detalles',
-    presetLabels: { fast: 'Rápido', balanced: 'Equilibrado', deep: 'Profundo' },
     startedReview: (a, dir) => `Iniciado: ${a}. Directorio de informes: ${dir}`,
-    switchedPreset: (label) => `ReviewDock cambió a "${label}"`,
     refreshedCatalog: (d, c) => `Catálogos actualizados (${d} familias Devin, ${c} modelos Codex)`
   },
   fr: {
     statusErrorText: 'Erreur ReviewDock',
     statusErrorTooltip: 'Ouvrez le panneau ReviewDock pour plus de détails',
-    presetLabels: { fast: 'Rapide', balanced: 'Équilibré', deep: 'Approfondi' },
     startedReview: (a, dir) => `Lancé : ${a}. Dossier des rapports : ${dir}`,
-    switchedPreset: (label) => `ReviewDock basculé sur « ${label} »`,
     refreshedCatalog: (d, c) => `Catalogues actualisés (${d} familles Devin, ${c} modèles Codex)`
   },
   pt: {
     statusErrorText: 'Erro no ReviewDock',
     statusErrorTooltip: 'Abra o painel ReviewDock para ver detalhes',
-    presetLabels: { fast: 'Rápido', balanced: 'Equilibrado', deep: 'Profundo' },
     startedReview: (a, dir) => `Iniciado: ${a}. Diretório de relatórios: ${dir}`,
-    switchedPreset: (label) => `ReviewDock alternado para "${label}"`,
     refreshedCatalog: (d, c) => `Catálogos atualizados (${d} famílias Devin, ${c} modelos Codex)`
   },
   ru: {
     statusErrorText: 'Ошибка ReviewDock',
     statusErrorTooltip: 'Откройте панель ReviewDock для подробностей',
-    presetLabels: { fast: 'Быстро', balanced: 'Баланс', deep: 'Глубоко' },
     startedReview: (a, dir) => `Запущено: ${a}. Каталог отчётов: ${dir}`,
-    switchedPreset: (label) => `ReviewDock переключён на «${label}»`,
     refreshedCatalog: (d, c) => `Каталоги обновлены (Devin: ${d}, Codex: ${c})`
   },
   tr: {
     statusErrorText: 'ReviewDock hatası',
     statusErrorTooltip: 'Ayrıntılar için ReviewDock panelini açın',
-    presetLabels: { fast: 'Hızlı', balanced: 'Dengeli', deep: 'Derin' },
     startedReview: (a, dir) => `Başlatıldı: ${a}. Rapor dizini: ${dir}`,
-    switchedPreset: (label) => `ReviewDock "${label}" ön ayarına geçirildi`,
     refreshedCatalog: (d, c) => `Model katalogları yenilendi (${d} Devin ailesi, ${c} Codex modeli)`
   },
   de: {
     statusErrorText: 'ReviewDock-Fehler',
     statusErrorTooltip: 'ReviewDock-Panel für Details öffnen',
-    presetLabels: { fast: 'Schnell', balanced: 'Ausgewogen', deep: 'Gründlich' },
     startedReview: (a, dir) => `Gestartet: ${a}. Berichtsverzeichnis: ${dir}`,
-    switchedPreset: (label) => `ReviewDock auf „${label}“ umgestellt`,
     refreshedCatalog: (d, c) => `Modellkataloge aktualisiert (${d} Devin-Serien, ${c} Codex-Modelle)`
   }
 }
 
-const DEFAULT_PRESET_LABELS: Record<'fast' | 'balanced' | 'deep', readonly string[]> = {
-  fast: ['Fast', '快速 CR'],
-  balanced: ['Balanced', '均衡 CR'],
-  deep: ['Deep', '深度 CR']
-}
-
-function localizedPresetLabel(id: 'fast' | 'balanced' | 'deep', rawLabel: string, locale: SupportedUiLocale): string {
-  if (DEFAULT_PRESET_LABELS[id].includes(rawLabel)) {
-    return (WORKER_I18N[locale] ?? WORKER_I18N.en).presetLabels[id]
-  }
-  return rawLabel
-}
 
 function resolveProbeTimeoutMs(): number {
   const raw = process.env.CR_MODEL_SWITCHER_PROBE_TIMEOUT_MS?.trim()
@@ -3173,36 +3136,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       run.launched.map(r => r.displayLabel || r.slotId || r.agent).join(sep),
       run.reportDir
     )
-  })
-
-  orca.commands.register('reviewdock.cyclePreset', async () => {
-    reload()
-    uiLocale = detectOrcaUiLocale()
-    let switchedLabel = ''
-    await persistWorkspaceIndependentEdit(undefined, (effective, currentGlobal) => {
-      const idx = PRESET_CYCLE.indexOf(effective.activePreset as 'fast' | 'balanced' | 'deep')
-      const nextPreset = PRESET_CYCLE[(idx + 1) % PRESET_CYCLE.length]
-      const entry = currentGlobal.presets[nextPreset]
-      switchedLabel = localizedPresetLabel(nextPreset, entry.label, uiLocale)
-      return {
-        nextEffective: {
-          ...effective,
-          activePreset: nextPreset,
-          agents: {
-            ...effective.agents,
-            codex: { ...entry.agents.codex },
-            devin: { ...entry.agents.devin },
-            claude: { ...entry.agents.claude },
-            antigravity: { ...entry.agents.antigravity },
-            pi: { ...entry.agents.pi },
-            'mimo-code': { ...entry.agents['mimo-code'] },
-            cursor: { ...entry.agents.cursor },
-            opencode: { ...entry.agents.opencode }
-          }
-        }
-      }
-    })
-    return strings().switchedPreset(switchedLabel)
   })
 
   orca.commands.register('reviewdock.refreshCatalog', async () => {

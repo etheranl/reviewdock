@@ -88,7 +88,6 @@
 コマンドパレットで **ReviewDock** を検索：
 - `ReviewDock: Toggle Panel` — パネル開閉（ステータスバークリックと共通）
 - `ReviewDock: Start Workspace Review` — フォーカス中のワークスペースで読み取り専用レビュー開始
-- `ReviewDock: Cycle Review Preset` — プリセット切替（高速 / バランス / 詳細）
 - `ReviewDock: Refresh Model Catalog` — ローカルキャッシュと言語設定を再読込
 
 任意の `/cr` マルチラウンドスキルをワンライナーで導入（リポジトリの clone 不要）：

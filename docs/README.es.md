@@ -88,7 +88,6 @@
 Busca **ReviewDock** en la paleta de comandos de Orca:
 - `ReviewDock: Toggle Panel` — abre/cierra el panel lateral
 - `ReviewDock: Start Workspace Review` — inicia una revisión de solo lectura en el proyecto activo
-- `ReviewDock: Cycle Review Preset` — cambia entre Rápido / Equilibrado / Profundo
 - `ReviewDock: Refresh Model Catalog` — recarga cachés locales e idioma
 
 Instala la habilidad opcional `/cr` en una línea (sin clonar el repositorio):

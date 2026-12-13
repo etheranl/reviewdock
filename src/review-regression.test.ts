@@ -110,10 +110,8 @@ else:
   assert.match(cmdOut, new RegExp(res.runId))
   assert.match(cmdOut, /^Started /)
   assert.equal(cmdOut.includes('Copy /cr'), false)
-  assert.match(String(await worker.command('reviewdock.cyclePreset')), /ReviewDock switched to "Deep"/)
   assert.match(String(await worker.command('reviewdock.refreshCatalog')), /Refreshed model catalogs/)
   process.env.REVIEWDOCK_UI_LOCALE = 'zh'
-  assert.match(String(await worker.command('reviewdock.cyclePreset')), /ReviewDock 已切换为「快速 CR」/)
   assert.match(String(await worker.command('reviewdock.refreshCatalog')), /已刷新模型目录/)
   await worker.deactivate()
 }))

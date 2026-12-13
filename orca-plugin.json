@@ -56,10 +56,6 @@
         "title": "ReviewDock: Start Workspace Review"
       },
       {
-        "id": "reviewdock.cyclePreset",
-        "title": "ReviewDock: Cycle Review Preset"
-      },
-      {
         "id": "reviewdock.refreshCatalog",
         "title": "ReviewDock: Refresh Model Catalog"
       }

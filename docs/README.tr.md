@@ -88,7 +88,6 @@
 Orca Komut Paleti'nde **ReviewDock** arayın:
 - `ReviewDock: Toggle Panel` — kenar çubuğu panelini aç/kapat
 - `ReviewDock: Start Workspace Review` — odaklanılan çalışma alanında salt okunur inceleme başlat
-- `ReviewDock: Cycle Review Preset` — Hızlı / Dengeli / Derin arası geçiş
 - `ReviewDock: Refresh Model Catalog` — yerel önbellekleri ve dili yenile
 
 İsteğe bağlı `/cr` becerisini tek satırda kurun (repoyu klonlamadan):

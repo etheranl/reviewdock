@@ -88,7 +88,6 @@
 Open the Orca Command Palette and search **ReviewDock**:
 - `ReviewDock: Toggle Panel` — open or close the sidebar panel (also bound to the status bar item)
 - `ReviewDock: Start Workspace Review` — launch a read-only review for the focused workspace
-- `ReviewDock: Cycle Review Preset` — switch between Fast / Balanced / Deep
 - `ReviewDock: Refresh Model Catalog` — re-read local Orca & Devin caches and UI locale
 
 Install the optional `/cr` multi-round chat skill (works even without cloning the repo):

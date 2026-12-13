@@ -88,7 +88,6 @@
 Orca 명령 팔레트에서 **ReviewDock** 검색:
 - `ReviewDock: Toggle Panel` — 사이드바 패널 열기/닫기(상태 표시줄 클릭과 동일)
 - `ReviewDock: Start Workspace Review` — 포커스된 워크스페이스 읽기 전용 리뷰 실행
-- `ReviewDock: Cycle Review Preset` — 빠름 / 균형 / 정밀 순환 전환
 - `ReviewDock: Refresh Model Catalog` — 로컬 캐시 및 UI 언어 새로고침
 
 선택적 `/cr` 다중 라운드 스킬 한 줄 설치(저장소 클론 불필요):
