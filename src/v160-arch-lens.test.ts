@@ -582,7 +582,14 @@ test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted arc
   })
   await tick()
 
-  const host = mockHost({
+  const host = mockHost()
+  host.respond('workspace.readContext', {
+    workspaceId: ws.workspaceId,
+    displayName: ws.displayName,
+    branch: ws.branch,
+    terminals: []
+  })
+  host.respond('workspace.list', {
     workspaces: [{
       id: ws.workspaceId,
       name: ws.displayName,
@@ -592,15 +599,11 @@ test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted arc
       project: ws.project,
       branch: ws.branch
     }],
-    focusedWorkspace: {
-      workspaceId: ws.workspaceId,
-      displayName: ws.displayName,
-      branch: ws.branch
-    }
+    truncated: false
   })
   const worker = await mountWorker(main, { host })
   try {
-    const latest = await worker.panel('ReviewDock').invoke('cr.getLatestRun', {}) as CrReviewLaunchResult | null
+    const latest = await worker.request('cr.getLatestRun') as CrReviewLaunchResult | null
     assert.ok(latest, 'cr.getLatestRun must return latest architecture run')
     assert.equal(latest!.runId, run.runId)
     assert.deepEqual(latest!.architectureLenses, {
@@ -610,7 +613,7 @@ test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted arc
     assert.equal(latest!.launched[0].architectureLens, 'failure-consistency')
     assert.equal(latest!.launched[1].architectureLens, 'security-trust')
 
-    const polled = await worker.panel('ReviewDock').invoke('cr.getRunStatus', {
+    const polled = await worker.request('cr.getRunStatus', {
       clientRequestId: run.clientRequestId
     }) as CrReviewLaunchResult | null
     assert.deepEqual(polled?.architectureLenses, {
@@ -618,6 +621,6 @@ test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted arc
       antigravity: 'security-trust'
     })
   } finally {
-    await worker.dispose()
+    main.deactivate()
   }
 }))
