@@ -920,13 +920,14 @@ test('O7: convergence-locked re-review pass states verified prior blocking count
 
   // External Round 2 synthesized from coordinator-state.json computes & caches previousBlockingCount in .external-state.json
   const bucketDir = path.dirname(r1.reportDir)
-  const extR2Dir = path.join(bucketDir, '20261213T030000Z-r2')
+  const extR2RunId = `${new Date(Date.now() + 60_000).toISOString().replace(/[-:.]/g, '')}-r2`
+  const extR2Dir = path.join(bucketDir, extR2RunId)
   fs.mkdirSync(extR2Dir, { recursive: true })
   fs.writeFileSync(
     path.join(extR2Dir, 'coordinator-state.json'),
     JSON.stringify({
       schemaVersion: 1,
-      runId: '20261213T030000Z-r2',
+      runId: extR2RunId,
       round: 2,
       maxRounds: 3,
       projectDir: fs.realpathSync(proj),
@@ -941,7 +942,7 @@ test('O7: convergence-locked re-review pass states verified prior blocking count
     '<!-- reviewdock-summary {"round":2,"verdict":"pass","high":0,"medium":0,"low":1,"info":0} -->\nAll blockers fixed; 1 low note.\n'
   )
   const extRun = latestWorkspaceRun(ws, 3)!
-  assert.equal(extRun.runId, '20261213T030000Z-r2')
+  assert.equal(extRun.runId, extR2RunId)
   assert.equal(extRun.convergenceLocked, true)
   assert.equal(extRun.previousBlockingCount, 2)
   await finalizeRunLifecycle({
