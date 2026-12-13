@@ -3018,7 +3018,7 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
     .map(e => e.issueId)
   const r2VerCodex = JSON.stringify(r1BlockingIds.map((id, i) => ({ issueId: id, result: i === 0 ? 'fixed' : 'not_fixed' })))
   const r2VerDevin = JSON.stringify(r1BlockingIds.map((id) => ({ issueId: id, result: 'fixed' })))
-  fs.writeFileSync(r2St.launched[0].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"medium","file":"src/b.ts","line":1,"title":"Remaining bug in b.ts"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerCodex}\n\`\`\`\n`)
+  fs.writeFileSync(r2St.launched[0].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"issueId":"${r1BlockingIds[1]}","severity":"medium","file":"src/b.ts","line":1,"title":"Remaining bug in b.ts"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerCodex}\n\`\`\`\n`)
   fs.writeFileSync(r2St.launched[1].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"low","file":"src/b.ts","line":1,"title":"Style nit"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerDevin}\n\`\`\`\n`)
   const r2Converging = reconcileRunStatus(r2Run.clientRequestId)!
   assert.equal(r2Converging.convergenceHalted, undefined, 'Strictly fewer blocking findings (2 -> 1) must NOT trip convergence breaker')
@@ -3061,7 +3061,7 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
     .map(e => e.issueId)
   const r3VerCodex = JSON.stringify(r2UnresolvedIds.map((id, i) => ({ issueId: id, result: i === 0 ? 'regressed' : 'fixed' })))
   const r3VerDevin = JSON.stringify(r2UnresolvedIds.map((id) => ({ issueId: id, result: 'fixed' })))
-  fs.writeFileSync(r3St.launched[0].reportPath, `<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"high","file":"src/b.ts","line":1,"title":"Re-flagged b.ts after R2 patch"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r3VerCodex}\n\`\`\`\n`)
+  fs.writeFileSync(r3St.launched[0].reportPath, `<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"issueId":"${r2UnresolvedIds[0]}","severity":"high","file":"src/b.ts","line":1,"title":"Re-flagged b.ts after R2 patch"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r3VerCodex}\n\`\`\`\n`)
   fs.writeFileSync(r3St.launched[1].reportPath, `<!-- reviewdock-summary {"round":3,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n\`\`\`reviewdock-verification\n${r3VerDevin}\n\`\`\`\n`)
   const r3Osc = reconcileRunStatus(r3Run.clientRequestId)!
   assert.equal(r3Osc.convergenceHalted?.reason, 'oscillation')
@@ -3926,8 +3926,8 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
   })
   await tick()
   sentToChat.length = 0
-  fs.writeFileSync(rOsc.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src.ts","line":1,"title":"Oscillating bug"}]\n```\n')
-  fs.writeFileSync(rOsc.launched[1].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  fs.writeFileSync(rOsc.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"issueId":"RD-001","severity":"high","file":"src.ts","line":1,"title":"Oscillating bug"}]\n```\n```reviewdock-verification\n[{"issueId":"RD-001","result":"regressed"}]\n```\n')
+  fs.writeFileSync(rOsc.launched[1].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"}]\n```\n')
   const haltedRun = reconcileRunStatus(rOsc.clientRequestId)!
   assert.equal(haltedRun.convergenceHalted?.reason, 'oscillation')
   assert.equal(haltedRun.stopReason, 'convergence_halted')

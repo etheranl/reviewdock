@@ -12,6 +12,12 @@ import type {
   ReviewMode,
   ReviewScopeMode
 } from '../protocol'
+import {
+  computeLedgerVerificationProgress,
+  isBlockingEntryResolved,
+  isBlockingSeverity,
+  isEntryAuthorRejectedOrDisputed
+} from './ledger'
 import { ROUND_CARRYOVER_WINDOW_MS } from './paths'
 import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
 
@@ -427,7 +433,7 @@ export function evaluateGate(run: Pick<
   | 'fixedBy'
   | 'previousRunId'
   | 'isBotHomeOnly'
-> & Partial<Pick<Run, 'runId' | 'userSignOff'>>): CrRunGate {
+> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger'>>): CrRunGate {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   const canAutoPass = Boolean(run.allowPassAtMaxRoundsWithoutMediumOrHigh)
@@ -489,6 +495,15 @@ export function evaluateGate(run: Pick<
     (fix.phase === 'fixing' || (fix.phase === 'fixApplied' && !orchestratedWaitStale(fix.completedAt || fix.startedAt)))
   )
 
+  const ledger = run.findingsLedger
+  const missingVerificationSlots = ledger?.missingVerificationSlots && ledger.missingVerificationSlots.length > 0
+    ? [...ledger.missingVerificationSlots]
+    : []
+  const missingVerificationIssueIds = ledger?.missingVerificationIssueIds && ledger.missingVerificationIssueIds.length > 0
+    ? [...ledger.missingVerificationIssueIds]
+    : []
+  const verProgress = computeLedgerVerificationProgress(ledger)
+
   const make = (
     verdict: CrGateVerdict,
     reason: CrGateReason,
@@ -507,6 +522,9 @@ export function evaluateGate(run: Pick<
     parsedCount,
     unparsedCount: unparsedSlots.length,
     ...(unparsedSlots.length > 0 ? { unparsedSlots } : {}),
+    ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
+    ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
+    ...(verProgress ? { verifiedBlockingCount: verProgress.verified, trackedBlockingCount: verProgress.total } : {}),
     coverageStatus,
     reportsComplete,
     anyBlockedVerdict,
@@ -544,6 +562,9 @@ export function evaluateGate(run: Pick<
   if (unparsedSlots.length > 0) {
     return make('INCOMPLETE', 'unparsedReport', false, round)
   }
+  if (missingVerificationSlots.length > 0) {
+    return make('INCOMPLETE', 'missingVerification', false, round)
+  }
   if (run.convergenceHalted) {
     return make('BLOCKED', 'convergenceHalted', false, round)
   }
@@ -562,6 +583,75 @@ export function evaluateGate(run: Pick<
     if (blocking > so.signedOffBlockingCount) return false
     if (low > so.signedOffLowCount) return false
     return true
+  }
+
+  if (ledger && Array.isArray(ledger.entries)) {
+    const blockingEntries = ledger.entries.filter(e => isBlockingSeverity(e.severity))
+    const unresolvedBlockers = blockingEntries.filter(e => !isBlockingEntryResolved(e))
+    const unresolvedActionable = unresolvedBlockers.filter(e => !isEntryAuthorRejectedOrDisputed(e))
+    const unresolvedDisputed = unresolvedBlockers.filter(e => isEntryAuthorRejectedOrDisputed(e))
+    const hasUserResolvedOverride = blockingEntries.some(
+      e => (e.validity === 'rejected' && e.validityActor === 'user') || e.disposition === 'accepted_risk'
+    )
+
+    if (blockingEntries.length === 0 && (blocking > 0 || anyBlockedVerdict)) {
+      if (fix?.phase === 'skipped') {
+        if (hasValidUserSignOff('authorRejectedFindings')) {
+          return make('PASS_WITH_NOTES', 'userSignedOff', false, round)
+        }
+        return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
+      }
+      return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
+    }
+
+    if (unresolvedActionable.length > 0) {
+      const hasExplicitUnresolvedFix = unresolvedActionable.some(
+        e => (e.disposition === 'to_fix' && e.dispositionActor === 'user') || e.verification === 'failed'
+      )
+      if (fix?.phase === 'skipped' && !hasExplicitUnresolvedFix) {
+        if (hasValidUserSignOff('authorRejectedFindings')) {
+          return make('PASS_WITH_NOTES', 'userSignedOff', false, round)
+        }
+        return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
+      }
+      return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
+    }
+
+    if (unresolvedDisputed.length > 0) {
+      if (hasValidUserSignOff('authorRejectedFindings')) {
+        return make('PASS_WITH_NOTES', 'userSignedOff', false, round)
+      }
+      return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
+    }
+
+    // All blocking ledger entries are resolved!
+    const lowEntries = ledger.entries.filter(e => e.severity === 'low')
+    const effectiveLowCount = lowEntries.length > 0
+      ? lowEntries.filter(e => !(e.validity === 'rejected' && e.validityActor === 'user') && e.disposition !== 'accepted_risk').length
+      : low
+    if (effectiveLowCount > 0) {
+      if (!canAutoPass) {
+        if (hasValidUserSignOff('manualSignOffRequired')) {
+          return make('PASS_WITH_NOTES', 'userSignedOff', false, 1)
+        }
+        return make('NEEDS_SIGN_OFF', 'manualSignOffRequired', false, 1)
+      }
+      return make('PASS_WITH_NOTES', 'advisoryOnly', false, 1)
+    }
+    if (hasUserResolvedOverride) {
+      return make('PASS_WITH_NOTES', 'userTriaged', false, 1)
+    }
+    if (info > 0) {
+      return make('PASS_WITH_NOTES', 'advisoryOnly', false, 1)
+    }
+    if (
+      run.reviewMode !== 'architecture' &&
+      coverageApplies &&
+      coverageStatus !== 'complete'
+    ) {
+      return make('PASS_WITH_NOTES', 'incompleteCoverage', false, 1)
+    }
+    return make('PASS', 'clean', false, 1)
   }
 
   if (blocking > 0 || anyBlockedVerdict) {
@@ -659,7 +749,7 @@ export function needsMoreCycles(run: Pick<
   | 'convergenceHalted'
   | 'fixHandoff'
   | 'launched'
->): boolean {
+> & Partial<Pick<Run, 'findingsLedger'>>): boolean {
   if (run.reviewMode === 'architecture' || run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
   if (!fixEnabled) return false

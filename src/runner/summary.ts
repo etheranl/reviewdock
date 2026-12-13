@@ -15,12 +15,14 @@ import type {
   CrReadReportResult,
   CrReportDocEntry,
   FixerRole,
+  LedgerFindingEntry,
   ReviewerSlotId,
   SessionCloseStatus,
   SupportedUiLocale
 } from '../protocol'
-import { localizedCloseStatus, reviewDocStrings } from '../review-i18n'
+import { localizedCloseStatus, reviewDocStrings, type ReviewDocStrings } from '../review-i18n'
 import { evaluateGate, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
+import { computeReviewerContributions, FINDINGS_LEDGER_FILENAME } from './ledger'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -273,6 +275,43 @@ function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
   return map
 }
 
+function formatLedgerEntryState(entry: LedgerFindingEntry, str: ReviewDocStrings): string {
+  const lbl = str.ledgerStateLabels
+  const parts: string[] = []
+  if (entry.validity === 'rejected') {
+    if (entry.validityActor === 'user') parts.push(lbl.userRejected)
+    else if (entry.withdrawnWithEvidence) parts.push(lbl.reviewerWithdrawn)
+    else parts.push(lbl.authorRejected)
+  } else if (entry.validity === 'disputed') {
+    parts.push(lbl.disputed)
+  } else if (entry.validity === 'confirmed') {
+    parts.push(lbl.confirmed)
+  } else {
+    parts.push(lbl.pending)
+  }
+  if (entry.disposition === 'to_fix') parts.push(lbl.toFix)
+  else if (entry.disposition === 'fixed') parts.push(lbl.fixed)
+  else if (entry.disposition === 'deferred') parts.push(lbl.deferred)
+  else if (entry.disposition === 'accepted_risk') parts.push(lbl.acceptedRisk)
+
+  if (entry.verification === 'passed') parts.push(lbl.passed)
+  else if (entry.verification === 'failed') parts.push(lbl.failed)
+  else if (entry.requiresVerification) parts.push(lbl.unverified)
+
+  const reason = entry.dispositionReason || entry.validityReason || entry.verificationReason
+  const base = parts.join(' · ')
+  return reason ? `${base} (${truncateInline(reason, 90)})` : base
+}
+
+function reviewerContributionSummary(run: Run, slotLabels: Map<ReviewerSlotId, string>, str: ReviewDocStrings): string {
+  if (!run.findingsLedger || run.findingsLedger.entries.length === 0) return ''
+  const stats = computeReviewerContributions(run.findingsLedger, run.launched.map(item => slotKeyOf(item)))
+  if (stats.length === 0) return ''
+  return stats
+    .map(st => str.reviewerContribEntry(slotLabels.get(st.slotId) ?? st.slotId, st.reported, st.uniqueConfirmed))
+    .join(' · ')
+}
+
 export function computeSummaryFingerprint(run: Run): string {
   const gate = evaluateGate(run)
   const sessions = countClosedSessions(run)
@@ -280,6 +319,27 @@ export function computeSummaryFingerprint(run: Run): string {
   const coveragePairs = run.launched
     .filter(x => x.stage === 'reportReady')
     .map(x => [slotKeyOf(x), x.coverage?.status ?? 'undeclared', (x.coverage?.skipped || []).length])
+  const ledgerDigest = run.findingsLedger
+    ? {
+        missingSlots: run.findingsLedger.missingVerificationSlots ?? [],
+        missingIds: run.findingsLedger.missingVerificationIssueIds ?? [],
+        entries: run.findingsLedger.entries.map(e => [
+          e.issueId,
+          e.severity,
+          e.validity,
+          e.validityActor ?? '',
+          e.validityReason ?? '',
+          e.withdrawnWithEvidence ? 1 : 0,
+          e.disposition,
+          e.dispositionActor ?? '',
+          e.dispositionReason ?? '',
+          e.verification,
+          e.missingEvidence ? 1 : 0,
+          e.requiresVerification ? 1 : 0,
+          e.sources.join(',')
+        ])
+      }
+    : null
   const fixQueueState = Array.isArray(run.fixHandoff?.queue)
     ? run.fixHandoff.queue.map(s => [
         slotKeyOf(s),
@@ -299,6 +359,11 @@ export function computeSummaryFingerprint(run: Run): string {
       reason: gate.reason,
       counts: [gate.high, gate.medium, gate.low, gate.info, gate.parsedCount, gate.unparsedCount ?? 0],
       unparsedSlots: gate.unparsedSlots ?? [],
+      missingVerificationSlots: gate.missingVerificationSlots ?? [],
+      missingVerificationIssueIds: gate.missingVerificationIssueIds ?? [],
+      verifiedBlockingCount: gate.verifiedBlockingCount ?? null,
+      trackedBlockingCount: gate.trackedBlockingCount ?? null,
+      ledgerDigest,
       coverageStatus: gate.coverageStatus ?? 'notApplicable',
       coveragePairs,
       needsNextRound: gate.needsNextRound,
@@ -411,9 +476,18 @@ export function buildRunSummaryMarkdown(
   if (elapsedSummary) {
     lines.push(`| ${str.elapsedField} | ${elapsedSummary} |`)
   }
+  const contribSummary = reviewerContributionSummary(run, slotLabels, str)
+  if (contribSummary) {
+    lines.push(`| ${str.reviewerContribField} | ${contribSummary} |`)
+  }
   if (gate.unparsedSlots && gate.unparsedSlots.length > 0) {
     const unparsedLabels = gate.unparsedSlots.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
     lines.push(`| ${str.unparsedReportField} | **${str.unparsedReportNotice(unparsedLabels)}** |`)
+  }
+  if (gate.missingVerificationSlots && gate.missingVerificationSlots.length > 0) {
+    const missSlots = gate.missingVerificationSlots.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
+    const missIds = (gate.missingVerificationIssueIds || []).map(id => `\`${id}\``).join(', ') || '-'
+    lines.push(`| ${str.missingVerificationField} | **${str.missingVerificationNotice(missSlots, missIds)}** |`)
   }
   const showCoverage = runRequiresCoverageDeclaration(run) && run.launched.some(x => x.stage === 'reportReady')
   let hasIncompleteCoverage = false
@@ -452,7 +526,17 @@ export function buildRunSummaryMarkdown(
     const signIso = new Date(run.userSignOff.signedOffAt).toISOString().replace(/\.\d{3}Z$/, 'Z')
     lines.push(`| ${str.userSignOffField} | **${str.userSignOffSummary(signIso, run.userSignOff.reason ? truncateInline(run.userSignOff.reason, 200) : undefined)}** |`)
   }
-  if (isRunConvergenceLocked(run) && (stats.verdict === 'PASS' || stats.verdict === 'PASS_WITH_NOTES')) {
+  if (
+    isRunConvergenceLocked(run) &&
+    run.findingsLedger &&
+    typeof gate.trackedBlockingCount === 'number' &&
+    gate.trackedBlockingCount > 0 &&
+    stats.verdict !== 'IN_PROGRESS'
+  ) {
+    lines.push(
+      `| ${str.regressionNoticeField} | ${str.regressionVerifiedProgress(gate.verifiedBlockingCount ?? 0, gate.trackedBlockingCount)} |`
+    )
+  } else if (isRunConvergenceLocked(run) && (stats.verdict === 'PASS' || stats.verdict === 'PASS_WITH_NOTES')) {
     const regNote =
       typeof run.previousBlockingCount === 'number' && run.previousBlockingCount > 0
         ? str.regressionVerifiedWithCount(run.previousBlockingCount)
@@ -503,7 +587,28 @@ export function buildRunSummaryMarkdown(
   const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
     ? run.dedupedFindings
     : recomputeRunDedupedFindings(run)
-  if (deduped.length > 0) {
+  const ledgerEntries = run.findingsLedger && Array.isArray(run.findingsLedger.entries) && run.findingsLedger.entries.length > 0
+    ? run.findingsLedger.entries
+    : null
+  if (ledgerEntries) {
+    lines.push(
+      '',
+      str.dedupedFindingsHeading,
+      '',
+      str.ledgerTableHeader,
+      '| --- | --- | --- | --- | --- | --- |'
+    )
+    for (const e of ledgerEntries) {
+      const sev = e.severity.toUpperCase()
+      const loc = e.file ? `\`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : '-'
+      const noEvBadge = e.missingEvidence ? ` \`[${str.noEvidenceTag}]\`` : ''
+      const title = truncateInline(e.title, 130).replace(/\|/g, '\\|') + noEvBadge
+      const stateStr = formatLedgerEntryState(e, str).replace(/\|/g, '\\|')
+      const consensus = e.sources.length >= 2 ? `**${e.sources.length}x** · ` : ''
+      const sourcesStr = e.sources.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
+      lines.push(`| \`${e.issueId}\` | **${sev}** | ${loc} | ${title} | ${stateStr} | ${consensus}${sourcesStr} |`)
+    }
+  } else if (deduped.length > 0) {
     lines.push(
       '',
       str.dedupedFindingsHeading,
@@ -661,6 +766,9 @@ export function buildRunSummaryMarkdown(
   if (hasSafeRunArtifact(run.reportDir, 'proposal-brief.md')) {
     lines.push(`- ${str.proposalBriefLabel}: [\`proposal-brief.md\`](./proposal-brief.md)`)
   }
+  if (hasSafeRunArtifact(run.reportDir, FINDINGS_LEDGER_FILENAME)) {
+    lines.push(`- ${str.ledgerFindingsHeading.replace(/^#+\s*/, '')}: [\`${FINDINGS_LEDGER_FILENAME}\`](./${FINDINGS_LEDGER_FILENAME})`)
+  }
   if (!run.clientRequestId.startsWith('external-')) {
     lines.push(`- ${str.runMetadataLabel}: [\`run-meta.json\`](./run-meta.json)`)
   }
@@ -683,7 +791,29 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
     ? run.dedupedFindings
     : recomputeRunDedupedFindings(run)
-  if (deduped.length > 0) {
+  const historyLedgerEntries =
+    run.findingsLedger && Array.isArray(run.findingsLedger.entries) && run.findingsLedger.entries.length > 0
+      ? run.findingsLedger.entries
+      : null
+  if (historyLedgerEntries) {
+    // Always preserve user-triaged (rejected / accepted_risk) and disputed entries alongside top findings.
+    const mustPreserve = historyLedgerEntries.filter(
+      e =>
+        (e.validity === 'rejected' && e.validityActor === 'user') ||
+        e.disposition === 'accepted_risk' ||
+        e.validity === 'disputed' ||
+        (e.validity === 'rejected' && !e.withdrawnWithEvidence)
+    )
+    const remaining = historyLedgerEntries.filter(e => !mustPreserve.includes(e))
+    const selected = [...mustPreserve, ...remaining].slice(0, Math.max(4, mustPreserve.length))
+    for (const e of selected) {
+      const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
+      const noEv = e.missingEvidence ? ` [${str.noEvidenceTag}]` : ''
+      const stateStr = formatLedgerEntryState(e, str)
+      const srcStr = e.sources.map(s => slotLabels.get(s) ?? s).join('+')
+      topHighlights.push(`\`${e.issueId}\` **[${e.severity.toUpperCase()}]**${loc} ${truncateInline(e.title, 110)}${noEv} — ${stateStr} (${srcStr})`)
+    }
+  } else if (deduped.length > 0) {
     for (const f of deduped.slice(0, 4)) {
       const loc = f.file ? ` \`${f.file}${f.line && f.line > 0 ? ':' + f.line : ''}\`` : ''
       const srcStr = f.sources.map(s => slotLabels.get(s) ?? s).join('+')
@@ -725,6 +855,10 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   if (historyElapsed) {
     lines.push(`- **${str.historyElapsedLabel}**: ${historyElapsed}`)
   }
+  const historyContrib = reviewerContributionSummary(run, slotLabels, str)
+  if (historyContrib) {
+    lines.push(`- **${str.historyReviewerContribLabel}**: ${historyContrib}`)
+  }
   for (const h of topHighlights) {
     lines.push(`- ${h}`)
   }
@@ -732,7 +866,15 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     const signIso = new Date(run.userSignOff.signedOffAt).toISOString().replace(/\.\d{3}Z$/, 'Z')
     lines.push(`- **${str.historyUserSignOffLabel}**: ${str.userSignOffSummary(signIso, run.userSignOff.reason ? truncateInline(run.userSignOff.reason, 140) : undefined)}`)
   }
-  if (isRunConvergenceLocked(run) && (stats.verdict === 'PASS' || stats.verdict === 'PASS_WITH_NOTES')) {
+  if (
+    isRunConvergenceLocked(run) &&
+    run.findingsLedger &&
+    typeof gate.trackedBlockingCount === 'number' &&
+    gate.trackedBlockingCount > 0 &&
+    stats.verdict !== 'IN_PROGRESS'
+  ) {
+    lines.push(`- **${str.historyRegressionNoteLabel}**: ${str.regressionVerifiedProgress(gate.verifiedBlockingCount ?? 0, gate.trackedBlockingCount)}`)
+  } else if (isRunConvergenceLocked(run) && (stats.verdict === 'PASS' || stats.verdict === 'PASS_WITH_NOTES')) {
     const regNote =
       typeof run.previousBlockingCount === 'number' && run.previousBlockingCount > 0
         ? str.regressionVerifiedWithCount(run.previousBlockingCount)

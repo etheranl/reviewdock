@@ -909,16 +909,24 @@ test('O7: convergence-locked re-review pass states verified prior blocking count
   assert.equal(r2Managed.previousBlockingCount, 2)
   fs.writeFileSync(
     r2Managed.launched[0].reportPath,
-    '<!-- reviewdock-summary {"round":2,"verdict":"pass","high":0,"medium":0,"low":0,"info":0} -->\nVerified fixes.\n'
+    '<!-- reviewdock-summary {"round":2,"verdict":"pass","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"},{"issueId":"RD-002","result":"fixed"}]\n```\nVerified fixes.\n'
   )
   const r2Settled = reconcileRunStatus(r2ReqId)!
   assert.equal(r2Settled.gate?.verdict, 'PASS')
   const r2SummaryEn = buildRunSummaryMarkdown(r2Settled, 'en')
-  assert.match(r2SummaryEn, /Regression check passed: verified 2 blocking findings from the previous round; full scope was not re-reviewed/i)
+  assert.match(r2SummaryEn, /Verified 2 \/ 2 blocking findings; full scope was not re-reviewed/i)
   const r2SummaryZh = buildRunSummaryMarkdown(r2Settled, 'zh')
-  assert.match(r2SummaryZh, /回归复核通过：已验证上轮 2 项阻塞问题，未重新全量审阅/)
+  assert.match(r2SummaryZh, /已验证 2 \/ 2 条阻断级发现；本轮没有重新审阅全部范围/)
+
+  // Historical run without findings-ledger.json preserves legacy N-count wording
+  const legacyNoLedgerEn = buildRunSummaryMarkdown({ ...r2Settled, findingsLedger: undefined }, 'en')
+  assert.match(legacyNoLedgerEn, /Regression check passed: verified 2 blocking findings from the previous round; full scope was not re-reviewed/i)
+  const legacyNoLedgerZh = buildRunSummaryMarkdown({ ...r2Settled, findingsLedger: undefined }, 'zh')
+  assert.match(legacyNoLedgerZh, /回归复核通过：已验证上轮 2 项阻塞问题，未重新全量审阅/)
 
   // External Round 2 synthesized from coordinator-state.json computes & caches previousBlockingCount in .external-state.json
+  // Simulate pre-ledger historical R1 directory so external R2 verifies legacy fallback + caching.
+  fs.rmSync(path.join(r1.reportDir, 'findings-ledger.json'), { force: true })
   const bucketDir = path.dirname(r1.reportDir)
   const extR2RunId = `${new Date(Date.now() + 60_000).toISOString().replace(/[-:.]/g, '')}-r2`
   const extR2Dir = path.join(bucketDir, extR2RunId)

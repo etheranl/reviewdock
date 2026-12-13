@@ -5,6 +5,7 @@ import { deduplicateFindings, extractStructuredFindings, normalizeWorkspaceRelat
 import type { CrConvergenceHalt, CrStructuredFinding, ReviewerSlotId } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorNextRoundDir } from './coordinator-state'
 import { collectUnparsedReportSlots, needsMoreCycles, orchestratedWaitStale } from './gate'
+import { isBlockingEntryResolved, isBlockingSeverity, readFindingsLedger } from './ledger'
 import {
   assertReportDirInsideRoot,
   inspectRunDirSortTimestamp,
@@ -29,6 +30,9 @@ import { collectCycleRunIds } from './run-store'
 import type { AgentResult, Run } from './types'
 
 function countBlockingFromFindingsOrReports(run: Run): number {
+  if (run.findingsLedger && Array.isArray(run.findingsLedger.entries) && run.findingsLedger.entries.length > 0) {
+    return run.findingsLedger.entries.filter(e => isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e)).length
+  }
   const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
     ? run.dedupedFindings
     : recomputeRunDedupedFindings(run)
@@ -76,7 +80,10 @@ function readSiblingRoundMetrics(
           }
         }
         let blocking = 0
-        if (Array.isArray(prev.dedupedFindings) && prev.dedupedFindings.length > 0) {
+        const prevLedger = readFindingsLedger(dir)
+        if (prevLedger && prevLedger.entries.length > 0) {
+          blocking = prevLedger.entries.filter(e => isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e)).length
+        } else if (Array.isArray(prev.dedupedFindings) && prev.dedupedFindings.length > 0) {
           blocking = prev.dedupedFindings.filter(f => f.severity === 'high' || f.severity === 'medium').length
         } else if (Array.isArray(prev.launched)) {
           const collected: CrStructuredFinding[] = []
@@ -143,6 +150,9 @@ export function evaluateConvergenceHalt(run: Run): CrConvergenceHalt | undefined
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
   if (!allReady) return undefined
   if (collectUnparsedReportSlots(run.launched).length > 0) return undefined
+  if (run.findingsLedger?.missingVerificationSlots && run.findingsLedger.missingVerificationSlots.length > 0) {
+    return undefined
+  }
 
   const currentBlocking = countBlockingFromFindingsOrReports(run)
   if (currentBlocking <= 0) return undefined

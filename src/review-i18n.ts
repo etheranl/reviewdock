@@ -33,6 +33,30 @@ export type ReviewDocStrings = {
   convergenceHaltText: (oscillation: boolean, prevRound: number, prevBlocking: number, round: number, curBlocking: number, filesNote: string) => string
   unparsedReportField: string
   unparsedReportNotice: (slots: string) => string
+  missingVerificationField: string
+  missingVerificationNotice: (slots: string, issues: string) => string
+  noEvidenceTag: string
+  reviewerContribField: string
+  historyReviewerContribLabel: string
+  reviewerContribEntry: (label: string, reported: number, uniqueConfirmed: number) => string
+  ledgerFindingsHeading: string
+  ledgerTableHeader: string
+  ledgerStateLabels: {
+    pending: string
+    confirmed: string
+    rejected: string
+    disputed: string
+    toFix: string
+    fixed: string
+    deferred: string
+    acceptedRisk: string
+    unverified: string
+    passed: string
+    failed: string
+    userRejected: string
+    reviewerWithdrawn: string
+    authorRejected: string
+  }
   coverageField: string
   coverageComplete: string
   coveragePartial: string
@@ -46,6 +70,7 @@ export type ReviewDocStrings = {
   historyUserSignOffLabel: string
   regressionNoticeField: string
   regressionVerifiedWithCount: (count: number) => string
+  regressionVerifiedProgress: (verified: number, total: number) => string
   regressionVerifiedGeneric: string
   historyRegressionNoteLabel: string
   unverifiedFixField: string
@@ -155,6 +180,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: 'Verification Scope',
     regressionVerifiedWithCount: count =>
       `Regression check passed: verified ${count} blocking finding${count === 1 ? '' : 's'} from the previous round; full scope was not re-reviewed.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `Verified ${verified} / ${total} blocking finding${total === 1 ? '' : 's'}; full scope was not re-reviewed.`,
+    missingVerificationField: 'Missing Verification',
+    missingVerificationNotice: (slots, issues) =>
+      `Missing reviewdock-verification from ${slots} for ${issues}; re-run verification`,
+    noEvidenceTag: 'No evidence',
+    reviewerContribField: 'Reviewer Findings',
+    historyReviewerContribLabel: 'Reviewer findings',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported} (${uniqueConfirmed} unique confirmed)`,
+    ledgerFindingsHeading: '## Findings Ledger',
+    ledgerTableHeader: '| ID | Severity | Location | Issue | State | Flagged By |',
+    ledgerStateLabels: {
+      pending: 'Pending',
+      confirmed: 'Confirmed',
+      rejected: 'Rejected',
+      disputed: 'Disputed',
+      toFix: 'To fix',
+      fixed: 'Fixed',
+      deferred: 'Deferred',
+      acceptedRisk: 'Accepted risk',
+      unverified: 'Unverified',
+      passed: 'Verified',
+      failed: 'Verify failed',
+      userRejected: 'User rejected',
+      reviewerWithdrawn: 'Withdrawn (evidenced)',
+      authorRejected: 'Author rejected'
+    },
     regressionVerifiedGeneric:
       'Regression check passed: verified fixes from the previous round; full scope was not re-reviewed.',
     historyRegressionNoteLabel: 'Regression check',
@@ -295,6 +348,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: '复核范围',
     regressionVerifiedWithCount: count =>
       `回归复核通过：已验证上轮 ${count} 项阻塞问题，未重新全量审阅。`,
+    regressionVerifiedProgress: (verified, total) =>
+      `已验证 ${verified} / ${total} 条阻断级发现；本轮没有重新审阅全部范围。`,
+    missingVerificationField: '缺失复核回报',
+    missingVerificationNotice: (slots, issues) =>
+      `${slots} 缺失对 ${issues} 的 reviewdock-verification 复核回报，请重跑对应复审`,
+    noEvidenceTag: '无证据',
+    reviewerContribField: '评审发现统计',
+    historyReviewerContribLabel: '评审发现',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported}（独有确认 ${uniqueConfirmed}）`,
+    ledgerFindingsHeading: '## 逐条发现台账',
+    ledgerTableHeader: '| 编号 | 级别 | 位置 | 问题 | 状态 | 检出代理 |',
+    ledgerStateLabels: {
+      pending: '待定',
+      confirmed: '已确认',
+      rejected: '已驳回',
+      disputed: '有争议',
+      toFix: '待修复',
+      fixed: '已修复',
+      deferred: '已延期',
+      acceptedRisk: '已接受风险',
+      unverified: '未验证',
+      passed: '已验证',
+      failed: '验证未通过',
+      userRejected: '用户已驳回',
+      reviewerWithdrawn: '复审已撤回（有反证）',
+      authorRejected: '作者驳回待确认'
+    },
     regressionVerifiedGeneric:
       '回归复核通过：已验证上轮修复内容，未重新全量审阅。',
     historyRegressionNoteLabel: '回归复核',
@@ -435,6 +516,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: '覆核範圍',
     regressionVerifiedWithCount: count =>
       `回歸覆核通過：已驗證上輪 ${count} 項阻塞問題，未重新全量審閱。`,
+    regressionVerifiedProgress: (verified, total) =>
+      `已驗證 ${verified} / ${total} 條阻斷級發現；本輪沒有重新審閱全部範圍。`,
+    missingVerificationField: '缺失覆核回報',
+    missingVerificationNotice: (slots, issues) =>
+      `${slots} 缺失對 ${issues} 的 reviewdock-verification 覆核回報，請重跑對應複審`,
+    noEvidenceTag: '無證據',
+    reviewerContribField: '評審發現統計',
+    historyReviewerContribLabel: '評審發現',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported}（獨有確認 ${uniqueConfirmed}）`,
+    ledgerFindingsHeading: '## 逐條發現台帳',
+    ledgerTableHeader: '| 編號 | 級別 | 位置 | 問題 | 狀態 | 檢出代理 |',
+    ledgerStateLabels: {
+      pending: '待定',
+      confirmed: '已確認',
+      rejected: '已駁回',
+      disputed: '有爭議',
+      toFix: '待修復',
+      fixed: '已修復',
+      deferred: '已延期',
+      acceptedRisk: '已接受風險',
+      unverified: '未驗證',
+      passed: '已驗證',
+      failed: '驗證未通過',
+      userRejected: '使用者已駁回',
+      reviewerWithdrawn: '複審已撤回（有反證）',
+      authorRejected: '作者駁回待確認'
+    },
     regressionVerifiedGeneric:
       '回歸覆核通過：已驗證上輪修復內容，未重新全量審閱。',
     historyRegressionNoteLabel: '回歸覆核',
@@ -575,6 +684,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: '再確認範囲',
     regressionVerifiedWithCount: count =>
       `回帰チェック通過：前回ラウンドのブロッキング指摘 ${count} 件を検証しました（全範囲の再レビューは未実施）。`,
+    regressionVerifiedProgress: (verified, total) =>
+      `ブロッキング指摘 ${verified} / ${total} 件を検証しました（全範囲の再レビューは未実施）。`,
+    missingVerificationField: '検証結果欠落',
+    missingVerificationNotice: (slots, issues) =>
+      `${slots} が ${issues} の reviewdock-verification を出力していません。対象レビュアーを再実行してください`,
+    noEvidenceTag: '根拠なし',
+    reviewerContribField: 'レビュアー検出統計',
+    historyReviewerContribLabel: '検出統計',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported}（単独確認 ${uniqueConfirmed}）`,
+    ledgerFindingsHeading: '## 指摘台帳',
+    ledgerTableHeader: '| ID | 重要度 | 場所 | 指摘内容 | 状態 | 検出元 |',
+    ledgerStateLabels: {
+      pending: '未判定',
+      confirmed: '確認済み',
+      rejected: '却下',
+      disputed: '係争中',
+      toFix: '修正予定',
+      fixed: '修正済み',
+      deferred: '先送り',
+      acceptedRisk: 'リスク受容',
+      unverified: '未検証',
+      passed: '検証済み',
+      failed: '検証失敗',
+      userRejected: 'ユーザー却下',
+      reviewerWithdrawn: '反証付き撤回',
+      authorRejected: '作成者却下'
+    },
     regressionVerifiedGeneric:
       '回帰チェック通過：前回ラウンドの修正を検証しました（全範囲の再レビューは未実施）。',
     historyRegressionNoteLabel: '回帰チェック',
@@ -715,6 +852,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: '재검토 범위',
     regressionVerifiedWithCount: count =>
       `회귀 검증 통과: 이전 라운드 차단 결함 ${count}건을 확인했으며 전체 범위는 다시 검토하지 않았습니다.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `차단 결함 ${verified} / ${total}건을 검증했습니다. 전체 범위는 다시 검토하지 않았습니다.`,
+    missingVerificationField: '검증 보고 누락',
+    missingVerificationNotice: (slots, issues) =>
+      `${slots}에서 ${issues}에 대한 reviewdock-verification이 누락되었습니다. 해당 리뷰어를 다시 실행하세요`,
+    noEvidenceTag: '근거 없음',
+    reviewerContribField: '리뷰어 발견 통계',
+    historyReviewerContribLabel: '발견 통계',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported}(단독 확인 ${uniqueConfirmed})`,
+    ledgerFindingsHeading: '## 항목별 발견 대장',
+    ledgerTableHeader: '| ID | 심각도 | 위치 | 내용 | 상태 | 검출 리뷰어 |',
+    ledgerStateLabels: {
+      pending: '대기',
+      confirmed: '확인됨',
+      rejected: '기각됨',
+      disputed: '이의 제기',
+      toFix: '수정 예정',
+      fixed: '수정됨',
+      deferred: '보류',
+      acceptedRisk: '위험 수용',
+      unverified: '미검증',
+      passed: '검증 통과',
+      failed: '검증 실패',
+      userRejected: '사용자 기각',
+      reviewerWithdrawn: '근거 철회',
+      authorRejected: '작성자 기각'
+    },
     regressionVerifiedGeneric:
       '회귀 검증 통과: 이전 라운드 수정 사항을 확인했으며 전체 범위는 다시 검토하지 않았습니다.',
     historyRegressionNoteLabel: '회귀 검증',
@@ -855,6 +1020,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: 'Alcance de verificación',
     regressionVerifiedWithCount: count =>
       `Verificación de regresión aprobada: se verificaron ${count} hallazgo${count === 1 ? '' : 's'} bloqueante${count === 1 ? '' : 's'} de la ronda anterior; no se revisó nuevamente todo el alcance.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `Se verificaron ${verified} / ${total} hallazgo${total === 1 ? '' : 's'} bloqueante${total === 1 ? '' : 's'}; no se revisó nuevamente todo el alcance.`,
+    missingVerificationField: 'Verificación faltante',
+    missingVerificationNotice: (slots, issues) =>
+      `Falta reviewdock-verification de ${slots} para ${issues}; vuelve a ejecutar la verificación`,
+    noEvidenceTag: 'Sin evidencia',
+    reviewerContribField: 'Hallazgos por revisor',
+    historyReviewerContribLabel: 'Hallazgos',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported} (${uniqueConfirmed} únicos confirmados)`,
+    ledgerFindingsHeading: '## Registro de hallazgos',
+    ledgerTableHeader: '| ID | Severidad | Ubicación | Problema | Estado | Detectado por |',
+    ledgerStateLabels: {
+      pending: 'Pendiente',
+      confirmed: 'Confirmado',
+      rejected: 'Rechazado',
+      disputed: 'En disputa',
+      toFix: 'Por corregir',
+      fixed: 'Corregido',
+      deferred: 'Diferido',
+      acceptedRisk: 'Riesgo aceptado',
+      unverified: 'Sin verificar',
+      passed: 'Verificado',
+      failed: 'Verificación fallida',
+      userRejected: 'Rechazado por usuario',
+      reviewerWithdrawn: 'Retirado con evidencia',
+      authorRejected: 'Rechazado por autor'
+    },
     regressionVerifiedGeneric:
       'Verificación de regresión aprobada: se verificaron las correcciones de la ronda anterior; no se revisó nuevamente todo el alcance.',
     historyRegressionNoteLabel: 'Verificación de regresión',
@@ -995,6 +1188,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: 'Périmètre vérifié',
     regressionVerifiedWithCount: count =>
       `Vérification de régression validée : ${count} anomalie${count === 1 ? '' : 's'} bloquante${count === 1 ? '' : 's'} du tour précédent vérifiée${count === 1 ? '' : 's'} ; le périmètre complet n’a pas été réexaminé.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `${verified} / ${total} anomalie${total === 1 ? '' : 's'} bloquante${total === 1 ? '' : 's'} vérifiée${total === 1 ? '' : 's'} ; le périmètre complet n’a pas été réexaminé.`,
+    missingVerificationField: 'Vérification manquante',
+    missingVerificationNotice: (slots, issues) =>
+      `Bloc reviewdock-verification manquant de ${slots} pour ${issues} ; relancez la vérification`,
+    noEvidenceTag: 'Sans preuve',
+    reviewerContribField: 'Anomalies par réviseur',
+    historyReviewerContribLabel: 'Anomalies',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported} (${uniqueConfirmed} uniques confirmées)`,
+    ledgerFindingsHeading: '## Registre des anomalies',
+    ledgerTableHeader: '| ID | Sévérité | Emplacement | Problème | État | Signalé par |',
+    ledgerStateLabels: {
+      pending: 'En attente',
+      confirmed: 'Confirmé',
+      rejected: 'Rejeté',
+      disputed: 'Contesté',
+      toFix: 'À corriger',
+      fixed: 'Corrigé',
+      deferred: 'Reporté',
+      acceptedRisk: 'Risque accepté',
+      unverified: 'Non vérifié',
+      passed: 'Vérifié',
+      failed: 'Échec vérif.',
+      userRejected: 'Rejeté par utilisateur',
+      reviewerWithdrawn: 'Retiré avec preuve',
+      authorRejected: 'Rejeté par auteur'
+    },
     regressionVerifiedGeneric:
       'Vérification de régression validée : les correctifs du tour précédent ont été vérifiés ; le périmètre complet n’a pas été réexaminé.',
     historyRegressionNoteLabel: 'Vérification de régression',
@@ -1135,6 +1356,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: 'Escopo verificado',
     regressionVerifiedWithCount: count =>
       `Verificação de regressão aprovada: ${count} problema${count === 1 ? '' : 's'} bloqueante${count === 1 ? '' : 's'} da rodada anterior verificado${count === 1 ? '' : 's'}; o escopo completo não foi revisado novamente.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `Verificados ${verified} / ${total} problema${total === 1 ? '' : 's'} bloqueante${total === 1 ? '' : 's'}; o escopo completo não foi revisado novamente.`,
+    missingVerificationField: 'Verificação ausente',
+    missingVerificationNotice: (slots, issues) =>
+      `Falta reviewdock-verification de ${slots} para ${issues}; execute a verificação novamente`,
+    noEvidenceTag: 'Sem evidência',
+    reviewerContribField: 'Achados por revisor',
+    historyReviewerContribLabel: 'Achados',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported} (${uniqueConfirmed} exclusivos confirmados)`,
+    ledgerFindingsHeading: '## Registro de achados',
+    ledgerTableHeader: '| ID | Severidade | Local | Problema | Estado | Detectado por |',
+    ledgerStateLabels: {
+      pending: 'Pendente',
+      confirmed: 'Confirmado',
+      rejected: 'Rejeitado',
+      disputed: 'Em disputa',
+      toFix: 'A corrigir',
+      fixed: 'Corrigido',
+      deferred: 'Adiado',
+      acceptedRisk: 'Risco aceito',
+      unverified: 'Não verificado',
+      passed: 'Verificado',
+      failed: 'Falha na verif.',
+      userRejected: 'Rejeitado pelo usuário',
+      reviewerWithdrawn: 'Retirado com evidência',
+      authorRejected: 'Rejeitado pelo autor'
+    },
     regressionVerifiedGeneric:
       'Verificação de regressão aprovada: as correções da rodada anterior foram verificadas; o escopo completo não foi revisado novamente.',
     historyRegressionNoteLabel: 'Verificação de regressão',
@@ -1275,6 +1524,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: 'Область проверки',
     regressionVerifiedWithCount: count =>
       `Регрессионная проверка пройдена: проверено блокирующих замечаний прошлого раунда — ${count}; полный объём повторно не проверялся.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `Проверено ${verified} / ${total} блокирующих замечаний; полный объём повторно не проверялся.`,
+    missingVerificationField: 'Нет подтверждения',
+    missingVerificationNotice: (slots, issues) =>
+      `У ${slots} отсутствует блок reviewdock-verification для ${issues}; перезапустите проверку`,
+    noEvidenceTag: 'Нет доказательств',
+    reviewerContribField: 'Статистика по ревьюерам',
+    historyReviewerContribLabel: 'Замечания',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported} (уник. подтв.: ${uniqueConfirmed})`,
+    ledgerFindingsHeading: '## Реестр замечаний',
+    ledgerTableHeader: '| ID | Важность | Расположение | Проблема | Статус | Обнаружил |',
+    ledgerStateLabels: {
+      pending: 'Ожидает',
+      confirmed: 'Подтверждено',
+      rejected: 'Отклонено',
+      disputed: 'Спорно',
+      toFix: 'Исправить',
+      fixed: 'Исправлено',
+      deferred: 'Отложено',
+      acceptedRisk: 'Риск принят',
+      unverified: 'Не проверено',
+      passed: 'Проверено',
+      failed: 'Не исправлено',
+      userRejected: 'Отклонено пользователем',
+      reviewerWithdrawn: 'Отозвано с доказат.',
+      authorRejected: 'Отклонено автором'
+    },
     regressionVerifiedGeneric:
       'Регрессионная проверка пройдена: исправления прошлого раунда проверены; полный объём повторно не проверялся.',
     historyRegressionNoteLabel: 'Регрессионная проверка',
@@ -1415,6 +1692,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: 'Doğrulama Kapsamı',
     regressionVerifiedWithCount: count =>
       `Regresyon kontrolü geçti: önceki turdaki ${count} engelleyici bulgu doğrulandı; tüm kapsam yeniden incelenmedi.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `${verified} / ${total} engelleyici bulgu doğrulandı; tüm kapsam yeniden incelenmedi.`,
+    missingVerificationField: 'Eksik Doğrulama',
+    missingVerificationNotice: (slots, issues) =>
+      `${slots} inceleyici(leri) ${issues} için reviewdock-verification bloğu eksik; doğrulamayı yeniden çalıştırın`,
+    noEvidenceTag: 'Kanıt yok',
+    reviewerContribField: 'İnceleyici Bulguları',
+    historyReviewerContribLabel: 'Bulgular',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported} (${uniqueConfirmed} benzersiz doğrulanan)`,
+    ledgerFindingsHeading: '## Bulgu Defteri',
+    ledgerTableHeader: '| ID | Önem | Konum | Sorun | Durum | Bildiren |',
+    ledgerStateLabels: {
+      pending: 'Bekliyor',
+      confirmed: 'Doğrulandı',
+      rejected: 'Reddedildi',
+      disputed: 'Tartışmalı',
+      toFix: 'Düzeltilecek',
+      fixed: 'Düzeltildi',
+      deferred: 'Ertelendi',
+      acceptedRisk: 'Risk kabul',
+      unverified: 'Doğrulanmadı',
+      passed: 'Doğrulandı',
+      failed: 'Doğrulama başarısız',
+      userRejected: 'Kullanıcı reddetti',
+      reviewerWithdrawn: 'Kanıtlı geri çekildi',
+      authorRejected: 'Yazar reddetti'
+    },
     regressionVerifiedGeneric:
       'Regresyon kontrolü geçti: önceki turdaki düzeltmeler doğrulandı; tüm kapsam yeniden incelenmedi.',
     historyRegressionNoteLabel: 'Regresyon kontrolü',
@@ -1555,6 +1860,34 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     regressionNoticeField: 'Prüfumfang',
     regressionVerifiedWithCount: count =>
       `Regressionsprüfung bestanden: ${count} blockierende Befund${count === 1 ? '' : 'e'} aus der Vorrunde verifiziert; der Gesamtumfang wurde nicht erneut geprüft.`,
+    regressionVerifiedProgress: (verified, total) =>
+      `${verified} / ${total} blockierende Befund${total === 1 ? '' : 'e'} verifiziert; der Gesamtumfang wurde nicht erneut geprüft.`,
+    missingVerificationField: 'Fehlende Verifizierung',
+    missingVerificationNotice: (slots, issues) =>
+      `Fehlender reviewdock-verification-Block von ${slots} für ${issues}; Prüfung erneut ausführen`,
+    noEvidenceTag: 'Kein Nachweis',
+    reviewerContribField: 'Befunde je Prüfer',
+    historyReviewerContribLabel: 'Befunde',
+    reviewerContribEntry: (label, reported, uniqueConfirmed) =>
+      `${label} ${reported} (${uniqueConfirmed} eindeutig bestätigt)`,
+    ledgerFindingsHeading: '## Befund-Register',
+    ledgerTableHeader: '| ID | Schweregrad | Ort | Problem | Status | Gemeldet von |',
+    ledgerStateLabels: {
+      pending: 'Offen',
+      confirmed: 'Bestätigt',
+      rejected: 'Abgelehnt',
+      disputed: 'Strittig',
+      toFix: 'Beheben',
+      fixed: 'Behoben',
+      deferred: 'Zurückgestellt',
+      acceptedRisk: 'Risiko akzeptiert',
+      unverified: 'Ungeprüft',
+      passed: 'Verifiziert',
+      failed: 'Prüfung fehlgeschl.',
+      userRejected: 'Vom Nutzer abgelehnt',
+      reviewerWithdrawn: 'Mit Nachweis zurückgez.',
+      authorRejected: 'Vom Autor abgelehnt'
+    },
     regressionVerifiedGeneric:
       'Regressionsprüfung bestanden: Korrekturen aus der Vorrunde verifiziert; der Gesamtumfang wurde nicht erneut geprüft.',
     historyRegressionNoteLabel: 'Regressionsprüfung',

@@ -6,14 +6,18 @@ import { assert, test } from 'orca/testing'
 import { discoverCatalog } from './catalog'
 import { clearGitCommonDirCache, createDefaultConfig } from './config'
 import { extractStructuredFindings } from './findings'
-import type { CrReviewLaunchResult } from './protocol'
+import type { CrReviewLaunchResult, SupportedUiLocale } from './protocol'
+import { reviewDocStrings } from './review-i18n'
 import {
   applyUserFindingDecision,
   buildCoordinatorSpecMarkdown,
   buildOrReconcileFindingsLedger,
   buildReviewSpecMarkdown,
+  buildRunSummaryMarkdown,
   computeLedgerVerificationProgress,
   computeReviewerContributions,
+  evaluateConvergenceHalt,
+  evaluateGate,
   FINDINGS_LEDGER_FILENAME,
   isBlockingEntryResolved,
   parseFixSummaryMarkdown,
@@ -24,6 +28,7 @@ import {
   reconcileRunStatus,
   runMultiAgentReview,
   writeFindingsLedger,
+  writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
 } from './review-runner'
 
@@ -583,4 +588,181 @@ test('O11-3 + O12: prepare-triage.mjs matches reconcile.ts deterministically, pr
   assert.ok(skillMd.includes('reviewdock-verification'))
   assert.ok(skillMd.includes('missingVerification'))
   assert.ok(skillMd.includes('"evidence"'))
+}))
+
+test('O11-4 + O7 + A3: ledger gate handles missingVerification without convergenceHalt, NEEDS_SIGN_OFF on disputes, PASS_WITH_NOTES on user triage, O7 n/N, and A3 stats across all 11 locales', async () => isolated(async (dir) => {
+  const proj = initGitRepoForLedger(dir)
+  const r1Dir = path.join(dir, 'reports', 'demo', '20260102T000000Z-r1')
+  const r2Dir = path.join(dir, 'reports', 'demo', '20260102T000500Z-r2')
+  fs.mkdirSync(r1Dir, { recursive: true })
+  fs.mkdirSync(r2Dir, { recursive: true })
+  const codexRep = path.join(r2Dir, 'codex-review.md')
+  const agyRep = path.join(r2Dir, 'antigravity-review.md')
+  fs.writeFileSync(codexRep, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(agyRep, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+
+  const r1Ledger = buildOrReconcileFindingsLedger({
+    runId: '20260102T000000Z-r1',
+    round: 1,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [
+          { id: '1', severity: 'high', file: 'index.ts', line: 1, title: 'Missing auth check', evidence: 'bypass at line 1', sources: ['codex'], status: 'open' },
+          { id: '2', severity: 'medium', file: 'src/client.ts', line: 40, title: 'Missing timeout guard', sources: ['codex'], status: 'open' }
+        ]
+      },
+      {
+        slotId: 'antigravity',
+        parsed: true,
+        findings: [
+          { id: '3', severity: 'medium', file: 'other.ts', line: 5, title: 'Stale cache entry after delete', evidence: 'delete leaves stale key', sources: ['antigravity'], status: 'open' }
+        ]
+      }
+    ],
+    fixes: [
+      {
+        actor: 'origin',
+        status: 'fixed',
+        dispositions: [
+          { issueId: 'RD-001', action: 'accepted', reason: 'Added auth check' },
+          { issueId: 'RD-002', action: 'rejected', reason: 'Caller enforces timeout', counterEvidence: 'caller.ts:10' },
+          { issueId: 'RD-003', action: 'accepted', reason: 'Evicted cache key' }
+        ]
+      }
+    ],
+    nowIso: '2026-01-02T00:00:00.000Z'
+  })
+  writeFindingsLedger(r1Dir, r1Ledger)
+
+  const mkR2Run = (ledger: typeof r1Ledger): CrReviewLaunchResult => ({
+    runId: '20260102T000500Z-r2',
+    revision: 2,
+    clientRequestId: 'r2-gate-test-req',
+    round: 2,
+    maxRounds: 3,
+    startedAt: 1700000000000,
+    completedAt: 1700000060000,
+    reportDir: r2Dir,
+    project: 'demo',
+    workspaceId: 'ws-demo',
+    workspacePath: proj,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    focus: '',
+    reviewMode: 'code',
+    convergenceLocked: true,
+    previousRunId: '20260102T000000Z-r1',
+    previousBlockingCount: 3,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    autoFixAndReReview: true,
+    allowDirectFixAndReReview: true,
+    selectionSource: 'configured',
+    authorizedSubstitutes: [],
+    expected: ['codex', 'antigravity'],
+    actual: ['codex', 'antigravity'],
+    failed: [],
+    reportsComplete: true,
+    findingsLedger: ledger,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', startedAt: 1700000000000, completedAt: 1700000030000, requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: codexRep, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 } },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', startedAt: 1700000000000, completedAt: 1700000045000, requested: { model: 'gemini-4' }, effective: { model: 'gemini-4' }, reportPath: agyRep, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 } }
+    ]
+  })
+
+  // 1. Missing verification block on R2 -> INCOMPLETE (missingVerification), NEVER PASS and NEVER convergenceHalted!
+  const missingVerLedger = buildOrReconcileFindingsLedger({
+    runId: '20260102T000500Z-r2',
+    round: 2,
+    previousRunId: '20260102T000000Z-r1',
+    previousLedger: r1Ledger,
+    reports: [
+      { slotId: 'codex', parsed: true, findings: [], verification: parseReviewVerificationBlock('```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"}]\n```') },
+      { slotId: 'antigravity', parsed: true, findings: [] }
+    ],
+    nowIso: '2026-01-02T00:05:00.000Z'
+  })
+  const runMissing = mkR2Run(missingVerLedger)
+  const gateMissing = evaluateGate(runMissing)
+  assert.equal(gateMissing.verdict, 'INCOMPLETE')
+  assert.equal(gateMissing.reason, 'missingVerification')
+  assert.deepEqual(gateMissing.missingVerificationSlots, ['codex', 'antigravity'])
+  assert.equal(evaluateConvergenceHalt(runMissing), undefined, 'missingVerification must NEVER trigger convergenceHalted')
+  const sumMissing = buildRunSummaryMarkdown(runMissing, 'en')
+  assert.ok(sumMissing.includes('Missing Verification'))
+  assert.ok(sumMissing.includes('`antigravity`'))
+
+  // 2. R2 verifies RD-001 & RD-003 fixed, upholds RD-002 (disputed) -> NEEDS_SIGN_OFF (authorRejectedFindings)
+  const disputedLedger = buildOrReconcileFindingsLedger({
+    runId: '20260102T000500Z-r2',
+    round: 2,
+    previousRunId: '20260102T000000Z-r1',
+    previousLedger: r1Ledger,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock('```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"},{"issueId":"RD-002","result":"upheld","note":"Direct caller still skips timeout"},{"issueId":"RD-003","result":"fixed"}]\n```')
+      },
+      {
+        slotId: 'antigravity',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock('```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"},{"issueId":"RD-002","result":"upheld","note":"Confirmed reachable"},{"issueId":"RD-003","result":"fixed"}]\n```')
+      }
+    ],
+    nowIso: '2026-01-02T00:06:00.000Z'
+  })
+  const runDisputed = mkR2Run(disputedLedger)
+  const gateDisputed = evaluateGate(runDisputed)
+  assert.equal(gateDisputed.verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(gateDisputed.reason, 'authorRejectedFindings')
+  assert.equal(gateDisputed.verifiedBlockingCount, 2)
+  assert.equal(gateDisputed.trackedBlockingCount, 3)
+
+  // 3. User accepts risk on RD-002 -> gate becomes PASS_WITH_NOTES (userTriaged), summary & HISTORY retain RD-002 + reason + A3 stats + O7 2/3!
+  const userAcceptedLedger = applyUserFindingDecision(disputedLedger, {
+    issueId: 'RD-002',
+    action: 'accepted_risk',
+    reason: 'Acceptable for internal CLI',
+    nowIso: '2026-01-02T00:07:00.000Z'
+  })
+  writeFindingsLedger(r2Dir, userAcceptedLedger)
+  const runTriaged = mkR2Run(userAcceptedLedger)
+  const gateTriaged = evaluateGate(runTriaged)
+  assert.equal(gateTriaged.verdict, 'PASS_WITH_NOTES')
+  assert.equal(gateTriaged.reason, 'userTriaged')
+
+  const { summaryDocPath, historyDocPath } = writeRunSummaryArtifacts(runTriaged, 'en')
+  const summaryEn = fs.readFileSync(summaryDocPath, 'utf8')
+  const historyEn = fs.readFileSync(historyDocPath, 'utf8')
+  assert.ok(summaryEn.includes('"verdict":"PASS_WITH_NOTES"') && summaryEn.includes('"reason":"userTriaged"'))
+  assert.ok(summaryEn.includes('Verified 2 / 3 blocking findings; full scope was not re-reviewed.'))
+  assert.ok(summaryEn.includes('RD-002') && summaryEn.includes('Acceptable for internal CLI'))
+  assert.ok(summaryEn.includes('[No evidence]'))
+  // A3 stats: codex reported 2 (2 unique confirmed: RD-001 fixed + RD-002 accepted_risk!), antigravity reported 1 (1 unique confirmed: RD-003 fixed)
+  assert.ok(summaryEn.includes('codex 2 (2 unique confirmed)') && summaryEn.includes('antigravity 1 (1 unique confirmed)'))
+  assert.ok(historyEn.includes('codex 2 (2 unique confirmed)') && historyEn.includes('antigravity 1 (1 unique confirmed)'))
+  assert.ok(historyEn.includes('RD-002') && historyEn.includes('Acceptable for internal CLI'))
+  assert.ok(historyEn.includes('Verified 2 / 3 blocking findings; full scope was not re-reviewed.'))
+
+  // Verify all 11 locales render localized O7 n/N, No evidence, Missing Verification, and A3 stats
+  const allLocales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+  const enDoc = reviewDocStrings('en')
+  for (const loc of allLocales) {
+    const d = reviewDocStrings(loc)
+    assert.ok(d.regressionVerifiedProgress(2, 3).includes('2') && d.regressionVerifiedProgress(2, 3).includes('3'), `${loc} O7 n/N`)
+    assert.ok(d.noEvidenceTag.trim().length > 0, `${loc} noEvidenceTag`)
+    assert.ok(d.missingVerificationNotice('codex', 'RD-001').includes('codex'), `${loc} missingVerificationNotice`)
+    assert.ok(d.reviewerContribEntry('codex', 2, 1).includes('2') && d.reviewerContribEntry('codex', 2, 1).includes('1'), `${loc} reviewerContribEntry`)
+    if (loc !== 'en') {
+      assert.notEqual(d.noEvidenceTag, enDoc.noEvidenceTag, `${loc} noEvidenceTag must be localized`)
+      assert.notEqual(d.regressionVerifiedProgress(2, 3), enDoc.regressionVerifiedProgress(2, 3), `${loc} O7 progress must be localized`)
+    }
+  }
 }))
