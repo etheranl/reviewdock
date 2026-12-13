@@ -450,14 +450,20 @@ test('O3: single source of truth summary header, fingerprint-driven R1 HISTORY r
   assert.equal(/report\s+PASS\s*\/\s*PASS_WITH_NOTES/i.test(reviewerFixCoordSpec), false)
   assert.ok(reviewerFixCoordSpec.includes('reviewdock-run-summary'))
 
-  // All 11 locales coordFinalBody reference reviewdock-run-summary & summaryPath
+  // All 11 locales coordFinalBody reference reviewdock-run-summary & summaryPath, and fix mode points multi-round runs to <finalRoundDir>/review-summary.md
   const locales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
   for (const loc of locales) {
     const bodyFix = reviewDocStrings(loc).coordFinalBody(true, '/tmp/review-summary.md')
     const bodyRo = reviewDocStrings(loc).coordFinalBody(false, '/tmp/review-summary.md')
     assert.ok(bodyFix.includes('reviewdock-run-summary') && bodyFix.includes('verdict'), `locale ${loc} fix body`)
+    assert.ok(bodyFix.includes('<finalRoundDir>/review-summary.md'), `locale ${loc} fix body must reference <finalRoundDir>/review-summary.md`)
     assert.ok(bodyRo.includes('reviewdock-run-summary') && bodyRo.includes('verdict'), `locale ${loc} read-only body`)
+    assert.equal(bodyRo.includes('<finalRoundDir>/review-summary.md'), false, `locale ${loc} read-only body must not reference follow-up round dir`)
   }
+  assert.ok(originCoordSpec.includes('<finalRoundDir>/review-summary.md'), 'multi-round origin coordinator spec must direct final verdict read to <finalRoundDir>/review-summary.md')
+  assert.ok(originCoordSpec.includes('<finalRoundDirName>') && originCoordSpec.includes('<finalRound>'), 'multi-round origin coordinator spec must match final round runId and round')
+  assert.ok(reviewerFixCoordSpec.includes('<finalRoundDir>/review-summary.md'), 'multi-round reviewer-fix coordinator spec must direct final verdict read to <finalRoundDir>/review-summary.md')
+  assert.equal(readOnlyCoordSpec.includes('<finalRoundDir>/review-summary.md'), false, 'read-only coordinator spec must stay pinned to Round 1 review-summary.md')
 
   // R1 reports arrive with 1 Medium -> auto-fix pre-inits fixing -> summary written with IN_PROGRESS, final: false
   fs.writeFileSync(

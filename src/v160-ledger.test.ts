@@ -20,15 +20,19 @@ import {
   evaluateGate,
   FINDINGS_LEDGER_FILENAME,
   isBlockingEntryResolved,
+  latestWorkspaceRun,
   parseFixSummaryMarkdown,
   parseReviewReportSummary,
   parseReviewVerificationBlock,
   PREPARE_TRIAGE_SCRIPT_FILENAME,
   readFindingsLedger,
+  reconcileExternalRunState,
   reconcileRunStatus,
   runMultiAgentReview,
   setRunFindingDecision,
+  writeCoordinatorState,
   writeFindingsLedger,
+  writePrepareTriageScript,
   writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
 } from './review-runner'
@@ -982,4 +986,348 @@ test('O11-5: setRunFindingDecision RPC persists triage across managed & external
   assert.equal(extUpdated.gate?.reason, 'userTriaged')
   assert.equal(readFindingsLedger(extDir)?.entries[0].validity, 'rejected')
   assert.ok(fs.existsSync(path.join(extDir, '.external-state.json')))
+}))
+
+test('CR R1 regression (RD-001): evaluateGate blocks untracked BLOCKED reports even when blockingEntries is non-empty and resolved', () => {
+  const r1Ledger = buildOrReconcileFindingsLedger({
+    runId: 'run-rd001-r1',
+    round: 1,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [
+          { id: '1', severity: 'high', file: 'src/a.ts', line: 10, title: 'R1 null deref', evidence: 'crashes on null', sources: ['codex'], status: 'open' }
+        ]
+      }
+    ],
+    fixes: [{ actor: 'origin', status: 'fixed', dispositions: [{ issueId: 'RD-001', action: 'accepted', reason: 'Fixed' }] }],
+    nowIso: '2026-01-04T00:00:00.000Z'
+  })
+
+  // R2 verifies RD-001 as fixed -> blockingEntries.length === 1, unresolvedBlockers.length === 0
+  const r2VerifiedLedger = buildOrReconcileFindingsLedger({
+    runId: 'run-rd001-r2',
+    round: 2,
+    previousRunId: 'run-rd001-r1',
+    previousLedger: r1Ledger,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock('```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"}]\n```')
+      },
+      {
+        slotId: 'antigravity',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock('```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"}]\n```')
+      }
+    ],
+    nowIso: '2026-01-04T00:05:00.000Z'
+  })
+
+  // Case 1: R2 parsed summary declares high:1 / verdict:'blocked' without a reviewdock-findings entry -> MUST BLOCK (never PASS)
+  const gateUntrackedParsed = evaluateGate({
+    runId: 'run-rd001-r2',
+    round: 2,
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    findingsLedger: r2VerifiedLedger,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1, round: 2 } },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 } }
+    ]
+  })
+  assert.equal(gateUntrackedParsed.verdict, 'BLOCKED')
+  assert.equal(gateUntrackedParsed.reason, 'blockingFindings')
+
+  // Case 2: R2 has parsed:false, verdict:'blocked' (anyBlockedVerdict=true) while RD-001 is resolved -> MUST BLOCK
+  const gateUntrackedUnparsed = evaluateGate({
+    runId: 'run-rd001-r2',
+    round: 2,
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    findingsLedger: r2VerifiedLedger,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 } },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: false, verdict: 'blocked', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 } }
+    ]
+  })
+  assert.equal(gateUntrackedUnparsed.verdict, 'BLOCKED')
+  assert.equal(gateUntrackedUnparsed.reason, 'blockingFindings')
+
+  // Case 3: R1 multi-reviewer where reviewer A's RD-001 is user-rejected while reviewer B returns parsed:false, verdict:'blocked' -> MUST BLOCK
+  const r1UserRejected = applyUserFindingDecision(r1Ledger, {
+    issueId: 'RD-001',
+    action: 'rejected',
+    reason: 'False positive',
+    nowIso: '2026-01-04T00:02:00.000Z'
+  })
+  const gateR1Mixed = evaluateGate({
+    runId: 'run-rd001-r1',
+    round: 1,
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    findingsLedger: r1UserRejected,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1, round: 1 } },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: false, verdict: 'blocked', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 1 } }
+    ]
+  })
+  assert.equal(gateR1Mixed.verdict, 'BLOCKED')
+
+  // Case 4 (positive control): R2 reviewer counts an upheld disputed prior issue in summary (high:1, no new reviewdock-findings)
+  // -> must stay NEEDS_SIGN_OFF (not falsely forced to BLOCKED) and resolve to PASS_WITH_NOTES once user accepts risk!
+  const r1DisputedBase = buildOrReconcileFindingsLedger({
+    runId: 'run-rd001-disp-r1',
+    round: 1,
+    reports: [
+      { slotId: 'codex', parsed: true, findings: [{ id: '1', severity: 'high', file: 'src/a.ts', line: 10, title: 'Disputed check', evidence: 'path', sources: ['codex'], status: 'open' }] }
+    ],
+    fixes: [{ actor: 'origin', status: 'fixed', dispositions: [{ issueId: 'RD-001', action: 'rejected', reason: 'Guarded upstream', counterEvidence: 'src/mw.ts:5' }] }],
+    nowIso: '2026-01-04T00:00:00.000Z'
+  })
+  const r2UpheldLedger = buildOrReconcileFindingsLedger({
+    runId: 'run-rd001-disp-r2',
+    round: 2,
+    previousRunId: 'run-rd001-disp-r1',
+    previousLedger: r1DisputedBase,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock('```reviewdock-verification\n[{"issueId":"RD-001","result":"upheld","note":"Direct path skips mw"}]\n```')
+      }
+    ],
+    nowIso: '2026-01-04T00:05:00.000Z'
+  })
+  const gateUpheldSummary = evaluateGate({
+    runId: 'run-rd001-disp-r2',
+    round: 2,
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    findingsLedger: r2UpheldLedger,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1, round: 2 } }
+    ]
+  })
+  assert.equal(gateUpheldSummary.verdict, 'NEEDS_SIGN_OFF')
+  assert.equal(gateUpheldSummary.reason, 'authorRejectedFindings')
+
+  const r2UserAccepted = applyUserFindingDecision(r2UpheldLedger, {
+    issueId: 'RD-001',
+    action: 'accepted_risk',
+    reason: 'Accepted for CLI',
+    nowIso: '2026-01-04T00:06:00.000Z'
+  })
+  const gateAfterUserTriage = evaluateGate({
+    runId: 'run-rd001-disp-r2',
+    round: 2,
+    maxRounds: 2,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    dispatchSettled: true,
+    findingsLedger: r2UserAccepted,
+    launched: [
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1, round: 2 } }
+    ]
+  })
+  assert.equal(gateAfterUserTriage.verdict, 'PASS_WITH_NOTES')
+  assert.equal(gateAfterUserTriage.reason, 'userTriaged')
+})
+
+test('CR R1 regression (RD-002): prepare-triage.mjs consumes Round 2+ reviewdock-verification & prior dispositions and stays isomorphic with reconcileExternalRunState', async () => isolated(async (dir) => {
+  const proj = initGitRepoForLedger(dir)
+  const bucketDir = path.join(dir, 'reports', 'rd002-demo')
+  const r1Dir = path.join(bucketDir, '20260105T000000Z-r1')
+  const r2Dir = path.join(bucketDir, '20260105T000500Z-r2')
+  fs.mkdirSync(r1Dir, { recursive: true })
+  fs.mkdirSync(r2Dir, { recursive: true })
+
+  const scriptPath = writePrepareTriageScript(r1Dir)
+  writeCoordinatorState(r1Dir, {
+    schemaVersion: 1,
+    runId: '20260105T000000Z-r1',
+    round: 1,
+    maxRounds: 2,
+    projectDir: proj,
+    phase: 'verifying',
+    decision: 'fixed',
+    expectedReviewers: ['codex', 'antigravity'],
+    nextRoundDir: '20260105T000500Z-r2',
+    updatedAt: 1700000001000
+  })
+  fs.writeFileSync(
+    path.join(r1Dir, 'codex-review.md'),
+    [
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->',
+      '```reviewdock-findings',
+      JSON.stringify([
+        { severity: 'high', file: 'index.ts', line: 1, title: 'Missing null guard', evidence: 'throws on null' },
+        { severity: 'medium', file: 'index.ts', line: 2, title: 'Unbounded cache size', evidence: 'grows unbounded' }
+      ]),
+      '```'
+    ].join('\n')
+  )
+  fs.writeFileSync(
+    path.join(r1Dir, 'antigravity-review.md'),
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean.\n'
+  )
+
+  // Step 1: Materialize R1 ledger via prepare-triage.mjs (before R1 fix-summary is written)
+  const r1Out = JSON.parse(execFileSync(process.execPath, [scriptPath], { encoding: 'utf8', windowsHide: true }))
+  assert.equal(r1Out.pendingBlockingCount, 2)
+
+  // Write R1 fix-summary accepting RD-001 and rejecting RD-002 (WITHOUT re-reconciling R1 ledger first)
+  fs.writeFileSync(
+    path.join(r1Dir, 'fix-summary-antigravity.md'),
+    [
+      '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["index.ts"],"testsPassed":true} -->',
+      '```reviewdock-dispositions',
+      JSON.stringify([
+        { issueId: 'RD-001', action: 'accepted', reason: 'Added guard' },
+        { issueId: 'RD-002', action: 'rejected', reason: 'Bounded upstream', counterEvidence: 'index.ts:1 caps map to 100' }
+      ]),
+      '```'
+    ].join('\n')
+  )
+
+  // Step 2: R2 reports all pass: RD-001 fixed, RD-002 withdrawn WITH verified evidence
+  writeCoordinatorState(r2Dir, {
+    schemaVersion: 1,
+    runId: '20260105T000500Z-r2',
+    round: 2,
+    maxRounds: 2,
+    projectDir: proj,
+    previousRunId: '20260105T000000Z-r1',
+    phase: 'collecting',
+    expectedReviewers: ['codex', 'antigravity'],
+    updatedAt: 1700000002000
+  })
+  fs.writeFileSync(
+    path.join(r2Dir, 'codex-review.md'),
+    [
+      '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->',
+      '```reviewdock-verification',
+      JSON.stringify([
+        { issueId: 'RD-001', result: 'fixed', note: 'Verified guard' },
+        { issueId: 'RD-002', result: 'withdrawn', note: 'Confirmed cap', evidence: 'Verified index.ts:1 caps entries at 100' }
+      ]),
+      '```'
+    ].join('\n')
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'antigravity-review.md'),
+    [
+      '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->',
+      '```reviewdock-verification',
+      JSON.stringify([
+        { issueId: 'RD-001', result: 'fixed', note: 'Guard looks good' },
+        { issueId: 'RD-002', result: 'withdrawn', note: 'Checked caller cap', evidence: 'Confirmed cap at index.ts:1' }
+      ]),
+      '```'
+    ].join('\n')
+  )
+
+  const r2Out = JSON.parse(
+    execFileSync(process.execPath, [scriptPath, '--dir', r2Dir, '--prev', r1Dir], { encoding: 'utf8', windowsHide: true })
+  )
+  assert.equal(r2Out.pendingBlockingCount, 0, 'all fixed + withdrawn-with-evidence must yield pendingBlockingCount=0')
+  assert.equal(r2Out.missingVerificationSlots, undefined)
+  const r2Disk = readFindingsLedger(r2Dir)!
+  assert.equal(r2Disk.entries.find(e => e.issueId === 'RD-001')?.verification, 'passed')
+  assert.equal(r2Disk.entries.find(e => e.issueId === 'RD-002')?.validity, 'rejected')
+  assert.equal(r2Disk.entries.find(e => e.issueId === 'RD-002')?.withdrawnWithEvidence, true)
+
+  // Verify reconcileExternalRunState agrees and re-running prepare-triage.mjs afterwards NEVER regresses verification to unverified
+  const ws: FocusedWorkspaceInfo = {
+    workspaceId: 'ws-rd002',
+    path: proj,
+    displayName: path.basename(proj),
+    project: 'rd002-demo',
+    branch: 'main',
+    kind: 'worktree',
+    hostId: 'local'
+  }
+  const extRun = latestWorkspaceRun(ws, createDefaultConfig().reviewPolicy)!
+  assert.equal(extRun.runId, '20260105T000500Z-r2')
+  const reconciledExt = reconcileExternalRunState(extRun)
+  assert.equal(reconciledExt.gate?.verdict, 'PASS')
+
+  // Re-run prepare-triage.mjs AFTER plugin reconciliation -> still passed and PASS on pure read!
+  const r2OutAgain = JSON.parse(
+    execFileSync(process.execPath, [scriptPath, '--dir', r2Dir, '--prev', r1Dir], { encoding: 'utf8', windowsHide: true })
+  )
+  assert.equal(r2OutAgain.pendingBlockingCount, 0)
+  assert.equal(readFindingsLedger(r2Dir)?.entries.find(e => e.issueId === 'RD-001')?.verification, 'passed')
+  assert.equal(latestWorkspaceRun(ws, createDefaultConfig().reviewPolicy)?.gate?.verdict, 'PASS')
+
+  // Step 3: Withdrawn WITHOUT evidence -> conservatively disputed (pendingBlockingCount = 1)
+  const r2UnbackedDir = path.join(bucketDir, '20260105T000600Z-r2-unbacked')
+  fs.mkdirSync(r2UnbackedDir, { recursive: true })
+  writeCoordinatorState(r2UnbackedDir, {
+    schemaVersion: 1,
+    runId: '20260105T000600Z-r2-unbacked',
+    round: 2,
+    maxRounds: 2,
+    projectDir: proj,
+    previousRunId: '20260105T000000Z-r1',
+    phase: 'collecting',
+    expectedReviewers: ['codex', 'antigravity'],
+    updatedAt: 1700000003000
+  })
+  fs.writeFileSync(
+    path.join(r2UnbackedDir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"},{"issueId":"RD-002","result":"withdrawn","note":"No evidence"}]\n```\n'
+  )
+  fs.writeFileSync(
+    path.join(r2UnbackedDir, 'antigravity-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"},{"issueId":"RD-002","result":"withdrawn","evidence":"index.ts:1"}]\n```\n'
+  )
+  const r2UnbackedOut = JSON.parse(
+    execFileSync(process.execPath, [scriptPath, '--dir', r2UnbackedDir, '--prev', r1Dir], { encoding: 'utf8', windowsHide: true })
+  )
+  assert.equal(r2UnbackedOut.pendingBlockingCount, 1)
+  const unbackedDisk = readFindingsLedger(r2UnbackedDir)!
+  assert.equal(unbackedDisk.entries.find(e => e.issueId === 'RD-002')?.validity, 'disputed')
+  assert.equal(unbackedDisk.entries.find(e => e.issueId === 'RD-002')?.withdrawnWithEvidence, undefined)
+
+  // Step 4: not_fixed & missing reviewdock-verification -> failed + missingVerificationSlots/IssueIds populated
+  const r2MissingDir = path.join(bucketDir, '20260105T000700Z-r2-missing')
+  fs.mkdirSync(r2MissingDir, { recursive: true })
+  writeCoordinatorState(r2MissingDir, {
+    schemaVersion: 1,
+    runId: '20260105T000700Z-r2-missing',
+    round: 2,
+    maxRounds: 2,
+    projectDir: proj,
+    previousRunId: '20260105T000000Z-r1',
+    phase: 'collecting',
+    expectedReviewers: ['codex', 'antigravity'],
+    updatedAt: 1700000004000
+  })
+  fs.writeFileSync(
+    path.join(r2MissingDir, 'codex-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"not_fixed","note":"Still throws"}]\n```\n'
+  )
+  fs.writeFileSync(
+    path.join(r2MissingDir, 'antigravity-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nForgot verification block.\n'
+  )
+  const r2MissingOut = JSON.parse(
+    execFileSync(process.execPath, [scriptPath, '--dir', r2MissingDir, '--prev', r1Dir], { encoding: 'utf8', windowsHide: true })
+  )
+  assert.equal(r2MissingOut.pendingBlockingCount, 2)
+  assert.deepEqual(r2MissingOut.missingVerificationSlots, ['codex', 'antigravity'])
+  assert.deepEqual(r2MissingOut.missingVerificationIssueIds, ['RD-001', 'RD-002'])
+  const missingDisk = readFindingsLedger(r2MissingDir)!
+  assert.equal(missingDisk.entries.find(e => e.issueId === 'RD-001')?.verification, 'failed')
+  assert.deepEqual(missingDisk.missingVerificationSlots, ['codex', 'antigravity'])
+  assert.deepEqual(missingDisk.missingVerificationIssueIds, ['RD-001', 'RD-002'])
 }))

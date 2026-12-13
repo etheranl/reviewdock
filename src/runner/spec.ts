@@ -1047,11 +1047,16 @@ export function buildCoordinatorSpecMarkdown(
   }
 
   const summaryDocFile = path.join(run.reportDir, 'review-summary.md')
+  const multiRoundPossible = hasAutoFix && round < run.maxRounds
   sections.push(
     '## Single Source of Truth For Final Verdict (`review-summary.md`)',
     [
-      `- Do **NOT** invent or self-declare a final gate verdict. Submit your findings/disposition/rationale, then read line 1 of \`${summaryDocFile}\` (\`<!-- reviewdock-run-summary {...} -->\`) and quote its \`verdict\` verbatim.`,
-      `- Verify \`runId === "${run.runId}"\`, \`round === ${round}\`, and \`final === true\`. If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`,
+      multiRoundPossible
+        ? `- Do **NOT** invent or self-declare a final gate verdict. Submit your findings/disposition/rationale, then read line 1 of the **final round's** \`review-summary.md\` (\`<!-- reviewdock-run-summary {...} -->\`) — i.e., \`${summaryDocFile}\` if the run finishes in Round ${round}, or \`<finalRoundDir>/review-summary.md\` if you opened a follow-up Round 2+ directory — and quote its \`verdict\` verbatim.`
+        : `- Do **NOT** invent or self-declare a final gate verdict. Submit your findings/disposition/rationale, then read line 1 of \`${summaryDocFile}\` (\`<!-- reviewdock-run-summary {...} -->\`) and quote its \`verdict\` verbatim.`,
+      multiRoundPossible
+        ? `- Verify \`runId\`, \`round\`, and \`final === true\` match that **final round** (\`runId === "${run.runId}"\` and \`round === ${round}\` if staying in Round ${round}, or \`runId === "<finalRoundDirName>"\` and \`round === <finalRound>\` when a follow-up round ran — never quote Round ${round}'s superseded \`BLOCKED\` summary after Round 2+ completes). If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary in that final round directory at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`
+        : `- Verify \`runId === "${run.runId}"\`, \`round === ${round}\`, and \`final === true\`. If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`,
       '- If the summary file is missing, `runId`/`round` does not match, `final` is `false`, or `reconciledCoordinatorUpdatedAt` has not yet caught up: re-read up to 12 times (5 seconds apart). If still unsettled after retries, report that ReviewDock has not finalized yet and defer to the ReviewDock panel — never report a self-declared pass verdict.',
       ...(!isArchitecture && (hasAutoFix || round >= 2)
         ? ['- When reporting a convergence-locked re-review pass (Round 2+), explicitly state what was verified: when a findings ledger is present, report `"Verified n / N blocking findings; full scope was not re-reviewed"` (otherwise `"Regression check passed: verified N blocking finding(s) from the previous round; full scope was not re-reviewed"`) rather than presenting it as a fresh full-scope pass.']

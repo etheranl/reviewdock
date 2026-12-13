@@ -594,8 +594,58 @@ export function evaluateGate(run: Pick<
       e => (e.validity === 'rejected' && e.validityActor === 'user') || e.disposition === 'accepted_risk'
     )
 
-    if (blockingEntries.length === 0 && (blocking > 0 || anyBlockedVerdict)) {
-      if (fix?.phase === 'skipped') {
+    // Detect any current-round blocking signal not accounted for in `blockingEntries`:
+    // 1. Any unparsed report carrying an explicit `verdict: 'blocked'` (`anyBlockedVerdict`), OR
+    // 2. Any parsed report whose current-round blocking declaration (High+Medium count or explicit
+    //    `verdict: 'blocked'`) exceeds the current-round blocking observations / non-passing
+    //    verification votes tracked for that slot in `blockingEntries` (e.g. a Round 2+ regression
+    //    flagged in `reviewdock-summary` with missing/malformed `reviewdock-findings` while
+    //    inherited Round 1 entries are already resolved).
+    let hasUntrackedBlockingReport = anyBlockedVerdict
+    if (!hasUntrackedBlockingReport) {
+      for (const item of launched) {
+        if (item.stage !== 'reportReady') continue
+        const f = item.findings
+        if (!f?.parsed) continue
+        const slotBlocking = Math.max(0, Math.trunc(f.high || 0)) + Math.max(0, Math.trunc(f.medium || 0))
+        const requiredTracked = Math.max(slotBlocking, f.verdict === 'blocked' ? 1 : 0)
+        if (requiredTracked <= 0) continue
+        const slotId = slotKeyOf(item)
+        let trackedForSlot = 0
+        for (const entry of blockingEntries) {
+          const obs = Array.isArray(entry.observations) ? entry.observations : []
+          const currentRoundBlockingObs = obs.filter(
+            o => o.round === round && o.slotId === slotId && isBlockingSeverity(o.severity)
+          ).length
+          const fallbackCurrentRoundSource =
+            obs.length === 0 &&
+            entry.lastSeenRound === round &&
+            Array.isArray(entry.sources) &&
+            entry.sources.includes(slotId)
+              ? 1
+              : 0
+          const hasNonPassingVote =
+            Array.isArray(entry.verifications) &&
+            entry.verifications.some(
+              v =>
+                v.round === round &&
+                v.slotId === slotId &&
+                (v.result === 'not_fixed' || v.result === 'regressed' || v.result === 'upheld')
+            )
+          trackedForSlot += Math.max(currentRoundBlockingObs, fallbackCurrentRoundSource, hasNonPassingVote ? 1 : 0)
+        }
+        if (trackedForSlot < requiredTracked) {
+          hasUntrackedBlockingReport = true
+          break
+        }
+      }
+    }
+
+    if (unresolvedActionable.length > 0) {
+      const hasExplicitUnresolvedFix = unresolvedActionable.some(
+        e => (e.disposition === 'to_fix' && e.dispositionActor === 'user') || e.verification === 'failed'
+      )
+      if (fix?.phase === 'skipped' && !hasExplicitUnresolvedFix) {
         if (hasValidUserSignOff('authorRejectedFindings')) {
           return make('PASS_WITH_NOTES', 'userSignedOff', false, round)
         }
@@ -604,11 +654,8 @@ export function evaluateGate(run: Pick<
       return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
     }
 
-    if (unresolvedActionable.length > 0) {
-      const hasExplicitUnresolvedFix = unresolvedActionable.some(
-        e => (e.disposition === 'to_fix' && e.dispositionActor === 'user') || e.verification === 'failed'
-      )
-      if (fix?.phase === 'skipped' && !hasExplicitUnresolvedFix) {
+    if (hasUntrackedBlockingReport) {
+      if (fix?.phase === 'skipped') {
         if (hasValidUserSignOff('authorRejectedFindings')) {
           return make('PASS_WITH_NOTES', 'userSignedOff', false, round)
         }

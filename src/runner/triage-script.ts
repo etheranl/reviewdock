@@ -192,13 +192,209 @@ function parseVerificationBlock(markdown) {
         const r = String(rec.result ?? rec.status ?? rec.verdict ?? '').trim().toLowerCase().replace(/[\\s-]+/g, '_')
         const result = r === 'fixed' ? 'fixed' : (r === 'not_fixed' || r === 'unfixed') ? 'not_fixed' : (r === 'regressed' || r === 'regression') ? 'regressed' : (r === 'upheld' || r === 'maintained') ? 'upheld' : (r === 'withdrawn' || r === 'retracted') ? 'withdrawn' : null
         if (!issueId || !result) continue
-        const note = sanitizeShortText(rec.note ?? rec.reason, 400)
-        const evidence = sanitizeShortText(rec.evidence ?? rec.counterEvidence, 500)
+        const note = sanitizeShortText(rec.note, 400) ?? sanitizeShortText(rec.reason, 400)
+        const evidence = sanitizeShortText(rec.evidence, 500) ?? sanitizeShortText(rec.counterEvidence, 500)
         byId.set(issueId, { issueId, result, ...(note ? { note } : {}), ...(evidence ? { evidence } : {}) })
       }
     } catch { /* isolated */ }
   }
   return { present, parsed, items: Array.from(byId.values()) }
+}
+function normalizeFixDecisionStatus(raw) {
+  if (typeof raw !== 'string') return 'fixed'
+  const s = raw.trim().toLowerCase()
+  if (/^(?:skipped|skip|no[-_ ]?fix|false[-_ ]?positive|dismissed)$/.test(s)) return 'skipped'
+  if (/^(?:halted|halt|conflict|disagreement|paused|needs[-_ ]?human|needs[-_ ]?decision)$/.test(s)) return 'halted'
+  if (/blocked|failed|unable/.test(s)) return 'blocked'
+  return 'fixed'
+}
+function normalizeFixDispositions(raw) {
+  if (!Array.isArray(raw)) return undefined
+  const byId = new Map()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const issueId = normalizeIssueId(entry.issueId ?? entry.id)
+    if (!issueId) continue
+    const rawAction = String(entry.action ?? entry.decision ?? entry.status ?? '').trim().toLowerCase()
+    let action = null
+    if (/^(?:accepted|accept|fixed|fix|confirmed|confirm|to_fix|to-fix)$/.test(rawAction)) action = 'accepted'
+    else if (/^(?:rejected|reject|dismissed|dismiss|false_positive|false-positive|skipped|skip)$/.test(rawAction)) action = 'rejected'
+    if (!action) continue
+    const reason = sanitizeShortText(entry.reason, 400)
+    const counterEvidence = sanitizeShortText(entry.counterEvidence, 500) ?? sanitizeShortText(entry.evidence, 500)
+    byId.set(issueId, { issueId, action, ...(reason ? { reason } : {}), ...(counterEvidence ? { counterEvidence } : {}) })
+  }
+  return byId.size > 0 ? Array.from(byId.values()) : undefined
+}
+function parseFencedFixDispositions(markdown) {
+  const re = /\`\`\`reviewdock-dispositions[ \\t]*\\r?\\n([\\s\\S]*?)\`\`\`/gi
+  let m
+  let merged = null
+  while ((m = re.exec(markdown)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim())
+      const rows = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' && Array.isArray(parsed.dispositions) ? parsed.dispositions : null)
+      const normalized = normalizeFixDispositions(rows)
+      if (normalized) {
+        if (!merged) merged = new Map()
+        for (const item of normalized) merged.set(item.issueId, item)
+      }
+    } catch { /* isolated */ }
+  }
+  return merged && merged.size > 0 ? Array.from(merged.values()) : undefined
+}
+function parseFixSummaryMarkdown(markdown) {
+  const raw = String(markdown || '').trim()
+  if (!raw) return { status: 'blocked' }
+  const fencedDispositions = parseFencedFixDispositions(raw)
+  const match = raw.match(/<!--\\s*reviewdock-fix-summary\\s*(\\{[\\s\\S]*?\\})\\s*-->/i)
+  if (match) {
+    try {
+      const obj = JSON.parse(match[1])
+      const status = normalizeFixDecisionStatus(obj.status)
+      const inlineDispositions = normalizeFixDispositions(obj.dispositions)
+      let dispositions
+      if (inlineDispositions || fencedDispositions) {
+        const map = new Map()
+        for (const d of inlineDispositions || []) map.set(d.issueId, d)
+        for (const d of fencedDispositions || []) map.set(d.issueId, d)
+        dispositions = Array.from(map.values())
+      }
+      return { status, ...(dispositions ? { dispositions } : {}) }
+    } catch { /* fall through */ }
+  }
+  const head = raw.split(/\\r?\\n/).slice(0, 20).join('\\n').replace(/[*_\`]/g, '')
+  if (/(?:status\\s*[:：]\\s*skipped|all\\s+false\\s+positives|无需修复|無需修復)/i.test(head)) {
+    return { status: 'skipped', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
+  }
+  if (/(?:status\\s*[:：]\\s*halted|circuit\\s+breaker|reviewers?\\s+disagree|暂停自动修复|暫停自動修復)/i.test(head)) {
+    return { status: 'halted', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
+  }
+  if (/(?:status\\s*[:：]\\s*blocked|unable\\s+to\\s+fix|cannot\\s+fix|无法修复|無法修復)/i.test(head)) {
+    return { status: 'blocked', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
+  }
+  return { status: 'fixed', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
+}
+function collectFixInputs(dir, expectedRound, fallbackFixerRole) {
+  const fixes = []
+  if (!dir) return fixes
+  const dirMeta = readJsonSafe(path.join(dir, 'run-meta.json'))
+  const fixerRole = (dirMeta && dirMeta.fixPlan && dirMeta.fixPlan.executor === 'reviewer') ||
+    (dirMeta && dirMeta.fixHandoff && dirMeta.fixHandoff.fixerRole === 'reviewer')
+    ? 'reviewer'
+    : (fallbackFixerRole || 'origin')
+  let entries = []
+  try { entries = fs.readdirSync(dir).slice().sort(cmpCodePoint) } catch { return fixes }
+  for (const name of entries) {
+    const m = name.match(/^fix-summary-([a-z0-9_-]+)\\.md$/i)
+    if (!m || !isValidSlotId(m[1])) continue
+    const filePath = path.join(dir, name)
+    try {
+      const st = fs.lstatSync(filePath, { throwIfNoEntry: false })
+      if (!st || !st.isFile() || st.size === 0) continue
+      const parsed = parseFixSummaryMarkdown(fs.readFileSync(filePath, 'utf8'))
+      if (parsed.dispositions && parsed.dispositions.length > 0) {
+        fixes.push({
+          actor: fixerRole === 'reviewer' ? m[1] : 'origin',
+          status: parsed.status,
+          dispositions: parsed.dispositions
+        })
+      }
+    } catch { /* ignore */ }
+  }
+  const coordDecision = readJsonSafe(path.join(dir, 'coordinator-decision.json'))
+  if (coordDecision && typeof coordDecision === 'object' && !Array.isArray(coordDecision)) {
+    const rawDecision = typeof coordDecision.decision === 'string' ? coordDecision.decision : (typeof coordDecision.status === 'string' ? coordDecision.status : undefined)
+    const decRound = typeof coordDecision.round === 'number' && Number.isSafeInteger(coordDecision.round) && coordDecision.round >= 1 ? coordDecision.round : undefined
+    if (rawDecision && (expectedRound === undefined || decRound === undefined || decRound === expectedRound)) {
+      const dispositions = normalizeFixDispositions(coordDecision.dispositions)
+      if (dispositions && dispositions.length > 0) {
+        const slot = isValidSlotId(coordDecision.slotId) ? coordDecision.slotId : (isValidSlotId(coordDecision.agent) ? coordDecision.agent : 'reviewer')
+        fixes.push({
+          actor: fixerRole === 'reviewer' ? slot : 'origin',
+          status: normalizeFixDecisionStatus(rawDecision),
+          dispositions
+        })
+      }
+    }
+  }
+  return fixes
+}
+function recordTransition(entry, field, from, to, actor, at, reason, counterEvidence) {
+  if (from === to) return
+  if (!Array.isArray(entry.history)) entry.history = []
+  entry.history.push({
+    field,
+    from,
+    to,
+    actor,
+    ...(reason ? { reason } : {}),
+    ...(counterEvidence ? { counterEvidence } : {}),
+    at
+  })
+}
+function setValidity(entry, next, actor, at, reason, counterEvidence) {
+  const prev = entry.validity
+  if (prev !== next) {
+    recordTransition(entry, 'validity', prev, next, actor, at, reason, counterEvidence)
+    entry.validity = next
+    entry.validityUpdatedAt = at
+  }
+  entry.validityActor = actor
+  if (reason !== undefined) {
+    if (reason) entry.validityReason = reason
+    else delete entry.validityReason
+  }
+  if (counterEvidence !== undefined) {
+    if (counterEvidence) entry.counterEvidence = counterEvidence
+    else delete entry.counterEvidence
+  }
+}
+function setDisposition(entry, next, actor, at, reason) {
+  const prev = entry.disposition
+  if (prev !== next) {
+    recordTransition(entry, 'disposition', prev, next, actor, at, reason)
+    entry.disposition = next
+    entry.dispositionUpdatedAt = at
+  }
+  entry.dispositionActor = actor
+  if (reason !== undefined) {
+    if (reason) entry.dispositionReason = reason
+    else delete entry.dispositionReason
+  }
+}
+function setVerification(entry, next, actor, at, reason) {
+  const prev = entry.verification
+  if (prev !== next) {
+    recordTransition(entry, 'verification', prev, next, actor, at, reason)
+    entry.verification = next
+    entry.verificationUpdatedAt = at
+  }
+  entry.verificationActor = actor
+  if (reason !== undefined) {
+    if (reason) entry.verificationReason = reason
+    else delete entry.verificationReason
+  }
+}
+function applyFixDispositions(entriesById, fixes, nowIso) {
+  for (const fix of fixes) {
+    for (const disp of fix.dispositions) {
+      const entry = entriesById.get(disp.issueId)
+      if (!entry) continue
+      if (entry.validityActor === 'user' || entry.dispositionActor === 'user') continue
+      if (disp.action === 'accepted') {
+        setValidity(entry, 'confirmed', fix.actor, nowIso, disp.reason)
+        delete entry.withdrawnWithEvidence
+        const targetDisp = fix.status === 'fixed' ? 'fixed' : 'to_fix'
+        if (entry.disposition !== 'fixed' && entry.disposition !== 'accepted_risk') {
+          setDisposition(entry, targetDisp, fix.actor, nowIso, disp.reason)
+        }
+      } else if (disp.action === 'rejected') {
+        setValidity(entry, 'rejected', fix.actor, nowIso, disp.reason, disp.counterEvidence)
+        delete entry.withdrawnWithEvidence
+      }
+    }
+  }
 }
 function isReportParsed(markdown) {
   const raw = String(markdown || '')
@@ -260,11 +456,21 @@ for (let i = 0; i < argv.length; i++) {
 const meta = readJsonSafe(path.join(targetDir, 'run-meta.json'))
 const coord = readJsonSafe(path.join(targetDir, 'coordinator-state.json'))
 const runId = (meta && meta.runId) || (coord && coord.runId) || path.basename(targetDir)
-const round = (meta && Number.isSafeInteger(meta.round) && meta.round >= 1 ? meta.round : (coord && Number.isSafeInteger(coord.round) && coord.round >= 1 ? coord.round : 1))
-const workspacePath = (meta && meta.workspacePath) || (coord && coord.projectDir) || undefined
-const previousRunId = (meta && meta.previousRunId) || (coord && coord.previousRunId) || undefined
-const prevDir = prevDirArg || (previousRunId && path.basename(previousRunId) === previousRunId ? path.join(path.dirname(targetDir), previousRunId) : null)
+const rawPreviousRunId = (meta && meta.previousRunId) || (coord && coord.previousRunId) || undefined
+const prevDir = prevDirArg || (rawPreviousRunId && path.basename(rawPreviousRunId) === rawPreviousRunId ? path.join(path.dirname(targetDir), rawPreviousRunId) : null)
+const prevMeta = prevDir ? readJsonSafe(path.join(prevDir, 'run-meta.json')) : null
 const previousLedger = prevDir ? readJsonSafe(path.join(prevDir, 'findings-ledger.json')) : null
+const previousRunId = rawPreviousRunId || (previousLedger && previousLedger.runId) || (prevDirArg ? path.basename(prevDirArg) : undefined)
+const round = (meta && Number.isSafeInteger(meta.round) && meta.round >= 1)
+  ? meta.round
+  : ((coord && Number.isSafeInteger(coord.round) && coord.round >= 1)
+      ? coord.round
+      : (previousLedger && Number.isSafeInteger(previousLedger.round) && previousLedger.round >= 1 ? previousLedger.round + 1 : 1))
+const workspacePath = (meta && meta.workspacePath) || (coord && coord.projectDir) || (prevMeta && prevMeta.workspacePath) || undefined
+const fallbackFixerRole = (prevMeta && prevMeta.fixPlan && prevMeta.fixPlan.executor === 'reviewer') ||
+  (prevMeta && prevMeta.fixHandoff && prevMeta.fixHandoff.fixerRole === 'reviewer')
+  ? 'reviewer'
+  : 'origin'
 const existingLedger = readJsonSafe(path.join(targetDir, 'findings-ledger.json'))
 
 const dirEntries = fs.readdirSync(targetDir)
@@ -293,15 +499,26 @@ const trackNum = id => { const n = parseIssueNumber(id); if (n > maxNum) maxNum 
 if (previousLedger && Array.isArray(previousLedger.entries)) {
   for (const prev of previousLedger.entries) {
     const c = structuredClone(prev)
+    if (!Array.isArray(c.history)) c.history = []
     inheritedIds.add(c.issueId)
     trackNum(c.issueId)
+    entriesById.set(c.issueId, c)
+  }
+  // Sync any prior-round fix-summary / coordinator-decision dispositions before determining
+  // verification requirements & O12 dispute status (preserving any actor === 'user' decisions).
+  if (prevDir) {
+    const prevFixes = collectFixInputs(prevDir, previousLedger.round, fallbackFixerRole)
+    applyFixDispositions(entriesById, prevFixes, nowIso)
+  }
+  for (const id of inheritedIds) {
+    const c = entriesById.get(id)
+    if (!c) continue
     if (isBlocking(c.severity) && !isBlockingEntryResolved(c)) {
       c.requiresVerification = true
       if (c.verification === 'failed') c.verification = 'unverified'
     } else {
       delete c.requiresVerification
     }
-    entriesById.set(c.issueId, c)
   }
   for (const [id, ex] of existingById.entries()) {
     trackNum(id)
@@ -326,11 +543,12 @@ if (previousLedger && Array.isArray(previousLedger.entries)) {
 
 const reports = reportSlots.map((slotId) => {
   const raw = fs.readFileSync(path.join(targetDir, slotId + '-review.md'), 'utf8')
+  const ver = parseVerificationBlock(raw)
   return {
     slotId,
     parsed: isReportParsed(raw),
     findings: extractStructuredFindings(raw, slotId, workspacePath),
-    verification: parseVerificationBlock(raw)
+    ...(ver.present ? { verification: ver } : {})
   }
 })
 
@@ -342,7 +560,18 @@ for (const rep of reports) {
       const obs = { slotId: rep.slotId, severity: f.severity, ...(f.file ? { file: f.file } : {}), ...(f.line !== undefined ? { line: f.line } : {}), title: f.title, ...(f.detail ? { detail: f.detail } : {}), ...(f.evidence ? { evidence: f.evidence } : {}), round }
       if (!target.observations.some(o => obsKey(o) === obsKey(obs))) target.observations.push(obs)
       if (!target.sources.includes(rep.slotId)) target.sources.push(rep.slotId)
+      if (SEVERITY_RANK[obs.severity] < SEVERITY_RANK[target.severity]) target.severity = obs.severity
+      if (!target.file && obs.file) target.file = obs.file
+      if (obs.line !== undefined && (target.line === undefined || (target.line === 0 && obs.line > 0))) target.line = obs.line
+      if (!target.detail && obs.detail) target.detail = obs.detail
+      if (!target.evidence && obs.evidence) target.evidence = obs.evidence
       if (round > target.lastSeenRound) target.lastSeenRound = round
+      if (isBlocking(target.severity)) {
+        if (target.evidence) delete target.missingEvidence
+        else target.missingEvidence = true
+      } else {
+        delete target.missingEvidence
+      }
     } else {
       unmapped.push(f)
     }
@@ -392,8 +621,193 @@ if (unmapped.length > 0) {
   }
 }
 
+// 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round.
+const currentFixes = collectFixInputs(targetDir, round, fallbackFixerRole)
+applyFixDispositions(entriesById, currentFixes, nowIso)
+
+// 4. Round 2+ Verification & O12 Dispute Adjudication aggregation (isomorphic to ledger.ts).
+const requiredEntries = Array.from(entriesById.values()).filter(e => e.requiresVerification === true)
+const validReports = reports.filter(r => r.parsed)
+const validExpectedOrder = expectedOrder.filter(isValidSlotId)
+const allReportsReady = validExpectedOrder.length > 0
+  ? validExpectedOrder.every(s => reportSlots.includes(s))
+  : reportSlots.length > 0
+const missingVerificationSlotsSet = new Set()
+const missingVerificationIdsSet = new Set()
+
+if (requiredEntries.length > 0 && validReports.length > 0) {
+  const validSlots = validReports.map(r => r.slotId)
+  const votesByIssueAndSlot = new Map()
+
+  for (const rep of validReports) {
+    const ver = rep.verification
+    if (!ver || !ver.parsed) {
+      missingVerificationSlotsSet.add(rep.slotId)
+      for (const reqEntry of requiredEntries) missingVerificationIdsSet.add(reqEntry.issueId)
+      continue
+    }
+    const reportedMap = new Map()
+    for (const item of ver.items) reportedMap.set(item.issueId, item)
+    for (const reqEntry of requiredEntries) {
+      const vote = reportedMap.get(reqEntry.issueId)
+      if (!vote) {
+        missingVerificationSlotsSet.add(rep.slotId)
+        missingVerificationIdsSet.add(reqEntry.issueId)
+        continue
+      }
+      if (!votesByIssueAndSlot.has(reqEntry.issueId)) votesByIssueAndSlot.set(reqEntry.issueId, new Map())
+      votesByIssueAndSlot.get(reqEntry.issueId).set(rep.slotId, vote)
+
+      if (!Array.isArray(reqEntry.verifications)) reqEntry.verifications = []
+      const existingIdx = reqEntry.verifications.findIndex(v => v.slotId === rep.slotId && v.round === round)
+      const prevVote = existingIdx >= 0 ? reqEntry.verifications[existingIdx] : undefined
+      const sameVote = Boolean(
+        prevVote &&
+        prevVote.result === vote.result &&
+        (prevVote.note || '') === (vote.note || '') &&
+        (prevVote.evidence || '') === (vote.evidence || '')
+      )
+      const voteRecord = {
+        slotId: rep.slotId,
+        round,
+        result: vote.result,
+        ...(vote.note ? { note: vote.note } : {}),
+        ...(vote.evidence ? { evidence: vote.evidence } : {}),
+        at: sameVote && prevVote ? prevVote.at : nowIso
+      }
+      if (existingIdx >= 0) reqEntry.verifications[existingIdx] = voteRecord
+      else reqEntry.verifications.push(voteRecord)
+    }
+  }
+
+  for (const entry of requiredEntries) {
+    if (entry.validityActor === 'user' || entry.dispositionActor === 'user') continue
+    const slotVotes = votesByIssueAndSlot.get(entry.issueId)
+    const voteList = slotVotes ? Array.from(slotVotes.entries()) : []
+    if (voteList.length === 0) {
+      entry.verification = 'unverified'
+      continue
+    }
+
+    const wasAuthorRejectedOrDisputed =
+      entry.validity === 'disputed' ||
+      (entry.validity === 'rejected' && entry.validityActor !== 'user' && !entry.withdrawnWithEvidence)
+    const hasDisputeVote = voteList.some(([, v]) => v.result === 'upheld' || v.result === 'withdrawn')
+
+    if (wasAuthorRejectedOrDisputed || hasDisputeVote) {
+      const failedFixVote = voteList.find(([, v]) => v.result === 'not_fixed' || v.result === 'regressed')
+      if (failedFixVote) {
+        setValidity(entry, 'disputed', failedFixVote[0], nowIso, failedFixVote[1].note)
+        delete entry.withdrawnWithEvidence
+        setVerification(entry, 'failed', failedFixVote[0], nowIso, failedFixVote[1].note)
+        continue
+      }
+      const upheldVote = voteList.find(([, v]) => v.result === 'upheld')
+      const unbackedWithdraw = voteList.find(
+        ([, v]) => v.result === 'withdrawn' && !(typeof v.evidence === 'string' && v.evidence.trim().length > 0)
+      )
+      if (upheldVote) {
+        setValidity(entry, 'disputed', upheldVote[0], nowIso, upheldVote[1].note, upheldVote[1].evidence)
+        delete entry.withdrawnWithEvidence
+        continue
+      }
+      if (unbackedWithdraw) {
+        const reason = unbackedWithdraw[1].note || 'Reviewer withdrew finding without verified counter-evidence; conservatively held as disputed'
+        setValidity(entry, 'disputed', unbackedWithdraw[0], nowIso, reason)
+        delete entry.withdrawnWithEvidence
+        continue
+      }
+      const allWithdrawnWithEvidence =
+        allReportsReady &&
+        validSlots.length > 0 &&
+        validSlots.every((slotId) => {
+          const v = slotVotes && slotVotes.get(slotId)
+          return Boolean(v && v.result === 'withdrawn' && typeof v.evidence === 'string' && v.evidence.trim().length > 0)
+        })
+      if (allWithdrawnWithEvidence) {
+        const combinedEvidence = validSlots.map(s => slotVotes.get(s).evidence).filter(Boolean).join(' | ').slice(0, 500)
+        const combinedNote = validSlots.map(s => slotVotes.get(s).note).filter(Boolean).join(' | ').slice(0, 400)
+        setValidity(entry, 'rejected', 'reviewer', nowIso, combinedNote || undefined, combinedEvidence)
+        entry.withdrawnWithEvidence = true
+        continue
+      }
+      const allFixed =
+        allReportsReady &&
+        validSlots.length > 0 &&
+        validSlots.every(slotId => slotVotes && slotVotes.get(slotId)?.result === 'fixed')
+      if (allFixed) {
+        if (entry.validity !== 'confirmed') setValidity(entry, 'confirmed', 'reviewer', nowIso)
+        delete entry.withdrawnWithEvidence
+        if (entry.disposition === 'none' || entry.disposition === 'to_fix') {
+          setDisposition(entry, 'fixed', 'reviewer', nowIso)
+        }
+        setVerification(entry, 'passed', 'reviewer', nowIso)
+      }
+    } else {
+      const failedVote = voteList.find(([, v]) => v.result === 'not_fixed' || v.result === 'regressed')
+      if (failedVote) {
+        if (entry.validity === 'pending') setValidity(entry, 'confirmed', failedVote[0], nowIso, failedVote[1].note)
+        setVerification(entry, 'failed', failedVote[0], nowIso, failedVote[1].note)
+      } else if (
+        allReportsReady &&
+        validSlots.length > 0 &&
+        validSlots.every(slotId => slotVotes && slotVotes.get(slotId)?.result === 'fixed')
+      ) {
+        if (entry.validity === 'pending') setValidity(entry, 'confirmed', 'reviewer', nowIso)
+        if (entry.disposition === 'none' || entry.disposition === 'to_fix') setDisposition(entry, 'fixed', 'reviewer', nowIso)
+        const combinedNote = validSlots.map(s => slotVotes && slotVotes.get(s)?.note).filter(Boolean).join(' | ').slice(0, 400)
+        setVerification(entry, 'passed', 'reviewer', nowIso, combinedNote || undefined)
+      } else {
+        if (entry.verification !== 'unverified') setVerification(entry, 'unverified', 'reviewer', nowIso)
+      }
+    }
+  }
+}
+
+// 5. Stabilize timestamps & history against existingLedger for idempotent repeated runs.
+for (const entry of entriesById.values()) {
+  const prev = existingById.get(entry.issueId)
+  if (!prev) continue
+  if (
+    prev.validity === entry.validity &&
+    prev.validityActor === entry.validityActor &&
+    (prev.validityReason || '') === (entry.validityReason || '') &&
+    (prev.counterEvidence || '') === (entry.counterEvidence || '') &&
+    Boolean(prev.withdrawnWithEvidence) === Boolean(entry.withdrawnWithEvidence)
+  ) {
+    if (prev.validityUpdatedAt) entry.validityUpdatedAt = prev.validityUpdatedAt
+  }
+  if (
+    prev.disposition === entry.disposition &&
+    prev.dispositionActor === entry.dispositionActor &&
+    (prev.dispositionReason || '') === (entry.dispositionReason || '')
+  ) {
+    if (prev.dispositionUpdatedAt) entry.dispositionUpdatedAt = prev.dispositionUpdatedAt
+  }
+  if (
+    prev.verification === entry.verification &&
+    prev.verificationActor === entry.verificationActor &&
+    (prev.verificationReason || '') === (entry.verificationReason || '')
+  ) {
+    if (prev.verificationUpdatedAt) entry.verificationUpdatedAt = prev.verificationUpdatedAt
+  }
+  if (
+    prev.validity === entry.validity &&
+    prev.disposition === entry.disposition &&
+    prev.verification === entry.verification &&
+    Array.isArray(prev.history) &&
+    prev.history.length > 0
+  ) {
+    entry.history = structuredClone(prev.history)
+  }
+}
+
 const orderedEntries = Array.from(entriesById.values()).sort(
   (a, b) => parseIssueNumber(a.issueId) - parseIssueNumber(b.issueId) || cmpCodePoint(a.issueId, b.issueId)
+)
+const missingVerificationSlots = Array.from(missingVerificationSlotsSet)
+const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
+  (a, b) => parseIssueNumber(a) - parseIssueNumber(b) || cmpCodePoint(a, b)
 )
 const ledger = {
   schemaVersion: 1,
@@ -401,6 +815,8 @@ const ledger = {
   round,
   ...(previousRunId ? { previousRunId } : {}),
   updatedAt: nowIso,
+  ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
+  ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
   entries: orderedEntries
 }
 const ledgerPath = path.join(targetDir, 'findings-ledger.json')
@@ -415,6 +831,8 @@ const output = {
   totalCount: orderedEntries.length,
   blockingCount: blockingEntries.length,
   pendingBlockingCount: blockingEntries.filter(e => !isBlockingEntryResolved(e)).length,
+  ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
+  ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
   issues: orderedEntries.map(e => ({
     issueId: e.issueId,
     severity: e.severity,
@@ -425,6 +843,7 @@ const output = {
     ...(e.missingEvidence ? { missingEvidence: true } : {}),
     validity: e.validity,
     ...(e.validityActor ? { validityActor: e.validityActor } : {}),
+    ...(e.withdrawnWithEvidence ? { withdrawnWithEvidence: true } : {}),
     disposition: e.disposition,
     ...(e.dispositionActor ? { dispositionActor: e.dispositionActor } : {}),
     verification: e.verification,
