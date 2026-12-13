@@ -1603,6 +1603,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('cr.setDevinLaunchHook', async (input) => {
     if (typeof input?.enabled !== 'boolean') throw Error('Invalid enabled flag: expected a boolean')
+    if (input.enabled) throw Error('devinLaunchHook is deprecated: the global DEVIN_MODEL launch hook can no longer be enabled. Pass enabled: false to disable an existing configuration.')
     return enqueueConfigWrite(async () => {
       const base = forEditSnapshot(input?.expectedRevision)
       const current = base.config

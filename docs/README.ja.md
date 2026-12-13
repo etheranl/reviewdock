@@ -123,7 +123,7 @@ ReviewDock は Orca `trusted-worker` プラグインとして、`orca-plugin.jso
 
 ### `DEVIN_MODEL` 起動フック（`agent.launch.before`）
 - **新規ターミナルに自動適用がオフ（既定、`devinLaunchHook: false`）**：ReviewDock 起点の Devin レビューおよび**そのワークスペースでアクティブな Devin レビュー実行中の Devin 起動**に選択中の `DEVIN_MODEL` を注入します（Orca は `devin acp` 起動後に ACP 経由でプロンプトを送信するため、起動コマンドラインだけでは区別できないため）。`--model` を明示指定した起動や無関係な spec を指す起動はそのまま保持します。
-- **新規ターミナルに自動適用がオン（`devinLaunchHook: true`）**：そのワークスペースで `--model` を明示指定しない公式 `devin` 起動すべてに `DEVIN_MODEL` を設定します。グローバルエージェント設定の変更やプロキシ注入は行いません。
+- **新規ターミナルに自動適用がオン（`devinLaunchHook: true`）**：そのワークスペースで `--model` を明示指定しない公式 `devin` 起動すべてに `DEVIN_MODEL` を設定します。グローバルエージェント設定の変更やプロキシ注入は行いません。 **非推奨**：このトグルは将来のバージョンで削除されます。すでに有効化している設定はそれまで引き続き動作します。
 
 ## FAQ
 

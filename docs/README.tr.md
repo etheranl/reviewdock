@@ -123,7 +123,7 @@ ReviewDock bir Orca `trusted-worker` eklentisi olarak çalışır ve `orca-plugi
 
 ### `DEVIN_MODEL` başlatma kancası (`agent.launch.before`)
 - **Yeni terminallere uygula kapalı (varsayılan, `devinLaunchHook: false`)**: ReviewDock, kendi başlattığı Devin incelemeleri ve **ilgili çalışma alanında etkin bir Devin incelemesi çalışırken yapılan Devin başlatmaları** için seçili `DEVIN_MODEL` değerini enjekte eder (Orca `devin acp` başlattığında istemler daha sonra ACP üzerinden gönderildiğinden tek başına komut satırıyla ayırt edilemez). Açıkça `--model` geçen veya ilgisiz bir spec yoluna işaret eden başlatmalara dokunulmaz.
-- **Yeni terminallere uygula açık (`devinLaunchHook: true`)**: o çalışma alanında açıkça `--model` geçmeyen tüm resmi `devin` başlatmalarında `DEVIN_MODEL` tanımlar; genel ajan yapılandırmalarını değiştirmez veya proxy enjekte etmez.
+- **Yeni terminallere uygula açık (`devinLaunchHook: true`)**: o çalışma alanında açıkça `--model` geçmeyen tüm resmi `devin` başlatmalarında `DEVIN_MODEL` tanımlar; genel ajan yapılandırmalarını değiştirmez veya proxy enjekte etmez. **Kullanımdan kaldırıldı**: bu anahtar gelecek sürümde kaldırılacak; zaten açık olan yapılandırmalar o zamana kadar çalışmaya devam eder.
 
 ## Sık Sorulan Sorular
 

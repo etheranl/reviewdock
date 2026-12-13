@@ -1570,8 +1570,9 @@ test('R3-04、R3-05、R5-02：切换工作区或刷新目录后，面板与派�
       focus: 'R3-05a D explicit focus'
     })
     await waitForFile(path.join(gateR305a, 'entered'))
-    // Concurrent unrelated global write: toggle devinLaunchHook
-    await worker.request('cr.setDevinLaunchHook', { enabled: true })
+    // Concurrent unrelated global write: toggle devinLaunchHook (deprecated; write config directly)
+    const hookFileR305a = readConfigFile()
+    writeConfig({ ...hookFileR305a.config, devinLaunchHook: true }, hookFileR305a.etag)
     fs.writeFileSync(path.join(gateR305a, 'release'), '1')
     await launchR305a
     delete process.env.CR_TEST_GIT_GATE_DIR

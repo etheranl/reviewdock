@@ -123,7 +123,7 @@ ReviewDock runs as an Orca `trusted-worker` plugin and declares five capabilitie
 
 ### `DEVIN_MODEL` launch hook (`agent.launch.before`)
 - **Apply to new terminals off (default, `devinLaunchHook: false`)**: ReviewDock injects the selected `DEVIN_MODEL` for ReviewDock-initiated Devin reviews and for Devin launches in a workspace **while an active ReviewDock Devin review is running** (because Orca launches `devin acp` and delivers prompts later over ACP, so the launch command line alone cannot distinguish them). Launches that explicitly pass `--model` or reference an unrelated spec path are left untouched.
-- **Apply to new terminals on (`devinLaunchHook: true`)**: Sets `DEVIN_MODEL` on all official `devin` launches in that workspace that do not explicitly pass `--model`. It never modifies global agent configs or injects proxies.
+- **Apply to new terminals on (`devinLaunchHook: true`)**: Sets `DEVIN_MODEL` on all official `devin` launches in that workspace that do not explicitly pass `--model`. It never modifies global agent configs or injects proxies. **Deprecated**: this toggle will be removed in a future version; configurations that already have it enabled keep working until then.
 
 ## FAQ
 

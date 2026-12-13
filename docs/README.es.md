@@ -123,7 +123,7 @@ ReviewDock se ejecuta como plugin `trusted-worker` de Orca y declara cinco permi
 
 ### Hook `DEVIN_MODEL` (`agent.launch.before`)
 - **Aplicar en nuevas terminales desactivado (por defecto, `devinLaunchHook: false`)**: ReviewDock inyecta el `DEVIN_MODEL` elegido en las revisiones de Devin iniciadas por ReviewDock y en lanzamientos de Devin dentro de un espacio de trabajo **mientras haya una revisión activa de Devin en curso** (porque Orca lanza `devin acp` y envía los prompts después por ACP, por lo que la línea de comandos por sí sola no basta para distinguirlos). Los lanzamientos con `--model` explícito o que apunten a un spec ajeno no se modifican.
-- **Aplicar en nuevas terminales activado (`devinLaunchHook: true`)**: define `DEVIN_MODEL` en todos los lanzamientos oficiales de `devin` de ese espacio de trabajo sin `--model` explícito; nunca modifica configuraciones globales ni inyecta proxies.
+- **Aplicar en nuevas terminales activado (`devinLaunchHook: true`)**: define `DEVIN_MODEL` en todos los lanzamientos oficiales de `devin` de ese espacio de trabajo sin `--model` explícito; nunca modifica configuraciones globales ni inyecta proxies. **Obsoleto**: este interruptor se eliminará en una versión futura; las configuraciones que ya lo tienen activado seguirán funcionando hasta entonces.
 
 ## Preguntas frecuentes
 

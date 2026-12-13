@@ -2742,6 +2742,10 @@
         white-space: nowrap;
       }
 
+      .switch-sub.is-warn {
+        color: var(--status-warn);
+      }
+
       .switch-btn {
         position: relative;
         width: 34px;
@@ -3557,6 +3561,7 @@
             speedClient: 'Speed follows client settings', modelSpeedClient: 'Model & speed follow client settings',
             builtinHint: 'Built-in catalog · refresh to sync', unlisted: ' (unlisted)', otherVendor: 'Other', defaultLabel: 'Default',
             devinApply: 'Apply to new terminals', devinSets: 'Sets ', devinEmpty: 'No Devin model catalog found',
+            devinHookDeprecated: 'Deprecated: will be removed in a future version',
             dropTuck: 'Drop to tuck', activeCount: 'Active {n}', pinHint: 'Drag agents here to pin', tuckHint: 'Drag agents here to tuck away',
             families: 'Devin {n} families', devinCache: 'Devin cache', builtinCatalog: 'Built-in catalog',
             refreshTitle: 'Refresh local Orca & Devin model catalogs', dragTitle: 'Drag to reorder or move between groups',
@@ -3765,6 +3770,7 @@
             speedClient: '速度跟随客户端自身设置', modelSpeedClient: '模型与速度跟随客户端自身设置',
             builtinHint: '当前为内置列表 · 点右上角可刷新', unlisted: '（目录未收录）', otherVendor: '其他', defaultLabel: '默认',
             devinApply: '新建终端自动应用此模型', devinSets: '自动设置 ', devinEmpty: '未发现 Devin 模型目录',
+            devinHookDeprecated: '已弃用：将在未来版本移除',
             dropTuck: '松手收纳', activeCount: '已选 {n}', pinHint: '将代理拖到此处置顶展示', tuckHint: '将上方代理拖到此处收纳',
             families: 'Devin {n} 系列', devinCache: 'Devin 缓存', builtinCatalog: '内置目录',
             refreshTitle: '重新读取本机 Orca 与 Devin 模型列表', dragTitle: '按住拖动可排序或移入/移出其他代理',
@@ -3973,6 +3979,7 @@
             speedClient: '速度跟隨用戶端自身設定', modelSpeedClient: '模型與速度跟隨用戶端自身設定',
             builtinHint: '目前為內建列表 · 點右上角可重新整理', unlisted: '（目錄未收錄）', otherVendor: '其他', defaultLabel: '預設',
             devinApply: '新建終端自動套用此模型', devinSets: '自動設定 ', devinEmpty: '未找到 Devin 模型目錄',
+            devinHookDeprecated: '已棄用：將在未來版本移除',
             dropTuck: '放手收納', activeCount: '已選 {n}', pinHint: '將代理拖到此處置頂顯示', tuckHint: '將上方代理拖到此處收納',
             families: 'Devin {n} 系列', devinCache: 'Devin 快取', builtinCatalog: '內建目錄',
             refreshTitle: '重新讀取本機 Orca 與 Devin 模型列表', dragTitle: '按住拖曳可排序或移入/移出其他代理',
@@ -4181,6 +4188,7 @@
             speedClient: '速度はクライアント設定に従います', modelSpeedClient: 'モデルと速度はクライアント設定に従います',
             builtinHint: '内蔵カタログ · 右上で更新', unlisted: '（未登録）', otherVendor: 'その他', defaultLabel: '既定',
             devinApply: '新規ターミナルに自動適用', devinSets: '設定: ', devinEmpty: 'Devin モデル一覧が見つかりません',
+            devinHookDeprecated: '非推奨: 将来のバージョンで削除されます',
             dropTuck: '離して格納', activeCount: '選択 {n}', pinHint: 'ここにドラッグして固定', tuckHint: 'ここにドラッグして格納',
             families: 'Devin {n} シリーズ', devinCache: 'Devin キャッシュ', builtinCatalog: '内蔵カタログ',
             refreshTitle: 'ローカルの Orca / Devin モデル一覧を更新', dragTitle: 'ドラッグして並替え・グループ移動',
@@ -4389,6 +4397,7 @@
             speedClient: '속도는 클라이언트 설정을 따릅니다', modelSpeedClient: '모델과 속도는 클라이언트 설정을 따릅니다',
             builtinHint: '내장 목록 · 우측 상단에서 새로고침', unlisted: ' (미등록)', otherVendor: '기타', defaultLabel: '기본',
             devinApply: '새 터미널에 자동 적용', devinSets: '설정: ', devinEmpty: 'Devin 모델 목록을 찾을 수 없음',
+            devinHookDeprecated: '더 이상 사용되지 않음: 향후 버전에서 제거됩니다',
             dropTuck: '놓아서 접기', activeCount: '{n}개 선택', pinHint: '여기로 드래그하여 고정', tuckHint: '여기로 드래그하여 접기',
             families: 'Devin {n}개 제품군', devinCache: 'Devin 캐시', builtinCatalog: '내장 목록',
             refreshTitle: '로컬 Orca 및 Devin 모델 목록 새로고침', dragTitle: '드래그하여 순서 변경 또는 그룹 이동',
@@ -4597,6 +4606,7 @@
             speedClient: 'Velocidad definida por el cliente', modelSpeedClient: 'Modelo y velocidad definidos por el cliente',
             builtinHint: 'Catálogo interno · actualiza para sincronizar', unlisted: ' (no listado)', otherVendor: 'Otros', defaultLabel: 'Predeterminado',
             devinApply: 'Aplicar en nuevas terminales', devinSets: 'Define ', devinEmpty: 'Sin catálogo de Devin',
+            devinHookDeprecated: 'Obsoleto: se eliminará en una versión futura',
             dropTuck: 'Soltar para ocultar', activeCount: '{n} activos', pinHint: 'Arrastra aquí para fijar', tuckHint: 'Arrastra aquí para ocultar',
             families: 'Devin {n} familias', devinCache: 'Caché Devin', builtinCatalog: 'Catálogo interno',
             refreshTitle: 'Actualizar catálogos locales de modelos', dragTitle: 'Arrastra para reordenar o mover de grupo',
@@ -4805,6 +4815,7 @@
             speedClient: 'Vitesse gérée par le client', modelSpeedClient: 'Modèle et vitesse gérés par le client',
             builtinHint: 'Catalogue intégré · actualiser', unlisted: ' (non listé)', otherVendor: 'Autres', defaultLabel: 'Défaut',
             devinApply: 'Appliquer aux nouveaux terminaux', devinSets: 'Définit ', devinEmpty: 'Catalogue Devin introuvable',
+            devinHookDeprecated: 'Obsolète : sera supprimé dans une version future',
             dropTuck: 'Déposer pour ranger', activeCount: '{n} actifs', pinHint: 'Glisser ici pour épingler', tuckHint: 'Glisser ici pour ranger',
             families: 'Devin {n} familles', devinCache: 'Cache Devin', builtinCatalog: 'Catalogue intégré',
             refreshTitle: 'Actualiser les catalogues locaux', dragTitle: 'Glisser pour réordonner ou changer de groupe',
@@ -5013,6 +5024,7 @@
             speedClient: 'Velocidade segue o cliente', modelSpeedClient: 'Modelo e velocidade seguem o cliente',
             builtinHint: 'Catálogo interno · atualize para sincronizar', unlisted: ' (não listado)', otherVendor: 'Outros', defaultLabel: 'Padrão',
             devinApply: 'Aplicar em novos terminais', devinSets: 'Define ', devinEmpty: 'Catálogo Devin não encontrado',
+            devinHookDeprecated: 'Obsoleto: será removido numa versão futura',
             dropTuck: 'Solte para recolher', activeCount: '{n} ativos', pinHint: 'Arraste aqui para fixar', tuckHint: 'Arraste aqui para recolher',
             families: 'Devin {n} famílias', devinCache: 'Cache Devin', builtinCatalog: 'Catálogo interno',
             refreshTitle: 'Atualizar catálogos locais de modelos', dragTitle: 'Arraste para reordenar ou mover de grupo',
@@ -5221,6 +5233,7 @@
             speedClient: 'Скорость задаётся в клиенте', modelSpeedClient: 'Модель и скорость задаются в клиенте',
             builtinHint: 'Встроенный список · обновите', unlisted: ' (нет в списке)', otherVendor: 'Другие', defaultLabel: 'По умолчанию',
             devinApply: 'Применять в новых терминалах', devinSets: 'Задаёт ', devinEmpty: 'Каталог Devin не найден',
+            devinHookDeprecated: 'Устарело: будет удалено в будущей версии',
             dropTuck: 'Отпустите', activeCount: 'Выбрано {n}', pinHint: 'Перетащите сюда', tuckHint: 'Перетащите сюда, чтобы свернуть',
             families: 'Devin {n} сем.', devinCache: 'Кэш Devin', builtinCatalog: 'Встроенный список',
             refreshTitle: 'Обновить локальные каталоги моделей', dragTitle: 'Перетащите для сортировки или переноса',
@@ -5429,6 +5442,7 @@
             speedClient: 'Hız istemci ayarını izler', modelSpeedClient: 'Model ve hız istemci ayarını izler',
             builtinHint: 'Yerleşik liste · eşitlemek için yenileyin', unlisted: ' (liste dışı)', otherVendor: 'Diğer', defaultLabel: 'Varsayılan',
             devinApply: 'Yeni terminallere uygula', devinSets: 'Ayarlar: ', devinEmpty: 'Devin kataloğu bulunamadı',
+            devinHookDeprecated: 'Kullanımdan kaldırıldı: gelecek sürümde kaldırılacak',
             dropTuck: 'Gizlemek için bırak', activeCount: '{n} seçili', pinHint: 'Sabitlemek için sürükleyin', tuckHint: 'Gizlemek için sürükleyin',
             families: 'Devin {n} seri', devinCache: 'Devin önbelleği', builtinCatalog: 'Yerleşik katalog',
             refreshTitle: 'Yerel Orca ve Devin model listelerini yenile', dragTitle: 'Sıralamak veya grup değiştirmek için sürükleyin',
@@ -5637,6 +5651,7 @@
             speedClient: 'Tempo folgt den Client-Einstellungen', modelSpeedClient: 'Modell & Tempo folgen dem Client',
             builtinHint: 'Integrierte Liste · oben aktualisieren', unlisted: ' (nicht gelistet)', otherVendor: 'Sonstige', defaultLabel: 'Standard',
             devinApply: 'Auf neue Terminals anwenden', devinSets: 'Setzt ', devinEmpty: 'Kein Devin-Katalog gefunden',
+            devinHookDeprecated: 'Veraltet: wird in einer künftigen Version entfernt',
             dropTuck: 'Hier ablegen', activeCount: '{n} aktiv', pinHint: 'Hierher ziehen zum Anheften', tuckHint: 'Hierher ziehen zum Einklappen',
             families: 'Devin {n} Serien', devinCache: 'Devin-Cache', builtinCatalog: 'Integrierte Liste',
             refreshTitle: 'Lokale Orca- & Devin-Modelllisten aktualisieren', dragTitle: 'Ziehen zum Sortieren oder Verschieben',
@@ -7183,27 +7198,30 @@
 
           var hookOrHintHtml = extra
             ? '<span class="row-hint" title="DEVIN_MODEL=' + esc(cur.model) + '">' + esc(T('devinExtraHint')) + '</span>'
-            : '<div class="switch-row">' +
-              '<div class="switch-meta">' +
-              '<span class="switch-label">' +
-              esc(T('devinApply')) +
-              '</span>' +
-              '<span class="switch-sub" title="DEVIN_MODEL=' +
-              esc(cur.model) +
-              '">' +
-              esc(T('devinSets')) +
-              'DEVIN_MODEL=' +
-              esc(cur.model) +
-              '</span>' +
-              '</div>' +
-              '<button type="button" class="switch-btn" role="switch" data-action="toggle-devin-hook" aria-checked="' +
-              (config.devinLaunchHook ? 'true' : 'false') +
-              '" aria-label="' +
-              esc(T('devinApply')) +
-              '">' +
-              '<span class="switch-knob" aria-hidden="true"></span>' +
-              '</button>' +
-              '</div>'
+            : config.devinLaunchHook
+              ? '<div class="switch-row">' +
+                '<div class="switch-meta">' +
+                '<span class="switch-label">' +
+                esc(T('devinApply')) +
+                '</span>' +
+                '<span class="switch-sub" title="DEVIN_MODEL=' +
+                esc(cur.model) +
+                '">' +
+                esc(T('devinSets')) +
+                'DEVIN_MODEL=' +
+                esc(cur.model) +
+                '</span>' +
+                '<span class="switch-sub is-warn">' +
+                esc(T('devinHookDeprecated')) +
+                '</span>' +
+                '</div>' +
+                '<button type="button" class="switch-btn" role="switch" data-action="toggle-devin-hook" aria-checked="true" aria-label="' +
+                esc(T('devinApply')) +
+                '">' +
+                '<span class="switch-knob" aria-hidden="true"></span>' +
+                '</button>' +
+                '</div>'
+              : ''
 
           return (
             '<article class="agent-card' +

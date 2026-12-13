@@ -193,8 +193,10 @@ test('reads/writes config, switches presets, persists per-agent speed options, a
     assert.equal(reviewDevin.event.env.DEVIN_MODEL, 'claude-opus-5-5-xhigh')
     assert.deepEqual(Object.keys(reviewDevin.event.env), ['DEVIN_MODEL'])
 
-    // When user explicitly enables devinLaunchHook, ordinary Devin launches also inject DEVIN_MODEL (and nothing else).
-    await worker.request('cr.setDevinLaunchHook', { enabled: true })
+    // When user explicitly enables devinLaunchHook (deprecated; set via direct config write),
+    // ordinary Devin launches also inject DEVIN_MODEL (and nothing else).
+    const hookDisk = readConfigFile()
+    writeConfig({ ...hookDisk.config, devinLaunchHook: true }, hookDisk.etag)
     const hooked = await worker.hooks.fire('agent.launch.before', {
       agent: 'devin',
       workspaceId: 'w1',

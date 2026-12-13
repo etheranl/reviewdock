@@ -301,12 +301,10 @@ test('v1.3.0 Wave 1: workspaceProfiles isolation, same-repo read-only inheritanc
       family: 'Claude Sonnet 5.5',
       model: 'claude-sonnet-5-5-medium'
     })
-    // Global shared field: enable devinLaunchHook -> written to top-level only, applies to all worktrees
-    const hookEnabled = await worker.request('cr.setDevinLaunchHook', {
-      expectedRevision: betaDevin.revision,
-      enabled: true
-    })
-    assert.equal(hookEnabled.config.devinLaunchHook, true)
+    // Global shared field: devinLaunchHook (deprecated; enabled via direct config write)
+    // written to top-level only, applies to all worktrees
+    const hookFile = readConfigFile()
+    writeConfig({ ...hookFile.config, devinLaunchHook: true }, hookFile.etag)
     assert.equal(readConfigFile().config.devinLaunchHook, true)
 
     const alphaHook = await worker.hooks.fire('agent.launch.before', {

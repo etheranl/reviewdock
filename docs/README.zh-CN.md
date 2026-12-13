@@ -123,7 +123,7 @@ ReviewDock 作为 Orca `trusted-worker` 插件在 `orca-plugin.json` 中声明�
 
 ### `DEVIN_MODEL` 启动钩子（`agent.launch.before`）
 - **新建终端自动应用此模型关闭时（默认，`devinLaunchHook: false`）**：ReviewDock 会为 ReviewDock 发起的 Devin 评审以及**在该工作区有活跃 Devin 评审运行期间的 Devin 启动**注入所选 `DEVIN_MODEL`（因 Orca 启动 `devin acp` 时提示词通过 ACP 后续送达，无法仅靠命令行区分）；已显式传 `--model` 或指向无关 spec 的启动保持原样。
-- **开启「新建终端自动应用此模型」后（`devinLaunchHook: true`）**：会在该工作区所有未显式传 `--model` 的官方 `devin` 启动中设置 `DEVIN_MODEL`；绝不修改全局代理配置或注入反代。
+- **开启「新建终端自动应用此模型」后（`devinLaunchHook: true`）**：会在该工作区所有未显式传 `--model` 的官方 `devin` 启动中设置 `DEVIN_MODEL`；绝不修改全局代理配置或注入反代。 **已弃用**：该开关将在未来版本移除；已开启的配置在此之前继续生效。
 
 ## 常见问题
 

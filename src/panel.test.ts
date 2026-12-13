@@ -1515,8 +1515,8 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
         await tick();
 
         const devinExtraCard = q('[data-agent-card="devin__2"]');
-        check(Boolean(devinExtraCard) && !devinExtraCard.querySelector('[data-action="toggle-devin-hook"]'), 'Devin 副本卡片不重复渲染全局开关');
-        check(all('[data-action="toggle-devin-hook"]').length === 1, '全局仅保留主 Devin 的终端 Hook 开关');
+        check(Boolean(devinExtraCard) && !devinExtraCard.querySelector('[data-action="toggle-devin-hook"]'), 'Devin 副本卡片不渲染全局开关');
+        check(all('[data-action="toggle-devin-hook"]').length === 0, 'devinLaunchHook 关闭时不渲染全局开关');
         const devinExtraVendor = devinExtraCard.querySelector('[data-action="select-devin-vendor"]');
         const firstVendor = fixture.catalog.devinVendors[0].vendor;
         devinExtraVendor.value = firstVendor;
@@ -1529,10 +1529,30 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
         pending['cr.setDevinModel'].ok(copy(fixture));
         await tick();
 
+        // Deprecated devinLaunchHook enabled via config write: switch renders with deprecation hint
+        fixture.config.devinLaunchHook = true;
+        fixture.revision = 9;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(all('[data-action="toggle-devin-hook"]').length === 1, '已开启的全局开关照常渲染且仅主 Devin 卡片有');
+        check(!q('[data-agent-card="devin__2"] [data-action="toggle-devin-hook"]'), 'Devin 副本卡片不重复渲染全局开关');
+        check(q('[data-agent-card="devin"] .switch-sub.is-warn') && q('[data-agent-card="devin"] .switch-sub.is-warn').textContent.includes('Deprecated'), '开启的全局开关显示弃用提示');
+
+        // Turning it off sends enabled:false and removes the switch
+        q('[data-agent-card="devin"] [data-action="toggle-devin-hook"]').click();
+        await tick();
+        check(latest('cr.setDevinLaunchHook').input.enabled === false, '关闭全局开关发送 enabled:false');
+        fixture.config.devinLaunchHook = false;
+        fixture.revision = 10;
+        pending['cr.setDevinLaunchHook'].ok(copy(fixture));
+        await tick();
+        check(all('[data-action="toggle-devin-hook"]').length === 0, '关闭后全局开关消失');
+        check(all('.switch-sub.is-warn').length === 0, '关闭后弃用提示消失');
+
         // 5. Per-agent limit (3 extra slots) and total limit (12 extra slots) disable '+' buttons with localized tips
         fixture.config.extraSlots.antigravity__3 = { id: 'antigravity__3', baseAgent: 'antigravity', choice: { model: 'gemini-3-flash' } };
         fixture.config.extraSlots.antigravity__4 = { id: 'antigravity__4', baseAgent: 'antigravity', choice: { model: 'claude-opus-5-5' } };
-        fixture.revision = 9;
+        fixture.revision = 11;
         events['cr.stateChanged'](copy(fixture));
         await tick();
         const agAddLimited = q('[data-agent-card="antigravity"] [data-action="add-extra-slot"]');
@@ -1554,7 +1574,7 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
           }
         }
         fixture.config.extraSlots = twelveExtras;
-        fixture.revision = 10;
+        fixture.revision = 12;
         events['cr.stateChanged'](copy(fixture));
         await tick();
         check(all('[data-action="add-extra-slot"]').every(b => b.disabled), '全局达 12 个副本上限时禁用全部 + 按钮');
@@ -1568,7 +1588,7 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
         fixture.config.primaryAgents = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor'];
         fixture.config.agentOrder = ['codex', 'devin', 'devin__2', 'antigravity', 'antigravity__2', 'cursor', 'claude', 'pi', 'mimo-code', 'opencode'];
         fixture.config.reviewers = ['antigravity', 'antigravity__2'];
-        fixture.revision = 11;
+        fixture.revision = 13;
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
@@ -1646,7 +1666,7 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
         act('run-review').click();
         await tick();
         const launchMultiReq = latest('cr.runReview').input;
-        check(launchMultiReq && launchMultiReq.expectedRevision === 11, '双槽位发起评审调用 cr.runReview');
+        check(launchMultiReq && launchMultiReq.expectedRevision === 13, '双槽位发起评审调用 cr.runReview');
         multiRun.clientRequestId = launchMultiReq.clientRequestId;
         pending['cr.runReview'].ok(copy(multiRun));
         await tick();

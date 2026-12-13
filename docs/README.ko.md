@@ -123,7 +123,7 @@ ReviewDock은 Orca `trusted-worker` 플러그인으로 `orca-plugin.json`에 다
 
 ### `DEVIN_MODEL` 실행 훅(`agent.launch.before`)
 - **새 터미널에 자동 적용 꺼짐(기본, `devinLaunchHook: false`)**: ReviewDock이 시작한 Devin 리뷰와 **해당 워크스페이스에서 활성 Devin 리뷰가 실행 중인 동안의 Devin 실행**에 선택한 `DEVIN_MODEL`을 주입합니다(Orca가 `devin acp` 실행 후 ACP로 프롬프트를 전달하므로 명령줄만으로 구분할 수 없기 때문입니다). `--model`을 명시했거나 무관한 spec 경로를 가리키는 실행은 그대로 둡니다.
-- **새 터미널에 자동 적용 켜짐(`devinLaunchHook: true`)**: 해당 워크스페이스에서 `--model`을 명시하지 않은 모든 공식 `devin` 실행에 `DEVIN_MODEL`을 설정합니다. 전역 에이전트 설정 변경이나 프록시 주입은 절대 하지 않습니다.
+- **새 터미널에 자동 적용 켜짐(`devinLaunchHook: true`)**: 해당 워크스페이스에서 `--model`을 명시하지 않은 모든 공식 `devin` 실행에 `DEVIN_MODEL`을 설정합니다. 전역 에이전트 설정 변경이나 프록시 주입은 절대 하지 않습니다. **더 이상 사용되지 않음**: 이 토글은 향후 버전에서 제거됩니다. 이미 켜져 있는 설정은 그때까지 계속 동작합니다.
 
 ## 자주 묻는 질문
 

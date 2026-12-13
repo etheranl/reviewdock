@@ -400,6 +400,7 @@ test('L4: worker config RPC handlers and writeConfig reject invalid runtime payl
     await assert.rejects(worker.request('cr.setDevinModel', { vendor: 'v', family: '  ', model: 'm' }), /Invalid family/i)
     await assert.rejects(worker.request('cr.setDevinModel', { vendor: 'v', family: 'f', model: '' }), /Invalid model/i)
     await assert.rejects(worker.request('cr.setDevinLaunchHook', { enabled: 'true' as never }), /Invalid enabled/i)
+    await assert.rejects(worker.request('cr.setDevinLaunchHook', { enabled: true }), /deprecated/i)
     await assert.rejects(worker.request('cr.setAgentLayout', { agent: 'bogus' as never, group: 'primary', before: null, expectedRevision: before.revision }), /Invalid agent/i)
     await assert.rejects(worker.request('cr.setReviewPolicy', { maxRounds: '3' as never }), /Invalid maxRounds/i)
     await assert.rejects(worker.request('cr.setReviewPolicy', { allowDirectFixAndReReview: 'yes' as never }), /Invalid allowDirectFixAndReReview/i)
