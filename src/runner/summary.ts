@@ -222,17 +222,39 @@ function formatElapsedCompact(ms: number): string {
 }
 
 // Per-reviewer elapsed time built only from fixed startedAt/completedAt timestamps
-// so repeated summary generation stays deterministic. Returns '' for external runs
-// and when no launched reviewer carries both timestamps.
-function reviewerElapsedSummary(run: Run, slotLabels: Map<ReviewerSlotId, string>): string {
+// (or preserved carriedForwardElapsedMs for carried-forward reviewers) so repeated summary
+// generation stays deterministic. Returns '' for external runs and when no launched reviewer
+// carries timing metadata.
+function reviewerElapsedSummary(run: Run, slotLabels: Map<ReviewerSlotId, string>, str: ReviewDocStrings): string {
   if (run.clientRequestId.startsWith('external-')) return ''
   const parts: string[] = []
   for (const item of run.launched) {
-    if (typeof item.startedAt !== 'number' || typeof item.completedAt !== 'number') continue
+    const elapsedMs =
+      typeof item.carriedForwardElapsedMs === 'number' && Number.isFinite(item.carriedForwardElapsedMs) && item.carriedForwardElapsedMs >= 0
+        ? item.carriedForwardElapsedMs
+        : (typeof item.startedAt === 'number' && typeof item.completedAt === 'number'
+            ? item.completedAt - item.startedAt
+            : undefined)
+    if (elapsedMs === undefined) continue
     const label = slotLabels.get(slotKeyOf(item)) ?? item.agent
-    parts.push(`${label} ${formatElapsedCompact(item.completedAt - item.startedAt)}`)
+    const suffix = item.carriedForward ? ` (${str.carriedForwardTag})` : ''
+    parts.push(`${label} ${formatElapsedCompact(elapsedMs)}${suffix}`)
   }
   return parts.join(' · ')
+}
+
+function buildCarriedForwardSummaryText(run: Run, slotLabels: Map<ReviewerSlotId, string>, str: ReviewDocStrings): string {
+  const carriedItems = run.launched.filter(x => x.carriedForward === true)
+  if (carriedItems.length === 0) return ''
+  const labels = carriedItems.map(item => `\`${slotLabels.get(slotKeyOf(item)) ?? item.agent}\``).join(', ')
+  const sourceIds = Array.from(
+    new Set(
+      carriedItems
+        .map(item => item.carriedForwardFromRunId || run.retryOfRunId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
+  )
+  return sourceIds.length === 1 ? `${labels} (${str.carriedForwardFrom(sourceIds[0])})` : labels
 }
 
 function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
@@ -389,6 +411,8 @@ export function computeSummaryFingerprint(run: Run): string {
       convergenceLocked: isRunConvergenceLocked(run),
       previousBlockingCount: run.previousBlockingCount ?? null,
       singleReviewerUnverifiedFix: isSingleReviewerUnverifiedFix(run),
+      retryOfRunId: run.retryOfRunId ?? '',
+      carriedForwardSlots: (run.carriedForwardSlots ?? []).map(c => c.slotId),
       evidenceTs,
       sessionsClosed: sessions.closed
     })
@@ -472,9 +496,13 @@ export function buildRunSummaryMarkdown(
   if (run.stopRequestedAt) {
     lines.push(`| ${str.stoppedField} | ${new Date(run.stopRequestedAt).toISOString()} |`)
   }
-  const elapsedSummary = reviewerElapsedSummary(run, slotLabels)
+  const elapsedSummary = reviewerElapsedSummary(run, slotLabels, str)
   if (elapsedSummary) {
     lines.push(`| ${str.elapsedField} | ${elapsedSummary} |`)
+  }
+  const carriedForwardSummary = buildCarriedForwardSummaryText(run, slotLabels, str)
+  if (carriedForwardSummary) {
+    lines.push(`| ${str.carriedForwardField} | ${carriedForwardSummary} |`)
   }
   const contribSummary = reviewerContributionSummary(run, slotLabels, str)
   if (contribSummary) {
@@ -579,7 +607,9 @@ export function buildRunSummaryMarkdown(
       ? (isUnparsedNonBlockedReport(item) ? 'UNPARSED' : (f?.verdict?.toUpperCase() || 'REPORT'))
       : item.status.toUpperCase()
     const countsStr = f?.parsed ? `${f.high} / ${f.medium} / ${f.low} / ${f.info}` : '-'
-    const closeStr = formatCloseStatusLabel(item.sessionCloseStatus, item.agent, uiLocale)
+    const closeStr = item.carriedForward
+      ? str.carriedForwardTag
+      : formatCloseStatusLabel(item.sessionCloseStatus, item.agent, uiLocale)
     const relReport = path.basename(item.reportPath)
     lines.push(`| \`${reviewerLabel}\` | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
   }
@@ -851,9 +881,13 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   if (run.focus) {
     lines.push(`- **${str.historyFocusLabel}**: ${truncateInline(run.focus, 140)}`)
   }
-  const historyElapsed = reviewerElapsedSummary(run, slotLabels)
+  const historyElapsed = reviewerElapsedSummary(run, slotLabels, str)
   if (historyElapsed) {
     lines.push(`- **${str.historyElapsedLabel}**: ${historyElapsed}`)
+  }
+  const historyCarried = buildCarriedForwardSummaryText(run, slotLabels, str)
+  if (historyCarried) {
+    lines.push(`- **${str.historyCarriedForwardLabel}**: ${historyCarried}`)
   }
   const historyContrib = reviewerContributionSummary(run, slotLabels, str)
   if (historyContrib) {
@@ -1074,6 +1108,7 @@ export function readRunReportDocument(
         agent: item.agent,
         ...(item.slotId || isExtraSlotId(sKey) ? { slotId: sKey } : {}),
         ...(resolvedLabel ? { displayLabel: resolvedLabel } : {}),
+        ...(item.carriedForward ? { carriedForward: true } : {}),
         fileName: path.basename(info.path),
         mtimeMs: info.mtimeMs,
         size: info.size,

@@ -29,6 +29,9 @@ export type ReviewDocStrings = {
   focusField: string
   stoppedField: string
   elapsedField: string
+  carriedForwardField: string
+  carriedForwardTag: string
+  carriedForwardFrom: (runId: string) => string
   convergenceHaltField: string
   convergenceHaltText: (oscillation: boolean, prevRound: number, prevBlocking: number, round: number, curBlocking: number, filesNote: string) => string
   unparsedReportField: string
@@ -114,6 +117,7 @@ export type ReviewDocStrings = {
   historyScopeLabel: string
   historyFocusLabel: string
   historyElapsedLabel: string
+  historyCarriedForwardLabel: string
   historySelfFixLabel: string
   stopReviewHeading: (round: number, maxRounds: number) => string
   stopReviewBody: (reportLang: string, round: number, reportPath: string) => string[]
@@ -164,6 +168,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: 'Focus',
     stoppedField: 'Stopped',
     elapsedField: 'Elapsed',
+    carriedForwardField: 'Carried Forward',
+    carriedForwardTag: 'Carried',
+    carriedForwardFrom: (id) => `from \`${id}\``,
     convergenceHaltField: 'Convergence Halt',
     unparsedReportField: 'Unparsed Report',
     unparsedReportNotice: (slots) => `Unable to parse report(s) from ${slots}; re-run the affected reviewer(s)`,
@@ -261,6 +268,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: 'Scope',
     historyFocusLabel: 'Focus',
     historyElapsedLabel: 'Elapsed',
+    historyCarriedForwardLabel: 'Carried forward',
     historySelfFixLabel: 'Self-fix',
     stopReviewHeading: (r, m) => `[ReviewDock Stop Review Directive — Round ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -332,6 +340,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: '补充重点',
     stoppedField: '手动停止',
     elapsedField: '耗时',
+    carriedForwardField: '结转复用',
+    carriedForwardTag: '沿用',
+    carriedForwardFrom: (id) => `来自 \`${id}\``,
     convergenceHaltField: '收敛熔断',
     unparsedReportField: '报告解析失败',
     unparsedReportNotice: (slots) => `${slots} 的报告无法解析，请重跑对应评审者`,
@@ -429,6 +440,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: '范围',
     historyFocusLabel: '重点',
     historyElapsedLabel: '耗时',
+    historyCarriedForwardLabel: '结转复用',
     historySelfFixLabel: '自修',
     stopReviewHeading: (r, m) => `[ReviewDock 停止评审指令 — 第 ${r} / ${m} 轮]`,
     stopReviewBody: (lang, r, rp) => [
@@ -500,6 +512,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: '補充重點',
     stoppedField: '手動停止',
     elapsedField: '耗時',
+    carriedForwardField: '結轉沿用',
+    carriedForwardTag: '沿用',
+    carriedForwardFrom: (id) => `來自 \`${id}\``,
     convergenceHaltField: '收斂熔斷',
     unparsedReportField: '報告解析失敗',
     unparsedReportNotice: (slots) => `${slots} 的報告無法解析，請重跑對應評審者`,
@@ -597,6 +612,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: '範圍',
     historyFocusLabel: '重點',
     historyElapsedLabel: '耗時',
+    historyCarriedForwardLabel: '結轉沿用',
     historySelfFixLabel: '自修',
     stopReviewHeading: (r, m) => `[ReviewDock 停止評審指令 — 第 ${r} / ${m} 輪]`,
     stopReviewBody: (lang, r, rp) => [
@@ -668,6 +684,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: '重点項目',
     stoppedField: '手動停止',
     elapsedField: '所要時間',
+    carriedForwardField: '引き継ぎ',
+    carriedForwardTag: '引き継ぎ',
+    carriedForwardFrom: (id) => `\`${id}\` より`,
     convergenceHaltField: '収束サーキットブレーカー',
     unparsedReportField: '解析不能レポート',
     unparsedReportNotice: (slots) => `${slots} のレポートを解析できませんでした。該当レビュアーを再実行してください`,
@@ -765,6 +784,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: '範囲',
     historyFocusLabel: '重点',
     historyElapsedLabel: '所要時間',
+    historyCarriedForwardLabel: '引き継ぎ',
     historySelfFixLabel: '自動修正',
     stopReviewHeading: (r, m) => `[ReviewDock レビュー停止指示 — ラウンド ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -836,6 +856,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: '추가 중점',
     stoppedField: '수동 중지',
     elapsedField: '소요 시간',
+    carriedForwardField: '유지된 보고서',
+    carriedForwardTag: '유지',
+    carriedForwardFrom: (id) => `\`${id}\`에서`,
     convergenceHaltField: '수렴 차단기',
     unparsedReportField: '파싱 불가 리포트',
     unparsedReportNotice: (slots) => `${slots} 리포트를 파싱할 수 없습니다. 해당 리뷰어를 다시 실행하세요`,
@@ -933,6 +956,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: '범위',
     historyFocusLabel: '중점',
     historyElapsedLabel: '소요 시간',
+    historyCarriedForwardLabel: '유지됨',
     historySelfFixLabel: '자동 수정',
     stopReviewHeading: (r, m) => `[ReviewDock 리뷰 중지 지시 — 라운드 ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -1004,6 +1028,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: 'Enfoque',
     stoppedField: 'Detenido manualmente',
     elapsedField: 'Duración',
+    carriedForwardField: 'Reutilizados',
+    carriedForwardTag: 'Reutilizado',
+    carriedForwardFrom: (id) => `de \`${id}\``,
     convergenceHaltField: 'Corte por convergencia',
     unparsedReportField: 'Informe no analizable',
     unparsedReportNotice: (slots) => `No se pudo analizar el informe de ${slots}; vuelve a ejecutar ese revisor`,
@@ -1101,6 +1128,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: 'Alcance',
     historyFocusLabel: 'Enfoque',
     historyElapsedLabel: 'Duración',
+    historyCarriedForwardLabel: 'Reutilizados',
     historySelfFixLabel: 'Corrección',
     stopReviewHeading: (r, m) => `[ReviewDock Directiva de Detención — Ronda ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -1172,6 +1200,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: 'Focus',
     stoppedField: 'Arrêté manuellement',
     elapsedField: 'Durée',
+    carriedForwardField: 'Repris',
+    carriedForwardTag: 'Repris',
+    carriedForwardFrom: (id) => `depuis \`${id}\``,
     convergenceHaltField: 'Arrêt de convergence',
     unparsedReportField: 'Rapport non analysable',
     unparsedReportNotice: (slots) => `Impossible d’analyser le rapport de ${slots} ; relancez ce réviseur`,
@@ -1269,6 +1300,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: 'Périmètre',
     historyFocusLabel: 'Focus',
     historyElapsedLabel: 'Durée',
+    historyCarriedForwardLabel: 'Repris',
     historySelfFixLabel: 'Correctif',
     stopReviewHeading: (r, m) => `[ReviewDock Directive d’Arrêt — Tour ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -1340,6 +1372,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: 'Foco',
     stoppedField: 'Parado manualmente',
     elapsedField: 'Duração',
+    carriedForwardField: 'Reaproveitados',
+    carriedForwardTag: 'Reaproveitado',
+    carriedForwardFrom: (id) => `de \`${id}\``,
     convergenceHaltField: 'Interrupção por convergência',
     unparsedReportField: 'Relatório não analisável',
     unparsedReportNotice: (slots) => `Não foi possível analisar o relatório de ${slots}; execute novamente esse revisor`,
@@ -1437,6 +1472,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: 'Escopo',
     historyFocusLabel: 'Foco',
     historyElapsedLabel: 'Duração',
+    historyCarriedForwardLabel: 'Reaproveitados',
     historySelfFixLabel: 'Correção',
     stopReviewHeading: (r, m) => `[ReviewDock Diretiva de Parada — Rodada ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -1508,6 +1544,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: 'Фокус',
     stoppedField: 'Остановлено вручную',
     elapsedField: 'Длительность',
+    carriedForwardField: 'Перенесено',
+    carriedForwardTag: 'Перенесён',
+    carriedForwardFrom: (id) => `из \`${id}\``,
     convergenceHaltField: 'Остановка по сходимости',
     unparsedReportField: 'Неразобранный отчёт',
     unparsedReportNotice: (slots) => `Не удалось разобрать отчёт от ${slots}; перезапустите этого ревьюера`,
@@ -1605,6 +1644,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: 'Область',
     historyFocusLabel: 'Фокус',
     historyElapsedLabel: 'Длительность',
+    historyCarriedForwardLabel: 'Перенесено',
     historySelfFixLabel: 'Автоисправление',
     stopReviewHeading: (r, m) => `[ReviewDock Команда остановки ревью — Раунд ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -1676,6 +1716,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: 'Odak',
     stoppedField: 'Manuel durduruldu',
     elapsedField: 'Süre',
+    carriedForwardField: 'Korunan',
+    carriedForwardTag: 'Korundu',
+    carriedForwardFrom: (id) => `\`${id}\` çalıştırmasından`,
     convergenceHaltField: 'Yakınsama Kesici',
     unparsedReportField: 'Ayrıştırılamayan Rapor',
     unparsedReportNotice: (slots) => `${slots} raporu ayrıştırılamadı; ilgili inceleyiciyi yeniden çalıştırın`,
@@ -1773,6 +1816,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: 'Kapsam',
     historyFocusLabel: 'Odak',
     historyElapsedLabel: 'Süre',
+    historyCarriedForwardLabel: 'Korunan',
     historySelfFixLabel: 'Düzeltme',
     stopReviewHeading: (r, m) => `[ReviewDock İnceleme Durdurma Talimatı — Tur ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
@@ -1844,6 +1888,9 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     focusField: 'Fokus',
     stoppedField: 'Manuell gestoppt',
     elapsedField: 'Dauer',
+    carriedForwardField: 'Übernommen',
+    carriedForwardTag: 'Übernommen',
+    carriedForwardFrom: (id) => `aus \`${id}\``,
     convergenceHaltField: 'Konvergenz-Stopp',
     unparsedReportField: 'Nicht parsbare Berichte',
     unparsedReportNotice: (slots) => `Bericht von ${slots} konnte nicht geparst werden; bitte diesen Prüfer erneut ausführen`,
@@ -1941,6 +1988,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     historyScopeLabel: 'Umfang',
     historyFocusLabel: 'Fokus',
     historyElapsedLabel: 'Dauer',
+    historyCarriedForwardLabel: 'Übernommen',
     historySelfFixLabel: 'Auto-Fix',
     stopReviewHeading: (r, m) => `[ReviewDock Review-Stopp-Anweisung — Runde ${r} / ${m}]`,
     stopReviewBody: (lang, r, rp) => [
