@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { assert, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { discoverCatalog } from './catalog'
 import { clearGitCommonDirCache, createDefaultConfig } from './config'
 import type { CrReviewLaunchResult, SupportedUiLocale } from './protocol'
@@ -27,6 +27,7 @@ import {
   writeRunSummaryArtifacts,
   type FocusedWorkspaceInfo
 } from './review-runner'
+import * as main from './worker'
 
 async function isolated(job: (dir: string) => Promise<void>): Promise<void> {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-v160-arch-lens-')))
@@ -558,4 +559,65 @@ test('Batch 4.5: review-summary.md and HISTORY.md render 11-locale lenses and al
   assert.equal(legacySummaryEn.includes('| Review Lenses |'), false)
   assert.equal(legacySummaryEn.includes('### Simpler Alternatives & Falsification Conditions'), false)
   assert.equal(legacySummaryEn.includes('(Failure & Consistency)'), false)
+}))
+
+test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted architectureLenses and per-slot architectureLens without adding config knobs', async () => isolated(async (dir) => {
+  const proj = initGitRepo(dir)
+  const ws = makeWorkspace(proj, 'wt-worker-arch')
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewMode = 'architecture'
+  cfg.reviewers = ['codex', 'antigravity']
+
+  const run = runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: 'req-worker-arch-1',
+    mode: 'architecture',
+    dispatchMode: 'direct',
+    resetRound: true,
+    now: new Date('2026-01-02T13:00:00.000Z'),
+    execute: async () => ({ stdout: replyAccepted('w1'), stderr: '' })
+  })
+  await tick()
+
+  const host = mockHost({
+    workspaces: [{
+      id: ws.workspaceId,
+      name: ws.displayName,
+      path: proj,
+      kind: 'worktree',
+      hostId: 'local',
+      project: ws.project,
+      branch: ws.branch
+    }],
+    focusedWorkspace: {
+      workspaceId: ws.workspaceId,
+      displayName: ws.displayName,
+      branch: ws.branch
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    const latest = await worker.panel('ReviewDock').invoke('cr.getLatestRun', {}) as CrReviewLaunchResult | null
+    assert.ok(latest, 'cr.getLatestRun must return latest architecture run')
+    assert.equal(latest!.runId, run.runId)
+    assert.deepEqual(latest!.architectureLenses, {
+      codex: 'failure-consistency',
+      antigravity: 'security-trust'
+    })
+    assert.equal(latest!.launched[0].architectureLens, 'failure-consistency')
+    assert.equal(latest!.launched[1].architectureLens, 'security-trust')
+
+    const polled = await worker.panel('ReviewDock').invoke('cr.getRunStatus', {
+      clientRequestId: run.clientRequestId
+    }) as CrReviewLaunchResult | null
+    assert.deepEqual(polled?.architectureLenses, {
+      codex: 'failure-consistency',
+      antigravity: 'security-trust'
+    })
+  } finally {
+    await worker.dispose()
+  }
 }))

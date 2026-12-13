@@ -287,7 +287,7 @@ export function buildReviewSpecMarkdown(
         `Structure your ${reportLang} Markdown report into these four clear sections (covering both your Part A core baseline answers and your Part B \`${lensSpec.id}\` deep-dive):`,
         '1. **Blocking Design Flaws & Risks**',
         '2. **Hidden Assumptions & Failure Modes** (scale, concurrency, security, migration/rollback)',
-        '3. **Trade-offs, Simpler Alternatives & Falsification Conditions** (including concrete conditions that would reverse your conclusion)',
+        '3. **Trade-offs & Alternative Approaches** (including simpler alternatives and concrete falsification/reversal conditions)',
         '4. **Open Questions for Decision**'
       ].join('\n'),
       `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,

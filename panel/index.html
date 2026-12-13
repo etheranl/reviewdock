@@ -1985,6 +1985,51 @@
         flex-shrink: 0;
       }
 
+      .run-agent-lens-row {
+        display: flex;
+        align-items: center;
+        padding-left: 22px;
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .run-lens-tag {
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 9.5px;
+        line-height: 1.3;
+        padding: 0 5px;
+        border-radius: 4px;
+        border: 1px solid var(--hairline-subtle);
+        color: var(--muted-fg);
+        background: var(--surface-track);
+      }
+
+      .arch-lens-preview {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        margin-top: 3px;
+        padding: 0 2px;
+        font-size: 10px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .arch-lens-preview-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
       .report-tab-carried {
         margin-left: 4px;
         font-size: 9px;
@@ -3978,6 +4023,17 @@
             retryBaselineChangedTip: 'Workspace code changed since the previous attempt — running a full retry',
             carriedTag: 'Carried',
             carriedTagTip: 'Carried forward valid report from {runId}',
+            archLensFailure: 'Failure',
+            archLensFailureTip: 'Failure modes, state consistency, retries, blast radius & rollback',
+            archLensSecurity: 'Security',
+            archLensSecurityTip: 'Security, trust boundaries, auth/authz, untrusted inputs & data integrity',
+            archLensSimplicity: 'Simpler alt',
+            archLensSimplicityTip: 'Simplicity, maintenance cost & simpler phased alternatives',
+            archLensEvolution: 'Operability',
+            archLensEvolutionTip: 'Evolvability, API/schema contracts, observability & testability',
+            archLensBalanced: 'Balanced',
+            archLensBalancedTip: 'Balanced single-reviewer architecture audit across core baseline & key risks',
+            archLensPreviewPrefix: 'Auto lenses: ',
             wsProfileAria: 'Workspace configuration profile',
             wsSourceWorkspace: 'Workspace',
             wsSourceInherited: 'Repo inherited',
@@ -4197,6 +4253,17 @@
             retryBaselineChangedTip: '工作区代码已相对上次尝试发生变化，将自动全量重跑',
             carriedTag: '沿用',
             carriedTagTip: '沿用自 {runId} 的有效报告',
+            archLensFailure: '失败与一致性',
+            archLensFailureTip: '专项视角：失败模式、状态一致性、重试幂等、爆炸半径与回滚安全',
+            archLensSecurity: '安全与边界',
+            archLensSecurityTip: '专项视角：安全、信任边界、鉴权隔离、不可信输入与数据完整性',
+            archLensSimplicity: '更简替代',
+            archLensSimplicityTip: '专项视角：简洁性、长期维护代价与更简单的分阶段替代方案',
+            archLensEvolution: '演进与运维',
+            archLensEvolutionTip: '专项视角：可演进性、接口/契约兼容、可观测性与可测试边界',
+            archLensBalanced: '综合视角',
+            archLensBalancedTip: '单评审综合视角：覆盖全部共同基线问题与核心架构风险面',
+            archLensPreviewPrefix: '自动视角：',
             wsProfileAria: '工作区配置状态',
             wsSourceWorkspace: '当前工作区',
             wsSourceInherited: '继承同仓配置',
@@ -4416,6 +4483,17 @@
             retryBaselineChangedTip: '工作區程式碼已相對上次嘗試發生變化，將自動全量重跑',
             carriedTag: '沿用',
             carriedTagTip: '沿用自 {runId} 的有效報告',
+            archLensFailure: '失敗與一致性',
+            archLensFailureTip: '專項視角：失敗模式、狀態一致性、重試冪等、爆炸半徑與回滾安全',
+            archLensSecurity: '安全與邊界',
+            archLensSecurityTip: '專項視角：安全、信任邊界、鑑權隔離、不可信輸入與資料完整性',
+            archLensSimplicity: '更簡替代',
+            archLensSimplicityTip: '專項視角：簡潔性、長期維護代價與更簡單的分階段替代方案',
+            archLensEvolution: '演進與維運',
+            archLensEvolutionTip: '專項視角：可演進性、介面/契約相容、可觀測性與可測試邊界',
+            archLensBalanced: '綜合視角',
+            archLensBalancedTip: '單評審綜合視角：涵蓋全部共同基線問題與核心架構風險面',
+            archLensPreviewPrefix: '自動視角：',
             wsProfileAria: '工作區設定狀態',
             wsSourceWorkspace: '目前工作區',
             wsSourceInherited: '繼承同倉設定',
@@ -4635,6 +4713,17 @@
             retryBaselineChangedTip: '前回からコードが変更されたため、全体を再実行します',
             carriedTag: '引き継ぎ',
             carriedTagTip: '{runId} の有効なレポートを引き継ぎ',
+            archLensFailure: '障害・整合',
+            archLensFailureTip: '専門視点：障害モード・状態整合性・再試行・影響範囲・ロールバック',
+            archLensSecurity: 'セキュリティ',
+            archLensSecurityTip: '専門視点：認証認可・信頼境界・入力検証・機密情報とデータ整合性',
+            archLensSimplicity: '単純代替',
+            archLensSimplicityTip: '専門視点：簡潔性・過剰設計の見直し・より単純な段階的代替案',
+            archLensEvolution: '拡張・運用',
+            archLensEvolutionTip: '専門視点：API/スキーマ互換性・可観測性・テスト境界・将来の移行性',
+            archLensBalanced: '総合視点',
+            archLensBalancedTip: '単独レビュアー総合視点：共通基準と主要アーキテクチャリスク全般を確認',
+            archLensPreviewPrefix: '自動視点: ',
             wsProfileAria: 'ワークスペース設定プロファイル',
             wsSourceWorkspace: 'このワークスペース',
             wsSourceInherited: '同一リポ継承',
@@ -4854,6 +4943,17 @@
             retryBaselineChangedTip: '이전 시도 이후 코드가 변경되어 전체 재실행으로 전환됩니다',
             carriedTag: '유지',
             carriedTagTip: '{runId}의 유효 보고서 유지',
+            archLensFailure: '장애·일관성',
+            archLensFailureTip: '전문 관점: 장애 모드, 상태 일관성, 재시도·멱등성, 영향 범위 및 롤백',
+            archLensSecurity: '보안·경계',
+            archLensSecurityTip: '전문 관점: 인증·인가, 신뢰 경계, 비신뢰 입력, 민감정보 및 데이터 무결성',
+            archLensSimplicity: '단순 대안',
+            archLensSimplicityTip: '전문 관점: 단순성, 과잉 설계 점검 및 더 저렴한 단계적 대안',
+            archLensEvolution: '확장·운영',
+            archLensEvolutionTip: '전문 관점: API·스키마 호환성, 관측성, 테스트 경계 및 장기 진화성',
+            archLensBalanced: '종합 관점',
+            archLensBalancedTip: '단일 리뷰어 종합 관점: 공통 기준과 핵심 아키텍처 리스크 전반 점검',
+            archLensPreviewPrefix: '자동 관점: ',
             wsProfileAria: '워크스페이스 설정 프로필',
             wsSourceWorkspace: '현재 워크스페이스',
             wsSourceInherited: '동일 저장소 상속',
@@ -5073,6 +5173,17 @@
             retryBaselineChangedTip: 'El código cambió desde el intento anterior: se ejecutará un reintento completo',
             carriedTag: 'Reutilizado',
             carriedTagTip: 'Informe válido reutilizado de {runId}',
+            archLensFailure: 'Fallos',
+            archLensFailureTip: 'Enfoque: modos de fallo, consistencia, reintentos, impacto y rollback',
+            archLensSecurity: 'Seguridad',
+            archLensSecurityTip: 'Enfoque: seguridad, límites de confianza, auth y protección de datos',
+            archLensSimplicity: 'Alternativa',
+            archLensSimplicityTip: 'Enfoque: simplicidad, coste de mantenimiento y alternativas más simples',
+            archLensEvolution: 'Operabilidad',
+            archLensEvolutionTip: 'Enfoque: evolución, compatibilidad de contratos, observabilidad y pruebas',
+            archLensBalanced: 'Integral',
+            archLensBalancedTip: 'Enfoque integral para revisor único: base común y riesgos clave',
+            archLensPreviewPrefix: 'Enfoques: ',
             wsProfileAria: 'Perfil de configuración del espacio de trabajo',
             wsSourceWorkspace: 'Espacio actual',
             wsSourceInherited: 'Heredado del repo',
@@ -5292,6 +5403,17 @@
             retryBaselineChangedTip: 'Le code a changé depuis la tentative précédente : relance complète',
             carriedTag: 'Repris',
             carriedTagTip: 'Rapport valide repris depuis {runId}',
+            archLensFailure: 'Pannes',
+            archLensFailureTip: 'Angle : modes de panne, cohérence, reprises, rayon d’impact et rollback',
+            archLensSecurity: 'Sécurité',
+            archLensSecurityTip: 'Angle : sécurité, frontières de confiance, accès et intégrité des données',
+            archLensSimplicity: 'Alternative',
+            archLensSimplicityTip: 'Angle : simplicité, coût de maintenance et alternatives plus simples',
+            archLensEvolution: 'Exploitation',
+            archLensEvolutionTip: 'Angle : évolutivité, contrats API/schéma, observabilité et testabilité',
+            archLensBalanced: 'Équilibré',
+            archLensBalancedTip: 'Angle équilibré pour relecteur unique : base commune et risques majeurs',
+            archLensPreviewPrefix: 'Angles : ',
             wsProfileAria: 'Profil de configuration de l’espace de travail',
             wsSourceWorkspace: 'Espace actuel',
             wsSourceInherited: 'Hérité du dépôt',
@@ -5511,6 +5633,17 @@
             retryBaselineChangedTip: 'O código mudou desde a tentativa anterior: executando nova revisão completa',
             carriedTag: 'Reaproveitado',
             carriedTagTip: 'Relatório válido reaproveitado de {runId}',
+            archLensFailure: 'Falhas',
+            archLensFailureTip: 'Foco: modos de falha, consistência, retentativas, impacto e rollback',
+            archLensSecurity: 'Segurança',
+            archLensSecurityTip: 'Foco: segurança, fronteiras de confiança, auth e integridade de dados',
+            archLensSimplicity: 'Alternativa',
+            archLensSimplicityTip: 'Foco: simplicidade, custo de manutenção e alternativas mais simples',
+            archLensEvolution: 'Operação',
+            archLensEvolutionTip: 'Foco: evolução, contratos API/schema, observabilidade e testabilidade',
+            archLensBalanced: 'Equilibrado',
+            archLensBalancedTip: 'Visão equilibrada de revisor único: base comum e riscos principais',
+            archLensPreviewPrefix: 'Focos: ',
             wsProfileAria: 'Perfil de configuração do workspace',
             wsSourceWorkspace: 'Workspace atual',
             wsSourceInherited: 'Herdado do repo',
@@ -5730,6 +5863,17 @@
             retryBaselineChangedTip: 'Код изменился с прошлой попытки — будет выполнен полный перезапуск',
             carriedTag: 'Перенесён',
             carriedTagTip: 'Перенесённый отчёт из {runId}',
+            archLensFailure: 'Отказы',
+            archLensFailureTip: 'Фокус: режимы отказов, согласованность, повторы, радиус сбоя и откат',
+            archLensSecurity: 'Безопасность',
+            archLensSecurityTip: 'Фокус: границы доверия, доступы, недоверенный ввод и целостность данных',
+            archLensSimplicity: 'Упрощение',
+            archLensSimplicityTip: 'Фокус: простота, цена поддержки и более простые поэтапные альтернативы',
+            archLensEvolution: 'Эксплуатация',
+            archLensEvolutionTip: 'Фокус: эволюция, совместимость контрактов, наблюдаемость и тестируемость',
+            archLensBalanced: 'Баланс',
+            archLensBalancedTip: 'Сбалансированный обзор единственного ревьюера по базовым вопросам и рискам',
+            archLensPreviewPrefix: 'Фокусы: ',
             wsProfileAria: 'Профиль настроек рабочего пространства',
             wsSourceWorkspace: 'Текущий проект',
             wsSourceInherited: 'Из репозитория',
@@ -5949,6 +6093,17 @@
             retryBaselineChangedTip: 'Önceki denemeden bu yana kod değişti — tam yeniden çalıştırma yapılacak',
             carriedTag: 'Korundu',
             carriedTagTip: '{runId} çalıştırmasından korunan geçerli rapor',
+            archLensFailure: 'Hata',
+            archLensFailureTip: 'Odak: hata modları, durum tutarlılığı, yeniden deneme ve geri alma',
+            archLensSecurity: 'Güvenlik',
+            archLensSecurityTip: 'Odak: güvenlik, güven sınırları, yetkilendirme ve veri bütünlüğü',
+            archLensSimplicity: 'Basit yol',
+            archLensSimplicityTip: 'Odak: sadelik, bakım maliyeti ve daha basit aşamalı alternatifler',
+            archLensEvolution: 'İşletim',
+            archLensEvolutionTip: 'Odak: evrim, API/şema uyumu, gözlemlenebilirlik ve test sınırları',
+            archLensBalanced: 'Dengeli',
+            archLensBalancedTip: 'Tek inceleyici için ortak temel ve temel mimari riskleri kapsayan dengeli odak',
+            archLensPreviewPrefix: 'Odaklar: ',
             wsProfileAria: 'Çalışma alanı ayar profili',
             wsSourceWorkspace: 'Çalışma alanı',
             wsSourceInherited: 'Depodan miras',
@@ -6168,6 +6323,17 @@
             retryBaselineChangedTip: 'Code seit dem letzten Versuch geändert — vollständiger Neustart',
             carriedTag: 'Übernommen',
             carriedTagTip: 'Gültiger Bericht übernommen aus {runId}',
+            archLensFailure: 'Fehler',
+            archLensFailureTip: 'Fokus: Fehlermodi, Konsistenz, Retries, Ausfallradius & Rollback',
+            archLensSecurity: 'Sicherheit',
+            archLensSecurityTip: 'Fokus: Sicherheit, Vertrauensgrenzen, Auth & Datenintegrität',
+            archLensSimplicity: 'Einfacher',
+            archLensSimplicityTip: 'Fokus: Einfachheit, Wartungskosten & einfachere Alternativen',
+            archLensEvolution: 'Betrieb',
+            archLensEvolutionTip: 'Fokus: Wandelbarkeit, API/Schema-Verträge, Observability & Tests',
+            archLensBalanced: 'Gesamtblick',
+            archLensBalancedTip: 'Ausgewogener Einzelprüfer-Fokus über Kernfragen und Hauptrisiken',
+            archLensPreviewPrefix: 'Fokus: ',
             wsProfileAria: 'Arbeitsbereich-Konfigurationsprofil',
             wsSourceWorkspace: 'Arbeitsbereich',
             wsSourceInherited: 'Repo geerbt',
@@ -7818,6 +7984,44 @@
           return mode === 'architecture' ? T('reviewModeArchTip') : T('reviewModeCodeTip')
         }
 
+        var ARCH_MULTI_LENSES = [
+          'failure-consistency',
+          'security-trust',
+          'simplicity-alternatives',
+          'evolution-operability'
+        ]
+
+        function getArchLensLabel(lensId) {
+          if (lensId === 'failure-consistency') return T('archLensFailure')
+          if (lensId === 'security-trust') return T('archLensSecurity')
+          if (lensId === 'simplicity-alternatives') return T('archLensSimplicity')
+          if (lensId === 'evolution-operability') return T('archLensEvolution')
+          if (lensId === 'balanced-synthesis') return T('archLensBalanced')
+          return ''
+        }
+
+        function getArchLensTip(lensId) {
+          if (lensId === 'failure-consistency') return T('archLensFailureTip')
+          if (lensId === 'security-trust') return T('archLensSecurityTip')
+          if (lensId === 'simplicity-alternatives') return T('archLensSimplicityTip')
+          if (lensId === 'evolution-operability') return T('archLensEvolutionTip')
+          if (lensId === 'balanced-synthesis') return T('archLensBalancedTip')
+          return ''
+        }
+
+        function assignArchLensesForPanel(reviewers) {
+          var map = {}
+          if (!Array.isArray(reviewers) || reviewers.length === 0) return map
+          if (reviewers.length === 1) {
+            map[reviewers[0]] = 'balanced-synthesis'
+            return map
+          }
+          for (var i = 0; i < reviewers.length; i++) {
+            map[reviewers[i]] = ARCH_MULTI_LENSES[i % ARCH_MULTI_LENSES.length]
+          }
+          return map
+        }
+
         function isJumpableFindingPath(file, line, isDirectory) {
           if (typeof file !== 'string' || !file.trim()) return false
           if (isDirectory === true) return false
@@ -8553,6 +8757,21 @@
                     '</button>'
                   : '<div class="run-agent-id">' + agentIdInnerHtml + '</div>'
 
+              var rowArchLens =
+                lr.reviewMode === 'architecture'
+                  ? (x.architectureLens || (lr.architectureLenses && lr.architectureLenses[rowSlotId]) || '')
+                  : ''
+              var rowArchLensLabel = rowArchLens ? getArchLensLabel(rowArchLens) : ''
+              var lensRowHtml = rowArchLensLabel
+                ? '<div class="run-agent-lens-row"><span class="run-lens-tag" data-arch-lens="' +
+                  esc(rowArchLens) +
+                  '" title="' +
+                  esc(getArchLensTip(rowArchLens)) +
+                  '">' +
+                  esc(rowArchLensLabel) +
+                  '</span></div>'
+                : ''
+
               return (
                 '<div class="run-agent-row" data-progress-agent="' +
                 esc(rowSlotId) +
@@ -8565,6 +8784,7 @@
                 statusHtml +
                 '</div>' +
                 '</div>' +
+                lensRowHtml +
                 '<div class="run-agent-bar-track" aria-hidden="true">' +
                 '<div class="run-bar-fill' +
                 barToneClass +
@@ -9765,6 +9985,28 @@
             text = T('fixPlanPolicyOff')
             toneCls = ' is-muted'
           }
+          var archLensPreviewHtml = ''
+          if (plan.reason === 'architecture-mode') {
+            var archReviewers = getSelectedReviewers(snap.config)
+            if (archReviewers.length >= 2) {
+              var lensMap = assignArchLensesForPanel(archReviewers)
+              var lensSummary =
+                T('archLensPreviewPrefix') +
+                archReviewers
+                  .map(function (slotId) {
+                    var slotLbl = formatSlotLabel(slotId, snap.config, snap.catalog, archReviewers)
+                    var lLbl = getArchLensLabel(lensMap[slotId])
+                    return lLbl ? slotLbl + ' (' + lLbl + ')' : slotLbl
+                  })
+                  .join(' · ')
+              archLensPreviewHtml =
+                '<div class="arch-lens-preview" data-arch-lens-preview="true" title="' +
+                esc(lensSummary) +
+                '"><span class="arch-lens-preview-text">' +
+                esc(lensSummary) +
+                '</span></div>'
+            }
+          }
           return (
             '<div class="fix-plan-preview' +
             toneCls +
@@ -9777,7 +10019,8 @@
             '<span class="fix-plan-preview-text">' +
             esc(text) +
             '</span>' +
-            '</div>'
+            '</div>' +
+            archLensPreviewHtml
           )
         }
 

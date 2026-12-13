@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -3674,6 +3674,191 @@ test('real Chromium renders Batch 3 retry-missing, settle-valid, retry-all butto
         await tick();
         check(!q('[data-action="retry-all-review"]'), 'Baseline-changed fallback hides Retry all button');
         check(q('[data-action="run-review"]').textContent.includes('Retry Round'), 'Baseline-changed fallback shows Retry Round');
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium renders Batch 4 architecture lenses alongside Carried/Coverage/elapsed tags, auto-lens preview, legacy/code isolation, and zero overflow across 11 locales at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision;
+        fixture.config.reviewMode = 'architecture';
+        fixture.config.reviewers = ['codex', 'antigravity', 'claude', 'devin'];
+        fixture.config.reviewPolicy.reviewScope = 'full-repo';
+        fixture.workspaceProfile = { workspaceKey: 'ws-b4', source: 'workspace', hasOverride: true, displayName: 'demo-arch', focus: '' };
+
+        const archRun = {
+          runId: 'run-b4-arch',
+          revision: 1,
+          clientRequestId: 'req-b4-1',
+          round: 1,
+          maxRounds: 1,
+          startedAt: Date.now() - 95000,
+          project: 'demo-arch',
+          workspacePath: '/tmp/demo-arch',
+          workspaceId: 'wt-b4',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/reports/demo-arch/run-b4-arch',
+          focus: '',
+          reviewMode: 'architecture',
+          reviewScope: 'full-repo',
+          resolvedScopeSummary: 'Full repository architecture & proposal',
+          scopeToken: 'scope-arch',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          retryOfRunId: 'run-b4-prev',
+          carriedForwardSlots: [{ slotId: 'codex', sourceRunId: 'run-b4-prev', elapsedMs: 120000, architectureLens: 'failure-consistency' }],
+          rerunSlots: ['antigravity', 'claude', 'devin'],
+          architectureLenses: {
+            codex: 'failure-consistency',
+            antigravity: 'security-trust',
+            claude: 'simplicity-alternatives',
+            devin: 'evolution-operability'
+          },
+          expected: ['codex', 'antigravity', 'claude', 'devin'],
+          actual: ['codex', 'antigravity'],
+          failed: [],
+          reportsComplete: false,
+          gate: {
+            verdict: 'IN_PROGRESS',
+            reason: 'active',
+            high: 1, medium: 1, low: 1, info: 0, blocking: 2, advisory: 1, total: 3,
+            parsedCount: 2,
+            reportsComplete: false, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: false
+          },
+          launched: [
+            {
+              agent: 'codex', status: 'accepted', stage: 'reportReady',
+              carriedForward: true, carriedForwardFromRunId: 'run-b4-prev', carriedForwardElapsedMs: 120000,
+              architectureLens: 'failure-consistency',
+              requested: { model: 'gpt-5.4', effort: 'high' }, effective: { model: 'gpt-5.4', effort: 'high' },
+              reportPath: '/tmp/reports/demo-arch/run-b4-arch/codex-review.md',
+              coverage: { status: 'complete' },
+              findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 1, info: 0, blocking: 2, total: 3 }
+            },
+            {
+              agent: 'antigravity', status: 'accepted', stage: 'promptDelivered',
+              architectureLens: 'security-trust',
+              liveState: 'working', startedAt: Date.now() - 45000,
+              requested: { model: 'gemini-3-pro', effort: 'high' }, effective: { model: 'gemini-3-pro', effort: 'high' },
+              reportPath: '/tmp/reports/demo-arch/run-b4-arch/antigravity-review.md'
+            },
+            {
+              agent: 'claude', status: 'accepted', stage: 'reportReady',
+              architectureLens: 'simplicity-alternatives',
+              requested: { model: 'claude-sonnet' }, effective: { model: 'claude-sonnet' },
+              reportPath: '/tmp/reports/demo-arch/run-b4-arch/claude-review.md',
+              coverage: { status: 'partial', skipped: [{ path: 'vendor', reason: 'large' }] },
+              findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }
+            },
+            {
+              agent: 'devin', status: 'accepted', stage: 'promptDelivered',
+              architectureLens: 'evolution-operability',
+              liveState: 'working', startedAt: Date.now() - 25000,
+              requested: { model: 'claude-opus-4-6' }, effective: { model: 'claude-opus-4-6' },
+              reportPath: '/tmp/reports/demo-arch/run-b4-arch/devin-review.md'
+            }
+          ]
+        };
+
+        window.nextLatestRun = copy(archRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'wt-b4', displayName: 'demo-arch', branch: 'main' } });
+        await tick();
+        await tick();
+        await tick();
+
+        // 1. All 4 specialist lens badges + Carried + Coverage + elapsed + compact preview render cleanly across ALL 11 locales with zero overflow at 330px
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const preview = q('[data-arch-lens-preview="true"]');
+          check(Boolean(preview), 'Architecture lens preview rendered in ' + loc);
+          const pRect = preview.getBoundingClientRect();
+          check(pRect.right <= 330 && pRect.height <= 24, 'Auto-lens preview stays single-line within 330px in ' + loc);
+
+          for (const [slotId, expectedLens] of [
+            ['codex', 'failure-consistency'],
+            ['antigravity', 'security-trust'],
+            ['claude', 'simplicity-alternatives'],
+            ['devin', 'evolution-operability']
+          ]) {
+            const tag = q('[data-progress-agent="' + slotId + '"] [data-arch-lens="' + expectedLens + '"]');
+            check(Boolean(tag) && tag.textContent.trim().length > 0, 'Lens badge ' + expectedLens + ' missing for ' + slotId + ' in ' + loc);
+            const tRect = tag.getBoundingClientRect();
+            check(tRect.right <= 330, 'Lens badge ' + expectedLens + ' overflows 330px in ' + loc + ' (right=' + tRect.right + ')');
+          }
+          check(Boolean(q('[data-progress-agent="codex"] [data-carried-forward="true"]')), 'Carried tag coexists with lens badge in ' + loc);
+          check(Boolean(q('[data-progress-agent="antigravity"] .run-elapsed')), 'Live elapsed coexists with lens badge in ' + loc);
+          check(document.documentElement.scrollWidth === 330, 'Batch 4 architecture lenses zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // Exact zh copy checks
+        fixture.uiLocale = 'zh';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(q('[data-progress-agent="codex"] [data-arch-lens="failure-consistency"]').textContent.trim() === '失败与一致性', 'zh failure lens badge');
+        check(q('[data-progress-agent="antigravity"] [data-arch-lens="security-trust"]').textContent.trim() === '安全与边界', 'zh security lens badge');
+        check(q('[data-progress-agent="claude"] [data-arch-lens="simplicity-alternatives"]').textContent.trim() === '更简替代', 'zh simplicity lens badge');
+        check(q('[data-progress-agent="devin"] [data-arch-lens="evolution-operability"]').textContent.trim() === '演进与运维', 'zh evolution lens badge');
+
+        // 2. Single-reviewer architecture run renders balanced-synthesis badge and omits multi-reviewer preview
+        fixture.config.reviewers = ['codex'];
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(!q('[data-arch-lens-preview="true"]'), 'Single reviewer omits multi-reviewer auto-lens preview');
+        const singleRun = copy(archRun);
+        singleRun.runId = 'run-b4-single';
+        singleRun.revision = 2;
+        singleRun.architectureLenses = { codex: 'balanced-synthesis' };
+        singleRun.expected = ['codex'];
+        singleRun.actual = ['codex'];
+        singleRun.launched = [{ ...copy(archRun.launched[0]), carriedForward: false, architectureLens: 'balanced-synthesis' }];
+        events['cr.runChanged'](singleRun);
+        await tick();
+        check(q('[data-progress-agent="codex"] [data-arch-lens="balanced-synthesis"]').textContent.trim() === '综合视角', 'zh balanced lens badge');
+
+        // 3. Legacy architecture run (no architectureLens fields) renders cleanly with 0 lens badges
+        const legacyArchRun = copy(singleRun);
+        legacyArchRun.runId = 'run-b4-legacy';
+        legacyArchRun.revision = 3;
+        delete legacyArchRun.architectureLenses;
+        delete legacyArchRun.launched[0].architectureLens;
+        events['cr.runChanged'](legacyArchRun);
+        await tick();
+        check(all('[data-arch-lens]').length === 0, 'Legacy architecture run renders 0 lens badges');
+
+        // 4. Code mode hides preview and never renders architecture lens badges
+        fixture.config.reviewMode = 'code';
+        fixture.config.reviewers = ['codex', 'antigravity'];
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(!q('[data-arch-lens-preview="true"]'), 'Code mode never renders architecture lens preview');
+        const codeRun = copy(archRun);
+        codeRun.runId = 'run-b4-code';
+        codeRun.revision = 4;
+        codeRun.reviewMode = 'code';
+        events['cr.runChanged'](codeRun);
+        await tick();
+        check(all('[data-arch-lens]').length === 0, 'Code mode run never renders architecture lens badges');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
