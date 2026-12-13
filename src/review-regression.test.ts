@@ -835,7 +835,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   assert.equal(createDefaultConfig().reviewPolicy.fixWithReviewer, false)
   assert.equal(createDefaultConfig().reviewPolicy.allowDirectFixAndReReview, true)
 
-  // 1. Single-agent direct-fix mode (explicit fixWithReviewer=true): spec allows working-tree fixes, strictly forbids commit/push, never triggers multi-agent fixer
+  // 1. Single reviewer slot + fixWithReviewer=true: no peer to re-verify -> read-only run (reviewer-fix-needs-peer), no direct-fix spec
   const singleCfg = createDefaultConfig()
   singleCfg.reviewers = ['codex']
   singleCfg.reviewPolicy.autoFixAndReReview = true
@@ -856,9 +856,10 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   })
   await tick()
   const singleSpec = fs.readFileSync(path.join(s1.reportDir, 'spec-codex.md'), 'utf8')
-  assert.ok(singleSpec.includes('Direct Fix & Verification Mode (Single Reviewer)'))
-  assert.ok(singleSpec.includes('Never run `git commit`, `git push`'))
-  assert.ok(singleCalls[0].join(' ').includes('code review & direct-fix spec'))
+  assert.equal(singleSpec.includes('Direct Fix & Verification Mode'), false)
+  assert.ok(singleSpec.includes('Do not modify project files, commit, push, or switch branches'))
+  assert.equal(s1.fixPlan?.reason, 'reviewer-fix-needs-peer')
+  assert.ok(singleCalls[0].join(' ').includes('read-only review spec'))
   fs.writeFileSync(s1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
   const s1Done = reconcileRunStatus(s1.clientRequestId)!
   assert.equal(s1Done.reportsComplete, true)
@@ -1751,7 +1752,9 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   assert.ok(stopProbeRes.aborted.includes('devin'), 'Stopping mid-queue self-fix must worker-stop active queued fixer')
   assert.equal(stopProbeCalls.some(a => a[0] === 'orchestration' && a[1] === 'worker-stop' && a.includes('ctx_g_devin')), true)
 
-  // Single-fixer orchestrated run with no peer cross-reviewers converges straight to 'completed' (never stuck at fixApplied)
+  // Legacy compat: a single-fixer orchestrated run stored pre-gate (reviewer fix, no peer slots)
+  // still converges straight to 'completed' (never stuck at fixApplied). New runs resolve to
+  // reviewer-fix-needs-peer instead, so seed the old-style fixPlan.
   const singleCfg = structuredClone(cfg)
   singleCfg.reviewers = ['codex']
   const singleRun = runMultiAgentReview({
@@ -1764,6 +1767,17 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
     execute: execFallbackTermCoord
   })
   await tick()
+  mutateRunMeta(singleRun.reportDir, (disk) => {
+    disk.fixPlan = {
+      executor: 'reviewer',
+      agent: 'codex',
+      reason: 'ok',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+    return true
+  })
   fs.writeFileSync(singleRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
   fs.writeFileSync(path.join(singleRun.reportDir, 'fix-summary-codex.md'), '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"testsPassed":true} -->\nDone\n')
   const singleSettled = reconcileRunStatus(singleRun.clientRequestId)!
@@ -3005,7 +3019,8 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   assert.equal(fs.readFileSync(path.join(proj, 'src', 'b.ts'), 'utf8'), 'export const b = 2\n')
   assert.equal(fs.readFileSync(path.join(proj, 'dirty.txt'), 'utf8'), 'user dirty\n')
 
-  // 4. Explicit refusal on single-reviewer agent send restores single-reviewer Direct Fix spec before direct dispatch
+  // 4. Explicit refusal on single-reviewer agent send falls back to direct dispatch with a read-only spec
+  //    (1 reviewer slot + fixWithReviewer -> reviewer-fix-needs-peer, never silently self-fix)
   const refusedExec = async (_bin: string, args: string[]) => {
     if (args[0] === 'agent' && args[1] === 'send') {
       return { stdout: JSON.stringify({ ok: false, error: { code: 'incompatible_runtime', message: 'unsupported' } }), stderr: '' }
@@ -3021,7 +3036,8 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   await tick()
   await tick()
   const fbSpec = fs.readFileSync(path.join(fbRun.reportDir, 'spec-devin.md'), 'utf8')
-  assert.ok(fbSpec.includes('Code Review & Direct Fix'), 'Fallback direct dispatch must restore single-reviewer direct-fix spec')
+  assert.ok(fbSpec.includes('Independent Read-Only Code Review'), 'Fallback direct dispatch keeps a read-only spec when reviewer fix lacks a peer')
+  assert.equal(fbRun.fixPlan?.reason, 'reviewer-fix-needs-peer')
 }))
 
 test('antigravity 首轮自修：终端回执重放与取消信号、工作区标识与 CR 会话过滤、跨轮范围继承及预览路径守卫', async () => isolated(async dir => {
@@ -4178,7 +4194,8 @@ test('M8: cycle-level cross-round fixHistory Undo/Reapply, external Round 2+ fix
   const ws = workspace(proj)
   const catalog = discoverCatalog(true)
 
-  // Part A: Single-reviewer direct-dispatch direct-fix captures guarded patch snapshot supporting Undo & Reapply
+  // Part A: Legacy single-reviewer direct-dispatch direct-fix run-meta still captures a guarded patch
+  // snapshot supporting Undo & Reapply (new runs never emit this plan; seed the old-style fixPlan).
   const singleCfg = createDefaultConfig()
   singleCfg.reviewers = ['codex']
   singleCfg.reviewPolicy.allowDirectFixAndReReview = true
@@ -4186,6 +4203,19 @@ test('M8: cycle-level cross-round fixHistory Undo/Reapply, external Round 2+ fix
   singleCfg.reviewPolicy.autoCloseCompletedSessions = false
   const singleRun = runMultiAgentReview({ workspace: ws, config: singleCfg, catalog, clientRequestId: randomUUID(), dispatchMode: 'direct', execute: async () => ({ stdout: reply(), stderr: '' }) })
   await tick()
+  mutateRunMeta(singleRun.reportDir, (disk) => {
+    disk.fixPlan = {
+      executor: 'reviewer',
+      agent: 'codex',
+      reason: 'single-reviewer-direct',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+    disk.dispatchMode = 'direct'
+    disk.allowDirectFixAndReReview = true
+    return true
+  })
   fs.writeFileSync(path.join(proj, 'src', 'single.ts'), 'export const s = 42\n')
   fs.writeFileSync(
     singleRun.launched[0].reportPath,

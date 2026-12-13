@@ -78,7 +78,7 @@ export type ReviewMode = 'code' | 'architecture'
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
 
 export type FixExecutorKind = 'none' | 'origin' | 'reviewer'
-export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'architecture-mode' | 'bot-home-readonly' | 'ok'
+export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'reviewer-fix-needs-peer' | 'architecture-mode' | 'bot-home-readonly' | 'ok'
 export type FixerRole = 'origin' | 'reviewer'
 
 export type CrFixPlan = {

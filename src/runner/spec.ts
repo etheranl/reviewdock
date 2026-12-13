@@ -304,47 +304,33 @@ export function buildReviewSpecMarkdown(
     )
   }
 
-  if (isSingleDirectFix) {
+  if (isBotHomeOnly) {
+    const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
     sections.push(
       [
-        '## Direct Fix & Verification Mode (Single Reviewer)',
-        '1. First audit all changes in the baseline review scope using the Objective Severity Rubric below.',
-        '2. Directly fix ONLY confirmed objective blocking issues (**High / Medium**) inside the project workspace with the **minimal surgical patch** needed (never perform opportunistic refactors; leave Low/Info items as advisory notes). Run relevant typechecks, builds, and tests to verify.',
-        '3. HARD GUARDRAIL: Never run `git commit`, `git push`, `git reset --hard`, or switch branches. Leave all edits cleanly in the working tree so the owner can review the `git diff`.',
-        '4. Re-review your own net diff for regressions before writing the final report.',
-        `5. Write the report in ${reportLang} (matching the active Orca client language). Include sections for Applied Fixes (files/lines), Verification Results, and Remaining Issues. The summary counts on line 1 must reflect ONLY unresolved issues remaining AFTER your fixes.`,
-        '6. Whenever you modified any workspace files, ALSO include a single-line machine-readable fix comment (either right below line 1 or in `fix-summary-' + agent + '.md` in the same directory) listing every modified workspace-relative file in `changedFiles` so ReviewDock can capture a guarded patch for Undo/Reapply:\n<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true} -->'
+        '## Strictly Read-Only Bot Chat Review (Bot Home Protected)',
+        hasDistilledChatContext
+          ? `- Check \`${proposalBriefPath}\` first (distilled from the active Bot conversation), together with Additional Focus Notes and any explicitly referenced files.`
+          : `- **No conversation transcript was distilled** for this run (launched without reusing the active Bot conversation). Audit Additional Focus Notes and any explicitly referenced workspace notes/files — do not fabricate missing chat context or audit unrelated personal memory files.`,
+        `- **HARD GUARDRAIL**: NEVER modify, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`).`,
+        `- Do NOT apply patches, do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`, and do NOT trigger fixes or follow-up rounds (single-round \`1 / 1\`).`,
+        `- Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations (when applicable), and verification steps.`
       ].join('\n')
     )
   } else {
-    if (isBotHomeOnly) {
-      const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
-      sections.push(
-        [
-          '## Strictly Read-Only Bot Chat Review (Bot Home Protected)',
-          hasDistilledChatContext
-            ? `- Check \`${proposalBriefPath}\` first (distilled from the active Bot conversation), together with Additional Focus Notes and any explicitly referenced files.`
-            : `- **No conversation transcript was distilled** for this run (launched without reusing the active Bot conversation). Audit Additional Focus Notes and any explicitly referenced workspace notes/files — do not fabricate missing chat context or audit unrelated personal memory files.`,
-          `- **HARD GUARDRAIL**: NEVER modify, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`).`,
-          `- Do NOT apply patches, do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`, and do NOT trigger fixes or follow-up rounds (single-round \`1 / 1\`).`,
-          `- Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations (when applicable), and verification steps.`
-        ].join('\n')
-      )
-    } else {
-      sections.push(
-        `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`
-      )
-    }
-    if (isOriginFixMode) {
-      sections.push(
-        `Direct-fix & cross-review mode is ENABLED (Single-Author mode): stay strictly read-only across EVERY round — only the coordinator / original conversation agent edits code so reviewers never fight over edits. Once all audit reports land, the single author triages and applies minimal patches ONLY for confirmed High/Medium findings, then dispatches Round ${Math.min(round + 1, run.maxRounds)} regression verification.`
-      )
-    } else if (isReviewerFixOrchestrated) {
-      const designated = plan.slotId || plan.agent || run.expected[0]
-      sections.push(
-        `Reviewer-fix mode is ENABLED: during this audit phase, stay strictly read-only and do NOT edit project files. Once all audit reports land, only the designated fixer (\`${designated}\`) may apply minimal patches for confirmed High/Medium findings${plan.hasIndependentReReview ? `, followed by Round ${Math.min(round + 1, run.maxRounds)} peer regression verification` : ' and self-verify'}.`
-      )
-    }
+    sections.push(
+      `Do not modify project files, commit, push, or switch branches. Write the report in ${reportLang} (matching the active Orca client language). Include verdict, severity, file/line locations, and verification steps.`
+    )
+  }
+  if (isOriginFixMode) {
+    sections.push(
+      `Direct-fix & cross-review mode is ENABLED (Single-Author mode): stay strictly read-only across EVERY round — only the coordinator / original conversation agent edits code so reviewers never fight over edits. Once all audit reports land, the single author triages and applies minimal patches ONLY for confirmed High/Medium findings, then dispatches Round ${Math.min(round + 1, run.maxRounds)} regression verification.`
+    )
+  } else if (isReviewerFixOrchestrated) {
+    const designated = plan.slotId || plan.agent || run.expected[0]
+    sections.push(
+      `Reviewer-fix mode is ENABLED: during this audit phase, stay strictly read-only and do NOT edit project files. Once all audit reports land, only the designated fixer (\`${designated}\`) may apply minimal patches for confirmed High/Medium findings${plan.hasIndependentReReview ? `, followed by Round ${Math.min(round + 1, run.maxRounds)} peer regression verification` : ' and self-verify'}.`
+    )
   }
 
   sections.push(

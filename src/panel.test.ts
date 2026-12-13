@@ -914,11 +914,11 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
         check(act('fix-with-reviewer').getAttribute('aria-checked') === 'true' && q('#toast').textContent.includes('delegate fixes to reviewer'), '开启子开关更新回执并弹反馈');
         check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer' && q('.fix-plan-preview').dataset.fixPlanReason === 'ok' && q('.fix-plan-preview').textContent.includes('Codex') && q('.fix-plan-preview').textContent.includes('verify regressions'), 'fixPlanPreview 态 2：多评审员下首位评审员修复 + 同伴独立复审');
-        // State 3: single-reviewer-direct
+        // State 3: reviewer-fix-needs-peer (single reviewer slot -> read-only warning)
         fixture.config.reviewers = ['antigravity'];
-        window.nextFixPlanPreview = { executor: 'reviewer', agent: 'antigravity', reason: 'single-reviewer-direct', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
+        window.nextFixPlanPreview = { executor: 'none', reason: 'reviewer-fix-needs-peer', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
         broadcast(++localeRevision); await tick(); await tick();
-        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer' && q('.fix-plan-preview').dataset.fixPlanReason === 'single-reviewer-direct' && q('.fix-plan-preview').textContent.includes('Antigravity') && q('.fix-plan-preview').textContent.includes('direct fix'), 'fixPlanPreview 态 3：单评审员直修自检闭环');
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'none' && q('.fix-plan-preview').dataset.fixPlanReason === 'reviewer-fix-needs-peer' && q('.fix-plan-preview').classList.contains('is-warn') && q('.fix-plan-preview').textContent.includes('at least 2 reviewers'), 'fixPlanPreview 态 3：单评审槽位 Reviewer 修复降级只读警告');
         // Disable master toggle while fixWithReviewer is true -> sub-toggle is disabled BUT preserves aria-checked="true"
         window.nextFixPlanPreview = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: true, hasIndependentReReview: false };
         act('allow-direct-fix').click(); await tick();

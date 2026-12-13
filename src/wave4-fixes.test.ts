@@ -369,6 +369,21 @@ test('L-1: single-reviewer direct-fix with zero workspace edits records directFi
       execute: async () => ({ stdout: okReply(), stderr: '' })
     })
   )
+  // Legacy compat: new runs never emit single-reviewer-direct (reviewer-fix-needs-peer instead);
+  // seed an old-style fixPlan to keep covering the singleDirectFix patch-snapshot read path.
+  mutateRunMeta(run.reportDir, (disk) => {
+    disk.fixPlan = {
+      executor: 'reviewer',
+      agent: 'codex',
+      reason: 'single-reviewer-direct',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+    disk.dispatchMode = 'direct'
+    disk.allowDirectFixAndReReview = true
+    return true
+  })
   // Reviewer finishes with zero code changes
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nNo edits needed.\n')
   const first = reconcileRunStatus(run.clientRequestId)!
@@ -678,6 +693,21 @@ test('L-6: mutateRunMeta retries transient .status.lock contention and revertFix
       execute: async () => ({ stdout: okReply(), stderr: '' })
     })
   )
+  // Legacy compat: seed an old-style single-reviewer direct-fix plan (new runs resolve to
+  // reviewer-fix-needs-peer instead) to keep covering the patch capture/revert read path.
+  mutateRunMeta(run.reportDir, (disk) => {
+    disk.fixPlan = {
+      executor: 'reviewer',
+      agent: 'codex',
+      reason: 'single-reviewer-direct',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+    disk.dispatchMode = 'direct'
+    disk.allowDirectFixAndReReview = true
+    return true
+  })
   fs.writeFileSync(path.join(proj, 'src/file.ts'), 'export const v = 2\n')
   fs.writeFileSync(
     run.launched[0].reportPath,

@@ -40,7 +40,8 @@ export type ResolveFixPlanInput = {
  * - non-Git workspace -> read-only (`non-git`, never mutate without patch rollback protection)
  * - autoFix=true, fixWithReviewer=false -> `origin` ONLY when a reusable user chat/terminal exists;
  *   otherwise downgrades cleanly to read-only (`no-origin-session`), NEVER silently falling back to reviewer edits.
- * - autoFix=true, fixWithReviewer=true -> freezes `reviewers[0]` as single dedicated fixer (`reviewer`).
+ * - autoFix=true, fixWithReviewer=true -> freezes `reviewers[0]` as dedicated fixer (`reviewer`) ONLY when at
+ *   least 2 reviewer slots exist so a peer re-verifies; otherwise read-only (`reviewer-fix-needs-peer`, never origin).
  */
 export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
   const autoFixRequested =
@@ -110,6 +111,17 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
     }
   }
 
+  // Reviewer fix requires at least 2 reviewer slots so a peer can independently re-verify;
+  // a single reviewer would have to self-review, self-fix, and self-verify. Never downgrade to origin fix.
+  if (input.reviewers.length < 2) {
+    return {
+      executor: 'none',
+      reason: 'reviewer-fix-needs-peer',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+  }
   const fixerSlot = input.reviewers[0]
   if (!fixerSlot) {
     return {
@@ -124,17 +136,6 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
   const includeSlotId =
     isExtraSlotId(fixerSlot) ||
     input.reviewers.some(r => r !== fixerSlot && baseAgentOf(r) === fixerAgent)
-  if (input.dispatchMode === 'direct') {
-    return {
-      executor: 'reviewer',
-      agent: fixerAgent,
-      ...(includeSlotId ? { slotId: fixerSlot } : {}),
-      reason: 'single-reviewer-direct',
-      autoFixRequested: true,
-      fixWithReviewerRequested: true,
-      hasIndependentReReview: false
-    }
-  }
   return {
     executor: 'reviewer',
     agent: fixerAgent,
@@ -142,7 +143,7 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
     reason: 'ok',
     autoFixRequested: true,
     fixWithReviewerRequested: true,
-    hasIndependentReReview: input.reviewers.length > 1
+    hasIndependentReReview: true
   }
 }
 
