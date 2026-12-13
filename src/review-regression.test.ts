@@ -1109,6 +1109,25 @@ test('post-review concise summary docs, idempotent HISTORY ledger, and safe term
   assert.ok(historyMd.includes('src/auth.ts:42'))
   assert.deepEqual(fs.readdirSync(proj), [], 'Target workspace directory must stay 100% clean')
 
+  // T6: summary + HISTORY carry a per-reviewer elapsed line built only from fixed startedAt/completedAt timestamps
+  assert.ok(settled.launched.every(x => typeof x.startedAt === 'number' && typeof x.completedAt === 'number'), 'finalized run must carry reviewer timestamps')
+  const elapsedDur = '\\d+(?:h \\d+m|m|s)'
+  assert.match(summaryMd, new RegExp(`\\| 耗时 \\| [^\\n]*codex ${elapsedDur}[^\\n]*·[^\\n]*antigravity ${elapsedDur}`), 'summary must include per-reviewer elapsed line')
+  assert.match(historyMd, new RegExp(`耗时[^\\n]*codex ${elapsedDur}[^\\n]*antigravity ${elapsedDur}`), 'HISTORY entry must include per-reviewer elapsed line')
+  const deterministicA = buildRunSummaryMarkdown(settled, 'zh', { summaryUpdatedAt: 1000 })
+  assert.equal(buildRunSummaryMarkdown(settled, 'zh', { summaryUpdatedAt: 1000 }), deterministicA, 'summary regeneration must be deterministic')
+  const noTs = structuredClone(settled) as typeof settled
+  for (const x of noTs.launched) { delete x.startedAt; delete x.completedAt }
+  assert.doesNotMatch(buildRunSummaryMarkdown(noTs, 'zh', { summaryUpdatedAt: 1000 }), /耗时/, 'run without reviewer timestamps must omit the elapsed line')
+  const partialTs = structuredClone(settled) as typeof settled
+  const partialKept = partialTs.launched[1].agent
+  delete partialTs.launched[0].startedAt
+  const partialMd = buildRunSummaryMarkdown(partialTs, 'zh', { summaryUpdatedAt: 1000 })
+  assert.match(partialMd, new RegExp(`\\| 耗时 \\| ${partialKept} ${elapsedDur} \\|`), 'reviewer missing a timestamp is omitted while others remain')
+  const extRun = structuredClone(settled) as typeof settled
+  extRun.clientRequestId = 'external-fixture'
+  assert.doesNotMatch(buildRunSummaryMarkdown(extRun, 'zh', { summaryUpdatedAt: 1000 }), /耗时/, 'external runs must omit the elapsed line')
+
   // Idempotent second call closes nothing and does not duplicate HISTORY.md
   const again = (await finalizeRunLifecycle({ run: settled, uiLocale: 'zh', execute: execMock }))!
   assert.equal(events.filter(e => e.startsWith('close:')).length, 2)

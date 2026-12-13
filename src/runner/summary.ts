@@ -211,6 +211,28 @@ export function latestEvidenceTimestamp(run: Run): number {
   return maxTs
 }
 
+function formatElapsedCompact(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000))
+  if (sec < 60) return `${sec}s`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}m`
+  return `${Math.floor(min / 60)}h ${min % 60}m`
+}
+
+// Per-reviewer elapsed time built only from fixed startedAt/completedAt timestamps
+// so repeated summary generation stays deterministic. Returns '' for external runs
+// and when no launched reviewer carries both timestamps.
+function reviewerElapsedSummary(run: Run, slotLabels: Map<ReviewerSlotId, string>): string {
+  if (run.clientRequestId.startsWith('external-')) return ''
+  const parts: string[] = []
+  for (const item of run.launched) {
+    if (typeof item.startedAt !== 'number' || typeof item.completedAt !== 'number') continue
+    const label = slotLabels.get(slotKeyOf(item)) ?? item.agent
+    parts.push(`${label} ${formatElapsedCompact(item.completedAt - item.startedAt)}`)
+  }
+  return parts.join(' · ')
+}
+
 function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
   const map = new Map<ReviewerSlotId, string>()
   const counts = new Map<AgentId, number>()
@@ -384,6 +406,10 @@ export function buildRunSummaryMarkdown(
   }
   if (run.stopRequestedAt) {
     lines.push(`| ${str.stoppedField} | ${new Date(run.stopRequestedAt).toISOString()} |`)
+  }
+  const elapsedSummary = reviewerElapsedSummary(run, slotLabels)
+  if (elapsedSummary) {
+    lines.push(`| ${str.elapsedField} | ${elapsedSummary} |`)
   }
   if (gate.unparsedSlots && gate.unparsedSlots.length > 0) {
     const unparsedLabels = gate.unparsedSlots.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
@@ -694,6 +720,10 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   }
   if (run.focus) {
     lines.push(`- **${str.historyFocusLabel}**: ${truncateInline(run.focus, 140)}`)
+  }
+  const historyElapsed = reviewerElapsedSummary(run, slotLabels)
+  if (historyElapsed) {
+    lines.push(`- **${str.historyElapsedLabel}**: ${historyElapsed}`)
   }
   for (const h of topHighlights) {
     lines.push(`- ${h}`)
