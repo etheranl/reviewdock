@@ -91,6 +91,36 @@ export type CrPresetApplyResult = {
 
 export type ReviewMode = 'code' | 'architecture'
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
+export type RetryScope = 'missing' | 'all'
+export type RetryFallbackReason =
+  | 'forced-all'
+  | 'not-retryable-verdict'
+  | 'workspace-mismatch'
+  | 'mode-mismatch'
+  | 'scope-mismatch'
+  | 'round-mismatch'
+  | 'baseline-changed'
+  | 'expired'
+  | 'no-eligible-reports'
+
+export type CrCarriedForwardSlotMeta = {
+  slotId: ReviewerSlotId
+  sourceRunId: string
+  sourceReportPath?: string
+  startedAt?: number
+  completedAt?: number
+  elapsedMs?: number
+}
+
+export type CrRetryPreview = {
+  eligible: boolean
+  sourceRunId?: string
+  sourceRound?: number
+  carriedForwardSlots: ReviewerSlotId[]
+  rerunSlots: ReviewerSlotId[]
+  fallbackReason?: RetryFallbackReason
+  zeroRerunSettle?: boolean
+}
 
 export type FixExecutorKind = 'none' | 'origin' | 'reviewer'
 export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'reviewer-fix-needs-peer' | 'architecture-mode' | 'bot-home-readonly' | 'ok'
@@ -126,6 +156,7 @@ export type CrScopePreview = {
   /** When resolved from a Bot workspace, the Bot's own workspaceId */
   botWorkspaceId?: string
   fixPlanPreview?: CrFixPlan
+  retryPreview?: CrRetryPreview
 }
 
 export type CrReviewPolicy = {
@@ -429,6 +460,9 @@ export type CrReviewAgentLaunchResult = {
   recovery?: string
   startedAt?: number
   completedAt?: number
+  carriedForward?: boolean
+  carriedForwardFromRunId?: string
+  carriedForwardElapsedMs?: number
   liveState?: LiveAgentState
   liveUpdatedAt?: number
   liveCheckedAt?: number
@@ -645,6 +679,13 @@ export type CrReviewLaunchResult = {
   reviewScope?: ReviewScopeMode
   resolvedScopeSummary?: string
   scopeToken?: string
+  headSha?: string
+  baselineDigest?: string
+  retryOfRunId?: string
+  retryScope?: RetryScope
+  carriedForwardSlots?: CrCarriedForwardSlotMeta[]
+  rerunSlots?: ReviewerSlotId[]
+  retryFallbackReason?: RetryFallbackReason
   convergenceLocked?: boolean
   previousBlockingCount?: number
   maxRounds: number
@@ -769,6 +810,7 @@ export type CrReportDocEntry = {
   agent?: AgentId
   slotId?: ReviewerSlotId
   displayLabel?: string
+  carriedForward?: boolean
   fileName: string
   mtimeMs: number
   size: number
@@ -795,6 +837,7 @@ export type CrStateSnapshot = {
   focusedWorkspace?: CrFocusedWorkspaceMeta
   isBotWorkspace?: boolean
   botWorkspace?: CrBotWorkspaceMeta
+  retryPreview?: CrRetryPreview
 }
 
 declare module 'orca' {
@@ -831,6 +874,7 @@ declare module 'orca' {
         resetRound?: boolean
         scope?: ReviewScopeMode
         mode?: ReviewMode
+        retryScope?: RetryScope
         expectedScopeToken?: string
         expectedTargetWorkspaceKey?: string
         /** null pins a direct project launch; omission leaves the origin unspecified. */

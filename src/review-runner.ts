@@ -73,6 +73,13 @@ export {
 } from './runner/gate'
 
 export {
+  planRetryCarryForward,
+  toRetryPreview,
+  type PlanRetryCarryForwardInput,
+  type RetryCarryForwardPlan
+} from './runner/retry-plan'
+
+export {
   buildCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
   launchCapabilities

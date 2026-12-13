@@ -16,6 +16,7 @@ import type {
   ReviewerSlotId,
   ReviewMode,
   ReviewScopeMode,
+  RetryScope,
   SessionCloseStatus,
   StopCoordinatorDelivery,
   SupportedUiLocale
@@ -78,6 +79,8 @@ export type ResolvedGitScope = {
   preview: CrScopePreview
   promptText: string
   statusDigest?: string
+  headSha?: string
+  baselineDigest?: string
 }
 
 export type CoordinatorDecisionRecord = {
@@ -112,6 +115,8 @@ export type StartOptions = {
   scope?: ReviewScopeMode
   resolvedScope?: ResolvedGitScope
   resetRound?: boolean
+  retryScope?: RetryScope
+  sourceRun?: Run | null
   signal?: AbortSignal
   selection?: ReviewerSelection
   handoffContext?: CrossReviewHandoffContext

@@ -10,6 +10,8 @@ import type { ResolvedGitScope } from './types'
 const exec = promisify(execFile)
 
 const MAX_STATUS_PREVIEW_LINES = 200
+const MAX_UNTRACKED_HASH_FILES = 200
+const MAX_UNTRACKED_INLINE_HASH_BYTES = 256 * 1024
 const BASELINE_REF_CANDIDATES = ['origin/main', 'main', 'origin/master', 'master'] as const
 export const FULL_REPO_SKIP_PATTERNS =
   '`.gitignore` ignored entries, dependency directories (`node_modules/`, `vendor/`, `.venv/`), build/cache artifacts (`dist/`, `build/`, `out/`, `target/`, `.next/`, `.cache/`), binary/media files, and symlinks pointing outside the repository'
@@ -549,6 +551,53 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
   }
 }
 
+function hashUntrackedPathsForBaseline(dir: string, rawStatus: string): string {
+  if (!rawStatus) return ''
+  const untrackedLines = rawStatus
+    .split(/\r?\n/)
+    .filter(line => line.startsWith('?? '))
+    .slice(0, MAX_UNTRACKED_HASH_FILES)
+  if (untrackedLines.length === 0) return ''
+  const parts: string[] = []
+  for (const line of untrackedLines) {
+    let rel = line.slice(3).trim()
+    if (rel.startsWith('"') && rel.endsWith('"') && rel.length >= 2) {
+      rel = rel.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+    }
+    if (!rel) continue
+    try {
+      const full = path.join(dir, rel)
+      const st = fs.lstatSync(full, { throwIfNoEntry: false })
+      if (!st) {
+        parts.push(`${rel}:missing`)
+      } else if (st.isFile() && st.size <= MAX_UNTRACKED_INLINE_HASH_BYTES) {
+        const contentHash = digest(fs.readFileSync(full).toString('base64'))
+        parts.push(`${rel}:f:${st.size}:${contentHash}`)
+      } else if (st.isFile()) {
+        parts.push(`${rel}:f:${st.size}:${Math.floor(st.mtimeMs)}`)
+      } else if (st.isSymbolicLink()) {
+        parts.push(`${rel}:l:${fs.readlinkSync(full)}`)
+      } else {
+        parts.push(`${rel}:d:${Math.floor(st.mtimeMs)}`)
+      }
+    } catch {
+      parts.push(`${rel}:err`)
+    }
+  }
+  return digest(parts.join('\n'))
+}
+
+function buildBaselineDigestFromParts(head: string, rawStatus: string, diffText: string, untrackedDigest: string): string {
+  return digest(
+    JSON.stringify({
+      head: head || '',
+      status: rawStatus || '',
+      diff: diffText ? digest(diffText) : '',
+      untracked: untrackedDigest || ''
+    })
+  )
+}
+
 function finalizeResolvedScope(dir: string, workspaceId: string, result: ResolvedGitScope): ResolvedGitScope {
   // H-02: Omit `reviewMode` when hashing Code mode previews so Code `scopeToken` stays 100%
   // compatible with pre-v1.5.0 runs, while Architecture mode retains `reviewMode: 'architecture'`
@@ -604,9 +653,28 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode, reviewMode
   }
   const head = ref('rev-parse', '--verify', 'HEAD')
   const branch = ref('symbolic-ref', '--short', 'HEAD')
+  const computeBaselineDigest = (rawStatus: string): string => {
+    if (!rawStatus) return buildBaselineDigestFromParts(head, '', '', '')
+    let diffText = ''
+    try {
+      diffText = head
+        ? git('diff', '--no-ext-diff', '--no-color', 'HEAD')
+        : `${git('diff', '--cached', '--no-ext-diff', '--no-color')}\n${git('diff', '--no-ext-diff', '--no-color')}`
+    } catch {
+      try {
+        diffText = head ? git('diff', '--stat', 'HEAD') : git('diff', '--stat')
+      } catch {
+        diffText = rawStatus
+      }
+    }
+    return buildBaselineDigestFromParts(head, rawStatus, diffText, hashUntrackedPathsForBaseline(dir, rawStatus))
+  }
   if (requestedMode === 'full-repo') {
     const rawStatus = (() => { try { return readStatusWithFallback() } catch { return '' } })()
-    return makeFullRepoScopeResult(dir, { head, branch, rawStatus }, reviewMode)
+    const res = makeFullRepoScopeResult(dir, { head, branch, rawStatus }, reviewMode)
+    if (head) res.headSha = head
+    res.baselineDigest = computeBaselineDigest(rawStatus)
+    return res
   }
   const rawStatus = readStatusWithFallback()
   const refs = [ref('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), ...BASELINE_REF_CANDIDATES]
@@ -624,7 +692,7 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode, reviewMode
   const parent = needLastCommitCheck ? ref('rev-parse', '--verify', `${head}~1^{commit}`) : ''
   const missingParentHistory = Boolean(needLastCommitCheck && !parent && /^parent /m.test(git('cat-file', '-p', head).split('\n\n', 1)[0]))
 
-  return assembleGitScopeResult({
+  const res = assembleGitScopeResult({
     dir,
     reviewMode,
     requestedMode,
@@ -639,6 +707,9 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode, reviewMode
     parent,
     missingParentHistory
   })
+  if (head) res.headSha = head
+  res.baselineDigest = computeBaselineDigest(rawStatus)
+  return res
 }
 
 // 异步解析 Git 审阅范围，避免在插件 Worker 主线程同步串行阻塞事件循环。
@@ -683,13 +754,38 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
       }
     }
   }
+  const computeBaselineDigestAsync = async (headSha: string, rawStatus: string): Promise<string> => {
+    if (!rawStatus) return buildBaselineDigestFromParts(headSha, '', '', '')
+    let diffText = ''
+    try {
+      if (headSha) {
+        diffText = await gitAsync('diff', '--no-ext-diff', '--no-color', 'HEAD')
+      } else {
+        const [cached, unstaged] = await Promise.all([
+          gitAsync('diff', '--cached', '--no-ext-diff', '--no-color'),
+          gitAsync('diff', '--no-ext-diff', '--no-color')
+        ])
+        diffText = `${cached}\n${unstaged}`
+      }
+    } catch {
+      try {
+        diffText = headSha ? await gitAsync('diff', '--stat', 'HEAD') : await gitAsync('diff', '--stat')
+      } catch {
+        diffText = rawStatus
+      }
+    }
+    return buildBaselineDigestFromParts(headSha, rawStatus, diffText, hashUntrackedPathsForBaseline(dir, rawStatus))
+  }
   if (requestedMode === 'full-repo') {
     const [head, branch, rawStatus] = await Promise.all([
       refAsync('rev-parse', '--verify', 'HEAD'),
       refAsync('symbolic-ref', '--short', 'HEAD'),
       readStatusWithFallbackAsync().catch(() => '')
     ])
-    return makeFullRepoScopeResult(dir, { head, branch, rawStatus }, reviewMode)
+    const res = makeFullRepoScopeResult(dir, { head, branch, rawStatus }, reviewMode)
+    if (head) res.headSha = head
+    res.baselineDigest = await computeBaselineDigestAsync(head, rawStatus)
+    return res
   }
   const [head, branch, rawStatus, originHead] = await Promise.all([
     refAsync('rev-parse', '--verify', 'HEAD'),
@@ -707,12 +803,13 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
       }
     }
   }
-  const [base, commitSubject] = head
+  const [base, commitSubject, baselineDigest] = head
     ? await Promise.all([
         baseline ? refAsync('merge-base', head, baseline) : Promise.resolve(''),
-        refAsync('log', '-1', '--format=%s', head).then(s => s.slice(0, 120))
+        refAsync('log', '-1', '--format=%s', head).then(s => s.slice(0, 120)),
+        computeBaselineDigestAsync(head, rawStatus)
       ])
-    : ['', '']
+    : ['', '', await computeBaselineDigestAsync('', rawStatus)]
   const aheadCommits = base && head && base !== head
     ? Number(await gitAsync('rev-list', '--count', `${base}..${head}`))
     : 0
@@ -728,7 +825,7 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
     missingParentHistory = /^parent /m.test(headers)
   }
 
-  return assembleGitScopeResult({
+  const res = assembleGitScopeResult({
     dir,
     reviewMode,
     requestedMode,
@@ -743,6 +840,9 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
     parent,
     missingParentHistory
   })
+  if (head) res.headSha = head
+  res.baselineDigest = baselineDigest
+  return res
 }
 
 export type ResolveScopeOptions = {
