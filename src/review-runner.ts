@@ -47,9 +47,17 @@ export {
   parseOrchestrationDispatchOut,
   parseReviewCoverageBlock,
   parseReviewReportSummary,
+  parseReviewVerificationBlock,
   readCoordinatorDecision,
   recomputeRunDedupedFindings
 } from './runner/report-parse'
+
+export {
+  FINDINGS_LEDGER_FILENAME, applyUserFindingDecision, buildOrReconcileFindingsLedger,
+  computeLedgerVerificationProgress, computeReviewerContributions, formatIssueId,
+  isBlockingEntryResolved, isBlockingSeverity, isEntryAuthorRejectedOrDisputed, isEntryConfirmedValid,
+  readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger, type ReviewerContributionStat
+} from './runner/ledger'
 
 export {
   evaluateGate,

@@ -242,16 +242,122 @@ export type ReportFindingsSummary = {
   round?: number
 }
 export type FindingSeverity = 'high' | 'medium' | 'low' | 'info'
+export type FindingValidity = 'pending' | 'confirmed' | 'rejected' | 'disputed'
+export type FindingDisposition = 'none' | 'to_fix' | 'fixed' | 'deferred' | 'accepted_risk'
+export type FindingVerification = 'unverified' | 'passed' | 'failed'
+export type FindingActor = 'origin' | 'reviewer' | 'user' | ReviewerSlotId
+export type ReviewVerificationResult = 'fixed' | 'not_fixed' | 'regressed' | 'upheld' | 'withdrawn'
+export type UserFindingDecisionAction = 'to_fix' | 'rejected' | 'accepted_risk' | 'reset'
+
 export type CrStructuredFinding = {
   id: string
+  issueId?: string
   severity: FindingSeverity
   file?: string
   line?: number
   isDirectory?: boolean
   title: string
   detail?: string
+  evidence?: string
   sources: ReviewerSlotId[]
   status: 'open' | 'fixed' | 'resolved'
+}
+
+export type FixSummaryDisposition = {
+  issueId: string
+  action: 'accepted' | 'rejected'
+  reason?: string
+  counterEvidence?: string
+}
+
+export type ParsedVerificationItem = {
+  issueId: string
+  result: ReviewVerificationResult
+  note?: string
+  evidence?: string
+}
+
+export type ReportVerificationSummary = {
+  present: boolean
+  parsed: boolean
+  items: ParsedVerificationItem[]
+}
+
+export type FindingStateTransition = {
+  field: 'validity' | 'disposition' | 'verification'
+  from: string
+  to: string
+  actor: FindingActor
+  reason?: string
+  counterEvidence?: string
+  at: string
+}
+
+export type LedgerObservation = {
+  slotId: ReviewerSlotId
+  severity: FindingSeverity
+  file?: string
+  line?: number
+  isDirectory?: boolean
+  title: string
+  detail?: string
+  evidence?: string
+  round: number
+}
+
+export type LedgerVerificationVote = {
+  slotId: ReviewerSlotId
+  round: number
+  result: ReviewVerificationResult
+  note?: string
+  evidence?: string
+  at: string
+}
+
+export type LedgerFindingEntry = {
+  issueId: string
+  severity: FindingSeverity
+  file?: string
+  line?: number
+  isDirectory?: boolean
+  title: string
+  detail?: string
+  evidence?: string
+  missingEvidence?: boolean
+  firstSeenRound: number
+  lastSeenRound: number
+  sources: ReviewerSlotId[]
+  observations: LedgerObservation[]
+  validity: FindingValidity
+  validityActor?: FindingActor
+  validityReason?: string
+  counterEvidence?: string
+  validityUpdatedAt?: string
+  /** True only when all valid R2+ reviewers withdrew this finding with verified counter-evidence */
+  withdrawnWithEvidence?: boolean
+  disposition: FindingDisposition
+  dispositionActor?: FindingActor
+  dispositionReason?: string
+  dispositionUpdatedAt?: string
+  verification: FindingVerification
+  verificationActor?: FindingActor
+  verificationReason?: string
+  verificationUpdatedAt?: string
+  verifications?: LedgerVerificationVote[]
+  /** True for blocking findings carried over from a previous round that require R2+ verification */
+  requiresVerification?: boolean
+  history: FindingStateTransition[]
+}
+
+export type CrFindingsLedger = {
+  schemaVersion: 1
+  runId: string
+  round: number
+  previousRunId?: string
+  updatedAt: string
+  missingVerificationSlots?: ReviewerSlotId[]
+  missingVerificationIssueIds?: string[]
+  entries: LedgerFindingEntry[]
 }
 
 export type SessionCloseStatus = 'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed'
@@ -328,6 +434,7 @@ export type CrReviewAgentLaunchResult = {
   liveCheckedAt?: number
   findings?: ReportFindingsSummary
   coverage?: ReportCoverageSummary
+  verification?: ReportVerificationSummary
   reportMtimeMs?: number
   reportSize?: number
   sessionClosedAt?: number
@@ -363,6 +470,7 @@ export type CrGateReason =
   | 'stalled'
   | 'incomplete'
   | 'unparsedReport'
+  | 'missingVerification'
   | 'fixFailed'
   | 'fixHalted'
   | 'convergenceHalted'
@@ -370,6 +478,7 @@ export type CrGateReason =
   | 'authorRejectedFindings'
   | 'manualSignOffRequired'
   | 'userSignedOff'
+  | 'userTriaged'
   | 'incompleteCoverage'
   | 'advisoryOnly'
   | 'clean'
@@ -387,6 +496,10 @@ export type CrRunGate = {
   parsedCount: number
   unparsedCount?: number
   unparsedSlots?: ReviewerSlotId[]
+  missingVerificationSlots?: ReviewerSlotId[]
+  missingVerificationIssueIds?: string[]
+  verifiedBlockingCount?: number
+  trackedBlockingCount?: number
   coverageStatus?: 'complete' | 'partial' | 'undeclared' | 'notApplicable'
   reportsComplete: boolean
   anyBlockedVerdict: boolean
@@ -553,6 +666,7 @@ export type CrReviewLaunchResult = {
   userSignOff?: CrUserSignOff
   gate?: CrRunGate
   dedupedFindings?: CrStructuredFinding[]
+  findingsLedger?: CrFindingsLedger
   summaryDocPath?: string
   historyDocPath?: string
   summaryUpdatedAt?: number
@@ -732,6 +846,17 @@ declare module 'orca' {
         clientRequestId: string
         runId: string
         round: number
+        reason?: string
+      }
+      output: CrReviewLaunchResult
+    }
+    'cr.setFindingDecision': {
+      input: {
+        clientRequestId: string
+        runId: string
+        round: number
+        issueId: string
+        action: UserFindingDecisionAction
         reason?: string
       }
       output: CrReviewLaunchResult

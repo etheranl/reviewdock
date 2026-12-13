@@ -9,6 +9,7 @@ import type {
   CrScopePreview,
   CrUserSignOff,
   FixDecisionStatus,
+  FixSummaryDisposition,
   FixerRole,
   NativeSessionCleanStatus,
   ReviewerSelection,
@@ -88,6 +89,7 @@ export type CoordinatorDecisionRecord = {
   filesChanged?: number
   testsPassed?: boolean
   changedFiles?: string[]
+  dispositions?: FixSummaryDisposition[]
   mtimeMs: number
   filePath: string
 }

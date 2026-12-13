@@ -1,15 +1,19 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
-import { deduplicateFindings, extractStructuredFindings } from '../findings'
+import { deduplicateFindings, extractStructuredFindings, normalizeIssueId } from '../findings'
 import type {
   CrStructuredFinding,
   FixDecisionStatus,
+  FixSummaryDisposition,
   LaunchSettings,
+  ParsedVerificationItem,
   ReportCoverageSkippedEntry,
   ReportCoverageSummary,
   ReportFindingsSummary,
+  ReportVerificationSummary,
   ReviewerSlotId,
+  ReviewVerificationResult,
   ReviewVerdict
 } from '../protocol'
 import {
@@ -28,15 +32,75 @@ export function normalizeFixDecisionStatus(raw: unknown): FixDecisionStatus {
   return 'fixed'
 }
 
+function normalizeFixDispositions(raw: unknown): FixSummaryDisposition[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const byId = new Map<string, FixSummaryDisposition>()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const rec = entry as Record<string, unknown>
+    const issueId = normalizeIssueId(rec.issueId ?? rec.id)
+    if (!issueId) continue
+    const rawAction = String(rec.action ?? rec.decision ?? rec.status ?? '').trim().toLowerCase()
+    let action: 'accepted' | 'rejected' | null = null
+    if (/^(?:accepted|accept|fixed|fix|confirmed|confirm|to_fix|to-fix)$/.test(rawAction)) {
+      action = 'accepted'
+    } else if (/^(?:rejected|reject|dismissed|dismiss|false_positive|false-positive|skipped|skip)$/.test(rawAction)) {
+      action = 'rejected'
+    }
+    if (!action) continue
+    const reason = typeof rec.reason === 'string' && rec.reason.trim()
+      ? rec.reason.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 400)
+      : undefined
+    const counterEvidence = typeof rec.counterEvidence === 'string' && rec.counterEvidence.trim()
+      ? rec.counterEvidence.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500)
+      : (typeof rec.evidence === 'string' && rec.evidence.trim()
+          ? rec.evidence.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500)
+          : undefined)
+    byId.set(issueId, {
+      issueId,
+      action,
+      ...(reason ? { reason } : {}),
+      ...(counterEvidence ? { counterEvidence } : {})
+    })
+  }
+  return byId.size > 0 ? Array.from(byId.values()) : undefined
+}
+
+function parseFencedFixDispositions(markdown: string): FixSummaryDisposition[] | undefined {
+  const blockRe = /```reviewdock-dispositions[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let merged: Map<string, FixSummaryDisposition> | null = null
+  while ((match = blockRe.exec(markdown)) !== null) {
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      const rows = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { dispositions?: unknown }).dispositions)
+            ? (parsed as { dispositions: unknown[] }).dispositions
+            : null)
+      const normalized = normalizeFixDispositions(rows)
+      if (normalized) {
+        if (!merged) merged = new Map()
+        for (const item of normalized) merged.set(item.issueId, item)
+      }
+    } catch {
+      // Malformed fenced dispositions block is isolated and ignored.
+    }
+  }
+  return merged && merged.size > 0 ? Array.from(merged.values()) : undefined
+}
+
 export function parseFixSummaryMarkdown(markdown: string): {
   status: FixDecisionStatus
   reason?: string
   filesChanged?: number
   testsPassed?: boolean
   changedFiles?: string[]
+  dispositions?: FixSummaryDisposition[]
 } {
   const raw = String(markdown || '').trim()
   if (!raw) return { status: 'blocked' }
+  const fencedDispositions = parseFencedFixDispositions(raw)
   const match = raw.match(/<!--\s*reviewdock-fix-summary\s*(\{[\s\S]*?\})\s*-->/i)
   if (match) {
     try {
@@ -54,12 +118,21 @@ export function parseFixSummaryMarkdown(markdown: string): {
               .map(x => x.trim())
           )).slice(0, 200)
         : undefined
+      const inlineDispositions = normalizeFixDispositions(obj.dispositions)
+      let dispositions: FixSummaryDisposition[] | undefined
+      if (inlineDispositions || fencedDispositions) {
+        const map = new Map<string, FixSummaryDisposition>()
+        for (const d of inlineDispositions || []) map.set(d.issueId, d)
+        for (const d of fencedDispositions || []) map.set(d.issueId, d)
+        dispositions = Array.from(map.values())
+      }
       return {
         status,
         ...(reason ? { reason } : {}),
         ...(filesChanged !== undefined ? { filesChanged } : {}),
         ...(testsPassed !== undefined ? { testsPassed } : {}),
-        ...(changedFiles !== undefined ? { changedFiles } : {})
+        ...(changedFiles !== undefined ? { changedFiles } : {}),
+        ...(dispositions ? { dispositions } : {})
       }
     } catch {
       // Fall through to prose check
@@ -67,15 +140,15 @@ export function parseFixSummaryMarkdown(markdown: string): {
   }
   const head = raw.split(/\r?\n/).slice(0, 20).join('\n').replace(/[*_`]/g, '')
   if (/(?:status\s*[:：]\s*skipped|all\s+false\s+positives|无需修复|無需修復)/i.test(head)) {
-    return { status: 'skipped' }
+    return { status: 'skipped', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
   }
   if (/(?:status\s*[:：]\s*halted|circuit\s+breaker|reviewers?\s+disagree|暂停自动修复|暫停自動修復)/i.test(head)) {
-    return { status: 'halted' }
+    return { status: 'halted', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
   }
   if (/(?:status\s*[:：]\s*blocked|unable\s+to\s+fix|cannot\s+fix|无法修复|無法修復)/i.test(head)) {
-    return { status: 'blocked' }
+    return { status: 'blocked', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
   }
-  return { status: 'fixed' }
+  return { status: 'fixed', ...(fencedDispositions ? { dispositions: fencedDispositions } : {}) }
 }
 
 export function readCoordinatorDecision(dir: string, expectedRound?: number): CoordinatorDecisionRecord | null {
@@ -109,6 +182,7 @@ export function readCoordinatorDecision(dir: string, expectedRound?: number): Co
             .map(x => x.trim())
         )).slice(0, 200)
       : undefined
+    const dispositions = normalizeFixDispositions(obj.dispositions)
     return {
       decision,
       ...(reason ? { reason } : {}),
@@ -118,6 +192,7 @@ export function readCoordinatorDecision(dir: string, expectedRound?: number): Co
       ...(filesChanged !== undefined ? { filesChanged } : {}),
       ...(testsPassed !== undefined ? { testsPassed } : {}),
       ...(changedFiles !== undefined ? { changedFiles } : {}),
+      ...(dispositions ? { dispositions } : {}),
       mtimeMs: Math.floor(info.mtimeMs),
       filePath
     }
@@ -572,6 +647,76 @@ export function parseReviewCoverageBlock(markdown: string): ReportCoverageSummar
   return parsedResult ?? { status: 'undeclared' }
 }
 
+function normalizeVerificationResult(raw: unknown): ReviewVerificationResult | null {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (s === 'fixed') return 'fixed'
+  if (s === 'not_fixed' || s === 'unfixed') return 'not_fixed'
+  if (s === 'regressed' || s === 'regression') return 'regressed'
+  if (s === 'upheld' || s === 'maintained') return 'upheld'
+  if (s === 'withdrawn' || s === 'retracted') return 'withdrawn'
+  return null
+}
+
+// O11: Independently parse fenced ```reviewdock-verification JSON block for Round 2+ verification and
+// O12 dispute adjudication. Missing or malformed JSON is strictly isolated and NEVER affects findings.parsed.
+export function parseReviewVerificationBlock(markdown: string): ReportVerificationSummary {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return { present: false, parsed: false, items: [] }
+  const blockRe = /```reviewdock-verification[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let present = false
+  let parsed = false
+  const byId = new Map<string, ParsedVerificationItem>()
+  while ((match = blockRe.exec(raw)) !== null) {
+    present = true
+    try {
+      const obj = JSON.parse(match[1].trim()) as unknown
+      const rows = Array.isArray(obj)
+        ? obj
+        : (obj && typeof obj === 'object' && Array.isArray((obj as { verifications?: unknown }).verifications)
+            ? (obj as { verifications: unknown[] }).verifications
+            : (obj && typeof obj === 'object' && Array.isArray((obj as { items?: unknown }).items)
+                ? (obj as { items: unknown[] }).items
+                : (obj && typeof obj === 'object' && Array.isArray((obj as { results?: unknown }).results)
+                    ? (obj as { results: unknown[] }).results
+                    : null)))
+      if (!rows) continue
+      parsed = true
+      for (const entry of rows) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const rec = entry as Record<string, unknown>
+        const issueId = normalizeIssueId(rec.issueId ?? rec.id)
+        const result = normalizeVerificationResult(rec.result ?? rec.status ?? rec.verdict)
+        if (!issueId || !result) continue
+        const note = typeof rec.note === 'string' && rec.note.trim()
+          ? rec.note.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 400)
+          : (typeof rec.reason === 'string' && rec.reason.trim()
+              ? rec.reason.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 400)
+              : undefined)
+        const evidence = typeof rec.evidence === 'string' && rec.evidence.trim()
+          ? rec.evidence.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500)
+          : (typeof rec.counterEvidence === 'string' && rec.counterEvidence.trim()
+              ? rec.counterEvidence.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 500)
+              : undefined)
+        byId.set(issueId, {
+          issueId,
+          result,
+          ...(note ? { note } : {}),
+          ...(evidence ? { evidence } : {})
+        })
+      }
+    } catch {
+      // Malformed JSON inside reviewdock-verification stays isolated.
+    }
+  }
+  return {
+    present,
+    parsed,
+    items: Array.from(byId.values())
+  }
+}
+
 // L3: Assess whether a non-empty report file is complete/stable enough to promote to 'reportReady'.
 // Prevents partial streaming writes from prematurely marking a reviewer done or triggering 45s force-stop.
 export function assessReportFileReadiness(
@@ -584,6 +729,7 @@ export function assessReportFileReadiness(
   activelyStreaming: boolean
   findings?: ReportFindingsSummary
   coverage?: ReportCoverageSummary
+  verification?: ReportVerificationSummary
   reportedModel?: string
   reportedEffort?: string
 } {
@@ -611,11 +757,13 @@ export function assessReportFileReadiness(
     return { ready: false, activelyStreaming: true }
   }
 
+  const verification = parseReviewVerificationBlock(raw)
   return {
     ready: true,
     activelyStreaming: false,
     findings: parseReviewReportSummary(raw),
     coverage: parseReviewCoverageBlock(raw),
+    ...(verification.present ? { verification } : {}),
     ...(header.reportedModel ? { reportedModel: header.reportedModel } : {}),
     ...(header.reportedEffort ? { reportedEffort: header.reportedEffort } : {})
   }

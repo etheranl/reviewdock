@@ -1,0 +1,412 @@
+import { execFileSync } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { assert, test } from 'orca/testing'
+import { clearGitCommonDirCache } from './config'
+import { extractStructuredFindings } from './findings'
+import {
+  applyUserFindingDecision,
+  buildOrReconcileFindingsLedger,
+  computeLedgerVerificationProgress,
+  computeReviewerContributions,
+  FINDINGS_LEDGER_FILENAME,
+  isBlockingEntryResolved,
+  parseFixSummaryMarkdown,
+  parseReviewReportSummary,
+  parseReviewVerificationBlock,
+  readFindingsLedger,
+  writeFindingsLedger
+} from './review-runner'
+
+async function isolated(job: (dir: string) => Promise<void>): Promise<void> {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-v160-ledger-')))
+  const vars: Record<string, string> = {
+    CR_MODEL_SWITCHER_CONFIG_PATH: path.join(dir, 'cr-models.json'),
+    CR_MODEL_SWITCHER_REPORTS_DIR: path.join(dir, 'reports'),
+    CR_MODEL_SWITCHER_SKIP_DISCOVERY: '1',
+    CR_MODEL_SWITCHER_ORCA_BIN: path.join(dir, 'mock-orca'),
+    GIT_CEILING_DIRECTORIES: process.cwd(),
+    CR_MODEL_SWITCHER_REPORT_STABILITY_MS: '0',
+    REVIEWDOCK_DEVIN_SESSIONS_DB: path.join(dir, 'no-devin.db'),
+    CODEX_HOME: path.join(dir, 'no-codex'),
+    REVIEWDOCK_UI_LOCALE: 'en'
+  }
+  const saved = new Map<string, string | undefined>()
+  for (const k of Object.keys(vars)) saved.set(k, process.env[k])
+  Object.assign(process.env, vars)
+  clearGitCommonDirCache()
+  try {
+    await job(dir)
+  } finally {
+    for (const [k, v] of saved.entries()) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    clearGitCommonDirCache()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+export function initGitRepoForLedger(dir: string): string {
+  const proj = path.join(dir, 'repo')
+  fs.mkdirSync(proj, { recursive: true })
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', proj, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim()
+  git('init', '-b', 'main')
+  fs.writeFileSync(path.join(proj, 'index.ts'), 'export const x = 1\n')
+  git('add', '.')
+  git('commit', '-m', 'init')
+  return fs.realpathSync(proj)
+}
+
+test('O11-1: merges duplicate observations across two reviewers into 1 ledger entry, preserves evidence, and flags missingEvidence without altering severity', async () => isolated(async (dir) => {
+  const reportDir = path.join(dir, 'reports', 'demo', '20260101T000000Z-r1')
+  fs.mkdirSync(reportDir, { recursive: true })
+
+  const codexMd = [
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->',
+    '```reviewdock-findings',
+    JSON.stringify([
+      {
+        severity: 'high',
+        file: 'src/auth.ts',
+        line: 42,
+        title: 'Token signature is not verified before trusting user claims',
+        detail: 'decode() parses payload without verifying HMAC',
+        evidence: 'POST /api/profile with forged payload {"sub":"admin"} bypasses middleware at src/auth.ts:42'
+      },
+      {
+        severity: 'medium',
+        file: 'src/cache.ts',
+        line: 18,
+        title: 'Unbounded cache map grows without eviction'
+      }
+    ]),
+    '```'
+  ].join('\n')
+
+  const agyMd = [
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":1,"info":0} -->',
+    '```reviewdock-findings',
+    JSON.stringify([
+      {
+        severity: 'high',
+        file: 'src/auth.ts',
+        line: 44,
+        title: 'Token signature not verified before trusting claims',
+        detail: 'Missing signature check lets forged JWT through'
+      },
+      {
+        severity: 'low',
+        file: 'src/util.ts',
+        line: 9,
+        title: 'Rename helper variable for clarity'
+      }
+    ]),
+    '```'
+  ].join('\n')
+
+  const codexFindings = extractStructuredFindings(codexMd, 'codex')
+  const agyFindings = extractStructuredFindings(agyMd, 'antigravity')
+  assert.equal(codexFindings[0].evidence?.includes('forged payload'), true)
+  assert.equal(codexFindings[1].evidence, undefined)
+
+  const ledger = buildOrReconcileFindingsLedger({
+    runId: '20260101T000000Z-r1',
+    round: 1,
+    reports: [
+      { slotId: 'codex', parsed: true, findings: codexFindings },
+      { slotId: 'antigravity', parsed: true, findings: agyFindings }
+    ],
+    nowIso: '2026-01-01T00:00:00.000Z'
+  })
+
+  assert.equal(ledger.schemaVersion, 1)
+  assert.equal(ledger.entries.length, 3)
+
+  // RD-001: High finding merged from both reviewers with 2 raw observations & preserved evidence
+  const e1 = ledger.entries[0]
+  assert.equal(e1.issueId, 'RD-001')
+  assert.equal(e1.severity, 'high')
+  assert.deepEqual(e1.sources, ['codex', 'antigravity'])
+  assert.equal(e1.observations.length, 2)
+  assert.ok(e1.evidence?.includes('forged payload'))
+  assert.equal(e1.missingEvidence, undefined)
+  assert.equal(e1.validity, 'pending')
+  assert.equal(e1.disposition, 'none')
+  assert.equal(e1.verification, 'unverified')
+
+  // RD-002: Medium finding without evidence -> missingEvidence: true, severity stays 'medium'
+  const e2 = ledger.entries[1]
+  assert.equal(e2.issueId, 'RD-002')
+  assert.equal(e2.severity, 'medium')
+  assert.equal(e2.missingEvidence, true)
+  assert.deepEqual(e2.sources, ['codex'])
+
+  // RD-003: Low finding without evidence -> NOT flagged missingEvidence
+  const e3 = ledger.entries[2]
+  assert.equal(e3.issueId, 'RD-003')
+  assert.equal(e3.severity, 'low')
+  assert.equal(e3.missingEvidence, undefined)
+
+  // Atomic disk persistence round-trip
+  writeFindingsLedger(reportDir, ledger)
+  assert.ok(fs.existsSync(path.join(reportDir, FINDINGS_LEDGER_FILENAME)))
+  const reloaded = readFindingsLedger(reportDir)!
+  assert.deepEqual(reloaded, ledger)
+}))
+
+test('O11-2: reviewdock-verification parsing is isolated from findings.parsed and supports multi-reviewer aggregation & O12 dispute rules', async () => {
+  // 1. Malformed verification JSON never invalidates findings.parsed
+  const malformedReport = [
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->',
+    '```reviewdock-verification',
+    '{ invalid json here',
+    '```'
+  ].join('\n')
+  const parsedSummary = parseReviewReportSummary(malformedReport)
+  assert.equal(parsedSummary.parsed, true)
+  const parsedVer = parseReviewVerificationBlock(malformedReport)
+  assert.equal(parsedVer.present, true)
+  assert.equal(parsedVer.parsed, false)
+  assert.deepEqual(parsedVer.items, [])
+
+  // 2. Fix-summary per-item dispositions (both inline JSON and fenced reviewdock-dispositions block)
+  const fixMd = [
+    '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/a.ts"],"testsPassed":true} -->',
+    '```reviewdock-dispositions',
+    JSON.stringify([
+      { issueId: 'RD-001', action: 'accepted', reason: 'Added guard' },
+      { issueId: 'RD-002', action: 'rejected', reason: 'Guarded by upstream validator', counterEvidence: 'src/middleware.ts:15 rejects empty payload before handler' }
+    ]),
+    '```'
+  ].join('\n')
+  const parsedFix = parseFixSummaryMarkdown(fixMd)
+  assert.equal(parsedFix.status, 'fixed')
+  assert.equal(parsedFix.dispositions?.length, 2)
+  assert.equal(parsedFix.dispositions?.[1].counterEvidence?.includes('src/middleware.ts:15'), true)
+
+  // 3. Round 1 -> fix-summary with 1 accepted + 1 rejected + 1 omitted blocker -> Round 2 verification aggregation
+  const r1Ledger = buildOrReconcileFindingsLedger({
+    runId: 'run-r1',
+    round: 1,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [
+          { id: 'f1', severity: 'high', file: 'src/a.ts', line: 10, title: 'Crash on null input', evidence: 'null input crashes', sources: ['codex'], status: 'open' },
+          { id: 'f2', severity: 'medium', file: 'src/b.ts', line: 20, title: 'Unvalidated payload length', evidence: 'large body OOM', sources: ['codex'], status: 'open' },
+          { id: 'f3', severity: 'medium', file: 'src/c.ts', line: 30, title: 'Race on concurrent save', evidence: 'two writers collide', sources: ['antigravity'], status: 'open' }
+        ]
+      }
+    ],
+    fixes: [
+      {
+        actor: 'origin',
+        status: 'fixed',
+        dispositions: parsedFix.dispositions!
+      }
+    ],
+    nowIso: '2026-01-01T00:01:00.000Z'
+  })
+
+  // Unmentioned blocker RD-003 stays validity: 'pending' and never disappears
+  assert.equal(r1Ledger.entries.find(e => e.issueId === 'RD-001')?.validity, 'confirmed')
+  assert.equal(r1Ledger.entries.find(e => e.issueId === 'RD-001')?.disposition, 'fixed')
+  assert.equal(r1Ledger.entries.find(e => e.issueId === 'RD-002')?.validity, 'rejected')
+  assert.equal(r1Ledger.entries.find(e => e.issueId === 'RD-002')?.validityActor, 'origin')
+  assert.equal(r1Ledger.entries.find(e => e.issueId === 'RD-003')?.validity, 'pending')
+
+  // Case A: R2 multi-reviewer aggregation:
+  // - RD-001: both vote fixed -> verification = 'passed'
+  // - RD-002: codex votes withdrawn WITHOUT evidence, antigravity votes withdrawn WITH evidence -> conservatively 'disputed'!
+  // - RD-003: codex votes fixed, antigravity votes not_fixed -> verification = 'failed'!
+  // - New R2 regression in reviewdock-findings -> appended as RD-004 (no collision!)
+  const r2CaseA = buildOrReconcileFindingsLedger({
+    runId: 'run-r2',
+    round: 2,
+    previousRunId: 'run-r1',
+    previousLedger: r1Ledger,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [
+          { id: 'new1', severity: 'medium', file: 'src/a.ts', line: 14, title: 'Guard swallows valid empty string', evidence: 'empty string returns early', sources: ['codex'], status: 'open' }
+        ],
+        verification: parseReviewVerificationBlock(
+          '```reviewdock-verification\n' +
+          JSON.stringify([
+            { issueId: 'RD-001', result: 'fixed', note: 'Verified' },
+            { issueId: 'RD-002', result: 'withdrawn', note: 'Looks fine' }, // missing evidence!
+            { issueId: 'RD-003', result: 'fixed', note: 'Locked' }
+          ]) +
+          '\n```'
+        )
+      },
+      {
+        slotId: 'antigravity',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock(
+          '```reviewdock-verification\n' +
+          JSON.stringify([
+            { issueId: 'RD-001', result: 'fixed', note: 'Confirmed' },
+            { issueId: 'RD-002', result: 'withdrawn', note: 'Checked middleware', evidence: 'Verified src/middleware.ts:15 rejects body > 1MB' },
+            { issueId: 'RD-003', result: 'not_fixed', note: 'Second writer still bypasses lock' }
+          ]) +
+          '\n```'
+        )
+      }
+    ],
+    nowIso: '2026-01-01T00:05:00.000Z'
+  })
+
+  assert.equal(r2CaseA.missingVerificationSlots, undefined)
+  assert.equal(r2CaseA.entries.length, 4)
+  assert.equal(r2CaseA.entries.find(e => e.issueId === 'RD-001')?.verification, 'passed')
+  assert.equal(isBlockingEntryResolved(r2CaseA.entries.find(e => e.issueId === 'RD-001')!), true)
+
+  // Withdrawn without evidence -> conservatively disputed (NOT resolved!)
+  const rd2A = r2CaseA.entries.find(e => e.issueId === 'RD-002')!
+  assert.equal(rd2A.validity, 'disputed')
+  assert.equal(rd2A.withdrawnWithEvidence, undefined)
+  assert.equal(isBlockingEntryResolved(rd2A), false)
+
+  // One not_fixed vote -> verification = 'failed'
+  const rd3A = r2CaseA.entries.find(e => e.issueId === 'RD-003')!
+  assert.equal(rd3A.verification, 'failed')
+  assert.equal(isBlockingEntryResolved(rd3A), false)
+
+  // New R2 regression gets fresh sequential RD-004
+  const rd4A = r2CaseA.entries.find(e => e.issueId === 'RD-004')!
+  assert.equal(rd4A.firstSeenRound, 2)
+  assert.equal(rd4A.requiresVerification, undefined)
+  assert.equal(isBlockingEntryResolved(rd4A), false)
+
+  // Progress counts 1 / 3 verified
+  assert.deepEqual(computeLedgerVerificationProgress(r2CaseA), { verified: 1, total: 3 })
+
+  // Case B: Both R2 reviewers withdraw RD-002 WITH verified evidence -> resolved!
+  const r2CaseB = buildOrReconcileFindingsLedger({
+    runId: 'run-r2b',
+    round: 2,
+    previousRunId: 'run-r1',
+    previousLedger: r1Ledger,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock(
+          '```reviewdock-verification\n' +
+          JSON.stringify([
+            { issueId: 'RD-001', result: 'fixed' },
+            { issueId: 'RD-002', result: 'withdrawn', evidence: 'Verified src/middleware.ts:15 guard' },
+            { issueId: 'RD-003', result: 'fixed' }
+          ]) +
+          '\n```'
+        )
+      },
+      {
+        slotId: 'antigravity',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock(
+          '```reviewdock-verification\n' +
+          JSON.stringify([
+            { issueId: 'RD-001', result: 'fixed' },
+            { issueId: 'RD-002', result: 'withdrawn', evidence: 'Confirmed middleware size cap in tests' },
+            { issueId: 'RD-003', result: 'fixed' }
+          ]) +
+          '\n```'
+        )
+      }
+    ],
+    nowIso: '2026-01-01T00:06:00.000Z'
+  })
+  const rd2B = r2CaseB.entries.find(e => e.issueId === 'RD-002')!
+  assert.equal(rd2B.validity, 'rejected')
+  assert.equal(rd2B.validityActor, 'reviewer')
+  assert.equal(rd2B.withdrawnWithEvidence, true)
+  assert.equal(isBlockingEntryResolved(rd2B), true)
+  assert.deepEqual(computeLedgerVerificationProgress(r2CaseB), { verified: 3, total: 3 })
+
+  // Case C: Reviewer omits RD-003 -> stays unverified & flags missingVerificationSlots + missingVerificationIssueIds
+  const r2CaseC = buildOrReconcileFindingsLedger({
+    runId: 'run-r2c',
+    round: 2,
+    previousRunId: 'run-r1',
+    previousLedger: r1Ledger,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [],
+        verification: parseReviewVerificationBlock(
+          '```reviewdock-verification\n' +
+          JSON.stringify([
+            { issueId: 'RD-001', result: 'fixed' },
+            { issueId: 'RD-002', result: 'withdrawn', evidence: 'Verified guard' }
+          ]) +
+          '\n```'
+        )
+      }
+    ],
+    nowIso: '2026-01-01T00:07:00.000Z'
+  })
+  assert.deepEqual(r2CaseC.missingVerificationSlots, ['codex'])
+  assert.deepEqual(r2CaseC.missingVerificationIssueIds, ['RD-003'])
+  assert.equal(r2CaseC.entries.find(e => e.issueId === 'RD-003')?.verification, 'unverified')
+
+  // Case D: Orthogonal user triage decisions & A3 confirmed-unique stats (accepted_risk & deferred count as valid, not false positives)
+  let triaged = applyUserFindingDecision(r1Ledger, {
+    issueId: 'RD-003',
+    action: 'accepted_risk',
+    reason: 'Single-writer in current deployment',
+    nowIso: '2026-01-01T00:08:00.000Z'
+  })
+  const rd3Triaged = triaged.entries.find(e => e.issueId === 'RD-003')!
+  assert.equal(rd3Triaged.validity, 'confirmed', 'accepted_risk must keep validity=confirmed, never rejected')
+  assert.equal(rd3Triaged.disposition, 'accepted_risk')
+  assert.equal(rd3Triaged.dispositionActor, 'user')
+  assert.equal(isBlockingEntryResolved(rd3Triaged), true)
+
+  const stats = computeReviewerContributions(triaged, ['codex', 'antigravity'])
+  assert.deepEqual(stats, [
+    { slotId: 'codex', reported: 2, uniqueConfirmed: 1 }, // RD-001 confirmed, RD-002 rejected by origin
+    { slotId: 'antigravity', reported: 1, uniqueConfirmed: 1 } // RD-003 accepted_risk counts as confirmed valid
+  ])
+
+  // User decision is strictly preserved across subsequent reconcile merges
+  const reMerged = buildOrReconcileFindingsLedger({
+    runId: 'run-r1',
+    round: 1,
+    existingLedger: triaged,
+    reports: [
+      {
+        slotId: 'codex',
+        parsed: true,
+        findings: [
+          { id: 'f1', severity: 'high', file: 'src/a.ts', line: 10, title: 'Crash on null input', evidence: 'null input crashes', sources: ['codex'], status: 'open' }
+        ]
+      }
+    ],
+    fixes: [
+      {
+        actor: 'origin',
+        status: 'skipped',
+        dispositions: [{ issueId: 'RD-003', action: 'rejected', reason: 'Origin tries to override user' }]
+      }
+    ],
+    nowIso: '2026-01-01T00:09:00.000Z'
+  })
+  const rd3AfterMerge = reMerged.entries.find(e => e.issueId === 'RD-003')!
+  assert.equal(rd3AfterMerge.disposition, 'accepted_risk')
+  assert.equal(rd3AfterMerge.dispositionActor, 'user')
+  assert.equal(rd3AfterMerge.validity, 'confirmed')
+})

@@ -112,6 +112,17 @@ function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : intersection / union
 }
 
+function cmpCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+export function normalizeIssueId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim().toUpperCase()
+  if (!/^[A-Z]{2,10}-\d{1,6}$/.test(trimmed)) return undefined
+  return trimmed
+}
+
 function fingerprintFinding(severity: FindingSeverity, file: string | undefined, line: number | undefined, title: string): string {
   const bucket = line ? Math.floor(line / 6) : 0
   const stem = title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim().slice(0, 60)
@@ -152,14 +163,20 @@ export function extractStructuredFindings(
         const detail = typeof rec.detail === 'string' && rec.detail.trim()
           ? rec.detail.replace(/\s+/g, ' ').trim().slice(0, 260)
           : undefined
+        const evidence = typeof rec.evidence === 'string' && rec.evidence.trim()
+          ? rec.evidence.replace(/\s+/g, ' ').trim().slice(0, 400)
+          : undefined
+        const issueId = normalizeIssueId(rec.issueId)
         out.push({
           id: fingerprintFinding(severity, file, lineNum, title),
+          ...(issueId ? { issueId } : {}),
           severity,
           ...(file ? { file } : {}),
           ...(lineNum !== undefined ? { line: lineNum } : {}),
           ...(isDirectory !== undefined ? { isDirectory } : {}),
           title,
           ...(detail ? { detail } : {}),
+          ...(evidence ? { evidence } : {}),
           sources: [agent],
           status: 'open'
         })
@@ -241,8 +258,13 @@ export function extractStructuredFindings(
   return out
 }
 
-export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStructuredFinding[] {
-  const merged: Array<CrStructuredFinding & { _tokens: Set<string> }> = []
+export type StructuredFindingCluster = {
+  representative: CrStructuredFinding
+  observations: CrStructuredFinding[]
+}
+
+export function clusterStructuredFindings(allFindings: CrStructuredFinding[]): StructuredFindingCluster[] {
+  const merged: Array<CrStructuredFinding & { _tokens: Set<string>; _obs: CrStructuredFinding[] }> = []
 
   for (const f of allFindings) {
     const tokens = tokenizeTitle(f.title)
@@ -261,6 +283,7 @@ export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStruc
     })
 
     if (match) {
+      match._obs.push(f)
       for (const src of f.sources) {
         if (!match.sources.includes(src)) match.sources.push(src)
       }
@@ -280,6 +303,7 @@ export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStruc
         }
       }
       if (!match.detail && f.detail) match.detail = f.detail
+      if (!match.evidence && f.evidence) match.evidence = f.evidence
       if (f.title.length > match.title.length && match.title.length < 24) {
         match.title = f.title
       }
@@ -287,7 +311,8 @@ export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStruc
       merged.push({
         ...f,
         sources: [...f.sources],
-        _tokens: tokens
+        _tokens: tokens,
+        _obs: [f]
       })
     }
   }
@@ -295,10 +320,17 @@ export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStruc
   merged.sort((a, b) =>
     SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
     b.sources.length - a.sources.length ||
-    (a.file || '').localeCompare(b.file || '') ||
+    cmpCodePoint(a.file || '', b.file || '') ||
     (a.line || 0) - (b.line || 0) ||
-    a.title.localeCompare(b.title)
+    cmpCodePoint(a.title, b.title)
   )
 
-  return merged.map(({ _tokens: _, ...clean }) => clean)
+  return merged.map(({ _tokens: _t, _obs, ...clean }) => ({
+    representative: clean,
+    observations: _obs
+  }))
+}
+
+export function deduplicateFindings(allFindings: CrStructuredFinding[]): CrStructuredFinding[] {
+  return clusterStructuredFindings(allFindings).map(c => c.representative)
 }

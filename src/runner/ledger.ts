@@ -1,0 +1,1166 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { isValidReviewerSlotId, slotKeyOf } from '../config'
+import {
+  clusterStructuredFindings,
+  extractStructuredFindings,
+  normalizeIssueId
+} from '../findings'
+import type {
+  CrFindingsLedger,
+  CrStructuredFinding,
+  FindingActor,
+  FindingDisposition,
+  FindingSeverity,
+  FindingStateTransition,
+  FindingValidity,
+  FindingVerification,
+  FixDecisionStatus,
+  FixSummaryDisposition,
+  LedgerFindingEntry,
+  LedgerObservation,
+  LedgerVerificationVote,
+  ParsedVerificationItem,
+  ReportVerificationSummary,
+  ReviewerSlotId,
+  UserFindingDecisionAction
+} from '../protocol'
+import {
+  atomicWriteFile,
+  MAX_REPORT_PARSE_BYTES,
+  readTextPrefix,
+  resolveRegularFileInsideDir
+} from './paths'
+import {
+  parseFixSummaryMarkdown,
+  parseReviewVerificationBlock,
+  readCoordinatorDecision
+} from './report-parse'
+import type { Run } from './types'
+
+export const FINDINGS_LEDGER_FILENAME = 'findings-ledger.json'
+
+const SEVERITY_RANK: Record<FindingSeverity, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+  info: 3
+}
+
+function cmpCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+export function isBlockingSeverity(severity: FindingSeverity): boolean {
+  return severity === 'high' || severity === 'medium'
+}
+
+export function isBlockingEntryResolved(entry: Pick<
+  LedgerFindingEntry,
+  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'verification'
+>): boolean {
+  if (!isBlockingSeverity(entry.severity)) return true
+  if (entry.verification === 'passed') return true
+  if (entry.disposition === 'accepted_risk') return true
+  if (entry.validity === 'rejected' && (entry.validityActor === 'user' || entry.withdrawnWithEvidence === true)) {
+    return true
+  }
+  return false
+}
+
+export function isEntryAuthorRejectedOrDisputed(entry: Pick<
+  LedgerFindingEntry,
+  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'verification'
+>): boolean {
+  if (!isBlockingSeverity(entry.severity)) return false
+  if (isBlockingEntryResolved(entry)) return false
+  if (entry.validity === 'disputed') return true
+  if (entry.validity === 'rejected' && entry.validityActor !== 'user' && !entry.withdrawnWithEvidence) {
+    return true
+  }
+  return false
+}
+
+export function isEntryConfirmedValid(entry: Pick<
+  LedgerFindingEntry,
+  'validity' | 'disposition' | 'verification'
+>): boolean {
+  if (entry.validity === 'rejected') return false
+  if (entry.validity === 'confirmed') return true
+  if (
+    entry.disposition === 'to_fix' ||
+    entry.disposition === 'fixed' ||
+    entry.disposition === 'deferred' ||
+    entry.disposition === 'accepted_risk'
+  ) {
+    return true
+  }
+  if (entry.verification === 'passed' || entry.verification === 'failed') return true
+  return false
+}
+
+export function computeLedgerVerificationProgress(
+  ledger: Pick<CrFindingsLedger, 'entries'> | undefined
+): { verified: number; total: number } | null {
+  if (!ledger || !Array.isArray(ledger.entries)) return null
+  const tracked = ledger.entries.filter(e => isBlockingSeverity(e.severity) && e.requiresVerification === true)
+  if (tracked.length === 0) return null
+  const verified = tracked.filter(
+    e => e.verification === 'passed' || (e.validity === 'rejected' && e.withdrawnWithEvidence === true)
+  ).length
+  return { verified, total: tracked.length }
+}
+
+export type ReviewerContributionStat = {
+  slotId: ReviewerSlotId
+  reported: number
+  uniqueConfirmed: number
+}
+
+export function computeReviewerContributions(
+  ledger: Pick<CrFindingsLedger, 'entries'> | undefined,
+  slots: readonly ReviewerSlotId[]
+): ReviewerContributionStat[] {
+  if (!ledger || !Array.isArray(ledger.entries) || ledger.entries.length === 0) return []
+  const orderedSlots = Array.from(new Set(slots.filter(Boolean)))
+  if (orderedSlots.length === 0) return []
+  return orderedSlots.map((slotId) => {
+    let reported = 0
+    let uniqueConfirmed = 0
+    for (const entry of ledger.entries) {
+      const srcs = Array.isArray(entry.sources) ? entry.sources : []
+      if (!srcs.includes(slotId)) continue
+      reported++
+      if (srcs.length === 1 && srcs[0] === slotId && isEntryConfirmedValid(entry)) {
+        uniqueConfirmed++
+      }
+    }
+    return { slotId, reported, uniqueConfirmed }
+  })
+}
+
+export function formatIssueId(num: number): string {
+  const n = Math.max(1, Math.trunc(num))
+  return `RD-${String(n).padStart(3, '0')}`
+}
+
+function parseIssueNumber(issueId: string): number {
+  const m = issueId.match(/(\d+)$/)
+  return m ? Number(m[1]) : 0
+}
+
+function sanitizeShortText(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const clean = raw.replace(/[\r\n\t]+/g, ' ').trim()
+  return clean ? clean.slice(0, maxLen) : undefined
+}
+
+function isValidValidity(v: unknown): v is FindingValidity {
+  return v === 'pending' || v === 'confirmed' || v === 'rejected' || v === 'disputed'
+}
+
+function isValidDisposition(v: unknown): v is FindingDisposition {
+  return v === 'none' || v === 'to_fix' || v === 'fixed' || v === 'deferred' || v === 'accepted_risk'
+}
+
+function isValidVerification(v: unknown): v is FindingVerification {
+  return v === 'unverified' || v === 'passed' || v === 'failed'
+}
+
+function normalizeLedgerEntry(raw: unknown): LedgerFindingEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const issueId = normalizeIssueId(rec.issueId)
+  const severity =
+    rec.severity === 'high' || rec.severity === 'medium' || rec.severity === 'low' || rec.severity === 'info'
+      ? rec.severity
+      : null
+  const title = sanitizeShortText(rec.title, 180)
+  if (!issueId || !severity || !title) return null
+
+  const file = typeof rec.file === 'string' && rec.file.trim() ? rec.file.trim().slice(0, 260) : undefined
+  const line = typeof rec.line === 'number' && Number.isSafeInteger(rec.line) && rec.line >= 0 ? rec.line : undefined
+  const isDirectory = typeof rec.isDirectory === 'boolean' ? rec.isDirectory : undefined
+  const detail = sanitizeShortText(rec.detail, 260)
+  const evidence = sanitizeShortText(rec.evidence, 400)
+  const firstSeenRound =
+    typeof rec.firstSeenRound === 'number' && Number.isSafeInteger(rec.firstSeenRound) && rec.firstSeenRound >= 1
+      ? rec.firstSeenRound
+      : 1
+  const lastSeenRound =
+    typeof rec.lastSeenRound === 'number' && Number.isSafeInteger(rec.lastSeenRound) && rec.lastSeenRound >= firstSeenRound
+      ? rec.lastSeenRound
+      : firstSeenRound
+  const sources = Array.isArray(rec.sources)
+    ? Array.from(new Set(rec.sources.filter((s): s is ReviewerSlotId => typeof s === 'string' && isValidReviewerSlotId(s))))
+    : []
+  const observations: LedgerObservation[] = Array.isArray(rec.observations)
+    ? rec.observations
+        .map((o): LedgerObservation | null => {
+          if (!o || typeof o !== 'object' || Array.isArray(o)) return null
+          const or = o as Record<string, unknown>
+          const slotId = typeof or.slotId === 'string' && isValidReviewerSlotId(or.slotId) ? or.slotId : null
+          const oSev =
+            or.severity === 'high' || or.severity === 'medium' || or.severity === 'low' || or.severity === 'info'
+              ? or.severity
+              : null
+          const oTitle = sanitizeShortText(or.title, 180)
+          if (!slotId || !oSev || !oTitle) return null
+          const oFile = typeof or.file === 'string' && or.file.trim() ? or.file.trim().slice(0, 260) : undefined
+          const oLine = typeof or.line === 'number' && Number.isSafeInteger(or.line) && or.line >= 0 ? or.line : undefined
+          const oIsDir = typeof or.isDirectory === 'boolean' ? or.isDirectory : undefined
+          const oDetail = sanitizeShortText(or.detail, 260)
+          const oEv = sanitizeShortText(or.evidence, 400)
+          const oRound =
+            typeof or.round === 'number' && Number.isSafeInteger(or.round) && or.round >= 1 ? or.round : firstSeenRound
+          return {
+            slotId,
+            severity: oSev,
+            ...(oFile ? { file: oFile } : {}),
+            ...(oLine !== undefined ? { line: oLine } : {}),
+            ...(oIsDir !== undefined ? { isDirectory: oIsDir } : {}),
+            title: oTitle,
+            ...(oDetail ? { detail: oDetail } : {}),
+            ...(oEv ? { evidence: oEv } : {}),
+            round: oRound
+          }
+        })
+        .filter((x): x is LedgerObservation => x !== null)
+    : []
+
+  const verifications: LedgerVerificationVote[] = Array.isArray(rec.verifications)
+    ? rec.verifications
+        .map((v): LedgerVerificationVote | null => {
+          if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+          const vr = v as Record<string, unknown>
+          const slotId = typeof vr.slotId === 'string' && isValidReviewerSlotId(vr.slotId) ? vr.slotId : null
+          const result =
+            vr.result === 'fixed' ||
+            vr.result === 'not_fixed' ||
+            vr.result === 'regressed' ||
+            vr.result === 'upheld' ||
+            vr.result === 'withdrawn'
+              ? vr.result
+              : null
+          const round = typeof vr.round === 'number' && Number.isSafeInteger(vr.round) && vr.round >= 1 ? vr.round : null
+          const at = typeof vr.at === 'string' && vr.at.trim() ? vr.at.trim() : ''
+          if (!slotId || !result || !round || !at) return null
+          const note = sanitizeShortText(vr.note, 400)
+          const vEv = sanitizeShortText(vr.evidence, 500)
+          return {
+            slotId,
+            round,
+            result,
+            ...(note ? { note } : {}),
+            ...(vEv ? { evidence: vEv } : {}),
+            at
+          }
+        })
+        .filter((x): x is LedgerVerificationVote => x !== null)
+    : []
+
+  const history: FindingStateTransition[] = Array.isArray(rec.history)
+    ? rec.history
+        .map((h): FindingStateTransition | null => {
+          if (!h || typeof h !== 'object' || Array.isArray(h)) return null
+          const hr = h as Record<string, unknown>
+          const field =
+            hr.field === 'validity' || hr.field === 'disposition' || hr.field === 'verification' ? hr.field : null
+          const from = typeof hr.from === 'string' ? hr.from : null
+          const to = typeof hr.to === 'string' ? hr.to : null
+          const actor = typeof hr.actor === 'string' && hr.actor.trim() ? (hr.actor.trim() as FindingActor) : null
+          const at = typeof hr.at === 'string' && hr.at.trim() ? hr.at.trim() : null
+          if (!field || from === null || to === null || !actor || !at) return null
+          const reason = sanitizeShortText(hr.reason, 400)
+          const counterEvidence = sanitizeShortText(hr.counterEvidence, 500)
+          return {
+            field,
+            from,
+            to,
+            actor,
+            ...(reason ? { reason } : {}),
+            ...(counterEvidence ? { counterEvidence } : {}),
+            at
+          }
+        })
+        .filter((x): x is FindingStateTransition => x !== null)
+    : []
+
+  const effectiveEvidence = evidence ?? observations.find(o => Boolean(o.evidence))?.evidence
+  const missingEvidence = isBlockingSeverity(severity) ? !effectiveEvidence : undefined
+
+  return {
+    issueId,
+    severity,
+    ...(file ? { file } : {}),
+    ...(line !== undefined ? { line } : {}),
+    ...(isDirectory !== undefined ? { isDirectory } : {}),
+    title,
+    ...(detail ? { detail } : {}),
+    ...(effectiveEvidence ? { evidence: effectiveEvidence } : {}),
+    ...(missingEvidence ? { missingEvidence: true } : {}),
+    firstSeenRound,
+    lastSeenRound,
+    sources: sources.length > 0 ? sources : Array.from(new Set(observations.map(o => o.slotId))),
+    observations,
+    validity: isValidValidity(rec.validity) ? rec.validity : 'pending',
+    ...(typeof rec.validityActor === 'string' && rec.validityActor.trim()
+      ? { validityActor: rec.validityActor.trim() as FindingActor }
+      : {}),
+    ...(sanitizeShortText(rec.validityReason, 400) ? { validityReason: sanitizeShortText(rec.validityReason, 400) } : {}),
+    ...(sanitizeShortText(rec.counterEvidence, 500)
+      ? { counterEvidence: sanitizeShortText(rec.counterEvidence, 500) }
+      : {}),
+    ...(typeof rec.validityUpdatedAt === 'string' && rec.validityUpdatedAt.trim()
+      ? { validityUpdatedAt: rec.validityUpdatedAt.trim() }
+      : {}),
+    ...(rec.withdrawnWithEvidence === true ? { withdrawnWithEvidence: true } : {}),
+    disposition: isValidDisposition(rec.disposition) ? rec.disposition : 'none',
+    ...(typeof rec.dispositionActor === 'string' && rec.dispositionActor.trim()
+      ? { dispositionActor: rec.dispositionActor.trim() as FindingActor }
+      : {}),
+    ...(sanitizeShortText(rec.dispositionReason, 400)
+      ? { dispositionReason: sanitizeShortText(rec.dispositionReason, 400) }
+      : {}),
+    ...(typeof rec.dispositionUpdatedAt === 'string' && rec.dispositionUpdatedAt.trim()
+      ? { dispositionUpdatedAt: rec.dispositionUpdatedAt.trim() }
+      : {}),
+    verification: isValidVerification(rec.verification) ? rec.verification : 'unverified',
+    ...(typeof rec.verificationActor === 'string' && rec.verificationActor.trim()
+      ? { verificationActor: rec.verificationActor.trim() as FindingActor }
+      : {}),
+    ...(sanitizeShortText(rec.verificationReason, 400)
+      ? { verificationReason: sanitizeShortText(rec.verificationReason, 400) }
+      : {}),
+    ...(typeof rec.verificationUpdatedAt === 'string' && rec.verificationUpdatedAt.trim()
+      ? { verificationUpdatedAt: rec.verificationUpdatedAt.trim() }
+      : {}),
+    ...(verifications.length > 0 ? { verifications } : {}),
+    ...(rec.requiresVerification === true ? { requiresVerification: true } : {}),
+    history
+  }
+}
+
+export function readFindingsLedger(dir: string): CrFindingsLedger | null {
+  try {
+    const fileInfo = resolveRegularFileInsideDir(dir, path.join(dir, FINDINGS_LEDGER_FILENAME))
+    if (!fileInfo || fileInfo.size === 0) return null
+    const parsed = JSON.parse(fs.readFileSync(fileInfo.path, 'utf8')) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    if (parsed.schemaVersion !== 1) return null
+    const runId = typeof parsed.runId === 'string' && parsed.runId.trim() ? parsed.runId.trim() : null
+    const round =
+      typeof parsed.round === 'number' && Number.isSafeInteger(parsed.round) && parsed.round >= 1 ? parsed.round : null
+    const updatedAt = typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim() ? parsed.updatedAt.trim() : null
+    if (!runId || !round || !updatedAt || !Array.isArray(parsed.entries)) return null
+    const entries = parsed.entries
+      .map(e => normalizeLedgerEntry(e))
+      .filter((e): e is LedgerFindingEntry => e !== null)
+    const missingVerificationSlots = Array.isArray(parsed.missingVerificationSlots)
+      ? Array.from(
+          new Set(parsed.missingVerificationSlots.filter((s): s is ReviewerSlotId => typeof s === 'string' && isValidReviewerSlotId(s)))
+        )
+      : undefined
+    const missingVerificationIssueIds = Array.isArray(parsed.missingVerificationIssueIds)
+      ? Array.from(
+          new Set(
+            parsed.missingVerificationIssueIds
+              .map(id => normalizeIssueId(id))
+              .filter((id): id is string => Boolean(id))
+          )
+        )
+      : undefined
+    const previousRunId =
+      typeof parsed.previousRunId === 'string' && parsed.previousRunId.trim() ? parsed.previousRunId.trim() : undefined
+    return {
+      schemaVersion: 1,
+      runId,
+      round,
+      ...(previousRunId ? { previousRunId } : {}),
+      updatedAt,
+      ...(missingVerificationSlots && missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
+      ...(missingVerificationIssueIds && missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
+      entries
+    }
+  } catch {
+    return null
+  }
+}
+
+export function writeFindingsLedger(dir: string, ledger: CrFindingsLedger): CrFindingsLedger {
+  const filePath = path.join(dir, FINDINGS_LEDGER_FILENAME)
+  atomicWriteFile(filePath, JSON.stringify(ledger, null, 2) + '\n')
+  return ledger
+}
+
+function recordTransition(
+  entry: LedgerFindingEntry,
+  field: 'validity' | 'disposition' | 'verification',
+  from: string,
+  to: string,
+  actor: FindingActor,
+  at: string,
+  reason?: string,
+  counterEvidence?: string
+): void {
+  if (from === to) return
+  entry.history.push({
+    field,
+    from,
+    to,
+    actor,
+    ...(reason ? { reason } : {}),
+    ...(counterEvidence ? { counterEvidence } : {}),
+    at
+  })
+}
+
+function setValidity(
+  entry: LedgerFindingEntry,
+  next: FindingValidity,
+  actor: FindingActor,
+  at: string,
+  reason?: string,
+  counterEvidence?: string
+): void {
+  const prev = entry.validity
+  if (prev !== next) {
+    recordTransition(entry, 'validity', prev, next, actor, at, reason, counterEvidence)
+    entry.validity = next
+    entry.validityUpdatedAt = at
+  }
+  entry.validityActor = actor
+  if (reason !== undefined) {
+    if (reason) entry.validityReason = reason
+    else delete entry.validityReason
+  }
+  if (counterEvidence !== undefined) {
+    if (counterEvidence) entry.counterEvidence = counterEvidence
+    else delete entry.counterEvidence
+  }
+}
+
+function setDisposition(
+  entry: LedgerFindingEntry,
+  next: FindingDisposition,
+  actor: FindingActor,
+  at: string,
+  reason?: string
+): void {
+  const prev = entry.disposition
+  if (prev !== next) {
+    recordTransition(entry, 'disposition', prev, next, actor, at, reason)
+    entry.disposition = next
+    entry.dispositionUpdatedAt = at
+  }
+  entry.dispositionActor = actor
+  if (reason !== undefined) {
+    if (reason) entry.dispositionReason = reason
+    else delete entry.dispositionReason
+  }
+}
+
+function setVerification(
+  entry: LedgerFindingEntry,
+  next: FindingVerification,
+  actor: FindingActor,
+  at: string,
+  reason?: string
+): void {
+  const prev = entry.verification
+  if (prev !== next) {
+    recordTransition(entry, 'verification', prev, next, actor, at, reason)
+    entry.verification = next
+    entry.verificationUpdatedAt = at
+  }
+  entry.verificationActor = actor
+  if (reason !== undefined) {
+    if (reason) entry.verificationReason = reason
+    else delete entry.verificationReason
+  }
+}
+
+function toObservation(finding: CrStructuredFinding, round: number): LedgerObservation {
+  const slotId = finding.sources[0] || 'codex'
+  return {
+    slotId,
+    severity: finding.severity,
+    ...(finding.file ? { file: finding.file } : {}),
+    ...(finding.line !== undefined ? { line: finding.line } : {}),
+    ...(finding.isDirectory !== undefined ? { isDirectory: finding.isDirectory } : {}),
+    title: finding.title,
+    ...(finding.detail ? { detail: finding.detail } : {}),
+    ...(finding.evidence ? { evidence: finding.evidence } : {}),
+    round
+  }
+}
+
+function observationKey(o: LedgerObservation): string {
+  return `${o.round}|${o.slotId}|${o.severity}|${o.file || ''}|${o.line ?? ''}|${o.title}`
+}
+
+function appendObservationIfNew(entry: LedgerFindingEntry, obs: LedgerObservation): void {
+  const key = observationKey(obs)
+  if (!entry.observations.some(existing => observationKey(existing) === key)) {
+    entry.observations.push(obs)
+  }
+  if (!entry.sources.includes(obs.slotId)) {
+    entry.sources.push(obs.slotId)
+  }
+  if (SEVERITY_RANK[obs.severity] < SEVERITY_RANK[entry.severity]) {
+    entry.severity = obs.severity
+  }
+  if (!entry.file && obs.file) {
+    entry.file = obs.file
+    if (obs.isDirectory !== undefined) entry.isDirectory = obs.isDirectory
+  }
+  if (obs.line !== undefined && (entry.line === undefined || (entry.line === 0 && obs.line > 0))) {
+    entry.line = obs.line
+  }
+  if (!entry.detail && obs.detail) entry.detail = obs.detail
+  if (!entry.evidence && obs.evidence) entry.evidence = obs.evidence
+  if (obs.round > entry.lastSeenRound) entry.lastSeenRound = obs.round
+  if (isBlockingSeverity(entry.severity)) {
+    if (entry.evidence) delete entry.missingEvidence
+    else entry.missingEvidence = true
+  } else {
+    delete entry.missingEvidence
+  }
+}
+
+export type ReconcileLedgerReportInput = {
+  slotId: ReviewerSlotId
+  parsed: boolean
+  findings: CrStructuredFinding[]
+  verification?: ReportVerificationSummary
+}
+
+export type ReconcileLedgerFixInput = {
+  actor: FindingActor
+  status: FixDecisionStatus
+  dispositions: FixSummaryDisposition[]
+}
+
+export type BuildOrReconcileLedgerInput = {
+  runId: string
+  round: number
+  previousRunId?: string
+  previousLedger?: CrFindingsLedger | null
+  existingLedger?: CrFindingsLedger | null
+  reports: ReconcileLedgerReportInput[]
+  fixes?: ReconcileLedgerFixInput[]
+  allReportsReady?: boolean
+  nowIso?: string
+}
+
+export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInput): CrFindingsLedger {
+  const nowIso = input.nowIso ?? new Date().toISOString()
+  const entriesById = new Map<string, LedgerFindingEntry>()
+  const inheritedIds = new Set<string>()
+  const existingEntriesById = new Map<string, LedgerFindingEntry>()
+
+  if (input.existingLedger && Array.isArray(input.existingLedger.entries)) {
+    for (const e of input.existingLedger.entries) {
+      existingEntriesById.set(e.issueId, structuredClone(e))
+    }
+  }
+
+  let maxNum = 0
+  const trackNum = (id: string) => {
+    const n = parseIssueNumber(id)
+    if (n > maxNum) maxNum = n
+  }
+
+  // 1. Seed entries:
+  //    - Round 2+ with previousLedger: inherit all previous entries with stable issueIds,
+  //      and mark unresolved previous blocking entries as requiring verification in this round.
+  //    - Round 1 (no previousLedger): if an existingLedger already exists for this run, preserve
+  //      its issueIds & user decisions so prepare-triage.mjs / user clicks / reconcile never race.
+  if (input.previousLedger && Array.isArray(input.previousLedger.entries)) {
+    for (const prev of input.previousLedger.entries) {
+      const cloned = structuredClone(prev)
+      inheritedIds.add(cloned.issueId)
+      trackNum(cloned.issueId)
+      const needsVer = isBlockingSeverity(cloned.severity) && !isBlockingEntryResolved(cloned)
+      if (needsVer) {
+        cloned.requiresVerification = true
+        // Reset verification status to unverified for the new verification round unless user already resolved it.
+        if (cloned.verification === 'failed') {
+          cloned.verification = 'unverified'
+        }
+      } else {
+        delete cloned.requiresVerification
+      }
+      entriesById.set(cloned.issueId, cloned)
+    }
+    // Preserve any existing current-round entries (e.g. already-assigned R2 regression IDs or user edits)
+    for (const [id, existing] of existingEntriesById.entries()) {
+      trackNum(id)
+      const base = entriesById.get(id)
+      if (!base) {
+        entriesById.set(id, structuredClone(existing))
+      } else {
+        // Merge user decisions and history from existing current-round ledger
+        if (existing.validityActor === 'user') {
+          base.validity = existing.validity
+          base.validityActor = 'user'
+          base.validityReason = existing.validityReason
+          base.validityUpdatedAt = existing.validityUpdatedAt
+          if (existing.counterEvidence) base.counterEvidence = existing.counterEvidence
+          if (!existing.withdrawnWithEvidence) delete base.withdrawnWithEvidence
+        }
+        if (existing.dispositionActor === 'user') {
+          base.disposition = existing.disposition
+          base.dispositionActor = 'user'
+          base.dispositionReason = existing.dispositionReason
+          base.dispositionUpdatedAt = existing.dispositionUpdatedAt
+        }
+        if (existing.history.length > base.history.length) {
+          base.history = structuredClone(existing.history)
+        }
+        if (existing.verifications && existing.verifications.length > 0) {
+          base.verifications = structuredClone(existing.verifications)
+        }
+      }
+    }
+  } else if (existingEntriesById.size > 0) {
+    for (const [id, existing] of existingEntriesById.entries()) {
+      trackNum(id)
+      entriesById.set(id, structuredClone(existing))
+    }
+  }
+
+  // 2. Collect findings from current-round reports.
+  //    - If a finding explicitly carries an issueId that exists in entriesById, attach observation directly.
+  //    - Otherwise cluster unmapped findings deterministically:
+  //      - In Round 1 with NO existing entries: assign RD-001, RD-002... in canonical order.
+  //      - In Round 1 with existing entries: attach observations to matching existing entries (by observationKey
+  //        or first-round cluster match) and append any truly new ones with fresh IDs without mutating existing IDs!
+  //      - In Round 2+ (with previousLedger): NEVER fuzzy-match back onto inherited entries; cluster new R2
+  //        regressions among themselves and append with non-colliding IDs (or match already-created R2 regression entries).
+  const unmappedFindings: CrStructuredFinding[] = []
+  for (const rep of input.reports) {
+    for (const f of rep.findings) {
+      if (f.issueId && entriesById.has(f.issueId)) {
+        appendObservationIfNew(entriesById.get(f.issueId)!, toObservation(f, input.round))
+      } else {
+        unmappedFindings.push(f)
+      }
+    }
+  }
+
+  if (unmappedFindings.length > 0) {
+    const clusters = clusterStructuredFindings(unmappedFindings)
+    const canMatchExistingByObs = (entry: LedgerFindingEntry, obsList: LedgerObservation[]): boolean => {
+      if (inheritedIds.has(entry.issueId)) return false
+      const entryObsKeys = new Set(entry.observations.map(observationKey))
+      return obsList.some(o => entryObsKeys.has(observationKey(o)))
+    }
+    const existingNonInherited = Array.from(entriesById.values()).filter(e => !inheritedIds.has(e.issueId))
+
+    for (const cluster of clusters) {
+      const obsList = cluster.observations.map(f => toObservation(f, input.round))
+      // Check if an existing entry from THIS same round already holds one of these exact observations
+      const matchedSameRound = existingNonInherited.find(e => canMatchExistingByObs(e, obsList))
+      if (matchedSameRound) {
+        for (const obs of obsList) appendObservationIfNew(matchedSameRound, obs)
+        continue
+      }
+
+      maxNum++
+      const issueId = formatIssueId(maxNum)
+      const rep = cluster.representative
+      const evidence = rep.evidence ?? obsList.find(o => Boolean(o.evidence))?.evidence
+      const blocking = isBlockingSeverity(rep.severity)
+      const entry: LedgerFindingEntry = {
+        issueId,
+        severity: rep.severity,
+        ...(rep.file ? { file: rep.file } : {}),
+        ...(rep.line !== undefined ? { line: rep.line } : {}),
+        ...(rep.isDirectory !== undefined ? { isDirectory: rep.isDirectory } : {}),
+        title: rep.title,
+        ...(rep.detail ? { detail: rep.detail } : {}),
+        ...(evidence ? { evidence } : {}),
+        ...(blocking && !evidence ? { missingEvidence: true } : {}),
+        firstSeenRound: input.round,
+        lastSeenRound: input.round,
+        sources: Array.from(new Set(rep.sources)),
+        observations: obsList,
+        validity: 'pending',
+        disposition: 'none',
+        verification: 'unverified',
+        history: []
+      }
+      entriesById.set(issueId, entry)
+      existingNonInherited.push(entry)
+    }
+  }
+
+  // 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round.
+  //    Strictly preserve any user decision (actor === 'user').
+  if (Array.isArray(input.fixes)) {
+    for (const fix of input.fixes) {
+      for (const disp of fix.dispositions) {
+        const entry = entriesById.get(disp.issueId)
+        if (!entry) continue
+        if (entry.validityActor === 'user' || entry.dispositionActor === 'user') continue
+        if (disp.action === 'accepted') {
+          setValidity(entry, 'confirmed', fix.actor, nowIso, disp.reason)
+          delete entry.withdrawnWithEvidence
+          const targetDisp: FindingDisposition = fix.status === 'fixed' ? 'fixed' : 'to_fix'
+          if (entry.disposition !== 'fixed' && entry.disposition !== 'accepted_risk') {
+            setDisposition(entry, targetDisp, fix.actor, nowIso, disp.reason)
+          }
+        } else if (disp.action === 'rejected') {
+          setValidity(entry, 'rejected', fix.actor, nowIso, disp.reason, disp.counterEvidence)
+          delete entry.withdrawnWithEvidence
+        }
+      }
+    }
+  }
+
+  // 4. Round 2+ Verification & O12 Dispute Adjudication aggregation.
+  const requiredEntries = Array.from(entriesById.values()).filter(e => e.requiresVerification === true)
+  const validReports = input.reports.filter(r => r.parsed)
+  const allReportsReady = input.allReportsReady !== false
+  const missingVerificationSlotsSet = new Set<ReviewerSlotId>()
+  const missingVerificationIdsSet = new Set<string>()
+
+  if (requiredEntries.length > 0 && validReports.length > 0) {
+    const validSlots = validReports.map(r => r.slotId)
+    const votesByIssueAndSlot = new Map<string, Map<ReviewerSlotId, ParsedVerificationItem>>()
+
+    for (const rep of validReports) {
+      const ver = rep.verification
+      if (!ver || !ver.parsed) {
+        missingVerificationSlotsSet.add(rep.slotId)
+        for (const reqEntry of requiredEntries) {
+          missingVerificationIdsSet.add(reqEntry.issueId)
+        }
+        continue
+      }
+      const reportedMap = new Map<string, ParsedVerificationItem>()
+      for (const item of ver.items) {
+        reportedMap.set(item.issueId, item)
+      }
+      for (const reqEntry of requiredEntries) {
+        const vote = reportedMap.get(reqEntry.issueId)
+        if (!vote) {
+          missingVerificationSlotsSet.add(rep.slotId)
+          missingVerificationIdsSet.add(reqEntry.issueId)
+          continue
+        }
+        if (!votesByIssueAndSlot.has(reqEntry.issueId)) {
+          votesByIssueAndSlot.set(reqEntry.issueId, new Map())
+        }
+        votesByIssueAndSlot.get(reqEntry.issueId)!.set(rep.slotId, vote)
+
+        // Persist vote on entry (deduplicated per slotId + round; preserve prior timestamp if unchanged)
+        if (!reqEntry.verifications) reqEntry.verifications = []
+        const existingIdx = reqEntry.verifications.findIndex(
+          v => v.slotId === rep.slotId && v.round === input.round
+        )
+        const prevVote = existingIdx >= 0 ? reqEntry.verifications[existingIdx] : undefined
+        const sameVote = Boolean(
+          prevVote &&
+          prevVote.result === vote.result &&
+          (prevVote.note || '') === (vote.note || '') &&
+          (prevVote.evidence || '') === (vote.evidence || '')
+        )
+        const voteRecord: LedgerVerificationVote = {
+          slotId: rep.slotId,
+          round: input.round,
+          result: vote.result,
+          ...(vote.note ? { note: vote.note } : {}),
+          ...(vote.evidence ? { evidence: vote.evidence } : {}),
+          at: sameVote && prevVote ? prevVote.at : nowIso
+        }
+        if (existingIdx >= 0) {
+          reqEntry.verifications[existingIdx] = voteRecord
+        } else {
+          reqEntry.verifications.push(voteRecord)
+        }
+      }
+    }
+
+    for (const entry of requiredEntries) {
+      // Never override an explicit user decision made on this round
+      if (entry.validityActor === 'user' || entry.dispositionActor === 'user') continue
+      const slotVotes = votesByIssueAndSlot.get(entry.issueId)
+      const voteList = slotVotes ? Array.from(slotVotes.entries()) : []
+      if (voteList.length === 0) {
+        entry.verification = 'unverified'
+        continue
+      }
+
+      const wasAuthorRejectedOrDisputed =
+        entry.validity === 'disputed' ||
+        (entry.validity === 'rejected' && entry.validityActor !== 'user' && !entry.withdrawnWithEvidence)
+      const hasDisputeVote = voteList.some(([, v]) => v.result === 'upheld' || v.result === 'withdrawn')
+
+      if (wasAuthorRejectedOrDisputed || hasDisputeVote) {
+        const failedFixVote = voteList.find(([, v]) => v.result === 'not_fixed' || v.result === 'regressed')
+        if (failedFixVote) {
+          setValidity(entry, 'disputed', failedFixVote[0], nowIso, failedFixVote[1].note)
+          delete entry.withdrawnWithEvidence
+          setVerification(entry, 'failed', failedFixVote[0], nowIso, failedFixVote[1].note)
+          continue
+        }
+        const upheldVote = voteList.find(([, v]) => v.result === 'upheld')
+        const unbackedWithdraw = voteList.find(
+          ([, v]) => v.result === 'withdrawn' && !(typeof v.evidence === 'string' && v.evidence.trim().length > 0)
+        )
+        if (upheldVote) {
+          setValidity(entry, 'disputed', upheldVote[0], nowIso, upheldVote[1].note, upheldVote[1].evidence)
+          delete entry.withdrawnWithEvidence
+          continue
+        }
+        if (unbackedWithdraw) {
+          const reason =
+            unbackedWithdraw[1].note ||
+            'Reviewer withdrew finding without verified counter-evidence; conservatively held as disputed'
+          setValidity(entry, 'disputed', unbackedWithdraw[0], nowIso, reason)
+          delete entry.withdrawnWithEvidence
+          continue
+        }
+        const allWithdrawnWithEvidence =
+          allReportsReady &&
+          validSlots.length > 0 &&
+          validSlots.every((slotId) => {
+            const v = slotVotes?.get(slotId)
+            return Boolean(v && v.result === 'withdrawn' && typeof v.evidence === 'string' && v.evidence.trim().length > 0)
+          })
+        if (allWithdrawnWithEvidence) {
+          const combinedEvidence = validSlots
+            .map(s => slotVotes!.get(s)!.evidence!)
+            .filter(Boolean)
+            .join(' | ')
+            .slice(0, 500)
+          const combinedNote = validSlots
+            .map(s => slotVotes!.get(s)!.note)
+            .filter(Boolean)
+            .join(' | ')
+            .slice(0, 400)
+          setValidity(entry, 'rejected', 'reviewer', nowIso, combinedNote || undefined, combinedEvidence)
+          entry.withdrawnWithEvidence = true
+          continue
+        }
+        const allFixed =
+          allReportsReady &&
+          validSlots.length > 0 &&
+          validSlots.every(slotId => slotVotes?.get(slotId)?.result === 'fixed')
+        if (allFixed) {
+          if (entry.validity !== 'confirmed') setValidity(entry, 'confirmed', 'reviewer', nowIso)
+          delete entry.withdrawnWithEvidence
+          if (entry.disposition === 'none' || entry.disposition === 'to_fix') {
+            setDisposition(entry, 'fixed', 'reviewer', nowIso)
+          }
+          setVerification(entry, 'passed', 'reviewer', nowIso)
+        }
+      } else {
+        const failedVote = voteList.find(([, v]) => v.result === 'not_fixed' || v.result === 'regressed')
+        if (failedVote) {
+          if (entry.validity === 'pending') {
+            setValidity(entry, 'confirmed', failedVote[0], nowIso, failedVote[1].note)
+          }
+          setVerification(entry, 'failed', failedVote[0], nowIso, failedVote[1].note)
+        } else if (
+          allReportsReady &&
+          validSlots.length > 0 &&
+          validSlots.every(slotId => slotVotes?.get(slotId)?.result === 'fixed')
+        ) {
+          if (entry.validity === 'pending') {
+            setValidity(entry, 'confirmed', 'reviewer', nowIso)
+          }
+          if (entry.disposition === 'none' || entry.disposition === 'to_fix') {
+            setDisposition(entry, 'fixed', 'reviewer', nowIso)
+          }
+          const combinedNote = validSlots
+            .map(s => slotVotes?.get(s)?.note)
+            .filter(Boolean)
+            .join(' | ')
+            .slice(0, 400)
+          setVerification(entry, 'passed', 'reviewer', nowIso, combinedNote || undefined)
+        } else {
+          if (entry.verification !== 'unverified') {
+            setVerification(entry, 'unverified', 'reviewer', nowIso)
+          }
+        }
+      }
+    }
+  }
+
+  // Stabilize timestamps & history against existingLedger when derived state did not change (idempotent polls).
+  for (const entry of entriesById.values()) {
+    const prev = existingEntriesById.get(entry.issueId)
+    if (!prev) continue
+    if (
+      prev.validity === entry.validity &&
+      prev.validityActor === entry.validityActor &&
+      (prev.validityReason || '') === (entry.validityReason || '') &&
+      (prev.counterEvidence || '') === (entry.counterEvidence || '') &&
+      Boolean(prev.withdrawnWithEvidence) === Boolean(entry.withdrawnWithEvidence)
+    ) {
+      if (prev.validityUpdatedAt) entry.validityUpdatedAt = prev.validityUpdatedAt
+    }
+    if (
+      prev.disposition === entry.disposition &&
+      prev.dispositionActor === entry.dispositionActor &&
+      (prev.dispositionReason || '') === (entry.dispositionReason || '')
+    ) {
+      if (prev.dispositionUpdatedAt) entry.dispositionUpdatedAt = prev.dispositionUpdatedAt
+    }
+    if (
+      prev.verification === entry.verification &&
+      prev.verificationActor === entry.verificationActor &&
+      (prev.verificationReason || '') === (entry.verificationReason || '')
+    ) {
+      if (prev.verificationUpdatedAt) entry.verificationUpdatedAt = prev.verificationUpdatedAt
+    }
+    if (
+      prev.validity === entry.validity &&
+      prev.disposition === entry.disposition &&
+      prev.verification === entry.verification &&
+      prev.history.length > 0
+    ) {
+      entry.history = structuredClone(prev.history)
+    }
+  }
+
+  const orderedEntries = Array.from(entriesById.values()).sort(
+    (a, b) => parseIssueNumber(a.issueId) - parseIssueNumber(b.issueId) || cmpCodePoint(a.issueId, b.issueId)
+  )
+
+  const missingVerificationSlots = Array.from(missingVerificationSlotsSet)
+  const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
+    (a, b) => parseIssueNumber(a) - parseIssueNumber(b) || cmpCodePoint(a, b)
+  )
+
+  return {
+    schemaVersion: 1,
+    runId: input.runId,
+    round: input.round,
+    ...(input.previousRunId ? { previousRunId: input.previousRunId } : {}),
+    updatedAt: nowIso,
+    ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
+    ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
+    entries: orderedEntries
+  }
+}
+
+export function applyUserFindingDecision(
+  ledger: CrFindingsLedger,
+  options: {
+    issueId: string
+    action: UserFindingDecisionAction
+    reason?: string
+    nowIso?: string
+    resetBaseline?: LedgerFindingEntry
+  }
+): CrFindingsLedger {
+  const normalizedId = normalizeIssueId(options.issueId)
+  if (!normalizedId) throw Error(`Invalid issueId: ${options.issueId}`)
+  const cloned = structuredClone(ledger)
+  const entry = cloned.entries.find(e => e.issueId === normalizedId)
+  if (!entry) throw Error(`Finding ${normalizedId} not found in ledger`)
+  const nowIso = options.nowIso ?? new Date().toISOString()
+  const reason = sanitizeShortText(options.reason, 300)
+
+  if (options.action === 'to_fix') {
+    setValidity(entry, 'confirmed', 'user', nowIso, reason ?? '')
+    delete entry.withdrawnWithEvidence
+    setDisposition(entry, 'to_fix', 'user', nowIso, reason ?? '')
+  } else if (options.action === 'rejected') {
+    setValidity(entry, 'rejected', 'user', nowIso, reason ?? '')
+    delete entry.withdrawnWithEvidence
+    setDisposition(entry, 'none', 'user', nowIso, '')
+  } else if (options.action === 'accepted_risk') {
+    // Accepting risk preserves that the finding is real (validity = 'confirmed') while setting disposition = 'accepted_risk'.
+    setValidity(entry, 'confirmed', 'user', nowIso, '')
+    delete entry.withdrawnWithEvidence
+    setDisposition(entry, 'accepted_risk', 'user', nowIso, reason ?? '')
+  } else if (options.action === 'reset') {
+    const base = options.resetBaseline
+    const prevVal = entry.validity
+    const prevDisp = entry.disposition
+    const nextVal: FindingValidity = base ? base.validity : 'pending'
+    const nextDisp: FindingDisposition = base ? base.disposition : 'none'
+    if (prevVal !== nextVal) {
+      recordTransition(entry, 'validity', prevVal, nextVal, 'user', nowIso, reason || 'Reset user decision')
+      entry.validity = nextVal
+    }
+    if (base?.validityActor && base.validityActor !== 'user') entry.validityActor = base.validityActor
+    else delete entry.validityActor
+    if (base?.validityReason && base.validityActor !== 'user') entry.validityReason = base.validityReason
+    else delete entry.validityReason
+    if (base?.counterEvidence && base.validityActor !== 'user') entry.counterEvidence = base.counterEvidence
+    else delete entry.counterEvidence
+    if (base?.withdrawnWithEvidence) entry.withdrawnWithEvidence = true
+    else delete entry.withdrawnWithEvidence
+    entry.validityUpdatedAt = nowIso
+
+    if (prevDisp !== nextDisp) {
+      recordTransition(entry, 'disposition', prevDisp, nextDisp, 'user', nowIso, reason || 'Reset user decision')
+      entry.disposition = nextDisp
+    }
+    if (base?.dispositionActor && base.dispositionActor !== 'user') entry.dispositionActor = base.dispositionActor
+    else delete entry.dispositionActor
+    if (base?.dispositionReason && base.dispositionActor !== 'user') entry.dispositionReason = base.dispositionReason
+    else delete entry.dispositionReason
+    entry.dispositionUpdatedAt = nowIso
+  } else {
+    throw Error(`Unsupported finding decision action: ${String(options.action)}`)
+  }
+
+  cloned.updatedAt = nowIso
+  return cloned
+}
+
+function resolvePreviousRunLedger(run: Pick<Run, 'reportDir' | 'previousRunId'>): CrFindingsLedger | null {
+  if (!run.previousRunId) return null
+  const safePrev = path.basename(run.previousRunId)
+  if (!safePrev || safePrev !== run.previousRunId || safePrev === '.' || safePrev === '..') return null
+  const prevDir = path.join(path.dirname(run.reportDir), safePrev)
+  return readFindingsLedger(prevDir)
+}
+
+export function collectRunLedgerInputs(
+  run: Pick<Run, 'reportDir' | 'workspacePath' | 'round' | 'launched' | 'coordinator' | 'fixHandoff' | 'fixPlan'>,
+  dir: string
+): {
+  reports: ReconcileLedgerReportInput[]
+  fixes: ReconcileLedgerFixInput[]
+} {
+  const reports: ReconcileLedgerReportInput[] = []
+  for (const item of run.launched) {
+    if (item.stage !== 'reportReady') continue
+    const slotId = slotKeyOf(item)
+    const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
+    if (!raw) continue
+    const findings = extractStructuredFindings(raw, slotId, run.workspacePath)
+    const verification = parseReviewVerificationBlock(raw)
+    reports.push({
+      slotId,
+      parsed: Boolean(item.findings?.parsed),
+      findings,
+      ...(verification.present ? { verification } : {})
+    })
+  }
+
+  const fixes: ReconcileLedgerFixInput[] = []
+  const seenFixFiles = new Set<string>()
+  const addFixFile = (filePath: string, actor: FindingActor) => {
+    const resolved = path.resolve(filePath)
+    if (seenFixFiles.has(resolved)) return
+    const st = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (!st?.isFile() || st.size === 0) return
+    seenFixFiles.add(resolved)
+    const parsed = parseFixSummaryMarkdown(readTextPrefix(filePath, MAX_REPORT_PARSE_BYTES))
+    if (parsed.dispositions && parsed.dispositions.length > 0) {
+      fixes.push({
+        actor,
+        status: parsed.status,
+        dispositions: parsed.dispositions
+      })
+    }
+  }
+
+  const fixerRole = run.fixPlan?.executor === 'reviewer' || run.fixHandoff?.fixerRole === 'reviewer' ? 'reviewer' : 'origin'
+  const candidateFixSlots: ReviewerSlotId[] = []
+  if (run.fixPlan?.slotId) candidateFixSlots.push(run.fixPlan.slotId)
+  if (run.fixPlan?.agent && !candidateFixSlots.includes(run.fixPlan.agent)) candidateFixSlots.push(run.fixPlan.agent)
+  if (run.coordinator?.agent && !candidateFixSlots.includes(run.coordinator.agent)) candidateFixSlots.push(run.coordinator.agent)
+  if (Array.isArray(run.fixHandoff?.queue)) {
+    for (const step of run.fixHandoff.queue) {
+      const sk = slotKeyOf(step)
+      if (!candidateFixSlots.includes(sk)) candidateFixSlots.push(sk)
+      if (step.reportPath) {
+        addFixFile(step.reportPath, step.role === 'reviewer' ? sk : 'origin')
+      }
+    }
+  }
+  for (const item of run.launched) {
+    const sk = slotKeyOf(item)
+    if (!candidateFixSlots.includes(sk)) candidateFixSlots.push(sk)
+  }
+  for (const slot of candidateFixSlots) {
+    addFixFile(path.join(dir, `fix-summary-${slot}.md`), fixerRole === 'reviewer' ? slot : 'origin')
+  }
+
+  const coordDecision = readCoordinatorDecision(dir, run.round)
+  if (coordDecision?.dispositions && coordDecision.dispositions.length > 0) {
+    const actor: FindingActor =
+      fixerRole === 'reviewer' ? (coordDecision.slotId || coordDecision.agent || 'reviewer') : 'origin'
+    fixes.push({
+      actor,
+      status: coordDecision.decision,
+      dispositions: coordDecision.dispositions
+    })
+  }
+
+  return { reports, fixes }
+}
+
+function ledgerCoreEquals(a: CrFindingsLedger | null, b: CrFindingsLedger): boolean {
+  if (!a) return false
+  const strip = (l: CrFindingsLedger) => ({ ...l, updatedAt: '' })
+  return JSON.stringify(strip(a)) === JSON.stringify(strip(b))
+}
+
+/**
+ * Synchronize `<reportDir>/findings-ledger.json` for a run when all reviewers are terminal/ready
+ * (or when an existing ledger is already present on disk). Preserves existing user decisions and
+ * only writes to disk when the ledger content actually changed.
+ */
+export function syncRunFindingsLedger(
+  run: Run,
+  dir: string,
+  options?: { force?: boolean; nowIso?: string }
+): { ledger: CrFindingsLedger | null; changed: boolean } {
+  const existing = readFindingsLedger(dir)
+  const previous = resolvePreviousRunLedger(run)
+  const allTerminal =
+    run.launched.length > 0 &&
+    run.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
+  const anyReady = run.launched.some(x => x.stage === 'reportReady')
+
+  if (!options?.force && !existing && !allTerminal) {
+    return { ledger: null, changed: false }
+  }
+  if (!options?.force && !existing && !previous && !anyReady) {
+    return { ledger: null, changed: false }
+  }
+
+  const { reports, fixes } = collectRunLedgerInputs(run, dir)
+  const hasAnyStructuredInput =
+    reports.some(r => r.findings.length > 0 || Boolean(r.verification?.present)) ||
+    Boolean(previous && previous.entries.length > 0) ||
+    Boolean(existing)
+
+  if (!options?.force && !hasAnyStructuredInput) {
+    return { ledger: existing, changed: false }
+  }
+
+  const allReportsReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+  const next = buildOrReconcileFindingsLedger({
+    runId: run.runId,
+    round: Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1,
+    ...(run.previousRunId ? { previousRunId: run.previousRunId } : {}),
+    previousLedger: previous,
+    existingLedger: existing,
+    reports,
+    fixes,
+    allReportsReady,
+    nowIso: options?.nowIso
+  })
+
+  if (existing && ledgerCoreEquals(existing, next)) {
+    const changedOnRun = JSON.stringify(run.findingsLedger || null) !== JSON.stringify(existing)
+    run.findingsLedger = existing
+    return { ledger: existing, changed: changedOnRun }
+  }
+
+  writeFindingsLedger(dir, next)
+  run.findingsLedger = next
+  return { ledger: next, changed: true }
+}
