@@ -906,6 +906,45 @@
         flex-shrink: 0;
       }
 
+      .launch-primary-btn > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .launch-retry-all-btn {
+        flex: 0 0 auto;
+        height: 32px;
+        padding: 0 9px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline-strong);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-size: 11px;
+        font-weight: 550;
+        letter-spacing: -0.01em;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          transform 130ms var(--ease-out),
+          background-color 150ms ease,
+          border-color 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .launch-retry-all-btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      .launch-retry-all-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
       .launch-stop-btn {
         flex: 0 0 auto;
         height: 32px;
@@ -1932,6 +1971,29 @@
         color: var(--status-warn);
         border-color: color-mix(in srgb, var(--status-warn) 30%, transparent);
         background: color-mix(in srgb, var(--status-warn) 8%, transparent);
+      }
+
+      .run-carried-tag {
+        font-size: 9.5px;
+        line-height: 1.25;
+        padding: 0 4px;
+        border-radius: 4px;
+        border: 1px solid var(--accent-border);
+        color: var(--muted-fg);
+        background: var(--accent-soft);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .report-tab-carried {
+        margin-left: 4px;
+        font-size: 9px;
+        line-height: 1.2;
+        padding: 0 3px;
+        border-radius: 3px;
+        border: 1px solid var(--accent-border);
+        background: var(--accent-soft);
+        color: var(--muted-fg);
       }
 
       @media (hover: hover) and (pointer: fine) {
@@ -3257,6 +3319,11 @@
           opacity: 0.92;
         }
 
+        .launch-retry-all-btn:hover:not(:disabled) {
+          background: var(--surface-control-hover);
+          border-color: var(--accent-border);
+        }
+
         .launch-stop-btn:hover:not(:disabled) {
           background: color-mix(in srgb, var(--status-err) 18%, transparent);
           border-color: color-mix(in srgb, var(--status-err) 46%, transparent);
@@ -3313,6 +3380,7 @@
         .switch-btn,
         .stepper-btn,
         .launch-primary-btn,
+        .launch-retry-all-btn,
         .launch-stop-btn,
         .reviewer-chip,
         .reset-reviewers-btn,
@@ -3901,6 +3969,15 @@
             stopCheckpointNote: 'Stop marker written; coordinator will stop at next checkpoint',
             fixHistoryRowTitle: 'R{r} fix · {fixer}',
             retryRound: 'Retry Round {r} ({n})',
+            retryMissing: 'Retry missing ({n})',
+            settleValidReports: 'Settle valid ({n})',
+            retryAll: 'Retry all',
+            retryMissingTip: 'Carry forward {carried} valid report(s) and re-run only {rerun} missing reviewer(s)',
+            settleValidTip: 'Settle this round immediately using {carried} carried-forward valid report(s) without launching new sessions',
+            retryAllTip: 'Discard carried-forward reports and re-run all {n} selected reviewers',
+            retryBaselineChangedTip: 'Workspace code changed since the previous attempt — running a full retry',
+            carriedTag: 'Carried',
+            carriedTagTip: 'Carried forward valid report from {runId}',
             wsProfileAria: 'Workspace configuration profile',
             wsSourceWorkspace: 'Workspace',
             wsSourceInherited: 'Repo inherited',
@@ -4111,6 +4188,15 @@
             stopCheckpointNote: '已写入停止标记，主控将在下一检查点停止',
             fixHistoryRowTitle: '第 {r} 轮修复 · {fixer}',
             retryRound: '重试第 {r} 轮（{n}）',
+            retryMissing: '重跑缺失 ({n})',
+            settleValidReports: '沿用有效报告结算',
+            retryAll: '重跑全部',
+            retryMissingTip: '保留 {carried} 份有效报告，仅重跑 {rerun} 位缺失/无效评审者',
+            settleValidTip: '直接沿用 {carried} 份已有有效报告结算本轮，不启动新的代理会话',
+            retryAllTip: '放弃结转复用，重新运行全部 {n} 位已选评审者',
+            retryBaselineChangedTip: '工作区代码已相对上次尝试发生变化，将自动全量重跑',
+            carriedTag: '沿用',
+            carriedTagTip: '沿用自 {runId} 的有效报告',
             wsProfileAria: '工作区配置状态',
             wsSourceWorkspace: '当前工作区',
             wsSourceInherited: '继承同仓配置',
@@ -4321,6 +4407,15 @@
             stopCheckpointNote: '已寫入停止標記，主控將在下一個檢查點停止',
             fixHistoryRowTitle: '第 {r} 輪修復 · {fixer}',
             retryRound: '重試第 {r} 輪（{n}）',
+            retryMissing: '重跑缺失 ({n})',
+            settleValidReports: '沿用有效報告結算',
+            retryAll: '重跑全部',
+            retryMissingTip: '保留 {carried} 份有效報告，僅重跑 {rerun} 位缺失／無效評審者',
+            settleValidTip: '直接沿用 {carried} 份已有有效報告結算本輪，不啟動新的代理工作階段',
+            retryAllTip: '放棄結轉沿用，重新執行全部 {n} 位已選評審者',
+            retryBaselineChangedTip: '工作區程式碼已相對上次嘗試發生變化，將自動全量重跑',
+            carriedTag: '沿用',
+            carriedTagTip: '沿用自 {runId} 的有效報告',
             wsProfileAria: '工作區設定狀態',
             wsSourceWorkspace: '目前工作區',
             wsSourceInherited: '繼承同倉設定',
@@ -4531,6 +4626,15 @@
             stopCheckpointNote: '停止マーカー記録済み（次のチェックポイントで停止）',
             fixHistoryRowTitle: 'R{r} 修正 · {fixer}',
             retryRound: '第 {r} ラウンドを再試行 ({n})',
+            retryMissing: '不足分のみ再実行 ({n})',
+            settleValidReports: '有効レポートで確定',
+            retryAll: 'すべて再実行',
+            retryMissingTip: '有効なレポート {carried} 件を引き継ぎ、不足・無効な {rerun} 件のみ再実行します',
+            settleValidTip: '新しいセッションを起動せず、引き継いだ有効レポート {carried} 件で直ちに確定します',
+            retryAllTip: '引き継ぎを使わず、選択中の {n} 件すべてを再実行します',
+            retryBaselineChangedTip: '前回からコードが変更されたため、全体を再実行します',
+            carriedTag: '引き継ぎ',
+            carriedTagTip: '{runId} の有効なレポートを引き継ぎ',
             wsProfileAria: 'ワークスペース設定プロファイル',
             wsSourceWorkspace: 'このワークスペース',
             wsSourceInherited: '同一リポ継承',
@@ -4741,6 +4845,15 @@
             stopCheckpointNote: '중지 마커 기록됨 · 다음 체크포인트에서 중지',
             fixHistoryRowTitle: 'R{r} 수정 · {fixer}',
             retryRound: '{r}라운드 재시도 ({n})',
+            retryMissing: '누락 재실행 ({n})',
+            settleValidReports: '유효 보고서로 정산',
+            retryAll: '전체 재실행',
+            retryMissingTip: '유효 보고서 {carried}건을 유지하고 누락/무효 리뷰어 {rerun}명만 재실행합니다',
+            settleValidTip: '새 세션을 시작하지 않고 유지된 유효 보고서 {carried}건으로 즉시 정산합니다',
+            retryAllTip: '유지된 보고서를 쓰지 않고 선택한 리뷰어 {n}명을 모두 재실행합니다',
+            retryBaselineChangedTip: '이전 시도 이후 코드가 변경되어 전체 재실행으로 전환됩니다',
+            carriedTag: '유지',
+            carriedTagTip: '{runId}의 유효 보고서 유지',
             wsProfileAria: '워크스페이스 설정 프로필',
             wsSourceWorkspace: '현재 워크스페이스',
             wsSourceInherited: '동일 저장소 상속',
@@ -4951,6 +5064,15 @@
             stopCheckpointNote: 'Marcador guardado; se detendrá en el próximo punto de control',
             fixHistoryRowTitle: 'Fix R{r} · {fixer}',
             retryRound: 'Reintentar ronda {r} ({n})',
+            retryMissing: 'Reintentar faltantes ({n})',
+            settleValidReports: 'Cerrar con válidos ({n})',
+            retryAll: 'Repetir todo',
+            retryMissingTip: 'Reutiliza {carried} informe(s) válido(s) y vuelve a ejecutar solo {rerun} revisor(es) faltante(s)',
+            settleValidTip: 'Cierra esta ronda de inmediato con {carried} informe(s) válido(s) sin iniciar nuevas sesiones',
+            retryAllTip: 'Descarta informes reutilizados y vuelve a ejecutar los {n} revisores seleccionados',
+            retryBaselineChangedTip: 'El código cambió desde el intento anterior: se ejecutará un reintento completo',
+            carriedTag: 'Reutilizado',
+            carriedTagTip: 'Informe válido reutilizado de {runId}',
             wsProfileAria: 'Perfil de configuración del espacio de trabajo',
             wsSourceWorkspace: 'Espacio actual',
             wsSourceInherited: 'Heredado del repo',
@@ -5161,6 +5283,15 @@
             stopCheckpointNote: 'Marqueur d’arrêt écrit ; arrêt au prochain point de contrôle',
             fixHistoryRowTitle: 'Fix T{r} · {fixer}',
             retryRound: 'Relancer le tour {r} ({n})',
+            retryMissing: 'Relancer manquants ({n})',
+            settleValidReports: 'Valider rapports ({n})',
+            retryAll: 'Tout relancer',
+            retryMissingTip: 'Reprend {carried} rapport(s) valide(s) et relance uniquement {rerun} réviseur(s) manquant(s)',
+            settleValidTip: 'Clôture ce tour immédiatement avec {carried} rapport(s) valide(s) sans lancer de nouvelles sessions',
+            retryAllTip: 'Ignore les rapports repris et relance les {n} réviseurs sélectionnés',
+            retryBaselineChangedTip: 'Le code a changé depuis la tentative précédente : relance complète',
+            carriedTag: 'Repris',
+            carriedTagTip: 'Rapport valide repris depuis {runId}',
             wsProfileAria: 'Profil de configuration de l’espace de travail',
             wsSourceWorkspace: 'Espace actuel',
             wsSourceInherited: 'Hérité du dépôt',
@@ -5371,6 +5502,15 @@
             stopCheckpointNote: 'Marcador gravado; parada no próximo ponto de verificação',
             fixHistoryRowTitle: 'Fix R{r} · {fixer}',
             retryRound: 'Tentar rodada {r} ({n})',
+            retryMissing: 'Repetir faltantes ({n})',
+            settleValidReports: 'Fechar válidos ({n})',
+            retryAll: 'Repetir tudo',
+            retryMissingTip: 'Reaproveita {carried} relatório(s) válido(s) e reexecuta apenas {rerun} revisor(es) faltante(s)',
+            settleValidTip: 'Conclui esta rodada imediatamente com {carried} relatório(s) válido(s) sem iniciar novas sessões',
+            retryAllTip: 'Descarta relatórios reaproveitados e reexecuta todos os {n} revisores selecionados',
+            retryBaselineChangedTip: 'O código mudou desde a tentativa anterior: executando nova revisão completa',
+            carriedTag: 'Reaproveitado',
+            carriedTagTip: 'Relatório válido reaproveitado de {runId}',
             wsProfileAria: 'Perfil de configuração do workspace',
             wsSourceWorkspace: 'Workspace atual',
             wsSourceInherited: 'Herdado do repo',
@@ -5581,6 +5721,15 @@
             stopCheckpointNote: 'Маркер записан; остановка на следующей контрольной точке',
             fixHistoryRowTitle: 'Исправление Р{r} · {fixer}',
             retryRound: 'Повторить раунд {r} ({n})',
+            retryMissing: 'Повторить недостающих ({n})',
+            settleValidReports: 'Завершить с готовыми ({n})',
+            retryAll: 'Все заново',
+            retryMissingTip: 'Сохранит {carried} готовых отчёта(ов) и перезапустит только {rerun} недостающих ревьюеров',
+            settleValidTip: 'Сразу завершит раунд с {carried} готовыми отчётами без запуска новых сессий',
+            retryAllTip: 'Не переносить готовые отчёты и перезапустить всех выбранных ревьюеров ({n})',
+            retryBaselineChangedTip: 'Код изменился с прошлой попытки — будет выполнен полный перезапуск',
+            carriedTag: 'Перенесён',
+            carriedTagTip: 'Перенесённый отчёт из {runId}',
             wsProfileAria: 'Профиль настроек рабочего пространства',
             wsSourceWorkspace: 'Текущий проект',
             wsSourceInherited: 'Из репозитория',
@@ -5791,6 +5940,15 @@
             stopCheckpointNote: 'Durdurma işareti yazıldı; sonraki noktada duracak',
             fixHistoryRowTitle: 'T{r} düzeltme · {fixer}',
             retryRound: 'Tur {r} tekrar ({n})',
+            retryMissing: 'Eksikleri yenile ({n})',
+            settleValidReports: 'Geçerlilerle kapat ({n})',
+            retryAll: 'Tümünü yenile',
+            retryMissingTip: '{carried} geçerli raporu korur ve yalnızca {rerun} eksik inceleyiciyi yeniden çalıştırır',
+            settleValidTip: 'Yeni oturum başlatmadan {carried} geçerli raporla bu turu hemen sonuçlandırır',
+            retryAllTip: 'Korunan raporları kullanma ve seçili {n} inceleyicinin tümünü yeniden çalıştır',
+            retryBaselineChangedTip: 'Önceki denemeden bu yana kod değişti — tam yeniden çalıştırma yapılacak',
+            carriedTag: 'Korundu',
+            carriedTagTip: '{runId} çalıştırmasından korunan geçerli rapor',
             wsProfileAria: 'Çalışma alanı ayar profili',
             wsSourceWorkspace: 'Çalışma alanı',
             wsSourceInherited: 'Depodan miras',
@@ -6001,6 +6159,15 @@
             stopCheckpointNote: 'Stopp-Markierung geschrieben; Stopp am nächsten Prüfpunkt',
             fixHistoryRowTitle: 'R{r}-Fix · {fixer}',
             retryRound: 'Runde {r} wiederholen ({n})',
+            retryMissing: 'Fehlende neu ({n})',
+            settleValidReports: 'Gültige übernehmen ({n})',
+            retryAll: 'Alle neu',
+            retryMissingTip: 'Übernimmt {carried} gültige(n) Bericht(e) und startet nur {rerun} fehlende(n) Prüfer neu',
+            settleValidTip: 'Schließt die Runde sofort mit {carried} übernommenen gültigen Berichten ohne neue Sitzungen ab',
+            retryAllTip: 'Übernommene Berichte verwerfen und alle {n} gewählten Prüfer neu starten',
+            retryBaselineChangedTip: 'Code seit dem letzten Versuch geändert — vollständiger Neustart',
+            carriedTag: 'Übernommen',
+            carriedTagTip: 'Gültiger Bericht übernommen aus {runId}',
             wsProfileAria: 'Arbeitsbereich-Konfigurationsprofil',
             wsSourceWorkspace: 'Arbeitsbereich',
             wsSourceInherited: 'Repo geerbt',
@@ -8335,6 +8502,17 @@
                   elap
               }
 
+              if (x.carriedForward === true) {
+                var carriedSrc = x.carriedForwardFromRunId || lr.retryOfRunId || ''
+                statusHtml =
+                  '<span class="run-carried-tag" data-carried-forward="true" title="' +
+                  esc(carriedSrc ? T('carriedTagTip', { runId: carriedSrc }) : T('carriedTag')) +
+                  '">' +
+                  esc(T('carriedTag')) +
+                  '</span>' +
+                  statusHtml
+              }
+
               if (ov.coverageApplies && x.stage === 'reportReady') {
                 var xCov = x.coverage && x.coverage.status ? x.coverage.status : 'undeclared'
                 var covLbl = xCov === 'complete' ? T('covComplete') : xCov === 'partial' ? T('covPartial') : T('covUndeclared')
@@ -9264,6 +9442,22 @@
           )
         }
 
+        function resolveActiveRetryPreview(snap, lr, runOverview) {
+          if (!lr || !runOverview || !runOverview.retryCurrentRound) return null
+          var scopeRp = state.scopePreview && state.scopePreview.retryPreview
+          var snapRp = snap && snap.retryPreview
+          if (scopeRp && scopeRp.sourceRunId === lr.runId && scopeRp.fallbackReason === 'baseline-changed') {
+            return scopeRp
+          }
+          if (snapRp && snapRp.sourceRunId === lr.runId) {
+            return snapRp
+          }
+          if (scopeRp && scopeRp.sourceRunId === lr.runId) {
+            return scopeRp
+          }
+          return null
+        }
+
         function renderLaunchActionsInnerHtml(snap, runOverview) {
           var activeMode = getReviewMode(snap.config)
           var isArchMode = activeMode === 'architecture'
@@ -9279,16 +9473,43 @@
               (!preview || !lr.scopeToken || preview.scopeToken === lr.scopeToken) &&
               (!lr.reviewScope || lr.reviewScope === activeScope)
           )
+          var retryPreview = resolveActiveRetryPreview(snap, lr, runOverview)
+          var canPartialRetry = Boolean(
+            !requestUncertain &&
+              !state.launching &&
+              sameScopeAsLast &&
+              retryPreview &&
+              retryPreview.eligible === true &&
+              Array.isArray(retryPreview.carriedForwardSlots) &&
+              retryPreview.carriedForwardSlots.length > 0
+          )
+          var carriedCount = canPartialRetry ? retryPreview.carriedForwardSlots.length : 0
+          var rerunCount = canPartialRetry && Array.isArray(retryPreview.rerunSlots) ? retryPreview.rerunSlots.length : 0
+          var isZeroRerun = Boolean(canPartialRetry && (retryPreview.zeroRerunSettle === true || rerunCount === 0))
           var launchBtnLabel =
             state.launching && !requestUncertain
               ? T('starting')
               : requestUncertain
                 ? T('checkStatus')
-                : runOverview && sameScopeAsLast && runOverview.retryCurrentRound
-                  ? T('retryRound', { r: Math.min(rounds, runOverview.round), n: reviewers.length })
-                  : !isArchMode && !isBotReadOnly && runOverview && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
-                    ? T('startRound', { r: Math.min(rounds, runOverview.round + 1), n: reviewers.length })
-                    : T('startReview', { n: reviewers.length })
+                : canPartialRetry && isZeroRerun
+                  ? T('settleValidReports', { n: carriedCount })
+                  : canPartialRetry
+                    ? T('retryMissing', { n: rerunCount })
+                    : runOverview && sameScopeAsLast && runOverview.retryCurrentRound
+                      ? T('retryRound', { r: Math.min(rounds, runOverview.round), n: reviewers.length })
+                      : !isArchMode && !isBotReadOnly && runOverview && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
+                        ? T('startRound', { r: Math.min(rounds, runOverview.round + 1), n: reviewers.length })
+                        : T('startReview', { n: reviewers.length })
+          var launchBtnTitle =
+            reviewers.length === 0 && !requestUncertain
+              ? T('selectReviewerHint')
+              : canPartialRetry && isZeroRerun
+                ? T('settleValidTip', { carried: carriedCount })
+                : canPartialRetry
+                  ? T('retryMissingTip', { carried: carriedCount, rerun: rerunCount })
+                  : retryPreview && retryPreview.fallbackReason === 'baseline-changed' && runOverview && runOverview.retryCurrentRound
+                    ? T('retryBaselineChangedTip')
+                    : ''
           var scopeReady =
             preview &&
             preview.scopeToken &&
@@ -9301,6 +9522,16 @@
             pendingWrites ||
             restoringRun ||
             (!requestUncertain && (reviewers.length === 0 || !scopeReady))
+          var retryAllBtnHtml =
+            canPartialRetry
+              ? '<button type="button" class="launch-retry-all-btn" data-action="retry-all-review"' +
+                (launchDisabled ? ' disabled' : '') +
+                ' title="' +
+                esc(T('retryAllTip', { n: reviewers.length })) +
+                '"><span>' +
+                esc(T('retryAll')) +
+                '</span></button>'
+              : ''
           var stopBtnHtml =
             requestUncertain && state.lastLaunch
               ? '<button type="button" class="launch-stop-btn" data-action="stop-review"' +
@@ -9318,14 +9549,17 @@
               : ''
           return (
             '<button type="button" class="launch-primary-btn" data-action="run-review"' +
+            (canPartialRetry ? ' data-retry-scope="missing"' : '') +
+            (isZeroRerun ? ' data-zero-rerun="true"' : '') +
             (launchDisabled ? ' disabled' : '') +
-            (reviewers.length === 0 && !requestUncertain ? ' title="' + esc(T('selectReviewerHint')) + '"' : '') +
+            (launchBtnTitle ? ' title="' + esc(launchBtnTitle) + '"' : '') +
             '>' +
             PLAY_ICON +
             '<span>' +
             esc(launchBtnLabel) +
             '</span>' +
             '</button>' +
+            retryAllBtnHtml +
             stopBtnHtml
           )
         }
@@ -10420,6 +10654,16 @@
                   .map(function (doc) {
                     var active = doc.id === rv.activeId
                     var tabSlot = doc.slotId || doc.agent || ''
+                    var isCarriedDoc = Boolean(
+                      doc.carriedForward === true ||
+                        (doc.kind === 'agent' &&
+                          tabSlot &&
+                          state.lastLaunch &&
+                          Array.isArray(state.lastLaunch.launched) &&
+                          state.lastLaunch.launched.some(function (li) {
+                            return (li.slotId || li.agent) === tabSlot && li.carriedForward === true
+                          }))
+                    )
                     return (
                       '<button type="button" role="tab" class="report-tab-btn' +
                       (active ? ' is-active' : '') +
@@ -10429,10 +10673,12 @@
                       esc(doc.kind) +
                       '"' +
                       (tabSlot ? ' data-agent="' + esc(tabSlot) + '" data-slot-id="' + esc(tabSlot) + '"' : '') +
+                      (isCarriedDoc ? ' data-carried-forward="true"' : '') +
                       ' title="' +
-                      esc(doc.fileName) +
+                      esc(isCarriedDoc ? doc.fileName + ' · ' + T('carriedTag') : doc.fileName) +
                       '">' +
                       esc(formatReportTabLabel(doc)) +
+                      (isCarriedDoc ? '<span class="report-tab-carried">' + esc(T('carriedTag')) + '</span>' : '') +
                       '</button>'
                     )
                   })
@@ -11768,7 +12014,7 @@
           // In-place update (M10): keep open report viewer, dropdowns, and keyboard focus undisturbed.
           if (!drag) updateRunProgressInPlace(false)
         }
-        async function submitOrCheck(snap) {
+        async function submitOrCheck(snap, launchOpts) {
           var queryOnly = requestUncertain
           var shouldScrollProgress = false
           var launchSucceeded = false
@@ -11836,6 +12082,9 @@
               expectedScopeToken: clickedScopeToken
             }
             if (clickedWsKey) runPayload.expectedTargetWorkspaceKey = clickedWsKey
+            if (launchOpts && (launchOpts.retryScope === 'missing' || launchOpts.retryScope === 'all')) {
+              runPayload.retryScope = launchOpts.retryScope
+            }
             var result = await window.orca.plugin.request(queryOnly ? 'cr.getRunStatus' : 'cr.runReview', queryOnly ?
               { clientRequestId: requestId } : runPayload)
             if (workspaceChanged()) return
@@ -12147,7 +12396,18 @@
               showToast(T('selectReviewerHint'), false)
               return
             }
-            submitOrCheck(snap)
+            var retryScopeAttr = target.getAttribute('data-retry-scope')
+            submitOrCheck(snap, retryScopeAttr === 'missing' || retryScopeAttr === 'all' ? { retryScope: retryScopeAttr } : undefined)
+            return
+          }
+
+          if (action === 'retry-all-review') {
+            if (pendingWrites || restoringRun || state.launching || state.stopping || requestUncertain) return
+            if (getSelectedReviewers(snap.config).length === 0) {
+              showToast(T('selectReviewerHint'), false)
+              return
+            }
+            submitOrCheck(snap, { retryScope: 'all' })
             return
           }
 

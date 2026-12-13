@@ -1750,6 +1750,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
       ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
       : resolveNextRound(sourceRun, w, nowMs, options.resetRound, {
           scopeToken: resolvedScope.preview.scopeToken,
+          headSha: resolvedScope.headSha,
+          baselineDigest: resolvedScope.baselineDigest,
           reviewScope: scopeMode,
           reviewMode,
           isBotHomeOnly,

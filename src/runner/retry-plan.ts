@@ -284,13 +284,24 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
   }
 
   // Code baseline drift guard: never silently carry forward stale reports when workspace code changed.
+  const convergenceLocked = isRunConvergenceLocked(sourceRun)
   const branchChanged = (sourceRun.branch || '') !== (input.workspace.branch || '')
   const headChanged = Boolean(sourceRun.headSha && input.headSha && sourceRun.headSha !== input.headSha)
   const baselineDigestChanged = Boolean(
     sourceRun.baselineDigest && input.baselineDigest && sourceRun.baselineDigest !== input.baselineDigest
   )
+  const exactConvergenceBaselineMatch = Boolean(
+    convergenceLocked &&
+    sourceRun.baselineDigest &&
+    input.baselineDigest &&
+    sourceRun.baselineDigest === input.baselineDigest &&
+    (!sourceRun.headSha || !input.headSha || sourceRun.headSha === input.headSha)
+  )
   const scopeTokenChanged = Boolean(
-    sourceRun.scopeToken && input.scopeToken && sourceRun.scopeToken !== input.scopeToken
+    sourceRun.scopeToken &&
+    input.scopeToken &&
+    sourceRun.scopeToken !== input.scopeToken &&
+    !exactConvergenceBaselineMatch
   )
   if (branchChanged || headChanged || baselineDigestChanged || scopeTokenChanged) {
     return makeFull('baseline-changed', false)
@@ -301,7 +312,6 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
   }
 
   // Build missing-verification set for convergence-locked R2+ rounds.
-  const convergenceLocked = isRunConvergenceLocked(sourceRun)
   const missingVerificationSet = new Set<ReviewerSlotId>([
     ...(sourceGate.missingVerificationSlots ?? []),
     ...(sourceRun.findingsLedger?.missingVerificationSlots ?? [])

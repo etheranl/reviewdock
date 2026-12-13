@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -297,7 +297,11 @@ function runPanelInChromium(t: ChromiumTestContext | undefined, scenario: string
           if (window.scopePreviewError) return Promise.reject(window.scopePreviewError);
           const reqScope = (input && input.scope) || (fixture.config.reviewPolicy && fixture.config.reviewPolicy.reviewScope) || 'auto';
           const reqMode = (input && input.mode) || fixture.config.reviewMode || 'code';
-          const withFixPlan = res => window.nextFixPlanPreview ? { ...res, fixPlanPreview: copy(window.nextFixPlanPreview) } : res;
+          const withFixPlan = res => {
+            let out = window.nextFixPlanPreview ? { ...res, fixPlanPreview: copy(window.nextFixPlanPreview) } : res;
+            if (window.nextRetryPreview) out = { ...out, retryPreview: copy(window.nextRetryPreview) };
+            return out;
+          };
           if (reqMode === 'architecture') {
             const archFixPlan = { executor: 'none', reason: 'architecture-mode', autoFixRequested: Boolean(fixture.config.reviewPolicy.autoFixAndReReview), fixWithReviewerRequested: Boolean(fixture.config.reviewPolicy.fixWithReviewer), hasIndependentReReview: false };
             if (reqScope === 'full-repo') return Promise.resolve({ scopeToken: 'scope-arch-full', reviewMode: 'architecture', requestedMode: 'full-repo', effectiveMode: 'full-repo', isGit: true, uncommittedCount: 0, summary: 'architecture · full-repo (main@fd12c7f)', fixPlanPreview: archFixPlan });
@@ -3478,6 +3482,198 @@ test('real Chromium renders Batch 2 per-finding ledger triage, missingVerificati
         check(!q('[data-ledger-findings="true"]'), 'Legacy run does not render ledger container');
         check(all('.run-finding-row').length === 1 && q('.run-finding-title').textContent.includes('Legacy finding without ledger'), 'Legacy dedupedFindings still render cleanly');
         check(document.documentElement.scrollWidth === 330, 'Legacy run zero overflow at 330px');
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium renders Batch 3 retry-missing, settle-valid, retry-all buttons, carried badges, baseline drift fallback, and zero overflow across 11 locales at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision;
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.reviewPolicy.reviewScope = 'auto';
+        fixture.workspaceProfile = { workspaceKey: 'ws-b3', source: 'workspace', hasOverride: true, displayName: 'demo', focus: '' };
+
+        // 1. INCOMPLETE (unparsedReport) with 1 carried-forward eligible slot + 1 missing slot
+        const unparsedRun = {
+          runId: 'run-b3-unparsed',
+          revision: 1,
+          clientRequestId: 'req-b3-1',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 40000,
+          completedAt: Date.now() - 2000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          workspaceId: 'wt-b3',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/reports/demo/run-b3-unparsed',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          scopeToken: 'scope-auto',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          gate: {
+            verdict: 'INCOMPLETE',
+            reason: 'unparsedReport',
+            high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0,
+            parsedCount: 1, unparsedCount: 1, unparsedSlots: ['claude'],
+            reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true
+          },
+          launched: [
+            {
+              agent: 'codex', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' },
+              reportPath: '/tmp/reports/demo/run-b3-unparsed/codex-review.md',
+              findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }
+            },
+            {
+              agent: 'claude', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'claude-sonnet' }, effective: { model: 'claude-sonnet' },
+              reportPath: '/tmp/reports/demo/run-b3-unparsed/claude-review.md',
+              findings: { parsed: false, verdict: 'unknown', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }
+            }
+          ]
+        };
+        window.nextRetryPreview = {
+          eligible: true,
+          sourceRunId: 'run-b3-unparsed',
+          sourceRound: 1,
+          carriedForwardSlots: ['codex'],
+          rerunSlots: ['claude']
+        };
+        fixture.retryPreview = copy(window.nextRetryPreview);
+        window.nextLatestRun = copy(unparsedRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'wt-b3', displayName: 'demo', branch: 'main' } });
+        await tick();
+        await tick();
+        await tick();
+
+        const primaryBtn = q('[data-action="run-review"]');
+        const retryAllBtn = q('[data-action="retry-all-review"]');
+        check(Boolean(primaryBtn) && primaryBtn.textContent.includes('Retry missing (1)'), 'Primary button shows Retry missing (1): ' + (primaryBtn && primaryBtn.textContent));
+        check(Boolean(retryAllBtn) && retryAllBtn.textContent.includes('Retry all'), 'Secondary button shows Retry all');
+
+        // Verify ALL 11 locales render Retry missing (1) + Retry all with zero horizontal overflow and zero wrapping at 330px!
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const pBtn = q('[data-action="run-review"]');
+          const aBtn = q('[data-action="retry-all-review"]');
+          check(Boolean(pBtn) && Boolean(aBtn), 'Both retry buttons rendered in ' + loc);
+          const pRect = pBtn.getBoundingClientRect();
+          const aRect = aBtn.getBoundingClientRect();
+          check(pRect.height <= 36 && aRect.height <= 36, 'Retry buttons must not wrap vertically in ' + loc);
+          check(aRect.right <= 330, 'Retry all button must stay within 330px viewport in ' + loc + ' (right=' + aRect.right + ')');
+          check(document.documentElement.scrollWidth === 330, 'Batch 3 retry buttons zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // Verify zh exact copy
+        fixture.uiLocale = 'zh';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(q('[data-action="run-review"]').textContent.includes('重跑缺失 (1)'), 'zh primary button shows 重跑缺失 (1)');
+        check(q('[data-action="retry-all-review"]').textContent.includes('重跑全部'), 'zh secondary button shows 重跑全部');
+
+        // 2. Click Retry all -> sends retryScope: 'all'
+        fixture.uiLocale = 'en';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        q('[data-action="retry-all-review"]').click();
+        await tick();
+        const retryAllCall = calls.filter(c => c.method === 'cr.runReview').at(-1);
+        check(Boolean(retryAllCall) && retryAllCall.input.retryScope === 'all', 'Retry all click sends retryScope: all');
+        const retriedRun = copy(unparsedRun);
+        retriedRun.runId = 'run-b3-retried';
+        retriedRun.clientRequestId = retryAllCall.input.clientRequestId;
+        retriedRun.retryOfRunId = 'run-b3-unparsed';
+        retriedRun.retryScope = 'missing';
+        retriedRun.carriedForwardSlots = [{ slotId: 'codex', sourceRunId: 'run-b3-unparsed', elapsedMs: 180000 }];
+        retriedRun.rerunSlots = ['claude'];
+        retriedRun.launched[0].carriedForward = true;
+        retriedRun.launched[0].carriedForwardFromRunId = 'run-b3-unparsed';
+        retriedRun.launched[1].findings = { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 };
+        retriedRun.gate = {
+          verdict: 'INCOMPLETE',
+          reason: 'missingVerification',
+          high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0,
+          parsedCount: 2, missingVerificationSlots: ['claude'], missingVerificationIssueIds: ['RD-001'],
+          reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true
+        };
+        pending['cr.runReview'].ok(retriedRun);
+        await tick();
+
+        // Verify Carried badge rendered on codex row + zero overflow across all 11 locales
+        check(Boolean(q('[data-progress-agent="codex"] [data-carried-forward="true"]')), 'Carried badge rendered on codex row');
+        check(!q('[data-progress-agent="claude"] [data-carried-forward="true"]'), 'Non-carried claude row has no Carried badge');
+
+        // 3. Zero-rerun preview (user unchecked missing reviewer) -> shows Settle valid (1) / 沿用有效报告结算
+        fixture.config.reviewers = ['codex'];
+        fixture.retryPreview = {
+          eligible: true,
+          sourceRunId: 'run-b3-retried',
+          sourceRound: 2,
+          carriedForwardSlots: ['codex'],
+          rerunSlots: [],
+          zeroRerunSettle: true
+        };
+        window.nextRetryPreview = copy(fixture.retryPreview);
+        fixture.uiLocale = 'zh';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(q('[data-action="run-review"]').textContent.includes('沿用有效报告结算'), 'zh zero-rerun button shows 沿用有效报告结算');
+        check(q('[data-progress-agent="codex"] [data-carried-forward="true"]').textContent.trim() === '沿用', 'zh Carried tag shows 沿用');
+        check(document.documentElement.scrollWidth === 330, 'zh zero-rerun + Carried badge zero overflow at 330px');
+
+        // Click primary Retry missing / Settle valid -> sends retryScope: 'missing'
+        q('[data-action="run-review"]').click();
+        await tick();
+        const settleCall = calls.filter(c => c.method === 'cr.runReview').at(-1);
+        check(Boolean(settleCall) && settleCall.input.retryScope === 'missing', 'Primary retry click sends retryScope: missing');
+        pending['cr.runReview'].ok(copy(retriedRun));
+        await tick();
+
+        // 4. Baseline drift fallback -> hides Retry all and falls back to Retry Round
+        fixture.uiLocale = 'en';
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.retryPreview = {
+          eligible: false,
+          sourceRunId: 'run-b3-retried',
+          sourceRound: 2,
+          carriedForwardSlots: [],
+          rerunSlots: ['codex', 'claude'],
+          fallbackReason: 'baseline-changed'
+        };
+        window.nextRetryPreview = copy(fixture.retryPreview);
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(!q('[data-action="retry-all-review"]'), 'Baseline-changed fallback hides Retry all button');
+        check(q('[data-action="run-review"]').textContent.includes('Retry Round'), 'Baseline-changed fallback shows Retry Round');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));

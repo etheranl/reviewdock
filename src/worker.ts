@@ -62,6 +62,7 @@ import type {
   CrPresetApplyResult,
   CrReviewLaunchResult,
   CrReviewPolicy,
+  CrRetryPreview,
   CrStateSnapshot,
   CrWorkspaceProfile,
   DevinModelChoice,
@@ -69,10 +70,11 @@ import type {
   ReviewerSlotId,
   ReviewMode,
   ReviewScopeMode,
+  RetryScope,
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const activeWorkerDisposers = new Set<() => void>()
 
@@ -801,6 +803,13 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Per-workspace profile state & sync cache for agent.launch.before
   const workspaceCtxById = new Map<string, WorkspaceProfileContext>()
+  const lastResolvedScopeByWs = new Map<string, {
+    reviewMode: ReviewMode
+    reviewScope: ReviewScopeMode
+    scopeToken?: string
+    headSha?: string
+    baselineDigest?: string
+  }>()
   let workspaceGeneration = 0
   let lastSnapshotWorkspaceKey: string | null = null
   let lastSnapshotBotWorkspaceId: string | null = null
@@ -1076,6 +1085,67 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  const computeRetryPreviewForWorkspace = (
+    workspace: FocusedWorkspaceInfo | null | undefined,
+    effective: CrConfig,
+    opts?: {
+      reviewMode?: ReviewMode
+      reviewScope?: ReviewScopeMode
+      scopeToken?: string
+      headSha?: string
+      baselineDigest?: string
+      workspaceKey?: string | null
+    }
+  ): CrRetryPreview | undefined => {
+    if (!workspace) return undefined
+    try {
+      const sourceRun = latestWorkspaceRun(workspace, effective.reviewPolicy)
+      if (!sourceRun) return undefined
+      const activeMode: ReviewMode = opts?.reviewMode ?? normalizeReviewMode(effective.reviewMode)
+      const activeScope: ReviewScopeMode = opts?.reviewScope ?? (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
+      const isBotHomeOnly = Boolean(workspace.isBotHomeOnly)
+      const isReadOnlyLocked = activeMode === 'architecture' || isBotHomeOnly
+      const maxRounds = isReadOnlyLocked ? 1 : Math.max(1, effective.reviewPolicy.maxRounds)
+      const cachedScope = opts?.workspaceKey ? lastResolvedScopeByWs.get(opts.workspaceKey) : undefined
+      const matchingCached = cachedScope && cachedScope.reviewMode === activeMode && cachedScope.reviewScope === activeScope
+        ? cachedScope
+        : undefined
+      const scopeToken = opts?.scopeToken ?? matchingCached?.scopeToken
+      const headSha = opts?.headSha ?? matchingCached?.headSha
+      const baselineDigest = opts?.baselineDigest ?? matchingCached?.baselineDigest
+      const targetRound = isReadOnlyLocked
+        ? 1
+        : resolveNextRound(sourceRun, workspace, Date.now(), false, {
+            scopeToken,
+            headSha,
+            baselineDigest,
+            reviewScope: activeScope,
+            reviewMode: activeMode,
+            isBotHomeOnly,
+            maxRounds
+          })
+      const plan = planRetryCarryForward({
+        sourceRun,
+        selectedSlots: effective.reviewers,
+        config: effective,
+        catalog: cachedCatalog,
+        workspace,
+        reviewMode: activeMode,
+        reviewScope: activeScope,
+        targetRound,
+        scopeToken,
+        headSha,
+        baselineDigest
+      })
+      if (!plan.eligible && plan.fallbackReason === 'not-retryable-verdict') {
+        return undefined
+      }
+      return toRetryPreview(plan)
+    } catch {
+      return undefined
+    }
+  }
+
   const snapshot = (
     wsCtx?: WorkspaceProfileContext | null,
     focusedCtx?: ResolvedFocusedContext | null,
@@ -1120,6 +1190,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       lastSnapshotBotWorkspaceId = nextBotWorkspaceId
       snapRevision = revision
     }
+    const retryPreview = computeRetryPreviewForWorkspace(
+      focusedCtx?.targetWorkspace,
+      resolved.config,
+      { workspaceKey: resolved.workspaceKey }
+    )
     return {
       config: panelConfig,
       revision: snapRevision,
@@ -1131,7 +1206,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       workspaceProfile,
       focusedWorkspace: focusedWorkspaceMeta,
       isBotWorkspace,
-      ...(botWorkspaceMeta ? { botWorkspace: botWorkspaceMeta } : {})
+      ...(botWorkspaceMeta ? { botWorkspace: botWorkspaceMeta } : {}),
+      ...(retryPreview ? { retryPreview } : {})
     }
   }
 
@@ -1991,6 +2067,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     liveProbeInFlight.clear()
     devinSlotCursorByRun.clear()
     workspaceCtxById.clear()
+    lastResolvedScopeByWs.clear()
   })
 
   function resolveWatchIntervalMs(envName: string, fallback: number, min: number): number {
@@ -2308,13 +2385,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     const requestedMode: ReviewMode = isReviewMode(input?.mode)
       ? input!.mode
       : normalizeReviewMode(effective.reviewMode)
-    const preview = await previewWorkspaceScopeAsync(
+    const resolvedScope = await resolveGitScopeAsync(
       valid.resolved,
       requestedScope,
       workspace.workspaceId,
       requestedMode,
       { isBotHomeOnly }
     )
+    const preview = resolvedScope.preview
+    if (resolvedProfile.workspaceKey) {
+      lastResolvedScopeByWs.set(resolvedProfile.workspaceKey, {
+        reviewMode: requestedMode,
+        reviewScope: requestedScope,
+        scopeToken: preview.scopeToken,
+        headSha: resolvedScope.headSha,
+        baselineDigest: resolvedScope.baselineDigest
+      })
+    }
     const fixPlanPreview = await computeFixPlanPreview(
       resolvedWs,
       effective,
@@ -2322,6 +2409,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       context?.signal,
       requestedMode
     )
+    const retryPreview = computeRetryPreviewForWorkspace(resolvedWs, effective, {
+      reviewMode: requestedMode,
+      reviewScope: requestedScope,
+      scopeToken: preview.scopeToken,
+      headSha: resolvedScope.headSha,
+      baselineDigest: resolvedScope.baselineDigest,
+      workspaceKey: resolvedProfile.workspaceKey
+    })
     return {
       ...preview,
       workspaceKey: resolvedProfile.workspaceKey,
@@ -2331,7 +2426,8 @@ export default function activate(orca: OrcaWorkerApi): void {
             botWorkspaceId: focusedCtx.botWorkspace.workspaceId
           }
         : {}),
-      fixPlanPreview
+      fixPlanPreview,
+      ...(retryPreview ? { retryPreview } : {})
     }
   })
 
@@ -2379,6 +2475,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       resetRound?: boolean
       scope?: ReviewScopeMode
       mode?: ReviewMode
+      retryScope?: RetryScope
       expectedScopeToken?: string
       expectedTargetWorkspaceKey?: string
       expectedBotWorkspaceId?: string | null
@@ -2389,6 +2486,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     assertRequiredRevision(input?.expectedRevision)
     if (input.mode !== undefined && !isReviewMode(input.mode)) {
       throw Error('Invalid review mode')
+    }
+    if (input.retryScope !== undefined && input.retryScope !== 'missing' && input.retryScope !== 'all') {
+      throw Error('Invalid retryScope: expected "missing" or "all"')
     }
     const expectedTargetWorkspaceKey = assertOptionalWorkspaceKey(input.expectedTargetWorkspaceKey)
     let expectedBotNorm: string | undefined
@@ -2454,6 +2554,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       requestedMode,
       { isBotHomeOnly }
     )
+    if (resolved.workspaceKey) {
+      lastResolvedScopeByWs.set(resolved.workspaceKey, {
+        reviewMode: requestedMode,
+        reviewScope: requestedScope,
+        scopeToken: resolvedScope.preview.scopeToken,
+        headSha: resolvedScope.headSha,
+        baselineDigest: resolvedScope.baselineDigest
+      })
+    }
     if (input.expectedScopeToken !== undefined && input.expectedScopeToken !== resolvedScope.preview.scopeToken) {
       throw Error('REVIEW_SCOPE_CHANGED')
     }
@@ -2593,7 +2702,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     const launched = runMultiAgentReview({ config: effective, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      uiLocale, focus: effectiveFocus, mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, signal, selection: commandSelection,
+      uiLocale, focus: effectiveFocus, mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, retryScope: input.retryScope, signal, selection: commandSelection,
       notify: run => orca.panels.post('cr.runChanged', run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
     ensureRunWatcher(workspace, launched)

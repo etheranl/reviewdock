@@ -773,6 +773,8 @@ export function resolveNextRound(
   resetRound?: boolean,
   options?: {
     scopeToken?: string
+    headSha?: string
+    baselineDigest?: string
     reviewScope?: ReviewScopeMode
     reviewMode?: ReviewMode
     isBotHomeOnly?: boolean
@@ -792,8 +794,24 @@ export function resolveNextRound(
   )
   if (previous.startedAt && nowMs - previous.startedAt > ROUND_CARRYOVER_WINDOW_MS) return 1
   // Scope mode or baseline/working-tree scope token changed -> start fresh at Round 1.
+  // For convergence-locked R2+ runs (which resolve handoff scope as 'uncommitted' while storing the user's
+  // configured reviewScope), allow an unchanged baselineDigest + headSha to keep the current round on retry.
   if (options?.reviewScope && previous.reviewScope && previous.reviewScope !== options.reviewScope) return 1
-  if (options?.scopeToken && previous.scopeToken && previous.scopeToken !== options.scopeToken) return 1
+  const exactConvergenceBaselineMatch = Boolean(
+    isRunConvergenceLocked(previous) &&
+    previous.baselineDigest &&
+    options?.baselineDigest &&
+    previous.baselineDigest === options.baselineDigest &&
+    (!previous.headSha || !options?.headSha || previous.headSha === options.headSha)
+  )
+  if (
+    options?.scopeToken &&
+    previous.scopeToken &&
+    previous.scopeToken !== options.scopeToken &&
+    !exactConvergenceBaselineMatch
+  ) {
+    return 1
+  }
   // Incomplete, failed, or manually stopped previous round -> retry stays at current round (never increments).
   if ((previous.stopRequestedAt && previous.stopReason !== 'convergence_halted') || !previous.reportsComplete || previous.failed.length > 0) {
     return Math.min(maxRounds, prevRound)
