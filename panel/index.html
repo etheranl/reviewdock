@@ -4079,8 +4079,16 @@
             reviewModeCode: 'Code',
             reviewModeArch: 'Architecture',
             reviewModeCodeTip: 'Audit code diffs or repository source with optional auto-fix rounds',
-            reviewModeArchTip: 'Single-round read-only architecture & technical design review (RFCs, proposals, trade-offs)',
+            reviewModeArchTip: 'Read-only architecture & technical design review: independent R1 + multi-round peer cross-review until convergence',
             modeArchReadOnly: 'Architecture · read-only',
+            vArchCrossReviewing: 'Cross-review ({done}/{total})',
+            vArchAwaitingCross: 'Cross-review R{next}',
+            archCrossBadge: 'Cross-Review',
+            archCrossBadgeTip: 'Read-only peer cross-review round comparing peers’ prior-round architecture reports',
+            archConvergedNote: 'Peers converged after Round {r}/{max} cross-review.',
+            archMaxRoundsNote: 'Reached maxRounds ({r}/{max}) — review remaining open trade-offs in the summary.',
+            archDeadlockNote: 'Halted at Round {r}/{max}: disagreements did not converge; escalated to owner.',
+            archAwaitingNote: 'Round 1 settled — entering Round {next}/{max} peer cross-review.',
             focusPhArch: 'Proposal or RFC path (blank = chat/repo)',
             focusTipArch: 'Optional technical proposal, constraints, or RFC/design doc paths; leave blank to audit the current chat proposal or repository architecture',
             archCodePolicyInactive: 'Saved Code policy — inactive in Architecture mode',
@@ -4088,7 +4096,10 @@
             readerArchBriefTab: 'Arch Brief',
             readerProposalBriefTab: 'Proposal',
             toastMode: 'Review mode: {label}',
-            fixPlanArchMode: 'Architecture mode: strictly read-only, single-round (1 round; saved Code policy preserved)',
+            fixPlanArchMode: 'Architecture mode: read-only (no code edits; saved Code policy preserved)',
+            fixPlanArchCrossReview: 'Architecture: read-only · R1 independent + up to {max}-round peer cross-review',
+            fixPlanArchSingleRound: 'Architecture: read-only · 1 independent round (raise max rounds for cross-review)',
+            fixPlanArchSingleReviewer: 'Architecture: read-only · 1 round (select 2+ reviewers for peer cross-review)',
             fixPlanBotReadOnly: 'Bot chat mode: strictly read-only · Bot files protected (1 round; saved Code policy preserved)',
             modeBotReadOnly: 'Bot chat · read-only',
             botReadOnlyPolicyInactive: 'Saved Code policy — inactive in read-only Bot chat mode',
@@ -4311,8 +4322,16 @@
             reviewModeCode: '代码',
             reviewModeArch: '架构方案',
             reviewModeCodeTip: '审阅代码变更或仓库源码，支持多轮自动修复闭环',
-            reviewModeArchTip: '单轮严格只读架构与技术方案评审（RFC、方案权衡与风险决策）',
+            reviewModeArchTip: '严格只读架构与技术方案评审：第 1 轮独立评审 + 多轮同行交叉评审直至收敛',
             modeArchReadOnly: '架构方案 · 只读',
+            vArchCrossReviewing: '交叉评审 ({done}/{total})',
+            vArchAwaitingCross: '待交叉评审 R{next}',
+            archCrossBadge: '交叉评审',
+            archCrossBadgeTip: '严格只读同行交叉评审：互相审阅上一轮独立架构报告并收敛分歧',
+            archConvergedNote: '第 {r}/{max} 轮同行交叉评审后已达成收敛。',
+            archMaxRoundsNote: '已达最大轮次（{r}/{max}），请在摘要中拍板剩余权衡。',
+            archDeadlockNote: '第 {r}/{max} 轮分歧未收敛已止损，请查看摘要拍板。',
+            archAwaitingNote: '独立评审已完成，即将进入第 {next}/{max} 轮同行交叉评审。',
             focusPhArch: '方案要点或 RFC 路径（留空审对话/仓库）',
             focusTipArch: '可选填写技术方案、目标约束或设计文档路径；留空则自动提炼当前对话方案或审阅仓库架构',
             archCodePolicyInactive: '已保存的代码评审策略（架构方案模式不生效）',
@@ -4320,7 +4339,10 @@
             readerArchBriefTab: '架构简报',
             readerProposalBriefTab: '方案摘要',
             toastMode: '评审模式：{label}',
-            fixPlanArchMode: '架构方案模式：严格只读、单轮（1 轮，保留已存代码策略）',
+            fixPlanArchMode: '架构方案模式：严格只读（不改代码，保留已存代码策略）',
+            fixPlanArchCrossReview: '架构模式：严格只读 · 独立评审 + 最多 {max} 轮同行交叉评审',
+            fixPlanArchSingleRound: '架构模式：严格只读 · 单轮独立评审（调高轮数可开启交叉评审）',
+            fixPlanArchSingleReviewer: '架构模式：严格只读 · 单评审 1 轮（选 2+ 位评审可开启交叉评审）',
             fixPlanBotReadOnly: 'Bot 对话模式：严格只读 · 保护 Bot 文件（单轮，保留已存代码策略）',
             modeBotReadOnly: 'Bot 对话 · 只读',
             botReadOnlyPolicyInactive: '已保存的代码评审策略（Bot 对话只读模式不生效）',
@@ -4543,8 +4565,16 @@
             reviewModeCode: '程式碼',
             reviewModeArch: '架構方案',
             reviewModeCodeTip: '審閱程式碼變更或儲存庫原始碼，支援多輪自動修復閉環',
-            reviewModeArchTip: '單輪嚴格唯讀架構與技術方案評審（RFC、方案權衡與風險決策）',
+            reviewModeArchTip: '嚴格唯讀架構與技術方案評審：第 1 輪獨立評審 + 多輪同儕交叉評審直至收斂',
             modeArchReadOnly: '架構方案 · 唯讀',
+            vArchCrossReviewing: '交叉評審 ({done}/{total})',
+            vArchAwaitingCross: '待交叉評審 R{next}',
+            archCrossBadge: '交叉評審',
+            archCrossBadgeTip: '嚴格唯讀同儕交叉評審：互相審閱上一輪架構報告並收斂分歧',
+            archConvergedNote: '第 {r}/{max} 輪同儕交叉評審後已達成收斂。',
+            archMaxRoundsNote: '已達最大輪次（{r}/{max}），請於摘要中拍板剩餘權衡。',
+            archDeadlockNote: '第 {r}/{max} 輪分歧未收斂已止損，請檢視摘要拍板。',
+            archAwaitingNote: '獨立評審已完成，即將進入第 {next}/{max} 輪同儕交叉評審。',
             focusPhArch: '方案要點或 RFC 路徑（留空審對話/倉庫）',
             focusTipArch: '可選填寫技術方案、目標約束或設計文件路徑；留空則提煉目前對話方案或審閱儲存庫架構',
             archCodePolicyInactive: '已儲存的程式碼評審策略（架構方案模式不生效）',
@@ -4552,7 +4582,10 @@
             readerArchBriefTab: '架構簡報',
             readerProposalBriefTab: '方案摘要',
             toastMode: '評審模式：{label}',
-            fixPlanArchMode: '架構方案模式：嚴格唯讀、單輪（1 輪，保留已存程式碼策略）',
+            fixPlanArchMode: '架構方案模式：嚴格唯讀（不改程式碼，保留已存程式碼策略）',
+            fixPlanArchCrossReview: '架構模式：嚴格唯讀 · 獨立評審 + 最多 {max} 輪同儕交叉評審',
+            fixPlanArchSingleRound: '架構模式：嚴格唯讀 · 單輪獨立評審（調高輪數可啟用交叉評審）',
+            fixPlanArchSingleReviewer: '架構模式：嚴格唯讀 · 單評審 1 輪（選 2+ 位評審可啟用交叉評審）',
             fixPlanBotReadOnly: 'Bot 對話模式：嚴格唯讀 · 保護 Bot 檔案（單輪，保留已存程式碼策略）',
             modeBotReadOnly: 'Bot 對話 · 唯讀',
             botReadOnlyPolicyInactive: '已儲存的程式碼評審策略（Bot 對話唯讀模式不生效）',
@@ -4775,8 +4808,16 @@
             reviewModeCode: 'コード',
             reviewModeArch: '設計・構成',
             reviewModeCodeTip: 'コード差分やリポジトリ全体を監査（自動修正ラウンド対応）',
-            reviewModeArchTip: '1ラウンド読み取り専用の設計・アーキテクチャレビュー（RFC・設計案・トレードオフ）',
+            reviewModeArchTip: '読み取り専用の設計・アーキテクチャレビュー：独立R1＋収束まで相互クロスレビュー',
             modeArchReadOnly: '設計・構成 · 読取専用',
+            vArchCrossReviewing: '相互レビュー ({done}/{total})',
+            vArchAwaitingCross: '相互レビュー R{next}',
+            archCrossBadge: '相互レビュー',
+            archCrossBadgeTip: '読み取り専用の相互クロスレビュー：前ラウンドの設計レポートを相互確認',
+            archConvergedNote: 'ラウンド {r}/{max} の相互クロスレビューで収束しました。',
+            archMaxRoundsNote: '最大ラウンド（{r}/{max}）到達 — 要約で未解決のトレードオフを確認してください。',
+            archDeadlockNote: 'ラウンド {r}/{max} で膠着停止 — 未解決の相違をオーナー判断へ提示します。',
+            archAwaitingNote: '独立レビュー完了 — ラウンド {next}/{max} 相互クロスレビューへ進みます。',
             focusPhArch: '設計案・RFCパス（空欄=会話/構成）',
             focusTipArch: '任意の設計案・要件制約・RFCパスを入力。空欄なら現在の会話の提案やリポジトリ構成を監査します',
             archCodePolicyInactive: '保存済みのコード設定（設計・構成モードでは無効）',
@@ -4784,7 +4825,10 @@
             readerArchBriefTab: '設計ブリーフ',
             readerProposalBriefTab: '提案要約',
             toastMode: 'レビューモード: {label}',
-            fixPlanArchMode: '設計モード: 厳格な読み取り専用・1ラウンド（コード設定は保持）',
+            fixPlanArchMode: '設計モード: 厳格な読み取り専用（コード設定は保持）',
+            fixPlanArchCrossReview: '設計モード: 読取専用 · 独立R1＋最大 {max} 回の相互クロスレビュー',
+            fixPlanArchSingleRound: '設計モード: 読取専用 · 独立1回（回数増で相互クロスレビュー有効）',
+            fixPlanArchSingleReviewer: '設計モード: 読取専用 · 単一1回（2名以上で相互クロスレビュー有効）',
             fixPlanBotReadOnly: 'Botチャット: 厳格な読み取り専用・Botファイル保護（1ラウンド）',
             modeBotReadOnly: 'Botチャット · 読取専用',
             botReadOnlyPolicyInactive: '保存済みのコード設定（Bot読取専用モードでは無効）',
@@ -5007,8 +5051,16 @@
             reviewModeCode: '코드',
             reviewModeArch: '아키텍처',
             reviewModeCodeTip: '코드 변경이나 저장소 소스를 감사 (자동 수정 라운드 지원)',
-            reviewModeArchTip: '단일 라운드 읽기 전용 아키텍처·기술 설계 리뷰 (RFC, 제안서, 트레이드오프)',
+            reviewModeArchTip: '읽기 전용 아키텍처·설계 리뷰: 독립 R1 + 수렴 시까지 다중 라운드 동료 교차 리뷰',
             modeArchReadOnly: '아키텍처 · 읽기 전용',
+            vArchCrossReviewing: '교차 리뷰 ({done}/{total})',
+            vArchAwaitingCross: '교차 리뷰 R{next}',
+            archCrossBadge: '교차 리뷰',
+            archCrossBadgeTip: '이전 라운드 아키텍처 리포트를 상호 검토하는 읽기 전용 교차 리뷰 라운드',
+            archConvergedNote: '라운드 {r}/{max} 교차 리뷰 후 수렴 완료되었습니다.',
+            archMaxRoundsNote: '최대 라운드({r}/{max}) 도달 — 요약에서 미결 트레이드오프를 확인하세요.',
+            archDeadlockNote: '라운드 {r}/{max} 교착 중단 — 미결 이견을 소유자 결정으로 넘깁니다.',
+            archAwaitingNote: '독립 리뷰 완료 — 라운드 {next}/{max} 교차 리뷰로 진행합니다.',
             focusPhArch: '설계안/RFC 경로 (비우면 대화/저장소)',
             focusTipArch: '기술 제안, 제약 조건 또는 RFC/설계 문서 경로를 입력하세요. 비워두면 현재 대화의 제안이나 저장소 아키텍처를 검토합니다',
             archCodePolicyInactive: '저장된 코드 정책 (아키텍처 모드에서는 비활성)',
@@ -5016,7 +5068,10 @@
             readerArchBriefTab: '아키텍처 요약',
             readerProposalBriefTab: '제안 요약',
             toastMode: '리뷰 모드: {label}',
-            fixPlanArchMode: '아키텍처 모드: 엄격한 읽기 전용·단일 라운드 (코드 정책 유지)',
+            fixPlanArchMode: '아키텍처 모드: 엄격한 읽기 전용 (코드 정책 유지)',
+            fixPlanArchCrossReview: '아키텍처: 읽기 전용 · 독립 R1 + 최대 {max}라운드 동료 교차 리뷰',
+            fixPlanArchSingleRound: '아키텍처: 읽기 전용 · 1라운드 독립 리뷰 (라운드 증가 시 교차 리뷰)',
+            fixPlanArchSingleReviewer: '아키텍처: 읽기 전용 · 단일 1라운드 (2명 이상 선택 시 교차 리뷰)',
             fixPlanBotReadOnly: 'Bot 채팅 모드: 엄격한 읽기 전용 · Bot 파일 보호 (단일 라운드)',
             modeBotReadOnly: 'Bot 채팅 · 읽기 전용',
             botReadOnlyPolicyInactive: '저장된 코드 정책 (Bot 읽기 전용 모드에서는 비활성)',
@@ -5239,8 +5294,16 @@
             reviewModeCode: 'Código',
             reviewModeArch: 'Arquitectura',
             reviewModeCodeTip: 'Audita cambios de código o el repositorio con correcciones opcionales',
-            reviewModeArchTip: 'Revisión de arquitectura y diseño de 1 ronda en solo lectura (RFC, propuestas, trade-offs)',
+            reviewModeArchTip: 'Revisión de arquitectura en solo lectura: R1 independiente + revisión cruzada hasta converger',
             modeArchReadOnly: 'Arquitectura · solo lectura',
+            vArchCrossReviewing: 'Cruzada ({done}/{total})',
+            vArchAwaitingCross: 'Cruzada R{next}',
+            archCrossBadge: 'Cruzada',
+            archCrossBadgeTip: 'Ronda de revisión cruzada en solo lectura comparando informes de arquitectura previos',
+            archConvergedNote: 'Convergencia alcanzada tras revisión cruzada ronda {r}/{max}.',
+            archMaxRoundsNote: 'Límite maxRounds ({r}/{max}) alcanzado — revisa los trade-offs en el resumen.',
+            archDeadlockNote: 'Detenido en ronda {r}/{max} sin convergencia — decisión del propietario.',
+            archAwaitingNote: 'Ronda 1 completa — pasando a revisión cruzada ronda {next}/{max}.',
             focusPhArch: 'Propuesta o RFC (vacío = chat/repo)',
             focusTipArch: 'Describe la propuesta, objetivos, restricciones o rutas RFC; déjalo vacío para auditar el chat actual o la arquitectura del repositorio',
             archCodePolicyInactive: 'Política de Código guardada — inactiva en modo Arquitectura',
@@ -5248,7 +5311,10 @@
             readerArchBriefTab: 'Resumen arq.',
             readerProposalBriefTab: 'Propuesta',
             toastMode: 'Modo de revisión: {label}',
-            fixPlanArchMode: 'Modo Arquitectura: solo lectura, 1 ronda (política de Código intacta)',
+            fixPlanArchMode: 'Modo Arquitectura: solo lectura (política de Código intacta)',
+            fixPlanArchCrossReview: 'Arquitectura: solo lectura · R1 independiente + hasta {max} rondas cruzadas',
+            fixPlanArchSingleRound: 'Arquitectura: solo lectura · 1 ronda (sube rondas para revisión cruzada)',
+            fixPlanArchSingleReviewer: 'Arquitectura: solo lectura · 1 ronda (elige 2+ revisores para revisión cruzada)',
             fixPlanBotReadOnly: 'Chat del Bot: solo lectura · archivos del Bot protegidos (1 ronda)',
             modeBotReadOnly: 'Bot · solo lectura',
             botReadOnlyPolicyInactive: 'Política de Código guardada — inactiva en modo solo lectura del Bot',
@@ -5471,8 +5537,16 @@
             reviewModeCode: 'Code',
             reviewModeArch: 'Architecture',
             reviewModeCodeTip: 'Auditer les diffs ou le dépôt avec boucles de correction optionnelles',
-            reviewModeArchTip: 'Revue d’architecture et conception en 1 tour lecture seule (RFC, compromis, risques)',
+            reviewModeArchTip: 'Revue d’architecture en lecture seule : T1 indépendant + revue croisée jusqu’à convergence',
             modeArchReadOnly: 'Architecture · lecture seule',
+            vArchCrossReviewing: 'Croisée ({done}/{total})',
+            vArchAwaitingCross: 'Croisée T{next}',
+            archCrossBadge: 'Croisée',
+            archCrossBadgeTip: 'Tour de revue croisée en lecture seule comparant les rapports d’architecture précédents',
+            archConvergedNote: 'Convergence atteinte après la revue croisée tour {r}/{max}.',
+            archMaxRoundsNote: 'Limite maxRounds ({r}/{max}) atteinte — consultez les arbitrages ouverts.',
+            archDeadlockNote: 'Arrêt au tour {r}/{max} sans convergence — arbitrage requis.',
+            archAwaitingNote: 'Tour 1 terminé — passage à la revue croisée tour {next}/{max}.',
             focusPhArch: 'Proposition ou RFC (vide = chat/dépôt)',
             focusTipArch: 'Décrivez la proposition, contraintes ou chemins RFC ; laissez vide pour auditer le chat actif ou l’architecture du dépôt',
             archCodePolicyInactive: 'Règle Code enregistrée — inactive en mode Architecture',
@@ -5480,7 +5554,10 @@
             readerArchBriefTab: 'Brief archi',
             readerProposalBriefTab: 'Proposition',
             toastMode: 'Mode de revue : {label}',
-            fixPlanArchMode: 'Mode Architecture : lecture seule, 1 tour (politique Code conservée)',
+            fixPlanArchMode: 'Mode Architecture : lecture seule (politique Code conservée)',
+            fixPlanArchCrossReview: 'Architecture : lecture seule · T1 indépendant + jusqu’à {max} tours croisés',
+            fixPlanArchSingleRound: 'Architecture : lecture seule · 1 tour (augmentez les tours pour revue croisée)',
+            fixPlanArchSingleReviewer: 'Architecture : lecture seule · 1 tour (2+ relecteurs pour revue croisée)',
             fixPlanBotReadOnly: 'Chat du Bot : lecture seule · fichiers du Bot protégés (1 tour)',
             modeBotReadOnly: 'Bot · lecture seule',
             botReadOnlyPolicyInactive: 'Règle Code enregistrée — inactive en mode lecture seule du Bot',
@@ -5703,8 +5780,16 @@
             reviewModeCode: 'Código',
             reviewModeArch: 'Arquitetura',
             reviewModeCodeTip: 'Auditar diffs de código ou o repositório com rodadas de correção opcionais',
-            reviewModeArchTip: 'Revisão de arquitetura e design de 1 rodada somente leitura (RFCs, propostas, trade-offs)',
+            reviewModeArchTip: 'Revisão de arquitetura somente leitura: R1 independente + revisão cruzada até convergir',
             modeArchReadOnly: 'Arquitetura · somente leitura',
+            vArchCrossReviewing: 'Cruzada ({done}/{total})',
+            vArchAwaitingCross: 'Cruzada R{next}',
+            archCrossBadge: 'Cruzada',
+            archCrossBadgeTip: 'Rodada de revisão cruzada somente leitura comparando relatórios de arquitetura anteriores',
+            archConvergedNote: 'Convergência alcançada após revisão cruzada rodada {r}/{max}.',
+            archMaxRoundsNote: 'Limite maxRounds ({r}/{max}) atingido — revise os trade-offs no resumo.',
+            archDeadlockNote: 'Parado na rodada {r}/{max} sem convergência — decisão do responsável.',
+            archAwaitingNote: 'Rodada 1 concluída — entrando na revisão cruzada rodada {next}/{max}.',
             focusPhArch: 'Proposta ou RFC (vazio = chat/repo)',
             focusTipArch: 'Descreva a proposta, metas, restrições ou caminhos de RFC; deixe vazio para auditar o chat atual ou a arquitetura do repositório',
             archCodePolicyInactive: 'Política de Código salva — inativa no modo Arquitetura',
@@ -5712,7 +5797,10 @@
             readerArchBriefTab: 'Brief arq.',
             readerProposalBriefTab: 'Proposta',
             toastMode: 'Modo de revisão: {label}',
-            fixPlanArchMode: 'Modo Arquitetura: somente leitura, 1 rodada (política de Código mantida)',
+            fixPlanArchMode: 'Modo Arquitetura: somente leitura (política de Código mantida)',
+            fixPlanArchCrossReview: 'Arquitetura: somente leitura · R1 independente + até {max} rodadas cruzadas',
+            fixPlanArchSingleRound: 'Arquitetura: somente leitura · 1 rodada (aumente rodadas p/ revisão cruzada)',
+            fixPlanArchSingleReviewer: 'Arquitetura: somente leitura · 1 rodada (2+ revisores p/ revisão cruzada)',
             fixPlanBotReadOnly: 'Chat do Bot: somente leitura · arquivos do Bot protegidos (1 rodada)',
             modeBotReadOnly: 'Bot · somente leitura',
             botReadOnlyPolicyInactive: 'Política de Código salva — inativa no modo somente leitura do Bot',
@@ -5935,8 +6023,16 @@
             reviewModeCode: 'Код',
             reviewModeArch: 'Архитектура',
             reviewModeCodeTip: 'Аудит диффов или кода репозитория с опциональными раундами правок',
-            reviewModeArchTip: 'Однораундовое архитектурное ревью только для чтения (RFC, дизайн, компромиссы)',
+            reviewModeArchTip: 'Архитектурное ревью только для чтения: независимый Р1 + перекрёстное ревью до сходимости',
             modeArchReadOnly: 'Архитектура · чтение',
+            vArchCrossReviewing: 'Перекрёст. ({done}/{total})',
+            vArchAwaitingCross: 'Перекрёст. Р{next}',
+            archCrossBadge: 'Перекрёстное',
+            archCrossBadgeTip: 'Перекрёстный раунд только для чтения: сравнение отчётов предыдущего раунда',
+            archConvergedNote: 'Сходимость достигнута после перекрёстного раунда {r}/{max}.',
+            archMaxRoundsNote: 'Достигнут лимит maxRounds ({r}/{max}) — проверьте открытые компромиссы.',
+            archDeadlockNote: 'Остановлено на раунде {r}/{max} без сходимости — требуется решение.',
+            archAwaitingNote: 'Раунд 1 завершён — переход к перекрёстному раунду {next}/{max}.',
             focusPhArch: 'План или RFC (пусто = чат/репо)',
             focusTipArch: 'Опишите техническое предложение, цели, ограничения или пути к RFC; оставьте пустым для аудита плана из чата или архитектуры репо',
             archCodePolicyInactive: 'Сохранённая политика кода — неактивна в режиме Архитектуры',
@@ -5944,7 +6040,10 @@
             readerArchBriefTab: 'Арх. бриф',
             readerProposalBriefTab: 'Предложение',
             toastMode: 'Режим ревью: {label}',
-            fixPlanArchMode: 'Архитектура: только чтение, 1 раунд (политика Кода сохранена)',
+            fixPlanArchMode: 'Архитектура: только чтение (политика Кода сохранена)',
+            fixPlanArchCrossReview: 'Архитектура: чтение · независ. Р1 + до {max} перекрёстных раундов',
+            fixPlanArchSingleRound: 'Архитектура: чтение · 1 раунд (увеличьте раунды для перекрёстного ревью)',
+            fixPlanArchSingleReviewer: 'Архитектура: чтение · 1 раунд (выберите 2+ ревьюера для перекрёстного)',
             fixPlanBotReadOnly: 'Чат бота: только чтение · файлы бота защищены (1 раунд)',
             modeBotReadOnly: 'Чат бота · чтение',
             botReadOnlyPolicyInactive: 'Сохранённая политика кода — неактивна в режиме чтения бота',
@@ -6167,8 +6266,16 @@
             reviewModeCode: 'Kod',
             reviewModeArch: 'Mimari',
             reviewModeCodeTip: 'Kod farklarını veya depoyu isteğe bağlı otomatik düzeltmeyle denetle',
-            reviewModeArchTip: 'Tek turlu salt okunur mimari ve teknik tasarım incelemesi (RFC, öneriler, ödünleşimler)',
+            reviewModeArchTip: 'Salt okunur mimari inceleme: bağımsız T1 + yakınsayana kadar eşler arası çapraz inceleme',
             modeArchReadOnly: 'Mimari · salt okunur',
+            vArchCrossReviewing: 'Çapraz ({done}/{total})',
+            vArchAwaitingCross: 'Çapraz T{next}',
+            archCrossBadge: 'Çapraz',
+            archCrossBadgeTip: 'Önceki tur mimari raporlarını karşılaştıran salt okunur çapraz inceleme turu',
+            archConvergedNote: 'Tur {r}/{max} çapraz incelemesi sonunda yakınsadı.',
+            archMaxRoundsNote: 'maxRounds ({r}/{max}) sınırına ulaşıldı — açık dengeleri özette inceleyin.',
+            archDeadlockNote: 'Tur {r}/{max} kilitlenme nedeniyle durduruldu — sahip kararı gerekli.',
+            archAwaitingNote: 'Tur 1 tamamlandı — Tur {next}/{max} çapraz incelemesine geçiliyor.',
             focusPhArch: 'Öneri veya RFC (boş = sohbet/depo)',
             focusTipArch: 'Teknik öneri, hedefler, kısıtlar veya RFC/tasarım belge yolları; boş bırakırsanız mevcut sohbet önerisi veya depo mimarisi incelenir',
             archCodePolicyInactive: 'Kayıtlı Kod politikası — Mimari modda devre dışı',
@@ -6176,7 +6283,10 @@
             readerArchBriefTab: 'Mimari özet',
             readerProposalBriefTab: 'Öneri',
             toastMode: 'İnceleme modu: {label}',
-            fixPlanArchMode: 'Mimari modu: salt okunur, tek tur (Kod politikası korunur)',
+            fixPlanArchMode: 'Mimari modu: salt okunur (Kod politikası korunur)',
+            fixPlanArchCrossReview: 'Mimari: salt okunur · bağımsız T1 + en fazla {max} turluk çapraz inceleme',
+            fixPlanArchSingleRound: 'Mimari: salt okunur · 1 tur (çapraz inceleme için tur sayısını artırın)',
+            fixPlanArchSingleReviewer: 'Mimari: salt okunur · 1 tur (çapraz inceleme için 2+ inceleyici seçin)',
             fixPlanBotReadOnly: 'Bot sohbeti: salt okunur · Bot dosyaları korunur (tek tur)',
             modeBotReadOnly: 'Bot · salt okunur',
             botReadOnlyPolicyInactive: 'Kayıtlı Kod politikası — Bot salt okunur modunda devre dışı',
@@ -6399,8 +6509,16 @@
             reviewModeCode: 'Code',
             reviewModeArch: 'Architektur',
             reviewModeCodeTip: 'Code-Diffs oder Repository mit optionalen Auto-Fix-Runden prüfen',
-            reviewModeArchTip: 'Einrundiges schreibgeschütztes Architektur- & Design-Review (RFCs, Konzepte, Abwägungen)',
+            reviewModeArchTip: 'Schreibgeschütztes Architektur-Review: unabhängige R1 + Peer-Cross-Review bis zur Konvergenz',
             modeArchReadOnly: 'Architektur · Nur-Lese',
+            vArchCrossReviewing: 'Cross-Review ({done}/{total})',
+            vArchAwaitingCross: 'Cross-Review R{next}',
+            archCrossBadge: 'Cross-Review',
+            archCrossBadgeTip: 'Schreibgeschützte Peer-Cross-Review-Runde auf Basis der vorherigen Berichte',
+            archConvergedNote: 'Konvergenz nach Cross-Review in Runde {r}/{max} erreicht.',
+            archMaxRoundsNote: 'maxRounds ({r}/{max}) erreicht — offene Trade-offs in der Zusammenfassung prüfen.',
+            archDeadlockNote: 'In Runde {r}/{max} wegen Stillstand gestoppt — Entscheidung erforderlich.',
+            archAwaitingNote: 'Runde 1 fertig — starte Peer-Cross-Review Runde {next}/{max}.',
             focusPhArch: 'Konzept oder RFC (leer = Chat/Repo)',
             focusTipArch: 'Optionales technisches Konzept, Ziele, Vorgaben oder RFC-Pfade; leer lassen für aktuellen Chat-Vorschlag oder Repo-Architektur',
             archCodePolicyInactive: 'Gespeicherte Code-Regel — im Architektur-Modus inaktiv',
@@ -6408,7 +6526,10 @@
             readerArchBriefTab: 'Arch.-Brief',
             readerProposalBriefTab: 'Konzept',
             toastMode: 'Review-Modus: {label}',
-            fixPlanArchMode: 'Architektur-Modus: strikt schreibgeschützt, 1 Runde (Code-Regeln erhalten)',
+            fixPlanArchMode: 'Architektur-Modus: strikt schreibgeschützt (Code-Regeln erhalten)',
+            fixPlanArchCrossReview: 'Architektur: Nur-Lese · unabhängige R1 + bis zu {max} Runden Cross-Review',
+            fixPlanArchSingleRound: 'Architektur: Nur-Lese · 1 Runde (Runden erhöhen für Cross-Review)',
+            fixPlanArchSingleReviewer: 'Architektur: Nur-Lese · 1 Runde (2+ Prüfer für Cross-Review wählen)',
             fixPlanBotReadOnly: 'Bot-Chat: strikt schreibgeschützt · Bot-Dateien geschützt (1 Runde)',
             modeBotReadOnly: 'Bot-Chat · Nur-Lese',
             botReadOnlyPolicyInactive: 'Gespeicherte Code-Regel — im schreibgeschützten Bot-Modus inaktiv',
@@ -8346,6 +8467,14 @@
           var allowAutoPass = Boolean(lr.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var fix = lr.fixHandoff || null
           var isFixing = Boolean(fix && !lr.stopRequestedAt && !lr.stalledAt && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
+          var acr = lr.reviewMode === 'architecture' && !lr.isBotHomeOnly ? lr.architectureCrossReview || null : null
+          var isArchCrossReview = Boolean(
+            acr &&
+              !lr.stopRequestedAt &&
+              !lr.stalledAt &&
+              lr.dispatchMode !== 'direct' &&
+              (acr.phase === 'awaitingCrossReview' || acr.phase === 'crossReviewing')
+          )
 
           var isConvLocked = Boolean(
             lr.reviewMode !== 'architecture' &&
@@ -8402,6 +8531,9 @@
             } else if (isFixing) {
               fbVerdict = 'IN_PROGRESS'
               fbReason = 'fixing'
+            } else if (isArchCrossReview) {
+              fbVerdict = 'IN_PROGRESS'
+              fbReason = 'crossReviewing'
             } else if (fbUserStopped && (!fbComplete || (fix && fix.phase === 'stopped'))) {
               fbVerdict = 'STOPPED'
               fbReason = 'stopped'
@@ -8526,6 +8658,12 @@
                 verdictLabel = T('vFixing', { fixer: fixerDisplay })
                 verdictClass = 'is-running'
               }
+            } else if (gate.reason === 'crossReviewing' || (lr.reviewMode === 'architecture' && round >= 2)) {
+              verdictLabel =
+                activeCount > 0
+                  ? T('vArchCrossReviewing', { done: doneCount, total: launched.length })
+                  : T('vArchAwaitingCross', { next: Math.min(maxRounds, round + 1) })
+              verdictClass = 'is-running'
             } else {
               verdictLabel = T('vReviewing', { done: doneCount, total: launched.length })
               verdictClass = 'is-running'
@@ -8617,6 +8755,10 @@
             failedCount: failedCount,
             activeCount: activeCount,
             isFixing: isFixing,
+            isArchCrossReview: Boolean(
+              isArchCrossReview || (gate.verdict === 'IN_PROGRESS' && gate.reason === 'crossReviewing')
+            ),
+            archCrossPhase: acr ? acr.phase : '',
             avgRatio: avgRatio,
             high: high,
             medium: medium,
@@ -8645,7 +8787,7 @@
         function renderRunProgressHtml(lr, ov) {
           var launched = Array.isArray(lr.launched) ? lr.launched : []
           var metricHtml = ''
-          if (ov.activeCount > 0 || ov.isFixing) {
+          if (ov.activeCount > 0 || ov.isFixing || ov.isArchCrossReview) {
             var runStart = (ov.isFixing && lr.fixHandoff && lr.fixHandoff.startedAt) || lr.startedAt || (launched[0] && launched[0].startedAt)
             metricHtml = runStart
               ? '<span class="run-total-metric run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
@@ -8667,7 +8809,7 @@
           }
 
           var headActionHtml =
-            ov.activeCount > 0 || ov.isFixing
+            ov.activeCount > 0 || ov.isFixing || ov.isArchCrossReview
               ? '<button type="button" class="run-head-btn" data-action="poll-run" title="' +
                 esc(T('pollRunTip')) +
                 '" aria-label="' +
@@ -8786,21 +8928,6 @@
                     '</button>'
                   : '<div class="run-agent-id">' + agentIdInnerHtml + '</div>'
 
-              var rowArchLens =
-                lr.reviewMode === 'architecture'
-                  ? (x.architectureLens || (lr.architectureLenses && lr.architectureLenses[rowSlotId]) || '')
-                  : ''
-              var rowArchLensLabel = rowArchLens ? getArchLensLabel(rowArchLens) : ''
-              var lensRowHtml = rowArchLensLabel
-                ? '<div class="run-agent-lens-row"><span class="run-lens-tag" data-arch-lens="' +
-                  esc(rowArchLens) +
-                  '" title="' +
-                  esc(getArchLensTip(rowArchLens)) +
-                  '">' +
-                  esc(rowArchLensLabel) +
-                  '</span></div>'
-                : ''
-
               return (
                 '<div class="run-agent-row" data-progress-agent="' +
                 esc(rowSlotId) +
@@ -8813,7 +8940,6 @@
                 statusHtml +
                 '</div>' +
                 '</div>' +
-                lensRowHtml +
                 '<div class="run-agent-bar-track" aria-hidden="true">' +
                 '<div class="run-bar-fill' +
                 barToneClass +
@@ -9379,7 +9505,13 @@
               '">' +
               esc(T('crossReviewBadge')) +
               '</span>'
-            : ''
+            : lr.reviewMode === 'architecture' && ov.round >= 2
+              ? '<span class="run-fix-badge" data-arch-cross-badge="true" title="' +
+                esc(T('archCrossBadgeTip')) +
+                '">' +
+                esc(T('archCrossBadge')) +
+                '</span>'
+              : ''
 
           var closedCount = Number(lr.sessionsClosedCount || 0)
           var coordMetaHtml = ''
@@ -9587,6 +9719,34 @@
                 '</div>'
               : ''
 
+          var archCrossNoteHtml = ''
+          if (lr.reviewMode === 'architecture' && lr.architectureCrossReview && !lr.stopRequestedAt) {
+            var acrMeta = lr.architectureCrossReview
+            var acrNoteText = ''
+            var acrCls = 'run-regression-note'
+            if (acrMeta.phase === 'converged') {
+              acrNoteText = T('archConvergedNote', { r: acrMeta.round, max: acrMeta.maxRounds })
+            } else if (acrMeta.phase === 'maxRoundsReached') {
+              acrNoteText = T('archMaxRoundsNote', { r: acrMeta.round, max: acrMeta.maxRounds })
+              acrCls = 'run-unparsed-note'
+            } else if (acrMeta.phase === 'deadlockHalted') {
+              acrNoteText = T('archDeadlockNote', { r: acrMeta.round, max: acrMeta.maxRounds })
+              acrCls = 'run-unparsed-note'
+            } else if (acrMeta.phase === 'awaitingCrossReview' && ov.isArchCrossReview) {
+              acrNoteText = T('archAwaitingNote', { next: Math.min(acrMeta.maxRounds, acrMeta.round + 1), max: acrMeta.maxRounds })
+            }
+            if (acrNoteText) {
+              archCrossNoteHtml =
+                '<div class="' +
+                acrCls +
+                '" data-arch-cross-review-outcome="' +
+                esc(acrMeta.phase) +
+                '">' +
+                esc(acrNoteText) +
+                '</div>'
+            }
+          }
+
           var stopCheckpointNoteHtml =
             lr.stopRequestedAt && lr.stopCoordinatorDelivery === 'checkpointOnly'
               ? '<div class="run-stop-checkpoint-note">' + esc(T('stopCheckpointNote')) + '</div>'
@@ -9647,6 +9807,7 @@
             '</div>' +
             signOffHtml +
             findingsHtml +
+            archCrossNoteHtml +
             regressionNoteHtml +
             unverifiedFixNoteHtml +
             coverageNoteHtml +
@@ -9718,8 +9879,8 @@
           var activeMode = getReviewMode(snap.config)
           var isArchMode = activeMode === 'architecture'
           var isBotReadOnly = isBotChatOnlyMode(snap)
-          var rounds = isArchMode || isBotReadOnly ? 1 : getMaxReviewRounds(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
+          var rounds = isBotReadOnly ? 1 : (isArchMode && reviewers.length < 2 ? 1 : getMaxReviewRounds(snap.config))
           var activeScope = getReviewScope(snap.config)
           var preview = state.scopePreview
           var lr = state.lastLaunch
@@ -10022,7 +10183,15 @@
             text = T('fixPlanBotReadOnly')
             toneCls = ' is-muted'
           } else if (plan.reason === 'architecture-mode') {
-            text = T('fixPlanArchMode')
+            var archReviewers = getSelectedReviewers(snap.config)
+            var archCfgRounds = getMaxReviewRounds(snap.config)
+            if (archReviewers.length >= 2 && archCfgRounds >= 2) {
+              text = T('fixPlanArchCrossReview', { max: archCfgRounds })
+            } else if (archReviewers.length >= 2) {
+              text = T('fixPlanArchSingleRound')
+            } else {
+              text = T('fixPlanArchSingleReviewer')
+            }
             toneCls = ' is-muted'
           } else if (plan.reason === 'no-origin-session') {
             text = T('fixPlanNoOrigin')
@@ -10037,28 +10206,6 @@
             text = T('fixPlanPolicyOff')
             toneCls = ' is-muted'
           }
-          var archLensPreviewHtml = ''
-          if (plan.reason === 'architecture-mode') {
-            var archReviewers = getSelectedReviewers(snap.config)
-            if (archReviewers.length >= 2) {
-              var lensMap = assignArchLensesForPanel(archReviewers)
-              var lensSummary =
-                T('archLensPreviewPrefix') +
-                archReviewers
-                  .map(function (slotId) {
-                    var slotLbl = formatSlotLabel(slotId, snap.config, snap.catalog, archReviewers)
-                    var lLbl = getArchLensLabel(lensMap[slotId])
-                    return lLbl ? slotLbl + ' (' + lLbl + ')' : slotLbl
-                  })
-                  .join(' · ')
-              archLensPreviewHtml =
-                '<div class="arch-lens-preview" data-arch-lens-preview="true" title="' +
-                esc(lensSummary) +
-                '"><span class="arch-lens-preview-text">' +
-                esc(lensSummary) +
-                '</span></div>'
-            }
-          }
           return (
             '<div class="fix-plan-preview' +
             toneCls +
@@ -10071,8 +10218,7 @@
             '<span class="fix-plan-preview-text">' +
             esc(text) +
             '</span>' +
-            '</div>' +
-            archLensPreviewHtml
+            '</div>'
           )
         }
 
@@ -10188,6 +10334,7 @@
           var activeMode = getReviewMode(snap.config)
           var isArchMode = activeMode === 'architecture'
           var isBotReadOnly = isBotChatOnlyMode(snap)
+          var isMaxRoundsDisabled = isBotReadOnly
           var isCodePolicyDisabled = isArchMode || isBotReadOnly
           var codePolicyInactiveText = isBotReadOnly ? T('botReadOnlyPolicyInactive') : T('archCodePolicyInactive')
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
@@ -10333,9 +10480,9 @@
             '<div class="policy-divider" aria-hidden="true"></div>' +
             '<div class="policy-rounds-wrap">' +
             '<div class="policy-row' +
-            (isCodePolicyDisabled ? ' is-disabled' : '') +
+            (isMaxRoundsDisabled ? ' is-disabled' : '') +
             '" data-policy-control="max-rounds"' +
-            (isCodePolicyDisabled ? ' title="' + esc(codePolicyInactiveText) + '"' : '') +
+            (isMaxRoundsDisabled ? ' title="' + esc(codePolicyInactiveText) + '"' : '') +
             '>' +
             '<span class="policy-title">' +
             esc(T('maxRounds')) +
@@ -10346,7 +10493,7 @@
             '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="-1" aria-label="' +
             esc(T('decRounds')) +
             '"' +
-            (isCodePolicyDisabled || rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
+            (isMaxRoundsDisabled || rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
             '>' +
             MINUS_ICON +
             '</button>' +
@@ -10356,7 +10503,7 @@
             '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="1" aria-label="' +
             esc(T('incRounds')) +
             '"' +
-            (isCodePolicyDisabled || rounds >= PANEL_MAX_REVIEW_ROUNDS ? ' disabled' : '') +
+            (isMaxRoundsDisabled || rounds >= PANEL_MAX_REVIEW_ROUNDS ? ' disabled' : '') +
             '>' +
             PLUS_ICON +
             '</button>' +
@@ -12293,7 +12440,18 @@
               : ''
           state.lastLaunch = run
           var fixingActive = Boolean(run.fixHandoff && !run.stopRequestedAt && !run.stalledAt && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
-          requestUncertain = !run.stalledAt && (fixingActive || run.launched.some(function (x) { return x.status === 'unknown' || x.status === 'pending' || (x.status === 'accepted' && x.stage !== 'reportReady') }))
+          var archCrossReviewActive = Boolean(
+            run.reviewMode === 'architecture' &&
+              !run.isBotHomeOnly &&
+              !run.stopRequestedAt &&
+              !run.stalledAt &&
+              run.dispatchMode !== 'direct' &&
+              (
+                (run.gate && run.gate.verdict === 'IN_PROGRESS' && run.gate.reason === 'crossReviewing') ||
+                (run.architectureCrossReview && run.architectureCrossReview.phase === 'awaitingCrossReview')
+              )
+          )
+          requestUncertain = !run.stalledAt && (fixingActive || archCrossReviewActive || run.launched.some(function (x) { return x.status === 'unknown' || x.status === 'pending' || (x.status === 'accepted' && x.stage !== 'reportReady') }))
           var nextPatchSig =
             run.fixHandoff
               ? JSON.stringify(
@@ -12883,7 +13041,7 @@
           }
 
           if (action === 'step-max-rounds') {
-            if (getReviewMode(snap.config) === 'architecture' || target.disabled) return
+            if (isBotChatOnlyMode(snap) || target.disabled) return
             var delta = Number(target.getAttribute('data-delta'))
             if (!Number.isFinite(delta) || delta === 0) return
             var currentRounds = getMaxReviewRounds(snap.config)

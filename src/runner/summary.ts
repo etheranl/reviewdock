@@ -18,12 +18,13 @@ import type {
   FixerRole,
   LedgerFindingEntry,
   ReportArchitectureLensSummary,
+  ReportCrossReviewSummary,
   ReviewerSlotId,
   SessionCloseStatus,
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings, type ReviewDocStrings } from '../review-i18n'
-import { evaluateGate, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
+import { evaluateGate, isArchitectureCrossReviewEnabled, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
 import { computeReviewerContributions, FINDINGS_LEDGER_FILENAME } from './ledger'
 import {
   assertReportDirInsideRoot,
@@ -35,7 +36,7 @@ import {
   readTextPrefix,
   resolveRegularFileInsideDir
 } from './paths'
-import { parseReviewArchitectureLensBlock, recomputeRunDedupedFindings } from './report-parse'
+import { parseReviewArchitectureLensBlock, parseReviewCrossReviewBlock, recomputeRunDedupedFindings } from './report-parse'
 import { launchCapabilities } from './spec'
 import type { Run } from './types'
 
@@ -264,6 +265,40 @@ function resolveItemArchitectureLensReport(
   return raw ? parseReviewArchitectureLensBlock(raw) : undefined
 }
 
+function resolveItemCrossReview(
+  run: Run,
+  item: Run['launched'][number]
+): ReportCrossReviewSummary | undefined {
+  if (run.reviewMode !== 'architecture') return undefined
+  if (item.crossReview) return item.crossReview
+  if (item.architectureLensReport) return undefined
+  if (item.stage !== 'reportReady' || !item.reportPath) return undefined
+  const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
+  return raw ? parseReviewCrossReviewBlock(raw) : undefined
+}
+
+function formatArchitectureCrossReviewOutcome(run: Run, str: ReviewDocStrings): string {
+  if (run.reviewMode !== 'architecture') return ''
+  const acr = run.architectureCrossReview
+  if (!acr) return ''
+  switch (acr.phase) {
+    case 'converged':
+      return str.archOutcomeConverged(acr.round, acr.maxRounds)
+    case 'maxRoundsReached':
+      return str.archOutcomeMaxRounds(acr.round, acr.maxRounds)
+    case 'deadlockHalted':
+      return str.archOutcomeDeadlock(acr.round, acr.maxRounds)
+    case 'awaitingCrossReview':
+      return str.archOutcomeAwaiting(Math.min(acr.maxRounds, acr.round + 1), acr.maxRounds)
+    case 'crossReviewing':
+      return str.archOutcomeCrossReviewing(acr.round, acr.maxRounds)
+    case 'completed':
+      return isArchitectureCrossReviewEnabled(run) ? '' : str.archOutcomeSingleRound
+    default:
+      return ''
+  }
+}
+
 function buildArchitectureLensesSummaryText(
   run: Run,
   slotLabels: Map<ReviewerSlotId, string>,
@@ -454,14 +489,29 @@ export function computeSummaryFingerprint(run: Run): string {
         run.reviewMode === 'architecture'
           ? run.launched.map(x => {
               const lensReport = x.architectureLensReport
+              const cross = x.crossReview
               return [
                 slotKeyOf(x),
                 resolveItemArchitectureLens(run, x) ?? '',
-                lensReport?.simplerAlternative ?? '',
-                lensReport?.falsificationCondition ?? ''
+                cross?.simplerAlternative ?? lensReport?.simplerAlternative ?? '',
+                cross?.falsificationCondition ?? lensReport?.falsificationCondition ?? '',
+                cross ? (cross.converged ? '1' : '0') : '',
+                cross?.disagreements?.length ?? 0
               ]
             })
           : [],
+      architectureCrossReview:
+        run.reviewMode === 'architecture' && run.architectureCrossReview
+          ? [
+              run.architectureCrossReview.phase,
+              run.architectureCrossReview.round,
+              run.architectureCrossReview.maxRounds,
+              (run.architectureCrossReview.convergedSlots ?? []).join(','),
+              (run.architectureCrossReview.unconvergedSlots ?? []).join(','),
+              run.architectureCrossReview.nextRunId ?? '',
+              (run.architectureCrossReview.openDisagreementTopics ?? []).join('|')
+            ]
+          : null,
       evidenceTs,
       sessionsClosed: sessions.closed
     })
@@ -481,7 +531,7 @@ export function buildRunSummaryMarkdown(
   const plan = resolveEffectiveFixPlan(run)
   const slotLabels = buildSlotLabelMap(run)
   const modeLabel = isArch
-    ? str.modes.architecture
+    ? (isArchitectureCrossReviewEnabled(run) ? str.modes.architectureCrossReview : str.modes.architecture)
     : run.fixedBy
       ? str.modes.crossReview
       : plan.executor === 'origin'
@@ -500,6 +550,7 @@ export function buildRunSummaryMarkdown(
     reason: gate.reason,
     final: stats.verdict !== 'IN_PROGRESS',
     handoffPhase: run.fixHandoff?.phase ?? null,
+    ...(run.architectureCrossReview ? { archCrossReviewPhase: run.architectureCrossReview.phase } : {}),
     ...(run.reconciledCoordinatorUpdatedAt !== undefined
       ? { reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt }
       : {}),
@@ -556,6 +607,10 @@ export function buildRunSummaryMarkdown(
   const archLensesSummary = buildArchitectureLensesSummaryText(run, slotLabels, str)
   if (archLensesSummary) {
     lines.push(`| ${str.archLensesField} | ${archLensesSummary} |`)
+  }
+  const archCrossReviewOutcome = formatArchitectureCrossReviewOutcome(run, str)
+  if (archCrossReviewOutcome) {
+    lines.push(`| ${str.archCrossReviewField} | ${archCrossReviewOutcome} |`)
   }
   const contribSummary = reviewerContributionSummary(run, slotLabels, str)
   if (contribSummary) {
@@ -786,22 +841,53 @@ export function buildRunSummaryMarkdown(
       } else {
         lines.push(str.archOpenDecisionsClean)
       }
+      const crossHighlights: string[] = []
+      for (const item of run.launched) {
+        if (item.stage !== 'reportReady') continue
+        const cross = resolveItemCrossReview(run, item)
+        if (!cross) continue
+        const sKey = slotKeyOf(item)
+        const label = slotLabels.get(sKey) ?? item.agent
+        const parts: string[] = []
+        if (cross.agreements.length > 0) {
+          parts.push(`**${str.archAgreementsLabel}**: ${cross.agreements.slice(0, 3).map(a => truncateInline(a, 120)).join('; ')}`)
+        }
+        const materialDisagreements = cross.disagreements.filter(d => d.material !== false)
+        if (materialDisagreements.length > 0) {
+          parts.push(`**${str.archDisagreementsLabel}**: ${materialDisagreements.slice(0, 3).map(d => truncateInline(d.topic, 120)).join('; ')}`)
+        }
+        if (cross.additions.length > 0) {
+          parts.push(`**${str.archAdditionsLabel}**: ${cross.additions.slice(0, 2).map(a => truncateInline(a, 120)).join('; ')}`)
+        }
+        if (parts.length > 0) {
+          crossHighlights.push(`- **\`${label}\`** — ${parts.join(' · ')}`)
+        }
+      }
+      if (crossHighlights.length > 0) {
+        lines.push('', str.archCrossReviewHighlightsHeading, ...crossHighlights)
+      }
+    }
+    if (run.architectureCrossReview?.nextRunId) {
+      lines.push('', str.archNextCrossReviewLabel(run.architectureCrossReview.nextRunId))
     }
     const lensReflections: string[] = []
     for (const item of run.launched) {
       if (item.stage !== 'reportReady') continue
+      const crossMeta = resolveItemCrossReview(run, item)
       const reportMeta = resolveItemArchitectureLensReport(run, item)
-      if (!reportMeta?.simplerAlternative && !reportMeta?.falsificationCondition) continue
+      const simplerAlternative = crossMeta?.simplerAlternative ?? reportMeta?.simplerAlternative
+      const falsificationCondition = crossMeta?.falsificationCondition ?? reportMeta?.falsificationCondition
+      if (!simplerAlternative && !falsificationCondition) continue
       const sKey = slotKeyOf(item)
       const label = slotLabels.get(sKey) ?? item.agent
-      const lensId = resolveItemArchitectureLens(run, item) ?? reportMeta.lens
+      const lensId = resolveItemArchitectureLens(run, item) ?? reportMeta?.lens
       const lensTag = lensId ? ` (${str.archLensNames[lensId]})` : ''
       const details: string[] = []
-      if (reportMeta.simplerAlternative) {
-        details.push(`**${str.archSimplerAltLabel}**: ${truncateInline(reportMeta.simplerAlternative, 260)}`)
+      if (simplerAlternative) {
+        details.push(`**${str.archSimplerAltLabel}**: ${truncateInline(simplerAlternative, 260)}`)
       }
-      if (reportMeta.falsificationCondition) {
-        details.push(`**${str.archFalsificationLabel}**: ${truncateInline(reportMeta.falsificationCondition, 260)}`)
+      if (falsificationCondition) {
+        details.push(`**${str.archFalsificationLabel}**: ${truncateInline(falsificationCondition, 260)}`)
       }
       lensReflections.push(`- **\`${label}\`**${lensTag} — ${details.join(' · ')}`)
     }
@@ -970,6 +1056,11 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   if (historyArchLenses) {
     lines.push(`- **${str.historyArchLensesLabel}**: ${historyArchLenses}`)
   }
+  const historyArchOutcome = formatArchitectureCrossReviewOutcome(run, str)
+  if (historyArchOutcome) {
+    const nextRef = run.architectureCrossReview?.nextRunId ? ` → \`${run.architectureCrossReview.nextRunId}\`` : ''
+    lines.push(`- **${str.historyArchOutcomeLabel}**: ${historyArchOutcome}${nextRef}`)
+  }
   const historyContrib = reviewerContributionSummary(run, slotLabels, str)
   if (historyContrib) {
     lines.push(`- **${str.historyReviewerContribLabel}**: ${historyContrib}`)
@@ -1056,7 +1147,7 @@ export function writeRunSummaryArtifacts(
   const markdown = buildRunSummaryMarkdown(run, uiLocale, { summaryUpdatedAt: updatedAt })
   const summaryDocPath = path.join(reportDir, 'review-summary.md')
   atomicWriteFile(summaryDocPath, markdown)
-  const shouldUpdateLatest = options?.updateLatest ?? !run.fixHandoff?.nextRunId
+  const shouldUpdateLatest = options?.updateLatest ?? (!run.fixHandoff?.nextRunId && !run.architectureCrossReview?.nextRunId)
   if (shouldUpdateLatest) {
     const latestSummaryPath = path.join(bucketDir, 'LATEST-SUMMARY.md')
     atomicWriteFile(latestSummaryPath, markdown)

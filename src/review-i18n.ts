@@ -9,6 +9,7 @@ export type ReviewDocStrings = {
     singleDirectFix: string
     readOnly: string
     architecture: string
+    architectureCrossReview: string
   }
   summaryTitle: (project: string, round: number, maxRounds: number) => string
   architectureSummaryTitle: (project: string, round: number, maxRounds: number) => string
@@ -112,6 +113,19 @@ export type ReviewDocStrings = {
   archAlternativesHeading: string
   archSimplerAltLabel: string
   archFalsificationLabel: string
+  archCrossReviewField: string
+  historyArchOutcomeLabel: string
+  archOutcomeConverged: (round: number, maxRounds: number) => string
+  archOutcomeMaxRounds: (round: number, maxRounds: number) => string
+  archOutcomeDeadlock: (round: number, maxRounds: number) => string
+  archOutcomeAwaiting: (nextRound: number, maxRounds: number) => string
+  archOutcomeCrossReviewing: (round: number, maxRounds: number) => string
+  archOutcomeSingleRound: string
+  archCrossReviewHighlightsHeading: string
+  archAgreementsLabel: string
+  archDisagreementsLabel: string
+  archAdditionsLabel: string
+  archNextCrossReviewLabel: (runId: string) => string
   historyHeader: (project: string) => string
   historyArchitectureTag: string
   historyRoundLabel: (round: number, maxRounds: number) => string
@@ -153,7 +167,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: 'Parallel audit → sequential proposer self-fix → regression verification',
       singleDirectFix: 'Single-reviewer self-fix & self-check',
       readOnly: 'Read-only audit',
-      architecture: 'Architecture & design review (read-only)'
+      architecture: 'Architecture & design review (read-only)',
+      architectureCrossReview: 'Architecture & design review · independent + peer cross-review (read-only)'
     },
     summaryTitle: (p, r, m) => `# Code Review Summary · ${p} (Round ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Architecture Review Summary · ${p} (Round ${r} / ${m})`,
@@ -275,6 +290,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### Simpler Alternatives & Falsification Conditions',
     archSimplerAltLabel: 'Simpler alternative',
     archFalsificationLabel: 'Reversal condition',
+    archCrossReviewField: 'Cross-Review Convergence',
+    historyArchOutcomeLabel: 'Cross-review',
+    archOutcomeConverged: (r, m) => `Converged after Round ${r}/${m} peer cross-review`,
+    archOutcomeMaxRounds: (r, m) => `Reached maxRounds (${r}/${m}) with open trade-offs`,
+    archOutcomeDeadlock: (r, m) => `Halted at Round ${r}/${m} (disagreements did not converge — escalated to owner)`,
+    archOutcomeAwaiting: (nr, m) => `Independent round settled; awaiting Round ${nr}/${m} peer cross-review`,
+    archOutcomeCrossReviewing: (r, m) => `Peer cross-review in progress (Round ${r}/${m})`,
+    archOutcomeSingleRound: 'Single-round independent architecture review',
+    archCrossReviewHighlightsHeading: '### Peer Cross-Review Highlights',
+    archAgreementsLabel: 'Adopted / Agreed',
+    archDisagreementsLabel: 'Open Disagreements',
+    archAdditionsLabel: 'Newly Surfaced',
+    archNextCrossReviewLabel: (id) => `- **Next Peer Cross-Review Round**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# ReviewDock History · ${p}\n\n> Concise rolling ledger of review rounds, key findings, self-fix outcomes, and report links so closing review tabs never loses context.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Round ${r}/${m}`,
@@ -318,7 +346,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Once all reviews (and any fix / verification rounds) finish, read line 1 of the final round's \`review-summary.md\` (\`<finalRoundDir>/review-summary.md\` if you opened a follow-up round, otherwise \`${sp}\`) (\`<!-- reviewdock-run-summary {...} -->\`), confirm that final round's \`runId\`, \`round\`, \`final: true\`, and that your latest disposition is reconciled, then quote its \`verdict\` verbatim in this conversation alongside deduplicated findings (with file:line), fixes/dispositions & rationale, and any items needing human decision. If the plugin has not settled yet after retries, defer to the ReviewDock panel instead of declaring a verdict yourself. Never run \`git commit\` or \`git push\`.`
         : `Once all reviews finish, read line 1 of \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirm \`runId\`, \`round\`, and \`final: true\`, then quote its \`verdict\` verbatim in this conversation alongside per-reviewer results and deduplicated findings (with file:line). If the plugin has not settled yet after retries, defer to the ReviewDock panel instead of declaring a verdict yourself. Remain strictly read-only: do NOT modify project files, apply patches, or run \`git commit\` / \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Once all architecture reviews finish, synthesize a concise read-only decision brief structured into three sections:\n1. **Multi-Reviewer Consensus Risks** — explicitly separate genuine consensus on the shared core baseline (flagged by 2+ reviewers) from specialist-lens-only findings;\n2. **Divergent Trade-offs & Route Disagreements** — key specialist-lens risks, architectural trade-offs, and divergent route proposals with concise pros and cons;\n3. **Open Decisions Needed From You** — simpler alternatives, concrete falsification/reversal conditions raised by reviewers, and a crisp pre-implementation decision checklist.\nAtomically write this 3-section brief inside the report directory (temp file + rename) to \`${bp}\` (do **NOT** edit \`${sp}\` directly — ReviewDock auto-generates it and embeds \`architecture-brief.md\` automatically), then present the same 3-section brief directly in this conversation and point to \`${sp}\`. Remain strictly read-only: do NOT modify project files, apply patches, run \`git commit\` / \`git push\`, or open follow-up review rounds.`,
+      `Once all architecture rounds settle (Round 1 independent reviews plus any Round 2..maxRounds peer cross-review rounds), synthesize ONE unified, actionable read-only **Final Architecture Optimization Recommendation** structured into:\n1. **Round Progression & Convergence Outcome** — independent Round 1 → peer cross-review Round 2..k → whether peers converged early, reached \`maxRounds\`, or halted on deadlock;\n2. **Prioritized Consensus Architecture Optimization Recommendations** — ranked concrete improvements adopted across reviewers;\n3. **Resolved Disagreements & Revisions** — positions revised or adopted after peer challenge and the technical rationale;\n4. **Unresolved Trade-offs & Open Decisions** — any remaining material disagreements requiring owner decision (never manufacture fake consensus);\n5. **Simpler Alternatives & Overturn Conditions** — simpler designs and concrete conditions that would invalidate the recommendation.\nAtomically write this final synthesis inside the final round's report directory (temp file + rename) to \`${bp}\` (do **NOT** edit \`${sp}\` directly — ReviewDock auto-generates it and embeds \`architecture-brief.md\` automatically), then present the same Final Architecture Optimization Recommendation directly in this conversation and point to \`${sp}\`. Remain strictly read-only: NEVER modify project files, apply patches, run \`git commit\` / \`git push\`, or exceed \`maxRounds\`.`,
     missingTerminalCliError: (agent) =>
       `Orca launched ${agent} in terminal CLI mode, but the '${agent}' executable was not found in PATH. Switch ${agent} to native Chat in Orca, install its CLI into your terminal PATH, or move an available agent first.`
   },
@@ -337,7 +365,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: '并行只读评审 → 发现者依次自修 → 回归复核',
       singleDirectFix: '单评审自修并自检',
       readOnly: '严格只读评审',
-      architecture: '架构方案评审（严格只读）'
+      architecture: '架构方案评审（严格只读）',
+      architectureCrossReview: '架构方案评审 · 独立评审 + 多轮同行交叉评审（严格只读）'
     },
     summaryTitle: (p, r, m) => `# 代码评审纪要 · ${p}（第 ${r} / ${m} 轮）`,
     architectureSummaryTitle: (p, r, m) => `# 架构方案评审纪要 · ${p}（第 ${r} / ${m} 轮）`,
@@ -459,6 +488,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### 替代方案与推翻条件',
     archSimplerAltLabel: '更简替代方案',
     archFalsificationLabel: '推翻条件',
+    archCrossReviewField: '交叉评审收敛',
+    historyArchOutcomeLabel: '交叉评审',
+    archOutcomeConverged: (r, m) => `第 ${r}/${m} 轮同行交叉评审后已达成收敛`,
+    archOutcomeMaxRounds: (r, m) => `已达最大轮次（${r}/${m}），保留待拍板权衡`,
+    archOutcomeDeadlock: (r, m) => `第 ${r}/${m} 轮分歧未收敛已止损，交由负责人决策`,
+    archOutcomeAwaiting: (nr, m) => `独立评审已完成，等待进入第 ${nr}/${m} 轮同行交叉评审`,
+    archOutcomeCrossReviewing: (r, m) => `同行交叉评审进行中（第 ${r}/${m} 轮）`,
+    archOutcomeSingleRound: '单轮独立架构方案评审',
+    archCrossReviewHighlightsHeading: '### 同行交叉评审要点',
+    archAgreementsLabel: '采纳 / 共识',
+    archDisagreementsLabel: '保留分歧',
+    archAdditionsLabel: '新增发现',
+    archNextCrossReviewLabel: (id) => `- **下一轮同行交叉评审**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# ReviewDock 评审记录 · ${p}\n\n> 审阅完成后自动汇总各轮关键发现、修复结果与报告索引；审阅对话关闭后仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架构方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 轮`,
@@ -502,7 +544,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `全部评审（及修复复核）完成后，先读取最终轮次目录的 \`review-summary.md\`（若开启了后续复审轮次则读 \`<finalRoundDir>/review-summary.md\`，否则读 \`${sp}\`）第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核对该最终轮次的 \`runId\`、\`round\`、\`final: true\` 且已对账你最新提交的处置，再原样引用其中的 \`verdict\` 向用户汇报（附去重缺陷与文件行号、处置/修复与验证结果，以及需人工确认事项）；若重试后仍未结算，请说明“插件尚未结算，以 ReviewDock 面板为准”，严禁自行宣布通过。严禁自动执行 \`git commit\` 或 \`git push\`。`
         : `全部评审完成后，先读取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核对 \`runId\`、\`round\` 与 \`final: true\`，再原样引用其中的 \`verdict\` 向用户汇报只读总结（各评审结果与去重缺陷/文件行号）；若重试后仍未结算，请说明“插件尚未结算，以 ReviewDock 面板为准”，严禁自行宣布通过。全程保持严格只读：严禁修改任何项目文件、应用补丁或执行 \`git commit\` / \`git push\`。`,
     coordArchFinalBody: (bp, sp) =>
-      `全部架构方案评审完成后，请按以下三部分综合提炼精炼只读决策简报：\n1. **多评审共识风险（Multi-Reviewer Consensus Risks）**——明确区分共同基线问题上的多方共识（2 位及以上评审指出）与单一专项视角独有发现；\n2. **分歧权衡与路线争议（Divergent Trade-offs & Route Disagreements）**——各专项视角关键风险、架构权衡与不同路线优缺点对比；\n3. **待你拍板的开放决策（Open Decisions Needed From You）**——汇总更简单的替代方案、各评审给出的具体推翻条件，以及编码实施前的精炼决策清单。\n请先在报告目录内以临时文件 + 原子重命名写入 \`${bp}\`（**严禁**直接编辑 \`${sp}\`，该文件由 ReviewDock 自动生成并自动嵌入 \`architecture-brief.md\`），随后在当前对话直接呈现该三段式简报并附上纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或发起后续评审轮次。`,
+      `全部架构评审轮次（第 1 轮独立评审及第 2..maxRounds 轮同行交叉评审）完成后，请综合所有轮次产出一份统一、可落地的只读**最终架构优化建议**，结构包含：\n1. **轮次演进与收敛结果**——说明第 1 轮独立评审 → 第 2..k 轮同行交叉评审的过程，以及最终是提前收敛、达到 \`maxRounds\` 还是分歧止损；\n2. **高优先级共识架构优化建议**——按优先级列出多方评审共识/互相采纳的具体优化方案；\n3. **已解决分歧与立场修正**——说明经同行质疑后修正或采纳的设计变化及技术依据；\n4. **未决权衡与待你拍板的决策**——如仍存在实质分歧，诚实呈现各方案权衡交由你决策（严禁伪造共识）；\n5. **更简替代方案与推翻/失效条件**——给出更简洁的替代设计与会推翻当前建议的具体条件。\n请先在最终轮次的报告目录内以临时文件 + 原子重命名写入 \`${bp}\`（**严禁**直接编辑 \`${sp}\`，该文件由 ReviewDock 自动生成并自动嵌入 \`architecture-brief.md\`），随后在当前对话直接呈现该最终架构优化建议并附上纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或超出 \`maxRounds\`。`,
     missingTerminalCliError: (agent) =>
       `Orca 以终端 CLI 方式启动了 ${agent}，但本机 PATH 中未找到 '${agent}' 可执行文件。请在 Orca 中将 ${agent} 切换为原生 Chat、安装其 CLI 并加入终端 PATH，或调整首位评审代理。`
   },
@@ -521,7 +563,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: '並行唯讀評審 → 發現者依序自修 → 回歸覆核',
       singleDirectFix: '單評審自修並自檢',
       readOnly: '嚴格唯讀評審',
-      architecture: '架構方案評審（嚴格唯讀）'
+      architecture: '架構方案評審（嚴格唯讀）',
+      architectureCrossReview: '架構方案評審 · 獨立評審 + 多輪同儕交叉評審（嚴格唯讀）'
     },
     summaryTitle: (p, r, m) => `# 程式碼評審紀要 · ${p}（第 ${r} / ${m} 輪）`,
     architectureSummaryTitle: (p, r, m) => `# 架構方案評審紀要 · ${p}（第 ${r} / ${m} 輪）`,
@@ -643,6 +686,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### 替代方案與推翻條件',
     archSimplerAltLabel: '更簡替代方案',
     archFalsificationLabel: '推翻條件',
+    archCrossReviewField: '交叉評審收斂',
+    historyArchOutcomeLabel: '交叉評審',
+    archOutcomeConverged: (r, m) => `第 ${r}/${m} 輪同儕交叉評審後已達成收斂`,
+    archOutcomeMaxRounds: (r, m) => `已達最大輪次（${r}/${m}），保留待拍板權衡`,
+    archOutcomeDeadlock: (r, m) => `第 ${r}/${m} 輪分歧未收斂已止損，交由負責人決策`,
+    archOutcomeAwaiting: (nr, m) => `獨立評審已完成，等待進入第 ${nr}/${m} 輪同儕交叉評審`,
+    archOutcomeCrossReviewing: (r, m) => `同儕交叉評審進行中（第 ${r}/${m} 輪）`,
+    archOutcomeSingleRound: '單輪獨立架構方案評審',
+    archCrossReviewHighlightsHeading: '### 同儕交叉評審要點',
+    archAgreementsLabel: '採納 / 共識',
+    archDisagreementsLabel: '保留分歧',
+    archAdditionsLabel: '新增發現',
+    archNextCrossReviewLabel: (id) => `- **下一輪同儕交叉評審**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# ReviewDock 評審紀錄 · ${p}\n\n> 審閱完成後自動彙整各輪關鍵發現、修復結果與報告索引；評審對話關閉後仍可在此完整回溯上下文。\n\n`,
     historyArchitectureTag: '架構方案',
     historyRoundLabel: (r, m) => `第 ${r}/${m} 輪`,
@@ -686,7 +742,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `全部評審（及修復複核）完成後，先讀取最終輪次目錄的 \`review-summary.md\`（若開啟了後續複審輪次則讀 \`<finalRoundDir>/review-summary.md\`，否則讀 \`${sp}\`）第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核對該最終輪次的 \`runId\`、\`round\`、\`final: true\` 且已對帳最新處置，再原樣引用其中的 \`verdict\` 向使用者彙報（附去重缺陷與檔案行號、處置/修復與驗證結果，以及需人工確認事項）；若重試後仍未結算，請說明「外掛尚未結算，以 ReviewDock 面板為準」，嚴禁自行宣告通過。嚴禁自動執行 \`git commit\` 或 \`git push\`。`
         : `全部評審完成後，先讀取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核對 \`runId\`、\`round\` 與 \`final: true\`，再原樣引用其中的 \`verdict\` 向使用者彙報唯讀總結（各評審結果與去重缺陷/檔案行號）；若重試後仍未結算，請說明「外掛尚未結算，以 ReviewDock 面板為準」，嚴禁自行宣告通過。全程保持嚴格唯讀：嚴禁修改任何專案檔案、套用修補或執行 \`git commit\` / \`git push\`。`,
     coordArchFinalBody: (bp, sp) =>
-      `全部架構方案評審完成後，依下列三部分彙整精煉唯讀決策簡報：\n1. **多評審共識風險（Multi-Reviewer Consensus Risks）**——明確區分共同基線上的多方共識（2 位以上評審指出）與單一專項視角獨有發現；\n2. **分歧權衡與路線爭議（Divergent Trade-offs & Route Disagreements）**——各專項視角關鍵風險、權衡與不同路線優缺點對照；\n3. **待您拍板的開放決策（Open Decisions Needed From You）**——彙整更簡替代方案、各評審提出的具體推翻條件，以及實作前的精煉決策清單。\n請先於報告目錄內以暫存檔＋原子重新命名寫入 \`${bp}\`（**切勿**直接編輯 \`${sp}\`，該檔由 ReviewDock 自動產生並嵌入 \`architecture-brief.md\`），再於目前對話直接呈現並附上紀要路徑 \`${sp}\`。全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或開啟後續輪次。`,
+      `全部架構評審輪次（第 1 輪獨立評審及第 2..maxRounds 輪同儕交叉評審）完成後，請綜合所有輪次產出一份統一、可落地的唯讀**最終架構優化建議**，結構包含：\n1. **輪次演進與收斂結果**——說明第 1 輪獨立評審 → 第 2..k 輪同儕交叉評審歷程，以及最終為提前收斂、達到 \`maxRounds\` 或分歧止損；\n2. **高優先共識架構優化建議**——依優先級列出多方評審共識／互相採納的具體優化方案；\n3. **已解決分歧與立場修正**——說明經同儕質疑後修正或採納的設計變化與技術依據；\n4. **未決權衡與待您拍板的決策**——若仍存在實質分歧，誠實呈現各方案權衡交由您決策（嚴禁偽造共識）；\n5. **更簡替代方案與推翻／失效條件**——提供更簡潔的替代設計與會推翻目前建議的具體條件。\n請先於最終輪次報告目錄內以暫存檔＋原子重新命名寫入 \`${bp}\`（**切勿**直接編輯 \`${sp}\`，該檔由 ReviewDock 自動產生並嵌入 \`architecture-brief.md\`），再於目前對話直接呈現並附上紀要路徑 \`${sp}\`。全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或超出 \`maxRounds\`。`,
     missingTerminalCliError: (agent) =>
       `Orca 以終端 CLI 模式啟動了 ${agent}，但本機 PATH 中找不到 '${agent}' 執行檔。請在 Orca 中將 ${agent} 切換為原生 Chat、安裝其 CLI 並加入終端 PATH，或調整首位評審代理。`
   },
@@ -705,7 +761,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: '並列読み取り専用監査 → 指摘者の順次自己修正 → 回帰検証',
       singleDirectFix: '単一レビュアー自己修正・自己検証',
       readOnly: '読み取り専用監査',
-      architecture: '設計・構成レビュー（読み取り専用）'
+      architecture: '設計・構成レビュー（読み取り専用）',
+      architectureCrossReview: '設計・構成レビュー · 独立レビュー＋相互クロスレビュー（読み取り専用）'
     },
     summaryTitle: (p, r, m) => `# コードレビュー要約 · ${p}（ラウンド ${r} / ${m}）`,
     architectureSummaryTitle: (p, r, m) => `# 設計・構成レビュー要約 · ${p}（ラウンド ${r} / ${m}）`,
@@ -827,6 +884,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### より単純な代替案と覆し条件',
     archSimplerAltLabel: '単純な代替案',
     archFalsificationLabel: '覆し条件',
+    archCrossReviewField: '相互レビュー収束',
+    historyArchOutcomeLabel: '相互レビュー',
+    archOutcomeConverged: (r, m) => `ラウンド ${r}/${m} の相互クロスレビューで収束`,
+    archOutcomeMaxRounds: (r, m) => `最大ラウンド（${r}/${m}）に到達・未解決のトレードオフあり`,
+    archOutcomeDeadlock: (r, m) => `ラウンド ${r}/${m} で膠着停止（未解決の相違をオーナーへエスカレート）`,
+    archOutcomeAwaiting: (nr, m) => `独立レビュー完了・ラウンド ${nr}/${m} 相互レビュー待機中`,
+    archOutcomeCrossReviewing: (r, m) => `相互クロスレビュー進行中（ラウンド ${r}/${m}）`,
+    archOutcomeSingleRound: '単一ラウンド独立設計レビュー',
+    archCrossReviewHighlightsHeading: '### 相互クロスレビューの要点',
+    archAgreementsLabel: '合意・採用',
+    archDisagreementsLabel: '未解決の相違',
+    archAdditionsLabel: '追加指摘',
+    archNextCrossReviewLabel: (id) => `- **次の相互クロスレビューラウンド**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# ReviewDock 履歴 · ${p}\n\n> 各ラウンドの主要指摘・修正結果・レポート索引を自動記録します。レビュータブを閉じても文脈を保持します。\n\n`,
     historyArchitectureTag: '設計・構成',
     historyRoundLabel: (r, m) => `ラウンド ${r}/${m}`,
@@ -870,7 +940,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `すべてのレビュー（および修正・再検証）が完了したら、最終ラウンドの \`review-summary.md\`（後続ラウンドを開いた場合は \`<finalRoundDir>/review-summary.md\`、そうでなければ \`${sp}\`）の 1 行目（\`<!-- reviewdock-run-summary {...} -->\`）でその最終ラウンドの \`runId\`・\`round\`・\`final: true\` と最新処置の反映を確認し、その \`verdict\` をそのまま引用して重複排除済み指摘（file:line 付き）・処置/修正結果・確認事項を報告してください。未確定のままなら独自に合格と宣言せず ReviewDock パネルを案内してください。\`git commit\` や \`git push\` は絶対に実行しないでください。`
         : `すべてのレビューが完了したら、\`${sp}\` の 1 行目（\`<!-- reviewdock-run-summary {...} -->\`）で \`runId\`・\`round\`・\`final: true\` を確認し、その \`verdict\` をそのまま引用して読み取り専用の要約（各結果と重複排除済み指摘・file:line）を報告してください。未確定なら独自に合格と宣言せず ReviewDock パネルを案内してください。読み取り専用を厳守し、ファイル変更や \`git commit\` / \`git push\` は絶対に実行しないでください。`,
     coordArchFinalBody: (bp, sp) =>
-      `すべての設計・構成レビューが完了したら、次の3項目で簡潔な読み取り専用ブリーフを統合してください：\n1. **Multi-Reviewer Consensus Risks（複数レビュアー合意リスク）** — 共通ベースラインでの合意（2名以上の指摘）と担当視点固有の指摘を明確に区別；\n2. **Divergent Trade-offs & Route Disagreements（方針の相違とトレードオフ）** — 各専門視点の主要リスクと方針比較の長所・短所；\n3. **Open Decisions Needed From You（実装前の確認・判断事項）** — より単純な代替案、各レビュアーが示した結論の覆し条件、および簡潔な意思決定チェックリスト。\nレポートディレクトリ内で一時ファイル作成→リネームにより \`${bp}\` へ原子書き込みしてください（\`${sp}\` は ReviewDock が自動生成し \`architecture-brief.md\` を組み込むため**直接編集しないでください**）。そのうえでこの会話に同じ3項目を報告し、要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・後続ラウンド起動は行わないでください。`,
+      `すべての設計レビューラウンド（ラウンド1独立レビューおよびラウンド2..maxRounds相互クロスレビュー）が完了したら、全ラウンドを統合した読み取り専用の**最終アーキテクチャ最適化提案**を1つにまとめてください：\n1. **ラウンド推移と収束結果** — ラウンド1独立レビュー→ラウンド2..k相互クロスレビューの推移と、早期収束／\`maxRounds\` 到達／膠着停止のいずれか；\n2. **優先度付き合意アーキテクチャ最適化提案** — 複数レビュアーが合意・採用した具体的な改善案；\n3. **解決済みの相違と見直し内容** — 相互指摘を受けて修正・採用された設計判断とその技術的根拠；\n4. **未解決のトレードオフと判断事項** — 依然として残る実質的な相違（見かけの合意は作らずオーナー判断へ提示）；\n5. **より単純な代替案と覆し／無効化条件** — より簡潔な代替案と提案を覆す具体条件。\n最終ラウンドのレポートディレクトリ内で一時ファイル作成→リネームにより \`${bp}\` へ原子書き込みしてください（\`${sp}\` は ReviewDock が自動生成し \`architecture-brief.md\` を組み込むため**直接編集しないでください**）。そのうえでこの会話に同じ最終提案を報告し、要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・\`maxRounds\` 超過は禁止です。`,
     missingTerminalCliError: (agent) =>
       `Orca は ${agent} をターミナル CLI モードで起動しましたが、PATH に '${agent}' 実行ファイルが見つかりません。Orca で ${agent} をネイティブ Chat に切り替えるか、CLI をターミナルの PATH に追加するか、利用可能なエージェントを先頭に移動してください。`
   },
@@ -889,7 +959,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: '병렬 읽기 전용 리뷰 → 제기자 순차 자체 수정 → 회귀 검증',
       singleDirectFix: '단일 리뷰어 자체 수정 및 자체 검증',
       readOnly: '읽기 전용 리뷰',
-      architecture: '아키텍처·설계 리뷰 (읽기 전용)'
+      architecture: '아키텍처·설계 리뷰 (읽기 전용)',
+      architectureCrossReview: '아키텍처·설계 리뷰 · 독립 리뷰 + 다중 라운드 교차 리뷰 (읽기 전용)'
     },
     summaryTitle: (p, r, m) => `# 코드 리뷰 요약 · ${p} (라운드 ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# 아키텍처 리뷰 요약 · ${p} (라운드 ${r} / ${m})`,
@@ -1011,6 +1082,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### 더 단순한 대안 및 번복 조건',
     archSimplerAltLabel: '단순 대안',
     archFalsificationLabel: '번복 조건',
+    archCrossReviewField: '교차 리뷰 수렴',
+    historyArchOutcomeLabel: '교차 리뷰',
+    archOutcomeConverged: (r, m) => `라운드 ${r}/${m} 교차 리뷰 후 수렴 완료`,
+    archOutcomeMaxRounds: (r, m) => `최대 라운드(${r}/${m}) 도달 · 미결 트레이드오프 포함`,
+    archOutcomeDeadlock: (r, m) => `라운드 ${r}/${m} 교착 중단(미결 이견을 소유자에게 에스컬레이션)`,
+    archOutcomeAwaiting: (nr, m) => `독립 리뷰 완료 · 라운드 ${nr}/${m} 교차 리뷰 대기 중`,
+    archOutcomeCrossReviewing: (r, m) => `동료 교차 리뷰 진행 중(라운드 ${r}/${m})`,
+    archOutcomeSingleRound: '단일 라운드 독립 아키텍처 리뷰',
+    archCrossReviewHighlightsHeading: '### 동료 교차 리뷰 핵심 요약',
+    archAgreementsLabel: '합의 / 채택',
+    archDisagreementsLabel: '미결 이견',
+    archAdditionsLabel: '신규 발견',
+    archNextCrossReviewLabel: (id) => `- **다음 교차 리뷰 라운드**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# ReviewDock 이력 · ${p}\n\n> 각 라운드의 핵심 발견, 수정 결과, 리포트 링크를 자동 기록합니다.\n\n`,
     historyArchitectureTag: '아키텍처',
     historyRoundLabel: (r, m) => `라운드 ${r}/${m}`,
@@ -1054,7 +1138,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `모든 리뷰(및 수정·회귀 검증)가 끝나면 최종 라운드의 \`review-summary.md\`(후속 라운드를 열었다면 \`<finalRoundDir>/review-summary.md\`, 아니면 \`${sp}\`) 첫 줄(\`<!-- reviewdock-run-summary {...} -->\`)에서 해당 최종 라운드의 \`runId\`·\`round\`·\`final: true\`와 최신 조치 반영을 확인한 뒤 해당 \`verdict\`를 그대로 인용해 중복 제거 결함(file:line), 조치/수정 결과 및 확인 필요 항목을 보고하세요. 정산 전이면 임의로 통과를 선언하지 말고 ReviewDock 패널을 안내하세요. \`git commit\`이나 \`git push\`는 실행하지 마세요.`
         : `모든 리뷰가 끝나면 \`${sp}\` 첫 줄(\`<!-- reviewdock-run-summary {...} -->\`)에서 \`runId\`·\`round\`·\`final: true\`를 확인한 뒤 해당 \`verdict\`를 그대로 인용해 읽기 전용 요약(리뷰어 결과 및 중복 제거 결함 file:line)을 보고하세요. 정산 전이면 임의로 통과를 선언하지 말고 ReviewDock 패널을 안내하세요. 엄격한 읽기 전용을 유지하며 파일 수정이나 \`git commit\`/\`git push\`는 실행하지 마세요.`,
     coordArchFinalBody: (bp, sp) =>
-      `모든 아키텍처 리뷰가 완료되면 다음 3개 섹션으로 간결한 읽기 전용 의사결정 브리핑을 종합하세요:\n1. **Multi-Reviewer Consensus Risks (다중 리뷰어 합의 리스크)** — 공통 핵심 질문의 다자 합의(2명 이상 지적)와 전문 관점 단독 지적을 명확히 구분;\n2. **Divergent Trade-offs & Route Disagreements (설계 방향 이견 및 트레이드오프)** — 전문 관점별 핵심 리스크 및 서로 다른 아키텍처 제안의 장단점 비교;\n3. **Open Decisions Needed From You (구현 전 결정 필요 항목)** — 더 단순한 대안, 리뷰어별 결론 번복 조건, 그리고 간결한 의사결정 체크리스트.\n리포트 디렉터리 내부에 임시 파일 후 이름 변경으로 \`${bp}\`에 원자적으로 기록하고(\`${sp}\`는 ReviewDock이 자동 생성하여 \`architecture-brief.md\`를 병합하므로 **직접 수정하지 마세요**), 이 대화에도 동일한 3개 섹션을 보고하며 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, 후속 라운드 실행을 금지합니다.`,
+      `모든 아키텍처 리뷰 라운드(라운드 1 독립 리뷰 및 라운드 2..maxRounds 동료 교차 리뷰)가 완료되면 전체 라운드를 통합한 하나의 읽기 전용 **최종 아키텍처 최적화 권고안**을 작성하세요:\n1. **라운드 진행 및 수렴 결과** — 라운드 1 독립 리뷰 → 라운드 2..k 교차 리뷰 흐름과 조기 수렴 / \`maxRounds\` 도달 / 교착 중단 여부;\n2. **우선순위별 합의 아키텍처 최적화 권고** — 리뷰어 간 합의·채택된 구체적 개선안;\n3. **해결된 이견 및 입장 수정** — 동료 반론 후 수정되거나 채택된 설계 변경과 기술적 근거;\n4. **미결 트레이드오프 및 의사결정 항목** — 종료 시점에도 남은 실질적 이견(억지 합의 금지, 소유자 결정 요청);\n5. **더 단순한 대안 및 번복·무효화 조건** — 더 단순한 대안과 권고안을 무효화할 구체적 조건.\n최종 라운드 리포트 디렉터리 내부에 임시 파일 후 이름 변경으로 \`${bp}\`에 원자적으로 기록하고(\`${sp}\`는 ReviewDock이 자동 생성하여 \`architecture-brief.md\`를 병합하므로 **직접 수정하지 마세요**), 이 대화에도 동일한 최종 권고안을 보고하며 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, \`maxRounds\` 초과를 금지합니다.`,
     missingTerminalCliError: (agent) =>
       `Orca가 ${agent}을(를) 터미널 CLI 모드로 시작했지만 PATH에서 '${agent}' 실행 파일을 찾지 못했습니다. Orca에서 ${agent}을(를) 네이티브 Chat으로 전환하거나 CLI를 터미널 PATH에 설치하거나 사용 가능한 에이전트를 맨 앞으로 이동하세요.`
   },
@@ -1073,7 +1157,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: 'Auditoría paralela → autocorrección secuencial por autor del hallazgo → verificación de regresión',
       singleDirectFix: 'Autocorrección y autoverificación de un revisor',
       readOnly: 'Auditoría de solo lectura',
-      architecture: 'Revisión de arquitectura y diseño (solo lectura)'
+      architecture: 'Revisión de arquitectura y diseño (solo lectura)',
+      architectureCrossReview: 'Revisión de arquitectura y diseño · revisión independiente + cruzada entre pares (solo lectura)'
     },
     summaryTitle: (p, r, m) => `# Resumen de Revisión de Código · ${p} (Ronda ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Resumen de Revisión de Arquitectura · ${p} (Ronda ${r} / ${m})`,
@@ -1195,6 +1280,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### Alternativas más simples y condiciones de revocación',
     archSimplerAltLabel: 'Alternativa más simple',
     archFalsificationLabel: 'Condición de revocación',
+    archCrossReviewField: 'Convergencia de revisión cruzada',
+    historyArchOutcomeLabel: 'Revisión cruzada',
+    archOutcomeConverged: (r, m) => `Convergió tras la revisión cruzada de la ronda ${r}/${m}`,
+    archOutcomeMaxRounds: (r, m) => `Alcanzó maxRounds (${r}/${m}) con compensaciones abiertas`,
+    archOutcomeDeadlock: (r, m) => `Detenido en la ronda ${r}/${m} (sin convergencia; escalado al propietario)`,
+    archOutcomeAwaiting: (nr, m) => `Ronda independiente completada; esperando revisión cruzada ronda ${nr}/${m}`,
+    archOutcomeCrossReviewing: (r, m) => `Revisión cruzada entre pares en curso (ronda ${r}/${m})`,
+    archOutcomeSingleRound: 'Revisión de arquitectura independiente de una ronda',
+    archCrossReviewHighlightsHeading: '### Puntos clave de la revisión cruzada',
+    archAgreementsLabel: 'Adoptado / Acordado',
+    archDisagreementsLabel: 'Desacuerdos abiertos',
+    archAdditionsLabel: 'Nuevos hallazgos',
+    archNextCrossReviewLabel: (id) => `- **Siguiente ronda de revisión cruzada**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# Historial de ReviewDock · ${p}\n\n> Registro conciso de rondas, hallazgos clave, correcciones y enlaces a informes.\n\n`,
     historyArchitectureTag: 'Arquitectura',
     historyRoundLabel: (r, m) => `Ronda ${r}/${m}`,
@@ -1238,7 +1336,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Una vez terminadas todas las revisiones (y rondas de corrección/verificación), lee la línea 1 del \`review-summary.md\` de la ronda final (\`<finalRoundDir>/review-summary.md\` si abriste una ronda posterior, o \`${sp}\` en caso contrario) (\`<!-- reviewdock-run-summary {...} -->\`), verifica \`runId\`, \`round\`, \`final: true\` de esa ronda final y la conciliación de tu última decisión, y cita literalmente su \`verdict\` junto con los hallazgos deduplicados (file:line), correcciones y puntos pendientes de decisión humana. Si el complemento aún no ha cerrado el resultado, remite al panel de ReviewDock sin declarar un aprobado propio. Nunca ejecutes \`git commit\` ni \`git push\`.`
         : `Una vez terminadas todas las revisiones, lee la línea 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), verifica \`runId\`, \`round\` y \`final: true\`, y cita literalmente su \`verdict\` en un resumen de solo lectura (resultados y hallazgos deduplicados con file:line). Si el complemento aún no ha cerrado el resultado, remite al panel de ReviewDock sin declarar un aprobado propio. No modifiques ningún archivo ni ejecutes \`git commit\` ni \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Una vez terminadas todas las revisiones de arquitectura, sintetiza un informe conciso de solo lectura en tres secciones:\n1. **Multi-Reviewer Consensus Risks** — separa explícitamente el consenso sobre las preguntas base compartidas (2+ revisores) de los hallazgos propios de un enfoque especializado;\n2. **Divergent Trade-offs & Route Disagreements** — riesgos clave por enfoque especializado y rutas divergentes con pros y contras;\n3. **Open Decisions Needed From You** — alternativas más simples, condiciones concretas que revertirían cada conclusión y una lista breve de decisiones antes de implementar.\nEscribe este resumen de forma atómica dentro del directorio de informes (archivo temporal + renombrado) en \`${bp}\` (**NO** edites \`${sp}\` directamente; ReviewDock lo genera e incrusta \`architecture-brief.md\` automáticamente), y luego compártelo aquí enlazando \`${sp}\`. Mantente estrictamente en solo lectura: no modifiques archivos del proyecto, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni abras nuevas rondas.`,
+      `Una vez terminadas todas las rondas de arquitectura (ronda 1 independiente más rondas 2..maxRounds de revisión cruzada entre pares), sintetiza UNA **Recomendación Final de Optimización de Arquitectura** unificada, accionable y de solo lectura estructurada en:\n1. **Progresión de rondas y convergencia** — ronda 1 independiente → rondas 2..k cruzadas → si convergió antes, alcanzó \`maxRounds\` o se detuvo por estancamiento;\n2. **Recomendaciones priorizadas de consenso** — mejoras concretas adoptadas entre revisores;\n3. **Desacuerdos resueltos y revisiones** — posturas revisadas tras las observaciones de pares y su base técnica;\n4. **Compensaciones sin resolver y decisiones abiertas** — desacuerdos materiales pendientes para el propietario (nunca fabriques falso consenso);\n5. **Alternativas más simples y condiciones de invalidación** — diseños más simples y condiciones concretas que revocarían la recomendación.\nEscribe esta síntesis de forma atómica en el directorio de la ronda final (archivo temporal + renombrado) en \`${bp}\` (**NO** edites \`${sp}\` directamente; ReviewDock lo genera e incrusta \`architecture-brief.md\` automáticamente), y luego compártela aquí enlazando \`${sp}\`. Mantente estrictamente en solo lectura: no modifiques archivos del proyecto, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni superes \`maxRounds\`.`,
     missingTerminalCliError: (agent) =>
       `Orca inició ${agent} en modo terminal CLI, pero no se encontró el ejecutable '${agent}' en PATH. Cambia ${agent} a Chat nativo en Orca, instala su CLI en el PATH del terminal o coloca primero un agente disponible.`
   },
@@ -1257,7 +1355,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: 'Audit parallèle → autocorrection séquentielle par auteur du constat → vérification de régression',
       singleDirectFix: 'Autocorrection et auto-vérification mono-réviseur',
       readOnly: 'Audit en lecture seule',
-      architecture: 'Revue d’architecture et de conception (lecture seule)'
+      architecture: 'Revue d’architecture et de conception (lecture seule)',
+      architectureCrossReview: 'Revue d’architecture et de conception · indépendante + revue croisée entre pairs (lecture seule)'
     },
     summaryTitle: (p, r, m) => `# Résumé de Revue de Code · ${p} (Tour ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Résumé de Revue d’Architecture · ${p} (Tour ${r} / ${m})`,
@@ -1379,6 +1478,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### Alternatives plus simples et conditions de remise en cause',
     archSimplerAltLabel: 'Alternative plus simple',
     archFalsificationLabel: 'Condition de révision',
+    archCrossReviewField: 'Convergence de revue croisée',
+    historyArchOutcomeLabel: 'Revue croisée',
+    archOutcomeConverged: (r, m) => `Convergence atteinte après le tour croisé ${r}/${m}`,
+    archOutcomeMaxRounds: (r, m) => `Limite maxRounds atteinte (${r}/${m}) avec arbitrages ouverts`,
+    archOutcomeDeadlock: (r, m) => `Arrêt au tour ${r}/${m} (blocage sans convergence — remonté au propriétaire)`,
+    archOutcomeAwaiting: (nr, m) => `Tour indépendant terminé ; en attente de la revue croisée tour ${nr}/${m}`,
+    archOutcomeCrossReviewing: (r, m) => `Revue croisée entre pairs en cours (tour ${r}/${m})`,
+    archOutcomeSingleRound: 'Revue d’architecture indépendante en un tour',
+    archCrossReviewHighlightsHeading: '### Points clés de la revue croisée',
+    archAgreementsLabel: 'Adopté / Accord',
+    archDisagreementsLabel: 'Désaccords ouverts',
+    archAdditionsLabel: 'Nouveaux points',
+    archNextCrossReviewLabel: (id) => `- **Tour de revue croisée suivant** : [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# Historique ReviewDock · ${p}\n\n> Journal concis des tours de revue, constats clés, correctifs et liens vers les rapports.\n\n`,
     historyArchitectureTag: 'Architecture',
     historyRoundLabel: (r, m) => `Tour ${r}/${m}`,
@@ -1422,7 +1534,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Une fois toutes les revues (et tours de correction/vérification) terminées, lisez la ligne 1 du \`review-summary.md\` du tour final (\`<finalRoundDir>/review-summary.md\` si vous avez ouvert un tour suivant, sinon \`${sp}\`) (\`<!-- reviewdock-run-summary {...} -->\`), vérifiez \`runId\`, \`round\`, \`final: true\` de ce tour final et la prise en compte de votre dernière décision, puis citez exactement son \`verdict\` avec les constats dédupliqués (file:line), correctifs et arbitrages humains requis. Si le plugin n’a pas encore tranché, renvoyez au panneau ReviewDock sans déclarer vous-même une validation. N’exécutez jamais \`git commit\` ni \`git push\`.`
         : `Une fois toutes les revues terminées, lisez la ligne 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), vérifiez \`runId\`, \`round\` et \`final: true\`, puis citez exactement son \`verdict\` dans une synthèse en lecture seule (résultats et constats dédupliqués avec file:line). Si le plugin n’a pas encore tranché, renvoyez au panneau ReviewDock sans déclarer vous-même une validation. Ne modifiez aucun fichier et n’exécutez jamais \`git commit\` ni \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Une fois toutes les revues d’architecture terminées, rédigez une synthèse concise en lecture seule structurée en trois parties :\n1. **Multi-Reviewer Consensus Risks** — distinguez explicitement le consensus sur la base commune (2+ relecteurs) des constats propres à un angle spécialisé ;\n2. **Divergent Trade-offs & Route Disagreements** — risques clés par angle spécialisé et divergences d’architecture avec avantages et inconvénients ;\n3. **Open Decisions Needed From You** — alternatives plus simples, conditions concrètes qui inverseraient chaque conclusion et liste concise des arbitrages avant implémentation.\nÉcrivez cette synthèse de manière atomique dans le répertoire de rapports (fichier temporaire + renommage) vers \`${bp}\` (ne modifiez **PAS** \`${sp}\` directement — ReviewDock le génère et y intègre \`architecture-brief.md\` automatiquement), puis présentez-la ici en pointant vers \`${sp}\`. Restez strictement en lecture seule : ne modifiez aucun fichier du projet, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne lancez pas de tour suivant.`,
+      `Une fois tous les tours d’architecture terminés (tour 1 indépendant puis tours 2..maxRounds de revue croisée entre pairs), rédigez UNE **Recommandation Finale d’Optimisation d’Architecture** unifiée, actionnable et en lecture seule :\n1. **Progression des tours et convergence** — tour 1 indépendant → tours croisés 2..k → convergence anticipée, limite \`maxRounds\` atteinte ou arrêt sur blocage ;\n2. **Recommandations consensuelles priorisées** — améliorations concrètes adoptées par les relecteurs ;\n3. **Désaccords résolus et révisions** — positions ajustées après critique entre pairs et justification technique ;\n4. **Arbitrages non résolus et décisions ouvertes** — désaccords matériels restants soumis au propriétaire (ne fabriquez jamais de faux consensus) ;\n5. **Alternatives plus simples et conditions d’invalidation** — conceptions plus simples et conditions concrètes qui invalideraient la recommandation.\nÉcrivez cette synthèse de manière atomique dans le répertoire du tour final (fichier temporaire + renommage) vers \`${bp}\` (ne modifiez **PAS** \`${sp}\` directement — ReviewDock le génère et y intègre \`architecture-brief.md\` automatiquement), puis présentez-la ici en pointant vers \`${sp}\`. Restez strictement en lecture seule : ne modifiez aucun fichier du projet, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne dépassez jamais \`maxRounds\`.`,
     missingTerminalCliError: (agent) =>
       `Orca a lancé ${agent} en mode terminal CLI, mais l'exécutable '${agent}' est introuvable dans le PATH. Passez ${agent} en Chat natif dans Orca, installez son CLI dans le PATH du terminal ou placez un agent disponible en premier.`
   },
@@ -1441,7 +1553,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: 'Auditoria paralela → autocorreção sequencial por autor do achado → verificação de regressão',
       singleDirectFix: 'Autocorreção e autoverificação de revisor único',
       readOnly: 'Auditoria somente leitura',
-      architecture: 'Revisão de arquitetura e design (somente leitura)'
+      architecture: 'Revisão de arquitetura e design (somente leitura)',
+      architectureCrossReview: 'Revisão de arquitetura e design · independente + revisão cruzada entre pares (somente leitura)'
     },
     summaryTitle: (p, r, m) => `# Resumo da Revisão de Código · ${p} (Rodada ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Resumo da Revisão de Arquitetura · ${p} (Rodada ${r} / ${m})`,
@@ -1563,6 +1676,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### Alternativas mais simples e condições de reversão',
     archSimplerAltLabel: 'Alternativa mais simples',
     archFalsificationLabel: 'Condição de reversão',
+    archCrossReviewField: 'Convergência da revisão cruzada',
+    historyArchOutcomeLabel: 'Revisão cruzada',
+    archOutcomeConverged: (r, m) => `Convergiu após revisão cruzada da rodada ${r}/${m}`,
+    archOutcomeMaxRounds: (r, m) => `Atingiu maxRounds (${r}/${m}) com trade-offs abertos`,
+    archOutcomeDeadlock: (r, m) => `Interrompido na rodada ${r}/${m} (sem convergência — escalado ao responsável)`,
+    archOutcomeAwaiting: (nr, m) => `Rodada independente concluída; aguardando revisão cruzada rodada ${nr}/${m}`,
+    archOutcomeCrossReviewing: (r, m) => `Revisão cruzada entre pares em andamento (rodada ${r}/${m})`,
+    archOutcomeSingleRound: 'Revisão independente de arquitetura em rodada única',
+    archCrossReviewHighlightsHeading: '### Destaques da revisão cruzada',
+    archAgreementsLabel: 'Adotado / Acordado',
+    archDisagreementsLabel: 'Divergências abertas',
+    archAdditionsLabel: 'Novos pontos',
+    archNextCrossReviewLabel: (id) => `- **Próxima rodada de revisão cruzada**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# Histórico ReviewDock · ${p}\n\n> Registro contínuo das rodadas de revisão, achados principais, correções e links de relatórios.\n\n`,
     historyArchitectureTag: 'Arquitetura',
     historyRoundLabel: (r, m) => `Rodada ${r}/${m}`,
@@ -1606,7 +1732,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Quando todas as revisões (e rodadas de correção/verificação) terminarem, leia a linha 1 do \`review-summary.md\` da rodada final (\`<finalRoundDir>/review-summary.md\` se você abriu uma rodada seguinte, caso contrário \`${sp}\`) (\`<!-- reviewdock-run-summary {...} -->\`), confirme \`runId\`, \`round\`, \`final: true\` dessa rodada final e a reconciliação da sua última decisão, e cite exatamente o \`verdict\` junto aos achados deduplicados (file:line), correções e decisões humanas pendentes. Se o plugin ainda não tiver concluído, indique o painel do ReviewDock sem declarar aprovação por conta própria. Nunca execute \`git commit\` ou \`git push\`.`
         : `Quando todas as revisões terminarem, leia a linha 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirme \`runId\`, \`round\` e \`final: true\`, e cite exatamente o \`verdict\` em um resumo somente leitura (resultados e achados deduplicados com file:line). Se o plugin ainda não tiver concluído, indique o painel do ReviewDock sem declarar aprovação por conta própria. Não modifique nenhum arquivo nem execute \`git commit\` ou \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `Quando todas as revisões de arquitetura terminarem, sintetize um resumo conciso somente leitura em três seções:\n1. **Multi-Reviewer Consensus Risks** — separe explicitamente o consenso na base comum (2+ revisores) dos achados exclusivos de uma perspectiva especializada;\n2. **Divergent Trade-offs & Route Disagreements** — principais riscos por perspectiva especializada e abordagens divergentes com prós e contras;\n3. **Open Decisions Needed From You** — alternativas mais simples, condições concretas que reverteriam cada conclusão e checklist objetivo de decisões antes da implementação.\nEscreva este resumo atomicamente no diretório de relatórios (arquivo temporário + renomear) em \`${bp}\` (**NÃO** edite \`${sp}\` diretamente — o ReviewDock gera e incorpora \`architecture-brief.md\` automaticamente), depois apresente-o aqui indicando \`${sp}\`. Permaneça estritamente somente leitura: não modifique arquivos do projeto, não aplique patches, não execute \`git commit\`/\`git push\` nem abra novas rodadas.`,
+      `Quando todas as rodadas de arquitetura terminarem (rodada 1 independente mais rodadas 2..maxRounds de revisão cruzada entre pares), sintetize UMA **Recomendação Final de Otimização de Arquitetura** unificada, acionável e somente leitura estruturada em:\n1. **Progressão das rodadas e convergência** — rodada 1 independente → rodadas cruzadas 2..k → se convergiu antes, atingiu \`maxRounds\` ou parou por impasse;\n2. **Recomendações consensuais priorizadas** — melhorias concretas adotadas entre revisores;\n3. **Divergências resolvidas e revisões** — posições revisadas após questionamento entre pares e justificativa técnica;\n4. **Trade-offs em aberto e decisões pendentes** — divergências materiais restantes para decisão do responsável (nunca fabrique falso consenso);\n5. **Alternativas mais simples e condições de invalidação** — desenhos mais simples e condições concretas que reverteriam a recomendação.\nEscreva esta síntese atomicamente no diretório da rodada final (arquivo temporário + renomear) em \`${bp}\` (**NÃO** edite \`${sp}\` diretamente — o ReviewDock gera e incorpora \`architecture-brief.md\` automaticamente), depois apresente-a aqui indicando \`${sp}\`. Permaneça estritamente somente leitura: não modifique arquivos do projeto, não aplique patches, não execute \`git commit\`/\`git push\` nem exceda \`maxRounds\`.`,
     missingTerminalCliError: (agent) =>
       `O Orca iniciou ${agent} em modo terminal CLI, mas o executável '${agent}' não foi encontrado no PATH. Altere ${agent} para Chat nativo no Orca, instale a CLI no PATH do terminal ou mova um agente disponível para primeiro.`
   },
@@ -1625,7 +1751,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: 'Параллельный аудит → последовательное самоисправление авторами замечаний → регрессионная проверка',
       singleDirectFix: 'Самоисправление и самопроверка одним ревьюером',
       readOnly: 'Аудит только для чтения',
-      architecture: 'Ревью архитектуры и дизайна (только чтение)'
+      architecture: 'Ревью архитектуры и дизайна (только чтение)',
+      architectureCrossReview: 'Ревью архитектуры и дизайна · независимый + перекрёстный обзор (только чтение)'
     },
     summaryTitle: (p, r, m) => `# Сводка код-ревью · ${p} (Раунд ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Сводка архитектурного ревью · ${p} (Раунд ${r} / ${m})`,
@@ -1747,6 +1874,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### Более простые альтернативы и условия пересмотра',
     archSimplerAltLabel: 'Проще альтернатива',
     archFalsificationLabel: 'Условие пересмотра',
+    archCrossReviewField: 'Сходимость перекрёстного ревью',
+    historyArchOutcomeLabel: 'Перекрёстное ревью',
+    archOutcomeConverged: (r, m) => `Сходимость достигнута после перекрёстного раунда ${r}/${m}`,
+    archOutcomeMaxRounds: (r, m) => `Достигнут лимит maxRounds (${r}/${m}) с открытыми компромиссами`,
+    archOutcomeDeadlock: (r, m) => `Остановлено на раунде ${r}/${m} (расхождения не сошлись — передано владельцу)`,
+    archOutcomeAwaiting: (nr, m) => `Независимый раунд завершён; ожидание перекрёстного раунда ${nr}/${m}`,
+    archOutcomeCrossReviewing: (r, m) => `Идёт перекрёстное ревью (раунд ${r}/${m})`,
+    archOutcomeSingleRound: 'Однораундовое независимое ревью архитектуры',
+    archCrossReviewHighlightsHeading: '### Итоги перекрёстного ревью',
+    archAgreementsLabel: 'Принято / Согласовано',
+    archDisagreementsLabel: 'Открытые разногласия',
+    archAdditionsLabel: 'Новые замечания',
+    archNextCrossReviewLabel: (id) => `- **Следующий раунд перекрёстного ревью**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# История ReviewDock · ${p}\n\n> Краткий журнал раундов ревью, ключевых замечаний, исправлений и ссылок на отчёты.\n\n`,
     historyArchitectureTag: 'Архитектура',
     historyRoundLabel: (r, m) => `Раунд ${r}/${m}`,
@@ -1790,7 +1930,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `После завершения всех проверок (и раундов исправления/регрессии) прочитайте строку 1 файла \`review-summary.md\` финального раунда (\`<finalRoundDir>/review-summary.md\`, если открывался следующий раунд, иначе \`${sp}\`) (\`<!-- reviewdock-run-summary {...} -->\`), проверьте \`runId\`, \`round\`, \`final: true\` этого финального раунда и учёт последнего решения, затем дословно процитируйте его \`verdict\` вместе с дедуплицированными дефектами (file:line), исправлениями и вопросами для человека. Если плагин ещё не завершил расчёт, сошлитесь на панель ReviewDock и не объявляйте прохождение самостоятельно. Никогда не выполняйте \`git commit\` или \`git push\`.`
         : `После завершения всех проверок прочитайте строку 1 файла \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), проверьте \`runId\`, \`round\` и \`final: true\`, затем дословно процитируйте его \`verdict\` в кратком итоге только для чтения (результаты и дедуплицированные дефекты с file:line). Если плагин ещё не завершил расчёт, сошлитесь на панель ReviewDock и не объявляйте прохождение самостоятельно. Не изменяйте файлы проекта и не выполняйте \`git commit\` или \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
-      `После завершения всех архитектурных проверок подготовьте краткий итог в режиме только чтения из трёх разделов:\n1. **Multi-Reviewer Consensus Risks** — явно отделите консенсус по общим базовым вопросам (2+ ревьюера) от замечаний, уникальных для профильного фокуса;\n2. **Divergent Trade-offs & Route Disagreements** — ключевые риски по профильным фокусам и расхождения по архитектуре с плюсами и минусами;\n3. **Open Decisions Needed From You** — более простые альтернативы, конкретные условия пересмотра выводов и краткий список решений перед реализацией.\nАтомарно запишите этот бриф в каталог отчётов (временный файл + переименование) по пути \`${bp}\` (**НЕ** редактируйте \`${sp}\` напрямую — ReviewDock формирует его сам и автоматически встраивает \`architecture-brief.md\`), затем представьте его в этом чате со ссылкой на \`${sp}\`. Оставайтесь строго в режиме чтения: не изменяйте файлы проекта, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не запускайте новые раунды.`,
+      `После завершения всех раундов архитектурного ревью (независимый раунд 1 и перекрёстные раунды 2..maxRounds) подготовьте ЕДИНУЮ практическую **Итоговую рекомендацию по оптимизации архитектуры** в режиме только чтения:\n1. **Динамика раундов и сходимость** — независимый раунд 1 → перекрёстные раунды 2..k → ранняя сходимость, достижение \`maxRounds\` или остановка по тупику;\n2. **Приоритетные согласованные рекомендации** — конкретные улучшения, поддержанные ревьюерами;\n3. **Разрешённые разногласия и пересмотры** — позиции, скорректированные после взаимной критики, и техническое обоснование;\n4. **Нерешённые компромиссы и открытые решения** — оставшиеся существенные разногласия для решения владельца (не имитируйте ложный консенсус);\n5. **Более простые альтернативы и условия пересмотра** — более простые варианты и конкретные условия отмены рекомендации.\nАтомарно запишите итог в каталог финального раунда (временный файл + переименование) по пути \`${bp}\` (**НЕ** редактируйте \`${sp}\` напрямую — ReviewDock формирует его сам и автоматически встраивает \`architecture-brief.md\`), затем представьте его в этом чате со ссылкой на \`${sp}\`. Оставайтесь строго в режиме чтения: не изменяйте файлы проекта, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не превышайте \`maxRounds\`.`,
     missingTerminalCliError: (agent) =>
       `Orca запустил ${agent} в режиме терминального CLI, но исполняемый файл '${agent}' не найден в PATH. Переключите ${agent} на встроенный Chat в Orca, добавьте его CLI в PATH терминала или поставьте первым доступного агента.`
   },
@@ -1809,7 +1949,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: 'Paralel denetim → bulgu sahiplerinin sıralı öz düzeltmesi → regresyon doğrulaması',
       singleDirectFix: 'Tek inceleyici öz düzeltme ve öz kontrol',
       readOnly: 'Salt okunur denetim',
-      architecture: 'Mimari ve tasarım incelemesi (salt okunur)'
+      architecture: 'Mimari ve tasarım incelemesi (salt okunur)',
+      architectureCrossReview: 'Mimari ve tasarım incelemesi · bağımsız + eşler arası çapraz inceleme (salt okunur)'
     },
     summaryTitle: (p, r, m) => `# Kod İnceleme Özeti · ${p} (Tur ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Mimari İnceleme Özeti · ${p} (Tur ${r} / ${m})`,
@@ -1931,6 +2072,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### Daha Basit Alternatifler ve Tersine Çevirme Koşulları',
     archSimplerAltLabel: 'Daha basit alternatif',
     archFalsificationLabel: 'Tersine çevirme koşulu',
+    archCrossReviewField: 'Çapraz inceleme yakınsaması',
+    historyArchOutcomeLabel: 'Çapraz inceleme',
+    archOutcomeConverged: (r, m) => `Tur ${r}/${m} çapraz incelemesi sonunda yakınsadı`,
+    archOutcomeMaxRounds: (r, m) => `maxRounds (${r}/${m}) sınırına ulaşıldı; açık dengeler var`,
+    archOutcomeDeadlock: (r, m) => `Tur ${r}/${m} kilitlenmeyle durduruldu (sahibe yükseltildi)`,
+    archOutcomeAwaiting: (nr, m) => `Bağımsız tur tamamlandı; tur ${nr}/${m} çapraz inceleme bekleniyor`,
+    archOutcomeCrossReviewing: (r, m) => `Eşler arası çapraz inceleme sürüyor (Tur ${r}/${m})`,
+    archOutcomeSingleRound: 'Tek turlu bağımsız mimari inceleme',
+    archCrossReviewHighlightsHeading: '### Çapraz İnceleme Öne Çıkanları',
+    archAgreementsLabel: 'Benimsenen / Uzlaşılan',
+    archDisagreementsLabel: 'Açık Görüş Ayrılıkları',
+    archAdditionsLabel: 'Yeni Bulgular',
+    archNextCrossReviewLabel: (id) => `- **Sonraki Çapraz İnceleme Turu**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# ReviewDock Geçmişi · ${p}\n\n> İnceleme turları, temel bulgular, düzeltmeler ve rapor bağlantılarının özlü kaydı.\n\n`,
     historyArchitectureTag: 'Mimari',
     historyRoundLabel: (r, m) => `Tur ${r}/${m}`,
@@ -1974,7 +2128,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Tüm incelemeler (ve düzeltme/doğrulama turları) tamamlandığında son turun \`review-summary.md\` dosyasının (sonraki tur açtıysanız \`<finalRoundDir>/review-summary.md\`, aksi halde \`${sp}\`) 1. satırını (\`<!-- reviewdock-run-summary {...} -->\`) okuyun; o son turun \`runId\`, \`round\`, \`final: true\` değerlerini ve son kararınızın uzlaştırıldığını doğrulayıp \`verdict\` değerini aynen alıntılayın (file:line ile tekilleştirilmiş bulgular, düzeltmeler ve insan kararı gerekenler ile). Eklenti henüz kesinleştirmediyse kendi başınıza geçti ilan etmeyip ReviewDock panelini işaret edin. Asla \`git commit\` veya \`git push\` çalıştırmayın.`
         : `Tüm incelemeler tamamlandığında \`${sp}\` dosyasının 1. satırını (\`<!-- reviewdock-run-summary {...} -->\`) okuyun; \`runId\`, \`round\` ve \`final: true\` değerlerini doğrulayıp \`verdict\` sonucunu salt okunur özetle (sonuçlar ve file:line ile tekilleştirilmiş bulgular) aynen alıntılayın. Eklenti henüz kesinleştirmediyse kendi başınıza geçti ilan etmeyip ReviewDock panelini işaret edin. Hiçbir proje dosyasını değiştirmeyin ve asla \`git commit\` veya \`git push\` çalıştırmayın.`,
     coordArchFinalBody: (bp, sp) =>
-      `Tüm mimari incelemeler tamamlandığında üç bölümde salt okunur özlü bir karar özeti hazırlayın:\n1. **Multi-Reviewer Consensus Risks** — ortak temel sorulardaki uzlaşmayı (2+ inceleyici) uzmanlık odağına özgü bulgulardan açıkça ayırın;\n2. **Divergent Trade-offs & Route Disagreements** — uzmanlık odaklarına göre temel riskler ve farklı mimari yaklaşımların artı/eksileri;\n3. **Open Decisions Needed From You** — daha basit alternatifler, her inceleyicinin kararını tersine çevirecek somut koşullar ve uygulama öncesi kısa karar listesi.\nBu 3 bölümlü özeti rapor dizini içinde atomik olarak (geçici dosya + yeniden adlandırma) \`${bp}\` konumuna yazın (\`${sp}\` dosyasını doğrudan **düzenlemeyin** — ReviewDock bunu otomatik üretir ve \`architecture-brief.md\` içeriğini gömer), ardından burada paylaşın ve \`${sp}\` yolunu gösterin. Kesinlikle salt okunur kalın: proje dosyalarını değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve yeni tur açmayın.`,
+      `Tüm mimari turları tamamlandığında (bağımsız Tur 1 ve eşler arası çapraz inceleme Tur 2..maxRounds), tek bir eyleme dönüştürülebilir salt okunur **Nihai Mimari Optimizasyon Önerisi** sentezleyin:\n1. **Tur İlerlemesi ve Yakınsama Sonucu** — bağımsız Tur 1 → çapraz inceleme Tur 2..k → erken yakınsama, \`maxRounds\` sınırına ulaşma veya kilitlenme durdurması;\n2. **Öncelikli Uzlaşı Mimari Optimizasyon Önerileri** — inceleyicilerce benimsenen somut iyileştirmeler;\n3. **Çözülen Görüş Ayrılıkları ve Revizyonlar** — eş değerlendirmesi sonrası değişen tutumlar ve teknik gerekçeleri;\n4. **Çözülmemiş Dengeler ve Açık Kararlar** — kalan önemli görüş ayrılıkları (sahte uzlaşı üretmeden sahibe sunun);\n5. **Daha Basit Alternatifler ve Geçersiz Kılma Koşulları** — daha basit tasarımlar ve öneriyi tersine çevirecek somut koşullar.\nBu nihai sentezi son turun rapor dizini içinde atomik olarak (geçici dosya + yeniden adlandırma) \`${bp}\` konumuna yazın (\`${sp}\` dosyasını doğrudan **düzenlemeyin** — ReviewDock bunu otomatik üretir ve \`architecture-brief.md\` içeriğini gömer), ardından burada paylaşın ve \`${sp}\` yolunu gösterin. Kesinlikle salt okunur kalın: proje dosyalarını değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve \`maxRounds\` sınırını aşmayın.`,
     missingTerminalCliError: (agent) =>
       `Orca, ${agent} ajanını terminal CLI modunda başlattı ancak '${agent}' yürütülebilir dosyası PATH içinde bulunamadı. Orca'da ${agent} için yerel Chat moduna geçin, CLI'yı terminal PATH'ine ekleyin veya kullanılabilir bir ajanı ilk sıraya alın.`
   },
@@ -1993,7 +2147,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       multiFix: 'Paralleles Audit → sequenzieller Selbst-Fix durch Melder → Regressionsprüfung',
       singleDirectFix: 'Einzelprüfer-Selbst-Fix & Selbstprüfung',
       readOnly: 'Nur-Lese-Audit',
-      architecture: 'Architektur- & Design-Review (schreibgeschützt)'
+      architecture: 'Architektur- & Design-Review (schreibgeschützt)',
+      architectureCrossReview: 'Architektur- & Design-Review · unabhängig + Peer-Cross-Review (schreibgeschützt)'
     },
     summaryTitle: (p, r, m) => `# Code-Review-Zusammenfassung · ${p} (Runde ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Architektur-Review-Zusammenfassung · ${p} (Runde ${r} / ${m})`,
@@ -2115,6 +2270,19 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     archAlternativesHeading: '### Einfachere Alternativen & Widerlegungsbedingungen',
     archSimplerAltLabel: 'Einfachere Alternative',
     archFalsificationLabel: 'Widerlegungsbedingung',
+    archCrossReviewField: 'Cross-Review-Konvergenz',
+    historyArchOutcomeLabel: 'Cross-Review',
+    archOutcomeConverged: (r, m) => `Nach Peer-Cross-Review in Runde ${r}/${m} konvergiert`,
+    archOutcomeMaxRounds: (r, m) => `maxRounds (${r}/${m}) mit offenen Trade-offs erreicht`,
+    archOutcomeDeadlock: (r, m) => `In Runde ${r}/${m} wegen Stillstand gestoppt (an Owner eskaliert)`,
+    archOutcomeAwaiting: (nr, m) => `Unabhängige Runde fertig; warte auf Peer-Cross-Review Runde ${nr}/${m}`,
+    archOutcomeCrossReviewing: (r, m) => `Peer-Cross-Review läuft (Runde ${r}/${m})`,
+    archOutcomeSingleRound: 'Einrundiges unabhängiges Architektur-Review',
+    archCrossReviewHighlightsHeading: '### Peer-Cross-Review-Highlights',
+    archAgreementsLabel: 'Übernommen / Konsens',
+    archDisagreementsLabel: 'Offene Meinungsverschiedenheiten',
+    archAdditionsLabel: 'Neu aufgedeckt',
+    archNextCrossReviewLabel: (id) => `- **Nächste Peer-Cross-Review-Runde**: [\`${id}\`](../${id}/review-summary.md)`,
     historyHeader: (p) => `# ReviewDock-Verlauf · ${p}\n\n> Kompaktes Protokoll aller Review-Runden, Kernbefunde, Fixes und Berichtslinks.\n\n`,
     historyArchitectureTag: 'Architektur',
     historyRoundLabel: (r, m) => `Runde ${r}/${m}`,
@@ -2158,7 +2326,7 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         ? `Sobald alle Reviews (und Fix-/Verifikationsrunden) abgeschlossen sind, lies Zeile 1 der \`review-summary.md\` der letzten Runde (\`<finalRoundDir>/review-summary.md\`, falls eine Folgerunde geöffnet wurde, sonst \`${sp}\`) (\`<!-- reviewdock-run-summary {...} -->\`), prüfe \`runId\`, \`round\`, \`final: true\` dieser letzten Runde sowie den Abgleich deiner letzten Entscheidung und zitiere das \`verdict\` wörtlich zusammen mit deduplizierten Befunden (file:line), Fixes und offenen menschlichen Entscheidungen. Falls das Plugin noch nicht abgeschlossen hat, verweise auf das ReviewDock-Panel statt selbst ein Bestehen zu verkünden. Führe niemals \`git commit\` oder \`git push\` aus.`
         : `Sobald alle Reviews abgeschlossen sind, lies Zeile 1 von \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), prüfe \`runId\`, \`round\` und \`final: true\` und zitiere das \`verdict\` wörtlich in einer schreibgeschützten Zusammenfassung (Ergebnisse und deduplizierte Befunde mit file:line). Falls das Plugin noch nicht abgeschlossen hat, verweise auf das ReviewDock-Panel statt selbst ein Bestehen zu verkünden. Ändere keine Projektdateien und führe niemals \`git commit\` oder \`git push\` aus.`,
     coordArchFinalBody: (bp, sp) =>
-      `Sobald alle Architektur-Reviews abgeschlossen sind, erstelle eine knappe schreibgeschützte Entscheidungsvorlage in drei Abschnitten:\n1. **Multi-Reviewer Consensus Risks** — trenne Konsens zu den gemeinsamen Kernfragen (2+ Prüfer) klar von Befunden einzelner Spezialfoki;\n2. **Divergent Trade-offs & Route Disagreements** — zentrale Risiken je Spezialfokus sowie unterschiedliche Architekturvorschläge mit Vor- und Nachteilen;\n3. **Open Decisions Needed From You** — einfachere Alternativen, konkrete Widerlegungsbedingungen je Prüfer und eine kompakte Entscheidungs-Checkliste vor der Umsetzung.\nSchreibe diese 3-teilige Vorlage atomar im Berichtsverzeichnis (temporäre Datei + Umbenennen) nach \`${bp}\` (bearbeite \`${sp}\` **NICHT** direkt — ReviewDock erzeugt diese Datei automatisch und bettet \`architecture-brief.md\` ein), gib sie anschließend hier im Chat aus und verweise auf \`${sp}\`. Bleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und starte keine Folgerunde.`,
+      `Sobald alle Architektur-Runden abgeschlossen sind (unabhängige Runde 1 plus Peer-Cross-Review-Runden 2..maxRounds), erstelle EINE umsetzbare, schreibgeschützte **Finale Architektur-Optimierungsempfehlung**:\n1. **Rundenverlauf & Konvergenzergebnis** — unabhängige Runde 1 → Peer-Cross-Review Runde 2..k → frühe Konvergenz, \`maxRounds\` erreicht oder Stillstand-Abbruch;\n2. **Priorisierte Konsens-Optimierungsempfehlungen** — konkret übernommene Verbesserungen über die Prüfer hinweg;\n3. **Gelöste Meinungsverschiedenheiten & Revisionen** — nach Peer-Feedback angepasste Positionen samt technischer Begründung;\n4. **Offene Trade-offs & Entscheidungen** — verbleibende wesentliche Meinungsverschiedenheiten für den Owner (niemals falschen Konsens erzeugen);\n5. **Einfachere Alternativen & Widerlegungsbedingungen** — einfachere Entwürfe und konkrete Bedingungen, die die Empfehlung widerlegen würden.\nSchreibe diese Synthese atomar im Verzeichnis der Abschlussrunde (temporäre Datei + Umbenennen) nach \`${bp}\` (bearbeite \`${sp}\` **NICHT** direkt — ReviewDock erzeugt diese Datei automatisch und bettet \`architecture-brief.md\` ein), gib sie anschließend hier im Chat aus und verweise auf \`${sp}\`. Bleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und überschreite niemals \`maxRounds\`.`,
     missingTerminalCliError: (agent) =>
       `Orca hat ${agent} im Terminal-CLI-Modus gestartet, aber die ausführbare Datei '${agent}' wurde im PATH nicht gefunden. Stelle ${agent} in Orca auf nativen Chat um, installiere die CLI im Terminal-PATH oder setze einen verfügbaren Agenten an die erste Stelle.`
   }
