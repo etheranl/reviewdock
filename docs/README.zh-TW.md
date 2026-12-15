@@ -95,7 +95,7 @@
 一行安裝可選 `/cr` 多輪聊天技能（無須 clone 倉庫）：
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## 設定檔與路徑

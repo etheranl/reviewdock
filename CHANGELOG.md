@@ -2,6 +2,22 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.6.1] - 2026-12-16
+
+### Changed
+- **Multi-Reviewer Proposer-Owned Sequential Self-Fix (`fixWithReviewer`)**:
+  - Replaced the single-fixer handoff model when `autoFixAndReReview` + `fixWithReviewer` is enabled with a parallel read-only audit followed by sequential proposer-owned self-fix: each reviewer fixes only the blocking findings it proposed, with the first proposer in lineup order owning consensus findings and slots with zero owned blocking findings skipping fixing automatically.
+  - Captures isolated per-slot patches (`fix-<slot>.patch`) with multi-patch LIFO / reverse-check undo safety (`git apply --reverse --check`), full POSIX and Windows PowerShell parity in generated coordinator and fixer specs, active-slot Devin model routing via `agent.launch.before`, and cross-slot modified-file aggregation for convergence tracking.
+- **Single-Reviewer Self-Fix Restored**:
+  - Removed the 2-reviewer minimum gate (`reviewer-fix-needs-peer`) so a single selected reviewer with `fixWithReviewer` enabled can directly self-fix its blocking findings while continuing to surface the localized *"Fix was not independently re-verified"* warning across `review-summary.md`, `HISTORY.md`, and the sidebar panel.
+  - Preserved full backward compatibility for historical `run-meta.json` records carrying legacy `reviewer-fix-needs-peer` or `single-reviewer-direct` fix-plan reasons.
+
+### Fixed & Aligned
+- **Racy-Git Patch Capture Stability**:
+  - Fixed a racy-git mtime preservation edge case in patch capture (`src/runner/patch.ts`) so rapid sequential per-slot edits never produce missed or stale diffs.
+- **11-Locale UI, README & Pure-English `/cr` Skill Sync**:
+  - Updated panel fixer previews, review summary copy, and all 11 localized READMEs (with pinned `/cr` install URLs updated to `v1.6.1` and zero new capabilities declared), synced pure-English `skills/cr/SKILL.md`, and added unit + 11-locale 330px real Chromium E2E tests covering proposer-sequential execution, single-reviewer self-fix, and LIFO patch undo.
+
 ## [1.6.0] - 2026-12-13
 
 ### Added

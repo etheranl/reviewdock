@@ -95,7 +95,7 @@ Busca **ReviewDock** en la paleta de comandos de Orca:
 Instala la habilidad opcional `/cr` en una línea (sin clonar el repositorio):
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## Configuración y rutas
