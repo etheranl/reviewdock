@@ -226,10 +226,11 @@ test('Batch 4.2: parseReviewArchitectureLensBlock parses valid blocks, handles m
   }
 })
 
-test('Batch 4.3: architecture specs emit shared Part A baseline + distinct Part B specialist lenses + O8 isolation, coordinator maps lenses, and code mode stays unchanged', async () => isolated(async (dir) => {
+test('Batch 4.3: active per-slot lens division is removed — all architecture reviewers receive the unified full rubric with O8 isolation, and code mode stays unchanged', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir)
   const ws = makeWorkspace(proj)
   const catalog = discoverCatalog(true)
+  const baseNow = new Date(Date.now() - 120_000)
 
   // 1. Code mode: zero architecture lenses, spec unchanged
   const cfgCode = createDefaultConfig()
@@ -243,7 +244,7 @@ test('Batch 4.3: architecture specs emit shared Part A baseline + distinct Part 
     mode: 'code',
     dispatchMode: 'direct',
     resetRound: true,
-    now: new Date('2026-01-02T10:00:00.000Z'),
+    now: new Date(baseNow.getTime()),
     execute: async () => ({ stdout: replyAccepted('c1'), stderr: '' })
   })
   await tick()
@@ -252,103 +253,90 @@ test('Batch 4.3: architecture specs emit shared Part A baseline + distinct Part 
   assert.equal(codeRun.launched[1].architectureLens, undefined)
   const codeSpec = fs.readFileSync(path.join(codeRun.reportDir, 'spec-codex.md'), 'utf8')
   assert.equal(codeSpec.includes('Assigned architecture lens'), false)
-  assert.equal(codeSpec.includes('Part A · Shared Core Decision Baseline'), false)
   assert.equal(codeSpec.includes('reviewdock-architecture-lens'), false)
 
-  // 2. Single-reviewer architecture mode -> balanced-synthesis
+  // 2. Single-reviewer architecture mode -> unified full rubric, effective maxRounds = 1, NO lens assignment
   const cfgSingle = createDefaultConfig()
   cfgSingle.reviewMode = 'architecture'
   cfgSingle.reviewers = ['codex']
+  cfgSingle.reviewPolicy.maxRounds = 3
   const singleRun = runMultiAgentReview({
     workspace: ws,
     config: cfgSingle,
     catalog,
-    clientRequestId: 'req-arch-single-lens',
+    clientRequestId: 'req-arch-single-unified',
     mode: 'architecture',
     dispatchMode: 'direct',
     resetRound: true,
-    now: new Date('2026-01-02T10:05:00.000Z'),
+    now: new Date(baseNow.getTime() + 10_000),
     execute: async () => ({ stdout: replyAccepted('s1'), stderr: '' })
   })
   await tick()
-  assert.deepEqual(singleRun.architectureLenses, { codex: 'balanced-synthesis' })
-  assert.equal(singleRun.launched[0].architectureLens, 'balanced-synthesis')
+  assert.equal(singleRun.architectureLenses, undefined)
+  assert.equal(singleRun.launched[0].architectureLens, undefined)
+  assert.equal(singleRun.maxRounds, 1, 'single-reviewer architecture forces effective maxRounds = 1')
   const singleSpec = fs.readFileSync(path.join(singleRun.reportDir, 'spec-codex.md'), 'utf8')
-  assert.ok(singleSpec.includes('Assigned architecture lens: `balanced-synthesis`'))
-  assert.ok(singleSpec.includes('## Part A · Shared Core Decision Baseline'))
-  assert.ok(singleSpec.includes('Simpler / Lower-Cost Alternative'))
-  assert.ok(singleSpec.includes('Falsification / Reversal Condition'))
-  assert.ok(singleSpec.includes('## Part B · Your Assigned Specialist Lens: Balanced Architecture Synthesis (`balanced-synthesis`)'))
-  assert.ok(singleSpec.includes('reviewdock-architecture-lens'))
+  assert.equal(singleSpec.includes('Assigned architecture lens'), false)
+  assert.equal(singleSpec.includes('Part B · Your Assigned Specialist Lens'), false)
+  assert.equal(singleSpec.includes('reviewdock-architecture-lens'), false)
+  assert.ok(singleSpec.includes('## Unified Full Architecture & Design Review Rubric (Complete Balanced Audit)'))
   assert.ok(singleSpec.includes('Independent Review Isolation'))
 
-  // 3. Multi-reviewer (3 slots) architecture mode -> distinct specialist lenses + coordinator synthesis discipline
+  // 3. Multi-reviewer (3 slots) architecture mode -> EVERY slot gets the SAME unified full rubric, respects maxRounds, NO lens division
   const cfgMulti = createDefaultConfig()
   cfgMulti.reviewMode = 'architecture'
   cfgMulti.reviewers = ['codex', 'antigravity', 'claude']
+  cfgMulti.reviewPolicy.maxRounds = 3
   const multiRun = runMultiAgentReview({
     workspace: ws,
     config: cfgMulti,
     catalog,
-    clientRequestId: 'req-arch-multi-lens',
+    clientRequestId: 'req-arch-multi-unified',
     mode: 'architecture',
     dispatchMode: 'direct',
     resetRound: true,
-    now: new Date('2026-01-02T10:10:00.000Z'),
+    now: new Date(baseNow.getTime() + 20_000),
     execute: async () => ({ stdout: replyAccepted('m1'), stderr: '' })
   })
   await tick()
-  assert.deepEqual(multiRun.architectureLenses, {
-    codex: 'failure-consistency',
-    antigravity: 'security-trust',
-    claude: 'simplicity-alternatives'
-  })
+  assert.equal(multiRun.architectureLenses, undefined)
+  assert.equal(multiRun.maxRounds, 3)
   const codexSpec = fs.readFileSync(path.join(multiRun.reportDir, 'spec-codex.md'), 'utf8')
   const agySpec = fs.readFileSync(path.join(multiRun.reportDir, 'spec-antigravity.md'), 'utf8')
   const claudeSpec = fs.readFileSync(path.join(multiRun.reportDir, 'spec-claude.md'), 'utf8')
-  for (const [specText, expectedLens, expectedTitle] of [
-    [codexSpec, 'failure-consistency', 'Failure Modes, State & Consistency'],
-    [agySpec, 'security-trust', 'Security, Trust Boundaries & Data Integrity'],
-    [claudeSpec, 'simplicity-alternatives', 'Simplicity, Cost & Simpler Alternatives']
-  ] as const) {
-    assert.ok(specText.includes(`Assigned architecture lens: \`${expectedLens}\``))
-    assert.ok(specText.includes('## Part A · Shared Core Decision Baseline'))
-    assert.ok(specText.includes('Falsification / Reversal Condition'))
-    assert.ok(specText.includes(`## Part B · Your Assigned Specialist Lens: ${expectedTitle} (\`${expectedLens}\`)`))
+  for (const specText of [codexSpec, agySpec, claudeSpec]) {
+    assert.equal(specText.includes('Assigned architecture lens'), false)
+    assert.equal(specText.includes('Part B · Your Assigned Specialist Lens'), false)
+    assert.equal(specText.includes('reviewdock-architecture-lens'), false)
+    assert.ok(specText.includes('## Unified Full Architecture & Design Review Rubric (Complete Balanced Audit)'))
     assert.ok(specText.includes('*-review.md') && specText.includes('spec-*.md'))
-    assert.ok(specText.includes(`"lens":"${expectedLens}"`))
   }
-  // Distinct checklists across slots
-  assert.notEqual(codexSpec, agySpec)
-  assert.notEqual(agySpec, claudeSpec)
 
-  // Coordinator spec maps every slot to its lens and distinguishes shared consensus vs specialist-only findings
+  // Coordinator spec omits lens allocation and documents multi-round peer cross-review + unified final synthesis
   const coordSpec = buildCoordinatorSpecMarkdown(multiRun, cfgMulti, catalog, 'en', { reusedExisting: true, agent: 'codex' })
-  assert.ok(coordSpec.includes('lens=`failure-consistency`'))
-  assert.ok(coordSpec.includes('lens=`security-trust`'))
-  assert.ok(coordSpec.includes('lens=`simplicity-alternatives`'))
-  assert.ok(coordSpec.includes('## Architecture Lens Allocation & Synthesis Discipline'))
-  assert.ok(coordSpec.includes('Shared Baseline Consensus vs. Disagreement'))
-  assert.ok(coordSpec.includes('Simpler Alternatives & Falsification Conditions'))
+  assert.equal(coordSpec.includes('## Architecture Lens Allocation & Synthesis Discipline'), false)
+  assert.equal(coordSpec.includes('lens=`failure-consistency`'), false)
+  assert.ok(coordSpec.includes('Step 3 — Multi-Round Peer Cross-Review Until Convergence'))
+  assert.ok(coordSpec.includes('Final Architecture Optimization Recommendation'))
 
-  // Bundled skills/cr/SKILL.md stays pure English and documents Batch 4 architecture lens rules
+  // Bundled skills/cr/SKILL.md stays pure English and documents unified rubric + multi-round peer cross-review
   const skillMd = fs.readFileSync(path.resolve('skills/cr/SKILL.md'), 'utf8')
   assert.equal(/[\u4e00-\u9fff]/.test(skillMd), false, 'skills/cr/SKILL.md must remain pure English')
-  assert.ok(skillMd.includes('Part A · Shared Core Decision Baseline'))
-  assert.ok(skillMd.includes('falsification / reversal condition'))
-  assert.ok(skillMd.includes('failure-consistency') && skillMd.includes('security-trust') && skillMd.includes('simplicity-alternatives') && skillMd.includes('evolution-operability') && skillMd.includes('balanced-synthesis'))
-  assert.ok(skillMd.includes('reviewdock-architecture-lens'))
+  assert.ok(skillMd.includes('Unified Full Architecture Rubric'))
+  assert.ok(skillMd.includes('reviewdock-cross-review'))
+  assert.ok(skillMd.includes('Final Architecture Optimization Recommendation'))
 }))
 
-test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carries proposal-brief.md + lens report, reruns on lens change, and stays compatible with legacy runs', async () => isolated(async (dir) => {
+test('Batch 4.4: architecture partial retry carries proposal-brief.md + valid reports cleanly without lens division and stays compatible with reordered lineups and legacy runs', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir)
   const ws = makeWorkspace(proj)
   const catalog = discoverCatalog(true)
   const cfg = createDefaultConfig()
   cfg.reviewMode = 'architecture'
   cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.maxRounds = 3
+  const baseNow = new Date(Date.now() - 120_000)
 
-  // Run 1: codex (failure-consistency) succeeds with structured lens block; antigravity (security-trust) fails
   const srcRun = runMultiAgentReview({
     workspace: ws,
     config: cfg,
@@ -357,7 +345,7 @@ test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carrie
     mode: 'architecture',
     dispatchMode: 'direct',
     resetRound: true,
-    now: new Date('2026-01-02T11:00:00.000Z'),
+    now: new Date(baseNow.getTime()),
     execute: async (_bin, args) => {
       if (args.includes('antigravity')) throw Object.assign(Error('timeout'), { code: 'ENOENT' })
       return { stdout: replyAccepted('arch-1'), stderr: '' }
@@ -370,11 +358,14 @@ test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carrie
     srcRun.launched[0].reportPath,
     [
       '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->',
-      'Core baseline checked.',
-      '```reviewdock-architecture-lens',
+      'Unified architecture review complete.',
+      '```reviewdock-cross-review',
       JSON.stringify({
-        lens: 'failure-consistency',
-        coreVerdict: 'Safe if write locks use CAS.',
+        round: 1,
+        converged: false,
+        agreements: [],
+        disagreements: [],
+        additions: [],
         simplerAlternative: 'Use atomic temp-file rename without a background daemon.',
         falsificationCondition: 'If multi-host concurrent writes exceed 100/s, add a coordinator DB.'
       }),
@@ -382,11 +373,10 @@ test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carrie
     ].join('\n')
   )
   const reconciledSrc = reconcileRunStatus(srcRun.clientRequestId)!
-  assert.equal(reconciledSrc.launched[0].architectureLens, 'failure-consistency')
-  assert.equal(reconciledSrc.launched[0].architectureLensReport?.lens, 'failure-consistency')
-  assert.equal(reconciledSrc.launched[1].architectureLens, 'security-trust')
+  assert.equal(reconciledSrc.launched[0].architectureLens, undefined)
+  assert.equal(reconciledSrc.launched[0].crossReview?.simplerAlternative, 'Use atomic temp-file rename without a background daemon.')
 
-  // Partial retry with same lineup: codex carried forward (failure-consistency), antigravity reruns with security-trust!
+  // Partial retry with same lineup: codex carried forward, antigravity reruns with unified rubric!
   const retryRun = runMultiAgentReview({
     workspace: ws,
     config: cfg,
@@ -394,35 +384,28 @@ test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carrie
     clientRequestId: 'req-arch-retry-2',
     mode: 'architecture',
     dispatchMode: 'direct',
-    now: new Date('2026-01-02T11:05:00.000Z'),
+    now: new Date(baseNow.getTime() + 10_000),
     execute: async () => ({ stdout: replyAccepted('arch-2'), stderr: '' })
   })
   await tick()
 
   assert.equal(retryRun.retryOfRunId, srcRun.runId)
   assert.deepEqual(retryRun.rerunSlots, ['antigravity'])
-  assert.deepEqual(retryRun.architectureLenses, {
-    codex: 'failure-consistency',
-    antigravity: 'security-trust'
-  })
+  assert.equal(retryRun.architectureLenses, undefined)
   assert.equal(retryRun.launched[0].carriedForward, true)
-  assert.equal(retryRun.launched[0].architectureLens, 'failure-consistency')
   assert.equal(
-    retryRun.launched[0].architectureLensReport?.simplerAlternative,
+    retryRun.launched[0].crossReview?.simplerAlternative,
     'Use atomic temp-file rename without a background daemon.'
   )
   assert.equal(retryRun.launched[1].carriedForward, undefined)
-  assert.equal(retryRun.launched[1].architectureLens, 'security-trust')
 
-  // Critical Batch 3 compatibility check: spec-antigravity.md MUST keep security-trust (never balanced-synthesis or failure-consistency!)
   const rerunSpec = fs.readFileSync(path.join(retryRun.reportDir, 'spec-antigravity.md'), 'utf8')
-  assert.ok(rerunSpec.includes('Assigned architecture lens: `security-trust`'))
-  assert.ok(rerunSpec.includes('Security, Trust Boundaries & Data Integrity'))
-  assert.equal(rerunSpec.includes('balanced-synthesis'), false)
+  assert.equal(rerunSpec.includes('Assigned architecture lens'), false)
+  assert.ok(rerunSpec.includes('## Unified Full Architecture & Design Review Rubric (Complete Balanced Audit)'))
   assert.equal(fs.readFileSync(path.join(retryRun.reportDir, 'proposal-brief.md'), 'utf8'), briefText)
   assert.equal(fs.existsSync(path.join(retryRun.reportDir, 'spec-codex.md')), false, 'carried-forward slot should not regenerate spec')
 
-  // Lineup reorder changes codex from failure-consistency -> security-trust: deterministic planner reruns codex instead of duplicating lens
+  // Lineup reorder STILL carries forward codex cleanly (no bogus lens-change invalidation!)
   const scope = resolveGitScope(proj, 'auto', ws.workspaceId, 'architecture')
   const reorderedPlan = planRetryCarryForward({
     sourceRun: reconciledSrc,
@@ -436,22 +419,17 @@ test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carrie
     scopeToken: scope.preview.scopeToken,
     headSha: scope.headSha,
     baselineDigest: scope.baselineDigest,
-    nowMs: new Date('2026-01-02T11:06:00.000Z').getTime()
+    nowMs: baseNow.getTime() + 20_000
   })
-  assert.equal(reorderedPlan.eligible, false)
-  assert.equal(reorderedPlan.fallbackReason, 'no-eligible-reports')
-  assert.deepEqual(reorderedPlan.rerunSlots, ['antigravity', 'codex'])
-  assert.deepEqual(reorderedPlan.targetArchitectureLenses, {
-    antigravity: 'failure-consistency',
-    codex: 'security-trust'
-  })
+  assert.equal(reorderedPlan.eligible, true)
+  assert.deepEqual(reorderedPlan.carriedForwardSlots, ['codex'])
+  assert.deepEqual(reorderedPlan.rerunSlots, ['antigravity'])
 
-  // Legacy architecture source run (no architectureLens fields) carries forward codex without fabricating a lens while rerunning antigravity with security-trust
+  // Legacy source run carrying old Batch 4 architectureLenses / architectureLens still carries forward safely without crashing
   const legacySrc: CrReviewLaunchResult = structuredClone(reconciledSrc)
-  delete legacySrc.architectureLenses
-  delete legacySrc.launched[0].architectureLens
-  delete legacySrc.launched[0].architectureLensReport
-  delete legacySrc.launched[1].architectureLens
+  legacySrc.architectureLenses = { codex: 'failure-consistency', antigravity: 'security-trust' }
+  legacySrc.launched[0].architectureLens = 'failure-consistency'
+  legacySrc.launched[1].architectureLens = 'security-trust'
   const legacyPlan = planRetryCarryForward({
     sourceRun: legacySrc,
     selectedSlots: ['codex', 'antigravity'],
@@ -464,25 +442,22 @@ test('Batch 4.4: architecture partial retry preserves full-lineup lenses, carrie
     scopeToken: scope.preview.scopeToken,
     headSha: scope.headSha,
     baselineDigest: scope.baselineDigest,
-    nowMs: new Date('2026-01-02T11:07:00.000Z').getTime()
+    nowMs: baseNow.getTime() + 30_000
   })
   assert.equal(legacyPlan.eligible, true)
   assert.deepEqual(legacyPlan.carriedForwardSlots, ['codex'])
   assert.deepEqual(legacyPlan.rerunSlots, ['antigravity'])
-  assert.equal(legacyPlan.carriedForwardMeta[0].architectureLens, undefined)
-  assert.deepEqual(legacyPlan.targetArchitectureLenses, {
-    codex: 'failure-consistency',
-    antigravity: 'security-trust'
-  })
 }))
 
-test('Batch 4.5: review-summary.md and HISTORY.md render 11-locale lenses and alternatives/falsification conditions while keeping legacy architecture runs compatible', async () => isolated(async (dir) => {
+test('Batch 4.5: review-summary.md and HISTORY.md render 11-locale cross-review convergence outcomes & alternatives while preserving legacy Batch 4 historical lens rendering safely', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir)
   const ws = makeWorkspace(proj)
   const catalog = discoverCatalog(true)
   const cfg = createDefaultConfig()
   cfg.reviewMode = 'architecture'
   cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.maxRounds = 3
+  const baseNow = new Date(Date.now() - 60_000)
 
   const run = runMultiAgentReview({
     workspace: ws,
@@ -492,7 +467,7 @@ test('Batch 4.5: review-summary.md and HISTORY.md render 11-locale lenses and al
     mode: 'architecture',
     dispatchMode: 'direct',
     resetRound: true,
-    now: new Date('2026-01-02T12:00:00.000Z'),
+    now: baseNow,
     execute: async () => ({ stdout: replyAccepted('sum-1'), stderr: '' })
   })
   await tick()
@@ -501,11 +476,14 @@ test('Batch 4.5: review-summary.md and HISTORY.md render 11-locale lenses and al
     run.launched[0].reportPath,
     [
       '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->',
-      'Failure-mode audit complete.',
-      '```reviewdock-architecture-lens',
+      'Unified architecture audit complete.',
+      '```reviewdock-cross-review',
       JSON.stringify({
-        lens: 'failure-consistency',
-        coreVerdict: 'Acceptable with idempotency key.',
+        round: 1,
+        converged: false,
+        agreements: [],
+        disagreements: [],
+        additions: [],
         simplerAlternative: 'Keep synchronous atomic rename instead of background worker queue.',
         falsificationCondition: 'If write throughput exceeds 100 ops/sec, introduce a dedicated queue.'
       }),
@@ -516,58 +494,62 @@ test('Batch 4.5: review-summary.md and HISTORY.md render 11-locale lenses and al
     run.launched[1].reportPath,
     [
       '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->',
-      'Security boundary audit complete.'
+      'Unified architecture audit complete.'
     ].join('\n')
   )
   const reconciled = reconcileRunStatus(run.clientRequestId)!
   assert.equal(reconciled.reportsComplete, true)
+  assert.equal(reconciled.architectureLenses, undefined)
 
   const locales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
   for (const loc of locales) {
     const str = reviewDocStrings(loc)
-    const summaryMd = buildRunSummaryMarkdown(reconciled, loc, { summaryUpdatedAt: 1_767_355_500_000 })
-    assert.ok(summaryMd.includes(`| ${str.archLensesField} |`), `${loc}: summary Overview must include archLensesField`)
-    assert.ok(summaryMd.includes(str.archLensNames['failure-consistency']), `${loc}: summary must include failure-consistency localized name`)
-    assert.ok(summaryMd.includes(str.archLensNames['security-trust']), `${loc}: summary must include security-trust localized name`)
+    const summaryMd = buildRunSummaryMarkdown(reconciled, loc, { summaryUpdatedAt: Date.now() })
+    assert.equal(summaryMd.includes(`| ${str.archLensesField} |`), false, `${loc}: new architecture run must NOT render active Review Lenses row`)
+    assert.ok(summaryMd.includes(`| ${str.archCrossReviewField} |`), `${loc}: summary Overview must include archCrossReviewField`)
     assert.ok(summaryMd.includes(str.archAlternativesHeading), `${loc}: summary must include alternatives/falsification heading`)
     assert.ok(summaryMd.includes(str.archSimplerAltLabel), `${loc}: summary must include simplerAlternative label`)
     assert.ok(summaryMd.includes(str.archFalsificationLabel), `${loc}: summary must include falsificationCondition label`)
     assert.ok(summaryMd.includes('Keep synchronous atomic rename instead of background worker queue.'))
     assert.ok(summaryMd.includes('If write throughput exceeds 100 ops/sec, introduce a dedicated queue.'))
 
-    // Upgraded coordinator arch synthesis body preserves 3-section structure across all 11 locales
+    // Upgraded coordinator arch synthesis body instructs unified Final Architecture Optimization Recommendation across all 11 locales
     const archBody = str.coordArchFinalBody('/tmp/brief.md', '/tmp/summary.md')
-    assert.ok(archBody.includes('Multi-Reviewer Consensus Risks'), `${loc}: coordArchFinalBody keeps section 1`)
-    assert.ok(archBody.includes('Divergent Trade-offs & Route Disagreements'), `${loc}: coordArchFinalBody keeps section 2`)
-    assert.ok(archBody.includes('Open Decisions Needed From You'), `${loc}: coordArchFinalBody keeps section 3`)
+    assert.ok(archBody.includes('/tmp/brief.md') && archBody.includes('/tmp/summary.md'), `${loc}: coordArchFinalBody references brief and summary paths`)
+    assert.ok(archBody.includes('maxRounds'), `${loc}: coordArchFinalBody respects maxRounds`)
   }
 
-  // Write artifacts & verify HISTORY.md includes localized Lenses line
+  // Write artifacts & verify HISTORY.md includes localized cross-review outcome (and NO active Lenses line)
   const docs = writeRunSummaryArtifacts(reconciled, 'zh')
   const historyMd = fs.readFileSync(docs.historyDocPath, 'utf8')
-  assert.ok(historyMd.includes('**视角**: `codex` (失败与一致性) · `antigravity` (安全与信任边界)'))
+  assert.ok(historyMd.includes('**交叉评审**:'))
+  assert.equal(historyMd.includes('**视角**:'), false)
 
-  // Legacy architecture run without architectureLenses / architectureLens / lens block stays clean and omits empty sections
-  const legacyRun: CrReviewLaunchResult = structuredClone(reconciled)
-  delete legacyRun.architectureLenses
-  for (const item of legacyRun.launched) {
-    delete item.architectureLens
-    delete item.architectureLensReport
-    item.reportPath = path.join(run.reportDir, 'antigravity-review.md')
+  // Historical Batch 4 run containing legacy architectureLenses + architectureLensReport still deserializes and renders safely!
+  const legacyBatch4Run: CrReviewLaunchResult = structuredClone(reconciled)
+  legacyBatch4Run.architectureLenses = { codex: 'failure-consistency', antigravity: 'security-trust' }
+  legacyBatch4Run.launched[0].architectureLens = 'failure-consistency'
+  legacyBatch4Run.launched[0].architectureLensReport = {
+    lens: 'failure-consistency',
+    simplerAlternative: 'Legacy simpler alternative.',
+    falsificationCondition: 'Legacy reversal condition.'
   }
-  const legacySummaryEn = buildRunSummaryMarkdown(legacyRun, 'en', { summaryUpdatedAt: 1_767_355_500_000 })
-  assert.equal(legacySummaryEn.includes('| Review Lenses |'), false)
-  assert.equal(legacySummaryEn.includes('### Simpler Alternatives & Falsification Conditions'), false)
-  assert.equal(legacySummaryEn.includes('(Failure & Consistency)'), false)
+  delete legacyBatch4Run.launched[0].crossReview
+  legacyBatch4Run.launched[1].architectureLens = 'security-trust'
+  const legacyBatch4Summary = buildRunSummaryMarkdown(legacyBatch4Run, 'en', { summaryUpdatedAt: Date.now() })
+  assert.ok(legacyBatch4Summary.includes('| Review Lenses |'))
+  assert.ok(legacyBatch4Summary.includes('Failure & Consistency'))
+  assert.ok(legacyBatch4Summary.includes('Legacy simpler alternative.'))
 }))
 
-test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted architectureLenses and per-slot architectureLens without adding config knobs', async () => isolated(async (dir) => {
+test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose multi-round architecture config without active architectureLenses', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir)
   const ws = makeWorkspace(proj, 'wt-worker-arch')
   const catalog = discoverCatalog(true)
   const cfg = createDefaultConfig()
   cfg.reviewMode = 'architecture'
   cfg.reviewers = ['codex', 'antigravity']
+  cfg.reviewPolicy.maxRounds = 3
 
   const run = runMultiAgentReview({
     workspace: ws,
@@ -577,7 +559,7 @@ test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted arc
     mode: 'architecture',
     dispatchMode: 'direct',
     resetRound: true,
-    now: new Date('2026-01-02T13:00:00.000Z'),
+    now: new Date(Date.now() - 30_000),
     execute: async () => ({ stdout: replyAccepted('w1'), stderr: '' })
   })
   await tick()
@@ -606,20 +588,16 @@ test('Batch 4.6: worker cr.getLatestRun and cr.getRunStatus expose persisted arc
     const latest = await worker.request('cr.getLatestRun') as CrReviewLaunchResult | null
     assert.ok(latest, 'cr.getLatestRun must return latest architecture run')
     assert.equal(latest!.runId, run.runId)
-    assert.deepEqual(latest!.architectureLenses, {
-      codex: 'failure-consistency',
-      antigravity: 'security-trust'
-    })
-    assert.equal(latest!.launched[0].architectureLens, 'failure-consistency')
-    assert.equal(latest!.launched[1].architectureLens, 'security-trust')
+    assert.equal(latest!.maxRounds, 3)
+    assert.equal(latest!.architectureLenses, undefined)
+    assert.equal(latest!.launched[0].architectureLens, undefined)
+    assert.equal(latest!.launched[1].architectureLens, undefined)
 
     const polled = await worker.request('cr.getRunStatus', {
       clientRequestId: run.clientRequestId
     }) as CrReviewLaunchResult | null
-    assert.deepEqual(polled?.architectureLenses, {
-      codex: 'failure-consistency',
-      antigravity: 'security-trust'
-    })
+    assert.equal(polled?.maxRounds, 3)
+    assert.equal(polled?.architectureLenses, undefined)
   } finally {
     main.deactivate()
   }

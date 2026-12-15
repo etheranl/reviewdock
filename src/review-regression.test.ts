@@ -5931,14 +5931,13 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   const settledArch = getRunStatus('req-arch-clean-1')!
   assert.equal(settledArch.reviewMode, 'architecture')
   assert.equal(settledArch.round, 1)
-  assert.equal(settledArch.maxRounds, 1, 'architecture run must force single-round maxRounds = 1')
+  assert.equal(settledArch.maxRounds, 5, 'multi-reviewer architecture run respects configured reviewPolicy.maxRounds')
   assert.equal(settledArch.autoFixAndReReview, false)
   assert.equal(settledArch.fixWithReviewer, false)
   assert.equal(settledArch.allowDirectFixAndReReview, false)
   assert.equal(settledArch.fixPlan?.executor, 'none')
   assert.equal(settledArch.fixPlan?.reason, 'architecture-mode')
   assert.equal(resolveEffectiveFixPlan(settledArch).reason, 'architecture-mode')
-  assert.equal(needsMoreCycles(settledArch), false)
   assert.equal(resolveNextRound(settledArch, wsInfo, Date.now(), false, { reviewMode: 'architecture', maxRounds: 5 }), 1)
   assert.equal(fs.existsSync(path.join(settledArch.reportDir, '.fix-tree-start.txt')), false, 'architecture run must never capture git fix baseline tree')
 
@@ -5952,10 +5951,11 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   )
   assert.ok(reviewerSpec.includes('## Architecture & Technical Design Severity Rubric'))
   assert.equal(reviewerSpec.includes('Objective Severity Rubric (Anti-Ping-Pong Policy)'), false, 'code-only rubric must be replaced')
+  assert.equal(reviewerSpec.includes('Assigned architecture lens'), false, 'per-slot lens division must be removed')
   assert.ok(reviewerSpec.includes('proposal-brief.md'), 'sub-reviewer spec must instruct reading proposal-brief.md')
   assert.ok(reviewerSpec.includes('Blocking Design Flaws & Risks'))
   assert.ok(reviewerSpec.includes('Hidden Assumptions & Failure Modes'))
-  assert.ok(reviewerSpec.includes('Trade-offs & Alternative Approaches'))
+  assert.ok(reviewerSpec.includes('Trade-offs, Simpler Alternatives & Overturn Conditions'))
   assert.ok(reviewerSpec.includes('Open Questions for Decision'))
   assert.ok(reviewerSpec.includes('STRICTLY READ-ONLY'))
   assert.ok(reviewerSpec.includes('"line": 0'))
@@ -5969,11 +5969,10 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   )
   assert.ok(coordSpec.includes('Step 0 — Distill Conversation Proposal Into `proposal-brief.md`'))
   assert.ok(coordSpec.includes('proposal-brief.md'))
-  assert.ok(coordSpec.includes('Multi-Reviewer Consensus Risks'))
-  assert.ok(coordSpec.includes('Divergent Trade-offs & Route Disagreements'))
-  assert.ok(coordSpec.includes('Open Decisions Needed From You'))
-  assert.equal(coordSpec.includes('Step 3 —'), false, 'architecture coordinator must never include auto-fix Step 3')
+  assert.ok(coordSpec.includes('Step 3 — Multi-Round Peer Cross-Review Until Convergence'))
+  assert.ok(coordSpec.includes('Final Architecture Optimization Recommendation'))
   assert.ok(coordSpec.includes('Hard Read-Only Mode'))
+  assert.equal(coordSpec.includes('"phase": "fixing"'), false, 'architecture coordinator must never enter fixing phase')
 
   // 4. line: 0 findings parsing, deduplication, and summary / HISTORY.md Architecture labeling
   const r1Md = [
@@ -6012,11 +6011,12 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   fs.writeFileSync(path.join(settledArch.reportDir, 'antigravity-review.md'), r2Md)
   const reconciled = reconcileRunStatus('req-arch-clean-1')!
   assert.equal(reconciled.reportsComplete, true)
-  assert.equal(needsMoreCycles(reconciled), false, 'blocked architecture run must NEVER trigger Round 2')
+  assert.equal(reconciled.architectureCrossReview?.phase, 'awaitingCrossReview')
+  assert.equal(needsMoreCycles(reconciled), true, 'multi-reviewer architecture Round 1 with maxRounds >= 2 advances to Round 2 peer cross-review')
 
   const sumEn = buildRunSummaryMarkdown(reconciled, 'en')
   assert.ok(sumEn.includes('# Architecture Review Summary ·'))
-  assert.ok(sumEn.includes('Architecture & design review (read-only)'))
+  assert.ok(sumEn.includes('Architecture & design review · independent + peer cross-review (read-only)'))
   assert.ok(sumEn.includes('### 1. Multi-Reviewer Consensus Risks'), 'M-01: fallback summary includes 3-section consensus heading')
   assert.ok(sumEn.includes('### 2. Divergent Trade-offs & Route Disagreements'))
   assert.ok(sumEn.includes('### 3. Open Decisions Needed From You'))
@@ -6025,7 +6025,7 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
 
   const sumZh = buildRunSummaryMarkdown(reconciled, 'zh')
   assert.ok(sumZh.includes('# 架构方案评审纪要 ·'))
-  assert.ok(sumZh.includes('架构方案评审（严格只读）'))
+  assert.ok(sumZh.includes('架构方案评审 · 独立评审 + 多轮同行交叉评审（严格只读）'))
 
   const written = writeRunSummaryArtifacts(reconciled, 'en')
   const histContent = fs.readFileSync(written.historyDocPath, 'utf8')
@@ -6110,15 +6110,15 @@ test('H-01 & M-08: external Architecture run stays strictly read-only with zero 
   const synth = latestWorkspaceRun(w, { maxRounds: 5, autoFixAndReReview: true, fixWithReviewer: true, allowDirectFixAndReReview: true })
   assert.ok(synth, 'external architecture run must be discovered')
   assert.equal(synth!.reviewMode, 'architecture')
-  assert.equal(synth!.round, 1, 'H-01: external architecture round frozen to 1')
-  assert.equal(synth!.maxRounds, 1, 'H-01: external architecture maxRounds frozen to 1')
+  assert.equal(synth!.round, 2, 'H-01: external multi-reviewer architecture preserves peer cross-review round')
+  assert.equal(synth!.maxRounds, 4, 'H-01: external multi-reviewer architecture preserves declared maxRounds')
   assert.equal(synth!.fixPlan?.executor, 'none')
   assert.equal(synth!.fixPlan?.reason, 'architecture-mode')
   assert.equal(synth!.allowDirectFixAndReReview, false)
   assert.equal(synth!.autoFixAndReReview, false)
   assert.equal(synth!.fixWithReviewer, false)
-  assert.equal(synth!.fixHandoff, undefined, 'H-01: external architecture run must never project fixHandoff')
-  assert.equal(synth!.previousRunId, undefined, 'H-01: external architecture run must never project previousRunId')
+  assert.equal(synth!.fixHandoff, undefined, 'H-01: external architecture run must never project fixHandoff even if coordinator-state has rogue phase=fixing')
+  assert.equal(synth!.previousRunId, '20261212T110000Z-prev', 'external multi-reviewer architecture retains cross-review lineage')
 
   // Repeated reconcile + finalize + poll cycles must NEVER touch git objects or create .fix-tree-cursor.txt
   const rec1 = reconcileExternalRunState(synth!)
@@ -6433,6 +6433,7 @@ test('M-01, M-05, M-06 & direct dispatch: single-reviewer Architecture direct di
   multiCfg.reviewers = ['codex', 'antigravity']
   multiCfg.reviewPolicy = {
     ...cfg.reviewPolicy,
+    maxRounds: 1,
     reviewScope: 'full-repo',
     allowPassAtMaxRoundsWithoutMediumOrHigh: false
   }
