@@ -24,7 +24,7 @@ import type {
   ReviewerSlotId
 } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorFixSummaryPath } from './coordinator-state'
-import { isRunActive, resolveEffectiveFixPlan, resolveReReviewersForFixPlan, summarize } from './gate'
+import { isRunActive, resolveEffectiveFixPlan, resolveEffectiveMaxRounds, resolveReReviewersForFixPlan, summarize } from './gate'
 import { readFindingsLedger } from './ledger'
 import {
   assertReportDirInsideRoot,
@@ -434,7 +434,6 @@ function readExternalDeclaredParent(dir: string, expectedRunId: string, realWork
   const coordState = readCoordinatorState(dir)
   const declaredParents = new Set<string | null>()
   let parsedWorkspacePath: string | undefined = coordState?.projectDir
-  let parsedReviewMode: 'code' | 'architecture' | undefined
   if (coordState) {
     if (coordState.runId !== expectedRunId) return null
     if (coordState.previousRunId) declaredParents.add(coordState.previousRunId)
@@ -453,10 +452,8 @@ function readExternalDeclaredParent(dir: string, expectedRunId: string, realWork
       for (const id of meta.declaredPreviousRunIds ?? []) declaredParents.add(id)
     }
     if (!parsedWorkspacePath && meta.workspacePath) parsedWorkspacePath = meta.workspacePath
-    if (!parsedReviewMode && meta.reviewMode) parsedReviewMode = meta.reviewMode
   }
 
-  if (parsedReviewMode === 'architecture') return null
   if (parsedWorkspacePath) {
     try {
       if (!isSameRealPath(fs.realpathSync(parsedWorkspacePath), realWorkspace)) return null
@@ -539,7 +536,7 @@ export function synthesizeExternalRun(
   let round: number | undefined = coordState?.round
   let maxRounds: number | undefined = coordState?.maxRounds
   let focus = ''
-  let parsedReviewMode: 'code' | 'architecture' | undefined
+  let parsedReviewMode: 'code' | 'architecture' | undefined = coordState?.reviewMode
   let parsedAllowPass: boolean | undefined
   const parsedSpecLenses = new Map<ReviewerSlotId, ArchitectureLensId>()
   const declaredParents = new Set<string | null>()
@@ -674,6 +671,7 @@ export function synthesizeExternalRun(
             ...(findings ? { findings } : {}),
             ...(readiness.coverage ? { coverage: readiness.coverage } : {}),
             ...(readiness.verification ? { verification: readiness.verification } : {}),
+            ...(readiness.crossReview ? { crossReview: readiness.crossReview } : {}),
             ...(parsedSpecLenses.get(slotId) ? { architectureLens: parsedSpecLenses.get(slotId) } : {}),
             ...(readiness.architectureLensReport ? { architectureLensReport: readiness.architectureLensReport } : {})
           }
@@ -750,11 +748,12 @@ export function synthesizeExternalRun(
     : null
   const pointerRun = hasDeclaredParent ? declaredAncestorRun : workspacePointer
   const isBotReadOnlyExternal = Boolean(w.isBotHomeOnly || pointerRun?.isBotHomeOnly || pointerRun?.fixPlan?.reason === 'bot-home-readonly')
-  const isArchExternal = parsedReviewMode === 'architecture'
+  const isArchExternal = parsedReviewMode === 'architecture' || (!parsedReviewMode && pointerRun?.reviewMode === 'architecture')
   const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
   // L10: Fall back to Round 1 when round cannot be resolved from state/spec/report (never bucket dir count).
-  // H-01: Architecture mode and Bot-chat-only external runs are strictly single-round read-only (round=1, maxRounds=1, no follow-up lineage).
-  const effectiveRound = isReadOnlyLockedExternal ? 1 : (round ?? Math.max(1, fallbackRound))
+  // Bot-chat-only external runs remain strictly single-round read-only (round=1, maxRounds=1, no follow-up lineage).
+  // Architecture external runs remain strictly read-only (no code edits) while supporting multi-round peer cross-review lineage.
+  const effectiveRound = isBotReadOnlyExternal ? 1 : (round ?? Math.max(1, fallbackRound))
   const pointerFixEnabled = Boolean(
     pointerRun &&
     pointerRun.reviewMode !== 'architecture' &&
@@ -776,6 +775,20 @@ export function synthesizeExternalRun(
       ? Boolean(declaredAncestorRun)
       : effectiveRound > pointerRun.round && startedAt >= (pointerRun.startedAt || 0))
   )
+  const isArchFollowUp = Boolean(
+    !isBotReadOnlyExternal &&
+    isArchExternal &&
+    pointerRun &&
+    pointerRun.reviewMode === 'architecture' &&
+    !pointerRun.isBotHomeOnly &&
+    pointerRun.fixPlan?.reason !== 'bot-home-readonly' &&
+    path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
+    pointerRun.dispatchMode === 'orchestrated' &&
+    (previousRunId
+      ? Boolean(declaredAncestorRun)
+      : effectiveRound > pointerRun.round && startedAt >= (pointerRun.startedAt || 0))
+  )
+  const isAnyFollowUp = isOrchestratedFollowUp || isArchFollowUp
 
   const stopInfo = readStopRequested(dir)
   if (stopInfo) {
@@ -915,7 +928,14 @@ export function synthesizeExternalRun(
     }
   }
 
-  const effectivePreviousRunId = isReadOnlyLockedExternal ? undefined : (previousRunId ?? (isOrchestratedFollowUp ? pointerRun!.runId : undefined))
+  const effectivePreviousRunId = isBotReadOnlyExternal ? undefined : (previousRunId ?? (isAnyFollowUp ? pointerRun!.runId : undefined))
+  const rawExternalMaxRounds = maxRounds ?? (isAnyFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)
+  const resolvedExternalMaxRounds = resolveEffectiveMaxRounds({
+    reviewMode: isArchExternal ? 'architecture' : 'code',
+    isBotHomeOnly: isBotReadOnlyExternal,
+    reviewerCount: orderedAgents.length,
+    configuredMaxRounds: rawExternalMaxRounds
+  })
   const externalConvergenceLocked = !isReadOnlyLockedExternal && (
     sidecar?.convergenceLocked !== undefined
       ? Boolean(sidecar.convergenceLocked)
@@ -949,7 +969,21 @@ export function synthesizeExternalRun(
       }
     : undefined
 
-  const coordinatorOrigin = hasDeclaredParent || isOrchestratedFollowUp ? pointerRun : w
+  const projectedArchCrossReview = isArchExternal && !isBotReadOnlyExternal
+    ? (sidecar?.architectureCrossReview
+        ? structuredClone(sidecar.architectureCrossReview)
+        : coordState?.phase === 'cross-reviewing'
+          ? {
+              phase: 'crossReviewing' as const,
+              round: effectiveRound,
+              maxRounds: resolvedExternalMaxRounds,
+              ...(coordState.nextRoundDir ? { nextRunId: path.basename(coordState.nextRoundDir) } : {}),
+              updatedAt: coordState.updatedAt
+            }
+          : undefined)
+    : undefined
+
+  const coordinatorOrigin = hasDeclaredParent || isAnyFollowUp ? pointerRun : w
   const run: Run = {
     runId,
     revision,
@@ -978,19 +1012,19 @@ export function synthesizeExternalRun(
     kind: w.kind,
     branch: w.branch,
     reportDir: dir,
-    focus: focus || (isOrchestratedFollowUp ? pointerRun!.focus : ''),
-    ...(parsedReviewMode ? { reviewMode: parsedReviewMode } : isOrchestratedFollowUp && pointerRun!.reviewMode ? { reviewMode: pointerRun!.reviewMode } : {}),
+    focus: focus || (isAnyFollowUp ? pointerRun!.focus : ''),
+    ...(parsedReviewMode ? { reviewMode: parsedReviewMode } : isAnyFollowUp && pointerRun!.reviewMode ? { reviewMode: pointerRun!.reviewMode } : {}),
     ...(parsedSpecLenses.size > 0
       ? { architectureLenses: Object.fromEntries(parsedSpecLenses.entries()) as Partial<Record<ReviewerSlotId, ArchitectureLensId>> }
       : {}),
-    maxRounds: isReadOnlyLockedExternal ? 1 : (maxRounds ?? (isOrchestratedFollowUp ? pointerRun!.maxRounds : effectivePolicy.maxRounds)),
+    maxRounds: resolvedExternalMaxRounds,
     // M5: Inherit allowPassAtMaxRoundsWithoutMediumOrHigh and autoCloseCompletedSessions from workspace effective config.
     allowPassAtMaxRoundsWithoutMediumOrHigh:
       parsedAllowPass ??
-      (isOrchestratedFollowUp
+      (isAnyFollowUp
         ? pointerRun!.allowPassAtMaxRoundsWithoutMediumOrHigh
         : effectivePolicy.allowPassAtMaxRoundsWithoutMediumOrHigh),
-    autoCloseCompletedSessions: isOrchestratedFollowUp
+    autoCloseCompletedSessions: isAnyFollowUp
       ? (pointerRun!.autoCloseCompletedSessions ?? effectivePolicy.autoCloseCompletedSessions)
       : effectivePolicy.autoCloseCompletedSessions,
     ...(isReadOnlyLockedExternal
@@ -1026,7 +1060,23 @@ export function synthesizeExternalRun(
               }
             : {})
         }
-      : {}),
+      : isArchFollowUp
+        ? {
+            dispatchMode: 'orchestrated' as const,
+            ...(pointerRun!.reviewScope ? { reviewScope: pointerRun!.reviewScope } : {}),
+            ...(pointerRun!.resolvedScopeSummary ? { resolvedScopeSummary: pointerRun!.resolvedScopeSummary } : {}),
+            originReviewers: pointerRun!.originReviewers ? [...pointerRun!.originReviewers] : [...pointerRun!.expected],
+            ...(pointerRun!.coordinator
+              ? {
+                  coordinator: {
+                    ...pointerRun!.coordinator,
+                    ...(orchestrationRunId ? { orchestrationRunId } : {})
+                  }
+                }
+              : {})
+          }
+        : {}),
+    ...(projectedArchCrossReview ? { architectureCrossReview: projectedArchCrossReview } : {}),
     ...(!isReadOnlyLockedExternal && projectedFixHandoff ? { fixHandoff: projectedFixHandoff } : {}),
     ...(!isReadOnlyLockedExternal && sidecar?.convergenceHalted ? { convergenceHalted: structuredClone(sidecar.convergenceHalted) } : {}),
     ...(sidecar?.userSignOff && sidecar.userSignOff.runId === runId && sidecar.userSignOff.round === effectiveRound

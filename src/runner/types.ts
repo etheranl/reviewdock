@@ -1,5 +1,6 @@
 import type {
   AgentId,
+  CrArchitectureCrossReviewState,
   CrCatalog,
   CrConfig,
   CrConvergenceHalt,
@@ -149,6 +150,7 @@ export type ExternalRunSidecarState = {
   sessionsClosedCount?: number
   sessionsClosedAt?: number
   fixHandoff?: CrFixHandoffState
+  architectureCrossReview?: CrArchitectureCrossReviewState
   convergenceHalted?: CrConvergenceHalt
   userSignOff?: CrUserSignOff
   convergenceLocked?: boolean

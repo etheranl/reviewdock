@@ -3,7 +3,6 @@ import * as path from 'node:path'
 import { baseAgentOf, getSlotChoice, slotKeyOf } from '../config'
 import type {
   AgentModelSelection,
-  ArchitectureLensId,
   CrCarriedForwardSlotMeta,
   CrCatalog,
   CrConfig,
@@ -15,7 +14,6 @@ import type {
   RetryFallbackReason,
   RetryScope
 } from '../protocol'
-import { assignArchitectureLenses } from './architecture-lens'
 import { evaluateGate, isRunActive, isRunConvergenceLocked } from './gate'
 import {
   resolveRegularFileInsideDir,
@@ -56,7 +54,6 @@ export type RetryCarryForwardPlan = {
   carriedForwardSlots: ReviewerSlotId[]
   carriedForwardMeta: CrCarriedForwardSlotMeta[]
   rerunSlots: ReviewerSlotId[]
-  targetArchitectureLenses?: Partial<Record<ReviewerSlotId, ArchitectureLensId>>
   fallbackReason?: RetryFallbackReason
   /** True when retrying an R2+ convergence-locked round so prior ledger & fix context are preserved. */
   inheritConvergenceContext: boolean
@@ -201,8 +198,6 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
   const sourceRun = input.sourceRun ?? null
   const nowMs = input.nowMs ?? Date.now()
   const checkReadable = input.checkReportReadable ?? defaultCheckReportReadable
-  const targetArchitectureLenses = assignArchitectureLenses(selected, input.reviewMode)
-  const hasTargetLenses = Object.keys(targetArchitectureLenses).length > 0
 
   const buildConvergenceContext = (
     src: Run | null,
@@ -248,7 +243,6 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
     carriedForwardSlots: [],
     carriedForwardMeta: [],
     rerunSlots: selected,
-    ...(hasTargetLenses ? { targetArchitectureLenses } : {}),
     ...(fallbackReason ? { fallbackReason } : {}),
     ...buildConvergenceContext(sourceRun, sameContextForConvergence)
   })
@@ -353,19 +347,6 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
       continue
     }
 
-    // A1: In architecture mode, if a slot's recorded lens changed due to lineup reordering or size change,
-    // rerun it under its newly assigned target lens so reports always match assigned lenses and never duplicate.
-    // Legacy architecture runs without a recorded source lens remain carry-forward compatible.
-    const sourceLens =
-      input.reviewMode === 'architecture'
-        ? (sourceItem.architectureLens ?? sourceRun.architectureLenses?.[slotId])
-        : undefined
-    const targetLens = input.reviewMode === 'architecture' ? targetArchitectureLenses[slotId] : undefined
-    if (input.reviewMode === 'architecture' && sourceLens && targetLens && sourceLens !== targetLens) {
-      rerunSlots.push(slotId)
-      continue
-    }
-
     if (sourceItem.stage !== 'reportReady' || sourceItem.findings?.parsed !== true) {
       rerunSlots.push(slotId)
       continue
@@ -414,8 +395,7 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
       sourceReportPath: reportPath,
       ...(typeof sourceItem.startedAt === 'number' ? { startedAt: sourceItem.startedAt } : {}),
       ...(typeof sourceItem.completedAt === 'number' ? { completedAt: sourceItem.completedAt } : {}),
-      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-      ...(sourceLens ? { architectureLens: sourceLens } : {})
+      ...(elapsedMs !== undefined ? { elapsedMs } : {})
     })
   }
 
@@ -435,7 +415,6 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
     carriedForwardSlots,
     carriedForwardMeta,
     rerunSlots,
-    ...(hasTargetLenses ? { targetArchitectureLenses } : {}),
     ...convCtx
   }
 }

@@ -2,9 +2,15 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
 import { deduplicateFindings, extractStructuredFindings, normalizeWorkspaceRelativePath } from '../findings'
-import type { CrConvergenceHalt, CrStructuredFinding, ReviewerSlotId } from '../protocol'
+import type {
+  CrArchitectureCrossReviewState,
+  CrConvergenceHalt,
+  CrStructuredFinding,
+  ReportCrossReviewSummary,
+  ReviewerSlotId
+} from '../protocol'
 import { readCoordinatorState, resolveCoordinatorNextRoundDir } from './coordinator-state'
-import { collectUnparsedReportSlots, needsMoreCycles, orchestratedWaitStale } from './gate'
+import { collectUnparsedReportSlots, isArchitectureCrossReviewEnabled, needsMoreCycles, orchestratedWaitStale } from './gate'
 import { isBlockingEntryResolved, isBlockingSeverity, readFindingsLedger } from './ledger'
 import {
   assertReportDirInsideRoot,
@@ -22,6 +28,7 @@ import {
 import { parsePatchTouchedFiles } from './patch'
 import {
   parseFixSummaryMarkdown,
+  parseReviewCrossReviewBlock,
   parseReviewReportSummary,
   parseSpecMetadata,
   readReportFindings,
@@ -367,8 +374,12 @@ export function findFollowUpRunInBucket(
         const effRound = mRound || current.round + 1
         const effMaxRounds = typeof meta.maxRounds === 'number' ? meta.maxRounds : current.maxRounds
         const moreCycles = needsMoreCycles({
+          reviewMode: meta.reviewMode ?? current.reviewMode,
+          isBotHomeOnly: Boolean(meta.isBotHomeOnly ?? current.isBotHomeOnly),
           round: effRound,
           maxRounds: effMaxRounds,
+          expected: Array.isArray(meta.expected) ? meta.expected : current.expected,
+          ...(meta.originReviewers ? { originReviewers: meta.originReviewers } : current.originReviewers ? { originReviewers: current.originReviewers } : {}),
           allowDirectFixAndReReview: Boolean(meta.allowDirectFixAndReReview ?? current.allowDirectFixAndReReview),
           ...(meta.fixPlan ? { fixPlan: meta.fixPlan } : current.fixPlan ? { fixPlan: current.fixPlan } : {}),
           allowPassAtMaxRoundsWithoutMediumOrHigh:
@@ -378,6 +389,7 @@ export function findFollowUpRunInBucket(
           ...(meta.stopReason ? { stopReason: meta.stopReason } : {}),
           ...(meta.convergenceHalted ? { convergenceHalted: meta.convergenceHalted } : {}),
           ...(meta.fixHandoff ? { fixHandoff: meta.fixHandoff } : {}),
+          ...(meta.architectureCrossReview ? { architectureCrossReview: meta.architectureCrossReview } : {}),
           launched: evalLaunched
         })
         const settled = stopRequested || (allTerminal && !moreCycles) || orchestratedWaitStale(activityTs, now)
@@ -476,6 +488,9 @@ export function findFollowUpRunInBucket(
       const repPath = path.join(full, `${slotId}-review.md`)
       const hasRep = reportAgents.has(slotId)
       const f = hasRep ? readReportFindings(repPath) : undefined
+      const cr = hasRep && current.reviewMode === 'architecture'
+        ? parseReviewCrossReviewBlock(readTextPrefix(repPath, MAX_REPORT_PARSE_BYTES))
+        : undefined
       return {
         agent: baseAgent,
         ...(isExtraSlotId(slotId) ? { slotId } : {}),
@@ -484,12 +499,17 @@ export function findFollowUpRunInBucket(
         requested: {},
         effective: {},
         reportPath: repPath,
-        ...(f ? { findings: f } : {})
+        ...(f ? { findings: f } : {}),
+        ...(cr ? { crossReview: cr } : {})
       }
     })
     const moreCycles = needsMoreCycles({
+      reviewMode: candCoordState?.reviewMode ?? current.reviewMode,
+      isBotHomeOnly: Boolean(current.isBotHomeOnly),
       round: effRound,
       maxRounds: effMaxRounds,
+      expected: expectedList,
+      ...(current.originReviewers ? { originReviewers: current.originReviewers } : {}),
       allowDirectFixAndReReview: Boolean(current.allowDirectFixAndReReview),
       ...(current.fixPlan ? { fixPlan: current.fixPlan } : {}),
       allowPassAtMaxRoundsWithoutMediumOrHigh: current.allowPassAtMaxRoundsWithoutMediumOrHigh,
@@ -512,5 +532,332 @@ export function findFollowUpRunInBucket(
     nextRunId: first.runId,
     latestRunId: latest.runId,
     allSettled: latest.settled
+  }
+}
+
+function normalizeDisagreementTopic(topic: string): string {
+  return topic
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function topicTokens(normalized: string): Set<string> {
+  const out = new Set<string>()
+  for (const part of normalized.split(' ')) {
+    if (part.length >= 2) out.add(part)
+  }
+  return out
+}
+
+function topicsOverlap(a: string, b: string): boolean {
+  const na = normalizeDisagreementTopic(a)
+  const nb = normalizeDisagreementTopic(b)
+  if (!na || !nb) return false
+  if (na === nb) return true
+  const ta = topicTokens(na)
+  const tb = topicTokens(nb)
+  if (ta.size === 0 || tb.size === 0) return false
+  let hit = 0
+  for (const t of ta) if (tb.has(t)) hit++
+  const union = ta.size + tb.size - hit
+  return union > 0 && hit / union >= 0.6
+}
+
+function extractMaterialDisagreementTopics(
+  items: readonly Array<{ slotId: ReviewerSlotId; crossReview?: ReportCrossReviewSummary }>
+): {
+  convergedSlots: ReviewerSlotId[]
+  unconvergedSlots: ReviewerSlotId[]
+  openTopics: string[]
+} {
+  const convergedSlots: ReviewerSlotId[] = []
+  const unconvergedSlots: ReviewerSlotId[] = []
+  const openTopics: string[] = []
+  const seenNormalized = new Set<string>()
+
+  for (const entry of items) {
+    const cr = entry.crossReview
+    if (cr && cr.parsed && cr.converged === true) {
+      convergedSlots.push(entry.slotId)
+    } else {
+      unconvergedSlots.push(entry.slotId)
+    }
+    if (cr && cr.parsed && Array.isArray(cr.disagreements)) {
+      for (const d of cr.disagreements) {
+        if (d.material === false || !d.topic) continue
+        const norm = normalizeDisagreementTopic(d.topic)
+        if (!norm || seenNormalized.has(norm)) continue
+        seenNormalized.add(norm)
+        openTopics.push(d.topic)
+      }
+    }
+  }
+  return { convergedSlots, unconvergedSlots, openTopics }
+}
+
+function readPreviousArchCrossReviewMetrics(
+  run: Run,
+  dir: string
+): { round: number; openTopics: string[]; unconvergedCount: number } | null {
+  if (!Number.isSafeInteger(run.round) || run.round < 3) return null
+  let bucketDir: string
+  try {
+    bucketDir = path.dirname(assertReportDirInsideRoot(dir))
+  } catch {
+    return null
+  }
+  const targetPrevRound = run.round - 1
+  const inspectDir = (candDir: string): { round: number; openTopics: string[]; unconvergedCount: number } | null => {
+    try {
+      const metaPath = path.join(candDir, 'run-meta.json')
+      const metaStat = fs.lstatSync(metaPath, { throwIfNoEntry: false })
+      if (metaStat?.isFile() && metaStat.size > 0) {
+        const prev = readJson(metaPath) as Partial<Run>
+        if (prev.round === targetPrevRound && prev.reviewMode === 'architecture') {
+          if (prev.architectureCrossReview) {
+            return {
+              round: targetPrevRound,
+              openTopics: [...(prev.architectureCrossReview.openDisagreementTopics ?? [])],
+              unconvergedCount: (prev.architectureCrossReview.unconvergedSlots ?? []).length
+            }
+          }
+        }
+      }
+    } catch { /* fall through to reports */ }
+    let names: string[]
+    try { names = fs.readdirSync(candDir) } catch { return null }
+    const coord = readCoordinatorState(candDir)
+    const items: Array<{ slotId: ReviewerSlotId; crossReview?: ReportCrossReviewSummary }> = []
+    let inferredRound = coord?.round
+    for (const name of names) {
+      const m = name.match(/^([a-z0-9_-]+)-review\.md$/i)
+      if (!m || !isValidReviewerSlotId(m[1])) continue
+      const full = path.join(candDir, name)
+      const st = fs.lstatSync(full, { throwIfNoEntry: false })
+      if (!st?.isFile() || st.size === 0) continue
+      const raw = readTextPrefix(full, MAX_REPORT_PARSE_BYTES)
+      const fin = parseReviewReportSummary(raw)
+      if (!inferredRound && fin.round) inferredRound = fin.round
+      items.push({ slotId: m[1], crossReview: parseReviewCrossReviewBlock(raw) })
+    }
+    if (items.length === 0) return null
+    if (!inferredRound) {
+      const rm = path.basename(candDir).match(/(?:^|[-_])r(\d+)$/i)
+      if (rm) inferredRound = Number(rm[1])
+    }
+    if (inferredRound !== targetPrevRound) return null
+    const metrics = extractMaterialDisagreementTopics(items)
+    return {
+      round: targetPrevRound,
+      openTopics: metrics.openTopics,
+      unconvergedCount: metrics.unconvergedSlots.length
+    }
+  }
+
+  if (run.previousRunId && path.basename(run.previousRunId) === run.previousRunId) {
+    const candidate = path.join(bucketDir, run.previousRunId)
+    if (candidate !== dir) {
+      const m = inspectDir(candidate)
+      if (m) return m
+    }
+  }
+  return null
+}
+
+/**
+ * Evaluate multi-round Architecture Cross-Review progression & convergence for a run.
+ * - Strictly read-only (never touches fixHandoff or git state).
+ * - Single-reviewer (`< 2` slots), `maxRounds === 1`, or `bot-home-readonly` -> single-round `completed`.
+ * - Round 1 with `>= 2` reviewers and `maxRounds >= 2` -> `awaitingCrossReview` (or `crossReviewing` once R2 exists).
+ * - Round `r >= 2`:
+ *   1. All active reviewers `converged: true` -> `converged` (early stop).
+ *   2. Round `r >= 3` with non-shrinking or repeated open disagreements -> `deadlockHalted` (anti-oscillation guard).
+ *   3. Round `r >= maxRounds` -> `maxRoundsReached` (hard stop cap).
+ *   4. Otherwise -> `awaitingCrossReview` (advance to Round `r + 1`).
+ */
+export function evaluateArchitectureCrossReview(
+  run: Run,
+  dir: string,
+  now = Date.now()
+): CrArchitectureCrossReviewState | undefined {
+  if (run.reviewMode !== 'architecture') return undefined
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
+  const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
+  if (userStopped) {
+    return { phase: 'stopped', round, maxRounds, updatedAt: run.stopRequestedAt }
+  }
+  const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+  if (!allReady) {
+    return { phase: round >= 2 ? 'crossReviewing' : 'independent', round, maxRounds }
+  }
+  if (collectUnparsedReportSlots(run.launched).length > 0) {
+    return { phase: round >= 2 ? 'crossReviewing' : 'independent', round, maxRounds }
+  }
+  if (!isArchitectureCrossReviewEnabled(run)) {
+    const maxReportTs = run.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0) || now
+    return { phase: 'completed', round, maxRounds, updatedAt: maxReportTs }
+  }
+
+  const maxReportTs = run.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0) || now
+  const coordState = readCoordinatorState(dir)
+
+  if (round === 1) {
+    const followUp = findFollowUpRunInBucket(run, dir)
+    if (followUp) {
+      return {
+        phase: 'crossReviewing',
+        round,
+        maxRounds,
+        nextRunId: followUp.nextRunId,
+        updatedAt: maxReportTs
+      }
+    }
+    if (coordState?.phase === 'stopped') {
+      return { phase: 'stopped', round, maxRounds, ...(coordState.reason ? { reason: coordState.reason } : {}), updatedAt: coordState.updatedAt }
+    }
+    if (coordState?.phase === 'halted') {
+      return { phase: 'deadlockHalted', round, maxRounds, ...(coordState.reason ? { reason: coordState.reason } : {}), updatedAt: coordState.updatedAt }
+    }
+    return {
+      phase: 'awaitingCrossReview',
+      round,
+      maxRounds,
+      updatedAt: maxReportTs
+    }
+  }
+
+  // Round r >= 2: evaluate per-reviewer isolated reviewdock-cross-review convergence signals
+  const readyItems = run.launched.map(item => {
+    const slotId = slotKeyOf(item)
+    const cr =
+      item.crossReview ??
+      (item.reportPath ? parseReviewCrossReviewBlock(readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)) : undefined)
+    return { slotId, crossReview: cr }
+  })
+  const { convergedSlots, unconvergedSlots, openTopics } = extractMaterialDisagreementTopics(readyItems)
+
+  // 1. All active/valid reviewers converged -> stop cleanly (early convergence)
+  if (readyItems.length > 0 && convergedSlots.length === readyItems.length) {
+    return {
+      phase: 'converged',
+      round,
+      maxRounds,
+      convergedSlots,
+      unconvergedSlots: [],
+      openDisagreementTopics: [],
+      updatedAt: maxReportTs
+    }
+  }
+
+  // 2. Round r >= 3 deadlock / oscillation guard: open disagreements failed to shrink or repeated without progress
+  if (round >= 3) {
+    const prevMetrics = readPreviousArchCrossReviewMetrics(run, dir)
+    let deadlocked = false
+    let deadlockReason: string | undefined
+    if (prevMetrics) {
+      const bothHaveTopics = openTopics.length > 0 && prevMetrics.openTopics.length > 0
+      const didNotShrink =
+        bothHaveTopics &&
+        openTopics.length >= prevMetrics.openTopics.length &&
+        unconvergedSlots.length >= prevMetrics.unconvergedCount
+      const repeatedTopic =
+        bothHaveTopics &&
+        openTopics.some(cur => prevMetrics.openTopics.some(prev => topicsOverlap(cur, prev))) &&
+        openTopics.length >= prevMetrics.openTopics.length
+      const noTopicProgress =
+        openTopics.length === 0 &&
+        prevMetrics.openTopics.length === 0 &&
+        prevMetrics.unconvergedCount > 0 &&
+        unconvergedSlots.length >= prevMetrics.unconvergedCount
+      if (repeatedTopic || didNotShrink || noTopicProgress) {
+        deadlocked = true
+        deadlockReason = bothHaveTopics
+          ? `Open architectural disagreements did not shrink (R${prevMetrics.round}: ${prevMetrics.openTopics.length} -> R${round}: ${openTopics.length})`
+          : `Reviewers remained unconverged without narrowing open disagreements (R${prevMetrics.round} -> R${round})`
+      }
+    }
+    if (!deadlocked && (coordState?.convergenceOutcome === 'deadlockHalted' || coordState?.phase === 'halted')) {
+      deadlocked = true
+      deadlockReason = coordState.reason || `Cross-review halted on unresolved disagreement in Round ${round}`
+    }
+    if (deadlocked) {
+      return {
+        phase: 'deadlockHalted',
+        round,
+        maxRounds,
+        convergedSlots,
+        unconvergedSlots,
+        openDisagreementTopics: openTopics,
+        ...(prevMetrics?.openTopics && prevMetrics.openTopics.length > 0
+          ? { previousOpenDisagreementTopics: prevMetrics.openTopics }
+          : {}),
+        ...(deadlockReason ? { reason: deadlockReason } : {}),
+        updatedAt: maxReportTs
+      }
+    }
+  }
+
+  // 3. Hard stop cap: round >= maxRounds -> stop cleanly without launching Round maxRounds + 1
+  if (round >= maxRounds) {
+    return {
+      phase: 'maxRoundsReached',
+      round,
+      maxRounds,
+      convergedSlots,
+      unconvergedSlots,
+      openDisagreementTopics: openTopics,
+      updatedAt: maxReportTs
+    }
+  }
+
+  // 4. Advance to Round r + 1
+  const followUp = findFollowUpRunInBucket(run, dir)
+  if (followUp) {
+    return {
+      phase: 'crossReviewing',
+      round,
+      maxRounds,
+      convergedSlots,
+      unconvergedSlots,
+      openDisagreementTopics: openTopics,
+      nextRunId: followUp.nextRunId,
+      updatedAt: maxReportTs
+    }
+  }
+  if (coordState?.convergenceOutcome === 'deadlockHalted' || coordState?.phase === 'halted') {
+    return {
+      phase: 'deadlockHalted',
+      round,
+      maxRounds,
+      convergedSlots,
+      unconvergedSlots,
+      openDisagreementTopics: openTopics,
+      ...(coordState.reason ? { reason: coordState.reason } : {}),
+      updatedAt: coordState.updatedAt
+    }
+  }
+  if (coordState?.phase === 'completed') {
+    return {
+      phase: coordState.convergenceOutcome === 'converged' ? 'converged' : 'maxRoundsReached',
+      round,
+      maxRounds,
+      convergedSlots,
+      unconvergedSlots,
+      openDisagreementTopics: openTopics,
+      ...(coordState.reason ? { reason: coordState.reason } : {}),
+      updatedAt: coordState.updatedAt
+    }
+  }
+  return {
+    phase: 'awaitingCrossReview',
+    round,
+    maxRounds,
+    convergedSlots,
+    unconvergedSlots,
+    openDisagreementTopics: openTopics,
+    updatedAt: maxReportTs
   }
 }

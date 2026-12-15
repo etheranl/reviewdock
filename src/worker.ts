@@ -74,7 +74,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 const activeWorkerDisposers = new Set<() => void>()
 
@@ -1104,8 +1104,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       const activeMode: ReviewMode = opts?.reviewMode ?? normalizeReviewMode(effective.reviewMode)
       const activeScope: ReviewScopeMode = opts?.reviewScope ?? (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
       const isBotHomeOnly = Boolean(workspace.isBotHomeOnly)
-      const isReadOnlyLocked = activeMode === 'architecture' || isBotHomeOnly
-      const maxRounds = isReadOnlyLocked ? 1 : Math.max(1, effective.reviewPolicy.maxRounds)
+      const maxRounds = resolveEffectiveMaxRounds({
+        reviewMode: activeMode,
+        isBotHomeOnly,
+        configuredMaxRounds: effective.reviewPolicy.maxRounds,
+        reviewerCount: effective.reviewers.length
+      })
       const cachedScope = opts?.workspaceKey ? lastResolvedScopeByWs.get(opts.workspaceKey) : undefined
       const matchingCached = cachedScope && cachedScope.reviewMode === activeMode && cachedScope.reviewScope === activeScope
         ? cachedScope
@@ -1113,7 +1117,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const scopeToken = opts?.scopeToken ?? matchingCached?.scopeToken
       const headSha = opts?.headSha ?? matchingCached?.headSha
       const baselineDigest = opts?.baselineDigest ?? matchingCached?.baselineDigest
-      const targetRound = isReadOnlyLocked
+      const targetRound = isBotHomeOnly
         ? 1
         : resolveNextRound(sourceRun, workspace, Date.now(), false, {
             scopeToken,
@@ -2544,7 +2548,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       : normalizeReviewMode(effective.reviewMode)
     const isArchMode = requestedMode === 'architecture'
     const isReadOnlyLocked = isArchMode || isBotHomeOnly
-    const effectiveMaxRounds = isReadOnlyLocked ? 1 : effective.reviewPolicy.maxRounds
+    const requestedReviewerCount = commandSelection?.reviewers?.length ?? effective.reviewers.length
+    const effectiveMaxRounds = resolveEffectiveMaxRounds({
+      reviewMode: requestedMode,
+      isBotHomeOnly,
+      configuredMaxRounds: effective.reviewPolicy.maxRounds,
+      reviewerCount: requestedReviewerCount
+    })
     const effectiveAutoFix = isReadOnlyLocked ? false : effective.reviewPolicy.autoFixAndReReview
     const effectiveFixWithReviewer = isReadOnlyLocked ? false : effective.reviewPolicy.fixWithReviewer
     const resolvedScope = await resolveGitScopeAsync(

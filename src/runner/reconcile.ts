@@ -15,10 +15,11 @@ import {
   readCoordinatorState,
   resolveCoordinatorFixSummaryPath
 } from './coordinator-state'
-import { applyMechanicalConvergenceHalt, evaluateConvergenceHalt, findFollowUpRunInBucket } from './convergence'
+import { applyMechanicalConvergenceHalt, evaluateArchitectureCrossReview, evaluateConvergenceHalt, findFollowUpRunInBucket } from './convergence'
 import {
   collectUnparsedReportSlots,
   evaluateGate,
+  isArchitectureCrossReviewAwaitingNextRound,
   isProposerSequentialFixPlan,
   itemNeedsSelfFix,
   resolveEffectiveFixPlan,
@@ -1197,6 +1198,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         delete item.coverage
         delete item.verification
         delete item.architectureLensReport
+        delete item.crossReview
         delete item.reportMtimeMs
         delete item.reportSize
         delete item.completedAt
@@ -1224,6 +1226,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
               else delete item.verification
               if (readiness.architectureLensReport) item.architectureLensReport = readiness.architectureLensReport
               else delete item.architectureLensReport
+              if (readiness.crossReview) item.crossReview = readiness.crossReview
+              else delete item.crossReview
               item.reportMtimeMs = mtimeMs
               item.reportSize = info.size
               item.completedAt = item.completedAt ?? (
@@ -1250,11 +1254,27 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     if (syncRunFindingsLedger(current, dir).changed) {
       changed = true
     }
+    if (current.reviewMode === 'architecture') {
+      const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
+      if (JSON.stringify(current.architectureCrossReview || null) !== JSON.stringify(nextArchCross || null)) {
+        if (nextArchCross) current.architectureCrossReview = nextArchCross
+        else delete current.architectureCrossReview
+        changed = true
+      }
+    }
     if (reconcileOrchestrationArtifacts(current, dir)) {
       changed = true
     }
     if (syncRunFindingsLedger(current, dir).changed) {
       changed = true
+    }
+    if (current.reviewMode === 'architecture') {
+      const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
+      if (JSON.stringify(current.architectureCrossReview || null) !== JSON.stringify(nextArchCross || null)) {
+        if (nextArchCross) current.architectureCrossReview = nextArchCross
+        else delete current.architectureCrossReview
+        changed = true
+      }
     }
     // Single-reviewer direct dispatch direct-fix patch snapshot (M8 + L-1):
     // capture worktree diff once per report mtime so zero-edit runs never re-run synchronous git add/write-tree on every poll.
@@ -1530,7 +1550,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       }
     }
     const fixInProgress = !current.stalledAt && (current.fixHandoff?.phase === 'fixing' || current.fixHandoff?.phase === 'fixApplied')
-    const allTerminal = Boolean(current.stalledAt) || (!fixInProgress && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled'))
+    const archCrossInProgress = !current.stalledAt && isArchitectureCrossReviewAwaitingNextRound(current, nowMs)
+    const allTerminal = Boolean(current.stalledAt) || (!fixInProgress && !archCrossInProgress && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled'))
     if (allTerminal && !current.completedAt) {
       const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), Math.max(current.fixHandoff?.completedAt || 0, current.stalledAt || 0))
       current.completedAt = maxDone || nowMs
@@ -1972,6 +1993,8 @@ export function reconcileExternalRunState(run: Run): Run {
           else delete item.verification
           if (readiness.architectureLensReport) item.architectureLensReport = readiness.architectureLensReport
           else delete item.architectureLensReport
+          if (readiness.crossReview) item.crossReview = readiness.crossReview
+          else delete item.crossReview
           item.reportMtimeMs = mtimeMs
           item.reportSize = repStat.size
           item.completedAt = item.completedAt ?? (
@@ -1993,8 +2016,11 @@ export function reconcileExternalRunState(run: Run): Run {
   const isArchExternal = cloned.reviewMode === 'architecture'
   const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
   if (isReadOnlyLockedExternal) {
-    cloned.round = 1
-    cloned.maxRounds = 1
+    if (isBotReadOnlyExternal) {
+      cloned.round = 1
+      cloned.maxRounds = 1
+      delete cloned.previousRunId
+    }
     cloned.allowDirectFixAndReReview = false
     cloned.autoFixAndReReview = false
     cloned.fixWithReviewer = false
@@ -2007,7 +2033,6 @@ export function reconcileExternalRunState(run: Run): Run {
     }
     delete cloned.fixHandoff
     delete cloned.convergenceHalted
-    delete cloned.previousRunId
     delete cloned.fixHistory
   }
   if (sidecar) {
@@ -2021,6 +2046,9 @@ export function reconcileExternalRunState(run: Run): Run {
     if (sidecar.sessionsClosedCount !== undefined) cloned.sessionsClosedCount = sidecar.sessionsClosedCount
     if (sidecar.sessionsClosedAt !== undefined) cloned.sessionsClosedAt = sidecar.sessionsClosedAt
     if (!isReadOnlyLockedExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
+    if (isArchExternal && !isBotReadOnlyExternal && sidecar.architectureCrossReview) {
+      cloned.architectureCrossReview = structuredClone(sidecar.architectureCrossReview)
+    }
     if (!isReadOnlyLockedExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
     if (sidecar.userSignOff && sidecar.userSignOff.runId === cloned.runId && sidecar.userSignOff.round === cloned.round) {
       cloned.userSignOff = structuredClone(sidecar.userSignOff)
@@ -2079,13 +2107,27 @@ export function reconcileExternalRunState(run: Run): Run {
       }
     }
   }
-  const allTerm = cloned.launched.length > 0 && cloned.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
+  let extArchCrossChanged = false
+  if (isArchExternal) {
+    const nextArchCross = evaluateArchitectureCrossReview(cloned, dir, nowMs)
+    if (JSON.stringify(cloned.architectureCrossReview || null) !== JSON.stringify(nextArchCross || null)) {
+      if (nextArchCross) cloned.architectureCrossReview = nextArchCross
+      else delete cloned.architectureCrossReview
+      extArchCrossChanged = true
+    }
+  }
+  const allTerm =
+    cloned.launched.length > 0 &&
+    !isArchitectureCrossReviewAwaitingNextRound(cloned, nowMs) &&
+    cloned.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
   if (allTerm && !cloned.completedAt) {
     cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || cloned.startedAt || nowMs
+  } else if (!allTerm && cloned.completedAt) {
+    delete cloned.completedAt
   }
   const parentDir = !isReadOnlyLockedExternal && cloned.previousRunId ? path.join(path.dirname(dir), path.basename(cloned.previousRunId)) : undefined
   const fixArtifactsChanged = isReadOnlyLockedExternal ? false : reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)
-  if (fixArtifactsChanged || extStopSidecarDirty || (!isReadOnlyLockedExternal && !sidecar?.fixHandoff && cloned.fixHandoff)) {
+  if (fixArtifactsChanged || extStopSidecarDirty || extArchCrossChanged || (!isReadOnlyLockedExternal && !sidecar?.fixHandoff && cloned.fixHandoff)) {
     try { writeExternalRunSidecar(cloned) } catch { /* ignore */ }
   }
   if (cloned.launched.some(x => x.stage === 'reportReady')) {

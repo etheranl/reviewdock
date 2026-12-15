@@ -18,10 +18,18 @@ const VALID_PHASES = new Set<CrCoordinatorState['phase']>([
   'triaging',
   'fixing',
   'verifying',
+  'cross-reviewing',
   'completed',
   'halted',
   'stopped',
   'skipped'
+])
+
+const VALID_CONVERGENCE_OUTCOMES = new Set<NonNullable<CrCoordinatorState['convergenceOutcome']>>([
+  'converged',
+  'maxRoundsReached',
+  'deadlockHalted',
+  'continue'
 ])
 
 const VALID_DECISIONS = new Set<FixDecisionStatus>([
@@ -204,6 +212,23 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     previousRunId = obj.previousRunId.trim()
   }
 
+  let reviewMode: CrCoordinatorState['reviewMode'] | undefined
+  if (obj.reviewMode !== undefined) {
+    if (obj.reviewMode !== 'code' && obj.reviewMode !== 'architecture') return null
+    reviewMode = obj.reviewMode
+  }
+
+  let convergenceOutcome: CrCoordinatorState['convergenceOutcome'] | undefined
+  if (obj.convergenceOutcome !== undefined) {
+    if (
+      typeof obj.convergenceOutcome !== 'string' ||
+      !VALID_CONVERGENCE_OUTCOMES.has(obj.convergenceOutcome as NonNullable<CrCoordinatorState['convergenceOutcome']>)
+    ) {
+      return null
+    }
+    convergenceOutcome = obj.convergenceOutcome as NonNullable<CrCoordinatorState['convergenceOutcome']>
+  }
+
   let decision: FixDecisionStatus | undefined
   if (obj.decision !== undefined) {
     if (typeof obj.decision !== 'string' || !VALID_DECISIONS.has(obj.decision as FixDecisionStatus)) return null
@@ -279,7 +304,9 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     maxRounds: obj.maxRounds,
     projectDir: obj.projectDir.trim(),
     ...(previousRunId ? { previousRunId } : {}),
+    ...(reviewMode ? { reviewMode } : {}),
     phase: obj.phase as CrCoordinatorState['phase'],
+    ...(convergenceOutcome ? { convergenceOutcome } : {}),
     ...(decision ? { decision } : {}),
     ...(reason ? { reason } : {}),
     expectedReviewers,

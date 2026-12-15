@@ -725,6 +725,7 @@ export type BuildOrReconcileLedgerInput = {
   expectedSlots?: readonly ReviewerSlotId[]
   summaryBlockingBySlot?: readonly SlotSummaryBlockingInfo[]
   allReportsReady?: boolean
+  isArchitectureMode?: boolean
   nowIso?: string
 }
 
@@ -751,12 +752,12 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
   //      and mark unresolved previous blocking entries as requiring verification in this round.
   //    - Round 1 (no previousLedger): if an existingLedger already exists for this run, preserve
   //      its issueIds & user decisions so prepare-triage.mjs / user clicks / reconcile never race.
-  if (input.previousLedger && Array.isArray(input.previousLedger.entries)) {
+  if (!input.isArchitectureMode && input.previousLedger && Array.isArray(input.previousLedger.entries)) {
     for (const prev of input.previousLedger.entries) {
       const cloned = structuredClone(prev)
       inheritedIds.add(cloned.issueId)
       trackNum(cloned.issueId)
-      const needsVer = isBlockingSeverity(cloned.severity) && !isBlockingEntryResolved(cloned)
+      const needsVer = !input.isArchitectureMode && isBlockingSeverity(cloned.severity) && !isBlockingEntryResolved(cloned)
       if (needsVer) {
         cloned.requiresVerification = true
         // Reset verification status to unverified for the new verification round unless user already resolved it.
@@ -1114,11 +1115,13 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
     Array.isArray(input.expectedSlots) && input.expectedSlots.length > 0
       ? input.expectedSlots
       : input.reports.map(r => r.slotId)
-  const proposerFixQueue = computeProposerFixQueue(
-    { round: input.round, entries: orderedEntries },
-    configuredSlots,
-    input.summaryBlockingBySlot
-  )
+  const proposerFixQueue = input.isArchitectureMode
+    ? []
+    : computeProposerFixQueue(
+        { round: input.round, entries: orderedEntries },
+        configuredSlots,
+        input.summaryBlockingBySlot
+      )
 
   return {
     schemaVersion: 1,
@@ -1322,7 +1325,9 @@ export function syncRunFindingsLedger(
     return { ledger: null, changed: false }
   }
 
+  const isArchMode = run.reviewMode === 'architecture'
   const { reports, fixes } = collectRunLedgerInputs(run, dir)
+  const effectiveFixes = isArchMode ? [] : fixes
   const hasAnyStructuredInput =
     reports.some(r => r.findings.length > 0 || Boolean(r.verification?.present)) ||
     Boolean(previous && previous.entries.length > 0) ||
@@ -1353,10 +1358,11 @@ export function syncRunFindingsLedger(
     previousLedger: previous,
     existingLedger: existing,
     reports,
-    fixes,
+    fixes: effectiveFixes,
     expectedSlots: configuredSlots,
     summaryBlockingBySlot,
     allReportsReady,
+    isArchitectureMode: isArchMode,
     nowIso: options?.nowIso
   })
 

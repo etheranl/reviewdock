@@ -207,6 +207,94 @@ function parseVerificationBlock(markdown) {
   }
   return { present, parsed, items: Array.from(byId.values()) }
 }
+function parseCrossReviewBlock(markdown) {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return null
+  const re = /\`\`\`reviewdock-cross-review[ \\t]*\\r?\\n([\\s\\S]*?)\`\`\`/gi
+  let m
+  let present = false
+  let parsedResult = null
+  const cleanText = (v, maxLen) => {
+    if (typeof v !== 'string') return undefined
+    const c = v.replace(/[\\r\\n\\t]+/g, ' ').replace(/\\s+/g, ' ').trim()
+    if (!c || /^<[^<>]+>$/.test(c)) return undefined
+    return c.slice(0, maxLen)
+  }
+  while ((m = re.exec(raw)) !== null) {
+    present = true
+    try {
+      const obj = JSON.parse(m[1].trim())
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue
+      const disagreements = []
+      const seenTopics = new Set()
+      const rawDis = Array.isArray(obj.disagreements) ? obj.disagreements : (Array.isArray(obj.openDisagreements) ? obj.openDisagreements : [])
+      for (const entry of rawDis) {
+        if (disagreements.length >= 30) break
+        if (typeof entry === 'string') {
+          const topic = cleanText(entry, 240)
+          if (topic && !seenTopics.has(topic.toLowerCase())) {
+            seenTopics.add(topic.toLowerCase())
+            disagreements.push({ topic, material: true })
+          }
+          continue
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const topic = cleanText(entry.topic ?? entry.title ?? entry.issue ?? entry.summary, 240)
+        if (!topic || seenTopics.has(topic.toLowerCase())) continue
+        seenTopics.add(topic.toLowerCase())
+        const material = typeof entry.material === 'boolean' ? entry.material : true
+        disagreements.push({ topic, material })
+      }
+      const hasMaterial = disagreements.some(d => d.material !== false)
+      let converged
+      if (typeof obj.converged === 'boolean') converged = obj.converged && !hasMaterial
+      else if (hasMaterial) converged = false
+      parsedResult = { present: true, parsed: true, ...(converged !== undefined ? { converged } : {}), disagreements }
+    } catch { /* isolated */ }
+  }
+  if (parsedResult) return parsedResult
+  return present ? { present: true, parsed: false, disagreements: [] } : null
+}
+function normalizeTopic(t) {
+  return String(t || '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').replace(/\\s+/g, ' ').trim()
+}
+function topicOverlap(a, b) {
+  const na = normalizeTopic(a)
+  const nb = normalizeTopic(b)
+  if (!na || !nb) return false
+  if (na === nb) return true
+  const ta = new Set(na.split(' ').filter(w => w.length >= 2))
+  const tb = new Set(nb.split(' ').filter(w => w.length >= 2))
+  if (ta.size === 0 || tb.size === 0) return false
+  let hit = 0
+  for (const w of ta) if (tb.has(w)) hit++
+  const u = ta.size + tb.size - hit
+  return u > 0 && hit / u >= 0.6
+}
+function detectSpecReviewModeAndMaxRounds(dir) {
+  let reviewMode
+  let maxRounds
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^spec-[a-z0-9_-]+\\.md$/i.test(name)) continue
+      const text = fs.readFileSync(path.join(dir, name), 'utf8').slice(0, 8192)
+      const lines = text.split(/\\r?\\n/)
+      for (const line of lines) {
+        if (/^\\s*#{2,6}\\s+/.test(line)) break
+        const mm = line.match(/^\\s*(?:[-*]\\s+)?(?:\\*{0,2})Review mode(?:\\*{0,2})\\s*:\\s*(?:\\*{0,2})(architecture|code)\\b/i)
+        if (!reviewMode && mm && mm[1]) reviewMode = mm[1].toLowerCase()
+        const rm = line.match(/\\bRound\\s*:?\\s*\\d+\\s*(?:\\/|of)\\s*(\\d+)\\b/i)
+        if (!maxRounds && rm) { const n = Number(rm[1]); if (Number.isSafeInteger(n) && n >= 1 && n <= 20) maxRounds = n }
+      }
+      if (!maxRounds) {
+        const xm = text.match(/\\b(?:Max\\s+rounds|maxRounds)\\s*:\\s*(\\d+)\\b/i)
+        if (xm) { const n = Number(xm[1]); if (Number.isSafeInteger(n) && n >= 1 && n <= 20) maxRounds = n }
+      }
+      if (reviewMode && maxRounds) break
+    }
+  } catch { /* ignore */ }
+  return { reviewMode, maxRounds }
+}
 function normalizeFixDecisionStatus(raw) {
   if (typeof raw !== 'string') return 'fixed'
   const s = raw.trim().toLowerCase()
@@ -704,6 +792,15 @@ const round = (meta && Number.isSafeInteger(meta.round) && meta.round >= 1)
       ? coord.round
       : (previousLedger && Number.isSafeInteger(previousLedger.round) && previousLedger.round >= 1 ? previousLedger.round + 1 : 1))
 const workspacePath = (meta && meta.workspacePath) || (coord && coord.projectDir) || (prevMeta && prevMeta.workspacePath) || undefined
+const specHints = detectSpecReviewModeAndMaxRounds(targetDir)
+const reviewMode = (meta && meta.reviewMode) || (coord && coord.reviewMode) || (prevMeta && prevMeta.reviewMode) || specHints.reviewMode || 'code'
+const isArchitectureMode = reviewMode === 'architecture'
+const isBotHomeOnly = Boolean((meta && meta.isBotHomeOnly) || (meta && meta.fixPlan && meta.fixPlan.reason === 'bot-home-readonly'))
+const rawMaxRounds = (meta && Number.isSafeInteger(meta.maxRounds) && meta.maxRounds >= 1)
+  ? meta.maxRounds
+  : ((coord && Number.isSafeInteger(coord.maxRounds) && coord.maxRounds >= 1)
+      ? coord.maxRounds
+      : (specHints.maxRounds || (prevMeta && Number.isSafeInteger(prevMeta.maxRounds) && prevMeta.maxRounds >= 1 ? prevMeta.maxRounds : (isArchitectureMode ? 1 : 3))))
 const fallbackFixerRole = (prevMeta && prevMeta.fixPlan && prevMeta.fixPlan.executor === 'reviewer') ||
   (prevMeta && prevMeta.fixHandoff && prevMeta.fixHandoff.fixerRole === 'reviewer')
   ? 'reviewer'
@@ -733,7 +830,7 @@ if (existingLedger && Array.isArray(existingLedger.entries)) {
 let maxNum = 0
 const trackNum = id => { const n = parseIssueNumber(id); if (n > maxNum) maxNum = n }
 
-if (previousLedger && Array.isArray(previousLedger.entries)) {
+if (!isArchitectureMode && previousLedger && Array.isArray(previousLedger.entries)) {
   for (const prev of previousLedger.entries) {
     const c = structuredClone(prev)
     if (!Array.isArray(c.history)) c.history = []
@@ -743,14 +840,14 @@ if (previousLedger && Array.isArray(previousLedger.entries)) {
   }
   // Sync any prior-round fix-summary / coordinator-decision dispositions before determining
   // verification requirements & O12 dispute status (preserving any actor === 'user' decisions).
-  if (prevDir) {
+  if (prevDir && !isArchitectureMode) {
     const prevFixes = collectFixInputs(prevDir, previousLedger.round, fallbackFixerRole)
     applyFixDispositions(entriesById, prevFixes, nowIso)
   }
   for (const id of inheritedIds) {
     const c = entriesById.get(id)
     if (!c) continue
-    if (isBlocking(c.severity) && !isBlockingEntryResolved(c)) {
+    if (!isArchitectureMode && isBlocking(c.severity) && !isBlockingEntryResolved(c)) {
       c.requiresVerification = true
       if (c.verification === 'failed') c.verification = 'unverified'
     } else {
@@ -781,13 +878,15 @@ if (previousLedger && Array.isArray(previousLedger.entries)) {
 const reports = reportSlots.map((slotId) => {
   const raw = fs.readFileSync(path.join(targetDir, slotId + '-review.md'), 'utf8')
   const ver = parseVerificationBlock(raw)
+  const crossReview = isArchitectureMode ? parseCrossReviewBlock(raw) : null
   const summaryBlocking = parseReportSummaryBlocking(raw, slotId)
   return {
     slotId,
     parsed: isReportParsed(raw),
     findings: extractStructuredFindings(raw, slotId, workspacePath),
     ...(summaryBlocking ? { summaryBlocking } : {}),
-    ...(ver.present ? { verification: ver } : {})
+    ...(ver.present ? { verification: ver } : {}),
+    ...(crossReview ? { crossReview } : {})
   }
 })
 
@@ -860,9 +959,11 @@ if (unmapped.length > 0) {
   }
 }
 
-// 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round.
-const currentFixes = collectFixInputs(targetDir, round, fallbackFixerRole)
-applyFixDispositions(entriesById, currentFixes, nowIso)
+// 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round (code mode only).
+if (!isArchitectureMode) {
+  const currentFixes = collectFixInputs(targetDir, round, fallbackFixerRole)
+  applyFixDispositions(entriesById, currentFixes, nowIso)
+}
 
 // 4. Round 2+ Verification & O12 Dispute Adjudication aggregation (isomorphic to ledger.ts).
 const requiredEntries = Array.from(entriesById.values()).filter(e => e.requiresVerification === true)
@@ -1050,7 +1151,102 @@ const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
 )
 const configuredSlots = validExpectedOrder.length > 0 ? validExpectedOrder : reportSlots
 const summaryBlockingBySlot = reports.map(r => r.summaryBlocking).filter(Boolean)
-const proposerFixQueue = computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot)
+const proposerFixQueue = isArchitectureMode ? [] : computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot)
+
+let architectureCrossReview
+if (isArchitectureMode) {
+  const effectiveMaxRounds = isBotHomeOnly || configuredSlots.length < 2 ? 1 : Math.max(1, rawMaxRounds)
+  const convergedSlots = []
+  const unconvergedSlots = []
+  const openTopics = []
+  const seenOpenNorm = new Set()
+  for (const rep of reports) {
+    const cr = rep.crossReview
+    if (cr && cr.parsed && cr.converged === true) convergedSlots.push(rep.slotId)
+    else unconvergedSlots.push(rep.slotId)
+    if (cr && cr.parsed && Array.isArray(cr.disagreements)) {
+      for (const d of cr.disagreements) {
+        if (d.material === false || !d.topic) continue
+        const n = normalizeTopic(d.topic)
+        if (!n || seenOpenNorm.has(n)) continue
+        seenOpenNorm.add(n)
+        openTopics.push(d.topic)
+      }
+    }
+  }
+  let action = 'synthesize-single-round'
+  let deadlockDetected = false
+  let previousOpenDisagreementTopics
+  let reason = ''
+  if (effectiveMaxRounds < 2 || configuredSlots.length < 2) {
+    action = 'synthesize-single-round'
+    reason = 'Single-round architecture review (single reviewer, maxRounds=1, or bot-home-readonly)'
+  } else if (round === 1) {
+    action = 'continue-cross-review'
+    reason = 'Round 1 independent reviews complete; proceed to Round 2 peer cross-review'
+  } else if (reports.length > 0 && convergedSlots.length === reports.length) {
+    action = 'synthesize-converged'
+    reason = 'All active reviewers converged in Round ' + round
+  } else {
+    if (round >= 3 && prevDir) {
+      let prevOpenTopics = []
+      let prevUnconvergedCount = 0
+      try {
+        const prevNames = fs.readdirSync(prevDir)
+        const prevSeen = new Set()
+        for (const pName of prevNames) {
+          const pm = pName.match(/^([a-z0-9_-]+)-review\\.md$/i)
+          if (!pm || !isValidSlotId(pm[1])) continue
+          const pRaw = fs.readFileSync(path.join(prevDir, pName), 'utf8')
+          const pCr = parseCrossReviewBlock(pRaw)
+          if (!pCr || !pCr.parsed || pCr.converged !== true) prevUnconvergedCount++
+          if (pCr && pCr.parsed && Array.isArray(pCr.disagreements)) {
+            for (const d of pCr.disagreements) {
+              if (d.material === false || !d.topic) continue
+              const n = normalizeTopic(d.topic)
+              if (n && !prevSeen.has(n)) { prevSeen.add(n); prevOpenTopics.push(d.topic) }
+            }
+          }
+        }
+      } catch { /* ignore */ }
+      if (prevOpenTopics.length > 0) previousOpenDisagreementTopics = prevOpenTopics
+      const bothHaveTopics = openTopics.length > 0 && prevOpenTopics.length > 0
+      const didNotShrink = bothHaveTopics && openTopics.length >= prevOpenTopics.length && unconvergedSlots.length >= prevUnconvergedCount
+      const repeated = bothHaveTopics && openTopics.some(cur => prevOpenTopics.some(prev => topicOverlap(cur, prev))) && openTopics.length >= prevOpenTopics.length
+      const noTopicProgress = openTopics.length === 0 && prevOpenTopics.length === 0 && prevUnconvergedCount > 0 && unconvergedSlots.length >= prevUnconvergedCount
+      if (repeated || didNotShrink || noTopicProgress) {
+        deadlockDetected = true
+        action = 'synthesize-deadlock'
+        reason = bothHaveTopics
+          ? 'Open disagreements failed to shrink (R' + (round - 1) + ': ' + prevOpenTopics.length + ' -> R' + round + ': ' + openTopics.length + '); halt and surface unresolved trade-offs'
+          : 'Reviewers remained unconverged without narrowing open disagreements; halt and surface unresolved trade-offs'
+      }
+    }
+    if (!deadlockDetected) {
+      if (round >= effectiveMaxRounds) {
+        action = 'synthesize-max-rounds'
+        reason = 'Reached maxRounds (' + effectiveMaxRounds + ') with remaining open trade-offs; stop and synthesize'
+      } else {
+        action = 'continue-cross-review'
+        reason = 'Open material disagreements remain; advance to Round ' + (round + 1) + ' peer cross-review'
+      }
+    }
+  }
+  architectureCrossReview = {
+    round,
+    maxRounds: effectiveMaxRounds,
+    reviewerCount: configuredSlots.length,
+    action,
+    ...(action === 'continue-cross-review' ? { nextRound: round + 1 } : {}),
+    converged: action === 'synthesize-converged',
+    deadlockDetected,
+    convergedSlots,
+    unconvergedSlots,
+    openDisagreementTopics: openTopics,
+    ...(previousOpenDisagreementTopics ? { previousOpenDisagreementTopics } : {}),
+    reason
+  }
+}
 const ledger = {
   schemaVersion: 1,
   runId,
@@ -1075,6 +1271,7 @@ const output = {
   blockingCount: blockingEntries.length,
   pendingBlockingCount: blockingEntries.filter(e => !isBlockingEntryResolved(e)).length,
   proposerFixQueue,
+  ...(architectureCrossReview ? { architectureCrossReview } : {}),
   ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
   ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
   issues: orderedEntries.map(e => ({

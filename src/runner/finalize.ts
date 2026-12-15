@@ -21,7 +21,7 @@ import type {
   UserFindingDecisionAction
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
-import { evaluateGate, resolveEffectiveFixPlan, summarize } from './gate'
+import { evaluateGate, isArchitectureCrossReviewAwaitingNextRound, orchestratedWaitStale, resolveEffectiveFixPlan, summarize } from './gate'
 import {
   applyUserFindingDecision,
   buildOrReconcileFindingsLedger,
@@ -1322,6 +1322,21 @@ function isReviewerPendingOrRunningSelfFix(run: Run, slotKey: ReviewerSlotId): b
   return false
 }
 
+function isArchitectureCrossReviewAwaitingReuse(run: Run, now = Date.now()): boolean {
+  if (run.stopRequestedAt || run.stalledAt) return false
+  if (run.reviewMode !== 'architecture' || run.isBotHomeOnly) return false
+  if (run.dispatchMode === 'direct') return false
+  const acr = run.architectureCrossReview
+  if (!acr) return false
+  if (acr.phase === 'awaitingCrossReview') {
+    return isArchitectureCrossReviewAwaitingNextRound(run, now)
+  }
+  if (acr.phase === 'crossReviewing') {
+    return !orchestratedWaitStale(acr.updatedAt, now)
+  }
+  return false
+}
+
 export function markManagedAncestorStopped(
   pointerRun: Run | null,
   externalRun: Run,
@@ -1330,8 +1345,13 @@ export function markManagedAncestorStopped(
 ): Run | null {
   if (!pointerRun || pointerRun.stopRequestedAt) return pointerRun
   if (path.dirname(pointerRun.reportDir) !== path.dirname(externalRun.reportDir)) return pointerRun
+  const isArchParent =
+    pointerRun.reviewMode === 'architecture' &&
+    !pointerRun.isBotHomeOnly &&
+    pointerRun.dispatchMode === 'orchestrated' &&
+    Boolean(pointerRun.architectureCrossReview || externalRun.previousRunId === pointerRun.runId)
   const fixEnabled = pointerRun.fixPlan ? pointerRun.fixPlan.executor !== 'none' : Boolean(pointerRun.allowDirectFixAndReReview)
-  if (pointerRun.dispatchMode !== 'orchestrated' || !fixEnabled || !pointerRun.fixHandoff) {
+  if (!isArchParent && (pointerRun.dispatchMode !== 'orchestrated' || !fixEnabled || !pointerRun.fixHandoff)) {
     return pointerRun
   }
   const dir = assertReportDirInsideRoot(pointerRun.reportDir)
@@ -1454,7 +1474,7 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
     return true
   }
 
-  if (run.autoCloseCompletedSessions !== false) {
+  if (run.autoCloseCompletedSessions !== false && !isArchitectureCrossReviewAwaitingReuse(run)) {
     for (const item of run.launched) {
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
       const pendingSelfFix = isReviewerPendingOrRunningSelfFix(run, slotKeyOf(item))
@@ -1579,7 +1599,7 @@ export async function finalizeRunLifecycle(options: {
       )
     }
 
-    if (fresh.autoCloseCompletedSessions !== false) {
+    if (fresh.autoCloseCompletedSessions !== false && !isArchitectureCrossReviewAwaitingReuse(fresh, now)) {
       const auditSettled = auditRoundSettledForFinalization(fresh)
       const freshSnapshot = structuredClone(fresh)
 
@@ -1830,7 +1850,7 @@ const VALID_FINDING_DECISION_ACTIONS = new Set<UserFindingDecisionAction>([
 ])
 
 function isLatestRunInBucket(run: Run, reportDir: string): boolean {
-  if (run.fixHandoff?.nextRunId) return false
+  if (run.fixHandoff?.nextRunId || run.architectureCrossReview?.nextRunId) return false
   const bucketDir = path.dirname(reportDir)
   let entries: fs.Dirent[]
   try {

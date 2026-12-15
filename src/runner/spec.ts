@@ -10,7 +10,6 @@ import {
 } from '../config'
 import type {
   AgentId,
-  ArchitectureLensId,
   CrCatalog,
   CrConfig,
   CrFindingsLedger,
@@ -21,11 +20,11 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
-import { ARCHITECTURE_LENS_CATALOG, assignArchitectureLenses } from './architecture-lens'
 import { COORDINATOR_STATE_FILENAME } from './coordinator-state'
 import {
   isProposerSequentialFixPlan,
   resolveEffectiveFixPlan,
+  resolveEffectiveMaxRounds,
   resolveFixPatchFileName,
   resolveReReviewersForFixPlan,
   roundGate
@@ -130,10 +129,24 @@ export function buildReviewSpecMarkdown(
   const isBotHomeOnly = Boolean(run.isBotHomeOnly || plan.reason === 'bot-home-readonly')
   const isReadOnlyLocked = isArchitecture || isBotHomeOnly
   const hasDistilledChatContext = specOptions?.coordinatorReused ?? Boolean(run.coordinator?.reusedExisting)
-  const round = isReadOnlyLocked ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
-  const effectiveMaxRounds = isReadOnlyLocked ? 1 : run.maxRounds
-  const baseAgent = baseAgentOf(agent)
   const launchedList = Array.isArray(run.launched) ? run.launched : []
+  const archLineup =
+    run.expected.length > 0
+      ? run.expected
+      : launchedList.length > 0
+        ? launchedList.map(x => slotKeyOf(x))
+        : [agent]
+  const effectiveMaxRounds = resolveEffectiveMaxRounds({
+    reviewMode: run.reviewMode,
+    isBotHomeOnly,
+    configuredMaxRounds: run.maxRounds,
+    reviewerCount: archLineup.length
+  })
+  const round = isBotHomeOnly
+    ? 1
+    : (Number.isSafeInteger(run.round) && run.round >= 1 ? Math.min(effectiveMaxRounds, run.round) : 1)
+  const isArchCrossReviewRound = Boolean(isArchitecture && !isBotHomeOnly && round >= 2)
+  const baseAgent = baseAgentOf(agent)
   const launchedItem = launchedList.find(x => slotKeyOf(x) === agent)
   const hasSameBaseSiblings = launchedList.filter(x => x.agent === baseAgent).length > 1
   const headingSubject =
@@ -155,7 +168,9 @@ export function buildReviewSpecMarkdown(
     !run.fixedBy
   )
   const title = isArchitecture
-    ? `# ${headingSubject} Independent Read-Only Architecture & Design Review (Round ${round} / ${effectiveMaxRounds})`
+    ? isArchCrossReviewRound
+      ? `# ${headingSubject} Peer Architecture Cross-Review (Round ${round} / ${effectiveMaxRounds})`
+      : `# ${headingSubject} Independent Read-Only Architecture & Design Review (Round ${round} / ${effectiveMaxRounds})`
     : isSingleDirectFix
       ? `# ${headingSubject} Code Review & Direct Fix (Round ${round} / ${effectiveMaxRounds})`
       : run.fixedBy
@@ -185,34 +200,27 @@ export function buildReviewSpecMarkdown(
         : run.focus)
     : 'None'
 
-  const archLineup =
-    run.expected.length > 0
-      ? run.expected
-      : launchedList.length > 0
-        ? launchedList.map(x => slotKeyOf(x))
-        : [agent]
-  const resolvedArchLensId: ArchitectureLensId | undefined = isArchitecture
-    ? (launchedItem?.architectureLens ??
-        run.architectureLenses?.[agent] ??
-        assignArchitectureLenses(archLineup, 'architecture')[agent])
-    : undefined
-  const resolvedArchLens = resolvedArchLensId ? ARCHITECTURE_LENS_CATALOG[resolvedArchLensId] : undefined
-
+  const resolvedPrevRunId = isArchCrossReviewRound
+    ? (specOptions?.previousRunId ?? run.previousRunId)
+    : !isReadOnlyLocked
+      ? (handoffContext?.previousRunId ?? specOptions?.previousRunId)
+      : undefined
   const sections: string[] = [
     title,
     isArchitecture
-      ? 'Review mode: architecture (strictly read-only, single-round)'
+      ? isBotHomeOnly
+        ? 'Review mode: architecture (bot-home-readonly: strictly read-only, single-round)'
+        : isArchCrossReviewRound
+          ? 'Review mode: architecture (strictly read-only, peer cross-review)'
+          : effectiveMaxRounds >= 2
+            ? 'Review mode: architecture (strictly read-only, multi-round independent review + peer cross-review)'
+            : 'Review mode: architecture (strictly read-only, single-round)'
       : isBotHomeOnly
         ? 'Review mode: code (bot-home-readonly: strictly read-only, single-round)'
         : 'Review mode: code',
-    ...(resolvedArchLens ? [`Assigned architecture lens: \`${resolvedArchLens.id}\` (${resolvedArchLens.title})`] : []),
     `Project directory: ${run.workspacePath}`,
     `Expected reviewers: ${run.expected.join(', ')}`,
-    ...(!isReadOnlyLocked && handoffContext?.previousRunId
-      ? [`Previous run: ${handoffContext.previousRunId}`]
-      : !isReadOnlyLocked && specOptions?.previousRunId
-        ? [`Previous run: ${specOptions.previousRunId}`]
-        : []),
+    ...(resolvedPrevRunId ? [`Previous run: ${resolvedPrevRunId}`] : []),
     `Before starting, check ${path.join(path.dirname(report), 'stop-requested.json')}. If it exists, end this task without starting a review or applying changes.`,
     '## Baseline Review Scope',
     baselineScopeText,
@@ -240,21 +248,70 @@ export function buildReviewSpecMarkdown(
 
   if (isArchitecture) {
     const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
-    const lensSpec = resolvedArchLens ?? ARCHITECTURE_LENS_CATALOG['balanced-synthesis']
-    const isMultiArchLineup = archLineup.length >= 2
-    const partBSection = [
-      `## Part B · Your Assigned Specialist Lens: ${lensSpec.title} (\`${lensSpec.id}\`)`,
-      lensSpec.summary,
-      ...lensSpec.checklist.map((item, idx) => `${idx + 1}. ${item}`),
-      isMultiArchLineup
-        ? `- **Complementary Parallel Coverage (Zero Cross-Reading)**: Other reviewers in this round hold complementary specialist lenses, while everyone independently answers Part A first. Do **NOT** read, inspect, or reference sibling reviewers' \`*-review.md\` or \`spec-*.md\` files inside \`${currentReportDir}\`.`
-        : `- **Single-Reviewer Balanced Coverage**: As the sole architecture reviewer in this round, cover all Part A core baseline questions and apply balanced scrutiny across the checklist above.`
-    ].join('\n')
-    const archLensBlockInstruction =
-      'Optionally, you may also include a compact fenced `reviewdock-architecture-lens` JSON object (strictly separate from `reviewdock-findings`; omitting it never affects report parsing) summarizing your lens judgment, simpler alternative, and falsification/reversal condition:\n' +
-      '```reviewdock-architecture-lens\n' +
-      `{"lens":"${lensSpec.id}","coreVerdict":"One-sentence overall architectural judgment","simplerAlternative":"Concrete simpler or phased alternative (or why none is viable)","falsificationCondition":"Concrete evidence, scale threshold, or constraint change that would reverse your conclusion"}\n` +
-      '```'
+    if (isArchCrossReviewRound) {
+      const ownReportName = `${agent}-review.md`.toLowerCase()
+      const peerPrevReports = previousReports.filter(p => path.basename(p).toLowerCase() !== ownReportName)
+      const ownPrevReport = previousReports.find(p => path.basename(p).toLowerCase() === ownReportName)
+      const peerListLines = peerPrevReports.length > 0
+        ? peerPrevReports.map(p => `- ${p}`)
+        : previousReports.map(p => `- ${p}`)
+      const crossReviewBlockInstruction =
+        'At the end of your report, include a compact fenced `reviewdock-cross-review` JSON object (strictly separate from `reviewdock-findings`; missing or malformed JSON is isolated and never invalidates report parsing) reporting your convergence status, adopted peer points, remaining material disagreements, and synthesized alternatives:\n' +
+        '```reviewdock-cross-review\n' +
+        `{"round":${round},"converged":true,"agreements":["Short summary of adopted peer recommendation"],"disagreements":[],"additions":["Synthesized cleaner option or newly surfaced gap"],"simplerAlternative":"Concrete simpler or phased alternative (or why none is viable)","falsificationCondition":"Concrete evidence, scale threshold, or constraint change that would overturn your conclusion"}\n` +
+        '```\n' +
+        '- Set `"converged": true` ONLY when you have no remaining material unresolved architectural disagreements with peers requiring another round (keep `"disagreements": []` or mark minor notes `"material": false`).\n' +
+        '- If substantive technical disagreements remain that require another round of peer rebuttal, set `"converged": false` and list each open item in `"disagreements"` as `{"topic":"...","peer":"<slotId>","stance":"...","tradeOff":"...","material":true}`.'
+      sections.push(
+        `## Peer Reports From Round ${round - 1} To Cross-Review`,
+        [
+          ...(peerListLines.length > 0
+            ? [
+                `Read **every** peer reviewer’s Round ${round - 1} report thoroughly before writing your Round ${round} cross-review evaluation:`,
+                ...peerListLines
+              ]
+            : [`Read all peer reviewers’ Round ${round - 1} \`*-review.md\` reports from the previous round directory before writing your Round ${round} evaluation.`]),
+          ...(ownPrevReport ? [`Your own Round ${round - 1} report (for self-reference): ${ownPrevReport}`] : []),
+          `Also check \`${proposalBriefPath}\` if present for the distilled technical proposal and constraints.`,
+          `**STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. Write the report in ${reportLang} (matching the active Orca client language).`
+        ].join('\n'),
+        [
+          '## Peer Cross-Review Instructions',
+          '1. **Critically evaluate peers — never rubber-stamp**: compare each peer’s risks, assumptions, and proposed alternatives against your own Round ' + (round - 1) + ' findings and the actual codebase/proposal.',
+          '2. **State explicit agreements & adoptions**: call out concrete peer recommendations you now adopt and explain why.',
+          '3. **State explicit disagreements & rebuttals**: where you disagree with a peer, provide concrete technical trade-offs, failure scenarios, or codebase evidence rather than opinion.',
+          '4. **Surface newly discovered gaps or cleaner syntheses**: note any blind spots exposed by comparing reports or a simpler combined alternative.',
+          '5. **Declare convergence honestly**: if all material disagreements are resolved (or narrowed to pure owner preference), set `"converged": true`; never fake consensus if a real architectural disagreement remains.'
+        ].join('\n'),
+        [
+          '## Architecture & Technical Design Severity Rubric',
+          '- **High (Blocking Design Flaw)**: broken security or trust boundary, unrecoverable data loss/corruption or split-brain consistency flaw, fatal scaling/concurrency/deadlock bottleneck, incompatible protocol/migration path with no safe rollback, or violation of a core requirement.',
+          '- **Medium (Key Trade-off / Architectural Risk)**: unclear module ownership or tight coupling causing major maintenance/evolution cost, missing failure-mode/retry/idempotency/observability design, under-specified API/state contracts, or material over-engineering where a significantly simpler design exists — MUST cite concrete failure scenarios or trade-offs.',
+          '- **Low / Info (Advisory / Alternative Option)**: minor documentation polish, optional future-proofing, or alternative approaches worth considering.'
+        ].join('\n'),
+        [
+          '## Required Cross-Review Report Structure',
+          `Structure your ${reportLang} Markdown report into these four clear sections:`,
+          '1. **Agreements & Adopted Peer Recommendations**',
+          '2. **Disagreements, Challenges & Rebuttals** (concrete trade-offs and evidence)',
+          '3. **Newly Surfaced Gaps & Synthesized Cleaner Alternatives**',
+          '4. **Updated Overall Recommendation & Open Questions** (including overturn/invalidation conditions)'
+        ].join('\n'),
+        `At the very first line of your report, include this machine-readable summary comment with your updated issue counts after cross-review (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
+        'Include a compact fenced JSON array (`reviewdock-findings`) reflecting your updated open architectural risks after peer cross-review. For every **High / Medium** blocking finding, include `"evidence"` citing the concrete failure scenario, contract violation, or reproduction condition:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change","evidence":"Concrete trigger condition or invariant broken in docs/rfc.md"}]\n```',
+        crossReviewBlockInstruction,
+        siblingIsolationInstruction,
+        `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture peer cross-review is strictly read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
+        `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
+        isWin
+          ? `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report using \`orca\` (or the executable in \`ORCA_CLI_COMMAND\` if set): \`orca orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} cross-review ready" --body "Cross-review report written to ${report}"\` and end your turn.`
+          : `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report via \`"\${ORCA_CLI_COMMAND:-orca}" orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} cross-review ready" --body "Cross-review report written to ${report}"\` and end your turn.`,
+        ''
+      )
+      return sections.join('\n\n')
+    }
+
+    const isMultiRoundArch = !isBotHomeOnly && effectiveMaxRounds >= 2
     sections.push(
       '## Proposal & Design Context',
       [
@@ -266,17 +323,20 @@ export function buildReviewSpecMarkdown(
           : '2. Combine `proposal-brief.md` (if present), Additional Focus Notes, any changed or referenced RFC/design docs, and relevant repository architecture/code inside the project directory to ground every risk and trade-off in real system facts.',
         isBotHomeOnly
           ? `3. **STRICTLY READ-ONLY (BOT HOME PROTECTED)**: NEVER modify, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`). Do NOT apply patches and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
-          : `3. **STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only architecture audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
+          : isMultiRoundArch
+            ? `3. **STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. Round 1 is an independent full architecture review; after all Round 1 reports settle, peers will cross-review each other’s reports in Rounds 2..${effectiveMaxRounds} until convergence. Write the report in ${reportLang} (matching the active Orca client language).`
+            : `3. **STRICTLY READ-ONLY**: Do NOT modify, create, or delete any project files, do NOT apply patches, and do NOT run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. This is a single-round read-only architecture audit (never trigger fixes or follow-up rounds). Write the report in ${reportLang} (matching the active Orca client language).`
       ].join('\n'),
       [
-        '## Part A · Shared Core Decision Baseline (Required For Every Reviewer)',
-        'Answer ALL four core decision questions independently before diving into your specialist lens so synthesis can distinguish genuine multi-reviewer consensus from specialist-only findings:',
-        '1. **Goals, Invariants & Constraints**: Does the proposal satisfy its stated goals, system invariants, and declared constraints?',
-        '2. **Top Risks, Key Trade-offs & Unverified Premises**: What are the highest-impact architectural risks, trade-offs, and unverified assumptions?',
-        '3. **Simpler / Lower-Cost Alternative**: Is there a meaningfully simpler, smaller, or phased alternative that achieves the core goal at lower cost or risk?',
-        '4. **Falsification / Reversal Condition**: Under what concrete evidence, scale/latency threshold, or constraint change would you reverse your current judgment or recommendation?'
+        '## Unified Full Architecture & Design Review Rubric (Complete Balanced Audit)',
+        'Every reviewer independently performs a **complete, balanced architecture & technical design review** using this exact same rubric (there is NO per-slot lens division). Evaluate ALL six dimensions independently:',
+        '1. **Goals, Invariants & Core Design Fit**: Does the proposal satisfy its stated goals, system invariants, and declared constraints?',
+        '2. **Failure Modes, State & Consistency**: Audit partial failures, crash boundaries, concurrency races, retries/idempotency, blast radius containment, and migration/rollback safety.',
+        '3. **Security, Trust Boundaries & Data Integrity**: Map untrusted inputs, authentication/authorization, isolation boundaries, fail-closed error handling, and secrets/PII flows.',
+        '4. **Simplicity, Cost & Simpler Alternatives**: Challenge speculative abstractions, over-engineering, hidden coupling, and maintenance cost; propose concrete simpler or phased alternatives where warranted.',
+        '5. **Evolvability, Contracts & Operability**: Audit public API/schema/config compatibility, observability, test/verification boundaries, and long-term evolution cost.',
+        '6. **Overturn / Invalidation Conditions**: State concrete evidence, scale/latency thresholds, or constraint changes that would reverse your conclusion.'
       ].join('\n'),
-      partBSection,
       [
         '## Architecture & Technical Design Severity Rubric',
         '- **High (Blocking Design Flaw)**: broken security or trust boundary, unrecoverable data loss/corruption or split-brain consistency flaw, fatal scaling/concurrency/deadlock bottleneck, incompatible protocol/migration path with no safe rollback, or violation of a core requirement.',
@@ -285,18 +345,19 @@ export function buildReviewSpecMarkdown(
       ].join('\n'),
       [
         '## Required Report Structure',
-        `Structure your ${reportLang} Markdown report into these four clear sections (covering both your Part A core baseline answers and your Part B \`${lensSpec.id}\` deep-dive):`,
+        `Structure your ${reportLang} Markdown report into these four clear sections (covering the full architecture rubric above):`,
         '1. **Blocking Design Flaws & Risks**',
         '2. **Hidden Assumptions & Failure Modes** (scale, concurrency, security, migration/rollback)',
-        '3. **Trade-offs & Alternative Approaches** (including simpler alternatives and concrete falsification/reversal conditions)',
+        '3. **Trade-offs, Simpler Alternatives & Overturn Conditions**',
         '4. **Open Questions for Decision**'
       ].join('\n'),
       `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
       'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links. For every **High / Medium** blocking finding, include `"evidence"` citing the concrete failure scenario, contract violation, or reproduction condition (omitting `"evidence"` flags the finding as "No evidence" without changing severity). Use workspace-relative doc/module/file paths when applicable; set `"line": 0` (or omit `line`/`file`) for system-level or document-level findings, and use concrete `"line": <n>` (`n > 0`) whenever citing a specific line in code or an RFC:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change","evidence":"Concrete trigger condition or invariant broken in docs/rfc.md"}]\n```',
-      archLensBlockInstruction,
       ...(archWholeRepoCoverage ? [coverageBlockInstruction] : []),
       siblingIsolationInstruction,
-      `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly single-round and read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
+      isMultiRoundArch
+        ? `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization. After Round 1 settles, peers will cross-review each other’s Round 1 reports in Round 2.`
+        : `Round: ${round} / ${effectiveMaxRounds}. Max rounds: ${effectiveMaxRounds}. Architecture review is strictly read-only — keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.`,
       `Write to a temporary file in the same directory first, then publish atomically via exclusive hard link to ${report}. Preserve any existing target file.`,
       isWin
         ? `If you were launched as a supervised Orca orchestration worker (your prompt includes Task and Dispatch IDs), immediately report completion after publishing the report using \`orca\` (or the executable in \`ORCA_CLI_COMMAND\` if set): \`orca orchestration send --environment local --type worker_done --outcome succeeded --report-path "${report}" --subject "[CR R${round}] ${agent} report ready" --body "Report written to ${report}"\` and end your turn.`
@@ -526,8 +587,14 @@ export function buildCoordinatorSpecMarkdown(
   const plan = coordCtx?.fixPlan ?? resolveEffectiveFixPlan(run)
   const isBotHomeOnly = Boolean(run.isBotHomeOnly || plan.reason === 'bot-home-readonly')
   const isReadOnlyLocked = isArchitecture || isBotHomeOnly
-  const round = isReadOnlyLocked ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1)
-  const effectiveMaxRounds = isReadOnlyLocked ? 1 : run.maxRounds
+  const effectiveMaxRounds = resolveEffectiveMaxRounds({
+    reviewMode: run.reviewMode,
+    isBotHomeOnly,
+    configuredMaxRounds: run.maxRounds,
+    reviewerCount: originLineup.length
+  })
+  const round = isBotHomeOnly ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? Math.min(effectiveMaxRounds, run.round) : 1)
+  const isArchMultiRound = Boolean(isArchitecture && !isBotHomeOnly && originLineup.length >= 2 && effectiveMaxRounds >= 2)
   const hasAutoFix = !isReadOnlyLocked && plan.executor !== 'none'
   const isReusedCoordinator = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
   const hasSeparateCoordinatorWorkspace = Boolean(
@@ -572,18 +639,6 @@ export function buildCoordinatorSpecMarkdown(
     item => isExtraSlotId(slotKeyOf(item)) || run.launched.filter(x => x.agent === item.agent).length > 1
   )
 
-  const coordFallbackLenses = isArchitecture
-    ? assignArchitectureLenses(
-        run.expected.length > 0 ? run.expected : run.launched.map(x => slotKeyOf(x)),
-        'architecture'
-      )
-    : {}
-  const resolveCoordItemLens = (item: Run['launched'][number]): ArchitectureLensId | undefined => {
-    if (!isArchitecture) return undefined
-    const sKey = slotKeyOf(item)
-    return item.architectureLens ?? run.architectureLenses?.[sKey] ?? coordFallbackLenses[sKey]
-  }
-
   for (const item of carriedItems) {
     const slotId = slotKeyOf(item)
     const eff = item.effective?.model ? item.effective : launchSettings(slotId, config, catalog)
@@ -605,10 +660,8 @@ export function buildCoordinatorSpecMarkdown(
       ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
       : `\`${item.agent}\``
     const fromRunNote = item.carriedForwardFromRunId || run.retryOfRunId
-    const carriedLens = resolveCoordItemLens(item)
-    const lensSuffix = carriedLens ? `, lens=\`${carriedLens}\`` : ''
     carriedReviewerRows.push(
-      `- ${slotHeader}: model=\`${modelNote}\`${lensSuffix}, status=\`carried-forward-ready\`${fromRunNote ? ` (from \`${fromRunNote}\`)` : ''}, report=\`${item.reportPath}\` (**DO NOT re-dispatch**)`
+      `- ${slotHeader}: model=\`${modelNote}\`, status=\`carried-forward-ready\`${fromRunNote ? ` (from \`${fromRunNote}\`)` : ''}, report=\`${item.reportPath}\` (**DO NOT re-dispatch**)`
     )
   }
 
@@ -635,9 +688,7 @@ export function buildCoordinatorSpecMarkdown(
     const slotHeader = sameBaseCount > 1 || isExtraSlotId(slotId)
       ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
       : `\`${item.agent}\``
-    const rerunLens = resolveCoordItemLens(item)
-    const lensSuffix = rerunLens ? `, lens=\`${rerunLens}\`` : ''
-    reviewerRows.push(`- ${slotHeader}: model=\`${modelNote}\`${lensSuffix}, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
+    reviewerRows.push(`- ${slotHeader}: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
 
     const taskTitle = `[CR R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : item.agent})`
     if (isWin) {
@@ -749,6 +800,7 @@ export function buildCoordinatorSpecMarkdown(
     maxRounds: effectiveMaxRounds,
     projectDir: run.workspacePath,
     ...(run.previousRunId ? { previousRunId: run.previousRunId } : {}),
+    ...(isArchitecture ? { reviewMode: 'architecture' } : {}),
     phase: 'collecting',
     expectedReviewers: run.expected,
     ...(hasMultiSlotSameBase ? { expectedSlots: run.expected } : {}),
@@ -770,7 +822,9 @@ export function buildCoordinatorSpecMarkdown(
   // M4: Hard read-only constraints when fixPlan.executor === 'none'; strictly conditionalize fix/next-round directives.
   const stopCheckDirective = hasAutoFix
     ? `Before starting reviewers, applying fixes or opening a follow-up round, check ${stopFile}. If it exists, stop this review immediately. Apply this check again after every wake-up.`
-    : `Before starting reviewers, check ${stopFile}. If it exists, stop this review immediately. Apply this check again after every wake-up.`
+    : isArchMultiRound
+      ? `Before starting reviewers or opening a peer cross-review round, check ${stopFile}. If it exists, stop this review immediately. Apply this check again after every wake-up.`
+      : `Before starting reviewers, check ${stopFile}. If it exists, stop this review immediately. Apply this check again after every wake-up.`
 
   const readOnlyGuardSections: string[] = !hasAutoFix
     ? [
@@ -778,17 +832,23 @@ export function buildCoordinatorSpecMarkdown(
         [
           isBotHomeOnly
             ? `- **STRICTLY READ-ONLY (BOT HOME PROTECTED)**: NEVER modify, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`). Do **NOT** apply any patches, do **NOT** run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`, and do **NOT** open follow-up review rounds automatically.`
-            : '- **STRICTLY READ-ONLY**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply any patches, do **NOT** run `git commit`, `git push`, `git checkout`, or `git reset`, and do **NOT** open follow-up review rounds automatically.',
+            : isArchMultiRound
+              ? `- **STRICTLY READ-ONLY**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply any patches, do **NOT** enter \`phase: "fixing"\`, and do **NOT** run \`git commit\`, \`git push\`, \`git checkout\`, or \`git reset\`. Multi-round peer cross-review is strictly read-only debate bounded by \`maxRounds = ${effectiveMaxRounds}\`.`
+              : '- **STRICTLY READ-ONLY**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply any patches, do **NOT** run `git commit`, `git push`, `git checkout`, or `git reset`, and do **NOT** open follow-up review rounds automatically.',
           ...(isBotHomeOnly
             ? ['- **Reason**: Bot chat review mode (`bot-home-readonly`) is strictly read-only and single-round (`1 / 1`) to protect Bot Home files — zero edits, zero patches, zero Git writes, and zero Round 2 auto-triggers.']
-            : isArchitecture || plan.reason === 'architecture-mode'
-              ? ['- **Reason**: Architecture & Technical Design Review mode is strictly read-only and single-round (`1 / 1`) — zero project file edits, zero patches, zero auto-fix loops, and zero Round 2 auto-triggers.']
-              : plan.reason === 'no-origin-session'
-                ? ['- **Reason**: Auto-fix is downgraded to read-only because no reusable original user conversation was detected and fix-with-reviewer is disabled.']
-                : plan.reason === 'non-git'
-                  ? ['- **Reason**: Auto-fix is downgraded to read-only because this workspace is not a Git repository (patch rollback protection unavailable).']
-                  : []),
-          '- Collect all reviewer reports and present the consolidated findings directly to the user for manual review.'
+            : isArchMultiRound
+              ? [`- **Reason**: Architecture & Technical Design Review mode is strictly read-only (zero project file edits, zero patches, zero auto-fix loops) with up to ${effectiveMaxRounds} rounds: Round 1 parallel independent full review → Rounds 2..${effectiveMaxRounds} parallel peer cross-review until convergence.`]
+              : isArchitecture || plan.reason === 'architecture-mode'
+                ? ['- **Reason**: Architecture & Technical Design Review mode is strictly read-only and single-round (`1 / 1`, single reviewer or `maxRounds = 1`) — zero project file edits, zero patches, zero auto-fix loops, and zero Round 2 auto-triggers.']
+                : plan.reason === 'no-origin-session'
+                  ? ['- **Reason**: Auto-fix is downgraded to read-only because no reusable original user conversation was detected and fix-with-reviewer is disabled.']
+                  : plan.reason === 'non-git'
+                    ? ['- **Reason**: Auto-fix is downgraded to read-only because this workspace is not a Git repository (patch rollback protection unavailable).']
+                    : []),
+          isArchMultiRound
+            ? '- After the final round settles (converged early, halted on deadlock, or reached `maxRounds`), synthesize all rounds into one actionable **Final Architecture Optimization Recommendation** for the user.'
+            : '- Collect all reviewer reports and present the consolidated findings directly to the user for manual review.'
         ].join('\n')
       ]
     : []
@@ -842,6 +902,13 @@ export function buildCoordinatorSpecMarkdown(
         `- **When opening Round ${Math.min(run.maxRounds, round + 1)}+**: update the current round's \`coordinator-state.json\` with \`phase: "verifying"\` and \`nextRoundDir: "<next-round-dir-name>"\`, AND write a fresh \`coordinator-state.json\` inside the new round directory with \`previousRunId: "${run.runId}"\`, \`round: ${Math.min(run.maxRounds, round + 1)}\`, \`maxRounds: ${run.maxRounds}\`, \`projectDir: "${run.workspacePath}"\`, \`expectedReviewers\`, \`phase: "collecting"\`, and its \`dispatches\`.`
       )
     }
+  } else if (isArchMultiRound) {
+    stateCheckpointBullets.push(
+      `- **When advancing to Peer Cross-Review Round \`r + 1\` (\`r < ${effectiveMaxRounds}\`)**: update the current round's \`coordinator-state.json\` with \`reviewMode: "architecture"\`, \`phase: "cross-reviewing"\` (**NEVER** \`"fixing"\`), and \`nextRoundDir: "<next-round-dir-name>"\`, AND write a fresh \`coordinator-state.json\` inside the new round directory with \`reviewMode: "architecture"\`, \`previousRunId: "<prev-runId>"\`, \`round: <nextRound>\`, \`maxRounds: ${effectiveMaxRounds}\`, \`projectDir: "${run.workspacePath}"\`, \`expectedReviewers\`, \`phase: "collecting"\`, and its \`dispatches\`.`
+    )
+    stateCheckpointBullets.push(
+      `- **When the final round settles (converged early, reached \`maxRounds\`, or halted on deadlock)**: update the final round's \`coordinator-state.json\` with \`reviewMode: "architecture"\`, \`phase: "completed"\` (or \`"halted"\` on deadlock), and \`convergenceOutcome: "converged" | "maxRoundsReached" | "deadlockHalted"\`.`
+    )
   } else {
     stateCheckpointBullets.push(
       '- **After Step 2 report collection**: update `phase: "completed"` once all expected reports have landed.'
@@ -860,27 +927,24 @@ export function buildCoordinatorSpecMarkdown(
       ]
     : []
 
-  const archLensCoordSections: string[] = isArchitecture
-    ? (() => {
-        const lensLines = run.launched.map(item => {
-          const sKey = slotKeyOf(item)
-          const lensId = resolveCoordItemLens(item) ?? 'balanced-synthesis'
-          const spec = ARCHITECTURE_LENS_CATALOG[lensId]
-          return `- \`${sKey}\` → **${spec.title}** (\`${spec.id}\`)`
-        })
-        return [
-          '## Architecture Lens Allocation & Synthesis Discipline',
-          [
-            'Every reviewer independently answers the same **Part A · Shared Core Decision Baseline** (goal/invariant fit, top risks/trade-offs, simpler alternatives, and falsification/reversal conditions) before deep-diving into their assigned **Part B · Specialist Lens**:',
-            ...lensLines,
-            '',
-            'When synthesizing `architecture-brief.md` and your final reply, explicitly distinguish:',
-            '1. **Shared Baseline Consensus vs. Disagreement**: separate genuine multi-reviewer consensus on the shared core questions from specialist-only findings (never treat an issue raised only by the assigned specialist lens as "other reviewers disagreed").',
-            '2. **Specialist-Lens Risks & Trade-offs**: attribute key failure/consistency, security/trust, simplicity/cost, or evolvability/operability risks to their lenses.',
-            '3. **Simpler Alternatives & Falsification Conditions**: consolidate concrete simpler/phased alternatives and the specific conditions under which each reviewer would reverse their conclusion.'
-          ].join('\n')
-        ]
-      })()
+  const archDisciplineSections: string[] = isArchitecture
+    ? [
+        isArchMultiRound
+          ? '## Unified Independent Review & Peer Cross-Review Discipline'
+          : '## Unified Architecture Review & Synthesis Discipline',
+        [
+          'Every reviewer independently performs the **same complete, balanced architecture & technical design review** (there is **NO** per-slot lens division):',
+          '- **Round 1 (Strict Intra-Round Isolation)**: All reviewers audit the proposal and repository architecture in parallel under the unified full rubric without reading each other’s Round 1 reports (`*-review.md` / `spec-*.md` inside the current round directory are strictly forbidden).',
+          ...(isArchMultiRound
+            ? [
+                `- **Rounds 2..${effectiveMaxRounds} (Peer Cross-Review Until Convergence)**: Each reviewer reads **all peers’ Round \`r - 1\` reports** (while keeping strict intra-round isolation inside Round \`r\`), outputting agreements/adopted recommendations, disagreements/rebuttals with concrete trade-offs, newly surfaced gaps or cleaner syntheses, and an isolated \`reviewdock-cross-review\` JSON block with \`converged: true|false\`.`,
+                '- **Final Synthesis**: Synthesize Round 1 independent reviews plus Rounds 2..R peer cross-review exchanges into ONE actionable **Final Architecture Optimization Recommendation** in `<finalRoundDir>/architecture-brief.md` (covering round progression & convergence outcome, prioritized consensus optimizations, resolved disagreements & revisions, unresolved trade-offs for the owner, and simpler alternatives & overturn conditions).'
+              ]
+            : [
+                '- **Final Synthesis**: Synthesize the review into ONE actionable **Final Architecture Optimization Recommendation** in `architecture-brief.md` (covering prioritized architecture optimizations, key risks & trade-offs, open decisions for the owner, and simpler alternatives & overturn conditions).'
+              ])
+        ].join('\n')
+      ]
     : []
 
   const sections: string[] = [
@@ -888,7 +952,11 @@ export function buildCoordinatorSpecMarkdown(
       ? `# ReviewDock Architecture & Technical Design Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`
       : `# ReviewDock Orchestration Coordinator Brief — Round ${round} / ${effectiveMaxRounds}`,
     isArchitecture
-      ? 'Review mode: architecture (strictly read-only, single-round)'
+      ? isBotHomeOnly
+        ? 'Review mode: architecture (bot-home-readonly: strictly read-only, single-round)'
+        : isArchMultiRound
+          ? `Review mode: architecture (strictly read-only, multi-round independent review + peer cross-review, max ${effectiveMaxRounds} rounds)`
+          : 'Review mode: architecture (strictly read-only, single-round)'
       : isBotHomeOnly
         ? 'Review mode: code (bot-home-readonly: strictly read-only, single-round)'
         : 'Review mode: code',
@@ -914,7 +982,7 @@ export function buildCoordinatorSpecMarkdown(
           ...reviewerRows
         ].join('\n')
       : reviewerRows.join('\n'),
-    ...archLensCoordSections,
+    ...archDisciplineSections,
     '## Structured State Checkpoints (`coordinator-state.json`)',
     stateCheckpointBullets.join('\n'),
     ...proposalDistillationSections,
@@ -992,11 +1060,121 @@ export function buildCoordinatorSpecMarkdown(
       ) + ' Submit your triage disposition and rationale rather than self-declaring a final gate verdict.',
       keepSubReviewersOpen
         ? '5. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
-        : isWin
-          ? '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (using `orca` or `$env:ORCA_CLI_COMMAND`, and keep this coordinator conversation open to present the final summary).'
-          : '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
+        : isArchMultiRound
+          ? (isWin
+              ? '5. Sub-reviewer session reuse & final cleanup: do **NOT** call `worker-release` after Round 1 (keep live worker sessions available for Round 2+ peer cross-review via `& $orca orchestration send --to dispatch:<dispatchId>`). Only AFTER the final architecture round settles (or if `stop-requested.json` appears), release all settled sub-reviewers via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final recommendation).'
+              : '5. Sub-reviewer session reuse & final cleanup: do **NOT** call `worker-release` after Round 1 (keep live worker sessions available for Round 2+ peer cross-review via `"$ORCA" orchestration send --to dispatch:<dispatchId>`). Only AFTER the final architecture round settles (or if `stop-requested.json` appears), release all settled sub-reviewers via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final recommendation).')
+          : isWin
+            ? '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (using `orca` or `$env:ORCA_CLI_COMMAND`, and keep this coordinator conversation open to present the final summary).'
+            : '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
     ].join('\n')
   )
+
+  if (isArchMultiRound) {
+    const bucketDir = path.dirname(run.reportDir)
+    const keepOpenFlag = keepSubReviewersOpen ? ' --keep-open' : ''
+    const fallbackLaunchLines = originLineup.map((slotId) => {
+      const baseAgent = baseAgentOf(slotId)
+      const eff = launchSettings(slotId, config, catalog)
+      const sameBaseCount = originLineup.filter(s => baseAgentOf(s) === baseAgent).length
+      const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+      const launchedItem = run.launched.find(x => slotKeyOf(x) === slotId)
+      const displayLabel =
+        launchedItem?.displayLabel ||
+        (sameBaseCount > 1
+          ? formatSlotDisplayLabel(slotId, eff.model ? eff : undefined, catalog, originLineup, customLabel)
+          : slotId)
+      const devinNote = baseAgent === 'devin'
+        ? ' (Devin model bound via ReviewDock `agent.launch.before` hook on `spec-' + slotId + '.md`)'
+        : ''
+      if (isWin) {
+        const psArgs: string[] = [
+          `'orchestration'`, `'worker-start'`,
+          `'--environment'`, `'local'`,
+          `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
+          `'--agent'`, powershellSingleQuote(baseAgent)
+        ]
+        if (baseAgent !== 'devin' && eff.model) {
+          psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
+          if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+        }
+        psArgs.push(
+          `'--spec-file'`, `("$nextDir\\spec-${slotId}.md")`,
+          `'--task-title'`, `("[CR Arch R$nextRound] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})")`
+        )
+        if (keepSubReviewersOpen) psArgs.push(`'--keep-open'`)
+        psArgs.push(`'--json'`)
+        return `- \`${slotId}\` (${displayLabel})${devinNote}: fallback \`Invoke-OrcaCapture (@(${psArgs.join(', ')}) + $runArgs) "$nextDir\\dispatch-${slotId}.out" "$nextDir\\dispatch-${slotId}.err"\``
+      }
+      const shParts = [
+        `"$ORCA"`, 'orchestration', 'worker-start',
+        '--environment', 'local',
+        '--worktree', workerWorktreeArg,
+        '--agent', baseAgent
+      ]
+      if (baseAgent !== 'devin' && eff.model) {
+        shParts.push('--model', shellSingleQuote(eff.model))
+        if (eff.effort) shParts.push('--effort', shellSingleQuote(eff.effort))
+      }
+      shParts.push(
+        '--spec-file', `"$NEXT_DIR/spec-${slotId}.md"`,
+        '--task-title', `"[CR Arch R$NEXT_ROUND] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})"`
+      )
+      if (keepSubReviewersOpen) shParts.push('--keep-open')
+      shParts.push('--json', '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}')
+      return `- \`${slotId}\` (${displayLabel})${devinNote}: fallback \`${shParts.join(' ')} >"$NEXT_DIR/dispatch-${slotId}.out" 2>"$NEXT_DIR/dispatch-${slotId}.err"\``
+    })
+
+    const sessionReuseCmdSnippet = isWin
+      ? [
+          '```powershell',
+          `$nextDir = Join-Path ${powershellSingleQuote(bucketDir)} ("$((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ'))-r$nextRound")`,
+          'New-Item -ItemType Directory -Path $nextDir -Force | Out-Null',
+          '# Prefer reusing each reviewer\'s live session from Round r-1; fall back to worker-start if exited/unavailable:',
+          '$sendOut = Invoke-OrcaCapture @(\'orchestration\', \'send\', \'--environment\', \'local\', \'--to\', "dispatch:$prevDispatchId", \'--from\', \'reviewdock\', \'--type\', \'handoff\', \'--subject\', "[CR Arch R$nextRound] Peer Cross-Review", \'--body-file\', "$nextDir\\spec-$slotId.md", \'--json\') "$nextDir\\dispatch-$slotId.out" "$nextDir\\dispatch-$slotId.err"',
+          '```'
+        ].join('\n')
+      : [
+          '```sh',
+          `NEXT_DIR="${bucketDir}/$(date -u +%Y%m%dT%H%M%SZ)-r$NEXT_ROUND"`,
+          'mkdir -p "$NEXT_DIR"',
+          '# Prefer reusing each reviewer\'s live session from Round r-1; fall back to worker-start if exited/unavailable:',
+          `"$ORCA" orchestration send --environment local --to "dispatch:$PREV_DISPATCH_ID" --from reviewdock --type handoff --subject "[CR Arch R$NEXT_ROUND] Peer Cross-Review" --body-file "$NEXT_DIR/spec-$SLOT_ID.md" --json >"$NEXT_DIR/dispatch-$SLOT_ID.out" 2>"$NEXT_DIR/dispatch-$SLOT_ID.err"`,
+          '```'
+        ].join('\n')
+
+    sections.push(
+      `## Step 3 — Multi-Round Peer Cross-Review Until Convergence (Rounds 2..${effectiveMaxRounds}, Strictly Read-Only)`,
+      [
+        `Architecture peer cross-review is ENABLED (\`maxRounds = ${effectiveMaxRounds}\`, \`reviewers = ${originLineup.join(', ')}\`, strictly **read-only** — NEVER edit project files, NEVER write \`fix-summary-*.md\`, and NEVER enter \`phase: "fixing"\`):`,
+        '1. **Evaluate Convergence After Every Round (`prepare-triage.mjs`)**:',
+        `   - After Round 1 reports land, run \`${prepareTriageCmd}\`. After Round \`r >= 2\` reports land, run \`${prepareTriageCmd} --dir <roundDir> --prev <prevRoundDir>\`.`,
+        '   - Read `architectureCrossReview.action` from the JSON output:',
+        `     - **Round 1 → Round 2**: always enter Round 2 (\`continue-cross-review\`) so peers inspect each other’s independent Round 1 reports at least once (unless \`${stopFile}\` exists).`,
+        `     - **Round \`r >= 2\` → Stop Early or Continue**: STOP immediately and proceed to Final Synthesis when ANY of these holds:`,
+        '       1. `synthesize-converged`: ALL active/valid reviewers reported `"converged": true` (no remaining material unresolved disagreements), OR',
+        `       2. \`synthesize-deadlock\` (for \`r >= 3\`): open disagreements failed to shrink or repeated without substantive progress — halt debate cleanly and surface the unresolved trade-off to the owner, OR`,
+        `       3. \`synthesize-max-rounds\`: \`r >= ${effectiveMaxRounds}\` (hard stop cap — **NEVER** launch Round ${effectiveMaxRounds + 1}).`,
+        '2. **Prepare Peer Cross-Review Round `nextRound = r + 1` (Only When `action === "continue-cross-review"`)**:',
+        `   - Check \`${stopFile}\` first (if present, stop immediately).`,
+        `   - Create \`${bucketDir}/<UTC-compact-timestamp>-r<nextRound>\`, copy \`proposal-brief.md\` if present into the new round directory, update the previous round’s \`coordinator-state.json\` with \`reviewMode: "architecture"\`, \`phase: "cross-reviewing"\`, and \`nextRoundDir: "<nextDirName>"\`, and write a fresh \`coordinator-state.json\` inside \`<nextDir>\` with \`reviewMode: "architecture"\`, \`previousRunId: "<prevRunId>"\`, \`round: <nextRound>\`, \`maxRounds: ${effectiveMaxRounds}\`, \`projectDir: "${run.workspacePath}"\`, \`expectedReviewers: ${JSON.stringify(originLineup)}\`, \`phase: "collecting"\`, and its \`dispatches\`.`,
+        `   - Write strictly read-only \`<nextDir>/spec-<slotId>.md\` for EVERY reviewer in \`${originLineup.join(', ')}\` containing:`,
+        `     - Top headers: \`Review mode: architecture (strictly read-only, peer cross-review)\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${originLineup.join(', ')}\`, \`Previous run: <prevRunId>\`, and \`Round: <nextRound> / ${effectiveMaxRounds}\`;`,
+        '     - All **peers’** Round `r` report paths (`<prevDir>/<peerSlot>-review.md`) to read and critique thoroughly;',
+        '     - **Strict O8 intra-round isolation**: forbid reading sibling reviewers’ in-progress Round `<nextRound>` `*-review.md` or `spec-*.md` files inside `<nextDir>`;',
+        `     - Required 4 cross-review sections in ${reportLang}: (1) Agreements & Adopted Peer Recommendations, (2) Disagreements, Challenges & Rebuttals (with concrete technical trade-offs & evidence), (3) Newly Surfaced Gaps & Synthesized Cleaner Alternatives, (4) Updated Overall Recommendation & Open Questions (with overturn/invalidation conditions);`,
+        '     - Line-1 `<!-- reviewdock-summary {"round":<nextRound>,"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`, updated `reviewdock-findings` JSON array, and isolated fenced `reviewdock-cross-review` JSON block (`{"round":<nextRound>,"converged":true|false,"agreements":[...],"disagreements":[...],"additions":[...],"simplerAlternative":"...","falsificationCondition":"..."}`).',
+        '3. **Dispatch Peer Cross-Review In Parallel (Prefer Live Session Reuse, Clean Fallback to `worker-start`)**:',
+        '   - Prefer sending each reviewer’s Round `<nextRound>` spec to its existing live session (`dispatch:<prevDispatchId>`) so it retains full prior context; if a worker has exited or `orchestration send` fails, fall back cleanly to `worker-start` using the per-slot frozen model/effort commands below (preserving Devin slot-bound `DEVIN_MODEL` hook injection & staggered Devin launches when 2+ distinct Devin models are active):',
+        sessionReuseCmdSnippet,
+        ...fallbackLaunchLines,
+        `   - After dispatching Round \`<nextRound>\`, end your turn immediately and wait for all \`worker_done\` reports (never poll or sleep). Repeat Step 3 until \`prepare-triage.mjs\` returns a \`synthesize-*\` action (never exceeding Round ${effectiveMaxRounds}).`,
+        keepSubReviewersOpen
+          ? '4. **Final Closure**: After the final round settles, update the final round’s `coordinator-state.json` (`phase: "completed"` or `"halted"` + `convergenceOutcome`) and proceed to Final Synthesis (keep sub-reviewers open per `autoCloseCompletedSessions: false`).'
+          : `4. **Final Closure**: After the final round settles, update the final round’s \`coordinator-state.json\` (\`phase: "completed"\` or \`"halted"\` + \`convergenceOutcome\`), write \`<finalRoundDir>/architecture-brief.md\`, and release settled sub-reviewers via \`worker-release\`${keepOpenFlag ? '' : ' (keeping this coordinator conversation open)'}.`
+      ].join('\n')
+    )
+  }
 
   if (hasAutoFix && plan.executor === 'origin') {
     const bucketDir = path.dirname(run.reportDir)
@@ -1194,7 +1372,7 @@ export function buildCoordinatorSpecMarkdown(
   }
 
   const summaryDocFile = path.join(run.reportDir, 'review-summary.md')
-  const multiRoundPossible = hasAutoFix && round < run.maxRounds
+  const multiRoundPossible = (hasAutoFix || isArchMultiRound) && round < effectiveMaxRounds
   sections.push(
     '## Single Source of Truth For Final Verdict (`review-summary.md`)',
     [
@@ -1202,7 +1380,7 @@ export function buildCoordinatorSpecMarkdown(
         ? `- Do **NOT** invent or self-declare a final gate verdict. Submit your findings/disposition/rationale, then read line 1 of the **final round's** \`review-summary.md\` (\`<!-- reviewdock-run-summary {...} -->\`) — i.e., \`${summaryDocFile}\` if the run finishes in Round ${round}, or \`<finalRoundDir>/review-summary.md\` if you opened a follow-up Round 2+ directory — and quote its \`verdict\` verbatim.`
         : `- Do **NOT** invent or self-declare a final gate verdict. Submit your findings/disposition/rationale, then read line 1 of \`${summaryDocFile}\` (\`<!-- reviewdock-run-summary {...} -->\`) and quote its \`verdict\` verbatim.`,
       multiRoundPossible
-        ? `- Verify \`runId\`, \`round\`, and \`final === true\` match that **final round** (\`runId === "${run.runId}"\` and \`round === ${round}\` if staying in Round ${round}, or \`runId === "<finalRoundDirName>"\` and \`round === <finalRound>\` when a follow-up round ran — never quote Round ${round}'s superseded \`BLOCKED\` summary after Round 2+ completes). If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary in that final round directory at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`
+        ? `- Verify \`runId\`, \`round\`, and \`final === true\` match that **final round** (\`runId === "${run.runId}"\` and \`round === ${round}\` if staying in Round ${round}, or \`runId === "<finalRoundDirName>"\` and \`round === <finalRound>\` when a follow-up round ran — never quote Round ${round}'s superseded summary after Round 2+ completes). If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary in that final round directory at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`
         : `- Verify \`runId === "${run.runId}"\`, \`round === ${round}\`, and \`final === true\`. If you just wrote \`coordinator-state.json\`, \`coordinator-decision.json\`, or a fix summary at timestamp \`T\`, also verify \`reconciledCoordinatorUpdatedAt >= T\` (or that \`handoffPhase\` matches your submitted decision) so you never quote a stale pre-triage verdict.`,
       '- If the summary file is missing, `runId`/`round` does not match, `final` is `false`, or `reconciledCoordinatorUpdatedAt` has not yet caught up: re-read up to 12 times (5 seconds apart). If still unsettled after retries, report that ReviewDock has not finalized yet and defer to the ReviewDock panel — never report a self-declared pass verdict.',
       ...(!isArchitecture && (hasAutoFix || round >= 2)
@@ -1211,7 +1389,10 @@ export function buildCoordinatorSpecMarkdown(
     ].join('\n'),
     docStr.coordFinalHeading,
     isArchitecture
-      ? docStr.coordArchFinalBody(archBriefFile, summaryDocFile)
+      ? docStr.coordArchFinalBody(
+          isArchMultiRound ? `<finalRoundDir>/architecture-brief.md` : archBriefFile,
+          isArchMultiRound ? `<finalRoundDir>/review-summary.md` : summaryDocFile
+        )
       : docStr.coordFinalBody(hasAutoFix, summaryDocFile)
   )
 

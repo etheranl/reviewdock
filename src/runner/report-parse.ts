@@ -12,6 +12,8 @@ import type {
   ReportArchitectureLensSummary,
   ReportCoverageSkippedEntry,
   ReportCoverageSummary,
+  ReportCrossReviewDisagreement,
+  ReportCrossReviewSummary,
   ReportFindingsSummary,
   ReportVerificationSummary,
   ReviewerSlotId,
@@ -720,7 +722,7 @@ export function parseReviewVerificationBlock(markdown: string): ReportVerificati
   }
 }
 
-// A1: Independently parse optional fenced ```reviewdock-architecture-lens JSON block.
+// A1: Independently parse optional fenced ```reviewdock-architecture-lens JSON block (legacy compatibility).
 // Strictly isolated from reviewdock-findings / coverage / verification: missing or malformed JSON
 // returns undefined and NEVER affects findings.parsed or triggers unparsedReport.
 export function parseReviewArchitectureLensBlock(markdown: string): ReportArchitectureLensSummary | undefined {
@@ -761,6 +763,128 @@ export function parseReviewArchitectureLensBlock(markdown: string): ReportArchit
   return parsedResult
 }
 
+// Independently parse optional fenced ```reviewdock-cross-review JSON block for multi-round
+// architecture peer cross-review. Strictly isolated from reviewdock-findings / summary parsing:
+// missing or malformed JSON NEVER affects findings.parsed or triggers unparsedReport.
+export function parseReviewCrossReviewBlock(markdown: string): ReportCrossReviewSummary | undefined {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return undefined
+  const blockRe = /```reviewdock-cross-review[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let present = false
+  let parsedResult: ReportCrossReviewSummary | undefined
+  const cleanText = (value: unknown, maxLen: number): string | undefined => {
+    if (typeof value !== 'string') return undefined
+    const cleaned = value.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!cleaned || /^<[^<>]+>$/.test(cleaned)) return undefined
+    return cleaned.slice(0, maxLen)
+  }
+  const cleanStringList = (value: unknown, maxItems = 30, maxLen = 400): string[] => {
+    if (!Array.isArray(value)) return []
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const item of value) {
+      if (out.length >= maxItems) break
+      const text = cleanText(item, maxLen)
+      if (!text) continue
+      const key = text.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(text)
+    }
+    return out
+  }
+  while ((match = blockRe.exec(raw)) !== null) {
+    present = true
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+      const obj = parsed as Record<string, unknown>
+      const round =
+        typeof obj.round === 'number' && Number.isSafeInteger(obj.round) && obj.round >= 1 && obj.round <= 50
+          ? obj.round
+          : undefined
+      const agreements = cleanStringList(obj.agreements ?? obj.endorsed ?? obj.adopted)
+      const additions = cleanStringList(obj.additions ?? obj.newGaps ?? obj.synthesizedAlternatives)
+      const disagreements: ReportCrossReviewDisagreement[] = []
+      const seenTopics = new Set<string>()
+      const rawDisagreements = Array.isArray(obj.disagreements)
+        ? obj.disagreements
+        : Array.isArray(obj.openDisagreements)
+          ? obj.openDisagreements
+          : []
+      for (const entry of rawDisagreements) {
+        if (disagreements.length >= 30) break
+        if (typeof entry === 'string') {
+          const topic = cleanText(entry, 240)
+          if (!topic) continue
+          const key = topic.toLowerCase()
+          if (seenTopics.has(key)) continue
+          seenTopics.add(key)
+          disagreements.push({ topic, material: true })
+          continue
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const rec = entry as Record<string, unknown>
+        const topic = cleanText(rec.topic ?? rec.title ?? rec.issue ?? rec.summary, 240)
+        if (!topic) continue
+        const key = topic.toLowerCase()
+        if (seenTopics.has(key)) continue
+        seenTopics.add(key)
+        const rawPeer = typeof rec.peer === 'string' ? rec.peer.trim().toLowerCase() : ''
+        const peer = rawPeer && isValidReviewerSlotId(rawPeer) ? rawPeer : undefined
+        const stance = cleanText(rec.stance ?? rec.rebuttal ?? rec.position, 400)
+        const tradeOff = cleanText(rec.tradeOff ?? rec.tradeoff ?? rec.evidence, 400)
+        const material = typeof rec.material === 'boolean' ? rec.material : true
+        disagreements.push({
+          topic,
+          ...(peer ? { peer } : {}),
+          ...(stance ? { stance } : {}),
+          ...(tradeOff ? { tradeOff } : {}),
+          material
+        })
+      }
+      const simplerAlternative = cleanText(obj.simplerAlternative ?? obj.simplerAlternatives ?? obj.alternative, 600)
+      const falsificationCondition = cleanText(
+        obj.falsificationCondition ?? obj.overturnCondition ?? obj.invalidationCondition ?? obj.reversalCondition,
+        600
+      )
+      const hasMaterialDisagreement = disagreements.some(d => d.material !== false)
+      // Conservative convergence guard: if material disagreements remain open, never mark converged=true.
+      let converged: boolean | undefined
+      if (typeof obj.converged === 'boolean') {
+        converged = obj.converged && !hasMaterialDisagreement
+      } else if (hasMaterialDisagreement) {
+        converged = false
+      }
+      parsedResult = {
+        present: true,
+        parsed: true,
+        ...(round !== undefined ? { round } : {}),
+        ...(converged !== undefined ? { converged } : {}),
+        agreements,
+        disagreements,
+        additions,
+        ...(simplerAlternative ? { simplerAlternative } : {}),
+        ...(falsificationCondition ? { falsificationCondition } : {})
+      }
+    } catch {
+      // Malformed JSON inside reviewdock-cross-review stays strictly isolated.
+    }
+  }
+  if (parsedResult) return parsedResult
+  if (present) {
+    return {
+      present: true,
+      parsed: false,
+      agreements: [],
+      disagreements: [],
+      additions: []
+    }
+  }
+  return undefined
+}
+
 // L3: Assess whether a non-empty report file is complete/stable enough to promote to 'reportReady'.
 // Prevents partial streaming writes from prematurely marking a reviewer done or triggering 45s force-stop.
 export function assessReportFileReadiness(
@@ -775,6 +899,7 @@ export function assessReportFileReadiness(
   coverage?: ReportCoverageSummary
   verification?: ReportVerificationSummary
   architectureLensReport?: ReportArchitectureLensSummary
+  crossReview?: ReportCrossReviewSummary
   reportedModel?: string
   reportedEffort?: string
 } {
@@ -804,6 +929,7 @@ export function assessReportFileReadiness(
 
   const verification = parseReviewVerificationBlock(raw)
   const architectureLensReport = parseReviewArchitectureLensBlock(raw)
+  const crossReview = parseReviewCrossReviewBlock(raw)
   return {
     ready: true,
     activelyStreaming: false,
@@ -811,6 +937,7 @@ export function assessReportFileReadiness(
     coverage: parseReviewCoverageBlock(raw),
     ...(verification.present ? { verification } : {}),
     ...(architectureLensReport ? { architectureLensReport } : {}),
+    ...(crossReview ? { crossReview } : {}),
     ...(header.reportedModel ? { reportedModel: header.reportedModel } : {}),
     ...(header.reportedEffort ? { reportedEffort: header.reportedEffort } : {})
   }

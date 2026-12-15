@@ -22,7 +22,6 @@ import {
 import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT } from '../lock'
 import type {
   AgentId,
-  ArchitectureLensId,
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
@@ -35,15 +34,16 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
-import { assignArchitectureLenses } from './architecture-lens'
 import {
   readCoordinatorState,
   resolveCoordinatorNextRoundDir
 } from './coordinator-state'
 import {
+  isArchitectureCrossReviewEnabled,
   isRunActive,
   needsMoreCycles,
   resolveEffectiveFixPlan,
+  resolveEffectiveMaxRounds,
   resolveFixPlan,
   resolveNextRound,
   summarize
@@ -1154,8 +1154,25 @@ type FollowUpCandidateDir = {
  *    declaring a different `previousRunId` or an independent Round 1 run (`round === 1` without matching `previousRunId`).
  */
 function canScanFollowUpForRun(run: Run): boolean {
+  if (run.dispatchMode !== 'orchestrated' || run.convergenceHalted) return false
+  if (run.reviewMode === 'architecture') {
+    if (!isArchitectureCrossReviewEnabled(run)) return false
+    const archPhase = run.architectureCrossReview?.phase
+    if (
+      archPhase === 'converged' ||
+      archPhase === 'maxRoundsReached' ||
+      archPhase === 'deadlockHalted' ||
+      archPhase === 'completed' ||
+      archPhase === 'stopped'
+    ) {
+      return false
+    }
+    const roundNum = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+    const maxRoundsNum = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
+    return roundNum < maxRoundsNum || Boolean(run.architectureCrossReview?.nextRunId)
+  }
   const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
-  if (run.dispatchMode !== 'orchestrated' || !fixEnabled || run.convergenceHalted) return false
+  if (!fixEnabled) return false
   const roundNum = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRoundsNum = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   const hasRemainingRounds = roundNum < maxRoundsNum || Boolean(run.fixHandoff?.nextRunId)
@@ -1261,7 +1278,11 @@ function collectLineageFollowUpCandidates(run: Run, now: number, maxAgeMs: numbe
   let currentCoord = readCoordinatorState(run.reportDir)
 
   for (let hop = 0; hop < maxHops; hop++) {
-    const rawPointers = [currentMeta?.fixHandoff?.nextRunId, currentCoord?.nextRoundDir]
+    const rawPointers = [
+      currentMeta?.fixHandoff?.nextRunId,
+      currentMeta?.architectureCrossReview?.nextRunId,
+      currentCoord?.nextRoundDir
+    ]
     let advanced = false
     let hitStoppedTerminal = false
     for (const rawNext of rawPointers) {
@@ -1823,11 +1844,16 @@ export function runMultiAgentReview(options: StartOptions): Run {
   if (previousRun && !previousRun.clientRequestId.startsWith('external-') && isRunActive(previousRun)) {
     previousRun = reconcileRunStatus(previousRun.clientRequestId) ?? previousRun
   }
-  const maxRounds = isReadOnlyLocked ? 1 : Math.max(1, config.reviewPolicy.maxRounds)
+  const maxRounds = resolveEffectiveMaxRounds({
+    reviewMode,
+    isBotHomeOnly,
+    configuredMaxRounds: config.reviewPolicy.maxRounds,
+    reviewerCount: selected.length
+  })
   const sourceRun = options.sourceRun !== undefined ? options.sourceRun : previousRun
-  const round = isReadOnlyLocked
+  const round = isBotHomeOnly
     ? 1
-    : handoffContext?.nextRound !== undefined
+    : !isArchitecture && handoffContext?.nextRound !== undefined
       ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
       : resolveNextRound(sourceRun, w, nowMs, options.resetRound, {
           scopeToken: resolvedScope.preview.scopeToken,
@@ -2018,9 +2044,6 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const sourceItemBySlot = new Map(
     (sourceRun?.launched ?? []).map(item => [slotKeyOf(item), item] as const)
   )
-  // Always compute architecture lenses over the FULL selected lineup (`selected = carriedForward + rerun`),
-  // never just `rerunSlots`, so partial retry preserves each rerun slot's exact specialist lens.
-  const targetArchitectureLenses = assignArchitectureLenses(selected, reviewMode)
 
   const launched: AgentResult[] = selected.map(slotId => {
     const baseAgent = baseAgentOf(slotId)
@@ -2035,9 +2058,6 @@ export function runMultiAgentReview(options: StartOptions): Run {
       const srcReportPath = carriedMeta.sourceReportPath || srcItem.reportPath || path.join(sourceRun.reportDir, `${slotId}-review.md`)
       fs.copyFileSync(srcReportPath, destReportPath)
       const destStat = fs.lstatSync(destReportPath)
-      const preservedLens = isArchitecture
-        ? (carriedMeta.architectureLens ?? srcItem.architectureLens ?? sourceRun.architectureLenses?.[slotId])
-        : undefined
       return {
         agent: baseAgent,
         ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
@@ -2052,8 +2072,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
         ...(carriedMeta.elapsedMs !== undefined ? { carriedForwardElapsedMs: carriedMeta.elapsedMs } : {}),
         carriedForward: true,
         carriedForwardFromRunId: carriedMeta.sourceRunId,
-        ...(preservedLens ? { architectureLens: preservedLens } : {}),
         ...(srcItem.architectureLensReport ? { architectureLensReport: structuredClone(srcItem.architectureLensReport) } : {}),
+        ...(srcItem.crossReview ? { crossReview: structuredClone(srcItem.crossReview) } : {}),
         reportPath: destReportPath,
         reportMtimeMs: Math.floor(destStat.mtimeMs),
         reportSize: destStat.size,
@@ -2063,12 +2083,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
       }
     }
 
-    const assignedLens = isArchitecture ? targetArchitectureLenses[slotId] : undefined
     return {
       agent: baseAgent,
       ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
       ...(displayLabel ? { displayLabel } : {}),
-      ...(assignedLens ? { architectureLens: assignedLens } : {}),
       requested: { ...choice },
       effective: {},
       stage: 'queued',
@@ -2077,14 +2095,6 @@ export function runMultiAgentReview(options: StartOptions): Run {
       reportPath: destReportPath
     }
   })
-  const runArchitectureLenses: Partial<Record<ReviewerSlotId, ArchitectureLensId>> = {}
-  if (isArchitecture) {
-    for (const item of launched) {
-      if (item.architectureLens) {
-        runArchitectureLenses[slotKeyOf(item)] = item.architectureLens
-      }
-    }
-  }
   const rerunItems = launched.filter(x => x.carriedForward !== true)
   const isZeroRerunSettle = Boolean(retryPlan?.eligible && retryPlan.mode === 'zero-rerun' && rerunItems.length === 0)
   const originReviewers = effectiveHandoffContext?.originReviewers
@@ -2183,9 +2193,6 @@ export function runMultiAgentReview(options: StartOptions): Run {
     branch: w.branch,
     focus: options.focus?.trim() || '',
     reviewMode,
-    ...(isArchitecture && Object.keys(runArchitectureLenses).length > 0
-      ? { architectureLenses: runArchitectureLenses }
-      : {}),
     maxRounds,
     allowPassAtMaxRoundsWithoutMediumOrHigh: config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh,
     autoFixAndReReview: runAutoFix,

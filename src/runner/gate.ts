@@ -426,6 +426,63 @@ export function isSingleReviewerUnverifiedFix(
   )
 }
 
+export function resolveEffectiveMaxRounds(input: {
+  reviewMode?: ReviewMode
+  isBotHomeOnly?: boolean
+  configuredMaxRounds: number
+  reviewerCount: number
+}): number {
+  const safeMax = Number.isSafeInteger(input.configuredMaxRounds) && input.configuredMaxRounds >= 1
+    ? Math.trunc(input.configuredMaxRounds)
+    : 3
+  if (input.isBotHomeOnly) return 1
+  if (input.reviewMode === 'architecture') {
+    return input.reviewerCount >= 2 ? safeMax : 1
+  }
+  return safeMax
+}
+
+export function isArchitectureCrossReviewEnabled(
+  run: Pick<Run, 'reviewMode' | 'isBotHomeOnly' | 'maxRounds' | 'launched'> &
+    Partial<Pick<Run, 'expected' | 'originReviewers' | 'fixPlan'>>
+): boolean {
+  if (run.reviewMode !== 'architecture') return false
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  const maxR = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
+  if (maxR < 2) return false
+  const lineupCount =
+    Array.isArray(run.originReviewers) && run.originReviewers.length > 0
+      ? run.originReviewers.length
+      : Array.isArray(run.expected) && run.expected.length > 0
+        ? run.expected.length
+        : Array.isArray(run.launched)
+          ? run.launched.length
+          : 0
+  return lineupCount >= 2
+}
+
+export function isArchitectureCrossReviewAwaitingNextRound(
+  run: Partial<
+    Pick<
+      Run,
+      | 'reviewMode'
+      | 'isBotHomeOnly'
+      | 'dispatchMode'
+      | 'stopRequestedAt'
+      | 'stalledAt'
+      | 'architectureCrossReview'
+    >
+  >,
+  now = Date.now()
+): boolean {
+  if (run.reviewMode !== 'architecture' || run.isBotHomeOnly) return false
+  if (run.stopRequestedAt || run.stalledAt) return false
+  const acr = run.architectureCrossReview
+  if (!acr || acr.phase !== 'awaitingCrossReview') return false
+  if (run.dispatchMode === 'direct') return false
+  return !orchestratedWaitStale(acr.updatedAt, now)
+}
+
 export function evaluateGate(run: Pick<
   Run,
   | 'round'
@@ -445,7 +502,7 @@ export function evaluateGate(run: Pick<
   | 'fixedBy'
   | 'previousRunId'
   | 'isBotHomeOnly'
-> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger'>>): CrRunGate {
+> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan'>>): CrRunGate {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   const canAutoPass = Boolean(run.allowPassAtMaxRoundsWithoutMediumOrHigh)
@@ -545,11 +602,45 @@ export function evaluateGate(run: Pick<
     canAutoPass
   })
 
+  const isArch = run.reviewMode === 'architecture' && !run.isBotHomeOnly && run.fixPlan?.reason !== 'bot-home-readonly'
+  const archCrossEnabled = isArchitectureCrossReviewEnabled(run)
+  const archPhase = run.architectureCrossReview?.phase
+  const isAwaitingArchCrossReview = isArchitectureCrossReviewAwaitingNextRound(run)
+  const archTerminalStop =
+    archPhase === 'converged' ||
+    archPhase === 'maxRoundsReached' ||
+    archPhase === 'deadlockHalted' ||
+    archPhase === 'completed' ||
+    archPhase === 'stopped'
+  const archAllReadyConverged =
+    doneCount > 0 &&
+    launched.every(
+      item => item.stage === 'reportReady' && item.crossReview?.parsed === true && item.crossReview.converged === true
+    )
+  const archNeedsNextRound = Boolean(
+    archCrossEnabled &&
+    !userStopped &&
+    !run.stalledAt &&
+    !archTerminalStop &&
+    round < maxRounds &&
+    (round === 1 || !archAllReadyConverged)
+  )
+  const archOpenTradeOffsAtStop = Boolean(
+    isArch &&
+    (archPhase === 'deadlockHalted' ||
+      (archPhase === 'maxRoundsReached' && (run.architectureCrossReview?.unconvergedSlots?.length ?? 0) > 0))
+  )
+
   if (run.stalledAt && !reportsComplete) {
     return make('INCOMPLETE', 'stalled', false, round)
   }
   if (activeCount > 0 || (run.dispatchSettled === false && !userStopped)) {
-    return make('IN_PROGRESS', userStopped ? 'stopped' : 'active', false, round)
+    const activeReason: CrGateReason = userStopped
+      ? 'stopped'
+      : isArch && round >= 2
+        ? 'crossReviewing'
+        : 'active'
+    return make('IN_PROGRESS', activeReason, false, round)
   }
   if (isFixing) {
     return make('IN_PROGRESS', 'fixing', false, round)
@@ -576,6 +667,9 @@ export function evaluateGate(run: Pick<
   }
   if (missingVerificationSlots.length > 0) {
     return make('INCOMPLETE', 'missingVerification', false, round)
+  }
+  if (isAwaitingArchCrossReview && round < maxRounds) {
+    return make('IN_PROGRESS', 'crossReviewing', true, round + 1)
   }
   if (run.convergenceHalted) {
     return make('BLOCKED', 'convergenceHalted', false, round)
@@ -663,7 +757,7 @@ export function evaluateGate(run: Pick<
         }
         return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
       }
-      return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
+      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < maxRounds, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
     }
 
     if (hasUntrackedBlockingReport) {
@@ -673,7 +767,7 @@ export function evaluateGate(run: Pick<
         }
         return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
       }
-      return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
+      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < maxRounds, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
     }
 
     if (unresolvedDisputed.length > 0) {
@@ -703,6 +797,9 @@ export function evaluateGate(run: Pick<
     if (info > 0) {
       return make('PASS_WITH_NOTES', 'advisoryOnly', false, 1)
     }
+    if (archOpenTradeOffsAtStop) {
+      return make('PASS_WITH_NOTES', 'advisoryOnly', false, round)
+    }
     if (
       run.reviewMode !== 'architecture' &&
       coverageApplies &&
@@ -710,7 +807,7 @@ export function evaluateGate(run: Pick<
     ) {
       return make('PASS_WITH_NOTES', 'incompleteCoverage', false, 1)
     }
-    return make('PASS', 'clean', false, 1)
+    return make('PASS', 'clean', archNeedsNextRound, archNeedsNextRound ? round + 1 : 1)
   }
 
   if (blocking > 0 || anyBlockedVerdict) {
@@ -720,7 +817,7 @@ export function evaluateGate(run: Pick<
       }
       return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
     }
-    return make('BLOCKED', 'blockingFindings', round < maxRounds, round + 1)
+    return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < maxRounds, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
   }
   // O6 (D1 default): Low / Info findings are advisory only and NEVER block or force Round 2.
   // When allowPassAtMaxRoundsWithoutMediumOrHigh is false, Low-only runs require sign-off on EVERY round.
@@ -731,10 +828,10 @@ export function evaluateGate(run: Pick<
       }
       return make('NEEDS_SIGN_OFF', 'manualSignOffRequired', false, 1)
     }
-    return make('PASS_WITH_NOTES', 'advisoryOnly', false, 1)
+    return make('PASS_WITH_NOTES', 'advisoryOnly', archNeedsNextRound, archNeedsNextRound ? round + 1 : 1)
   }
-  if (info > 0) {
-    return make('PASS_WITH_NOTES', 'advisoryOnly', false, 1)
+  if (info > 0 || archOpenTradeOffsAtStop) {
+    return make('PASS_WITH_NOTES', 'advisoryOnly', archNeedsNextRound, archNeedsNextRound ? round + 1 : 1)
   }
   // O2 (D2 default): In full-repo code mode outside convergence lock, partial or undeclared
   // coverage prevents an unqualified PASS and caps verdict at PASS_WITH_NOTES.
@@ -745,7 +842,7 @@ export function evaluateGate(run: Pick<
   ) {
     return make('PASS_WITH_NOTES', 'incompleteCoverage', false, 1)
   }
-  return make('PASS', 'clean', false, 1)
+  return make('PASS', 'clean', archNeedsNextRound, archNeedsNextRound ? round + 1 : 1)
 }
 
 export function roundGate(
@@ -808,14 +905,34 @@ export function needsMoreCycles(run: Pick<
   | 'convergenceHalted'
   | 'fixHandoff'
   | 'launched'
-> & Partial<Pick<Run, 'findingsLedger'>>): boolean {
-  if (run.reviewMode === 'architecture' || run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
-  const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
-  if (!fixEnabled) return false
+> & Partial<Pick<Run, 'findingsLedger' | 'architectureCrossReview' | 'expected' | 'originReviewers' | 'dispatchMode'>>): boolean {
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   if (run.stopRequestedAt || run.stalledAt) return false
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   if (round >= maxRounds) return false
+  if (run.reviewMode === 'architecture') {
+    if (!isArchitectureCrossReviewEnabled(run)) return false
+    const archPhase = run.architectureCrossReview?.phase
+    if (
+      archPhase === 'converged' ||
+      archPhase === 'maxRoundsReached' ||
+      archPhase === 'deadlockHalted' ||
+      archPhase === 'completed' ||
+      archPhase === 'stopped'
+    ) {
+      return false
+    }
+    if (archPhase === 'awaitingCrossReview') return true
+    const launched = Array.isArray(run.launched) ? run.launched : []
+    const allReady = launched.length >= 2 && launched.every(x => x.stage === 'reportReady')
+    if (!allReady) return false
+    if (collectUnparsedReportSlots(launched).length > 0) return false
+    if (round === 1) return true
+    return !launched.every(x => x.crossReview?.parsed === true && x.crossReview.converged === true)
+  }
+  const fixEnabled = run.fixPlan ? run.fixPlan.executor !== 'none' : Boolean(run.allowDirectFixAndReReview)
+  if (!fixEnabled) return false
   const gate = evaluateGate(run)
   return (
     gate.verdict === 'BLOCKED' &&
@@ -840,7 +957,7 @@ export function resolveNextRound(
     maxRounds?: number
   }
 ): number {
-  if (options?.reviewMode === 'architecture' || options?.isBotHomeOnly || w.isBotHomeOnly) return 1
+  if (options?.isBotHomeOnly || w.isBotHomeOnly) return 1
   if (resetRound || !previous) return 1
   if (options?.reviewMode && (previous.reviewMode ?? 'code') !== options.reviewMode) return 1
   if ((previous.branch || '') !== (w.branch || '')) return 1
@@ -879,6 +996,9 @@ export function resolveNextRound(
   if (gate.verdict === 'IN_PROGRESS' || gate.verdict === 'STOPPED' || gate.verdict === 'INCOMPLETE') {
     return Math.min(maxRounds, prevRound)
   }
+  if (options?.reviewMode === 'architecture') {
+    return 1
+  }
   if (gate.verdict === 'BLOCKED') {
     return Math.min(maxRounds, prevRound + 1)
   }
@@ -887,6 +1007,7 @@ export function resolveNextRound(
 
 export function isRunActive(run: Run | null): boolean {
   if (!run || run.stalledAt) return false
+  if (isArchitectureCrossReviewAwaitingNextRound(run)) return true
   if (run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) {
     if (run.stopRequestedAt) return false
     if (run.fixHandoff.phase === 'fixApplied' && orchestratedWaitStale(run.fixHandoff.completedAt || run.fixHandoff.startedAt)) return false

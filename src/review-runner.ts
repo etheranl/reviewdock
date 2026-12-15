@@ -32,8 +32,8 @@ export {
 export {
   assessReportFileReadiness, isReportActivelyBeingWritten, parseFixSummaryMarkdown,
   parseLaunchReceipt, parseOrchestrationDispatchOut, parseReviewArchitectureLensBlock,
-  parseReviewCoverageBlock, parseReviewReportSummary, parseReviewVerificationBlock,
-  readCoordinatorDecision, recomputeRunDedupedFindings
+  parseReviewCoverageBlock, parseReviewCrossReviewBlock, parseReviewReportSummary,
+  parseReviewVerificationBlock, readCoordinatorDecision, recomputeRunDedupedFindings
 } from './runner/report-parse'
 
 export {
@@ -46,8 +46,10 @@ export {
 export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareTriageScript } from './runner/triage-script'
 
 export {
-  evaluateGate, isProposerSequentialFixPlan, isRunActive, needsMoreCycles, resolveEffectiveFixPlan,
-  resolveFixPatchFileName, resolveFixPlan, resolveNextRound, resolveReReviewersForFixPlan, roundGate
+  evaluateGate, isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
+  isProposerSequentialFixPlan, isRunActive, needsMoreCycles, resolveEffectiveFixPlan,
+  resolveEffectiveMaxRounds, resolveFixPatchFileName, resolveFixPlan, resolveNextRound,
+  resolveReReviewersForFixPlan, roundGate
 } from './runner/gate'
 
 export {
@@ -67,7 +69,7 @@ export {
 
 export { reapplyFixerPatch, revertFixerPatch } from './runner/patch'
 
-export { evaluateConvergenceHalt } from './runner/convergence'
+export { evaluateArchitectureCrossReview, evaluateConvergenceHalt } from './runner/convergence'
 
 export { probeRunLiveStates, reconcileExternalRunState, reconcileRunStatus } from './runner/reconcile'
 

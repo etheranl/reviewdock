@@ -331,6 +331,56 @@ export type ReportArchitectureLensSummary = {
   falsificationCondition?: string
 }
 
+export type ReportCrossReviewDisagreement = {
+  topic: string
+  peer?: ReviewerSlotId
+  stance?: string
+  tradeOff?: string
+  material?: boolean
+}
+
+export type ReportCrossReviewSummary = {
+  present: boolean
+  parsed: boolean
+  round?: number
+  converged?: boolean
+  agreements: string[]
+  disagreements: ReportCrossReviewDisagreement[]
+  additions: string[]
+  simplerAlternative?: string
+  falsificationCondition?: string
+}
+
+export type ArchitectureCrossReviewPhase =
+  | 'independent'
+  | 'awaitingCrossReview'
+  | 'crossReviewing'
+  | 'converged'
+  | 'maxRoundsReached'
+  | 'deadlockHalted'
+  | 'completed'
+  | 'stopped'
+
+export type ArchitectureCrossReviewAction =
+  | 'continue-cross-review'
+  | 'synthesize-converged'
+  | 'synthesize-max-rounds'
+  | 'synthesize-deadlock'
+  | 'synthesize-single-round'
+
+export type CrArchitectureCrossReviewState = {
+  phase: ArchitectureCrossReviewPhase
+  round: number
+  maxRounds: number
+  convergedSlots?: ReviewerSlotId[]
+  unconvergedSlots?: ReviewerSlotId[]
+  openDisagreementTopics?: string[]
+  previousOpenDisagreementTopics?: string[]
+  nextRunId?: string
+  reason?: string
+  updatedAt?: number
+}
+
 export type FindingStateTransition = {
   field: 'validity' | 'disposition' | 'verification'
   from: string
@@ -454,7 +504,9 @@ export type CrCoordinatorState = {
   maxRounds: number
   projectDir: string
   previousRunId?: string
-  phase: 'dispatching' | 'collecting' | 'triaging' | 'fixing' | 'verifying' | 'completed' | 'halted' | 'stopped' | 'skipped'
+  reviewMode?: ReviewMode
+  phase: 'dispatching' | 'collecting' | 'triaging' | 'fixing' | 'verifying' | 'cross-reviewing' | 'completed' | 'halted' | 'stopped' | 'skipped'
+  convergenceOutcome?: 'converged' | 'maxRoundsReached' | 'deadlockHalted' | 'continue'
   decision?: FixDecisionStatus
   reason?: string
   expectedReviewers: ReviewerSlotId[]
@@ -495,6 +547,7 @@ export type CrReviewAgentLaunchResult = {
   carriedForwardElapsedMs?: number
   architectureLens?: ArchitectureLensId
   architectureLensReport?: ReportArchitectureLensSummary
+  crossReview?: ReportCrossReviewSummary
   liveState?: LiveAgentState
   liveUpdatedAt?: number
   liveCheckedAt?: number
@@ -532,6 +585,7 @@ export type CrGateVerdict =
 export type CrGateReason =
   | 'active'
   | 'fixing'
+  | 'crossReviewing'
   | 'stopped'
   | 'stalled'
   | 'incomplete'
@@ -710,6 +764,7 @@ export type CrReviewLaunchResult = {
   focus: string
   reviewMode?: ReviewMode
   architectureLenses?: Partial<Record<ReviewerSlotId, ArchitectureLensId>>
+  architectureCrossReview?: CrArchitectureCrossReviewState
   reviewScope?: ReviewScopeMode
   resolvedScopeSummary?: string
   scopeToken?: string
