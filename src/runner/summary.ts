@@ -839,6 +839,7 @@ export function buildRunSummaryMarkdown(
       const relPatch = step.patchPath ? path.basename(step.patchPath) : ''
       const metaParts = [
         `status=${step.revertedAt ? 'reverted' : step.phase}`,
+        Array.isArray(step.ownedIssueIds) && step.ownedIssueIds.length > 0 ? `issues=${step.ownedIssueIds.join(',')}` : '',
         step.filesChanged !== undefined ? `files=${step.filesChanged}` : '',
         step.testsPassed !== undefined ? `tests=${step.testsPassed ? 'pass' : 'fail'}` : '',
         `${str.sessionLabel}=${formatCloseStatusLabel(step.sessionCloseStatus, step.agent, uiLocale)}`

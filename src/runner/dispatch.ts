@@ -1474,42 +1474,96 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           continue
         }
 
-        // 2. Active fix phase (`fixHandoff.phase === 'fixing'`): resolve the exact frozen fixer slot model.
-        if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
-          let activeFixSlotId: ReviewerSlotId | undefined
-          if (Array.isArray(run.fixHandoff.queue) && run.fixHandoff.queue.length > 0) {
-            for (let idx = 0; idx < run.fixHandoff.queue.length; idx++) {
-              const step = run.fixHandoff.queue[idx]
-              if (step.agent !== 'devin' || fileReady(step.reportPath)) continue
-              if (
-                step.phase === 'fixing' ||
-                (step.phase === 'queued' &&
-                  run.fixHandoff.queue.slice(0, idx).every(prev =>
-                    prev.phase === 'fixed' || (prev.phase === 'fixing' && fileReady(prev.reportPath))
-                  ))
-              ) {
-                activeFixSlotId = slotKeyOf(step)
-                break
+        // 2. Active fix phase (`fixHandoff.phase === 'fixing'`, `coordinator-state.json` `activeFixSlot`,
+        //    `spec-fix-devin*.md` on disk, or pre-reconcile `proposerFixQueue`): resolve the exact fixing Devin slot model.
+        const fixPlanForRun = resolveEffectiveFixPlan(run)
+        const canHaveReviewerDevinFix =
+          !run.convergenceHalted &&
+          (run.fixHandoff?.phase === 'fixing' ||
+            (fixPlanForRun.executor === 'reviewer' &&
+              (!run.fixHandoff || run.fixHandoff.phase === 'fixing')))
+        if (canHaveReviewerDevinFix) {
+          const orderedFixSlotIds: ReviewerSlotId[] = []
+          const pushFixSlot = (s: ReviewerSlotId | undefined) => {
+            if (!s || baseAgentOf(s) !== 'devin') return
+            if (fileReady(path.join(run.reportDir, `fix-summary-${s}.md`))) return
+            if (!orderedFixSlotIds.includes(s)) orderedFixSlotIds.push(s)
+          }
+          // 2a. Explicit activeFixSlot from coordinator-state.json takes highest precedence.
+          const fixCoordState = readCoordinatorState(run.reportDir)
+          if (fixCoordState?.phase === 'fixing' && fixCoordState.activeFixSlot) {
+            pushFixSlot(fixCoordState.activeFixSlot)
+          }
+          // 2b. On-disk `spec-fix-devin*.md` without a completed `fix-summary-devin*.md`.
+          let dirNames: string[] = []
+          try { dirNames = fs.readdirSync(run.reportDir) } catch { /* ignore */ }
+          const specFixDevinSlots: ReviewerSlotId[] = []
+          for (const fname of dirNames) {
+            const fm = fname.match(/^spec-fix-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+            if (fm && isValidReviewerSlotId(fm[1]) && fileReady(path.join(run.reportDir, fname))) {
+              if (!fileReady(path.join(run.reportDir, `fix-summary-${fm[1]}.md`))) {
+                specFixDevinSlots.push(fm[1])
               }
             }
-          } else if (run.fixHandoff.fixer === 'devin' && !fileReady(run.fixHandoff.reportPath)) {
-            activeFixSlotId = run.fixHandoff.fixerSlotId ?? run.fixHandoff.fixer
           }
-          if (activeFixSlotId) {
-            const frozenItem = run.launched.find(x => slotKeyOf(x) === activeFixSlotId)
-            const fixEntry: ActiveDevinSlotEntry = frozenItem
-              ? buildSlotEntry(activeFixSlotId, frozenItem.effective?.model || frozenItem.requested?.model)
-              : { slotId: activeFixSlotId }
-            const ts = run.fixHandoff.startedAt || run.startedAt || 0
+          const launchOrder = new Map<ReviewerSlotId, number>()
+          run.launched.forEach((item, idx) => launchOrder.set(slotKeyOf(item), idx))
+          specFixDevinSlots.sort((a, b) => (launchOrder.get(a) ?? 999) - (launchOrder.get(b) ?? 999) || a.localeCompare(b))
+          for (const s of specFixDevinSlots) pushFixSlot(s)
+          // 2c. Active or next-up Devin step in `fixHandoff.queue`.
+          if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
+            if (Array.isArray(run.fixHandoff.queue) && run.fixHandoff.queue.length > 0) {
+              for (let idx = 0; idx < run.fixHandoff.queue.length; idx++) {
+                const step = run.fixHandoff.queue[idx]
+                if (step.agent !== 'devin' || fileReady(step.reportPath)) continue
+                if (
+                  step.phase === 'fixing' ||
+                  (step.phase === 'queued' &&
+                    run.fixHandoff.queue.slice(0, idx).every(prev =>
+                      prev.phase === 'fixed' ||
+                      prev.phase === 'skipped' ||
+                      (prev.phase === 'fixing' && fileReady(prev.reportPath))
+                    ))
+                ) {
+                  pushFixSlot(slotKeyOf(step))
+                }
+              }
+            } else if (run.fixHandoff.fixer === 'devin' && !fileReady(run.fixHandoff.reportPath)) {
+              pushFixSlot(run.fixHandoff.fixerSlotId ?? run.fixHandoff.fixer)
+            }
+          }
+          // 2d. Pre-reconcile proposerFixQueue in findings-ledger.json (coordinator ran prepare-triage.mjs before first poll).
+          if (orderedFixSlotIds.length === 0 && !run.fixHandoff && fixPlanForRun.executor === 'reviewer') {
+            const diskLedger = run.findingsLedger ?? readFindingsLedger(run.reportDir)
+            if (diskLedger?.proposerFixQueue && diskLedger.proposerFixQueue.length > 0) {
+              const firstPending = diskLedger.proposerFixQueue.find(
+                q => !fileReady(path.join(run.reportDir, `fix-summary-${q.slotId}.md`))
+              )
+              if (firstPending && firstPending.agent === 'devin') {
+                pushFixSlot(firstPending.slotId)
+              }
+            }
+          }
+          if (orderedFixSlotIds.length > 0) {
+            const primaryFixSlot = orderedFixSlotIds[0]
+            // Include all frozen Devin slots from this run (with active slot first) so explicit
+            // `spec-fix-<slotId>.md` matching resolves any Devin slot's frozen model deterministically.
+            const fixEntries: ActiveDevinSlotEntry[] = orderedFixSlotIds.map(sId => {
+              const frozenItem = run.launched.find(x => slotKeyOf(x) === sId)
+              return frozenItem
+                ? buildSlotEntry(sId, frozenItem.effective?.model || frozenItem.requested?.model)
+                : { slotId: sId }
+            })
+            const ts = run.fixHandoff?.startedAt || fixCoordState?.updatedAt || run.startedAt || 0
             if (!best || ts >= best.startedAt) {
               best = {
                 startedAt: ts,
                 data: {
-                  runId: `${run.runId}:fix:${activeFixSlotId}`,
+                  runId: `${run.runId}:fix:${primaryFixSlot}`,
                   reportDir: run.reportDir,
                   workspacePath: run.workspacePath,
                   phase: 'fix',
-                  slots: [fixEntry]
+                  slots: fixEntries
                 }
               }
             }
@@ -1651,7 +1705,9 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
                   if (
                     step.phase === 'queued' &&
                     run.fixHandoff.queue.slice(0, idx).every(prev =>
-                      prev.phase === 'fixed' || (prev.phase === 'fixing' && fileReady(prev.reportPath))
+                      prev.phase === 'fixed' ||
+                      prev.phase === 'skipped' ||
+                      (prev.phase === 'fixing' && fileReady(prev.reportPath))
                     )
                   ) {
                     return true
@@ -1659,6 +1715,29 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
                 }
               }
             }
+          }
+          if (!run.convergenceHalted && resolveEffectiveFixPlan(run).executor === 'reviewer') {
+            const cState = readCoordinatorState(run.reportDir)
+            if (
+              cState?.phase === 'fixing' &&
+              cState.activeFixSlot &&
+              baseAgentOf(cState.activeFixSlot) === agent &&
+              !fileReady(path.join(run.reportDir, `fix-summary-${cState.activeFixSlot}.md`))
+            ) {
+              return true
+            }
+            try {
+              for (const fname of fs.readdirSync(run.reportDir)) {
+                const fm = fname.match(/^spec-fix-([a-z0-9_-]+)\.md$/)
+                if (!fm || !isValidReviewerSlotId(fm[1]) || baseAgentOf(fm[1]) !== agent) continue
+                if (
+                  fileReady(path.join(run.reportDir, fname)) &&
+                  !fileReady(path.join(run.reportDir, `fix-summary-${fm[1]}.md`))
+                ) {
+                  return true
+                }
+              }
+            } catch { /* ignore */ }
           }
           return false
         })()
@@ -2032,7 +2111,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     allowDirectFixAndReReview: storedAutoFix
   }
   // Always evaluate resolveFixPlan against the FULL selected lineup (`selected = carriedForward + rerun`),
-  // never just `rerunSlots`, and strictly enforce `reviewer-fix-needs-peer` when zero-rerun shrinks to 1 slot.
+  // never just `rerunSlots`, so multi-reviewer proposer-sequential vs single-reviewer self-fix is preserved accurately.
   const initialFixPlan = resolveFixPlan({
     policy: config.reviewPolicy,
     isGitWorkspace,

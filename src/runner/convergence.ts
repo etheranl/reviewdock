@@ -19,6 +19,7 @@ import {
   selectRecentBucketEntries,
   writeStopRequested
 } from './paths'
+import { parsePatchTouchedFiles } from './patch'
 import {
   parseFixSummaryMarkdown,
   parseReviewReportSummary,
@@ -60,6 +61,12 @@ function readSiblingRoundMetrics(
       const parsed = parseFixSummaryMarkdown(readTextPrefix(path.join(dir, f), MAX_REPORT_PARSE_BYTES))
       for (const cf of parsed.changedFiles || []) {
         const norm = normalizeWorkspaceRelativePath(cf, workspacePath)
+        if (norm) fixedFiles.add(norm)
+      }
+    } else if (/^fix-(?:origin|reviewer-[a-z0-9_-]+|[a-z0-9_-]+)\.patch$/i.test(f)) {
+      const rawPatch = readTextPrefix(path.join(dir, f), MAX_REPORT_PARSE_BYTES)
+      for (const pf of parsePatchTouchedFiles(rawPatch)) {
+        const norm = normalizeWorkspaceRelativePath(pf, workspacePath)
         if (norm) fixedFiles.add(norm)
       }
     }

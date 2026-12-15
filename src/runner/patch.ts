@@ -29,8 +29,10 @@ export function captureGitWorktreeTree(workspacePath: string, tmpIndexPath: stri
     const env = { ...process.env, LC_ALL: 'C', GIT_INDEX_FILE: tmpIndexPath }
     const realIndex = path.join(gitDir, 'index')
     try {
-      if (fs.lstatSync(realIndex, { throwIfNoEntry: false })?.isFile()) {
+      const realIndexStat = fs.lstatSync(realIndex, { throwIfNoEntry: false })
+      if (realIndexStat?.isFile()) {
         fs.copyFileSync(realIndex, tmpIndexPath)
+        try { fs.utimesSync(tmpIndexPath, realIndexStat.atime, realIndexStat.mtime) } catch { /* ignore */ }
       }
       execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'add', '-A'], {
         encoding: 'utf8',
@@ -175,6 +177,33 @@ export function readDiffTouchedFilesFromTrees(workspacePath: string, beforeTree:
 export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: string): void {
   if (step.patchPath) return
   try {
+    const stepKey = slotKeyOf(step)
+    const effectiveRole: FixerRole | undefined =
+      step.role ??
+      run.fixHandoff?.fixerRole ??
+      (run.fixPlan?.executor === 'origin' || run.fixPlan?.executor === 'reviewer' ? run.fixPlan.executor : undefined)
+    if (effectiveRole && !step.role) {
+      step.role = effectiveRole
+    }
+    const patchPath = path.join(dir, resolveFixPatchFileName(effectiveRole, stepKey))
+
+    // If prepare-triage.mjs --capture-patch already captured this slot's isolated patch synchronously
+    // right after the fixer completed (before any subsequent fixer edited the worktree), hydrate it directly.
+    const existingPatchStat = fs.lstatSync(patchPath, { throwIfNoEntry: false })
+    if (existingPatchStat?.isFile() && existingPatchStat.size > 0) {
+      const existingDiff = fs.readFileSync(patchPath, 'utf8')
+      if (existingDiff.trim()) {
+        const changedLines = existingDiff
+          .split(/\r?\n/)
+          .filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---')))
+          .length
+        step.patchPath = patchPath
+        step.patchLines = changedLines
+        step.patchFiles = parsePatchTouchedFiles(existingDiff)
+        return
+      }
+    }
+
     const cursorFile = path.join(dir, '.fix-tree-cursor.txt')
     const startFile = path.join(dir, '.fix-tree-start.txt')
     const readValidTree = (f: string): string | null => {
@@ -188,13 +217,18 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
     if (!beforeTree && startTree) beforeTree = startTree
     if (!beforeTree) return
 
-    const stepKey = slotKeyOf(step)
     const tmpIdx = path.join(dir, `.git-idx-inc-${stepKey}-${randomUUID()}`)
     const afterTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
     if (!afterTree) return
-    // If the fixer already finished editing before the pre-fix re-snapshot ran, fall back to
+    // If the FIRST fixer already finished editing before the pre-fix re-snapshot ran, fall back to
     // the run-start tree snapshot so pre-poll edits are still captured accurately.
-    if (afterTree === beforeTree && startTree && startTree !== afterTree) {
+    // NEVER fall back to startTree when an earlier fixer in this round has already captured a patch
+    // (otherwise a zero-edit subsequent fixer would re-capture the previous fixer's diff!).
+    const hasEarlierCapturedPatch = Boolean(
+      Array.isArray(run.fixHandoff?.queue) &&
+      run.fixHandoff.queue.some(s => s !== step && Boolean(s.patchPath))
+    )
+    if (!hasEarlierCapturedPatch && afterTree === beforeTree && startTree && startTree !== afterTree) {
       beforeTree = startTree
     }
     if (afterTree === beforeTree) return
@@ -211,14 +245,6 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
       atomicWriteFile(cursorFile, afterTree + '\n')
       return
     }
-    const effectiveRole: FixerRole | undefined =
-      step.role ??
-      run.fixHandoff?.fixerRole ??
-      (run.fixPlan?.executor === 'origin' || run.fixPlan?.executor === 'reviewer' ? run.fixPlan.executor : undefined)
-    if (effectiveRole && !step.role) {
-      step.role = effectiveRole
-    }
-    const patchPath = path.join(dir, resolveFixPatchFileName(effectiveRole, stepKey))
     atomicWriteFile(patchPath, diff)
     atomicWriteFile(cursorFile, afterTree + '\n')
     const changedLines = diff.split(/\r?\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
@@ -507,6 +533,74 @@ function persistPatchRevertedTimestamp(
   return getRunStatus(activeRun.clientRequestId) ?? activeRun
 }
 
+function findOverlappingPatchOrderGuidance(
+  resolved: ResolvedPatchTarget,
+  targetSlot: ReviewerSlotId,
+  patchFiles: readonly string[],
+  action: 'revert' | 'reapply'
+): string | null {
+  const { activeRun, targetRunId } = resolved
+  const fileSet = new Set(patchFiles)
+  const overlaps = (candidateFiles?: readonly string[]): boolean => {
+    if (!Array.isArray(candidateFiles) || candidateFiles.length === 0) return false
+    return candidateFiles.some(f => fileSet.has(f))
+  }
+
+  // Build ordered list of patched steps in the target round (and across cycle fixHistory if cross-round)
+  type OrderedPatchItem = { runId: string; round: number; slot: ReviewerSlotId; reverted: boolean; files: string[] }
+  const ordered: OrderedPatchItem[] = []
+  const seen = new Set<string>()
+  const pushOrdered = (item: OrderedPatchItem) => {
+    const key = `${item.runId}::${item.slot}`
+    if (seen.has(key)) return
+    seen.add(key)
+    ordered.push(item)
+  }
+  if (Array.isArray(activeRun.fixHistory) && activeRun.fixHistory.length > 0) {
+    for (const h of activeRun.fixHistory) {
+      if (!h.patchPath) continue
+      pushOrdered({
+        runId: h.runId,
+        round: h.round,
+        slot: slotKeyOf(h),
+        reverted: Boolean(h.revertedAt),
+        files: [...(h.patchFiles || []), ...(h.declaredFiles || [])]
+      })
+    }
+  }
+  if (Array.isArray(activeRun.fixHandoff?.queue)) {
+    for (const s of activeRun.fixHandoff.queue) {
+      if (!s.patchPath) continue
+      pushOrdered({
+        runId: activeRun.runId,
+        round: activeRun.round,
+        slot: slotKeyOf(s),
+        reverted: Boolean(s.revertedAt),
+        files: [...(s.patchFiles || []), ...(s.changedFiles || [])]
+      })
+    }
+  }
+
+  const targetIdx = ordered.findIndex(item => item.runId === targetRunId && item.slot === targetSlot)
+  if (targetIdx < 0) return null
+
+  if (action === 'revert') {
+    const laterOverlapping = ordered
+      .slice(targetIdx + 1)
+      .filter(item => !item.reverted && (overlaps(item.files) || item.files.length === 0))
+    if (laterOverlapping.length === 0) return null
+    const lifoOrder = [...laterOverlapping].reverse().map(i => i.slot)
+    return `Patch for ${targetSlot} overlaps with later applied patch(es). Revert in LIFO order: undo ${lifoOrder.join(' -> ')} first.`
+  }
+
+  const earlierOverlapping = ordered
+    .slice(0, targetIdx)
+    .filter(item => item.reverted && (overlaps(item.files) || item.files.length === 0))
+  if (earlierOverlapping.length === 0) return null
+  const fifoOrder = earlierOverlapping.map(i => i.slot)
+  return `Patch for ${targetSlot} depends on earlier reverted patch(es). Reapply in original order: reapply ${fifoOrder.join(' -> ')} first.`
+}
+
 function readOnlyPatchRejectionReason(run: Run, action: 'revert' | 'reapply'): string | null {
   const isArch = run.reviewMode === 'architecture' || run.fixPlan?.reason === 'architecture-mode'
   const isBotReadOnly = Boolean(run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly')
@@ -569,7 +663,9 @@ export function revertFixerPatch(options: {
     })
   } catch (err) {
     const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim().slice(0, 400)
-    return { reverted: false, run: activeRun, error: msg || 'Patch could not be cleanly reversed (working tree may have newer overlapping edits)' }
+    const lifoHint = findOverlappingPatchOrderGuidance(resolved, options.slotId ?? options.agent, guard.patchFiles, 'revert')
+    const baseErr = msg || 'Patch could not be cleanly reversed (working tree may have newer overlapping edits)'
+    return { reverted: false, run: activeRun, error: lifoHint ? `${lifoHint} (${baseErr})` : baseErr }
   }
 
   try {
@@ -654,7 +750,9 @@ export function reapplyFixerPatch(options: {
     })
   } catch (err) {
     const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err).trim().slice(0, 400)
-    return { reapplied: false, run: activeRun, error: msg || 'Patch could not be cleanly reapplied (working tree may have conflicting edits)' }
+    const fifoHint = findOverlappingPatchOrderGuidance(resolved, options.slotId ?? options.agent, guard.patchFiles, 'reapply')
+    const baseErr = msg || 'Patch could not be cleanly reapplied (working tree may have conflicting edits)'
+    return { reapplied: false, run: activeRun, error: fifoHint ? `${fifoHint} (${baseErr})` : baseErr }
   }
 
   try {

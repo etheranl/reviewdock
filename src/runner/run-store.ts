@@ -827,6 +827,8 @@ export function synthesizeExternalRun(
     const inheritedPlan = isOrchestratedFollowUp && pointerRun ? resolveEffectiveFixPlan(pointerRun) : undefined
     const fixerRole: FixerRole = inheritedPlan?.executor === 'reviewer' ? 'reviewer' : 'origin'
     const fixerSlot: ReviewerSlotId =
+      coordState.activeFixSlot ||
+      coordState.fixQueue?.[0] ||
       (fixerRole === 'reviewer' ? (inheritedPlan?.slotId || inheritedPlan?.agent) : pointerRun?.coordinator?.agent) ||
       orderedAgents[0]
     const fixerAgent: AgentId = baseAgentOf(fixerSlot)

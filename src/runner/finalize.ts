@@ -1974,7 +1974,8 @@ export function setRunFindingDecision(options: {
       action: options.action,
       reason: options.reason,
       nowIso,
-      resetBaseline
+      resetBaseline,
+      expectedSlots: target.expected
     })
     writeFindingsLedger(reportDir, updatedLedger)
     target.findingsLedger = updatedLedger

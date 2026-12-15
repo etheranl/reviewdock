@@ -19,12 +19,13 @@ import { applyMechanicalConvergenceHalt, evaluateConvergenceHalt, findFollowUpRu
 import {
   collectUnparsedReportSlots,
   evaluateGate,
+  isProposerSequentialFixPlan,
   itemNeedsSelfFix,
   resolveEffectiveFixPlan,
   resolveReReviewersForFixPlan,
   summarize
 } from './gate'
-import { syncRunFindingsLedger } from './ledger'
+import { computeProposerFixQueue, syncRunFindingsLedger, type SlotSummaryBlockingInfo } from './ledger'
 import { captureIncrementalFixPatch, captureGitWorktreeTree } from './patch'
 import {
   assertReportDirInsideRoot,
@@ -300,6 +301,52 @@ export function refreshDispatchEvidenceFromDisk(
     }
   }
 
+  // Also hydrate fixer step dispatch evidence (`fixDispatches` & `dispatch-fix-<slotId>.out`)
+  // so clicking Stop mid-fix immediately stops the active sequential fixer worker.
+  if (Array.isArray(current.fixHandoff?.queue) && current.fixHandoff.queue.length > 0) {
+    const fixDispatchMap = new Map(
+      (coordState?.fixDispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
+    )
+    for (const step of current.fixHandoff.queue) {
+      const sKey = slotKeyOf(step)
+      const fEntry = fixDispatchMap.get(sKey)
+      if (fEntry) {
+        if (fEntry.dispatchId && !step.dispatchId) {
+          step.dispatchId = fEntry.dispatchId
+          changed = true
+        }
+        if (fEntry.handle && !step.launchRef) {
+          step.launchRef = fEntry.handle
+          changed = true
+        }
+        if (fEntry.workerMode && !step.launchSurface) {
+          step.launchSurface = fEntry.workerMode === 'structured' ? 'chat' : 'terminal'
+          changed = true
+        }
+      }
+      const fixOutFile = path.join(dir, `dispatch-fix-${sKey}.out`)
+      const fixInfo = fs.lstatSync(fixOutFile, { throwIfNoEntry: false })
+      if (fixInfo?.isFile() && fixInfo.size > 0) {
+        const parsedFixOut = parseOrchestrationDispatchOut(readTextPrefix(fixOutFile, 256 * 1024))
+        if (parsedFixOut) {
+          if (parsedFixOut.runId && !discoveredOrchRunId) discoveredOrchRunId = parsedFixOut.runId
+          if (parsedFixOut.dispatchId && !step.dispatchId) {
+            step.dispatchId = parsedFixOut.dispatchId
+            changed = true
+          }
+          if (parsedFixOut.handle && !step.launchRef) {
+            step.launchRef = parsedFixOut.handle
+            changed = true
+          }
+          if (parsedFixOut.workerMode && !step.launchSurface) {
+            step.launchSurface = parsedFixOut.workerMode === 'structured' ? 'chat' : 'terminal'
+            changed = true
+          }
+        }
+      }
+    }
+  }
+
   return { changed, ...(discoveredOrchRunId ? { orchestrationRunId: discoveredOrchRunId } : {}) }
 }
 
@@ -430,13 +477,29 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
     const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
     if (allReportsReady) {
       const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
+      const isProposerSeq = isProposerSequentialFixPlan(fixPlan)
+      const summaryBlockingBySlot: SlotSummaryBlockingInfo[] = current.launched
+        .filter(item => item.stage === 'reportReady' && item.findings)
+        .map(item => ({
+          slotId: slotKeyOf(item),
+          high: Math.max(0, Math.trunc(item.findings!.high || 0)),
+          medium: Math.max(0, Math.trunc(item.findings!.medium || 0)),
+          blocking: Math.max(0, Math.trunc(item.findings!.blocking || 0)),
+          verdict: item.findings!.verdict
+        }))
+      const proposerQueue = computeProposerFixQueue(current.findingsLedger, originReviewers, summaryBlockingBySlot)
+      const proposerSlots = proposerQueue.map(q => q.slotId)
+      const ownedIdsBySlot = new Map<ReviewerSlotId, string[]>(proposerQueue.map(q => [q.slotId, q.issueIds]))
       const fixNeededSlots = current.launched.filter(item => itemNeedsSelfFix(item, current)).map(item => slotKeyOf(item))
       const candidateFixSlots: ReviewerSlotId[] = []
       const planFixerSlot = fixPlan.slotId || fixPlan.agent
       if (fixerRole === 'reviewer' && planFixerSlot) {
         candidateFixSlots.push(planFixerSlot)
-      } else if (current.coordinator?.agent) {
+      } else if (fixerRole === 'origin' && current.coordinator?.agent) {
         candidateFixSlots.push(current.coordinator.agent)
+      }
+      for (const s of proposerSlots) {
+        if (!candidateFixSlots.includes(s)) candidateFixSlots.push(s)
       }
       for (const item of current.launched) {
         const sKey = slotKeyOf(item)
@@ -454,7 +517,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       // Consume coordinator-state.json decision & fixSummaryPath FIRST, then fall back to coordinator-decision.json.
       const defaultDecisionSlot: ReviewerSlotId =
         fixerRole === 'reviewer'
-          ? (planFixerSlot || originReviewers[0])
+          ? (coordState?.activeFixSlot || planFixerSlot || proposerSlots[0] || originReviewers[0])
           : (current.coordinator?.agent || planFixerSlot || originReviewers[0])
       const stateInfo = buildDecisionFromCoordinatorState(dir, current.round, defaultDecisionSlot)
       if (stateInfo.stateFixSummaryPath) {
@@ -515,21 +578,46 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       const hasMissingVerification = Boolean(
         current.findingsLedger?.missingVerificationSlots && current.findingsLedger.missingVerificationSlots.length > 0
       )
+      const isSingleReviewerSelfFix = fixerRole === 'reviewer' && fixPlan.hasIndependentReReview === false
+      const roundAllowsFix = current.round < current.maxRounds || (isSingleReviewerSelfFix && current.round <= current.maxRounds)
+      const hasActionableFixes = isProposerSeq
+        ? proposerSlots.length > 0
+        : isSingleReviewerSelfFix && current.findingsLedger
+          ? proposerSlots.length > 0
+          : fixNeededSlots.length > 0
       const shouldPreInitFix =
         !current.fixHandoff &&
         !current.convergenceHalted &&
         unparsedSlots.length === 0 &&
         !hasMissingVerification &&
-        current.round < current.maxRounds &&
-        fixNeededSlots.length > 0
+        roundAllowsFix &&
+        hasActionableFixes
 
       if (!current.fixHandoff && (shouldPreInitFix || detectedFixFiles.length > 0 || Boolean(decision))) {
         const decisionSlot = decision?.slotId || decision?.agent
-        const authorSlot: ReviewerSlotId =
-          fixerRole === 'reviewer'
-            ? (planFixerSlot || decisionSlot || originReviewers[0])
-            : (decisionSlot || current.coordinator?.agent || planFixerSlot || originReviewers[0])
-        const queueSlots = Array.from(new Set<ReviewerSlotId>([authorSlot, ...detectedFixFiles.map(x => x.slot)]))
+        let queueSlots: ReviewerSlotId[]
+        if (isProposerSeq) {
+          // Proposer-owned sequential queue: ONLY slots owning actionable blocking findings
+          // (in configured slot order), plus any explicit coordinator fixQueue / already-written fix files.
+          const orderedSeed: ReviewerSlotId[] = []
+          const pushQ = (s?: ReviewerSlotId) => {
+            if (s && !orderedSeed.includes(s)) orderedSeed.push(s)
+          }
+          for (const s of proposerSlots) pushQ(s)
+          if (Array.isArray(coordState?.fixQueue)) {
+            for (const s of coordState.fixQueue) pushQ(s)
+          }
+          for (const df of detectedFixFiles) pushQ(df.slot)
+          if (orderedSeed.length === 0 && decisionSlot) pushQ(decisionSlot)
+          if (orderedSeed.length === 0 && originReviewers[0]) pushQ(originReviewers[0])
+          queueSlots = orderedSeed
+        } else {
+          const authorSlot: ReviewerSlotId =
+            fixerRole === 'reviewer'
+              ? (planFixerSlot || decisionSlot || originReviewers[0])
+              : (decisionSlot || current.coordinator?.agent || planFixerSlot || originReviewers[0])
+          queueSlots = Array.from(new Set<ReviewerSlotId>([authorSlot, ...detectedFixFiles.map(x => x.slot)]))
+        }
         // L3: Compute reReviewers through the single authoritative resolveReReviewersForFixPlan helper.
         const reReviewers = resolveReReviewersForFixPlan(current, queueSlots)
         const maxReportTs = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
@@ -541,14 +629,18 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           fixerRole,
           fixer: baseAgentOf(firstSlot),
           ...(isExtraSlotId(firstSlot) ? { fixerSlotId: firstSlot } : {}),
-          queue: queueSlots.map((slot, idx) => ({
-            agent: baseAgentOf(slot),
-            ...(isExtraSlotId(slot) ? { slotId: slot } : {}),
-            role: fixerRole,
-            phase: idx === 0 ? 'fixing' : 'queued',
-            reportPath: path.join(dir, `fix-summary-${slot}.md`),
-            ...(idx === 0 ? { startedAt: startTs } : {})
-          })),
+          queue: queueSlots.map((slot, idx) => {
+            const owned = ownedIdsBySlot.get(slot)
+            return {
+              agent: baseAgentOf(slot),
+              ...(isExtraSlotId(slot) ? { slotId: slot } : {}),
+              role: fixerRole,
+              ...(owned && owned.length > 0 ? { ownedIssueIds: [...owned] } : {}),
+              phase: idx === 0 ? 'fixing' : 'queued',
+              reportPath: path.join(dir, `fix-summary-${slot}.md`),
+              ...(idx === 0 ? { startedAt: startTs } : {})
+            }
+          }),
           reReviewers,
           phase: 'fixing',
           startedAt: startTs,
@@ -563,10 +655,59 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           changed = true
         }
         const queue = current.fixHandoff.queue ?? (current.fixHandoff.queue = [])
+        const fixDispatchMap = new Map(
+          (coordState?.fixDispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
+        )
         for (const existingStep of queue) {
           if (!existingStep.role) {
             existingStep.role = current.fixHandoff.fixerRole
             changed = true
+          }
+          const sKey = slotKeyOf(existingStep)
+          const owned = ownedIdsBySlot.get(sKey)
+          if (owned && owned.length > 0 && (!existingStep.ownedIssueIds || existingStep.ownedIssueIds.length === 0)) {
+            existingStep.ownedIssueIds = [...owned]
+            changed = true
+          }
+          const fDispatch = fixDispatchMap.get(sKey)
+          if (fDispatch) {
+            if (fDispatch.dispatchId && existingStep.dispatchId !== fDispatch.dispatchId) {
+              existingStep.dispatchId = fDispatch.dispatchId
+              changed = true
+            }
+            if (fDispatch.handle && existingStep.launchRef !== fDispatch.handle) {
+              existingStep.launchRef = fDispatch.handle
+              changed = true
+            }
+            if (fDispatch.workerMode) {
+              const surf = fDispatch.workerMode === 'structured' ? 'chat' : 'terminal'
+              if (existingStep.launchSurface !== surf) {
+                existingStep.launchSurface = surf
+                changed = true
+              }
+            }
+          }
+          const fixOutPath = path.join(dir, `dispatch-fix-${sKey}.out`)
+          const fixOutStat = fs.lstatSync(fixOutPath, { throwIfNoEntry: false })
+          if (fixOutStat?.isFile() && fixOutStat.size > 0) {
+            const parsedFixOut = parseOrchestrationDispatchOut(readTextPrefix(fixOutPath, 256 * 1024))
+            if (parsedFixOut) {
+              if (parsedFixOut.dispatchId && !fDispatch?.dispatchId && existingStep.dispatchId !== parsedFixOut.dispatchId) {
+                existingStep.dispatchId = parsedFixOut.dispatchId
+                changed = true
+              }
+              if (parsedFixOut.handle && !fDispatch?.handle && existingStep.launchRef !== parsedFixOut.handle) {
+                existingStep.launchRef = parsedFixOut.handle
+                changed = true
+              }
+              if (parsedFixOut.workerMode && !fDispatch?.workerMode) {
+                const surf = parsedFixOut.workerMode === 'structured' ? 'chat' : 'terminal'
+                if (existingStep.launchSurface !== surf) {
+                  existingStep.launchSurface = surf
+                  changed = true
+                }
+              }
+            }
           }
         }
         const handoffWatchdogHalted = Boolean(
@@ -825,22 +966,96 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           }
         }
 
+        // Aggregate filesChanged & testsPassed across all fixed steps in the sequential queue.
+        const fixedStepsWithCount = queue.filter(s => s.phase === 'fixed' && typeof s.filesChanged === 'number')
+        if (fixedStepsWithCount.length > 0) {
+          const totalFilesChanged = fixedStepsWithCount.reduce((sum, s) => sum + (s.filesChanged ?? 0), 0)
+          if (current.fixHandoff.filesChanged !== totalFilesChanged) {
+            current.fixHandoff.filesChanged = totalFilesChanged
+            changed = true
+          }
+        }
+        const fixedStepsWithTests = queue.filter(s => s.phase === 'fixed' && typeof s.testsPassed === 'boolean')
+        if (fixedStepsWithTests.length > 0) {
+          const aggTestsPassed = fixedStepsWithTests.every(s => s.testsPassed === true)
+          if (current.fixHandoff.testsPassed !== aggTestsPassed) {
+            current.fixHandoff.testsPassed = aggTestsPassed
+            changed = true
+          }
+        }
+
+        // Strict sequential progression: when the current fixer step finishes (`fixed` or `skipped`)
+        // and no step failed/halted, promote the next `queued` step to `fixing` one at a time —
+        // UNLESS coordinator-state.json explicitly advanced to `phase: 'verifying'` (meaning the
+        // coordinator already concluded Step 3 fixing and opened Round 2 verification).
+        const hasFailedOrHalted = queue.some(s => s.phase === 'failed' || s.phase === 'halted')
+        const hasActiveFixing = queue.some(s => s.phase === 'fixing')
+        const hasAnyFixed = queue.some(s => s.phase === 'fixed')
+        if (!hasFailedOrHalted && !hasActiveFixing && coordState?.phase === 'verifying' && hasAnyFixed) {
+          const doneTs = coordState.updatedAt || Date.now()
+          for (const s of queue) {
+            if (s.phase === 'queued') {
+              s.phase = 'skipped'
+              s.completedAt = s.completedAt ?? doneTs
+              changed = true
+            }
+          }
+        } else if (!hasFailedOrHalted && !hasActiveFixing) {
+          const preferredNext =
+            coordState?.phase === 'fixing' && coordState.activeFixSlot
+              ? queue.find(s => s.phase === 'queued' && slotKeyOf(s) === coordState.activeFixSlot)
+              : undefined
+          const nextQueued = preferredNext ?? queue.find(s => s.phase === 'queued')
+          if (nextQueued) {
+            const nextSlot = slotKeyOf(nextQueued)
+            const lastCompletedTs = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0)
+            nextQueued.phase = 'fixing'
+            nextQueued.startedAt = nextQueued.startedAt ?? (lastCompletedTs || Date.now())
+            current.fixHandoff.fixer = nextQueued.agent
+            if (isExtraSlotId(nextSlot)) current.fixHandoff.fixerSlotId = nextSlot
+            else delete current.fixHandoff.fixerSlotId
+            current.fixHandoff.reportPath = nextQueued.reportPath
+            if (nextQueued.dispatchId) current.fixHandoff.dispatchId = nextQueued.dispatchId
+            else delete current.fixHandoff.dispatchId
+            if (nextQueued.launchRef) current.fixHandoff.launchRef = nextQueued.launchRef
+            else delete current.fixHandoff.launchRef
+            delete current.fixHandoff.idleSince
+            delete current.fixHandoff.idleCheckedAt
+            changed = true
+          }
+        }
+
         const anyFailed = queue.some(s => s.phase === 'failed')
         const anyHalted = queue.some(s => s.phase === 'halted')
         const allSkipped = queue.length > 0 && queue.every(s => s.phase === 'skipped')
         const anyQueuedOrFixing = queue.some(s => s.phase === 'queued' || s.phase === 'fixing')
         if (anyFailed && current.fixHandoff.phase !== 'failed') {
+          const nowTs = Date.now()
+          for (const s of queue) {
+            if (s.phase === 'queued') {
+              s.phase = 'stopped'
+              s.completedAt = s.completedAt ?? nowTs
+            }
+          }
           current.fixHandoff.phase = 'failed'
-          current.fixHandoff.completedAt = Date.now()
+          current.fixHandoff.completedAt = nowTs
           delete current.fixHandoff.haltSource
           delete current.fixHandoff.idleSince
           delete current.fixHandoff.idleCheckedAt
           changed = true
         } else if (anyHalted && current.fixHandoff.phase !== 'halted') {
           const haltedStep = queue.find(s => s.phase === 'halted')
+          const haltTs = haltedStep?.completedAt ?? Date.now()
+          for (const s of queue) {
+            if (s.phase === 'queued') {
+              s.phase = 'halted'
+              if (haltedStep?.haltSource) s.haltSource = haltedStep.haltSource
+              s.completedAt = s.completedAt ?? haltTs
+            }
+          }
           current.fixHandoff.phase = 'halted'
           if (haltedStep?.haltSource) current.fixHandoff.haltSource = haltedStep.haltSource
-          current.fixHandoff.completedAt = haltedStep?.completedAt ?? Date.now()
+          current.fixHandoff.completedAt = haltTs
           if (haltedStep?.reason && !current.fixHandoff.reason) current.fixHandoff.reason = haltedStep.reason
           delete current.fixHandoff.idleSince
           delete current.fixHandoff.idleCheckedAt
@@ -1354,8 +1569,18 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
   if (!allReady) return false
 
+  const originReviewers = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const extCoordState = readCoordinatorState(dir)
   const candidateSlots: ReviewerSlotId[] = []
   if (run.coordinator?.agent) candidateSlots.push(run.coordinator.agent)
+  if (Array.isArray(extCoordState?.fixQueue)) {
+    for (const s of extCoordState.fixQueue) {
+      if (!candidateSlots.includes(s)) candidateSlots.push(s)
+    }
+  }
+  for (const s of originReviewers) {
+    if (!candidateSlots.includes(s)) candidateSlots.push(s)
+  }
   for (const item of run.launched) {
     const sKey = slotKeyOf(item)
     if (!candidateSlots.includes(sKey)) candidateSlots.push(sKey)
@@ -1369,8 +1594,7 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
     }
   }
 
-  const originReviewers = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
-  const stateInfo = buildDecisionFromCoordinatorState(dir, run.round, run.coordinator?.agent || originReviewers[0])
+  const stateInfo = buildDecisionFromCoordinatorState(dir, run.round, extCoordState?.activeFixSlot || run.coordinator?.agent || originReviewers[0])
   if (stateInfo.stateFixSummaryPath) {
     const already = detectedFixFiles.some(df => path.resolve(df.path) === path.resolve(stateInfo.stateFixSummaryPath!))
     if (!already) {
@@ -1419,14 +1643,21 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
 
   const extPlan = resolveEffectiveFixPlan(run)
   const extFixerRole: FixerRole = extPlan.executor === 'reviewer' ? 'reviewer' : 'origin'
+  const isExtProposerSeq = isProposerSequentialFixPlan(extPlan)
   const decisionSlot = decision?.slotId || decision?.agent
   const extPlanSlot = extPlan.slotId || extPlan.agent
   const authorSlot: ReviewerSlotId =
     extFixerRole === 'reviewer'
-      ? (extPlanSlot || decisionSlot || detectedFixFiles[0]?.slot || originReviewers[0])
+      ? (extCoordState?.activeFixSlot || extPlanSlot || decisionSlot || detectedFixFiles[0]?.slot || originReviewers[0])
       : (decisionSlot || run.coordinator?.agent || detectedFixFiles[0]?.slot || originReviewers[0])
   if (!run.fixHandoff) {
-    const queueSlots = Array.from(new Set<ReviewerSlotId>([authorSlot, ...detectedFixFiles.map(x => x.slot)]))
+    const queueSlots = isExtProposerSeq
+      ? Array.from(new Set<ReviewerSlotId>([
+          ...(Array.isArray(extCoordState?.fixQueue) ? extCoordState.fixQueue : []),
+          ...detectedFixFiles.map(x => x.slot),
+          ...(detectedFixFiles.length === 0 && authorSlot ? [authorSlot] : [])
+        ]))
+      : Array.from(new Set<ReviewerSlotId>([authorSlot, ...detectedFixFiles.map(x => x.slot)]))
     const startTs = detectedFixFiles[0]?.mtimeMs ?? decision?.mtimeMs ?? Date.now()
     const firstSlot = queueSlots[0]
     run.fixHandoff = {
@@ -1472,36 +1703,26 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
       if (parsedFix.reason) step.reason = parsedFix.reason
       if (parsedFix.filesChanged !== undefined) {
         step.filesChanged = parsedFix.filesChanged
-        run.fixHandoff.filesChanged = parsedFix.filesChanged
       }
       if (parsedFix.testsPassed !== undefined) {
         step.testsPassed = parsedFix.testsPassed
-        run.fixHandoff.testsPassed = parsedFix.testsPassed
       }
       if (parsedFix.changedFiles !== undefined) step.changedFiles = parsedFix.changedFiles
       if (parsedFix.status === 'skipped') {
         step.phase = 'skipped'
-        run.fixHandoff.phase = 'skipped'
-        run.fixHandoff.reason = parsedFix.reason
-        run.fixHandoff.completedAt = df.mtimeMs
+        if (parsedFix.reason) run.fixHandoff.reason = parsedFix.reason
       } else if (parsedFix.status === 'halted') {
         step.phase = 'halted'
         step.haltSource = 'coordinator'
-        run.fixHandoff.phase = 'halted'
         run.fixHandoff.haltSource = 'coordinator'
-        run.fixHandoff.reason = parsedFix.reason
-        run.fixHandoff.completedAt = df.mtimeMs
+        if (parsedFix.reason) run.fixHandoff.reason = parsedFix.reason
       } else if (parsedFix.status === 'blocked') {
         step.phase = 'failed'
         step.error = parsedFix.reason || `Fixer (${step.agent}) reported unresolved blockers`
-        run.fixHandoff.phase = 'failed'
-        run.fixHandoff.completedAt = df.mtimeMs
         run.fixHandoff.error = step.error
       } else {
         step.phase = 'fixed'
         captureIncrementalFixPatch(run, step, dir)
-        run.fixHandoff.phase = run.round < run.maxRounds ? 'fixApplied' : 'completed'
-        run.fixHandoff.completedAt = df.mtimeMs
       }
       changed = true
     } else if (step.phase === 'fixed') {
@@ -1520,12 +1741,10 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
         }
         if (parsedFix.filesChanged !== undefined && step.filesChanged === undefined) {
           step.filesChanged = parsedFix.filesChanged
-          run.fixHandoff.filesChanged = parsedFix.filesChanged
           changed = true
         }
         if (parsedFix.testsPassed !== undefined && step.testsPassed === undefined) {
           step.testsPassed = parsedFix.testsPassed
-          run.fixHandoff.testsPassed = parsedFix.testsPassed
           changed = true
         }
         if (parsedFix.reason && !step.reason) {
@@ -1561,18 +1780,10 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
       if (step.phase !== 'fixed') {
         step.phase = 'fixed'
         step.completedAt = decision.mtimeMs
-        if (decision.filesChanged !== undefined) {
-          step.filesChanged = decision.filesChanged
-          run.fixHandoff.filesChanged = decision.filesChanged
-        }
-        if (decision.testsPassed !== undefined) {
-          step.testsPassed = decision.testsPassed
-          run.fixHandoff.testsPassed = decision.testsPassed
-        }
+        if (decision.filesChanged !== undefined) step.filesChanged = decision.filesChanged
+        if (decision.testsPassed !== undefined) step.testsPassed = decision.testsPassed
         if (decision.changedFiles !== undefined) step.changedFiles = decision.changedFiles
         captureIncrementalFixPatch(run, step, dir)
-        run.fixHandoff.phase = run.round < run.maxRounds ? 'fixApplied' : 'completed'
-        run.fixHandoff.completedAt = decision.mtimeMs
         changed = true
       } else {
         if (decision.changedFiles && decision.changedFiles.length > 0 && (!step.changedFiles || step.changedFiles.length === 0)) {
@@ -1581,12 +1792,10 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
         }
         if (decision.filesChanged !== undefined && step.filesChanged === undefined) {
           step.filesChanged = decision.filesChanged
-          run.fixHandoff.filesChanged = decision.filesChanged
           changed = true
         }
         if (decision.testsPassed !== undefined && step.testsPassed === undefined) {
           step.testsPassed = decision.testsPassed
-          run.fixHandoff.testsPassed = decision.testsPassed
           changed = true
         }
         if (!step.patchPath) {
@@ -1594,6 +1803,73 @@ export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parent
           if (step.patchPath) changed = true
         }
       }
+    }
+  }
+
+  // Aggregate filesChanged / testsPassed and advance sequential steps for external rounds.
+  const extFixedWithCount = queue.filter(s => s.phase === 'fixed' && typeof s.filesChanged === 'number')
+  if (extFixedWithCount.length > 0) {
+    const totalFiles = extFixedWithCount.reduce((sum, s) => sum + (s.filesChanged ?? 0), 0)
+    if (run.fixHandoff.filesChanged !== totalFiles) {
+      run.fixHandoff.filesChanged = totalFiles
+      changed = true
+    }
+  }
+  const extFixedWithTests = queue.filter(s => s.phase === 'fixed' && typeof s.testsPassed === 'boolean')
+  if (extFixedWithTests.length > 0) {
+    const aggTests = extFixedWithTests.every(s => s.testsPassed === true)
+    if (run.fixHandoff.testsPassed !== aggTests) {
+      run.fixHandoff.testsPassed = aggTests
+      changed = true
+    }
+  }
+  const extAnyFailed = queue.some(s => s.phase === 'failed')
+  const extAnyHalted = queue.some(s => s.phase === 'halted')
+  const extAllSkipped = queue.length > 0 && queue.every(s => s.phase === 'skipped')
+  if (!extAnyFailed && !extAnyHalted && !queue.some(s => s.phase === 'fixing')) {
+    const nextQ = queue.find(s => s.phase === 'queued')
+    if (nextQ) {
+      const nextSlot = slotKeyOf(nextQ)
+      nextQ.phase = 'fixing'
+      nextQ.startedAt = nextQ.startedAt ?? Date.now()
+      run.fixHandoff.fixer = nextQ.agent
+      if (isExtraSlotId(nextSlot)) run.fixHandoff.fixerSlotId = nextSlot
+      else delete run.fixHandoff.fixerSlotId
+      run.fixHandoff.reportPath = nextQ.reportPath
+      changed = true
+    }
+  }
+  const extAnyPending = queue.some(s => s.phase === 'queued' || s.phase === 'fixing')
+  if (extAnyFailed) {
+    if (run.fixHandoff.phase !== 'failed') {
+      run.fixHandoff.phase = 'failed'
+      run.fixHandoff.completedAt = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
+      changed = true
+    }
+  } else if (extAnyHalted) {
+    if (run.fixHandoff.phase !== 'halted') {
+      run.fixHandoff.phase = 'halted'
+      run.fixHandoff.completedAt = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
+      changed = true
+    }
+  } else if (extAllSkipped) {
+    if (run.fixHandoff.phase !== 'skipped') {
+      run.fixHandoff.phase = 'skipped'
+      run.fixHandoff.completedAt = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
+      changed = true
+    }
+  } else if (!extAnyPending && queue.length > 0) {
+    const fixedSlots = queue.filter(s => s.phase === 'fixed').map(s => slotKeyOf(s))
+    const reReviewers = fixedSlots.length > 0 ? resolveReReviewersForFixPlan(run, fixedSlots) : []
+    if (JSON.stringify(run.fixHandoff.reReviewers || []) !== JSON.stringify(reReviewers)) {
+      run.fixHandoff.reReviewers = reReviewers
+      changed = true
+    }
+    const targetPhase = reReviewers.length > 0 && run.round < run.maxRounds ? 'fixApplied' : 'completed'
+    if (run.fixHandoff.phase !== targetPhase) {
+      run.fixHandoff.phase = targetPhase
+      run.fixHandoff.completedAt = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
+      changed = true
     }
   }
 

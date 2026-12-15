@@ -24,6 +24,7 @@ import { reviewDocStrings } from '../review-i18n'
 import { ARCHITECTURE_LENS_CATALOG, assignArchitectureLenses } from './architecture-lens'
 import { COORDINATOR_STATE_FILENAME } from './coordinator-state'
 import {
+  isProposerSequentialFixPlan,
   resolveEffectiveFixPlan,
   resolveFixPatchFileName,
   resolveReReviewersForFixPlan,
@@ -150,7 +151,7 @@ export function buildReviewSpecMarkdown(
   const isReviewerFixOrchestrated = Boolean(
     !isReadOnlyLocked &&
     plan.executor === 'reviewer' &&
-    plan.reason !== 'single-reviewer-direct' &&
+    !isSingleDirectFix &&
     !run.fixedBy
   )
   const title = isArchitecture
@@ -357,7 +358,19 @@ export function buildReviewSpecMarkdown(
     )
   }
 
-  if (isBotHomeOnly) {
+  if (isSingleDirectFix) {
+    sections.push(
+      [
+        '## Direct Fix & Verification Mode (Single Reviewer)',
+        '1. First audit all changes in the baseline review scope using the Objective Severity Rubric below and include your findings in `reviewdock-findings`.',
+        '2. Directly fix ONLY confirmed objective blocking issues (**High / Medium**) inside the project workspace with the **minimal surgical patch** needed (never perform opportunistic refactors; leave Low/Info items as advisory notes). Run relevant typechecks, builds, and tests to verify.',
+        '3. HARD GUARDRAIL: Never run `git commit`, `git push`, `git reset --hard`, or switch branches. Leave all edits cleanly in the working tree so the owner can review the `git diff`.',
+        '4. Re-review your own net diff for regressions before writing the final report, and note clearly that this fix was not independently re-verified (single-reviewer fix mode).',
+        `5. Write the report in ${reportLang} (matching the active Orca client language). Include sections for Applied Fixes (files/lines), Verification Results, and Remaining Issues. The summary counts on line 1 must reflect ONLY unresolved issues remaining AFTER your fixes.`,
+        '6. Whenever you modified any workspace files, ALSO include a single-line machine-readable fix comment (either right below line 1 or in `fix-summary-' + agent + '.md` in the same directory) listing every modified workspace-relative file in `changedFiles` so ReviewDock can capture a guarded patch for Undo/Reapply:\n<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true} -->'
+      ].join('\n')
+    )
+  } else if (isBotHomeOnly) {
     const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
     sections.push(
       [
@@ -380,10 +393,21 @@ export function buildReviewSpecMarkdown(
       `Direct-fix & cross-review mode is ENABLED (Single-Author mode): stay strictly read-only across EVERY round — only the coordinator / original conversation agent edits code so reviewers never fight over edits. Once all audit reports land, the single author triages and applies minimal patches ONLY for confirmed High/Medium findings, then dispatches Round ${Math.min(round + 1, run.maxRounds)} regression verification.`
     )
   } else if (isReviewerFixOrchestrated) {
-    const designated = plan.slotId || plan.agent || run.expected[0]
-    sections.push(
-      `Reviewer-fix mode is ENABLED: during this audit phase, stay strictly read-only and do NOT edit project files. Once all audit reports land, only the designated fixer (\`${designated}\`) may apply minimal patches for confirmed High/Medium findings${plan.hasIndependentReReview ? `, followed by Round ${Math.min(round + 1, run.maxRounds)} peer regression verification` : ' and self-verify'}.`
-    )
+    if (isProposerSequentialFixPlan(plan)) {
+      sections.push(
+        `Reviewer-fix mode is ENABLED (Proposer-Owned Sequential Self-Fix): during this audit phase, stay strictly read-only and do NOT edit project files. Once all audit reports land and \`${FINDINGS_LEDGER_FILENAME}\` is generated, each reviewer slot that proposed actionable High/Medium blocking findings will be dispatched strictly sequentially (in configured slot order; consensus findings owned only by the first proposer) to fix ONLY its own findings, followed by Round ${Math.min(round + 1, run.maxRounds)} regression verification.`
+      )
+    } else if (!plan.hasIndependentReReview) {
+      const soloFixer = plan.slotId || plan.agent || run.expected[0]
+      sections.push(
+        `Reviewer-fix mode is ENABLED (Single-Reviewer Self-Fix): during this audit phase, stay strictly read-only and do NOT edit project files. Once your audit report lands and \`${FINDINGS_LEDGER_FILENAME}\` is generated, \`${soloFixer}\` will be dispatched to fix its own confirmed High/Medium blocking findings and self-verify (no independent peer re-review).`
+      )
+    } else {
+      const designated = plan.slotId || plan.agent || run.expected[0]
+      sections.push(
+        `Reviewer-fix mode is ENABLED: during this audit phase, stay strictly read-only and do NOT edit project files. Once all audit reports land, only the designated fixer (\`${designated}\`) may apply minimal patches for confirmed High/Medium findings, followed by Round ${Math.min(round + 1, run.maxRounds)} peer regression verification.`
+      )
+    }
   }
 
   sections.push(
@@ -1004,46 +1028,169 @@ export function buildCoordinatorSpecMarkdown(
   } else if (hasAutoFix && plan.executor === 'reviewer') {
     const bucketDir = path.dirname(run.reportDir)
     const nextRound = Math.min(run.maxRounds, round + 1)
-    const fixerSlot: ReviewerSlotId = plan.slotId || plan.agent || originLineup[0]
-    const fixerBaseAgent: AgentId = baseAgentOf(fixerSlot)
-    const fixerSettings = launchSettings(fixerSlot, config, catalog)
-    const fixerModelFlags =
-      fixerBaseAgent !== 'devin' && fixerSettings.model
-        ? ` --model ${quoteArg(fixerSettings.model)}${fixerSettings.effort ? ` --effort ${quoteArg(fixerSettings.effort)}` : ''}`
-        : ''
-    const fixerFixSummaryPath = path.join(run.reportDir, `fix-summary-${fixerSlot}.md`)
     const decisionFilePath = path.join(run.reportDir, 'coordinator-decision.json')
-    const fixerPatchPath = path.join(run.reportDir, resolveFixPatchFileName('reviewer', fixerSlot))
     const isReusedOrig = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
     const keepOpenFlag = keepSubReviewersOpen ? ' --keep-open' : ''
-    const coordinatorGuard = isReusedOrig
-      ? `**Coordinator Guardrail (Original Conversation Read-Only)**: Because \`fixWithReviewer\` is enabled, YOU (the original conversation) act **strictly as orchestrator** — do **NOT** edit project workspace files directly yourself! Delegate all confirmed High/Medium fixes exclusively to the frozen reviewer fixer \`${fixerSlot}\` (via \`orca orchestration worker-start --worktree ${workerWorktreeArg} --agent ${fixerBaseAgent}${fixerModelFlags}${keepOpenFlag}\`).`
-      : `**Frozen Reviewer Fixer**: \`${fixerSlot}\` is the sole designated fixer across all rounds; never allow multiple reviewers to edit code concurrently.`
-    const verifyClause =
-      effectiveVerifyReviewers.length > 0
-        ? [
-            `4. **Round ${nextRound}+ Strict Peer Regression Verification & Dispute Adjudication (Excluding Fixer \`${fixerSlot}\`)**:`,
-            `   - Once \`${fixerFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, and dispatch strictly read-only regression verification ONLY to peer reviewer(s) \`${effectiveVerifyReviewers.join(', ')}\` (never letting \`${fixerSlot}\` verify its own patch), referencing \`${fixerFixSummaryPath}\`, \`${fixerPatchPath}\`, and \`${ledgerPath}\`, listing EVERY fixed \`issueId\` and any rejected \`issueId\` (with reason & \`counterEvidence\`) and requiring a fenced \`reviewdock-verification\` JSON block (\`fixed|not_fixed|regressed\` and \`upheld|withdrawn\` with verified \`evidence\`), with the **Round 2+ Convergence Lock** until clean, halted by the circuit breaker, or Round ${run.maxRounds}. After Round ${nextRound} reports land, run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\`.`
-          ]
-        : [
-            `4. **Single-Reviewer Self-Check Closure (No Independent Peer Re-Reviewers)**:`,
-            `   - There are no other independent peer reviewers in this lineup (\`hasIndependentReReview: false\`). Once \`${fixerSlot}\` applies minimal fixes, runs tests, self-checks its net diff, and writes \`${fixerFixSummaryPath}\`, update \`${stateFile}\` with \`phase: "completed"\` and report the final result without spawning another review round — explicitly noting that the fix was not independently re-verified.`
-          ]
-    sections.push(
-      `## Step 3 — Dedicated Reviewer Fix (\`${fixerSlot}\`), Convergence Lock & Circuit Breaker (Enabled)`,
-      [
-        coordinatorGuard,
-        '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
-        '   - Triage all reports strictly against the Objective Severity Rubric. Discard false positives, style/refactoring preferences, and Low/Info nits.',
-        `   - If all flagged High/Medium items are false positives, atomically update \`${stateFile}\` with \`{"phase":"skipped","decision":"skipped","reason":"<concise triage reason>"}\` (and/or \`${fixerFixSummaryPath}\` / \`${decisionFilePath}\`), STOP without opening another round, explain clearly ("Assessed these N blocking finding(s) as false positives because <rationale>; the final verdict awaits your confirmation"), NEVER self-declare a pass verdict, and quote the settled canonical verdict (\`NEEDS_SIGN_OFF\`) from ReviewDock's summary header.`,
-        `   - If ZERO objective **High / Medium** blocking defects were reported, do NOT edit code or open another round; update \`${stateFile}\` with \`phase: "completed"\` and quote the settled canonical verdict from ReviewDock's summary header.`,
-        '2. **Oscillation & Conflict Circuit Breaker**:',
-        `   - If reviewers contradict each other OR in Round \`R >= 2\` blocking findings did not decrease vs Round \`R - 1\`, **HALT immediately**, write \`halted\` to \`${stateFile}\` / \`${decisionFilePath}\`, and escalate to the user.`,
-        `3. **Frozen Reviewer Minimal Surgical Fix (\`${fixerSlot}\`)**:`,
-        `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain: have \`${fixerSlot}\` apply the minimal surgical patch in the working tree (honoring any persisted \`actor === "user"\` decisions in \`${FINDINGS_LEDGER_FILENAME}\`), run relevant tests, never run \`git commit\` / \`git push\` / \`git reset --hard\`, and atomically write \`${fixerFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` plus per-item \`reviewdock-dispositions\` covering every blocking \`issueId\` (\`accepted\` or \`rejected\` with \`reason\` & \`counterEvidence\`) so ReviewDock captures \`${fixerPatchPath}\` for one-click Undo/Reapply.`,
-        ...verifyClause
-      ].join('\n')
-    )
+    const isProposerSeq = isProposerSequentialFixPlan(plan)
+
+    const buildFixerDispatchCmd = (slotId: ReviewerSlotId): {
+      slotId: ReviewerSlotId
+      baseAgent: AgentId
+      displayLabel: string
+      fixSpecPath: string
+      fixSummaryPath: string
+      fixDispatchOut: string
+      fixPatchPath: string
+      dispatchCmd: string
+      capturePatchCmd: string
+    } => {
+      const baseAgent = baseAgentOf(slotId)
+      const settings = launchSettings(slotId, config, catalog)
+      const launchedItem = run.launched.find(x => slotKeyOf(x) === slotId)
+      const sameBaseCount = originLineup.filter(s => baseAgentOf(s) === baseAgent).length
+      const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+      const displayLabel =
+        launchedItem?.displayLabel ||
+        (sameBaseCount > 1
+          ? formatSlotDisplayLabel(slotId, settings.model ? settings : undefined, catalog, originLineup, customLabel)
+          : slotId)
+      const fixSpecPath = path.join(run.reportDir, `spec-fix-${slotId}.md`)
+      const fixSummaryPath = path.join(run.reportDir, `fix-summary-${slotId}.md`)
+      const fixDispatchOut = path.join(run.reportDir, `dispatch-fix-${slotId}.out`)
+      const fixPatchPath = path.join(run.reportDir, resolveFixPatchFileName('reviewer', slotId))
+      const fixTaskTitle = `[CR Fix R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})`
+      let dispatchCmd: string
+      if (isWin) {
+        const psArgs: string[] = [
+          `'orchestration'`, `'worker-start'`,
+          `'--environment'`, `'local'`,
+          `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
+          `'--agent'`, powershellSingleQuote(baseAgent)
+        ]
+        if (baseAgent !== 'devin' && settings.model) {
+          psArgs.push(`'--model'`, powershellSingleQuote(settings.model))
+          if (settings.effort) psArgs.push(`'--effort'`, powershellSingleQuote(settings.effort))
+        }
+        psArgs.push(
+          `'--spec-file'`, powershellSingleQuote(fixSpecPath),
+          `'--task-title'`, powershellSingleQuote(fixTaskTitle)
+        )
+        if (keepSubReviewersOpen) psArgs.push(`'--keep-open'`)
+        psArgs.push(`'--json'`)
+        dispatchCmd = `Invoke-OrcaCapture (@(${psArgs.join(', ')}) + $runArgs) ${powershellSingleQuote(fixDispatchOut)} ''`
+      } else {
+        const shParts = [
+          `"$ORCA"`, 'orchestration', 'worker-start',
+          '--environment', 'local',
+          '--worktree', workerWorktreeArg,
+          '--agent', baseAgent
+        ]
+        if (baseAgent !== 'devin' && settings.model) {
+          shParts.push('--model', shellSingleQuote(settings.model))
+          if (settings.effort) shParts.push('--effort', shellSingleQuote(settings.effort))
+        }
+        shParts.push(
+          '--spec-file', shellSingleQuote(fixSpecPath),
+          '--task-title', shellSingleQuote(fixTaskTitle)
+        )
+        if (keepSubReviewersOpen) shParts.push('--keep-open')
+        shParts.push('--json', '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}')
+        dispatchCmd = `${shParts.join(' ')} >${shellSingleQuote(fixDispatchOut)}`
+      }
+      const capturePatchCmd = isWin
+        ? `node ${powershellSingleQuote(prepareTriagePath)} --capture-patch ${powershellSingleQuote(slotId)}`
+        : `node ${shellSingleQuote(prepareTriagePath)} --capture-patch ${shellSingleQuote(slotId)}`
+      return {
+        slotId,
+        baseAgent,
+        displayLabel,
+        fixSpecPath,
+        fixSummaryPath,
+        fixDispatchOut,
+        fixPatchPath,
+        dispatchCmd,
+        capturePatchCmd
+      }
+    }
+
+    if (isProposerSeq) {
+      const slotFixCommands = originLineup.map(slotId => buildFixerDispatchCmd(slotId))
+      const slotTableLines = slotFixCommands.map(entry => {
+        const devinNote = entry.baseAgent === 'devin' ? ' (Devin model bound via `agent.launch.before` hook on `spec-fix-' + entry.slotId + '.md`)' : ''
+        return `- \`${entry.slotId}\` (${entry.displayLabel})${devinNote}: spec=\`${entry.fixSpecPath}\`, summary=\`${entry.fixSummaryPath}\`, patch=\`${entry.fixPatchPath}\`\n  - Launch: \`${entry.dispatchCmd}\`\n  - Capture isolated patch right after \`worker_done\`: \`${entry.capturePatchCmd}\``
+      })
+      const coordinatorGuard = isReusedOrig
+        ? `**Coordinator Guardrail (Original Conversation Read-Only)**: Because \`fixWithReviewer\` is enabled, YOU (the original conversation) act **strictly as orchestrator** — do **NOT** edit project workspace files directly yourself! Dispatch ONLY reviewer slots that own actionable blocking findings in \`proposerFixQueue\`, strictly **one slot at a time (sequentially)**.`
+        : `**Proposer-Owned Sequential Self-Fix**: Never lock slot #1 unconditionally and NEVER allow multiple reviewers to edit the worktree concurrently. Dispatch ONLY reviewer slots that own actionable blocking findings in \`proposerFixQueue\`, strictly **one slot at a time (sequentially)**.`
+      const releaseFixerLine = keepSubReviewersOpen
+        ? '   - Because `autoCloseCompletedSessions` is disabled, keep finished fixer sessions open (do NOT call `worker-release`).'
+        : isWin
+          ? '   - Once each fixer has settled (`worker_done`), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <fixDispatchId> --json`.'
+          : '   - Once each fixer has settled (`worker_done`), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <fixDispatchId> --json`.'
+      sections.push(
+        `## Step 3 — Proposer-Owned Sequential Self-Fix, Convergence Lock & Circuit Breaker (Enabled)`,
+        [
+          coordinatorGuard,
+          '1. **Proposer Ownership Queue (`proposerFixQueue`) & High/Medium-Only Gate (Low/Info NEVER trigger fixes)**:',
+          `   - Read \`proposerFixQueue\` directly from the JSON output of \`${prepareTriageCmd}\` (also persisted in \`${ledgerPath}\`).`,
+          `   - Ownership rules (computed deterministically over configured slot order \`${originLineup.join(', ')}\`):`,
+          '     - Only actionable unresolved **High / Medium** blocking findings enter the queue (Low/Info, already-resolved, deferred, and user-rejected / accepted-risk findings are excluded; always honor persisted `actor === "user"` panel triage decisions).',
+          '     - Each eligible blocking finding is owned by ONLY its **first proposing reviewer slot** in configured slot order — consensus / shared findings reported by multiple reviewers are owned ONLY by the first proposer so no finding is fixed twice.',
+          '     - Reviewer slots with **0 owned blocking findings** MUST NOT execute a fix step (skip them completely).',
+          `   - If \`proposerFixQueue\` is empty (zero actionable High/Medium blockers), do NOT launch any fixer or open another round; update \`${stateFile}\` with \`phase: "completed"\` and quote the settled canonical verdict from ReviewDock's summary header.`,
+          '2. **Oscillation & Conflict Circuit Breaker**:',
+          `   - If reviewers directly contradict each other on the same file/design OR in Round \`R >= 2\` blocking findings did not decrease vs Round \`R - 1\`, **HALT immediately**, atomically write \`{"phase":"halted","decision":"halted","reason":"<reason>"}\` to \`${stateFile}\` / \`${decisionFilePath}\`, and escalate to the user.`,
+          '3. **Strict Sequential Execution (One Fixing Reviewer Slot At A Time — NEVER Concurrent)**:',
+          `   - Only when Round < ${run.maxRounds} and \`proposerFixQueue\` is non-empty: iterate through \`proposerFixQueue\` strictly **in order, one slot at a time**. NEVER launch fixer \`i + 1\` until fixer \`i\` has sent \`worker_done\`, written \`fix-summary-<slotId>.md\`, and had its incremental patch captured!`,
+          `   - Before launching EACH fixing slot \`<slotId>\`: check \`${stopFile}\` (if it exists, stop immediately without launching remaining fixers), update \`${stateFile}\` with \`{"phase":"fixing","activeFixSlot":"<slotId>","fixQueue":[...],"fixDispatches":[...]}\`, and atomically write a scoped fix spec to \`<reportDir>/spec-fix-<slotId>.md\` instructing \`<slotId>\` to:`,
+          '     - Fix **ONLY** its own listed `RD-NNN` blocking findings (include each owned finding’s `issueId`, severity, file, line, title, detail, and evidence);',
+          '     - **Inspect the current workspace state first** (an earlier fixer in this round may have already modified files);',
+          '     - Apply minimal surgical fixes ONLY for its owned `RD-NNN` findings without reverting valid edits made by earlier fixers in this round;',
+          '     - Run relevant checks/tests; NEVER run `git commit`, `git push`, `git reset --hard`, or switch branches;',
+          '     - Atomically write `<reportDir>/fix-summary-<slotId>.md` with line 1 `<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->` plus fenced `reviewdock-dispositions` covering ONLY its owned `RD-NNN` issueIds (`accepted` or `rejected` with `reason` & `counterEvidence`), honestly reporting fixed vs skipped/disputed items; then send `worker_done`.',
+          '   - Immediately after fixer `<slotId>` finishes and writes `fix-summary-<slotId>.md`, synchronously run its `--capture-patch <slotId>` command below so ReviewDock captures an isolated per-slot incremental patch (`fix-reviewer-<slotId>.patch`) before the next fixer edits the worktree.',
+          releaseFixerLine,
+          '   - If a fixer reports `status: "halted"` or `status: "blocked"`, stop the remaining fix queue, record the decision in `coordinator-state.json`, and escalate to the user. If ALL fixers in the queue report `status: "skipped"` (false positives, zero code edits), stop without opening Round 2 and let ReviewDock settle `NEEDS_SIGN_OFF`.',
+          '   - **Per-Slot Fixer Commands (Frozen Models & Isolated Specs/Patches)**:',
+          ...slotTableLines,
+          `4. **Round ${nextRound}+ Strict Regression-Only Verification & Dispute Adjudication**:`,
+          `   - Once the sequential fix queue finishes with at least one fixer applying fixes (\`status: "fixed"\`) and Round < ${run.maxRounds} (and \`${stopFile}\` does not exist):`,
+          `     - Choose Round ${nextRound} verification reviewer(s) from \`${originLineup.join(', ')}\`: if one or more reviewer slots did **not** apply fixes in this round, dispatch those independent non-fixing peer reviewer(s); if all slots applied fixes, dispatch the full reviewer roster (\`${originLineup.join(', ')}\`) for mutual cross-review.`,
+          `     - Create \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only verification specs referencing ALL completed \`fix-summary-<slotId>.md\`, ALL captured \`fix-reviewer-<slotId>.patch\`, and \`${ledgerPath}\` (listing EVERY fixed \`issueId\` and any rejected \`issueId\` with reason & \`counterEvidence\` and requiring a fenced \`reviewdock-verification\` JSON block under the **Round 2+ Convergence Lock**), and dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\`. After Round ${nextRound} reports land, run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\`.`
+        ].join('\n')
+      )
+    } else {
+      const fixerSlot: ReviewerSlotId = plan.slotId || plan.agent || originLineup[0]
+      const cmdInfo = buildFixerDispatchCmd(fixerSlot)
+      const coordinatorGuard = isReusedOrig
+        ? `**Coordinator Guardrail (Original Conversation Read-Only)**: Because \`fixWithReviewer\` is enabled, YOU (the original conversation) act **strictly as orchestrator** — do **NOT** edit project workspace files directly yourself! Delegate confirmed High/Medium fixes exclusively to reviewer slot \`${fixerSlot}\` via \`${cmdInfo.dispatchCmd}\`.`
+        : `**Reviewer Fixer**: \`${fixerSlot}\` owns fixing confirmed High/Medium findings; never allow concurrent edits to the worktree.`
+      const verifyClause =
+        effectiveVerifyReviewers.length > 0
+          ? [
+              `4. **Round ${nextRound}+ Strict Peer Regression Verification & Dispute Adjudication (Excluding Fixer \`${fixerSlot}\`)**:`,
+              `   - Once \`${cmdInfo.fixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, and dispatch strictly read-only regression verification ONLY to peer reviewer(s) \`${effectiveVerifyReviewers.join(', ')}\` (never letting \`${fixerSlot}\` verify its own patch), referencing \`${cmdInfo.fixSummaryPath}\`, \`${cmdInfo.fixPatchPath}\`, and \`${ledgerPath}\`, listing EVERY fixed \`issueId\` and any rejected \`issueId\` (with reason & \`counterEvidence\`) and requiring a fenced \`reviewdock-verification\` JSON block (\`fixed|not_fixed|regressed\` and \`upheld|withdrawn\` with verified \`evidence\`), with the **Round 2+ Convergence Lock** until clean, halted by the circuit breaker, or Round ${run.maxRounds}. After Round ${nextRound} reports land, run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\`.`
+            ]
+          : [
+              `4. **Single-Reviewer Self-Fix Closure (No Independent Peer Re-Review)**:`,
+              `   - There are no other independent peer reviewers in this lineup (\`hasIndependentReReview: false\`). Once \`${fixerSlot}\` applies minimal surgical fixes for its own blocking findings, runs tests, self-checks its net diff, writes \`${cmdInfo.fixSummaryPath}\`, and you capture its isolated patch via \`${cmdInfo.capturePatchCmd}\`, update \`${stateFile}\` with \`phase: "completed"\` and report the final result without spawning another review round — explicitly stating: **Fix was not independently re-verified (single-reviewer fix mode).**`
+            ]
+      sections.push(
+        `## Step 3 — ${plan.hasIndependentReReview ? `Dedicated Reviewer Fix (\`${fixerSlot}\`)` : `Single-Reviewer Self-Fix (\`${fixerSlot}\`)`}, Convergence Lock & Circuit Breaker (Enabled)`,
+        [
+          coordinatorGuard,
+          '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
+          '   - Triage all reports strictly against the Objective Severity Rubric. Discard false positives, style/refactoring preferences, and Low/Info nits.',
+          `   - If all flagged High/Medium items are false positives, atomically update \`${stateFile}\` with \`{"phase":"skipped","decision":"skipped","reason":"<concise triage reason>"}\` (and/or \`${cmdInfo.fixSummaryPath}\` / \`${decisionFilePath}\`), STOP without opening another round, explain clearly ("Assessed these N blocking finding(s) as false positives because <rationale>; the final verdict awaits your confirmation"), NEVER self-declare a pass verdict, and quote the settled canonical verdict (\`NEEDS_SIGN_OFF\`) from ReviewDock's summary header.`,
+          `   - If ZERO objective **High / Medium** blocking defects were reported, do NOT edit code or open another round; update \`${stateFile}\` with \`phase: "completed"\` and quote the settled canonical verdict from ReviewDock's summary header.`,
+          '2. **Oscillation & Conflict Circuit Breaker**:',
+          `   - If reviewers contradict each other OR in Round \`R >= 2\` blocking findings did not decrease vs Round \`R - 1\`, **HALT immediately**, write \`halted\` to \`${stateFile}\` / \`${decisionFilePath}\`, and escalate to the user.`,
+          `3. **Reviewer Minimal Surgical Fix (\`${fixerSlot}\`)**:`,
+          `   - Only when ${plan.hasIndependentReReview ? `Round < ${run.maxRounds} and ` : ''}confirmed objective **High / Medium** findings remain (honoring any persisted \`actor === "user"\` decisions in \`${FINDINGS_LEDGER_FILENAME}\`): write \`${cmdInfo.fixSpecPath}\` listing the blocking \`RD-NNN\` findings, dispatch \`${fixerSlot}\` via \`${cmdInfo.dispatchCmd}\`, have it apply minimal surgical patches, run relevant tests, never run \`git commit\` / \`git push\` / \`git reset --hard\`, and atomically write \`${cmdInfo.fixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` plus per-item \`reviewdock-dispositions\` covering every blocking \`issueId\` (\`accepted\` or \`rejected\` with \`reason\` & \`counterEvidence\`), then capture \`${cmdInfo.fixPatchPath}\` via \`${cmdInfo.capturePatchCmd}\`.`,
+          ...verifyClause
+        ].join('\n')
+      )
+    }
   }
 
   const summaryDocFile = path.join(run.reportDir, 'review-summary.md')
