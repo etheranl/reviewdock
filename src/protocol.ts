@@ -130,6 +130,7 @@ export type CrRetryPreview = {
 }
 
 export type FixExecutorKind = 'none' | 'origin' | 'reviewer'
+export type ReviewerFixMode = 'proposer-sequential' | 'single-self-fix'
 export type FixPlanReason = 'policy-off' | 'no-origin-session' | 'non-git' | 'single-reviewer-direct' | 'reviewer-fix-needs-peer' | 'architecture-mode' | 'bot-home-readonly' | 'ok'
 export type FixerRole = 'origin' | 'reviewer'
 
@@ -137,6 +138,8 @@ export type CrFixPlan = {
   executor: FixExecutorKind
   agent?: AgentId
   slotId?: ReviewerSlotId
+  /** Multi-reviewer proposer-owned sequential self-fix vs single-reviewer self-fix (omitted on legacy runs). */
+  reviewerFixMode?: ReviewerFixMode
   reason: FixPlanReason
   autoFixRequested: boolean
   fixWithReviewerRequested: boolean
@@ -173,7 +176,7 @@ export type CrReviewPolicy = {
   allowPassAtMaxRoundsWithoutMediumOrHigh: boolean
   /** Option 1: Enable automatic fix & re-review loop (new install default true). */
   autoFixAndReReview: boolean
-  /** Option 2: Delegate fixes to a frozen reviewer instead of the original conversation (default false; inactive when autoFixAndReReview is false). */
+  /** Option 2: Let each reviewer sequentially fix its own confirmed blocking findings instead of the original conversation (default false; inactive when autoFixAndReReview is false). */
   fixWithReviewer: boolean
   /** Compatibility mirror always synced with autoFixAndReReview for legacy /cr and external readers. */
   allowDirectFixAndReReview: boolean
@@ -394,6 +397,15 @@ export type LedgerFindingEntry = {
   history: FindingStateTransition[]
 }
 
+export type ProposerFixQueueEntry = {
+  slotId: ReviewerSlotId
+  agent: AgentId
+  issueIds: string[]
+  findingCount: number
+  highCount: number
+  mediumCount: number
+}
+
 export type CrFindingsLedger = {
   schemaVersion: 1
   runId: string
@@ -402,6 +414,7 @@ export type CrFindingsLedger = {
   updatedAt: string
   missingVerificationSlots?: ReviewerSlotId[]
   missingVerificationIssueIds?: string[]
+  proposerFixQueue?: ProposerFixQueueEntry[]
   entries: LedgerFindingEntry[]
 }
 
@@ -447,6 +460,9 @@ export type CrCoordinatorState = {
   expectedReviewers: ReviewerSlotId[]
   expectedSlots?: ReviewerSlotId[]
   dispatches?: CrCoordinatorDispatchEntry[]
+  fixDispatches?: CrCoordinatorDispatchEntry[]
+  activeFixSlot?: ReviewerSlotId
+  fixQueue?: ReviewerSlotId[]
   fixSummaryPath?: string
   nextRoundDir?: string
   updatedAt: number
@@ -562,6 +578,7 @@ export type CrFixStep = {
   agent: AgentId
   slotId?: ReviewerSlotId
   role?: FixerRole
+  ownedIssueIds?: string[]
   phase: FixStepPhase
   reportPath: string
   startedAt?: number

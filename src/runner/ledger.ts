@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { isValidReviewerSlotId, slotKeyOf } from '../config'
+import { baseAgentOf, isValidReviewerSlotId, slotKeyOf } from '../config'
 import {
   clusterStructuredFindings,
   extractStructuredFindings,
@@ -21,8 +21,10 @@ import type {
   LedgerObservation,
   LedgerVerificationVote,
   ParsedVerificationItem,
+  ProposerFixQueueEntry,
   ReportVerificationSummary,
   ReviewerSlotId,
+  ReviewVerdict,
   UserFindingDecisionAction
 } from '../protocol'
 import {
@@ -79,6 +81,148 @@ export function isEntryAuthorRejectedOrDisputed(entry: Pick<
     return true
   }
   return false
+}
+
+export function isEntryEligibleForProposerFix(entry: Pick<
+  LedgerFindingEntry,
+  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'verification'
+>): boolean {
+  if (!isBlockingSeverity(entry.severity)) return false
+  if (isBlockingEntryResolved(entry)) return false
+  if (isEntryAuthorRejectedOrDisputed(entry)) return false
+  if (entry.disposition === 'deferred') return false
+  if (entry.disposition === 'fixed' && entry.verification !== 'failed') return false
+  return true
+}
+
+export type SlotSummaryBlockingInfo = {
+  slotId: ReviewerSlotId
+  high: number
+  medium: number
+  blocking: number
+  verdict?: ReviewVerdict
+}
+
+/**
+ * Compute the ordered proposer-owned sequential fix queue for a round:
+ * - Includes ONLY actionable unresolved blocking findings (`High` / `Medium`, excluding resolved,
+ *   user-rejected, accepted-risk, author-rejected/disputed, deferred, and already-fixed items).
+ * - Assigns each eligible finding ONLY to its first proposing reviewer slot in `configuredSlots`
+ *   order so shared/consensus findings are never fixed twice.
+ * - Omits reviewer slots with 0 owned blocking findings.
+ * - Supports legacy summary-only blocking reports (no `reviewdock-findings` block) without
+ *   duplicating already-tracked or user-dismissed ledger entries.
+ */
+export function computeProposerFixQueue(
+  ledger: Pick<CrFindingsLedger, 'entries' | 'round'> | null | undefined,
+  configuredSlots: readonly ReviewerSlotId[],
+  summaryBlockingBySlot?: readonly SlotSummaryBlockingInfo[]
+): ProposerFixQueueEntry[] {
+  const orderedSlots = Array.from(new Set(configuredSlots.filter(s => isValidReviewerSlotId(s))))
+  const grouped = new Map<
+    ReviewerSlotId,
+    { issueIds: string[]; highCount: number; mediumCount: number; extraBlocking: number }
+  >()
+  const ensureBucket = (slotId: ReviewerSlotId) => {
+    let b = grouped.get(slotId)
+    if (!b) {
+      b = { issueIds: [], highCount: 0, mediumCount: 0, extraBlocking: 0 }
+      grouped.set(slotId, b)
+    }
+    return b
+  }
+
+  const entries = ledger && Array.isArray(ledger.entries) ? ledger.entries : []
+  const currentRound = ledger?.round
+  const currentRoundTrackedBySlot = new Map<ReviewerSlotId, number>()
+
+  for (const entry of entries) {
+    if (isBlockingSeverity(entry.severity) && currentRound !== undefined) {
+      const obs = Array.isArray(entry.observations) ? entry.observations : []
+      const perSlotObs = new Map<ReviewerSlotId, number>()
+      for (const o of obs) {
+        if (o.round === currentRound && isBlockingSeverity(o.severity)) {
+          perSlotObs.set(o.slotId, (perSlotObs.get(o.slotId) ?? 0) + 1)
+        }
+      }
+      if (obs.length === 0 && entry.lastSeenRound === currentRound) {
+        for (const s of entry.sources || []) {
+          perSlotObs.set(s, Math.max(perSlotObs.get(s) ?? 0, 1))
+        }
+      }
+      if (Array.isArray(entry.verifications)) {
+        for (const v of entry.verifications) {
+          if (
+            v.round === currentRound &&
+            (v.result === 'not_fixed' || v.result === 'regressed' || v.result === 'upheld')
+          ) {
+            perSlotObs.set(v.slotId, Math.max(perSlotObs.get(v.slotId) ?? 0, 1))
+          }
+        }
+      }
+      for (const [s, count] of perSlotObs.entries()) {
+        currentRoundTrackedBySlot.set(s, (currentRoundTrackedBySlot.get(s) ?? 0) + count)
+      }
+    }
+    if (!isEntryEligibleForProposerFix(entry)) continue
+    const srcs = Array.isArray(entry.sources) ? entry.sources.filter(s => isValidReviewerSlotId(s)) : []
+    if (srcs.length === 0) continue
+    const ownerSlot =
+      orderedSlots.find(slot => srcs.includes(slot)) ??
+      (orderedSlots.length === 0 ? srcs[0] : orderedSlots[0])
+    if (!ownerSlot) continue
+    const bucket = ensureBucket(ownerSlot)
+    if (!bucket.issueIds.includes(entry.issueId)) {
+      bucket.issueIds.push(entry.issueId)
+      if (entry.severity === 'high') bucket.highCount++
+      else if (entry.severity === 'medium') bucket.mediumCount++
+    }
+  }
+
+  if (Array.isArray(summaryBlockingBySlot)) {
+    for (const info of summaryBlockingBySlot) {
+      if (!isValidReviewerSlotId(info.slotId)) continue
+      const declaredBlocking = Math.max(0, Math.trunc(info.blocking || 0), info.verdict === 'blocked' ? 1 : 0)
+      if (declaredBlocking <= 0) continue
+      const tracked = currentRoundTrackedBySlot.get(info.slotId) ?? 0
+      const untracked = declaredBlocking - tracked
+      if (untracked > 0) {
+        const bucket = ensureBucket(info.slotId)
+        bucket.extraBlocking += untracked
+        if (tracked === 0) {
+          bucket.highCount += Math.max(0, Math.trunc(info.high || 0))
+          bucket.mediumCount += Math.max(0, Math.trunc(info.medium || 0))
+        }
+      }
+    }
+  }
+
+  const slotRank = new Map<ReviewerSlotId, number>()
+  orderedSlots.forEach((s, idx) => slotRank.set(s, idx))
+  const finalSlots = Array.from(grouped.keys()).sort((a, b) => {
+    const ra = slotRank.get(a)
+    const rb = slotRank.get(b)
+    if (ra !== undefined && rb !== undefined) return ra - rb
+    if (ra !== undefined) return -1
+    if (rb !== undefined) return 1
+    return cmpCodePoint(a, b)
+  })
+
+  return finalSlots
+    .map((slotId): ProposerFixQueueEntry | null => {
+      const b = grouped.get(slotId)!
+      const findingCount = b.issueIds.length + b.extraBlocking
+      if (findingCount <= 0) return null
+      return {
+        slotId,
+        agent: baseAgentOf(slotId),
+        issueIds: b.issueIds,
+        findingCount,
+        highCount: b.highCount,
+        mediumCount: b.mediumCount
+      }
+    })
+    .filter((x): x is ProposerFixQueueEntry => x !== null)
 }
 
 export function isEntryConfirmedValid(entry: Pick<
@@ -372,6 +516,34 @@ export function readFindingsLedger(dir: string): CrFindingsLedger | null {
       : undefined
     const previousRunId =
       typeof parsed.previousRunId === 'string' && parsed.previousRunId.trim() ? parsed.previousRunId.trim() : undefined
+    const proposerFixQueue: ProposerFixQueueEntry[] | undefined = Array.isArray(parsed.proposerFixQueue)
+      ? parsed.proposerFixQueue
+          .map((q): ProposerFixQueueEntry | null => {
+            if (!q || typeof q !== 'object' || Array.isArray(q)) return null
+            const qr = q as Record<string, unknown>
+            const slotId = typeof qr.slotId === 'string' && isValidReviewerSlotId(qr.slotId) ? qr.slotId : null
+            if (!slotId) return null
+            const issueIds = Array.isArray(qr.issueIds)
+              ? Array.from(new Set(qr.issueIds.map(id => normalizeIssueId(id)).filter((id): id is string => Boolean(id))))
+              : []
+            const highCount = typeof qr.highCount === 'number' && Number.isSafeInteger(qr.highCount) && qr.highCount >= 0 ? qr.highCount : 0
+            const mediumCount = typeof qr.mediumCount === 'number' && Number.isSafeInteger(qr.mediumCount) && qr.mediumCount >= 0 ? qr.mediumCount : 0
+            const findingCount =
+              typeof qr.findingCount === 'number' && Number.isSafeInteger(qr.findingCount) && qr.findingCount >= issueIds.length
+                ? qr.findingCount
+                : issueIds.length
+            if (findingCount <= 0) return null
+            return {
+              slotId,
+              agent: baseAgentOf(slotId),
+              issueIds,
+              findingCount,
+              highCount,
+              mediumCount
+            }
+          })
+          .filter((q): q is ProposerFixQueueEntry => q !== null)
+      : undefined
     return {
       schemaVersion: 1,
       runId,
@@ -380,6 +552,7 @@ export function readFindingsLedger(dir: string): CrFindingsLedger | null {
       updatedAt,
       ...(missingVerificationSlots && missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
       ...(missingVerificationIssueIds && missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
+      ...(proposerFixQueue && proposerFixQueue.length > 0 ? { proposerFixQueue } : {}),
       entries
     }
   } catch {
@@ -549,6 +722,8 @@ export type BuildOrReconcileLedgerInput = {
   existingLedger?: CrFindingsLedger | null
   reports: ReconcileLedgerReportInput[]
   fixes?: ReconcileLedgerFixInput[]
+  expectedSlots?: readonly ReviewerSlotId[]
+  summaryBlockingBySlot?: readonly SlotSummaryBlockingInfo[]
   allReportsReady?: boolean
   nowIso?: string
 }
@@ -935,6 +1110,15 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
   const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
     (a, b) => parseIssueNumber(a) - parseIssueNumber(b) || cmpCodePoint(a, b)
   )
+  const configuredSlots =
+    Array.isArray(input.expectedSlots) && input.expectedSlots.length > 0
+      ? input.expectedSlots
+      : input.reports.map(r => r.slotId)
+  const proposerFixQueue = computeProposerFixQueue(
+    { round: input.round, entries: orderedEntries },
+    configuredSlots,
+    input.summaryBlockingBySlot
+  )
 
   return {
     schemaVersion: 1,
@@ -944,6 +1128,7 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
     updatedAt: nowIso,
     ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
     ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
+    ...(proposerFixQueue.length > 0 ? { proposerFixQueue } : {}),
     entries: orderedEntries
   }
 }
@@ -956,6 +1141,7 @@ export function applyUserFindingDecision(
     reason?: string
     nowIso?: string
     resetBaseline?: LedgerFindingEntry
+    expectedSlots?: readonly ReviewerSlotId[]
   }
 ): CrFindingsLedger {
   const normalizedId = normalizeIssueId(options.issueId)
@@ -1012,6 +1198,11 @@ export function applyUserFindingDecision(
     throw Error(`Unsupported finding decision action: ${String(options.action)}`)
   }
 
+  if (Array.isArray(options.expectedSlots) && options.expectedSlots.length > 0) {
+    const queue = computeProposerFixQueue(cloned, options.expectedSlots)
+    if (queue.length > 0) cloned.proposerFixQueue = queue
+    else delete cloned.proposerFixQueue
+  }
   cloned.updatedAt = nowIso
   return cloned
 }
@@ -1142,6 +1333,19 @@ export function syncRunFindingsLedger(
   }
 
   const allReportsReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+  const configuredSlots =
+    Array.isArray(run.expected) && run.expected.length > 0
+      ? run.expected
+      : run.launched.map(item => slotKeyOf(item))
+  const summaryBlockingBySlot: SlotSummaryBlockingInfo[] = run.launched
+    .filter(item => item.stage === 'reportReady' && item.findings)
+    .map(item => ({
+      slotId: slotKeyOf(item),
+      high: Math.max(0, Math.trunc(item.findings!.high || 0)),
+      medium: Math.max(0, Math.trunc(item.findings!.medium || 0)),
+      blocking: Math.max(0, Math.trunc(item.findings!.blocking || 0)),
+      verdict: item.findings!.verdict
+    }))
   const next = buildOrReconcileFindingsLedger({
     runId: run.runId,
     round: Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1,
@@ -1150,6 +1354,8 @@ export function syncRunFindingsLedger(
     existingLedger: existing,
     reports,
     fixes,
+    expectedSlots: configuredSlots,
+    summaryBlockingBySlot,
     allReportsReady,
     nowIso: options?.nowIso
   })

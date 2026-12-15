@@ -12,8 +12,11 @@ export const PREPARE_TRIAGE_SCRIPT_FILENAME = 'prepare-triage.mjs'
  */
 export function buildPrepareTriageScript(): string {
   return `#!/usr/bin/env node
-// ReviewDock deterministic pre-triage ledger generator (zero external dependencies).
-// Usage: node prepare-triage.mjs [--dir <reportDir>] [--prev <previousReportDir>]
+// ReviewDock deterministic pre-triage ledger & incremental patch helper (zero external dependencies).
+// Usage:
+//   node prepare-triage.mjs [--dir <reportDir>] [--prev <previousReportDir>]
+//   node prepare-triage.mjs [--dir <reportDir>] --capture-patch <slotId> [--role reviewer|origin]
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -31,6 +34,10 @@ function isValidSlotId(v) {
   if (BASE_AGENTS.has(v)) return true
   const m = v.match(/^([a-z-]+)__([2-9]|[1-9]\\d)$/)
   return Boolean(m && BASE_AGENTS.has(m[1]))
+}
+function baseAgentOf(slotId) {
+  const m = String(slotId || '').match(/^([a-z-]+)__([2-9]|[1-9]\\d)$/)
+  return m ? m[1] : String(slotId || '')
 }
 function normalizeIssueId(raw) {
   if (typeof raw !== 'string') return undefined
@@ -411,6 +418,24 @@ function isReportParsed(markdown) {
   }
   return /\`\`\`reviewdock-findings[ \\t]*\\r?\\n[\\s\\S]*?\`\`\`/i.test(raw)
 }
+function parseReportSummaryBlocking(markdown, slotId) {
+  const raw = String(markdown || '')
+  const hm = raw.match(/<!--\\s*reviewdock-summary\\s*(\\{[\\s\\S]*?\\})\\s*-->/i)
+  if (hm) {
+    try {
+      const obj = JSON.parse(hm[1])
+      const high = typeof obj.high === 'number' && Number.isFinite(obj.high) ? Math.max(0, Math.trunc(obj.high)) : 0
+      const medium = typeof obj.medium === 'number' && Number.isFinite(obj.medium) ? Math.max(0, Math.trunc(obj.medium)) : 0
+      const rawVerdict = typeof obj.verdict === 'string' ? obj.verdict.trim().toLowerCase() : ''
+      const verdict = rawVerdict === 'blocked' ? 'blocked' : undefined
+      const blocking = high + medium
+      if (blocking > 0 || verdict === 'blocked') {
+        return { slotId, high, medium, blocking, ...(verdict ? { verdict } : {}) }
+      }
+    } catch { /* ignore */ }
+  }
+  return null
+}
 function renameWithRetry(src, dest) {
   let lastErr
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -442,15 +467,227 @@ function isBlockingEntryResolved(e) {
   if (e.validity === 'rejected' && (e.validityActor === 'user' || e.withdrawnWithEvidence === true)) return true
   return false
 }
+function isEntryAuthorRejectedOrDisputed(e) {
+  if (!isBlocking(e.severity)) return false
+  if (isBlockingEntryResolved(e)) return false
+  if (e.validity === 'disputed') return true
+  if (e.validity === 'rejected' && e.validityActor !== 'user' && !e.withdrawnWithEvidence) return true
+  return false
+}
+function isEntryEligibleForProposerFix(e) {
+  if (!isBlocking(e.severity)) return false
+  if (isBlockingEntryResolved(e)) return false
+  if (isEntryAuthorRejectedOrDisputed(e)) return false
+  if (e.disposition === 'deferred') return false
+  if (e.disposition === 'fixed' && e.verification !== 'failed') return false
+  return true
+}
+function computeProposerFixQueue(entries, currentRound, configuredSlots, summaryBlockingBySlot) {
+  const orderedSlots = Array.from(new Set((configuredSlots || []).filter(isValidSlotId)))
+  const grouped = new Map()
+  const ensureBucket = (slotId) => {
+    let b = grouped.get(slotId)
+    if (!b) {
+      b = { issueIds: [], highCount: 0, mediumCount: 0, extraBlocking: 0 }
+      grouped.set(slotId, b)
+    }
+    return b
+  }
+  const currentRoundTrackedBySlot = new Map()
+  for (const entry of entries || []) {
+    if (isBlocking(entry.severity) && currentRound !== undefined) {
+      const obs = Array.isArray(entry.observations) ? entry.observations : []
+      const perSlotObs = new Map()
+      for (const o of obs) {
+        if (o.round === currentRound && isBlocking(o.severity)) {
+          perSlotObs.set(o.slotId, (perSlotObs.get(o.slotId) || 0) + 1)
+        }
+      }
+      if (obs.length === 0 && entry.lastSeenRound === currentRound) {
+        for (const s of entry.sources || []) perSlotObs.set(s, Math.max(perSlotObs.get(s) || 0, 1))
+      }
+      if (Array.isArray(entry.verifications)) {
+        for (const v of entry.verifications) {
+          if (v.round === currentRound && (v.result === 'not_fixed' || v.result === 'regressed' || v.result === 'upheld')) {
+            perSlotObs.set(v.slotId, Math.max(perSlotObs.get(v.slotId) || 0, 1))
+          }
+        }
+      }
+      for (const [s, count] of perSlotObs.entries()) {
+        currentRoundTrackedBySlot.set(s, (currentRoundTrackedBySlot.get(s) || 0) + count)
+      }
+    }
+    if (!isEntryEligibleForProposerFix(entry)) continue
+    const srcs = Array.isArray(entry.sources) ? entry.sources.filter(isValidSlotId) : []
+    if (srcs.length === 0) continue
+    const ownerSlot = orderedSlots.find(slot => srcs.includes(slot)) || (orderedSlots.length === 0 ? srcs[0] : orderedSlots[0])
+    if (!ownerSlot) continue
+    const bucket = ensureBucket(ownerSlot)
+    if (!bucket.issueIds.includes(entry.issueId)) {
+      bucket.issueIds.push(entry.issueId)
+      if (entry.severity === 'high') bucket.highCount++
+      else if (entry.severity === 'medium') bucket.mediumCount++
+    }
+  }
+  for (const info of summaryBlockingBySlot || []) {
+    if (!info || !isValidSlotId(info.slotId)) continue
+    const declaredBlocking = Math.max(0, Math.trunc(info.blocking || 0), info.verdict === 'blocked' ? 1 : 0)
+    if (declaredBlocking <= 0) continue
+    const tracked = currentRoundTrackedBySlot.get(info.slotId) || 0
+    const untracked = declaredBlocking - tracked
+    if (untracked > 0) {
+      const bucket = ensureBucket(info.slotId)
+      bucket.extraBlocking += untracked
+      if (tracked === 0) {
+        bucket.highCount += Math.max(0, Math.trunc(info.high || 0))
+        bucket.mediumCount += Math.max(0, Math.trunc(info.medium || 0))
+      }
+    }
+  }
+  const slotRank = new Map()
+  orderedSlots.forEach((s, idx) => slotRank.set(s, idx))
+  const finalSlots = Array.from(grouped.keys()).sort((a, b) => {
+    const ra = slotRank.get(a)
+    const rb = slotRank.get(b)
+    if (ra !== undefined && rb !== undefined) return ra - rb
+    if (ra !== undefined) return -1
+    if (rb !== undefined) return 1
+    return cmpCodePoint(a, b)
+  })
+  return finalSlots.map((slotId) => {
+    const b = grouped.get(slotId)
+    const findingCount = b.issueIds.length + b.extraBlocking
+    if (findingCount <= 0) return null
+    return {
+      slotId,
+      agent: baseAgentOf(slotId),
+      issueIds: b.issueIds,
+      findingCount,
+      highCount: b.highCount,
+      mediumCount: b.mediumCount
+    }
+  }).filter(Boolean)
+}
+function captureGitWorktreeTree(workspacePath, tmpIndexPath) {
+  try {
+    const gitDir = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'rev-parse', '--absolute-git-dir'], {
+      encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+    }).trim()
+    if (!gitDir) return null
+    const env = { ...process.env, LC_ALL: 'C', GIT_INDEX_FILE: tmpIndexPath }
+    const realIndex = path.join(gitDir, 'index')
+    try {
+      const realIndexStat = fs.lstatSync(realIndex, { throwIfNoEntry: false })
+      if (realIndexStat && realIndexStat.isFile()) {
+        fs.copyFileSync(realIndex, tmpIndexPath)
+        try { fs.utimesSync(tmpIndexPath, realIndexStat.atime, realIndexStat.mtime) } catch { /* ignore */ }
+      }
+      execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'add', '-A'], {
+        encoding: 'utf8', timeout: 15000, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+      })
+      const tree = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'write-tree'], {
+        encoding: 'utf8', timeout: 5000, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+      }).trim()
+      return /^[0-9a-f]{40,64}$/i.test(tree) ? tree : null
+    } finally {
+      try { fs.unlinkSync(tmpIndexPath) } catch { /* ignore */ }
+    }
+  } catch { return null }
+}
+function atomicWriteText(filePath, text) {
+  const tmp = filePath + '.' + randomUUID()
+  fs.writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 })
+  renameWithRetry(tmp, filePath)
+}
+function runCapturePatchMode(targetDir, slotId, roleArg) {
+  if (!isValidSlotId(slotId)) {
+    process.stderr.write('Invalid slotId for --capture-patch\\n')
+    process.exit(1)
+  }
+  const meta = readJsonSafe(path.join(targetDir, 'run-meta.json'))
+  const coord = readJsonSafe(path.join(targetDir, 'coordinator-state.json'))
+  const workspacePath = (meta && meta.workspacePath) || (coord && coord.projectDir) || undefined
+  if (!workspacePath) {
+    process.stdout.write(JSON.stringify({ ok: false, slotId, changed: false, reason: 'workspace-unknown' }, null, 2) + '\\n')
+    return
+  }
+  const effectiveRole = roleArg === 'origin' || roleArg === 'reviewer'
+    ? roleArg
+    : ((meta && meta.fixPlan && meta.fixPlan.executor === 'origin') ? 'origin' : 'reviewer')
+  const patchName = effectiveRole === 'origin' ? 'fix-origin.patch' : ('fix-reviewer-' + slotId + '.patch')
+  const patchPath = path.join(targetDir, patchName)
+  const cursorFile = path.join(targetDir, '.fix-tree-cursor.txt')
+  const startFile = path.join(targetDir, '.fix-tree-start.txt')
+  const readValidTree = (f) => {
+    try {
+      const st = fs.lstatSync(f, { throwIfNoEntry: false })
+      if (!st || !st.isFile()) return null
+      const t = fs.readFileSync(f, 'utf8').trim()
+      return /^[0-9a-f]{40,64}$/i.test(t) ? t : null
+    } catch { return null }
+  }
+  let beforeTree = readValidTree(cursorFile)
+  const startTree = readValidTree(startFile)
+  if (!beforeTree && startTree) beforeTree = startTree
+  const tmpIdx = path.join(targetDir, '.git-idx-cap-' + slotId + '-' + randomUUID())
+  const afterTree = captureGitWorktreeTree(workspacePath, tmpIdx)
+  if (!afterTree) {
+    process.stdout.write(JSON.stringify({ ok: false, slotId, changed: false, reason: 'non-git-or-tree-failed' }, null, 2) + '\\n')
+    return
+  }
+  if (!beforeTree) {
+    atomicWriteText(cursorFile, afterTree + '\\n')
+    process.stdout.write(JSON.stringify({ ok: true, slotId, changed: false, reason: 'initialized-cursor' }, null, 2) + '\\n')
+    return
+  }
+  let hasPriorPatch = false
+  try {
+    hasPriorPatch = fs.readdirSync(targetDir).some(n => /^fix-(?:origin|reviewer-[a-z0-9_-]+|[a-z0-9_-]+)\\.patch$/i.test(n))
+  } catch { /* ignore */ }
+  if (afterTree === beforeTree && !hasPriorPatch && startTree && startTree !== afterTree) {
+    beforeTree = startTree
+  }
+  if (afterTree === beforeTree) {
+    process.stdout.write(JSON.stringify({ ok: true, slotId, changed: false, patchLines: 0, patchFiles: [] }, null, 2) + '\\n')
+    return
+  }
+  const diff = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'diff', '--binary', beforeTree, afterTree], {
+    encoding: 'utf8', timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+  })
+  if (!diff.trim()) {
+    atomicWriteText(cursorFile, afterTree + '\\n')
+    process.stdout.write(JSON.stringify({ ok: true, slotId, changed: false, patchLines: 0, patchFiles: [] }, null, 2) + '\\n')
+    return
+  }
+  atomicWriteText(patchPath, diff)
+  atomicWriteText(cursorFile, afterTree + '\\n')
+  const patchLines = diff.split(/\\r?\\n/).filter(l => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length
+  let patchFiles = []
+  try {
+    const rawFiles = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'diff', '--name-only', '-z', beforeTree, afterTree], {
+      encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+    })
+    patchFiles = Array.from(new Set(rawFiles.split('\\0').filter(Boolean))).slice(0, 500)
+  } catch { /* ignore */ }
+  process.stdout.write(JSON.stringify({ ok: true, slotId, changed: true, patchPath, patchLines, patchFiles }, null, 2) + '\\n')
+}
 function obsKey(o) { return o.round + '|' + o.slotId + '|' + o.severity + '|' + (o.file || '') + '|' + (o.line ?? '') + '|' + o.title }
 
 // Parse CLI args
 const argv = process.argv.slice(2)
 let targetDir = path.dirname(fileURLToPath(import.meta.url))
 let prevDirArg = null
+let capturePatchSlot = null
+let capturePatchRole = null
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--dir' && argv[i + 1]) { targetDir = path.resolve(argv[++i]) }
   else if (argv[i] === '--prev' && argv[i + 1]) { prevDirArg = path.resolve(argv[++i]) }
+  else if (argv[i] === '--capture-patch' && argv[i + 1]) { capturePatchSlot = argv[++i] }
+  else if (argv[i] === '--role' && argv[i + 1]) { capturePatchRole = argv[++i] }
+}
+if (capturePatchSlot) {
+  runCapturePatchMode(targetDir, capturePatchSlot, capturePatchRole)
+  process.exit(0)
 }
 
 const meta = readJsonSafe(path.join(targetDir, 'run-meta.json'))
@@ -544,10 +781,12 @@ if (previousLedger && Array.isArray(previousLedger.entries)) {
 const reports = reportSlots.map((slotId) => {
   const raw = fs.readFileSync(path.join(targetDir, slotId + '-review.md'), 'utf8')
   const ver = parseVerificationBlock(raw)
+  const summaryBlocking = parseReportSummaryBlocking(raw, slotId)
   return {
     slotId,
     parsed: isReportParsed(raw),
     findings: extractStructuredFindings(raw, slotId, workspacePath),
+    ...(summaryBlocking ? { summaryBlocking } : {}),
     ...(ver.present ? { verification: ver } : {})
   }
 })
@@ -809,6 +1048,9 @@ const missingVerificationSlots = Array.from(missingVerificationSlotsSet)
 const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
   (a, b) => parseIssueNumber(a) - parseIssueNumber(b) || cmpCodePoint(a, b)
 )
+const configuredSlots = validExpectedOrder.length > 0 ? validExpectedOrder : reportSlots
+const summaryBlockingBySlot = reports.map(r => r.summaryBlocking).filter(Boolean)
+const proposerFixQueue = computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot)
 const ledger = {
   schemaVersion: 1,
   runId,
@@ -817,6 +1059,7 @@ const ledger = {
   updatedAt: nowIso,
   ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
   ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
+  ...(proposerFixQueue.length > 0 ? { proposerFixQueue } : {}),
   entries: orderedEntries
 }
 const ledgerPath = path.join(targetDir, 'findings-ledger.json')
@@ -831,6 +1074,7 @@ const output = {
   totalCount: orderedEntries.length,
   blockingCount: blockingEntries.length,
   pendingBlockingCount: blockingEntries.filter(e => !isBlockingEntryResolved(e)).length,
+  proposerFixQueue,
   ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
   ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
   issues: orderedEntries.map(e => ({

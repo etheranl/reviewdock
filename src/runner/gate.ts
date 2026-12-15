@@ -46,8 +46,11 @@ export type ResolveFixPlanInput = {
  * - non-Git workspace -> read-only (`non-git`, never mutate without patch rollback protection)
  * - autoFix=true, fixWithReviewer=false -> `origin` ONLY when a reusable user chat/terminal exists;
  *   otherwise downgrades cleanly to read-only (`no-origin-session`), NEVER silently falling back to reviewer edits.
- * - autoFix=true, fixWithReviewer=true -> freezes `reviewers[0]` as dedicated fixer (`reviewer`) ONLY when at
- *   least 2 reviewer slots exist so a peer re-verifies; otherwise read-only (`reviewer-fix-needs-peer`, never origin).
+ * - autoFix=true, fixWithReviewer=true ->
+ *   - 2+ reviewer slots -> proposer-owned sequential self-fix (`reviewerFixMode: 'proposer-sequential'`, no statically
+ *     locked fixer slot; after parallel read-only audit, only slots owning actionable blocking findings fix sequentially).
+ *   - 1 reviewer slot -> single-reviewer self-fix (`reviewerFixMode: 'single-self-fix'`, `reason: 'single-reviewer-direct'`,
+ *     `hasIndependentReReview: false`; audits first, then directly fixes its own blocking findings with an unverified notice).
  */
 export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
   const autoFixRequested =
@@ -117,19 +120,7 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
     }
   }
 
-  // Reviewer fix requires at least 2 reviewer slots so a peer can independently re-verify;
-  // a single reviewer would have to self-review, self-fix, and self-verify. Never downgrade to origin fix.
-  if (input.reviewers.length < 2) {
-    return {
-      executor: 'none',
-      reason: 'reviewer-fix-needs-peer',
-      autoFixRequested: true,
-      fixWithReviewerRequested: true,
-      hasIndependentReReview: false
-    }
-  }
-  const fixerSlot = input.reviewers[0]
-  if (!fixerSlot) {
+  if (input.reviewers.length === 0) {
     return {
       executor: 'none',
       reason: 'policy-off',
@@ -138,19 +129,37 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
       hasIndependentReReview: false
     }
   }
-  const fixerAgent = baseAgentOf(fixerSlot)
-  const includeSlotId =
-    isExtraSlotId(fixerSlot) ||
-    input.reviewers.some(r => r !== fixerSlot && baseAgentOf(r) === fixerAgent)
+  if (input.reviewers.length === 1) {
+    const fixerSlot = input.reviewers[0]
+    const fixerAgent = baseAgentOf(fixerSlot)
+    const includeSlotId = isExtraSlotId(fixerSlot)
+    return {
+      executor: 'reviewer',
+      agent: fixerAgent,
+      ...(includeSlotId ? { slotId: fixerSlot } : {}),
+      reviewerFixMode: 'single-self-fix',
+      reason: 'single-reviewer-direct',
+      autoFixRequested: true,
+      fixWithReviewerRequested: true,
+      hasIndependentReReview: false
+    }
+  }
+  // Multi-reviewer (`>= 2` slots): do NOT statically lock slot #1; after parallel read-only audit,
+  // only reviewer slots owning actionable blocking findings execute sequential proposer-owned self-fix.
   return {
     executor: 'reviewer',
-    agent: fixerAgent,
-    ...(includeSlotId ? { slotId: fixerSlot } : {}),
+    reviewerFixMode: 'proposer-sequential',
     reason: 'ok',
     autoFixRequested: true,
     fixWithReviewerRequested: true,
     hasIndependentReReview: true
   }
+}
+
+export function isProposerSequentialFixPlan(plan: CrFixPlan | undefined): boolean {
+  if (!plan || plan.executor !== 'reviewer') return false
+  if (plan.reviewerFixMode === 'proposer-sequential') return true
+  return Boolean(plan.hasIndependentReReview && !plan.slotId && !plan.agent)
 }
 
 export function resolveEffectiveFixPlan(
@@ -305,6 +314,9 @@ export function resolveReReviewersForFixPlan(
   if (plan.executor === 'origin') {
     return [...originLineup]
   }
+  if (originLineup.length < 2 || plan.hasIndependentReReview === false) {
+    return []
+  }
   const planFixerKey = plan.slotId || plan.agent
   const fixedSet = new Set<ReviewerSlotId>(
     fixedAgentsOverride && fixedAgentsOverride.length > 0
@@ -315,8 +327,8 @@ export function resolveReReviewersForFixPlan(
   )
   const remaining = originLineup.filter(a => !fixedSet.has(a))
   if (remaining.length > 0) return remaining
-  // Legacy multi-fixer mutual cross-review fallback: when 2+ distinct reviewers produced patches in the same round,
-  // each reviewer can still cross-review the others' edits. Single-reviewer runs always return [] (self-verify only).
+  // Mutual cross-review when 2+ distinct reviewers produced patches in the same round:
+  // each reviewer cross-reviews the other reviewers' edits and checks regressions.
   return fixedSet.size >= 2 && originLineup.length >= 2 ? [...originLineup] : []
 }
 

@@ -38,15 +38,16 @@ export {
 
 export {
   FINDINGS_LEDGER_FILENAME, applyUserFindingDecision, buildOrReconcileFindingsLedger, buildSeededLedgerForRetry,
-  computeLedgerVerificationProgress, computeReviewerContributions, formatIssueId,
+  computeLedgerVerificationProgress, computeProposerFixQueue, computeReviewerContributions, formatIssueId,
   isBlockingEntryResolved, isBlockingSeverity, isEntryAuthorRejectedOrDisputed, isEntryConfirmedValid,
-  readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger, type ReviewerContributionStat
+  isEntryEligibleForProposerFix, readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger,
+  type ReviewerContributionStat, type SlotSummaryBlockingInfo
 } from './runner/ledger'
 export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareTriageScript } from './runner/triage-script'
 
 export {
-  evaluateGate, isRunActive, needsMoreCycles, resolveEffectiveFixPlan, resolveFixPatchFileName,
-  resolveFixPlan, resolveNextRound, resolveReReviewersForFixPlan, roundGate
+  evaluateGate, isProposerSequentialFixPlan, isRunActive, needsMoreCycles, resolveEffectiveFixPlan,
+  resolveFixPatchFileName, resolveFixPlan, resolveNextRound, resolveReReviewersForFixPlan, roundGate
 } from './runner/gate'
 
 export {

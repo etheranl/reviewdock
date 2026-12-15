@@ -229,6 +229,35 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     dispatches = validated
   }
 
+  let fixDispatches: CrCoordinatorDispatchEntry[] | undefined
+  if (obj.fixDispatches !== undefined) {
+    if (!Array.isArray(obj.fixDispatches)) return null
+    const validated: CrCoordinatorDispatchEntry[] = []
+    for (const d of obj.fixDispatches) {
+      const entry = validateDispatchEntry(d)
+      if (!entry) return null
+      validated.push(entry)
+    }
+    fixDispatches = validated
+  }
+
+  let activeFixSlot: ReviewerSlotId | undefined
+  if (obj.activeFixSlot !== undefined) {
+    if (!isValidReviewerSlotId(obj.activeFixSlot)) return null
+    activeFixSlot = obj.activeFixSlot
+  }
+
+  let fixQueue: ReviewerSlotId[] | undefined
+  if (obj.fixQueue !== undefined) {
+    if (!Array.isArray(obj.fixQueue)) return null
+    const validatedQueue: ReviewerSlotId[] = []
+    for (const entry of obj.fixQueue) {
+      if (!isValidReviewerSlotId(entry)) return null
+      if (!validatedQueue.includes(entry)) validatedQueue.push(entry)
+    }
+    fixQueue = validatedQueue
+  }
+
   let fixSummaryPath: string | undefined
   if (obj.fixSummaryPath !== undefined) {
     const validated = validateSafeFixSummaryPath(obj.fixSummaryPath, safeReportDir)
@@ -256,6 +285,9 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     expectedReviewers,
     ...(expectedSlots ? { expectedSlots } : {}),
     ...(dispatches !== undefined ? { dispatches } : {}),
+    ...(fixDispatches !== undefined ? { fixDispatches } : {}),
+    ...(activeFixSlot ? { activeFixSlot } : {}),
+    ...(fixQueue !== undefined ? { fixQueue } : {}),
     ...(fixSummaryPath ? { fixSummaryPath } : {}),
     ...(nextRoundDir ? { nextRoundDir } : {}),
     updatedAt: obj.updatedAt
