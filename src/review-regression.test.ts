@@ -877,7 +877,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   assert.equal(createDefaultConfig().reviewPolicy.fixWithReviewer, false)
   assert.equal(createDefaultConfig().reviewPolicy.allowDirectFixAndReReview, true)
 
-  // 1. Single reviewer slot + fixWithReviewer=true: no peer to re-verify -> read-only run (reviewer-fix-needs-peer), no direct-fix spec
+  // 1. Single reviewer slot + fixWithReviewer=true: allow direct self-fix (single-reviewer-direct, hasIndependentReReview=false)
   const singleCfg = createDefaultConfig()
   singleCfg.reviewers = ['codex']
   singleCfg.reviewPolicy.autoFixAndReReview = true
@@ -890,7 +890,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
     catalog,
     clientRequestId: randomUUID(),
     dispatchMode: 'direct',
-    now: new Date('2026-12-01T09:00:00.000Z'),
+    now: new Date(Date.now() - 10 * 60 * 1000),
     execute: async (_bin, args) => {
       singleCalls.push(args)
       return { stdout: reply(), stderr: '' }
@@ -898,11 +898,14 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   })
   await tick()
   const singleSpec = fs.readFileSync(path.join(s1.reportDir, 'spec-codex.md'), 'utf8')
-  assert.equal(singleSpec.includes('Direct Fix & Verification Mode'), false)
-  assert.ok(singleSpec.includes('Do not modify project files, commit, push, or switch branches'))
-  assert.equal(s1.fixPlan?.reason, 'reviewer-fix-needs-peer')
-  assert.ok(singleCalls[0].join(' ').includes('read-only review spec'))
-  fs.writeFileSync(s1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
+  assert.equal(singleSpec.includes('Direct Fix & Verification Mode'), true)
+  assert.equal(s1.fixPlan?.executor, 'reviewer')
+  assert.equal(s1.fixPlan?.agent, 'codex')
+  assert.equal(s1.fixPlan?.reviewerFixMode, 'single-self-fix')
+  assert.equal(s1.fixPlan?.reason, 'single-reviewer-direct')
+  assert.equal(s1.fixPlan?.hasIndependentReReview, false)
+  assert.ok(singleCalls[0].join(' ').includes('code review & direct-fix spec'))
+  fs.writeFileSync(s1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
   const s1Done = reconcileRunStatus(s1.clientRequestId)!
   assert.equal(s1Done.reportsComplete, true)
   assert.equal(s1Done.fixHandoff, undefined)
@@ -972,19 +975,29 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   })
   assert.equal(parseFixSummaryMarkdown('Status: blocked — cannot fix without schema migration').status, 'blocked')
 
-  // Both Codex AND Antigravity find blocking defects -> designated reviewer (`codex`) owns fixing
+  // Both Codex AND Antigravity find blocking defects -> proposer-owned sequential queue [codex, antigravity]
   fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":2,"medium":1,"low":0,"info":0} -->\n')
   fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":1,"info":0} -->\n')
   const fixing0 = reconcileRunStatus(r1.clientRequestId)!
   assert.equal(fixing0.fixHandoff?.phase, 'fixing')
   assert.equal(fixing0.fixHandoff?.fixerRole, 'reviewer')
   assert.equal(fixing0.fixHandoff?.fixer, 'codex')
-  assert.deepEqual(fixing0.fixHandoff?.reReviewers, ['antigravity'])
+  assert.deepEqual(fixing0.fixHandoff?.queue.map(s => [s.agent, s.phase]), [['codex', 'fixing'], ['antigravity', 'queued']])
+  assert.deepEqual(fixing0.fixHandoff?.reReviewers, ['codex', 'antigravity'])
 
-  // Coordinator writes fix-summary-codex.md -> advances to fixApplied, then external Round 2 directory links cleanly
-  fs.writeFileSync(fixing0.fixHandoff!.reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":2,"changedFiles":["src/a.ts"],"testsPassed":true} -->\nCoordinator fixed findings.\n')
+  // Fixer #1 (codex) writes fix-summary-codex.md -> strictly promotes Fixer #2 (antigravity) to 'fixing'
+  fs.writeFileSync(fixing0.fixHandoff!.reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":2,"changedFiles":["src/a.ts"],"testsPassed":true} -->\nCodex fixed its findings.\n')
+  const fixing1 = reconcileRunStatus(r1.clientRequestId)!
+  assert.equal(fixing1.fixHandoff?.phase, 'fixing')
+  assert.equal(fixing1.fixHandoff?.fixer, 'antigravity')
+  assert.deepEqual(fixing1.fixHandoff?.queue.map(s => [s.agent, s.phase]), [['codex', 'fixed'], ['antigravity', 'fixing']])
+
+  // Fixer #2 (antigravity) writes fix-summary-antigravity.md -> advances to fixApplied, then external Round 2 directory links cleanly
+  fs.writeFileSync(fixing1.fixHandoff!.reportPath, '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/b.ts"],"testsPassed":true} -->\nAntigravity fixed its finding.\n')
   const fixApplied = reconcileRunStatus(r1.clientRequestId)!
   assert.equal(fixApplied.fixHandoff?.phase, 'fixApplied')
+  assert.equal(fixApplied.fixHandoff?.filesChanged, 3)
+  assert.equal(fixApplied.fixHandoff?.testsPassed, true)
 
   const r2Stamp = new Date(Date.now() - 2 * 60 * 1000).toISOString().replace(/[-:.]/g, '').replace(/\d{3}Z$/, 'Z')
   const extR2Id = `${r2Stamp}-r2`
@@ -3090,8 +3103,8 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   assert.equal(fs.readFileSync(path.join(proj, 'src', 'b.ts'), 'utf8'), 'export const b = 2\n')
   assert.equal(fs.readFileSync(path.join(proj, 'dirty.txt'), 'utf8'), 'user dirty\n')
 
-  // 4. Explicit refusal on single-reviewer agent send falls back to direct dispatch with a read-only spec
-  //    (1 reviewer slot + fixWithReviewer -> reviewer-fix-needs-peer, never silently self-fix)
+  // 4. Explicit refusal on single-reviewer agent send falls back to direct dispatch with single-reviewer self-fix spec
+  //    (1 reviewer slot + fixWithReviewer -> single-reviewer-direct, hasIndependentReReview: false)
   const refusedExec = async (_bin: string, args: string[]) => {
     if (args[0] === 'agent' && args[1] === 'send') {
       return { stdout: JSON.stringify({ ok: false, error: { code: 'incompatible_runtime', message: 'unsupported' } }), stderr: '' }
@@ -3107,8 +3120,11 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   await tick()
   await tick()
   const fbSpec = fs.readFileSync(path.join(fbRun.reportDir, 'spec-devin.md'), 'utf8')
-  assert.ok(fbSpec.includes('Independent Read-Only Code Review'), 'Fallback direct dispatch keeps a read-only spec when reviewer fix lacks a peer')
-  assert.equal(fbRun.fixPlan?.reason, 'reviewer-fix-needs-peer')
+  assert.ok(fbSpec.includes('Code Review & Direct Fix'), 'Fallback direct dispatch enables single-reviewer direct self-fix spec')
+  assert.equal(fbRun.fixPlan?.executor, 'reviewer')
+  assert.equal(fbRun.fixPlan?.reviewerFixMode, 'single-self-fix')
+  assert.equal(fbRun.fixPlan?.reason, 'single-reviewer-direct')
+  assert.equal(fbRun.fixPlan?.hasIndependentReReview, false)
 }))
 
 test('antigravity 首轮自修：终端回执重放与取消信号、工作区标识与 CR 会话过滤、跨轮范围继承及预览路径守卫', async () => isolated(async dir => {

@@ -885,7 +885,7 @@ test('v1.4.0 Wave 1 (Task B): same-tool dual-model orchestrated review isolates 
   })
   assert.equal(originPlan.executor, 'origin')
 
-  // Verify reviewer-fix plan freezes exact fixer slotId when extra slot leads
+  // Verify reviewer-fix plan uses proposer-sequential for >= 2 slots (no static slot lock) and freezes exact slotId for 1-slot self-fix
   const reviewerFixPlan = resolveFixPlan({
     policy: { ...cfg.reviewPolicy, fixWithReviewer: true },
     isGitWorkspace: true,
@@ -895,8 +895,19 @@ test('v1.4.0 Wave 1 (Task B): same-tool dual-model orchestrated review isolates 
     reviewers: ['antigravity__2', 'antigravity']
   })
   assert.equal(reviewerFixPlan.executor, 'reviewer')
-  assert.equal(reviewerFixPlan.agent, 'antigravity')
-  assert.equal(reviewerFixPlan.slotId, 'antigravity__2')
+  assert.equal(reviewerFixPlan.reviewerFixMode, 'proposer-sequential')
+  assert.equal(reviewerFixPlan.agent, undefined)
+  assert.equal(reviewerFixPlan.slotId, undefined)
+  const singleExtraSlotPlan = resolveFixPlan({
+    policy: { ...cfg.reviewPolicy, fixWithReviewer: true },
+    isGitWorkspace: true,
+    dispatchMode: 'direct',
+    reviewers: ['antigravity__2']
+  })
+  assert.equal(singleExtraSlotPlan.executor, 'reviewer')
+  assert.equal(singleExtraSlotPlan.agent, 'antigravity')
+  assert.equal(singleExtraSlotPlan.slotId, 'antigravity__2')
+  assert.equal(singleExtraSlotPlan.reviewerFixMode, 'single-self-fix')
   assert.equal(resolveFixPatchFileName('reviewer', 'antigravity__2'), 'fix-reviewer-antigravity__2.patch')
 
   // Launch orchestrated dual-model Antigravity run (no explicit mode -> length 2 MUST orchestrate, never degrade to direct)
@@ -1779,7 +1790,9 @@ else:
     for (let i = 0; i < 40; i++) {
       const live = getRunStatus(runB3.clientRequestId)
       if (live?.dispatchSettled) {
-        assert.equal(live.fixPlan?.slotId, 'antigravity__2', 'M3: frozen reviewer-fix plan must keep antigravity__2')
+        assert.equal(live.fixPlan?.executor, 'reviewer')
+        assert.equal(live.fixPlan?.reviewerFixMode, 'proposer-sequential', 'M3: >= 2 slots reviewer-fix plan uses proposer-sequential without static slot lock')
+        assert.equal(live.fixPlan?.slotId, undefined)
         break
       }
       await sleep(20)

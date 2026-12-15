@@ -839,12 +839,12 @@ test('L-8 + I-3 + I-4: Windows .cmd argument escaping blocks metacharacters/newl
   assert.equal(workerSrc.includes('function execOrcaCli'), false, 'worker.ts must not duplicate execOrcaCli')
   assert.equal(workerSrc.includes('execCli('), true, 'worker.ts must reuse shared execCli')
 
-  // I-3: Dead remnants removed
+  // I-3: Dead remnants removed (note: spec-fix-* and nextQueued are active again for proposer-sequential reviewer self-fix)
   const protocolSrc = fs.readFileSync(path.join(srcDir, 'protocol.ts'), 'utf8')
   const dispatchSrc = fs.readFileSync(path.join(srcDir, 'runner', 'dispatch.ts'), 'utf8')
   const reconcileSrc = fs.readFileSync(path.join(srcDir, 'runner', 'reconcile.ts'), 'utf8')
   assert.equal(protocolSrc.includes('nextClientRequestId'), false, 'unused nextClientRequestId must be removed from protocol.ts')
-  assert.equal(dispatchSrc.includes('spec-fix-'), false, 'unused spec-fix-* probe must be removed from dispatch.ts')
+  assert.equal(dispatchSrc.includes('spec-fix-'), true, 'active proposer-sequential Devin launch routing must inspect spec-fix-*')
   assert.equal(reconcileSrc.includes("owner: singleAuthorFix ? 'originalSession' : 'reviewers'"), false, 'dead owner: reviewers branch must be removed from reconcile.ts')
-  assert.equal(reconcileSrc.includes('const nextQueued = queue.find'), false, 'unreachable nextQueued promotion block must be removed from reconcile.ts')
+  assert.equal(reconcileSrc.includes('const nextQueued = preferredNext ?? queue.find'), true, 'active proposer-sequential reconciliation must promote the next queued fixer')
 })

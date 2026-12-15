@@ -909,20 +909,24 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(act('allow-direct-fix').getAttribute('aria-checked') === 'true' && !act('fix-with-reviewer').disabled && act('fix-with-reviewer').getAttribute('aria-checked') === 'false', '主开关开启后子开关解锁且保持原关闭态');
         // State 1: origin
         check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'origin' && q('.fix-plan-preview').textContent.includes('current conversation') && !q('.fix-plan-preview').classList.contains('is-warn'), 'fixPlanPreview 态 1：origin 由当前原对话修复');
-        // Enable fix-with-reviewer -> State 2: reviewer peer re-review
-        window.nextFixPlanPreview = { executor: 'reviewer', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true };
+        // Enable fix-with-reviewer -> State 2: proposer-owned sequential self-fix (>= 2 reviewers)
+        window.nextFixPlanPreview = { executor: 'reviewer', reviewerFixMode: 'proposer-sequential', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true };
         act('fix-with-reviewer').click(); await tick();
         check(latest('cr.setReviewPolicy').input.fixWithReviewer === true, '点击子开关发送 fixWithReviewer=true');
         fixture.config.reviewPolicy.fixWithReviewer = true;
         fixture.revision = ++localeRevision;
         pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
         check(act('fix-with-reviewer').getAttribute('aria-checked') === 'true' && q('#toast').textContent.includes('delegate fixes to reviewer'), '开启子开关更新回执并弹反馈');
-        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer' && q('.fix-plan-preview').dataset.fixPlanReason === 'ok' && q('.fix-plan-preview').textContent.includes('Codex') && q('.fix-plan-preview').textContent.includes('verify regressions'), 'fixPlanPreview 态 2：多评审员下首位评审员修复 + 同伴独立复审');
-        // State 3: reviewer-fix-needs-peer (single reviewer slot -> read-only warning)
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer' && q('.fix-plan-preview').dataset.fixPlanReason === 'ok' && q('.fix-plan-preview').textContent.includes('parallel audit') && q('.fix-plan-preview').textContent.includes('sequential self-fix'), 'fixPlanPreview 态 2：多评审员并行只读审计 + 按提案槽位顺序各自修复');
+        // State 3: single-reviewer self-fix (allowed with explicit no-independent-re-review notice)
         fixture.config.reviewers = ['antigravity'];
-        window.nextFixPlanPreview = { executor: 'none', reason: 'reviewer-fix-needs-peer', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
+        window.nextFixPlanPreview = { executor: 'reviewer', agent: 'antigravity', reviewerFixMode: 'single-self-fix', reason: 'single-reviewer-direct', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
         broadcast(++localeRevision); await tick(); await tick();
-        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'none' && q('.fix-plan-preview').dataset.fixPlanReason === 'reviewer-fix-needs-peer' && q('.fix-plan-preview').classList.contains('is-warn') && q('.fix-plan-preview').textContent.includes('at least 2 reviewers'), 'fixPlanPreview 态 3：单评审槽位 Reviewer 修复降级只读警告');
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer' && q('.fix-plan-preview').dataset.fixPlanReason === 'single-reviewer-direct' && q('.fix-plan-preview').classList.contains('is-warn') && q('.fix-plan-preview').textContent.includes('Antigravity') && q('.fix-plan-preview').textContent.includes('no independent re-review'), 'fixPlanPreview 态 3：单评审槽位允许直接自修并提示无独立复核');
+        // Backward compatibility: historical reviewer-fix-needs-peer preview still renders cleanly
+        window.nextFixPlanPreview = { executor: 'none', reason: 'reviewer-fix-needs-peer', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
+        await triggerScopeRefresh();
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'none' && q('.fix-plan-preview').dataset.fixPlanReason === 'reviewer-fix-needs-peer' && q('.fix-plan-preview').classList.contains('is-warn') && q('.fix-plan-preview').textContent.includes('at least 2 reviewers'), 'fixPlanPreview 兼容态：历史 reviewer-fix-needs-peer 记录仍可正常渲染');
         // Disable master toggle while fixWithReviewer is true -> sub-toggle is disabled BUT preserves aria-checked="true"
         window.nextFixPlanPreview = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: true, hasIndependentReReview: false };
         act('allow-direct-fix').click(); await tick();
@@ -3859,6 +3863,229 @@ test('real Chromium renders Batch 4 architecture lenses alongside Carried/Covera
         events['cr.runChanged'](codeRun);
         await tick();
         check(all('[data-arch-lens]').length === 0, 'Code mode run never renders architecture lens badges');
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium renders proposer-sequential fix preview, single-reviewer self-fix & unverified notice, multi-patch LIFO undo hint, and legacy compatibility across all 11 locales at 330px', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision;
+        fixture.config.reviewMode = 'code';
+        fixture.config.reviewers = ['antigravity', 'antigravity__2'];
+        fixture.config.extraSlots = { antigravity__2: { baseAgent: 'antigravity', settings: { model: 'gemini-3-1-pro' } } };
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = true;
+        fixture.workspaceProfile = { workspaceKey: 'ws-self-fix', source: 'workspace', hasOverride: true, displayName: 'demo-self-fix', focus: '' };
+
+        // 1. Multi-reviewer proposer-sequential preview + multi-patch LIFO undo hint across ALL 11 locales at 330px
+        window.nextFixPlanPreview = {
+          executor: 'reviewer',
+          reviewerFixMode: 'proposer-sequential',
+          reason: 'ok',
+          autoFixRequested: true,
+          fixWithReviewerRequested: true,
+          hasIndependentReReview: true
+        };
+        const multiFixRun = {
+          runId: 'run-seq-fix-1',
+          revision: 1,
+          clientRequestId: 'req-seq-fix-1',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 80000,
+          project: 'demo-self-fix',
+          workspacePath: '/tmp/demo-self-fix',
+          workspaceId: 'wt-self-fix',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/reports/demo-self-fix/run-seq-fix-1',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          resolvedScopeSummary: 'Working tree diff (2 files)',
+          scopeToken: 'scope-seq',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['antigravity', 'antigravity__2'],
+          actual: ['antigravity', 'antigravity__2'],
+          failed: [],
+          reportsComplete: true,
+          fixPlan: copy(window.nextFixPlanPreview),
+          gate: {
+            verdict: 'BLOCKED',
+            reason: 'blocking',
+            high: 1, medium: 1, low: 0, info: 0, blocking: 2, advisory: 0, total: 2,
+            parsedCount: 2,
+            reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: false
+          },
+          launched: [
+            {
+              agent: 'antigravity', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gemini-3-pro' }, effective: { model: 'gemini-3-pro' },
+              reportPath: '/tmp/reports/demo-self-fix/run-seq-fix-1/antigravity-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 }
+            },
+            {
+              agent: 'antigravity', slotId: 'antigravity__2', status: 'accepted', stage: 'reportReady',
+              requested: { model: 'gemini-3-1-pro' }, effective: { model: 'gemini-3-1-pro' },
+              reportPath: '/tmp/reports/demo-self-fix/run-seq-fix-1/antigravity__2-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1 }
+            }
+          ],
+          fixHandoff: {
+            fixerRole: 'reviewer',
+            fixer: 'antigravity',
+            fixerSlotId: 'antigravity__2',
+            phase: 'fixApplied',
+            startedAt: Date.now() - 40000,
+            completedAt: Date.now() - 5000,
+            filesChanged: 2,
+            testsPassed: true,
+            reReviewers: ['antigravity', 'antigravity__2'],
+            reportPath: '/tmp/reports/demo-self-fix/run-seq-fix-1/fix-summary-antigravity__2.md',
+            queue: [
+              {
+                agent: 'antigravity', role: 'reviewer', phase: 'fixed',
+                ownedIssueIds: ['RD-001'],
+                reportPath: '/tmp/reports/demo-self-fix/run-seq-fix-1/fix-summary-antigravity.md',
+                patchPath: '/tmp/reports/demo-self-fix/run-seq-fix-1/fix-reviewer-antigravity.patch',
+                changedFiles: ['src/overlap.ts'],
+                filesChanged: 1, testsPassed: true
+              },
+              {
+                agent: 'antigravity', slotId: 'antigravity__2', role: 'reviewer', phase: 'fixed',
+                ownedIssueIds: ['RD-002'],
+                reportPath: '/tmp/reports/demo-self-fix/run-seq-fix-1/fix-summary-antigravity__2.md',
+                patchPath: '/tmp/reports/demo-self-fix/run-seq-fix-1/fix-reviewer-antigravity__2.patch',
+                changedFiles: ['src/overlap.ts'],
+                filesChanged: 1, testsPassed: true
+              }
+            ]
+          }
+        };
+
+        window.nextLatestRun = copy(multiFixRun);
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        hostEvents['workspace.changed']({ context: { workspaceId: 'wt-self-fix', displayName: 'demo-self-fix', branch: 'main' } });
+        await tick(); await tick(); await tick();
+
+        // Click Undo on Fixer #1 -> opens confirm bar WITH LIFO hint
+        const undoFirstBtn = q('[data-action="revert-fix-patch"][data-slot-id="antigravity"]');
+        check(Boolean(undoFirstBtn), 'Undo button rendered for Fixer #1');
+        undoFirstBtn.click();
+        await tick();
+
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const preview = q('.fix-plan-preview');
+          check(Boolean(preview) && preview.dataset.fixPlanExecutor === 'reviewer' && preview.dataset.fixPlanReason === 'ok', 'Proposer-sequential preview rendered in ' + loc);
+          const lifo = q('[data-undo-lifo-hint="true"]');
+          check(Boolean(lifo) && lifo.textContent.trim().length > 0, 'LIFO undo hint visible for Fixer #1 in ' + loc);
+          check(document.documentElement.scrollWidth === 330, 'Proposer-sequential + LIFO undo zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // Click Undo on Fixer #2 (the latest patch) -> confirm bar must NOT show LIFO hint
+        const undoSecondBtn = q('[data-action="revert-fix-patch"][data-slot-id="antigravity__2"]');
+        check(Boolean(undoSecondBtn), 'Undo button rendered for Fixer #2');
+        undoSecondBtn.click();
+        await tick();
+        check(!q('[data-undo-lifo-hint="true"]'), 'Latest patch undo confirm bar must NOT show LIFO hint');
+
+        // 2. Single-reviewer self-fix preview + unverifiedFixNotice on run card across ALL 11 locales at 330px
+        fixture.config.reviewers = ['codex'];
+        window.nextFixPlanPreview = {
+          executor: 'reviewer',
+          agent: 'codex',
+          reviewerFixMode: 'single-self-fix',
+          reason: 'single-reviewer-direct',
+          autoFixRequested: true,
+          fixWithReviewerRequested: true,
+          hasIndependentReReview: false
+        };
+        const singleFixRun = {
+          ...copy(multiFixRun),
+          runId: 'run-single-fix-1',
+          revision: 2,
+          expected: ['codex'],
+          actual: ['codex'],
+          fixPlan: copy(window.nextFixPlanPreview),
+          launched: [{
+            agent: 'codex', status: 'accepted', stage: 'reportReady',
+            requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' },
+            reportPath: '/tmp/reports/demo-self-fix/run-single-fix-1/codex-review.md',
+            findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }
+          }],
+          fixHandoff: {
+            fixerRole: 'reviewer',
+            fixer: 'codex',
+            phase: 'fixApplied',
+            filesChanged: 1,
+            testsPassed: true,
+            reReviewers: [],
+            reportPath: '/tmp/reports/demo-self-fix/run-single-fix-1/codex-review.md',
+            queue: [{
+              agent: 'codex', role: 'reviewer', phase: 'fixed',
+              reportPath: '/tmp/reports/demo-self-fix/run-single-fix-1/codex-review.md',
+              patchPath: '/tmp/reports/demo-self-fix/run-single-fix-1/fix-reviewer-codex.patch',
+              changedFiles: ['src/app.ts'],
+              filesChanged: 1, testsPassed: true
+            }]
+          }
+        };
+        window.nextLatestRun = copy(singleFixRun);
+        events['cr.runChanged'](copy(singleFixRun));
+        await tick();
+
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const preview = q('.fix-plan-preview');
+          check(Boolean(preview) && preview.dataset.fixPlanReason === 'single-reviewer-direct' && preview.classList.contains('is-warn'), 'Single-reviewer preview warning tone in ' + loc);
+          const unverified = q('[data-unverified-fix-notice="true"]');
+          check(Boolean(unverified) && unverified.textContent.trim().length > 0, 'Unverified single-reviewer fix notice rendered in ' + loc);
+          check(document.documentElement.scrollWidth === 330, 'Single-reviewer self-fix zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // 3. Historical legacy reviewer-fix-needs-peer preview renders cleanly across ALL 11 locales at 330px
+        window.nextFixPlanPreview = {
+          executor: 'none',
+          reason: 'reviewer-fix-needs-peer',
+          autoFixRequested: true,
+          fixWithReviewerRequested: true,
+          hasIndependentReReview: false
+        };
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick(); await tick();
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const preview = q('.fix-plan-preview');
+          check(Boolean(preview) && preview.dataset.fixPlanReason === 'reviewer-fix-needs-peer' && preview.classList.contains('is-warn'), 'Legacy reviewer-fix-needs-peer renders in ' + loc);
+          check(document.documentElement.scrollWidth === 330, 'Legacy reviewer-fix-needs-peer zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));

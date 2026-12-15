@@ -530,19 +530,19 @@ test('v1.3.0 Wave 1: fix policy migration, resolveFixPlan matrix, role-named pat
   )
   assert.deepEqual(
     resolveFixPlan({ policy: policyOnReviewer, isGitWorkspace: true, dispatchMode: 'orchestrated', coordinatorStrategy: 'launched-session', coordinatorAgent: 'codex', reviewers: ['codex', 'devin'] }),
-    { executor: 'reviewer', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true }
+    { executor: 'reviewer', reviewerFixMode: 'proposer-sequential', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true }
   )
   assert.deepEqual(
     resolveFixPlan({ policy: policyOnReviewer, isGitWorkspace: true, dispatchMode: 'direct', reviewers: ['codex'] }),
-    { executor: 'none', reason: 'reviewer-fix-needs-peer', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
+    { executor: 'reviewer', agent: 'codex', reviewerFixMode: 'single-self-fix', reason: 'single-reviewer-direct', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
   )
   assert.deepEqual(
     resolveFixPlan({ policy: policyOnReviewer, isGitWorkspace: true, dispatchMode: 'orchestrated', coordinatorStrategy: 'launched-session', coordinatorAgent: 'codex', reviewers: ['codex'] }),
-    { executor: 'none', reason: 'reviewer-fix-needs-peer', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
+    { executor: 'reviewer', agent: 'codex', reviewerFixMode: 'single-self-fix', reason: 'single-reviewer-direct', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false }
   )
   assert.deepEqual(
     resolveFixPlan({ policy: policyOnReviewer, isGitWorkspace: true, dispatchMode: 'direct', reviewers: ['codex', 'devin'] }),
-    { executor: 'reviewer', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true }
+    { executor: 'reviewer', reviewerFixMode: 'proposer-sequential', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true }
   )
 
   // 3. Role-based patch filenames + legacy fix-<agent>.patch compatibility Undo/Reapply
@@ -627,7 +627,8 @@ test('v1.3.0 Wave 1: fix policy migration, resolveFixPlan matrix, role-named pat
     })
   )
   assert.equal(reviewerRun.fixPlan?.executor, 'reviewer')
-  assert.equal(reviewerRun.fixPlan?.agent, 'codex')
+  assert.equal(reviewerRun.fixPlan?.reviewerFixMode, 'proposer-sequential')
+  assert.equal(reviewerRun.fixPlan?.agent, undefined)
   fs.writeFileSync(reviewerRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug\n')
   fs.writeFileSync(reviewerRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   reconcileRunStatus(reviewerRun.clientRequestId)
@@ -660,12 +661,14 @@ test('v1.3.0 Wave 1: fix policy migration, resolveFixPlan matrix, role-named pat
     const sp1 = await worker.request('cr.getScopePreview', {})
     assert.deepEqual(sp1.fixPlanPreview, p1)
 
-    // Enable fixWithReviewer with only 1 reviewer slot -> reviewer-fix-needs-peer (read-only, no origin fallback)
+    // Enable fixWithReviewer with only 1 reviewer slot -> single-reviewer-direct (self-fix allowed, no independent re-review)
     const st0 = await worker.request('cr.getState')
     const stRev = await worker.request('cr.setReviewPolicy', { expectedRevision: st0.revision, fixWithReviewer: true })
     const p2 = await worker.request('cr.getFixPlanPreview', {})
-    assert.equal(p2.executor, 'none')
-    assert.equal(p2.reason, 'reviewer-fix-needs-peer')
+    assert.equal(p2.executor, 'reviewer')
+    assert.equal(p2.agent, 'codex')
+    assert.equal(p2.reviewerFixMode, 'single-self-fix')
+    assert.equal(p2.reason, 'single-reviewer-direct')
     assert.equal(p2.autoFixRequested, true)
     assert.equal(p2.fixWithReviewerRequested, true)
     assert.equal(p2.hasIndependentReReview, false)

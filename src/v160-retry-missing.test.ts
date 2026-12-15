@@ -577,8 +577,9 @@ test('Batch 3.2: Partial retry dispatches only rerunSlots (direct + orchestrated
   })
   assert.ok(coordPosix.includes('Carried-Forward Valid Reports'))
   assert.ok(coordPosix.includes('DO NOT re-dispatch'))
-  assert.ok(coordPosix.includes('--agent antigravity'))
-  assert.equal(coordPosix.includes('--agent codex'), false, 'POSIX dispatch script must NOT dispatch carried-forward codex')
+  const coordPosixStep1 = coordPosix.slice(coordPosix.indexOf('## Step 1'), coordPosix.indexOf('## Step 2'))
+  assert.ok(coordPosixStep1.includes('--agent antigravity'))
+  assert.equal(coordPosixStep1.includes('--agent codex'), false, 'POSIX Step 1 dispatch script must NOT dispatch carried-forward codex')
 
   const coordWin = buildCoordinatorSpecMarkdown(run2Disk, config, catalog, 'en', {
     reusedExisting: false,
@@ -587,8 +588,9 @@ test('Batch 3.2: Partial retry dispatches only rerunSlots (direct + orchestrated
     platform: 'win32'
   })
   assert.ok(coordWin.includes('Carried-Forward Valid Reports'))
-  assert.ok(coordWin.includes(`'--agent', 'antigravity'`))
-  assert.equal(coordWin.includes(`'--agent', 'codex'`), false, 'PowerShell dispatch script must NOT dispatch carried-forward codex')
+  const coordWinStep1 = coordWin.slice(coordWin.indexOf('## Step 1'), coordWin.indexOf('## Step 2'))
+  assert.ok(coordWinStep1.includes(`'--agent', 'antigravity'`))
+  assert.equal(coordWinStep1.includes(`'--agent', 'codex'`), false, 'PowerShell Step 1 dispatch script must NOT dispatch carried-forward codex')
 
   // Complete antigravity rerun report -> reconcile -> verify user triage decision survived & summary/HISTORY annotated across all 11 locales!
   fs.writeFileSync(
@@ -709,8 +711,10 @@ test('Batch 3.3: Zero-rerun settle launches 0 sessions and enforces reviewer-fix
   assert.equal(settledZero.gate?.verdict, 'PASS')
   assert.deepEqual(settledZero.carriedForwardSlots?.map(c => c.slotId), ['codex'])
   assert.deepEqual(settledZero.rerunSlots, [])
-  assert.equal(settledZero.fixPlan?.executor, 'none', 'Zero-rerun shrinking to 1 slot must strictly enforce reviewer-fix-needs-peer')
-  assert.equal(settledZero.fixPlan?.reason, 'reviewer-fix-needs-peer')
+  assert.equal(settledZero.fixPlan?.executor, 'reviewer', 'Zero-rerun shrinking to 1 slot resolves single-reviewer-direct self-fix')
+  assert.equal(settledZero.fixPlan?.reason, 'single-reviewer-direct')
+  assert.equal(settledZero.fixPlan?.reviewerFixMode, 'single-self-fix')
+  assert.equal(settledZero.fixPlan?.hasIndependentReReview, false)
   assert.ok(settledZero.summaryDocPath && fs.existsSync(settledZero.summaryDocPath))
   assert.ok(settledZero.historyDocPath && fs.existsSync(settledZero.historyDocPath))
 
