@@ -1776,6 +1776,13 @@
         line-height: 1.3;
       }
 
+      .run-undo-lifo-hint {
+        font-size: 10px;
+        color: var(--status-warn);
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+      }
+
       .run-undo-confirm-files {
         display: flex;
         flex-wrap: wrap;
@@ -4045,12 +4052,14 @@
             toastWsSavedGlobal: 'Saved current workspace settings as global default',
             toastWsResetGlobal: 'Reset workspace to global default',
             fixWithReviewer: 'Fix with reviewer',
-            fixWithReviewerDesc: 'Delegate fixes to a frozen reviewer instead of the current conversation',
+            fixWithReviewerDesc: 'Reviewers fix their own confirmed blockers sequentially instead of the current conversation',
             toastFixWithReviewerOn: 'Enabled: delegate fixes to reviewer',
             toastFixWithReviewerOff: 'Disabled: current conversation owns fixes',
             fixPlanOrigin: 'Fixer: current conversation (reviewers stay read-only)',
-            fixPlanReviewerDirect: 'Fixer: {agent} (single-reviewer direct fix, no independent re-review)',
+            fixPlanReviewerDirect: 'Fixer: {agent} (single-reviewer self-fix, no independent re-review)',
             fixPlanReviewerPeer: 'Fixer: {agent} (other reviewers verify regressions)',
+            fixPlanReviewerSequential: 'Fixer: parallel audit → sequential self-fix by reviewers with blockers',
+            undoLifoHint: 'Multiple patches in this round — undo later patches first if files overlap.',
             fixPlanPolicyOff: 'Read-only review (never modifies project files)',
             fixPlanNoOrigin: 'Read-only for this run: no reusable original conversation found',
             fixPlanNonGit: 'Read-only for this run: non-Git workspace (cannot capture undoable patch)',
@@ -4275,12 +4284,14 @@
             toastWsSavedGlobal: '已将当前工作区设置设为全局默认',
             toastWsResetGlobal: '已恢复为全局默认设置',
             fixWithReviewer: '改由 Reviewer 修复',
-            fixWithReviewerDesc: '改由固定 Reviewer 修复，而非当前对话',
+            fixWithReviewerDesc: '由提出阻断问题的 Reviewer 按序各自修复，而非当前对话',
             toastFixWithReviewerOn: '已开启：改由 Reviewer 修复',
             toastFixWithReviewerOff: '已关闭：改为由当前对话修复',
             fixPlanOrigin: '修复者：当前对话（评审全程只读）',
-            fixPlanReviewerDirect: '修复者：{agent}（单评审直修，无独立复核）',
+            fixPlanReviewerDirect: '修复者：{agent}（单评审自修，无独立复核）',
             fixPlanReviewerPeer: '修复者：{agent}（其余评审回归复核）',
+            fixPlanReviewerSequential: '修复策略：并行只读评审 → 有阻断问题的评审者按序各自修复',
+            undoLifoHint: '本轮含多个补丁，若文件重叠请按倒序先撤销后面的补丁。',
             fixPlanPolicyOff: '只读审阅（不修改项目文件）',
             fixPlanNoOrigin: '本次将只读：未找到可复用的原对话',
             fixPlanNonGit: '本次将只读：非 Git 工作区（无法生成可撤销补丁）',
@@ -4505,12 +4516,14 @@
             toastWsSavedGlobal: '已將目前工作區設定設為全域預設',
             toastWsResetGlobal: '已恢復為全域預設設定',
             fixWithReviewer: '改由 Reviewer 修復',
-            fixWithReviewerDesc: '改由固定 Reviewer 修復，而非目前對話',
+            fixWithReviewerDesc: '由提出阻斷問題的 Reviewer 依序各自修復，而非目前對話',
             toastFixWithReviewerOn: '已開啟：改由 Reviewer 修復',
             toastFixWithReviewerOff: '已關閉：改由目前對話修復',
             fixPlanOrigin: '修復者：目前對話（評審全程唯讀）',
-            fixPlanReviewerDirect: '修復者：{agent}（單評審直修，無獨立覆核）',
+            fixPlanReviewerDirect: '修復者：{agent}（單評審自修，無獨立覆核）',
             fixPlanReviewerPeer: '修復者：{agent}（其餘評審回歸覆核）',
+            fixPlanReviewerSequential: '修復策略：並行唯讀評審 → 有阻斷問題的評審者依序各自修復',
+            undoLifoHint: '本輪含多個補丁，若檔案重疊請依倒序先復原後面的補丁。',
             fixPlanPolicyOff: '唯讀審閱（不修改專案檔案）',
             fixPlanNoOrigin: '本次將唯讀：找不到可重用的原對話',
             fixPlanNonGit: '本次將唯讀：非 Git 工作區（無法產生可撤銷補丁）',
@@ -4735,12 +4748,14 @@
             toastWsSavedGlobal: '現在のワークスペース設定をグローバル既定に保存しました',
             toastWsResetGlobal: 'グローバル既定設定に戻しました',
             fixWithReviewer: 'Reviewer に修正を委任',
-            fixWithReviewerDesc: '現在の会話ではなく固定の Reviewer が修正を担当',
+            fixWithReviewerDesc: '現在の会話ではなく、ブロッカーを指摘した各 Reviewer が順次自己修正',
             toastFixWithReviewerOn: '有効化：Reviewer に修正を委任',
             toastFixWithReviewerOff: '無効化：現在の会話が修正を担当',
             fixPlanOrigin: '修正担当：現在の会話（レビュー担当は終始読み取り専用）',
-            fixPlanReviewerDirect: '修正担当：{agent}（単独直接修正・独立再検証なし）',
+            fixPlanReviewerDirect: '修正担当：{agent}（単独自己修正・独立再検証なし）',
             fixPlanReviewerPeer: '修正担当：{agent}（他のレビュー担当が回帰検証）',
+            fixPlanReviewerSequential: '修正方針：並列監査 → ブロッカーを報告したレビュアーが順次自己修正',
+            undoLifoHint: 'このラウンドに複数パッチがあります。重複時は後のパッチから順に戻してください。',
             fixPlanPolicyOff: '読み取り専用レビュー（プロジェクトを変更しません）',
             fixPlanNoOrigin: '今回は読み取り専用：再利用可能な元会話が見つかりません',
             fixPlanNonGit: '今回は読み取り専用：非 Git ワークスペース（取り消し用パッチ不可）',
@@ -4965,12 +4980,14 @@
             toastWsSavedGlobal: '현재 워크스페이스 설정을 전역 기본값으로 저장했습니다',
             toastWsResetGlobal: '전역 기본 설정으로 복원했습니다',
             fixWithReviewer: 'Reviewer가 수정 담당',
-            fixWithReviewerDesc: '현재 대화 대신 고정된 Reviewer에게 수정 위임',
+            fixWithReviewerDesc: '현재 대화 대신 차단 이슈를 보고한 각 Reviewer가 순차적으로 자체 수정',
             toastFixWithReviewerOn: '활성화: Reviewer에게 수정 위임',
             toastFixWithReviewerOff: '비활성화: 현재 대화가 수정 담당',
             fixPlanOrigin: '수정 주체: 현재 대화 (리뷰어는 항상 읽기 전용)',
-            fixPlanReviewerDirect: '수정 주체: {agent} (단독 직접 수정, 독립 재검증 없음)',
+            fixPlanReviewerDirect: '수정 주체: {agent} (단독 자체 수정, 독립 재검증 없음)',
             fixPlanReviewerPeer: '수정 주체: {agent} (다른 리뷰어가 회귀 재검증)',
+            fixPlanReviewerSequential: '수정 방식: 병렬 리뷰 → 차단 이슈를 보고한 리뷰어가 순차 자체 수정',
+            undoLifoHint: '이 라운드에 여러 패치가 있습니다. 파일이 겹치면 나중 패치부터 역순으로 되돌리세요.',
             fixPlanPolicyOff: '읽기 전용 리뷰 (프로젝트 파일을 수정하지 않음)',
             fixPlanNoOrigin: '이번 실행은 읽기 전용: 재사용할 원래 대화를 찾을 수 없음',
             fixPlanNonGit: '이번 실행은 읽기 전용: 비 Git 워크스페이스 (되돌리기 패치 생성 불가)',
@@ -5195,12 +5212,14 @@
             toastWsSavedGlobal: 'Ajustes de este espacio guardados como valor global',
             toastWsResetGlobal: 'Restaurado al valor global predeterminado',
             fixWithReviewer: 'Corregir con Reviewer',
-            fixWithReviewerDesc: 'Delegar correcciones a un revisor fijo en lugar del chat actual',
+            fixWithReviewerDesc: 'Cada revisor corrige secuencialmente sus propios hallazgos bloqueantes en lugar del chat actual',
             toastFixWithReviewerOn: 'Activado: delegar correcciones a un revisor',
             toastFixWithReviewerOff: 'Desactivado: el chat actual realiza las correcciones',
             fixPlanOrigin: 'Corrector: chat actual (revisores en solo lectura)',
-            fixPlanReviewerDirect: 'Corrector: {agent} (corrección directa única, sin re-revisión independiente)',
+            fixPlanReviewerDirect: 'Corrector: {agent} (autocorrección única, sin re-revisión independiente)',
             fixPlanReviewerPeer: 'Corrector: {agent} (los demás revisores verifican regresiones)',
+            fixPlanReviewerSequential: 'Corrector: auditoría paralela → autocorrección secuencial por revisores con bloqueos',
+            undoLifoHint: 'Varios parches en esta ronda: revierte primero los últimos si hay archivos solapados.',
             fixPlanPolicyOff: 'Revisión de solo lectura (no modifica archivos del proyecto)',
             fixPlanNoOrigin: 'Solo lectura esta vez: no se halló conversación original reutilizable',
             fixPlanNonGit: 'Solo lectura esta vez: espacio no Git (sin parche reversible)',
@@ -5425,12 +5444,14 @@
             toastWsSavedGlobal: 'Réglages de cet espace enregistrés comme défaut global',
             toastWsResetGlobal: 'Espace réinitialisé sur le défaut global',
             fixWithReviewer: 'Corriger par Reviewer',
-            fixWithReviewerDesc: 'Déléguer les correctifs à un réviseur dédié au lieu du chat actuel',
+            fixWithReviewerDesc: 'Chaque réviseur corrige séquentiellement ses propres blocages confirmés au lieu du chat actuel',
             toastFixWithReviewerOn: 'Activé : correctifs délégués au Reviewer',
             toastFixWithReviewerOff: 'Désactivé : le chat actuel applique les correctifs',
             fixPlanOrigin: 'Correcteur : chat actuel (réviseurs en lecture seule)',
-            fixPlanReviewerDirect: 'Correcteur : {agent} (correctif direct unique, sans contre-revue indépendante)',
+            fixPlanReviewerDirect: 'Correcteur : {agent} (autocorrection unique, sans contre-revue indépendante)',
             fixPlanReviewerPeer: 'Correcteur : {agent} (les autres réviseurs vérifient les régressions)',
+            fixPlanReviewerSequential: 'Correcteur : audit parallèle → autocorrection séquentielle par les réviseurs ayant des blocages',
+            undoLifoHint: 'Plusieurs patchs sur ce tour : annulez d’abord les plus récents en cas de chevauchement.',
             fixPlanPolicyOff: 'Revue en lecture seule (ne modifie aucun fichier)',
             fixPlanNoOrigin: 'Lecture seule cette fois : aucune conversation d’origine réutilisable',
             fixPlanNonGit: 'Lecture seule cette fois : espace non-Git (patch annulable indisponible)',
@@ -5655,12 +5676,14 @@
             toastWsSavedGlobal: 'Configurações do workspace salvas como padrão global',
             toastWsResetGlobal: 'Workspace restaurado ao padrão global',
             fixWithReviewer: 'Corrigir com Reviewer',
-            fixWithReviewerDesc: 'Delegar correções a um revisor fixo em vez do chat atual',
+            fixWithReviewerDesc: 'Cada revisor corrige sequencialmente seus próprios bloqueios confirmados em vez do chat atual',
             toastFixWithReviewerOn: 'Ativado: delegar correções ao Reviewer',
             toastFixWithReviewerOff: 'Desativado: o chat atual aplica as correções',
             fixPlanOrigin: 'Corretor: chat atual (revisores somente leitura)',
-            fixPlanReviewerDirect: 'Corretor: {agent} (correção direta única, sem reavaliação independente)',
+            fixPlanReviewerDirect: 'Corretor: {agent} (autocorreção única, sem reavaliação independente)',
             fixPlanReviewerPeer: 'Corretor: {agent} (outros revisores verificam regressões)',
+            fixPlanReviewerSequential: 'Corretor: auditoria paralela → autocorreção sequencial por revisores com bloqueios',
+            undoLifoHint: 'Vários patches nesta rodada: reverta primeiro os últimos se houver sobreposição.',
             fixPlanPolicyOff: 'Revisão somente leitura (não modifica arquivos do projeto)',
             fixPlanNoOrigin: 'Somente leitura desta vez: nenhuma conversa original reutilizável encontrada',
             fixPlanNonGit: 'Somente leitura desta vez: workspace não-Git (sem patch reversível)',
@@ -5885,12 +5908,14 @@
             toastWsSavedGlobal: 'Настройки рабочего пространства сохранены как глобальные',
             toastWsResetGlobal: 'Восстановлены глобальные настройки по умолчанию',
             fixWithReviewer: 'Исправлять через Reviewer',
-            fixWithReviewerDesc: 'Передать исправления выделенному ревьюеру вместо текущего чата',
+            fixWithReviewerDesc: 'Каждый ревьюер последовательно исправляет свои подтверждённые блокеры вместо текущего чата',
             toastFixWithReviewerOn: 'Включено: исправления делегируются ревьюеру',
             toastFixWithReviewerOff: 'Отключено: исправления выполняет текущий чат',
             fixPlanOrigin: 'Исправляет: текущий чат (ревьюеры только для чтения)',
-            fixPlanReviewerDirect: 'Исправляет: {agent} (прямое исправление без независимой перепроверки)',
+            fixPlanReviewerDirect: 'Исправляет: {agent} (самоисправление без независимой перепроверки)',
             fixPlanReviewerPeer: 'Исправляет: {agent} (остальные ревьюеры проверяют регрессии)',
+            fixPlanReviewerSequential: 'Исправляет: параллельный аудит → поочерёдное самоисправление авторами блокеров',
+            undoLifoHint: 'В этом раунде несколько патчей: при пересечении откатывайте сначала более поздние.',
             fixPlanPolicyOff: 'Ревью только для чтения (файлы проекта не изменяются)',
             fixPlanNoOrigin: 'Только чтение в этом запуске: не найден исходный чат для повторного использования',
             fixPlanNonGit: 'Только чтение в этом запуске: не Git-репозиторий (нельзя создать откатываемый патч)',
@@ -6115,12 +6140,14 @@
             toastWsSavedGlobal: 'Çalışma alanı ayarları genel varsayılan olarak kaydedildi',
             toastWsResetGlobal: 'Genel varsayılan ayarlara dönüldü',
             fixWithReviewer: 'Reviewer ile düzelt',
-            fixWithReviewerDesc: 'Düzeltmeleri mevcut sohbet yerine sabit bir Reviewer ajanına devret',
+            fixWithReviewerDesc: 'Mevcut sohbet yerine engelleyici bulan her inceleyici kendi bulgularını sırayla düzeltir',
             toastFixWithReviewerOn: 'Etkin: düzeltmeler Reviewer ajanına devredildi',
             toastFixWithReviewerOff: 'Devre dışı: düzeltmeleri mevcut sohbet yapar',
             fixPlanOrigin: 'Düzelten: mevcut sohbet (inceleyiciler salt okunur kalır)',
-            fixPlanReviewerDirect: 'Düzelten: {agent} (tek inceleyici doğrudan düzeltme, bağımsız yeniden inceleme yok)',
+            fixPlanReviewerDirect: 'Düzelten: {agent} (tek inceleyici öz düzeltme, bağımsız yeniden inceleme yok)',
             fixPlanReviewerPeer: 'Düzelten: {agent} (diğer inceleyiciler regresyonları doğrular)',
+            fixPlanReviewerSequential: 'Düzelten: paralel denetim → engelleyici bulan inceleyicilerin sıralı öz düzeltmesi',
+            undoLifoHint: 'Bu turda birden fazla yama var: çakışma varsa önce sonraki yamaları geri alın.',
             fixPlanPolicyOff: 'Salt okunur inceleme (proje dosyalarını değiştirmez)',
             fixPlanNoOrigin: 'Bu tur salt okunur: yeniden kullanılabilir kaynak sohbet bulunamadı',
             fixPlanNonGit: 'Bu tur salt okunur: Git dışı çalışma alanı (geri alınabilir yama oluşturulamaz)',
@@ -6345,12 +6372,14 @@
             toastWsSavedGlobal: 'Arbeitsbereich-Einstellungen als globalen Standard gespeichert',
             toastWsResetGlobal: 'Auf globalen Standard zurückgesetzt',
             fixWithReviewer: 'Durch Reviewer beheben',
-            fixWithReviewerDesc: 'Fixes an einen festgelegten Reviewer statt an den aktuellen Chat delegieren',
+            fixWithReviewerDesc: 'Jeder Reviewer behebt seine bestätigten Blocker sequenziell statt des aktuellen Chats',
             toastFixWithReviewerOn: 'Aktiviert: Fixes an Reviewer delegieren',
             toastFixWithReviewerOff: 'Deaktiviert: aktueller Chat behebt Probleme',
             fixPlanOrigin: 'Fix-Ausführender: aktueller Chat (Prüfer bleiben schreibgeschützt)',
-            fixPlanReviewerDirect: 'Fix-Ausführender: {agent} (Einzelprüfer-Direktfix, keine unabhängige Nachprüfung)',
+            fixPlanReviewerDirect: 'Fix-Ausführender: {agent} (Einzelprüfer-Selbst-Fix, keine unabhängige Nachprüfung)',
             fixPlanReviewerPeer: 'Fix-Ausführender: {agent} (andere Prüfer verifizieren Regressionen)',
+            fixPlanReviewerSequential: 'Fix-Modus: paralleles Audit → sequenzieller Selbst-Fix durch Prüfer mit Blockern',
+            undoLifoHint: 'Mehrere Patches in dieser Runde: bei Überschneidung spätere Patches zuerst rückgängig machen.',
             fixPlanPolicyOff: 'Schreibgeschütztes Review (ändert keine Projektdateien)',
             fixPlanNoOrigin: 'Dieser Lauf bleibt schreibgeschützt: kein wiederverwendbarer Ursprungs-Chat gefunden',
             fixPlanNonGit: 'Dieser Lauf bleibt schreibgeschützt: kein Git-Arbeitsbereich (kein rückgängig machbarer Patch)',
@@ -8804,7 +8833,7 @@
             return String(targetRunId || lr.runId || '') + '::' + String(slotId || '')
           }
 
-          function renderUndoConfirmBar(slotId, targetRunId, targetReportDir, files, isBusy) {
+          function renderUndoConfirmBar(slotId, targetRunId, targetReportDir, files, isBusy, hasLaterPatches) {
             var list = Array.isArray(files) ? files : []
             var visible = list.slice(0, 5)
             var extraCount = Math.max(0, list.length - visible.length)
@@ -8819,6 +8848,9 @@
                   (extraCount > 0 ? '<span class="run-undo-confirm-file">+' + esc(extraCount) + '</span>' : '') +
                   '</div>'
                 : '<div class="run-undo-confirm-files"><span class="run-undo-confirm-file">' + esc(T('undoNoFiles')) + '</span></div>'
+            var lifoHtml = hasLaterPatches
+              ? '<div class="run-undo-lifo-hint" data-undo-lifo-hint="true">' + esc(T('undoLifoHint')) + '</div>'
+              : ''
             return (
               '<div class="run-undo-confirm" data-undo-confirm-agent="' +
               esc(slotId) +
@@ -8829,6 +8861,7 @@
               esc(T('undoConfirmTitle', { n: list.length })) +
               '</div>' +
               filesHtml +
+              lifoHtml +
               '<div class="run-undo-confirm-actions">' +
               '<button type="button" class="run-undo-cancel-btn" data-action="cancel-revert-fix-patch">' +
               esc(T('undoCancelBtn')) +
@@ -8849,7 +8882,7 @@
             )
           }
 
-          function renderPatchControls(step, targetRunId, targetReportDir) {
+          function renderPatchControls(step, targetRunId, targetReportDir, hasLaterPatches) {
             var stepSlot = step.slotId || step.agent
             var rowKey = buildFixRowKey(targetRunId, stepSlot)
             var isBusy = state.revertingKey === rowKey || state.reapplyingKey === rowKey || state.revertingAgent === stepSlot
@@ -8898,7 +8931,7 @@
                       : Array.isArray(step.patchFiles)
                         ? step.patchFiles
                         : []
-                confirmHtml = renderUndoConfirmBar(stepSlot, targetRunId, targetReportDir, declaredFiles, isBusy)
+                confirmHtml = renderUndoConfirmBar(stepSlot, targetRunId, targetReportDir, declaredFiles, isBusy, Boolean(hasLaterPatches))
               }
             }
             return { actionHtml: actionHtml, confirmHtml: confirmHtml }
@@ -8985,7 +9018,10 @@
                 } else if (step.phase === 'halted') {
                   fxStatusHtml = '<span class="run-stage-tag is-warn">' + esc(T('stHalted')) + '</span>'
                 } else {
-                  var patchUi = renderPatchControls(step, lr.runId, lr.reportDir)
+                  var hasLaterActivePatch = fxSteps.slice(idx + 1).some(function (later) {
+                    return Boolean(later && later.patchPath && !later.revertedAt)
+                  })
+                  var patchUi = renderPatchControls(step, lr.runId, lr.reportDir, hasLaterActivePatch)
                   fxConfirmHtml = patchUi.confirmHtml
                   fxStatusHtml =
                     patchUi.actionHtml +
@@ -9900,7 +9936,9 @@
             serverPlan.reason !== 'bot-home-readonly' &&
             Boolean(serverPlan.autoFixRequested) === autoFix &&
             Boolean(serverPlan.fixWithReviewerRequested) === fixWithReviewer &&
-            (serverPlan.executor !== 'reviewer' || !reviewers.length || (serverPlan.slotId || serverPlan.agent) === reviewers[0])
+            (serverPlan.executor !== 'reviewer' ||
+              (reviewers.length === 1 && serverPlan.hasIndependentReReview === false && (serverPlan.slotId || serverPlan.agent) === reviewers[0]) ||
+              (reviewers.length >= 2 && serverPlan.hasIndependentReReview === true && serverPlan.reviewerFixMode === 'proposer-sequential'))
           ) {
             return serverPlan
           }
@@ -9923,10 +9961,22 @@
             }
           }
           if (fixWithReviewer) {
-            if (reviewers.length < 2) {
+            if (reviewers.length === 0) {
               return {
                 executor: 'none',
-                reason: 'reviewer-fix-needs-peer',
+                reason: 'policy-off',
+                autoFixRequested: true,
+                fixWithReviewerRequested: true,
+                hasIndependentReReview: false
+              }
+            }
+            if (reviewers.length === 1) {
+              return {
+                executor: 'reviewer',
+                agent: baseAgentOf(reviewers[0]),
+                slotId: reviewers[0],
+                reviewerFixMode: 'single-self-fix',
+                reason: 'single-reviewer-direct',
                 autoFixRequested: true,
                 fixWithReviewerRequested: true,
                 hasIndependentReReview: false
@@ -9934,8 +9984,7 @@
             }
             return {
               executor: 'reviewer',
-              agent: baseAgentOf(reviewers[0]),
-              slotId: reviewers[0],
+              reviewerFixMode: 'proposer-sequential',
               reason: 'ok',
               autoFixRequested: true,
               fixWithReviewerRequested: true,
@@ -9963,6 +10012,9 @@
             var agentLabel = planSlot ? formatSlotLabel(planSlot, snap.config, snap.catalog, reviewers) : ''
             if (plan.reason === 'single-reviewer-direct' || !plan.hasIndependentReReview) {
               text = T('fixPlanReviewerDirect', { agent: agentLabel })
+              toneCls = ' is-warn'
+            } else if (plan.reviewerFixMode === 'proposer-sequential' || !planSlot) {
+              text = T('fixPlanReviewerSequential')
             } else {
               text = T('fixPlanReviewerPeer', { agent: agentLabel })
             }

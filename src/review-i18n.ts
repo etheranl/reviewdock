@@ -150,8 +150,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: 'Peer cross-review',
       singleAuthorFix: 'Single-author minimal fix → regression-only verification',
-      multiFix: 'Read-only audit → High/Medium fix → Regression verification',
-      singleDirectFix: 'Single-agent direct fix & self-check',
+      multiFix: 'Parallel audit → sequential proposer self-fix → regression verification',
+      singleDirectFix: 'Single-reviewer self-fix & self-check',
       readOnly: 'Read-only audit',
       architecture: 'Architecture & design review (read-only)'
     },
@@ -334,8 +334,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: '交叉复审',
       singleAuthorFix: '原对话单点修复 → 严格回归复核',
-      multiFix: '只读评审 → 高中危最小修复 → 回归复核',
-      singleDirectFix: '单代理直接修复并自检',
+      multiFix: '并行只读评审 → 发现者依次自修 → 回归复核',
+      singleDirectFix: '单评审自修并自检',
       readOnly: '严格只读评审',
       architecture: '架构方案评审（严格只读）'
     },
@@ -518,8 +518,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: '交叉複審',
       singleAuthorFix: '原對話單點修復 → 嚴格回歸複核',
-      multiFix: '唯讀評審 → 高中危最小修復 → 回歸複核',
-      singleDirectFix: '單代理直接修復並自檢',
+      multiFix: '並行唯讀評審 → 發現者依序自修 → 回歸覆核',
+      singleDirectFix: '單評審自修並自檢',
       readOnly: '嚴格唯讀評審',
       architecture: '架構方案評審（嚴格唯讀）'
     },
@@ -702,8 +702,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: '相互クロスレビュー',
       singleAuthorFix: '単一修正 → 回帰限定検証',
-      multiFix: '読み取り専用監査 → High/Medium 修正 → 回帰検証',
-      singleDirectFix: '単一エージェント直接修正・自己検証',
+      multiFix: '並列読み取り専用監査 → 指摘者の順次自己修正 → 回帰検証',
+      singleDirectFix: '単一レビュアー自己修正・自己検証',
       readOnly: '読み取り専用監査',
       architecture: '設計・構成レビュー（読み取り専用）'
     },
@@ -886,8 +886,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: '교차 재검토',
       singleAuthorFix: '단일 작성자 최소 수정 → 회귀 전용 검증',
-      multiFix: '읽기 전용 리뷰 → High/Medium 수정 → 회귀 검증',
-      singleDirectFix: '단일 에이전트 직접 수정 및 자체 검증',
+      multiFix: '병렬 읽기 전용 리뷰 → 제기자 순차 자체 수정 → 회귀 검증',
+      singleDirectFix: '단일 리뷰어 자체 수정 및 자체 검증',
       readOnly: '읽기 전용 리뷰',
       architecture: '아키텍처·설계 리뷰 (읽기 전용)'
     },
@@ -1070,8 +1070,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: 'Revisión cruzada entre pares',
       singleAuthorFix: 'Corrección mínima de autor único → verificación de regresión',
-      multiFix: 'Auditoría de solo lectura → Corrección High/Medium → Verificación de regresión',
-      singleDirectFix: 'Corrección directa y autoverificación de un agente',
+      multiFix: 'Auditoría paralela → autocorrección secuencial por autor del hallazgo → verificación de regresión',
+      singleDirectFix: 'Autocorrección y autoverificación de un revisor',
       readOnly: 'Auditoría de solo lectura',
       architecture: 'Revisión de arquitectura y diseño (solo lectura)'
     },
@@ -1254,8 +1254,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: 'Revue croisée entre pairs',
       singleAuthorFix: 'Correctif minimal auteur unique → vérification de régression',
-      multiFix: 'Audit lecture seule → Correctif High/Medium → Vérification de régression',
-      singleDirectFix: 'Correctif direct et auto-vérification mono-agent',
+      multiFix: 'Audit parallèle → autocorrection séquentielle par auteur du constat → vérification de régression',
+      singleDirectFix: 'Autocorrection et auto-vérification mono-réviseur',
       readOnly: 'Audit en lecture seule',
       architecture: 'Revue d’architecture et de conception (lecture seule)'
     },
@@ -1438,8 +1438,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: 'Revisão cruzada entre pares',
       singleAuthorFix: 'Correção mínima de autor único → verificação de regressão',
-      multiFix: 'Auditoria somente leitura → Correção High/Medium → Verificação de regressão',
-      singleDirectFix: 'Correção direta e autoverificação de agente único',
+      multiFix: 'Auditoria paralela → autocorreção sequencial por autor do achado → verificação de regressão',
+      singleDirectFix: 'Autocorreção e autoverificação de revisor único',
       readOnly: 'Auditoria somente leitura',
       architecture: 'Revisão de arquitetura e design (somente leitura)'
     },
@@ -1622,8 +1622,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: 'Перекрёстная проверка',
       singleAuthorFix: 'Минимальное исправление одним автором → регрессионная проверка',
-      multiFix: 'Аудит только для чтения → исправление High/Medium → регрессионная проверка',
-      singleDirectFix: 'Прямое исправление и самопроверка одним агентом',
+      multiFix: 'Параллельный аудит → последовательное самоисправление авторами замечаний → регрессионная проверка',
+      singleDirectFix: 'Самоисправление и самопроверка одним ревьюером',
       readOnly: 'Аудит только для чтения',
       architecture: 'Ревью архитектуры и дизайна (только чтение)'
     },
@@ -1806,8 +1806,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: 'Eşler arası çapraz inceleme',
       singleAuthorFix: 'Tek yazar minimal düzeltme → regresyon doğrulaması',
-      multiFix: 'Salt okunur denetim → High/Medium düzeltme → Regresyon doğrulaması',
-      singleDirectFix: 'Tek ajan doğrudan düzeltme ve öz kontrol',
+      multiFix: 'Paralel denetim → bulgu sahiplerinin sıralı öz düzeltmesi → regresyon doğrulaması',
+      singleDirectFix: 'Tek inceleyici öz düzeltme ve öz kontrol',
       readOnly: 'Salt okunur denetim',
       architecture: 'Mimari ve tasarım incelemesi (salt okunur)'
     },
@@ -1990,8 +1990,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     modes: {
       crossReview: 'Gegenseitiges Cross-Review',
       singleAuthorFix: 'Minimaler Fix durch Einzelautor → Regressionsprüfung',
-      multiFix: 'Nur-Lese-Audit → High/Medium-Fix → Regressionsprüfung',
-      singleDirectFix: 'Direktfix & Selbstprüfung durch Einzelagent',
+      multiFix: 'Paralleles Audit → sequenzieller Selbst-Fix durch Melder → Regressionsprüfung',
+      singleDirectFix: 'Einzelprüfer-Selbst-Fix & Selbstprüfung',
       readOnly: 'Nur-Lese-Audit',
       architecture: 'Architektur- & Design-Review (schreibgeschützt)'
     },
