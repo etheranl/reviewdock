@@ -95,7 +95,7 @@ Orca Komut Paleti'nde **ReviewDock** arayın:
 İsteğe bağlı `/cr` becerisini tek satırda kurun (repoyu klonlamadan):
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 ## Yapılandırma ve Yollar

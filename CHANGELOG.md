@@ -2,6 +2,20 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.6.2] - 2026-12-18
+
+### Changed
+- **Independent Full-Rubric Architecture & Technical Design Reviews**:
+  - Removed active per-slot architecture lens division and panel lens badges so every selected reviewer independently conducts a full architecture review under the same rubric, while preserving full read compatibility for historical Batch 4 `run-meta.json` records and reports.
+- **Multi-Round Read-Only Peer Cross-Review Until Convergence**:
+  - Enabled `maxRounds` in Architecture & Technical Design Review mode for multi-reviewer runs (single-reviewer and `bot-home-readonly` runs remain single-round read-only).
+  - Round 1 executes isolated parallel independent reviews; Rounds `2..maxRounds` execute strictly read-only parallel peer cross-review with reviewer session reuse, isolated `reviewdock-cross-review` convergence block parsing (strictly decoupled so missing or malformed convergence blocks never trigger `unparsedReport`), early stop on convergence, Round 3+ anti-deadlock halt, and unified **Final Architecture Optimization Recommendation** synthesis covering consensus optimizations, resolved disagreements, open trade-offs, simpler alternatives, and overturn conditions.
+
+### Aligned & Verified
+- **Coordinator Parity, Lifecycle & 11-Locale Sync**:
+  - Delivered full POSIX and Windows PowerShell coordinator parity alongside reconcile, status, progress, and stop lifecycle adaptation for multi-round architecture cross-review runs.
+  - Updated sidebar panel controls, `review-summary.md`, `HISTORY.md`, and all 11 localized READMEs (with pinned `/cr` install URLs updated to `v1.6.2` and zero new capabilities declared), synced pure-English `skills/cr/SKILL.md`, and added unit, integration, and 11-locale real Chromium E2E tests.
+
 ## [1.6.1] - 2026-12-16
 
 ### Changed
