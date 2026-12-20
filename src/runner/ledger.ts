@@ -869,6 +869,10 @@ export type BuildOrReconcileLedgerInput = {
   summaryBlockingBySlot?: readonly SlotSummaryBlockingInfo[]
   allReportsReady?: boolean
   isArchitectureMode?: boolean
+  /** True when fixes are enabled (including writable Architecture Mode); false on read-only runs/continuations. */
+  fixEnabled?: boolean
+  /** True when continuing a read-only run in-place (preserves RD-NNN IDs & user decisions without requiring verification blocks). */
+  preservePreviousIdsOnly?: boolean
   nowIso?: string
 }
 
@@ -895,12 +899,24 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
   //      and mark unresolved previous blocking entries as requiring verification in this round.
   //    - Round 1 (no previousLedger): if an existingLedger already exists for this run, preserve
   //      its issueIds & user decisions so prepare-triage.mjs / user clicks / reconcile never race.
-  if (!input.isArchitectureMode && input.previousLedger && Array.isArray(input.previousLedger.entries)) {
+  const allowInheritPrevious = Boolean(
+    input.previousLedger &&
+    Array.isArray(input.previousLedger.entries) &&
+    (!input.isArchitectureMode || input.fixEnabled === true || input.preservePreviousIdsOnly === true)
+  )
+  const requirePriorVerification =
+    input.preservePreviousIdsOnly === true
+      ? false
+      : input.fixEnabled !== undefined
+        ? Boolean(input.fixEnabled)
+        : !input.isArchitectureMode
+
+  if (allowInheritPrevious && input.previousLedger && Array.isArray(input.previousLedger.entries)) {
     for (const prev of input.previousLedger.entries) {
       const cloned = structuredClone(prev)
       inheritedIds.add(cloned.issueId)
       trackNum(cloned.issueId)
-      const needsVer = !input.isArchitectureMode && isBlockingSeverity(cloned.severity) && !isBlockingEntryResolved(cloned)
+      const needsVer = requirePriorVerification && isBlockingSeverity(cloned.severity) && !isBlockingEntryResolved(cloned)
       if (needsVer) {
         cloned.requiresVerification = true
         // Reset verification status to unverified for the new verification round unless user already resolved it.
@@ -1578,13 +1594,14 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
     Array.isArray(input.expectedSlots) && input.expectedSlots.length > 0
       ? input.expectedSlots
       : input.reports.map(r => r.slotId)
-  const proposerFixQueue = input.isArchitectureMode
-    ? []
-    : computeProposerFixQueue(
-        { round: input.round, entries: orderedEntries },
-        configuredSlots,
-        input.summaryBlockingBySlot
-      )
+  const proposerFixQueue =
+    input.isArchitectureMode && input.fixEnabled !== true
+      ? []
+      : computeProposerFixQueue(
+          { round: input.round, entries: orderedEntries },
+          configuredSlots,
+          input.summaryBlockingBySlot
+        )
 
   return {
     schemaVersion: 1,
@@ -1768,6 +1785,22 @@ export function collectRunLedgerInputs(
     const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
     if (!raw) continue
     const findings = extractStructuredFindings(raw, slotId, run.workspacePath)
+    // In intra-round Architecture Mode, merge any newly surfaced findings from <slot>-cross-review.md
+    const crossPath = item.crossReviewReportPath || path.join(activeArtifactDir, `${slotId}-cross-review.md`)
+    if (crossPath !== item.reportPath && fs.lstatSync(crossPath, { throwIfNoEntry: false })?.isFile()) {
+      const crossRaw = readTextPrefix(crossPath, MAX_REPORT_PARSE_BYTES)
+      if (crossRaw) {
+        const crossFindings = extractStructuredFindings(crossRaw, slotId, run.workspacePath)
+        const existingKeys = new Set(findings.map(f => `${f.severity}|${f.file || ''}|${f.line ?? ''}|${f.title}`))
+        for (const cf of crossFindings) {
+          const k = `${cf.severity}|${cf.file || ''}|${cf.line ?? ''}|${cf.title}`
+          if (!existingKeys.has(k)) {
+            existingKeys.add(k)
+            findings.push(cf)
+          }
+        }
+      }
+    }
     const verification = parseReviewVerificationBlock(raw)
     reports.push({
       slotId,
@@ -1862,8 +1895,30 @@ export function syncRunFindingsLedger(
   }
 
   const isArchMode = run.reviewMode === 'architecture'
+  const isBotReadOnly = Boolean(run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly')
+  const explicitFixEnabled = isBotReadOnly
+    ? false
+    : run.fixPlan
+      ? run.fixPlan.executor !== 'none'
+      : isArchMode
+        ? Boolean(run.autoFixAndReReview ?? run.allowDirectFixAndReReview)
+        : undefined
+  const isReadOnlyManualContinuation = Boolean(
+    explicitFixEnabled === false &&
+    Array.isArray(run.manualContinuations) &&
+    run.manualContinuations.length > 0
+  )
+  const hasPriorFix = Boolean(run.fixedBy || (Array.isArray(run.fixedByAgents) && run.fixedByAgents.length > 0))
+  const effectiveFixVerification = isBotReadOnly
+    ? false
+    : isArchMode
+      ? Boolean(explicitFixEnabled === true || hasPriorFix)
+      : !isReadOnlyManualContinuation
   const { reports, fixes } = collectRunLedgerInputs(run, dir)
-  const effectiveFixes = isArchMode ? [] : fixes
+  const effectiveFixes =
+    isReadOnlyManualContinuation || isBotReadOnly || (isArchMode && !effectiveFixVerification)
+      ? []
+      : fixes
   const configuredSlots =
     Array.isArray(run.expected) && run.expected.length > 0
       ? run.expected
@@ -1929,6 +1984,8 @@ export function syncRunFindingsLedger(
     summaryBlockingBySlot,
     allReportsReady,
     isArchitectureMode: isArchMode,
+    fixEnabled: effectiveFixVerification,
+    ...(isReadOnlyManualContinuation ? { preservePreviousIdsOnly: true } : {}),
     nowIso: options?.nowIso
   })
 

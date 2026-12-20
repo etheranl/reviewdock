@@ -21,7 +21,16 @@ import type {
   UserFindingDecisionAction
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
-import { evaluateGate, isArchitectureCrossReviewAwaitingNextRound, isLeadConfirmationEnabled, orchestratedWaitStale, resolveEffectiveFixPlan, summarize } from './gate'
+import { readCoordinatorState } from './coordinator-state'
+import {
+  evaluateGate,
+  isArchitectureCrossReviewAwaitingNextRound,
+  isIntraRoundArchCrossReviewEnabled,
+  isLeadConfirmationEnabled,
+  orchestratedWaitStale,
+  resolveEffectiveFixPlan,
+  summarize
+} from './gate'
 import {
   applyUserFindingDecision,
   buildOrReconcileFindingsLedger,
@@ -538,6 +547,41 @@ export async function stopActiveReview(options: {
       else pushFailed(sKey, lastReason || 'Failed to deliver stop directive')
     })
   )
+
+  const coordForCross = readCoordinatorState(reportDir)
+  const hadActiveArchCross = Boolean(
+    (targetRun.architectureCrossReview &&
+      (targetRun.architectureCrossReview.phase === 'awaitingCrossReview' ||
+        targetRun.architectureCrossReview.phase === 'crossReviewing')) ||
+    coordForCross?.phase === 'cross-reviewing' ||
+    (Array.isArray(coordForCross?.crossReviewDispatches) && coordForCross.crossReviewDispatches.length > 0)
+  )
+  if (hadActiveArchCross) {
+    const crossDispatches: Array<{ slot: ReviewerSlotId; dispatchId: string }> = []
+    const seenCrossIds = new Set<string>()
+    for (const item of targetRun.launched) {
+      const sKey = slotKeyOf(item)
+      const cId = normalizeDispatchId(item.crossReviewDispatchId)
+      if (cId && !seenCrossIds.has(cId)) {
+        seenCrossIds.add(cId)
+        crossDispatches.push({ slot: sKey, dispatchId: cId })
+      }
+    }
+    for (const entry of coordForCross?.crossReviewDispatches ?? []) {
+      const sKey = slotKeyOf(entry)
+      const cId = normalizeDispatchId(entry.dispatchId)
+      if (cId && !seenCrossIds.has(cId)) {
+        seenCrossIds.add(cId)
+        crossDispatches.push({ slot: sKey, dispatchId: cId })
+      }
+    }
+    for (const cd of crossDispatches) {
+      const res = await stopAndReleaseDispatch(cd.dispatchId)
+      if (res.stopped && !aborted.includes(cd.slot)) {
+        aborted.push(cd.slot)
+      }
+    }
+  }
 
   const hadActiveLead = Boolean(
     targetRun.leadConfirmation &&
@@ -1134,6 +1178,15 @@ export async function stopActiveReview(options: {
       target.leadConfirmation.phase = 'stopped'
       target.leadConfirmation.completedAt = target.leadConfirmation.completedAt ?? requestedAt
     }
+    if (
+      target.architectureCrossReview &&
+      (target.architectureCrossReview.phase === 'independent' ||
+        target.architectureCrossReview.phase === 'awaitingCrossReview' ||
+        target.architectureCrossReview.phase === 'crossReviewing')
+    ) {
+      target.architectureCrossReview.phase = 'stopped'
+      target.architectureCrossReview.updatedAt = target.architectureCrossReview.updatedAt ?? requestedAt
+    }
     if (leadReleaseOutcome && target.leadConfirmation) {
       if (applyCloseOutcomeToEntry(target.leadConfirmation, leadReleaseOutcome, requestedAt)) closedAnything = true
     }
@@ -1359,7 +1412,13 @@ function isArchitectureCrossReviewAwaitingReuse(run: Run, now = Date.now()): boo
   if (run.reviewMode !== 'architecture' || run.isBotHomeOnly) return false
   if (run.dispatchMode === 'direct') return false
   const acr = run.architectureCrossReview
-  if (!acr) return false
+  if (!acr) {
+    // In new intra-round Architecture Mode, keep r.1 sessions alive until r.2 cross-review completes.
+    return isIntraRoundArchCrossReviewEnabled(run)
+  }
+  if (acr.phase === 'independent' && isIntraRoundArchCrossReviewEnabled(run)) {
+    return true
+  }
   if (acr.phase === 'awaitingCrossReview') {
     return isArchitectureCrossReviewAwaitingNextRound(run, now)
   }

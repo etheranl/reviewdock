@@ -48,12 +48,13 @@ export {
 export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareTriageScript } from './runner/triage-script'
 
 export {
-  countRemainingActionableBlocking, evaluateContinueFixAndReReview, evaluateGate,
+  countRemainingActionableBlocking, evaluateContinueFixAndReReview, evaluateContinueNextRound, evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
+  isIntraRoundArchCrossReviewEnabled, isIntraRoundArchCrossReviewPendingOrActive,
   isLeadConfirmationEnabled, isLeadConfirmationPendingOrActive, isLeadConfirmationRequiredForRound,
-  isProposerSequentialFixPlan, isRunActive, needsMoreCycles, resolveEffectiveFixPlan,
-  resolveEffectiveMaxRounds, resolveFixPatchFileName, resolveFixPlan, resolveNextRound,
-  resolveReReviewersForFixPlan, roundGate
+  isLegacyArchCrossReviewRun, isProposerSequentialFixPlan, isRunActive, needsMoreCycles,
+  resolveEffectiveFixPlan, resolveEffectiveMaxRounds, resolveFixPatchFileName, resolveFixPlan,
+  resolveNextRound, resolveReReviewersForFixPlan, roundGate
 } from './runner/gate'
 
 export {
@@ -61,7 +62,7 @@ export {
 } from './runner/retry-plan'
 
 export {
-  buildContinuationCoordinatorSpecMarkdown, buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
+  buildContinuationCoordinatorSpecMarkdown, buildCoordinatorSpecMarkdown, buildReadOnlyContinuationCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
   launchSettings, resolveEffectiveServiceTier, SAFE_SERVICE_TIER_RE
 } from './runner/spec'
 
@@ -93,8 +94,8 @@ export {
 } from './runner/native-session-cleanup'
 
 export {
-  continueFixAndReReview, detectFocusedConversationForWorkspace, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots,
-  hasActiveReviewForAgent, runMultiAgentReview, selectWorkspace, verifyWorkspace,
+  continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots,
+  hasActiveReviewForAgent, MAX_OWNER_NOTE_BYTES, normalizeOwnerContinueNote, runMultiAgentReview, selectWorkspace, verifyWorkspace,
   type ActiveCodexLaunchSlots, type ActiveCodexSlotEntry, type ActiveDevinLaunchSlots, type ActiveDevinSlotEntry,
-  type ContinueFixOptions
+  type ContinueFixOptions, type ContinueNextRoundOptions
 } from './runner/dispatch'

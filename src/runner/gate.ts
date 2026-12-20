@@ -3,6 +3,7 @@ import type {
   AgentId,
   CoordinatorStrategy,
   CrContinueFixEligibility,
+  CrContinueNextRoundEligibility,
   CrFixPlan,
   CrGateReason,
   CrGateVerdict,
@@ -41,11 +42,11 @@ export type ResolveFixPlanInput = {
 }
 
 /**
- * Pure dispatch-time resolver that determines and freezes who (if anyone) may edit code.
+ * Pure dispatch-time resolver that determines and freezes who (if anyone) may edit code/proposals.
  * Guarantees:
  * - Bot-chat-only mode (`isBotHomeOnly`) -> strictly read-only (`bot-home-readonly`, protects Bot Home files)
- * - Architecture mode -> strictly read-only (`architecture-mode`)
- * - autoFixAndReReview=false -> read-only (`policy-off`)
+ * - Both Code Mode AND Architecture Mode honor `autoFixAndReReview` and `fixWithReviewer`!
+ * - autoFixAndReReview=false -> read-only (`policy-off`, pauses after round for owner inspection & optional manual continue)
  * - non-Git workspace -> read-only (`non-git`, never mutate without patch rollback protection)
  * - autoFix=true, fixWithReviewer=false -> `origin` ONLY when a reusable user chat/terminal exists;
  *   otherwise downgrades cleanly to read-only (`no-origin-session`), NEVER silently falling back to reviewer edits.
@@ -66,16 +67,6 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
     return {
       executor: 'none',
       reason: 'bot-home-readonly',
-      autoFixRequested,
-      fixWithReviewerRequested,
-      hasIndependentReReview: false
-    }
-  }
-
-  if (input.reviewMode === 'architecture') {
-    return {
-      executor: 'none',
-      reason: 'architecture-mode',
       autoFixRequested,
       fixWithReviewerRequested,
       hasIndependentReReview: false
@@ -194,25 +185,6 @@ export function resolveEffectiveFixPlan(
     return {
       executor: 'none',
       reason: 'bot-home-readonly',
-      autoFixRequested,
-      fixWithReviewerRequested,
-      hasIndependentReReview: false
-    }
-  }
-  if (run.reviewMode === 'architecture') {
-    const autoFixRequested =
-      typeof run.fixPlan?.autoFixRequested === 'boolean'
-        ? run.fixPlan.autoFixRequested
-        : typeof run.autoFixAndReReview === 'boolean'
-          ? run.autoFixAndReReview
-          : Boolean(run.allowDirectFixAndReReview)
-    const fixWithReviewerRequested =
-      typeof run.fixPlan?.fixWithReviewerRequested === 'boolean'
-        ? run.fixPlan.fixWithReviewerRequested
-        : Boolean(run.fixWithReviewer)
-    return {
-      executor: 'none',
-      reason: 'architecture-mode',
       autoFixRequested,
       fixWithReviewerRequested,
       hasIndependentReReview: false
@@ -375,9 +347,16 @@ export function collectUnparsedReportSlots(
 }
 
 export function isRunConvergenceLocked(
-  run: Pick<Run, 'round' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'reviewMode' | 'isBotHomeOnly'>
+  run: Pick<Run, 'round' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'reviewMode' | 'isBotHomeOnly'> &
+    Partial<Pick<Run, 'fixPlan' | 'allowDirectFixAndReReview' | 'autoFixAndReReview' | 'fixWithReviewer' | 'dispatchMode' | 'coordinator' | 'originReviewers' | 'expected'>>
 ): boolean {
-  if (run.reviewMode === 'architecture' || run.isBotHomeOnly) return false
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (run.reviewMode === 'architecture') {
+    const fixEnabled = run.fixPlan
+      ? run.fixPlan.executor !== 'none'
+      : Boolean(run.autoFixAndReReview ?? run.allowDirectFixAndReReview)
+    if (!fixEnabled) return false
+  }
   if (run.convergenceLocked !== undefined) return Boolean(run.convergenceLocked)
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   return Boolean(run.fixedBy || (round >= 2 && Boolean(run.previousRunId)))
@@ -412,7 +391,7 @@ export function isSingleReviewerUnverifiedFix(
     | 'fixHandoff'
   >
 ): boolean {
-  if (run.reviewMode === 'architecture' || run.isBotHomeOnly) return false
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   const plan = resolveEffectiveFixPlan(run)
   if (plan.executor !== 'reviewer' || plan.hasIndependentReReview !== false) return false
   const fh = run.fixHandoff
@@ -439,29 +418,103 @@ export function resolveEffectiveMaxRounds(input: {
     ? Math.trunc(input.configuredMaxRounds)
     : 3
   if (input.isBotHomeOnly) return 1
-  if (input.reviewMode === 'architecture') {
-    return input.reviewerCount >= 2 ? safeMax : 1
-  }
   return safeMax
+}
+
+/**
+ * Returns true ONLY for historical v1.6.2 architecture runs where cross-review ran in Round 2..N
+ * as separate read-only rounds (`fixPlan.reason === 'architecture-mode'` or explicit `intraRound === false`).
+ */
+export function isLegacyArchCrossReviewRun(
+  run: Partial<Pick<Run, 'reviewMode' | 'isBotHomeOnly' | 'fixPlan' | 'architectureCrossReview'>>
+): boolean {
+  if (run.reviewMode !== 'architecture' || run.isBotHomeOnly) return false
+  if (run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (run.architectureCrossReview?.intraRound === true) return false
+  return run.fixPlan?.reason === 'architecture-mode' || run.architectureCrossReview?.intraRound === false
+}
+
+/**
+ * Returns true for new unified-round Architecture Mode runs with `>= 2` reviewers
+ * where peer cross-review (`r.2`) runs INSIDE the same Round `r` right after independent review (`r.1`).
+ */
+export function isIntraRoundArchCrossReviewEnabled(
+  run: Partial<
+    Pick<
+      Run,
+      | 'reviewMode'
+      | 'isBotHomeOnly'
+      | 'dispatchMode'
+      | 'fixPlan'
+      | 'architectureCrossReview'
+      | 'expected'
+      | 'originReviewers'
+      | 'launched'
+    >
+  >
+): boolean {
+  if (run.reviewMode !== 'architecture') return false
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (isLegacyArchCrossReviewRun(run)) return false
+  if (run.dispatchMode === 'direct') return false
+  const lineupCount =
+    Array.isArray(run.expected) && run.expected.length > 0
+      ? run.expected.length
+      : Array.isArray(run.launched) && run.launched.length > 0
+        ? run.launched.length
+        : Array.isArray(run.originReviewers)
+          ? run.originReviewers.length
+          : 0
+  return lineupCount >= 2
+}
+
+export function isIntraRoundArchCrossReviewPendingOrActive(
+  run: Partial<
+    Pick<
+      Run,
+      | 'reviewMode'
+      | 'isBotHomeOnly'
+      | 'dispatchMode'
+      | 'stopRequestedAt'
+      | 'stalledAt'
+      | 'fixPlan'
+      | 'architectureCrossReview'
+      | 'expected'
+      | 'originReviewers'
+      | 'launched'
+    >
+  >,
+  now = Date.now()
+): boolean {
+  if (!isIntraRoundArchCrossReviewEnabled(run)) return false
+  if (run.stopRequestedAt || run.stalledAt) return false
+  const acr = run.architectureCrossReview
+  if (!acr) return false
+  if (acr.phase === 'crossReviewing') return true
+  if (acr.phase === 'awaitingCrossReview') return !orchestratedWaitStale(acr.updatedAt, now)
+  return false
 }
 
 export function isArchitectureCrossReviewEnabled(
   run: Pick<Run, 'reviewMode' | 'isBotHomeOnly' | 'maxRounds' | 'launched'> &
-    Partial<Pick<Run, 'expected' | 'originReviewers' | 'fixPlan'>>
+    Partial<Pick<Run, 'expected' | 'originReviewers' | 'fixPlan' | 'architectureCrossReview' | 'dispatchMode'>>
 ): boolean {
   if (run.reviewMode !== 'architecture') return false
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
-  const maxR = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
-  if (maxR < 2) return false
-  const lineupCount =
-    Array.isArray(run.originReviewers) && run.originReviewers.length > 0
-      ? run.originReviewers.length
-      : Array.isArray(run.expected) && run.expected.length > 0
-        ? run.expected.length
-        : Array.isArray(run.launched)
-          ? run.launched.length
-          : 0
-  return lineupCount >= 2
+  if (isLegacyArchCrossReviewRun(run)) {
+    const maxR = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
+    if (maxR < 2) return false
+    const lineupCount =
+      Array.isArray(run.originReviewers) && run.originReviewers.length > 0
+        ? run.originReviewers.length
+        : Array.isArray(run.expected) && run.expected.length > 0
+          ? run.expected.length
+          : Array.isArray(run.launched)
+            ? run.launched.length
+            : 0
+    return lineupCount >= 2
+  }
+  return isIntraRoundArchCrossReviewEnabled(run)
 }
 
 export function isArchitectureCrossReviewAwaitingNextRound(
@@ -473,13 +526,20 @@ export function isArchitectureCrossReviewAwaitingNextRound(
       | 'dispatchMode'
       | 'stopRequestedAt'
       | 'stalledAt'
+      | 'fixPlan'
       | 'architectureCrossReview'
+      | 'expected'
+      | 'originReviewers'
+      | 'launched'
     >
   >,
   now = Date.now()
 ): boolean {
   if (run.reviewMode !== 'architecture' || run.isBotHomeOnly) return false
   if (run.stopRequestedAt || run.stalledAt) return false
+  if (isIntraRoundArchCrossReviewEnabled(run)) {
+    return isIntraRoundArchCrossReviewPendingOrActive(run, now)
+  }
   const acr = run.architectureCrossReview
   if (!acr || acr.phase !== 'awaitingCrossReview') return false
   if (run.dispatchMode === 'direct') return false
@@ -519,34 +579,37 @@ export function isLeadConfirmationRequiredForRound(
   >
 ): boolean {
   if (!isLeadConfirmationEnabled(run)) return false
-  const isArch = run.reviewMode === 'architecture' && !run.isBotHomeOnly && run.fixPlan?.reason !== 'bot-home-readonly'
-  if (!isArch) return true
-  const maxR = Number.isSafeInteger(run.maxRounds) && (run.maxRounds as number) >= 1 ? (run.maxRounds as number) : 1
-  const round = Number.isSafeInteger(run.round) && (run.round as number) >= 1 ? (run.round as number) : 1
-  if (maxR < 2 || round >= maxR) return true
-  const archPhase = run.architectureCrossReview?.phase
-  if (
-    archPhase === 'converged' ||
-    archPhase === 'maxRoundsReached' ||
-    archPhase === 'deadlockHalted' ||
-    archPhase === 'completed'
-  ) {
-    return true
+  // Legacy v1.6.2 multi-round read-only architecture runs ran Lead only after the final cross-review round settled.
+  if (isLegacyArchCrossReviewRun(run)) {
+    const maxR = Number.isSafeInteger(run.maxRounds) && (run.maxRounds as number) >= 1 ? (run.maxRounds as number) : 1
+    const round = Number.isSafeInteger(run.round) && (run.round as number) >= 1 ? (run.round as number) : 1
+    if (maxR < 2 || round >= maxR) return true
+    const archPhase = run.architectureCrossReview?.phase
+    if (
+      archPhase === 'converged' ||
+      archPhase === 'maxRoundsReached' ||
+      archPhase === 'deadlockHalted' ||
+      archPhase === 'completed'
+    ) {
+      return true
+    }
+    if (run.leadConfirmation && run.leadConfirmation.phase !== 'skipped') {
+      return true
+    }
+    const launched = Array.isArray(run.launched) ? run.launched : []
+    if (
+      round >= 2 &&
+      launched.length >= 2 &&
+      launched.every(
+        item => item.stage === 'reportReady' && item.crossReview?.parsed === true && item.crossReview.converged === true
+      )
+    ) {
+      return true
+    }
+    return false
   }
-  if (run.leadConfirmation && run.leadConfirmation.phase !== 'skipped') {
-    return true
-  }
-  const launched = Array.isArray(run.launched) ? run.launched : []
-  if (
-    round >= 2 &&
-    launched.length >= 2 &&
-    launched.every(
-      item => item.stage === 'reportReady' && item.crossReview?.parsed === true && item.crossReview.converged === true
-    )
-  ) {
-    return true
-  }
-  return false
+  // New unified 1-round Architecture Mode (r.1 -> r.2 -> r.3) AND Code Mode run Lead curation in every round.
+  return true
 }
 
 export function isLeadConfirmationPendingOrActive(
@@ -706,6 +769,8 @@ export function evaluateGate(run: Pick<
   })
 
   const isArch = run.reviewMode === 'architecture' && !run.isBotHomeOnly && run.fixPlan?.reason !== 'bot-home-readonly'
+  const isLegacyArch = isLegacyArchCrossReviewRun(run)
+  const isIntraArch = isIntraRoundArchCrossReviewEnabled(run)
   const archCrossEnabled = isArchitectureCrossReviewEnabled(run)
   const archPhase = run.architectureCrossReview?.phase
   const isAwaitingArchCrossReview = isArchitectureCrossReviewAwaitingNextRound(run)
@@ -721,6 +786,7 @@ export function evaluateGate(run: Pick<
       item => item.stage === 'reportReady' && item.crossReview?.parsed === true && item.crossReview.converged === true
     )
   const archNeedsNextRound = Boolean(
+    isLegacyArch &&
     archCrossEnabled &&
     !userStopped &&
     !run.stalledAt &&
@@ -733,6 +799,10 @@ export function evaluateGate(run: Pick<
     (archPhase === 'deadlockHalted' ||
       (archPhase === 'maxRoundsReached' && (run.architectureCrossReview?.unconvergedSlots?.length ?? 0) > 0))
   )
+  const blockingNeedsNextRound = isLegacyArch
+    ? archNeedsNextRound
+    : (run.fixPlan?.executor === 'none' ? false : round < effectiveAutoCap)
+  const blockingNextRound = blockingNeedsNextRound ? round + 1 : round
 
   if (run.stalledAt && !reportsComplete) {
     return make('INCOMPLETE', 'stalled', false, round)
@@ -752,7 +822,7 @@ export function evaluateGate(run: Pick<
   if (activeCount > 0 || (run.dispatchSettled === false && !userStopped)) {
     const activeReason: CrGateReason = userStopped
       ? 'stopped'
-      : isArch && round >= 2
+      : isLegacyArch && round >= 2
         ? 'crossReviewing'
         : 'active'
     return make('IN_PROGRESS', activeReason, false, round)
@@ -771,7 +841,7 @@ export function evaluateGate(run: Pick<
       return reportTs >= run.stopRequestedAt!
     })
   )
-  if (userStopped && (!reportsComplete || fix?.phase === 'stopped' || run.leadConfirmation?.phase === 'stopped' || anyReportLandedAtOrAfterStop)) {
+  if (userStopped && (!reportsComplete || fix?.phase === 'stopped' || run.leadConfirmation?.phase === 'stopped' || archPhase === 'stopped' || anyReportLandedAtOrAfterStop)) {
     return make('STOPPED', 'stopped', false, round)
   }
   if (!reportsComplete || failedCount > 0 || launched.length === 0) {
@@ -783,7 +853,14 @@ export function evaluateGate(run: Pick<
   if (missingVerificationSlots.length > 0) {
     return make('INCOMPLETE', 'missingVerification', false, round)
   }
-  if (isAwaitingArchCrossReview && round < maxRounds) {
+  if (isIntraArch) {
+    if (isIntraRoundArchCrossReviewPendingOrActive(run)) {
+      return make('IN_PROGRESS', 'crossReviewing', false, round)
+    }
+    if (archPhase === 'awaitingCrossReview') {
+      return make('INCOMPLETE', 'stalled', false, round)
+    }
+  } else if (isLegacyArch && isAwaitingArchCrossReview && round < maxRounds) {
     return make('IN_PROGRESS', 'crossReviewing', true, round + 1)
   }
   const leadRequiredNow = isLeadConfirmationRequiredForRound(run)
@@ -896,7 +973,7 @@ export function evaluateGate(run: Pick<
         }
         return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
       }
-      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < effectiveAutoCap, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
+      return make('BLOCKED', 'blockingFindings', blockingNeedsNextRound, blockingNextRound)
     }
 
     if (hasUntrackedBlockingReport) {
@@ -906,7 +983,7 @@ export function evaluateGate(run: Pick<
         }
         return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
       }
-      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < effectiveAutoCap, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
+      return make('BLOCKED', 'blockingFindings', blockingNeedsNextRound, blockingNextRound)
     }
 
     if (unresolvedDisputed.length > 0) {
@@ -960,7 +1037,7 @@ export function evaluateGate(run: Pick<
       }
       return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
     }
-    return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < effectiveAutoCap, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
+    return make('BLOCKED', 'blockingFindings', blockingNeedsNextRound, blockingNextRound)
   }
   // O6 (D1 default): Low / Info findings are advisory only and NEVER block or force Round 2.
   // When allowPassAtMaxRoundsWithoutMediumOrHigh is false, Low-only runs require sign-off on EVERY round.
@@ -1062,7 +1139,7 @@ export function needsMoreCycles(run: Pick<
   ) {
     return false
   }
-  if (run.reviewMode === 'architecture') {
+  if (isLegacyArchCrossReviewRun(run)) {
     if (!isArchitectureCrossReviewEnabled(run)) return false
     const archPhase = run.architectureCrossReview?.phase
     if (
@@ -1116,6 +1193,7 @@ export function resolveNextRound(
   const prevMaxRounds = Number.isSafeInteger(previous.maxRounds) && previous.maxRounds >= 1 ? previous.maxRounds : 3
   const hasManualExtension = Boolean(
     (Array.isArray(previous.manualExtensions) && previous.manualExtensions.length > 0) ||
+    (Array.isArray(previous.manualContinuations) && previous.manualContinuations.length > 0) ||
     (typeof previous.manualContinueRound === 'number' && previous.manualContinueRound >= 1)
   )
   const configuredMaxRounds =
@@ -1152,7 +1230,10 @@ export function resolveNextRound(
     return Math.min(maxRounds, prevRound)
   }
   if (options?.reviewMode === 'architecture') {
-    return 1
+    const prevFixEnabled = previous.fixPlan
+      ? previous.fixPlan.executor !== 'none'
+      : Boolean(previous.autoFixAndReReview ?? previous.allowDirectFixAndReReview)
+    if (!prevFixEnabled) return 1
   }
   if (gate.verdict === 'BLOCKED') {
     return Math.min(maxRounds, prevRound + 1)
@@ -1239,8 +1320,8 @@ export function countRemainingActionableBlocking(
 /**
  * Authoritative fail-closed eligibility evaluator for manual "+1 round" Fix & Re-Review continuation.
  * Strictly requires ALL of:
- * 1. Code Review Mode only (`reviewMode !== 'architecture'` and NOT `bot-home-readonly`).
- * 2. Writable fix plan enabled (`resolveEffectiveFixPlan(run).executor !== 'none'`).
+ * 1. Non-Bot-Home run (both Code Mode AND writable Architecture Mode are supported!).
+ * 2. Writable fix plan enabled (`resolveEffectiveFixPlan(run).executor !== 'none'`; rejects legacy read-only `'architecture-mode'`).
  * 3. Run is NOT active, NOT incomplete/unparsed/stopped-by-user, and settled at maxRounds (or halted).
  * 4. Remaining actionable `High + Medium` blocking findings > 0 (honoring user triage & Lead curation).
  */
@@ -1265,7 +1346,7 @@ export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRun
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') {
     return fail('bot-home-readonly')
   }
-  if (run.reviewMode === 'architecture' || run.fixPlan?.reason === 'architecture-mode') {
+  if (run.fixPlan?.reason === 'architecture-mode') {
     return fail('architecture-mode')
   }
   const plan = resolveEffectiveFixPlan(run)
@@ -1281,10 +1362,17 @@ export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRun
   }
   const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
   const reportsComplete = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+  const intraArchIncomplete = Boolean(
+    isIntraRoundArchCrossReviewEnabled(run) &&
+    run.architectureCrossReview &&
+    run.architectureCrossReview.phase !== 'converged' &&
+    run.architectureCrossReview.phase !== 'completed'
+  )
   if (
     userStopped ||
     run.stalledAt ||
     !reportsComplete ||
+    intraArchIncomplete ||
     gate.verdict === 'STOPPED' ||
     gate.verdict === 'INCOMPLETE' ||
     collectUnparsedReportSlots(run.launched).length > 0 ||
@@ -1327,6 +1415,67 @@ export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRun
   }
 }
 
+/**
+ * Authoritative fail-closed eligibility evaluator for manual read-only next-round continuation
+ * (`cr.continueNextRound`) with optional owner supplementary notes (`owner-notes.md`).
+ * Applies to BOTH Code Mode and Architecture Mode when `autoFix = false` (read-only) and NOT `bot-home-readonly`.
+ */
+export function evaluateContinueNextRound(run: Run, precomputedGate?: CrRunGate): CrContinueNextRoundEligibility {
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
+  const nextRound = round + 1
+  const nextMaxRounds = Math.max(maxRounds, nextRound)
+  const fail = (reason: CrContinueNextRoundEligibility['reason']): CrContinueNextRoundEligibility => ({
+    eligible: false,
+    nextRound,
+    nextMaxRounds,
+    reason
+  })
+
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') {
+    return fail('bot-home-readonly')
+  }
+  const plan = resolveEffectiveFixPlan(run)
+  if (plan.executor !== 'none') {
+    return fail('auto-fix-enabled')
+  }
+  if (isRunActive(run)) {
+    return fail('run-active')
+  }
+  const gate = precomputedGate ?? evaluateGate(run)
+  if (gate.verdict === 'IN_PROGRESS') {
+    return fail('run-active')
+  }
+  const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
+  const reportsComplete = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+  const intraArchIncomplete = Boolean(
+    isIntraRoundArchCrossReviewEnabled(run) &&
+    run.architectureCrossReview &&
+    run.architectureCrossReview.phase !== 'converged' &&
+    run.architectureCrossReview.phase !== 'completed'
+  )
+  if (
+    userStopped ||
+    run.stalledAt ||
+    !reportsComplete ||
+    intraArchIncomplete ||
+    gate.verdict === 'STOPPED' ||
+    gate.verdict === 'INCOMPLETE' ||
+    collectUnparsedReportSlots(run.launched).length > 0 ||
+    (gate.missingVerificationSlots?.length ?? 0) > 0 ||
+    (isLeadConfirmationRequiredForRound(run) && run.leadConfirmation?.phase !== 'confirmed')
+  ) {
+    return fail('incomplete-run')
+  }
+
+  return {
+    eligible: true,
+    nextRound,
+    nextMaxRounds,
+    reason: 'ok'
+  }
+}
+
 export function summarize(run: Run): Run {
   run.actual = run.launched.filter(x => x.status === 'accepted').map(x => slotKeyOf(x))
   run.failed = run.launched.filter(x => x.status === 'failed' || x.status === 'cancelled').map(x => slotKeyOf(x))
@@ -1335,6 +1484,9 @@ export function summarize(run: Run): Run {
   const continueElig = evaluateContinueFixAndReReview(run, run.gate)
   run.canContinueFixAndReReview = continueElig.eligible
   run.continueFixEligibility = continueElig
+  const nextRoundElig = evaluateContinueNextRound(run, run.gate)
+  run.canContinueNextRound = nextRoundElig.eligible
+  run.continueNextRoundEligibility = nextRoundElig
   return run
 }
 

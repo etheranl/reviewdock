@@ -544,13 +544,18 @@ export function synthesizeExternalRun(
   let maxRounds: number | undefined = coordState?.maxRounds
   let focus = ''
   let parsedReviewMode: 'code' | 'architecture' | undefined = coordState?.reviewMode
+  let specExplicitlyLegacyReadOnlyArch = false
   let parsedAllowPass: boolean | undefined
   const parsedSpecLenses = new Map<ReviewerSlotId, ArchitectureLensId>()
   const declaredParents = new Set<string | null>()
   if (coordState?.previousRunId) declaredParents.add(coordState.previousRunId)
 
   for (const [slotId, info] of specAgents) {
-    const meta = parseSpecMetadata(readTextPrefix(info.file))
+    const specText = readTextPrefix(info.file)
+    if (/^Review mode:\s*architecture\b[^\n]*strictly read-only/im.test(specText)) {
+      specExplicitlyLegacyReadOnlyArch = true
+    }
+    const meta = parseSpecMetadata(specText)
     if (!coordState?.previousRunId) {
       for (const id of meta.declaredPreviousRunIds ?? []) declaredParents.add(id)
     }
@@ -756,22 +761,23 @@ export function synthesizeExternalRun(
   const pointerRun = hasDeclaredParent ? declaredAncestorRun : workspacePointer
   const isBotReadOnlyExternal = Boolean(w.isBotHomeOnly || pointerRun?.isBotHomeOnly || pointerRun?.fixPlan?.reason === 'bot-home-readonly')
   const isArchExternal = parsedReviewMode === 'architecture' || (!parsedReviewMode && pointerRun?.reviewMode === 'architecture')
-  const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
-  // L10: Fall back to Round 1 when round cannot be resolved from state/spec/report (never bucket dir count).
-  // Bot-chat-only external runs remain strictly single-round read-only (round=1, maxRounds=1, no follow-up lineage).
-  // Architecture external runs remain strictly read-only (no code edits) while supporting multi-round peer cross-review lineage.
+  const pointerIsLegacyArch = Boolean(
+    specExplicitlyLegacyReadOnlyArch ||
+    (pointerRun?.reviewMode === 'architecture' && pointerRun?.fixPlan?.reason === 'architecture-mode')
+  )
   const effectiveRound = isBotReadOnlyExternal ? 1 : (round ?? Math.max(1, fallbackRound))
   const pointerFixEnabled = Boolean(
     pointerRun &&
-    pointerRun.reviewMode !== 'architecture' &&
     !pointerRun.isBotHomeOnly &&
     pointerRun.fixPlan?.reason !== 'bot-home-readonly' &&
+    !pointerIsLegacyArch &&
     (pointerRun.fixPlan ? pointerRun.fixPlan.executor !== 'none' : pointerRun.allowDirectFixAndReReview)
   )
+  const isWritableArchFollowUp = Boolean(isArchExternal && !isBotReadOnlyExternal && pointerFixEnabled)
+  const isReadOnlyLockedExternal = isBotReadOnlyExternal || (isArchExternal && !isWritableArchFollowUp)
   const isOrchestratedFollowUp = Boolean(
     !isReadOnlyLockedExternal &&
     pointerRun &&
-    pointerRun.reviewMode !== 'architecture' &&
     !pointerRun.isBotHomeOnly &&
     pointerRun.fixPlan?.reason !== 'bot-home-readonly' &&
     path.dirname(pointerRun.reportDir) === path.dirname(dir) &&
@@ -785,6 +791,7 @@ export function synthesizeExternalRun(
   const isArchFollowUp = Boolean(
     !isBotReadOnlyExternal &&
     isArchExternal &&
+    !isOrchestratedFollowUp &&
     pointerRun &&
     pointerRun.reviewMode === 'architecture' &&
     !pointerRun.isBotHomeOnly &&
@@ -969,7 +976,11 @@ export function synthesizeExternalRun(
   const frozenLockedFixPlan = isReadOnlyLockedExternal
     ? {
         executor: 'none' as const,
-        reason: isBotReadOnlyExternal ? ('bot-home-readonly' as const) : ('architecture-mode' as const),
+        reason: isBotReadOnlyExternal
+          ? ('bot-home-readonly' as const)
+          : pointerIsLegacyArch
+            ? ('architecture-mode' as const)
+            : ('policy-off' as const),
         autoFixRequested: false,
         fixWithReviewerRequested: false,
         hasIndependentReReview: false

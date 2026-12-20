@@ -1095,11 +1095,30 @@ const specHints = detectSpecReviewModeAndMaxRounds(activeRoundDir)
 const reviewMode = (meta && meta.reviewMode) || (coord && coord.reviewMode) || (prevMeta && prevMeta.reviewMode) || specHints.reviewMode || 'code'
 const isArchitectureMode = reviewMode === 'architecture'
 const isBotHomeOnly = Boolean((meta && meta.isBotHomeOnly) || (meta && meta.fixPlan && meta.fixPlan.reason === 'bot-home-readonly'))
+const isLegacyArch = Boolean(isArchitectureMode && !isBotHomeOnly && meta && meta.fixPlan && meta.fixPlan.reason === 'architecture-mode')
+const explicitFixEnabled = isBotHomeOnly
+  ? false
+  : (meta && meta.fixPlan
+      ? meta.fixPlan.executor !== 'none'
+      : (isArchitectureMode ? Boolean(meta && (meta.autoFixAndReReview ?? meta.allowDirectFixAndReReview)) : undefined))
+const isReadOnlyManualContinuation = Boolean(
+  explicitFixEnabled === false &&
+  meta &&
+  Array.isArray(meta.manualContinuations) &&
+  meta.manualContinuations.length > 0
+)
+const hasPriorFix = Boolean(
+  (meta && (meta.fixedBy || (Array.isArray(meta.fixedByAgents) && meta.fixedByAgents.length > 0))) ||
+  (prevMeta && (prevMeta.fixedBy || (Array.isArray(prevMeta.fixedByAgents) && prevMeta.fixedByAgents.length > 0)))
+)
+const effectiveFixVerification = isBotHomeOnly
+  ? false
+  : (isArchitectureMode ? Boolean(explicitFixEnabled === true || hasPriorFix) : !isReadOnlyManualContinuation)
 const rawMaxRounds = (meta && Number.isSafeInteger(meta.maxRounds) && meta.maxRounds >= 1)
   ? meta.maxRounds
   : ((coord && Number.isSafeInteger(coord.maxRounds) && coord.maxRounds >= 1)
       ? coord.maxRounds
-      : (specHints.maxRounds || (prevMeta && Number.isSafeInteger(prevMeta.maxRounds) && prevMeta.maxRounds >= 1 ? prevMeta.maxRounds : (isArchitectureMode ? 1 : 3))))
+      : (specHints.maxRounds || (prevMeta && Number.isSafeInteger(prevMeta.maxRounds) && prevMeta.maxRounds >= 1 ? prevMeta.maxRounds : 3)))
 const fallbackFixerRole = (meta && meta.fixPlan && meta.fixPlan.executor === 'reviewer') ||
   (prevMeta && prevMeta.fixPlan && prevMeta.fixPlan.executor === 'reviewer') ||
   (prevMeta && prevMeta.fixHandoff && prevMeta.fixHandoff.fixerRole === 'reviewer')
@@ -1130,7 +1149,16 @@ if (existingLedger && Array.isArray(existingLedger.entries)) {
 let maxNum = 0
 const trackNum = id => { const n = parseIssueNumber(id); if (n > maxNum) maxNum = n }
 
-if (!isArchitectureMode && previousLedger && Array.isArray(previousLedger.entries)) {
+const allowInheritPrevious = Boolean(
+  previousLedger &&
+  Array.isArray(previousLedger.entries) &&
+  (!isArchitectureMode || effectiveFixVerification || isReadOnlyManualContinuation)
+)
+const requirePriorVerification = isReadOnlyManualContinuation
+  ? false
+  : effectiveFixVerification
+
+if (allowInheritPrevious && previousLedger && Array.isArray(previousLedger.entries)) {
   for (const prev of previousLedger.entries) {
     const c = structuredClone(prev)
     if (!Array.isArray(c.history)) c.history = []
@@ -1140,14 +1168,14 @@ if (!isArchitectureMode && previousLedger && Array.isArray(previousLedger.entrie
   }
   // Sync any prior-round fix-summary / coordinator-decision dispositions before determining
   // verification requirements & O12 dispute status (preserving any actor === 'user' decisions).
-  if (prevDir && !isArchitectureMode) {
+  if (prevDir && requirePriorVerification) {
     const prevFixes = collectFixInputs(prevDir, previousLedger.round, fallbackFixerRole)
     applyFixDispositions(entriesById, prevFixes, nowIso)
   }
   for (const id of inheritedIds) {
     const c = entriesById.get(id)
     if (!c) continue
-    if (!isArchitectureMode && isBlocking(c.severity) && !isBlockingEntryResolved(c)) {
+    if (requirePriorVerification && isBlocking(c.severity) && !isBlockingEntryResolved(c)) {
       c.requiresVerification = true
       if (c.verification === 'failed') c.verification = 'unverified'
     } else {
@@ -1178,12 +1206,36 @@ if (!isArchitectureMode && previousLedger && Array.isArray(previousLedger.entrie
 const reports = reportSlots.map((slotId) => {
   const raw = fs.readFileSync(path.join(activeRoundDir, slotId + '-review.md'), 'utf8')
   const ver = parseVerificationBlock(raw)
-  const crossReview = isArchitectureMode ? parseCrossReviewBlock(raw) : null
+  const findings = extractStructuredFindings(raw, slotId, workspacePath)
+  const crossFilePath = path.join(activeRoundDir, slotId + '-cross-review.md')
+  const hasIntraCrossFile = Boolean(
+    isArchitectureMode &&
+    !isLegacyArch &&
+    fs.lstatSync(crossFilePath, { throwIfNoEntry: false })?.isFile() &&
+    (fs.lstatSync(crossFilePath, { throwIfNoEntry: false })?.size ?? 0) > 0
+  )
+  let crossReview = null
+  if (hasIntraCrossFile) {
+    const crossRaw = fs.readFileSync(crossFilePath, 'utf8')
+    crossReview = parseCrossReviewBlock(crossRaw)
+    const crossFindings = extractStructuredFindings(crossRaw, slotId, workspacePath)
+    const existingKeys = new Set(findings.map(f => f.severity + '|' + (f.file || '') + '|' + (f.line ?? '') + '|' + f.title))
+    for (const cf of crossFindings) {
+      const k = cf.severity + '|' + (cf.file || '') + '|' + (cf.line ?? '') + '|' + cf.title
+      if (!existingKeys.has(k)) {
+        existingKeys.add(k)
+        findings.push(cf)
+      }
+    }
+  } else if (isArchitectureMode) {
+    crossReview = parseCrossReviewBlock(raw)
+  }
   const summaryBlocking = parseReportSummaryBlocking(raw, slotId)
   return {
     slotId,
     parsed: isReportParsed(raw),
-    findings: extractStructuredFindings(raw, slotId, workspacePath),
+    findings,
+    hasIntraCrossFile,
     ...(summaryBlocking ? { summaryBlocking } : {}),
     ...(ver.present ? { verification: ver } : {}),
     ...(crossReview ? { crossReview } : {})
@@ -1513,8 +1565,8 @@ if (parsedLead) {
   }
 }
 
-// 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round (code mode only).
-if (!isArchitectureMode) {
+// 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round (when fixes are enabled).
+if (!isReadOnlyManualContinuation && !isBotHomeOnly && (!isArchitectureMode || effectiveFixVerification)) {
   const currentFixes = collectFixInputs(activeRoundDir, round, fallbackFixerRole)
   applyFixDispositions(entriesById, currentFixes, nowIso)
 }
@@ -1718,11 +1770,13 @@ const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
 )
 const configuredSlots = validExpectedOrder.length > 0 ? validExpectedOrder : reportSlots
 const summaryBlockingBySlot = reports.map(r => r.summaryBlocking).filter(Boolean)
-const proposerFixQueue = isArchitectureMode ? [] : computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot)
+const proposerFixQueue = (isArchitectureMode && explicitFixEnabled !== true)
+  ? []
+  : computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot)
 
 let architectureCrossReview
 if (isArchitectureMode) {
-  const effectiveMaxRounds = isBotHomeOnly || configuredSlots.length < 2 ? 1 : Math.max(1, rawMaxRounds)
+  const effectiveMaxRounds = isBotHomeOnly ? 1 : Math.max(1, rawMaxRounds)
   const convergedSlots = []
   const unconvergedSlots = []
   const openTopics = []
@@ -1741,84 +1795,127 @@ if (isArchitectureMode) {
       }
     }
   }
-  let action = 'synthesize-single-round'
-  let deadlockDetected = false
-  let previousOpenDisagreementTopics
-  let reason = ''
-  if (effectiveMaxRounds < 2 || configuredSlots.length < 2) {
-    action = 'synthesize-single-round'
-    reason = 'Single-round architecture review (single reviewer, maxRounds=1, or bot-home-readonly)'
-  } else if (round === 1) {
-    action = 'continue-cross-review'
-    reason = 'Round 1 independent reviews complete; proceed to Round 2 peer cross-review'
-  } else if (reports.length > 0 && convergedSlots.length === reports.length) {
-    action = 'synthesize-converged'
-    reason = 'All active reviewers converged in Round ' + round
+  if (!isLegacyArch) {
+    const readySlots = []
+    const pendingSlots = []
+    for (const s of configuredSlots) {
+      const rep = reports.find(r => r.slotId === s)
+      if (rep && rep.hasIntraCrossFile) readySlots.push(s)
+      else pendingSlots.push(s)
+    }
+    let action = 'synthesize-single-round'
+    let reason = ''
+    if (isBotHomeOnly || configuredSlots.length < 2) {
+      action = 'synthesize-single-round'
+      reason = 'Single-reviewer or bot-home-readonly architecture review (no peer cross-review needed)'
+    } else if (pendingSlots.length > 0) {
+      action = 'run-intra-round-cross-review'
+      reason = 'Round ' + round + ' independent reviews complete; run intra-round peer cross-review (r.2) inside Round ' + round
+    } else if (reports.length > 0 && convergedSlots.length === reports.length) {
+      action = 'synthesize-converged'
+      reason = 'All reviewers converged during Round ' + round + ' intra-round peer cross-review'
+    } else {
+      action = 'synthesize-round'
+      reason = 'Round ' + round + ' intra-round peer cross-review complete; proceed to Lead decision / round synthesis'
+    }
+    architectureCrossReview = {
+      round,
+      maxRounds: effectiveMaxRounds,
+      intraRound: true,
+      reviewerCount: configuredSlots.length,
+      readySlots,
+      pendingSlots,
+      action,
+      converged: action === 'synthesize-converged',
+      deadlockDetected: false,
+      convergedSlots,
+      unconvergedSlots,
+      openDisagreementTopics: openTopics,
+      reason
+    }
   } else {
-    if (round >= 3 && prevDir) {
-      let prevOpenTopics = []
-      let prevUnconvergedCount = 0
-      try {
-        const prevNames = fs.readdirSync(prevDir)
-        const prevSeen = new Set()
-        for (const pName of prevNames) {
-          const pm = pName.match(/^([a-z0-9_-]+)-review\\.md$/i)
-          if (!pm || !isValidSlotId(pm[1])) continue
-          const pRaw = fs.readFileSync(path.join(prevDir, pName), 'utf8')
-          const pCr = parseCrossReviewBlock(pRaw)
-          if (!pCr || !pCr.parsed || pCr.converged !== true) prevUnconvergedCount++
-          if (pCr && pCr.parsed && Array.isArray(pCr.disagreements)) {
-            for (const d of pCr.disagreements) {
-              if (d.material === false || !d.topic) continue
-              const n = normalizeTopic(d.topic)
-              if (n && !prevSeen.has(n)) { prevSeen.add(n); prevOpenTopics.push(d.topic) }
+    let action = 'synthesize-single-round'
+    let deadlockDetected = false
+    let previousOpenDisagreementTopics
+    let reason = ''
+    if (effectiveMaxRounds < 2 || configuredSlots.length < 2) {
+      action = 'synthesize-single-round'
+      reason = 'Single-round architecture review (single reviewer, maxRounds=1, or bot-home-readonly)'
+    } else if (round === 1) {
+      action = 'continue-cross-review'
+      reason = 'Round 1 independent reviews complete; proceed to Round 2 peer cross-review'
+    } else if (reports.length > 0 && convergedSlots.length === reports.length) {
+      action = 'synthesize-converged'
+      reason = 'All active reviewers converged in Round ' + round
+    } else {
+      if (round >= 3 && prevDir) {
+        let prevOpenTopics = []
+        let prevUnconvergedCount = 0
+        try {
+          const prevNames = fs.readdirSync(prevDir)
+          const prevSeen = new Set()
+          for (const pName of prevNames) {
+            const pm = pName.match(/^([a-z0-9_-]+)-review\\.md$/i)
+            if (!pm || !isValidSlotId(pm[1])) continue
+            const pRaw = fs.readFileSync(path.join(prevDir, pName), 'utf8')
+            const pCr = parseCrossReviewBlock(pRaw)
+            if (!pCr || !pCr.parsed || pCr.converged !== true) prevUnconvergedCount++
+            if (pCr && pCr.parsed && Array.isArray(pCr.disagreements)) {
+              for (const d of pCr.disagreements) {
+                if (d.material === false || !d.topic) continue
+                const n = normalizeTopic(d.topic)
+                if (n && !prevSeen.has(n)) { prevSeen.add(n); prevOpenTopics.push(d.topic) }
+              }
             }
           }
+        } catch { /* ignore */ }
+        if (prevOpenTopics.length > 0) previousOpenDisagreementTopics = prevOpenTopics
+        const bothHaveTopics = openTopics.length > 0 && prevOpenTopics.length > 0
+        const didNotShrink = bothHaveTopics && openTopics.length >= prevOpenTopics.length && unconvergedSlots.length >= prevUnconvergedCount
+        const repeated = bothHaveTopics && openTopics.some(cur => prevOpenTopics.some(prev => topicOverlap(cur, prev))) && openTopics.length >= prevOpenTopics.length
+        const noTopicProgress = openTopics.length === 0 && prevOpenTopics.length === 0 && prevUnconvergedCount > 0 && unconvergedSlots.length >= prevUnconvergedCount
+        if (repeated || didNotShrink || noTopicProgress) {
+          deadlockDetected = true
+          action = 'synthesize-deadlock'
+          reason = bothHaveTopics
+            ? 'Open disagreements failed to shrink (R' + (round - 1) + ': ' + prevOpenTopics.length + ' -> R' + round + ': ' + openTopics.length + '); halt and surface unresolved trade-offs'
+            : 'Reviewers remained unconverged without narrowing open disagreements; halt and surface unresolved trade-offs'
         }
-      } catch { /* ignore */ }
-      if (prevOpenTopics.length > 0) previousOpenDisagreementTopics = prevOpenTopics
-      const bothHaveTopics = openTopics.length > 0 && prevOpenTopics.length > 0
-      const didNotShrink = bothHaveTopics && openTopics.length >= prevOpenTopics.length && unconvergedSlots.length >= prevUnconvergedCount
-      const repeated = bothHaveTopics && openTopics.some(cur => prevOpenTopics.some(prev => topicOverlap(cur, prev))) && openTopics.length >= prevOpenTopics.length
-      const noTopicProgress = openTopics.length === 0 && prevOpenTopics.length === 0 && prevUnconvergedCount > 0 && unconvergedSlots.length >= prevUnconvergedCount
-      if (repeated || didNotShrink || noTopicProgress) {
-        deadlockDetected = true
-        action = 'synthesize-deadlock'
-        reason = bothHaveTopics
-          ? 'Open disagreements failed to shrink (R' + (round - 1) + ': ' + prevOpenTopics.length + ' -> R' + round + ': ' + openTopics.length + '); halt and surface unresolved trade-offs'
-          : 'Reviewers remained unconverged without narrowing open disagreements; halt and surface unresolved trade-offs'
+      }
+      if (!deadlockDetected) {
+        if (round >= effectiveMaxRounds) {
+          action = 'synthesize-max-rounds'
+          reason = 'Reached maxRounds (' + effectiveMaxRounds + ') with remaining open trade-offs; stop and synthesize'
+        } else {
+          action = 'continue-cross-review'
+          reason = 'Open material disagreements remain; advance to Round ' + (round + 1) + ' peer cross-review'
+        }
       }
     }
-    if (!deadlockDetected) {
-      if (round >= effectiveMaxRounds) {
-        action = 'synthesize-max-rounds'
-        reason = 'Reached maxRounds (' + effectiveMaxRounds + ') with remaining open trade-offs; stop and synthesize'
-      } else {
-        action = 'continue-cross-review'
-        reason = 'Open material disagreements remain; advance to Round ' + (round + 1) + ' peer cross-review'
-      }
+    architectureCrossReview = {
+      round,
+      maxRounds: effectiveMaxRounds,
+      reviewerCount: configuredSlots.length,
+      action,
+      ...(action === 'continue-cross-review' ? { nextRound: round + 1 } : {}),
+      converged: action === 'synthesize-converged',
+      deadlockDetected,
+      convergedSlots,
+      unconvergedSlots,
+      openDisagreementTopics: openTopics,
+      ...(previousOpenDisagreementTopics ? { previousOpenDisagreementTopics } : {}),
+      reason
     }
-  }
-  architectureCrossReview = {
-    round,
-    maxRounds: effectiveMaxRounds,
-    reviewerCount: configuredSlots.length,
-    action,
-    ...(action === 'continue-cross-review' ? { nextRound: round + 1 } : {}),
-    converged: action === 'synthesize-converged',
-    deadlockDetected,
-    convergedSlots,
-    unconvergedSlots,
-    openDisagreementTopics: openTopics,
-    ...(previousOpenDisagreementTopics ? { previousOpenDisagreementTopics } : {}),
-    reason
   }
 }
 const leadRequiredForRound = Boolean(
   activeLeadSlot &&
   configuredSlots.length >= 2 &&
   configuredSlots.includes(activeLeadSlot) &&
-  (!isArchitectureMode || (architectureCrossReview && architectureCrossReview.action !== 'continue-cross-review'))
+  (!isArchitectureMode ||
+    !architectureCrossReview ||
+    (architectureCrossReview.action !== 'continue-cross-review' &&
+      architectureCrossReview.action !== 'run-intra-round-cross-review'))
 )
 if (!leadConfirmationStatus && activeLeadSlot) {
   leadConfirmationStatus = leadRequiredForRound ? 'pending' : 'skipped'

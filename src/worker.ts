@@ -76,7 +76,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, continueFixAndReReview, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -2387,15 +2387,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         isBotHomeOnly: true
       })
     }
-    if (activeMode === 'architecture') {
-      return resolveFixPlan({
-        policy,
-        isGitWorkspace,
-        dispatchMode: 'orchestrated',
-        reviewers,
-        reviewMode: 'architecture'
-      })
-    }
     if (!policy.autoFixAndReReview || !isGitWorkspace) {
       return resolveFixPlan({
         policy,
@@ -2623,8 +2614,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const requestedMode: ReviewMode = isReviewMode(input.mode)
       ? input.mode
       : normalizeReviewMode(effective.reviewMode)
-    const isArchMode = requestedMode === 'architecture'
-    const isReadOnlyLocked = isArchMode || isBotHomeOnly
+    const isReadOnlyLocked = isBotHomeOnly
     const requestedReviewerCount = commandSelection?.reviewers?.length ?? effective.reviewers.length
     const effectiveMaxRounds = resolveEffectiveMaxRounds({
       reviewMode: requestedMode,
@@ -3339,6 +3329,84 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.panels.handle('cr.continueNextRound', async (input, context) => {
+    uiLocale = detectOrcaUiLocale()
+    reloadSnapshot()
+    // Fail-closed ownerNote validation BEFORE touching workspace locks or state.
+    const validatedNote = normalizeOwnerContinueNote(input?.ownerNote)
+    const { focusedCtx, configSnap } = await resolveFocusedContextForAction()
+    if (focusedCtx.isBotHomeOnly) {
+      throw Error('Bot Home review mode is strictly single-round read-only and cannot continue to another round.')
+    }
+    const verifiedTarget = await verifyWorkspace(focusedCtx.targetWorkspace, { allowBotWorkspace: false })
+    const workspace: FocusedWorkspaceInfo = {
+      ...verifiedTarget,
+      ...(focusedCtx.coordinatorWorkspaceId
+        ? {
+            coordinatorWorkspaceId: focusedCtx.coordinatorWorkspaceId,
+            coordinatorWorkspacePath: focusedCtx.coordinatorWorkspacePath
+          }
+        : {})
+    }
+    const lockKey = normalizeHostWorkspaceId(workspace.workspaceId) || workspace.path
+    if (continuingWorkspaces.has(lockKey)) {
+      throw Error('A manual continuation is already starting for this workspace.')
+    }
+    continuingWorkspaces.add(lockKey)
+    try {
+      const currentGlobal = configSnap?.config ?? saved!.config
+      const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
+      const effective = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined).config
+
+      let latest = latestWorkspaceRun(workspace, effective.reviewPolicy)
+      if (latest && !latest.clientRequestId.startsWith('external-') && isRunActive(latest)) {
+        latest = reconcileRunStatus(latest.clientRequestId) ?? latest
+      }
+      if (latest && isRunActive(latest)) {
+        throw Error('A review run is currently active for this workspace. Wait for it to finish before continuing.')
+      }
+
+      let targetRun: CrReviewLaunchResult | null = null
+      if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
+        targetRun = reconcileRunStatus(input.clientRequestId) ?? getRunStatus(input.clientRequestId)
+        if (targetRun && !sameLocalWorkspacePath(targetRun.workspacePath, workspace.path)) {
+          throw Error('WORKSPACE_CHANGED: Target review run belongs to a different workspace.')
+        }
+      }
+      if (!targetRun) {
+        targetRun = latest
+          ? (latest.clientRequestId.startsWith('external-')
+              ? reconcileExternalRunState(latest)
+              : (reconcileRunStatus(latest.clientRequestId) ?? latest))
+          : null
+      }
+      if (!targetRun) {
+        throw Error('No settled review run found to continue.')
+      }
+      if (input?.runId && targetRun.runId !== input.runId) {
+        throw Error('RUN_MISMATCH: Active review run changed. Refresh and retry.')
+      }
+
+      const continued = await continueNextRound({
+        run: targetRun,
+        config: effective,
+        catalog: cachedCatalog,
+        ownerNote: validatedNote,
+        uiLocale,
+        expectedRevision: input?.expectedRevision,
+        signal: context?.signal,
+        notify: updated => orca.panels.post('cr.runChanged', updated),
+        onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
+      })
+      invalidateLiveProbeCache(continued.runId)
+      ensureRunWatcher(workspace, continued)
+      orca.panels.post('cr.runChanged', continued)
+      return continued
+    } finally {
+      continuingWorkspaces.delete(lockKey)
+    }
+  })
+
   type VisibilityProbe = {
     resolve: (visible: boolean) => void
     cleanup: () => void
@@ -3530,8 +3598,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     const slotAgentPattern = `${targetAgent}(?:__(?:[2-9]|[1-9]\\d))?`
-    const COORD_TAIL_RE = /^(?:.*[\\/])?coordinator-(?:spec|continue-r\d+)\.md$/i
-    const SLOT_TAIL_RE = new RegExp(`^(?:.*[\\\\/])?(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md$`, 'i')
+    const COORD_TAIL_RE = /^(?:.*[\\/])?coordinator-(?:spec|continue(?:-readonly)?-r\d+)\.md$/i
+    const SLOT_TAIL_RE = new RegExp(`^(?:.*[\\\\/])?(?:review-)?spec-(?:fix-|lead-|cross-)?(${slotAgentPattern})\\.md$`, 'i')
 
     // Refine an absolute match that may have spanned across an earlier absolute path (e.g. "compare /a b.ts with /review reports/r1/spec-devin__2.md")
     const refineAbsoluteSpecCandidate = (rawMatch: string): string => {
@@ -3619,7 +3687,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           if (!baseDir) continue
           const escaped = escapeRegexLiteral(baseDir).replace(/\\\\|\//g, '[\\\\/]')
           const anchoredRe = new RegExp(
-            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-(?:spec|continue-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
+            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-(?:spec|continue(?:-readonly)?-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-|cross-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
             'gi'
           )
           let am: RegExpExecArray | null
@@ -3640,9 +3708,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (qm[2]) classifyStandalonePathArg(qm[2], true)
       }
 
-      // 3. General absolute paths (including spaces) ending in coordinator-spec.md, coordinator-continue-rN.md, or spec-<agent>*.md
+      // 3. General absolute paths (including spaces) ending in coordinator-spec.md, coordinator-continue(-readonly)-rN.md, or spec-<agent>*.md
       const absSpecRe = new RegExp(
-        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-(?:spec|continue-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
+        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-(?:spec|continue(?:-readonly)?-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-|cross-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
         'gi'
       )
       let abm: RegExpExecArray | null
@@ -3655,13 +3723,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
 
       // 4. Relative paths (e.g. docs/spec-devin.md.) and bare filenames (e.g. spec-devin.md)
-      const coordRe = new RegExp(`([^\\s"'\\\`]*?coordinator-(?:spec|continue-r\\d+)\\.md)${SPEC_BOUNDARY}`, 'gi')
+      const coordRe = new RegExp(`([^\\s"'\\\`]*?coordinator-(?:spec|continue(?:-readonly)?-r\\d+)\\.md)${SPEC_BOUNDARY}`, 'gi')
       let cm: RegExpExecArray | null
       while ((cm = coordRe.exec(text)) !== null) {
         if (cm[1]) addCoord(cm[1])
       }
       const slotRe = new RegExp(
-        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md)${SPEC_BOUNDARY}`,
+        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-|lead-|cross-)?(${slotAgentPattern})\\.md)${SPEC_BOUNDARY}`,
         'gi'
       )
       let sm: RegExpExecArray | null

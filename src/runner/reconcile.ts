@@ -23,8 +23,11 @@ import {
   collectUnparsedReportSlots,
   evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound,
+  isIntraRoundArchCrossReviewEnabled,
+  isIntraRoundArchCrossReviewPendingOrActive,
   isLeadConfirmationPendingOrActive,
   isLeadConfirmationRequiredForRound,
+  isLegacyArchCrossReviewRun,
   isProposerSequentialFixPlan,
   itemNeedsSelfFix,
   resolveEffectiveFixPlan,
@@ -68,6 +71,7 @@ import {
   parseFixSummaryMarkdown,
   parseLaunchReceipt,
   parseOrchestrationDispatchOut,
+  parseReviewCrossReviewBlock,
   readCoordinatorDecision,
   readLeadConfirmationReport,
   recomputeRunDedupedFindings,
@@ -563,6 +567,11 @@ export function reconcileLeadConfirmationState(
       current.findingsLedger?.missingVerificationSlots && current.findingsLedger.missingVerificationSlots.length > 0
     )
     const leadDispatchFailed = coordState?.leadDispatch?.status === 'failed'
+    const intraArchCrossPending = Boolean(
+      isIntraRoundArchCrossReviewEnabled(current) &&
+      current.architectureCrossReview?.phase !== 'converged' &&
+      current.architectureCrossReview?.phase !== 'completed'
+    )
     if (leadDispatchFailed) {
       next = preserveCloseFields({
         slotId: leadSlot,
@@ -589,7 +598,7 @@ export function reconcileLeadConfirmationState(
         ...(leadSurface ? { launchSurface: leadSurface } : {}),
         startedAt: prev?.startedAt ?? coordState?.updatedAt ?? nowMs
       })
-    } else if (allReportsReady && unparsedSlots.length === 0 && !hasMissingVer && current.dispatchMode === 'orchestrated') {
+    } else if (!intraArchCrossPending && allReportsReady && unparsedSlots.length === 0 && !hasMissingVer && current.dispatchMode === 'orchestrated') {
       if (coordState?.phase === 'completed' || coordState?.phase === 'skipped') {
         // Coordinator prematurely settled without producing lead-confirmation.md -> fail-closed O1
         next = preserveCloseFields({
@@ -777,6 +786,28 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
     }
   }
 
+  // 2.2. Reconcile intra-round Architecture Mode r.2 cross-review dispatches (coordinator-state + dispatch-cross-<slot>.out).
+  const crossDispatchMap = new Map(
+    (coordState?.crossReviewDispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
+  )
+  for (const item of current.launched) {
+    const sKey = slotKeyOf(item)
+    const cEntry = crossDispatchMap.get(sKey)
+    if (cEntry?.dispatchId && item.crossReviewDispatchId !== cEntry.dispatchId) {
+      item.crossReviewDispatchId = cEntry.dispatchId
+      changed = true
+    }
+    const crossOutFile = path.join(activeArtifactDir, `dispatch-cross-${sKey}.out`)
+    const crossOutStat = fs.lstatSync(crossOutFile, { throwIfNoEntry: false })
+    if (crossOutStat?.isFile() && crossOutStat.size > 0) {
+      const parsedCross = parseOrchestrationDispatchOut(readTextPrefix(crossOutFile, 256 * 1024))
+      if (parsedCross?.dispatchId && !cEntry?.dispatchId && item.crossReviewDispatchId !== parsedCross.dispatchId) {
+        item.crossReviewDispatchId = parsedCross.dispatchId
+        changed = true
+      }
+    }
+  }
+
   // 2.5. Reconcile Lead Reviewer confirmation state BEFORE fix-handoff evaluation so ReviewDock
   // never falsely enters 'fixing' or settles a round before Lead confirmation completes.
   if (reconcileLeadConfirmationState(current, dir, coordState)) {
@@ -901,9 +932,15 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       )
       const isSingleReviewerSelfFix = fixerRole === 'reviewer' && fixPlan.hasIndependentReReview === false
       const roundAllowsFix = current.round < current.maxRounds || (isSingleReviewerSelfFix && current.round <= current.maxRounds)
+      const archCrossBlocksFixStart = Boolean(
+        isIntraRoundArchCrossReviewEnabled(current) &&
+        current.architectureCrossReview?.phase !== 'converged' &&
+        current.architectureCrossReview?.phase !== 'completed'
+      )
       const leadBlocksFixStart = Boolean(
-        isLeadConfirmationRequiredForRound(current) &&
-        current.leadConfirmation?.phase !== 'confirmed'
+        archCrossBlocksFixStart ||
+        (isLeadConfirmationRequiredForRound(current) &&
+          current.leadConfirmation?.phase !== 'confirmed')
       )
       const hasActionableFixes = isProposerSeq
         ? proposerSlots.length > 0
@@ -1599,6 +1636,34 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
           }
         }
       }
+      // Reconcile intra-round Architecture Mode r.2 peer cross-review file (<activeRoundDir>/<slot>-cross-review.md)
+      if (isIntraRoundArchCrossReviewEnabled(current)) {
+        const crossPath = item.crossReviewReportPath || path.join(path.dirname(item.reportPath), `${slotKeyOf(item)}-cross-review.md`)
+        const crossInfo = fs.lstatSync(crossPath, { throwIfNoEntry: false })
+        const crossAvailable = Boolean(crossInfo?.isFile() && crossInfo.size > 0)
+        if (!crossAvailable) {
+          if (item.crossReviewReady) {
+            item.crossReviewReady = false
+            delete item.crossReview
+            delete item.crossReviewMtimeMs
+            delete item.crossReviewSize
+            changed = true
+          }
+        } else if (crossInfo) {
+          const cMtime = Math.floor(crossInfo.mtimeMs)
+          if (!item.crossReviewReady || item.crossReviewMtimeMs !== cMtime || item.crossReviewSize !== crossInfo.size) {
+            const rawCross = readTextPrefix(crossPath, MAX_REPORT_PARSE_BYTES)
+            const parsedCross = parseReviewCrossReviewBlock(rawCross)
+            item.crossReviewReportPath = crossPath
+            item.crossReviewReady = true
+            item.crossReviewMtimeMs = cMtime
+            item.crossReviewSize = crossInfo.size
+            if (parsedCross) item.crossReview = parsedCross
+            else delete item.crossReview
+            changed = true
+          }
+        }
+      }
     }
     if (syncRunFindingsLedger(current, dir).changed) {
       changed = true
@@ -1838,13 +1903,25 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
           current.leadConfirmation.completedAt = current.leadConfirmation.completedAt ?? (stopConvergeTimedOut ? nowMs : stopInfo.requestedAt)
           changed = true
         }
+        if (
+          (!checkpointOnly || coordHalted || stopConvergeTimedOut) &&
+          current.architectureCrossReview &&
+          (current.architectureCrossReview.phase === 'independent' ||
+            current.architectureCrossReview.phase === 'awaitingCrossReview' ||
+            current.architectureCrossReview.phase === 'crossReviewing')
+        ) {
+          current.architectureCrossReview.phase = 'stopped'
+          current.architectureCrossReview.updatedAt = current.architectureCrossReview.updatedAt ?? (stopConvergeTimedOut ? nowMs : stopInfo.requestedAt)
+          changed = true
+        }
       }
     }
     // L9: Lifetime & inactivity stall watchdog for managed active runs.
     const rawFixActive = Boolean(current.fixHandoff && (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied'))
     const rawLeadActive = isLeadConfirmationPendingOrActive(current, nowMs)
+    const rawCrossActive = isIntraRoundArchCrossReviewPendingOrActive(current, nowMs)
     const rawReviewersDone = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
-    if (!rawFixActive && !rawLeadActive && rawReviewersDone) {
+    if (!rawFixActive && !rawLeadActive && !rawCrossActive && rawReviewersDone) {
       if (current.stalledAt !== undefined || current.stalledReason !== undefined) {
         delete current.stalledAt
         delete current.stalledReason
@@ -2388,7 +2465,14 @@ export function reconcileExternalRunState(run: Run): Run {
   }
   const isBotReadOnlyExternal = Boolean(cloned.isBotHomeOnly || cloned.fixPlan?.reason === 'bot-home-readonly')
   const isArchExternal = cloned.reviewMode === 'architecture'
-  const isReadOnlyLockedExternal = isArchExternal || isBotReadOnlyExternal
+  const isLegacyReadOnlyArchExternal = Boolean(isArchExternal && isLegacyArchCrossReviewRun(cloned))
+  const isArchWritableExternal = Boolean(
+    isArchExternal &&
+    !isBotReadOnlyExternal &&
+    !isLegacyReadOnlyArchExternal &&
+    (cloned.fixPlan ? cloned.fixPlan.executor !== 'none' : Boolean(cloned.autoFixAndReReview ?? cloned.allowDirectFixAndReReview))
+  )
+  const isReadOnlyLockedExternal = isBotReadOnlyExternal || (isArchExternal && !isArchWritableExternal)
   if (isReadOnlyLockedExternal) {
     if (isBotReadOnlyExternal) {
       cloned.round = 1
@@ -2400,14 +2484,32 @@ export function reconcileExternalRunState(run: Run): Run {
     cloned.fixWithReviewer = false
     cloned.fixPlan = {
       executor: 'none',
-      reason: isBotReadOnlyExternal ? 'bot-home-readonly' : 'architecture-mode',
-      autoFixRequested: false,
-      fixWithReviewerRequested: false,
+      reason: isBotReadOnlyExternal
+        ? 'bot-home-readonly'
+        : isLegacyReadOnlyArchExternal
+          ? 'architecture-mode'
+          : (cloned.fixPlan?.reason || 'policy-off'),
+      autoFixRequested: Boolean(cloned.fixPlan?.autoFixRequested),
+      fixWithReviewerRequested: Boolean(cloned.fixPlan?.fixWithReviewerRequested),
       hasIndependentReReview: false
     }
     delete cloned.fixHandoff
     delete cloned.convergenceHalted
     delete cloned.fixHistory
+  }
+  if (isIntraRoundArchCrossReviewEnabled(cloned)) {
+    for (const item of cloned.launched) {
+      const crossPath = item.crossReviewReportPath || path.join(path.dirname(item.reportPath), `${slotKeyOf(item)}-cross-review.md`)
+      const crossInfo = fs.lstatSync(crossPath, { throwIfNoEntry: false })
+      if (crossInfo?.isFile() && crossInfo.size > 0) {
+        const parsedCross = parseReviewCrossReviewBlock(readTextPrefix(crossPath, MAX_REPORT_PARSE_BYTES))
+        item.crossReviewReportPath = crossPath
+        item.crossReviewReady = true
+        item.crossReviewMtimeMs = Math.floor(crossInfo.mtimeMs)
+        item.crossReviewSize = crossInfo.size
+        if (parsedCross) item.crossReview = parsedCross
+      }
+    }
   }
   if (sidecar) {
     if (sidecar.summaryDocPath) cloned.summaryDocPath = sidecar.summaryDocPath

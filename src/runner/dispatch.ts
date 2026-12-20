@@ -29,6 +29,7 @@ import type {
   CrFindingsLedger,
   CrFixHandoffState,
   CrFixPlan,
+  CrManualContinuationEntry,
   CrManualExtensionEntry,
   LaunchSettings,
   ReviewerSlotId,
@@ -45,8 +46,11 @@ import {
 import {
   countRemainingActionableBlocking,
   evaluateContinueFixAndReReview,
+  evaluateContinueNextRound,
   evaluateGate,
   isArchitectureCrossReviewEnabled,
+  isIntraRoundArchCrossReviewEnabled,
+  isLegacyArchCrossReviewRun,
   isProposerSequentialFixPlan,
   isRunActive,
   needsMoreCycles,
@@ -96,10 +100,11 @@ import {
   pruneOldRunsInBucket,
   saveRun
 } from './run-store'
-import { resolveGitScope, sanitizeInlineRepoValue } from './scope'
+import { resolveGitScope, resolveGitScopeAsync, sanitizeInlineRepoValue } from './scope'
 import {
   buildContinuationCoordinatorSpecMarkdown,
   buildCoordinatorSpecMarkdown,
+  buildReadOnlyContinuationCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
   launchCapabilities,
   launchSettings,
@@ -407,7 +412,7 @@ async function detectFocusedConversation(
     // Note: `structuredHostOwned: true` is present on all active Orca top-level native chats,
     // so it must never exclude candidates. Likewise, only inspect `ps.prompt` when every title
     // field is empty/missing so titled user chats reused by ReviewDock remain reusable across rounds.
-    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-(?:spec|continue-r\d+)\.md|spec-(?:fix-)?[a-z0-9_-]+\.md/i
+    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-(?:spec|continue(?:-readonly)?-r\d+)\.md|spec-(?:fix-|lead-|cross-)?[a-z0-9_-]+\.md/i
     chatCandidates = chatAgents.filter(chat => {
       const ps = psBySessionId.get(chat.orcaSessionId!.trim())
       if (!ps || ps.activity?.listed !== true) return false
@@ -1196,7 +1201,7 @@ type FollowUpCandidateDir = {
  */
 function canScanFollowUpForRun(run: Run): boolean {
   if (run.dispatchMode !== 'orchestrated' || run.convergenceHalted) return false
-  if (run.reviewMode === 'architecture') {
+  if (isLegacyArchCrossReviewRun(run)) {
     if (!isArchitectureCrossReviewEnabled(run)) return false
     const archPhase = run.architectureCrossReview?.phase
     if (
@@ -1504,7 +1509,8 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           coordSlotId &&
           (run.launched.length >= 2 ||
             fileReady(path.join(run.reportDir, 'coordinator-spec.md')) ||
-            fileReady(path.join(run.reportDir, `coordinator-continue-r${run.round}.md`))) &&
+            fileReady(path.join(run.reportDir, `coordinator-continue-r${run.round}.md`)) ||
+            fileReady(path.join(run.reportDir, `coordinator-continue-readonly-r${run.round}.md`))) &&
           (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'devin' && !run.coordinator.deliveredAt))
         )
 
@@ -1537,6 +1543,40 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
             }
           }
           continue
+        }
+
+        // 1.25. Intra-round Architecture r.2 peer cross-review phase (`spec-cross-devin*.md` fallback relaunch).
+        if (isIntraRoundArchCrossReviewEnabled(run)) {
+          const crossDevinSlots: ActiveDevinSlotEntry[] = []
+          for (const item of run.launched) {
+            if (item.agent !== 'devin') continue
+            const sId = slotKeyOf(item)
+            const crossPath = item.crossReviewReportPath || path.join(activeRoundDirDevin, `${sId}-cross-review.md`)
+            if (fileReady(crossPath)) continue
+            if (
+              fileReady(path.join(activeRoundDirDevin, `spec-cross-${sId}.md`)) ||
+              run.architectureCrossReview?.phase === 'crossReviewing' ||
+              run.architectureCrossReview?.phase === 'awaitingCrossReview'
+            ) {
+              crossDevinSlots.push(buildSlotEntry(sId, item.effective?.model || item.requested?.model))
+            }
+          }
+          if (crossDevinSlots.length > 0) {
+            const ts = run.architectureCrossReview?.updatedAt || run.startedAt || 0
+            if (!best || ts >= best.startedAt) {
+              best = {
+                startedAt: ts,
+                data: {
+                  runId: `${run.runId}:cross`,
+                  reportDir: run.reportDir,
+                  workspacePath: run.workspacePath,
+                  phase: 'review',
+                  slots: crossDevinSlots
+                }
+              }
+            }
+            continue
+          }
         }
 
         // 1.5. Active Lead Reviewer confirmation phase (relaunch fallback if Lead's live session exited).
@@ -1704,6 +1744,14 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
                 if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, LEAD_CONFIRMATION_FILENAME))) {
                   if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
                 }
+                continue
+              }
+              const cm = subName.match(/^spec-cross-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (cm && isValidReviewerSlotId(cm[1])) {
+                const sId = cm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-cross-review.md`))) {
+                  if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
+                }
               }
             }
             if (pendingSlotIds.length === 0) continue
@@ -1840,7 +1888,8 @@ export function getActiveCodexLaunchSlots(
           coordSlotId &&
           (run.launched.length >= 2 ||
             fileReady(path.join(run.reportDir, 'coordinator-spec.md')) ||
-            fileReady(path.join(run.reportDir, `coordinator-continue-r${run.round}.md`))) &&
+            fileReady(path.join(run.reportDir, `coordinator-continue-r${run.round}.md`)) ||
+            fileReady(path.join(run.reportDir, `coordinator-continue-readonly-r${run.round}.md`))) &&
           (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'codex' && !run.coordinator.deliveredAt))
         )
 
@@ -1874,6 +1923,40 @@ export function getActiveCodexLaunchSlots(
             }
           }
           continue
+        }
+
+        // 1.25. Intra-round Architecture r.2 peer cross-review phase (`spec-cross-codex*.md` fallback relaunch).
+        if (isIntraRoundArchCrossReviewEnabled(run)) {
+          const crossCodexSlots: ActiveCodexSlotEntry[] = []
+          for (const item of run.launched) {
+            if (item.agent !== 'codex') continue
+            const sId = slotKeyOf(item)
+            const crossPath = item.crossReviewReportPath || path.join(activeRoundDirCodex, `${sId}-cross-review.md`)
+            if (fileReady(crossPath)) continue
+            if (
+              fileReady(path.join(activeRoundDirCodex, `spec-cross-${sId}.md`)) ||
+              run.architectureCrossReview?.phase === 'crossReviewing' ||
+              run.architectureCrossReview?.phase === 'awaitingCrossReview'
+            ) {
+              crossCodexSlots.push(buildSlotEntry(sId, item))
+            }
+          }
+          if (crossCodexSlots.length > 0) {
+            const ts = run.architectureCrossReview?.updatedAt || run.startedAt || 0
+            if (!best || ts >= best.startedAt) {
+              best = {
+                startedAt: ts,
+                data: {
+                  runId: `${run.runId}:cross`,
+                  reportDir: run.reportDir,
+                  workspacePath: run.workspacePath,
+                  phase: 'review',
+                  slots: crossCodexSlots
+                }
+              }
+            }
+            continue
+          }
         }
 
         // 1.5. Active Lead Reviewer confirmation phase (relaunch fallback if Lead's live session exited).
@@ -2028,6 +2111,14 @@ export function getActiveCodexLaunchSlots(
                 if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, LEAD_CONFIRMATION_FILENAME))) {
                   if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
                 }
+                continue
+              }
+              const cm = subName.match(/^spec-cross-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (cm && isValidReviewerSlotId(cm[1])) {
+                const sId = cm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-cross-review.md`))) {
+                  if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
+                }
               }
             }
             if (pendingSlotIds.length === 0) continue
@@ -2178,6 +2269,20 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           }
           return false
         })()
+        const crossReviewActive = Boolean(
+          isIntraRoundArchCrossReviewEnabled(run) &&
+          run.launched.some((item) => {
+            if (item.agent !== agent) return false
+            const sId = slotKeyOf(item)
+            const crossPath = item.crossReviewReportPath || path.join(activeRoundDirAny, `${sId}-cross-review.md`)
+            if (fileReady(crossPath)) return false
+            return Boolean(
+              fileReady(path.join(activeRoundDirAny, `spec-cross-${sId}.md`)) ||
+              run.architectureCrossReview?.phase === 'crossReviewing' ||
+              run.architectureCrossReview?.phase === 'awaitingCrossReview'
+            )
+          })
+        )
         const leadActive = (() => {
           const cState = readCoordinatorState(run.reportDir)
           const leadSlot = run.leadReviewer ?? cState?.leadReviewer
@@ -2213,6 +2318,11 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
                 const subSpec = path.join(subDir, subName)
                 if (fileReady(subSpec) && !fileReady(path.join(subDir, LEAD_CONFIRMATION_FILENAME))) return true
               }
+              const cm = subName.match(/^spec-cross-([a-z0-9_-]+)\.md$/)
+              if (cm && isValidReviewerSlotId(cm[1]) && baseAgentOf(cm[1]) === agent) {
+                const subSpec = path.join(subDir, subName)
+                if (fileReady(subSpec) && !fileReady(path.join(subDir, `${cm[1]}-cross-review.md`))) return true
+              }
             }
           }
           return false
@@ -2223,7 +2333,7 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           run.coordinator.agent === agent &&
           !run.coordinator.deliveredAt
         )
-        if (itemActive || leadActive || fixerActive || followUpActive || coordStarting) return true
+        if (itemActive || crossReviewActive || leadActive || fixerActive || followUpActive || coordStarting) return true
       } catch {
         // Skip unreadable or stale pointer entries
       }
@@ -2264,7 +2374,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     ? options.mode
     : normalizeReviewMode(config.reviewMode)
   const isArchitecture = reviewMode === 'architecture'
-  const isReadOnlyLocked = isArchitecture || isBotHomeOnly
+  const isReadOnlyLocked = isBotHomeOnly
   const scopeMode: ReviewScopeMode = isReviewScopeMode(options.scope)
     ? options.scope
     : isReviewScopeMode(config.reviewPolicy.reviewScope)
@@ -2273,7 +2383,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const resolvedScope =
     options.resolvedScope ??
     resolveGitScope(valid.resolved, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId, reviewMode, { isBotHomeOnly })
-  if (!handoffContext && !isReadOnlyLocked && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
+  if (!handoffContext && !isArchitecture && !isBotHomeOnly && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
     throw Error('There is no commit to review.')
   }
   const scope = resolvedScope.promptText
@@ -2311,7 +2421,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     : baseMaxRounds
   const round = isBotHomeOnly
     ? 1
-    : !isArchitecture && handoffContext?.nextRound !== undefined
+    : handoffContext?.nextRound !== undefined
       ? Math.min(maxRounds, Math.max(1, Math.trunc(handoffContext.nextRound)))
       : resolveNextRound(sourceRun, w, nowMs, options.resetRound, {
           scopeToken: resolvedScope.preview.scopeToken,
@@ -2509,6 +2619,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
     const sameBaseCount = selected.filter(s => baseAgentOf(s) === baseAgent).length
     const displayLabel = sameBaseCount > 1 ? disambiguatedLabels.get(slotId) : undefined
     const destReportPath = path.join(dir, slotId + '-review.md')
+    const destCrossReportPath =
+      isArchitecture && !isBotHomeOnly && selected.length >= 2
+        ? path.join(dir, slotId + '-cross-review.md')
+        : undefined
     const carriedMeta = carriedMetaBySlot.get(slotId)
     const srcItem = carriedMeta ? sourceItemBySlot.get(slotId) : undefined
 
@@ -2532,6 +2646,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
         carriedForwardFromRunId: carriedMeta.sourceRunId,
         ...(srcItem.architectureLensReport ? { architectureLensReport: structuredClone(srcItem.architectureLensReport) } : {}),
         ...(srcItem.crossReview ? { crossReview: structuredClone(srcItem.crossReview) } : {}),
+        ...(destCrossReportPath ? { crossReviewReportPath: destCrossReportPath } : {}),
         reportPath: destReportPath,
         reportMtimeMs: Math.floor(destStat.mtimeMs),
         reportSize: destStat.size,
@@ -2550,7 +2665,8 @@ export function runMultiAgentReview(options: StartOptions): Run {
       stage: 'queued',
       status: 'pending',
       startedAt: nowMs,
-      reportPath: destReportPath
+      reportPath: destReportPath,
+      ...(destCrossReportPath ? { crossReviewReportPath: destCrossReportPath } : {})
     }
   })
   const rerunItems = launched.filter(x => x.carriedForward !== true)
@@ -3262,6 +3378,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     }
 
     const initialFixHandoff = buildFixHandoffForRound(current.coordinator?.agent)
+    const isArchContinue = current.reviewMode === 'architecture'
     const nextLaunched: AgentResult[] = current.launched.map((item) => {
       const sKey = slotKeyOf(item)
       const preservedEffective =
@@ -3278,7 +3395,10 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
         status: 'pending',
         stage: 'queued',
         startedAt: nowMs,
-        reportPath: path.join(roundDir, `${sKey}-review.md`)
+        reportPath: path.join(roundDir, `${sKey}-review.md`),
+        ...(isArchContinue && current.launched.length >= 2
+          ? { crossReviewReportPath: path.join(roundDir, `${sKey}-cross-review.md`) }
+          : {})
       }
     })
 
@@ -3314,6 +3434,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       delete target.completedAt
       delete target.userSignOff
       delete target.leadConfirmation
+      delete target.architectureCrossReview
     }
 
     // Persist initial active state BEFORE dispatching so active Devin/Codex hooks and concurrent callers
@@ -3369,7 +3490,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       maxRounds: newMaxRounds,
       projectDir: persistedRun.workspacePath,
       ...(persistedRun.previousRunId ? { previousRunId: persistedRun.previousRunId } : {}),
-      reviewMode: 'code',
+      reviewMode: persistedRun.reviewMode ?? 'code',
       phase: 'fixing',
       expectedReviewers: [...persistedRun.expected],
       ...(persistedRun.leadReviewer ? { leadReviewer: persistedRun.leadReviewer } : {}),
@@ -3571,6 +3692,539 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
           if (dispatchError) disk.fixHandoff.error = dispatchError
         }
       }
+      for (const item of disk.launched) {
+        item.status = dispatchStatus
+        item.stage = dispatchStage
+        if (dispatchError) item.error = dispatchError
+        item.recovery = receiptPath
+      }
+      disk.dispatchSettled = true
+      return true
+    })
+
+    const snap = structuredClone(finalRun)
+    try { options.notify?.(structuredClone(snap)) } catch { /* ignore */ }
+    try { options.onSettled?.(structuredClone(snap)) } catch { /* ignore */ }
+    return snap
+  } finally {
+    continueLock.release()
+  }
+}
+
+export const MAX_OWNER_NOTE_BYTES = 16 * 1024
+
+export function normalizeOwnerContinueNote(raw: unknown): string {
+  if (raw === undefined || raw === null) return ''
+  if (typeof raw !== 'string') {
+    throw Error('INVALID_OWNER_NOTE: ownerNote must be a string.')
+  }
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\x00/g, '').trim()
+  if (Buffer.byteLength(normalized, 'utf8') > MAX_OWNER_NOTE_BYTES) {
+    throw Error(`OWNER_NOTE_TOO_LONG: Owner supplementary note exceeds the ${MAX_OWNER_NOTE_BYTES / 1024} KiB limit.`)
+  }
+  return normalized
+}
+
+export type ContinueNextRoundOptions = {
+  run: Run
+  config: CrConfig
+  catalog: CrCatalog
+  ownerNote?: string
+  uiLocale?: SupportedUiLocale
+  expectedRevision?: number
+  signal?: AbortSignal
+  notify?: (run: Run) => void
+  onSettled?: (run: Run) => void
+  execute?: Execute
+  resolveAgentCliBin?: (agent: AgentId) => string | null
+  platform?: NodeJS.Platform
+  now?: Date
+}
+
+function continueNextRoundIneligibleMessage(
+  reason: NonNullable<ReturnType<typeof evaluateContinueNextRound>['reason']>,
+  uiLocale: SupportedUiLocale
+): string {
+  const str = reviewDocStrings(uiLocale)
+  if (typeof str.continueNextRoundIneligibleError === 'function') {
+    return str.continueNextRoundIneligibleError(reason)
+  }
+  switch (reason) {
+    case 'bot-home-readonly':
+      return 'Bot Home review mode is strictly single-round read-only and cannot continue to another round.'
+    case 'auto-fix-enabled':
+      return 'Automatic fix is enabled for this run; use Fix & re-review (+1 round) instead.'
+    case 'run-active':
+      return 'A review run is currently active. Wait for it to settle before continuing.'
+    case 'incomplete-run':
+      return 'This round is incomplete or unparsed. Use Retry instead of continuing to the next round.'
+    default:
+      return 'Cannot continue to the next round for this run.'
+  }
+}
+
+/**
+ * In-place manual read-only next-round continuation (`cr.continueNextRound`) for BOTH
+ * Code Mode and Architecture Mode when `autoFix = false` (read-only) and NOT `bot-home-readonly`.
+ *
+ * Strictly enforces:
+ * - NEVER mutates `~/.orca/cr-models.json`.
+ * - Continues in-place inside `reportDir/round-<nextRound>/`, preserving `findings-ledger.json`
+ *   (stable `RD-NNN` IDs, `actor === 'user'` triage decisions, Lead curation history) and prior reports.
+ * - Persists optional trimmed/bounded `ownerNote` (`<= 16 KiB`) atomically to
+ *   `round-<nextRound>/owner-notes.md` (`0o600`), NEVER interpolating raw user text into shell commands.
+ * - Re-snapshots current workspace diff/state so manual owner edits made while paused are visible in Round `nextRound`.
+ * - Dispatches Round `nextRound` strictly read-only (Architecture: full independent + peer cross-review + Lead;
+ *   Code: independent + Lead), then pauses again for owner inspection.
+ */
+export async function continueNextRound(options: ContinueNextRoundOptions): Promise<Run> {
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const effectivePlatform: NodeJS.Platform = options.platform ?? process.platform
+  const effectiveInvoke: Execute = options.execute || execute
+  const effectiveCliProbe =
+    options.resolveAgentCliBin ??
+    (effectiveInvoke === execute ? (agent: AgentId) => resolveAgentCliBin(agent, { platform: effectivePlatform }) : undefined)
+  const trimmedNote = normalizeOwnerContinueNote(options.ownerNote)
+  const reportDir = assertReportDirInsideRoot(options.run.reportDir)
+  const continueLock = tryAcquireExclusiveLock(path.join(reportDir, '.continue.lock'), STATUS_LOCK_TTL_MS)
+  if (!continueLock) {
+    throw Error('A manual continuation is already in progress for this review run.')
+  }
+
+  try {
+    const metaPath = path.join(reportDir, 'run-meta.json')
+    const hasMetaOnDisk = Boolean(fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile())
+    let current: Run
+    if (hasMetaOnDisk) {
+      const preDisk = readJson(metaPath) as Run
+      if (
+        typeof options.expectedRevision === 'number' &&
+        Number.isSafeInteger(options.expectedRevision) &&
+        preDisk.revision !== options.expectedRevision
+      ) {
+        throw Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.')
+      }
+      if (!options.run.clientRequestId.startsWith('external-')) {
+        current = reconcileRunStatus(options.run.clientRequestId) ?? preDisk
+      } else {
+        current = preDisk
+      }
+      const diskLedger = readFindingsLedger(reportDir)
+      if (diskLedger) current.findingsLedger = diskLedger
+      summarize(current)
+    } else {
+      current = structuredClone(options.run)
+      const diskLedger = readFindingsLedger(reportDir)
+      if (diskLedger) current.findingsLedger = diskLedger
+      summarize(current)
+    }
+
+    const elig = evaluateContinueNextRound(current)
+    if (!elig.eligible) {
+      throw Error(continueNextRoundIneligibleMessage(elig.reason, uiLocale))
+    }
+
+    const nowDate = options.now || new Date()
+    const nowMs = nowDate.getTime()
+    const fromRound = Number.isSafeInteger(current.round) && current.round >= 1 ? current.round : 1
+    const fromMaxRounds = Number.isSafeInteger(current.maxRounds) && current.maxRounds >= 1 ? current.maxRounds : 3
+    const nextRound = elig.nextRound
+    const newMaxRounds = elig.nextMaxRounds
+    const roundDir = path.join(reportDir, `round-${nextRound}`)
+    fs.mkdirSync(roundDir, { recursive: true, mode: 0o700 })
+
+    // Snapshot Round N's finalized ledger so Round N+1 preserves all stable RD-NNN IDs & user decisions.
+    const prevLedgerPath = path.join(roundDir, 'previous-ledger.json')
+    const diskLedger = readFindingsLedger(reportDir) ?? current.findingsLedger ?? null
+    if (diskLedger) {
+      atomicWriteFile(prevLedgerPath, JSON.stringify(diskLedger, null, 2) + '\n')
+    }
+
+    // Carry proposal-brief.md into round-<nextRound>/ if present so Architecture reviewers can read it directly.
+    const prevBriefCandidates = [
+      path.join(reportDir, `round-${fromRound}`, 'proposal-brief.md'),
+      path.join(reportDir, 'proposal-brief.md')
+    ]
+    for (const cand of prevBriefCandidates) {
+      try {
+        const st = fs.lstatSync(cand, { throwIfNoEntry: false })
+        if (st?.isFile() && st.size > 0) {
+          fs.copyFileSync(cand, path.join(roundDir, 'proposal-brief.md'))
+          break
+        }
+      } catch { /* ignore */ }
+    }
+
+    // Persist optional owner supplementary notes strictly as a 0o600 file on disk (NEVER in shell commands).
+    let ownerNotesAbsPath: string | undefined
+    let ownerNotesRelPath: string | undefined
+    if (trimmedNote.length > 0) {
+      ownerNotesRelPath = `round-${nextRound}/owner-notes.md`
+      ownerNotesAbsPath = path.join(roundDir, 'owner-notes.md')
+      const noteDoc = [
+        `# Owner Supplementary Notes — Round ${nextRound}`,
+        '',
+        'Authoritative guidance, constraints, answers, or summary of manual edits provided by the owner before continuing this round:',
+        '',
+        trimmedNote,
+        ''
+      ].join('\n')
+      atomicWriteFile(ownerNotesAbsPath, noteDoc)
+    }
+
+    const previousReportPaths: string[] = []
+    for (const item of current.launched) {
+      if (item.stage === 'reportReady' && item.reportPath) previousReportPaths.push(item.reportPath)
+      if (item.crossReviewReady && item.crossReviewReportPath) previousReportPaths.push(item.crossReviewReportPath)
+    }
+    if (current.leadConfirmation?.phase === 'confirmed' && current.leadConfirmation.reportPath) {
+      previousReportPaths.push(current.leadConfirmation.reportPath)
+    }
+
+    // Clear stale stop markers if any.
+    for (const markerName of ['stop-requested.json', '.stop-requested']) {
+      try { fs.rmSync(path.join(reportDir, markerName), { force: true }) } catch { /* ignore */ }
+    }
+
+    writePrepareTriageScript(reportDir)
+
+    // Re-snapshot current workspace diff/state so manual owner edits made while paused are reflected cleanly.
+    const reviewMode: ReviewMode = current.reviewMode ?? 'code'
+    const reviewScope: ReviewScopeMode = current.reviewScope ?? DEFAULT_REVIEW_SCOPE
+    const refreshedScope = await resolveGitScopeAsync(
+      current.workspacePath,
+      reviewScope,
+      current.workspaceId,
+      reviewMode,
+      { isBotHomeOnly: false }
+    )
+
+    const frozenPlan = resolveEffectiveFixPlan(current)
+    const originLineup = current.originReviewers && current.originReviewers.length > 0
+      ? [...current.originReviewers]
+      : [...current.expected]
+    const isArchMode = reviewMode === 'architecture'
+
+    const continuationEntry: CrManualContinuationEntry = {
+      at: nowMs,
+      fromRound,
+      toRound: nextRound,
+      fromMaxRounds,
+      toMaxRounds: newMaxRounds,
+      hasOwnerNotes: Boolean(ownerNotesRelPath),
+      ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {})
+    }
+
+    const nextLaunched: AgentResult[] = current.launched.map((item) => {
+      const sKey = slotKeyOf(item)
+      const preservedEffective =
+        item.effective && Object.keys(item.effective).length > 0
+          ? structuredClone(item.effective)
+          : launchSettings(sKey, options.config, options.catalog)
+      return {
+        agent: item.agent,
+        ...(item.slotId ? { slotId: item.slotId } : {}),
+        ...(item.displayLabel ? { displayLabel: item.displayLabel } : {}),
+        requested: structuredClone(item.requested),
+        effective: preservedEffective,
+        effectiveVerified: false,
+        status: 'pending',
+        stage: 'queued',
+        startedAt: nowMs,
+        reportPath: path.join(roundDir, `${sKey}-review.md`),
+        ...(isArchMode && current.launched.length >= 2
+          ? { crossReviewReportPath: path.join(roundDir, `${sKey}-cross-review.md`) }
+          : {})
+      }
+    })
+
+    const applyNextRoundState = (target: Run) => {
+      target.round = nextRound
+      target.maxRounds = newMaxRounds
+      target.manualContinueRound = nextRound
+      target.manualContinuations = [
+        ...(Array.isArray(target.manualContinuations) ? target.manualContinuations : []),
+        continuationEntry
+      ]
+      if (ownerNotesRelPath) target.ownerNotesPath = ownerNotesRelPath
+      else delete target.ownerNotesPath
+      target.fixPlan = structuredClone(frozenPlan)
+      target.allowDirectFixAndReReview = false
+      target.autoFixAndReReview = false
+      target.fixWithReviewer = false
+      target.originReviewers = [...originLineup]
+      target.dispatchMode = 'orchestrated'
+      target.dispatchSettled = false
+      target.ownerPid = process.pid
+      target.ownerInstanceId = PROCESS_INSTANCE_ID
+      target.ownerStartedAt = PROCESS_STARTED_AT
+      target.scopeToken = refreshedScope.preview.scopeToken
+      if (refreshedScope.headSha) target.headSha = refreshedScope.headSha
+      if (refreshedScope.baselineDigest) target.baselineDigest = refreshedScope.baselineDigest
+      target.resolvedScopeSummary = refreshedScope.preview.summary
+      target.launched = structuredClone(nextLaunched)
+      if (diskLedger) target.findingsLedger = structuredClone(diskLedger)
+      delete target.convergenceLocked
+      delete target.stopRequestedAt
+      delete target.stopReason
+      delete target.stopCoordinatorDelivery
+      delete target.stopCoordinatorError
+      delete target.stopNotifiedAgents
+      delete target.stalledAt
+      delete target.stalledReason
+      delete target.convergenceHalted
+      delete target.completedAt
+      delete target.userSignOff
+      delete target.leadConfirmation
+      delete target.architectureCrossReview
+      delete target.fixHandoff
+    }
+
+    let persistedRun: Run
+    if (hasMetaOnDisk && !current.clientRequestId.startsWith('external-')) {
+      persistedRun = mutateRunMeta(reportDir, (disk) => {
+        applyNextRoundState(disk)
+        return true
+      })
+    } else {
+      const promotedClientRequestId = current.clientRequestId.startsWith('external-')
+        ? randomUUID()
+        : current.clientRequestId
+      const promoted = structuredClone(current)
+      promoted.clientRequestId = promotedClientRequestId
+      promoted.revision = Math.max(1, Number.isSafeInteger(promoted.revision) ? promoted.revision : 1)
+      applyNextRoundState(promoted)
+      summarize(promoted)
+      if (hasMetaOnDisk) {
+        persistedRun = mutateRunMeta(reportDir, (disk) => {
+          Object.assign(disk, promoted)
+          return true
+        })
+      } else {
+        saveRun(promoted, promoted.revision)
+        persistedRun = promoted
+      }
+      const root = rootDir(true)
+      const projectKey = path.basename(path.dirname(reportDir))
+      const indexDir = safeDir(root, '.requests', true)
+      const pointersDir = safeDir(root, '.workspaces', true)
+      const locator = path.join(reportDir, 'request.json')
+      const locatorJson = JSON.stringify({ projectKey, runId: promoted.runId, clientRequestId: promotedClientRequestId })
+      atomicWriteFile(locator, locatorJson)
+      atomicWriteFile(path.join(indexDir, requestKey(promotedClientRequestId)), locatorJson)
+      const wsKey = workspaceKey({
+        workspaceId: promoted.workspaceId,
+        hostId: promoted.hostId,
+        kind: promoted.kind,
+        path: promoted.workspacePath
+      })
+      atomicWriteFile(path.join(pointersDir, `${wsKey}.json`), JSON.stringify({ clientRequestId: promotedClientRequestId }))
+    }
+
+    // Write per-reviewer strictly read-only specs inside round-<nextRound>/ (referencing owner-notes.md by path only).
+    for (const item of persistedRun.launched) {
+      const sKey = slotKeyOf(item)
+      const specPath = path.join(roundDir, `spec-${sKey}.md`)
+      atomicWriteFile(
+        specPath,
+        buildReviewSpecMarkdown(sKey, persistedRun, refreshedScope.promptText, item.reportPath, uiLocale, undefined, {
+          readOnlyOverride: true,
+          previousReports: previousReportPaths,
+          fixPlanOverride: frozenPlan,
+          ...(ownerNotesAbsPath ? { ownerNotesPath: ownerNotesAbsPath } : {}),
+          platform: effectivePlatform
+        })
+      )
+    }
+
+    writeCoordinatorState(reportDir, {
+      schemaVersion: 1,
+      runId: persistedRun.runId,
+      round: nextRound,
+      maxRounds: newMaxRounds,
+      projectDir: persistedRun.workspacePath,
+      ...(persistedRun.previousRunId ? { previousRunId: persistedRun.previousRunId } : {}),
+      reviewMode,
+      phase: 'collecting',
+      expectedReviewers: [...persistedRun.expected],
+      ...(persistedRun.leadReviewer ? { leadReviewer: persistedRun.leadReviewer } : {}),
+      ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {}),
+      updatedAt: nowMs
+    })
+
+    const continueSpecPath = path.join(reportDir, `coordinator-continue-readonly-r${nextRound}.md`)
+    const writeReadOnlySpec = (reusedExisting: boolean, coordAgent?: AgentId) => {
+      atomicWriteFile(
+        continueSpecPath,
+        buildReadOnlyContinuationCoordinatorSpecMarkdown(persistedRun, options.config, options.catalog, uiLocale, {
+          fromRound,
+          fromMaxRounds,
+          nextRound,
+          newMaxRounds,
+          roundDir,
+          previousLedgerPath: prevLedgerPath,
+          previousReportPaths,
+          ...(ownerNotesAbsPath ? { ownerNotesPath: ownerNotesAbsPath } : {}),
+          resolvedScopeSummary: refreshedScope.preview.summary,
+          reusedExisting,
+          coordinatorAgent: coordAgent,
+          platform: effectivePlatform
+        })
+      )
+    }
+
+    const bin = resolveOrcaCliBin()
+    const focused = await detectFocusedConversation(persistedRun, effectiveInvoke, options.signal, {
+      allowHostProfileLookup: effectiveInvoke === execute
+    })
+    const safeProject = sanitizeInlineRepoValue(persistedRun.project, 80) || 'project'
+    const safeBranch = sanitizeInlineRepoValue(persistedRun.branch, 80)
+    const promptTitle = `[CR R${nextRound}/${newMaxRounds}] ${safeProject}${safeBranch ? ' (' + safeBranch + ')' : ''}`
+    const coordPrompt = `${promptTitle} — Read and execute the ReviewDock read-only continuation brief at ${continueSpecPath}`
+    const receiptPath = path.join(reportDir, `receipt-coordinator-continue-readonly-r${nextRound}.json`)
+
+    let dispatched = false
+    let finalCoordinator = persistedRun.coordinator
+    let dispatchStatus: AgentResult['status'] = 'accepted'
+    let dispatchStage: AgentResult['stage'] = 'promptDelivered'
+    let dispatchError: string | undefined
+
+    if (focused.found && focused.surface === 'chat' && focused.handle) {
+      writeReadOnlySpec(true, focused.agent)
+      const sendArgs = [
+        'agent', 'send',
+        '--environment', 'local',
+        '--id', focused.handle,
+        '--text', coordPrompt,
+        '--json'
+      ]
+      const { result, attempts } = await sendNativeChat(effectiveInvoke, bin, persistedRun.workspacePath, sendArgs, focused.handle)
+      atomicWriteFile(receiptPath, JSON.stringify({ strategy: 'focused-chat', bin, cwd: persistedRun.workspacePath, ...attempts[0], attempts, result }))
+      if (result.state !== 'refused') {
+        const accepted = result.state === 'accepted'
+        const queued = accepted && /^queued(?:$|[_-])/.test(result.delivery ?? '')
+        finalCoordinator = {
+          strategy: 'focused-chat',
+          reusedExisting: true,
+          ...(focused.agent ? { agent: focused.agent } : {}),
+          handle: focused.handle,
+          launchSurface: 'chat',
+          specPath: continueSpecPath,
+          ...(result.requestId ? { sendRequestId: result.requestId } : {}),
+          ...(result.delivery ? { sendDelivery: result.delivery } : {}),
+          ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
+        }
+        dispatchStatus = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
+        dispatchStage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
+        if (!accepted) dispatchError = 'Continuation coordinator delivery is unconfirmed.'
+        dispatched = true
+      }
+    }
+
+    if (!dispatched && focused.found && focused.surface === 'terminal' && focused.handle) {
+      writeReadOnlySpec(true, focused.agent)
+      const sendArgs = [
+        'terminal', 'send',
+        '--environment', 'local',
+        '--terminal', focused.handle,
+        '--text', coordPrompt,
+        '--enter',
+        '--wait-submit', '10',
+        '--json'
+      ]
+      const { result, attempts } = await sendAgentTerminal(effectiveInvoke, bin, persistedRun.workspacePath, sendArgs, focused.handle)
+      atomicWriteFile(receiptPath, JSON.stringify({ strategy: 'focused-terminal', bin, cwd: persistedRun.workspacePath, ...attempts[0], attempts, result }))
+      if (result.state !== 'refused') {
+        const accepted = result.state === 'accepted'
+        const queued = accepted && /^queued(?:$|[_-])/.test(result.delivery ?? '')
+        finalCoordinator = {
+          strategy: 'focused-terminal',
+          reusedExisting: true,
+          ...(focused.agent ? { agent: focused.agent } : {}),
+          handle: focused.handle,
+          launchSurface: 'terminal',
+          specPath: continueSpecPath,
+          ...(result.requestId ? { sendRequestId: result.requestId } : {}),
+          ...(result.delivery ? { sendDelivery: result.delivery } : {}),
+          ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
+        }
+        dispatchStatus = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
+        dispatchStage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
+        if (!accepted) dispatchError = 'Continuation coordinator terminal delivery is unconfirmed.'
+        dispatched = true
+      }
+    }
+
+    if (!dispatched) {
+      let coordItem = persistedRun.launched[0]
+      if (effectiveCliProbe && persistedRun.launched.length >= 2 && !effectiveCliProbe(coordItem.agent)) {
+        const avail = persistedRun.launched.slice(1).find(x => Boolean(effectiveCliProbe(x.agent)))
+        if (avail) coordItem = avail
+      }
+      const coordSlot = slotKeyOf(coordItem)
+      const coordAgent = coordItem.agent
+      writeReadOnlySpec(false, coordAgent)
+      const coordSettings =
+        coordItem.effective && Object.keys(coordItem.effective).length > 0
+          ? coordItem.effective
+          : launchSettings(coordSlot, options.config, options.catalog)
+      const launchArgs = [
+        'agent', 'launch',
+        '--environment', 'local',
+        '--worktree', toWorktreeSelector(persistedRun.workspaceId),
+        '--agent', coordAgent
+      ]
+      if (coordAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
+      if (coordAgent !== 'devin' && coordSettings.effort) launchArgs.push('--effort', coordSettings.effort)
+      launchArgs.push('--prompt', coordPrompt, '--json')
+
+      type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
+      let stdout = '', stderr = '', failure: ProcessFailure | undefined
+      try { ({ stdout, stderr } = await effectiveInvoke(bin, launchArgs, persistedRun.workspacePath)) }
+      catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+
+      atomicWriteFile(
+        receiptPath,
+        JSON.stringify({ strategy: 'launched-session', selectedCoordinatorSlot: coordSlot, bin, args: launchArgs, cwd: persistedRun.workspacePath, stdout, stderr, error: failure?.message })
+      )
+      const receipt = parseLaunchReceipt(stdout || stderr)
+      const missingTerminalCli = Boolean(
+        !failure &&
+        receipt.status === 'accepted' &&
+        receipt.launchSurface === 'terminal' &&
+        effectiveCliProbe &&
+        !effectiveCliProbe(coordAgent)
+      )
+      finalCoordinator = {
+        strategy: 'launched-session',
+        reusedExisting: false,
+        agent: coordAgent,
+        ...(receipt.launchRef ? { handle: receipt.launchRef } : {}),
+        ...(receipt.launchSurface === 'chat' || receipt.launchSurface === 'terminal' ? { launchSurface: receipt.launchSurface } : {}),
+        specPath: continueSpecPath,
+        ...(receipt.status === 'accepted' && !missingTerminalCli ? { deliveredAt: Date.now() } : {}),
+        ...(missingTerminalCli ? { note: 'cli-missing' } : {})
+      }
+      if (missingTerminalCli) {
+        dispatchStatus = 'failed'
+        dispatchStage = 'cliExited'
+        dispatchError = reviewDocStrings(uiLocale).missingTerminalCliError(coordAgent)
+      } else if (failure) {
+        const timedOut = failure.killed || failure.signal || failure.code === 'ETIMEDOUT' || failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+        const knownFailure = failure.code === 'ENOENT' ||
+          (!timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef)
+        dispatchStatus = knownFailure ? 'failed' : 'unknown'
+        dispatchStage = receipt.stage || 'submitting'
+        dispatchError = (stderr || failure.message).slice(0, 1000)
+      } else {
+        dispatchStatus = receipt.status ?? 'unknown'
+        dispatchStage = receipt.status === 'accepted' ? 'promptDelivered' : (receipt.stage || 'submitting')
+        if (receipt.error && receipt.status !== 'accepted') dispatchError = receipt.error
+      }
+    }
+
+    const finalRun = mutateRunMeta(reportDir, (disk) => {
+      if (finalCoordinator) disk.coordinator = structuredClone(finalCoordinator)
       for (const item of disk.launched) {
         item.status = dispatchStatus
         item.stage = dispatchStage

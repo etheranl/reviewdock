@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import { baseAgentOf, isExtraSlotId, slotKeyOf } from '../config'
 import { normalizeWorkspaceRelativePath } from '../findings'
 import type { CrFixStep, FixerRole, ReviewerSlotId, SupportedUiLocale } from '../protocol'
-import { resolveFixPatchFileName, summarize } from './gate'
+import { resolveEffectiveFixPlan, resolveFixPatchFileName, summarize } from './gate'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -664,10 +664,14 @@ function findOverlappingPatchOrderGuidance(
 }
 
 function readOnlyPatchRejectionReason(run: Run, action: 'revert' | 'reapply'): string | null {
-  const isArch = run.reviewMode === 'architecture' || run.fixPlan?.reason === 'architecture-mode'
   const isBotReadOnly = Boolean(run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly')
-  if (isArch || isBotReadOnly) {
-    return `Patch ${action} is rejected for strictly read-only ${isArch ? 'architecture' : 'Bot chat'} reviews`
+  if (isBotReadOnly) {
+    return `Patch ${action} is rejected for strictly read-only Bot chat reviews`
+  }
+  const isLegacyReadOnlyArch = run.fixPlan?.reason === 'architecture-mode'
+  const isReadOnlyArch = run.reviewMode === 'architecture' && resolveEffectiveFixPlan(run).executor === 'none'
+  if (isLegacyReadOnlyArch || isReadOnlyArch) {
+    return `Patch ${action} is rejected for strictly read-only architecture reviews`
   }
   return null
 }

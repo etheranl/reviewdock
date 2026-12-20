@@ -491,6 +491,10 @@ export type CrArchitectureCrossReviewState = {
   phase: ArchitectureCrossReviewPhase
   round: number
   maxRounds: number
+  /** True for the unified 1-round model (r.1 independent -> r.2 intra-round peer cross-review -> r.3 Lead). Omitted/false on legacy v1.6.2 runs. */
+  intraRound?: boolean
+  readySlots?: ReviewerSlotId[]
+  pendingSlots?: ReviewerSlotId[]
   convergedSlots?: ReviewerSlotId[]
   unconvergedSlots?: ReviewerSlotId[]
   openDisagreementTopics?: string[]
@@ -666,10 +670,12 @@ export type CrCoordinatorState = {
   leadConfirmationPath?: string
   leadDispatch?: CrCoordinatorDispatchEntry
   dispatches?: CrCoordinatorDispatchEntry[]
+  crossReviewDispatches?: CrCoordinatorDispatchEntry[]
   fixDispatches?: CrCoordinatorDispatchEntry[]
   activeFixSlot?: ReviewerSlotId
   fixQueue?: ReviewerSlotId[]
   fixSummaryPath?: string
+  ownerNotesPath?: string
   nextRoundDir?: string
   updatedAt: number
 }
@@ -702,6 +708,11 @@ export type CrReviewAgentLaunchResult = {
   architectureLens?: ArchitectureLensId
   architectureLensReport?: ReportArchitectureLensSummary
   crossReview?: ReportCrossReviewSummary
+  crossReviewReportPath?: string
+  crossReviewReady?: boolean
+  crossReviewDispatchId?: string
+  crossReviewMtimeMs?: number
+  crossReviewSize?: number
   liveState?: LiveAgentState
   liveUpdatedAt?: number
   liveCheckedAt?: number
@@ -914,6 +925,30 @@ export type CrContinueFixEligibility = {
   reason: CrContinueFixEligibilityReason
 }
 
+export type CrManualContinuationEntry = {
+  at: number
+  fromRound: number
+  toRound: number
+  fromMaxRounds: number
+  toMaxRounds: number
+  hasOwnerNotes: boolean
+  ownerNotesPath?: string
+}
+
+export type CrContinueNextRoundEligibilityReason =
+  | 'ok'
+  | 'bot-home-readonly'
+  | 'auto-fix-enabled'
+  | 'run-active'
+  | 'incomplete-run'
+
+export type CrContinueNextRoundEligibility = {
+  eligible: boolean
+  nextRound: number
+  nextMaxRounds: number
+  reason: CrContinueNextRoundEligibilityReason
+}
+
 export type StopCoordinatorDelivery = 'delivered' | 'checkpointOnly'
 
 export type CrReviewLaunchResult = {
@@ -988,6 +1023,14 @@ export type CrReviewLaunchResult = {
   continueFixEligibility?: CrContinueFixEligibility
   /** Audit trail of explicit user-triggered "+1 round" manual extensions for this run */
   manualExtensions?: CrManualExtensionEntry[]
+  /** Authoritative backend eligibility flag for manual read-only next-round continuation (autoFix=false, Code & Architecture) */
+  canContinueNextRound?: boolean
+  /** Detailed backend eligibility for manual read-only next-round continuation */
+  continueNextRoundEligibility?: CrContinueNextRoundEligibility
+  /** Audit trail of explicit user-triggered read-only manual continuations (with optional owner notes) */
+  manualContinuations?: CrManualContinuationEntry[]
+  /** Relative path to current round's persisted owner-notes.md when provided via cr.continueNextRound */
+  ownerNotesPath?: string
   /** Round number authorized by manual continuation so convergence halt never trips prematurely before this round settles */
   manualContinueRound?: number
   gate?: CrRunGate
@@ -1088,7 +1131,7 @@ export type CrCatalog = {
   updatedAt: number
 }
 
-export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'proposal' | 'agent' | 'fix' | 'history'
+export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'proposal' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'history'
 export type CrReportDocEntry = {
   id: string
   kind: CrReportDocKind
@@ -1199,6 +1242,15 @@ declare module 'orca' {
       } | undefined
       output: CrReviewLaunchResult
     }
+    'cr.continueNextRound': {
+      input: {
+        clientRequestId?: string
+        runId?: string
+        expectedRevision?: number
+        ownerNote?: string
+      } | undefined
+      output: CrReviewLaunchResult
+    }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
@@ -1301,7 +1353,7 @@ declare module 'orca' {
       output: { opened: boolean; path?: string; error?: string }
     }
     'cr.readReport': {
-      input: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+      input: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
       output: CrReadReportResult
     }
     'cr.revertFixPatch': {

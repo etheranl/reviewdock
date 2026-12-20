@@ -255,6 +255,18 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     dispatches = validated
   }
 
+  let crossReviewDispatches: CrCoordinatorDispatchEntry[] | undefined
+  if (obj.crossReviewDispatches !== undefined) {
+    if (!Array.isArray(obj.crossReviewDispatches)) return null
+    const validated: CrCoordinatorDispatchEntry[] = []
+    for (const d of obj.crossReviewDispatches) {
+      const entry = validateDispatchEntry(d)
+      if (!entry) return null
+      validated.push(entry)
+    }
+    crossReviewDispatches = validated
+  }
+
   let fixDispatches: CrCoordinatorDispatchEntry[] | undefined
   if (obj.fixDispatches !== undefined) {
     if (!Array.isArray(obj.fixDispatches)) return null
@@ -289,6 +301,13 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     const validated = validateSafeFixSummaryPath(obj.fixSummaryPath, safeReportDir)
     if (!validated) return null
     fixSummaryPath = validated
+  }
+
+  let ownerNotesPath: string | undefined
+  if (obj.ownerNotesPath !== undefined) {
+    const validated = validateSafeFixSummaryPath(obj.ownerNotesPath, safeReportDir)
+    if (!validated) return null
+    ownerNotesPath = validated
   }
 
   let leadReviewer: ReviewerSlotId | undefined
@@ -336,10 +355,12 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     ...(leadConfirmationPath ? { leadConfirmationPath } : {}),
     ...(leadDispatch ? { leadDispatch } : {}),
     ...(dispatches !== undefined ? { dispatches } : {}),
+    ...(crossReviewDispatches !== undefined ? { crossReviewDispatches } : {}),
     ...(fixDispatches !== undefined ? { fixDispatches } : {}),
     ...(activeFixSlot ? { activeFixSlot } : {}),
     ...(fixQueue !== undefined ? { fixQueue } : {}),
     ...(fixSummaryPath ? { fixSummaryPath } : {}),
+    ...(ownerNotesPath ? { ownerNotesPath } : {}),
     ...(nextRoundDir ? { nextRoundDir } : {}),
     updatedAt: obj.updatedAt
   }

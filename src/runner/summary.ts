@@ -456,6 +456,19 @@ function formatManualExtensionsText(run: Run, str: ReviewDocStrings): string {
   return str.manualExtensionSummary(exts.length, chain, last.remainingHigh, last.remainingMedium)
 }
 
+function formatManualContinuationsText(run: Run, str: ReviewDocStrings): string {
+  if (!Array.isArray(run.manualContinuations) || run.manualContinuations.length === 0) return ''
+  const conts = run.manualContinuations
+  const steps: string[] = [`R${conts[0].fromRound}`]
+  let withNotes = 0
+  for (const c of conts) {
+    const label = `R${c.toRound}`
+    if (steps[steps.length - 1] !== label) steps.push(label)
+    if (c.hasOwnerNotes) withNotes++
+  }
+  return str.manualContinuationSummary(conts.length, steps.join(' → '), withNotes)
+}
+
 function relativeArtifactPath(reportDir: string, targetPath: string): string {
   const rel = path.relative(reportDir, targetPath).replace(/\\/g, '/')
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel
@@ -597,6 +610,10 @@ export function computeSummaryFingerprint(run: Run): string {
               (run.architectureCrossReview.openDisagreementTopics ?? []).join('|')
             ]
           : null,
+      manualContinuations:
+        Array.isArray(run.manualContinuations) && run.manualContinuations.length > 0
+          ? run.manualContinuations.map(c => [c.fromRound, c.toRound, c.hasOwnerNotes ? 1 : 0])
+          : [],
       evidenceTs,
       sessionsClosed: sessions.closed
     })
@@ -616,7 +633,11 @@ export function buildRunSummaryMarkdown(
   const plan = resolveEffectiveFixPlan(run)
   const slotLabels = buildSlotLabelMap(run)
   const modeLabel = isArch
-    ? (isArchitectureCrossReviewEnabled(run) ? str.modes.architectureCrossReview : str.modes.architecture)
+    ? (plan.executor !== 'none'
+        ? str.modes.architectureAutoFix
+        : isArchitectureCrossReviewEnabled(run)
+          ? str.modes.architectureCrossReview
+          : str.modes.architecture)
     : run.fixedBy
       ? str.modes.crossReview
       : plan.executor === 'origin'
@@ -643,6 +664,9 @@ export function buildRunSummaryMarkdown(
       : {}),
     ...(Array.isArray(run.manualExtensions) && run.manualExtensions.length > 0
       ? { manualExtensionsCount: run.manualExtensions.length }
+      : {}),
+    ...(Array.isArray(run.manualContinuations) && run.manualContinuations.length > 0
+      ? { manualContinuationsCount: run.manualContinuations.length }
       : {}),
     runRevision: run.revision,
     summaryUpdatedAt,
@@ -686,6 +710,10 @@ export function buildRunSummaryMarkdown(
   const manualExtText = formatManualExtensionsText(run, str)
   if (manualExtText) {
     lines.push(`| ${str.manualExtensionsField} | ${manualExtText} |`)
+  }
+  const manualContText = formatManualContinuationsText(run, str)
+  if (manualContText) {
+    lines.push(`| ${str.manualContinuationsField} | ${manualContText} |`)
   }
   if (run.stopRequestedAt) {
     lines.push(`| ${str.stoppedField} | ${new Date(run.stopRequestedAt).toISOString()} |`)
@@ -1259,6 +1287,10 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   if (historyManualExt) {
     lines.push(`- **${str.historyManualExtensionsLabel}**: ${historyManualExt}`)
   }
+  const historyManualCont = formatManualContinuationsText(run, str)
+  if (historyManualCont) {
+    lines.push(`- **${str.historyManualContinuationsLabel}**: ${historyManualCont}`)
+  }
   const historyElapsed = reviewerElapsedSummary(run, slotLabels, str)
   if (historyElapsed) {
     lines.push(`- **${str.historyElapsedLabel}**: ${historyElapsed}`)
@@ -1384,7 +1416,7 @@ export function writeRunSummaryArtifacts(
 
 export function readRunReportDocument(
   run: Run,
-  options: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+  options: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
 ): CrReadReportResult {
   let reportDir: string
   let bucketDir: string
@@ -1503,7 +1535,12 @@ export function readRunReportDocument(
     })
   }
 
-  const proposalBriefInfo = resolveRegularFileInsideDir(reportDir, path.join(reportDir, 'proposal-brief.md'))
+  const activeRoundDirForDocs = isInPlaceExt ? path.join(reportDir, `round-${run.round}`) : reportDir
+  const revisedProposalInfo = resolveRegularFileInsideDir(reportDir, path.join(activeRoundDirForDocs, 'revised-proposal.md'))
+  const proposalBriefInfo =
+    revisedProposalInfo ??
+    resolveRegularFileInsideDir(reportDir, path.join(activeRoundDirForDocs, 'proposal-brief.md')) ??
+    resolveRegularFileInsideDir(reportDir, path.join(reportDir, 'proposal-brief.md'))
   if (proposalBriefInfo) {
     pushDoc({
       id: 'proposal',
@@ -1512,6 +1549,21 @@ export function readRunReportDocument(
       mtimeMs: proposalBriefInfo.mtimeMs,
       size: proposalBriefInfo.size,
       fullPath: proposalBriefInfo.path
+    })
+  }
+
+  const ownerNotesCandidate = run.ownerNotesPath
+    ? path.join(reportDir, run.ownerNotesPath)
+    : path.join(activeRoundDirForDocs, 'owner-notes.md')
+  const ownerNotesInfo = resolveRegularFileInsideDir(reportDir, ownerNotesCandidate)
+  if (ownerNotesInfo) {
+    pushDoc({
+      id: 'notes',
+      kind: 'notes',
+      fileName: path.basename(ownerNotesInfo.path),
+      mtimeMs: ownerNotesInfo.mtimeMs,
+      size: ownerNotesInfo.size,
+      fullPath: ownerNotesInfo.path
     })
   }
 
@@ -1537,6 +1589,22 @@ export function readRunReportDocument(
         mtimeMs: info.mtimeMs,
         size: info.size,
         fullPath: info.path
+      })
+    }
+    const crossCandidate = item.crossReviewReportPath || path.join(activeRoundDirForDocs, `${sKey}-cross-review.md`)
+    const crossInfo = resolveRegularFileInsideDir(reportDir, crossCandidate)
+    if (crossInfo) {
+      const resolvedLabel = (sameBaseCounts.get(item.agent) ?? 1) > 1 ? slotLabels.get(sKey) : item.displayLabel
+      pushDoc({
+        id: `crossReview:${sKey}`,
+        kind: 'crossReview',
+        agent: item.agent,
+        ...(item.slotId || isExtraSlotId(sKey) ? { slotId: sKey } : {}),
+        ...(resolvedLabel ? { displayLabel: resolvedLabel } : {}),
+        fileName: path.basename(crossInfo.path),
+        mtimeMs: crossInfo.mtimeMs,
+        size: crossInfo.size,
+        fullPath: crossInfo.path
       })
     }
   }
@@ -1598,6 +1666,15 @@ export function readRunReportDocument(
     }
     selected = docs.find(d => d.id === `fix:${targetSlot}`)
     if (!selected) return { ok: false, error: 'Fix summary file is not ready yet' }
+  } else if (options.kind === 'crossReview') {
+    if (!targetSlot || !isValidReviewerSlotId(targetSlot)) {
+      return { ok: false, error: 'Invalid reviewer agent' }
+    }
+    selected = docs.find(d => d.id === `crossReview:${targetSlot}`)
+    if (!selected) return { ok: false, error: 'Cross-review report file is not ready yet' }
+  } else if (options.kind === 'notes') {
+    selected = docs.find(d => d.id === 'notes')
+    if (!selected) return { ok: false, error: 'Owner notes file is not available for this round' }
   } else if (options.kind === 'brief') {
     selected = docs.find(d => d.id === 'brief')
     if (!selected) return { ok: false, error: 'Architecture brief is not available yet' }

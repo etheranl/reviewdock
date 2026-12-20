@@ -10,7 +10,15 @@ import type {
   ReviewerSlotId
 } from '../protocol'
 import { readCoordinatorState, resolveCoordinatorNextRoundDir } from './coordinator-state'
-import { collectUnparsedReportSlots, isArchitectureCrossReviewEnabled, needsMoreCycles, orchestratedWaitStale } from './gate'
+import {
+  collectUnparsedReportSlots,
+  isArchitectureCrossReviewEnabled,
+  isIntraRoundArchCrossReviewEnabled,
+  isLeadConfirmationRequiredForRound,
+  isLegacyArchCrossReviewRun,
+  needsMoreCycles,
+  orchestratedWaitStale
+} from './gate'
 import { isBlockingEntryResolved, isBlockingSeverity, readFindingsLedger } from './ledger'
 import {
   assertReportDirInsideRoot,
@@ -170,6 +178,16 @@ export function evaluateConvergenceHalt(run: Run): CrConvergenceHalt | undefined
   if (!allReady) return undefined
   if (collectUnparsedReportSlots(run.launched).length > 0) return undefined
   if (run.findingsLedger?.missingVerificationSlots && run.findingsLedger.missingVerificationSlots.length > 0) {
+    return undefined
+  }
+  if (
+    isIntraRoundArchCrossReviewEnabled(run) &&
+    run.architectureCrossReview?.phase !== 'converged' &&
+    run.architectureCrossReview?.phase !== 'completed'
+  ) {
+    return undefined
+  }
+  if (isLeadConfirmationRequiredForRound(run) && run.leadConfirmation?.phase !== 'confirmed') {
     return undefined
   }
 
@@ -672,15 +690,18 @@ function readPreviousArchCrossReviewMetrics(
 }
 
 /**
- * Evaluate multi-round Architecture Cross-Review progression & convergence for a run.
- * - Strictly read-only (never touches fixHandoff or git state).
- * - Single-reviewer (`< 2` slots), `maxRounds === 1`, or `bot-home-readonly` -> single-round `completed`.
- * - Round 1 with `>= 2` reviewers and `maxRounds >= 2` -> `awaitingCrossReview` (or `crossReviewing` once R2 exists).
- * - Round `r >= 2`:
- *   1. All active reviewers `converged: true` -> `converged` (early stop).
- *   2. Round `r >= 3` with non-shrinking or repeated open disagreements -> `deadlockHalted` (anti-oscillation guard).
- *   3. Round `r >= maxRounds` -> `maxRoundsReached` (hard stop cap).
- *   4. Otherwise -> `awaitingCrossReview` (advance to Round `r + 1`).
+ * Evaluate Architecture Cross-Review progression & convergence for a run.
+ *
+ * New unified 1-round model (`intraRound: true`):
+ * - Single-reviewer (`< 2` slots), `bot-home-readonly`, or `direct` dispatch -> `completed` after `r.1`.
+ * - Multi-reviewer (`>= 2` slots):
+ *   - While `r.1` independent reports are pending/unparsed -> `independent`.
+ *   - Once all `r.1` independent reports are ready -> checks `<activeRoundDir>/<slot>-cross-review.md`:
+ *     - While any slot is missing `<slot>-cross-review.md` -> `crossReviewing` (once started) or `awaitingCrossReview`.
+ *     - Once ALL `<slot>-cross-review.md` files land -> `converged` (all peers converged) or `completed` (open trade-offs for Lead/synthesis).
+ *
+ * Legacy v1.6.2 compatibility (`isLegacyArchCrossReviewRun(run)`):
+ * - Preserves Round 1 -> Round 2..maxRounds separate-directory cross-review evaluation untouched.
  */
 export function evaluateArchitectureCrossReview(
   run: Run,
@@ -691,6 +712,112 @@ export function evaluateArchitectureCrossReview(
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
   const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
+  const isLegacy = isLegacyArchCrossReviewRun(run)
+
+  if (!isLegacy) {
+    if (userStopped) {
+      return { phase: 'stopped', round, maxRounds, intraRound: true, updatedAt: run.stopRequestedAt }
+    }
+    const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+    if (!allReady || collectUnparsedReportSlots(run.launched).length > 0) {
+      return { phase: 'independent', round, maxRounds, intraRound: true }
+    }
+    const maxReportTs = run.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0) || now
+    if (!isIntraRoundArchCrossReviewEnabled(run)) {
+      return { phase: 'completed', round, maxRounds, intraRound: true, updatedAt: maxReportTs }
+    }
+
+    const activeRoundDir =
+      run.launched[0]?.reportPath ? path.dirname(run.launched[0].reportPath) : dir
+    const coordState = readCoordinatorState(dir)
+    const readySlots: ReviewerSlotId[] = []
+    const pendingSlots: ReviewerSlotId[] = []
+    let maxCrossTs = maxReportTs
+    let anyCrossActivity = false
+
+    const readyCrossItems: Array<{ slotId: ReviewerSlotId; crossReview?: ReportCrossReviewSummary }> = []
+
+    for (const item of run.launched) {
+      const slotId = slotKeyOf(item)
+      const crossPath = item.crossReviewReportPath || path.join(activeRoundDir, `${slotId}-cross-review.md`)
+      const st = fs.lstatSync(crossPath, { throwIfNoEntry: false })
+      const fileReady = Boolean(st?.isFile() && st.size > 0)
+      if (fileReady || item.crossReviewReady) {
+        readySlots.push(slotId)
+        anyCrossActivity = true
+        const mtime = st?.isFile() ? Math.floor(st.mtimeMs) : (item.crossReviewMtimeMs || maxReportTs)
+        maxCrossTs = Math.max(maxCrossTs, mtime)
+        const cr =
+          item.crossReview ??
+          (fileReady ? parseReviewCrossReviewBlock(readTextPrefix(crossPath, MAX_REPORT_PARSE_BYTES)) : undefined)
+        readyCrossItems.push({ slotId, crossReview: cr })
+      } else {
+        pendingSlots.push(slotId)
+        const specCross = path.join(activeRoundDir, `spec-cross-${slotId}.md`)
+        const dispatchCross = path.join(activeRoundDir, `dispatch-cross-${slotId}.out`)
+        if (
+          fs.lstatSync(specCross, { throwIfNoEntry: false })?.isFile() ||
+          fs.lstatSync(dispatchCross, { throwIfNoEntry: false })?.isFile()
+        ) {
+          anyCrossActivity = true
+        }
+      }
+    }
+
+    if (pendingSlots.length > 0) {
+      if (coordState?.phase === 'stopped') {
+        return {
+          phase: 'stopped',
+          round,
+          maxRounds,
+          intraRound: true,
+          readySlots,
+          pendingSlots,
+          ...(coordState.reason ? { reason: coordState.reason } : {}),
+          updatedAt: coordState.updatedAt
+        }
+      }
+      if (coordState?.phase === 'halted') {
+        return {
+          phase: 'deadlockHalted',
+          round,
+          maxRounds,
+          intraRound: true,
+          readySlots,
+          pendingSlots,
+          ...(coordState.reason ? { reason: coordState.reason } : {}),
+          updatedAt: coordState.updatedAt
+        }
+      }
+      const inProgress = anyCrossActivity || coordState?.phase === 'cross-reviewing' || (coordState?.crossReviewDispatches?.length ?? 0) > 0
+      return {
+        phase: inProgress ? 'crossReviewing' : 'awaitingCrossReview',
+        round,
+        maxRounds,
+        intraRound: true,
+        readySlots,
+        pendingSlots,
+        updatedAt: Math.max(maxCrossTs, coordState?.updatedAt || 0)
+      }
+    }
+
+    const { convergedSlots, unconvergedSlots, openTopics } = extractMaterialDisagreementTopics(readyCrossItems)
+    const allConverged = readyCrossItems.length > 0 && convergedSlots.length === readyCrossItems.length
+    return {
+      phase: allConverged ? 'converged' : 'completed',
+      round,
+      maxRounds,
+      intraRound: true,
+      readySlots,
+      pendingSlots: [],
+      convergedSlots,
+      unconvergedSlots,
+      openDisagreementTopics: openTopics,
+      updatedAt: maxCrossTs
+    }
+  }
+
+  // Legacy v1.6.2 multi-round read-only Architecture Cross-Review evaluation
   if (userStopped) {
     return { phase: 'stopped', round, maxRounds, updatedAt: run.stopRequestedAt }
   }
