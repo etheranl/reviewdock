@@ -4224,3 +4224,224 @@ test('real Chromium renders Codex Fast (serviceTier) toggle, persists selection,
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline diagram, Lead confirming progress, unparsed fail-closed notice, report tab, and ledger badges with zero 330px overflow across all 11 locales', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision;
+        const nowTs = Date.now();
+
+        // 1. Two selected reviewers, NO Lead yet -> 2-node compact flow diagram (Reviewers -> Fix)
+        fixture.config.reviewers = ['codex', 'claude'];
+        delete fixture.config.leadReviewer;
+        fixture.config.primaryAgents = ['codex', 'claude', 'devin', 'antigravity'];
+        fixture.config.agentOrder = ['codex', 'claude', 'devin', 'antigravity', 'cursor', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        fixture.config.reviewPolicy.maxRounds = 3;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const strip2 = q('[data-flow-diagram="true"]');
+        check(Boolean(strip2) && strip2.getAttribute('data-flow-nodes') === '2', '2-node pipeline diagram when no Lead set');
+        check(!q('[data-flow-lead]'), 'Lead node omitted when no Lead set');
+        check(Boolean(q('.flow-round-badge')), 'Micro round badge shown when multi-round applies');
+        const previewBox2 = q('.fix-plan-preview');
+        check(previewBox2.getBoundingClientRect().height <= 88, 'Ultra-compact diagram height <= 88px (got ' + previewBox2.getBoundingClientRect().height + ')');
+
+        // 2. Click Lead toggle on Codex card -> calls cr.setLeadReviewer({ agent: 'codex' }) -> 3-node diagram (Reviewers -> ★ Codex -> Current Chat)
+        const codexLeadBtn = q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]');
+        check(Boolean(codexLeadBtn) && codexLeadBtn.getAttribute('aria-pressed') === 'false', 'Lead toggle rendered on selected card');
+        check(!q('[data-agent-card="devin"] [data-action="toggle-lead-reviewer"]'), 'Lead toggle hidden on unselected card');
+        codexLeadBtn.click();
+        await tick();
+        const setLeadCall = [...calls].reverse().find(c => c.method === 'cr.setLeadReviewer');
+        check(Boolean(setLeadCall) && setLeadCall.input.agent === 'codex', 'cr.setLeadReviewer invoked with codex');
+        fixture.config.leadReviewer = 'codex';
+        fixture.revision = ++rev;
+        pending['cr.setLeadReviewer'].ok(copy(fixture));
+        await tick();
+
+        const strip3 = q('[data-flow-diagram="true"]');
+        check(Boolean(strip3) && strip3.getAttribute('data-flow-nodes') === '3', '3-node pipeline diagram when Lead active with 2+ reviewers');
+        check(q('[data-flow-lead="codex"]') !== null, 'Lead node shows codex');
+        check(q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]').getAttribute('aria-pressed') === 'true', 'Codex Lead pill active');
+        check(Boolean(q('.reviewer-chip.is-lead .reviewer-chip-star')), 'Selected reviewer chip marks Lead with star');
+        const previewBox3 = q('.fix-plan-preview');
+        check(previewBox3.getBoundingClientRect().height <= 88, '3-node compact diagram height <= 88px (got ' + previewBox3.getBoundingClientRect().height + ')');
+
+        // 3. Reactive updates: fixWithReviewer=true -> Self-fix; Architecture mode -> Read-only; single reviewer -> omits Lead node
+        fixture.config.reviewPolicy.fixWithReviewer = true;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check((q('.flow-node.is-executor').textContent || '').includes('Self-fix'), 'Executor node updates to Self-fix');
+
+        fixture.config.reviewMode = 'architecture';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check((q('.flow-node.is-executor').textContent || '').includes('Read-only'), 'Executor node updates to Read-only in Architecture mode');
+        check(q('[data-flow-diagram="true"]').getAttribute('data-flow-nodes') === '3', 'Architecture mode with 2+ reviewers + Lead keeps 3-node diagram');
+
+        fixture.config.reviewMode = 'code';
+        fixture.config.reviewers = ['codex'];
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(q('[data-flow-diagram="true"]').getAttribute('data-flow-nodes') === '2', 'Single reviewer omits Lead node in diagram');
+        check((q('.flow-node.is-executor').textContent || '').includes('!'), 'Single reviewer self-fix shows micro ! warning');
+
+        // Restore 3-node with 3 selected reviewers (Codex ★, Claude, Devin) + Lead confirming live run + ledger badges
+        fixture.config.reviewers = ['codex', 'claude', 'devin'];
+        fixture.config.leadReviewer = 'codex';
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 4. Live Lead confirming phase + Report viewer tab + Lead ledger badges + fail-closed unparsed notice across ALL 11 locales at 330px
+        const confirmingRun = {
+          runId: 'run-lead-confirming',
+          revision: 2,
+          clientRequestId: 'req-lead-ui',
+          round: 1,
+          maxRounds: 3,
+          startedAt: nowTs - 15000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          dispatchSettled: true,
+          ownerPid: 1,
+          workspaceId: 'ws-demo',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/cr-reports/demo/run-lead-confirming',
+          focus: '',
+          reviewMode: 'code',
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          leadReviewer: 'codex',
+          leadConfirmation: {
+            slotId: 'codex',
+            agent: 'codex',
+            phase: 'confirming',
+            reportPath: '/tmp/cr-reports/demo/run-lead-confirming/lead-confirmation.md',
+            startedAt: nowTs - 4000
+          },
+          gate: { verdict: 'IN_PROGRESS', reason: 'leadConfirming', high: 1, medium: 1, low: 0, info: 0, blocking: 2, advisory: 0, total: 2, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude', 'devin'],
+          actual: ['codex', 'claude', 'devin'],
+          failed: [],
+          reportsComplete: true,
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '/tmp/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '/tmp/claude-review.md', findings: { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1 } },
+            { agent: 'devin', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '/tmp/devin-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+          ]
+        };
+        window.nextLatestRun = copy(confirmingRun);
+        window.nextRunStatus = copy(confirmingRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo', displayName: 'demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        check(Boolean(q('[data-lead-confirmation="confirming"]')), 'Lead confirming row rendered in progress card');
+        check((q('.run-verdict-badge').textContent || '').includes('Lead'), 'Verdict badge displays Lead confirming phase');
+
+        // Confirmed run with per-finding Lead badges (Confirmed / Rejected / Downgraded) + open Lead report
+        const confirmedRun = copy(confirmingRun);
+        confirmedRun.revision = 3;
+        confirmedRun.leadConfirmation = {
+          slotId: 'codex',
+          agent: 'codex',
+          phase: 'confirmed',
+          reportPath: '/tmp/cr-reports/demo/run-lead-confirming/lead-confirmation.md',
+          startedAt: nowTs - 4000,
+          completedAt: nowTs - 1000,
+          confirmedCount: 1,
+          rejectedCount: 1,
+          downgradedCount: 1,
+          addedCount: 0,
+          summary: 'Confirmed RD-001; rejected RD-002; downgraded RD-003.'
+        };
+        confirmedRun.gate = { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 0, low: 1, info: 0, blocking: 1, advisory: 1, total: 2, parsedCount: 3, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: true };
+        confirmedRun.findingsLedger = {
+          schemaVersion: 1,
+          runId: confirmedRun.runId,
+          round: 1,
+          updatedAt: new Date(nowTs).toISOString(),
+          leadReviewer: 'codex',
+          leadConfirmationStatus: 'confirmed',
+          entries: [
+            { issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 12, title: 'Auth bypass', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'confirmed', leadSeverity: 'high', leadReason: 'Verified in auth.ts', leadSlotId: 'codex', history: [] },
+            { issueId: 'RD-002', severity: 'high', file: 'src/api.ts', line: 20, title: 'False positive null check', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'rejected', validityActor: 'codex', disposition: 'none', verification: 'unverified', leadDecision: 'rejected', leadReason: 'Guarded by schema', leadSlotId: 'codex', history: [] },
+            { issueId: 'RD-003', severity: 'low', file: 'src/ui.ts', line: 5, title: 'Minor copy nit', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'downgraded', leadSeverity: 'low', leadReason: 'Non-blocking nit', leadSlotId: 'codex', history: [] }
+          ]
+        };
+        events['cr.runChanged'](copy(confirmedRun));
+        await tick();
+        check(Boolean(q('[data-action="open-lead-report"]')), 'Lead confirmation row opens report viewer');
+        check(Boolean(q('.run-finding-state-tag.is-lead-rejected')), 'Rejected by Lead badge rendered');
+
+        // Open Lead report in Report Viewer and verify ★ Lead tab renders
+        q('[data-action="open-lead-report"]').click();
+        await tick();
+        const readCall = [...calls].reverse().find(c => c.method === 'cr.readReport');
+        check(Boolean(readCall) && readCall.input.kind === 'lead', 'cr.readReport invoked with kind=lead');
+        pending['cr.readReport'].ok({
+          ok: true,
+          activeId: 'lead',
+          fileName: 'lead-confirmation.md',
+          content: '# Lead Final Confirmation\\nVerified RD-001.',
+          docs: [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: nowTs, size: 100 },
+            { id: 'lead', kind: 'lead', agent: 'codex', slotId: 'codex', fileName: 'lead-confirmation.md', mtimeMs: nowTs, size: 120 }
+          ]
+        });
+        await tick();
+        check(Boolean(q('.report-tab-btn.is-active[data-kind="lead"]')), 'Report viewer renders active Lead tab');
+        q('[data-action="close-report-viewer"]').click();
+        await tick();
+
+        // Check ALL 11 locales at 330px for ZERO horizontal overflow, compact height, and Lead UI presence
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const box = q('.fix-plan-preview');
+          check(Boolean(box), 'Pipeline diagram rendered in ' + loc);
+          const h = box.getBoundingClientRect().height;
+          check(h > 30 && h <= 88, 'Compact pipeline diagram height out of bounds in ' + loc + ': ' + h);
+          check(document.documentElement.scrollWidth === 330, 'Lead Reviewer UI zero horizontal overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // Fail-closed leadConfirmationUnparsed warning renders cleanly
+        const unparsedRun = copy(confirmedRun);
+        unparsedRun.revision = 4;
+        unparsedRun.leadConfirmation = { slotId: 'codex', agent: 'codex', phase: 'unparsed', reportPath: '/tmp/lead-confirmation.md', error: 'Invalid JSON' };
+        unparsedRun.gate = { verdict: 'INCOMPLETE', reason: 'leadConfirmationUnparsed', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 3, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        events['cr.runChanged'](copy(unparsedRun));
+        await tick();
+        check(Boolean(q('[data-lead-unparsed-notice="true"]')), 'Fail-closed leadConfirmationUnparsed notice rendered');
+        check(document.documentElement.scrollWidth === 330, 'Zero overflow with fail-closed notice at 330px');
+
+        // Clicking active Lead toggle clears Lead
+        q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]').click();
+        await tick();
+        const clearCall = [...calls].reverse().find(c => c.method === 'cr.setLeadReviewer');
+        check(Boolean(clearCall) && clearCall.input.agent === null, 'Clicking active Lead pill sends agent: null');
+
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
