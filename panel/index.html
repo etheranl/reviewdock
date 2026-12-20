@@ -2381,11 +2381,66 @@
         white-space: nowrap;
       }
 
+      .run-finding-rank {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 15px;
+        padding: 0 4px;
+        border-radius: 4px;
+        border: 1px solid color-mix(in srgb, var(--primary) 34%, var(--hairline));
+        background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+        color: var(--primary);
+        font-family: var(--font-mono);
+        font-size: 9px;
+        font-weight: 700;
+        line-height: 1;
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
+
+      .run-finding-row.is-lead-merged {
+        opacity: 0.72;
+      }
+
       .run-finding-state-tag.is-lead-rejected {
         color: var(--muted-fg);
         border-color: var(--hairline);
         background: var(--surface-track);
         text-decoration: line-through;
+      }
+
+      .run-finding-state-tag.is-lead-pruned {
+        color: var(--status-warn);
+        border-color: color-mix(in srgb, var(--status-warn) 38%, var(--hairline));
+        background: color-mix(in srgb, var(--status-warn) 10%, var(--surface));
+      }
+
+      .run-finding-state-tag.is-lead-merged {
+        color: var(--muted-fg);
+        border-color: var(--hairline);
+        border-style: dashed;
+        background: var(--surface-track);
+      }
+
+      .run-finding-state-tag.is-lead-upgraded {
+        color: var(--status-err);
+        border-color: color-mix(in srgb, var(--status-err) 38%, var(--hairline));
+        background: color-mix(in srgb, var(--status-err) 10%, var(--surface));
+      }
+
+      .run-finding-state-tag.is-sev-up {
+        color: var(--status-err);
+        border-color: color-mix(in srgb, var(--status-err) 34%, var(--hairline));
+        background: color-mix(in srgb, var(--status-err) 8%, var(--surface));
+        font-family: var(--font-mono);
+      }
+
+      .run-finding-state-tag.is-sev-down {
+        color: var(--status-warn);
+        border-color: color-mix(in srgb, var(--status-warn) 34%, var(--hairline));
+        background: color-mix(in srgb, var(--status-warn) 8%, var(--surface));
+        font-family: var(--font-mono);
       }
 
       .run-agent-row.is-lead-row {
@@ -4279,12 +4334,13 @@
             undoLifoHint: 'Multiple patches in this round — undo later patches first if files overlap.',
             fixPlanPolicyOff: 'Read-only review (never modifies project files)',
             leadPill: 'Lead',
-            leadSetTip: 'Set as Lead Reviewer (read-only final confirmation before fix/settlement)',
+            leadSetTip: 'Set as Lead Reviewer (read-only curation: merge, rank, verify, re-rate & prune before fix/settlement)',
             leadClearTip: 'Lead Reviewer active — click to clear',
             toastLeadSet: 'Lead Reviewer set to {name}',
             toastLeadCleared: 'Cleared Lead Reviewer',
             flowReviewersCap: 'Reviewers',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Lead curation: merge, rank, verify, re-rate & prune unreasonable changes',
             flowFixCap: 'Fix',
             flowReadOnlyCap: 'Read-only',
             flowExecOrigin: 'Current Chat',
@@ -4293,7 +4349,7 @@
             flowNoneSelected: 'None',
             vLeadConfirming: 'Lead confirming ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'Verifying findings against source (read-only)',
+            leadRowSubConfirming: 'Curating findings against source (read-only)',
             leadRowSubDone: '{c} confirmed · {r} rejected · {d} downgraded',
             stLeadConfirming: 'Lead confirming',
             stLeadConfirmed: 'Confirmed',
@@ -4301,8 +4357,16 @@
             leadUnparsedNotice: 'Lead confirmation by {lead} failed or unparsed (fail-closed — held as INCOMPLETE).',
             readerLeadTab: '★ Lead',
             triageStateLeadConfirmed: 'Confirmed by Lead',
+            triageStateLeadUpgraded: 'Upgraded by Lead',
             triageStateLeadRejected: 'Rejected by Lead',
             triageStateLeadDowngraded: 'Downgraded by Lead',
+            triageStateLeadMerged: 'Merged → {id}',
+            triageStateLeadMergedFrom: 'Merged {ids}',
+            triageStateLeadFalsePositive: 'False positive',
+            triageStateLeadUnreasonable: 'Pruned · Unreasonable',
+            triageStateLeadOverEng: 'Pruned · Over-engineered',
+            triageStateLeadOutOfScope: 'Pruned · Out of scope',
+            triageStateLeadDuplicate: 'Pruned · Duplicate',
             fixPlanNoOrigin: 'Read-only for this run: no reusable original conversation found',
             fixPlanNonGit: 'Read-only for this run: non-Git workspace (cannot capture undoable patch)',
             fixPlanReviewerNeedsPeer: 'Read-only this run: reviewer fix needs at least 2 reviewers',
@@ -4549,12 +4613,13 @@
             undoLifoHint: '本轮含多个补丁，若文件重叠请按倒序先撤销后面的补丁。',
             fixPlanPolicyOff: '只读审阅（不修改项目文件）',
             leadPill: 'Lead',
-            leadSetTip: '设为 Lead Reviewer（在修复或结算前做只读最终确认）',
+            leadSetTip: '设为 Lead Reviewer（只读把关：合并、排序、审阅、评级并去除不合理改动）',
             leadClearTip: '当前 Lead Reviewer — 点击取消',
             toastLeadSet: '已将 Lead Reviewer 设为 {name}',
             toastLeadCleared: '已取消 Lead Reviewer',
             flowReviewersCap: '初审',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Lead 综合把关：合并去重、重排优先级、源码核验、重新评级并裁剪不合理改动',
             flowFixCap: '修复',
             flowReadOnlyCap: '只读',
             flowExecOrigin: '当前对话',
@@ -4563,7 +4628,7 @@
             flowNoneSelected: '未选',
             vLeadConfirming: 'Lead 确认中（{lead}）',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: '对照源码只读核验中',
+            leadRowSubConfirming: '对照源码只读审阅与裁剪中',
             leadRowSubDone: '确认 {c} · 驳回 {r} · 降级 {d}',
             stLeadConfirming: 'Lead 确认中',
             stLeadConfirmed: '已确认',
@@ -4571,8 +4636,16 @@
             leadUnparsedNotice: '{lead} 的 Lead 最终确认缺失或解析失败（Fail-Closed，结论保持未完成）。',
             readerLeadTab: '★ Lead 确认',
             triageStateLeadConfirmed: 'Lead 已确认',
+            triageStateLeadUpgraded: 'Lead 已升级',
             triageStateLeadRejected: 'Lead 驳回误报',
             triageStateLeadDowngraded: 'Lead 已降级',
+            triageStateLeadMerged: '已合并 → {id}',
+            triageStateLeadMergedFrom: '合并了 {ids}',
+            triageStateLeadFalsePositive: '误报',
+            triageStateLeadUnreasonable: '已裁剪 · 不合理改动',
+            triageStateLeadOverEng: '已裁剪 · 过度设计',
+            triageStateLeadOutOfScope: '已裁剪 · 超出范围',
+            triageStateLeadDuplicate: '已裁剪 · 重复',
             fixPlanNoOrigin: '本次将只读：未找到可复用的原对话',
             fixPlanNonGit: '本次将只读：非 Git 工作区（无法生成可撤销补丁）',
             fixPlanReviewerNeedsPeer: '本次将只读：Reviewer 修复至少需要 2 个评审者',
@@ -4819,12 +4892,13 @@
             undoLifoHint: '本輪含多個補丁，若檔案重疊請依倒序先復原後面的補丁。',
             fixPlanPolicyOff: '唯讀審閱（不修改專案檔案）',
             leadPill: 'Lead',
-            leadSetTip: '設為 Lead Reviewer（在修復或結算前進行唯讀最終確認）',
+            leadSetTip: '設為 Lead Reviewer（唯讀把關：合併、排序、審閱、評級並去除不合理改動）',
             leadClearTip: '目前 Lead Reviewer — 點擊取消',
             toastLeadSet: '已將 Lead Reviewer 設為 {name}',
             toastLeadCleared: '已取消 Lead Reviewer',
             flowReviewersCap: '初審',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Lead 綜合把關：合併去重、重排優先級、源碼核驗、重新評級並裁剪不合理改動',
             flowFixCap: '修復',
             flowReadOnlyCap: '唯讀',
             flowExecOrigin: '目前對話',
@@ -4833,7 +4907,7 @@
             flowNoneSelected: '未選',
             vLeadConfirming: 'Lead 確認中（{lead}）',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: '對照源碼唯讀核驗中',
+            leadRowSubConfirming: '對照源碼唯讀審閱與裁剪中',
             leadRowSubDone: '確認 {c} · 駁回 {r} · 降級 {d}',
             stLeadConfirming: 'Lead 確認中',
             stLeadConfirmed: '已確認',
@@ -4841,8 +4915,16 @@
             leadUnparsedNotice: '{lead} 的 Lead 最終確認缺失或解析失敗（Fail-Closed，結論維持未完成）。',
             readerLeadTab: '★ Lead 確認',
             triageStateLeadConfirmed: 'Lead 已確認',
+            triageStateLeadUpgraded: 'Lead 已升級',
             triageStateLeadRejected: 'Lead 駁回誤報',
             triageStateLeadDowngraded: 'Lead 已降級',
+            triageStateLeadMerged: '已合併 → {id}',
+            triageStateLeadMergedFrom: '合併了 {ids}',
+            triageStateLeadFalsePositive: '誤報',
+            triageStateLeadUnreasonable: '已裁剪 · 不合理改動',
+            triageStateLeadOverEng: '已裁剪 · 過度設計',
+            triageStateLeadOutOfScope: '已裁剪 · 超出範圍',
+            triageStateLeadDuplicate: '已裁剪 · 重複',
             fixPlanNoOrigin: '本次將唯讀：找不到可重用的原對話',
             fixPlanNonGit: '本次將唯讀：非 Git 工作區（無法產生可撤銷補丁）',
             fixPlanReviewerNeedsPeer: '本次將唯讀：Reviewer 修復至少需要 2 個評審者',
@@ -5089,12 +5171,13 @@
             undoLifoHint: 'このラウンドに複数パッチがあります。重複時は後のパッチから順に戻してください。',
             fixPlanPolicyOff: '読み取り専用レビュー（プロジェクトを変更しません）',
             leadPill: 'Lead',
-            leadSetTip: 'Lead Reviewer に指定（修正・完了前に読み取り専用で最終確認）',
+            leadSetTip: 'Lead Reviewer に指定（読み取り専用で統合・優先順位付け・検証・再評価・不合理な変更の除外）',
             leadClearTip: '現在の Lead Reviewer — クリックで解除',
             toastLeadSet: 'Lead Reviewer を {name} に設定しました',
             toastLeadCleared: 'Lead Reviewer を解除しました',
             flowReviewersCap: '初審',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Lead 統括：統合・順位付け・検証・再評価・不合理な変更の除外',
             flowFixCap: '修正',
             flowReadOnlyCap: '読取専用',
             flowExecOrigin: '現在チャット',
@@ -5103,7 +5186,7 @@
             flowNoneSelected: '未選択',
             vLeadConfirming: 'Lead 確認中 ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'ソースと照合して最終確認中',
+            leadRowSubConfirming: 'ソースと照合し統合・再評価中',
             leadRowSubDone: '確認 {c} · 却下 {r} · 格下 {d}',
             stLeadConfirming: 'Lead 確認中',
             stLeadConfirmed: '確認済み',
@@ -5111,8 +5194,16 @@
             leadUnparsedNotice: '{lead} の Lead 最終確認が欠落または解析失敗しました（フェイルクローズ）。',
             readerLeadTab: '★ Lead 確認',
             triageStateLeadConfirmed: 'Lead 確認済',
+            triageStateLeadUpgraded: 'Lead 格上げ',
             triageStateLeadRejected: 'Lead 却下',
             triageStateLeadDowngraded: 'Lead 格下げ',
+            triageStateLeadMerged: '統合 → {id}',
+            triageStateLeadMergedFrom: '統合 {ids}',
+            triageStateLeadFalsePositive: '誤検知',
+            triageStateLeadUnreasonable: '除外 · 不合理',
+            triageStateLeadOverEng: '除外 · 過剰設計',
+            triageStateLeadOutOfScope: '除外 · 範囲外',
+            triageStateLeadDuplicate: '除外 · 重複',
             fixPlanNoOrigin: '今回は読み取り専用：再利用可能な元会話が見つかりません',
             fixPlanNonGit: '今回は読み取り専用：非 Git ワークスペース（取り消し用パッチ不可）',
             fixPlanReviewerNeedsPeer: '今回は読み取り専用: Reviewer 修正にはレビュアーが 2 名以上必要です',
@@ -5359,12 +5450,13 @@
             undoLifoHint: '이 라운드에 여러 패치가 있습니다. 파일이 겹치면 나중 패치부터 역순으로 되돌리세요.',
             fixPlanPolicyOff: '읽기 전용 리뷰 (프로젝트 파일을 수정하지 않음)',
             leadPill: 'Lead',
-            leadSetTip: 'Lead Reviewer로 지정 (수정/완료 전 읽기 전용 최종 확인)',
+            leadSetTip: 'Lead Reviewer로 지정 (읽기 전용 총괄: 병합·우선순위·검증·재평가·부적절한 변경 제외)',
             leadClearTip: '현재 Lead Reviewer — 클릭하여 해제',
             toastLeadSet: 'Lead Reviewer를 {name}(으)로 설정했습니다',
             toastLeadCleared: 'Lead Reviewer를 해제했습니다',
             flowReviewersCap: '초심',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Lead 총괄: 병합·순위 조정·검증·등급 재평가·부적절한 변경 제외',
             flowFixCap: '수정',
             flowReadOnlyCap: '읽기전용',
             flowExecOrigin: '현재 대화',
@@ -5373,7 +5465,7 @@
             flowNoneSelected: '없음',
             vLeadConfirming: 'Lead 확인 중 ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: '소스 기준 읽기 전용 검증 중',
+            leadRowSubConfirming: '소스 기준 병합·재평가 중',
             leadRowSubDone: '확인 {c} · 기각 {r} · 하향 {d}',
             stLeadConfirming: 'Lead 확인 중',
             stLeadConfirmed: '확인됨',
@@ -5381,8 +5473,16 @@
             leadUnparsedNotice: '{lead}의 Lead 최종 확인이 누락되었거나 파싱에 실패했습니다(Fail-Closed).',
             readerLeadTab: '★ Lead 확인',
             triageStateLeadConfirmed: 'Lead 확인됨',
+            triageStateLeadUpgraded: 'Lead 상향',
             triageStateLeadRejected: 'Lead 기각',
             triageStateLeadDowngraded: 'Lead 하향',
+            triageStateLeadMerged: '병합 → {id}',
+            triageStateLeadMergedFrom: '병합 {ids}',
+            triageStateLeadFalsePositive: '오탐',
+            triageStateLeadUnreasonable: '제외 · 부적절',
+            triageStateLeadOverEng: '제외 · 과잉설계',
+            triageStateLeadOutOfScope: '제외 · 범위 외',
+            triageStateLeadDuplicate: '제외 · 중복',
             fixPlanNoOrigin: '이번 실행은 읽기 전용: 재사용할 원래 대화를 찾을 수 없음',
             fixPlanNonGit: '이번 실행은 읽기 전용: 비 Git 워크스페이스 (되돌리기 패치 생성 불가)',
             fixPlanReviewerNeedsPeer: '이번 실행은 읽기 전용: 리뷰어 수정에는 리뷰어가 2명 이상 필요합니다',
@@ -5629,12 +5729,13 @@
             undoLifoHint: 'Varios parches en esta ronda: revierte primero los últimos si hay archivos solapados.',
             fixPlanPolicyOff: 'Revisión de solo lectura (no modifica archivos del proyecto)',
             leadPill: 'Lead',
-            leadSetTip: 'Designar como Lead Reviewer (confirmación final solo lectura)',
+            leadSetTip: 'Designar como Lead Reviewer (curación solo lectura: fusionar, priorizar, verificar, recalificar y descartar cambios irrazonables)',
             leadClearTip: 'Lead Reviewer activo — clic para quitar',
             toastLeadSet: 'Lead Reviewer asignado a {name}',
             toastLeadCleared: 'Lead Reviewer desactivado',
             flowReviewersCap: 'Revisores',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Curación del Lead: fusionar, priorizar, verificar, recalificar y descartar cambios irrazonables',
             flowFixCap: 'Fix',
             flowReadOnlyCap: 'Solo lectura',
             flowExecOrigin: 'Chat actual',
@@ -5643,7 +5744,7 @@
             flowNoneSelected: 'Ninguno',
             vLeadConfirming: 'Lead confirmando ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'Verificando hallazgos (solo lectura)',
+            leadRowSubConfirming: 'Curando y verificando hallazgos (solo lectura)',
             leadRowSubDone: '{c} conf. · {r} rech. · {d} reb.',
             stLeadConfirming: 'Confirmando',
             stLeadConfirmed: 'Confirmado',
@@ -5651,8 +5752,16 @@
             leadUnparsedNotice: 'La confirmación del Lead ({lead}) falta o es inválida (fail-closed).',
             readerLeadTab: '★ Lead',
             triageStateLeadConfirmed: 'Confirmado por Lead',
+            triageStateLeadUpgraded: 'Elevado por Lead',
             triageStateLeadRejected: 'Rechazado por Lead',
             triageStateLeadDowngraded: 'Rebajado por Lead',
+            triageStateLeadMerged: 'Fusionado → {id}',
+            triageStateLeadMergedFrom: 'Fusionó {ids}',
+            triageStateLeadFalsePositive: 'Falso positivo',
+            triageStateLeadUnreasonable: 'Descartado · Irrazonable',
+            triageStateLeadOverEng: 'Descartado · Sobreing.',
+            triageStateLeadOutOfScope: 'Descartado · Fuera alcance',
+            triageStateLeadDuplicate: 'Descartado · Duplicado',
             fixPlanNoOrigin: 'Solo lectura esta vez: no se halló conversación original reutilizable',
             fixPlanNonGit: 'Solo lectura esta vez: espacio no Git (sin parche reversible)',
             fixPlanReviewerNeedsPeer: 'Solo lectura esta vez: la corrección por revisor necesita al menos 2 revisores',
@@ -5899,12 +6008,13 @@
             undoLifoHint: 'Plusieurs patchs sur ce tour : annulez d’abord les plus récents en cas de chevauchement.',
             fixPlanPolicyOff: 'Revue en lecture seule (ne modifie aucun fichier)',
             leadPill: 'Lead',
-            leadSetTip: 'Définir comme Lead Reviewer (confirmation finale en lecture seule)',
+            leadSetTip: 'Définir comme Lead Reviewer (curation en lecture seule : fusionner, prioriser, vérifier, réévaluer et écarter)',
             leadClearTip: 'Lead Reviewer actif — cliquer pour retirer',
             toastLeadSet: 'Lead Reviewer défini sur {name}',
             toastLeadCleared: 'Lead Reviewer retiré',
             flowReviewersCap: 'Réviseurs',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Curation Lead : fusionner, prioriser, vérifier, réévaluer et écarter les changements déraisonnables',
             flowFixCap: 'Fix',
             flowReadOnlyCap: 'Lecture seule',
             flowExecOrigin: 'Chat actuel',
@@ -5913,7 +6023,7 @@
             flowNoneSelected: 'Aucun',
             vLeadConfirming: 'Lead confirme ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'Vérification en lecture seule',
+            leadRowSubConfirming: 'Curation et vérification (lecture seule)',
             leadRowSubDone: '{c} conf. · {r} rej. · {d} rétr.',
             stLeadConfirming: 'Confirmation',
             stLeadConfirmed: 'Confirmé',
@@ -5921,8 +6031,16 @@
             leadUnparsedNotice: 'Confirmation du Lead ({lead}) absente ou invalide (fail-closed).',
             readerLeadTab: '★ Lead',
             triageStateLeadConfirmed: 'Confirmé par Lead',
+            triageStateLeadUpgraded: 'Rehaussé par Lead',
             triageStateLeadRejected: 'Rejeté par Lead',
             triageStateLeadDowngraded: 'Rétrogradé par Lead',
+            triageStateLeadMerged: 'Fusionné → {id}',
+            triageStateLeadMergedFrom: 'Fusionné {ids}',
+            triageStateLeadFalsePositive: 'Faux positif',
+            triageStateLeadUnreasonable: 'Écarté · Déraisonnable',
+            triageStateLeadOverEng: 'Écarté · Sur-ingénierie',
+            triageStateLeadOutOfScope: 'Écarté · Hors périmètre',
+            triageStateLeadDuplicate: 'Écarté · Doublon',
             fixPlanNoOrigin: 'Lecture seule cette fois : aucune conversation d’origine réutilisable',
             fixPlanNonGit: 'Lecture seule cette fois : espace non-Git (patch annulable indisponible)',
             fixPlanReviewerNeedsPeer: 'Lecture seule cette fois : la correction par reviewer nécessite au moins 2 reviewers',
@@ -6169,12 +6287,13 @@
             undoLifoHint: 'Vários patches nesta rodada: reverta primeiro os últimos se houver sobreposição.',
             fixPlanPolicyOff: 'Revisão somente leitura (não modifica arquivos do projeto)',
             leadPill: 'Lead',
-            leadSetTip: 'Definir como Lead Reviewer (confirmação final somente leitura)',
+            leadSetTip: 'Definir como Lead Reviewer (curadoria somente leitura: mesclar, priorizar, verificar, reclassificar e descartar)',
             leadClearTip: 'Lead Reviewer ativo — clique para limpar',
             toastLeadSet: 'Lead Reviewer definido para {name}',
             toastLeadCleared: 'Lead Reviewer removido',
             flowReviewersCap: 'Revisores',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Curadoria do Lead: mesclar, priorizar, verificar, reclassificar e descartar mudanças irracionais',
             flowFixCap: 'Correção',
             flowReadOnlyCap: 'Leitura',
             flowExecOrigin: 'Chat atual',
@@ -6183,7 +6302,7 @@
             flowNoneSelected: 'Nenhum',
             vLeadConfirming: 'Lead confirmando ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'Verificando achados (somente leitura)',
+            leadRowSubConfirming: 'Curando e verificando achados (leitura)',
             leadRowSubDone: '{c} conf. · {r} rej. · {d} reb.',
             stLeadConfirming: 'Confirmando',
             stLeadConfirmed: 'Confirmado',
@@ -6191,8 +6310,16 @@
             leadUnparsedNotice: 'Confirmação do Lead ({lead}) ausente ou inválida (fail-closed).',
             readerLeadTab: '★ Lead',
             triageStateLeadConfirmed: 'Confirmado pelo Lead',
+            triageStateLeadUpgraded: 'Elevado pelo Lead',
             triageStateLeadRejected: 'Rejeitado pelo Lead',
             triageStateLeadDowngraded: 'Rebaixado pelo Lead',
+            triageStateLeadMerged: 'Mesclado → {id}',
+            triageStateLeadMergedFrom: 'Mesclou {ids}',
+            triageStateLeadFalsePositive: 'Falso positivo',
+            triageStateLeadUnreasonable: 'Descartado · Irracional',
+            triageStateLeadOverEng: 'Descartado · Supereng.',
+            triageStateLeadOutOfScope: 'Descartado · Fora escopo',
+            triageStateLeadDuplicate: 'Descartado · Duplicado',
             fixPlanNoOrigin: 'Somente leitura desta vez: nenhuma conversa original reutilizável encontrada',
             fixPlanNonGit: 'Somente leitura desta vez: workspace não-Git (sem patch reversível)',
             fixPlanReviewerNeedsPeer: 'Somente leitura desta vez: a correção por revisor precisa de pelo menos 2 revisores',
@@ -6439,12 +6566,13 @@
             undoLifoHint: 'В этом раунде несколько патчей: при пересечении откатывайте сначала более поздние.',
             fixPlanPolicyOff: 'Ревью только для чтения (файлы проекта не изменяются)',
             leadPill: 'Lead',
-            leadSetTip: 'Назначить Lead Reviewer (финальная проверка только для чтения)',
+            leadSetTip: 'Назначить Lead Reviewer (курация только для чтения: объединение, ранжирование, проверка, переоценка и отсев)',
             leadClearTip: 'Активный Lead Reviewer — нажмите для сброса',
             toastLeadSet: 'Lead Reviewer: {name}',
             toastLeadCleared: 'Lead Reviewer сброшен',
             flowReviewersCap: 'Ревьюеры',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Курация Lead: объединение, приоритеты, проверка, переоценка и отсев неразумных правок',
             flowFixCap: 'Фикс',
             flowReadOnlyCap: 'Чтение',
             flowExecOrigin: 'Текущий чат',
@@ -6453,7 +6581,7 @@
             flowNoneSelected: 'Нет',
             vLeadConfirming: 'Проверка Lead ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'Проверка находок (только чтение)',
+            leadRowSubConfirming: 'Курация и проверка (только чтение)',
             leadRowSubDone: 'подтв. {c} · откл. {r} · пониж. {d}',
             stLeadConfirming: 'Проверка Lead',
             stLeadConfirmed: 'Подтверждено',
@@ -6461,8 +6589,16 @@
             leadUnparsedNotice: 'Подтверждение Lead ({lead}) отсутствует или повреждено (fail-closed).',
             readerLeadTab: '★ Lead',
             triageStateLeadConfirmed: 'Подтверждено Lead',
+            triageStateLeadUpgraded: 'Повышено Lead',
             triageStateLeadRejected: 'Отклонено Lead',
             triageStateLeadDowngraded: 'Понижено Lead',
+            triageStateLeadMerged: 'Объединено → {id}',
+            triageStateLeadMergedFrom: 'Объединены {ids}',
+            triageStateLeadFalsePositive: 'Ложное срабатывание',
+            triageStateLeadUnreasonable: 'Отсеяно · Неразумно',
+            triageStateLeadOverEng: 'Отсеяно · Избыточно',
+            triageStateLeadOutOfScope: 'Отсеяно · Вне области',
+            triageStateLeadDuplicate: 'Отсеяно · Дубликат',
             fixPlanNoOrigin: 'Только чтение в этом запуске: не найден исходный чат для повторного использования',
             fixPlanNonGit: 'Только чтение в этом запуске: не Git-репозиторий (нельзя создать откатываемый патч)',
             fixPlanReviewerNeedsPeer: 'Только чтение в этом запуске: для исправления ревьюером нужно минимум 2 ревьюера',
@@ -6709,12 +6845,13 @@
             undoLifoHint: 'Bu turda birden fazla yama var: çakışma varsa önce sonraki yamaları geri alın.',
             fixPlanPolicyOff: 'Salt okunur inceleme (proje dosyalarını değiştirmez)',
             leadPill: 'Lead',
-            leadSetTip: 'Lead Reviewer olarak ayarla (salt okunur nihai onay)',
+            leadSetTip: 'Lead Reviewer olarak ayarla (salt okunur kürasyon: birleştir, sırala, doğrula, yeniden derecelendir ve ele)',
             leadClearTip: 'Aktif Lead Reviewer — temizlemek için tıklayın',
             toastLeadSet: 'Lead Reviewer: {name}',
             toastLeadCleared: 'Lead Reviewer kaldırıldı',
             flowReviewersCap: 'İnceleyiciler',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Lead kürasyonu: birleştirme, önceliklendirme, doğrulama, derecelendirme ve makul olmayan değişiklikleri eleme',
             flowFixCap: 'Düzeltme',
             flowReadOnlyCap: 'Salt okunur',
             flowExecOrigin: 'Mevcut Sohbet',
@@ -6723,7 +6860,7 @@
             flowNoneSelected: 'Yok',
             vLeadConfirming: 'Lead onaylıyor ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'Bulgular doğrulanıyor (salt okunur)',
+            leadRowSubConfirming: 'Bulgular düzenleniyor ve doğrulanıyor',
             leadRowSubDone: '{c} onay · {r} ret · {d} düş.',
             stLeadConfirming: 'Lead onaylıyor',
             stLeadConfirmed: 'Onaylandı',
@@ -6731,8 +6868,16 @@
             leadUnparsedNotice: '{lead} Lead onayı eksik veya geçersiz (fail-closed).',
             readerLeadTab: '★ Lead',
             triageStateLeadConfirmed: 'Lead onayladı',
+            triageStateLeadUpgraded: 'Lead yükseltti',
             triageStateLeadRejected: 'Lead reddetti',
             triageStateLeadDowngraded: 'Lead düşürdü',
+            triageStateLeadMerged: 'Birleşti → {id}',
+            triageStateLeadMergedFrom: 'Birleştirildi {ids}',
+            triageStateLeadFalsePositive: 'Yanlış pozitif',
+            triageStateLeadUnreasonable: 'Elendi · Makul değil',
+            triageStateLeadOverEng: 'Elendi · Aşırı tasarım',
+            triageStateLeadOutOfScope: 'Elendi · Kapsam dışı',
+            triageStateLeadDuplicate: 'Elendi · Yinelenen',
             fixPlanNoOrigin: 'Bu tur salt okunur: yeniden kullanılabilir kaynak sohbet bulunamadı',
             fixPlanNonGit: 'Bu tur salt okunur: Git dışı çalışma alanı (geri alınabilir yama oluşturulamaz)',
             fixPlanReviewerNeedsPeer: 'Bu tur salt okunur: reviewer düzeltmesi en az 2 reviewer gerektirir',
@@ -6979,12 +7124,13 @@
             undoLifoHint: 'Mehrere Patches in dieser Runde: bei Überschneidung spätere Patches zuerst rückgängig machen.',
             fixPlanPolicyOff: 'Schreibgeschütztes Review (ändert keine Projektdateien)',
             leadPill: 'Lead',
-            leadSetTip: 'Als Lead Reviewer festlegen (schreibgeschützte Endbestätigung)',
+            leadSetTip: 'Als Lead Reviewer festlegen (schreibgeschützte Kuration: zusammenführen, priorisieren, prüfen, neu bewerten & verwerfen)',
             leadClearTip: 'Aktiver Lead Reviewer — zum Entfernen klicken',
             toastLeadSet: 'Lead Reviewer: {name}',
             toastLeadCleared: 'Lead Reviewer entfernt',
             flowReviewersCap: 'Prüfer',
             flowLeadCap: 'Lead',
+            flowLeadTip: 'Lead-Kuration: zusammenführen, priorisieren, prüfen, neu bewerten & unangemessene Änderungen verwerfen',
             flowFixCap: 'Fix',
             flowReadOnlyCap: 'Nur Lesen',
             flowExecOrigin: 'Aktueller Chat',
@@ -6993,7 +7139,7 @@
             flowNoneSelected: 'Keine',
             vLeadConfirming: 'Lead bestätigt ({lead})',
             leadRowTitle: 'Lead · {lead}',
-            leadRowSubConfirming: 'Prüft Befunde schreibgeschützt',
+            leadRowSubConfirming: 'Kuriert und prüft Befunde (Nur Lesen)',
             leadRowSubDone: '{c} best. · {r} abgel. · {d} herab.',
             stLeadConfirming: 'Lead bestätigt',
             stLeadConfirmed: 'Bestätigt',
@@ -7001,8 +7147,16 @@
             leadUnparsedNotice: 'Lead-Bestätigung von {lead} fehlt oder ungültig (Fail-Closed).',
             readerLeadTab: '★ Lead',
             triageStateLeadConfirmed: 'Vom Lead bestätigt',
+            triageStateLeadUpgraded: 'Vom Lead hochgestuft',
             triageStateLeadRejected: 'Vom Lead abgelehnt',
             triageStateLeadDowngraded: 'Vom Lead herabgestuft',
+            triageStateLeadMerged: 'Zusammengef. → {id}',
+            triageStateLeadMergedFrom: 'Enthält {ids}',
+            triageStateLeadFalsePositive: 'Fehlalarm',
+            triageStateLeadUnreasonable: 'Verworfen · Unangem.',
+            triageStateLeadOverEng: 'Verworfen · Over-Eng.',
+            triageStateLeadOutOfScope: 'Verworfen · Außerh.',
+            triageStateLeadDuplicate: 'Verworfen · Duplikat',
             fixPlanNoOrigin: 'Dieser Lauf bleibt schreibgeschützt: kein wiederverwendbarer Ursprungs-Chat gefunden',
             fixPlanNonGit: 'Dieser Lauf bleibt schreibgeschützt: kein Git-Arbeitsbereich (kein rückgängig machbarer Patch)',
             fixPlanReviewerNeedsPeer: 'Dieser Lauf bleibt schreibgeschützt: Reviewer-Fix benötigt mindestens 2 Reviewer',
@@ -9945,8 +10099,44 @@
 
           var ledgerEntries =
             lr.findingsLedger && Array.isArray(lr.findingsLedger.entries) && lr.findingsLedger.entries.length > 0
-              ? lr.findingsLedger.entries
+              ? lr.findingsLedger.entries.slice()
               : null
+          if (ledgerEntries) {
+            var panelSevRank = { high: 0, medium: 1, low: 2, info: 3 }
+            var panelIssueNum = function (id) {
+              var m = String(id || '').match(/(\d+)$/)
+              return m ? Number(m[1]) : 0
+            }
+            var panelIsLeadExcluded = function (e) {
+              return (
+                (e.leadDecision === 'rejected' || e.leadDecision === 'merged') &&
+                e.validityActor !== 'user' &&
+                e.dispositionActor !== 'user'
+              )
+            }
+            var hasAnyLeadRank = ledgerEntries.some(function (e) {
+              return typeof e.leadRank === 'number' && Number.isSafeInteger(e.leadRank) && e.leadRank >= 1
+            })
+            if (hasAnyLeadRank) {
+              ledgerEntries.sort(function (a, b) {
+                var aEx = panelIsLeadExcluded(a) ? 1 : 0
+                var bEx = panelIsLeadExcluded(b) ? 1 : 0
+                if (aEx !== bEx) return aEx - bEx
+                if (aEx === 0) {
+                  var aR = typeof a.leadRank === 'number' && a.leadRank >= 1 ? a.leadRank : 999999
+                  var bR = typeof b.leadRank === 'number' && b.leadRank >= 1 ? b.leadRank : 999999
+                  if (aR !== bR) return aR - bR
+                  var sDiff = (panelSevRank[a.severity] ?? 9) - (panelSevRank[b.severity] ?? 9)
+                  if (sDiff !== 0) return sDiff
+                }
+                return panelIssueNum(a.issueId) - panelIssueNum(b.issueId)
+              })
+            }
+          }
+          var panelSevCompact = function (s) {
+            return s === 'high' ? 'High' : s === 'medium' ? 'Med' : s === 'low' ? 'Low' : 'Info'
+          }
+          var panelSevRankMap = { high: 0, medium: 1, low: 2, info: 3 }
           var deduped = Array.isArray(lr.dedupedFindings) ? lr.dedupedFindings : []
           var findingsHtml = ''
           if (ledgerEntries) {
@@ -9980,8 +10170,38 @@
                   : ''
 
                 var stateTags = []
-                if (entry.leadDecision === 'rejected' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
-                  stateTags.push({ label: T('triageStateLeadRejected'), cls: 'is-lead-rejected' })
+                var isLeadMergedAway = entry.leadDecision === 'merged' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user'
+                if (isLeadMergedAway) {
+                  stateTags.push({
+                    label: T('triageStateLeadMerged', { id: entry.mergedInto || '-' }),
+                    cls: 'is-lead-merged',
+                    attrs: ' data-lead-merged-into="' + esc(entry.mergedInto || '') + '"'
+                  })
+                } else if (entry.leadDecision === 'rejected' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
+                  var rejCat = entry.leadRejectionCategory
+                  var rejLabel = T('triageStateLeadRejected')
+                  var rejCls = 'is-lead-rejected'
+                  if (rejCat === 'unreasonable-change') {
+                    rejLabel = T('triageStateLeadUnreasonable')
+                    rejCls = 'is-lead-pruned'
+                  } else if (rejCat === 'over-engineering') {
+                    rejLabel = T('triageStateLeadOverEng')
+                    rejCls = 'is-lead-pruned'
+                  } else if (rejCat === 'out-of-scope') {
+                    rejLabel = T('triageStateLeadOutOfScope')
+                    rejCls = 'is-lead-pruned'
+                  } else if (rejCat === 'duplicate') {
+                    rejLabel = T('triageStateLeadDuplicate')
+                    rejCls = 'is-lead-rejected'
+                  } else if (rejCat === 'false-positive') {
+                    rejLabel = T('triageStateLeadFalsePositive')
+                    rejCls = 'is-lead-rejected'
+                  }
+                  stateTags.push({
+                    label: rejLabel,
+                    cls: rejCls,
+                    attrs: rejCat ? ' data-lead-rejection-category="' + esc(rejCat) + '"' : ''
+                  })
                 } else if (entry.validity === 'rejected') {
                   if (entry.validityActor === 'user') {
                     stateTags.push({ label: T('triageStateUserRejected'), cls: '' })
@@ -9992,12 +10212,29 @@
                   }
                 } else if (entry.validity === 'disputed') {
                   stateTags.push({ label: T('triageStateDisputed'), cls: 'is-warn' })
+                } else if (entry.leadDecision === 'upgraded') {
+                  stateTags.push({ label: T('triageStateLeadUpgraded'), cls: 'is-lead-upgraded' })
                 } else if (entry.leadDecision === 'downgraded') {
                   stateTags.push({ label: T('triageStateLeadDowngraded'), cls: 'is-warn' })
                 } else if (entry.leadDecision === 'confirmed') {
                   stateTags.push({ label: T('triageStateLeadConfirmed'), cls: 'is-ok' })
                 } else if (entry.validity === 'confirmed' && (!entry.disposition || entry.disposition === 'none')) {
                   stateTags.push({ label: T('triageStateConfirmed'), cls: '' })
+                }
+                if (entry.originalSeverity && entry.originalSeverity !== entry.severity) {
+                  var isUp = (panelSevRankMap[entry.severity] ?? 9) < (panelSevRankMap[entry.originalSeverity] ?? 9)
+                  stateTags.push({
+                    label: panelSevCompact(entry.originalSeverity) + ' → ' + panelSevCompact(entry.severity),
+                    cls: isUp ? 'is-sev-up' : 'is-sev-down',
+                    attrs: ' data-sev-shift="' + esc(entry.originalSeverity + '->' + entry.severity) + '"'
+                  })
+                }
+                if (Array.isArray(entry.mergedFrom) && entry.mergedFrom.length > 0) {
+                  stateTags.push({
+                    label: T('triageStateLeadMergedFrom', { ids: entry.mergedFrom.join(', ') }),
+                    cls: 'is-primary',
+                    attrs: ' data-lead-merged-from="' + esc(entry.mergedFrom.join(',')) + '"'
+                  })
                 }
                 if (entry.disposition === 'to_fix') {
                   stateTags.push({ label: T('triageStateToFix'), cls: 'is-primary' })
@@ -10019,7 +10256,7 @@
                   ? '<div class="run-finding-states">' +
                     stateTags
                       .map(function (st) {
-                        return '<span class="run-finding-state-tag' + (st.cls ? ' ' + st.cls : '') + '">' + esc(st.label) + '</span>'
+                        return '<span class="run-finding-state-tag' + (st.cls ? ' ' + st.cls : '') + '"' + (st.attrs || '') + '>' + esc(st.label) + '</span>'
                       })
                       .join('') +
                     '</div>'
@@ -10071,11 +10308,17 @@
                     '</div>'
                 }
 
+                var rankChipHtml = typeof entry.leadRank === 'number' && entry.leadRank >= 1
+                  ? '<span class="run-finding-rank" data-lead-rank="' + esc(entry.leadRank) + '">#' + esc(entry.leadRank) + '</span>'
+                  : ''
+
                 return (
-                  '<div class="run-finding-row is-ledger" data-finding-id="' + esc(entry.issueId) + '" data-issue-id="' + esc(entry.issueId) + '">' +
+                  '<div class="run-finding-row is-ledger' + (isLeadMergedAway ? ' is-lead-merged' : '') + '" data-finding-id="' + esc(entry.issueId) + '" data-issue-id="' + esc(entry.issueId) + '"' +
+                  (entry.leadDecision ? ' data-lead-decision="' + esc(entry.leadDecision) + '"' : '') + '>' +
                   '<span class="sev-pill ' + sevCls + '">' + esc(sevShort) + '</span>' +
                   '<div class="run-finding-body">' +
                   '<div class="run-finding-head-line">' +
+                  rankChipHtml +
                   '<span class="run-finding-id">' + esc(entry.issueId) + '</span>' +
                   '<span class="run-finding-title">' + esc(entry.title) + '</span>' +
                   '</div>' +
@@ -10926,14 +11169,17 @@
           var leadNodeHtml = ''
           if (leadActive && leadSlot) {
             var leadFull = formatSlotLabel(leadSlot, snap.config, snap.catalog, reviewers)
+            var leadTip = leadFull + ' — ' + T('flowLeadTip')
             leadNodeHtml =
               '<span class="flow-arrow" aria-hidden="true">→</span>' +
               '<div class="flow-node is-lead" data-flow-lead="' +
               esc(leadSlot) +
+              '" title="' +
+              esc(leadTip) +
               '">' +
               '<div class="flow-pills">' +
               '<span class="flow-pill is-lead-active" title="' +
-              esc(leadFull) +
+              esc(leadTip) +
               '"><span class="flow-pill-label">★ ' +
               esc(shortFlowSlotName(leadSlot)) +
               '</span></span>' +

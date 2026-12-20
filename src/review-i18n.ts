@@ -1,4 +1,4 @@
-import type { ArchitectureLensId, SessionCloseStatus, SupportedUiLocale } from './protocol'
+import type { ArchitectureLensId, LeadRejectionCategory, SessionCloseStatus, SupportedUiLocale } from './protocol'
 
 export type ReviewDocStrings = {
   closeStatus: Record<'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed' | 'open', string>
@@ -61,14 +61,29 @@ export type ReviewDocStrings = {
     reviewerWithdrawn: string
     authorRejected: string
     leadConfirmed: string
+    leadUpgraded: string
     leadRejected: string
     leadDowngraded: string
+    leadMergedInto: (targetId: string) => string
+    leadMergedFrom: (ids: string) => string
+    leadRejectionCategories: Record<LeadRejectionCategory, string>
   }
   leadReviewerField: string
   leadConfirmationHeading: string
   leadConfirmationReportLabel: string
   leadConfirmingTag: string
-  leadConfirmedSummary: (lead: string, confirmed: number, rejected: number, downgraded: number, added: number) => string
+  leadConfirmedSummary: (
+    lead: string,
+    confirmed: number,
+    rejected: number,
+    downgraded: number,
+    added: number,
+    upgraded?: number,
+    merged?: number,
+    prunedUnreasonable?: number
+  ) => string
+  leadPrunedSummaryLabel: string
+  leadMergedSummaryLabel: string
   leadUnparsedNotice: (lead: string, error?: string) => string
   leadArchRecommendationHeading: string
   leadArchConfirmedOptHeading: string
@@ -251,15 +266,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: 'Withdrawn (evidenced)',
       authorRejected: 'Author rejected',
       leadConfirmed: 'Confirmed by Lead',
+      leadUpgraded: 'Upgraded by Lead',
       leadRejected: 'Rejected by Lead',
-      leadDowngraded: 'Downgraded by Lead'
+      leadDowngraded: 'Downgraded by Lead',
+      leadMergedInto: (targetId) => `Merged → ${targetId}`,
+      leadMergedFrom: (ids) => `merged from ${ids}`,
+      leadRejectionCategories: {
+        'false-positive': 'False positive',
+        'unreasonable-change': 'Pruned · Unreasonable change',
+        'over-engineering': 'Pruned · Over-engineering',
+        'out-of-scope': 'Pruned · Out of scope',
+        duplicate: 'Pruned · Duplicate'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Lead Reviewer Final Confirmation',
     leadConfirmationReportLabel: 'Lead confirmation report',
     leadConfirmingTag: 'Lead confirming…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `Confirmed by \`${lead}\` (${c} confirmed · ${r} rejected · ${d} downgraded${a > 0 ? ` · +${a} added` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `Confirmed by \`${lead}\` (${c} confirmed${u > 0 ? ` · ${u} upgraded` : ''}${m > 0 ? ` · ${m} merged` : ''} · ${r} rejected${pu > 0 ? ` (${pu} unreasonable)` : ''} · ${d} downgraded${a > 0 ? ` · +${a} added` : ''})`,
+    leadPrunedSummaryLabel: 'Pruned / Rejected',
+    leadMergedSummaryLabel: 'Collapsed duplicates',
     leadUnparsedNotice: (lead, err) =>
       `Lead confirmation by \`${lead}\` failed or unparsed (fail-closed — verdict held as INCOMPLETE)${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Lead-Confirmed Final Architecture Optimization Recommendation',
@@ -466,15 +493,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: '复审已撤回（有反证）',
       authorRejected: '作者驳回待确认',
       leadConfirmed: 'Lead 已确认',
+      leadUpgraded: 'Lead 已升级',
       leadRejected: 'Lead 驳回误报',
-      leadDowngraded: 'Lead 已降级'
+      leadDowngraded: 'Lead 已降级',
+      leadMergedInto: (targetId) => `已合并 → ${targetId}`,
+      leadMergedFrom: (ids) => `合并了 ${ids}`,
+      leadRejectionCategories: {
+        'false-positive': '误报',
+        'unreasonable-change': '已裁剪 · 不合理改动',
+        'over-engineering': '已裁剪 · 过度设计',
+        'out-of-scope': '已裁剪 · 超出范围',
+        duplicate: '已裁剪 · 重复'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Lead Reviewer 最终确认',
     leadConfirmationReportLabel: 'Lead 最终确认报告',
     leadConfirmingTag: 'Lead 最终确认中…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `已由 \`${lead}\` 最终确认（确认 ${c} · 驳回误报 ${r} · 降级 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `已由 \`${lead}\` 最终确认（确认 ${c}${u > 0 ? ` · 升级 ${u}` : ''}${m > 0 ? ` · 合并 ${m}` : ''} · 驳回 ${r}${pu > 0 ? `（含不合理改动 ${pu}）` : ''} · 降级 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
+    leadPrunedSummaryLabel: '已驳回 / 裁剪',
+    leadMergedSummaryLabel: '已合并重复项',
     leadUnparsedNotice: (lead, err) =>
       `\`${lead}\` 的 Lead 最终确认缺失或解析失败（Fail-Closed — 结论保持 INCOMPLETE）${err ? `：${err}` : ''}`,
     leadArchRecommendationHeading: '## Lead 最终确认的架构优化建议',
@@ -681,15 +720,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: '複審已撤回（有反證）',
       authorRejected: '作者駁回待確認',
       leadConfirmed: 'Lead 已確認',
+      leadUpgraded: 'Lead 已升級',
       leadRejected: 'Lead 駁回誤報',
-      leadDowngraded: 'Lead 已降級'
+      leadDowngraded: 'Lead 已降級',
+      leadMergedInto: (targetId) => `已合併 → ${targetId}`,
+      leadMergedFrom: (ids) => `合併了 ${ids}`,
+      leadRejectionCategories: {
+        'false-positive': '誤報',
+        'unreasonable-change': '已裁剪 · 不合理改動',
+        'over-engineering': '已裁剪 · 過度設計',
+        'out-of-scope': '已裁剪 · 超出範圍',
+        duplicate: '已裁剪 · 重複'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Lead Reviewer 最終確認',
     leadConfirmationReportLabel: 'Lead 最終確認報告',
     leadConfirmingTag: 'Lead 最終確認中…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `已由 \`${lead}\` 最終確認（確認 ${c} · 駁回誤報 ${r} · 降級 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `已由 \`${lead}\` 最終確認（確認 ${c}${u > 0 ? ` · 升級 ${u}` : ''}${m > 0 ? ` · 合併 ${m}` : ''} · 駁回 ${r}${pu > 0 ? `（含不合理改動 ${pu}）` : ''} · 降級 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
+    leadPrunedSummaryLabel: '已駁回 / 裁剪',
+    leadMergedSummaryLabel: '已合併重複項',
     leadUnparsedNotice: (lead, err) =>
       `\`${lead}\` 的 Lead 最終確認缺失或解析失敗（Fail-Closed — 結論維持 INCOMPLETE）${err ? `：${err}` : ''}`,
     leadArchRecommendationHeading: '## Lead 最終確認的架構優化建議',
@@ -896,15 +947,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: '反証付き撤回',
       authorRejected: '作成者却下',
       leadConfirmed: 'Lead 確認済み',
+      leadUpgraded: 'Lead 格上げ',
       leadRejected: 'Lead 却下（誤検知）',
-      leadDowngraded: 'Lead 格下げ'
+      leadDowngraded: 'Lead 格下げ',
+      leadMergedInto: (targetId) => `統合 → ${targetId}`,
+      leadMergedFrom: (ids) => `${ids} を統合`,
+      leadRejectionCategories: {
+        'false-positive': '誤検知',
+        'unreasonable-change': '除外 · 不合理な変更',
+        'over-engineering': '除外 · 過剰設計',
+        'out-of-scope': '除外 · 範囲外',
+        duplicate: '除外 · 重複'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Lead Reviewer 最終確認',
     leadConfirmationReportLabel: 'Lead 最終確認レポート',
     leadConfirmingTag: 'Lead 確認中…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `\`${lead}\` が最終確認（確認 ${c} · 却下 ${r} · 格下げ ${d}${a > 0 ? ` · 追加 ${a}` : ''}）`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `\`${lead}\` が最終確認（確認 ${c}${u > 0 ? ` · 格上げ ${u}` : ''}${m > 0 ? ` · 統合 ${m}` : ''} · 却下 ${r}${pu > 0 ? `（不合理 ${pu}）` : ''} · 格下げ ${d}${a > 0 ? ` · 追加 ${a}` : ''}）`,
+    leadPrunedSummaryLabel: '却下 / 除外',
+    leadMergedSummaryLabel: '統合された重複',
     leadUnparsedNotice: (lead, err) =>
       `\`${lead}\` の Lead 最終確認が欠落または解析失敗（フェイルクローズ — INCOMPLETE 維持）${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Lead 最終確認済みアーキテクチャ最適化提案',
@@ -1111,15 +1174,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: '근거 철회',
       authorRejected: '작성자 기각',
       leadConfirmed: 'Lead 확인됨',
+      leadUpgraded: 'Lead 상향 조정',
       leadRejected: 'Lead 기각 (오탐)',
-      leadDowngraded: 'Lead 하향 조정'
+      leadDowngraded: 'Lead 하향 조정',
+      leadMergedInto: (targetId) => `병합 → ${targetId}`,
+      leadMergedFrom: (ids) => `${ids} 병합됨`,
+      leadRejectionCategories: {
+        'false-positive': '오탐',
+        'unreasonable-change': '제외 · 부적절한 변경',
+        'over-engineering': '제외 · 과잉 설계',
+        'out-of-scope': '제외 · 범위 외',
+        duplicate: '제외 · 중복'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Lead Reviewer 최종 확인',
     leadConfirmationReportLabel: 'Lead 최종 확인 보고서',
     leadConfirmingTag: 'Lead 확인 중…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `\`${lead}\` 최종 확인 완료 (확인 ${c} · 기각 ${r} · 하향 ${d}${a > 0 ? ` · 추가 ${a}` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `\`${lead}\` 최종 확인 완료 (확인 ${c}${u > 0 ? ` · 상향 ${u}` : ''}${m > 0 ? ` · 병합 ${m}` : ''} · 기각 ${r}${pu > 0 ? ` (부적절 ${pu})` : ''} · 하향 ${d}${a > 0 ? ` · 추가 ${a}` : ''})`,
+    leadPrunedSummaryLabel: '기각 / 제외',
+    leadMergedSummaryLabel: '병합된 중복',
     leadUnparsedNotice: (lead, err) =>
       `\`${lead}\` Lead 최종 확인 누락 또는 파싱 실패 (Fail-Closed — INCOMPLETE 유지)${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Lead 최종 확인 아키텍처 최적화 권고안',
@@ -1326,15 +1401,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: 'Retirado con evidencia',
       authorRejected: 'Rechazado por autor',
       leadConfirmed: 'Confirmado por Lead',
+      leadUpgraded: 'Elevado por Lead',
       leadRejected: 'Rechazado por Lead',
-      leadDowngraded: 'Rebajado por Lead'
+      leadDowngraded: 'Rebajado por Lead',
+      leadMergedInto: (targetId) => `Fusionado → ${targetId}`,
+      leadMergedFrom: (ids) => `fusionado de ${ids}`,
+      leadRejectionCategories: {
+        'false-positive': 'Falso positivo',
+        'unreasonable-change': 'Descartado · Cambio irrazonable',
+        'over-engineering': 'Descartado · Sobreingeniería',
+        'out-of-scope': 'Descartado · Fuera de alcance',
+        duplicate: 'Descartado · Duplicado'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Confirmación final del Lead Reviewer',
     leadConfirmationReportLabel: 'Informe de confirmación del Lead',
     leadConfirmingTag: 'Lead confirmando…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `Confirmado por \`${lead}\` (${c} confirmados · ${r} rechazados · ${d} rebajados${a > 0 ? ` · +${a} añadidos` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `Confirmado por \`${lead}\` (${c} confirmados${u > 0 ? ` · ${u} elevados` : ''}${m > 0 ? ` · ${m} fusionados` : ''} · ${r} rechazados${pu > 0 ? ` (${pu} irrazonables)` : ''} · ${d} rebajados${a > 0 ? ` · +${a} añadidos` : ''})`,
+    leadPrunedSummaryLabel: 'Rechazados / Descartados',
+    leadMergedSummaryLabel: 'Duplicados fusionados',
     leadUnparsedNotice: (lead, err) =>
       `Confirmación del Lead \`${lead}\` ausente o inválida (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Recomendación final de arquitectura confirmada por el Lead',
@@ -1541,15 +1628,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: 'Retiré avec preuve',
       authorRejected: 'Rejeté par auteur',
       leadConfirmed: 'Confirmé par Lead',
+      leadUpgraded: 'Rehaussé par Lead',
       leadRejected: 'Rejeté par Lead',
-      leadDowngraded: 'Rétrogradé par Lead'
+      leadDowngraded: 'Rétrogradé par Lead',
+      leadMergedInto: (targetId) => `Fusionné → ${targetId}`,
+      leadMergedFrom: (ids) => `fusionné depuis ${ids}`,
+      leadRejectionCategories: {
+        'false-positive': 'Faux positif',
+        'unreasonable-change': 'Écarté · Changement déraisonnable',
+        'over-engineering': 'Écarté · Sur-ingénierie',
+        'out-of-scope': 'Écarté · Hors périmètre',
+        duplicate: 'Écarté · Doublon'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Confirmation finale du Lead Reviewer',
     leadConfirmationReportLabel: 'Rapport de confirmation du Lead',
     leadConfirmingTag: 'Confirmation Lead…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `Confirmé par \`${lead}\` (${c} confirmés · ${r} rejetés · ${d} rétrogradés${a > 0 ? ` · +${a} ajoutés` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `Confirmé par \`${lead}\` (${c} confirmés${u > 0 ? ` · ${u} rehaussés` : ''}${m > 0 ? ` · ${m} fusionnés` : ''} · ${r} rejetés${pu > 0 ? ` (${pu} déraisonnables)` : ''} · ${d} rétrogradés${a > 0 ? ` · +${a} ajoutés` : ''})`,
+    leadPrunedSummaryLabel: 'Rejetés / Écartés',
+    leadMergedSummaryLabel: 'Doublons fusionnés',
     leadUnparsedNotice: (lead, err) =>
       `Confirmation du Lead \`${lead}\` absente ou invalide (fail-closed — INCOMPLETE)${err ? ` : ${err}` : ''}`,
     leadArchRecommendationHeading: '## Recommandation finale d’architecture confirmée par le Lead',
@@ -1756,15 +1855,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: 'Retirado com evidência',
       authorRejected: 'Rejeitado pelo autor',
       leadConfirmed: 'Confirmado pelo Lead',
+      leadUpgraded: 'Elevado pelo Lead',
       leadRejected: 'Rejeitado pelo Lead',
-      leadDowngraded: 'Rebaixado pelo Lead'
+      leadDowngraded: 'Rebaixado pelo Lead',
+      leadMergedInto: (targetId) => `Mesclado → ${targetId}`,
+      leadMergedFrom: (ids) => `mesclado de ${ids}`,
+      leadRejectionCategories: {
+        'false-positive': 'Falso positivo',
+        'unreasonable-change': 'Descartado · Mudança irracional',
+        'over-engineering': 'Descartado · Superengenharia',
+        'out-of-scope': 'Descartado · Fora do escopo',
+        duplicate: 'Descartado · Duplicado'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Confirmação final do Lead Reviewer',
     leadConfirmationReportLabel: 'Relatório de confirmação do Lead',
     leadConfirmingTag: 'Lead confirmando…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `Confirmado por \`${lead}\` (${c} confirmados · ${r} rejeitados · ${d} rebaixados${a > 0 ? ` · +${a} adicionados` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `Confirmado por \`${lead}\` (${c} confirmados${u > 0 ? ` · ${u} elevados` : ''}${m > 0 ? ` · ${m} mesclados` : ''} · ${r} rejeitados${pu > 0 ? ` (${pu} irracionais)` : ''} · ${d} rebaixados${a > 0 ? ` · +${a} adicionados` : ''})`,
+    leadPrunedSummaryLabel: 'Rejeitados / Descartados',
+    leadMergedSummaryLabel: 'Duplicados mesclados',
     leadUnparsedNotice: (lead, err) =>
       `Confirmação do Lead \`${lead}\` ausente ou inválida (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Recomendação final de arquitetura confirmada pelo Lead',
@@ -1971,15 +2082,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: 'Отозвано с доказат.',
       authorRejected: 'Отклонено автором',
       leadConfirmed: 'Подтверждено Lead',
+      leadUpgraded: 'Повышено Lead',
       leadRejected: 'Отклонено Lead',
-      leadDowngraded: 'Понижено Lead'
+      leadDowngraded: 'Понижено Lead',
+      leadMergedInto: (targetId) => `Объединено → ${targetId}`,
+      leadMergedFrom: (ids) => `объединено с ${ids}`,
+      leadRejectionCategories: {
+        'false-positive': 'Ложное срабатывание',
+        'unreasonable-change': 'Отсеяно · Неразумное изменение',
+        'over-engineering': 'Отсеяно · Избыточная сложность',
+        'out-of-scope': 'Отсеяно · Вне области',
+        duplicate: 'Отсеяно · Дубликат'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Финальное подтверждение Lead Reviewer',
     leadConfirmationReportLabel: 'Отчёт подтверждения Lead',
     leadConfirmingTag: 'Подтверждение Lead…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `Подтверждено \`${lead}\` (подтверждено: ${c} · отклонено: ${r} · понижено: ${d}${a > 0 ? ` · добавлено: ${a}` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `Подтверждено \`${lead}\` (подтверждено: ${c}${u > 0 ? ` · повышено: ${u}` : ''}${m > 0 ? ` · объединено: ${m}` : ''} · отклонено: ${r}${pu > 0 ? ` (неразумных: ${pu})` : ''} · понижено: ${d}${a > 0 ? ` · добавлено: ${a}` : ''})`,
+    leadPrunedSummaryLabel: 'Отклонено / Отсеяно',
+    leadMergedSummaryLabel: 'Объединённые дубликаты',
     leadUnparsedNotice: (lead, err) =>
       `Подтверждение Lead \`${lead}\` отсутствует или повреждено (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Финальная архитектурная рекомендация, подтверждённая Lead',
@@ -2186,15 +2309,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: 'Kanıtlı geri çekildi',
       authorRejected: 'Yazar reddetti',
       leadConfirmed: 'Lead onayladı',
+      leadUpgraded: 'Lead yükseltti',
       leadRejected: 'Lead reddetti',
-      leadDowngraded: 'Lead düşürdü'
+      leadDowngraded: 'Lead düşürdü',
+      leadMergedInto: (targetId) => `Birleştirildi → ${targetId}`,
+      leadMergedFrom: (ids) => `${ids} birleştirildi`,
+      leadRejectionCategories: {
+        'false-positive': 'Yanlış pozitif',
+        'unreasonable-change': 'Elendi · Makul olmayan değişiklik',
+        'over-engineering': 'Elendi · Aşırı mühendislik',
+        'out-of-scope': 'Elendi · Kapsam dışı',
+        duplicate: 'Elendi · Yinelenen'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Lead Reviewer Nihai Onayı',
     leadConfirmationReportLabel: 'Lead onay raporu',
     leadConfirmingTag: 'Lead onaylıyor…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `\`${lead}\` tarafından onaylandı (${c} onay · ${r} ret · ${d} düşürme${a > 0 ? ` · +${a} ek` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `\`${lead}\` tarafından onaylandı (${c} onay${u > 0 ? ` · ${u} yükseltme` : ''}${m > 0 ? ` · ${m} birleştirme` : ''} · ${r} ret${pu > 0 ? ` (${pu} makul değil)` : ''} · ${d} düşürme${a > 0 ? ` · +${a} ek` : ''})`,
+    leadPrunedSummaryLabel: 'Reddedilen / Elenen',
+    leadMergedSummaryLabel: 'Birleştirilen yinelenenler',
     leadUnparsedNotice: (lead, err) =>
       `\`${lead}\` Lead onayı eksik veya ayrıştırılamadı (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Lead Onaylı Nihai Mimari İyileştirme Önerisi',
@@ -2401,15 +2536,27 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       reviewerWithdrawn: 'Mit Nachweis zurückgez.',
       authorRejected: 'Vom Autor abgelehnt',
       leadConfirmed: 'Vom Lead bestätigt',
+      leadUpgraded: 'Vom Lead hochgestuft',
       leadRejected: 'Vom Lead abgelehnt',
-      leadDowngraded: 'Vom Lead herabgestuft'
+      leadDowngraded: 'Vom Lead herabgestuft',
+      leadMergedInto: (targetId) => `Zusammengeführt → ${targetId}`,
+      leadMergedFrom: (ids) => `aus ${ids} zusammengeführt`,
+      leadRejectionCategories: {
+        'false-positive': 'Fehlalarm',
+        'unreasonable-change': 'Verworfen · Unangemessene Änderung',
+        'over-engineering': 'Verworfen · Over-Engineering',
+        'out-of-scope': 'Verworfen · Außerhalb des Umfangs',
+        duplicate: 'Verworfen · Duplikat'
+      }
     },
     leadReviewerField: 'Lead Reviewer',
     leadConfirmationHeading: '## Abschließende Lead-Reviewer-Bestätigung',
     leadConfirmationReportLabel: 'Lead-Bestätigungsbericht',
     leadConfirmingTag: 'Lead bestätigt…',
-    leadConfirmedSummary: (lead, c, r, d, a) =>
-      `Bestätigt von \`${lead}\` (${c} bestätigt · ${r} abgelehnt · ${d} herabgestuft${a > 0 ? ` · +${a} ergänzt` : ''})`,
+    leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
+      `Bestätigt von \`${lead}\` (${c} bestätigt${u > 0 ? ` · ${u} hochgestuft` : ''}${m > 0 ? ` · ${m} zusammengeführt` : ''} · ${r} abgelehnt${pu > 0 ? ` (${pu} unangemessen)` : ''} · ${d} herabgestuft${a > 0 ? ` · +${a} ergänzt` : ''})`,
+    leadPrunedSummaryLabel: 'Abgelehnt / Verworfen',
+    leadMergedSummaryLabel: 'Zusammengeführte Duplikate',
     leadUnparsedNotice: (lead, err) =>
       `Lead-Bestätigung von \`${lead}\` fehlt oder ungültig (Fail-Closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
     leadArchRecommendationHeading: '## Vom Lead bestätigte finale Architektur-Optimierungsempfehlung',

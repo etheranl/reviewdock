@@ -25,7 +25,7 @@ import type {
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings, type ReviewDocStrings } from '../review-i18n'
 import { evaluateGate, isArchitectureCrossReviewEnabled, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
-import { computeReviewerContributions, FINDINGS_LEDGER_FILENAME } from './ledger'
+import { computeReviewerContributions, FINDINGS_LEDGER_FILENAME, sortLedgerEntriesByPriority } from './ledger'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -379,17 +379,36 @@ function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
   return map
 }
 
+function capSeverity(sev: LedgerFindingEntry['severity']): string {
+  return sev.charAt(0).toUpperCase() + sev.slice(1)
+}
+
+function formatSeverityDisplay(entry: Pick<LedgerFindingEntry, 'severity' | 'originalSeverity'>): string {
+  if (entry.originalSeverity && entry.originalSeverity !== entry.severity) {
+    return `**${entry.severity.toUpperCase()}** (${capSeverity(entry.originalSeverity)} → ${capSeverity(entry.severity)})`
+  }
+  return `**${entry.severity.toUpperCase()}**`
+}
+
 function formatLedgerEntryState(entry: LedgerFindingEntry, str: ReviewDocStrings): string {
   const lbl = str.ledgerStateLabels
   const parts: string[] = []
-  if (entry.leadDecision === 'rejected' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
-    parts.push(lbl.leadRejected)
+  if (entry.leadDecision === 'merged' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
+    parts.push(lbl.leadMergedInto(entry.mergedInto || '-'))
+  } else if (entry.leadDecision === 'rejected' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
+    parts.push(
+      entry.leadRejectionCategory
+        ? lbl.leadRejectionCategories[entry.leadRejectionCategory]
+        : lbl.leadRejected
+    )
   } else if (entry.validity === 'rejected') {
     if (entry.validityActor === 'user') parts.push(lbl.userRejected)
     else if (entry.withdrawnWithEvidence) parts.push(lbl.reviewerWithdrawn)
     else parts.push(lbl.authorRejected)
   } else if (entry.validity === 'disputed') {
     parts.push(lbl.disputed)
+  } else if (entry.leadDecision === 'upgraded') {
+    parts.push(lbl.leadUpgraded)
   } else if (entry.leadDecision === 'downgraded') {
     parts.push(lbl.leadDowngraded)
   } else if (entry.leadDecision === 'confirmed') {
@@ -398,6 +417,9 @@ function formatLedgerEntryState(entry: LedgerFindingEntry, str: ReviewDocStrings
     parts.push(lbl.confirmed)
   } else {
     parts.push(lbl.pending)
+  }
+  if (Array.isArray(entry.mergedFrom) && entry.mergedFrom.length > 0) {
+    parts.push(lbl.leadMergedFrom(entry.mergedFrom.join(', ')))
   }
   if (entry.disposition === 'to_fix') parts.push(lbl.toFix)
   else if (entry.disposition === 'fixed') parts.push(lbl.fixed)
@@ -438,6 +460,13 @@ export function computeSummaryFingerprint(run: Run): string {
         entries: run.findingsLedger.entries.map(e => [
           e.issueId,
           e.severity,
+          e.originalSeverity ?? '',
+          e.leadRank ?? 0,
+          e.mergedInto ?? '',
+          (e.mergedFrom || []).join(','),
+          e.leadRejectionCategory ?? '',
+          e.leadRevisedSummary ?? '',
+          e.leadRecommendedFix ?? '',
           e.validity,
           e.validityActor ?? '',
           e.validityReason ?? '',
@@ -492,7 +521,10 @@ export function computeSummaryFingerprint(run: Run): string {
       leadCounts: run.leadConfirmation
         ? [
             run.leadConfirmation.confirmedCount ?? 0,
+            run.leadConfirmation.upgradedCount ?? 0,
+            run.leadConfirmation.mergedCount ?? 0,
             run.leadConfirmation.rejectedCount ?? 0,
+            run.leadConfirmation.prunedUnreasonableCount ?? 0,
             run.leadConfirmation.downgradedCount ?? 0,
             run.leadConfirmation.addedCount ?? 0
           ]
@@ -656,7 +688,7 @@ export function buildRunSummaryMarkdown(
     const lc = run.leadConfirmation
     if (lc?.phase === 'confirmed') {
       lines.push(
-        `| ${str.leadReviewerField} | ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0)} |`
+        `| ${str.leadReviewerField} | ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0, lc.upgradedCount ?? 0, lc.mergedCount ?? 0, lc.prunedUnreasonableCount ?? 0)} |`
       )
     } else if (lc?.phase === 'unparsed' || lc?.phase === 'failed' || gate.reason === 'leadConfirmationUnparsed') {
       lines.push(`| ${str.leadReviewerField} | **${str.leadUnparsedNotice(leadLabel, lc?.error)}** |`)
@@ -778,7 +810,7 @@ export function buildRunSummaryMarkdown(
     ? run.dedupedFindings
     : recomputeRunDedupedFindings(run)
   const ledgerEntries = run.findingsLedger && Array.isArray(run.findingsLedger.entries) && run.findingsLedger.entries.length > 0
-    ? run.findingsLedger.entries
+    ? sortLedgerEntriesByPriority(run.findingsLedger.entries)
     : null
   if (ledgerEntries) {
     lines.push(
@@ -789,14 +821,15 @@ export function buildRunSummaryMarkdown(
       '| --- | --- | --- | --- | --- | --- |'
     )
     for (const e of ledgerEntries) {
-      const sev = e.severity.toUpperCase()
+      const idCell = typeof e.leadRank === 'number' ? `#${e.leadRank} · \`${e.issueId}\`` : `\`${e.issueId}\``
+      const sev = formatSeverityDisplay(e)
       const loc = e.file ? `\`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : '-'
       const noEvBadge = e.missingEvidence ? ` \`[${str.noEvidenceTag}]\`` : ''
       const title = truncateInline(e.title, 130).replace(/\|/g, '\\|') + noEvBadge
       const stateStr = formatLedgerEntryState(e, str).replace(/\|/g, '\\|')
       const consensus = e.sources.length >= 2 ? `**${e.sources.length}x** · ` : ''
       const sourcesStr = e.sources.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
-      lines.push(`| \`${e.issueId}\` | **${sev}** | ${loc} | ${title} | ${stateStr} | ${consensus}${sourcesStr} |`)
+      lines.push(`| ${idCell} | ${sev} | ${loc} | ${title} | ${stateStr} | ${consensus}${sourcesStr} |`)
     }
   } else if (deduped.length > 0) {
     lines.push(
@@ -839,8 +872,33 @@ export function buildRunSummaryMarkdown(
     const leadLabel = slotLabels.get(lc.slotId) ?? lc.slotId
     lines.push('', str.leadConfirmationHeading, '')
     if (lc.phase === 'confirmed') {
-      lines.push(`- ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0)}`)
+      lines.push(
+        `- ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0, lc.upgradedCount ?? 0, lc.mergedCount ?? 0, lc.prunedUnreasonableCount ?? 0)}`
+      )
       if (lc.summary) lines.push(`- ${truncateInline(lc.summary, 300)}`)
+      if (ledgerEntries) {
+        const mergedItems = ledgerEntries.filter(e => e.leadDecision === 'merged' && e.mergedInto)
+        if (mergedItems.length > 0) {
+          const mergedDesc = mergedItems
+            .map(e => `\`${e.issueId}\` → \`${e.mergedInto}\`${e.leadReason ? ` (${truncateInline(e.leadReason, 80)})` : ''}`)
+            .join('; ')
+          lines.push(`- **${str.leadMergedSummaryLabel}**: ${mergedDesc}`)
+        }
+        const prunedItems = ledgerEntries.filter(
+          e => e.leadDecision === 'rejected' && e.validityActor !== 'user' && e.dispositionActor !== 'user'
+        )
+        if (prunedItems.length > 0) {
+          const prunedDesc = prunedItems
+            .map(e => {
+              const cat = e.leadRejectionCategory
+                ? str.ledgerStateLabels.leadRejectionCategories[e.leadRejectionCategory]
+                : str.ledgerStateLabels.leadRejected
+              return `\`${e.issueId}\` [${cat}]${e.leadReason ? `: ${truncateInline(e.leadReason, 80)}` : ''}`
+            })
+            .join('; ')
+          lines.push(`- **${str.leadPrunedSummaryLabel}**: ${prunedDesc}`)
+        }
+      }
     } else {
       lines.push(`- **${str.leadUnparsedNotice(leadLabel, lc.error)}**`)
     }
@@ -874,7 +932,8 @@ export function buildRunSummaryMarkdown(
       if (leadArchRec.rejectedProposals && leadArchRec.rejectedProposals.length > 0) {
         lines.push(str.leadArchRejectedHeading)
         for (const rp of leadArchRec.rejectedProposals) {
-          lines.push(`- ${rp.proposal}${rp.reason ? ` — ${rp.reason}` : ''}`)
+          const catPrefix = rp.category ? `**[${str.ledgerStateLabels.leadRejectionCategories[rp.category]}]** ` : ''
+          lines.push(`- ${catPrefix}${rp.proposal}${rp.reason ? ` — ${rp.reason}` : ''}`)
         }
         lines.push('')
       }
@@ -1095,27 +1154,34 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     : recomputeRunDedupedFindings(run)
   const historyLedgerEntries =
     run.findingsLedger && Array.isArray(run.findingsLedger.entries) && run.findingsLedger.entries.length > 0
-      ? run.findingsLedger.entries
+      ? sortLedgerEntriesByPriority(run.findingsLedger.entries)
       : null
   if (historyLedgerEntries) {
-    // Always preserve user-triaged (rejected / accepted_risk), Lead-rejected/downgraded, and disputed entries alongside top findings.
+    // Preserve ranked/active findings first while keeping user-triaged, Lead-curated, and disputed entries visible.
     const mustPreserve = historyLedgerEntries.filter(
       e =>
         (e.validity === 'rejected' && e.validityActor === 'user') ||
         e.disposition === 'accepted_risk' ||
         e.leadDecision === 'rejected' ||
+        e.leadDecision === 'merged' ||
+        e.leadDecision === 'upgraded' ||
         e.leadDecision === 'downgraded' ||
         e.validity === 'disputed' ||
         (e.validity === 'rejected' && !e.withdrawnWithEvidence)
     )
     const remaining = historyLedgerEntries.filter(e => !mustPreserve.includes(e))
-    const selected = [...mustPreserve, ...remaining].slice(0, Math.max(4, mustPreserve.length))
+    const selectedSet = new Set([...remaining.slice(0, 4), ...mustPreserve])
+    const selected = historyLedgerEntries.filter(e => selectedSet.has(e)).slice(0, Math.max(4, mustPreserve.length))
     for (const e of selected) {
+      const rankPrefix = typeof e.leadRank === 'number' ? `#${e.leadRank} · ` : ''
+      const sevText = e.originalSeverity && e.originalSeverity !== e.severity
+        ? `**[${e.severity.toUpperCase()} (${capSeverity(e.originalSeverity)} → ${capSeverity(e.severity)})]**`
+        : `**[${e.severity.toUpperCase()}]**`
       const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
       const noEv = e.missingEvidence ? ` [${str.noEvidenceTag}]` : ''
       const stateStr = formatLedgerEntryState(e, str)
       const srcStr = e.sources.map(s => slotLabels.get(s) ?? s).join('+')
-      topHighlights.push(`\`${e.issueId}\` **[${e.severity.toUpperCase()}]**${loc} ${truncateInline(e.title, 110)}${noEv} — ${stateStr} (${srcStr})`)
+      topHighlights.push(`${rankPrefix}\`${e.issueId}\` ${sevText}${loc} ${truncateInline(e.title, 110)}${noEv} — ${stateStr} (${srcStr})`)
     }
   } else if (deduped.length > 0) {
     for (const f of deduped.slice(0, 4)) {
@@ -1181,7 +1247,7 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
     const leadLabel = slotLabels.get(lc.slotId) ?? lc.slotId
     if (lc.phase === 'confirmed') {
       lines.push(
-        `- **${str.historyLeadConfirmationLabel}**: ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0)}`
+        `- **${str.historyLeadConfirmationLabel}**: ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0, lc.upgradedCount ?? 0, lc.mergedCount ?? 0, lc.prunedUnreasonableCount ?? 0)}`
       )
     } else if (lc.phase === 'unparsed' || lc.phase === 'failed') {
       lines.push(`- **${str.historyLeadConfirmationLabel}**: ${str.leadUnparsedNotice(leadLabel, lc.error)}`)
