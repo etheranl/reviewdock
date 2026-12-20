@@ -16,7 +16,8 @@ import {
   computeLedgerVerificationProgress,
   isBlockingEntryResolved,
   isBlockingSeverity,
-  isEntryAuthorRejectedOrDisputed
+  isEntryAuthorRejectedOrDisputed,
+  isEntryExcludedByLead
 } from './ledger'
 import { ROUND_CARRYOVER_WINDOW_MS } from './paths'
 import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
@@ -615,18 +616,14 @@ export function evaluateGate(run: Pick<
 
   const ledger = run.findingsLedger
   // When Lead Reviewer confirmation succeeded, reflect post-Lead effective counts
-  // (excluding Lead-rejected false positives unless user overrode, honoring Lead downgrades & added findings).
+  // (excluding Lead-rejected & Lead-merged duplicates unless user overrode, honoring Lead upgrades, downgrades & added findings).
   if (ledger && Array.isArray(ledger.entries) && ledger.leadConfirmationStatus === 'confirmed') {
     let effHigh = 0
     let effMedium = 0
     let effLow = 0
     let effInfo = 0
     for (const e of ledger.entries) {
-      const rejectedByLead =
-        e.leadDecision === 'rejected' &&
-        e.validityActor !== 'user' &&
-        e.dispositionActor !== 'user'
-      if (rejectedByLead) continue
+      if (isEntryExcludedByLead(e)) continue
       if (e.severity === 'high') effHigh++
       else if (e.severity === 'medium') effMedium++
       else if (e.severity === 'low') effLow++
@@ -841,7 +838,12 @@ export function evaluateGate(run: Pick<
           const fallbackCurrentRoundSource =
             obs.length === 0 &&
             entry.lastSeenRound === round &&
-            (isBlockingSeverity(entry.severity) || entry.leadDecision === 'downgraded' || entry.leadDecision === 'rejected') &&
+            (isBlockingSeverity(entry.severity) ||
+              (entry.originalSeverity !== undefined && isBlockingSeverity(entry.originalSeverity)) ||
+              entry.leadDecision === 'downgraded' ||
+              entry.leadDecision === 'upgraded' ||
+              entry.leadDecision === 'merged' ||
+              entry.leadDecision === 'rejected') &&
             Array.isArray(entry.sources) &&
             entry.sources.includes(slotId)
               ? 1
@@ -896,9 +898,7 @@ export function evaluateGate(run: Pick<
 
     // All blocking ledger entries are resolved!
     const lowEntries = ledger.entries.filter(
-      e =>
-        e.severity === 'low' &&
-        !(e.leadDecision === 'rejected' && e.validityActor !== 'user' && e.dispositionActor !== 'user')
+      e => e.severity === 'low' && !isEntryExcludedByLead(e)
     )
     const effectiveLowCount = ledger.leadConfirmationStatus === 'confirmed'
       ? lowEntries.filter(e => !(e.validity === 'rejected' && e.validityActor === 'user') && e.disposition !== 'accepted_risk').length

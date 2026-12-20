@@ -30,7 +30,7 @@ export {
 } from './runner/architecture-lens'
 
 export {
-  assessReportFileReadiness, isReportActivelyBeingWritten, LEAD_CONFIRMATION_FILENAME, parseFixSummaryMarkdown,
+  assessReportFileReadiness, isReportActivelyBeingWritten, LEAD_CONFIRMATION_FILENAME, normalizeLeadRejectionCategory, parseFixSummaryMarkdown,
   parseLaunchReceipt, parseLeadConfirmationMarkdown, parseOrchestrationDispatchOut, parseReviewArchitectureLensBlock,
   parseReviewCoverageBlock, parseReviewCrossReviewBlock, parseReviewReportSummary,
   parseReviewVerificationBlock, readCoordinatorDecision, readLeadConfirmationReport, recomputeRunDedupedFindings,
@@ -41,7 +41,8 @@ export {
   FINDINGS_LEDGER_FILENAME, applyLeadConfirmationToLedger, applyUserFindingDecision, buildOrReconcileFindingsLedger, buildSeededLedgerForRetry,
   computeLedgerVerificationProgress, computeProposerFixQueue, computeReviewerContributions, formatIssueId,
   isBlockingEntryResolved, isBlockingSeverity, isEntryAuthorRejectedOrDisputed, isEntryConfirmedValid,
-  isEntryEligibleForProposerFix, readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger,
+  isEntryEligibleForProposerFix, isEntryExcludedByLead, isUnreasonableRejectionCategory, readFindingsLedger,
+  sortLedgerEntriesByPriority, syncRunFindingsLedger, writeFindingsLedger,
   type ReviewerContributionStat, type SlotSummaryBlockingInfo
 } from './runner/ledger'
 export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareTriageScript } from './runner/triage-script'

@@ -15,6 +15,7 @@ import type {
   LeadArchitectureRejectedProposal,
   LeadConfirmationDecision,
   LeadConfirmationItem,
+  LeadRejectionCategory,
   ParsedLeadConfirmation,
   ParsedVerificationItem,
   ReportArchitectureLensSummary,
@@ -1500,9 +1501,42 @@ function normalizeLeadDecisionToken(raw: unknown): LeadConfirmationDecision | nu
   if (typeof raw !== 'string') return null
   const s = raw.trim().toLowerCase().replace(/[\s-]+/g, '_')
   if (/^(?:confirmed|confirm|accepted|accept|valid|upheld|keep)$/.test(s)) return 'confirmed'
-  if (/^(?:rejected|reject|false_positive|dismissed|dismiss|invalid|drop|dropped)$/.test(s)) return 'rejected'
+  if (/^(?:upgraded|upgrade|raised|escalated|promoted)$/.test(s)) return 'upgraded'
   if (/^(?:downgraded|downgrade|lowered|demoted)$/.test(s)) return 'downgraded'
+  if (/^(?:merged|merge|consolidated|consolidate|deduped|deduplicated|combined|duplicate_of)$/.test(s)) return 'merged'
+  if (/^(?:rejected|reject|false_positive|dismissed|dismiss|invalid|drop|dropped|pruned|prune)$/.test(s)) return 'rejected'
   return null
+}
+
+export function normalizeLeadRejectionCategory(raw: unknown): LeadRejectionCategory | undefined {
+  if (typeof raw !== 'string') return undefined
+  const s = raw.trim().toLowerCase().replace(/[\s_]+/g, '-')
+  if (!s) return undefined
+  if (/^(?:false-positive|fp|invalid|inaccurate|factually-wrong)$/.test(s)) return 'false-positive'
+  if (/^(?:unreasonable-change|unreasonable|harmful|risky-change|unnecessary-churn|churn|bad-suggestion|regression-risk)$/.test(s)) {
+    return 'unreasonable-change'
+  }
+  if (/^(?:over-engineering|overengineered|over-engineered|premature-abstraction|unnecessary-complexity)$/.test(s)) {
+    return 'over-engineering'
+  }
+  if (/^(?:out-of-scope|scope-creep|unrelated|off-topic)$/.test(s)) return 'out-of-scope'
+  if (/^(?:duplicate|dup|redundant)$/.test(s)) return 'duplicate'
+  return undefined
+}
+
+function parseLeadRankValue(raw: unknown): { valid: boolean; value?: number } {
+  if (raw === undefined || raw === null || raw === '') return { valid: true }
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw) && raw >= 1 && raw <= 9999) return { valid: true, value: raw }
+    return { valid: false }
+  }
+  if (typeof raw === 'string') {
+    const t = raw.trim()
+    if (!t) return { valid: true }
+    if (/^[1-9]\d{0,3}$/.test(t)) return { valid: true, value: Number(t) }
+    return { valid: false }
+  }
+  return { valid: false }
 }
 
 function normalizeLeadSeverityToken(raw: unknown): FindingSeverity | undefined {
@@ -1552,8 +1586,9 @@ function parseLeadArchitectureRecommendation(raw: unknown): LeadArchitectureReco
           const xr = x as Record<string, unknown>
           const proposal = sanitizeLeadText(xr.proposal ?? xr.title ?? xr.topic, 260)
           if (!proposal) return null
+          const category = normalizeLeadRejectionCategory(xr.category ?? xr.rejectionCategory)
           const reason = sanitizeLeadText(xr.reason ?? xr.rationale, 320)
-          return { proposal, ...(reason ? { reason } : {}) }
+          return { proposal, ...(category ? { category } : {}), ...(reason ? { reason } : {}) }
         })
         .filter((x): x is LeadArchitectureRejectedProposal => x !== null)
         .slice(0, 20)
@@ -1587,7 +1622,7 @@ function parseLeadArchitectureRecommendation(raw: unknown): LeadArchitectureReco
 /**
  * Parse a `reviewdock-lead-confirmation` fenced JSON block from `lead-confirmation.md`.
  * Strictly fail-closed (O1): returns `parsed: false` if the block is missing, unclosed,
- * contains invalid JSON, or has malformed decision entries.
+ * contains invalid JSON, has malformed decision entries, self-merges, or merge cycles.
  */
 export function parseLeadConfirmationMarkdown(
   markdown: string,
@@ -1625,6 +1660,35 @@ export function parseLeadConfirmationMarkdown(
               ? obj.leadReviewer.trim()
               : undefined)
       const summary = sanitizeLeadText(obj.summary ?? obj.rationale ?? obj.verdictSummary, 600)
+
+      const rawPriorityOrder = obj.priorityOrder ?? obj.ranking ?? obj.rankOrder
+      let priorityOrder: string[] | undefined
+      if (rawPriorityOrder !== undefined) {
+        if (!Array.isArray(rawPriorityOrder)) {
+          lastError = 'priorityOrder must be an array of RD-NNN issue IDs'
+          continue
+        }
+        const seenRankIds = new Set<string>()
+        const normalizedOrder: string[] = []
+        let badOrderItem = false
+        for (const entry of rawPriorityOrder) {
+          const id = normalizeIssueId(entry)
+          if (!id) {
+            badOrderItem = true
+            break
+          }
+          if (!seenRankIds.has(id)) {
+            seenRankIds.add(id)
+            normalizedOrder.push(id)
+          }
+        }
+        if (badOrderItem) {
+          lastError = 'Malformed issueId inside priorityOrder'
+          continue
+        }
+        if (normalizedOrder.length > 0) priorityOrder = normalizedOrder
+      }
+
       const rawDecisions = obj.decisions ?? obj.items ?? obj.verdicts
       if (rawDecisions !== undefined && !Array.isArray(rawDecisions)) {
         lastError = 'decisions must be an array'
@@ -1632,6 +1696,7 @@ export function parseLeadConfirmationMarkdown(
       }
       const byId = new Map<string, LeadConfirmationItem>()
       let malformedDecision = false
+      let malformedReason: string | undefined
       if (Array.isArray(rawDecisions)) {
         for (const row of rawDecisions) {
           if (!row || typeof row !== 'object' || Array.isArray(row)) {
@@ -1645,33 +1710,90 @@ export function parseLeadConfirmationMarkdown(
             malformedDecision = true
             break
           }
-          const severity = normalizeLeadSeverityToken(rec.severity ?? rec.verifiedSeverity)
-          if (decision === 'downgraded' && !severity) {
-            // Default downgraded severity to 'low' when omitted or specify explicit severity
-            // Keep strict: if invalid non-empty string was passed, fail closed.
-            if (rec.severity !== undefined && String(rec.severity).trim() !== '') {
+          const rawSev = rec.severity ?? rec.verifiedSeverity
+          const severity = normalizeLeadSeverityToken(rawSev)
+          if (rawSev !== undefined && String(rawSev).trim() !== '' && !severity) {
+            malformedDecision = true
+            malformedReason = `Invalid severity "${String(rawSev)}" for ${issueId}`
+            break
+          }
+          const parsedRank = parseLeadRankValue(rec.rank ?? rec.priority ?? rec.priorityRank)
+          if (!parsedRank.valid) {
+            malformedDecision = true
+            malformedReason = `Invalid rank for ${issueId} (must be a positive integer)`
+            break
+          }
+          const rawMergedInto = rec.mergedInto ?? rec.mergeInto ?? rec.duplicateOf ?? rec.canonicalIssueId ?? rec.targetIssueId
+          const mergedInto = normalizeIssueId(rawMergedInto)
+          if (decision === 'merged') {
+            if (!mergedInto) {
               malformedDecision = true
+              malformedReason = `Merged decision for ${issueId} requires a valid mergedInto issueId`
+              break
+            }
+            if (mergedInto === issueId) {
+              malformedDecision = true
+              malformedReason = `Self-merge detected: ${issueId} cannot merge into itself`
               break
             }
           }
+          const rejectionCategory = normalizeLeadRejectionCategory(rec.rejectionCategory ?? rec.pruneCategory ?? rec.category)
+          const revisedTitle = sanitizeLeadText(rec.revisedTitle ?? rec.canonicalTitle, 180)
+          const revisedSummary = sanitizeLeadText(rec.revisedSummary ?? rec.consolidatedSummary, 400)
+          const recommendedFix = sanitizeLeadText(rec.recommendedFix ?? rec.fixGuidance, 500)
           const reason = sanitizeLeadText(rec.reason ?? rec.note ?? rec.rationale, 400)
           const evidence = sanitizeLeadText(rec.evidence ?? rec.counterEvidence, 500)
+          const effectiveSev = severity
+            ?? (decision === 'downgraded' ? ('low' as FindingSeverity) : decision === 'upgraded' ? ('high' as FindingSeverity) : undefined)
           byId.set(issueId, {
             issueId,
             decision,
-            ...(severity ? { severity } : decision === 'downgraded' ? { severity: 'low' as FindingSeverity } : {}),
+            ...(effectiveSev ? { severity: effectiveSev } : {}),
+            ...(parsedRank.value !== undefined && decision !== 'merged' && decision !== 'rejected' ? { rank: parsedRank.value } : {}),
+            ...(decision === 'merged' && mergedInto ? { mergedInto } : {}),
+            ...(decision === 'rejected' && rejectionCategory ? { rejectionCategory } : {}),
+            ...(revisedTitle && decision !== 'merged' && decision !== 'rejected' ? { revisedTitle } : {}),
+            ...(revisedSummary && decision !== 'merged' && decision !== 'rejected' ? { revisedSummary } : {}),
+            ...(recommendedFix && decision !== 'merged' && decision !== 'rejected' ? { recommendedFix } : {}),
             ...(reason ? { reason } : {}),
             ...(evidence ? { evidence } : {})
           })
         }
       }
       if (malformedDecision) {
-        lastError = 'Malformed decision entry inside reviewdock-lead-confirmation block'
+        lastError = malformedReason || 'Malformed decision entry inside reviewdock-lead-confirmation block'
+        continue
+      }
+
+      // Fail-closed merge cycle detection (A -> B -> A, etc.)
+      const mergeEdges = new Map<string, string>()
+      for (const item of byId.values()) {
+        if (item.decision === 'merged' && item.mergedInto) {
+          mergeEdges.set(item.issueId, item.mergedInto)
+        }
+      }
+      let cycleError: string | undefined
+      for (const startId of mergeEdges.keys()) {
+        const visited = new Set<string>([startId])
+        let cur = mergeEdges.get(startId)
+        while (cur) {
+          if (visited.has(cur)) {
+            cycleError = `Merge cycle detected in reviewdock-lead-confirmation involving ${cur}`
+            break
+          }
+          visited.add(cur)
+          cur = mergeEdges.get(cur)
+        }
+        if (cycleError) break
+      }
+      if (cycleError) {
+        lastError = cycleError
         continue
       }
 
       const rawAdded = obj.addedFindings ?? obj.newFindings
       const addedFindings: LeadAddedFinding[] = []
+      let malformedAdded = false
       if (Array.isArray(rawAdded)) {
         for (const row of rawAdded) {
           if (!row || typeof row !== 'object' || Array.isArray(row)) continue
@@ -1679,6 +1801,12 @@ export function parseLeadConfirmationMarkdown(
           const severity = normalizeLeadSeverityToken(rec.severity)
           const title = sanitizeLeadText(rec.title, 180)
           if (!severity || !title) continue
+          const addedIssueId = normalizeIssueId(rec.issueId ?? rec.id)
+          const parsedRank = parseLeadRankValue(rec.rank ?? rec.priority ?? rec.priorityRank)
+          if (!parsedRank.valid) {
+            malformedAdded = true
+            break
+          }
           const file = normalizeWorkspaceRelativePath(typeof rec.file === 'string' ? rec.file : undefined, workspacePath)
           const parsedLine =
             typeof rec.line === 'number' && Number.isSafeInteger(rec.line) && rec.line >= 0
@@ -1686,17 +1814,25 @@ export function parseLeadConfirmationMarkdown(
               : typeof rec.line === 'string' && /^\d+$/.test(rec.line.trim())
                 ? Number(rec.line.trim())
                 : undefined
-          const detail = sanitizeLeadText(rec.detail, 260)
+          const detail = sanitizeLeadText(rec.detail ?? rec.revisedSummary, 260)
+          const recommendedFix = sanitizeLeadText(rec.recommendedFix ?? rec.fixGuidance, 500)
           const evidence = sanitizeLeadText(rec.evidence, 400)
           addedFindings.push({
+            ...(addedIssueId ? { issueId: addedIssueId } : {}),
             severity,
+            ...(parsedRank.value !== undefined ? { rank: parsedRank.value } : {}),
             ...(file ? { file } : {}),
             ...(parsedLine !== undefined ? { line: parsedLine } : {}),
             title,
             ...(detail ? { detail } : {}),
+            ...(recommendedFix ? { recommendedFix } : {}),
             ...(evidence ? { evidence } : {})
           })
         }
+      }
+      if (malformedAdded) {
+        lastError = 'Invalid rank inside addedFindings'
+        continue
       }
 
       const architectureRecommendation = parseLeadArchitectureRecommendation(
@@ -1707,7 +1843,8 @@ export function parseLeadConfirmationMarkdown(
         Array.isArray(rawDecisions) ||
         addedFindings.length > 0 ||
         Boolean(architectureRecommendation) ||
-        Boolean(summary)
+        Boolean(summary) ||
+        Boolean(priorityOrder && priorityOrder.length > 0)
       if (!hasStructuredContent) {
         lastError = 'reviewdock-lead-confirmation block has no decisions, summary, or recommendation'
         continue
@@ -1719,6 +1856,7 @@ export function parseLeadConfirmationMarkdown(
         ...(round !== undefined ? { round } : {}),
         ...(leadSlotId ? { leadSlotId } : {}),
         ...(summary ? { summary } : {}),
+        ...(priorityOrder ? { priorityOrder } : {}),
         items: Array.from(byId.values()),
         ...(addedFindings.length > 0 ? { addedFindings } : {}),
         ...(architectureRecommendation ? { architectureRecommendation } : {})

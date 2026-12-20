@@ -31,7 +31,7 @@ import {
   resolveReReviewersForFixPlan,
   summarize
 } from './gate'
-import { computeProposerFixQueue, syncRunFindingsLedger, type SlotSummaryBlockingInfo } from './ledger'
+import { computeProposerFixQueue, isUnreasonableRejectionCategory, syncRunFindingsLedger, type SlotSummaryBlockingInfo } from './ledger'
 import { captureIncrementalFixPatch, captureGitWorktreeTree } from './patch'
 import {
   assertReportDirInsideRoot,
@@ -443,10 +443,21 @@ export function reconcileLeadConfirmationState(
       const st = fs.lstatSync(leadFilePath, { throwIfNoEntry: false })
       const mtimeMs = st ? Math.floor(st.mtimeMs) : nowMs
       if (parsed?.parsed) {
+        const ledgerInvalid =
+          current.findingsLedger?.leadConfirmationStatus === 'unparsed' &&
+          Boolean(current.findingsLedger.leadValidationError)
+        const upgradedCnt = Math.max(
+          parsed.items.filter(i => i.decision === 'upgraded').length,
+          current.findingsLedger?.leadUpgradedCount ?? 0
+        )
+        const mergedCnt = parsed.items.filter(i => i.decision === 'merged').length
+        const prunedUnreasonableCnt = parsed.items.filter(
+          i => i.decision === 'rejected' && isUnreasonableRejectionCategory(i.rejectionCategory)
+        ).length
         next = preserveCloseFields({
           slotId: leadSlot,
           agent: leadAgent,
-          phase: 'confirmed',
+          phase: ledgerInvalid ? 'unparsed' : 'confirmed',
           reportPath: leadFilePath,
           ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
           ...(leadTaskId ? { taskId: leadTaskId } : {}),
@@ -454,12 +465,19 @@ export function reconcileLeadConfirmationState(
           ...(leadSurface ? { launchSurface: leadSurface } : {}),
           startedAt: prev?.startedAt ?? mtimeMs,
           completedAt: mtimeMs,
-          confirmedCount: parsed.items.filter(i => i.decision === 'confirmed').length,
-          rejectedCount: parsed.items.filter(i => i.decision === 'rejected').length,
-          downgradedCount: parsed.items.filter(i => i.decision === 'downgraded').length,
-          addedCount: parsed.addedFindings?.length ?? 0,
-          ...(parsed.summary ? { summary: parsed.summary } : {}),
-          ...(parsed.architectureRecommendation ? { architectureRecommendation: parsed.architectureRecommendation } : {})
+          ...(ledgerInvalid
+            ? { error: current.findingsLedger!.leadValidationError }
+            : {
+                confirmedCount: parsed.items.filter(i => i.decision === 'confirmed').length,
+                ...(upgradedCnt > 0 ? { upgradedCount: upgradedCnt } : {}),
+                ...(mergedCnt > 0 ? { mergedCount: mergedCnt } : {}),
+                rejectedCount: parsed.items.filter(i => i.decision === 'rejected').length,
+                ...(prunedUnreasonableCnt > 0 ? { prunedUnreasonableCount: prunedUnreasonableCnt } : {}),
+                downgradedCount: parsed.items.filter(i => i.decision === 'downgraded').length,
+                addedCount: parsed.addedFindings?.length ?? 0,
+                ...(parsed.summary ? { summary: parsed.summary } : {}),
+                ...(parsed.architectureRecommendation ? { architectureRecommendation: parsed.architectureRecommendation } : {})
+              })
         })
       }
     }
@@ -468,10 +486,21 @@ export function reconcileLeadConfirmationState(
     const st = fs.lstatSync(leadFilePath, { throwIfNoEntry: false })
     const mtimeMs = st ? Math.floor(st.mtimeMs) : nowMs
     if (parsed?.parsed) {
+      const ledgerInvalid =
+        current.findingsLedger?.leadConfirmationStatus === 'unparsed' &&
+        Boolean(current.findingsLedger.leadValidationError)
+      const upgradedCnt = Math.max(
+        parsed.items.filter(i => i.decision === 'upgraded').length,
+        current.findingsLedger?.leadUpgradedCount ?? 0
+      )
+      const mergedCnt = parsed.items.filter(i => i.decision === 'merged').length
+      const prunedUnreasonableCnt = parsed.items.filter(
+        i => i.decision === 'rejected' && isUnreasonableRejectionCategory(i.rejectionCategory)
+      ).length
       next = preserveCloseFields({
         slotId: leadSlot,
         agent: leadAgent,
-        phase: 'confirmed',
+        phase: ledgerInvalid ? 'unparsed' : 'confirmed',
         reportPath: leadFilePath,
         ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
         ...(leadTaskId ? { taskId: leadTaskId } : {}),
@@ -479,12 +508,19 @@ export function reconcileLeadConfirmationState(
         ...(leadSurface ? { launchSurface: leadSurface } : {}),
         startedAt: prev?.startedAt ?? coordState?.updatedAt ?? mtimeMs,
         completedAt: mtimeMs,
-        confirmedCount: parsed.items.filter(i => i.decision === 'confirmed').length,
-        rejectedCount: parsed.items.filter(i => i.decision === 'rejected').length,
-        downgradedCount: parsed.items.filter(i => i.decision === 'downgraded').length,
-        addedCount: parsed.addedFindings?.length ?? 0,
-        ...(parsed.summary ? { summary: parsed.summary } : {}),
-        ...(parsed.architectureRecommendation ? { architectureRecommendation: parsed.architectureRecommendation } : {})
+        ...(ledgerInvalid
+          ? { error: current.findingsLedger!.leadValidationError }
+          : {
+              confirmedCount: parsed.items.filter(i => i.decision === 'confirmed').length,
+              ...(upgradedCnt > 0 ? { upgradedCount: upgradedCnt } : {}),
+              ...(mergedCnt > 0 ? { mergedCount: mergedCnt } : {}),
+              rejectedCount: parsed.items.filter(i => i.decision === 'rejected').length,
+              ...(prunedUnreasonableCnt > 0 ? { prunedUnreasonableCount: prunedUnreasonableCnt } : {}),
+              downgradedCount: parsed.items.filter(i => i.decision === 'downgraded').length,
+              addedCount: parsed.addedFindings?.length ?? 0,
+              ...(parsed.summary ? { summary: parsed.summary } : {}),
+              ...(parsed.architectureRecommendation ? { architectureRecommendation: parsed.architectureRecommendation } : {})
+            })
       })
     } else {
       // Fail-closed O1: malformed or missing reviewdock-lead-confirmation JSON block
@@ -568,6 +604,36 @@ export function reconcileLeadConfirmationState(
   if (next && JSON.stringify(prev || null) !== JSON.stringify(next)) {
     current.leadConfirmation = next
     changed = true
+  }
+  return changed
+}
+
+function syncLeadConfirmationStateFromLedger(current: Run): boolean {
+  const lc = current.leadConfirmation
+  const ledger = current.findingsLedger
+  if (!lc || !ledger) return false
+  let changed = false
+  if (ledger.leadConfirmationStatus === 'unparsed' && lc.phase === 'confirmed') {
+    lc.phase = 'unparsed'
+    lc.error = ledger.leadValidationError || lc.error || 'Lead confirmation failed ledger validation'
+    changed = true
+  } else if (ledger.leadConfirmationStatus === 'confirmed' && lc.phase === 'confirmed') {
+    if (typeof ledger.leadUpgradedCount === 'number' && ledger.leadUpgradedCount > (lc.upgradedCount ?? 0)) {
+      lc.upgradedCount = ledger.leadUpgradedCount
+      changed = true
+    }
+    if (typeof ledger.leadMergedCount === 'number' && ledger.leadMergedCount > 0 && lc.mergedCount !== ledger.leadMergedCount) {
+      lc.mergedCount = ledger.leadMergedCount
+      changed = true
+    }
+    if (
+      typeof ledger.leadPrunedUnreasonableCount === 'number' &&
+      ledger.leadPrunedUnreasonableCount > 0 &&
+      lc.prunedUnreasonableCount !== ledger.leadPrunedUnreasonableCount
+    ) {
+      lc.prunedUnreasonableCount = ledger.leadPrunedUnreasonableCount
+      changed = true
+    }
   }
   return changed
 }
@@ -1488,6 +1554,9 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     if (syncRunFindingsLedger(current, dir).changed) {
       changed = true
     }
+    if (syncLeadConfirmationStateFromLedger(current)) {
+      changed = true
+    }
     if (current.reviewMode === 'architecture') {
       const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
       if (JSON.stringify(current.architectureCrossReview || null) !== JSON.stringify(nextArchCross || null)) {
@@ -1500,6 +1569,9 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       changed = true
     }
     if (syncRunFindingsLedger(current, dir).changed) {
+      changed = true
+    }
+    if (syncLeadConfirmationStateFromLedger(current)) {
       changed = true
     }
     if (current.reviewMode === 'architecture') {
@@ -2391,6 +2463,9 @@ export function reconcileExternalRunState(run: Run): Run {
     recomputeRunDedupedFindings(cloned)
   }
   syncRunFindingsLedger(cloned, dir)
+  if (syncLeadConfirmationStateFromLedger(cloned)) {
+    try { writeExternalRunSidecar(cloned) } catch { /* ignore */ }
+  }
   if (allTerm && !isReadOnlyLockedExternal) {
     const halt = evaluateConvergenceHalt(cloned)
     if (halt) {

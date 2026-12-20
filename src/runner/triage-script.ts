@@ -549,12 +549,38 @@ function readJsonSafe(filePath) {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'))
   } catch { return null }
 }
+function isEntryExcludedByLead(e) {
+  return (e.leadDecision === 'rejected' || e.leadDecision === 'merged') && e.validityActor !== 'user' && e.dispositionActor !== 'user'
+}
+function isUnreasonableCategory(cat) {
+  return cat === 'unreasonable-change' || cat === 'over-engineering' || cat === 'out-of-scope'
+}
+function sortEntriesByPriority(entries) {
+  const copy = (entries || []).slice()
+  const hasAnyRank = copy.some(e => typeof e.leadRank === 'number' && Number.isSafeInteger(e.leadRank) && e.leadRank >= 1)
+  if (!hasAnyRank) {
+    return copy.sort((a, b) => parseIssueNumber(a.issueId) - parseIssueNumber(b.issueId) || cmpCodePoint(a.issueId, b.issueId))
+  }
+  return copy.sort((a, b) => {
+    const aEx = isEntryExcludedByLead(a) ? 1 : 0
+    const bEx = isEntryExcludedByLead(b) ? 1 : 0
+    if (aEx !== bEx) return aEx - bEx
+    if (aEx === 0) {
+      const aRank = typeof a.leadRank === 'number' && Number.isSafeInteger(a.leadRank) && a.leadRank >= 1 ? a.leadRank : Number.MAX_SAFE_INTEGER
+      const bRank = typeof b.leadRank === 'number' && Number.isSafeInteger(b.leadRank) && b.leadRank >= 1 ? b.leadRank : Number.MAX_SAFE_INTEGER
+      if (aRank !== bRank) return aRank - bRank
+      const sevDiff = (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9)
+      if (sevDiff !== 0) return sevDiff
+    }
+    return parseIssueNumber(a.issueId) - parseIssueNumber(b.issueId) || cmpCodePoint(a.issueId, b.issueId)
+  })
+}
 function isBlockingEntryResolved(e) {
   if (!isBlocking(e.severity)) return true
   if (e.verification === 'passed') return true
   if (e.disposition === 'accepted_risk') return true
   if (e.validity === 'rejected' && (e.validityActor === 'user' || e.withdrawnWithEvidence === true)) return true
-  if (e.leadDecision === 'rejected' && e.validityActor !== 'user' && e.dispositionActor !== 'user') return true
+  if (isEntryExcludedByLead(e)) return true
   return false
 }
 function isEntryAuthorRejectedOrDisputed(e) {
@@ -584,7 +610,7 @@ function computeProposerFixQueue(entries, currentRound, configuredSlots, summary
     return b
   }
   const currentRoundTrackedBySlot = new Map()
-  for (const entry of entries || []) {
+  for (const entry of sortEntriesByPriority(entries || [])) {
     if (currentRound !== undefined) {
       const obs = Array.isArray(entry.observations) ? entry.observations : []
       const perSlotObs = new Map()
@@ -593,7 +619,7 @@ function computeProposerFixQueue(entries, currentRound, configuredSlots, summary
           perSlotObs.set(o.slotId, (perSlotObs.get(o.slotId) || 0) + 1)
         }
       }
-      if (obs.length === 0 && entry.lastSeenRound === currentRound && (isBlocking(entry.severity) || entry.leadDecision === 'downgraded' || entry.leadDecision === 'rejected')) {
+      if (obs.length === 0 && entry.lastSeenRound === currentRound && (isBlocking(entry.severity) || (entry.originalSeverity && isBlocking(entry.originalSeverity)) || entry.leadDecision === 'downgraded' || entry.leadDecision === 'upgraded' || entry.leadDecision === 'merged' || entry.leadDecision === 'rejected')) {
         for (const s of entry.sources || []) perSlotObs.set(s, Math.max(perSlotObs.get(s) || 0, 1))
       }
       if (isBlocking(entry.severity) && Array.isArray(entry.verifications)) {
@@ -765,9 +791,36 @@ function normalizeLeadDecision(raw) {
   if (typeof raw !== 'string') return null
   const s = raw.trim().toLowerCase().replace(/[\\s-]+/g, '_')
   if (/^(?:confirmed|confirm|accepted|accept|valid|upheld|keep)$/.test(s)) return 'confirmed'
-  if (/^(?:rejected|reject|false_positive|dismissed|dismiss|invalid|drop|dropped)$/.test(s)) return 'rejected'
+  if (/^(?:upgraded|upgrade|raised|escalated|promoted)$/.test(s)) return 'upgraded'
   if (/^(?:downgraded|downgrade|lowered|demoted)$/.test(s)) return 'downgraded'
+  if (/^(?:merged|merge|consolidated|consolidate|deduped|deduplicated|combined|duplicate_of)$/.test(s)) return 'merged'
+  if (/^(?:rejected|reject|false_positive|dismissed|dismiss|invalid|drop|dropped|pruned|prune)$/.test(s)) return 'rejected'
   return null
+}
+function normalizeLeadRejectionCategory(raw) {
+  if (typeof raw !== 'string') return undefined
+  const s = raw.trim().toLowerCase().replace(/[\\s_]+/g, '-')
+  if (!s) return undefined
+  if (/^(?:false-positive|fp|invalid|inaccurate|factually-wrong)$/.test(s)) return 'false-positive'
+  if (/^(?:unreasonable-change|unreasonable|harmful|risky-change|unnecessary-churn|churn|bad-suggestion|regression-risk)$/.test(s)) return 'unreasonable-change'
+  if (/^(?:over-engineering|overengineered|over-engineered|premature-abstraction|unnecessary-complexity)$/.test(s)) return 'over-engineering'
+  if (/^(?:out-of-scope|scope-creep|unrelated|off-topic)$/.test(s)) return 'out-of-scope'
+  if (/^(?:duplicate|dup|redundant)$/.test(s)) return 'duplicate'
+  return undefined
+}
+function parseLeadRank(raw) {
+  if (raw === undefined || raw === null || raw === '') return { valid: true }
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw) && raw >= 1 && raw <= 9999) return { valid: true, value: raw }
+    return { valid: false }
+  }
+  if (typeof raw === 'string') {
+    const t = raw.trim()
+    if (!t) return { valid: true }
+    if (/^[1-9]\\d{0,3}$/.test(t)) return { valid: true, value: Number(t) }
+    return { valid: false }
+  }
+  return { valid: false }
 }
 function sanitizeLeadText(raw, maxLen) {
   if (typeof raw !== 'string') return undefined
@@ -798,6 +851,24 @@ function parseLeadConfirmationMarkdown(markdown, workspacePath) {
         ? parsed.leadSlotId.trim()
         : (typeof parsed.leadReviewer === 'string' && isValidSlotId(parsed.leadReviewer.trim()) ? parsed.leadReviewer.trim() : undefined)
       const summary = sanitizeLeadText(parsed.summary ?? parsed.rationale ?? parsed.verdictSummary, 600)
+      const rawPriorityOrder = parsed.priorityOrder ?? parsed.ranking ?? parsed.rankOrder
+      let priorityOrder
+      if (rawPriorityOrder !== undefined) {
+        if (!Array.isArray(rawPriorityOrder)) {
+          lastError = 'priorityOrder must be an array of RD-NNN issue IDs'
+          continue
+        }
+        const seenRankIds = new Set()
+        const normOrder = []
+        let badOrder = false
+        for (const entry of rawPriorityOrder) {
+          const id = normalizeIssueId(entry)
+          if (!id) { badOrder = true; break }
+          if (!seenRankIds.has(id)) { seenRankIds.add(id); normOrder.push(id) }
+        }
+        if (badOrder) { lastError = 'Malformed issueId inside priorityOrder'; continue }
+        if (normOrder.length > 0) priorityOrder = normOrder
+      }
       const rawDecisions = parsed.decisions ?? parsed.items ?? parsed.verdicts
       if (rawDecisions !== undefined && !Array.isArray(rawDecisions)) {
         lastError = 'decisions must be an array'
@@ -805,52 +876,118 @@ function parseLeadConfirmationMarkdown(markdown, workspacePath) {
       }
       const byId = new Map()
       let malformed = false
+      let malformedReason
       if (Array.isArray(rawDecisions)) {
         for (const row of rawDecisions) {
           if (!row || typeof row !== 'object' || Array.isArray(row)) { malformed = true; break }
           const issueId = normalizeIssueId(row.issueId ?? row.id)
           const decision = normalizeLeadDecision(row.decision ?? row.verdict ?? row.action ?? row.status)
           if (!issueId || !decision) { malformed = true; break }
-          const sev = normalizeSeverity(row.severity ?? row.verifiedSeverity)
-          if (decision === 'downgraded' && !sev && row.severity !== undefined && String(row.severity).trim() !== '') {
+          const rawSev = row.severity ?? row.verifiedSeverity
+          const sev = normalizeSeverity(rawSev)
+          if (rawSev !== undefined && String(rawSev).trim() !== '' && !sev) {
             malformed = true
+            malformedReason = 'Invalid severity for ' + issueId
             break
           }
+          const rankRes = parseLeadRank(row.rank ?? row.priority ?? row.priorityRank)
+          if (!rankRes.valid) {
+            malformed = true
+            malformedReason = 'Invalid rank for ' + issueId + ' (must be a positive integer)'
+            break
+          }
+          const mergedInto = normalizeIssueId(row.mergedInto ?? row.mergeInto ?? row.duplicateOf ?? row.canonicalIssueId ?? row.targetIssueId)
+          if (decision === 'merged') {
+            if (!mergedInto) {
+              malformed = true
+              malformedReason = 'Merged decision for ' + issueId + ' requires a valid mergedInto issueId'
+              break
+            }
+            if (mergedInto === issueId) {
+              malformed = true
+              malformedReason = 'Self-merge detected: ' + issueId + ' cannot merge into itself'
+              break
+            }
+          }
+          const rejectionCategory = normalizeLeadRejectionCategory(row.rejectionCategory ?? row.pruneCategory ?? row.category)
+          const revisedTitle = sanitizeLeadText(row.revisedTitle ?? row.canonicalTitle, 180)
+          const revisedSummary = sanitizeLeadText(row.revisedSummary ?? row.consolidatedSummary, 400)
+          const recommendedFix = sanitizeLeadText(row.recommendedFix ?? row.fixGuidance, 500)
           const reason = sanitizeLeadText(row.reason ?? row.note ?? row.rationale, 400)
           const evidence = sanitizeLeadText(row.evidence ?? row.counterEvidence, 500)
+          const effSev = sev || (decision === 'downgraded' ? 'low' : decision === 'upgraded' ? 'high' : undefined)
           byId.set(issueId, {
             issueId,
             decision,
-            ...(sev ? { severity: sev } : decision === 'downgraded' ? { severity: 'low' } : {}),
+            ...(effSev ? { severity: effSev } : {}),
+            ...(rankRes.value !== undefined && decision !== 'merged' && decision !== 'rejected' ? { rank: rankRes.value } : {}),
+            ...(decision === 'merged' && mergedInto ? { mergedInto } : {}),
+            ...(decision === 'rejected' && rejectionCategory ? { rejectionCategory } : {}),
+            ...(revisedTitle && decision !== 'merged' && decision !== 'rejected' ? { revisedTitle } : {}),
+            ...(revisedSummary && decision !== 'merged' && decision !== 'rejected' ? { revisedSummary } : {}),
+            ...(recommendedFix && decision !== 'merged' && decision !== 'rejected' ? { recommendedFix } : {}),
             ...(reason ? { reason } : {}),
             ...(evidence ? { evidence } : {})
           })
         }
       }
       if (malformed) {
-        lastError = 'Malformed decision entry inside reviewdock-lead-confirmation block'
+        lastError = malformedReason || 'Malformed decision entry inside reviewdock-lead-confirmation block'
         continue
       }
+      const mergeEdges = new Map()
+      for (const item of byId.values()) {
+        if (item.decision === 'merged' && item.mergedInto) mergeEdges.set(item.issueId, item.mergedInto)
+      }
+      let cycleErr
+      for (const startId of mergeEdges.keys()) {
+        const visited = new Set([startId])
+        let cur = mergeEdges.get(startId)
+        while (cur) {
+          if (visited.has(cur)) { cycleErr = 'Merge cycle detected in reviewdock-lead-confirmation involving ' + cur; break }
+          visited.add(cur)
+          cur = mergeEdges.get(cur)
+        }
+        if (cycleErr) break
+      }
+      if (cycleErr) { lastError = cycleErr; continue }
+
       const rawAdded = parsed.addedFindings ?? parsed.newFindings
       const addedFindings = []
+      let badAdded = false
       if (Array.isArray(rawAdded)) {
         for (const row of rawAdded) {
           if (!row || typeof row !== 'object' || Array.isArray(row)) continue
           const sev = normalizeSeverity(row.severity)
           const title = sanitizeLeadText(row.title, 180)
           if (!sev || !title) continue
+          const addedIssueId = normalizeIssueId(row.issueId ?? row.id)
+          const rankRes = parseLeadRank(row.rank ?? row.priority ?? row.priorityRank)
+          if (!rankRes.valid) { badAdded = true; break }
           const file = normalizeWorkspaceRelativePath(typeof row.file === 'string' ? row.file : undefined, workspacePath)
           const line = typeof row.line === 'number' && Number.isSafeInteger(row.line) && row.line >= 0
             ? row.line
             : (typeof row.line === 'string' && /^\\d+$/.test(row.line.trim()) ? Number(row.line.trim()) : undefined)
-          const detail = sanitizeLeadText(row.detail, 260)
+          const detail = sanitizeLeadText(row.detail ?? row.revisedSummary, 260)
+          const recommendedFix = sanitizeLeadText(row.recommendedFix ?? row.fixGuidance, 500)
           const evidence = sanitizeLeadText(row.evidence, 400)
-          addedFindings.push({ severity: sev, ...(file ? { file } : {}), ...(line !== undefined ? { line } : {}), title, ...(detail ? { detail } : {}), ...(evidence ? { evidence } : {}) })
+          addedFindings.push({
+            ...(addedIssueId ? { issueId: addedIssueId } : {}),
+            severity: sev,
+            ...(rankRes.value !== undefined ? { rank: rankRes.value } : {}),
+            ...(file ? { file } : {}),
+            ...(line !== undefined ? { line } : {}),
+            title,
+            ...(detail ? { detail } : {}),
+            ...(recommendedFix ? { recommendedFix } : {}),
+            ...(evidence ? { evidence } : {})
+          })
         }
       }
+      if (badAdded) { lastError = 'Invalid rank inside addedFindings'; continue }
       const archRec = parsed.architectureRecommendation ?? parsed.recommendation ?? parsed.finalRecommendation
       const hasArchRec = Boolean(archRec && typeof archRec === 'object' && !Array.isArray(archRec) && Object.keys(archRec).length > 0)
-      if (!Array.isArray(rawDecisions) && addedFindings.length === 0 && !hasArchRec && !summary) {
+      if (!Array.isArray(rawDecisions) && addedFindings.length === 0 && !hasArchRec && !summary && !(priorityOrder && priorityOrder.length > 0)) {
         lastError = 'reviewdock-lead-confirmation block has no decisions, summary, or recommendation'
         continue
       }
@@ -860,6 +997,7 @@ function parseLeadConfirmationMarkdown(markdown, workspacePath) {
         ...(rNum !== undefined ? { round: rNum } : {}),
         ...(leadSlotId ? { leadSlotId } : {}),
         ...(summary ? { summary } : {}),
+        ...(priorityOrder ? { priorityOrder } : {}),
         items: Array.from(byId.values()),
         ...(addedFindings.length > 0 ? { addedFindings } : {}),
         ...(hasArchRec ? { architectureRecommendation: archRec } : {})
@@ -1109,7 +1247,9 @@ const resolvedLeadFile = resolveLeadConfirmationPath(targetDir, round, leadExpli
 let parsedLead = null
 let leadConfirmationStatus
 let leadConfirmationSummary
-let leadCounts = { confirmed: 0, rejected: 0, downgraded: 0, added: 0 }
+let leadPriorityOrder
+let leadValidationError
+let leadCounts = { confirmed: 0, upgraded: 0, merged: 0, rejected: 0, prunedUnreasonable: 0, downgraded: 0, added: 0 }
 
 if (resolvedLeadFile) {
   parsedLead = parseLeadConfirmationMarkdown(fs.readFileSync(resolvedLeadFile, 'utf8'), workspacePath)
@@ -1121,106 +1261,232 @@ const activeLeadSlot = leadReviewerSlot || (parsedLead && parsedLead.leadSlotId)
 if (parsedLead) {
   if (!parsedLead.parsed) {
     leadConfirmationStatus = 'unparsed'
+    leadValidationError = parsedLead.error
   } else {
-    leadConfirmationStatus = 'confirmed'
-    leadConfirmationSummary = parsedLead.summary
     const leadActor = activeLeadSlot || 'lead'
+    const addedFindingsList = Array.isArray(parsedLead.addedFindings) ? parsedLead.addedFindings : []
+    const validTargetIds = new Set(entriesById.keys())
+    if (activeLeadSlot) {
+      for (const af of addedFindingsList) {
+        if (af.issueId) validTargetIds.add(af.issueId)
+      }
+    }
+    const decisionById = new Map(parsedLead.items.map(it => [it.issueId, it]))
+    const mergeEdges = new Map()
+    let mergeErr
     for (const item of parsedLead.items) {
-      const entry = entriesById.get(item.issueId)
-      if (!entry) continue
-      const userOwned = entry.validityActor === 'user' || entry.dispositionActor === 'user'
-      entry.leadDecision = item.decision
-      if (activeLeadSlot) entry.leadSlotId = activeLeadSlot
-      if (item.reason) entry.leadReason = item.reason
-      else delete entry.leadReason
-      entry.leadUpdatedAt = nowIso
-      if (item.decision === 'confirmed') {
-        leadCounts.confirmed++
-        const verifiedSev = item.severity || entry.severity
-        entry.leadSeverity = verifiedSev
-        if (!userOwned) {
-          entry.severity = verifiedSev
-          if (isBlocking(entry.severity)) {
-            if (entry.evidence) delete entry.missingEvidence
-            else entry.missingEvidence = true
-          } else {
-            delete entry.missingEvidence
+      if (item.decision !== 'merged') continue
+      if (!item.mergedInto) { mergeErr = 'Merged decision for ' + item.issueId + ' is missing a valid mergedInto target'; break }
+      if (item.mergedInto === item.issueId) { mergeErr = 'Self-merge detected: ' + item.issueId + ' cannot merge into itself'; break }
+      if (!validTargetIds.has(item.mergedInto)) { mergeErr = 'Invalid mergedInto target ' + item.mergedInto + ' for ' + item.issueId + ': finding does not exist in ledger or addedFindings'; break }
+      mergeEdges.set(item.issueId, item.mergedInto)
+    }
+    const canonicalMergeTarget = new Map()
+    if (!mergeErr && mergeEdges.size > 0) {
+      for (const startId of mergeEdges.keys()) {
+        const visited = new Set([startId])
+        let cur = mergeEdges.get(startId)
+        while (true) {
+          if (visited.has(cur)) { mergeErr = 'Merge cycle detected involving ' + cur; break }
+          if (!validTargetIds.has(cur)) { mergeErr = 'Invalid mergedInto target ' + cur + ': finding does not exist in ledger or addedFindings'; break }
+          visited.add(cur)
+          const next = mergeEdges.get(cur)
+          if (!next) {
+            if (decisionById.get(cur) && decisionById.get(cur).decision === 'rejected') {
+              mergeErr = 'Cannot merge ' + startId + ' into rejected finding ' + cur
+            } else {
+              canonicalMergeTarget.set(startId, cur)
+            }
+            break
           }
-          if (entry.validity !== 'confirmed') {
-            setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
+          cur = next
+        }
+        if (mergeErr) break
+      }
+    }
+    if (mergeErr) {
+      leadConfirmationStatus = 'unparsed'
+      leadValidationError = mergeErr
+    } else {
+      leadConfirmationStatus = 'confirmed'
+      leadConfirmationSummary = parsedLead.summary
+      if (addedFindingsList.length > 0 && activeLeadSlot) {
+        for (const af of addedFindingsList) {
+          const obs = {
+            slotId: activeLeadSlot,
+            severity: af.severity,
+            ...(af.file ? { file: af.file } : {}),
+            ...(af.line !== undefined ? { line: af.line } : {}),
+            title: af.title,
+            ...(af.detail ? { detail: af.detail } : {}),
+            ...(af.evidence ? { evidence: af.evidence } : {}),
+            round
+          }
+          const ok = obsKey(obs)
+          const existingByIdMatch = af.issueId ? entriesById.get(af.issueId) : undefined
+          const existingAdded =
+            (existingByIdMatch && (existingByIdMatch.observations || []).some(o => obsKey(o) === ok) ? existingByIdMatch : undefined) ||
+            Array.from(entriesById.values()).find(e => (e.observations || []).some(o => obsKey(o) === ok))
+          if (existingAdded) {
+            existingAdded.leadDecision = 'confirmed'
+            existingAdded.leadSeverity = af.severity
+            if (af.rank !== undefined) existingAdded.leadRank = af.rank
+            if (af.recommendedFix) existingAdded.leadRecommendedFix = af.recommendedFix
+            existingAdded.leadSlotId = activeLeadSlot
+            existingAdded.leadUpdatedAt = nowIso
+            leadCounts.added++
+            continue
+          }
+          let newId
+          if (af.issueId && !entriesById.has(af.issueId)) {
+            newId = af.issueId
+            trackNum(newId)
+          } else {
+            maxNum++
+            newId = formatIssueId(maxNum)
+          }
+          entriesById.set(newId, {
+            issueId: newId,
+            severity: af.severity,
+            ...(af.file ? { file: af.file } : {}),
+            ...(af.line !== undefined ? { line: af.line } : {}),
+            title: af.title,
+            ...(af.detail ? { detail: af.detail } : {}),
+            ...(af.evidence ? { evidence: af.evidence } : {}),
+            ...(isBlocking(af.severity) && !af.evidence ? { missingEvidence: true } : {}),
+            firstSeenRound: round,
+            lastSeenRound: round,
+            sources: [activeLeadSlot],
+            observations: [obs],
+            validity: 'confirmed',
+            validityActor: activeLeadSlot,
+            validityUpdatedAt: nowIso,
+            disposition: 'none',
+            verification: 'unverified',
+            leadDecision: 'confirmed',
+            leadSeverity: af.severity,
+            ...(af.rank !== undefined ? { leadRank: af.rank } : {}),
+            ...(af.recommendedFix ? { leadRecommendedFix: af.recommendedFix } : {}),
+            leadSlotId: activeLeadSlot,
+            leadUpdatedAt: nowIso,
+            history: [{ field: 'validity', from: 'pending', to: 'confirmed', actor: activeLeadSlot, reason: 'Added by Lead Reviewer during final confirmation', at: nowIso }]
+          })
+          leadCounts.added++
+        }
+      }
+
+      for (const e of entriesById.values()) {
+        delete e.mergedFrom
+        if (e.leadDecision !== 'confirmed' || e.leadSlotId !== activeLeadSlot) delete e.leadRank
+      }
+
+      const applyLeadSeverity = (entry, nextSev) => {
+        const baseline = entry.originalSeverity || entry.severity
+        if (nextSev !== baseline) entry.originalSeverity = baseline
+        else delete entry.originalSeverity
+        entry.severity = nextSev
+        if (isBlocking(entry.severity)) {
+          if (entry.evidence) delete entry.missingEvidence
+          else entry.missingEvidence = true
+        } else {
+          delete entry.missingEvidence
+        }
+      }
+
+      for (const item of parsedLead.items) {
+        const entry = entriesById.get(item.issueId)
+        if (!entry) continue
+        const userOwned = entry.validityActor === 'user' || entry.dispositionActor === 'user'
+        entry.leadDecision = item.decision
+        if (activeLeadSlot) entry.leadSlotId = activeLeadSlot
+        if (item.reason) entry.leadReason = item.reason
+        else delete entry.leadReason
+        entry.leadUpdatedAt = nowIso
+
+        if (item.decision === 'confirmed' || item.decision === 'upgraded' || item.decision === 'downgraded') {
+          delete entry.mergedInto
+          delete entry.leadRejectionCategory
+          const targetSev = item.severity || (item.decision === 'downgraded' ? 'low' : item.decision === 'upgraded' ? 'high' : entry.severity)
+          const preSev = entry.originalSeverity || entry.severity
+          entry.leadSeverity = targetSev
+          if (item.rank !== undefined) entry.leadRank = item.rank
+          if (item.revisedSummary) entry.leadRevisedSummary = item.revisedSummary
+          else delete entry.leadRevisedSummary
+          if (item.recommendedFix) entry.leadRecommendedFix = item.recommendedFix
+          else delete entry.leadRecommendedFix
+          if (item.decision === 'confirmed') leadCounts.confirmed++
+          else if (item.decision === 'upgraded') leadCounts.upgraded++
+          else if (item.decision === 'downgraded') leadCounts.downgraded++
+          if (item.decision === 'confirmed' && SEVERITY_RANK[targetSev] < SEVERITY_RANK[preSev]) leadCounts.upgraded++
+          if (!userOwned) {
+            applyLeadSeverity(entry, targetSev)
+            if (item.revisedTitle) entry.title = item.revisedTitle
+            if (item.decision === 'downgraded') {
+              if (entry.validity === 'pending') setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
+            } else if (entry.validity !== 'confirmed') {
+              setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
+              delete entry.withdrawnWithEvidence
+            }
+          }
+        } else if (item.decision === 'merged') {
+          leadCounts.merged++
+          const rootId = canonicalMergeTarget.get(item.issueId)
+          entry.mergedInto = rootId
+          delete entry.leadSeverity
+          delete entry.leadRank
+          delete entry.leadRejectionCategory
+          delete entry.leadRevisedSummary
+          delete entry.leadRecommendedFix
+          const target = entriesById.get(rootId)
+          if (target) {
+            for (const s of entry.sources || []) {
+              if (!target.sources.includes(s)) target.sources.push(s)
+            }
+            if (!target.evidence && entry.evidence) {
+              target.evidence = entry.evidence
+              if (isBlocking(target.severity)) delete target.missingEvidence
+            }
+            const mergedList = Array.isArray(target.mergedFrom) ? target.mergedFrom : []
+            if (!mergedList.includes(entry.issueId)) {
+              mergedList.push(entry.issueId)
+              mergedList.sort((a, b) => parseIssueNumber(a) - parseIssueNumber(b) || cmpCodePoint(a, b))
+            }
+            target.mergedFrom = mergedList
+          }
+        } else if (item.decision === 'rejected') {
+          leadCounts.rejected++
+          if (isUnreasonableCategory(item.rejectionCategory)) leadCounts.prunedUnreasonable++
+          delete entry.leadSeverity
+          delete entry.leadRank
+          delete entry.mergedInto
+          delete entry.leadRevisedSummary
+          delete entry.leadRecommendedFix
+          if (item.rejectionCategory) entry.leadRejectionCategory = item.rejectionCategory
+          else delete entry.leadRejectionCategory
+          if (!userOwned) {
+            setValidity(entry, 'rejected', leadActor, nowIso, item.reason, item.evidence)
             delete entry.withdrawnWithEvidence
           }
         }
-      } else if (item.decision === 'rejected') {
-        leadCounts.rejected++
-        delete entry.leadSeverity
-        if (!userOwned) {
-          setValidity(entry, 'rejected', leadActor, nowIso, item.reason, item.evidence)
-          delete entry.withdrawnWithEvidence
-        }
-      } else if (item.decision === 'downgraded') {
-        leadCounts.downgraded++
-        const nextSev = item.severity || 'low'
-        entry.leadSeverity = nextSev
-        if (!userOwned) {
-          entry.severity = nextSev
-          if (!isBlocking(entry.severity)) delete entry.missingEvidence
-          if (entry.validity === 'pending') {
-            setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
-          }
+      }
+
+      if (Array.isArray(parsedLead.priorityOrder) && parsedLead.priorityOrder.length > 0) {
+        let nextPos = 1
+        const seenCanon = new Set()
+        for (const rawId of parsedLead.priorityOrder) {
+          const resolvedId = canonicalMergeTarget.get(rawId) || rawId
+          if (seenCanon.has(resolvedId)) continue
+          seenCanon.add(resolvedId)
+          const entry = entriesById.get(resolvedId)
+          if (!entry || isEntryExcludedByLead(entry)) continue
+          if (entry.leadRank === undefined) entry.leadRank = nextPos
+          nextPos++
         }
       }
-    }
-    if (Array.isArray(parsedLead.addedFindings) && parsedLead.addedFindings.length > 0 && activeLeadSlot) {
-      for (const af of parsedLead.addedFindings) {
-        const obs = {
-          slotId: activeLeadSlot,
-          severity: af.severity,
-          ...(af.file ? { file: af.file } : {}),
-          ...(af.line !== undefined ? { line: af.line } : {}),
-          title: af.title,
-          ...(af.detail ? { detail: af.detail } : {}),
-          ...(af.evidence ? { evidence: af.evidence } : {}),
-          round
-        }
-        const ok = obsKey(obs)
-        const existingAdded = Array.from(entriesById.values()).find(e => (e.observations || []).some(o => obsKey(o) === ok))
-        if (existingAdded) {
-          existingAdded.leadDecision = 'confirmed'
-          existingAdded.leadSeverity = af.severity
-          existingAdded.leadSlotId = activeLeadSlot
-          existingAdded.leadUpdatedAt = nowIso
-          leadCounts.added++
-          continue
-        }
-        maxNum++
-        const newId = formatIssueId(maxNum)
-        entriesById.set(newId, {
-          issueId: newId,
-          severity: af.severity,
-          ...(af.file ? { file: af.file } : {}),
-          ...(af.line !== undefined ? { line: af.line } : {}),
-          title: af.title,
-          ...(af.detail ? { detail: af.detail } : {}),
-          ...(af.evidence ? { evidence: af.evidence } : {}),
-          ...(isBlocking(af.severity) && !af.evidence ? { missingEvidence: true } : {}),
-          firstSeenRound: round,
-          lastSeenRound: round,
-          sources: [activeLeadSlot],
-          observations: [obs],
-          validity: 'confirmed',
-          validityActor: activeLeadSlot,
-          validityUpdatedAt: nowIso,
-          disposition: 'none',
-          verification: 'unverified',
-          leadDecision: 'confirmed',
-          leadSeverity: af.severity,
-          leadSlotId: activeLeadSlot,
-          leadUpdatedAt: nowIso,
-          history: [{ field: 'validity', from: 'pending', to: 'confirmed', actor: activeLeadSlot, reason: 'Added by Lead Reviewer during final confirmation', at: nowIso }]
-        })
-        leadCounts.added++
-      }
+      const activeRanked = sortEntriesByPriority(
+        Array.from(entriesById.values()).filter(e => !isEntryExcludedByLead(e) && typeof e.leadRank === 'number')
+      )
+      if (activeRanked.length > 0) leadPriorityOrder = activeRanked.map(e => e.issueId)
     }
   }
 }
@@ -1400,6 +1666,13 @@ for (const entry of entriesById.values()) {
   if (
     prev.leadDecision === entry.leadDecision &&
     prev.leadSeverity === entry.leadSeverity &&
+    prev.originalSeverity === entry.originalSeverity &&
+    prev.leadRank === entry.leadRank &&
+    prev.mergedInto === entry.mergedInto &&
+    JSON.stringify(prev.mergedFrom || []) === JSON.stringify(entry.mergedFrom || []) &&
+    prev.leadRejectionCategory === entry.leadRejectionCategory &&
+    (prev.leadRevisedSummary || '') === (entry.leadRevisedSummary || '') &&
+    (prev.leadRecommendedFix || '') === (entry.leadRecommendedFix || '') &&
     (prev.leadReason || '') === (entry.leadReason || '') &&
     prev.leadSlotId === entry.leadSlotId
   ) {
@@ -1416,9 +1689,7 @@ for (const entry of entriesById.values()) {
   }
 }
 
-const orderedEntries = Array.from(entriesById.values()).sort(
-  (a, b) => parseIssueNumber(a.issueId) - parseIssueNumber(b.issueId) || cmpCodePoint(a.issueId, b.issueId)
-)
+const orderedEntries = sortEntriesByPriority(Array.from(entriesById.values()))
 const missingVerificationSlots = Array.from(missingVerificationSlotsSet)
 const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
   (a, b) => parseIssueNumber(a) - parseIssueNumber(b) || cmpCodePoint(a, b)
@@ -1539,6 +1810,11 @@ const ledger = {
   ...(activeLeadSlot ? { leadReviewer: activeLeadSlot } : {}),
   ...(leadConfirmationStatus ? { leadConfirmationStatus } : {}),
   ...(leadConfirmationSummary ? { leadConfirmationSummary } : {}),
+  ...(leadPriorityOrder && leadPriorityOrder.length > 0 ? { leadPriorityOrder } : {}),
+  ...(leadCounts.merged > 0 ? { leadMergedCount: leadCounts.merged } : {}),
+  ...(leadCounts.upgraded > 0 ? { leadUpgradedCount: leadCounts.upgraded } : {}),
+  ...(leadCounts.prunedUnreasonable > 0 ? { leadPrunedUnreasonableCount: leadCounts.prunedUnreasonable } : {}),
+  ...(leadValidationError ? { leadValidationError } : {}),
   ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
   ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
   ...(proposerFixQueue.length > 0 ? { proposerFixQueue } : {}),
@@ -1547,7 +1823,7 @@ const ledger = {
 const ledgerPath = path.join(targetDir, 'findings-ledger.json')
 atomicWriteJson(ledgerPath, ledger)
 
-const blockingEntries = orderedEntries.filter(e => isBlocking(e.severity))
+const blockingEntries = orderedEntries.filter(e => isBlocking(e.severity) && !isEntryExcludedByLead(e))
 const leadFailedApply = Boolean(applyLeadFlag && leadConfirmationStatus === 'unparsed')
 const output = {
   ok: !leadFailedApply,
@@ -1557,6 +1833,7 @@ const output = {
   totalCount: orderedEntries.length,
   blockingCount: blockingEntries.length,
   pendingBlockingCount: blockingEntries.filter(e => !isBlockingEntryResolved(e)).length,
+  ...(leadPriorityOrder && leadPriorityOrder.length > 0 ? { priorityOrder: leadPriorityOrder } : {}),
   proposerFixQueue,
   ...(activeLeadSlot ? { leadReviewer: activeLeadSlot, leadConfirmationRequired: leadRequiredForRound, leadConfirmationStatus } : {}),
   ...(parsedLead ? {
@@ -1565,10 +1842,13 @@ const output = {
       ...(resolvedLeadFile ? { reportPath: resolvedLeadFile } : {}),
       ...(leadConfirmationSummary ? { summary: leadConfirmationSummary } : {}),
       confirmedCount: leadCounts.confirmed,
+      upgradedCount: leadCounts.upgraded,
+      mergedCount: leadCounts.merged,
       rejectedCount: leadCounts.rejected,
+      prunedUnreasonableCount: leadCounts.prunedUnreasonable,
       downgradedCount: leadCounts.downgraded,
       addedCount: leadCounts.added,
-      ...(parsedLead.error ? { error: parsedLead.error } : {})
+      ...(leadValidationError || parsedLead.error ? { error: leadValidationError || parsedLead.error } : {})
     }
   } : {}),
   ...(architectureCrossReview ? { architectureCrossReview } : {}),
@@ -1577,6 +1857,8 @@ const output = {
   issues: orderedEntries.map(e => ({
     issueId: e.issueId,
     severity: e.severity,
+    ...(e.originalSeverity ? { originalSeverity: e.originalSeverity } : {}),
+    ...(e.leadRank !== undefined ? { leadRank: e.leadRank } : {}),
     ...(e.file ? { file: e.file } : {}),
     ...(e.line !== undefined ? { line: e.line } : {}),
     title: e.title,
@@ -1591,6 +1873,11 @@ const output = {
     ...(e.requiresVerification ? { requiresVerification: true } : {}),
     ...(e.leadDecision ? { leadDecision: e.leadDecision } : {}),
     ...(e.leadSeverity ? { leadSeverity: e.leadSeverity } : {}),
+    ...(e.mergedInto ? { mergedInto: e.mergedInto } : {}),
+    ...(e.mergedFrom && e.mergedFrom.length > 0 ? { mergedFrom: e.mergedFrom } : {}),
+    ...(e.leadRejectionCategory ? { leadRejectionCategory: e.leadRejectionCategory } : {}),
+    ...(e.leadRevisedSummary ? { leadRevisedSummary: e.leadRevisedSummary } : {}),
+    ...(e.leadRecommendedFix ? { leadRecommendedFix: e.leadRecommendedFix } : {}),
     ...(e.leadReason ? { leadReason: e.leadReason } : {}),
     ...(e.leadSlotId ? { leadSlotId: e.leadSlotId } : {})
   }))

@@ -293,7 +293,13 @@ export type FindingVerification = 'unverified' | 'passed' | 'failed'
 export type FindingActor = 'origin' | 'reviewer' | 'lead' | 'user' | ReviewerSlotId
 export type ReviewVerificationResult = 'fixed' | 'not_fixed' | 'regressed' | 'upheld' | 'withdrawn'
 export type UserFindingDecisionAction = 'to_fix' | 'rejected' | 'accepted_risk' | 'reset'
-export type LeadConfirmationDecision = 'confirmed' | 'rejected' | 'downgraded'
+export type LeadConfirmationDecision = 'confirmed' | 'upgraded' | 'downgraded' | 'merged' | 'rejected'
+export type LeadRejectionCategory =
+  | 'false-positive'
+  | 'unreasonable-change'
+  | 'over-engineering'
+  | 'out-of-scope'
+  | 'duplicate'
 export type LeadConfirmationPhase =
   | 'pending'
   | 'confirming'
@@ -307,17 +313,33 @@ export type LeadConfirmationItem = {
   issueId: string
   decision: LeadConfirmationDecision
   severity?: FindingSeverity
+  /** Authoritative 1-based execution/review rank assigned by Lead Reviewer */
+  rank?: number
+  /** Canonical target finding ID when decision === 'merged' */
+  mergedInto?: string
+  /** Optional structured pruning/rejection category when decision === 'rejected' */
+  rejectionCategory?: LeadRejectionCategory
+  /** Optional consolidated title formulated by Lead Reviewer on a canonical kept finding */
+  revisedTitle?: string
+  /** Optional consolidated root-cause summary formulated by Lead Reviewer */
+  revisedSummary?: string
+  /** Optional minimal recommended fix guidance formulated by Lead Reviewer */
+  recommendedFix?: string
   reason?: string
   evidence?: string
 }
 
 export type LeadAddedFinding = {
+  /** Optional explicit RD-NNN issueId so mergedInto / priorityOrder can target a newly synthesized canonical finding */
+  issueId?: string
   severity: FindingSeverity
+  rank?: number
   file?: string
   line?: number
   isDirectory?: boolean
   title: string
   detail?: string
+  recommendedFix?: string
   evidence?: string
 }
 
@@ -329,6 +351,7 @@ export type LeadArchitectureDisagreementResolution = {
 
 export type LeadArchitectureRejectedProposal = {
   proposal: string
+  category?: LeadRejectionCategory
   reason?: string
 }
 
@@ -347,6 +370,8 @@ export type ParsedLeadConfirmation = {
   round?: number
   leadSlotId?: ReviewerSlotId
   summary?: string
+  /** Authoritative ordered list of canonical RD-NNN issue IDs for execution & display */
+  priorityOrder?: string[]
   items: LeadConfirmationItem[]
   addedFindings?: LeadAddedFinding[]
   architectureRecommendation?: LeadArchitectureRecommendation
@@ -367,7 +392,10 @@ export type CrLeadConfirmationState = {
   startedAt?: number
   completedAt?: number
   confirmedCount?: number
+  upgradedCount?: number
+  mergedCount?: number
   rejectedCount?: number
+  prunedUnreasonableCount?: number
   downgradedCount?: number
   addedCount?: number
   summary?: string
@@ -535,11 +563,25 @@ export type LedgerFindingEntry = {
   verifications?: LedgerVerificationVote[]
   /** True for blocking findings carried over from a previous round that require R2+ verification */
   requiresVerification?: boolean
+  /** Original pre-Lead severity preserved when Lead upgrades or downgrades severity */
+  originalSeverity?: FindingSeverity
   /** Lead Reviewer final confirmation decision recorded for this finding */
   leadDecision?: LeadConfirmationDecision
-  /** Severity verified or downgraded by the Lead Reviewer */
+  /** Severity verified, upgraded, or downgraded by the Lead Reviewer */
   leadSeverity?: FindingSeverity
-  /** Concise Lead Reviewer confirmation/rejection/downgrade rationale */
+  /** Authoritative 1-based execution/review rank assigned by the Lead Reviewer */
+  leadRank?: number
+  /** Canonical target finding ID when this duplicate/symptom entry was merged away by Lead */
+  mergedInto?: string
+  /** Duplicate/symptom finding IDs absorbed into this canonical entry by Lead */
+  mergedFrom?: string[]
+  /** Structured pruning/rejection category recorded by the Lead Reviewer */
+  leadRejectionCategory?: LeadRejectionCategory
+  /** Consolidated root-cause summary formulated by the Lead Reviewer */
+  leadRevisedSummary?: string
+  /** Minimal recommended fix guidance formulated by the Lead Reviewer */
+  leadRecommendedFix?: string
+  /** Concise Lead Reviewer confirmation/rejection/downgrade/merge rationale */
   leadReason?: string
   /** Slot ID of the Lead Reviewer that adjudicated this finding */
   leadSlotId?: ReviewerSlotId
@@ -566,6 +608,11 @@ export type CrFindingsLedger = {
   leadReviewer?: ReviewerSlotId
   leadConfirmationStatus?: 'pending' | 'confirmed' | 'unparsed' | 'skipped'
   leadConfirmationSummary?: string
+  leadPriorityOrder?: string[]
+  leadMergedCount?: number
+  leadUpgradedCount?: number
+  leadPrunedUnreasonableCount?: number
+  leadValidationError?: string
   missingVerificationSlots?: ReviewerSlotId[]
   missingVerificationIssueIds?: string[]
   proposerFixQueue?: ProposerFixQueueEntry[]

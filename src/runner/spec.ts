@@ -1239,25 +1239,34 @@ export function buildCoordinatorSpecMarkdown(
 
     if (isArchitecture) {
       sections.push(
-        `## Lead Reviewer Final Architecture Confirmation (\`${leadSlot}\` — Strictly Read-Only, After Cross-Review Settles)`,
+        `## Lead Reviewer Final Architecture Confirmation (\`${leadSlot}\` — Strictly Read-Only Curation Gate, After Cross-Review Settles)`,
         [
-          `Lead Reviewer \`${leadSlot}\`${leadHookNote} participates in Round 1 independent review (strict O8 isolation)${isArchMultiRound ? ` and Rounds 2..${effectiveMaxRounds} peer cross-review` : ''}. Once ${isArchMultiRound ? 'independent review and peer cross-review settle (when `prepare-triage.mjs` returns a `synthesize-*` action)' : 'Round 1 independent reviews settle'}, run the **strictly read-only Lead Final Architecture Confirmation pass** BEFORE writing final summary/synthesis:`,
+          `Lead Reviewer \`${leadSlot}\`${leadHookNote} participates in Round 1 independent review (strict O8 isolation)${isArchMultiRound ? ` and Rounds 2..${effectiveMaxRounds} peer cross-review` : ''}. Once ${isArchMultiRound ? 'independent review and peer cross-review settle (when `prepare-triage.mjs` returns a `synthesize-*` action)' : 'Round 1 independent reviews settle'}, run the **strictly read-only Lead Final Architecture Curation & Confirmation pass** BEFORE writing final summary/synthesis:`,
           `1. Check \`${stopFile}\` first. Update the final round's \`coordinator-state.json\` to \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "${LEAD_CONFIRMATION_FILENAME}"\`.`,
-          `2. Write \`<finalRoundDir>/spec-lead-${leadSlot}.md\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY** (${isBotHomeOnly ? 'NEVER edit ANY file in the Bot Home directory' : 'NEVER edit ANY project file or run git write commands'}), read all rounds' peer reports + cross-review exchanges + merged \`findings-ledger.json\`, verify key technical claims against real code/proposal, and write \`<finalRoundDir>/${LEAD_CONFIRMATION_FILENAME}\` in ${reportLang} containing BOTH concise Markdown sections AND a mandatory fenced \`reviewdock-lead-confirmation\` JSON block:`,
+          `2. Write \`<finalRoundDir>/spec-lead-${leadSlot}.md\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY** (${isBotHomeOnly ? 'NEVER edit ANY file in the Bot Home directory' : 'NEVER edit ANY project file or run git write commands'}), read all rounds' peer reports + cross-review exchanges + merged \`findings-ledger.json\`, and perform all 5 Lead curation duties:`,
+          '   - **Audit & Verify**: check every received finding and architectural claim against real code / design docs.',
+          '   - **Re-merge / Consolidate**: collapse overlapping or symptom-vs-root-cause entries (`decision: "merged"`, `mergedInto: "<canonical RD-NNN>"`) and optionally refine canonical entries with `revisedTitle` / `revisedSummary` / `recommendedFix` (target MUST exist in ledger or `addedFindings`; never self-merge or create cycles).',
+          '   - **Re-rate Severity**: recalibrate severity (`High` / `Medium` / `Low` / `Info`), supporting both `upgraded` (raising underestimated risks) and `downgraded` (lowering exaggerated noise).',
+          '   - **Re-rank by Impact**: assign authoritative execution/priority order (`rank: 1, 2, ...` and/or `priorityOrder: ["RD-001", ...]`).',
+          '   - **Prune Unreasonable Proposals**: reject false positives and over-engineered, unreasonable, or out-of-scope proposals (`decision: "rejected"` + `rejectionCategory`: `"false-positive" | "unreasonable-change" | "over-engineering" | "out-of-scope" | "duplicate"` + `reason`), AND include an explicit **Pruned / Rejected Proposals** section (`rejectedProposals`) explaining why each dropped proposal was pruned.',
+          `   - Write \`<finalRoundDir>/${LEAD_CONFIRMATION_FILENAME}\` in ${reportLang} containing BOTH concise Markdown sections (consolidated priority-ranked recommendations + explicit Pruned / Rejected Proposals section) AND a mandatory fenced \`reviewdock-lead-confirmation\` JSON block:`,
           '```json',
           JSON.stringify({
             round,
             leadSlotId: leadSlot,
-            summary: '<concise authoritative final confirmation summary>',
+            summary: '<concise authoritative final curation summary>',
+            priorityOrder: ['RD-001', 'RD-004'],
             decisions: [
-              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', reason: '<verified rationale>' },
-              { issueId: 'RD-002', decision: 'rejected', reason: '<why false positive or rejected>' },
-              { issueId: 'RD-003', decision: 'downgraded', severity: 'low', reason: '<why downgraded>' }
+              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', rank: 1, revisedTitle: '<consolidated root-cause title>', revisedSummary: '<authoritative synthesis>', recommendedFix: '<minimal design change>', reason: '<verified rationale>' },
+              { issueId: 'RD-002', decision: 'merged', mergedInto: 'RD-001', reason: '<duplicate/symptom of RD-001>' },
+              { issueId: 'RD-003', decision: 'rejected', rejectionCategory: 'over-engineering', reason: '<unnecessary complexity; simpler boundary suffices>' },
+              { issueId: 'RD-004', decision: 'upgraded', severity: 'medium', rank: 2, reason: '<real consistency risk underestimated by peer>' },
+              { issueId: 'RD-005', decision: 'downgraded', severity: 'low', reason: '<advisory polish only>' }
             ],
             architectureRecommendation: {
-              confirmedOptimizations: ['<prioritized consensus optimization>'],
+              confirmedOptimizations: ['#1 <highest-impact consolidated optimization>', '#2 <next optimization>'],
               adjudicatedDisagreements: [{ topic: '<topic>', resolution: '<Lead decision>', rationale: '<why>' }],
-              rejectedProposals: [{ proposal: '<pruned proposal>', reason: '<why rejected>' }],
+              rejectedProposals: [{ proposal: '<pruned over-engineered/unreasonable proposal>', category: 'over-engineering', reason: '<why pruned>' }],
               remainingTradeOffs: ['<owner-level strategic trade-off>'],
               simplerAlternative: '<simpler alternative>',
               falsificationCondition: '<overturn / invalidation condition>'
@@ -1266,45 +1275,60 @@ export function buildCoordinatorSpecMarkdown(
           '```',
           '3. Dispatch Lead Final Architecture Confirmation (prefer live session reuse, clean fallback to `worker-start`):',
           leadReuseCmd,
-          `4. Wait for \`worker_done\`, then run \`${applyLeadCmd}\` (passing \`--dir <finalRoundDir>\` if on Round 2+). **Fail-Closed Rule**: if \`${LEAD_CONFIRMATION_FILENAME}\` is missing or \`leadConfirmationStatus === "unparsed"\`, NEVER declare \`PASS\` — report the unverified Lead confirmation state.`,
-          `5. Use the Lead-confirmed final recommendation as the authoritative content in \`<finalRoundDir>/architecture-brief.md\` while preserving ReviewDock's O3 single-source-of-truth verdict header from \`review-summary.md\`.`
+          `4. Wait for \`worker_done\`, then run \`${applyLeadCmd}\` (passing \`--dir <finalRoundDir>\` if on Round 2+). **Fail-Closed Rule**: if \`${LEAD_CONFIRMATION_FILENAME}\` is missing or \`leadConfirmationStatus === "unparsed"\` (including invalid/cyclic \`mergedInto\` targets), NEVER declare \`PASS\` — report the unverified Lead confirmation state.`,
+          `5. Use the Lead-curated, priority-ranked final recommendation (including the explicit Pruned / Rejected Proposals section) as the authoritative content in \`<finalRoundDir>/architecture-brief.md\` while preserving ReviewDock's O3 single-source-of-truth verdict header from \`review-summary.md\`.`
         ].join('\n')
       )
     } else {
+      const round2FixDiffAuditBullets = round >= 2
+        ? [
+            `   - **Round ${round} Fix-Diff & Unreasonable-Edit Audit (MANDATORY)**: ALSO inspect the current workspace diff (\`git diff\`) AND the previous round's \`fix-*.patch\` / \`fix-summary-*.md\` changes to audit whether fixes introduced ANY **unreasonable, over-broad, scope-creeping, or regression-inducing edits**. If an unreasonable or unintended edit was introduced during fixing, emit a blocking finding in \`addedFindings\` (or confirm a peer's regression finding) instructing to revert/tighten it; otherwise explicitly sign off in \`summary\` that the applied edits are clean and minimal.`
+          ]
+        : [
+            '   - **Round 2+ Fix-Diff Audit Rule**: on every subsequent Round `r >= 2` regression round, ALSO inspect the workspace diff (`git diff`) and previous round\'s `fix-*.patch` / `fix-summary-*.md` to catch any **unreasonable, over-broad, scope-creeping, or regression-inducing edits** introduced during fixing — emitting a blocking finding in `addedFindings` (or confirming a peer\'s regression finding) to revert/tighten unreasonable edits, or signing off in `summary` that applied edits are clean and minimal.'
+          ]
       sections.push(
-        `## Step 2.5 — Lead Reviewer Final Confirmation (\`${leadSlot}\` — Strictly Read-Only, Before Fix or Settlement)`,
+        `## Step 2.5 — Lead Reviewer Final Confirmation (\`${leadSlot}\` — Strictly Read-Only Curation Gate, Before Fix or Settlement)`,
         [
-          `Lead Reviewer \`${leadSlot}\`${leadHookNote} runs in Round ${round} independent review under strict O8 isolation alongside all peers. After ALL Round ${round} reviewers finish and \`prepare-triage.mjs\` materializes \`${FINDINGS_LEDGER_FILENAME}\`, you MUST run a **strictly read-only Lead Confirmation pass** BEFORE applying any fix or settling the round:`,
+          `Lead Reviewer \`${leadSlot}\`${leadHookNote} runs in Round ${round} independent review under strict O8 isolation alongside all peers. After ALL Round ${round} reviewers finish and \`prepare-triage.mjs\` materializes \`${FINDINGS_LEDGER_FILENAME}\`, you MUST run a **strictly read-only Lead Curation & Confirmation pass** BEFORE applying any fix or settling the round:`,
           `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, and \`leadConfirmationPath: "${LEAD_CONFIRMATION_FILENAME}"\`.`,
-          `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to:`,
+          `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to execute all **5 Lead Curation Duties**:`,
           isBotHomeOnly
             ? `   - Stay **STRICTLY READ-ONLY**: NEVER edit, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`).`
             : `   - Stay **STRICTLY READ-ONLY**: NEVER edit any repository file or run git write commands during confirmation (fixes remain owned by the configured fix executor in Step 3).`,
           `   - Read ALL Round ${round} peer reports, its own Round ${round} report, and \`${ledgerPath}\`.`,
-          '   - Verify every `RD-NNN` finding against real source code and assign a verdict (`confirmed` / `rejected` / `downgraded`) with verified `severity` and concise `reason` (plus any genuinely missed defects in `addedFindings`).',
+          '   - **(1) Audit & Verify**: verify every `RD-NNN` finding against real source code / diff (plus add any genuinely missed defects in `addedFindings`).',
+          ...round2FixDiffAuditBullets,
+          '   - **(2) Re-merge / Consolidate**: merge duplicate or symptom-vs-root-cause findings (`decision: "merged"`, `mergedInto: "<canonical RD-NNN>"`) so the canonical root-cause entry absorbs proposing `sources` and merged duplicates are excluded from blocking counts and fix queues. Optionally refine kept canonical entries with `revisedTitle`, `revisedSummary`, and `recommendedFix`. Canonical targets MUST exist in the ledger (or `addedFindings`); never self-merge or form cycles.',
+          '   - **(3) Re-rate Severity (Upgrades & Downgrades)**: assign authoritative verified severity (`High` / `Medium` / `Low` / `Info`). Use `decision: "upgraded"` (or higher `severity` on `confirmed`) to elevate underestimated blockers into the fix queue, and `decision: "downgraded"` to lower exaggerated non-blockers out of auto-fix.',
+          '   - **(4) Re-rank Execution Priority**: rank all kept findings (`rank: 1, 2, ...` and/or top-level `priorityOrder: ["RD-001", ...]`) by root-cause dependency and real impact so downstream fixes address root causes and top blockers first.',
+          '   - **(5) Prune False Positives & Unreasonable Changes**: reject false positives AND unreasonable, over-engineered, risky, or out-of-scope suggested changes (`decision: "rejected"`, structured `rejectionCategory`: `"false-positive" | "unreasonable-change" | "over-engineering" | "out-of-scope" | "duplicate"`, plus concise `reason`).',
           `   - Atomically write \`${leadReportPath}\` in ${reportLang} containing concise Markdown rationale AND a mandatory fenced \`reviewdock-lead-confirmation\` JSON block:`,
           '```json',
           JSON.stringify({
             round,
             leadSlotId: leadSlot,
-            summary: '<concise Lead confirmation summary>',
+            summary: '<concise Lead curation summary>',
+            priorityOrder: ['RD-001', 'RD-004'],
             decisions: [
-              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', reason: '<verified in real code>' },
-              { issueId: 'RD-002', decision: 'rejected', reason: '<verified false positive with code reference>' },
-              { issueId: 'RD-003', decision: 'downgraded', severity: 'low', reason: '<non-blocking impact>' }
+              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', rank: 1, revisedTitle: '<optional consolidated root-cause title>', revisedSummary: '<optional consolidated summary>', recommendedFix: '<optional minimal fix guidance>', reason: '<verified in real code>' },
+              { issueId: 'RD-002', decision: 'merged', mergedInto: 'RD-001', reason: '<duplicate/symptom of RD-001>' },
+              { issueId: 'RD-003', decision: 'rejected', rejectionCategory: 'unreasonable-change', reason: '<unnecessary risky churn / over-engineering>' },
+              { issueId: 'RD-004', decision: 'upgraded', severity: 'medium', rank: 2, reason: '<underestimated real defect>' },
+              { issueId: 'RD-005', decision: 'downgraded', severity: 'low', reason: '<non-blocking impact>' }
             ],
             addedFindings: []
           }, null, 2),
           '```',
-          '3. Dispatch Lead Confirmation (prefer live session reuse to keep full context, clean fallback to `worker-start`):',
+          '3. Dispatch Lead Curation & Confirmation (prefer live session reuse to keep full context, clean fallback to `worker-start`):',
           leadReuseCmd,
-          `4. Wait for \`worker_done\` (never poll/sleep), then synchronously run \`${applyLeadCmd}\` to apply Lead's decisions into \`${ledgerPath}\` and recompute \`proposerFixQueue\`.`,
-          '5. **Fix Gate & Fail-Closed Authority**:',
-          '   - **ONLY Lead-confirmed blocking (`High` / `Medium`) findings** (and any user-overridden `to_fix` entries) may trigger Step 3 fixes (both single-author fix and proposer-owned sequential `fixWithReviewer`).',
-          '   - Findings rejected by the Lead as false positives or downgraded to `Low`/`Info` are excluded from auto-fix while remaining transparently recorded in the ledger & summary.',
+          `4. Wait for \`worker_done\` (never poll/sleep), then synchronously run \`${applyLeadCmd}\` to apply Lead's merges, re-ranking, severity recalibrations, and pruning into \`${ledgerPath}\` and recompute priority-ordered \`proposerFixQueue\`.`,
+          '5. **Fix Gate, Priority Order & Fail-Closed Authority**:',
+          '   - **ONLY Lead-confirmed / Lead-upgraded blocking (`High` / `Medium`) canonical findings** (and any user-overridden `to_fix` entries) may trigger Step 3 fixes (both single-author fix and proposer-owned sequential `fixWithReviewer`), executed in **Lead\'s authoritative `#1, #2, ...` priority order** (`priorityOrder` / `leadRank`).',
+          '   - Findings merged into a canonical issue, rejected/pruned as false positives or unreasonable changes, or downgraded to `Low`/`Info` are excluded from auto-fix while remaining transparently recorded in the ledger & summary.',
           '   - If Lead rejected/downgraded ALL blocking findings (zero actionable High/Medium remain), skip Step 3 completely, update `coordinator-state.json` to `phase: "completed"`, and present the summary quoting ReviewDock\'s canonical verdict.',
-          '   - **Fail-Closed Rule**: if `lead-confirmation.md` is missing or `prepare-triage.mjs --apply-lead` reports `leadConfirmationStatus: "unparsed"`, NEVER proceed to fixes or declare `PASS`; halt and surface the unverified Lead confirmation error.',
-          `   - Repeat this exact Lead Confirmation pass on every Round 2+ regression round that runs with 2+ reviewers including \`${leadSlot}\`.`
+          '   - **Fail-Closed Rule**: if `lead-confirmation.md` is missing or `prepare-triage.mjs --apply-lead` reports `leadConfirmationStatus: "unparsed"` (including malformed JSON, self-merges, merge cycles, or unknown `mergedInto` targets), NEVER proceed to fixes or declare `PASS`; halt and surface the unverified Lead confirmation error.',
+          `   - Repeat this exact Lead Curation pass (including the Round 2+ Fix-Diff Audit of \`git diff\` and prior \`fix-*.patch\`) on every Round 2+ regression round that runs with 2+ reviewers including \`${leadSlot}\`.`
         ].join('\n')
       )
     }
@@ -1435,7 +1459,7 @@ export function buildCoordinatorSpecMarkdown(
         '2. **Oscillation & Conflict Circuit Breaker (Hard Stop + Mandatory Halted Signal for Human Decision)**:',
         `   - If reviewers directly contradict each other on how to fix the same file/design, OR if in Round \`R >= 2\` the count of blocking (**High + Medium**) findings did **not decrease** compared to Round \`R - 1\`, **HALT the auto-fix loop immediately**. Do NOT keep editing; atomically update \`${stateFile}\` with \`{"phase":"halted","decision":"halted","reason":"<conflict or non-convergence reason>"}\` (and/or write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"halted","filesChanged":0,"changedFiles":[],"reason":"<conflict or non-convergence reason>"} -->\` OR \`${decisionFilePath}\` with \`{"decision":"halted","reason":"<conflict or non-convergence reason>","round":${round}}\`) and present the exact conflict or non-converging blockers to the user for human decision.`,
         `3. **Single-Author Minimal Surgical Fix (YOU — \`${authorAgent}\` — across ALL rounds)**:`,
-        `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain (and the circuit breaker did not trip): fix them directly in the working tree yourself using the **minimal surgical patch** needed (no opportunistic refactoring of untouched code). Never delegate code edits to background reviewer workers.`,
+        `   - Only when Round < ${run.maxRounds} and confirmed objective **High / Medium** findings remain (and the circuit breaker did not trip): fix them directly in the working tree yourself using the **minimal surgical patch** needed (no opportunistic refactoring of untouched code)${leadSlot ? ', strictly following Lead\'s prioritized `#1, #2, ...` `leadRank` / `priorityOrder` order (fixing root causes first, honoring `recommendedFix`, and skipping Lead-merged duplicates and Lead-pruned items)' : ''}. Never delegate code edits to background reviewer workers.`,
         '   - Run relevant build/typecheck/tests and never run `git commit`, `git push`, `git reset --hard`, or switch branches.',
         `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` AND a fenced \`reviewdock-dispositions\` JSON array (or inline \`dispositions\` field) giving an explicit per-item disposition for **every** blocking \`issueId\` from \`${FINDINGS_LEDGER_FILENAME}\`: \`[{"issueId":"RD-001","action":"accepted","reason":"Fixed guard"},{"issueId":"RD-002","action":"rejected","reason":"Guarded upstream","counterEvidence":"src/middleware.ts:15"}]\` (any omitted blocking \`issueId\` remains \`pending\` and is never silently dropped; honor any persisted \`actor === "user"\` decisions). Update \`${stateFile}\` with \`decision\`, \`phase\`, and \`fixSummaryPath\`.`,
         `4. **Round ${nextRound}+ Strict Regression-Only Verification, Partial-Rejection Dispute Adjudication (O12) & Per-Round Fix Summaries**:`,
@@ -1561,7 +1585,7 @@ export function buildCoordinatorSpecMarkdown(
           '3. **Strict Sequential Execution (One Fixing Reviewer Slot At A Time — NEVER Concurrent)**:',
           `   - Only when Round < ${run.maxRounds} and \`proposerFixQueue\` is non-empty: iterate through \`proposerFixQueue\` strictly **in order, one slot at a time**. NEVER launch fixer \`i + 1\` until fixer \`i\` has sent \`worker_done\`, written \`fix-summary-<slotId>.md\`, and had its incremental patch captured!`,
           `   - Before launching EACH fixing slot \`<slotId>\`: check \`${stopFile}\` (if it exists, stop immediately without launching remaining fixers), update \`${stateFile}\` with \`{"phase":"fixing","activeFixSlot":"<slotId>","fixQueue":[...],"fixDispatches":[...]}\`, and atomically write a scoped fix spec to \`<reportDir>/spec-fix-<slotId>.md\` instructing \`<slotId>\` to:`,
-          '     - Fix **ONLY** its own listed `RD-NNN` blocking findings (include each owned finding’s `issueId`, severity, file, line, title, detail, and evidence);',
+          '     - Fix **ONLY** its own listed `RD-NNN` blocking findings in the exact ordered sequence from `proposerFixQueue` (Lead\'s prioritized `#1, #2, ...` `leadRank` order when Lead curation ran; include each owned finding’s `issueId`, `leadRank`, severity, file, line, title, detail, `leadRecommendedFix`, and evidence);',
           '     - **Inspect the current workspace state first** (an earlier fixer in this round may have already modified files);',
           '     - Apply minimal surgical fixes ONLY for its owned `RD-NNN` findings without reverting valid edits made by earlier fixers in this round;',
           '     - Run relevant checks/tests; NEVER run `git commit`, `git push`, `git reset --hard`, or switch branches;',
