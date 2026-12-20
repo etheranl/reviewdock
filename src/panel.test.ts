@@ -4355,7 +4355,7 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         check(Boolean(q('[data-lead-confirmation="confirming"]')), 'Lead confirming row rendered in progress card');
         check((q('.run-verdict-badge').textContent || '').includes('Lead'), 'Verdict badge displays Lead confirming phase');
 
-        // Confirmed run with per-finding Lead badges (Confirmed / Rejected / Downgraded) + open Lead report
+        // Confirmed run with full Lead Curation badges (Ranked #1/#2, Upgraded Low->High, Merged, Downgraded High->Low, Pruned Unreasonable vs False Positive) + open Lead report
         const confirmedRun = copy(confirmingRun);
         confirmedRun.revision = 3;
         confirmedRun.leadConfirmation = {
@@ -4366,12 +4366,16 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
           startedAt: nowTs - 4000,
           completedAt: nowTs - 1000,
           confirmedCount: 1,
-          rejectedCount: 1,
+          upgradedCount: 1,
+          mergedCount: 1,
+          rejectedCount: 2,
+          prunedUnreasonableCount: 1,
           downgradedCount: 1,
           addedCount: 0,
-          summary: 'Confirmed RD-001; rejected RD-002; downgraded RD-003.'
+          summary: 'Curated: #1 RD-004 (Low->High), #2 RD-001 (merged RD-005), pruned unreasonable RD-006 & fp RD-002.'
         };
-        confirmedRun.gate = { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 0, low: 1, info: 0, blocking: 1, advisory: 1, total: 2, parsedCount: 3, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: true };
+        confirmedRun.gate = { verdict: 'BLOCKED', reason: 'blockingFindings', high: 2, medium: 0, low: 1, info: 0, blocking: 2, advisory: 1, total: 3, parsedCount: 3, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: true };
+        // Intentionally supply entries unsorted by rank (RD-001 before RD-004) to verify panel sorts by leadRank (#1 RD-004 before #2 RD-001)!
         confirmedRun.findingsLedger = {
           schemaVersion: 1,
           runId: confirmedRun.runId,
@@ -4379,16 +4383,37 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
           updatedAt: new Date(nowTs).toISOString(),
           leadReviewer: 'codex',
           leadConfirmationStatus: 'confirmed',
+          leadPriorityOrder: ['RD-004', 'RD-001'],
           entries: [
-            { issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 12, title: 'Auth bypass', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'confirmed', leadSeverity: 'high', leadReason: 'Verified in auth.ts', leadSlotId: 'codex', history: [] },
-            { issueId: 'RD-002', severity: 'high', file: 'src/api.ts', line: 20, title: 'False positive null check', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'rejected', validityActor: 'codex', disposition: 'none', verification: 'unverified', leadDecision: 'rejected', leadReason: 'Guarded by schema', leadSlotId: 'codex', history: [] },
-            { issueId: 'RD-003', severity: 'low', file: 'src/ui.ts', line: 5, title: 'Minor copy nit', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'downgraded', leadSeverity: 'low', leadReason: 'Non-blocking nit', leadSlotId: 'codex', history: [] }
+            { issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 12, title: 'Auth bypass', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex', 'claude'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'confirmed', leadSeverity: 'high', leadRank: 2, mergedFrom: ['RD-005'], leadReason: 'Verified in auth.ts', leadSlotId: 'codex', history: [] },
+            { issueId: 'RD-002', severity: 'high', file: 'src/api.ts', line: 20, title: 'False positive null check', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'rejected', validityActor: 'codex', disposition: 'none', verification: 'unverified', leadDecision: 'rejected', leadRejectionCategory: 'false-positive', leadReason: 'Guarded by schema', leadSlotId: 'codex', history: [] },
+            { issueId: 'RD-003', severity: 'low', originalSeverity: 'high', file: 'src/ui.ts', line: 5, title: 'Minor copy nit', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'downgraded', leadSeverity: 'low', leadReason: 'Non-blocking nit', leadSlotId: 'codex', history: [] },
+            { issueId: 'RD-004', severity: 'high', originalSeverity: 'low', file: 'src/token.ts', line: 8, title: 'Token verify skipped', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'upgraded', leadSeverity: 'high', leadRank: 1, leadReason: 'Critical fallback bypass', leadSlotId: 'codex', history: [] },
+            { issueId: 'RD-005', severity: 'medium', file: 'src/session.ts', line: 33, title: 'Symptom of auth bypass', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'pending', disposition: 'none', verification: 'unverified', leadDecision: 'merged', mergedInto: 'RD-001', leadReason: 'Consolidated into RD-001', leadSlotId: 'codex', history: [] },
+            { issueId: 'RD-006', severity: 'high', file: 'src/parser.ts', line: 99, title: 'Rewrite whole parser', firstSeenRound: 1, lastSeenRound: 1, sources: ['devin'], observations: [], validity: 'rejected', validityActor: 'codex', disposition: 'none', verification: 'unverified', leadDecision: 'rejected', leadRejectionCategory: 'unreasonable-change', leadReason: 'High-risk unnecessary rewrite', leadSlotId: 'codex', history: [] }
           ]
         };
         events['cr.runChanged'](copy(confirmedRun));
         await tick();
+        // Expand findings so all 6 curated entries (active ranked + merged + pruned) are rendered and checked at 330px
+        const toggleExpandBtn = q('[data-action="toggle-findings-list"]');
+        if (toggleExpandBtn) {
+          toggleExpandBtn.click();
+          await tick();
+        }
         check(Boolean(q('[data-action="open-lead-report"]')), 'Lead confirmation row opens report viewer');
-        check(Boolean(q('.run-finding-state-tag.is-lead-rejected')), 'Rejected by Lead badge rendered');
+        const renderedIds = Array.from(document.querySelectorAll('.run-finding-row.is-ledger')).map(el => el.getAttribute('data-issue-id'));
+        check(renderedIds[0] === 'RD-004' && renderedIds[1] === 'RD-001', 'Panel sorts ledger DOM by leadRank (#1 RD-004 before #2 RD-001), got: ' + renderedIds.join(','));
+        check(Boolean(q('[data-issue-id="RD-004"] [data-lead-rank="1"]')), 'Rank #1 chip rendered on RD-004');
+        check(Boolean(q('[data-issue-id="RD-001"] [data-lead-rank="2"]')), 'Rank #2 chip rendered on RD-001');
+        check(Boolean(q('[data-issue-id="RD-004"] [data-sev-shift="low->high"]')), 'Severity upgrade badge (Low -> High) rendered');
+        check(Boolean(q('[data-issue-id="RD-003"] [data-sev-shift="high->low"]')), 'Severity downgrade badge (High -> Low) rendered');
+        check(Boolean(q('[data-issue-id="RD-001"] [data-lead-merged-from="RD-005"]')), 'Merged provenance badge rendered on canonical RD-001');
+        check(Boolean(q('[data-issue-id="RD-005"] [data-lead-merged-into="RD-001"]')), 'Merged -> RD-001 badge rendered on collapsed RD-005');
+        check(Boolean(q('[data-issue-id="RD-002"] [data-lead-rejection-category="false-positive"].is-lead-rejected')), 'False positive badge rendered');
+        check(Boolean(q('[data-issue-id="RD-006"] [data-lead-rejection-category="unreasonable-change"].is-lead-pruned')), 'Pruned unreasonable-change badge rendered distinctly');
+        const leadFlowNode = q('[data-flow-lead="codex"]');
+        check(Boolean(leadFlowNode && (leadFlowNode.getAttribute('title') || '').length > 10), 'Lead pipeline node includes curation tooltip');
 
         // Open Lead report in Report Viewer and verify ★ Lead tab renders
         q('[data-action="open-lead-report"]').click();
@@ -4410,7 +4435,7 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         q('[data-action="close-report-viewer"]').click();
         await tick();
 
-        // Check ALL 11 locales at 330px for ZERO horizontal overflow, compact height, and Lead UI presence
+        // Check ALL 11 locales at 330px for ZERO horizontal overflow, compact height, and Lead curation UI presence
         for (const loc of locales) {
           fixture.uiLocale = loc;
           fixture.revision = ++rev;
@@ -4420,6 +4445,8 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
           check(Boolean(box), 'Pipeline diagram rendered in ' + loc);
           const h = box.getBoundingClientRect().height;
           check(h > 30 && h <= 88, 'Compact pipeline diagram height out of bounds in ' + loc + ': ' + h);
+          check(Boolean(q('[data-issue-id="RD-006"] [data-lead-rejection-category="unreasonable-change"]')), 'Pruned badge rendered in ' + loc);
+          check(Boolean(q('[data-issue-id="RD-005"] [data-lead-merged-into="RD-001"]')), 'Merged badge rendered in ' + loc);
           check(document.documentElement.scrollWidth === 330, 'Lead Reviewer UI zero horizontal overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
 

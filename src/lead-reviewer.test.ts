@@ -947,3 +947,377 @@ test('Batch 3 retry carry-forward preserves frozen leadReviewer and requires Lea
   })
   assert.ok(finalized?.summaryDocPath && fs.existsSync(finalized.summaryDocPath))
 }))
+
+// ── 9. Lead Curation Gate: Re-Merge (transitive + addedFindings + fail-closed cycle/self/dangling guards) ──
+test('Lead Curation Re-Merge: consolidates duplicates & transitive chains, absorbs sources, excludes merged items from blocking/fix queues, and fails closed on self-merge, cycles, and dangling targets', isolated(async (dir) => {
+  const repoDir = path.join(dir, 'repo')
+  initGitRepo(repoDir)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'claude', 'devin']
+  cfg.leadReviewer = 'codex'
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+
+  // Parser-level fail-closed validation: self-merge, cycle, missing mergedInto, invalid rank
+  const selfMerge = parseLeadConfirmationMarkdown(
+    '```reviewdock-lead-confirmation\n{"round":1,"decisions":[{"issueId":"RD-001","decision":"merged","mergedInto":"RD-001"}]}\n```'
+  )
+  assert.equal(selfMerge.parsed, false)
+  assert.ok(selfMerge.error?.toLowerCase().includes('self-merge'))
+
+  const cycleMerge = parseLeadConfirmationMarkdown(
+    '```reviewdock-lead-confirmation\n{"round":1,"decisions":[{"issueId":"RD-001","decision":"merged","mergedInto":"RD-002"},{"issueId":"RD-002","decision":"merged","mergedInto":"RD-001"}]}\n```'
+  )
+  assert.equal(cycleMerge.parsed, false)
+  assert.ok(cycleMerge.error?.toLowerCase().includes('cycle'))
+
+  const missingTarget = parseLeadConfirmationMarkdown(
+    '```reviewdock-lead-confirmation\n{"round":1,"decisions":[{"issueId":"RD-001","decision":"merged"}]}\n```'
+  )
+  assert.equal(missingTarget.parsed, false)
+
+  const invalidRank = parseLeadConfirmationMarkdown(
+    '```reviewdock-lead-confirmation\n{"round":1,"decisions":[{"issueId":"RD-001","decision":"confirmed","rank":0}]}\n```'
+  )
+  assert.equal(invalidRank.parsed, false)
+
+  // End-to-end run with 3 separate findings that represent root cause + 2 symptoms (transitive chain RD-003 -> RD-002 -> RD-001)
+  const reqId = `lead-merge-e2e-${randomUUID()}`
+  runMultiAgentReview({
+    config: cfg,
+    workspace: mkWorkspace(repoDir, 'ws-lead'),
+    catalog,
+    clientRequestId: reqId,
+    execute: makeOrchestratedExec(),
+    now: new Date(Date.now() - 10_000)
+  })
+  let run = await waitForSettled(reqId)
+  fs.writeFileSync(
+    path.join(run.reportDir, 'codex-review.md'),
+    mkCodeReport(1, [
+      { severity: 'high', file: 'src/auth.ts', line: 10, title: 'Missing auth token validation', evidence: 'empty token accepted' }
+    ])
+  )
+  fs.writeFileSync(
+    path.join(run.reportDir, 'claude-review.md'),
+    mkCodeReport(1, [
+      { severity: 'high', file: 'src/session.ts', line: 42, title: 'Unauthenticated session created', evidence: 'caller passes empty token' }
+    ])
+  )
+  fs.writeFileSync(
+    path.join(run.reportDir, 'devin-review.md'),
+    mkCodeReport(1, [
+      { severity: 'medium', file: 'src/profile.ts', line: 88, title: 'Profile API returns 500 on empty token', evidence: 'downstream of empty session' }
+    ])
+  )
+  const preOut = JSON.parse(execFileSync('node', [path.join(run.reportDir, 'prepare-triage.mjs')], { encoding: 'utf8' }))
+  assert.equal(preOut.totalCount, 3)
+  const idRoot = preOut.issues.find((i: { file?: string }) => i.file === 'src/auth.ts').issueId
+  const idMid = preOut.issues.find((i: { file?: string }) => i.file === 'src/session.ts').issueId
+  const idLeaf = preOut.issues.find((i: { file?: string }) => i.file === 'src/profile.ts').issueId
+
+  // 1) Dangling mergedInto target (RD-999 does not exist) -> MUST fail-closed (ok=false, INCOMPLETE)!
+  fs.writeFileSync(
+    path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME),
+    [
+      '# Lead Curation',
+      '```reviewdock-lead-confirmation',
+      JSON.stringify({
+        round: 1,
+        leadSlotId: 'codex',
+        summary: 'Invalid merge target test',
+        decisions: [
+          { issueId: idRoot, decision: 'confirmed', severity: 'high', rank: 1 },
+          { issueId: idMid, decision: 'merged', mergedInto: 'RD-999', reason: 'Nonexistent target' }
+        ]
+      }, null, 2),
+      '```'
+    ].join('\n')
+  )
+  const badTriage = JSON.parse(execFileSync('node', [path.join(run.reportDir, 'prepare-triage.mjs'), '--apply-lead'], { encoding: 'utf8' }))
+  assert.equal(badTriage.ok, false)
+  assert.equal(badTriage.leadConfirmationStatus, 'unparsed')
+  run = reconcileRunStatus(reqId)!
+  assert.equal(run.leadConfirmation?.phase, 'unparsed')
+  assert.equal(run.gate?.verdict, 'INCOMPLETE')
+  assert.equal(run.gate?.reason, 'leadConfirmationUnparsed')
+
+  // 2) Valid transitive chain: idLeaf -> idMid -> idRoot, plus revisedTitle/revisedSummary/recommendedFix
+  fs.writeFileSync(
+    path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME),
+    [
+      '# Lead Curation',
+      '```reviewdock-lead-confirmation',
+      JSON.stringify({
+        round: 1,
+        leadSlotId: 'codex',
+        summary: 'Consolidated 2 downstream symptoms into root cause auth validation.',
+        priorityOrder: [idRoot],
+        decisions: [
+          {
+            issueId: idRoot,
+            decision: 'confirmed',
+            severity: 'high',
+            rank: 1,
+            revisedTitle: 'Root cause: reject empty auth token at ingress',
+            revisedSummary: 'Single guard in checkAuth prevents downstream session & profile failures.',
+            recommendedFix: 'Validate non-empty token in src/auth.ts:10 before creating session.',
+            reason: 'Root cause verified across all 3 reports'
+          },
+          { issueId: idMid, decision: 'merged', mergedInto: idRoot, reason: 'Downstream symptom of missing auth guard' },
+          { issueId: idLeaf, decision: 'merged', mergedInto: idMid, reason: 'Transitive symptom via empty session' }
+        ]
+      }, null, 2),
+      '```'
+    ].join('\n')
+  )
+  const postOut = JSON.parse(execFileSync('node', [path.join(run.reportDir, 'prepare-triage.mjs'), '--apply-lead'], { encoding: 'utf8' }))
+  assert.equal(postOut.ok, true)
+  assert.equal(postOut.leadConfirmationStatus, 'confirmed')
+  assert.equal(postOut.blockingCount, 1, 'Merged duplicates excluded from active blocking count')
+  assert.equal(postOut.pendingBlockingCount, 1)
+  assert.equal(postOut.leadConfirmation.mergedCount, 2)
+  assert.equal(postOut.proposerFixQueue.length, 1, 'Only root owner slot enters proposerFixQueue')
+  assert.equal(postOut.proposerFixQueue[0].slotId, 'codex')
+  assert.deepEqual(postOut.proposerFixQueue[0].issueIds, [idRoot])
+
+  run = reconcileRunStatus(reqId)!
+  assert.equal(run.leadConfirmation?.phase, 'confirmed')
+  assert.equal(run.leadConfirmation?.mergedCount, 2)
+  assert.equal(run.fixHandoff?.phase, 'fixing', 'Lead confirmation with 1 canonical blocker automatically enters proposer-sequential fix phase')
+  assert.deepEqual(run.fixHandoff?.queue?.map(s => ({ slotId: s.slotId ?? s.agent, ownedIssueIds: s.ownedIssueIds })), [{ slotId: 'codex', ownedIssueIds: [idRoot] }])
+  assert.equal(evaluateGate({ ...run, fixHandoff: undefined }).verdict, 'BLOCKED')
+  assert.equal(run.gate?.blocking, 1)
+  const ledger = readFindingsLedger(run.reportDir)!
+  const rootEntry = ledger.entries.find(e => e.issueId === idRoot)!
+  const midEntry = ledger.entries.find(e => e.issueId === idMid)!
+  const leafEntry = ledger.entries.find(e => e.issueId === idLeaf)!
+  assert.equal(rootEntry.title, 'Root cause: reject empty auth token at ingress')
+  assert.equal(rootEntry.leadRevisedSummary, 'Single guard in checkAuth prevents downstream session & profile failures.')
+  assert.equal(rootEntry.leadRecommendedFix, 'Validate non-empty token in src/auth.ts:10 before creating session.')
+  assert.deepEqual(rootEntry.sources.slice().sort(), ['claude', 'codex', 'devin'], 'Canonical entry absorbs all merged sources')
+  assert.deepEqual(rootEntry.mergedFrom?.slice().sort(), [idMid, idLeaf].sort(), 'Transitive chain collapses cleanly to root')
+  assert.equal(midEntry.mergedInto, idRoot)
+  assert.equal(leafEntry.mergedInto, idRoot, 'Transitive leaf collapses directly to canonical root')
+
+  // 3) Merging into a canonical finding declared in addedFindings works cleanly!
+  fs.writeFileSync(
+    path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME),
+    [
+      '# Lead Curation With Synthesized Canonical Root',
+      '```reviewdock-lead-confirmation',
+      JSON.stringify({
+        round: 1,
+        leadSlotId: 'codex',
+        summary: 'Synthesized canonical RD-010 root cause.',
+        decisions: [
+          { issueId: idRoot, decision: 'merged', mergedInto: 'RD-010', reason: 'Subsumed by RD-010' },
+          { issueId: idMid, decision: 'merged', mergedInto: 'RD-010', reason: 'Subsumed by RD-010' },
+          { issueId: idLeaf, decision: 'merged', mergedInto: 'RD-010', reason: 'Subsumed by RD-010' }
+        ],
+        addedFindings: [
+          {
+            issueId: 'RD-010',
+            severity: 'high',
+            rank: 1,
+            file: 'src/auth.ts',
+            line: 1,
+            title: 'Unified ingress auth pipeline missing',
+            evidence: 'Auth check bypassed across ingress handlers'
+          }
+        ]
+      }, null, 2),
+      '```'
+    ].join('\n')
+  )
+  const synthOut = JSON.parse(execFileSync('node', [path.join(run.reportDir, 'prepare-triage.mjs'), '--apply-lead'], { encoding: 'utf8' }))
+  assert.equal(synthOut.ok, true)
+  assert.equal(synthOut.blockingCount, 1)
+  assert.deepEqual(synthOut.proposerFixQueue[0].issueIds, ['RD-010'])
+}))
+
+// ── 10. Lead Curation: Re-Ranking, Severity Upgrades & Downgrades, Pruning Categories, Fix-Queue Order, Summary & Backward Compat ──
+test('Lead Curation Re-Ranking, Severity Upgrades/Downgrades, Pruning Categories, Fix-Queue Order, Summary (EN/ZH), and Legacy Payload Compatibility', isolated(async (dir) => {
+  const repoDir = path.join(dir, 'repo')
+  initGitRepo(repoDir)
+  const catalog = discoverCatalog(true)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'claude']
+  cfg.leadReviewer = 'codex'
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = true
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+
+  const reqId = `lead-curation-full-${randomUUID()}`
+  runMultiAgentReview({
+    config: cfg,
+    workspace: mkWorkspace(repoDir, 'ws-lead'),
+    catalog,
+    clientRequestId: reqId,
+    execute: makeOrchestratedExec(),
+    now: new Date(Date.now() - 10_000)
+  })
+  let run = await waitForSettled(reqId)
+  // Codex reports 2 blockers (RD-001 high, RD-002 medium) and 1 low (RD-003 low -> Lead will UPGRADE to High & rank #1!).
+  // Claude reports 2 blockers (RD-004 high -> Lead will PRUNE as unreasonable-change, RD-005 medium -> Lead will PRUNE as over-engineering)
+  // and 1 blocker (RD-006 high -> Lead will DOWNGRADE to Low).
+  fs.writeFileSync(
+    path.join(run.reportDir, 'codex-review.md'),
+    mkCodeReport(1, [
+      { severity: 'high', file: 'src/a.ts', line: 10, title: 'Secondary cache race', evidence: 'stale read on concurrent update' },
+      { severity: 'medium', file: 'src/b.ts', line: 20, title: 'Retry backoff missing', evidence: 'tight retry loop' },
+      { severity: 'low', file: 'src/auth.ts', line: 5, title: 'Token signature skip on fallback', evidence: 'fallback branch skips verify()' }
+    ])
+  )
+  fs.writeFileSync(
+    path.join(run.reportDir, 'claude-review.md'),
+    mkCodeReport(1, [
+      { severity: 'high', file: 'src/c.ts', line: 30, title: 'Rewrite whole parser in custom FSM', evidence: 'speculative perf tweak' },
+      { severity: 'medium', file: 'src/d.ts', line: 40, title: 'Introduce abstract factory DI container', evidence: 'only 1 implementation exists' },
+      { severity: 'high', file: 'src/e.ts', line: 50, title: 'Log wording inconsistent', evidence: 'minor log text difference' }
+    ])
+  )
+  const preOut = JSON.parse(execFileSync('node', [path.join(run.reportDir, 'prepare-triage.mjs')], { encoding: 'utf8' }))
+  const byFile = (f: string) => preOut.issues.find((i: { file?: string }) => i.file === f).issueId as string
+  const idRace = byFile('src/a.ts')
+  const idRetry = byFile('src/b.ts')
+  const idTokenLow = byFile('src/auth.ts')
+  const idUnreasonable = byFile('src/c.ts')
+  const idOverEng = byFile('src/d.ts')
+  const idDowngraded = byFile('src/e.ts')
+
+  fs.writeFileSync(
+    path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME),
+    [
+      '# Lead Curation Report',
+      '```reviewdock-lead-confirmation',
+      JSON.stringify({
+        round: 1,
+        leadSlotId: 'codex',
+        summary: 'Upgraded token bypass to #1 High; ranked backoff #2 before cache race #3; pruned 2 unreasonable suggestions and downgraded 1 log nit.',
+        priorityOrder: [idTokenLow, idRetry, idRace],
+        decisions: [
+          { issueId: idTokenLow, decision: 'upgraded', severity: 'high', rank: 1, reason: 'Actual auth bypass when fallback triggers' },
+          { issueId: idRetry, decision: 'confirmed', severity: 'medium', rank: 2, reason: 'Root cause of retry storm' },
+          { issueId: idRace, decision: 'confirmed', severity: 'high', rank: 3, reason: 'Confirmed race after backoff fixed' },
+          { issueId: idUnreasonable, decision: 'rejected', rejectionCategory: 'unreasonable-change', reason: 'Unnecessary high-risk rewrite of working parser' },
+          { issueId: idOverEng, decision: 'rejected', rejectionCategory: 'over-engineering', reason: 'DI container adds complexity for single implementation' },
+          { issueId: idDowngraded, decision: 'downgraded', severity: 'low', reason: 'Cosmetic log wording only' }
+        ]
+      }, null, 2),
+      '```'
+    ].join('\n')
+  )
+
+  const postOut = JSON.parse(execFileSync('node', [path.join(run.reportDir, 'prepare-triage.mjs'), '--apply-lead'], { encoding: 'utf8' }))
+  assert.equal(postOut.ok, true)
+  assert.equal(postOut.blockingCount, 3, 'Upgraded Low->High enters blocking; pruned & downgraded leave blocking')
+  assert.deepEqual(postOut.priorityOrder, [idTokenLow, idRetry, idRace])
+  // Proposer fix queue: ONLY codex has actionable blockers, and its worklist is strictly in Lead #1, #2, #3 order!
+  assert.equal(postOut.proposerFixQueue.length, 1, 'Claude had only pruned/downgraded items -> excluded from fix queue')
+  assert.equal(postOut.proposerFixQueue[0].slotId, 'codex')
+  assert.deepEqual(postOut.proposerFixQueue[0].issueIds, [idTokenLow, idRetry, idRace], 'Proposer fix worklist follows Lead rank #1 -> #2 -> #3')
+
+  run = reconcileRunStatus(reqId)!
+  assert.equal(run.fixHandoff?.phase, 'fixing', 'Upgraded Low->High enters proposer-sequential fix queue automatically')
+  assert.deepEqual(run.fixHandoff?.queue?.map(s => ({ slotId: s.slotId ?? s.agent, ownedIssueIds: s.ownedIssueIds })), [{ slotId: 'codex', ownedIssueIds: [idTokenLow, idRetry, idRace] }])
+  assert.equal(evaluateGate({ ...run, fixHandoff: undefined }).verdict, 'BLOCKED')
+  assert.equal(run.gate?.high, 2, '2 High (1 upgraded + 1 confirmed)')
+  assert.equal(run.gate?.medium, 1, '1 Medium confirmed')
+  assert.equal(run.gate?.low, 1, '1 Low (downgraded from High)')
+  assert.equal(run.leadConfirmation?.upgradedCount, 1)
+  assert.equal(run.leadConfirmation?.prunedUnreasonableCount, 2)
+
+  const ledger = readFindingsLedger(run.reportDir)!
+  // Active entries ordered by leadRank #1, #2, #3 first!
+  assert.deepEqual(ledger.entries.slice(0, 3).map(e => e.issueId), [idTokenLow, idRetry, idRace])
+  assert.equal(ledger.entries[0].originalSeverity, 'low')
+  assert.equal(ledger.entries[0].severity, 'high')
+  assert.equal(ledger.entries[0].leadRank, 1)
+  const downgradedEntry = ledger.entries.find(e => e.issueId === idDowngraded)!
+  assert.equal(downgradedEntry.originalSeverity, 'high')
+  assert.equal(downgradedEntry.severity, 'low')
+  const prunedEntry = ledger.entries.find(e => e.issueId === idUnreasonable)!
+  assert.equal(prunedEntry.leadRejectionCategory, 'unreasonable-change')
+
+  // Summary & HISTORY.md (EN + ZH-CN) render priority order, severity recalibration, and distinct pruning categories
+  const enDocs = writeRunSummaryArtifacts(run, 'en')
+  const enSummary = fs.readFileSync(enDocs.summaryDocPath, 'utf8')
+  const enHistory = fs.readFileSync(enDocs.historyDocPath, 'utf8')
+  assert.ok(enSummary.indexOf(`#1 · \`${idTokenLow}\``) < enSummary.indexOf(`#2 · \`${idRetry}\``))
+  assert.ok(enSummary.indexOf(`#2 · \`${idRetry}\``) < enSummary.indexOf(`#3 · \`${idRace}\``))
+  assert.ok(enSummary.includes('Low → High'), 'Summary renders severity upgrade Low → High')
+  assert.ok(enSummary.includes('High → Low'), 'Summary renders severity downgrade High → Low')
+  assert.ok(enSummary.includes('Pruned · Unreasonable change'), 'Summary distinguishes unreasonable change pruning')
+  assert.ok(enSummary.includes('Pruned · Over-engineering'), 'Summary distinguishes over-engineering pruning')
+  assert.ok(enHistory.includes('Low → High') && enHistory.includes(`#1 · \`${idTokenLow}\``))
+
+  const zhSummary = buildRunSummaryMarkdown(run, 'zh')
+  assert.ok(zhSummary.includes('已裁剪 · 不合理改动'))
+  assert.ok(zhSummary.includes('已裁剪 · 过度设计'))
+  assert.ok(zhSummary.includes('Lead 已升级'))
+
+  // Backward compatibility: legacy reviewdock-lead-confirmation without rank/mergedInto/rejectionCategory parses & applies cleanly
+  const legacyParsed = parseLeadConfirmationMarkdown(
+    '```reviewdock-lead-confirmation\n{"round":1,"leadSlotId":"codex","summary":"Legacy OK","decisions":[{"issueId":"RD-001","decision":"confirmed","severity":"high"},{"issueId":"RD-002","decision":"rejected","reason":"fp"},{"issueId":"RD-003","decision":"downgraded","severity":"low"}]}\n```'
+  )
+  assert.equal(legacyParsed.parsed, true)
+  assert.equal(legacyParsed.items.length, 3)
+  assert.equal(legacyParsed.priorityOrder, undefined)
+}))
+
+// ── 11. Round 2+ Code-Mode Fix-Diff Audit & Architecture-Mode Curation Spec (POSIX + Windows) ──
+test('Lead Curation Specs: Round 2+ Code Mode includes mandatory fix-diff unreasonable-edit audit (POSIX & Win32); Architecture Mode includes consolidation, ranking, and pruned proposals', isolated(async (dir) => {
+  const repoDir = path.join(dir, 'repo')
+  initGitRepo(repoDir)
+  const catalog = discoverCatalog(true)
+
+  const codeCfg = createDefaultConfig()
+  codeCfg.reviewers = ['codex', 'claude']
+  codeCfg.leadReviewer = 'codex'
+  codeCfg.reviewPolicy.autoFixAndReReview = true
+  codeCfg.reviewPolicy.allowDirectFixAndReReview = true
+  codeCfg.reviewPolicy.fixWithReviewer = false
+
+  const reqCode = `lead-spec-r2-${randomUUID()}`
+  runMultiAgentReview({
+    config: codeCfg,
+    workspace: mkWorkspace(repoDir, 'ws-lead'),
+    catalog,
+    clientRequestId: reqCode,
+    execute: makeOrchestratedExec(),
+    now: new Date(Date.now() - 10_000)
+  })
+  const runR1 = await waitForSettled(reqCode)
+  const runR2: CrReviewLaunchResult = { ...structuredClone(runR1), round: 2 }
+
+  for (const plat of ['darwin', 'win32'] as const) {
+    const specR2 = buildCoordinatorSpecMarkdown(runR2, codeCfg, catalog, 'en', { platform: plat })
+    assert.ok(specR2.includes('Round 2 Fix-Diff & Unreasonable-Edit Audit (MANDATORY)'), `Missing R2 fix-diff audit on ${plat}`)
+    assert.ok(specR2.includes('fix-*.patch') && specR2.includes('git diff'), `Missing diff/patch audit instructions on ${plat}`)
+    assert.ok(specR2.includes('mergedInto') && specR2.includes('priorityOrder') && specR2.includes('rejectionCategory'), `Missing curation schema fields on ${plat}`)
+    assert.ok(specR2.includes('unreasonable-change'), `Missing unreasonable-change category on ${plat}`)
+  }
+
+  const archCfg = createDefaultConfig()
+  archCfg.reviewMode = 'architecture'
+  archCfg.reviewers = ['codex', 'claude']
+  archCfg.leadReviewer = 'codex'
+  archCfg.reviewPolicy.maxRounds = 2
+  const reqArch = `lead-spec-arch-${randomUUID()}`
+  runMultiAgentReview({
+    config: archCfg,
+    workspace: mkWorkspace(repoDir, 'ws-lead'),
+    catalog,
+    mode: 'architecture',
+    clientRequestId: reqArch,
+    execute: makeOrchestratedExec(),
+    now: new Date(Date.now() - 10_000)
+  })
+  const runArch = await waitForSettled(reqArch)
+  const archSpec = buildCoordinatorSpecMarkdown(runArch, archCfg, catalog, 'en')
+  assert.ok(archSpec.includes('Pruned / Rejected Proposals'))
+  assert.ok(archSpec.includes('priorityOrder') && archSpec.includes('mergedInto') && archSpec.includes('rejectionCategory'))
+}))
