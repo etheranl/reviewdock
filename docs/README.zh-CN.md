@@ -51,6 +51,7 @@
 - **5 档审阅范围切换 + 实时范围与修复者预判**：在面板发起区提供 **自动**（默认）/ **未提交** / **相对主分支** / **最近提交** / **全仓**（`Full repo`）5 档切换与实时预览；智能「自动」档在特性分支审 `merge-base..HEAD`、主分支有改动审工作区、主分支干净时统一锁定 `HEAD~1..HEAD`；**全仓**（`Full repo`）同时支持 Git 与非 Git 目录，自动跳过 `.gitignore`、依赖、构建缓存与二进制文件。
 - **内置 Orca 风格 Markdown 报告阅读器**：点击 **纪要**、**报告**、报告路径或已完成代理行，直接在 ReviewDock 面板内切换标签阅读 `review-summary.md`、各代理详细报告、自修记录与 `HISTORY.md`，并支持点击 `file:line` 直跳 Orca 编辑器。
 - **逐条发现台账（`findings-ledger.json`）、稳定跨轮 `RD-NNN` 与面板逐条处置**：自动解析 `reviewdock-findings` 结构化清单（支持可选 `evidence` 证据字段并兼容 Markdown 回退），通过 `<reportDir>/findings-ledger.json` 与同步生成脚本 `<reportDir>/prepare-triage.mjs` 分配跨轮稳定的 `RD-001`… 编号，对缺少证据的阻断项标注「无证据」，独立记录真实性 / 处置 / 验证三维状态并标注多代理共识（`2x`）；侧边栏既可点击 `file:line` 直跳 Orca 编辑器，也可对每条发现直接执行 **选修 / 驳回 / 接受风险**（支持内联填写简短理由并即时持久化）。
+- **可选 Lead Reviewer 最终确认与极简实时角色流程图**：在任意已选中的评审卡片上（含 `codex__2` 等同工具副本槽位）可指定唯一 **Lead Reviewer**（`★ Lead`，按工作区 3 层继承持久化；取消选中/删除槽位时自动清除；单评审员时自动跳过），面板内实时展示极简角色流程图（`初审 → [★ Lead →] 修复 / 只读`），随评审阵容、Lead、模式与修复策略即时更新。Lead 在第 1 轮独立评审（严格 O8 隔离）及架构跨轮互审中正常参与，随后执行**严格只读的 Lead 最终确认**（优先复用原会话，退出时自动按原模型与 Hook 兜底重启）——代码模式下在修复或结算前对照真实源码核验每条 `RD-NNN`（仅 Lead 确认的高/中危阻断项触发自动修复，驳回误报与降级项透明留痕，缺失或解析失败严格 fail-closed 保持 `INCOMPLETE`）；架构模式下在互审收敛后输出权威的 **Lead 最终确认架构优化建议**。
 - **同工具多模型并行联审槽位（`+` 添加副本）**：点击任意代理卡片右上角 `+` 即可在当前工作区独立添加同工具副本槽位（`<agent>__2`，单工具最多 4 份 / 全局最多 12 个副本），让同一工具同时用不同模型并排联审（如 **Antigravity** 同时运行 **Claude Opus** 与 **Gemini**），各槽位独立配置模型/思考/速度、独立落盘 `<slotId>-review.md` 并参与跨模型 `2x` 去重共识；同批包含多个不同模型 Devin 槽位时自动串行派发，防止 `DEVIN_MODEL` 串台。
 - **8 大 AI 代理，实时本地目录发现（`z1:` Zstd 解码 + Devin 回退）**：支持 **Codex**、**Devin**（供应商 → 模型系列 → 思考强度三段式单模型，可选 `DEVIN_MODEL` Hook，优先 Devin Desktop 缓存并支持 `orca-cache` 实时回退）、**Antigravity**、**Cursor**、**Claude**、**Pi**、**MiMo Code**、**OpenCode**，跨 macOS / Linux / Windows 原生解码新版 Orca `agent-model-catalog.db` 的 `z1:` Zstd 压缩行。
 - **英文基准，原生跟随 Orca 11 种语言**：默认以英文为基准，并自动跟随 Orca 的 `uiLanguage`（`en`、`zh`、`zh-Hant`、`ko`、`ja`、`es`、`fr`、`pt`、`ru`、`tr`、`de`）同步切换面板、状态栏、命令返回和生成的评审报告语言；支持 `REVIEWDOCK_UI_LOCALE` 手动覆盖。
@@ -102,7 +103,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.6.2/skills/c
 
 | 路径 / 环境变量 | 说明 |
 | --- | --- |
-| `~/.orca/cr-models.json` | ReviewDock 持久化配置（全局默认、按工作区独立的 `workspaceProfiles`、`extraSlots` 与焦点、模型/思考/速度、预设、布局、轮数门禁与修复策略）。 |
+| `~/.orca/cr-models.json` | ReviewDock 持久化配置（全局默认、按工作区独立的 `workspaceProfiles`、`leadReviewer`、`extraSlots` 与焦点、模型/思考/速度、预设、布局、轮数门禁与修复策略）。 |
 | `~/.orca/cr-reports/<project>/<runId>/` | 每次运行的独立目录（`run-meta.json`、逐条台账 `findings-ledger.json`、同步台账脚本 `prepare-triage.mjs`、`spec-<slotId>.md`、报告 `<slotId>-review.md`、汇总 `review-summary.md` 及角色化回滚补丁 `fix-origin.patch` / `fix-reviewer-<slotId>.patch`，兼容旧 `fix-<agent>.patch`）。 |
 | `~/.orca/cr-reports/<project>/HISTORY.md` | 幂等滚动 50 次评审台账与 `LATEST-SUMMARY.md`（绝不修改项目 Git 仓库）。 |
 | `REVIEWDOCK_UI_LOCALE` | 可选环境变量（如 `zh`、`en`、`ja`），用于固定指定语言。 |
