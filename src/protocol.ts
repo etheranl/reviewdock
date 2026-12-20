@@ -886,6 +886,34 @@ export type CrConvergenceHalt = {
   notifyError?: string
 }
 
+export type CrManualExtensionEntry = {
+  at: number
+  fromRound: number
+  fromMaxRounds: number
+  toMaxRounds: number
+  remainingHigh: number
+  remainingMedium: number
+}
+
+export type CrContinueFixEligibilityReason =
+  | 'ok'
+  | 'architecture-mode'
+  | 'bot-home-readonly'
+  | 'fix-disabled'
+  | 'run-active'
+  | 'not-settled-at-cap'
+  | 'no-blocking-findings'
+  | 'incomplete-run'
+
+export type CrContinueFixEligibility = {
+  eligible: boolean
+  remainingHigh: number
+  remainingMedium: number
+  nextRound: number
+  nextMaxRounds: number
+  reason: CrContinueFixEligibilityReason
+}
+
 export type StopCoordinatorDelivery = 'delivered' | 'checkpointOnly'
 
 export type CrReviewLaunchResult = {
@@ -954,6 +982,14 @@ export type CrReviewLaunchResult = {
   fixHistory?: CrFixHistoryEntry[]
   convergenceHalted?: CrConvergenceHalt
   userSignOff?: CrUserSignOff
+  /** Authoritative backend eligibility flag for manual "+1 round" fix & re-review continuation */
+  canContinueFixAndReReview?: boolean
+  /** Detailed backend eligibility & remaining High/Medium counts for manual "+1 round" continuation */
+  continueFixEligibility?: CrContinueFixEligibility
+  /** Audit trail of explicit user-triggered "+1 round" manual extensions for this run */
+  manualExtensions?: CrManualExtensionEntry[]
+  /** Round number authorized by manual continuation so convergence halt never trips prematurely before this round settles */
+  manualContinueRound?: number
   gate?: CrRunGate
   dedupedFindings?: CrStructuredFinding[]
   findingsLedger?: CrFindingsLedger
@@ -1153,6 +1189,14 @@ declare module 'orca' {
         action: UserFindingDecisionAction
         reason?: string
       }
+      output: CrReviewLaunchResult
+    }
+    'cr.continueFixAndReReview': {
+      input: {
+        clientRequestId?: string
+        runId?: string
+        expectedRevision?: number
+      } | undefined
       output: CrReviewLaunchResult
     }
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }

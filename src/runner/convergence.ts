@@ -161,6 +161,11 @@ export function evaluateConvergenceHalt(run: Run): CrConvergenceHalt | undefined
   if (!fixEnabled) return undefined
   if (run.stopRequestedAt && run.stopReason !== 'convergence_halted') return undefined
   if (!Number.isSafeInteger(run.round) || run.round < 2) return undefined
+  // Do not prematurely re-halt a manually authorized "+1 round" continuation before it settles;
+  // once the manually authorized round completes, it hard-stops at manualContinueRound without auto-continuing.
+  if (typeof run.manualContinueRound === 'number' && Number.isSafeInteger(run.manualContinueRound)) {
+    if (run.round <= run.manualContinueRound) return undefined
+  }
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
   if (!allReady) return undefined
   if (collectUnparsedReportSlots(run.launched).length > 0) return undefined

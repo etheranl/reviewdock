@@ -20,14 +20,16 @@ import {
   parseReviewerSlotId,
   slotKeyOf
 } from '../config'
-import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT } from '../lock'
+import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT, tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
   CrFindingsLedger,
+  CrFixHandoffState,
   CrFixPlan,
+  CrManualExtensionEntry,
   LaunchSettings,
   ReviewerSlotId,
   ReviewMode,
@@ -37,20 +39,27 @@ import type {
 import { reviewDocStrings } from '../review-i18n'
 import {
   readCoordinatorState,
-  resolveCoordinatorNextRoundDir
+  resolveCoordinatorNextRoundDir,
+  writeCoordinatorState
 } from './coordinator-state'
 import {
+  countRemainingActionableBlocking,
+  evaluateContinueFixAndReReview,
+  evaluateGate,
   isArchitectureCrossReviewEnabled,
+  isProposerSequentialFixPlan,
   isRunActive,
   needsMoreCycles,
   resolveEffectiveFixPlan,
   resolveEffectiveMaxRounds,
   resolveFixPlan,
   resolveNextRound,
+  resolveReReviewersForFixPlan,
   summarize
 } from './gate'
 import { captureGitWorktreeTree } from './patch'
 import {
+  assertReportDirInsideRoot,
   atomicWriteFile,
   execCli,
   execute,
@@ -71,6 +80,7 @@ import {
   sanitizeProjectKey,
   segment,
   selectRecentBucketEntries,
+  STATUS_LOCK_TTL_MS,
   toWorktreeSelector,
   validateProjectReviewPath,
   workspaceKey
@@ -88,6 +98,7 @@ import {
 } from './run-store'
 import { resolveGitScope, sanitizeInlineRepoValue } from './scope'
 import {
+  buildContinuationCoordinatorSpecMarkdown,
   buildCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
   launchCapabilities,
@@ -95,7 +106,14 @@ import {
   resolveEffectiveServiceTier,
   SAFE_SERVICE_TIER_RE
 } from './spec'
-import { buildSeededLedgerForRetry, readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger } from './ledger'
+import {
+  buildSeededLedgerForRetry,
+  computeProposerFixQueue,
+  readFindingsLedger,
+  resolveActiveRoundArtifactDir,
+  syncRunFindingsLedger,
+  writeFindingsLedger
+} from './ledger'
 import { planRetryCarryForward } from './retry-plan'
 import { writeRunSummaryArtifacts } from './summary'
 import { writePrepareTriageScript } from './triage-script'
@@ -389,7 +407,7 @@ async function detectFocusedConversation(
     // Note: `structuredHostOwned: true` is present on all active Orca top-level native chats,
     // so it must never exclude candidates. Likewise, only inspect `ps.prompt` when every title
     // field is empty/missing so titled user chats reused by ReviewDock remain reusable across rounds.
-    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-spec\.md|spec-(?:fix-)?[a-z0-9_-]+\.md/i
+    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-(?:spec|continue-r\d+)\.md|spec-(?:fix-)?[a-z0-9_-]+\.md/i
     chatCandidates = chatAgents.filter(chat => {
       const ps = psBySessionId.get(chat.orcaSessionId!.trim())
       if (!ps || ps.activity?.listed !== true) return false
@@ -1479,11 +1497,14 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           : ''
         const coordinatorUseClientDefault = Boolean(coordSlotId && (!coordRawModel || coordRawModel === 'default'))
         const coordinatorModel = coordSlotId && !coordinatorUseClientDefault ? coordRawModel : undefined
+        const activeRoundDirDevin = resolveActiveRoundArtifactDir(run, run.reportDir)
         const coordinatorStarting = Boolean(
           !ownerDead &&
           !run.dispatchSettled &&
           coordSlotId &&
-          (run.launched.length >= 2 || fileReady(path.join(run.reportDir, 'coordinator-spec.md'))) &&
+          (run.launched.length >= 2 ||
+            fileReady(path.join(run.reportDir, 'coordinator-spec.md')) ||
+            fileReady(path.join(run.reportDir, `coordinator-continue-r${run.round}.md`))) &&
           (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'devin' && !run.coordinator.deliveredAt))
         )
 
@@ -1526,13 +1547,16 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
             ? leadCoordStateDevin.leadReviewer
             : undefined)
         const leadReportDoneDevin =
-          fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
-          fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME))
+          activeRoundDirDevin !== run.reportDir
+            ? fileReady(path.join(activeRoundDirDevin, LEAD_CONFIRMATION_FILENAME))
+            : (fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
+                fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME)))
         const isLeadConfirmingDevin = Boolean(
           leadSlotDevin &&
           !leadReportDoneDevin &&
           (leadCoordStateDevin?.phase === 'lead-confirming' ||
             run.leadConfirmation?.phase === 'confirming' ||
+            fileReady(path.join(activeRoundDirDevin, `spec-lead-${leadSlotDevin}.md`)) ||
             fileReady(path.join(run.reportDir, `spec-lead-${leadSlotDevin}.md`)))
         )
         if (isLeadConfirmingDevin && leadSlotDevin) {
@@ -1568,7 +1592,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           const orderedFixSlotIds: ReviewerSlotId[] = []
           const pushFixSlot = (s: ReviewerSlotId | undefined) => {
             if (!s || baseAgentOf(s) !== 'devin') return
-            if (fileReady(path.join(run.reportDir, `fix-summary-${s}.md`))) return
+            if (fileReady(path.join(activeRoundDirDevin, `fix-summary-${s}.md`))) return
             if (!orderedFixSlotIds.includes(s)) orderedFixSlotIds.push(s)
           }
           // 2a. Explicit activeFixSlot from coordinator-state.json takes highest precedence.
@@ -1578,12 +1602,12 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           }
           // 2b. On-disk `spec-fix-devin*.md` without a completed `fix-summary-devin*.md`.
           let dirNames: string[] = []
-          try { dirNames = fs.readdirSync(run.reportDir) } catch { /* ignore */ }
+          try { dirNames = fs.readdirSync(activeRoundDirDevin) } catch { /* ignore */ }
           const specFixDevinSlots: ReviewerSlotId[] = []
           for (const fname of dirNames) {
             const fm = fname.match(/^spec-fix-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
-            if (fm && isValidReviewerSlotId(fm[1]) && fileReady(path.join(run.reportDir, fname))) {
-              if (!fileReady(path.join(run.reportDir, `fix-summary-${fm[1]}.md`))) {
+            if (fm && isValidReviewerSlotId(fm[1]) && fileReady(path.join(activeRoundDirDevin, fname))) {
+              if (!fileReady(path.join(activeRoundDirDevin, `fix-summary-${fm[1]}.md`))) {
                 specFixDevinSlots.push(fm[1])
               }
             }
@@ -1809,11 +1833,14 @@ export function getActiveCodexLaunchSlots(
         const firstItem = run.launched.find(x => x.carriedForward !== true) ?? run.launched[0]
         const coordSlotId = firstItem?.agent === 'codex' && firstItem.carriedForward !== true ? slotKeyOf(firstItem) : undefined
         const coordEntry = coordSlotId ? buildSlotEntry(coordSlotId, firstItem) : undefined
+        const activeRoundDirCodex = resolveActiveRoundArtifactDir(run, run.reportDir)
         const coordinatorStarting = Boolean(
           !ownerDead &&
           !run.dispatchSettled &&
           coordSlotId &&
-          (run.launched.length >= 2 || fileReady(path.join(run.reportDir, 'coordinator-spec.md'))) &&
+          (run.launched.length >= 2 ||
+            fileReady(path.join(run.reportDir, 'coordinator-spec.md')) ||
+            fileReady(path.join(run.reportDir, `coordinator-continue-r${run.round}.md`))) &&
           (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'codex' && !run.coordinator.deliveredAt))
         )
 
@@ -1857,13 +1884,16 @@ export function getActiveCodexLaunchSlots(
             ? leadCoordStateCodex.leadReviewer
             : undefined)
         const leadReportDoneCodex =
-          fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
-          fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME))
+          activeRoundDirCodex !== run.reportDir
+            ? fileReady(path.join(activeRoundDirCodex, LEAD_CONFIRMATION_FILENAME))
+            : (fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
+                fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME)))
         const isLeadConfirmingCodex = Boolean(
           leadSlotCodex &&
           !leadReportDoneCodex &&
           (leadCoordStateCodex?.phase === 'lead-confirming' ||
             run.leadConfirmation?.phase === 'confirming' ||
+            fileReady(path.join(activeRoundDirCodex, `spec-lead-${leadSlotCodex}.md`)) ||
             fileReady(path.join(run.reportDir, `spec-lead-${leadSlotCodex}.md`)))
         )
         if (isLeadConfirmingCodex && leadSlotCodex) {
@@ -1895,7 +1925,7 @@ export function getActiveCodexLaunchSlots(
           const orderedFixSlotIds: ReviewerSlotId[] = []
           const pushFixSlot = (s: ReviewerSlotId | undefined) => {
             if (!s || baseAgentOf(s) !== 'codex') return
-            if (fileReady(path.join(run.reportDir, `fix-summary-${s}.md`))) return
+            if (fileReady(path.join(activeRoundDirCodex, `fix-summary-${s}.md`))) return
             if (!orderedFixSlotIds.includes(s)) orderedFixSlotIds.push(s)
           }
           const fixCoordState = readCoordinatorState(run.reportDir)
@@ -1903,12 +1933,12 @@ export function getActiveCodexLaunchSlots(
             pushFixSlot(fixCoordState.activeFixSlot)
           }
           let dirNames: string[] = []
-          try { dirNames = fs.readdirSync(run.reportDir) } catch { /* ignore */ }
+          try { dirNames = fs.readdirSync(activeRoundDirCodex) } catch { /* ignore */ }
           const specFixCodexSlots: ReviewerSlotId[] = []
           for (const fname of dirNames) {
             const fm = fname.match(/^spec-fix-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
-            if (fm && isValidReviewerSlotId(fm[1]) && fileReady(path.join(run.reportDir, fname))) {
-              if (!fileReady(path.join(run.reportDir, `fix-summary-${fm[1]}.md`))) {
+            if (fm && isValidReviewerSlotId(fm[1]) && fileReady(path.join(activeRoundDirCodex, fname))) {
+              if (!fileReady(path.join(activeRoundDirCodex, `fix-summary-${fm[1]}.md`))) {
                 specFixCodexSlots.push(fm[1])
               }
             }
@@ -2099,6 +2129,7 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
             !(ownerDead && (item.status === 'pending' || item.status === 'unknown')) &&
             !fileReady(item.reportPath)
         )
+        const activeRoundDirAny = resolveActiveRoundArtifactDir(run, run.reportDir)
         const fixerActive = (() => {
           if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
             if (run.fixHandoff.fixer === agent && !fileReady(run.fixHandoff.reportPath)) return true
@@ -2128,17 +2159,17 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
               cState?.phase === 'fixing' &&
               cState.activeFixSlot &&
               baseAgentOf(cState.activeFixSlot) === agent &&
-              !fileReady(path.join(run.reportDir, `fix-summary-${cState.activeFixSlot}.md`))
+              !fileReady(path.join(activeRoundDirAny, `fix-summary-${cState.activeFixSlot}.md`))
             ) {
               return true
             }
             try {
-              for (const fname of fs.readdirSync(run.reportDir)) {
+              for (const fname of fs.readdirSync(activeRoundDirAny)) {
                 const fm = fname.match(/^spec-fix-([a-z0-9_-]+)\.md$/)
                 if (!fm || !isValidReviewerSlotId(fm[1]) || baseAgentOf(fm[1]) !== agent) continue
                 if (
-                  fileReady(path.join(run.reportDir, fname)) &&
-                  !fileReady(path.join(run.reportDir, `fix-summary-${fm[1]}.md`))
+                  fileReady(path.join(activeRoundDirAny, fname)) &&
+                  !fileReady(path.join(activeRoundDirAny, `fix-summary-${fm[1]}.md`))
                 ) {
                   return true
                 }
@@ -2152,12 +2183,15 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           const leadSlot = run.leadReviewer ?? cState?.leadReviewer
           if (!leadSlot || baseAgentOf(leadSlot) !== agent) return false
           const leadDone =
-            fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
-            fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME))
+            activeRoundDirAny !== run.reportDir
+              ? fileReady(path.join(activeRoundDirAny, LEAD_CONFIRMATION_FILENAME))
+              : (fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
+                  fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME)))
           if (leadDone) return false
           return Boolean(
             cState?.phase === 'lead-confirming' ||
             run.leadConfirmation?.phase === 'confirming' ||
+            fileReady(path.join(activeRoundDirAny, `spec-lead-${leadSlot}.md`)) ||
             fileReady(path.join(run.reportDir, `spec-lead-${leadSlot}.md`))
           )
         })()
@@ -2249,13 +2283,32 @@ export function runMultiAgentReview(options: StartOptions): Run {
   if (previousRun && !previousRun.clientRequestId.startsWith('external-') && isRunActive(previousRun)) {
     previousRun = reconcileRunStatus(previousRun.clientRequestId) ?? previousRun
   }
-  const maxRounds = resolveEffectiveMaxRounds({
+  const sourceRun = options.sourceRun !== undefined ? options.sourceRun : previousRun
+  const baseMaxRounds = resolveEffectiveMaxRounds({
     reviewMode,
     isBotHomeOnly,
     configuredMaxRounds: config.reviewPolicy.maxRounds,
     reviewerCount: selected.length
   })
-  const sourceRun = options.sourceRun !== undefined ? options.sourceRun : previousRun
+  const sourceHasManualExtension = Boolean(
+    !options.resetRound &&
+    sourceRun &&
+    !isReadOnlyLocked &&
+    ((Array.isArray(sourceRun.manualExtensions) && sourceRun.manualExtensions.length > 0) ||
+      (typeof sourceRun.manualContinueRound === 'number' && sourceRun.manualContinueRound >= 1))
+  )
+  const sourceRetryableIncomplete = Boolean(
+    sourceHasManualExtension &&
+    sourceRun &&
+    !isRunActive(sourceRun) &&
+    (() => {
+      const g = evaluateGate(sourceRun)
+      return g.verdict === 'INCOMPLETE' || g.verdict === 'STOPPED'
+    })()
+  )
+  const maxRounds = sourceRetryableIncomplete && sourceRun
+    ? Math.max(baseMaxRounds, sourceRun.maxRounds)
+    : baseMaxRounds
   const round = isBotHomeOnly
     ? 1
     : !isArchitecture && handoffContext?.nextRound !== undefined
@@ -2633,6 +2686,12 @@ export function runMultiAgentReview(options: StartOptions): Run {
     resolvedScopeSummary,
     ...(convergenceLocked ? { convergenceLocked: true } : {}),
     ...(previousBlockingCount !== undefined ? { previousBlockingCount } : {}),
+    ...(sourceRetryableIncomplete && sourceRun && round === sourceRun.round && Array.isArray(sourceRun.manualExtensions) && sourceRun.manualExtensions.length > 0
+      ? { manualExtensions: structuredClone(sourceRun.manualExtensions) }
+      : {}),
+    ...(sourceRetryableIncomplete && sourceRun && round === sourceRun.round && typeof sourceRun.manualContinueRound === 'number'
+      ? { manualContinueRound: sourceRun.manualContinueRound }
+      : {}),
     originReviewers,
     ...(frozenLeadReviewer ? { leadReviewer: frozenLeadReviewer } : {}),
     ...(!isReadOnlyLocked && effectiveHandoffContext ? {
@@ -2960,4 +3019,573 @@ export function runMultiAgentReview(options: StartOptions): Run {
     }
   })
   return structuredClone(run)
+}
+
+export type ContinueFixOptions = {
+  run: Run
+  config: CrConfig
+  catalog: CrCatalog
+  uiLocale?: SupportedUiLocale
+  expectedRevision?: number
+  signal?: AbortSignal
+  notify?: (run: Run) => void
+  onSettled?: (run: Run) => void
+  execute?: Execute
+  resolveAgentCliBin?: (agent: AgentId) => string | null
+  platform?: NodeJS.Platform
+  now?: Date
+}
+
+function continueFixIneligibleMessage(
+  reason: NonNullable<ReturnType<typeof evaluateContinueFixAndReReview>['reason']>,
+  uiLocale: SupportedUiLocale
+): string {
+  const str = reviewDocStrings(uiLocale)
+  if (typeof str.continueFixIneligibleError === 'function') {
+    return str.continueFixIneligibleError(reason)
+  }
+  switch (reason) {
+    case 'architecture-mode':
+      return 'Architecture review mode is strictly read-only and cannot continue with code fixes.'
+    case 'bot-home-readonly':
+      return 'Bot Home review mode is strictly read-only and cannot continue with code fixes.'
+    case 'fix-disabled':
+      return 'Automatic fix is disabled for this review run (read-only).'
+    case 'run-active':
+      return 'A review run is currently active. Wait for it to settle before continuing.'
+    case 'incomplete-run':
+      return 'This round is incomplete or unparsed. Use Retry instead of continuing +1 round.'
+    case 'no-blocking-findings':
+      return 'No remaining actionable High or Medium blocking findings require another fix round.'
+    case 'not-settled-at-cap':
+      return 'The run has not reached maxRounds or halted yet.'
+    default:
+      return 'Cannot continue fix & re-review for this run.'
+  }
+}
+
+/**
+ * In-place manual "+1 round" continuation for a settled/halted Code Review run
+ * with remaining actionable High or Medium findings.
+ *
+ * Strictly enforces:
+ * - NEVER mutates `~/.orca/cr-models.json`.
+ * - Extends ONLY this run's `maxRounds` in `run-meta.json` by `+1` (or grants strictly +1 round when halted early).
+ * - Preserves the same `runDir`, shared `findings-ledger.json` (RD-NNN IDs, user decisions, Lead curation),
+ *   and all prior rounds' reports & `fix-*.patch` files (writes Round N+1 artifacts into `round-<N+1>/`).
+ * - Dispatches strictly ONE Fix → Regression Re-Review (→ Lead Confirmation) cycle via the focused
+ *   conversation or a single coordinator session, hard-stopping at `round === manualContinueRound`.
+ */
+export async function continueFixAndReReview(options: ContinueFixOptions): Promise<Run> {
+  const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
+  const effectivePlatform: NodeJS.Platform = options.platform ?? process.platform
+  const effectiveInvoke: Execute = options.execute || execute
+  const effectiveCliProbe =
+    options.resolveAgentCliBin ??
+    (effectiveInvoke === execute ? (agent: AgentId) => resolveAgentCliBin(agent, { platform: effectivePlatform }) : undefined)
+  const reportDir = assertReportDirInsideRoot(options.run.reportDir)
+  const continueLock = tryAcquireExclusiveLock(path.join(reportDir, '.continue.lock'), STATUS_LOCK_TTL_MS)
+  if (!continueLock) {
+    throw Error(continueFixIneligibleMessage('run-active', uiLocale))
+  }
+
+  try {
+    const metaPath = path.join(reportDir, 'run-meta.json')
+    const hasMetaOnDisk = Boolean(fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile())
+    let current: Run
+    if (hasMetaOnDisk) {
+      const preDisk = readJson(metaPath) as Run
+      if (
+        typeof options.expectedRevision === 'number' &&
+        Number.isSafeInteger(options.expectedRevision) &&
+        preDisk.revision !== options.expectedRevision
+      ) {
+        throw Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.')
+      }
+      if (!options.run.clientRequestId.startsWith('external-')) {
+        current = reconcileRunStatus(options.run.clientRequestId) ?? preDisk
+      } else {
+        current = preDisk
+      }
+      const diskLedger = readFindingsLedger(reportDir)
+      if (diskLedger) current.findingsLedger = diskLedger
+      summarize(current)
+    } else {
+      current = structuredClone(options.run)
+      const diskLedger = readFindingsLedger(reportDir)
+      if (diskLedger) current.findingsLedger = diskLedger
+      summarize(current)
+    }
+
+    const elig = evaluateContinueFixAndReReview(current)
+    if (!elig.eligible) {
+      throw Error(continueFixIneligibleMessage(elig.reason, uiLocale))
+    }
+
+    const nowDate = options.now || new Date()
+    const nowMs = nowDate.getTime()
+    const fromRound = Number.isSafeInteger(current.round) && current.round >= 1 ? current.round : 1
+    const fromMaxRounds = Number.isSafeInteger(current.maxRounds) && current.maxRounds >= 1 ? current.maxRounds : 3
+    const nextRound = elig.nextRound
+    const newMaxRounds = elig.nextMaxRounds
+    const roundDir = path.join(reportDir, `round-${nextRound}`)
+    fs.mkdirSync(roundDir, { recursive: true, mode: 0o700 })
+
+    // Snapshot Round N's finalized ledger into round-<N+1>/previous-ledger.json so Round N+1
+    // preserves all stable RD-NNN IDs, user triage decisions, and Lead curation cleanly.
+    const prevLedgerPath = path.join(roundDir, 'previous-ledger.json')
+    const diskLedger = readFindingsLedger(reportDir) ?? current.findingsLedger ?? null
+    if (diskLedger) {
+      atomicWriteFile(prevLedgerPath, JSON.stringify(diskLedger, null, 2) + '\n')
+    }
+
+    const previousReportPaths = current.launched
+      .filter(x => x.stage === 'reportReady' && x.reportPath)
+      .map(x => x.reportPath)
+
+    // Archive prior round's fix steps into fixHistory BEFORE replacing fixHandoff so earlier patches
+    // remain completely intact and undoable in LIFO order.
+    const archivedHistory = collectCycleFixHistory(current)
+
+    // Clear convergence-halt stop markers if present (user-stopped runs were already rejected above).
+    for (const markerName of ['stop-requested.json', '.stop-requested']) {
+      try { fs.rmSync(path.join(reportDir, markerName), { force: true }) } catch { /* ignore */ }
+    }
+
+    // Refresh prepare-triage.mjs inside reportDir so `--round-dir` & parent run-meta fallback are always available.
+    writePrepareTriageScript(reportDir)
+
+    // Capture a fresh git worktree tree baseline inside round-<N+1>/ so continuation patches contain
+    // ONLY Round N+1's edits without re-capturing earlier rounds' changes.
+    try {
+      const tmpIdx = path.join(roundDir, `.git-idx-base-${randomUUID()}`)
+      const baseTree = captureGitWorktreeTree(current.workspacePath, tmpIdx)
+      if (baseTree) {
+        atomicWriteFile(path.join(roundDir, '.fix-tree-start.txt'), baseTree + '\n')
+        atomicWriteFile(path.join(roundDir, '.fix-tree-cursor.txt'), baseTree + '\n')
+      }
+    } catch { /* non-git or transient diff error */ }
+
+    const frozenPlan = resolveEffectiveFixPlan(current)
+    const originLineup = current.originReviewers && current.originReviewers.length > 0
+      ? [...current.originReviewers]
+      : [...current.expected]
+    const remaining = countRemainingActionableBlocking(current)
+    const isProposerSeq = isProposerSequentialFixPlan(frozenPlan)
+    const fixerRole = frozenPlan.executor === 'reviewer' ? 'reviewer' as const : 'origin' as const
+
+    const buildFixHandoffForRound = (coordAgent?: AgentId): CrFixHandoffState => {
+      if (fixerRole === 'origin') {
+        const authorAgent: AgentId = coordAgent || current.coordinator?.agent || frozenPlan.agent || baseAgentOf(originLineup[0])
+        const summaryPath = path.join(roundDir, `fix-summary-${authorAgent}.md`)
+        return {
+          mode: originLineup.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
+          owner: 'originalSession',
+          fixerRole: 'origin',
+          fixer: authorAgent,
+          queue: [
+            {
+              agent: authorAgent,
+              role: 'origin',
+              ...(remaining.issueIds.length > 0 ? { ownedIssueIds: [...remaining.issueIds] } : {}),
+              phase: 'fixing',
+              reportPath: summaryPath,
+              startedAt: nowMs
+            }
+          ],
+          reReviewers: [...originLineup],
+          phase: 'fixing',
+          startedAt: nowMs,
+          reportPath: summaryPath
+        }
+      }
+      if (isProposerSeq) {
+        const proposerQueue = computeProposerFixQueue(diskLedger, originLineup)
+        const queueSlots = proposerQueue.length > 0 ? proposerQueue.map(q => q.slotId) : [originLineup[0]]
+        const ownedBySlot = new Map(proposerQueue.map(q => [q.slotId, q.issueIds] as const))
+        const firstSlot = queueSlots[0]
+        return {
+          mode: originLineup.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
+          fixerRole: 'reviewer',
+          fixer: baseAgentOf(firstSlot),
+          ...(isExtraSlotId(firstSlot) ? { fixerSlotId: firstSlot } : {}),
+          queue: queueSlots.map((slot, idx) => {
+            const owned = ownedBySlot.get(slot)
+            return {
+              agent: baseAgentOf(slot),
+              ...(isExtraSlotId(slot) ? { slotId: slot } : {}),
+              role: 'reviewer',
+              ...(owned && owned.length > 0 ? { ownedIssueIds: [...owned] } : {}),
+              phase: idx === 0 ? 'fixing' : 'queued',
+              reportPath: path.join(roundDir, `fix-summary-${slot}.md`),
+              ...(idx === 0 ? { startedAt: nowMs } : {})
+            }
+          }),
+          reReviewers: resolveReReviewersForFixPlan(current, queueSlots),
+          phase: 'fixing',
+          startedAt: nowMs,
+          reportPath: path.join(roundDir, `fix-summary-${firstSlot}.md`)
+        }
+      }
+      const soloSlot: ReviewerSlotId = frozenPlan.slotId || frozenPlan.agent || originLineup[0]
+      const soloSummaryPath = path.join(roundDir, `fix-summary-${soloSlot}.md`)
+      return {
+        mode: originLineup.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
+        fixerRole: 'reviewer',
+        fixer: baseAgentOf(soloSlot),
+        ...(isExtraSlotId(soloSlot) ? { fixerSlotId: soloSlot } : {}),
+        queue: [
+          {
+            agent: baseAgentOf(soloSlot),
+            ...(isExtraSlotId(soloSlot) ? { slotId: soloSlot } : {}),
+            role: 'reviewer',
+            ...(remaining.issueIds.length > 0 ? { ownedIssueIds: [...remaining.issueIds] } : {}),
+            phase: 'fixing',
+            reportPath: soloSummaryPath,
+            startedAt: nowMs
+          }
+        ],
+        reReviewers: resolveReReviewersForFixPlan(current, [soloSlot]),
+        phase: 'fixing',
+        startedAt: nowMs,
+        reportPath: soloSummaryPath
+      }
+    }
+
+    const extensionEntry: CrManualExtensionEntry = {
+      at: nowMs,
+      fromRound,
+      fromMaxRounds,
+      toMaxRounds: newMaxRounds,
+      remainingHigh: remaining.high,
+      remainingMedium: remaining.medium
+    }
+
+    const initialFixHandoff = buildFixHandoffForRound(current.coordinator?.agent)
+    const nextLaunched: AgentResult[] = current.launched.map((item) => {
+      const sKey = slotKeyOf(item)
+      const preservedEffective =
+        item.effective && Object.keys(item.effective).length > 0
+          ? structuredClone(item.effective)
+          : launchSettings(sKey, options.config, options.catalog)
+      return {
+        agent: item.agent,
+        ...(item.slotId ? { slotId: item.slotId } : {}),
+        ...(item.displayLabel ? { displayLabel: item.displayLabel } : {}),
+        requested: structuredClone(item.requested),
+        effective: preservedEffective,
+        effectiveVerified: false,
+        status: 'pending',
+        stage: 'queued',
+        startedAt: nowMs,
+        reportPath: path.join(roundDir, `${sKey}-review.md`)
+      }
+    })
+
+    const applyContinueState = (target: Run) => {
+      target.round = nextRound
+      target.maxRounds = newMaxRounds
+      target.manualContinueRound = nextRound
+      target.convergenceLocked = true
+      target.previousBlockingCount = remaining.total
+      target.manualExtensions = [...(Array.isArray(target.manualExtensions) ? target.manualExtensions : []), extensionEntry]
+      target.fixPlan = structuredClone(frozenPlan)
+      target.allowDirectFixAndReReview = true
+      target.autoFixAndReReview = true
+      target.fixWithReviewer = frozenPlan.executor === 'reviewer'
+      target.originReviewers = [...originLineup]
+      target.dispatchMode = 'orchestrated'
+      target.dispatchSettled = false
+      target.ownerPid = process.pid
+      target.ownerInstanceId = PROCESS_INSTANCE_ID
+      target.ownerStartedAt = PROCESS_STARTED_AT
+      if (archivedHistory.length > 0) target.fixHistory = structuredClone(archivedHistory)
+      target.fixHandoff = structuredClone(initialFixHandoff)
+      target.launched = structuredClone(nextLaunched)
+      if (diskLedger) target.findingsLedger = structuredClone(diskLedger)
+      delete target.stopRequestedAt
+      delete target.stopReason
+      delete target.stopCoordinatorDelivery
+      delete target.stopCoordinatorError
+      delete target.stopNotifiedAgents
+      delete target.stalledAt
+      delete target.stalledReason
+      delete target.convergenceHalted
+      delete target.completedAt
+      delete target.userSignOff
+      delete target.leadConfirmation
+    }
+
+    // Persist initial active state BEFORE dispatching so active Devin/Codex hooks and concurrent callers
+    // immediately observe the run as active.
+    let persistedRun: Run
+    if (hasMetaOnDisk && !current.clientRequestId.startsWith('external-')) {
+      persistedRun = mutateRunMeta(reportDir, (disk) => {
+        applyContinueState(disk)
+        return true
+      })
+    } else {
+      // Promote external coordinator-created round directory into a first-class managed run in-place.
+      const promotedClientRequestId = current.clientRequestId.startsWith('external-')
+        ? randomUUID()
+        : current.clientRequestId
+      const promoted = structuredClone(current)
+      promoted.clientRequestId = promotedClientRequestId
+      promoted.revision = Math.max(1, Number.isSafeInteger(promoted.revision) ? promoted.revision : 1)
+      applyContinueState(promoted)
+      summarize(promoted)
+      if (hasMetaOnDisk) {
+        persistedRun = mutateRunMeta(reportDir, (disk) => {
+          Object.assign(disk, promoted)
+          return true
+        })
+      } else {
+        saveRun(promoted, promoted.revision)
+        persistedRun = promoted
+      }
+      const root = rootDir(true)
+      const projectKey = path.basename(path.dirname(reportDir))
+      const indexDir = safeDir(root, '.requests', true)
+      const pointersDir = safeDir(root, '.workspaces', true)
+      const locator = path.join(reportDir, 'request.json')
+      const locatorJson = JSON.stringify({ projectKey, runId: promoted.runId, clientRequestId: promotedClientRequestId })
+      atomicWriteFile(locator, locatorJson)
+      atomicWriteFile(path.join(indexDir, requestKey(promotedClientRequestId)), locatorJson)
+      const wsKey = workspaceKey({
+        workspaceId: promoted.workspaceId,
+        hostId: promoted.hostId,
+        kind: promoted.kind,
+        path: promoted.workspacePath
+      })
+      atomicWriteFile(path.join(pointersDir, `${wsKey}.json`), JSON.stringify({ clientRequestId: promotedClientRequestId }))
+    }
+
+    // Write clean active coordinator-state.json for Round N+1
+    const fixQueueSlots = (persistedRun.fixHandoff?.queue ?? []).map(s => slotKeyOf(s))
+    writeCoordinatorState(reportDir, {
+      schemaVersion: 1,
+      runId: persistedRun.runId,
+      round: nextRound,
+      maxRounds: newMaxRounds,
+      projectDir: persistedRun.workspacePath,
+      ...(persistedRun.previousRunId ? { previousRunId: persistedRun.previousRunId } : {}),
+      reviewMode: 'code',
+      phase: 'fixing',
+      expectedReviewers: [...persistedRun.expected],
+      ...(persistedRun.leadReviewer ? { leadReviewer: persistedRun.leadReviewer } : {}),
+      ...(fixQueueSlots.length > 0 ? { fixQueue: fixQueueSlots, activeFixSlot: fixQueueSlots[0] } : {}),
+      updatedAt: nowMs
+    })
+
+    // Detect focused conversation and dispatch continuation coordinator spec (Strategy 1a / 1b / 2)
+    const continueSpecPath = path.join(reportDir, `coordinator-continue-r${nextRound}.md`)
+    const writeContinueSpec = (reusedExisting: boolean, coordAgent?: AgentId) => {
+      atomicWriteFile(
+        continueSpecPath,
+        buildContinuationCoordinatorSpecMarkdown(persistedRun, options.config, options.catalog, uiLocale, {
+          fromRound,
+          fromMaxRounds,
+          nextRound,
+          newMaxRounds,
+          roundDir,
+          previousLedgerPath: prevLedgerPath,
+          previousReportPaths,
+          remainingHigh: remaining.high,
+          remainingMedium: remaining.medium,
+          reusedExisting,
+          coordinatorAgent: coordAgent,
+          fixPlan: frozenPlan,
+          platform: effectivePlatform
+        })
+      )
+    }
+
+    const bin = resolveOrcaCliBin()
+    const focused = await detectFocusedConversation(persistedRun, effectiveInvoke, options.signal, {
+      allowHostProfileLookup: effectiveInvoke === execute
+    })
+    const safeProject = sanitizeInlineRepoValue(persistedRun.project, 80) || 'project'
+    const safeBranch = sanitizeInlineRepoValue(persistedRun.branch, 80)
+    const promptTitle = `[CR +1 R${nextRound}/${newMaxRounds}] ${safeProject}${safeBranch ? ' (' + safeBranch + ')' : ''}`
+    const coordPrompt = `${promptTitle} — Read and execute the ReviewDock manual +1 continuation brief at ${continueSpecPath}`
+    const receiptPath = path.join(reportDir, `receipt-coordinator-continue-r${nextRound}.json`)
+
+    let dispatched = false
+    let finalCoordinator = persistedRun.coordinator
+    let updatedFixHandoff = persistedRun.fixHandoff
+    let dispatchStatus: AgentResult['status'] = 'accepted'
+    let dispatchStage: AgentResult['stage'] = 'promptDelivered'
+    let dispatchError: string | undefined
+
+    if (focused.found && focused.surface === 'chat' && focused.handle) {
+      if (fixerRole === 'origin' && focused.agent) {
+        updatedFixHandoff = buildFixHandoffForRound(focused.agent)
+      }
+      writeContinueSpec(true, focused.agent)
+      const sendArgs = [
+        'agent', 'send',
+        '--environment', 'local',
+        '--id', focused.handle,
+        '--text', coordPrompt,
+        '--json'
+      ]
+      const { result, attempts } = await sendNativeChat(effectiveInvoke, bin, persistedRun.workspacePath, sendArgs, focused.handle)
+      atomicWriteFile(receiptPath, JSON.stringify({ strategy: 'focused-chat', bin, cwd: persistedRun.workspacePath, ...attempts[0], attempts, result }))
+      if (result.state !== 'refused') {
+        const accepted = result.state === 'accepted'
+        const queued = accepted && /^queued(?:$|[_-])/.test(result.delivery ?? '')
+        finalCoordinator = {
+          strategy: 'focused-chat',
+          reusedExisting: true,
+          ...(focused.agent ? { agent: focused.agent } : {}),
+          handle: focused.handle,
+          launchSurface: 'chat',
+          specPath: continueSpecPath,
+          ...(result.requestId ? { sendRequestId: result.requestId } : {}),
+          ...(result.delivery ? { sendDelivery: result.delivery } : {}),
+          ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
+        }
+        dispatchStatus = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
+        dispatchStage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
+        if (!accepted) dispatchError = 'Continuation coordinator delivery is unconfirmed.'
+        dispatched = true
+      }
+    }
+
+    if (!dispatched && focused.found && focused.surface === 'terminal' && focused.handle) {
+      if (fixerRole === 'origin' && focused.agent) {
+        updatedFixHandoff = buildFixHandoffForRound(focused.agent)
+      }
+      writeContinueSpec(true, focused.agent)
+      const sendArgs = [
+        'terminal', 'send',
+        '--environment', 'local',
+        '--terminal', focused.handle,
+        '--text', coordPrompt,
+        '--enter',
+        '--wait-submit', '10',
+        '--json'
+      ]
+      const { result, attempts } = await sendAgentTerminal(effectiveInvoke, bin, persistedRun.workspacePath, sendArgs, focused.handle)
+      atomicWriteFile(receiptPath, JSON.stringify({ strategy: 'focused-terminal', bin, cwd: persistedRun.workspacePath, ...attempts[0], attempts, result }))
+      if (result.state !== 'refused') {
+        const accepted = result.state === 'accepted'
+        const queued = accepted && /^queued(?:$|[_-])/.test(result.delivery ?? '')
+        finalCoordinator = {
+          strategy: 'focused-terminal',
+          reusedExisting: true,
+          ...(focused.agent ? { agent: focused.agent } : {}),
+          handle: focused.handle,
+          launchSurface: 'terminal',
+          specPath: continueSpecPath,
+          ...(result.requestId ? { sendRequestId: result.requestId } : {}),
+          ...(result.delivery ? { sendDelivery: result.delivery } : {}),
+          ...(accepted && !queued ? { deliveredAt: Date.now() } : {})
+        }
+        dispatchStatus = queued ? 'pending' : accepted ? 'accepted' : 'unknown'
+        dispatchStage = queued ? 'queued' : accepted ? 'promptDelivered' : 'submitting'
+        if (!accepted) dispatchError = 'Continuation coordinator terminal delivery is unconfirmed.'
+        dispatched = true
+      }
+    }
+
+    if (!dispatched) {
+      // Strategy 2 fallback: launch ONE Orca coordinator session cleanly.
+      let coordItem = persistedRun.launched[0]
+      if (effectiveCliProbe && persistedRun.launched.length >= 2 && !effectiveCliProbe(coordItem.agent)) {
+        const avail = persistedRun.launched.slice(1).find(x => Boolean(effectiveCliProbe(x.agent)))
+        if (avail) coordItem = avail
+      }
+      const coordSlot = slotKeyOf(coordItem)
+      const coordAgent = coordItem.agent
+      if (fixerRole === 'origin') {
+        updatedFixHandoff = buildFixHandoffForRound(coordAgent)
+      }
+      writeContinueSpec(false, coordAgent)
+      const coordSettings =
+        coordItem.effective && Object.keys(coordItem.effective).length > 0
+          ? coordItem.effective
+          : launchSettings(coordSlot, options.config, options.catalog)
+      const launchArgs = [
+        'agent', 'launch',
+        '--environment', 'local',
+        '--worktree', toWorktreeSelector(persistedRun.workspaceId),
+        '--agent', coordAgent
+      ]
+      if (coordAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
+      if (coordAgent !== 'devin' && coordSettings.effort) launchArgs.push('--effort', coordSettings.effort)
+      launchArgs.push('--prompt', coordPrompt, '--json')
+
+      type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
+      let stdout = '', stderr = '', failure: ProcessFailure | undefined
+      try { ({ stdout, stderr } = await effectiveInvoke(bin, launchArgs, persistedRun.workspacePath)) }
+      catch (err) { failure = err as ProcessFailure; stdout = failure?.stdout || ''; stderr = failure?.stderr || '' }
+
+      atomicWriteFile(
+        receiptPath,
+        JSON.stringify({ strategy: 'launched-session', selectedCoordinatorSlot: coordSlot, bin, args: launchArgs, cwd: persistedRun.workspacePath, stdout, stderr, error: failure?.message })
+      )
+      const receipt = parseLaunchReceipt(stdout || stderr)
+      const missingTerminalCli = Boolean(
+        !failure &&
+        receipt.status === 'accepted' &&
+        receipt.launchSurface === 'terminal' &&
+        effectiveCliProbe &&
+        !effectiveCliProbe(coordAgent)
+      )
+      finalCoordinator = {
+        strategy: 'launched-session',
+        reusedExisting: false,
+        agent: coordAgent,
+        ...(receipt.launchRef ? { handle: receipt.launchRef } : {}),
+        ...(receipt.launchSurface === 'chat' || receipt.launchSurface === 'terminal' ? { launchSurface: receipt.launchSurface } : {}),
+        specPath: continueSpecPath,
+        ...(receipt.status === 'accepted' && !missingTerminalCli ? { deliveredAt: Date.now() } : {}),
+        ...(missingTerminalCli ? { note: 'cli-missing' } : {})
+      }
+      if (missingTerminalCli) {
+        dispatchStatus = 'failed'
+        dispatchStage = 'cliExited'
+        dispatchError = reviewDocStrings(uiLocale).missingTerminalCliError(coordAgent)
+      } else if (failure) {
+        const timedOut = failure.killed || failure.signal || failure.code === 'ETIMEDOUT' || failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+        const knownFailure = failure.code === 'ENOENT' ||
+          (!timedOut && /"code"\s*:\s*"(invalid_params|invalid_argument|incompatible_runtime|permission_denied)"/.test(stdout + stderr) && !receipt.operationId && !receipt.launchRef)
+        dispatchStatus = knownFailure ? 'failed' : 'unknown'
+        dispatchStage = receipt.stage || 'submitting'
+        dispatchError = (stderr || failure.message).slice(0, 1000)
+      } else {
+        dispatchStatus = receipt.status ?? 'unknown'
+        dispatchStage = receipt.status === 'accepted' ? 'promptDelivered' : (receipt.stage || 'submitting')
+        if (receipt.error && receipt.status !== 'accepted') dispatchError = receipt.error
+      }
+    }
+
+    const finalRun = mutateRunMeta(reportDir, (disk) => {
+      if (finalCoordinator) disk.coordinator = structuredClone(finalCoordinator)
+      if (updatedFixHandoff) {
+        disk.fixHandoff = structuredClone(updatedFixHandoff)
+        if (dispatchStatus === 'failed') {
+          disk.fixHandoff.phase = 'failed'
+          disk.fixHandoff.completedAt = Date.now()
+          if (dispatchError) disk.fixHandoff.error = dispatchError
+        }
+      }
+      for (const item of disk.launched) {
+        item.status = dispatchStatus
+        item.stage = dispatchStage
+        if (dispatchError) item.error = dispatchError
+        item.recovery = receiptPath
+      }
+      disk.dispatchSettled = true
+      return true
+    })
+
+    const snap = structuredClone(finalRun)
+    try { options.notify?.(structuredClone(snap)) } catch { /* ignore */ }
+    try { options.onSettled?.(structuredClone(snap)) } catch { /* ignore */ }
+    return snap
+  } finally {
+    continueLock.release()
+  }
 }

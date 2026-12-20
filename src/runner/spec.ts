@@ -35,10 +35,12 @@ import {
   roundGate
 } from './gate'
 import {
+  computeProposerFixQueue,
   FINDINGS_LEDGER_FILENAME,
   isBlockingEntryResolved,
   isBlockingSeverity,
-  isEntryAuthorRejectedOrDisputed
+  isEntryAuthorRejectedOrDisputed,
+  sortLedgerEntriesByPriority
 } from './ledger'
 import { readTextPrefix, REPORT_LANGUAGE_NAMES, sameLocalWorkspacePath, toWorktreeSelector } from './paths'
 import {
@@ -1658,6 +1660,458 @@ export function buildCoordinatorSpecMarkdown(
           isArchMultiRound ? `<finalRoundDir>/review-summary.md` : summaryDocFile
         )
       : docStr.coordFinalBody(hasAutoFix, summaryDocFile)
+  )
+
+  return sections.join('\n\n') + '\n'
+}
+
+export function buildContinuationCoordinatorSpecMarkdown(
+  run: Run,
+  config: CrConfig,
+  catalog: CrCatalog,
+  uiLocale: SupportedUiLocale = 'en',
+  options: {
+    fromRound: number
+    fromMaxRounds: number
+    nextRound: number
+    newMaxRounds: number
+    roundDir: string
+    previousLedgerPath: string
+    previousReportPaths: readonly string[]
+    remainingHigh: number
+    remainingMedium: number
+    reusedExisting: boolean
+    coordinatorAgent?: AgentId
+    fixPlan?: CrFixPlan
+    platform?: NodeJS.Platform
+  }
+): string {
+  const isWin = (options.platform ?? process.platform) === 'win32'
+  const quoteArg = isWin ? powershellSingleQuote : shellSingleQuote
+  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  const docStr = reviewDocStrings(uiLocale)
+  const plan = options.fixPlan ?? resolveEffectiveFixPlan(run)
+  const nextRound = options.nextRound
+  const newMaxRounds = options.newMaxRounds
+  const roundDir = options.roundDir
+  const stopFile = path.join(run.reportDir, 'stop-requested.json')
+  const stateFile = path.join(run.reportDir, COORDINATOR_STATE_FILENAME)
+  const ledgerPath = path.join(run.reportDir, FINDINGS_LEDGER_FILENAME)
+  const prepareTriagePath = path.join(run.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME)
+  const runMetaFile = path.join(roundDir, 'orchestration-run.json')
+  const summaryDocFile = path.join(run.reportDir, 'review-summary.md')
+  const keepSubReviewersOpen = run.autoCloseCompletedSessions === false
+  const hasSeparateCoordinatorWorkspace = Boolean(
+    run.coordinatorWorkspaceId &&
+    run.coordinatorWorkspacePath &&
+    !sameLocalWorkspacePath(run.coordinatorWorkspacePath, run.workspacePath)
+  )
+  const targetWorktreeSelector = toWorktreeSelector(run.workspaceId)
+  const workerWorktreeArg = hasSeparateCoordinatorWorkspace ? shellSingleQuote(targetWorktreeSelector) : 'current'
+  const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
+  const leadSlot = isLeadConfirmationEnabled(run) ? run.leadReviewer : undefined
+  const isProposerSeq = isProposerSequentialFixPlan(plan)
+  const isSingleSelfFix = plan.executor === 'reviewer' && plan.hasIndependentReReview === false
+  const authorAgent: AgentId =
+    options.coordinatorAgent || run.coordinator?.agent || plan.agent || baseAgentOf(originLineup[0])
+  const sameBaseCounts = new Map<AgentId, number>()
+  for (const item of run.launched) sameBaseCounts.set(item.agent, (sameBaseCounts.get(item.agent) ?? 0) + 1)
+  const hasMultiSlotSameBase = Array.from(sameBaseCounts.values()).some(c => c > 1)
+
+  const resolveSlotSettings = (slotId: ReviewerSlotId): LaunchSettings => {
+    const item = run.launched.find(x => slotKeyOf(x) === slotId)
+    if (item && item.effective && Object.keys(item.effective).length > 0) return item.effective
+    return launchSettings(slotId, config, catalog)
+  }
+
+  const resolveSlotDisplay = (slotId: ReviewerSlotId): string => {
+    const item = run.launched.find(x => slotKeyOf(x) === slotId)
+    if (item?.displayLabel) return item.displayLabel
+    const baseAgent = baseAgentOf(slotId)
+    const sameBase = (sameBaseCounts.get(baseAgent) ?? 1) > 1
+    const eff = resolveSlotSettings(slotId)
+    return sameBase ? formatSlotDisplayLabel(slotId, eff.model ? eff : undefined, catalog, originLineup) : slotId
+  }
+
+  // Remaining actionable blocking findings in authoritative Lead-ranked priority order
+  const ledger = run.findingsLedger
+  const remainingEntries = ledger && Array.isArray(ledger.entries)
+    ? sortLedgerEntriesByPriority(ledger.entries).filter(
+        e =>
+          isBlockingSeverity(e.severity) &&
+          !isBlockingEntryResolved(e) &&
+          !isEntryAuthorRejectedOrDisputed(e) &&
+          e.disposition !== 'deferred'
+      )
+    : []
+  const userTriagedEntries = ledger && Array.isArray(ledger.entries)
+    ? ledger.entries.filter(e => e.validityActor === 'user' || e.dispositionActor === 'user')
+    : []
+
+  const remainingFindingLines: string[] =
+    remainingEntries.length > 0
+      ? remainingEntries.map((e) => {
+          const rankPrefix = typeof e.leadRank === 'number' ? `#${e.leadRank} ` : ''
+          const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
+          const recFix = e.leadRecommendedFix ? ` | Lead fix guidance: ${e.leadRecommendedFix}` : ''
+          const srcList = e.sources.length > 0 ? ` (proposed by: ${e.sources.join(', ')})` : ''
+          return `- ${rankPrefix}**${e.issueId}** [${e.severity.toUpperCase()}]${loc}: ${e.title}${srcList}${recFix}`
+        })
+      : [`- Remaining actionable blocking findings from Round ${options.fromRound}: ${options.remainingHigh} High / ${options.remainingMedium} Medium (inspect \`${ledgerPath}\` and Round ${options.fromRound} reports).`]
+
+  const userTriageLines: string[] =
+    userTriagedEntries.length > 0
+      ? [
+          '### Persisted User Triage Decisions (MUST Honor)',
+          ...userTriagedEntries.map((e) => {
+            const desc =
+              e.validity === 'rejected' && e.validityActor === 'user'
+                ? 'user-rejected (skip)'
+                : e.disposition === 'accepted_risk'
+                  ? 'user-accepted-risk (skip)'
+                  : e.disposition === 'to_fix'
+                    ? 'user-selected-to-fix (MUST fix)'
+                    : `${e.validity}/${e.disposition}`
+            const rsn = e.dispositionReason || e.validityReason ? ` — ${e.dispositionReason || e.validityReason}` : ''
+            return `- **${e.issueId}** [${e.severity.toUpperCase()}]: ${desc}${rsn}`
+          })
+        ]
+      : []
+
+  const objective = `[CR Manual +1 R${nextRound}/${newMaxRounds}] ${sanitizeInlineRepoValue(run.project, 80) || 'project'}`
+
+  const buildWorkerDispatchLine = (opts: {
+    slotId: ReviewerSlotId
+    specPath: string
+    outPath: string
+    errPath: string
+    taskTitle: string
+    parallelVar?: string
+  }): string => {
+    const baseAgent = baseAgentOf(opts.slotId)
+    const eff = resolveSlotSettings(opts.slotId)
+    if (isWin) {
+      const psArgs: string[] = [
+        `'orchestration'`, `'worker-start'`,
+        `'--environment'`, `'local'`,
+        `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
+        `'--agent'`, powershellSingleQuote(baseAgent)
+      ]
+      if (baseAgent !== 'devin' && eff.model) {
+        psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
+        if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+      }
+      psArgs.push(
+        `'--spec-file'`, powershellSingleQuote(opts.specPath),
+        `'--task-title'`, powershellSingleQuote(opts.taskTitle)
+      )
+      if (keepSubReviewersOpen) psArgs.push(`'--keep-open'`)
+      psArgs.push(`'--json'`)
+      return `if (-not (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)})) { Invoke-OrcaCapture (@(${psArgs.join(', ')}) + $runArgs) ${powershellSingleQuote(opts.outPath)} ${powershellSingleQuote(opts.errPath)} | Out-Null }`
+    }
+    const shParts = [
+      `"$ORCA"`, 'orchestration', 'worker-start',
+      '--environment', 'local',
+      '--worktree', workerWorktreeArg,
+      '--agent', baseAgent
+    ]
+    if (baseAgent !== 'devin' && eff.model) {
+      shParts.push('--model', shellSingleQuote(eff.model))
+      if (eff.effort) shParts.push('--effort', shellSingleQuote(eff.effort))
+    }
+    shParts.push(
+      '--spec-file', shellSingleQuote(opts.specPath),
+      '--task-title', shellSingleQuote(opts.taskTitle)
+    )
+    if (keepSubReviewersOpen) shParts.push('--keep-open')
+    shParts.push('--json', '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}')
+    const baseCmd = `[ ! -e ${shellSingleQuote(stopFile)} ] && ${shParts.join(' ')} >${shellSingleQuote(opts.outPath)} 2>${shellSingleQuote(opts.errPath)}`
+    return opts.parallelVar ? `${baseCmd} & ${opts.parallelVar}=$!` : baseCmd
+  }
+
+  // Reviewer re-review launch script for Step 2 (Round N + 1)
+  const devinDistinctModels = new Set(
+    run.launched
+      .filter(i => i.agent === 'devin')
+      .map(i => (resolveSlotSettings(slotKeyOf(i)).model || '__default__'))
+  )
+  const staggerDevinLaunches = devinDistinctModels.size >= 2
+  const codexDistinctTiers = new Set(
+    run.launched
+      .filter(i => i.agent === 'codex')
+      .map(i => resolveSlotSettings(slotKeyOf(i)).serviceTier || '__default__')
+  )
+  const staggerCodexLaunches = codexDistinctTiers.size >= 2
+
+  const parallelReviewCmds: string[] = []
+  const sequentialReviewCmds: string[] = []
+  const waitVars: string[] = []
+  const winReviewCmds: string[] = []
+  const reviewerRows: string[] = []
+
+  run.launched.forEach((item, idx) => {
+    const slotId = slotKeyOf(item)
+    const displayLabel = resolveSlotDisplay(slotId)
+    const eff = resolveSlotSettings(slotId)
+    const specPath = path.join(roundDir, `spec-${slotId}.md`)
+    const reportPath = path.join(roundDir, `${slotId}-review.md`)
+    const outPath = path.join(roundDir, `dispatch-${slotId}.out`)
+    const errPath = path.join(roundDir, `dispatch-${slotId}.err`)
+    const sameBase = (sameBaseCounts.get(item.agent) ?? 1) > 1
+    const taskTitle = `[CR R${nextRound}] ${run.project} (${sameBase ? displayLabel : item.agent})`
+    const modelNote = eff.model
+      ? `model=\`${eff.model}\`${eff.effort ? `, effort=\`${eff.effort}\`` : ''}${eff.serviceTier ? `, service_tier=\`${eff.serviceTier}\`` : ''}`
+      : 'client default'
+    const hookNote = item.agent === 'devin'
+      ? ' · Devin `DEVIN_MODEL` bound via active-run hook'
+      : item.agent === 'codex' && eff.serviceTier
+        ? ` · Codex \`service_tier=${eff.serviceTier}\` bound via active-run hook`
+        : ''
+    reviewerRows.push(`- \`${slotId}\` (${displayLabel}): ${modelNote}${hookNote} → spec=\`${specPath}\`, report=\`${reportPath}\``)
+
+    if (isWin) {
+      winReviewCmds.push(buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle }))
+    } else if ((staggerDevinLaunches && item.agent === 'devin') || (staggerCodexLaunches && item.agent === 'codex')) {
+      sequentialReviewCmds.push(buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle }))
+    } else {
+      const pVar = `p${idx + 1}`
+      waitVars.push(`"$${pVar}"`)
+      parallelReviewCmds.push(buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle, parallelVar: pVar }))
+    }
+  })
+
+  const prepareTriageMergeCmd = isWin
+    ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(run.reportDir)} --round-dir ${powershellSingleQuote(roundDir)} --prev ${powershellSingleQuote(options.previousLedgerPath)}`
+    : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(run.reportDir)} --round-dir ${shellSingleQuote(roundDir)} --prev ${shellSingleQuote(options.previousLedgerPath)}`
+
+  const applyLeadCmd = isWin
+    ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(run.reportDir)} --round-dir ${powershellSingleQuote(roundDir)} --apply-lead`
+    : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(run.reportDir)} --round-dir ${shellSingleQuote(roundDir)} --apply-lead`
+
+  const sections: string[] = [
+    `# ReviewDock Manual Continuation Brief (+1 Round) — Round ${nextRound} / ${newMaxRounds}`,
+    'Review mode: code (manual +1 round continuation — strictly ONE cycle, then hard stop)',
+    `Project directory: ${run.workspacePath}`,
+    `Run directory (shared in-place): ${run.reportDir}`,
+    `Continuation round artifact directory: ${roundDir}`,
+    `Authoritative shared findings ledger: ${ledgerPath}`,
+    `Report language: ${reportLang}`,
+    `Manual extension audit: Round ${options.fromRound} / ${options.fromMaxRounds} → Round ${nextRound} / ${newMaxRounds} (remaining ${options.remainingHigh} High / ${options.remainingMedium} Medium)`,
+    `Before starting fixes, launching reviewers, or running Lead confirmation, check \`${stopFile}\`. If it exists, stop immediately.`,
+    '## Hard Continuity & Cap Rules',
+    [
+      `- **STRICTLY ONE CYCLE — HARD STOP AT ROUND ${nextRound} / ${newMaxRounds}**: Execute ONLY this single user-authorized Fix → Regression Re-Review${leadSlot ? ' → Lead Confirmation' : ''} cycle for Round ${nextRound}. **NEVER** automatically start Round ${nextRound + 1} even if findings remain!`,
+      `- **Preserve All Prior Artifacts**: Write all Round ${nextRound} fix summaries, isolated patches, specs, dispatch receipts, reviewer reports, and Lead confirmation inside \`${roundDir}\` so previous rounds' reports and \`fix-*.patch\` files in \`${run.reportDir}\` remain completely intact and undoable via LIFO.`,
+      `- **Shared Ledger Continuity**: Keep all stable \`RD-NNN\` IDs, user per-finding triage decisions (\`actor === "user"\`), and Lead Reviewer curation state in \`${ledgerPath}\` (previous-round snapshot saved at \`${options.previousLedgerPath}\`).`
+    ].join('\n'),
+    '## Remaining Active Blocking Findings To Fix (Priority Order)',
+    [
+      ...remainingFindingLines,
+      ...(userTriageLines.length > 0 ? ['', ...userTriageLines] : [])
+    ].join('\n')
+  ]
+
+  // Step 1: Workspace Baseline Check & Scoped Fix Phase
+  if (plan.executor === 'origin') {
+    const authorFixSummaryPath = path.join(roundDir, `fix-summary-${authorAgent}.md`)
+    const authorPatchPath = path.join(roundDir, resolveFixPatchFileName('origin', authorAgent))
+    const captureOriginPatchCmd = isWin
+      ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(authorAgent)} --role origin`
+      : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(roundDir)} --capture-patch ${shellSingleQuote(authorAgent)} --role origin`
+    sections.push(
+      `## Step 1 — Workspace Baseline Check & Single-Author Scoped Fix (\`${authorAgent}\`)`,
+      [
+        '1. **Workspace Baseline Check (O6)**: Inspect `git status --short` first so you understand existing working-tree changes and never revert unrelated user edits or earlier valid fix patches.',
+        `2. **Scoped Minimal Surgical Fix (\`${authorAgent}\` — SOLE Code Author)**: Fix **ONLY** the remaining active High/Medium blocking findings listed above${leadSlot ? ' in Lead\'s prioritized `#1, #2, ...` order' : ''} (skip Low/Info, Lead-merged duplicates, Lead-rejected/pruned items, and user-rejected/accepted-risk items).`,
+        '3. **Verification & Git Guardrail**: Run relevant typechecks, builds, and tests. **NEVER** run `git commit`, `git push`, `git reset --hard`, or switch branches.',
+        `4. **Write Isolated Fix Summary & Patch**:`,
+        `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` plus a fenced \`reviewdock-dispositions\` JSON array covering every remaining blocking \`RD-NNN\` issueId.`,
+        `   - Synchronously capture this continuation round's isolated patch (\`${authorPatchPath}\`, leaving prior rounds' patches untouched for LIFO undo):`,
+        '```' + (isWin ? 'powershell' : 'sh'),
+        captureOriginPatchCmd,
+        '```',
+        `   - Update \`${stateFile}\` with \`{"phase":"verifying","round":${nextRound},"maxRounds":${newMaxRounds},"decision":"fixed","fixSummaryPath":"round-${nextRound}/fix-summary-${authorAgent}.md"}\` (or \`phase: "halted"\` / \`"skipped"\` if unable to fix or all false positives, in which case stop cleanly without running Step 2).`
+      ].join('\n')
+    )
+  } else if (isProposerSeq) {
+    const proposerQueue = computeProposerFixQueue(ledger, originLineup)
+    const activeFixSlots = proposerQueue.length > 0 ? proposerQueue.map(q => q.slotId) : [...originLineup]
+    const slotCmdLines = activeFixSlots.map((slotId) => {
+      const qEntry = proposerQueue.find(q => q.slotId === slotId)
+      const displayLabel = resolveSlotDisplay(slotId)
+      const baseAgent = baseAgentOf(slotId)
+      const fixSpecPath = path.join(roundDir, `spec-fix-${slotId}.md`)
+      const fixSummaryPath = path.join(roundDir, `fix-summary-${slotId}.md`)
+      const fixOutPath = path.join(roundDir, `dispatch-fix-${slotId}.out`)
+      const fixErrPath = path.join(roundDir, `dispatch-fix-${slotId}.err`)
+      const fixPatchPath = path.join(roundDir, resolveFixPatchFileName('reviewer', slotId))
+      const fixTaskTitle = `[CR Fix R${nextRound}] ${run.project} (${(sameBaseCounts.get(baseAgent) ?? 1) > 1 ? displayLabel : baseAgent})`
+      const dispatchCmd = buildWorkerDispatchLine({
+        slotId,
+        specPath: fixSpecPath,
+        outPath: fixOutPath,
+        errPath: fixErrPath,
+        taskTitle: fixTaskTitle
+      })
+      const capturePatchCmd = isWin
+        ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(slotId)} --role reviewer`
+        : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(slotId)} --role reviewer`
+      const ownedNote = qEntry && qEntry.issueIds.length > 0 ? ` · owned: \`${qEntry.issueIds.join(', ')}\`` : ''
+      const hookNote = baseAgent === 'devin'
+        ? ` (Devin \`DEVIN_MODEL\` hook bound on \`round-${nextRound}/spec-fix-${slotId}.md\`)`
+        : baseAgent === 'codex' && resolveSlotSettings(slotId).serviceTier
+          ? ` (Codex \`service_tier=${resolveSlotSettings(slotId).serviceTier}\` hook bound on \`round-${nextRound}/spec-fix-${slotId}.md\`)`
+          : ''
+      return `- \`${slotId}\` (${displayLabel})${ownedNote}${hookNote}:\n  - Spec: \`${fixSpecPath}\` · Summary: \`${fixSummaryPath}\` · Patch: \`${fixPatchPath}\`\n  - Launch: \`${dispatchCmd}\`\n  - Capture isolated patch right after \`worker_done\`: \`${capturePatchCmd}\``
+    })
+    sections.push(
+      `## Step 1 — Workspace Baseline Check & Proposer-Owned Sequential Self-Fix (\`fixWithReviewer = true\`)`,
+      [
+        '1. **Workspace Baseline Check (O6) & Orchestrator Guardrail**: Check `git status --short` first. Because `fixWithReviewer` is enabled, YOU act strictly as orchestrator — do NOT edit project files directly yourself!',
+        '2. **Strict Sequential Execution (One Slot At A Time — NEVER Concurrent)**: Execute ONLY the proposer slots owning remaining active High/Medium blocking findings in order, one slot at a time. Wait for fixer `i` to send `worker_done`, write `round-' + nextRound + '/fix-summary-<slotId>.md`, and capture its isolated patch BEFORE launching fixer `i + 1`!',
+        `3. Before each fixer \`<slotId>\`: check \`${stopFile}\`, update \`${stateFile}\` with \`{"phase":"fixing","round":${nextRound},"maxRounds":${newMaxRounds},"activeFixSlot":"<slotId>","fixQueue":${JSON.stringify(activeFixSlots)}}\`, and write \`${roundDir}/spec-fix-<slotId>.md\` scoping the fixer strictly to its owned \`RD-NNN\` findings (minimal surgical fixes, no git commits/resets, atomic \`fix-summary-<slotId>.md\` with \`changedFiles\` and \`reviewdock-dispositions\`).`,
+        '4. **Per-Slot Continuation Fix Commands (Frozen Models & Isolated Patches)**:',
+        ...slotCmdLines,
+        keepSubReviewersOpen
+          ? '5. Keep finished fixer sessions open per `autoCloseCompletedSessions: false`.'
+          : '5. Release each settled fixer promptly via `orca orchestration worker-release --environment local --dispatch <fixDispatchId> --json`.'
+      ].join('\n')
+    )
+  } else {
+    const soloSlot: ReviewerSlotId = plan.slotId || plan.agent || originLineup[0]
+    const soloBase = baseAgentOf(soloSlot)
+    const fixSpecPath = path.join(roundDir, `spec-fix-${soloSlot}.md`)
+    const fixSummaryPath = path.join(roundDir, `fix-summary-${soloSlot}.md`)
+    const fixOutPath = path.join(roundDir, `dispatch-fix-${soloSlot}.out`)
+    const fixErrPath = path.join(roundDir, `dispatch-fix-${soloSlot}.err`)
+    const fixPatchPath = path.join(roundDir, resolveFixPatchFileName('reviewer', soloSlot))
+    const fixTaskTitle = `[CR Fix R${nextRound}] ${run.project} (${resolveSlotDisplay(soloSlot)})`
+    const dispatchCmd = buildWorkerDispatchLine({
+      slotId: soloSlot,
+      specPath: fixSpecPath,
+      outPath: fixOutPath,
+      errPath: fixErrPath,
+      taskTitle: fixTaskTitle
+    })
+    const capturePatchCmd = isWin
+      ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(soloSlot)} --role reviewer`
+      : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(soloSlot)} --role reviewer`
+    sections.push(
+      `## Step 1 — Workspace Baseline Check & ${isSingleSelfFix ? 'Single-Reviewer Self-Fix' : 'Dedicated Reviewer Fix'} (\`${soloSlot}\`)`,
+      [
+        '1. **Workspace Baseline Check (O6)**: Inspect `git status --short` first so existing changes are preserved safely.',
+        `2. Write \`${fixSpecPath}\` instructing \`${soloSlot}\` to apply minimal surgical fixes ONLY for the remaining active High/Medium blocking findings listed above, run relevant tests, never commit/push/reset, and atomically write \`${fixSummaryPath}\` (with \`changedFiles\` and \`reviewdock-dispositions\`).`,
+        `3. Launch \`${soloSlot}\`${soloBase === 'devin' ? ' (Devin `DEVIN_MODEL` hook bound)' : ''}: \`${dispatchCmd}\``,
+        `4. Right after \`worker_done\`, capture the isolated patch (\`${fixPatchPath}\`): \`${capturePatchCmd}\``,
+        ...(isSingleSelfFix
+          ? ['5. **Single-Reviewer Warning (`hasIndependentReReview: false`)**: Keep the unverified-fix warning intact — explicitly note in the final summary that this fix was not independently re-verified by a separate peer reviewer.']
+          : [])
+      ].join('\n')
+    )
+  }
+
+  // Step 2: Round N + 1 Regression Re-Review Under Convergence Lock
+  const prevReportListLines = options.previousReportPaths.length > 0
+    ? options.previousReportPaths.map(p => `- \`${p}\``)
+    : [`- Previous round reports in \`${run.reportDir}\``]
+  sections.push(
+    `## Step 2 — Round ${nextRound} / ${newMaxRounds} Regression Re-Review Under Convergence Lock`,
+    [
+      'Once Step 1 finishes with applied fixes (and `' + stopFile + '` does not exist):',
+      `1. **Write Strictly Read-Only Regression Specs Inside \`${roundDir}\`**: For every frozen reviewer below, write \`${roundDir}/spec-<slotId>.md\` containing:`,
+      `   - \`Review mode: code\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${run.expected.join(', ')}\`, \`Round: ${nextRound} / ${newMaxRounds}\`, \`Max rounds: ${newMaxRounds}\`;`,
+      `   - References to Round ${nextRound}'s \`fix-summary-*.md\` and isolated \`fix-*.patch\` files inside \`${roundDir}\`, \`${ledgerPath}\`, and previous-round reports:`,
+      ...prevReportListLines.map(l => `     ${l}`),
+      `   - **Strict O8 Intra-Round Isolation**: forbid reading sibling reviewers' in-progress \`*-review.md\` or \`spec-*.md\` files inside \`${roundDir}\`;`,
+      '   - **Round 2+ Regression Convergence Lock**: verify ONLY (a) whether the remaining active High/Medium findings were fixed, and (b) whether the newly applied fix patch introduced any new objective High/Medium regressions in touched files. **NO full baseline rescan** and NEVER block on style or alternative designs;',
+      '   - **Mandatory `reviewdock-verification` JSON block** reporting `fixed | not_fixed | regressed` (or `upheld | withdrawn` with verified `evidence`) for EVERY tracked blocking `RD-NNN` issueId, plus line-1 `<!-- reviewdock-summary {"round":' + nextRound + ',"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->` and `reviewdock-findings` for any new regressions only.',
+      '2. **Frozen Reviewer Roster (Do NOT Substitute)**:',
+      ...reviewerRows,
+      `3. **Dispatch Round ${nextRound} Reviewers In Parallel** (update \`${stateFile}\` to \`phase: "collecting"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`, and record \`dispatches\`):`,
+      ...(isWin
+        ? [
+            '```powershell',
+            `$orca = if ($env:ORCA_CLI_COMMAND) { $env:ORCA_CLI_COMMAND } else { 'orca' }`,
+            '$utf8 = [System.Text.UTF8Encoding]::new($false)',
+            'function Invoke-OrcaCapture([string[]]$CmdArgs, [string]$OutFile, [string]$ErrFile) {',
+            '  $errLines = @(); $outLines = @()',
+            '  & $orca @CmdArgs 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $errLines += $_.ToString() } else { $outLines += $_.ToString() } }',
+            '  $outText = ($outLines -join "`n")',
+            '  [System.IO.File]::WriteAllText($OutFile, $outText, $utf8)',
+            '  if ($ErrFile) { [System.IO.File]::WriteAllText($ErrFile, ($errLines -join "`n"), $utf8) }',
+            '  return $outText',
+            '}',
+            `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
+            `$runJson = Invoke-OrcaCapture @('orchestration', 'run-create', '--environment', 'local', '--objective', ${powershellSingleQuote(objective)}, '--json') ${powershellSingleQuote(runMetaFile)} ''`,
+            '$runMeta = try { $runJson | ConvertFrom-Json } catch { $null }',
+            '$runId = if ($runMeta -and $runMeta.result -and $runMeta.result.runId) { $runMeta.result.runId } elseif ($runMeta -and $runMeta.result -and $runMeta.result.id) { $runMeta.result.id } elseif ($runMeta -and $runMeta.runId) { $runMeta.runId } elseif ($runMeta -and $runMeta.id) { $runMeta.id } else { "" }',
+            '$runArgs = if ($runId) { @(\'--run\', "$runId") } else { @() }',
+            ...winReviewCmds,
+            '```'
+          ]
+        : [
+            '```sh',
+            'ORCA="${ORCA_CLI_COMMAND:-orca}"',
+            `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
+            `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
+            `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+            `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+            ...parallelReviewCmds,
+            ...sequentialReviewCmds,
+            ...(waitVars.length > 0 ? [`wait ${waitVars.join(' ')}`] : []),
+            '```'
+          ]),
+      `4. Wait for all \`worker_done\` reports (never poll/sleep), verify every \`${roundDir}/<slotId>-review.md\` exists and is non-empty, then synchronously merge Round ${nextRound} verification results into the shared \`${ledgerPath}\`:`,
+      '```' + (isWin ? 'powershell' : 'sh'),
+      prepareTriageMergeCmd,
+      '```'
+    ].join('\n')
+  )
+
+  // Step 3: Round N + 1 Lead Confirmation (if configured with >= 2 reviewers)
+  if (leadSlot) {
+    const leadSpecPath = path.join(roundDir, `spec-lead-${leadSlot}.md`)
+    const leadReportPath = path.join(roundDir, LEAD_CONFIRMATION_FILENAME)
+    const leadOutPath = path.join(roundDir, `dispatch-lead-${leadSlot}.out`)
+    const leadErrPath = path.join(roundDir, `dispatch-lead-${leadSlot}.err`)
+    const leadTaskTitle = `[CR Lead R${nextRound}] ${run.project} (${leadSlot})`
+    const leadDispatchCmd = buildWorkerDispatchLine({
+      slotId: leadSlot,
+      specPath: leadSpecPath,
+      outPath: leadOutPath,
+      errPath: leadErrPath,
+      taskTitle: leadTaskTitle
+    })
+    sections.push(
+      `## Step 3 — Round ${nextRound} Lead Reviewer Confirmation (\`${leadSlot}\` — Strictly Read-Only Curation Gate)`,
+      [
+        `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "round-${nextRound}/${LEAD_CONFIRMATION_FILENAME}"\`.`,
+        `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports in \`${roundDir}\` + shared \`${ledgerPath}\` + \`git diff\` and \`${roundDir}/fix-*.patch\` (mandatory Round 2+ Fix-Diff Audit for unreasonable/over-broad edits), execute all 5 Lead curation duties (audit, re-merge, re-rate upgrades/downgrades, re-rank, prune unreasonable changes), and atomically write \`${leadReportPath}\` in ${reportLang} with a mandatory \`reviewdock-lead-confirmation\` JSON block.`,
+        `3. Dispatch Lead Confirmation (prefer reusing \`${leadSlot}\`'s live Round ${nextRound} session via \`orchestration send\`, falling back to \`worker-start\`):`,
+        '```' + (isWin ? 'powershell' : 'sh'),
+        leadDispatchCmd,
+        '```',
+        `4. Wait for \`worker_done\`, then synchronously apply Lead curation into \`${ledgerPath}\`:`,
+        '```' + (isWin ? 'powershell' : 'sh'),
+        applyLeadCmd,
+        '```'
+      ].join('\n')
+    )
+  }
+
+  // Step 4: Hard Stop & Finalize
+  sections.push(
+    `## Step ${leadSlot ? '4' : '3'} — Hard Stop & Finalize At Round ${nextRound} / ${newMaxRounds}`,
+    [
+      `- **HARD STOP**: Once Round ${nextRound}${leadSlot ? ' and Lead Confirmation' : ''} settle, **STOP immediately** — NEVER automatically start Round ${nextRound + 1} even if High/Medium findings remain! (The user may explicitly trigger another manual \`+1\` round from ReviewDock if desired.)`,
+      `- Update \`${stateFile}\` with \`phase: "completed"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`.`,
+      keepSubReviewersOpen
+        ? '- Keep sub-reviewer sessions open per `autoCloseCompletedSessions: false`.'
+        : '- Release settled sub-reviewers promptly via `orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (keep this coordinator conversation open).',
+      `- Read line 1 of \`${summaryDocFile}\` (\`<!-- reviewdock-run-summary {...} -->\`) verifying \`runId === "${run.runId}"\`, \`round === ${nextRound}\`, and \`final === true\`, and quote ReviewDock's authoritative canonical verdict verbatim.`
+    ].join('\n'),
+    docStr.coordFinalHeading,
+    docStr.coordFinalBody(true, summaryDocFile)
   )
 
   return sections.join('\n\n') + '\n'

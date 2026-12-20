@@ -48,7 +48,8 @@ export {
 export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareTriageScript } from './runner/triage-script'
 
 export {
-  evaluateGate, isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
+  countRemainingActionableBlocking, evaluateContinueFixAndReReview, evaluateGate,
+  isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
   isLeadConfirmationEnabled, isLeadConfirmationPendingOrActive, isLeadConfirmationRequiredForRound,
   isProposerSequentialFixPlan, isRunActive, needsMoreCycles, resolveEffectiveFixPlan,
   resolveEffectiveMaxRounds, resolveFixPatchFileName, resolveFixPlan, resolveNextRound,
@@ -60,7 +61,7 @@ export {
 } from './runner/retry-plan'
 
 export {
-  buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
+  buildContinuationCoordinatorSpecMarkdown, buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
   launchSettings, resolveEffectiveServiceTier, SAFE_SERVICE_TIER_RE
 } from './runner/spec'
 
@@ -92,7 +93,8 @@ export {
 } from './runner/native-session-cleanup'
 
 export {
-  detectFocusedConversationForWorkspace, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots,
+  continueFixAndReReview, detectFocusedConversationForWorkspace, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots,
   hasActiveReviewForAgent, runMultiAgentReview, selectWorkspace, verifyWorkspace,
-  type ActiveCodexLaunchSlots, type ActiveCodexSlotEntry, type ActiveDevinLaunchSlots, type ActiveDevinSlotEntry
+  type ActiveCodexLaunchSlots, type ActiveCodexSlotEntry, type ActiveDevinLaunchSlots, type ActiveDevinSlotEntry,
+  type ContinueFixOptions
 } from './runner/dispatch'

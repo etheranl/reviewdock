@@ -1475,7 +1475,7 @@ export const LEAD_CONFIRMATION_FILENAME = 'lead-confirmation.md'
 
 export function resolveLeadConfirmationFilePath(
   reportDir: string,
-  options?: { round?: number; explicitPath?: string }
+  options?: { round?: number; explicitPath?: string; strictRoundSubdir?: boolean }
 ): string | null {
   if (!reportDir) return null
   const candidates: string[] = []
@@ -1486,9 +1486,11 @@ export function resolveLeadConfirmationFilePath(
         : path.join(reportDir, options.explicitPath)
     )
   }
-  candidates.push(path.join(reportDir, LEAD_CONFIRMATION_FILENAME))
   if (typeof options?.round === 'number' && Number.isSafeInteger(options.round) && options.round >= 1) {
     candidates.push(path.join(reportDir, `round-${options.round}`, LEAD_CONFIRMATION_FILENAME))
+  }
+  if (!options?.strictRoundSubdir) {
+    candidates.push(path.join(reportDir, LEAD_CONFIRMATION_FILENAME))
   }
   for (const candidate of candidates) {
     const info = resolveRegularFileInsideDir(reportDir, candidate)

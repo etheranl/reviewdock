@@ -368,9 +368,16 @@ function resolvePatchTarget(options: {
 
   const activeDir = assertReportDirInsideRoot(activeRun.reportDir)
   const bucketDir = assertReportDirInsideRoot(path.dirname(activeDir))
+  const resolvedOptTargetDir = options.targetReportDir ? assertReportDirInsideRoot(options.targetReportDir) : undefined
+  const isSameRunRoundSubdir = Boolean(
+    resolvedOptTargetDir &&
+    (!options.targetRunId || options.targetRunId === activeRun.runId) &&
+    (resolvedOptTargetDir === activeDir ||
+      (path.dirname(resolvedOptTargetDir) === activeDir && /^round-\d+$/i.test(path.basename(resolvedOptTargetDir))))
+  )
   const isCrossRound = Boolean(
     (options.targetRunId && options.targetRunId !== activeRun.runId) ||
-    (options.targetReportDir && path.resolve(options.targetReportDir) !== activeDir)
+    (resolvedOptTargetDir && resolvedOptTargetDir !== activeDir && !isSameRunRoundSubdir)
   )
 
   const hydratePatchFallback = (
@@ -389,17 +396,53 @@ function resolvePatchTarget(options: {
   }
 
   if (!isCrossRound) {
-    const step = activeRun.fixHandoff?.queue?.find(s => slotKeyOf(s) === targetSlot)
+    const activeStep = activeRun.fixHandoff?.queue?.find(s => {
+      if (slotKeyOf(s) !== targetSlot) return false
+      if (!resolvedOptTargetDir) return true
+      const stepDir = s.patchPath ? path.dirname(s.patchPath) : (s.reportPath ? path.dirname(s.reportPath) : activeDir)
+      return path.resolve(stepDir) === resolvedOptTargetDir
+    })
+    const matchedSameRunHistory =
+      !activeStep && Array.isArray(activeRun.fixHistory)
+        ? activeRun.fixHistory.find(
+            h =>
+              h.runId === activeRun.runId &&
+              slotKeyOf(h) === targetSlot &&
+              (!resolvedOptTargetDir || path.resolve(h.reportDir) === resolvedOptTargetDir)
+          )
+        : undefined
+    const targetDir =
+      resolvedOptTargetDir ??
+      (activeStep?.patchPath
+        ? assertReportDirInsideRoot(path.dirname(activeStep.patchPath))
+        : activeStep?.reportPath
+          ? assertReportDirInsideRoot(path.dirname(activeStep.reportPath))
+          : matchedSameRunHistory?.reportDir
+            ? assertReportDirInsideRoot(matchedSameRunHistory.reportDir)
+            : activeDir)
     const fallbackRole: FixerRole | undefined =
+      matchedSameRunHistory?.role ??
       activeRun.fixHandoff?.fixerRole ??
       (activeRun.fixPlan?.executor === 'origin' || activeRun.fixPlan?.executor === 'reviewer' ? activeRun.fixPlan.executor : undefined)
     const isExt = activeRun.clientRequestId.startsWith('external-')
+    const chosenStep: ResolvedPatchTarget['step'] =
+      activeStep ??
+      (matchedSameRunHistory
+        ? {
+            ...fallbackStep,
+            ...(matchedSameRunHistory.role ? { role: matchedSameRunHistory.role } : {}),
+            patchPath: matchedSameRunHistory.patchPath,
+            patchFiles: matchedSameRunHistory.patchFiles,
+            changedFiles: matchedSameRunHistory.declaredFiles,
+            revertedAt: matchedSameRunHistory.revertedAt
+          }
+        : fallbackStep)
     return {
       activeRun,
-      targetDir: activeDir,
+      targetDir,
       targetRunId: activeRun.runId,
       isExternalTarget: isExt,
-      step: hydratePatchFallback(activeDir, step ?? fallbackStep, fallbackRole)
+      step: hydratePatchFallback(targetDir, chosenStep, fallbackRole)
     }
   }
 
@@ -466,30 +509,45 @@ function persistPatchRevertedTimestamp(
   uiLocale: SupportedUiLocale
 ): Run {
   const { activeRun, targetDir, isExternalTarget } = resolved
+  const activeRootDir = assertReportDirInsideRoot(activeRun.reportDir)
+  const isSameRunSubdirTarget = path.dirname(targetDir) === activeRootDir && /^round-\d+$/i.test(path.basename(targetDir))
+  const metaDirToMutate = isSameRunSubdirTarget ? activeRootDir : targetDir
   const applyOnRun = (runObj: Run) => {
-    const st = runObj.fixHandoff?.queue?.find(s => slotKeyOf(s) === targetSlot)
+    const st = runObj.fixHandoff?.queue?.find(s => {
+      if (slotKeyOf(s) !== targetSlot) return false
+      const sDir = s.patchPath ? path.dirname(s.patchPath) : (s.reportPath ? path.dirname(s.reportPath) : activeRootDir)
+      return path.resolve(sDir) === targetDir
+    })
     if (st) {
       if (revertedAt !== undefined) st.revertedAt = revertedAt
       else delete st.revertedAt
     }
+    if (Array.isArray(runObj.fixHistory)) {
+      for (const h of runObj.fixHistory) {
+        if (slotKeyOf(h) === targetSlot && path.resolve(h.reportDir) === targetDir) {
+          if (revertedAt !== undefined) h.revertedAt = revertedAt
+          else delete h.revertedAt
+        }
+      }
+    }
   }
 
   if (isExternalTarget) {
-    const sidecar = readExternalRunSidecar(targetDir) ?? {}
+    const sidecar = readExternalRunSidecar(metaDirToMutate) ?? {}
     if (sidecar.fixHandoff?.queue) {
       const st = sidecar.fixHandoff.queue.find(s => slotKeyOf(s) === targetSlot)
       if (st) {
         if (revertedAt !== undefined) st.revertedAt = revertedAt
         else delete st.revertedAt
       }
-      atomicWriteFile(path.join(targetDir, '.external-state.json'), JSON.stringify(sidecar, null, 2) + '\n')
+      atomicWriteFile(path.join(metaDirToMutate, '.external-state.json'), JSON.stringify(sidecar, null, 2) + '\n')
     }
   } else {
-    mutateRunMeta(targetDir, (disk) => {
+    mutateRunMeta(metaDirToMutate, (disk) => {
       applyOnRun(disk)
       const history = collectCycleFixHistory(disk)
       if (history.length > 0) disk.fixHistory = history
-      const docs = writeRunSummaryArtifacts(disk, uiLocale, { updateLatest: targetDir === assertReportDirInsideRoot(activeRun.reportDir) })
+      const docs = writeRunSummaryArtifacts(disk, uiLocale, { updateLatest: metaDirToMutate === activeRootDir })
       disk.summaryDocPath = docs.summaryDocPath
       disk.historyDocPath = docs.historyDocPath
       disk.summaryUpdatedAt = Math.max(docs.updatedAt, latestEvidenceTimestamp(disk))
@@ -500,18 +558,18 @@ function persistPatchRevertedTimestamp(
 
   // Refresh the active run so its fixHistory and fixHandoff reflect the updated revertedAt immediately.
   if (activeRun.clientRequestId.startsWith('external-')) {
-    const activeDir = assertReportDirInsideRoot(activeRun.reportDir)
+    const activeDir = activeRootDir
     const refreshed = structuredClone(activeRun)
     const sidecar = readExternalRunSidecar(activeDir)
     if (sidecar?.fixHandoff) {
       refreshed.fixHandoff = structuredClone(sidecar.fixHandoff)
     }
-    if (targetDir === activeDir) {
+    if (metaDirToMutate === activeDir) {
       applyOnRun(refreshed)
     }
     const history = collectCycleFixHistory(refreshed)
     if (history.length > 0) refreshed.fixHistory = history
-    if (targetDir === activeDir) {
+    if (metaDirToMutate === activeDir) {
       const docs = writeRunSummaryArtifacts(refreshed, uiLocale)
       refreshed.summaryDocPath = docs.summaryDocPath
       refreshed.historyDocPath = docs.historyDocPath
@@ -523,7 +581,7 @@ function persistPatchRevertedTimestamp(
     return refreshed
   }
 
-  if (targetDir !== assertReportDirInsideRoot(activeRun.reportDir)) {
+  if (metaDirToMutate !== activeRootDir) {
     return mutateRunMeta(activeRun.reportDir, (disk) => {
       const history = collectCycleFixHistory(disk)
       if (history.length > 0) disk.fixHistory = history
@@ -547,11 +605,11 @@ function findOverlappingPatchOrderGuidance(
   }
 
   // Build ordered list of patched steps in the target round (and across cycle fixHistory if cross-round)
-  type OrderedPatchItem = { runId: string; round: number; slot: ReviewerSlotId; reverted: boolean; files: string[] }
+  type OrderedPatchItem = { runId: string; round: number; reportDir: string; slot: ReviewerSlotId; reverted: boolean; files: string[] }
   const ordered: OrderedPatchItem[] = []
   const seen = new Set<string>()
   const pushOrdered = (item: OrderedPatchItem) => {
-    const key = `${item.runId}::${item.slot}`
+    const key = `${item.runId}::r${item.round}::${item.slot}`
     if (seen.has(key)) return
     seen.add(key)
     ordered.push(item)
@@ -562,6 +620,7 @@ function findOverlappingPatchOrderGuidance(
       pushOrdered({
         runId: h.runId,
         round: h.round,
+        reportDir: path.resolve(h.reportDir),
         slot: slotKeyOf(h),
         reverted: Boolean(h.revertedAt),
         files: [...(h.patchFiles || []), ...(h.declaredFiles || [])]
@@ -574,6 +633,7 @@ function findOverlappingPatchOrderGuidance(
       pushOrdered({
         runId: activeRun.runId,
         round: activeRun.round,
+        reportDir: path.resolve(path.dirname(s.patchPath)),
         slot: slotKeyOf(s),
         reverted: Boolean(s.revertedAt),
         files: [...(s.patchFiles || []), ...(s.changedFiles || [])]
@@ -581,7 +641,9 @@ function findOverlappingPatchOrderGuidance(
     }
   }
 
-  const targetIdx = ordered.findIndex(item => item.runId === targetRunId && item.slot === targetSlot)
+  const targetIdx = ordered.findIndex(
+    item => item.runId === targetRunId && item.slot === targetSlot && item.reportDir === path.resolve(resolved.targetDir)
+  )
   if (targetIdx < 0) return null
 
   if (action === 'revert') {

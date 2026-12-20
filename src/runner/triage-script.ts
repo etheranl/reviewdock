@@ -720,8 +720,9 @@ function runCapturePatchMode(targetDir, slotId, roleArg) {
     process.stderr.write('Invalid slotId for --capture-patch\\n')
     process.exit(1)
   }
-  const meta = readJsonSafe(path.join(targetDir, 'run-meta.json'))
-  const coord = readJsonSafe(path.join(targetDir, 'coordinator-state.json'))
+  const parentDir = path.dirname(targetDir)
+  const meta = readJsonSafe(path.join(targetDir, 'run-meta.json')) || readJsonSafe(path.join(parentDir, 'run-meta.json'))
+  const coord = readJsonSafe(path.join(targetDir, 'coordinator-state.json')) || readJsonSafe(path.join(parentDir, 'coordinator-state.json'))
   const workspacePath = (meta && meta.workspacePath) || (coord && coord.projectDir) || undefined
   if (!workspacePath) {
     process.stdout.write(JSON.stringify({ ok: false, slotId, changed: false, reason: 'workspace-unknown' }, null, 2) + '\\n')
@@ -1013,12 +1014,14 @@ function parseLeadConfirmationMarkdown(markdown, workspacePath) {
   if (lastValid) return lastValid
   return { present, parsed: false, items: [], error: lastError || (present ? 'Malformed reviewdock-lead-confirmation block' : 'Missing reviewdock-lead-confirmation block') }
 }
-function resolveLeadConfirmationPath(dir, roundNum, explicitArg) {
+function resolveLeadConfirmationPath(dir, roundNum, explicitArg, strictRoundSubdir) {
   const candidates = []
   if (explicitArg) candidates.push(path.isAbsolute(explicitArg) ? explicitArg : path.join(dir, explicitArg))
-  candidates.push(path.join(dir, 'lead-confirmation.md'))
   if (Number.isSafeInteger(roundNum) && roundNum >= 1) {
     candidates.push(path.join(dir, 'round-' + roundNum, 'lead-confirmation.md'))
+  }
+  if (!strictRoundSubdir) {
+    candidates.push(path.join(dir, 'lead-confirmation.md'))
   }
   const safeDir = fs.realpathSync(dir)
   for (const cand of candidates) {
@@ -1038,6 +1041,7 @@ function obsKey(o) { return o.round + '|' + o.slotId + '|' + o.severity + '|' + 
 // Parse CLI args
 const argv = process.argv.slice(2)
 let targetDir = path.dirname(fileURLToPath(import.meta.url))
+let roundDirArg = null
 let prevDirArg = null
 let capturePatchSlot = null
 let capturePatchRole = null
@@ -1045,6 +1049,7 @@ let applyLeadFlag = false
 let leadFileArg = null
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--dir' && argv[i + 1]) { targetDir = path.resolve(argv[++i]) }
+  else if (argv[i] === '--round-dir' && argv[i + 1]) { roundDirArg = path.resolve(argv[++i]) }
   else if (argv[i] === '--prev' && argv[i + 1]) { prevDirArg = path.resolve(argv[++i]) }
   else if (argv[i] === '--capture-patch' && argv[i + 1]) { capturePatchSlot = argv[++i] }
   else if (argv[i] === '--role' && argv[i + 1]) { capturePatchRole = argv[++i] }
@@ -1052,7 +1057,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--lead-file' && argv[i + 1]) { leadFileArg = argv[++i]; applyLeadFlag = true }
 }
 if (capturePatchSlot) {
-  runCapturePatchMode(targetDir, capturePatchSlot, capturePatchRole)
+  runCapturePatchMode(roundDirArg || targetDir, capturePatchSlot, capturePatchRole)
   process.exit(0)
 }
 
@@ -1060,17 +1065,33 @@ const meta = readJsonSafe(path.join(targetDir, 'run-meta.json'))
 const coord = readJsonSafe(path.join(targetDir, 'coordinator-state.json'))
 const runId = (meta && meta.runId) || (coord && coord.runId) || path.basename(targetDir)
 const rawPreviousRunId = (meta && meta.previousRunId) || (coord && coord.previousRunId) || undefined
-const prevDir = prevDirArg || (rawPreviousRunId && path.basename(rawPreviousRunId) === rawPreviousRunId ? path.join(path.dirname(targetDir), rawPreviousRunId) : null)
-const prevMeta = prevDir ? readJsonSafe(path.join(prevDir, 'run-meta.json')) : null
-const previousLedger = prevDir ? readJsonSafe(path.join(prevDir, 'findings-ledger.json')) : null
-const previousRunId = rawPreviousRunId || (previousLedger && previousLedger.runId) || (prevDirArg ? path.basename(prevDirArg) : undefined)
-const round = (meta && Number.isSafeInteger(meta.round) && meta.round >= 1)
+const inferredRoundNum = (meta && Number.isSafeInteger(meta.round) && meta.round >= 1)
   ? meta.round
-  : ((coord && Number.isSafeInteger(coord.round) && coord.round >= 1)
-      ? coord.round
-      : (previousLedger && Number.isSafeInteger(previousLedger.round) && previousLedger.round >= 1 ? previousLedger.round + 1 : 1))
+  : ((coord && Number.isSafeInteger(coord.round) && coord.round >= 1) ? coord.round : undefined)
+let activeRoundDir = targetDir
+if (roundDirArg) {
+  activeRoundDir = roundDirArg
+} else if (meta && Number.isSafeInteger(meta.manualContinueRound) && meta.manualContinueRound === inferredRoundNum) {
+  const autoRoundSubdir = path.join(targetDir, 'round-' + inferredRoundNum)
+  try {
+    if (fs.lstatSync(autoRoundSubdir, { throwIfNoEntry: false })?.isDirectory()) activeRoundDir = autoRoundSubdir
+  } catch { /* ignore */ }
+}
+const isInPlaceExtendedRound = activeRoundDir !== targetDir
+const prevArgIsJsonFile = Boolean(prevDirArg && prevDirArg.endsWith('.json') && fs.lstatSync(prevDirArg, { throwIfNoEntry: false })?.isFile())
+const prevDir = prevArgIsJsonFile
+  ? null
+  : (prevDirArg || (rawPreviousRunId && path.basename(rawPreviousRunId) === rawPreviousRunId ? path.join(path.dirname(targetDir), rawPreviousRunId) : null))
+const prevMeta = prevDir ? readJsonSafe(path.join(prevDir, 'run-meta.json')) : null
+const previousLedger = prevArgIsJsonFile
+  ? readJsonSafe(prevDirArg)
+  : (isInPlaceExtendedRound
+      ? (readJsonSafe(path.join(activeRoundDir, 'previous-ledger.json')) || (prevDir ? readJsonSafe(path.join(prevDir, 'findings-ledger.json')) : null))
+      : (prevDir ? readJsonSafe(path.join(prevDir, 'findings-ledger.json')) : null))
+const previousRunId = rawPreviousRunId || (previousLedger && previousLedger.runId) || (prevDir ? path.basename(prevDir) : undefined)
+const round = inferredRoundNum || (previousLedger && Number.isSafeInteger(previousLedger.round) && previousLedger.round >= 1 ? previousLedger.round + 1 : 1)
 const workspacePath = (meta && meta.workspacePath) || (coord && coord.projectDir) || (prevMeta && prevMeta.workspacePath) || undefined
-const specHints = detectSpecReviewModeAndMaxRounds(targetDir)
+const specHints = detectSpecReviewModeAndMaxRounds(activeRoundDir)
 const reviewMode = (meta && meta.reviewMode) || (coord && coord.reviewMode) || (prevMeta && prevMeta.reviewMode) || specHints.reviewMode || 'code'
 const isArchitectureMode = reviewMode === 'architecture'
 const isBotHomeOnly = Boolean((meta && meta.isBotHomeOnly) || (meta && meta.fixPlan && meta.fixPlan.reason === 'bot-home-readonly'))
@@ -1079,17 +1100,18 @@ const rawMaxRounds = (meta && Number.isSafeInteger(meta.maxRounds) && meta.maxRo
   : ((coord && Number.isSafeInteger(coord.maxRounds) && coord.maxRounds >= 1)
       ? coord.maxRounds
       : (specHints.maxRounds || (prevMeta && Number.isSafeInteger(prevMeta.maxRounds) && prevMeta.maxRounds >= 1 ? prevMeta.maxRounds : (isArchitectureMode ? 1 : 3))))
-const fallbackFixerRole = (prevMeta && prevMeta.fixPlan && prevMeta.fixPlan.executor === 'reviewer') ||
+const fallbackFixerRole = (meta && meta.fixPlan && meta.fixPlan.executor === 'reviewer') ||
+  (prevMeta && prevMeta.fixPlan && prevMeta.fixPlan.executor === 'reviewer') ||
   (prevMeta && prevMeta.fixHandoff && prevMeta.fixHandoff.fixerRole === 'reviewer')
   ? 'reviewer'
   : 'origin'
 const existingLedger = readJsonSafe(path.join(targetDir, 'findings-ledger.json'))
 
-const dirEntries = fs.readdirSync(targetDir)
+const dirEntries = fs.readdirSync(activeRoundDir)
 const reportSlots = []
 const expectedOrder = (meta && Array.isArray(meta.expected) ? meta.expected : (coord && Array.isArray(coord.expectedSlots) ? coord.expectedSlots : (coord && Array.isArray(coord.expectedReviewers) ? coord.expectedReviewers : [])))
 for (const s of expectedOrder) {
-  if (isValidSlotId(s) && !reportSlots.includes(s) && fs.lstatSync(path.join(targetDir, s + '-review.md'), { throwIfNoEntry: false })?.isFile()) {
+  if (isValidSlotId(s) && !reportSlots.includes(s) && fs.lstatSync(path.join(activeRoundDir, s + '-review.md'), { throwIfNoEntry: false })?.isFile()) {
     reportSlots.push(s)
   }
 }
@@ -1154,7 +1176,7 @@ if (!isArchitectureMode && previousLedger && Array.isArray(previousLedger.entrie
 }
 
 const reports = reportSlots.map((slotId) => {
-  const raw = fs.readFileSync(path.join(targetDir, slotId + '-review.md'), 'utf8')
+  const raw = fs.readFileSync(path.join(activeRoundDir, slotId + '-review.md'), 'utf8')
   const ver = parseVerificationBlock(raw)
   const crossReview = isArchitectureMode ? parseCrossReviewBlock(raw) : null
   const summaryBlocking = parseReportSummaryBlocking(raw, slotId)
@@ -1243,7 +1265,7 @@ const leadReviewerSlot = (meta && isValidSlotId(meta.leadReviewer) ? meta.leadRe
   (prevMeta && isValidSlotId(prevMeta.leadReviewer) ? prevMeta.leadReviewer : null) ||
   undefined
 const leadExplicitPath = leadFileArg || (coord && typeof coord.leadConfirmationPath === 'string' ? coord.leadConfirmationPath : null)
-const resolvedLeadFile = resolveLeadConfirmationPath(targetDir, round, leadExplicitPath)
+const resolvedLeadFile = resolveLeadConfirmationPath(targetDir, round, leadExplicitPath, isInPlaceExtendedRound)
 let parsedLead = null
 let leadConfirmationStatus
 let leadConfirmationSummary
@@ -1493,7 +1515,7 @@ if (parsedLead) {
 
 // 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round (code mode only).
 if (!isArchitectureMode) {
-  const currentFixes = collectFixInputs(targetDir, round, fallbackFixerRole)
+  const currentFixes = collectFixInputs(activeRoundDir, round, fallbackFixerRole)
   applyFixDispositions(entriesById, currentFixes, nowIso)
 }
 

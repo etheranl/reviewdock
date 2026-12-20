@@ -228,26 +228,33 @@ export function fixStepsToHistoryEntries(
         reason: fx.reason,
         error: fx.error
       }]
-  return steps.map(step => ({
-    round,
-    agent: step.agent,
-    ...(step.slotId ? { slotId: step.slotId } : {}),
-    ...(step.role ? { role: step.role } : fx.fixerRole ? { role: fx.fixerRole } : {}),
-    runId: run.runId,
-    ...(run.clientRequestId ? { clientRequestId: run.clientRequestId } : {}),
-    reportDir: run.reportDir,
-    phase: step.phase,
-    reportPath: step.reportPath,
-    ...(step.patchPath ? { patchPath: step.patchPath } : {}),
-    ...(step.patchLines !== undefined ? { patchLines: step.patchLines } : {}),
-    ...(Array.isArray(step.patchFiles) ? { patchFiles: [...step.patchFiles] } : {}),
-    ...(Array.isArray(step.changedFiles) ? { declaredFiles: [...step.changedFiles] } : {}),
-    ...(step.filesChanged !== undefined ? { filesChanged: step.filesChanged } : {}),
-    ...(step.testsPassed !== undefined ? { testsPassed: step.testsPassed } : {}),
-    ...(step.reason ? { reason: step.reason } : {}),
-    ...(step.completedAt !== undefined ? { completedAt: step.completedAt } : {}),
-    ...(step.revertedAt !== undefined ? { revertedAt: step.revertedAt } : {})
-  }))
+  return steps.map(step => {
+    const stepDir = step.patchPath
+      ? path.dirname(step.patchPath)
+      : step.reportPath
+        ? path.dirname(step.reportPath)
+        : run.reportDir
+    return {
+      round,
+      agent: step.agent,
+      ...(step.slotId ? { slotId: step.slotId } : {}),
+      ...(step.role ? { role: step.role } : fx.fixerRole ? { role: fx.fixerRole } : {}),
+      runId: run.runId,
+      ...(run.clientRequestId ? { clientRequestId: run.clientRequestId } : {}),
+      reportDir: stepDir || run.reportDir,
+      phase: step.phase,
+      reportPath: step.reportPath,
+      ...(step.patchPath ? { patchPath: step.patchPath } : {}),
+      ...(step.patchLines !== undefined ? { patchLines: step.patchLines } : {}),
+      ...(Array.isArray(step.patchFiles) ? { patchFiles: [...step.patchFiles] } : {}),
+      ...(Array.isArray(step.changedFiles) ? { declaredFiles: [...step.changedFiles] } : {}),
+      ...(step.filesChanged !== undefined ? { filesChanged: step.filesChanged } : {}),
+      ...(step.testsPassed !== undefined ? { testsPassed: step.testsPassed } : {}),
+      ...(step.reason ? { reason: step.reason } : {}),
+      ...(step.completedAt !== undefined ? { completedAt: step.completedAt } : {}),
+      ...(step.revertedAt !== undefined ? { revertedAt: step.revertedAt } : {})
+    }
+  })
 }
 
 export function readHistoricalRunFixInfo(
@@ -295,7 +302,7 @@ export function readHistoricalRunFixInfo(
 export function collectCycleFixHistory(run: Run, extraAncestors: Array<Run | null | undefined> = []): CrFixHistoryEntry[] {
   const byKey = new Map<string, CrFixHistoryEntry>()
   const upsert = (entry: CrFixHistoryEntry) => {
-    const key = `${entry.runId}::${slotKeyOf(entry)}`
+    const key = `${entry.runId}::r${entry.round}::${slotKeyOf(entry)}`
     byKey.set(key, entry)
   }
 

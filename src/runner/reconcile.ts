@@ -31,7 +31,7 @@ import {
   resolveReReviewersForFixPlan,
   summarize
 } from './gate'
-import { computeProposerFixQueue, isUnreasonableRejectionCategory, syncRunFindingsLedger, type SlotSummaryBlockingInfo } from './ledger'
+import { computeProposerFixQueue, isUnreasonableRejectionCategory, resolveActiveRoundArtifactDir, syncRunFindingsLedger, type SlotSummaryBlockingInfo } from './ledger'
 import { captureIncrementalFixPatch, captureGitWorktreeTree } from './patch'
 import {
   assertReportDirInsideRoot,
@@ -266,7 +266,10 @@ export function refreshDispatchEvidenceFromDisk(
   }
 
   if (!discoveredOrchRunId || (current.coordinator && !current.coordinator.orchestrationRunId)) {
-    const fileRunId = readOrchestrationRunIdFromFile(dir)
+    const activeArtifactDir = resolveActiveRoundArtifactDir(current, dir)
+    const fileRunId =
+      (activeArtifactDir !== dir ? readOrchestrationRunIdFromFile(activeArtifactDir) : undefined) ??
+      readOrchestrationRunIdFromFile(dir)
     if (fileRunId) {
       if (!discoveredOrchRunId) discoveredOrchRunId = fileRunId
       if (current.coordinator && !current.coordinator.orchestrationRunId) {
@@ -276,10 +279,14 @@ export function refreshDispatchEvidenceFromDisk(
     }
   }
 
+  const activeArtifactDirForDispatch = resolveActiveRoundArtifactDir(current, dir)
   for (const item of current.launched) {
     const sKey = slotKeyOf(item)
     const stateEntry = stateDispatchMap.get(sKey)
-    const outFile = path.join(dir, `dispatch-${sKey}.out`)
+    const outFile =
+      activeArtifactDirForDispatch !== dir && fs.lstatSync(path.join(activeArtifactDirForDispatch, `dispatch-${sKey}.out`), { throwIfNoEntry: false })?.isFile()
+        ? path.join(activeArtifactDirForDispatch, `dispatch-${sKey}.out`)
+        : path.join(dir, `dispatch-${sKey}.out`)
     const info = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (!info?.isFile() || info.size === 0) continue
     const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
@@ -333,7 +340,10 @@ export function refreshDispatchEvidenceFromDisk(
           changed = true
         }
       }
-      const fixOutFile = path.join(dir, `dispatch-fix-${sKey}.out`)
+      const fixOutFile =
+        activeArtifactDirForDispatch !== dir && fs.lstatSync(path.join(activeArtifactDirForDispatch, `dispatch-fix-${sKey}.out`), { throwIfNoEntry: false })?.isFile()
+          ? path.join(activeArtifactDirForDispatch, `dispatch-fix-${sKey}.out`)
+          : path.join(dir, `dispatch-fix-${sKey}.out`)
       const fixInfo = fs.lstatSync(fixOutFile, { throwIfNoEntry: false })
       if (fixInfo?.isFile() && fixInfo.size > 0) {
         const parsedFixOut = parseOrchestrationDispatchOut(readTextPrefix(fixOutFile, 256 * 1024))
@@ -376,14 +386,22 @@ export function reconcileLeadConfirmationState(
   const leadAgent = baseAgentOf(leadSlot)
   const nowMs = Date.now()
   const userStopped = Boolean(current.stopRequestedAt && current.stopReason !== 'convergence_halted')
+  const activeArtifactDir = resolveActiveRoundArtifactDir(current, dir)
+  const isInPlaceExtendedRound = activeArtifactDir !== dir
   const explicitLeadPath = resolveCoordinatorLeadConfirmationPath(dir, coordState?.leadConfirmationPath)
   const leadFilePath = resolveLeadConfirmationFilePath(dir, {
     round: current.round,
-    ...(explicitLeadPath ? { explicitPath: explicitLeadPath } : {})
+    ...(explicitLeadPath && (!isInPlaceExtendedRound || path.dirname(explicitLeadPath) === activeArtifactDir)
+      ? { explicitPath: explicitLeadPath }
+      : {}),
+    ...(isInPlaceExtendedRound ? { strictRoundSubdir: true } : {})
   })
-  const defaultReportPath = path.join(dir, LEAD_CONFIRMATION_FILENAME)
-  const specLeadPath = path.join(dir, `spec-lead-${leadSlot}.md`)
-  const specLeadExists = Boolean(fs.lstatSync(specLeadPath, { throwIfNoEntry: false })?.isFile())
+  const defaultReportPath = path.join(activeArtifactDir, LEAD_CONFIRMATION_FILENAME)
+  const specLeadPath = path.join(activeArtifactDir, `spec-lead-${leadSlot}.md`)
+  const specLeadExists = Boolean(
+    fs.lstatSync(specLeadPath, { throwIfNoEntry: false })?.isFile() ||
+    (!isInPlaceExtendedRound && fs.lstatSync(path.join(dir, `spec-lead-${leadSlot}.md`), { throwIfNoEntry: false })?.isFile())
+  )
 
   // Read optional relaunch/send dispatch receipt for Lead confirmation
   let leadDispatchId = coordState?.leadDispatch?.dispatchId
@@ -396,7 +414,7 @@ export function reconcileLeadConfirmationState(
         ? 'terminal'
         : undefined
   for (const outName of [`dispatch-lead-${leadSlot}.out`, 'dispatch-lead-confirmation.out']) {
-    const outFile = path.join(dir, outName)
+    const outFile = path.join(activeArtifactDir, outName)
     const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (!outStat?.isFile() || outStat.size === 0) continue
     const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
@@ -699,8 +717,12 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   }
 
   // 2. Fallback / supplement from orchestration-run.json and dispatch-<slotId>.out.
+  const activeArtifactDir = resolveActiveRoundArtifactDir(current, dir)
+  const isInPlaceExtendedRound = activeArtifactDir !== dir
   if (current.coordinator && !current.coordinator.orchestrationRunId) {
-    const fileRunId = readOrchestrationRunIdFromFile(dir)
+    const fileRunId =
+      (isInPlaceExtendedRound ? readOrchestrationRunIdFromFile(activeArtifactDir) : undefined) ??
+      readOrchestrationRunIdFromFile(dir)
     if (fileRunId) {
       current.coordinator.orchestrationRunId = fileRunId
       changed = true
@@ -710,7 +732,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   for (const item of current.launched) {
     const sKey = slotKeyOf(item)
     const stateEntry = stateDispatchMap.get(sKey)
-    const outFile = path.join(dir, `dispatch-${sKey}.out`)
+    const outFile = path.join(activeArtifactDir, `dispatch-${sKey}.out`)
     const info = fs.lstatSync(outFile, { throwIfNoEntry: false })
     if (!info?.isFile() || info.size === 0) continue
     const parsed = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
@@ -769,7 +791,8 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   if (current.dispatchMode === 'orchestrated' && fixPlan.executor !== 'none' && !userStopped) {
     const fixerRole: FixerRole = fixPlan.executor === 'reviewer' ? 'reviewer' : 'origin'
     const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
-    if (allReportsReady) {
+    const runFixReconcile = allReportsReady || (isInPlaceExtendedRound && Boolean(current.fixHandoff))
+    if (runFixReconcile) {
       const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
       const isProposerSeq = isProposerSequentialFixPlan(fixPlan)
       const summaryBlockingBySlot: SlotSummaryBlockingInfo[] = current.launched
@@ -801,7 +824,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       }
       const detectedFixFiles: Array<{ slot: ReviewerSlotId; agent: AgentId; path: string; mtimeMs: number }> = []
       for (const slot of candidateFixSlots) {
-        const fpath = path.join(dir, `fix-summary-${slot}.md`)
+        const fpath = path.join(activeArtifactDir, `fix-summary-${slot}.md`)
         const st = fs.lstatSync(fpath, { throwIfNoEntry: false })
         if (st?.isFile() && st.size > 0) {
           detectedFixFiles.push({ slot, agent: baseAgentOf(slot), path: fpath, mtimeMs: Math.floor(st.mtimeMs) })
@@ -824,7 +847,10 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         }
       }
       detectedFixFiles.sort((a, b) => a.mtimeMs - b.mtimeMs)
-      const decision = stateInfo.decision ?? readCoordinatorDecision(dir, current.round)
+      const decision =
+        stateInfo.decision ??
+        readCoordinatorDecision(activeArtifactDir, current.round) ??
+        (isInPlaceExtendedRound ? readCoordinatorDecision(dir, current.round) : null)
       const latestCoordEvidenceTs = Math.max(
         current.reconciledCoordinatorUpdatedAt ?? 0,
         coordState?.updatedAt ?? 0,
@@ -838,16 +864,17 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
 
       // M7: Re-snapshot worktree tree right when all audit reports are ready and fixing is about to start,
       // shrinking the diff baseline window from the 10–30 min review start down to the fix start.
-      const cursorFile = path.join(dir, '.fix-tree-cursor.txt')
-      const preFixMarker = path.join(dir, '.fix-tree-pre-fix.marker')
+      const cursorFile = path.join(activeArtifactDir, '.fix-tree-cursor.txt')
+      const preFixMarker = path.join(activeArtifactDir, '.fix-tree-pre-fix.marker')
       const shouldRefreshPreFixCursor =
+        !isInPlaceExtendedRound &&
         !current.fixHandoff &&
         detectedFixFiles.length === 0 &&
         !decision &&
         !fs.lstatSync(preFixMarker, { throwIfNoEntry: false })?.isFile()
       if (shouldRefreshPreFixCursor || !fs.lstatSync(cursorFile, { throwIfNoEntry: false })?.isFile()) {
         try {
-          const tmpIdx = path.join(dir, `.git-idx-prefix-${randomUUID()}`)
+          const tmpIdx = path.join(activeArtifactDir, `.git-idx-prefix-${randomUUID()}`)
           const baseTree = captureGitWorktreeTree(current.workspacePath, tmpIdx)
           if (baseTree) {
             atomicWriteFile(cursorFile, baseTree + '\n')
@@ -886,6 +913,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
             ? proposerSlots.length > 0
             : fixNeededSlots.length > 0
       const shouldPreInitFix =
+        !isInPlaceExtendedRound &&
         !current.fixHandoff &&
         !current.convergenceHalted &&
         !leadBlocksFixStart &&
@@ -988,7 +1016,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
               }
             }
           }
-          const fixOutPath = path.join(dir, `dispatch-fix-${sKey}.out`)
+          const fixOutPath = path.join(activeArtifactDir, `dispatch-fix-${sKey}.out`)
           const fixOutStat = fs.lstatSync(fixOutPath, { throwIfNoEntry: false })
           if (fixOutStat?.isFile() && fixOutStat.size > 0) {
             const parsedFixOut = parseOrchestrationDispatchOut(readTextPrefix(fixOutPath, 256 * 1024))
@@ -1084,7 +1112,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
               step.error = parsedFix.reason || `Fixer (${step.agent}) reported unresolved blockers`
             } else {
               step.phase = 'fixed'
-              captureIncrementalFixPatch(current, step, dir)
+              captureIncrementalFixPatch(current, step, activeArtifactDir)
             }
             changed = true
           } else if (step.phase === 'fixed') {
@@ -1115,7 +1143,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
               }
             }
             if (!step.patchPath) {
-              captureIncrementalFixPatch(current, step, dir)
+              captureIncrementalFixPatch(current, step, activeArtifactDir)
               if (step.patchPath) changed = true
             }
           }
@@ -1194,7 +1222,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
                 current.fixHandoff.testsPassed = decision.testsPassed
               }
               if (decision.changedFiles !== undefined) step.changedFiles = decision.changedFiles
-              captureIncrementalFixPatch(current, step, dir)
+              captureIncrementalFixPatch(current, step, activeArtifactDir)
               delete current.fixHandoff.idleSince
               delete current.fixHandoff.idleCheckedAt
               changed = true
@@ -1215,7 +1243,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
                 changed = true
               }
               if (!step.patchPath) {
-                captureIncrementalFixPatch(current, step, dir)
+                captureIncrementalFixPatch(current, step, activeArtifactDir)
                 if (step.patchPath) changed = true
               }
             }
@@ -1379,9 +1407,30 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
             changed = true
           }
           const doneTs = queue.reduce((acc, s) => Math.max(acc, s.completedAt || 0), 0) || Date.now()
-          const needsPeerCrossReview = reReviewers.length > 0 && current.round < current.maxRounds
+          const needsPeerCrossReview = !isInPlaceExtendedRound && reReviewers.length > 0 && current.round < current.maxRounds
           const recoveringWatchdogHalt = current.fixHandoff.phase === 'halted' && current.fixHandoff.haltSource !== 'coordinator' && current.fixHandoff.haltSource !== 'convergence'
-          if (!needsPeerCrossReview) {
+          if (isInPlaceExtendedRound) {
+            const reReviewStartedOrSettled =
+              allReportsReady ||
+              coordState?.phase === 'collecting' ||
+              coordState?.phase === 'verifying' ||
+              coordState?.phase === 'lead-confirming' ||
+              coordState?.phase === 'completed' ||
+              current.launched.some(x => Boolean(x.dispatchId) || x.stage === 'reportReady')
+            if (reReviewStartedOrSettled) {
+              if (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied' || recoveringWatchdogHalt) {
+                current.fixHandoff.phase = 'completed'
+                current.fixHandoff.completedAt = recoveringWatchdogHalt ? doneTs : (current.fixHandoff.completedAt ?? doneTs)
+                clearWatchdogState()
+                changed = true
+              }
+            } else if (current.fixHandoff.phase === 'fixing' || recoveringWatchdogHalt) {
+              current.fixHandoff.phase = 'fixApplied'
+              current.fixHandoff.completedAt = doneTs
+              clearWatchdogState()
+              changed = true
+            }
+          } else if (!needsPeerCrossReview) {
             if (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied' || recoveringWatchdogHalt) {
               current.fixHandoff.phase = 'completed'
               current.fixHandoff.completedAt = recoveringWatchdogHalt ? doneTs : (current.fixHandoff.completedAt ?? doneTs)

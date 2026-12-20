@@ -2,6 +2,7 @@ import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '..
 import type {
   AgentId,
   CoordinatorStrategy,
+  CrContinueFixEligibility,
   CrFixPlan,
   CrGateReason,
   CrGateVerdict,
@@ -17,7 +18,8 @@ import {
   isBlockingEntryResolved,
   isBlockingSeverity,
   isEntryAuthorRejectedOrDisputed,
-  isEntryExcludedByLead
+  isEntryExcludedByLead,
+  sortLedgerEntriesByPriority
 } from './ledger'
 import { ROUND_CARRYOVER_WINDOW_MS } from './paths'
 import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
@@ -578,9 +580,15 @@ export function evaluateGate(run: Pick<
   | 'fixedBy'
   | 'previousRunId'
   | 'isBotHomeOnly'
-> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan' | 'leadReviewer' | 'leadConfirmation'>>): CrRunGate {
+> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan' | 'leadReviewer' | 'leadConfirmation' | 'manualContinueRound'>>): CrRunGate {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
+  const effectiveAutoCap =
+    typeof run.manualContinueRound === 'number' &&
+    Number.isSafeInteger(run.manualContinueRound) &&
+    run.manualContinueRound >= 1
+      ? Math.min(maxRounds, run.manualContinueRound)
+      : maxRounds
   const canAutoPass = Boolean(run.allowPassAtMaxRoundsWithoutMediumOrHigh)
   const launched = Array.isArray(run.launched) ? run.launched : []
 
@@ -729,6 +737,18 @@ export function evaluateGate(run: Pick<
   if (run.stalledAt && !reportsComplete) {
     return make('INCOMPLETE', 'stalled', false, round)
   }
+  if (
+    typeof run.manualContinueRound === 'number' &&
+    run.manualContinueRound === round &&
+    doneCount === 0 &&
+    !userStopped
+  ) {
+    if (fix?.phase === 'halted') return make('BLOCKED', 'fixHalted', false, round)
+    if (fix?.phase === 'failed') return make('BLOCKED', 'fixFailed', false, round)
+  }
+  if (isFixing && fix?.phase === 'fixing' && !userStopped && run.dispatchSettled !== false) {
+    return make('IN_PROGRESS', 'fixing', false, round)
+  }
   if (activeCount > 0 || (run.dispatchSettled === false && !userStopped)) {
     const activeReason: CrGateReason = userStopped
       ? 'stopped'
@@ -787,7 +807,7 @@ export function evaluateGate(run: Pick<
     return make('BLOCKED', 'convergenceHalted', false, round)
   }
   if (fix?.phase === 'failed') {
-    return make('BLOCKED', 'fixFailed', round < maxRounds, round + 1)
+    return make('BLOCKED', 'fixFailed', round < effectiveAutoCap, round + 1)
   }
   if (fix?.phase === 'halted') {
     return make('BLOCKED', 'fixHalted', false, round)
@@ -876,7 +896,7 @@ export function evaluateGate(run: Pick<
         }
         return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
       }
-      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < maxRounds, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
+      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < effectiveAutoCap, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
     }
 
     if (hasUntrackedBlockingReport) {
@@ -886,7 +906,7 @@ export function evaluateGate(run: Pick<
         }
         return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
       }
-      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < maxRounds, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
+      return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < effectiveAutoCap, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
     }
 
     if (unresolvedDisputed.length > 0) {
@@ -940,7 +960,7 @@ export function evaluateGate(run: Pick<
       }
       return make('NEEDS_SIGN_OFF', 'authorRejectedFindings', false, round)
     }
-    return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < maxRounds, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
+    return make('BLOCKED', 'blockingFindings', isArch ? archNeedsNextRound : round < effectiveAutoCap, isArch ? (archNeedsNextRound ? round + 1 : round) : round + 1)
   }
   // O6 (D1 default): Low / Info findings are advisory only and NEVER block or force Round 2.
   // When allowPassAtMaxRoundsWithoutMediumOrHigh is false, Low-only runs require sign-off on EVERY round.
@@ -1028,12 +1048,20 @@ export function needsMoreCycles(run: Pick<
   | 'convergenceHalted'
   | 'fixHandoff'
   | 'launched'
-> & Partial<Pick<Run, 'findingsLedger' | 'architectureCrossReview' | 'expected' | 'originReviewers' | 'dispatchMode'>>): boolean {
+> & Partial<Pick<Run, 'findingsLedger' | 'architectureCrossReview' | 'expected' | 'originReviewers' | 'dispatchMode' | 'manualContinueRound'>>): boolean {
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   if (run.stopRequestedAt || run.stalledAt) return false
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   if (round >= maxRounds) return false
+  if (
+    typeof run.manualContinueRound === 'number' &&
+    Number.isSafeInteger(run.manualContinueRound) &&
+    run.manualContinueRound >= 1 &&
+    round >= run.manualContinueRound
+  ) {
+    return false
+  }
   if (run.reviewMode === 'architecture') {
     if (!isArchitectureCrossReviewEnabled(run)) return false
     const archPhase = run.architectureCrossReview?.phase
@@ -1085,12 +1113,16 @@ export function resolveNextRound(
   if (options?.reviewMode && (previous.reviewMode ?? 'code') !== options.reviewMode) return 1
   if ((previous.branch || '') !== (w.branch || '')) return 1
   const prevRound = Number.isSafeInteger(previous.round) && previous.round >= 1 ? previous.round : 1
-  const maxRounds = Math.max(
-    1,
+  const prevMaxRounds = Number.isSafeInteger(previous.maxRounds) && previous.maxRounds >= 1 ? previous.maxRounds : 3
+  const hasManualExtension = Boolean(
+    (Array.isArray(previous.manualExtensions) && previous.manualExtensions.length > 0) ||
+    (typeof previous.manualContinueRound === 'number' && previous.manualContinueRound >= 1)
+  )
+  const configuredMaxRounds =
     Number.isSafeInteger(options?.maxRounds) && (options!.maxRounds as number) >= 1
       ? (options!.maxRounds as number)
-      : (Number.isSafeInteger(previous.maxRounds) && previous.maxRounds >= 1 ? previous.maxRounds : 3)
-  )
+      : prevMaxRounds
+  const maxRounds = Math.max(1, hasManualExtension ? Math.max(configuredMaxRounds, prevMaxRounds) : configuredMaxRounds)
   if (previous.startedAt && nowMs - previous.startedAt > ROUND_CARRYOVER_WINDOW_MS) return 1
   // Scope mode or baseline/working-tree scope token changed -> start fresh at Round 1.
   // For convergence-locked R2+ runs (which resolve handoff scope as 'uncommitted' while storing the user's
@@ -1132,6 +1164,14 @@ export function isRunActive(run: Run | null): boolean {
   if (!run || run.stalledAt) return false
   if (isArchitectureCrossReviewAwaitingNextRound(run)) return true
   if (isLeadConfirmationPendingOrActive(run)) return true
+  if (
+    typeof run.manualContinueRound === 'number' &&
+    run.manualContinueRound === run.round &&
+    (run.fixHandoff?.phase === 'halted' || run.fixHandoff?.phase === 'failed') &&
+    run.launched.every(x => x.stage !== 'reportReady')
+  ) {
+    return false
+  }
   if (run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) {
     if (run.stopRequestedAt) return false
     if (run.fixHandoff.phase === 'fixApplied' && orchestratedWaitStale(run.fixHandoff.completedAt || run.fixHandoff.startedAt)) return false
@@ -1142,11 +1182,159 @@ export function isRunActive(run: Run | null): boolean {
   )
 }
 
+export function countRemainingActionableBlocking(
+  run: Pick<Run, 'findingsLedger' | 'dedupedFindings' | 'launched' | 'round' | 'maxRounds' | 'allowPassAtMaxRoundsWithoutMediumOrHigh' | 'dispatchSettled' | 'stopRequestedAt' | 'stopReason' | 'stalledAt' | 'convergenceHalted' | 'fixHandoff' | 'reviewMode' | 'reviewScope' | 'resolvedScopeSummary' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'isBotHomeOnly'> &
+    Partial<Pick<Run, 'runId' | 'userSignOff' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan' | 'leadReviewer' | 'leadConfirmation' | 'manualContinueRound'>>,
+  precomputedGate?: CrRunGate
+): { high: number; medium: number; total: number; issueIds: string[] } {
+  const gate = precomputedGate ?? evaluateGate(run)
+  const ledger = run.findingsLedger
+  if (ledger && Array.isArray(ledger.entries)) {
+    const ordered = sortLedgerEntriesByPriority(ledger.entries)
+    let high = 0
+    let medium = 0
+    const issueIds: string[] = []
+    for (const entry of ordered) {
+      if (!isBlockingSeverity(entry.severity)) continue
+      if (isBlockingEntryResolved(entry)) continue
+      if (isEntryAuthorRejectedOrDisputed(entry)) continue
+      if (entry.disposition === 'deferred') continue
+      if (entry.severity === 'high') high++
+      else if (entry.severity === 'medium') medium++
+      issueIds.push(entry.issueId)
+    }
+    if (high + medium > 0 || ledger.entries.length > 0) {
+      return { high, medium, total: high + medium, issueIds }
+    }
+    // Ledger exists with 0 structured entries (summary-only legacy reports)
+    if (gate.verdict === 'BLOCKED' && gate.parsedCount > 0 && gate.high + gate.medium > 0) {
+      return { high: gate.high, medium: gate.medium, total: gate.high + gate.medium, issueIds: [] }
+    }
+    return { high: 0, medium: 0, total: 0, issueIds: [] }
+  }
+
+  if (Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0) {
+    let high = 0
+    let medium = 0
+    const issueIds: string[] = []
+    for (const f of run.dedupedFindings) {
+      if (f.status === 'resolved') continue
+      if (f.severity === 'high') {
+        high++
+        if (f.issueId) issueIds.push(f.issueId)
+      } else if (f.severity === 'medium') {
+        medium++
+        if (f.issueId) issueIds.push(f.issueId)
+      }
+    }
+    return { high, medium, total: high + medium, issueIds }
+  }
+
+  if (gate.verdict === 'BLOCKED' && gate.parsedCount > 0 && gate.high + gate.medium > 0) {
+    return { high: gate.high, medium: gate.medium, total: gate.high + gate.medium, issueIds: [] }
+  }
+  return { high: 0, medium: 0, total: 0, issueIds: [] }
+}
+
+/**
+ * Authoritative fail-closed eligibility evaluator for manual "+1 round" Fix & Re-Review continuation.
+ * Strictly requires ALL of:
+ * 1. Code Review Mode only (`reviewMode !== 'architecture'` and NOT `bot-home-readonly`).
+ * 2. Writable fix plan enabled (`resolveEffectiveFixPlan(run).executor !== 'none'`).
+ * 3. Run is NOT active, NOT incomplete/unparsed/stopped-by-user, and settled at maxRounds (or halted).
+ * 4. Remaining actionable `High + Medium` blocking findings > 0 (honoring user triage & Lead curation).
+ */
+export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRunGate): CrContinueFixEligibility {
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
+  const nextRound = round + 1
+  const nextMaxRounds = round >= maxRounds ? maxRounds + 1 : Math.max(maxRounds, nextRound)
+  const fail = (
+    reason: CrContinueFixEligibility['reason'],
+    remainingHigh = 0,
+    remainingMedium = 0
+  ): CrContinueFixEligibility => ({
+    eligible: false,
+    remainingHigh,
+    remainingMedium,
+    nextRound,
+    nextMaxRounds,
+    reason
+  })
+
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') {
+    return fail('bot-home-readonly')
+  }
+  if (run.reviewMode === 'architecture' || run.fixPlan?.reason === 'architecture-mode') {
+    return fail('architecture-mode')
+  }
+  const plan = resolveEffectiveFixPlan(run)
+  if (plan.executor === 'none') {
+    return fail('fix-disabled')
+  }
+  if (isRunActive(run)) {
+    return fail('run-active')
+  }
+  const gate = precomputedGate ?? evaluateGate(run)
+  if (gate.verdict === 'IN_PROGRESS') {
+    return fail('run-active')
+  }
+  const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
+  const reportsComplete = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+  if (
+    userStopped ||
+    run.stalledAt ||
+    !reportsComplete ||
+    gate.verdict === 'STOPPED' ||
+    gate.verdict === 'INCOMPLETE' ||
+    collectUnparsedReportSlots(run.launched).length > 0 ||
+    (gate.missingVerificationSlots?.length ?? 0) > 0 ||
+    (isLeadConfirmationRequiredForRound(run) && run.leadConfirmation?.phase !== 'confirmed')
+  ) {
+    return fail('incomplete-run')
+  }
+
+  const remaining = countRemainingActionableBlocking(run, gate)
+  if (
+    gate.verdict === 'PASS' ||
+    gate.verdict === 'PASS_WITH_NOTES' ||
+    gate.verdict === 'NEEDS_SIGN_OFF' ||
+    remaining.total <= 0
+  ) {
+    return fail('no-blocking-findings', remaining.high, remaining.medium)
+  }
+
+  const reachedCapOrHalted =
+    round >= maxRounds ||
+    (typeof run.manualContinueRound === 'number' &&
+      Number.isSafeInteger(run.manualContinueRound) &&
+      round >= run.manualContinueRound) ||
+    Boolean(run.convergenceHalted) ||
+    run.fixHandoff?.phase === 'halted' ||
+    run.fixHandoff?.phase === 'failed'
+
+  if (!reachedCapOrHalted) {
+    return fail('not-settled-at-cap', remaining.high, remaining.medium)
+  }
+
+  return {
+    eligible: true,
+    remainingHigh: remaining.high,
+    remainingMedium: remaining.medium,
+    nextRound,
+    nextMaxRounds,
+    reason: 'ok'
+  }
+}
+
 export function summarize(run: Run): Run {
   run.actual = run.launched.filter(x => x.status === 'accepted').map(x => slotKeyOf(x))
   run.failed = run.launched.filter(x => x.status === 'failed' || x.status === 'cancelled').map(x => slotKeyOf(x))
   run.reportsComplete = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
   run.gate = evaluateGate(run)
+  const continueElig = evaluateContinueFixAndReReview(run, run.gate)
+  run.canContinueFixAndReReview = continueElig.eligible
+  run.continueFixEligibility = continueElig
   return run
 }
 

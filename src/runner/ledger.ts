@@ -48,6 +48,7 @@ import { readCoordinatorState, resolveCoordinatorLeadConfirmationPath } from './
 import type { Run } from './types'
 
 export const FINDINGS_LEDGER_FILENAME = 'findings-ledger.json'
+const MAX_LEDGER_BYTES = 8 * 1024 * 1024
 
 const SEVERITY_RANK: Record<FindingSeverity, number> = {
   high: 0,
@@ -582,10 +583,10 @@ function normalizeLedgerEntry(raw: unknown): LedgerFindingEntry | null {
   }
 }
 
-export function readFindingsLedger(dir: string): CrFindingsLedger | null {
+function readFindingsLedgerFromFile(filePath: string, rootDir: string): CrFindingsLedger | null {
   try {
-    const fileInfo = resolveRegularFileInsideDir(dir, path.join(dir, FINDINGS_LEDGER_FILENAME))
-    if (!fileInfo || fileInfo.size === 0) return null
+    const fileInfo = resolveRegularFileInsideDir(rootDir, filePath)
+    if (!fileInfo || fileInfo.size === 0 || fileInfo.size > MAX_LEDGER_BYTES) return null
     const parsed = JSON.parse(fs.readFileSync(fileInfo.path, 'utf8')) as Record<string, unknown>
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     if (parsed.schemaVersion !== 1) return null
@@ -693,6 +694,10 @@ export function readFindingsLedger(dir: string): CrFindingsLedger | null {
   } catch {
     return null
   }
+}
+
+export function readFindingsLedger(dir: string): CrFindingsLedger | null {
+  return readFindingsLedgerFromFile(path.join(dir, FINDINGS_LEDGER_FILENAME), dir)
 }
 
 export function writeFindingsLedger(dir: string, ledger: CrFindingsLedger): CrFindingsLedger {
@@ -1705,21 +1710,57 @@ export function applyUserFindingDecision(
   return cloned
 }
 
-function resolvePreviousRunLedger(run: Pick<Run, 'reportDir' | 'previousRunId'>): CrFindingsLedger | null {
+export function resolveActiveRoundArtifactDir(
+  run: Pick<Run, 'round' | 'manualContinueRound'>,
+  dir: string
+): string {
+  if (
+    typeof run.manualContinueRound === 'number' &&
+    Number.isSafeInteger(run.manualContinueRound) &&
+    run.manualContinueRound >= 1 &&
+    run.round === run.manualContinueRound
+  ) {
+    const candidate = path.join(dir, `round-${run.round}`)
+    try {
+      const st = fs.lstatSync(candidate, { throwIfNoEntry: false })
+      if (st?.isDirectory()) return candidate
+    } catch {
+      // Fall back to root reportDir
+    }
+  }
+  return dir
+}
+
+function resolvePreviousRunLedger(
+  run: Pick<Run, 'reportDir' | 'previousRunId' | 'round' | 'manualContinueRound'>,
+  dir?: string
+): CrFindingsLedger | null {
+  const baseDir = dir || run.reportDir
+  if (
+    typeof run.manualContinueRound === 'number' &&
+    Number.isSafeInteger(run.manualContinueRound) &&
+    run.manualContinueRound >= 1 &&
+    run.round === run.manualContinueRound
+  ) {
+    const prevSnapshotPath = path.join(baseDir, `round-${run.round}`, 'previous-ledger.json')
+    const snapshot = readFindingsLedgerFromFile(prevSnapshotPath, baseDir)
+    if (snapshot) return snapshot
+  }
   if (!run.previousRunId) return null
   const safePrev = path.basename(run.previousRunId)
   if (!safePrev || safePrev !== run.previousRunId || safePrev === '.' || safePrev === '..') return null
-  const prevDir = path.join(path.dirname(run.reportDir), safePrev)
+  const prevDir = path.join(path.dirname(baseDir), safePrev)
   return readFindingsLedger(prevDir)
 }
 
 export function collectRunLedgerInputs(
-  run: Pick<Run, 'reportDir' | 'workspacePath' | 'round' | 'launched' | 'coordinator' | 'fixHandoff' | 'fixPlan'>,
+  run: Pick<Run, 'reportDir' | 'workspacePath' | 'round' | 'manualContinueRound' | 'launched' | 'coordinator' | 'fixHandoff' | 'fixPlan'>,
   dir: string
 ): {
   reports: ReconcileLedgerReportInput[]
   fixes: ReconcileLedgerFixInput[]
 } {
+  const activeArtifactDir = resolveActiveRoundArtifactDir(run, dir)
   const reports: ReconcileLedgerReportInput[] = []
   for (const item of run.launched) {
     if (item.stage !== 'reportReady') continue
@@ -1773,10 +1814,10 @@ export function collectRunLedgerInputs(
     if (!candidateFixSlots.includes(sk)) candidateFixSlots.push(sk)
   }
   for (const slot of candidateFixSlots) {
-    addFixFile(path.join(dir, `fix-summary-${slot}.md`), fixerRole === 'reviewer' ? slot : 'origin')
+    addFixFile(path.join(activeArtifactDir, `fix-summary-${slot}.md`), fixerRole === 'reviewer' ? slot : 'origin')
   }
 
-  const coordDecision = readCoordinatorDecision(dir, run.round)
+  const coordDecision = readCoordinatorDecision(activeArtifactDir, run.round) ?? (activeArtifactDir !== dir ? readCoordinatorDecision(dir, run.round) : null)
   if (coordDecision?.dispositions && coordDecision.dispositions.length > 0) {
     const actor: FindingActor =
       fixerRole === 'reviewer' ? (coordDecision.slotId || coordDecision.agent || 'reviewer') : 'origin'
@@ -1807,7 +1848,7 @@ export function syncRunFindingsLedger(
   options?: { force?: boolean; nowIso?: string }
 ): { ledger: CrFindingsLedger | null; changed: boolean } {
   const existing = readFindingsLedger(dir)
-  const previous = resolvePreviousRunLedger(run)
+  const previous = resolvePreviousRunLedger(run, dir)
   const allTerminal =
     run.launched.length > 0 &&
     run.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
@@ -1828,10 +1869,19 @@ export function syncRunFindingsLedger(
       ? run.expected
       : run.launched.map(item => slotKeyOf(item))
   const coordState = readCoordinatorState(dir)
+  const isInPlaceExtendedRound = Boolean(
+    typeof run.manualContinueRound === 'number' &&
+    Number.isSafeInteger(run.manualContinueRound) &&
+    run.manualContinueRound >= 1 &&
+    run.round === run.manualContinueRound
+  )
   const explicitLeadPath = resolveCoordinatorLeadConfirmationPath(dir, coordState?.leadConfirmationPath)
   const leadFilePath = resolveLeadConfirmationFilePath(dir, {
     round: Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1,
-    ...(explicitLeadPath ? { explicitPath: explicitLeadPath } : {})
+    ...(explicitLeadPath && (!isInPlaceExtendedRound || path.dirname(explicitLeadPath) === path.join(dir, `round-${run.round}`))
+      ? { explicitPath: explicitLeadPath }
+      : {}),
+    ...(isInPlaceExtendedRound ? { strictRoundSubdir: true } : {})
   })
   const parsedLead = leadFilePath ? readLeadConfirmationReport(leadFilePath, run.workspacePath) : null
   const leadReviewerSlot =
