@@ -60,7 +60,22 @@ export type ReviewDocStrings = {
     userRejected: string
     reviewerWithdrawn: string
     authorRejected: string
+    leadConfirmed: string
+    leadRejected: string
+    leadDowngraded: string
   }
+  leadReviewerField: string
+  leadConfirmationHeading: string
+  leadConfirmationReportLabel: string
+  leadConfirmingTag: string
+  leadConfirmedSummary: (lead: string, confirmed: number, rejected: number, downgraded: number, added: number) => string
+  leadUnparsedNotice: (lead: string, error?: string) => string
+  leadArchRecommendationHeading: string
+  leadArchConfirmedOptHeading: string
+  leadArchAdjudicatedHeading: string
+  leadArchRejectedHeading: string
+  leadArchTradeOffsHeading: string
+  historyLeadConfirmationLabel: string
   coverageField: string
   coverageComplete: string
   coveragePartial: string
@@ -234,8 +249,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: 'Verify failed',
       userRejected: 'User rejected',
       reviewerWithdrawn: 'Withdrawn (evidenced)',
-      authorRejected: 'Author rejected'
+      authorRejected: 'Author rejected',
+      leadConfirmed: 'Confirmed by Lead',
+      leadRejected: 'Rejected by Lead',
+      leadDowngraded: 'Downgraded by Lead'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Lead Reviewer Final Confirmation',
+    leadConfirmationReportLabel: 'Lead confirmation report',
+    leadConfirmingTag: 'Lead confirming…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `Confirmed by \`${lead}\` (${c} confirmed · ${r} rejected · ${d} downgraded${a > 0 ? ` · +${a} added` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `Lead confirmation by \`${lead}\` failed or unparsed (fail-closed — verdict held as INCOMPLETE)${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Lead-Confirmed Final Architecture Optimization Recommendation',
+    leadArchConfirmedOptHeading: '### Confirmed Consensus Optimizations',
+    leadArchAdjudicatedHeading: '### Adjudicated Disagreements',
+    leadArchRejectedHeading: '### Rejected / Pruned Proposals',
+    leadArchTradeOffsHeading: '### Remaining Owner-Level Trade-offs',
+    historyLeadConfirmationLabel: 'Lead confirmation',
     regressionVerifiedGeneric:
       'Regression check passed: verified fixes from the previous round; full scope was not re-reviewed.',
     historyRegressionNoteLabel: 'Regression check',
@@ -432,8 +464,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: '验证未通过',
       userRejected: '用户已驳回',
       reviewerWithdrawn: '复审已撤回（有反证）',
-      authorRejected: '作者驳回待确认'
+      authorRejected: '作者驳回待确认',
+      leadConfirmed: 'Lead 已确认',
+      leadRejected: 'Lead 驳回误报',
+      leadDowngraded: 'Lead 已降级'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Lead Reviewer 最终确认',
+    leadConfirmationReportLabel: 'Lead 最终确认报告',
+    leadConfirmingTag: 'Lead 最终确认中…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `已由 \`${lead}\` 最终确认（确认 ${c} · 驳回误报 ${r} · 降级 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
+    leadUnparsedNotice: (lead, err) =>
+      `\`${lead}\` 的 Lead 最终确认缺失或解析失败（Fail-Closed — 结论保持 INCOMPLETE）${err ? `：${err}` : ''}`,
+    leadArchRecommendationHeading: '## Lead 最终确认的架构优化建议',
+    leadArchConfirmedOptHeading: '### 已确认的共识优化项',
+    leadArchAdjudicatedHeading: '### 已裁决的分歧项',
+    leadArchRejectedHeading: '### 已驳回 / 裁剪的方案',
+    leadArchTradeOffsHeading: '### 待负责人决断的战略权衡',
+    historyLeadConfirmationLabel: 'Lead 最终确认',
     regressionVerifiedGeneric:
       '回归复核通过：已验证上轮修复内容，未重新全量审阅。',
     historyRegressionNoteLabel: '回归复核',
@@ -630,8 +679,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: '驗證未通過',
       userRejected: '使用者已駁回',
       reviewerWithdrawn: '複審已撤回（有反證）',
-      authorRejected: '作者駁回待確認'
+      authorRejected: '作者駁回待確認',
+      leadConfirmed: 'Lead 已確認',
+      leadRejected: 'Lead 駁回誤報',
+      leadDowngraded: 'Lead 已降級'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Lead Reviewer 最終確認',
+    leadConfirmationReportLabel: 'Lead 最終確認報告',
+    leadConfirmingTag: 'Lead 最終確認中…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `已由 \`${lead}\` 最終確認（確認 ${c} · 駁回誤報 ${r} · 降級 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
+    leadUnparsedNotice: (lead, err) =>
+      `\`${lead}\` 的 Lead 最終確認缺失或解析失敗（Fail-Closed — 結論維持 INCOMPLETE）${err ? `：${err}` : ''}`,
+    leadArchRecommendationHeading: '## Lead 最終確認的架構優化建議',
+    leadArchConfirmedOptHeading: '### 已確認的共識優化項',
+    leadArchAdjudicatedHeading: '### 已裁決的分歧項',
+    leadArchRejectedHeading: '### 已駁回 / 裁剪的方案',
+    leadArchTradeOffsHeading: '### 待負責人決斷的戰略權衡',
+    historyLeadConfirmationLabel: 'Lead 最終確認',
     regressionVerifiedGeneric:
       '回歸覆核通過：已驗證上輪修復內容，未重新全量審閱。',
     historyRegressionNoteLabel: '回歸覆核',
@@ -828,8 +894,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: '検証失敗',
       userRejected: 'ユーザー却下',
       reviewerWithdrawn: '反証付き撤回',
-      authorRejected: '作成者却下'
+      authorRejected: '作成者却下',
+      leadConfirmed: 'Lead 確認済み',
+      leadRejected: 'Lead 却下（誤検知）',
+      leadDowngraded: 'Lead 格下げ'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Lead Reviewer 最終確認',
+    leadConfirmationReportLabel: 'Lead 最終確認レポート',
+    leadConfirmingTag: 'Lead 確認中…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `\`${lead}\` が最終確認（確認 ${c} · 却下 ${r} · 格下げ ${d}${a > 0 ? ` · 追加 ${a}` : ''}）`,
+    leadUnparsedNotice: (lead, err) =>
+      `\`${lead}\` の Lead 最終確認が欠落または解析失敗（フェイルクローズ — INCOMPLETE 維持）${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Lead 最終確認済みアーキテクチャ最適化提案',
+    leadArchConfirmedOptHeading: '### 確認済み合意最適化',
+    leadArchAdjudicatedHeading: '### 裁定済みの意見相違',
+    leadArchRejectedHeading: '### 却下・削除された提案',
+    leadArchTradeOffsHeading: '### オーナー判断が必要なトレードオフ',
+    historyLeadConfirmationLabel: 'Lead 確認',
     regressionVerifiedGeneric:
       '回帰チェック通過：前回ラウンドの修正を検証しました（全範囲の再レビューは未実施）。',
     historyRegressionNoteLabel: '回帰チェック',
@@ -1026,8 +1109,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: '검증 실패',
       userRejected: '사용자 기각',
       reviewerWithdrawn: '근거 철회',
-      authorRejected: '작성자 기각'
+      authorRejected: '작성자 기각',
+      leadConfirmed: 'Lead 확인됨',
+      leadRejected: 'Lead 기각 (오탐)',
+      leadDowngraded: 'Lead 하향 조정'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Lead Reviewer 최종 확인',
+    leadConfirmationReportLabel: 'Lead 최종 확인 보고서',
+    leadConfirmingTag: 'Lead 확인 중…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `\`${lead}\` 최종 확인 완료 (확인 ${c} · 기각 ${r} · 하향 ${d}${a > 0 ? ` · 추가 ${a}` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `\`${lead}\` Lead 최종 확인 누락 또는 파싱 실패 (Fail-Closed — INCOMPLETE 유지)${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Lead 최종 확인 아키텍처 최적화 권고안',
+    leadArchConfirmedOptHeading: '### 확인된 합의 최적화',
+    leadArchAdjudicatedHeading: '### 중재된 이견',
+    leadArchRejectedHeading: '### 기각 / 제외된 제안',
+    leadArchTradeOffsHeading: '### 의사결정이 필요한 전략적 트레이드오프',
+    historyLeadConfirmationLabel: 'Lead 확인',
     regressionVerifiedGeneric:
       '회귀 검증 통과: 이전 라운드 수정 사항을 확인했으며 전체 범위는 다시 검토하지 않았습니다.',
     historyRegressionNoteLabel: '회귀 검증',
@@ -1224,8 +1324,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: 'Verificación fallida',
       userRejected: 'Rechazado por usuario',
       reviewerWithdrawn: 'Retirado con evidencia',
-      authorRejected: 'Rechazado por autor'
+      authorRejected: 'Rechazado por autor',
+      leadConfirmed: 'Confirmado por Lead',
+      leadRejected: 'Rechazado por Lead',
+      leadDowngraded: 'Rebajado por Lead'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Confirmación final del Lead Reviewer',
+    leadConfirmationReportLabel: 'Informe de confirmación del Lead',
+    leadConfirmingTag: 'Lead confirmando…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `Confirmado por \`${lead}\` (${c} confirmados · ${r} rechazados · ${d} rebajados${a > 0 ? ` · +${a} añadidos` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `Confirmación del Lead \`${lead}\` ausente o inválida (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Recomendación final de arquitectura confirmada por el Lead',
+    leadArchConfirmedOptHeading: '### Optimizaciones consensuadas confirmadas',
+    leadArchAdjudicatedHeading: '### Desacuerdos resueltos',
+    leadArchRejectedHeading: '### Propuestas rechazadas / descartadas',
+    leadArchTradeOffsHeading: '### Compromisos estratégicos pendientes',
+    historyLeadConfirmationLabel: 'Confirmación del Lead',
     regressionVerifiedGeneric:
       'Verificación de regresión aprobada: se verificaron las correcciones de la ronda anterior; no se revisó nuevamente todo el alcance.',
     historyRegressionNoteLabel: 'Verificación de regresión',
@@ -1422,8 +1539,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: 'Échec vérif.',
       userRejected: 'Rejeté par utilisateur',
       reviewerWithdrawn: 'Retiré avec preuve',
-      authorRejected: 'Rejeté par auteur'
+      authorRejected: 'Rejeté par auteur',
+      leadConfirmed: 'Confirmé par Lead',
+      leadRejected: 'Rejeté par Lead',
+      leadDowngraded: 'Rétrogradé par Lead'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Confirmation finale du Lead Reviewer',
+    leadConfirmationReportLabel: 'Rapport de confirmation du Lead',
+    leadConfirmingTag: 'Confirmation Lead…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `Confirmé par \`${lead}\` (${c} confirmés · ${r} rejetés · ${d} rétrogradés${a > 0 ? ` · +${a} ajoutés` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `Confirmation du Lead \`${lead}\` absente ou invalide (fail-closed — INCOMPLETE)${err ? ` : ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Recommandation finale d’architecture confirmée par le Lead',
+    leadArchConfirmedOptHeading: '### Optimisations consensuelles confirmées',
+    leadArchAdjudicatedHeading: '### Désaccords tranchés',
+    leadArchRejectedHeading: '### Propositions rejetées / écartées',
+    leadArchTradeOffsHeading: '### Compromis stratégiques restants',
+    historyLeadConfirmationLabel: 'Confirmation Lead',
     regressionVerifiedGeneric:
       'Vérification de régression validée : les correctifs du tour précédent ont été vérifiés ; le périmètre complet n’a pas été réexaminé.',
     historyRegressionNoteLabel: 'Vérification de régression',
@@ -1620,8 +1754,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: 'Falha na verif.',
       userRejected: 'Rejeitado pelo usuário',
       reviewerWithdrawn: 'Retirado com evidência',
-      authorRejected: 'Rejeitado pelo autor'
+      authorRejected: 'Rejeitado pelo autor',
+      leadConfirmed: 'Confirmado pelo Lead',
+      leadRejected: 'Rejeitado pelo Lead',
+      leadDowngraded: 'Rebaixado pelo Lead'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Confirmação final do Lead Reviewer',
+    leadConfirmationReportLabel: 'Relatório de confirmação do Lead',
+    leadConfirmingTag: 'Lead confirmando…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `Confirmado por \`${lead}\` (${c} confirmados · ${r} rejeitados · ${d} rebaixados${a > 0 ? ` · +${a} adicionados` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `Confirmação do Lead \`${lead}\` ausente ou inválida (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Recomendação final de arquitetura confirmada pelo Lead',
+    leadArchConfirmedOptHeading: '### Otimizações consensuais confirmadas',
+    leadArchAdjudicatedHeading: '### Divergências decididas',
+    leadArchRejectedHeading: '### Propostas rejeitadas / descartadas',
+    leadArchTradeOffsHeading: '### Trade-offs estratégicos pendentes',
+    historyLeadConfirmationLabel: 'Confirmação do Lead',
     regressionVerifiedGeneric:
       'Verificação de regressão aprovada: as correções da rodada anterior foram verificadas; o escopo completo não foi revisado novamente.',
     historyRegressionNoteLabel: 'Verificação de regressão',
@@ -1818,8 +1969,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: 'Не исправлено',
       userRejected: 'Отклонено пользователем',
       reviewerWithdrawn: 'Отозвано с доказат.',
-      authorRejected: 'Отклонено автором'
+      authorRejected: 'Отклонено автором',
+      leadConfirmed: 'Подтверждено Lead',
+      leadRejected: 'Отклонено Lead',
+      leadDowngraded: 'Понижено Lead'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Финальное подтверждение Lead Reviewer',
+    leadConfirmationReportLabel: 'Отчёт подтверждения Lead',
+    leadConfirmingTag: 'Подтверждение Lead…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `Подтверждено \`${lead}\` (подтверждено: ${c} · отклонено: ${r} · понижено: ${d}${a > 0 ? ` · добавлено: ${a}` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `Подтверждение Lead \`${lead}\` отсутствует или повреждено (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Финальная архитектурная рекомендация, подтверждённая Lead',
+    leadArchConfirmedOptHeading: '### Подтверждённые консенсусные оптимизации',
+    leadArchAdjudicatedHeading: '### Разрешённые разногласия',
+    leadArchRejectedHeading: '### Отклонённые предложения',
+    leadArchTradeOffsHeading: '### Оставшиеся стратегические компромиссы',
+    historyLeadConfirmationLabel: 'Подтверждение Lead',
     regressionVerifiedGeneric:
       'Регрессионная проверка пройдена: исправления прошлого раунда проверены; полный объём повторно не проверялся.',
     historyRegressionNoteLabel: 'Регрессионная проверка',
@@ -2016,8 +2184,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: 'Doğrulama başarısız',
       userRejected: 'Kullanıcı reddetti',
       reviewerWithdrawn: 'Kanıtlı geri çekildi',
-      authorRejected: 'Yazar reddetti'
+      authorRejected: 'Yazar reddetti',
+      leadConfirmed: 'Lead onayladı',
+      leadRejected: 'Lead reddetti',
+      leadDowngraded: 'Lead düşürdü'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Lead Reviewer Nihai Onayı',
+    leadConfirmationReportLabel: 'Lead onay raporu',
+    leadConfirmingTag: 'Lead onaylıyor…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `\`${lead}\` tarafından onaylandı (${c} onay · ${r} ret · ${d} düşürme${a > 0 ? ` · +${a} ek` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `\`${lead}\` Lead onayı eksik veya ayrıştırılamadı (fail-closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Lead Onaylı Nihai Mimari İyileştirme Önerisi',
+    leadArchConfirmedOptHeading: '### Onaylanan Uzlaşı İyileştirmeleri',
+    leadArchAdjudicatedHeading: '### Karara Bağlanan Görüş Ayrılıkları',
+    leadArchRejectedHeading: '### Reddedilen / Elenen Öneriler',
+    leadArchTradeOffsHeading: '### Sahip Kararı Gerektiren Denge Noktaları',
+    historyLeadConfirmationLabel: 'Lead onayı',
     regressionVerifiedGeneric:
       'Regresyon kontrolü geçti: önceki turdaki düzeltmeler doğrulandı; tüm kapsam yeniden incelenmedi.',
     historyRegressionNoteLabel: 'Regresyon kontrolü',
@@ -2214,8 +2399,25 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       failed: 'Prüfung fehlgeschl.',
       userRejected: 'Vom Nutzer abgelehnt',
       reviewerWithdrawn: 'Mit Nachweis zurückgez.',
-      authorRejected: 'Vom Autor abgelehnt'
+      authorRejected: 'Vom Autor abgelehnt',
+      leadConfirmed: 'Vom Lead bestätigt',
+      leadRejected: 'Vom Lead abgelehnt',
+      leadDowngraded: 'Vom Lead herabgestuft'
     },
+    leadReviewerField: 'Lead Reviewer',
+    leadConfirmationHeading: '## Abschließende Lead-Reviewer-Bestätigung',
+    leadConfirmationReportLabel: 'Lead-Bestätigungsbericht',
+    leadConfirmingTag: 'Lead bestätigt…',
+    leadConfirmedSummary: (lead, c, r, d, a) =>
+      `Bestätigt von \`${lead}\` (${c} bestätigt · ${r} abgelehnt · ${d} herabgestuft${a > 0 ? ` · +${a} ergänzt` : ''})`,
+    leadUnparsedNotice: (lead, err) =>
+      `Lead-Bestätigung von \`${lead}\` fehlt oder ungültig (Fail-Closed — INCOMPLETE)${err ? `: ${err}` : ''}`,
+    leadArchRecommendationHeading: '## Vom Lead bestätigte finale Architektur-Optimierungsempfehlung',
+    leadArchConfirmedOptHeading: '### Bestätigte Konsens-Optimierungen',
+    leadArchAdjudicatedHeading: '### Entschiedene Meinungsverschiedenheiten',
+    leadArchRejectedHeading: '### Abgelehnte / verworfene Vorschläge',
+    leadArchTradeOffsHeading: '### Verbleibende strategische Abwägungen',
+    historyLeadConfirmationLabel: 'Lead-Bestätigung',
     regressionVerifiedGeneric:
       'Regressionsprüfung bestanden: Korrekturen aus der Vorrunde verifiziert; der Gesamtumfang wurde nicht erneut geprüft.',
     historyRegressionNoteLabel: 'Regressionsprüfung',

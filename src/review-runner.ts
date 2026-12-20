@@ -30,14 +30,15 @@ export {
 } from './runner/architecture-lens'
 
 export {
-  assessReportFileReadiness, isReportActivelyBeingWritten, parseFixSummaryMarkdown,
-  parseLaunchReceipt, parseOrchestrationDispatchOut, parseReviewArchitectureLensBlock,
+  assessReportFileReadiness, isReportActivelyBeingWritten, LEAD_CONFIRMATION_FILENAME, parseFixSummaryMarkdown,
+  parseLaunchReceipt, parseLeadConfirmationMarkdown, parseOrchestrationDispatchOut, parseReviewArchitectureLensBlock,
   parseReviewCoverageBlock, parseReviewCrossReviewBlock, parseReviewReportSummary,
-  parseReviewVerificationBlock, readCoordinatorDecision, recomputeRunDedupedFindings
+  parseReviewVerificationBlock, readCoordinatorDecision, readLeadConfirmationReport, recomputeRunDedupedFindings,
+  resolveLeadConfirmationFilePath
 } from './runner/report-parse'
 
 export {
-  FINDINGS_LEDGER_FILENAME, applyUserFindingDecision, buildOrReconcileFindingsLedger, buildSeededLedgerForRetry,
+  FINDINGS_LEDGER_FILENAME, applyLeadConfirmationToLedger, applyUserFindingDecision, buildOrReconcileFindingsLedger, buildSeededLedgerForRetry,
   computeLedgerVerificationProgress, computeProposerFixQueue, computeReviewerContributions, formatIssueId,
   isBlockingEntryResolved, isBlockingSeverity, isEntryAuthorRejectedOrDisputed, isEntryConfirmedValid,
   isEntryEligibleForProposerFix, readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger,
@@ -47,6 +48,7 @@ export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareT
 
 export {
   evaluateGate, isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
+  isLeadConfirmationEnabled, isLeadConfirmationPendingOrActive, isLeadConfirmationRequiredForRound,
   isProposerSequentialFixPlan, isRunActive, needsMoreCycles, resolveEffectiveFixPlan,
   resolveEffectiveMaxRounds, resolveFixPatchFileName, resolveFixPlan, resolveNextRound,
   resolveReReviewersForFixPlan, roundGate

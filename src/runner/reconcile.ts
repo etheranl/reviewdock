@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { baseAgentOf, isExtraSlotId, slotKeyOf } from '../config'
+import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
 import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
+  CrCoordinatorState,
   CrFixStep,
+  CrLeadConfirmationState,
   FixerRole,
   LiveAgentState,
   ReviewerSlotId
@@ -13,13 +15,16 @@ import type {
 import {
   COORDINATOR_STATE_FILENAME,
   readCoordinatorState,
-  resolveCoordinatorFixSummaryPath
+  resolveCoordinatorFixSummaryPath,
+  resolveCoordinatorLeadConfirmationPath
 } from './coordinator-state'
 import { applyMechanicalConvergenceHalt, evaluateArchitectureCrossReview, evaluateConvergenceHalt, findFollowUpRunInBucket } from './convergence'
 import {
   collectUnparsedReportSlots,
   evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound,
+  isLeadConfirmationPendingOrActive,
+  isLeadConfirmationRequiredForRound,
   isProposerSequentialFixPlan,
   itemNeedsSelfFix,
   resolveEffectiveFixPlan,
@@ -59,11 +64,14 @@ import {
 import {
   assessReportFileReadiness,
   extractDirectFixDeclaredFiles,
+  LEAD_CONFIRMATION_FILENAME,
   parseFixSummaryMarkdown,
   parseLaunchReceipt,
   parseOrchestrationDispatchOut,
   readCoordinatorDecision,
-  recomputeRunDedupedFindings
+  readLeadConfirmationReport,
+  recomputeRunDedupedFindings,
+  resolveLeadConfirmationFilePath
 } from './report-parse'
 import { collectCycleFixHistory, mutateRunMeta, saveRun } from './run-store'
 import type { CoordinatorDecisionRecord, Execute, ListedOrcaAgent, Run } from './types'
@@ -351,6 +359,219 @@ export function refreshDispatchEvidenceFromDisk(
   return { changed, ...(discoveredOrchRunId ? { orchestrationRunId: discoveredOrchRunId } : {}) }
 }
 
+export function reconcileLeadConfirmationState(
+  current: Run,
+  dir: string,
+  coordState: CrCoordinatorState | null
+): boolean {
+  let changed = false
+  if (!current.leadReviewer && coordState?.leadReviewer && isValidReviewerSlotId(coordState.leadReviewer)) {
+    current.leadReviewer = coordState.leadReviewer
+    changed = true
+  }
+  const leadRequired = isLeadConfirmationRequiredForRound(current)
+  if (!leadRequired) return changed
+
+  const leadSlot = current.leadReviewer!
+  const leadAgent = baseAgentOf(leadSlot)
+  const nowMs = Date.now()
+  const userStopped = Boolean(current.stopRequestedAt && current.stopReason !== 'convergence_halted')
+  const explicitLeadPath = resolveCoordinatorLeadConfirmationPath(dir, coordState?.leadConfirmationPath)
+  const leadFilePath = resolveLeadConfirmationFilePath(dir, {
+    round: current.round,
+    ...(explicitLeadPath ? { explicitPath: explicitLeadPath } : {})
+  })
+  const defaultReportPath = path.join(dir, LEAD_CONFIRMATION_FILENAME)
+  const specLeadPath = path.join(dir, `spec-lead-${leadSlot}.md`)
+  const specLeadExists = Boolean(fs.lstatSync(specLeadPath, { throwIfNoEntry: false })?.isFile())
+
+  // Read optional relaunch/send dispatch receipt for Lead confirmation
+  let leadDispatchId = coordState?.leadDispatch?.dispatchId
+  let leadTaskId = coordState?.leadDispatch?.taskId
+  let leadHandle = coordState?.leadDispatch?.handle
+  let leadSurface: 'terminal' | 'chat' | undefined =
+    coordState?.leadDispatch?.workerMode === 'structured'
+      ? 'chat'
+      : coordState?.leadDispatch?.workerMode === 'terminal'
+        ? 'terminal'
+        : undefined
+  for (const outName of [`dispatch-lead-${leadSlot}.out`, 'dispatch-lead-confirmation.out']) {
+    const outFile = path.join(dir, outName)
+    const outStat = fs.lstatSync(outFile, { throwIfNoEntry: false })
+    if (!outStat?.isFile() || outStat.size === 0) continue
+    const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(outFile, 256 * 1024))
+    if (!parsedOut) continue
+    if (!leadDispatchId && parsedOut.dispatchId) leadDispatchId = parsedOut.dispatchId
+    if (!leadTaskId && parsedOut.taskId) leadTaskId = parsedOut.taskId
+    if (!leadHandle && parsedOut.handle) leadHandle = parsedOut.handle
+    if (!leadSurface && parsedOut.workerMode) {
+      leadSurface = parsedOut.workerMode === 'structured' ? 'chat' : 'terminal'
+    }
+    break
+  }
+
+  // Fallback to Lead's initial session handle/dispatchId when reusing live session
+  const leadLaunchedItem = current.launched.find(x => slotKeyOf(x) === leadSlot)
+  if (!leadDispatchId && leadLaunchedItem?.dispatchId) leadDispatchId = leadLaunchedItem.dispatchId
+  if (!leadHandle && leadLaunchedItem?.launchRef) leadHandle = leadLaunchedItem.launchRef
+  if (!leadSurface && leadLaunchedItem?.launchSurface) leadSurface = leadLaunchedItem.launchSurface
+
+  const prev = current.leadConfirmation
+  const preserveCloseFields = (base: CrLeadConfirmationState): CrLeadConfirmationState => {
+    if (!prev) return base
+    if (prev.sessionClosedAt !== undefined) base.sessionClosedAt = prev.sessionClosedAt
+    if (prev.sessionCloseStatus) base.sessionCloseStatus = prev.sessionCloseStatus
+    if (prev.sessionCloseError) base.sessionCloseError = prev.sessionCloseError
+    if (prev.sessionCloseDeferredAt !== undefined) base.sessionCloseDeferredAt = prev.sessionCloseDeferredAt
+    if (prev.sessionCloseLastAttemptAt !== undefined) base.sessionCloseLastAttemptAt = prev.sessionCloseLastAttemptAt
+    if (prev.sessionCloseAttempts !== undefined) base.sessionCloseAttempts = prev.sessionCloseAttempts
+    if (prev.liveState) base.liveState = prev.liveState
+    if (prev.liveUpdatedAt !== undefined) base.liveUpdatedAt = prev.liveUpdatedAt
+    return base
+  }
+
+  let next: CrLeadConfirmationState | undefined
+  if (userStopped) {
+    if (prev && (prev.phase === 'pending' || prev.phase === 'confirming')) {
+      next = preserveCloseFields({
+        ...prev,
+        phase: 'stopped',
+        completedAt: prev.completedAt ?? current.stopRequestedAt ?? nowMs
+      })
+    } else if (leadFilePath && !prev) {
+      const parsed = readLeadConfirmationReport(leadFilePath, current.workspacePath)
+      const st = fs.lstatSync(leadFilePath, { throwIfNoEntry: false })
+      const mtimeMs = st ? Math.floor(st.mtimeMs) : nowMs
+      if (parsed?.parsed) {
+        next = preserveCloseFields({
+          slotId: leadSlot,
+          agent: leadAgent,
+          phase: 'confirmed',
+          reportPath: leadFilePath,
+          ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
+          ...(leadTaskId ? { taskId: leadTaskId } : {}),
+          ...(leadHandle ? { launchRef: leadHandle } : {}),
+          ...(leadSurface ? { launchSurface: leadSurface } : {}),
+          startedAt: prev?.startedAt ?? mtimeMs,
+          completedAt: mtimeMs,
+          confirmedCount: parsed.items.filter(i => i.decision === 'confirmed').length,
+          rejectedCount: parsed.items.filter(i => i.decision === 'rejected').length,
+          downgradedCount: parsed.items.filter(i => i.decision === 'downgraded').length,
+          addedCount: parsed.addedFindings?.length ?? 0,
+          ...(parsed.summary ? { summary: parsed.summary } : {}),
+          ...(parsed.architectureRecommendation ? { architectureRecommendation: parsed.architectureRecommendation } : {})
+        })
+      }
+    }
+  } else if (leadFilePath) {
+    const parsed = readLeadConfirmationReport(leadFilePath, current.workspacePath)
+    const st = fs.lstatSync(leadFilePath, { throwIfNoEntry: false })
+    const mtimeMs = st ? Math.floor(st.mtimeMs) : nowMs
+    if (parsed?.parsed) {
+      next = preserveCloseFields({
+        slotId: leadSlot,
+        agent: leadAgent,
+        phase: 'confirmed',
+        reportPath: leadFilePath,
+        ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
+        ...(leadTaskId ? { taskId: leadTaskId } : {}),
+        ...(leadHandle ? { launchRef: leadHandle } : {}),
+        ...(leadSurface ? { launchSurface: leadSurface } : {}),
+        startedAt: prev?.startedAt ?? coordState?.updatedAt ?? mtimeMs,
+        completedAt: mtimeMs,
+        confirmedCount: parsed.items.filter(i => i.decision === 'confirmed').length,
+        rejectedCount: parsed.items.filter(i => i.decision === 'rejected').length,
+        downgradedCount: parsed.items.filter(i => i.decision === 'downgraded').length,
+        addedCount: parsed.addedFindings?.length ?? 0,
+        ...(parsed.summary ? { summary: parsed.summary } : {}),
+        ...(parsed.architectureRecommendation ? { architectureRecommendation: parsed.architectureRecommendation } : {})
+      })
+    } else {
+      // Fail-closed O1: malformed or missing reviewdock-lead-confirmation JSON block
+      next = preserveCloseFields({
+        slotId: leadSlot,
+        agent: leadAgent,
+        phase: 'unparsed',
+        reportPath: leadFilePath,
+        ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
+        ...(leadTaskId ? { taskId: leadTaskId } : {}),
+        ...(leadHandle ? { launchRef: leadHandle } : {}),
+        ...(leadSurface ? { launchSurface: leadSurface } : {}),
+        startedAt: prev?.startedAt ?? mtimeMs,
+        completedAt: mtimeMs,
+        error: parsed?.error || 'Lead confirmation report is missing a valid reviewdock-lead-confirmation JSON block'
+      })
+    }
+  } else {
+    const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
+    const unparsedSlots = collectUnparsedReportSlots(current.launched)
+    const hasMissingVer = Boolean(
+      current.findingsLedger?.missingVerificationSlots && current.findingsLedger.missingVerificationSlots.length > 0
+    )
+    const leadDispatchFailed = coordState?.leadDispatch?.status === 'failed'
+    if (leadDispatchFailed) {
+      next = preserveCloseFields({
+        slotId: leadSlot,
+        agent: leadAgent,
+        phase: 'failed',
+        reportPath: defaultReportPath,
+        ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
+        ...(leadTaskId ? { taskId: leadTaskId } : {}),
+        ...(leadHandle ? { launchRef: leadHandle } : {}),
+        ...(leadSurface ? { launchSurface: leadSurface } : {}),
+        startedAt: prev?.startedAt ?? coordState?.updatedAt ?? nowMs,
+        completedAt: nowMs,
+        error: coordState?.leadDispatch?.error || 'Lead Reviewer confirmation dispatch failed'
+      })
+    } else if (coordState?.phase === 'lead-confirming' || specLeadExists || Boolean(coordState?.leadDispatch)) {
+      next = preserveCloseFields({
+        slotId: leadSlot,
+        agent: leadAgent,
+        phase: 'confirming',
+        reportPath: defaultReportPath,
+        ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
+        ...(leadTaskId ? { taskId: leadTaskId } : {}),
+        ...(leadHandle ? { launchRef: leadHandle } : {}),
+        ...(leadSurface ? { launchSurface: leadSurface } : {}),
+        startedAt: prev?.startedAt ?? coordState?.updatedAt ?? nowMs
+      })
+    } else if (allReportsReady && unparsedSlots.length === 0 && !hasMissingVer && current.dispatchMode === 'orchestrated') {
+      if (coordState?.phase === 'completed' || coordState?.phase === 'skipped') {
+        // Coordinator prematurely settled without producing lead-confirmation.md -> fail-closed O1
+        next = preserveCloseFields({
+          slotId: leadSlot,
+          agent: leadAgent,
+          phase: 'unparsed',
+          reportPath: defaultReportPath,
+          ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
+          ...(leadHandle ? { launchRef: leadHandle } : {}),
+          startedAt: prev?.startedAt ?? coordState.updatedAt ?? nowMs,
+          completedAt: coordState.updatedAt ?? nowMs,
+          error: 'Required Lead Reviewer confirmation report is missing'
+        })
+      } else {
+        const maxReportTs = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
+        next = preserveCloseFields({
+          slotId: leadSlot,
+          agent: leadAgent,
+          phase: 'pending',
+          reportPath: defaultReportPath,
+          ...(leadDispatchId ? { dispatchId: leadDispatchId } : {}),
+          ...(leadHandle ? { launchRef: leadHandle } : {}),
+          ...(leadSurface ? { launchSurface: leadSurface } : {}),
+          startedAt: prev?.startedAt ?? (maxReportTs || nowMs)
+        })
+      }
+    }
+  }
+
+  if (next && JSON.stringify(prev || null) !== JSON.stringify(next)) {
+    current.leadConfirmation = next
+    changed = true
+  }
+  return changed
+}
+
 export function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
   let changed = false
   const coordState = readCoordinatorState(dir)
@@ -468,6 +689,12 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
     }
   }
 
+  // 2.5. Reconcile Lead Reviewer confirmation state BEFORE fix-handoff evaluation so ReviewDock
+  // never falsely enters 'fixing' or settles a round before Lead confirmation completes.
+  if (reconcileLeadConfirmationState(current, dir, coordState)) {
+    changed = true
+  }
+
   // In orchestrated mode with an active fixPlan (`origin` or `reviewer`), re-snapshot baseline right before
   // entering fix phase, enforce mechanical convergence halt, accept skipped/halted/blocked/fixed coordinator
   // decisions, capture per-fixer role-named patches incrementally, and guard fixing with an idle watchdog.
@@ -581,20 +808,27 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       )
       const isSingleReviewerSelfFix = fixerRole === 'reviewer' && fixPlan.hasIndependentReReview === false
       const roundAllowsFix = current.round < current.maxRounds || (isSingleReviewerSelfFix && current.round <= current.maxRounds)
+      const leadBlocksFixStart = Boolean(
+        isLeadConfirmationRequiredForRound(current) &&
+        current.leadConfirmation?.phase !== 'confirmed'
+      )
       const hasActionableFixes = isProposerSeq
         ? proposerSlots.length > 0
         : isSingleReviewerSelfFix && current.findingsLedger
           ? proposerSlots.length > 0
-          : fixNeededSlots.length > 0
+          : current.findingsLedger?.leadConfirmationStatus === 'confirmed'
+            ? proposerSlots.length > 0
+            : fixNeededSlots.length > 0
       const shouldPreInitFix =
         !current.fixHandoff &&
         !current.convergenceHalted &&
+        !leadBlocksFixStart &&
         unparsedSlots.length === 0 &&
         !hasMissingVerification &&
         roundAllowsFix &&
         hasActionableFixes
 
-      if (!current.fixHandoff && (shouldPreInitFix || detectedFixFiles.length > 0 || Boolean(decision))) {
+      if (!current.fixHandoff && !leadBlocksFixStart && (shouldPreInitFix || detectedFixFiles.length > 0 || Boolean(decision))) {
         const decisionSlot = decision?.slotId || decision?.agent
         let queueSlots: ReviewerSlotId[]
         if (isProposerSeq) {
@@ -1474,12 +1708,22 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
           }
           changed = true
         }
+        if (
+          (!checkpointOnly || coordHalted || stopConvergeTimedOut) &&
+          current.leadConfirmation &&
+          (current.leadConfirmation.phase === 'confirming' || current.leadConfirmation.phase === 'pending')
+        ) {
+          current.leadConfirmation.phase = 'stopped'
+          current.leadConfirmation.completedAt = current.leadConfirmation.completedAt ?? (stopConvergeTimedOut ? nowMs : stopInfo.requestedAt)
+          changed = true
+        }
       }
     }
     // L9: Lifetime & inactivity stall watchdog for managed active runs.
     const rawFixActive = Boolean(current.fixHandoff && (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied'))
+    const rawLeadActive = isLeadConfirmationPendingOrActive(current, nowMs)
     const rawReviewersDone = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
-    if (!rawFixActive && rawReviewersDone) {
+    if (!rawFixActive && !rawLeadActive && rawReviewersDone) {
       if (current.stalledAt !== undefined || current.stalledReason !== undefined) {
         delete current.stalledAt
         delete current.stalledReason
@@ -1507,10 +1751,18 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         fixLiveProbeAt > 0 &&
         nowMs - fixLiveProbeAt <= liveWorkingWindowMs
       )
-      const anyLiveWorking = hasActiveWorkingReviewer || hasActiveWorkingFixer
+      const leadLiveProbeAt = current.leadConfirmation?.liveUpdatedAt || 0
+      const hasActiveWorkingLead = Boolean(
+        rawLeadActive &&
+        current.leadConfirmation?.liveState === 'working' &&
+        leadLiveProbeAt > 0 &&
+        nowMs - leadLiveProbeAt <= liveWorkingWindowMs
+      )
+      const anyLiveWorking = hasActiveWorkingReviewer || hasActiveWorkingFixer || hasActiveWorkingLead
       const lastProgressAt = Math.max(
         current.startedAt || 0,
         current.coordinator?.deliveredAt || 0,
+        current.leadConfirmation?.startedAt || 0,
         current.fixHandoff?.startedAt || 0,
         runActivityTimestamp(current),
         latestDirFileActivityMs(dir)
@@ -1550,10 +1802,11 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       }
     }
     const fixInProgress = !current.stalledAt && (current.fixHandoff?.phase === 'fixing' || current.fixHandoff?.phase === 'fixApplied')
+    const leadInProgress = !current.stalledAt && isLeadConfirmationPendingOrActive(current, nowMs)
     const archCrossInProgress = !current.stalledAt && isArchitectureCrossReviewAwaitingNextRound(current, nowMs)
-    const allTerminal = Boolean(current.stalledAt) || (!fixInProgress && !archCrossInProgress && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled'))
+    const allTerminal = Boolean(current.stalledAt) || (!fixInProgress && !leadInProgress && !archCrossInProgress && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled'))
     if (allTerminal && !current.completedAt) {
-      const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), Math.max(current.fixHandoff?.completedAt || 0, current.stalledAt || 0))
+      const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), Math.max(current.fixHandoff?.completedAt || 0, current.leadConfirmation?.completedAt || 0, current.stalledAt || 0))
       current.completedAt = maxDone || nowMs
       changed = true
     } else if (!allTerminal && current.completedAt) {
@@ -2046,6 +2299,8 @@ export function reconcileExternalRunState(run: Run): Run {
     if (sidecar.sessionsClosedCount !== undefined) cloned.sessionsClosedCount = sidecar.sessionsClosedCount
     if (sidecar.sessionsClosedAt !== undefined) cloned.sessionsClosedAt = sidecar.sessionsClosedAt
     if (!isReadOnlyLockedExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
+    if (sidecar.leadReviewer) cloned.leadReviewer = sidecar.leadReviewer
+    if (sidecar.leadConfirmation) cloned.leadConfirmation = structuredClone(sidecar.leadConfirmation)
     if (isArchExternal && !isBotReadOnlyExternal && sidecar.architectureCrossReview) {
       cloned.architectureCrossReview = structuredClone(sidecar.architectureCrossReview)
     }
@@ -2116,18 +2371,20 @@ export function reconcileExternalRunState(run: Run): Run {
       extArchCrossChanged = true
     }
   }
+  const extLeadChanged = reconcileLeadConfirmationState(cloned, dir, coordState)
   const allTerm =
     cloned.launched.length > 0 &&
     !isArchitectureCrossReviewAwaitingNextRound(cloned, nowMs) &&
+    !isLeadConfirmationPendingOrActive(cloned, nowMs) &&
     cloned.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
   if (allTerm && !cloned.completedAt) {
-    cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), 0) || cloned.startedAt || nowMs
+    cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), cloned.leadConfirmation?.completedAt || 0) || cloned.startedAt || nowMs
   } else if (!allTerm && cloned.completedAt) {
     delete cloned.completedAt
   }
   const parentDir = !isReadOnlyLockedExternal && cloned.previousRunId ? path.join(path.dirname(dir), path.basename(cloned.previousRunId)) : undefined
   const fixArtifactsChanged = isReadOnlyLockedExternal ? false : reconcileExternalRoundFixArtifacts(cloned, dir, parentDir)
-  if (fixArtifactsChanged || extStopSidecarDirty || extArchCrossChanged || (!isReadOnlyLockedExternal && !sidecar?.fixHandoff && cloned.fixHandoff)) {
+  if (fixArtifactsChanged || extStopSidecarDirty || extArchCrossChanged || extLeadChanged || (!isReadOnlyLockedExternal && !sidecar?.fixHandoff && cloned.fixHandoff)) {
     try { writeExternalRunSidecar(cloned) } catch { /* ignore */ }
   }
   if (cloned.launched.some(x => x.stage === 'reportReady')) {

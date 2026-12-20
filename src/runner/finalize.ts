@@ -21,7 +21,7 @@ import type {
   UserFindingDecisionAction
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
-import { evaluateGate, isArchitectureCrossReviewAwaitingNextRound, orchestratedWaitStale, resolveEffectiveFixPlan, summarize } from './gate'
+import { evaluateGate, isArchitectureCrossReviewAwaitingNextRound, isLeadConfirmationEnabled, orchestratedWaitStale, resolveEffectiveFixPlan, summarize } from './gate'
 import {
   applyUserFindingDecision,
   buildOrReconcileFindingsLedger,
@@ -539,6 +539,29 @@ export async function stopActiveReview(options: {
     })
   )
 
+  const hadActiveLead = Boolean(
+    targetRun.leadConfirmation &&
+    (targetRun.leadConfirmation.phase === 'confirming' || targetRun.leadConfirmation.phase === 'pending')
+  )
+  let leadReleaseOutcome: CloseOutcome | undefined
+  if (hadActiveLead && targetRun.leadConfirmation) {
+    const lc = targetRun.leadConfirmation
+    const leadSlot = lc.slotId
+    const leadDispatch = normalizeDispatchId(lc.dispatchId)
+    if (leadDispatch) {
+      const res = await stopAndReleaseDispatch(leadDispatch)
+      if (res.stopped) {
+        if (!aborted.includes(leadSlot)) aborted.push(leadSlot)
+        if (res.release) leadReleaseOutcome = res.release
+      }
+    } else if (lc.launchRef) {
+      const resolvedLead = resolveOrchestrationTarget({ launchRef: lc.launchRef })
+      if (!resolvedLead && resolvedCoordinatorTarget && !deferredToCoordinator.includes(leadSlot)) {
+        deferredToCoordinator.push(leadSlot)
+      }
+    }
+  }
+
   const hadActiveFix = Boolean(
     targetRun.fixHandoff &&
     (targetRun.fixHandoff.phase === 'fixing' || targetRun.fixHandoff.phase === 'fixApplied' || targetRun.fixHandoff.phase === 'reReviewTriggered')
@@ -1046,6 +1069,8 @@ export async function stopActiveReview(options: {
     hydratedNewDispatchMeta ||
     itemReleaseOutcomes.size > 0 ||
     fixStepReleaseOutcomes.size > 0 ||
+    Boolean(leadReleaseOutcome) ||
+    Boolean(hadActiveLead) ||
     stoppedFixPatchCaptures.size > 0 ||
     nativeCleanOutcomes.size > 0
 
@@ -1104,6 +1129,13 @@ export async function stopActiveReview(options: {
       }
       const refreshedHistory = collectCycleFixHistory(target)
       if (refreshedHistory.length > 0) target.fixHistory = refreshedHistory
+    }
+    if (target.leadConfirmation && (target.leadConfirmation.phase === 'confirming' || target.leadConfirmation.phase === 'pending')) {
+      target.leadConfirmation.phase = 'stopped'
+      target.leadConfirmation.completedAt = target.leadConfirmation.completedAt ?? requestedAt
+    }
+    if (leadReleaseOutcome && target.leadConfirmation) {
+      if (applyCloseOutcomeToEntry(target.leadConfirmation, leadReleaseOutcome, requestedAt)) closedAnything = true
     }
     for (const [slotKey, outcome] of nativeCleanOutcomes.entries()) {
       const dstItem = target.launched.find(x => slotKeyOf(x) === slotKey)
@@ -1337,6 +1369,18 @@ function isArchitectureCrossReviewAwaitingReuse(run: Run, now = Date.now()): boo
   return false
 }
 
+function isLeadSessionAwaitingConfirmation(run: Run, slotKey: ReviewerSlotId, now = Date.now()): boolean {
+  if (run.stopRequestedAt || run.stalledAt) return false
+  if (run.dispatchMode === 'direct') return false
+  if (!isLeadConfirmationEnabled(run)) return false
+  if (run.leadReviewer !== slotKey) return false
+  const lc = run.leadConfirmation
+  if (!lc) return true
+  if (lc.phase === 'confirming') return true
+  if (lc.phase === 'pending') return !orchestratedWaitStale(lc.startedAt, now)
+  return false
+}
+
 export function markManagedAncestorStopped(
   pointerRun: Run | null,
   externalRun: Run,
@@ -1476,20 +1520,37 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
 
   if (run.autoCloseCompletedSessions !== false && !isArchitectureCrossReviewAwaitingReuse(run)) {
     for (const item of run.launched) {
+      const sKey = slotKeyOf(item)
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
-      const pendingSelfFix = isReviewerPendingOrRunningSelfFix(run, slotKeyOf(item))
+      const pendingSelfFix = isReviewerPendingOrRunningSelfFix(run, sKey)
+      const awaitingLead = isLeadSessionAwaitingConfirmation(run, sKey)
       if (
         itemDone &&
         (auditSettled || Boolean(run.stopRequestedAt)) &&
         !isPrimaryResultSession(run, item) &&
         !pendingSelfFix &&
+        !awaitingLead &&
         isClosableSessionEntry(item)
       ) {
         return true
       }
-      if (isItemEligibleForNativeSessionCleanup(run, item, { pendingSelfFix })) {
+      if (!awaitingLead && isItemEligibleForNativeSessionCleanup(run, item, { pendingSelfFix })) {
         return true
       }
+    }
+    const lc = run.leadConfirmation
+    if (
+      lc &&
+      (lc.phase === 'confirmed' || lc.phase === 'unparsed' || lc.phase === 'failed' || lc.phase === 'stopped') &&
+      !isPrimaryResultSession(run, lc) &&
+      isClosableSessionEntry(lc)
+    ) {
+      const leadItem = run.launched.find(x => slotKeyOf(x) === lc.slotId)
+      const distinctSession = Boolean(
+        (lc.dispatchId && lc.dispatchId !== leadItem?.dispatchId) ||
+        (lc.launchRef && lc.launchRef !== leadItem?.launchRef)
+      )
+      if (distinctSession) return true
     }
     if (Array.isArray(run.fixHandoff?.queue)) {
       for (const step of run.fixHandoff.queue) {
@@ -1574,6 +1635,7 @@ export async function finalizeRunLifecycle(options: {
     // directly writing the stale pre-await `fresh` snapshot back afterwards (M4).
     const itemCloseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
     const fixStepCloseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
+    let leadCloseOutcome: CloseOutcome | undefined
     const nativeCleanOutcomes = new Map<ReviewerSlotId, NativeSessionCleanupOutcome>()
     let haltNotifyOutcome: { notifiedAt?: number; notifyError?: string } | undefined
 
@@ -1607,11 +1669,13 @@ export async function finalizeRunLifecycle(options: {
         const sKey = slotKeyOf(item)
         const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
         const pendingSelfFix = isReviewerPendingOrRunningSelfFix(fresh, sKey)
+        const awaitingLead = isLeadSessionAwaitingConfirmation(fresh, sKey, now)
         const shouldCloseSession = Boolean(
           itemDone &&
           (auditSettled || Boolean(fresh.stopRequestedAt)) &&
           !isPrimaryResultSession(fresh, item) &&
           !pendingSelfFix &&
+          !awaitingLead &&
           isClosableSessionEntry(item) &&
           !inCooldown(item)
         )
@@ -1620,7 +1684,7 @@ export async function finalizeRunLifecycle(options: {
         const releaseAwaitingSettlement = Boolean(
           item.sessionCloseDeferredAt !== undefined && !item.sessionCloseStatus
         )
-        const eligibleNative = isItemEligibleForNativeSessionCleanup(fresh, item, { pendingSelfFix })
+        const eligibleNative = !awaitingLead && isItemEligibleForNativeSessionCleanup(fresh, item, { pendingSelfFix })
         const shouldCleanNative = eligibleNative && (!releaseAwaitingSettlement || shouldCloseSession)
         if (shouldCloseSession || shouldCleanNative) {
           const itemCopy = structuredClone(item)
@@ -1644,6 +1708,33 @@ export async function finalizeRunLifecycle(options: {
                 nativeCleanOutcomes.set(sKey, nativeRes)
               }
             })()
+          )
+        }
+      }
+
+      const lc = fresh.leadConfirmation
+      if (
+        lc &&
+        (lc.phase === 'confirmed' || lc.phase === 'unparsed' || lc.phase === 'failed' || lc.phase === 'stopped') &&
+        !isPrimaryResultSession(fresh, lc) &&
+        isClosableSessionEntry(lc) &&
+        !inCooldown(lc)
+      ) {
+        const leadItem = fresh.launched.find(x => slotKeyOf(x) === lc.slotId)
+        const distinctSession = Boolean(
+          (lc.dispatchId && lc.dispatchId !== leadItem?.dispatchId) ||
+          (lc.launchRef && lc.launchRef !== leadItem?.launchRef)
+        )
+        if (distinctSession) {
+          const lcCopy = structuredClone(lc)
+          tasks.push(
+            closeManagedSession(lcCopy, fresh.workspacePath, invoke, {
+              now,
+              settleGraceMs,
+              forceImmediateStop
+            }).then((res) => {
+              leadCloseOutcome = res
+            })
           )
         }
       }
@@ -1679,6 +1770,7 @@ export async function finalizeRunLifecycle(options: {
     const hasPostAwaitChanges =
       itemCloseOutcomes.size > 0 ||
       fixStepCloseOutcomes.size > 0 ||
+      Boolean(leadCloseOutcome) ||
       nativeCleanOutcomes.size > 0 ||
       Boolean(haltNotifyOutcome)
     if (!preAwaitSummaryWritten && !hasPostAwaitChanges) {
@@ -1700,6 +1792,9 @@ export async function finalizeRunLifecycle(options: {
             if (applyCloseOutcomeToEntry(targetStep, outcome, now)) closedAnything = true
           }
         }
+      }
+      if (leadCloseOutcome && target.leadConfirmation) {
+        if (applyCloseOutcomeToEntry(target.leadConfirmation, leadCloseOutcome, now)) closedAnything = true
       }
       for (const [slotKey, outcome] of nativeCleanOutcomes.entries()) {
         const targetItem = target.launched.find(x => slotKeyOf(x) === slotKey)

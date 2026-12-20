@@ -15,6 +15,7 @@ export function buildPrepareTriageScript(): string {
 // ReviewDock deterministic pre-triage ledger & incremental patch helper (zero external dependencies).
 // Usage:
 //   node prepare-triage.mjs [--dir <reportDir>] [--prev <previousReportDir>]
+//   node prepare-triage.mjs [--dir <reportDir>] --apply-lead [--lead-file <path>]
 //   node prepare-triage.mjs [--dir <reportDir>] --capture-patch <slotId> [--role reviewer|origin]
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -553,6 +554,7 @@ function isBlockingEntryResolved(e) {
   if (e.verification === 'passed') return true
   if (e.disposition === 'accepted_risk') return true
   if (e.validity === 'rejected' && (e.validityActor === 'user' || e.withdrawnWithEvidence === true)) return true
+  if (e.leadDecision === 'rejected' && e.validityActor !== 'user' && e.dispositionActor !== 'user') return true
   return false
 }
 function isEntryAuthorRejectedOrDisputed(e) {
@@ -583,7 +585,7 @@ function computeProposerFixQueue(entries, currentRound, configuredSlots, summary
   }
   const currentRoundTrackedBySlot = new Map()
   for (const entry of entries || []) {
-    if (isBlocking(entry.severity) && currentRound !== undefined) {
+    if (currentRound !== undefined) {
       const obs = Array.isArray(entry.observations) ? entry.observations : []
       const perSlotObs = new Map()
       for (const o of obs) {
@@ -591,10 +593,10 @@ function computeProposerFixQueue(entries, currentRound, configuredSlots, summary
           perSlotObs.set(o.slotId, (perSlotObs.get(o.slotId) || 0) + 1)
         }
       }
-      if (obs.length === 0 && entry.lastSeenRound === currentRound) {
+      if (obs.length === 0 && entry.lastSeenRound === currentRound && (isBlocking(entry.severity) || entry.leadDecision === 'downgraded' || entry.leadDecision === 'rejected')) {
         for (const s of entry.sources || []) perSlotObs.set(s, Math.max(perSlotObs.get(s) || 0, 1))
       }
-      if (Array.isArray(entry.verifications)) {
+      if (isBlocking(entry.severity) && Array.isArray(entry.verifications)) {
         for (const v of entry.verifications) {
           if (v.round === currentRound && (v.result === 'not_fixed' || v.result === 'regressed' || v.result === 'upheld')) {
             perSlotObs.set(v.slotId, Math.max(perSlotObs.get(v.slotId) || 0, 1))
@@ -759,6 +761,140 @@ function runCapturePatchMode(targetDir, slotId, roleArg) {
   } catch { /* ignore */ }
   process.stdout.write(JSON.stringify({ ok: true, slotId, changed: true, patchPath, patchLines, patchFiles }, null, 2) + '\\n')
 }
+function normalizeLeadDecision(raw) {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim().toLowerCase().replace(/[\\s-]+/g, '_')
+  if (/^(?:confirmed|confirm|accepted|accept|valid|upheld|keep)$/.test(s)) return 'confirmed'
+  if (/^(?:rejected|reject|false_positive|dismissed|dismiss|invalid|drop|dropped)$/.test(s)) return 'rejected'
+  if (/^(?:downgraded|downgrade|lowered|demoted)$/.test(s)) return 'downgraded'
+  return null
+}
+function sanitizeLeadText(raw, maxLen) {
+  if (typeof raw !== 'string') return undefined
+  const c = raw.replace(/[\\r\\n\\t]+/g, ' ').replace(/\\s+/g, ' ').trim()
+  if (!c || /^<[^<>]+>$/.test(c)) return undefined
+  return c.slice(0, maxLen)
+}
+function parseLeadConfirmationMarkdown(markdown, workspacePath) {
+  const raw = String(markdown || '')
+  if (!raw.trim()) return { present: false, parsed: false, items: [], error: 'Lead confirmation report is empty' }
+  const blockRe = /\`\`\`reviewdock-lead-confirmation[ \\t]*\\r?\\n([\\s\\S]*?)\`\`\`/gi
+  let m
+  let consumedEnd = 0
+  let present = false
+  let lastValid = null
+  let lastError
+  while ((m = blockRe.exec(raw)) !== null) {
+    present = true
+    consumedEnd = blockRe.lastIndex
+    try {
+      const parsed = JSON.parse(m[1].trim())
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        lastError = 'reviewdock-lead-confirmation block must be a JSON object'
+        continue
+      }
+      const rNum = typeof parsed.round === 'number' && Number.isSafeInteger(parsed.round) && parsed.round >= 1 ? parsed.round : undefined
+      const leadSlotId = typeof parsed.leadSlotId === 'string' && isValidSlotId(parsed.leadSlotId.trim())
+        ? parsed.leadSlotId.trim()
+        : (typeof parsed.leadReviewer === 'string' && isValidSlotId(parsed.leadReviewer.trim()) ? parsed.leadReviewer.trim() : undefined)
+      const summary = sanitizeLeadText(parsed.summary ?? parsed.rationale ?? parsed.verdictSummary, 600)
+      const rawDecisions = parsed.decisions ?? parsed.items ?? parsed.verdicts
+      if (rawDecisions !== undefined && !Array.isArray(rawDecisions)) {
+        lastError = 'decisions must be an array'
+        continue
+      }
+      const byId = new Map()
+      let malformed = false
+      if (Array.isArray(rawDecisions)) {
+        for (const row of rawDecisions) {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) { malformed = true; break }
+          const issueId = normalizeIssueId(row.issueId ?? row.id)
+          const decision = normalizeLeadDecision(row.decision ?? row.verdict ?? row.action ?? row.status)
+          if (!issueId || !decision) { malformed = true; break }
+          const sev = normalizeSeverity(row.severity ?? row.verifiedSeverity)
+          if (decision === 'downgraded' && !sev && row.severity !== undefined && String(row.severity).trim() !== '') {
+            malformed = true
+            break
+          }
+          const reason = sanitizeLeadText(row.reason ?? row.note ?? row.rationale, 400)
+          const evidence = sanitizeLeadText(row.evidence ?? row.counterEvidence, 500)
+          byId.set(issueId, {
+            issueId,
+            decision,
+            ...(sev ? { severity: sev } : decision === 'downgraded' ? { severity: 'low' } : {}),
+            ...(reason ? { reason } : {}),
+            ...(evidence ? { evidence } : {})
+          })
+        }
+      }
+      if (malformed) {
+        lastError = 'Malformed decision entry inside reviewdock-lead-confirmation block'
+        continue
+      }
+      const rawAdded = parsed.addedFindings ?? parsed.newFindings
+      const addedFindings = []
+      if (Array.isArray(rawAdded)) {
+        for (const row of rawAdded) {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+          const sev = normalizeSeverity(row.severity)
+          const title = sanitizeLeadText(row.title, 180)
+          if (!sev || !title) continue
+          const file = normalizeWorkspaceRelativePath(typeof row.file === 'string' ? row.file : undefined, workspacePath)
+          const line = typeof row.line === 'number' && Number.isSafeInteger(row.line) && row.line >= 0
+            ? row.line
+            : (typeof row.line === 'string' && /^\\d+$/.test(row.line.trim()) ? Number(row.line.trim()) : undefined)
+          const detail = sanitizeLeadText(row.detail, 260)
+          const evidence = sanitizeLeadText(row.evidence, 400)
+          addedFindings.push({ severity: sev, ...(file ? { file } : {}), ...(line !== undefined ? { line } : {}), title, ...(detail ? { detail } : {}), ...(evidence ? { evidence } : {}) })
+        }
+      }
+      const archRec = parsed.architectureRecommendation ?? parsed.recommendation ?? parsed.finalRecommendation
+      const hasArchRec = Boolean(archRec && typeof archRec === 'object' && !Array.isArray(archRec) && Object.keys(archRec).length > 0)
+      if (!Array.isArray(rawDecisions) && addedFindings.length === 0 && !hasArchRec && !summary) {
+        lastError = 'reviewdock-lead-confirmation block has no decisions, summary, or recommendation'
+        continue
+      }
+      lastValid = {
+        present: true,
+        parsed: true,
+        ...(rNum !== undefined ? { round: rNum } : {}),
+        ...(leadSlotId ? { leadSlotId } : {}),
+        ...(summary ? { summary } : {}),
+        items: Array.from(byId.values()),
+        ...(addedFindings.length > 0 ? { addedFindings } : {}),
+        ...(hasArchRec ? { architectureRecommendation: archRec } : {})
+      }
+    } catch (err) {
+      lastError = 'Invalid JSON in reviewdock-lead-confirmation block: ' + String((err && err.message) || err)
+    }
+  }
+  const tail = raw.slice(consumedEnd)
+  if (/\`\`\`reviewdock-lead-confirmation\\b/i.test(tail)) {
+    return { present: true, parsed: false, items: [], error: 'Unclosed reviewdock-lead-confirmation fenced JSON block' }
+  }
+  if (lastValid) return lastValid
+  return { present, parsed: false, items: [], error: lastError || (present ? 'Malformed reviewdock-lead-confirmation block' : 'Missing reviewdock-lead-confirmation block') }
+}
+function resolveLeadConfirmationPath(dir, roundNum, explicitArg) {
+  const candidates = []
+  if (explicitArg) candidates.push(path.isAbsolute(explicitArg) ? explicitArg : path.join(dir, explicitArg))
+  candidates.push(path.join(dir, 'lead-confirmation.md'))
+  if (Number.isSafeInteger(roundNum) && roundNum >= 1) {
+    candidates.push(path.join(dir, 'round-' + roundNum, 'lead-confirmation.md'))
+  }
+  const safeDir = fs.realpathSync(dir)
+  for (const cand of candidates) {
+    try {
+      const st = fs.lstatSync(cand, { throwIfNoEntry: false })
+      if (!st || st.isSymbolicLink() || !st.isFile() || st.size === 0) continue
+      const real = fs.realpathSync(cand)
+      const rel = path.relative(safeDir, real)
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
+      return real
+    } catch { /* ignore */ }
+  }
+  return null
+}
 function obsKey(o) { return o.round + '|' + o.slotId + '|' + o.severity + '|' + (o.file || '') + '|' + (o.line ?? '') + '|' + o.title }
 
 // Parse CLI args
@@ -767,11 +903,15 @@ let targetDir = path.dirname(fileURLToPath(import.meta.url))
 let prevDirArg = null
 let capturePatchSlot = null
 let capturePatchRole = null
+let applyLeadFlag = false
+let leadFileArg = null
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--dir' && argv[i + 1]) { targetDir = path.resolve(argv[++i]) }
   else if (argv[i] === '--prev' && argv[i + 1]) { prevDirArg = path.resolve(argv[++i]) }
   else if (argv[i] === '--capture-patch' && argv[i + 1]) { capturePatchSlot = argv[++i] }
   else if (argv[i] === '--role' && argv[i + 1]) { capturePatchRole = argv[++i] }
+  else if (argv[i] === '--apply-lead') { applyLeadFlag = true }
+  else if (argv[i] === '--lead-file' && argv[i + 1]) { leadFileArg = argv[++i]; applyLeadFlag = true }
 }
 if (capturePatchSlot) {
   runCapturePatchMode(targetDir, capturePatchSlot, capturePatchRole)
@@ -959,6 +1099,132 @@ if (unmapped.length > 0) {
   }
 }
 
+// 2.5. Apply Lead Reviewer confirmation decisions (strictly preserving user overrides).
+const leadReviewerSlot = (meta && isValidSlotId(meta.leadReviewer) ? meta.leadReviewer : null) ||
+  (coord && isValidSlotId(coord.leadReviewer) ? coord.leadReviewer : null) ||
+  (prevMeta && isValidSlotId(prevMeta.leadReviewer) ? prevMeta.leadReviewer : null) ||
+  undefined
+const leadExplicitPath = leadFileArg || (coord && typeof coord.leadConfirmationPath === 'string' ? coord.leadConfirmationPath : null)
+const resolvedLeadFile = resolveLeadConfirmationPath(targetDir, round, leadExplicitPath)
+let parsedLead = null
+let leadConfirmationStatus
+let leadConfirmationSummary
+let leadCounts = { confirmed: 0, rejected: 0, downgraded: 0, added: 0 }
+
+if (resolvedLeadFile) {
+  parsedLead = parseLeadConfirmationMarkdown(fs.readFileSync(resolvedLeadFile, 'utf8'), workspacePath)
+} else if (applyLeadFlag) {
+  parsedLead = { present: false, parsed: false, items: [], error: 'Lead confirmation file not found' }
+}
+
+const activeLeadSlot = leadReviewerSlot || (parsedLead && parsedLead.leadSlotId) || undefined
+if (parsedLead) {
+  if (!parsedLead.parsed) {
+    leadConfirmationStatus = 'unparsed'
+  } else {
+    leadConfirmationStatus = 'confirmed'
+    leadConfirmationSummary = parsedLead.summary
+    const leadActor = activeLeadSlot || 'lead'
+    for (const item of parsedLead.items) {
+      const entry = entriesById.get(item.issueId)
+      if (!entry) continue
+      const userOwned = entry.validityActor === 'user' || entry.dispositionActor === 'user'
+      entry.leadDecision = item.decision
+      if (activeLeadSlot) entry.leadSlotId = activeLeadSlot
+      if (item.reason) entry.leadReason = item.reason
+      else delete entry.leadReason
+      entry.leadUpdatedAt = nowIso
+      if (item.decision === 'confirmed') {
+        leadCounts.confirmed++
+        const verifiedSev = item.severity || entry.severity
+        entry.leadSeverity = verifiedSev
+        if (!userOwned) {
+          entry.severity = verifiedSev
+          if (isBlocking(entry.severity)) {
+            if (entry.evidence) delete entry.missingEvidence
+            else entry.missingEvidence = true
+          } else {
+            delete entry.missingEvidence
+          }
+          if (entry.validity !== 'confirmed') {
+            setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
+            delete entry.withdrawnWithEvidence
+          }
+        }
+      } else if (item.decision === 'rejected') {
+        leadCounts.rejected++
+        delete entry.leadSeverity
+        if (!userOwned) {
+          setValidity(entry, 'rejected', leadActor, nowIso, item.reason, item.evidence)
+          delete entry.withdrawnWithEvidence
+        }
+      } else if (item.decision === 'downgraded') {
+        leadCounts.downgraded++
+        const nextSev = item.severity || 'low'
+        entry.leadSeverity = nextSev
+        if (!userOwned) {
+          entry.severity = nextSev
+          if (!isBlocking(entry.severity)) delete entry.missingEvidence
+          if (entry.validity === 'pending') {
+            setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
+          }
+        }
+      }
+    }
+    if (Array.isArray(parsedLead.addedFindings) && parsedLead.addedFindings.length > 0 && activeLeadSlot) {
+      for (const af of parsedLead.addedFindings) {
+        const obs = {
+          slotId: activeLeadSlot,
+          severity: af.severity,
+          ...(af.file ? { file: af.file } : {}),
+          ...(af.line !== undefined ? { line: af.line } : {}),
+          title: af.title,
+          ...(af.detail ? { detail: af.detail } : {}),
+          ...(af.evidence ? { evidence: af.evidence } : {}),
+          round
+        }
+        const ok = obsKey(obs)
+        const existingAdded = Array.from(entriesById.values()).find(e => (e.observations || []).some(o => obsKey(o) === ok))
+        if (existingAdded) {
+          existingAdded.leadDecision = 'confirmed'
+          existingAdded.leadSeverity = af.severity
+          existingAdded.leadSlotId = activeLeadSlot
+          existingAdded.leadUpdatedAt = nowIso
+          leadCounts.added++
+          continue
+        }
+        maxNum++
+        const newId = formatIssueId(maxNum)
+        entriesById.set(newId, {
+          issueId: newId,
+          severity: af.severity,
+          ...(af.file ? { file: af.file } : {}),
+          ...(af.line !== undefined ? { line: af.line } : {}),
+          title: af.title,
+          ...(af.detail ? { detail: af.detail } : {}),
+          ...(af.evidence ? { evidence: af.evidence } : {}),
+          ...(isBlocking(af.severity) && !af.evidence ? { missingEvidence: true } : {}),
+          firstSeenRound: round,
+          lastSeenRound: round,
+          sources: [activeLeadSlot],
+          observations: [obs],
+          validity: 'confirmed',
+          validityActor: activeLeadSlot,
+          validityUpdatedAt: nowIso,
+          disposition: 'none',
+          verification: 'unverified',
+          leadDecision: 'confirmed',
+          leadSeverity: af.severity,
+          leadSlotId: activeLeadSlot,
+          leadUpdatedAt: nowIso,
+          history: [{ field: 'validity', from: 'pending', to: 'confirmed', actor: activeLeadSlot, reason: 'Added by Lead Reviewer during final confirmation', at: nowIso }]
+        })
+        leadCounts.added++
+      }
+    }
+  }
+}
+
 // 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round (code mode only).
 if (!isArchitectureMode) {
   const currentFixes = collectFixInputs(targetDir, round, fallbackFixerRole)
@@ -1132,6 +1398,14 @@ for (const entry of entriesById.values()) {
     if (prev.verificationUpdatedAt) entry.verificationUpdatedAt = prev.verificationUpdatedAt
   }
   if (
+    prev.leadDecision === entry.leadDecision &&
+    prev.leadSeverity === entry.leadSeverity &&
+    (prev.leadReason || '') === (entry.leadReason || '') &&
+    prev.leadSlotId === entry.leadSlotId
+  ) {
+    if (prev.leadUpdatedAt) entry.leadUpdatedAt = prev.leadUpdatedAt
+  }
+  if (
     prev.validity === entry.validity &&
     prev.disposition === entry.disposition &&
     prev.verification === entry.verification &&
@@ -1247,12 +1521,24 @@ if (isArchitectureMode) {
     reason
   }
 }
+const leadRequiredForRound = Boolean(
+  activeLeadSlot &&
+  configuredSlots.length >= 2 &&
+  configuredSlots.includes(activeLeadSlot) &&
+  (!isArchitectureMode || (architectureCrossReview && architectureCrossReview.action !== 'continue-cross-review'))
+)
+if (!leadConfirmationStatus && activeLeadSlot) {
+  leadConfirmationStatus = leadRequiredForRound ? 'pending' : 'skipped'
+}
 const ledger = {
   schemaVersion: 1,
   runId,
   round,
   ...(previousRunId ? { previousRunId } : {}),
   updatedAt: nowIso,
+  ...(activeLeadSlot ? { leadReviewer: activeLeadSlot } : {}),
+  ...(leadConfirmationStatus ? { leadConfirmationStatus } : {}),
+  ...(leadConfirmationSummary ? { leadConfirmationSummary } : {}),
   ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
   ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
   ...(proposerFixQueue.length > 0 ? { proposerFixQueue } : {}),
@@ -1262,8 +1548,9 @@ const ledgerPath = path.join(targetDir, 'findings-ledger.json')
 atomicWriteJson(ledgerPath, ledger)
 
 const blockingEntries = orderedEntries.filter(e => isBlocking(e.severity))
+const leadFailedApply = Boolean(applyLeadFlag && leadConfirmationStatus === 'unparsed')
 const output = {
-  ok: true,
+  ok: !leadFailedApply,
   ledgerPath,
   runId,
   round,
@@ -1271,6 +1558,19 @@ const output = {
   blockingCount: blockingEntries.length,
   pendingBlockingCount: blockingEntries.filter(e => !isBlockingEntryResolved(e)).length,
   proposerFixQueue,
+  ...(activeLeadSlot ? { leadReviewer: activeLeadSlot, leadConfirmationRequired: leadRequiredForRound, leadConfirmationStatus } : {}),
+  ...(parsedLead ? {
+    leadConfirmation: {
+      status: leadConfirmationStatus,
+      ...(resolvedLeadFile ? { reportPath: resolvedLeadFile } : {}),
+      ...(leadConfirmationSummary ? { summary: leadConfirmationSummary } : {}),
+      confirmedCount: leadCounts.confirmed,
+      rejectedCount: leadCounts.rejected,
+      downgradedCount: leadCounts.downgraded,
+      addedCount: leadCounts.added,
+      ...(parsedLead.error ? { error: parsedLead.error } : {})
+    }
+  } : {}),
   ...(architectureCrossReview ? { architectureCrossReview } : {}),
   ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
   ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
@@ -1288,7 +1588,11 @@ const output = {
     disposition: e.disposition,
     ...(e.dispositionActor ? { dispositionActor: e.dispositionActor } : {}),
     verification: e.verification,
-    ...(e.requiresVerification ? { requiresVerification: true } : {})
+    ...(e.requiresVerification ? { requiresVerification: true } : {}),
+    ...(e.leadDecision ? { leadDecision: e.leadDecision } : {}),
+    ...(e.leadSeverity ? { leadSeverity: e.leadSeverity } : {}),
+    ...(e.leadReason ? { leadReason: e.leadReason } : {}),
+    ...(e.leadSlotId ? { leadSlotId: e.leadSlotId } : {})
   }))
 }
 process.stdout.write(JSON.stringify(output, null, 2) + '\\n')

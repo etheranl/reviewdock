@@ -624,6 +624,16 @@ export function normalizeAgentLayout(
   }
 }
 
+export function normalizeLeadReviewer(
+  rawLead: unknown,
+  reviewers: readonly ReviewerSlotId[]
+): ReviewerSlotId | undefined {
+  if (typeof rawLead !== 'string') return undefined
+  const trimmed = rawLead.trim()
+  if (!trimmed || !isValidReviewerSlotId(trimmed)) return undefined
+  return reviewers.includes(trimmed) ? trimmed : undefined
+}
+
 export function normalizeReviewers(
   rawReviewers: unknown,
   agentOrder: readonly ReviewerSlotId[],
@@ -845,6 +855,7 @@ const KNOWN_CONFIG_TOP_KEYS = new Set<string>([
   'version',
   'defaultAgent',
   'reviewers',
+  'leadReviewer',
   'agentOrder',
   'primaryAgents',
   'activePreset',
@@ -1116,6 +1127,7 @@ function normalizeWorkspaceProfileEntry(
   if (obj.updatedAt !== undefined && (typeof obj.updatedAt !== 'number' || !Number.isFinite(obj.updatedAt) || obj.updatedAt < 0)) return null
   if (obj.lastUsedAt !== undefined && (typeof obj.lastUsedAt !== 'number' || !Number.isFinite(obj.lastUsedAt) || obj.lastUsedAt < 0)) return null
   if (obj.reviewers !== undefined && !Array.isArray(obj.reviewers)) return null
+  if (obj.leadReviewer !== undefined && typeof obj.leadReviewer !== 'string') return null
   if (obj.agentOrder !== undefined && !Array.isArray(obj.agentOrder)) return null
   if (obj.primaryAgents !== undefined && !Array.isArray(obj.primaryAgents)) return null
   if (obj.defaultAgent !== undefined && typeof obj.defaultAgent !== 'string') return null
@@ -1156,6 +1168,7 @@ function normalizeWorkspaceProfileEntry(
     rawReviewerInput = hasValidEntryDefault ? undefined : fallbackRevOrDefault
   }
   const reviewerState = normalizeReviewers(rawReviewerInput, entryLayout.agentOrder, entryDefault)
+  const leadReviewer = normalizeLeadReviewer(obj.leadReviewer, reviewerState.reviewers)
   const reviewMode = obj.reviewMode !== undefined ? normalizeReviewMode(obj.reviewMode, DEFAULT_REVIEW_MODE) : fallbackReviewMode
   const reviewPolicy = obj.reviewPolicy !== undefined ? normalizeReviewPolicy(obj.reviewPolicy) : { ...fallbackReviewPolicy }
   const activePreset =
@@ -1177,6 +1190,7 @@ function normalizeWorkspaceProfileEntry(
     lastUsedAt,
     defaultAgent: reviewerState.defaultAgent,
     reviewers: reviewerState.reviewers,
+    ...(leadReviewer ? { leadReviewer } : {}),
     ...(hasExplicitLayout ? { agentOrder: entryLayout.agentOrder, primaryAgents: entryLayout.primaryAgents } : {}),
     activePreset,
     agents,
@@ -1328,6 +1342,7 @@ export function resolveEffectiveConfigForWorkspace(
       resolvedExtraSlots
     )
     const reviewerState = normalizeReviewers(profile.reviewers, resolvedLayout.agentOrder, profile.defaultAgent)
+    const resolvedLead = normalizeLeadReviewer(profile.leadReviewer, reviewerState.reviewers)
     const activePreset =
       profile.activePreset === 'custom' || Object.hasOwn(config.presets, profile.activePreset)
         ? profile.activePreset
@@ -1342,6 +1357,11 @@ export function resolveEffectiveConfigForWorkspace(
       agents: structuredClone(profile.agents),
       reviewMode: profile.reviewMode !== undefined ? normalizeReviewMode(profile.reviewMode) : normalizeReviewMode(config.reviewMode),
       reviewPolicy: normalizeReviewPolicy(profile.reviewPolicy)
+    }
+    if (resolvedLead) {
+      effectiveConfig.leadReviewer = resolvedLead
+    } else {
+      delete effectiveConfig.leadReviewer
     }
     if (resolvedExtraSlots) {
       effectiveConfig.extraSlots = resolvedExtraSlots
@@ -1426,6 +1446,7 @@ export function buildWorkspaceProfileEntry(
   const focus = sanitizeWorkspaceFocus(meta.focus)
   const clonedAgents = structuredClone(effectiveConfig.agents)
   const extraSlots = normalizeExtraSlots(effectiveConfig.extraSlots, clonedAgents)
+  const leadReviewer = normalizeLeadReviewer(effectiveConfig.leadReviewer, effectiveConfig.reviewers)
   return {
     workspaceKey: meta.workspaceKey,
     ...(meta.repoKey ? { repoKey: meta.repoKey } : {}),
@@ -1434,6 +1455,7 @@ export function buildWorkspaceProfileEntry(
     lastUsedAt,
     defaultAgent: effectiveConfig.defaultAgent,
     reviewers: [...effectiveConfig.reviewers],
+    ...(leadReviewer ? { leadReviewer } : {}),
     ...(meta.includeLayout
       ? {
           agentOrder: [...effectiveConfig.agentOrder],
@@ -1457,6 +1479,7 @@ export function workspaceProfileCoreEquals(a: CrWorkspaceProfile, b: CrWorkspace
     (a.focus ?? '') === (b.focus ?? '') &&
     (a.repoKey ?? '') === (b.repoKey ?? '') &&
     a.defaultAgent === b.defaultAgent &&
+    (a.leadReviewer ?? '') === (b.leadReviewer ?? '') &&
     a.activePreset === b.activePreset &&
     normalizeReviewMode(a.reviewMode) === normalizeReviewMode(b.reviewMode) &&
     JSON.stringify(a.reviewers) === JSON.stringify(b.reviewers) &&
@@ -1490,6 +1513,9 @@ export function validateConfigObject(data: unknown): asserts data is Record<stri
   }
   if (obj.reviewers !== undefined && (!Array.isArray(obj.reviewers) || !obj.reviewers.every(isValidReviewerSlotId))) {
     throw Error('Reviewers list contains an unrecognized agent; check the config file')
+  }
+  if (obj.leadReviewer !== undefined && !isValidReviewerSlotId(obj.leadReviewer)) {
+    throw Error('Lead reviewer is unrecognized')
   }
   if (!Array.isArray(obj.reviewers) || obj.reviewers.length === 0) {
     if (obj.defaultAgent !== undefined && !isValidReviewerSlotId(obj.defaultAgent)) {
@@ -1600,6 +1626,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     reviewerInput = knownGlobalReviewers.length > 0 ? knownGlobalReviewers : [defaultAgent]
   }
   const reviewerState = normalizeReviewers(reviewerInput, layout.agentOrder, defaultAgent)
+  const leadReviewer = normalizeLeadReviewer(obj.leadReviewer, reviewerState.reviewers)
   const reviewPolicy = normalizeReviewPolicy(obj.reviewPolicy)
   const activePreset =
     typeof obj.activePreset === 'string' && (obj.activePreset === 'custom' || Object.hasOwn(presets, obj.activePreset))
@@ -1641,6 +1668,7 @@ export function normalizeConfig(raw: unknown): CrConfig {
     presets,
     defaultAgent: reviewerState.defaultAgent,
     reviewers: reviewerState.reviewers,
+    ...(leadReviewer ? { leadReviewer } : {}),
     agentOrder: layout.agentOrder,
     primaryAgents: layout.primaryAgents,
     activePreset,
@@ -1727,6 +1755,12 @@ export function writeConfig(
   }
   if (!base.extraSlots || Object.keys(base.extraSlots).length === 0) {
     delete base.extraSlots
+  }
+  const normalizedLead = normalizeLeadReviewer(base.leadReviewer, base.reviewers)
+  if (normalizedLead) {
+    base.leadReviewer = normalizedLead
+  } else {
+    delete base.leadReviewer
   }
   const next = base
   // L4: Enforce the exact same schema check before touching disk so invalid writes fail closed.

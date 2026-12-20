@@ -1,13 +1,21 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
-import { deduplicateFindings, extractStructuredFindings, normalizeIssueId } from '../findings'
+import { deduplicateFindings, extractStructuredFindings, normalizeIssueId, normalizeWorkspaceRelativePath } from '../findings'
 import type {
   ArchitectureLensId,
   CrStructuredFinding,
+  FindingSeverity,
   FixDecisionStatus,
   FixSummaryDisposition,
   LaunchSettings,
+  LeadAddedFinding,
+  LeadArchitectureDisagreementResolution,
+  LeadArchitectureRecommendation,
+  LeadArchitectureRejectedProposal,
+  LeadConfirmationDecision,
+  LeadConfirmationItem,
+  ParsedLeadConfirmation,
   ParsedVerificationItem,
   ReportArchitectureLensSummary,
   ReportCoverageSkippedEntry,
@@ -24,6 +32,7 @@ import { normalizeArchitectureLensId } from './architecture-lens'
 import {
   MAX_REPORT_PARSE_BYTES,
   readTextPrefix,
+  resolveRegularFileInsideDir,
   resolveReportStabilityQuietMs
 } from './paths'
 import type { AgentResult, CoordinatorDecisionRecord, Run } from './types'
@@ -1459,6 +1468,297 @@ export function countRunBlockingFindings(
     }
   }
   return anyEvidence ? total : undefined
+}
+
+export const LEAD_CONFIRMATION_FILENAME = 'lead-confirmation.md'
+
+export function resolveLeadConfirmationFilePath(
+  reportDir: string,
+  options?: { round?: number; explicitPath?: string }
+): string | null {
+  if (!reportDir) return null
+  const candidates: string[] = []
+  if (options?.explicitPath) {
+    candidates.push(
+      path.isAbsolute(options.explicitPath)
+        ? options.explicitPath
+        : path.join(reportDir, options.explicitPath)
+    )
+  }
+  candidates.push(path.join(reportDir, LEAD_CONFIRMATION_FILENAME))
+  if (typeof options?.round === 'number' && Number.isSafeInteger(options.round) && options.round >= 1) {
+    candidates.push(path.join(reportDir, `round-${options.round}`, LEAD_CONFIRMATION_FILENAME))
+  }
+  for (const candidate of candidates) {
+    const info = resolveRegularFileInsideDir(reportDir, candidate)
+    if (info && info.size > 0) return info.path
+  }
+  return null
+}
+
+function normalizeLeadDecisionToken(raw: unknown): LeadConfirmationDecision | null {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (/^(?:confirmed|confirm|accepted|accept|valid|upheld|keep)$/.test(s)) return 'confirmed'
+  if (/^(?:rejected|reject|false_positive|dismissed|dismiss|invalid|drop|dropped)$/.test(s)) return 'rejected'
+  if (/^(?:downgraded|downgrade|lowered|demoted)$/.test(s)) return 'downgraded'
+  return null
+}
+
+function normalizeLeadSeverityToken(raw: unknown): FindingSeverity | undefined {
+  if (typeof raw !== 'string') return undefined
+  const bucket = classifySeverityToken(raw)
+  return bucket ?? undefined
+}
+
+function sanitizeLeadText(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const clean = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!clean || /^<[^<>]+>$/.test(clean)) return undefined
+  return clean.slice(0, maxLen)
+}
+
+function parseLeadArchitectureRecommendation(raw: unknown): LeadArchitectureRecommendation | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const obj = raw as Record<string, unknown>
+  const confirmedOptimizations = Array.isArray(obj.confirmedOptimizations)
+    ? obj.confirmedOptimizations
+        .map(x => sanitizeLeadText(x, 300))
+        .filter((x): x is string => Boolean(x))
+        .slice(0, 30)
+    : undefined
+  const adjudicatedDisagreements: LeadArchitectureDisagreementResolution[] | undefined = Array.isArray(obj.adjudicatedDisagreements)
+    ? obj.adjudicatedDisagreements
+        .map((x): LeadArchitectureDisagreementResolution | null => {
+          if (!x || typeof x !== 'object' || Array.isArray(x)) return null
+          const xr = x as Record<string, unknown>
+          const topic = sanitizeLeadText(xr.topic ?? xr.title ?? xr.issue, 220)
+          const resolution = sanitizeLeadText(xr.resolution ?? xr.decision ?? xr.verdict, 320)
+          if (!topic || !resolution) return null
+          const rationale = sanitizeLeadText(xr.rationale ?? xr.reason, 400)
+          return { topic, resolution, ...(rationale ? { rationale } : {}) }
+        })
+        .filter((x): x is LeadArchitectureDisagreementResolution => x !== null)
+        .slice(0, 20)
+    : undefined
+  const rejectedProposals: LeadArchitectureRejectedProposal[] | undefined = Array.isArray(obj.rejectedProposals)
+    ? obj.rejectedProposals
+        .map((x): LeadArchitectureRejectedProposal | null => {
+          if (typeof x === 'string') {
+            const p = sanitizeLeadText(x, 260)
+            return p ? { proposal: p } : null
+          }
+          if (!x || typeof x !== 'object' || Array.isArray(x)) return null
+          const xr = x as Record<string, unknown>
+          const proposal = sanitizeLeadText(xr.proposal ?? xr.title ?? xr.topic, 260)
+          if (!proposal) return null
+          const reason = sanitizeLeadText(xr.reason ?? xr.rationale, 320)
+          return { proposal, ...(reason ? { reason } : {}) }
+        })
+        .filter((x): x is LeadArchitectureRejectedProposal => x !== null)
+        .slice(0, 20)
+    : undefined
+  const remainingTradeOffs = Array.isArray(obj.remainingTradeOffs)
+    ? obj.remainingTradeOffs
+        .map(x => sanitizeLeadText(x, 300))
+        .filter((x): x is string => Boolean(x))
+        .slice(0, 20)
+    : undefined
+  const simplerAlternative = sanitizeLeadText(obj.simplerAlternative, 400)
+  const falsificationCondition = sanitizeLeadText(obj.falsificationCondition ?? obj.overturnCondition, 400)
+  const hasAny =
+    (confirmedOptimizations && confirmedOptimizations.length > 0) ||
+    (adjudicatedDisagreements && adjudicatedDisagreements.length > 0) ||
+    (rejectedProposals && rejectedProposals.length > 0) ||
+    (remainingTradeOffs && remainingTradeOffs.length > 0) ||
+    Boolean(simplerAlternative) ||
+    Boolean(falsificationCondition)
+  if (!hasAny) return undefined
+  return {
+    ...(confirmedOptimizations && confirmedOptimizations.length > 0 ? { confirmedOptimizations } : {}),
+    ...(adjudicatedDisagreements && adjudicatedDisagreements.length > 0 ? { adjudicatedDisagreements } : {}),
+    ...(rejectedProposals && rejectedProposals.length > 0 ? { rejectedProposals } : {}),
+    ...(remainingTradeOffs && remainingTradeOffs.length > 0 ? { remainingTradeOffs } : {}),
+    ...(simplerAlternative ? { simplerAlternative } : {}),
+    ...(falsificationCondition ? { falsificationCondition } : {})
+  }
+}
+
+/**
+ * Parse a `reviewdock-lead-confirmation` fenced JSON block from `lead-confirmation.md`.
+ * Strictly fail-closed (O1): returns `parsed: false` if the block is missing, unclosed,
+ * contains invalid JSON, or has malformed decision entries.
+ */
+export function parseLeadConfirmationMarkdown(
+  markdown: string,
+  workspacePath?: string
+): ParsedLeadConfirmation {
+  const raw = String(markdown || '')
+  if (!raw.trim()) {
+    return { present: false, parsed: false, items: [], error: 'Lead confirmation report is empty' }
+  }
+  const blockRe = /```reviewdock-lead-confirmation[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let consumedEnd = 0
+  let present = false
+  let lastValid: ParsedLeadConfirmation | null = null
+  let lastError: string | undefined
+
+  while ((match = blockRe.exec(raw)) !== null) {
+    present = true
+    consumedEnd = blockRe.lastIndex
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        lastError = 'reviewdock-lead-confirmation block must be a JSON object'
+        continue
+      }
+      const obj = parsed as Record<string, unknown>
+      const round =
+        typeof obj.round === 'number' && Number.isSafeInteger(obj.round) && obj.round >= 1
+          ? obj.round
+          : undefined
+      const leadSlotId =
+        typeof obj.leadSlotId === 'string' && isValidReviewerSlotId(obj.leadSlotId.trim())
+          ? obj.leadSlotId.trim()
+          : (typeof obj.leadReviewer === 'string' && isValidReviewerSlotId(obj.leadReviewer.trim())
+              ? obj.leadReviewer.trim()
+              : undefined)
+      const summary = sanitizeLeadText(obj.summary ?? obj.rationale ?? obj.verdictSummary, 600)
+      const rawDecisions = obj.decisions ?? obj.items ?? obj.verdicts
+      if (rawDecisions !== undefined && !Array.isArray(rawDecisions)) {
+        lastError = 'decisions must be an array'
+        continue
+      }
+      const byId = new Map<string, LeadConfirmationItem>()
+      let malformedDecision = false
+      if (Array.isArray(rawDecisions)) {
+        for (const row of rawDecisions) {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) {
+            malformedDecision = true
+            break
+          }
+          const rec = row as Record<string, unknown>
+          const issueId = normalizeIssueId(rec.issueId ?? rec.id)
+          const decision = normalizeLeadDecisionToken(rec.decision ?? rec.verdict ?? rec.action ?? rec.status)
+          if (!issueId || !decision) {
+            malformedDecision = true
+            break
+          }
+          const severity = normalizeLeadSeverityToken(rec.severity ?? rec.verifiedSeverity)
+          if (decision === 'downgraded' && !severity) {
+            // Default downgraded severity to 'low' when omitted or specify explicit severity
+            // Keep strict: if invalid non-empty string was passed, fail closed.
+            if (rec.severity !== undefined && String(rec.severity).trim() !== '') {
+              malformedDecision = true
+              break
+            }
+          }
+          const reason = sanitizeLeadText(rec.reason ?? rec.note ?? rec.rationale, 400)
+          const evidence = sanitizeLeadText(rec.evidence ?? rec.counterEvidence, 500)
+          byId.set(issueId, {
+            issueId,
+            decision,
+            ...(severity ? { severity } : decision === 'downgraded' ? { severity: 'low' as FindingSeverity } : {}),
+            ...(reason ? { reason } : {}),
+            ...(evidence ? { evidence } : {})
+          })
+        }
+      }
+      if (malformedDecision) {
+        lastError = 'Malformed decision entry inside reviewdock-lead-confirmation block'
+        continue
+      }
+
+      const rawAdded = obj.addedFindings ?? obj.newFindings
+      const addedFindings: LeadAddedFinding[] = []
+      if (Array.isArray(rawAdded)) {
+        for (const row of rawAdded) {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+          const rec = row as Record<string, unknown>
+          const severity = normalizeLeadSeverityToken(rec.severity)
+          const title = sanitizeLeadText(rec.title, 180)
+          if (!severity || !title) continue
+          const file = normalizeWorkspaceRelativePath(typeof rec.file === 'string' ? rec.file : undefined, workspacePath)
+          const parsedLine =
+            typeof rec.line === 'number' && Number.isSafeInteger(rec.line) && rec.line >= 0
+              ? rec.line
+              : typeof rec.line === 'string' && /^\d+$/.test(rec.line.trim())
+                ? Number(rec.line.trim())
+                : undefined
+          const detail = sanitizeLeadText(rec.detail, 260)
+          const evidence = sanitizeLeadText(rec.evidence, 400)
+          addedFindings.push({
+            severity,
+            ...(file ? { file } : {}),
+            ...(parsedLine !== undefined ? { line: parsedLine } : {}),
+            title,
+            ...(detail ? { detail } : {}),
+            ...(evidence ? { evidence } : {})
+          })
+        }
+      }
+
+      const architectureRecommendation = parseLeadArchitectureRecommendation(
+        obj.architectureRecommendation ?? obj.recommendation ?? obj.finalRecommendation
+      )
+
+      const hasStructuredContent =
+        Array.isArray(rawDecisions) ||
+        addedFindings.length > 0 ||
+        Boolean(architectureRecommendation) ||
+        Boolean(summary)
+      if (!hasStructuredContent) {
+        lastError = 'reviewdock-lead-confirmation block has no decisions, summary, or recommendation'
+        continue
+      }
+
+      lastValid = {
+        present: true,
+        parsed: true,
+        ...(round !== undefined ? { round } : {}),
+        ...(leadSlotId ? { leadSlotId } : {}),
+        ...(summary ? { summary } : {}),
+        items: Array.from(byId.values()),
+        ...(addedFindings.length > 0 ? { addedFindings } : {}),
+        ...(architectureRecommendation ? { architectureRecommendation } : {})
+      }
+    } catch (err) {
+      lastError = `Invalid JSON in reviewdock-lead-confirmation block: ${String((err as Error)?.message || err)}`
+    }
+  }
+
+  const tail = raw.slice(consumedEnd)
+  if (/```reviewdock-lead-confirmation\b/i.test(tail)) {
+    return {
+      present: true,
+      parsed: false,
+      items: [],
+      error: 'Unclosed reviewdock-lead-confirmation fenced JSON block'
+    }
+  }
+
+  if (lastValid) return lastValid
+  return {
+    present,
+    parsed: false,
+    items: [],
+    error: lastError || (present ? 'Malformed reviewdock-lead-confirmation block' : 'Missing reviewdock-lead-confirmation block')
+  }
+}
+
+export function readLeadConfirmationReport(
+  filePath: string,
+  workspacePath?: string
+): ParsedLeadConfirmation | null {
+  try {
+    const info = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (!info?.isFile() || info.size === 0) return null
+    const raw = readTextPrefix(filePath, MAX_REPORT_PARSE_BYTES)
+    return parseLeadConfirmationMarkdown(raw, workspacePath)
+  } catch {
+    return null
+  }
 }
 
 export function readRunDirBlockingCount(dir: string, workspacePath: string): number | undefined {

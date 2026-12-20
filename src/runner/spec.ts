@@ -26,6 +26,7 @@ import type {
 import { reviewDocStrings } from '../review-i18n'
 import { COORDINATOR_STATE_FILENAME } from './coordinator-state'
 import {
+  isLeadConfirmationEnabled,
   isProposerSequentialFixPlan,
   resolveEffectiveFixPlan,
   resolveEffectiveMaxRounds,
@@ -46,6 +47,7 @@ import {
   FULL_REPO_SKIP_PATTERNS,
   sanitizeInlineRepoValue
 } from './scope'
+import { LEAD_CONFIRMATION_FILENAME } from './report-parse'
 import { PREPARE_TRIAGE_SCRIPT_FILENAME } from './triage-script'
 import type { CrossReviewHandoffContext, Run } from './types'
 
@@ -653,6 +655,8 @@ export function buildCoordinatorSpecMarkdown(
   const round = isBotHomeOnly ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? Math.min(effectiveMaxRounds, run.round) : 1)
   const isArchMultiRound = Boolean(isArchitecture && !isBotHomeOnly && originLineup.length >= 2 && effectiveMaxRounds >= 2)
   const hasAutoFix = !isReadOnlyLocked && plan.executor !== 'none'
+  const leadEnabled = isLeadConfirmationEnabled(run)
+  const leadSlot: ReviewerSlotId | undefined = leadEnabled ? run.leadReviewer : undefined
   const isReusedCoordinator = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
   const hasSeparateCoordinatorWorkspace = Boolean(
     isReusedCoordinator && (
@@ -733,9 +737,10 @@ export function buildCoordinatorSpecMarkdown(
     const slotHeader = sameBaseCount > 1 || isExtraSlotId(slotId)
       ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
       : `\`${item.agent}\``
+    const leadTag = leadSlot === slotId ? ' · **Lead Reviewer**' : ''
     const fromRunNote = item.carriedForwardFromRunId || run.retryOfRunId
     carriedReviewerRows.push(
-      `- ${slotHeader}: model=\`${modelNote}\`, status=\`carried-forward-ready\`${fromRunNote ? ` (from \`${fromRunNote}\`)` : ''}, report=\`${item.reportPath}\` (**DO NOT re-dispatch**)`
+      `- ${slotHeader}${leadTag}: model=\`${modelNote}\`, status=\`carried-forward-ready\`${fromRunNote ? ` (from \`${fromRunNote}\`)` : ''}, report=\`${item.reportPath}\` (**DO NOT re-dispatch**)`
     )
   }
 
@@ -764,7 +769,8 @@ export function buildCoordinatorSpecMarkdown(
     const slotHeader = sameBaseCount > 1 || isExtraSlotId(slotId)
       ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
       : `\`${item.agent}\``
-    reviewerRows.push(`- ${slotHeader}: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
+    const leadTag = leadSlot === slotId ? ' · **Lead Reviewer**' : ''
+    reviewerRows.push(`- ${slotHeader}${leadTag}: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
 
     const taskTitle = `[CR R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : item.agent})`
     if (isWin) {
@@ -880,6 +886,7 @@ export function buildCoordinatorSpecMarkdown(
     phase: 'collecting',
     expectedReviewers: run.expected,
     ...(hasMultiSlotSameBase ? { expectedSlots: run.expected } : {}),
+    ...(leadSlot ? { leadReviewer: leadSlot } : {}),
     dispatches: rerunItems.map(item => {
       const slotId = slotKeyOf(item)
       return {
@@ -969,6 +976,11 @@ export function buildCoordinatorSpecMarkdown(
     `Maintain an explicit structured state file at \`${stateFile}\` (write to a temp file in the same directory and rename atomically) at each key lifecycle transition so ReviewDock consumes deterministic state without guessing from logs:`,
     `- **After Step 1 dispatch**: write \`phase: "collecting"\`, \`expectedReviewers\`, and \`dispatches\` (with each worker's \`dispatchId\`, \`handle\`, \`workerMode\`, \`orchestrationRunId\`, \`status\`).`
   ]
+  if (leadSlot) {
+    stateCheckpointBullets.push(
+      `- **During Lead Reviewer Final Confirmation**: update \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "${LEAD_CONFIRMATION_FILENAME}"\`, and \`leadDispatch\` (if relaunched or reused) BEFORE entering fixes or final settlement.`
+    )
+  }
   if (hasAutoFix) {
     stateCheckpointBullets.push(
       `- **After Step 3 triage / fix decision**: update \`phase\` (\`"fixing" | "skipped" | "halted" | "completed"\`), \`decision\` (\`"fixed" | "skipped" | "halted" | "blocked"\`), \`reason\`, and \`fixSummaryPath\`.`
@@ -1140,11 +1152,163 @@ export function buildCoordinatorSpecMarkdown(
           ? (isWin
               ? '5. Sub-reviewer session reuse & final cleanup: do **NOT** call `worker-release` after Round 1 (keep live worker sessions available for Round 2+ peer cross-review via `& $orca orchestration send --to dispatch:<dispatchId>`). Only AFTER the final architecture round settles (or if `stop-requested.json` appears), release all settled sub-reviewers via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final recommendation).'
               : '5. Sub-reviewer session reuse & final cleanup: do **NOT** call `worker-release` after Round 1 (keep live worker sessions available for Round 2+ peer cross-review via `"$ORCA" orchestration send --to dispatch:<dispatchId>`). Only AFTER the final architecture round settles (or if `stop-requested.json` appears), release all settled sub-reviewers via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final recommendation).')
-          : isWin
-            ? '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (using `orca` or `$env:ORCA_CLI_COMMAND`, and keep this coordinator conversation open to present the final summary).'
-            : '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
+          : leadSlot
+            ? (isWin
+                ? `5. Lead Reviewer session reuse & cleanup: do **NOT** call \`worker-release\` on Lead Reviewer \`${leadSlot}\` after initial review (keep its live session available for Lead Confirmation via \`& $orca orchestration send --to dispatch:<leadDispatchId>\`). Release other settled sub-reviewers once their reports land, and release \`${leadSlot}\` AFTER Lead Confirmation finishes (or immediately if \`stop-requested.json\` appears).`
+                : `5. Lead Reviewer session reuse & cleanup: do **NOT** call \`worker-release\` on Lead Reviewer \`${leadSlot}\` after initial review (keep its live session available for Lead Confirmation via \`"$ORCA" orchestration send --to dispatch:<leadDispatchId>\`). Release other settled sub-reviewers once their reports land, and release \`${leadSlot}\` AFTER Lead Confirmation finishes (or immediately if \`stop-requested.json\` appears).`)
+            : isWin
+              ? '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (using `orca` or `$env:ORCA_CLI_COMMAND`, and keep this coordinator conversation open to present the final summary).'
+              : '5. Sub-reviewer cleanup: never pass `--keep-open` for sub-reviewers; once each sub-reviewer has sent `worker_done` (settled), release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (and keep this coordinator conversation open to present the final summary).'
     ].join('\n')
   )
+
+  if (leadSlot) {
+    const leadBase = baseAgentOf(leadSlot)
+    const leadEff = launchSettings(leadSlot, config, catalog)
+    const leadSpecPath = path.join(run.reportDir, `spec-lead-${leadSlot}.md`)
+    const leadReportPath = path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)
+    const leadDispatchOut = path.join(run.reportDir, `dispatch-lead-${leadSlot}.out`)
+    const leadDispatchErr = path.join(run.reportDir, `dispatch-lead-${leadSlot}.err`)
+    const leadTaskTitle = isArchitecture
+      ? `[CR Lead Arch R${round}] ${run.project} (${leadSlot})`
+      : `[CR Lead R${round}] ${run.project} (${leadSlot})`
+    const leadReuseCmd = isWin
+      ? [
+          '```powershell',
+          `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
+          '# Prefer reusing Lead Reviewer\'s live session to preserve full review context:',
+          `$leadSend = Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$leadDispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(leadTaskTitle)}, '--body-file', ${powershellSingleQuote(leadSpecPath)}, '--json') ${powershellSingleQuote(leadDispatchOut)} ${powershellSingleQuote(leadDispatchErr)}`,
+          '# Fallback if Lead session exited or send failed (preserves exact frozen model/effort/hooks):',
+          (() => {
+            const psArgs: string[] = [
+              `'orchestration'`, `'worker-start'`,
+              `'--environment'`, `'local'`,
+              `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
+              `'--agent'`, powershellSingleQuote(leadBase)
+            ]
+            if (leadBase !== 'devin' && leadEff.model) {
+              psArgs.push(`'--model'`, powershellSingleQuote(leadEff.model))
+              if (leadEff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(leadEff.effort))
+            }
+            psArgs.push(
+              `'--spec-file'`, powershellSingleQuote(leadSpecPath),
+              `'--task-title'`, powershellSingleQuote(leadTaskTitle)
+            )
+            if (keepSubReviewersOpen) psArgs.push(`'--keep-open'`)
+            psArgs.push(`'--json'`)
+            return `Invoke-OrcaCapture (@(${psArgs.join(', ')}) + $runArgs) ${powershellSingleQuote(leadDispatchOut)} ${powershellSingleQuote(leadDispatchErr)}`
+          })(),
+          '```'
+        ].join('\n')
+      : [
+          '```sh',
+          `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
+          '# Prefer reusing Lead Reviewer\'s live session to preserve full review context:',
+          `"$ORCA" orchestration send --environment local --to "dispatch:$LEAD_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(leadTaskTitle)} --body-file ${shellSingleQuote(leadSpecPath)} --json >${shellSingleQuote(leadDispatchOut)} 2>${shellSingleQuote(leadDispatchErr)}`,
+          '# Fallback if Lead session exited or send failed (preserves exact frozen model/effort/hooks):',
+          (() => {
+            const shParts = [
+              `"$ORCA"`, 'orchestration', 'worker-start',
+              '--environment', 'local',
+              '--worktree', workerWorktreeArg,
+              '--agent', leadBase
+            ]
+            if (leadBase !== 'devin' && leadEff.model) {
+              shParts.push('--model', shellSingleQuote(leadEff.model))
+              if (leadEff.effort) shParts.push('--effort', shellSingleQuote(leadEff.effort))
+            }
+            shParts.push(
+              '--spec-file', shellSingleQuote(leadSpecPath),
+              '--task-title', shellSingleQuote(leadTaskTitle)
+            )
+            if (keepSubReviewersOpen) shParts.push('--keep-open')
+            shParts.push('--json', '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}')
+            return `${shParts.join(' ')} >${shellSingleQuote(leadDispatchOut)} 2>${shellSingleQuote(leadDispatchErr)}`
+          })(),
+          '```'
+        ].join('\n')
+
+    const applyLeadCmd = isWin
+      ? `node ${powershellSingleQuote(prepareTriagePath)} --apply-lead`
+      : `node ${shellSingleQuote(prepareTriagePath)} --apply-lead`
+    const leadHookNote = leadBase === 'devin'
+      ? ` (Devin model bound via ReviewDock \`agent.launch.before\` hook on \`spec-lead-${leadSlot}.md\`)`
+      : leadBase === 'codex' && leadEff.serviceTier
+        ? ` (Codex \`service_tier=${leadEff.serviceTier}\` bound via ReviewDock \`agent.launch.before\` hook on \`spec-lead-${leadSlot}.md\`)`
+        : ''
+
+    if (isArchitecture) {
+      sections.push(
+        `## Lead Reviewer Final Architecture Confirmation (\`${leadSlot}\` — Strictly Read-Only, After Cross-Review Settles)`,
+        [
+          `Lead Reviewer \`${leadSlot}\`${leadHookNote} participates in Round 1 independent review (strict O8 isolation)${isArchMultiRound ? ` and Rounds 2..${effectiveMaxRounds} peer cross-review` : ''}. Once ${isArchMultiRound ? 'independent review and peer cross-review settle (when `prepare-triage.mjs` returns a `synthesize-*` action)' : 'Round 1 independent reviews settle'}, run the **strictly read-only Lead Final Architecture Confirmation pass** BEFORE writing final summary/synthesis:`,
+          `1. Check \`${stopFile}\` first. Update the final round's \`coordinator-state.json\` to \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "${LEAD_CONFIRMATION_FILENAME}"\`.`,
+          `2. Write \`<finalRoundDir>/spec-lead-${leadSlot}.md\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY** (${isBotHomeOnly ? 'NEVER edit ANY file in the Bot Home directory' : 'NEVER edit ANY project file or run git write commands'}), read all rounds' peer reports + cross-review exchanges + merged \`findings-ledger.json\`, verify key technical claims against real code/proposal, and write \`<finalRoundDir>/${LEAD_CONFIRMATION_FILENAME}\` in ${reportLang} containing BOTH concise Markdown sections AND a mandatory fenced \`reviewdock-lead-confirmation\` JSON block:`,
+          '```json',
+          JSON.stringify({
+            round,
+            leadSlotId: leadSlot,
+            summary: '<concise authoritative final confirmation summary>',
+            decisions: [
+              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', reason: '<verified rationale>' },
+              { issueId: 'RD-002', decision: 'rejected', reason: '<why false positive or rejected>' },
+              { issueId: 'RD-003', decision: 'downgraded', severity: 'low', reason: '<why downgraded>' }
+            ],
+            architectureRecommendation: {
+              confirmedOptimizations: ['<prioritized consensus optimization>'],
+              adjudicatedDisagreements: [{ topic: '<topic>', resolution: '<Lead decision>', rationale: '<why>' }],
+              rejectedProposals: [{ proposal: '<pruned proposal>', reason: '<why rejected>' }],
+              remainingTradeOffs: ['<owner-level strategic trade-off>'],
+              simplerAlternative: '<simpler alternative>',
+              falsificationCondition: '<overturn / invalidation condition>'
+            }
+          }, null, 2),
+          '```',
+          '3. Dispatch Lead Final Architecture Confirmation (prefer live session reuse, clean fallback to `worker-start`):',
+          leadReuseCmd,
+          `4. Wait for \`worker_done\`, then run \`${applyLeadCmd}\` (passing \`--dir <finalRoundDir>\` if on Round 2+). **Fail-Closed Rule**: if \`${LEAD_CONFIRMATION_FILENAME}\` is missing or \`leadConfirmationStatus === "unparsed"\`, NEVER declare \`PASS\` — report the unverified Lead confirmation state.`,
+          `5. Use the Lead-confirmed final recommendation as the authoritative content in \`<finalRoundDir>/architecture-brief.md\` while preserving ReviewDock's O3 single-source-of-truth verdict header from \`review-summary.md\`.`
+        ].join('\n')
+      )
+    } else {
+      sections.push(
+        `## Step 2.5 — Lead Reviewer Final Confirmation (\`${leadSlot}\` — Strictly Read-Only, Before Fix or Settlement)`,
+        [
+          `Lead Reviewer \`${leadSlot}\`${leadHookNote} runs in Round ${round} independent review under strict O8 isolation alongside all peers. After ALL Round ${round} reviewers finish and \`prepare-triage.mjs\` materializes \`${FINDINGS_LEDGER_FILENAME}\`, you MUST run a **strictly read-only Lead Confirmation pass** BEFORE applying any fix or settling the round:`,
+          `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, and \`leadConfirmationPath: "${LEAD_CONFIRMATION_FILENAME}"\`.`,
+          `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to:`,
+          isBotHomeOnly
+            ? `   - Stay **STRICTLY READ-ONLY**: NEVER edit, create, or delete \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`, or ANY file in the Bot Home directory (\`${run.workspacePath}\`).`
+            : `   - Stay **STRICTLY READ-ONLY**: NEVER edit any repository file or run git write commands during confirmation (fixes remain owned by the configured fix executor in Step 3).`,
+          `   - Read ALL Round ${round} peer reports, its own Round ${round} report, and \`${ledgerPath}\`.`,
+          '   - Verify every `RD-NNN` finding against real source code and assign a verdict (`confirmed` / `rejected` / `downgraded`) with verified `severity` and concise `reason` (plus any genuinely missed defects in `addedFindings`).',
+          `   - Atomically write \`${leadReportPath}\` in ${reportLang} containing concise Markdown rationale AND a mandatory fenced \`reviewdock-lead-confirmation\` JSON block:`,
+          '```json',
+          JSON.stringify({
+            round,
+            leadSlotId: leadSlot,
+            summary: '<concise Lead confirmation summary>',
+            decisions: [
+              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', reason: '<verified in real code>' },
+              { issueId: 'RD-002', decision: 'rejected', reason: '<verified false positive with code reference>' },
+              { issueId: 'RD-003', decision: 'downgraded', severity: 'low', reason: '<non-blocking impact>' }
+            ],
+            addedFindings: []
+          }, null, 2),
+          '```',
+          '3. Dispatch Lead Confirmation (prefer live session reuse to keep full context, clean fallback to `worker-start`):',
+          leadReuseCmd,
+          `4. Wait for \`worker_done\` (never poll/sleep), then synchronously run \`${applyLeadCmd}\` to apply Lead's decisions into \`${ledgerPath}\` and recompute \`proposerFixQueue\`.`,
+          '5. **Fix Gate & Fail-Closed Authority**:',
+          '   - **ONLY Lead-confirmed blocking (`High` / `Medium`) findings** (and any user-overridden `to_fix` entries) may trigger Step 3 fixes (both single-author fix and proposer-owned sequential `fixWithReviewer`).',
+          '   - Findings rejected by the Lead as false positives or downgraded to `Low`/`Info` are excluded from auto-fix while remaining transparently recorded in the ledger & summary.',
+          '   - If Lead rejected/downgraded ALL blocking findings (zero actionable High/Medium remain), skip Step 3 completely, update `coordinator-state.json` to `phase: "completed"`, and present the summary quoting ReviewDock\'s canonical verdict.',
+          '   - **Fail-Closed Rule**: if `lead-confirmation.md` is missing or `prepare-triage.mjs --apply-lead` reports `leadConfirmationStatus: "unparsed"`, NEVER proceed to fixes or declare `PASS`; halt and surface the unverified Lead confirmation error.',
+          `   - Repeat this exact Lead Confirmation pass on every Round 2+ regression round that runs with 2+ reviewers including \`${leadSlot}\`.`
+        ].join('\n')
+      )
+    }
+  }
 
   if (isArchMultiRound) {
     const bucketDir = path.dirname(run.reportDir)

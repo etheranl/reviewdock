@@ -1,4 +1,4 @@
-import { baseAgentOf, isExtraSlotId, slotKeyOf } from '../config'
+import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
 import type {
   AgentId,
   CoordinatorStrategy,
@@ -483,6 +483,81 @@ export function isArchitectureCrossReviewAwaitingNextRound(
   return !orchestratedWaitStale(acr.updatedAt, now)
 }
 
+export function isLeadConfirmationEnabled(
+  run: Partial<Pick<Run, 'leadReviewer' | 'expected' | 'launched'>>
+): boolean {
+  const lead = run.leadReviewer
+  if (!lead || !isValidReviewerSlotId(lead)) return false
+  const roundLineup =
+    Array.isArray(run.expected) && run.expected.length > 0
+      ? run.expected
+      : Array.isArray(run.launched)
+        ? run.launched.map(item => slotKeyOf(item))
+        : []
+  return roundLineup.length >= 2 && roundLineup.includes(lead)
+}
+
+export function isLeadConfirmationRequiredForRound(
+  run: Partial<
+    Pick<
+      Run,
+      | 'leadReviewer'
+      | 'leadConfirmation'
+      | 'reviewMode'
+      | 'isBotHomeOnly'
+      | 'round'
+      | 'maxRounds'
+      | 'expected'
+      | 'originReviewers'
+      | 'launched'
+      | 'fixPlan'
+      | 'architectureCrossReview'
+    >
+  >
+): boolean {
+  if (!isLeadConfirmationEnabled(run)) return false
+  const isArch = run.reviewMode === 'architecture' && !run.isBotHomeOnly && run.fixPlan?.reason !== 'bot-home-readonly'
+  if (!isArch) return true
+  const maxR = Number.isSafeInteger(run.maxRounds) && (run.maxRounds as number) >= 1 ? (run.maxRounds as number) : 1
+  const round = Number.isSafeInteger(run.round) && (run.round as number) >= 1 ? (run.round as number) : 1
+  if (maxR < 2 || round >= maxR) return true
+  const archPhase = run.architectureCrossReview?.phase
+  if (
+    archPhase === 'converged' ||
+    archPhase === 'maxRoundsReached' ||
+    archPhase === 'deadlockHalted' ||
+    archPhase === 'completed'
+  ) {
+    return true
+  }
+  if (run.leadConfirmation && run.leadConfirmation.phase !== 'skipped') {
+    return true
+  }
+  const launched = Array.isArray(run.launched) ? run.launched : []
+  if (
+    round >= 2 &&
+    launched.length >= 2 &&
+    launched.every(
+      item => item.stage === 'reportReady' && item.crossReview?.parsed === true && item.crossReview.converged === true
+    )
+  ) {
+    return true
+  }
+  return false
+}
+
+export function isLeadConfirmationPendingOrActive(
+  run: Partial<Pick<Run, 'stopRequestedAt' | 'stalledAt' | 'leadConfirmation'>>,
+  now = Date.now()
+): boolean {
+  if (run.stopRequestedAt || run.stalledAt) return false
+  const lc = run.leadConfirmation
+  if (!lc) return false
+  if (lc.phase === 'confirming') return true
+  if (lc.phase === 'pending') return !orchestratedWaitStale(lc.startedAt, now)
+  return false
+}
+
 export function evaluateGate(run: Pick<
   Run,
   | 'round'
@@ -502,7 +577,7 @@ export function evaluateGate(run: Pick<
   | 'fixedBy'
   | 'previousRunId'
   | 'isBotHomeOnly'
-> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan'>>): CrRunGate {
+> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan' | 'leadReviewer' | 'leadConfirmation'>>): CrRunGate {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   const canAutoPass = Boolean(run.allowPassAtMaxRoundsWithoutMediumOrHigh)
@@ -538,6 +613,31 @@ export function evaluateGate(run: Pick<
     }
   }
 
+  const ledger = run.findingsLedger
+  // When Lead Reviewer confirmation succeeded, reflect post-Lead effective counts
+  // (excluding Lead-rejected false positives unless user overrode, honoring Lead downgrades & added findings).
+  if (ledger && Array.isArray(ledger.entries) && ledger.leadConfirmationStatus === 'confirmed') {
+    let effHigh = 0
+    let effMedium = 0
+    let effLow = 0
+    let effInfo = 0
+    for (const e of ledger.entries) {
+      const rejectedByLead =
+        e.leadDecision === 'rejected' &&
+        e.validityActor !== 'user' &&
+        e.dispositionActor !== 'user'
+      if (rejectedByLead) continue
+      if (e.severity === 'high') effHigh++
+      else if (e.severity === 'medium') effMedium++
+      else if (e.severity === 'low') effLow++
+      else if (e.severity === 'info') effInfo++
+    }
+    high = effHigh
+    medium = effMedium
+    low = effLow
+    info = effInfo
+  }
+
   const blocking = high + medium
   const advisory = low + info
   const total = blocking + advisory
@@ -563,8 +663,6 @@ export function evaluateGate(run: Pick<
     !run.stalledAt &&
     (fix.phase === 'fixing' || (fix.phase === 'fixApplied' && !orchestratedWaitStale(fix.completedAt || fix.startedAt)))
   )
-
-  const ledger = run.findingsLedger
   const missingVerificationSlots = ledger?.missingVerificationSlots && ledger.missingVerificationSlots.length > 0
     ? [...ledger.missingVerificationSlots]
     : []
@@ -656,7 +754,7 @@ export function evaluateGate(run: Pick<
       return reportTs >= run.stopRequestedAt!
     })
   )
-  if (userStopped && (!reportsComplete || fix?.phase === 'stopped' || anyReportLandedAtOrAfterStop)) {
+  if (userStopped && (!reportsComplete || fix?.phase === 'stopped' || run.leadConfirmation?.phase === 'stopped' || anyReportLandedAtOrAfterStop)) {
     return make('STOPPED', 'stopped', false, round)
   }
   if (!reportsComplete || failedCount > 0 || launched.length === 0) {
@@ -670,6 +768,23 @@ export function evaluateGate(run: Pick<
   }
   if (isAwaitingArchCrossReview && round < maxRounds) {
     return make('IN_PROGRESS', 'crossReviewing', true, round + 1)
+  }
+  const leadRequiredNow = isLeadConfirmationRequiredForRound(run)
+  if (leadRequiredNow) {
+    if (
+      run.leadConfirmation?.phase === 'unparsed' ||
+      run.leadConfirmation?.phase === 'failed' ||
+      ledger?.leadConfirmationStatus === 'unparsed'
+    ) {
+      return make('INCOMPLETE', 'leadConfirmationUnparsed', false, round)
+    }
+    if (isLeadConfirmationPendingOrActive(run)) {
+      return make('IN_PROGRESS', 'leadConfirming', false, round)
+    }
+    if (run.leadConfirmation?.phase === 'pending') {
+      // Stale/abandoned pending Lead confirmation: fail-closed (never falsely settle as PASS).
+      return make('INCOMPLETE', 'leadConfirmationUnparsed', false, round)
+    }
   }
   if (run.convergenceHalted) {
     return make('BLOCKED', 'convergenceHalted', false, round)
@@ -718,7 +833,7 @@ export function evaluateGate(run: Pick<
         if (requiredTracked <= 0) continue
         const slotId = slotKeyOf(item)
         let trackedForSlot = 0
-        for (const entry of blockingEntries) {
+        for (const entry of ledger.entries) {
           const obs = Array.isArray(entry.observations) ? entry.observations : []
           const currentRoundBlockingObs = obs.filter(
             o => o.round === round && o.slotId === slotId && isBlockingSeverity(o.severity)
@@ -726,11 +841,13 @@ export function evaluateGate(run: Pick<
           const fallbackCurrentRoundSource =
             obs.length === 0 &&
             entry.lastSeenRound === round &&
+            (isBlockingSeverity(entry.severity) || entry.leadDecision === 'downgraded' || entry.leadDecision === 'rejected') &&
             Array.isArray(entry.sources) &&
             entry.sources.includes(slotId)
               ? 1
               : 0
           const hasNonPassingVote =
+            isBlockingSeverity(entry.severity) &&
             Array.isArray(entry.verifications) &&
             entry.verifications.some(
               v =>
@@ -778,10 +895,16 @@ export function evaluateGate(run: Pick<
     }
 
     // All blocking ledger entries are resolved!
-    const lowEntries = ledger.entries.filter(e => e.severity === 'low')
-    const effectiveLowCount = lowEntries.length > 0
+    const lowEntries = ledger.entries.filter(
+      e =>
+        e.severity === 'low' &&
+        !(e.leadDecision === 'rejected' && e.validityActor !== 'user' && e.dispositionActor !== 'user')
+    )
+    const effectiveLowCount = ledger.leadConfirmationStatus === 'confirmed'
       ? lowEntries.filter(e => !(e.validity === 'rejected' && e.validityActor === 'user') && e.disposition !== 'accepted_risk').length
-      : low
+      : lowEntries.length > 0
+        ? lowEntries.filter(e => !(e.validity === 'rejected' && e.validityActor === 'user') && e.disposition !== 'accepted_risk').length
+        : low
     if (effectiveLowCount > 0) {
       if (!canAutoPass) {
         if (hasValidUserSignOff('manualSignOffRequired')) {
@@ -1008,6 +1131,7 @@ export function resolveNextRound(
 export function isRunActive(run: Run | null): boolean {
   if (!run || run.stalledAt) return false
   if (isArchitectureCrossReviewAwaitingNextRound(run)) return true
+  if (isLeadConfirmationPendingOrActive(run)) return true
   if (run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) {
     if (run.stopRequestedAt) return false
     if (run.fixHandoff.phase === 'fixApplied' && orchestratedWaitStale(run.fixHandoff.completedAt || run.fixHandoff.startedAt)) return false

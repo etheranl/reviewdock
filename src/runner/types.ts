@@ -5,6 +5,7 @@ import type {
   CrConfig,
   CrConvergenceHalt,
   CrFixHandoffState,
+  CrLeadConfirmationState,
   CrReviewAgentLaunchResult,
   CrReviewLaunchResult,
   CrScopePreview,
@@ -150,6 +151,8 @@ export type ExternalRunSidecarState = {
   sessionsClosedCount?: number
   sessionsClosedAt?: number
   fixHandoff?: CrFixHandoffState
+  leadReviewer?: ReviewerSlotId
+  leadConfirmation?: CrLeadConfirmationState
   architectureCrossReview?: CrArchitectureCrossReviewState
   convergenceHalted?: CrConvergenceHalt
   userSignOff?: CrUserSignOff

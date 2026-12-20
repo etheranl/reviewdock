@@ -196,6 +196,8 @@ export type CrWorkspaceProfile = {
   lastUsedAt: number
   defaultAgent: ReviewerSlotId
   reviewers: ReviewerSlotId[]
+  /** Optional single Lead Reviewer slot designated from the selected reviewers roster */
+  leadReviewer?: ReviewerSlotId
   agentOrder?: ReviewerSlotId[]
   primaryAgents?: ReviewerSlotId[]
   activePreset: PresetName | 'custom'
@@ -234,6 +236,8 @@ export type CrConfig = {
   defaultAgent: ReviewerSlotId
   /** Ordered list of 1..N reviewer slots selected to run CR (supports multi-agent & multi-instance joint CR) */
   reviewers: ReviewerSlotId[]
+  /** Optional single Lead Reviewer slot designated from the selected reviewers roster */
+  leadReviewer?: ReviewerSlotId
   agentOrder: ReviewerSlotId[]
   /** Ordered subset of reviewer slots pinned to the top visible "Primary Agents" area */
   primaryAgents: ReviewerSlotId[]
@@ -286,9 +290,96 @@ export type FindingSeverity = 'high' | 'medium' | 'low' | 'info'
 export type FindingValidity = 'pending' | 'confirmed' | 'rejected' | 'disputed'
 export type FindingDisposition = 'none' | 'to_fix' | 'fixed' | 'deferred' | 'accepted_risk'
 export type FindingVerification = 'unverified' | 'passed' | 'failed'
-export type FindingActor = 'origin' | 'reviewer' | 'user' | ReviewerSlotId
+export type FindingActor = 'origin' | 'reviewer' | 'lead' | 'user' | ReviewerSlotId
 export type ReviewVerificationResult = 'fixed' | 'not_fixed' | 'regressed' | 'upheld' | 'withdrawn'
 export type UserFindingDecisionAction = 'to_fix' | 'rejected' | 'accepted_risk' | 'reset'
+export type LeadConfirmationDecision = 'confirmed' | 'rejected' | 'downgraded'
+export type LeadConfirmationPhase =
+  | 'pending'
+  | 'confirming'
+  | 'confirmed'
+  | 'unparsed'
+  | 'failed'
+  | 'stopped'
+  | 'skipped'
+
+export type LeadConfirmationItem = {
+  issueId: string
+  decision: LeadConfirmationDecision
+  severity?: FindingSeverity
+  reason?: string
+  evidence?: string
+}
+
+export type LeadAddedFinding = {
+  severity: FindingSeverity
+  file?: string
+  line?: number
+  isDirectory?: boolean
+  title: string
+  detail?: string
+  evidence?: string
+}
+
+export type LeadArchitectureDisagreementResolution = {
+  topic: string
+  resolution: string
+  rationale?: string
+}
+
+export type LeadArchitectureRejectedProposal = {
+  proposal: string
+  reason?: string
+}
+
+export type LeadArchitectureRecommendation = {
+  confirmedOptimizations?: string[]
+  adjudicatedDisagreements?: LeadArchitectureDisagreementResolution[]
+  rejectedProposals?: LeadArchitectureRejectedProposal[]
+  remainingTradeOffs?: string[]
+  simplerAlternative?: string
+  falsificationCondition?: string
+}
+
+export type ParsedLeadConfirmation = {
+  present: boolean
+  parsed: boolean
+  round?: number
+  leadSlotId?: ReviewerSlotId
+  summary?: string
+  items: LeadConfirmationItem[]
+  addedFindings?: LeadAddedFinding[]
+  architectureRecommendation?: LeadArchitectureRecommendation
+  error?: string
+}
+
+export type CrLeadConfirmationState = {
+  slotId: ReviewerSlotId
+  agent: AgentId
+  phase: LeadConfirmationPhase
+  reportPath: string
+  dispatchId?: string
+  taskId?: string
+  launchRef?: string
+  launchSurface?: 'terminal' | 'chat'
+  liveState?: LiveAgentState
+  liveUpdatedAt?: number
+  startedAt?: number
+  completedAt?: number
+  confirmedCount?: number
+  rejectedCount?: number
+  downgradedCount?: number
+  addedCount?: number
+  summary?: string
+  architectureRecommendation?: LeadArchitectureRecommendation
+  error?: string
+  sessionClosedAt?: number
+  sessionCloseStatus?: SessionCloseStatus
+  sessionCloseError?: string
+  sessionCloseDeferredAt?: number
+  sessionCloseLastAttemptAt?: number
+  sessionCloseAttempts?: number
+}
 
 export type CrStructuredFinding = {
   id: string
@@ -444,6 +535,16 @@ export type LedgerFindingEntry = {
   verifications?: LedgerVerificationVote[]
   /** True for blocking findings carried over from a previous round that require R2+ verification */
   requiresVerification?: boolean
+  /** Lead Reviewer final confirmation decision recorded for this finding */
+  leadDecision?: LeadConfirmationDecision
+  /** Severity verified or downgraded by the Lead Reviewer */
+  leadSeverity?: FindingSeverity
+  /** Concise Lead Reviewer confirmation/rejection/downgrade rationale */
+  leadReason?: string
+  /** Slot ID of the Lead Reviewer that adjudicated this finding */
+  leadSlotId?: ReviewerSlotId
+  /** Timestamp when Lead Reviewer decision was recorded */
+  leadUpdatedAt?: string
   history: FindingStateTransition[]
 }
 
@@ -462,6 +563,9 @@ export type CrFindingsLedger = {
   round: number
   previousRunId?: string
   updatedAt: string
+  leadReviewer?: ReviewerSlotId
+  leadConfirmationStatus?: 'pending' | 'confirmed' | 'unparsed' | 'skipped'
+  leadConfirmationSummary?: string
   missingVerificationSlots?: ReviewerSlotId[]
   missingVerificationIssueIds?: string[]
   proposerFixQueue?: ProposerFixQueueEntry[]
@@ -505,12 +609,15 @@ export type CrCoordinatorState = {
   projectDir: string
   previousRunId?: string
   reviewMode?: ReviewMode
-  phase: 'dispatching' | 'collecting' | 'triaging' | 'fixing' | 'verifying' | 'cross-reviewing' | 'completed' | 'halted' | 'stopped' | 'skipped'
+  phase: 'dispatching' | 'collecting' | 'triaging' | 'lead-confirming' | 'fixing' | 'verifying' | 'cross-reviewing' | 'completed' | 'halted' | 'stopped' | 'skipped'
   convergenceOutcome?: 'converged' | 'maxRoundsReached' | 'deadlockHalted' | 'continue'
   decision?: FixDecisionStatus
   reason?: string
   expectedReviewers: ReviewerSlotId[]
   expectedSlots?: ReviewerSlotId[]
+  leadReviewer?: ReviewerSlotId
+  leadConfirmationPath?: string
+  leadDispatch?: CrCoordinatorDispatchEntry
   dispatches?: CrCoordinatorDispatchEntry[]
   fixDispatches?: CrCoordinatorDispatchEntry[]
   activeFixSlot?: ReviewerSlotId
@@ -584,12 +691,14 @@ export type CrGateVerdict =
 
 export type CrGateReason =
   | 'active'
+  | 'leadConfirming'
   | 'fixing'
   | 'crossReviewing'
   | 'stopped'
   | 'stalled'
   | 'incomplete'
   | 'unparsedReport'
+  | 'leadConfirmationUnparsed'
   | 'missingVerification'
   | 'fixFailed'
   | 'fixHalted'
@@ -787,6 +896,10 @@ export type CrReviewLaunchResult = {
   dispatchMode?: 'orchestrated' | 'direct'
   coordinator?: CrCoordinatorInfo
   originReviewers?: ReviewerSlotId[]
+  /** Optional single Lead Reviewer slot frozen at dispatch time for this run */
+  leadReviewer?: ReviewerSlotId
+  /** Lead Reviewer final confirmation lifecycle state & structured results */
+  leadConfirmation?: CrLeadConfirmationState
   fixedBy?: ReviewerSlotId
   fixedByAgents?: ReviewerSlotId[]
   previousRunId?: string
@@ -892,7 +1005,7 @@ export type CrCatalog = {
   updatedAt: number
 }
 
-export type CrReportDocKind = 'summary' | 'brief' | 'proposal' | 'agent' | 'fix' | 'history'
+export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'proposal' | 'agent' | 'fix' | 'history'
 export type CrReportDocEntry = {
   id: string
   kind: CrReportDocKind
@@ -936,6 +1049,7 @@ declare module 'orca' {
     'cr.setDefaultAgent': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: ReviewerSlotId }; output: CrStateSnapshot }
     'cr.setReviewers': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; reviewers: ReviewerSlotId[] }; output: CrStateSnapshot }
     'cr.toggleReviewer': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: ReviewerSlotId }; output: CrStateSnapshot }
+    'cr.setLeadReviewer': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; agent: ReviewerSlotId | null }; output: CrStateSnapshot }
     'cr.addExtraSlot': {
       input: {
         expectedRevision?: number
@@ -1096,7 +1210,7 @@ declare module 'orca' {
       output: { opened: boolean; path?: string; error?: string }
     }
     'cr.readReport': {
-      input: { kind: 'summary' | 'brief' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+      input: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
       output: CrReadReportResult
     }
     'cr.revertFixPatch': {

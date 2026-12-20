@@ -15,6 +15,7 @@ import {
   isReviewMode,
   isReviewScopeMode,
   isValidReviewerSlotId,
+  normalizeLeadReviewer,
   normalizeReviewMode,
   parseReviewerSlotId,
   slotKeyOf
@@ -75,7 +76,7 @@ import {
   workspaceKey
 } from './paths'
 import { reconcileRunStatus } from './reconcile'
-import { countRunBlockingFindings, parseLaunchReceipt, parseSpecMetadata, readRunDirBlockingCount, recomputeRunDedupedFindings } from './report-parse'
+import { countRunBlockingFindings, LEAD_CONFIRMATION_FILENAME, parseLaunchReceipt, parseSpecMetadata, readRunDirBlockingCount, recomputeRunDedupedFindings } from './report-parse'
 import {
   collectCycleFixHistory,
   collectCycleRunIds,
@@ -1127,7 +1128,7 @@ export type ActiveDevinLaunchSlots = {
   runId: string
   reportDir: string
   workspacePath?: string
-  phase?: 'review' | 'fix' | 'followUp'
+  phase?: 'review' | 'lead' | 'fix' | 'followUp'
   coordinatorStarting?: boolean
   coordinatorSlotId?: ReviewerSlotId
   coordinatorModel?: string
@@ -1146,7 +1147,7 @@ export type ActiveCodexLaunchSlots = {
   runId: string
   reportDir: string
   workspacePath?: string
-  phase?: 'review' | 'fix' | 'followUp'
+  phase?: 'review' | 'lead' | 'fix' | 'followUp'
   coordinatorStarting?: boolean
   coordinatorSlotId?: ReviewerSlotId
   coordinatorModel?: string
@@ -1517,6 +1518,44 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           continue
         }
 
+        // 1.5. Active Lead Reviewer confirmation phase (relaunch fallback if Lead's live session exited).
+        const leadCoordStateDevin = readCoordinatorState(run.reportDir)
+        const leadSlotDevin =
+          (run.leadReviewer && baseAgentOf(run.leadReviewer) === 'devin' ? run.leadReviewer : undefined) ??
+          (leadCoordStateDevin?.leadReviewer && baseAgentOf(leadCoordStateDevin.leadReviewer) === 'devin'
+            ? leadCoordStateDevin.leadReviewer
+            : undefined)
+        const leadReportDoneDevin =
+          fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
+          fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME))
+        const isLeadConfirmingDevin = Boolean(
+          leadSlotDevin &&
+          !leadReportDoneDevin &&
+          (leadCoordStateDevin?.phase === 'lead-confirming' ||
+            run.leadConfirmation?.phase === 'confirming' ||
+            fileReady(path.join(run.reportDir, `spec-lead-${leadSlotDevin}.md`)))
+        )
+        if (isLeadConfirmingDevin && leadSlotDevin) {
+          const frozenLead = run.launched.find(x => slotKeyOf(x) === leadSlotDevin)
+          const leadEntry = frozenLead
+            ? buildSlotEntry(leadSlotDevin, frozenLead.effective?.model || frozenLead.requested?.model)
+            : { slotId: leadSlotDevin }
+          const ts = run.leadConfirmation?.startedAt || leadCoordStateDevin?.updatedAt || run.startedAt || 0
+          if (!best || ts >= best.startedAt) {
+            best = {
+              startedAt: ts,
+              data: {
+                runId: `${run.runId}:lead:${leadSlotDevin}`,
+                reportDir: run.reportDir,
+                workspacePath: run.workspacePath,
+                phase: 'lead',
+                slots: [leadEntry]
+              }
+            }
+          }
+          continue
+        }
+
         // 2. Active fix phase (`fixHandoff.phase === 'fixing'`, `coordinator-state.json` `activeFixSlot`,
         //    `spec-fix-devin*.md` on disk, or pre-reconcile `proposerFixQueue`): resolve the exact fixing Devin slot model.
         const fixPlanForRun = resolveEffectiveFixPlan(run)
@@ -1628,10 +1667,19 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
             const pendingSlotIds: ReviewerSlotId[] = []
             for (const subName of subEntries) {
               const sm = subName.match(/^spec-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
-              if (!sm || !isValidReviewerSlotId(sm[1])) continue
-              const sId = sm[1]
-              if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-review.md`))) {
-                pendingSlotIds.push(sId)
+              if (sm && isValidReviewerSlotId(sm[1])) {
+                const sId = sm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-review.md`))) {
+                  pendingSlotIds.push(sId)
+                }
+                continue
+              }
+              const lm = subName.match(/^spec-lead-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (lm && isValidReviewerSlotId(lm[1])) {
+                const sId = lm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, LEAD_CONFIRMATION_FILENAME))) {
+                  if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
+                }
               }
             }
             if (pendingSlotIds.length === 0) continue
@@ -1801,6 +1849,41 @@ export function getActiveCodexLaunchSlots(
           continue
         }
 
+        // 1.5. Active Lead Reviewer confirmation phase (relaunch fallback if Lead's live session exited).
+        const leadCoordStateCodex = readCoordinatorState(run.reportDir)
+        const leadSlotCodex =
+          (run.leadReviewer && baseAgentOf(run.leadReviewer) === 'codex' ? run.leadReviewer : undefined) ??
+          (leadCoordStateCodex?.leadReviewer && baseAgentOf(leadCoordStateCodex.leadReviewer) === 'codex'
+            ? leadCoordStateCodex.leadReviewer
+            : undefined)
+        const leadReportDoneCodex =
+          fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
+          fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME))
+        const isLeadConfirmingCodex = Boolean(
+          leadSlotCodex &&
+          !leadReportDoneCodex &&
+          (leadCoordStateCodex?.phase === 'lead-confirming' ||
+            run.leadConfirmation?.phase === 'confirming' ||
+            fileReady(path.join(run.reportDir, `spec-lead-${leadSlotCodex}.md`)))
+        )
+        if (isLeadConfirmingCodex && leadSlotCodex) {
+          const leadEntry = buildSlotEntry(leadSlotCodex, run.launched.find(x => slotKeyOf(x) === leadSlotCodex))
+          const ts = run.leadConfirmation?.startedAt || leadCoordStateCodex?.updatedAt || run.startedAt || 0
+          if (!best || ts >= best.startedAt) {
+            best = {
+              startedAt: ts,
+              data: {
+                runId: `${run.runId}:lead:${leadSlotCodex}`,
+                reportDir: run.reportDir,
+                workspacePath: run.workspacePath,
+                phase: 'lead',
+                slots: [leadEntry]
+              }
+            }
+          }
+          continue
+        }
+
         // 2. Active fix phase (`fixHandoff`, `coordinator-state.json` `activeFixSlot`, `spec-fix-codex*.md`, `proposerFixQueue`).
         const fixPlanForRun = resolveEffectiveFixPlan(run)
         const canHaveReviewerCodexFix =
@@ -1902,10 +1985,19 @@ export function getActiveCodexLaunchSlots(
             const pendingSlotIds: ReviewerSlotId[] = []
             for (const subName of subEntries) {
               const sm = subName.match(/^spec-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
-              if (!sm || !isValidReviewerSlotId(sm[1])) continue
-              const sId = sm[1]
-              if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-review.md`))) {
-                pendingSlotIds.push(sId)
+              if (sm && isValidReviewerSlotId(sm[1])) {
+                const sId = sm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-review.md`))) {
+                  pendingSlotIds.push(sId)
+                }
+                continue
+              }
+              const lm = subName.match(/^spec-lead-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (lm && isValidReviewerSlotId(lm[1])) {
+                const sId = lm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, LEAD_CONFIRMATION_FILENAME))) {
+                  if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
+                }
               }
             }
             if (pendingSlotIds.length === 0) continue
@@ -2055,6 +2147,20 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           }
           return false
         })()
+        const leadActive = (() => {
+          const cState = readCoordinatorState(run.reportDir)
+          const leadSlot = run.leadReviewer ?? cState?.leadReviewer
+          if (!leadSlot || baseAgentOf(leadSlot) !== agent) return false
+          const leadDone =
+            fileReady(path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME)) ||
+            fileReady(path.join(run.reportDir, `round-${run.round}`, LEAD_CONFIRMATION_FILENAME))
+          if (leadDone) return false
+          return Boolean(
+            cState?.phase === 'lead-confirming' ||
+            run.leadConfirmation?.phase === 'confirming' ||
+            fileReady(path.join(run.reportDir, `spec-lead-${leadSlot}.md`))
+          )
+        })()
         const followUpActive = (() => {
           if (!canScanFollowUpForRun(run)) return false
           const candidates = collectLineageFollowUpCandidates(run, now, MAX_AGE_MS)
@@ -2064,9 +2170,15 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
             try { subEntries = fs.readdirSync(subDir) } catch { continue }
             for (const subName of subEntries) {
               const sm = subName.match(/^spec-([a-z0-9_-]+)\.md$/)
-              if (!sm || !isValidReviewerSlotId(sm[1]) || baseAgentOf(sm[1]) !== agent) continue
-              const subSpec = path.join(subDir, subName)
-              if (fileReady(subSpec) && !fileReady(path.join(subDir, `${sm[1]}-review.md`))) return true
+              if (sm && isValidReviewerSlotId(sm[1]) && baseAgentOf(sm[1]) === agent) {
+                const subSpec = path.join(subDir, subName)
+                if (fileReady(subSpec) && !fileReady(path.join(subDir, `${sm[1]}-review.md`))) return true
+              }
+              const lm = subName.match(/^spec-lead-([a-z0-9_-]+)\.md$/)
+              if (lm && isValidReviewerSlotId(lm[1]) && baseAgentOf(lm[1]) === agent) {
+                const subSpec = path.join(subDir, subName)
+                if (fileReady(subSpec) && !fileReady(path.join(subDir, LEAD_CONFIRMATION_FILENAME))) return true
+              }
             }
           }
           return false
@@ -2077,7 +2189,7 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
           run.coordinator.agent === agent &&
           !run.coordinator.deliveredAt
         )
-        if (itemActive || fixerActive || followUpActive || coordStarting) return true
+        if (itemActive || leadActive || fixerActive || followUpActive || coordStarting) return true
       } catch {
         // Skip unreadable or stale pointer entries
       }
@@ -2389,7 +2501,21 @@ export function runMultiAgentReview(options: StartOptions): Run {
     }
   })
   const rerunItems = launched.filter(x => x.carriedForward !== true)
-  const isZeroRerunSettle = Boolean(retryPlan?.eligible && retryPlan.mode === 'zero-rerun' && rerunItems.length === 0)
+  const frozenLeadReviewer = normalizeLeadReviewer(
+    config.leadReviewer ?? (retryPlan?.eligible ? sourceRun?.leadReviewer : undefined),
+    selected
+  )
+  const leadRequiredForRetry = Boolean(
+    frozenLeadReviewer &&
+    selected.length >= 2 &&
+    sourceRun?.leadConfirmation?.phase !== 'confirmed'
+  )
+  const isZeroRerunSettle = Boolean(
+    retryPlan?.eligible &&
+    retryPlan.mode === 'zero-rerun' &&
+    rerunItems.length === 0 &&
+    !leadRequiredForRetry
+  )
   const originReviewers = effectiveHandoffContext?.originReviewers
     ? [...effectiveHandoffContext.originReviewers]
     : [...selected]
@@ -2508,6 +2634,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     ...(convergenceLocked ? { convergenceLocked: true } : {}),
     ...(previousBlockingCount !== undefined ? { previousBlockingCount } : {}),
     originReviewers,
+    ...(frozenLeadReviewer ? { leadReviewer: frozenLeadReviewer } : {}),
     ...(!isReadOnlyLocked && effectiveHandoffContext ? {
       fixedBy: effectiveHandoffContext.fixedBy,
       fixedByAgents: effectiveHandoffContext.fixedByAgents ?? [effectiveHandoffContext.fixedBy],

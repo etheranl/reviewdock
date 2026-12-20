@@ -30,6 +30,7 @@ import {
   normalizeAgentLayout,
   normalizeBotWorkspaceKey,
   normalizeDevinChoice,
+  normalizeLeadReviewer,
   normalizeReviewers,
   normalizeReviewMode,
   normalizeReviewPolicy,
@@ -531,6 +532,28 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
     if (isIncompleteReviewer(item) && (item.status === 'accepted' || item.status === 'pending' || item.status === 'unknown')) {
       pushHandle(item.launchRef, 'reviewer', item.agent, item.slotId)
       if (!fallbackTarget) fallbackTarget = { role: 'reviewer', agent: item.agent, ...(item.slotId ? { slotId: item.slotId } : {}) }
+    }
+  }
+
+  // 2.5. Active Lead Reviewer confirmation session
+  if (
+    run.leadConfirmation &&
+    (run.leadConfirmation.phase === 'confirming' || run.leadConfirmation.phase === 'pending') &&
+    !run.leadConfirmation.sessionClosedAt
+  ) {
+    if (run.leadConfirmation.launchRef) {
+      pushHandle(run.leadConfirmation.launchRef, 'reviewer', run.leadConfirmation.agent, run.leadConfirmation.slotId)
+      if (!fallbackTarget) {
+        fallbackTarget = { role: 'reviewer', agent: run.leadConfirmation.agent, slotId: run.leadConfirmation.slotId }
+      }
+    } else if (run.leadReviewer) {
+      const leadItem = launched.find(item => slotKeyOf(item) === run.leadReviewer && !item.sessionClosedAt)
+      if (leadItem?.launchRef) {
+        pushHandle(leadItem.launchRef, 'reviewer', leadItem.agent, leadItem.slotId)
+        if (!fallbackTarget) {
+          fallbackTarget = { role: 'reviewer', agent: leadItem.agent, ...(leadItem.slotId ? { slotId: leadItem.slotId } : {}) }
+        }
+      }
     }
   }
 
@@ -1343,6 +1366,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         reviewMode: normalizeReviewMode(nextEffective.reviewMode),
         reviewPolicy: nextEffective.reviewPolicy
       }
+      const nextGlobalLead = normalizeLeadReviewer(nextEffective.leadReviewer, nextEffective.reviewers)
+      if (nextGlobalLead) {
+        nextGlobal.leadReviewer = nextGlobalLead
+      } else {
+        delete nextGlobal.leadReviewer
+      }
       if (nextEffective.extraSlots && Object.keys(nextEffective.extraSlots).length > 0) {
         nextGlobal.extraSlots = structuredClone(nextEffective.extraSlots)
       } else {
@@ -1413,13 +1442,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       input?.expectedRevision,
       (effective) => {
         const verified = assertExistingSlotId(effective, slotId, 'agent')
-        return {
-          nextEffective: {
-            ...effective,
-            defaultAgent: verified,
-            reviewers: [verified]
-          }
+        const nextReviewers = [verified]
+        const nextLead = normalizeLeadReviewer(effective.leadReviewer, nextReviewers)
+        const nextEffective: CrConfig = {
+          ...effective,
+          defaultAgent: verified,
+          reviewers: nextReviewers
         }
+        if (nextLead) nextEffective.leadReviewer = nextLead
+        else delete nextEffective.leadReviewer
+        return { nextEffective }
       },
       expectedWorkspaceKey
     )
@@ -1434,13 +1466,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       (effective) => {
         const verified = validated.map(id => assertExistingSlotId(effective, id, 'reviewer'))
         const next = normalizeReviewers(verified, effective.agentOrder, effective.defaultAgent)
-        return {
-          nextEffective: {
-            ...effective,
-            reviewers: next.reviewers,
-            defaultAgent: next.defaultAgent
-          }
+        const nextLead = normalizeLeadReviewer(effective.leadReviewer, next.reviewers)
+        const nextEffective: CrConfig = {
+          ...effective,
+          reviewers: next.reviewers,
+          defaultAgent: next.defaultAgent
         }
+        if (nextLead) nextEffective.leadReviewer = nextLead
+        else delete nextEffective.leadReviewer
+        return { nextEffective }
       },
       expectedWorkspaceKey
     )
@@ -1458,13 +1492,40 @@ export default function activate(orca: OrcaWorkerApi): void {
           ? existing.filter((id) => id !== verified)
           : [...existing, verified]
         const next = normalizeReviewers(candidate, effective.agentOrder, effective.defaultAgent)
-        return {
-          nextEffective: {
-            ...effective,
-            reviewers: next.reviewers,
-            defaultAgent: next.defaultAgent
-          }
+        const nextLead = normalizeLeadReviewer(effective.leadReviewer, next.reviewers)
+        const nextEffective: CrConfig = {
+          ...effective,
+          reviewers: next.reviewers,
+          defaultAgent: next.defaultAgent
         }
+        if (nextLead) nextEffective.leadReviewer = nextLead
+        else delete nextEffective.leadReviewer
+        return { nextEffective }
+      },
+      expectedWorkspaceKey
+    )
+  })
+
+  orca.panels.handle('cr.setLeadReviewer', async (input) => {
+    const rawAgent = input?.agent
+    const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
+    if (rawAgent !== null && rawAgent !== undefined && rawAgent !== '') {
+      assertValidSlotId(rawAgent, 'leadReviewer')
+    }
+    return persistWorkspaceIndependentEdit(
+      input?.expectedRevision,
+      (effective) => {
+        const nextEffective: CrConfig = { ...effective }
+        if (rawAgent === null || rawAgent === undefined || rawAgent === '') {
+          delete nextEffective.leadReviewer
+          return { nextEffective }
+        }
+        const verified = assertExistingSlotId(effective, rawAgent, 'leadReviewer')
+        if (!effective.reviewers.includes(verified)) {
+          throw Error('Lead reviewer must be one of the currently selected reviewers')
+        }
+        nextEffective.leadReviewer = verified
+        return { nextEffective }
       },
       expectedWorkspaceKey
     )
@@ -1546,6 +1607,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             ? (remainingReviewers[0] ?? baseAgentOf(slotId))
             : effective.defaultAgent
         const nextRev = normalizeReviewers(remainingReviewers, layout.agentOrder, fallbackDefault)
+        const nextLead = normalizeLeadReviewer(effective.leadReviewer, nextRev.reviewers)
         const nextEffective: CrConfig = {
           ...effective,
           primaryAgents: layout.primaryAgents,
@@ -1553,6 +1615,8 @@ export default function activate(orca: OrcaWorkerApi): void {
           reviewers: nextRev.reviewers,
           defaultAgent: nextRev.defaultAgent
         }
+        if (nextLead) nextEffective.leadReviewer = nextLead
+        else delete nextEffective.leadReviewer
         if (nextExtraSlots) {
           nextEffective.extraSlots = nextExtraSlots
         } else {
@@ -1955,6 +2019,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         nextLayout.agentOrder,
         resolved.config.defaultAgent
       )
+      const nextLead = normalizeLeadReviewer(resolved.config.leadReviewer, nextRev.reviewers)
       const nextGlobal: CrConfig = {
         ...currentGlobal,
         defaultAgent: nextRev.defaultAgent,
@@ -1965,6 +2030,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         agents: structuredClone(resolved.config.agents),
         reviewMode: normalizeReviewMode(resolved.config.reviewMode),
         reviewPolicy: normalizeReviewPolicy(resolved.config.reviewPolicy)
+      }
+      if (nextLead) {
+        nextGlobal.leadReviewer = nextLead
+      } else {
+        delete nextGlobal.leadReviewer
       }
       if (nextExtraSlots) {
         nextGlobal.extraSlots = nextExtraSlots
@@ -3383,7 +3453,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     const slotAgentPattern = `${targetAgent}(?:__(?:[2-9]|[1-9]\\d))?`
     const COORD_TAIL_RE = /^(?:.*[\\/])?coordinator-spec\.md$/i
-    const SLOT_TAIL_RE = new RegExp(`^(?:.*[\\\\/])?(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md$`, 'i')
+    const SLOT_TAIL_RE = new RegExp(`^(?:.*[\\\\/])?(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md$`, 'i')
 
     // Refine an absolute match that may have spanned across an earlier absolute path (e.g. "compare /a b.ts with /review reports/r1/spec-devin__2.md")
     const refineAbsoluteSpecCandidate = (rawMatch: string): string => {
@@ -3471,7 +3541,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           if (!baseDir) continue
           const escaped = escapeRegexLiteral(baseDir).replace(/\\\\|\//g, '[\\\\/]')
           const anchoredRe = new RegExp(
-            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
+            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
             'gi'
           )
           let am: RegExpExecArray | null
@@ -3494,7 +3564,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
       // 3. General absolute paths (including spaces) ending in coordinator-spec.md or spec-<agent>*.md
       const absSpecRe = new RegExp(
-        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
+        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
         'gi'
       )
       let abm: RegExpExecArray | null
@@ -3513,7 +3583,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (cm[1]) addCoord(cm[1])
       }
       const slotRe = new RegExp(
-        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md)${SPEC_BOUNDARY}`,
+        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-|lead-)?(${slotAgentPattern})\\.md)${SPEC_BOUNDARY}`,
         'gi'
       )
       let sm: RegExpExecArray | null

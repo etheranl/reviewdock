@@ -773,6 +773,8 @@ export function writeExternalRunSidecar(run: Run): void {
     ...(run.sessionsClosedCount !== undefined ? { sessionsClosedCount: run.sessionsClosedCount } : {}),
     ...(run.sessionsClosedAt !== undefined ? { sessionsClosedAt: run.sessionsClosedAt } : {}),
     ...(run.fixHandoff ? { fixHandoff: run.fixHandoff } : {}),
+    ...(run.leadReviewer ? { leadReviewer: run.leadReviewer } : {}),
+    ...(run.leadConfirmation ? { leadConfirmation: run.leadConfirmation } : {}),
     ...(run.architectureCrossReview ? { architectureCrossReview: run.architectureCrossReview } : {}),
     ...(run.convergenceHalted ? { convergenceHalted: run.convergenceHalted } : {}),
     ...(run.userSignOff ? { userSignOff: run.userSignOff } : {}),

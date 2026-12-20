@@ -16,6 +16,7 @@ const VALID_PHASES = new Set<CrCoordinatorState['phase']>([
   'dispatching',
   'collecting',
   'triaging',
+  'lead-confirming',
   'fixing',
   'verifying',
   'cross-reviewing',
@@ -290,6 +291,26 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     fixSummaryPath = validated
   }
 
+  let leadReviewer: ReviewerSlotId | undefined
+  if (obj.leadReviewer !== undefined) {
+    if (!isValidReviewerSlotId(obj.leadReviewer)) return null
+    leadReviewer = obj.leadReviewer
+  }
+
+  let leadConfirmationPath: string | undefined
+  if (obj.leadConfirmationPath !== undefined) {
+    const validated = validateSafeFixSummaryPath(obj.leadConfirmationPath, safeReportDir)
+    if (!validated) return null
+    leadConfirmationPath = validated
+  }
+
+  let leadDispatch: CrCoordinatorDispatchEntry | undefined
+  if (obj.leadDispatch !== undefined) {
+    const validated = validateDispatchEntry(obj.leadDispatch)
+    if (!validated) return null
+    leadDispatch = validated
+  }
+
   let nextRoundDir: string | undefined
   if (obj.nextRoundDir !== undefined) {
     const validated = validateSafeNextRoundDir(obj.nextRoundDir, safeReportDir)
@@ -311,6 +332,9 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     ...(reason ? { reason } : {}),
     expectedReviewers,
     ...(expectedSlots ? { expectedSlots } : {}),
+    ...(leadReviewer ? { leadReviewer } : {}),
+    ...(leadConfirmationPath ? { leadConfirmationPath } : {}),
+    ...(leadDispatch ? { leadDispatch } : {}),
     ...(dispatches !== undefined ? { dispatches } : {}),
     ...(fixDispatches !== undefined ? { fixDispatches } : {}),
     ...(activeFixSlot ? { activeFixSlot } : {}),
@@ -326,6 +350,18 @@ export function resolveCoordinatorFixSummaryPath(reportDir: string, fixSummaryPa
   try {
     const safeDir = fs.realpathSync(reportDir)
     const validated = validateSafeFixSummaryPath(fixSummaryPath, safeDir)
+    if (!validated) return null
+    return path.isAbsolute(validated) ? path.resolve(validated) : path.resolve(safeDir, validated)
+  } catch {
+    return null
+  }
+}
+
+export function resolveCoordinatorLeadConfirmationPath(reportDir: string, leadConfirmationPath: string | undefined): string | null {
+  if (!leadConfirmationPath) return null
+  try {
+    const safeDir = fs.realpathSync(reportDir)
+    const validated = validateSafeFixSummaryPath(leadConfirmationPath, safeDir)
     if (!validated) return null
     return path.isAbsolute(validated) ? path.resolve(validated) : path.resolve(safeDir, validated)
   } catch {

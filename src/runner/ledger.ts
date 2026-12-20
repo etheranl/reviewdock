@@ -17,9 +17,11 @@ import type {
   FindingVerification,
   FixDecisionStatus,
   FixSummaryDisposition,
+  LeadConfirmationDecision,
   LedgerFindingEntry,
   LedgerObservation,
   LedgerVerificationVote,
+  ParsedLeadConfirmation,
   ParsedVerificationItem,
   ProposerFixQueueEntry,
   ReportVerificationSummary,
@@ -36,8 +38,11 @@ import {
 import {
   parseFixSummaryMarkdown,
   parseReviewVerificationBlock,
-  readCoordinatorDecision
+  readCoordinatorDecision,
+  readLeadConfirmationReport,
+  resolveLeadConfirmationFilePath
 } from './report-parse'
+import { readCoordinatorState, resolveCoordinatorLeadConfirmationPath } from './coordinator-state'
 import type { Run } from './types'
 
 export const FINDINGS_LEDGER_FILENAME = 'findings-ledger.json'
@@ -59,7 +64,7 @@ export function isBlockingSeverity(severity: FindingSeverity): boolean {
 
 export function isBlockingEntryResolved(entry: Pick<
   LedgerFindingEntry,
-  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'verification'
+  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'dispositionActor' | 'verification' | 'leadDecision'
 >): boolean {
   if (!isBlockingSeverity(entry.severity)) return true
   if (entry.verification === 'passed') return true
@@ -67,12 +72,19 @@ export function isBlockingEntryResolved(entry: Pick<
   if (entry.validity === 'rejected' && (entry.validityActor === 'user' || entry.withdrawnWithEvidence === true)) {
     return true
   }
+  if (
+    entry.leadDecision === 'rejected' &&
+    entry.validityActor !== 'user' &&
+    entry.dispositionActor !== 'user'
+  ) {
+    return true
+  }
   return false
 }
 
 export function isEntryAuthorRejectedOrDisputed(entry: Pick<
   LedgerFindingEntry,
-  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'verification'
+  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'dispositionActor' | 'verification' | 'leadDecision'
 >): boolean {
   if (!isBlockingSeverity(entry.severity)) return false
   if (isBlockingEntryResolved(entry)) return false
@@ -85,7 +97,7 @@ export function isEntryAuthorRejectedOrDisputed(entry: Pick<
 
 export function isEntryEligibleForProposerFix(entry: Pick<
   LedgerFindingEntry,
-  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'verification'
+  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'dispositionActor' | 'verification' | 'leadDecision'
 >): boolean {
   if (!isBlockingSeverity(entry.severity)) return false
   if (isBlockingEntryResolved(entry)) return false
@@ -137,7 +149,7 @@ export function computeProposerFixQueue(
   const currentRoundTrackedBySlot = new Map<ReviewerSlotId, number>()
 
   for (const entry of entries) {
-    if (isBlockingSeverity(entry.severity) && currentRound !== undefined) {
+    if (currentRound !== undefined) {
       const obs = Array.isArray(entry.observations) ? entry.observations : []
       const perSlotObs = new Map<ReviewerSlotId, number>()
       for (const o of obs) {
@@ -145,12 +157,12 @@ export function computeProposerFixQueue(
           perSlotObs.set(o.slotId, (perSlotObs.get(o.slotId) ?? 0) + 1)
         }
       }
-      if (obs.length === 0 && entry.lastSeenRound === currentRound) {
+      if (obs.length === 0 && entry.lastSeenRound === currentRound && (isBlockingSeverity(entry.severity) || entry.leadDecision === 'downgraded' || entry.leadDecision === 'rejected')) {
         for (const s of entry.sources || []) {
           perSlotObs.set(s, Math.max(perSlotObs.get(s) ?? 0, 1))
         }
       }
-      if (Array.isArray(entry.verifications)) {
+      if (isBlockingSeverity(entry.severity) && Array.isArray(entry.verifications)) {
         for (const v of entry.verifications) {
           if (
             v.round === currentRound &&
@@ -481,6 +493,19 @@ function normalizeLedgerEntry(raw: unknown): LedgerFindingEntry | null {
       : {}),
     ...(verifications.length > 0 ? { verifications } : {}),
     ...(rec.requiresVerification === true ? { requiresVerification: true } : {}),
+    ...(rec.leadDecision === 'confirmed' || rec.leadDecision === 'rejected' || rec.leadDecision === 'downgraded'
+      ? { leadDecision: rec.leadDecision as LeadConfirmationDecision }
+      : {}),
+    ...(rec.leadSeverity === 'high' || rec.leadSeverity === 'medium' || rec.leadSeverity === 'low' || rec.leadSeverity === 'info'
+      ? { leadSeverity: rec.leadSeverity as FindingSeverity }
+      : {}),
+    ...(sanitizeShortText(rec.leadReason, 400) ? { leadReason: sanitizeShortText(rec.leadReason, 400) } : {}),
+    ...(typeof rec.leadSlotId === 'string' && isValidReviewerSlotId(rec.leadSlotId)
+      ? { leadSlotId: rec.leadSlotId }
+      : {}),
+    ...(typeof rec.leadUpdatedAt === 'string' && rec.leadUpdatedAt.trim()
+      ? { leadUpdatedAt: rec.leadUpdatedAt.trim() }
+      : {}),
     history
   }
 }
@@ -544,12 +569,27 @@ export function readFindingsLedger(dir: string): CrFindingsLedger | null {
           })
           .filter((q): q is ProposerFixQueueEntry => q !== null)
       : undefined
+    const leadReviewer =
+      typeof parsed.leadReviewer === 'string' && isValidReviewerSlotId(parsed.leadReviewer)
+        ? parsed.leadReviewer
+        : undefined
+    const leadConfirmationStatus =
+      parsed.leadConfirmationStatus === 'pending' ||
+      parsed.leadConfirmationStatus === 'confirmed' ||
+      parsed.leadConfirmationStatus === 'unparsed' ||
+      parsed.leadConfirmationStatus === 'skipped'
+        ? parsed.leadConfirmationStatus
+        : undefined
+    const leadConfirmationSummary = sanitizeShortText(parsed.leadConfirmationSummary, 600)
     return {
       schemaVersion: 1,
       runId,
       round,
       ...(previousRunId ? { previousRunId } : {}),
       updatedAt,
+      ...(leadReviewer ? { leadReviewer } : {}),
+      ...(leadConfirmationStatus ? { leadConfirmationStatus } : {}),
+      ...(leadConfirmationSummary ? { leadConfirmationSummary } : {}),
       ...(missingVerificationSlots && missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
       ...(missingVerificationIssueIds && missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
       ...(proposerFixQueue && proposerFixQueue.length > 0 ? { proposerFixQueue } : {}),
@@ -722,6 +762,9 @@ export type BuildOrReconcileLedgerInput = {
   existingLedger?: CrFindingsLedger | null
   reports: ReconcileLedgerReportInput[]
   fixes?: ReconcileLedgerFixInput[]
+  leadReviewer?: ReviewerSlotId
+  leadConfirmationRequired?: boolean
+  leadConfirmation?: ParsedLeadConfirmation | null
   expectedSlots?: readonly ReviewerSlotId[]
   summaryBlockingBySlot?: readonly SlotSummaryBlockingInfo[]
   allReportsReady?: boolean
@@ -870,6 +913,138 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
       entriesById.set(issueId, entry)
       existingNonInherited.push(entry)
     }
+  }
+
+  // 2.5. Apply Lead Reviewer final confirmation decisions (strictly preserving user overrides).
+  const activeLeadSlot: ReviewerSlotId | undefined =
+    input.leadReviewer && isValidReviewerSlotId(input.leadReviewer)
+      ? input.leadReviewer
+      : (input.leadConfirmation?.leadSlotId && isValidReviewerSlotId(input.leadConfirmation.leadSlotId)
+          ? input.leadConfirmation.leadSlotId
+          : undefined)
+  let leadConfirmationStatus: CrFindingsLedger['leadConfirmationStatus']
+  let leadConfirmationSummary: string | undefined
+  if (input.leadConfirmation) {
+    if (!input.leadConfirmation.parsed) {
+      leadConfirmationStatus = 'unparsed'
+    } else {
+      leadConfirmationStatus = 'confirmed'
+      leadConfirmationSummary = input.leadConfirmation.summary
+      const leadActor: FindingActor = activeLeadSlot ?? 'lead'
+      for (const item of input.leadConfirmation.items) {
+        const entry = entriesById.get(item.issueId)
+        if (!entry) continue
+        const userOwned = entry.validityActor === 'user' || entry.dispositionActor === 'user'
+        entry.leadDecision = item.decision
+        if (activeLeadSlot) entry.leadSlotId = activeLeadSlot
+        if (item.reason) entry.leadReason = item.reason
+        else delete entry.leadReason
+        entry.leadUpdatedAt = nowIso
+
+        if (item.decision === 'confirmed') {
+          const verifiedSev = item.severity ?? entry.severity
+          entry.leadSeverity = verifiedSev
+          if (!userOwned) {
+            entry.severity = verifiedSev
+            if (isBlockingSeverity(entry.severity)) {
+              if (entry.evidence) delete entry.missingEvidence
+              else entry.missingEvidence = true
+            } else {
+              delete entry.missingEvidence
+            }
+            if (entry.validity !== 'confirmed') {
+              setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
+              delete entry.withdrawnWithEvidence
+            }
+          }
+        } else if (item.decision === 'rejected') {
+          delete entry.leadSeverity
+          if (!userOwned) {
+            setValidity(entry, 'rejected', leadActor, nowIso, item.reason, item.evidence)
+            delete entry.withdrawnWithEvidence
+          }
+        } else if (item.decision === 'downgraded') {
+          const nextSev = item.severity ?? 'low'
+          entry.leadSeverity = nextSev
+          if (!userOwned) {
+            entry.severity = nextSev
+            if (!isBlockingSeverity(entry.severity)) {
+              delete entry.missingEvidence
+            }
+            if (entry.validity === 'pending') {
+              setValidity(entry, 'confirmed', leadActor, nowIso, item.reason, item.evidence)
+            }
+          }
+        }
+      }
+
+      if (Array.isArray(input.leadConfirmation.addedFindings) && input.leadConfirmation.addedFindings.length > 0 && activeLeadSlot) {
+        for (const af of input.leadConfirmation.addedFindings) {
+          const obs: LedgerObservation = {
+            slotId: activeLeadSlot,
+            severity: af.severity,
+            ...(af.file ? { file: af.file } : {}),
+            ...(af.line !== undefined ? { line: af.line } : {}),
+            ...(af.isDirectory !== undefined ? { isDirectory: af.isDirectory } : {}),
+            title: af.title,
+            ...(af.detail ? { detail: af.detail } : {}),
+            ...(af.evidence ? { evidence: af.evidence } : {}),
+            round: input.round
+          }
+          const obsK = observationKey(obs)
+          const existingAdded = Array.from(entriesById.values()).find(
+            e => e.observations.some(o => observationKey(o) === obsK)
+          )
+          if (existingAdded) {
+            existingAdded.leadDecision = 'confirmed'
+            existingAdded.leadSeverity = af.severity
+            existingAdded.leadSlotId = activeLeadSlot
+            existingAdded.leadUpdatedAt = nowIso
+            continue
+          }
+          maxNum++
+          const newId = formatIssueId(maxNum)
+          const blocking = isBlockingSeverity(af.severity)
+          const addedEntry: LedgerFindingEntry = {
+            issueId: newId,
+            severity: af.severity,
+            ...(af.file ? { file: af.file } : {}),
+            ...(af.line !== undefined ? { line: af.line } : {}),
+            ...(af.isDirectory !== undefined ? { isDirectory: af.isDirectory } : {}),
+            title: af.title,
+            ...(af.detail ? { detail: af.detail } : {}),
+            ...(af.evidence ? { evidence: af.evidence } : {}),
+            ...(blocking && !af.evidence ? { missingEvidence: true } : {}),
+            firstSeenRound: input.round,
+            lastSeenRound: input.round,
+            sources: [activeLeadSlot],
+            observations: [obs],
+            validity: 'confirmed',
+            validityActor: activeLeadSlot,
+            validityUpdatedAt: nowIso,
+            disposition: 'none',
+            verification: 'unverified',
+            leadDecision: 'confirmed',
+            leadSeverity: af.severity,
+            leadSlotId: activeLeadSlot,
+            leadUpdatedAt: nowIso,
+            history: [
+              {
+                field: 'validity',
+                from: 'pending',
+                to: 'confirmed',
+                actor: activeLeadSlot,
+                reason: 'Added by Lead Reviewer during final confirmation',
+                at: nowIso
+              }
+            ]
+          }
+          entriesById.set(newId, addedEntry)
+        }
+      }
+    }
+  } else if (activeLeadSlot) {
+    leadConfirmationStatus = input.leadConfirmationRequired ? 'pending' : 'skipped'
   }
 
   // 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round.
@@ -1094,6 +1269,14 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
       if (prev.verificationUpdatedAt) entry.verificationUpdatedAt = prev.verificationUpdatedAt
     }
     if (
+      prev.leadDecision === entry.leadDecision &&
+      prev.leadSeverity === entry.leadSeverity &&
+      (prev.leadReason || '') === (entry.leadReason || '') &&
+      prev.leadSlotId === entry.leadSlotId
+    ) {
+      if (prev.leadUpdatedAt) entry.leadUpdatedAt = prev.leadUpdatedAt
+    }
+    if (
       prev.validity === entry.validity &&
       prev.disposition === entry.disposition &&
       prev.verification === entry.verification &&
@@ -1129,11 +1312,43 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
     round: input.round,
     ...(input.previousRunId ? { previousRunId: input.previousRunId } : {}),
     updatedAt: nowIso,
+    ...(activeLeadSlot ? { leadReviewer: activeLeadSlot } : {}),
+    ...(leadConfirmationStatus ? { leadConfirmationStatus } : {}),
+    ...(leadConfirmationSummary ? { leadConfirmationSummary } : {}),
     ...(missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
     ...(missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
     ...(proposerFixQueue.length > 0 ? { proposerFixQueue } : {}),
     entries: orderedEntries
   }
+}
+
+export function applyLeadConfirmationToLedger(
+  ledger: CrFindingsLedger,
+  parsedLead: ParsedLeadConfirmation,
+  options: {
+    leadSlotId: ReviewerSlotId
+    expectedSlots?: readonly ReviewerSlotId[]
+    isArchitectureMode?: boolean
+    nowIso?: string
+  }
+): CrFindingsLedger {
+  const configuredSlots =
+    Array.isArray(options.expectedSlots) && options.expectedSlots.length > 0
+      ? options.expectedSlots
+      : Array.from(new Set(ledger.entries.flatMap(e => e.sources)))
+  return buildOrReconcileFindingsLedger({
+    runId: ledger.runId,
+    round: ledger.round,
+    ...(ledger.previousRunId ? { previousRunId: ledger.previousRunId } : {}),
+    existingLedger: ledger,
+    reports: [],
+    leadReviewer: options.leadSlotId,
+    leadConfirmationRequired: true,
+    leadConfirmation: parsedLead,
+    expectedSlots: configuredSlots,
+    isArchitectureMode: options.isArchitectureMode,
+    nowIso: options.nowIso
+  })
 }
 
 export function applyUserFindingDecision(
@@ -1328,20 +1543,38 @@ export function syncRunFindingsLedger(
   const isArchMode = run.reviewMode === 'architecture'
   const { reports, fixes } = collectRunLedgerInputs(run, dir)
   const effectiveFixes = isArchMode ? [] : fixes
+  const configuredSlots =
+    Array.isArray(run.expected) && run.expected.length > 0
+      ? run.expected
+      : run.launched.map(item => slotKeyOf(item))
+  const coordState = readCoordinatorState(dir)
+  const explicitLeadPath = resolveCoordinatorLeadConfirmationPath(dir, coordState?.leadConfirmationPath)
+  const leadFilePath = resolveLeadConfirmationFilePath(dir, {
+    round: Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1,
+    ...(explicitLeadPath ? { explicitPath: explicitLeadPath } : {})
+  })
+  const parsedLead = leadFilePath ? readLeadConfirmationReport(leadFilePath, run.workspacePath) : null
+  const leadReviewerSlot =
+    run.leadReviewer && isValidReviewerSlotId(run.leadReviewer)
+      ? run.leadReviewer
+      : (coordState?.leadReviewer && isValidReviewerSlotId(coordState.leadReviewer) ? coordState.leadReviewer : undefined)
+  const leadConfirmationRequired = Boolean(
+    leadReviewerSlot &&
+    configuredSlots.length >= 2 &&
+    configuredSlots.includes(leadReviewerSlot)
+  )
   const hasAnyStructuredInput =
     reports.some(r => r.findings.length > 0 || Boolean(r.verification?.present)) ||
     Boolean(previous && previous.entries.length > 0) ||
-    Boolean(existing)
+    Boolean(existing) ||
+    Boolean(parsedLead) ||
+    leadConfirmationRequired
 
   if (!options?.force && !hasAnyStructuredInput) {
     return { ledger: existing, changed: false }
   }
 
   const allReportsReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
-  const configuredSlots =
-    Array.isArray(run.expected) && run.expected.length > 0
-      ? run.expected
-      : run.launched.map(item => slotKeyOf(item))
   const summaryBlockingBySlot: SlotSummaryBlockingInfo[] = run.launched
     .filter(item => item.stage === 'reportReady' && item.findings)
     .map(item => ({
@@ -1359,6 +1592,9 @@ export function syncRunFindingsLedger(
     existingLedger: existing,
     reports,
     fixes: effectiveFixes,
+    ...(leadReviewerSlot ? { leadReviewer: leadReviewerSlot } : {}),
+    leadConfirmationRequired,
+    ...(parsedLead ? { leadConfirmation: parsedLead } : {}),
     expectedSlots: configuredSlots,
     summaryBlockingBySlot,
     allReportsReady,
@@ -1436,6 +1672,12 @@ export function buildSeededLedgerForRetry(options: {
     entry.sources = keptSources.length > 0
       ? keptSources
       : Array.from(new Set(keptObs.map(o => o.slotId)))
+    // Clear prior Lead confirmation metadata so Lead re-confirms once retry completes.
+    delete entry.leadDecision
+    delete entry.leadSeverity
+    delete entry.leadReason
+    delete entry.leadSlotId
+    delete entry.leadUpdatedAt
     const bestEvidence = keptObs.find(o => Boolean(o.evidence))?.evidence ?? entry.evidence
     if (bestEvidence) {
       entry.evidence = bestEvidence

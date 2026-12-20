@@ -36,7 +36,7 @@ import {
   readTextPrefix,
   resolveRegularFileInsideDir
 } from './paths'
-import { parseReviewArchitectureLensBlock, parseReviewCrossReviewBlock, recomputeRunDedupedFindings } from './report-parse'
+import { LEAD_CONFIRMATION_FILENAME, parseReviewArchitectureLensBlock, parseReviewCrossReviewBlock, recomputeRunDedupedFindings, resolveLeadConfirmationFilePath } from './report-parse'
 import { launchCapabilities } from './spec'
 import type { Run } from './types'
 
@@ -209,6 +209,16 @@ export function latestEvidenceTimestamp(run: Run): number {
   } else if (run.fixHandoff?.completedAt) {
     maxTs = Math.max(maxTs, run.fixHandoff.completedAt)
   }
+  if (run.leadConfirmation?.completedAt) {
+    maxTs = Math.max(maxTs, run.leadConfirmation.completedAt)
+  }
+  if (run.leadReviewer && run.reportDir) {
+    const leadFile = resolveLeadConfirmationFilePath(run.reportDir, { round: run.round })
+    if (leadFile) {
+      const st = fs.lstatSync(leadFile, { throwIfNoEntry: false })
+      if (st?.isFile()) maxTs = Math.max(maxTs, Math.floor(st.mtimeMs))
+    }
+  }
   if (run.reviewMode === 'architecture') {
     const archBrief = readSafeArchitectureBrief(run.reportDir)
     if (archBrief) maxTs = Math.max(maxTs, archBrief.mtimeMs)
@@ -372,12 +382,18 @@ function buildSlotLabelMap(run: Run): Map<ReviewerSlotId, string> {
 function formatLedgerEntryState(entry: LedgerFindingEntry, str: ReviewDocStrings): string {
   const lbl = str.ledgerStateLabels
   const parts: string[] = []
-  if (entry.validity === 'rejected') {
+  if (entry.leadDecision === 'rejected' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
+    parts.push(lbl.leadRejected)
+  } else if (entry.validity === 'rejected') {
     if (entry.validityActor === 'user') parts.push(lbl.userRejected)
     else if (entry.withdrawnWithEvidence) parts.push(lbl.reviewerWithdrawn)
     else parts.push(lbl.authorRejected)
   } else if (entry.validity === 'disputed') {
     parts.push(lbl.disputed)
+  } else if (entry.leadDecision === 'downgraded') {
+    parts.push(lbl.leadDowngraded)
+  } else if (entry.leadDecision === 'confirmed') {
+    parts.push(lbl.leadConfirmed)
   } else if (entry.validity === 'confirmed') {
     parts.push(lbl.confirmed)
   } else {
@@ -392,7 +408,7 @@ function formatLedgerEntryState(entry: LedgerFindingEntry, str: ReviewDocStrings
   else if (entry.verification === 'failed') parts.push(lbl.failed)
   else if (entry.requiresVerification) parts.push(lbl.unverified)
 
-  const reason = entry.dispositionReason || entry.validityReason || entry.verificationReason
+  const reason = entry.dispositionReason || entry.leadReason || entry.validityReason || entry.verificationReason
   const base = parts.join(' · ')
   return reason ? `${base} (${truncateInline(reason, 90)})` : base
 }
@@ -415,6 +431,8 @@ export function computeSummaryFingerprint(run: Run): string {
     .map(x => [slotKeyOf(x), x.coverage?.status ?? 'undeclared', (x.coverage?.skipped || []).length])
   const ledgerDigest = run.findingsLedger
     ? {
+        leadReviewer: run.findingsLedger.leadReviewer ?? '',
+        leadConfirmationStatus: run.findingsLedger.leadConfirmationStatus ?? '',
         missingSlots: run.findingsLedger.missingVerificationSlots ?? [],
         missingIds: run.findingsLedger.missingVerificationIssueIds ?? [],
         entries: run.findingsLedger.entries.map(e => [
@@ -428,6 +446,9 @@ export function computeSummaryFingerprint(run: Run): string {
           e.dispositionActor ?? '',
           e.dispositionReason ?? '',
           e.verification,
+          e.leadDecision ?? '',
+          e.leadSeverity ?? '',
+          e.leadReason ?? '',
           e.missingEvidence ? 1 : 0,
           e.requiresVerification ? 1 : 0,
           e.sources.join(',')
@@ -466,6 +487,18 @@ export function computeSummaryFingerprint(run: Run): string {
       fixNextRunId: run.fixHandoff?.nextRunId ?? '',
       fixHaltSource: run.fixHandoff?.haltSource ?? '',
       fixQueueState,
+      leadReviewer: run.leadReviewer ?? '',
+      leadPhase: run.leadConfirmation?.phase ?? null,
+      leadCounts: run.leadConfirmation
+        ? [
+            run.leadConfirmation.confirmedCount ?? 0,
+            run.leadConfirmation.rejectedCount ?? 0,
+            run.leadConfirmation.downgradedCount ?? 0,
+            run.leadConfirmation.addedCount ?? 0
+          ]
+        : null,
+      leadSummary: run.leadConfirmation?.summary ?? '',
+      leadError: run.leadConfirmation?.error ?? '',
       stopRequestedAt: run.stopRequestedAt ?? 0,
       stopReason: run.stopReason ?? '',
       stalledAt: run.stalledAt ?? 0,
@@ -550,6 +583,8 @@ export function buildRunSummaryMarkdown(
     reason: gate.reason,
     final: stats.verdict !== 'IN_PROGRESS',
     handoffPhase: run.fixHandoff?.phase ?? null,
+    ...(run.leadReviewer ? { leadReviewer: run.leadReviewer } : {}),
+    ...(run.leadConfirmation ? { leadConfirmationPhase: run.leadConfirmation.phase } : {}),
     ...(run.architectureCrossReview ? { archCrossReviewPhase: run.architectureCrossReview.phase } : {}),
     ...(run.reconciledCoordinatorUpdatedAt !== undefined
       ? { reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt }
@@ -615,6 +650,21 @@ export function buildRunSummaryMarkdown(
   const contribSummary = reviewerContributionSummary(run, slotLabels, str)
   if (contribSummary) {
     lines.push(`| ${str.reviewerContribField} | ${contribSummary} |`)
+  }
+  if (run.leadReviewer) {
+    const leadLabel = slotLabels.get(run.leadReviewer) ?? run.leadReviewer
+    const lc = run.leadConfirmation
+    if (lc?.phase === 'confirmed') {
+      lines.push(
+        `| ${str.leadReviewerField} | ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0)} |`
+      )
+    } else if (lc?.phase === 'unparsed' || lc?.phase === 'failed' || gate.reason === 'leadConfirmationUnparsed') {
+      lines.push(`| ${str.leadReviewerField} | **${str.leadUnparsedNotice(leadLabel, lc?.error)}** |`)
+    } else if (lc?.phase === 'confirming' || lc?.phase === 'pending') {
+      lines.push(`| ${str.leadReviewerField} | \`${leadLabel}\` · ${str.leadConfirmingTag} |`)
+    } else {
+      lines.push(`| ${str.leadReviewerField} | \`${leadLabel}\` |`)
+    }
   }
   if (gate.unparsedSlots && gate.unparsedSlots.length > 0) {
     const unparsedLabels = gate.unparsedSlots.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
@@ -784,10 +834,62 @@ export function buildRunSummaryMarkdown(
     }
   }
 
+  if (!isArch && run.leadConfirmation && (run.leadConfirmation.phase === 'confirmed' || run.leadConfirmation.phase === 'unparsed' || run.leadConfirmation.phase === 'failed')) {
+    const lc = run.leadConfirmation
+    const leadLabel = slotLabels.get(lc.slotId) ?? lc.slotId
+    lines.push('', str.leadConfirmationHeading, '')
+    if (lc.phase === 'confirmed') {
+      lines.push(`- ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0)}`)
+      if (lc.summary) lines.push(`- ${truncateInline(lc.summary, 300)}`)
+    } else {
+      lines.push(`- **${str.leadUnparsedNotice(leadLabel, lc.error)}**`)
+    }
+    const leadRel = path.relative(run.reportDir, lc.reportPath).replace(/\\/g, '/')
+    if (leadRel && !leadRel.startsWith('..') && hasSafeRunArtifact(run.reportDir, leadRel)) {
+      lines.push(`- ${str.leadConfirmationReportLabel}: [\`${leadRel}\`](./${leadRel})`)
+    }
+  }
+
   if (isArch) {
     const archBrief = readSafeArchitectureBrief(run.reportDir)
-    lines.push('', str.archSynthesisHeading, '')
-    if (archBrief) {
+    const leadArchRec = run.leadConfirmation?.phase === 'confirmed' ? run.leadConfirmation.architectureRecommendation : undefined
+    lines.push('', leadArchRec ? str.leadArchRecommendationHeading : str.archSynthesisHeading, '')
+    if (leadArchRec) {
+      const leadLabel = slotLabels.get(run.leadConfirmation!.slotId) ?? run.leadConfirmation!.slotId
+      if (run.leadConfirmation!.summary) {
+        lines.push(`> **${leadLabel}**: ${truncateInline(run.leadConfirmation!.summary, 360)}`, '')
+      }
+      if (leadArchRec.confirmedOptimizations && leadArchRec.confirmedOptimizations.length > 0) {
+        lines.push(str.leadArchConfirmedOptHeading)
+        for (const opt of leadArchRec.confirmedOptimizations) lines.push(`- ${opt}`)
+        lines.push('')
+      }
+      if (leadArchRec.adjudicatedDisagreements && leadArchRec.adjudicatedDisagreements.length > 0) {
+        lines.push(str.leadArchAdjudicatedHeading)
+        for (const d of leadArchRec.adjudicatedDisagreements) {
+          lines.push(`- **${d.topic}**: ${d.resolution}${d.rationale ? ` — ${d.rationale}` : ''}`)
+        }
+        lines.push('')
+      }
+      if (leadArchRec.rejectedProposals && leadArchRec.rejectedProposals.length > 0) {
+        lines.push(str.leadArchRejectedHeading)
+        for (const rp of leadArchRec.rejectedProposals) {
+          lines.push(`- ${rp.proposal}${rp.reason ? ` — ${rp.reason}` : ''}`)
+        }
+        lines.push('')
+      }
+      if (leadArchRec.remainingTradeOffs && leadArchRec.remainingTradeOffs.length > 0) {
+        lines.push(str.leadArchTradeOffsHeading)
+        for (const to of leadArchRec.remainingTradeOffs) lines.push(`- [ ] ${to}`)
+        lines.push('')
+      }
+      if (leadArchRec.simplerAlternative || leadArchRec.falsificationCondition) {
+        lines.push(str.archAlternativesHeading)
+        if (leadArchRec.simplerAlternative) lines.push(`- **${str.archSimplerAltLabel}**: ${leadArchRec.simplerAlternative}`)
+        if (leadArchRec.falsificationCondition) lines.push(`- **${str.archFalsificationLabel}**: ${leadArchRec.falsificationCondition}`)
+        lines.push('')
+      }
+    } else if (archBrief) {
       // Embed the coordinator-authored 3-section architecture-brief.md deterministically so post-session-close
       // rewrites of review-summary.md and LATEST-SUMMARY.md always preserve it without write races.
       const normalizedBody = archBrief.content
@@ -953,6 +1055,13 @@ export function buildRunSummaryMarkdown(
   }
 
   lines.push(str.artifactsHeading, '')
+  const resolvedLeadArtifact = resolveLeadConfirmationFilePath(run.reportDir, { round: run.round })
+  if (resolvedLeadArtifact) {
+    const relLead = path.relative(run.reportDir, resolvedLeadArtifact).replace(/\\/g, '/')
+    if (relLead && !relLead.startsWith('..')) {
+      lines.push(`- ${str.leadConfirmationReportLabel}: [\`${relLead}\`](./${relLead})`)
+    }
+  }
   if (hasSafeRunArtifact(run.reportDir, 'architecture-brief.md')) {
     lines.push(`- ${str.architectureBriefLabel}: [\`architecture-brief.md\`](./architecture-brief.md)`)
   }
@@ -989,11 +1098,13 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
       ? run.findingsLedger.entries
       : null
   if (historyLedgerEntries) {
-    // Always preserve user-triaged (rejected / accepted_risk) and disputed entries alongside top findings.
+    // Always preserve user-triaged (rejected / accepted_risk), Lead-rejected/downgraded, and disputed entries alongside top findings.
     const mustPreserve = historyLedgerEntries.filter(
       e =>
         (e.validity === 'rejected' && e.validityActor === 'user') ||
         e.disposition === 'accepted_risk' ||
+        e.leadDecision === 'rejected' ||
+        e.leadDecision === 'downgraded' ||
         e.validity === 'disputed' ||
         (e.validity === 'rejected' && !e.withdrawnWithEvidence)
     )
@@ -1064,6 +1175,17 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   const historyContrib = reviewerContributionSummary(run, slotLabels, str)
   if (historyContrib) {
     lines.push(`- **${str.historyReviewerContribLabel}**: ${historyContrib}`)
+  }
+  if (run.leadConfirmation) {
+    const lc = run.leadConfirmation
+    const leadLabel = slotLabels.get(lc.slotId) ?? lc.slotId
+    if (lc.phase === 'confirmed') {
+      lines.push(
+        `- **${str.historyLeadConfirmationLabel}**: ${str.leadConfirmedSummary(leadLabel, lc.confirmedCount ?? 0, lc.rejectedCount ?? 0, lc.downgradedCount ?? 0, lc.addedCount ?? 0)}`
+      )
+    } else if (lc.phase === 'unparsed' || lc.phase === 'failed') {
+      lines.push(`- **${str.historyLeadConfirmationLabel}**: ${str.leadUnparsedNotice(leadLabel, lc.error)}`)
+    }
   }
   for (const h of topHighlights) {
     lines.push(`- ${h}`)
@@ -1158,7 +1280,7 @@ export function writeRunSummaryArtifacts(
 
 export function readRunReportDocument(
   run: Run,
-  options: { kind: 'summary' | 'brief' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+  options: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
 ): CrReadReportResult {
   let reportDir: string
   let bucketDir: string
@@ -1248,6 +1370,24 @@ export function readRunReportDocument(
       mtimeMs: archBriefInfo.mtimeMs,
       size: archBriefInfo.size,
       fullPath: archBriefInfo.path
+    })
+  }
+
+  const resolvedLeadFile = resolveLeadConfirmationFilePath(reportDir, {
+    round: run.round,
+    ...(run.leadConfirmation?.reportPath ? { explicitPath: run.leadConfirmation.reportPath } : {})
+  })
+  const leadInfo = resolvedLeadFile ? resolveRegularFileInsideDir(reportDir, resolvedLeadFile) : null
+  if (leadInfo) {
+    const leadSlotId = run.leadConfirmation?.slotId ?? run.leadReviewer
+    pushDoc({
+      id: 'lead',
+      kind: 'lead',
+      ...(leadSlotId ? { agent: baseAgentOf(leadSlotId), slotId: leadSlotId } : {}),
+      fileName: path.basename(leadInfo.path),
+      mtimeMs: leadInfo.mtimeMs,
+      size: leadInfo.size,
+      fullPath: leadInfo.path
     })
   }
 
@@ -1349,6 +1489,9 @@ export function readRunReportDocument(
   } else if (options.kind === 'brief') {
     selected = docs.find(d => d.id === 'brief')
     if (!selected) return { ok: false, error: 'Architecture brief is not available yet' }
+  } else if (options.kind === 'lead') {
+    selected = docs.find(d => d.id === 'lead')
+    if (!selected) return { ok: false, error: 'Lead confirmation report is not available yet' }
   } else if (options.kind === 'proposal') {
     selected = docs.find(d => d.id === 'proposal')
     if (!selected) return { ok: false, error: 'Proposal brief is not available yet' }
