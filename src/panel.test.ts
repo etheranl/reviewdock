@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -4101,6 +4101,123 @@ test('real Chromium renders proposer-sequential fix preview, single-reviewer sel
           check(Boolean(preview) && preview.dataset.fixPlanReason === 'reviewer-fix-needs-peer' && preview.classList.contains('is-warn'), 'Legacy reviewer-fix-needs-peer renders in ' + loc);
           check(document.documentElement.scrollWidth === 330, 'Legacy reviewer-fix-needs-peer zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium renders Codex Fast (serviceTier) toggle, persists selection, keeps Claude fastMode gated, and causes zero 330px overflow across all 11 locales', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision;
+
+        // Add a Codex model WITHOUT serviceTier alongside default serviceTier-capable models
+        fixture.catalog.agents.codex = [
+          {
+            id: 'gpt-6.3-astra',
+            label: 'GPT-6.3-Astra',
+            efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+            speeds: [{ value: 'fast', label: 'Fast', description: '2x speed, increased usage', kind: 'serviceTier', serviceTier: 'priority' }]
+          },
+          {
+            id: 'gpt-plain-no-tier',
+            label: 'GPT Plain',
+            efforts: ['medium', 'high']
+          }
+        ];
+        fixture.config.reviewers = ['codex'];
+        fixture.config.primaryAgents = ['codex', 'claude', 'devin', 'antigravity'];
+        fixture.config.agentOrder = ['codex', 'claude', 'devin', 'antigravity', 'cursor', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.agents.codex = { model: 'gpt-6.3-astra', effort: 'high' };
+        fixture.config.agents.claude = { model: 'claude-opus-5-5', effort: 'high' };
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 1. Codex renders Standard (active by default) + Fast button + Terminal-CLI hint; Claude renders NO speed buttons and shows speedClient hint
+        const codexCard = q('[data-agent-card="codex"]');
+        const claudeCard = q('[data-agent-card="claude"]');
+        check(Boolean(codexCard), 'Codex card rendered');
+        check(Boolean(claudeCard), 'Claude card rendered');
+        const codexStdBtn = codexCard.querySelector('[data-action="set-speed"][data-speed="standard"]');
+        const codexFastBtn = codexCard.querySelector('[data-action="set-speed"][data-speed="fast"]');
+        check(Boolean(codexStdBtn) && codexStdBtn.getAttribute('aria-pressed') === 'true', 'Codex Standard active by default');
+        check(Boolean(codexFastBtn) && codexFastBtn.getAttribute('aria-pressed') === 'false', 'Codex Fast unselected by default');
+        check(!q('.summary-speed-tag'), 'No summary speed tag when Codex is Standard');
+        const termHint = codexCard.querySelector('[data-speed-scope-hint="terminal"]');
+        check(Boolean(termHint) && termHint.textContent.trim().length > 0 && (termHint.getAttribute('title') || '').includes('-c service_tier'), 'Codex terminal scope hint and tooltip rendered');
+        check(claudeCard.querySelectorAll('[data-action="set-speed"]').length === 0, 'Claude fastMode must remain hidden');
+        check((claudeCard.textContent || '').includes('Speed follows client settings') || (claudeCard.textContent || '').includes('速度跟随客户端自身设置'), 'Claude still renders speedClient hint');
+
+        // 2. Toggle Codex Fast ON -> sends serviceTier='priority', fast=true, persists & renders active Fast pill + summary tag
+        codexFastBtn.click();
+        await tick();
+        const fastCall = [...calls].reverse().find(c => c.method === 'cr.setAgentModel' && c.input && c.input.agent === 'codex');
+        check(Boolean(fastCall), 'cr.setAgentModel invoked for Codex Fast');
+        check(fastCall.input.speed === 'fast' && fastCall.input.fast === true && fastCall.input.serviceTier === 'priority', 'Codex Fast payload carries speed/fast/serviceTier');
+        fixture.config.agents.codex = { model: 'gpt-6.3-astra', effort: 'high', speed: 'fast', fast: true, serviceTier: 'priority' };
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+        check(q('[data-agent-card="codex"] [data-action="set-speed"][data-speed="fast"]').getAttribute('aria-pressed') === 'true', 'Codex Fast button active after toggle');
+        check(Boolean(q('.summary-speed-tag')), 'Top summary renders Fast badge when Codex Fast is active');
+
+        // 3. Check ALL 11 locales at 330px viewport width for ZERO overflow and ZERO clipping
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const card = q('[data-agent-card="codex"]');
+          const hint = card.querySelector('[data-speed-scope-hint="terminal"]');
+          check(Boolean(hint) && hint.textContent.trim().length > 0, 'Terminal scope hint present in ' + loc);
+          const hintRect = hint.getBoundingClientRect();
+          const cardRect = card.getBoundingClientRect();
+          check(hintRect.right <= cardRect.right + 1, 'Terminal scope hint must not overflow card right edge in ' + loc);
+          const claude = q('[data-agent-card="claude"]');
+          check(claude.querySelectorAll('[data-action="set-speed"]').length === 0, 'Claude fastMode stays hidden in ' + loc);
+          check(document.documentElement.scrollWidth === 330, 'Codex Fast zero horizontal overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // 4. Toggle Codex back to Standard -> clears speed/serviceTier (fast=false)
+        q('[data-agent-card="codex"] [data-action="set-speed"][data-speed="standard"]').click();
+        await tick();
+        const stdCall = [...calls].reverse().find(c => c.method === 'cr.setAgentModel' && c.input && c.input.agent === 'codex');
+        check(Boolean(stdCall) && stdCall.input.fast === false && !stdCall.input.serviceTier && !stdCall.input.speed, 'Toggling back to Standard clears serviceTier/speed');
+        fixture.config.agents.codex = { model: 'gpt-6.3-astra', effort: 'high', fast: false };
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+        check(!q('.summary-speed-tag'), 'Top summary clears Fast badge when Standard');
+
+        // 5. Switch to a Codex model without serviceTier -> hides speed row and terminal scope hint
+        q('[data-agent-card="codex"] [data-action="set-speed"][data-speed="fast"]').click();
+        await tick();
+        fixture.config.agents.codex = { model: 'gpt-6.3-astra', effort: 'high', speed: 'fast', fast: true, serviceTier: 'priority' };
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+        const modelSel = q('[data-agent-card="codex"] [data-action="select-model"]');
+        modelSel.value = 'gpt-plain-no-tier';
+        modelSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        const switchCall = [...calls].reverse().find(c => c.method === 'cr.setAgentModel' && c.input && c.input.model === 'gpt-plain-no-tier');
+        check(Boolean(switchCall) && switchCall.input.fast === false && !switchCall.input.serviceTier, 'Switching to non-serviceTier Codex model clears serviceTier');
+        fixture.config.agents.codex = { model: 'gpt-plain-no-tier', effort: 'high', fast: false };
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+        check(q('[data-agent-card="codex"]').querySelectorAll('[data-action="set-speed"]').length === 0, 'Speed row hidden for non-serviceTier Codex model');
+        check(!q('[data-agent-card="codex"] [data-speed-scope-hint="terminal"]'), 'Terminal scope hint hidden when model has no serviceTier');
+
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));

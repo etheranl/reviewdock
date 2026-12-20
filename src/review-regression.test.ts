@@ -119,7 +119,7 @@ else:
 test('all 8 agents frozen requests, official CLI arg arrays, receipts, and parallel dispatch', async () => isolated(async dir => {
   const config = createDefaultConfig()
   config.reviewers = [...DEFAULT_AGENT_ORDER]
-  config.agents.codex = { model: 'chosen', effort: 'high', serviceTier: 'priority', fast: true }
+  config.agents.codex = { model: 'gpt-6.2-astra', effort: 'high', serviceTier: 'priority', fast: true }
   config.agents.claude = { model: 'claude-opus-5-5', effort: 'high', fast: true }
   config.agents.devin.model = 'swe-high-lightning'
   config.agents.cursor = { model: 'cursor-fast', effort: 'high' }
@@ -137,7 +137,7 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
   await tick()
   assert.equal(calls.length, 8)
   const argsByAgent: Record<string, string[]> = {
-    codex: ['--model', 'chosen', '--effort', 'high'],
+    codex: ['--model', 'gpt-6.2-astra', '--effort', 'high'],
     devin: [],
     claude: ['--model', 'claude-opus-5-5', '--effort', 'high'], antigravity: ['--model', 'no-effort'],
     pi: ['--model', 'provider/m', '--effort', 'high'], cursor: ['--model', 'cursor-fast'], 'mimo-code': [], opencode: [] }
@@ -151,7 +151,12 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
   for (const item of done.launched) {
     assert.deepEqual(item.requested, config.agents[item.agent])
     assert.equal(item.effective.fast, undefined)
-    assert.equal(item.effective.serviceTier, undefined)
+    if (item.agent === 'codex') {
+      assert.equal(item.effective.serviceTier, 'priority')
+      assert.equal(item.effective.speed, 'fast')
+    } else {
+      assert.equal(item.effective.serviceTier, undefined)
+    }
     assert.equal(item.status, 'accepted')
     assert.equal(item.stage, 'promptDelivered')
     assert.equal(item.launchRef, 'orca_session_id:fixture')
@@ -1958,6 +1963,7 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
     assert.equal(content.includes('devin -p'), false, `${target.label} must not contain stale devin -p CLI description`)
     assert.equal(stale4TierRe.test(content), false, `${target.label} must not contain stale 4-tier review scope wording`)
     assert.ok(content.includes('agent.launch.before') && content.includes('DEVIN_MODEL'), `${target.label} must document automatic DEVIN_MODEL hook`)
+    assert.ok(content.includes('-c service_tier=priority'), `${target.label} must document Codex -c service_tier=priority terminal hook`)
     assert.ok(content.includes('Full repo'), `${target.label} must document Full repo scope`)
     assert.ok(content.includes('workspaceProfiles'), `${target.label} must document per-worktree workspaceProfiles`)
     assert.ok(content.includes('fix-origin.patch') && content.includes('fix-reviewer-'), `${target.label} must document role-named patch snapshots`)
