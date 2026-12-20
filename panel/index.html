@@ -3009,6 +3009,13 @@
         white-space: nowrap;
       }
 
+      .row-hint.is-wrap,
+      .speed-inline .row-hint {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        max-width: 100%;
+      }
+
       .static-chip {
         display: inline-flex;
         align-items: center;
@@ -3878,6 +3885,8 @@
             primaryAgents: 'Primary Agents', dragHint: 'Drag header to reorder or tuck', otherAgents: 'Other Agents',
             pillSelected: 'Selected', pillAdd: '+ Add', model: 'Model', effort: 'Effort', speed: 'Speed', standard: 'Standard',
             speedClient: 'Speed follows client settings', modelSpeedClient: 'Model & speed follow client settings',
+            speedTerminalHint: 'Terminal CLI only (not native Chat)',
+            speedTerminalTip: 'Injected via terminal launch hook (-c service_tier); does not apply when Codex runs in Orca native Chat mode',
             builtinHint: 'Built-in catalog · refresh to sync', unlisted: ' (unlisted)', otherVendor: 'Other', defaultLabel: 'Default',
             devinApply: 'Apply to new terminals', devinSets: 'Sets ', devinEmpty: 'No Devin model catalog found',
             devinHookDeprecated: 'Deprecated: will be removed in a future version',
@@ -4121,6 +4130,8 @@
             primaryAgents: '主力代理', dragHint: '拖动标题栏可排序或收纳', otherAgents: '其他代理',
             pillSelected: '参与评审', pillAdd: '+ 加入评审', model: '模型', effort: '思考', speed: '速度', standard: '标准',
             speedClient: '速度跟随客户端自身设置', modelSpeedClient: '模型与速度跟随客户端自身设置',
+            speedTerminalHint: '仅 Terminal CLI 生效（原生 Chat 不适用）',
+            speedTerminalTip: '通过终端启动钩子注入 -c service_tier；Codex 以 Orca 原生 Chat 模式运行时不生效',
             builtinHint: '当前为内置列表 · 点右上角可刷新', unlisted: '（目录未收录）', otherVendor: '其他', defaultLabel: '默认',
             devinApply: '新建终端自动应用此模型', devinSets: '自动设置 ', devinEmpty: '未发现 Devin 模型目录',
             devinHookDeprecated: '已弃用：将在未来版本移除',
@@ -4364,6 +4375,8 @@
             primaryAgents: '主力代理', dragHint: '拖曳標題列可排序或收納', otherAgents: '其他代理',
             pillSelected: '參與評審', pillAdd: '+ 加入評審', model: '模型', effort: '思考', speed: '速度', standard: '標準',
             speedClient: '速度跟隨用戶端自身設定', modelSpeedClient: '模型與速度跟隨用戶端自身設定',
+            speedTerminalHint: '僅 Terminal CLI 生效（原生 Chat 不適用）',
+            speedTerminalTip: '透過終端啟動鉤子注入 -c service_tier；Codex 以 Orca 原生 Chat 模式執行時不生效',
             builtinHint: '目前為內建列表 · 點右上角可重新整理', unlisted: '（目錄未收錄）', otherVendor: '其他', defaultLabel: '預設',
             devinApply: '新建終端自動套用此模型', devinSets: '自動設定 ', devinEmpty: '未找到 Devin 模型目錄',
             devinHookDeprecated: '已棄用：將在未來版本移除',
@@ -4607,6 +4620,8 @@
             primaryAgents: '主要エージェント', dragHint: 'ヘッダーをドラッグして並替え・格納', otherAgents: 'その他のエージェント',
             pillSelected: '参加中', pillAdd: '+ 追加', model: 'モデル', effort: '推論', speed: '速度', standard: '標準',
             speedClient: '速度はクライアント設定に従います', modelSpeedClient: 'モデルと速度はクライアント設定に従います',
+            speedTerminalHint: 'Terminal CLI のみ有効（ネイティブ Chat は対象外）',
+            speedTerminalTip: 'ターミナル起動フックで -c service_tier を注入します。Orca ネイティブ Chat モードの Codex には適用されません',
             builtinHint: '内蔵カタログ · 右上で更新', unlisted: '（未登録）', otherVendor: 'その他', defaultLabel: '既定',
             devinApply: '新規ターミナルに自動適用', devinSets: '設定: ', devinEmpty: 'Devin モデル一覧が見つかりません',
             devinHookDeprecated: '非推奨: 将来のバージョンで削除されます',
@@ -4850,6 +4865,8 @@
             primaryAgents: '주요 에이전트', dragHint: '헤더를 드래그해 순서 변경 및 접기', otherAgents: '기타 에이전트',
             pillSelected: '참여 중', pillAdd: '+ 추가', model: '모델', effort: '추론', speed: '속도', standard: '표준',
             speedClient: '속도는 클라이언트 설정을 따릅니다', modelSpeedClient: '모델과 속도는 클라이언트 설정을 따릅니다',
+            speedTerminalHint: 'Terminal CLI만 적용 (네이티브 Chat 제외)',
+            speedTerminalTip: '터미널 실행 훅으로 -c service_tier를 주입합니다. Orca 네이티브 Chat 모드의 Codex에는 적용되지 않습니다',
             builtinHint: '내장 목록 · 우측 상단에서 새로고침', unlisted: ' (미등록)', otherVendor: '기타', defaultLabel: '기본',
             devinApply: '새 터미널에 자동 적용', devinSets: '설정: ', devinEmpty: 'Devin 모델 목록을 찾을 수 없음',
             devinHookDeprecated: '더 이상 사용되지 않음: 향후 버전에서 제거됩니다',
@@ -5093,6 +5110,8 @@
             primaryAgents: 'Agentes principales', dragHint: 'Arrastra el encabezado para ordenar', otherAgents: 'Otros agentes',
             pillSelected: 'Activo', pillAdd: '+ Añadir', model: 'Modelo', effort: 'Nivel', speed: 'Veloc.', standard: 'Estándar',
             speedClient: 'Velocidad definida por el cliente', modelSpeedClient: 'Modelo y velocidad definidos por el cliente',
+            speedTerminalHint: 'Solo Terminal CLI (no Chat nativo)',
+            speedTerminalTip: 'Se inyecta mediante el hook de inicio en terminal (-c service_tier); no se aplica cuando Codex se ejecuta en el modo Chat nativo de Orca',
             builtinHint: 'Catálogo interno · actualiza para sincronizar', unlisted: ' (no listado)', otherVendor: 'Otros', defaultLabel: 'Predeterminado',
             devinApply: 'Aplicar en nuevas terminales', devinSets: 'Define ', devinEmpty: 'Sin catálogo de Devin',
             devinHookDeprecated: 'Obsoleto: se eliminará en una versión futura',
@@ -5336,6 +5355,8 @@
             primaryAgents: 'Agents principaux', dragHint: 'Glisser l’en-tête pour réordonner', otherAgents: 'Autres agents',
             pillSelected: 'Actif', pillAdd: '+ Ajouter', model: 'Modèle', effort: 'Effort', speed: 'Vitesse', standard: 'Standard',
             speedClient: 'Vitesse gérée par le client', modelSpeedClient: 'Modèle et vitesse gérés par le client',
+            speedTerminalHint: 'Terminal CLI uniquement (hors Chat natif)',
+            speedTerminalTip: 'Injecté via le hook de lancement terminal (-c service_tier) ; ne s\u2019applique pas lorsque Codex s\u2019exécute en mode Chat natif d\u2019Orca',
             builtinHint: 'Catalogue intégré · actualiser', unlisted: ' (non listé)', otherVendor: 'Autres', defaultLabel: 'Défaut',
             devinApply: 'Appliquer aux nouveaux terminaux', devinSets: 'Définit ', devinEmpty: 'Catalogue Devin introuvable',
             devinHookDeprecated: 'Obsolète : sera supprimé dans une version future',
@@ -5579,6 +5600,8 @@
             primaryAgents: 'Agentes principais', dragHint: 'Arraste o cabeçalho para ordenar', otherAgents: 'Outros agentes',
             pillSelected: 'Ativo', pillAdd: '+ Adicionar', model: 'Modelo', effort: 'Nível', speed: 'Veloc.', standard: 'Padrão',
             speedClient: 'Velocidade segue o cliente', modelSpeedClient: 'Modelo e velocidade seguem o cliente',
+            speedTerminalHint: 'Apenas Terminal CLI (não no Chat nativo)',
+            speedTerminalTip: 'Injetado via hook de inicialização de terminal (-c service_tier); não se aplica quando o Codex roda no modo Chat nativo do Orca',
             builtinHint: 'Catálogo interno · atualize para sincronizar', unlisted: ' (não listado)', otherVendor: 'Outros', defaultLabel: 'Padrão',
             devinApply: 'Aplicar em novos terminais', devinSets: 'Define ', devinEmpty: 'Catálogo Devin não encontrado',
             devinHookDeprecated: 'Obsoleto: será removido numa versão futura',
@@ -5822,6 +5845,8 @@
             primaryAgents: 'Основные агенты', dragHint: 'Перетащите заголовок для сортировки', otherAgents: 'Другие агенты',
             pillSelected: 'Выбран', pillAdd: '+ Добавить', model: 'Модель', effort: 'Уровень', speed: 'Скорость', standard: 'Стандарт',
             speedClient: 'Скорость задаётся в клиенте', modelSpeedClient: 'Модель и скорость задаются в клиенте',
+            speedTerminalHint: 'Только Terminal CLI (не нативный Chat)',
+            speedTerminalTip: 'Передаётся через хук запуска терминала (-c service_tier); не применяется при запуске Codex в нативном режиме Chat в Orca',
             builtinHint: 'Встроенный список · обновите', unlisted: ' (нет в списке)', otherVendor: 'Другие', defaultLabel: 'По умолчанию',
             devinApply: 'Применять в новых терминалах', devinSets: 'Задаёт ', devinEmpty: 'Каталог Devin не найден',
             devinHookDeprecated: 'Устарело: будет удалено в будущей версии',
@@ -6065,6 +6090,8 @@
             primaryAgents: 'Ana Ajanlar', dragHint: 'Sıralamak için başlığı sürükleyin', otherAgents: 'Diğer Ajanlar',
             pillSelected: 'Seçili', pillAdd: '+ Ekle', model: 'Model', effort: 'Düzey', speed: 'Hız', standard: 'Standart',
             speedClient: 'Hız istemci ayarını izler', modelSpeedClient: 'Model ve hız istemci ayarını izler',
+            speedTerminalHint: 'Yalnızca Terminal CLI (yerel Chat hariç)',
+            speedTerminalTip: 'Terminal başlatma kancası (-c service_tier) ile enjekte edilir; Codex, Orca yerel Chat modunda çalışırken geçerli değildir',
             builtinHint: 'Yerleşik liste · eşitlemek için yenileyin', unlisted: ' (liste dışı)', otherVendor: 'Diğer', defaultLabel: 'Varsayılan',
             devinApply: 'Yeni terminallere uygula', devinSets: 'Ayarlar: ', devinEmpty: 'Devin kataloğu bulunamadı',
             devinHookDeprecated: 'Kullanımdan kaldırıldı: gelecek sürümde kaldırılacak',
@@ -6308,6 +6335,8 @@
             primaryAgents: 'Primäre Agenten', dragHint: 'Kopfzeile ziehen zum Sortieren', otherAgents: 'Weitere Agenten',
             pillSelected: 'Gewählt', pillAdd: '+ Hinzufügen', model: 'Modell', effort: 'Stufe', speed: 'Tempo', standard: 'Standard',
             speedClient: 'Tempo folgt den Client-Einstellungen', modelSpeedClient: 'Modell & Tempo folgen dem Client',
+            speedTerminalHint: 'Nur Terminal-CLI (nicht nativer Chat)',
+            speedTerminalTip: 'Wird über den Terminal-Starthook (-c service_tier) eingefügt; gilt nicht im nativen Orca-Chat-Modus von Codex',
             builtinHint: 'Integrierte Liste · oben aktualisieren', unlisted: ' (nicht gelistet)', otherVendor: 'Sonstige', defaultLabel: 'Standard',
             devinApply: 'Auf neue Terminals anwenden', devinSets: 'Setzt ', devinEmpty: 'Kein Devin-Katalog gefunden',
             devinHookDeprecated: 'Veraltet: wird in einer künftigen Version entfernt',
@@ -7494,7 +7523,16 @@
             modelLabel = (matched && matched.label) || choice.model
             effortLabel = choice.effort ? formatEffortShort(choice.effort) : ''
             var activeSp = resolveActiveStandardSpeed(matched, choice)
-            speedLabel = formatSpeedLabel((activeSp && activeSp.value) || choice.speed)
+            var sumCaps = snap.launchCapabilities && snap.launchCapabilities[baseId]
+            var spSupported = Boolean(
+              activeSp &&
+                sumCaps &&
+                ((sumCaps.variant && activeSp.kind === 'variant') ||
+                  (sumCaps.serviceTier && activeSp.kind === 'serviceTier'))
+            )
+            speedLabel = spSupported
+              ? formatSpeedLabel(activeSp.value)
+              : (!matched && sumCaps && sumCaps.variant ? formatSpeedLabel(choice.speed) : '')
           }
 
           var parts = [esc(modelLabel)]
@@ -7524,6 +7562,7 @@
           var s = String(raw).trim()
           if (currentLocale !== 'zh' && currentLocale !== 'zh-Hant') return s
           if (/^2x\s+speed,\s*increased\s+usage$/i.test(s)) return currentLocale === 'zh-Hant' ? '2x 速度 · 更高用量' : '2x 速度 · 更高用量'
+          if (/^1\.5x\s+speed,\s*increased\s+usage$/i.test(s)) return currentLocale === 'zh-Hant' ? '1.5x 速度 · 更高用量' : '1.5x 速度 · 更高用量'
           if (/^1\.5x\s+speed$/i.test(s)) return '1.5x 速度'
           return s
         }
@@ -7798,6 +7837,17 @@
             })
             .join('')
 
+          var allSpeeds = (activeModel && activeModel.speeds) || []
+          var supportedSpeeds = allSpeeds.filter(function (s) {
+            return (caps.variant && s.kind === 'variant') || (caps.serviceTier && s.kind === 'serviceTier')
+          })
+          var hasUnsupportedSpeed = allSpeeds.some(function (s) {
+            return !((caps.variant && s.kind === 'variant') || (caps.serviceTier && s.kind === 'serviceTier'))
+          })
+          var hasServiceTierSpeed = supportedSpeeds.some(function (s) {
+            return s.kind === 'serviceTier'
+          })
+
           return (
             '<article class="agent-card' +
             (isSelected ? ' is-default' : '') +
@@ -7828,11 +7878,18 @@
             renderEffortRowHtml(slotId, efforts, activeEffort, function (e) {
               return e
             }) +
-            renderSpeedRowHtml(slotId, ((activeModel && activeModel.speeds) || []).filter(function (s) { return caps.variant && s.kind === 'variant' }), activeSpeed) +
-            ((!caps.model || ((activeModel && activeModel.speeds) || []).some(function (s) { return s.kind !== 'variant' })) ?
-              '<span class="row-hint">' + esc(caps.model ? T('speedClient') : T('modelSpeedClient')) + '</span>' : '') +
+            renderSpeedRowHtml(slotId, supportedSpeeds, activeSpeed) +
+            (hasServiceTierSpeed
+              ? '<span class="row-hint is-wrap" data-speed-scope-hint="terminal" title="' +
+                esc(T('speedTerminalTip')) +
+                '">' +
+                esc(T('speedTerminalHint')) +
+                '</span>'
+              : '') +
+            ((!caps.model || hasUnsupportedSpeed) ?
+              '<span class="row-hint is-wrap">' + esc(caps.model ? T('speedClient') : T('modelSpeedClient')) + '</span>' : '') +
             (snap.catalog.sources[baseId] && snap.catalog.sources[baseId] !== 'orca-cache' && snap.catalog.sources[baseId] !== 'Orca 本地缓存'
-              ? '<span class="row-hint">' + esc(T('builtinHint')) + '</span>'
+              ? '<span class="row-hint is-wrap">' + esc(T('builtinHint')) + '</span>'
               : '') +
             '</div>' +
             '</article>'
@@ -13020,11 +13077,16 @@
                   ? agCur.effort
                   : undefined
                 : undefined
+            var spCaps = snap.launchCapabilities && snap.launchCapabilities[spBase]
             var chosenSp =
               spVal === 'standard'
                 ? undefined
                 : ((agModel && agModel.speeds) || []).find(function (s) {
-                    return s.value === spVal
+                    return (
+                      s.value === spVal &&
+                      spCaps &&
+                      ((spCaps.variant && s.kind === 'variant') || (spCaps.serviceTier && s.kind === 'serviceTier'))
+                    )
                   })
             sendStandardAgentChange(spSlot, agModel, agCur.model, agEffort, chosenSp)
             return
@@ -13350,7 +13412,11 @@
                   ? cur.effort
                   : nextEfforts[Math.min(2, nextEfforts.length - 1)]
                 : undefined
-            var nextSpeed = carryOverSpeed(prevSpeed, picked && picked.speeds)
+            var selCaps = snap.launchCapabilities && snap.launchCapabilities[baseId]
+            var pickedSpeeds = ((picked && picked.speeds) || []).filter(function (s) {
+              return selCaps && ((selCaps.variant && s.kind === 'variant') || (selCaps.serviceTier && s.kind === 'serviceTier'))
+            })
+            var nextSpeed = carryOverSpeed(prevSpeed, pickedSpeeds)
             sendStandardAgentChange(slotId, picked, value, nextEffort, nextSpeed)
             return
           }
