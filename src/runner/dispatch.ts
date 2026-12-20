@@ -90,7 +90,9 @@ import {
   buildCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
   launchCapabilities,
-  launchSettings
+  launchSettings,
+  resolveEffectiveServiceTier,
+  SAFE_SERVICE_TIER_RE
 } from './spec'
 import { buildSeededLedgerForRetry, readFindingsLedger, syncRunFindingsLedger, writeFindingsLedger } from './ledger'
 import { planRetryCarryForward } from './retry-plan'
@@ -1133,6 +1135,26 @@ export type ActiveDevinLaunchSlots = {
   slots: ActiveDevinSlotEntry[]
 }
 
+export type ActiveCodexSlotEntry = {
+  slotId: ReviewerSlotId
+  model?: string
+  effort?: string
+  serviceTier?: string
+}
+
+export type ActiveCodexLaunchSlots = {
+  runId: string
+  reportDir: string
+  workspacePath?: string
+  phase?: 'review' | 'fix' | 'followUp'
+  coordinatorStarting?: boolean
+  coordinatorSlotId?: ReviewerSlotId
+  coordinatorModel?: string
+  coordinatorEffort?: string
+  coordinatorServiceTier?: string
+  slots: ActiveCodexSlotEntry[]
+}
+
 /**
  * Pure read-only lookup for active Devin slots in the latest managed ReviewDock run
  * for `workspaceId` (covering Round 1 review, Strategy 2 coordinator startup,
@@ -1663,6 +1685,277 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
 }
 
 /**
+ * Pure read-only lookup for active Codex slots in the latest managed ReviewDock run
+ * for `workspaceId` (covering Round 1 review, Strategy 2 coordinator startup,
+ * active reviewer self-fix steps, and Round 2+ orchestrated follow-up directories).
+ * Preserves per-slot frozen `model`, `effort`, and validated `serviceTier` so
+ * `agent.launch.before` can inject `-c service_tier=<tier>` only for active Fast Codex slots.
+ */
+export function getActiveCodexLaunchSlots(
+  workspaceId: string | null | undefined,
+  catalog?: CrCatalog
+): ActiveCodexLaunchSlots | null {
+  if (!workspaceId) return null
+  try {
+    const pointersDir = path.join(rootDir(false), '.workspaces')
+    const st = fs.lstatSync(pointersDir, { throwIfNoEntry: false })
+    if (!st?.isDirectory()) return null
+    const now = Date.now()
+    const MAX_AGE_MS = resolveManagedRunMaxAgeMs()
+    const fileReady = (p?: string): boolean => {
+      if (!p) return false
+      try {
+        const info = fs.lstatSync(p)
+        return info.isFile() && info.size > 0
+      } catch {
+        return false
+      }
+    }
+    const sanitizeTier = (raw: string | undefined): string | undefined => {
+      const trimmed = typeof raw === 'string' ? raw.trim() : ''
+      if (!trimmed || trimmed.toLowerCase() === 'default') return undefined
+      return SAFE_SERVICE_TIER_RE.test(trimmed) ? trimmed : undefined
+    }
+    const buildSlotEntry = (slotId: ReviewerSlotId, item: AgentResult | undefined): ActiveCodexSlotEntry => {
+      if (!item) return { slotId }
+      const eff = item.effective
+      const hasEffective = Boolean(eff && Object.keys(eff).length > 0)
+      const model = (eff?.model || item.requested?.model || '').trim() || undefined
+      const effort = (eff?.effort || item.requested?.effort || '').trim() || undefined
+      let serviceTier: string | undefined
+      if (hasEffective) {
+        serviceTier = sanitizeTier(eff?.serviceTier)
+      } else if (catalog) {
+        serviceTier = sanitizeTier(resolveEffectiveServiceTier('codex', item.requested, catalog)?.serviceTier)
+      }
+      return {
+        slotId,
+        ...(model && model !== 'default' ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(serviceTier ? { serviceTier } : {})
+      }
+    }
+
+    let best: { startedAt: number; data: ActiveCodexLaunchSlots } | null = null
+    for (const file of fs.readdirSync(pointersDir)) {
+      if (!file.endsWith('.json')) continue
+      try {
+        const ptr = readJson(path.join(pointersDir, file)) as { clientRequestId?: unknown }
+        if (typeof ptr?.clientRequestId !== 'string') continue
+        const run = getRunStatus(ptr.clientRequestId)
+        if (!run) continue
+        if (!matchesWorkspaceIdentity(run.workspaceId, workspaceId)) continue
+        if (run.stopRequestedAt || run.stalledAt) continue
+        if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        let ownerDead = false
+        if (!run.dispatchSettled) {
+          const alive = isOwnerInstanceAlive({
+            pid: run.ownerPid,
+            instanceId: run.ownerInstanceId,
+            ownerStartedAt: run.ownerStartedAt
+          })
+          const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
+          ownerDead = !alive || dispatchExpired
+        }
+
+        const firstItem = run.launched.find(x => x.carriedForward !== true) ?? run.launched[0]
+        const coordSlotId = firstItem?.agent === 'codex' && firstItem.carriedForward !== true ? slotKeyOf(firstItem) : undefined
+        const coordEntry = coordSlotId ? buildSlotEntry(coordSlotId, firstItem) : undefined
+        const coordinatorStarting = Boolean(
+          !ownerDead &&
+          !run.dispatchSettled &&
+          coordSlotId &&
+          (run.launched.length >= 2 || fileReady(path.join(run.reportDir, 'coordinator-spec.md'))) &&
+          (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'codex' && !run.coordinator.deliveredAt))
+        )
+
+        // 1. Active review slots in the primary round.
+        const reviewSlots: ActiveCodexSlotEntry[] = []
+        for (const item of run.launched) {
+          if (item.agent !== 'codex') continue
+          if (item.carriedForward === true) continue
+          if (item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled') continue
+          if (ownerDead && (item.status === 'pending' || item.status === 'unknown')) continue
+          if (fileReady(item.reportPath)) continue
+          reviewSlots.push(buildSlotEntry(slotKeyOf(item), item))
+        }
+        if (reviewSlots.length > 0) {
+          const ts = run.startedAt || 0
+          if (!best || ts >= best.startedAt) {
+            best = {
+              startedAt: ts,
+              data: {
+                runId: run.runId,
+                reportDir: run.reportDir,
+                workspacePath: run.workspacePath,
+                phase: 'review',
+                ...(coordinatorStarting ? { coordinatorStarting: true } : {}),
+                ...(coordSlotId ? { coordinatorSlotId: coordSlotId } : {}),
+                ...(coordEntry?.model ? { coordinatorModel: coordEntry.model } : {}),
+                ...(coordEntry?.effort ? { coordinatorEffort: coordEntry.effort } : {}),
+                ...(coordEntry?.serviceTier ? { coordinatorServiceTier: coordEntry.serviceTier } : {}),
+                slots: reviewSlots
+              }
+            }
+          }
+          continue
+        }
+
+        // 2. Active fix phase (`fixHandoff`, `coordinator-state.json` `activeFixSlot`, `spec-fix-codex*.md`, `proposerFixQueue`).
+        const fixPlanForRun = resolveEffectiveFixPlan(run)
+        const canHaveReviewerCodexFix =
+          !run.convergenceHalted &&
+          (run.fixHandoff?.phase === 'fixing' ||
+            (fixPlanForRun.executor === 'reviewer' &&
+              (!run.fixHandoff || run.fixHandoff.phase === 'fixing')))
+        if (canHaveReviewerCodexFix) {
+          const orderedFixSlotIds: ReviewerSlotId[] = []
+          const pushFixSlot = (s: ReviewerSlotId | undefined) => {
+            if (!s || baseAgentOf(s) !== 'codex') return
+            if (fileReady(path.join(run.reportDir, `fix-summary-${s}.md`))) return
+            if (!orderedFixSlotIds.includes(s)) orderedFixSlotIds.push(s)
+          }
+          const fixCoordState = readCoordinatorState(run.reportDir)
+          if (fixCoordState?.phase === 'fixing' && fixCoordState.activeFixSlot) {
+            pushFixSlot(fixCoordState.activeFixSlot)
+          }
+          let dirNames: string[] = []
+          try { dirNames = fs.readdirSync(run.reportDir) } catch { /* ignore */ }
+          const specFixCodexSlots: ReviewerSlotId[] = []
+          for (const fname of dirNames) {
+            const fm = fname.match(/^spec-fix-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+            if (fm && isValidReviewerSlotId(fm[1]) && fileReady(path.join(run.reportDir, fname))) {
+              if (!fileReady(path.join(run.reportDir, `fix-summary-${fm[1]}.md`))) {
+                specFixCodexSlots.push(fm[1])
+              }
+            }
+          }
+          const launchOrder = new Map<ReviewerSlotId, number>()
+          run.launched.forEach((item, idx) => launchOrder.set(slotKeyOf(item), idx))
+          specFixCodexSlots.sort((a, b) => (launchOrder.get(a) ?? 999) - (launchOrder.get(b) ?? 999) || a.localeCompare(b))
+          for (const s of specFixCodexSlots) pushFixSlot(s)
+          if (run.fixHandoff && run.fixHandoff.phase === 'fixing') {
+            if (Array.isArray(run.fixHandoff.queue) && run.fixHandoff.queue.length > 0) {
+              for (let idx = 0; idx < run.fixHandoff.queue.length; idx++) {
+                const step = run.fixHandoff.queue[idx]
+                if (step.agent !== 'codex' || fileReady(step.reportPath)) continue
+                if (
+                  step.phase === 'fixing' ||
+                  (step.phase === 'queued' &&
+                    run.fixHandoff.queue.slice(0, idx).every(prev =>
+                      prev.phase === 'fixed' ||
+                      prev.phase === 'skipped' ||
+                      (prev.phase === 'fixing' && fileReady(prev.reportPath))
+                    ))
+                ) {
+                  pushFixSlot(slotKeyOf(step))
+                }
+              }
+            } else if (run.fixHandoff.fixer === 'codex' && !fileReady(run.fixHandoff.reportPath)) {
+              pushFixSlot(run.fixHandoff.fixerSlotId ?? run.fixHandoff.fixer)
+            }
+          }
+          if (orderedFixSlotIds.length === 0 && !run.fixHandoff && fixPlanForRun.executor === 'reviewer') {
+            const diskLedger = run.findingsLedger ?? readFindingsLedger(run.reportDir)
+            if (diskLedger?.proposerFixQueue && diskLedger.proposerFixQueue.length > 0) {
+              const firstPending = diskLedger.proposerFixQueue.find(
+                q => !fileReady(path.join(run.reportDir, `fix-summary-${q.slotId}.md`))
+              )
+              if (firstPending && firstPending.agent === 'codex') {
+                pushFixSlot(firstPending.slotId)
+              }
+            }
+          }
+          if (orderedFixSlotIds.length > 0) {
+            const primaryFixSlot = orderedFixSlotIds[0]
+            const fixEntries: ActiveCodexSlotEntry[] = orderedFixSlotIds.map(sId =>
+              buildSlotEntry(sId, run.launched.find(x => slotKeyOf(x) === sId))
+            )
+            const ts = run.fixHandoff?.startedAt || fixCoordState?.updatedAt || run.startedAt || 0
+            if (!best || ts >= best.startedAt) {
+              best = {
+                startedAt: ts,
+                data: {
+                  runId: `${run.runId}:fix:${primaryFixSlot}`,
+                  reportDir: run.reportDir,
+                  workspacePath: run.workspacePath,
+                  phase: 'fix',
+                  slots: fixEntries
+                }
+              }
+            }
+            continue
+          }
+        }
+
+        // 3. Orchestrated Round 2+ follow-up directory scan: preserve per-slot frozen Codex settings across rounds.
+        if (canScanFollowUpForRun(run)) {
+          const candidates = collectLineageFollowUpCandidates(run, now, MAX_AGE_MS)
+          const slotOrder = new Map<ReviewerSlotId, number>()
+          run.launched.forEach((item, idx) => slotOrder.set(slotKeyOf(item), idx))
+          for (const entry of candidates) {
+            const subId = entry.runId
+            const subDir = entry.dir
+            const idTs = parseRunIdTimestamp(subId)
+            let subEntries: string[] = []
+            try { subEntries = fs.readdirSync(subDir) } catch { continue }
+            const pendingSlotIds: ReviewerSlotId[] = []
+            for (const subName of subEntries) {
+              const sm = subName.match(/^spec-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (!sm || !isValidReviewerSlotId(sm[1])) continue
+              const sId = sm[1]
+              if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-review.md`))) {
+                pendingSlotIds.push(sId)
+              }
+            }
+            if (pendingSlotIds.length === 0) continue
+            pendingSlotIds.sort((a, b) => {
+              const oa = slotOrder.get(a)
+              const ob = slotOrder.get(b)
+              if (oa !== undefined && ob !== undefined) return oa - ob
+              if (oa !== undefined) return -1
+              if (ob !== undefined) return 1
+              const pa = parseReviewerSlotId(a)?.instanceNumber ?? 999
+              const pb = parseReviewerSlotId(b)?.instanceNumber ?? 999
+              return pa - pb || a.localeCompare(b)
+            })
+            let subMetaLaunched: Run['launched'] | undefined
+            try {
+              const subMeta = readJson(path.join(subDir, 'run-meta.json')) as Partial<Run>
+              if (Array.isArray(subMeta?.launched)) subMetaLaunched = subMeta.launched
+            } catch { /* follow-up dir may not have run-meta.json */ }
+            const followUpSlots: ActiveCodexSlotEntry[] = pendingSlotIds.map(sId => {
+              const subItem = subMetaLaunched?.find(x => slotKeyOf(x) === sId)
+              const baseItem = subItem ?? run.launched.find(x => slotKeyOf(x) === sId)
+              return buildSlotEntry(sId, baseItem)
+            })
+            const ts = idTs || entry.estTs || run.startedAt || 0
+            if (!best || ts >= best.startedAt) {
+              best = {
+                startedAt: ts,
+                data: {
+                  runId: `${run.runId}:followup:${subId}`,
+                  reportDir: subDir,
+                  workspacePath: run.workspacePath,
+                  phase: 'followUp',
+                  slots: followUpSlots
+                }
+              }
+            }
+            break
+          }
+        }
+      } catch {
+        // Ignore unreadable pointer entries
+      }
+    }
+    return best?.data ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Pure read-only check used inside the `agent.launch.before` hook to scope `DEVIN_MODEL` injection.
  * Uses pure read-only `getRunStatus` (zero locks, zero file writes, zero git calls).
  */
@@ -2088,7 +2381,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
       ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
       ...(displayLabel ? { displayLabel } : {}),
       requested: { ...choice },
-      effective: {},
+      effective: launchSettings(slotId, config, options.catalog),
       stage: 'queued',
       status: 'pending',
       startedAt: nowMs,

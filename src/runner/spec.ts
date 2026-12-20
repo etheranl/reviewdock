@@ -6,10 +6,14 @@ import {
   getSlotChoice,
   inferSpeedFromModelId,
   isExtraSlotId,
+  isFastSpeedValue,
   slotKeyOf
 } from '../config'
 import type {
   AgentId,
+  AgentModelChoice,
+  AgentModelSelection,
+  CatalogSpeedOption,
   CrCatalog,
   CrConfig,
   CrFindingsLedger,
@@ -54,8 +58,10 @@ const orcaAgent = (effort: boolean): LaunchCapability => ({
   serviceTier: false
 })
 
+export const SAFE_SERVICE_TIER_RE = /^[a-zA-Z0-9_-]{1,64}$/
+
 export const launchCapabilities: Record<AgentId, LaunchCapability> = {
-  codex: { route: 'agent', model: true, effort: true, variant: false, fast: false, serviceTier: false },
+  codex: { route: 'agent', model: true, effort: true, variant: false, fast: false, serviceTier: true },
   devin: { route: 'agent', model: true, effort: false, variant: true, fast: false, serviceTier: false },
   claude: orcaAgent(true),
   antigravity: orcaAgent(true),
@@ -63,6 +69,52 @@ export const launchCapabilities: Record<AgentId, LaunchCapability> = {
   cursor: orcaAgent(false),
   opencode: orcaAgent(false),
   'mimo-code': { route: 'agent', model: false, effort: false, variant: false, fast: false, serviceTier: false }
+}
+
+export function resolveEffectiveServiceTier(
+  base: AgentId,
+  choice: AgentModelSelection | LaunchSettings | undefined,
+  catalog: CrCatalog | undefined
+): { serviceTier: string; speed?: string } | undefined {
+  if (!choice || !launchCapabilities[base].serviceTier || base === 'devin') return undefined
+  const stdChoice = choice as Partial<AgentModelChoice>
+  const rawModel = typeof stdChoice.model === 'string' ? stdChoice.model.trim() : ''
+  if (!rawModel || rawModel === 'default') return undefined
+  const catalogModels = catalog?.agents?.[base] ?? []
+  const model = catalogModels.find(
+    m => m.id === rawModel || m.speeds?.some(s => s.modelId === rawModel)
+  )
+  const tiers = (model?.speeds ?? []).filter(
+    (s): s is CatalogSpeedOption & { serviceTier: string } =>
+      s.kind === 'serviceTier' &&
+      typeof s.serviceTier === 'string' &&
+      s.serviceTier.trim().length > 0 &&
+      s.serviceTier.trim().toLowerCase() !== 'default' &&
+      SAFE_SERVICE_TIER_RE.test(s.serviceTier.trim())
+  )
+  if (tiers.length === 0) return undefined
+
+  const explicitTier = typeof stdChoice.serviceTier === 'string' ? stdChoice.serviceTier.trim() : ''
+  if (explicitTier && explicitTier.toLowerCase() !== 'default') {
+    const matched = tiers.find(t => t.serviceTier.trim().toLowerCase() === explicitTier.toLowerCase())
+    if (matched) return { serviceTier: matched.serviceTier.trim(), speed: matched.value }
+    return undefined
+  }
+
+  const rawSpeed = typeof stdChoice.speed === 'string' ? stdChoice.speed.trim().toLowerCase() : ''
+  if (rawSpeed && rawSpeed !== 'standard' && rawSpeed !== 'default') {
+    const matched =
+      tiers.find(t => t.value.toLowerCase() === rawSpeed) ??
+      (isFastSpeedValue(rawSpeed) ? tiers.find(t => isFastSpeedValue(t.value)) : undefined)
+    if (matched) return { serviceTier: matched.serviceTier.trim(), speed: matched.value }
+    return undefined
+  }
+
+  if (stdChoice.fast === true) {
+    const matched = tiers.find(t => isFastSpeedValue(t.value)) ?? tiers[0]
+    if (matched) return { serviceTier: matched.serviceTier.trim(), speed: matched.value }
+  }
+  return undefined
 }
 
 export function launchSettings(slotId: ReviewerSlotId, config: CrConfig, catalog: CrCatalog): LaunchSettings {
@@ -74,6 +126,11 @@ export function launchSettings(slotId: ReviewerSlotId, config: CrConfig, catalog
   if (launchCapabilities[base].effort && 'effort' in choice && choice.effort && (!model || model.efforts.includes(choice.effort))) effective.effort = choice.effort
   const variant = launchCapabilities[base].variant && inferSpeedFromModelId(choice.model)
   if (variant) effective.speed = variant
+  const resolvedTier = resolveEffectiveServiceTier(base, choice, catalog)
+  if (resolvedTier) {
+    effective.serviceTier = resolvedTier.serviceTier
+    if (resolvedTier.speed && !effective.speed) effective.speed = resolvedTier.speed
+  }
   return effective
 }
 
@@ -635,6 +692,23 @@ export function buildCoordinatorSpecMarkdown(
     devinItems.map(x => launchSettings(slotKeyOf(x), config, catalog).model || x.requested.model || 'default')
   )
   const staggerDevinLaunches = devinItems.length >= 2 && distinctDevinModels.size >= 2
+  const codexItems = rerunItems.filter(x => x.agent === 'codex')
+  const staggerCodexLaunches = (() => {
+    if (codexItems.length < 2) return false
+    const tiersByModelEffort = new Map<string, Set<string>>()
+    for (const item of codexItems) {
+      const eff = launchSettings(slotKeyOf(item), config, catalog)
+      const key = `${eff.model || ''}\0${eff.effort || ''}`
+      let set = tiersByModelEffort.get(key)
+      if (!set) {
+        set = new Set<string>()
+        tiersByModelEffort.set(key, set)
+      }
+      set.add(eff.serviceTier || '')
+      if (set.size >= 2) return true
+    }
+    return false
+  })()
   const hasMultiSlotSameBase = run.launched.some(
     item => isExtraSlotId(slotKeyOf(item)) || run.launched.filter(x => x.agent === item.agent).length > 1
   )
@@ -683,7 +757,9 @@ export function buildCoordinatorSpecMarkdown(
         ? formatSlotDisplayLabel(slotId, labelChoice, catalog, run.expected, customLabel)
         : slotId)
     const modelNote = eff.model
-      ? (item.agent === 'devin' ? `${eff.model} (injected via ReviewDock agent.launch.before hook)` : `${eff.model}${eff.effort ? ' · ' + eff.effort : ''}`)
+      ? (item.agent === 'devin'
+          ? `${eff.model} (injected via ReviewDock agent.launch.before hook)`
+          : `${eff.model}${eff.effort ? ' · ' + eff.effort : ''}${item.agent === 'codex' && eff.serviceTier ? ` · service_tier=${eff.serviceTier} (terminal hook)` : ''}`)
       : 'default'
     const slotHeader = sameBaseCount > 1 || isExtraSlotId(slotId)
       ? `\`${slotId}\` (agent=\`${item.agent}\`, label=\`${displayLabel}\`)`
@@ -736,7 +812,7 @@ export function buildCoordinatorSpecMarkdown(
         '--json',
         '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}'
       )
-      if (staggerDevinLaunches && item.agent === 'devin') {
+      if ((staggerDevinLaunches && item.agent === 'devin') || (staggerCodexLaunches && item.agent === 'codex')) {
         sequentialDevinLaunchCmds.push(
           `[ ! -e ${shellSingleQuote(stopFile)} ] && ${parts.join(' ')} >${shellSingleQuote(outPath)} 2>${shellSingleQuote(errPath)}`
         )

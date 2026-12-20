@@ -256,7 +256,7 @@ export type ReviewerSelection = {
   authorizedSubstitutes?: { expected: ReviewerSlotId; actual: ReviewerSlotId; authorization: string }[]
 }
 
-export type LaunchCapability = { route: 'chat' | 'agent'; model: boolean; effort: boolean; variant: boolean; fast: false; serviceTier: false }
+export type LaunchCapability = { route: 'chat' | 'agent'; model: boolean; effort: boolean; variant: boolean; fast: false; serviceTier: boolean }
 export type LaunchSettings = Partial<AgentModelChoice>
 export type ReviewState = 'pending' | 'accepted' | 'unknown' | 'failed' | 'cancelled'
 export type ReviewVerdict = 'pass' | 'passWithNotes' | 'blocked' | 'incomplete' | 'unknown'

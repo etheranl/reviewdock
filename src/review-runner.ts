@@ -56,7 +56,10 @@ export {
   planRetryCarryForward, toRetryPreview, type PlanRetryCarryForwardInput, type RetryCarryForwardPlan
 } from './runner/retry-plan'
 
-export { buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities } from './runner/spec'
+export {
+  buildCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
+  launchSettings, resolveEffectiveServiceTier, SAFE_SERVICE_TIER_RE
+} from './runner/spec'
 
 export {
   RunRevisionConflictError, clearWorkspaceRun, getRunStatus, latestWorkspaceRun,
@@ -86,6 +89,7 @@ export {
 } from './runner/native-session-cleanup'
 
 export {
-  detectFocusedConversationForWorkspace, getActiveDevinLaunchSlots, hasActiveReviewForAgent,
-  runMultiAgentReview, selectWorkspace, verifyWorkspace
+  detectFocusedConversationForWorkspace, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots,
+  hasActiveReviewForAgent, runMultiAgentReview, selectWorkspace, verifyWorkspace,
+  type ActiveCodexLaunchSlots, type ActiveCodexSlotEntry, type ActiveDevinLaunchSlots, type ActiveDevinSlotEntry
 } from './runner/dispatch'

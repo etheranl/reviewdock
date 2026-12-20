@@ -45,6 +45,7 @@ import {
   workspaceProfileCoreEquals,
   writeConfig
 } from './config'
+import { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand } from './codex-launch-hook'
 import { normalizeWorkspaceRelativePath } from './findings'
 import { releaseAllProcessLocks } from './lock'
 import type {
@@ -74,7 +75,9 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+
+export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
 const activeWorkerDisposers = new Set<() => void>()
 
@@ -2062,14 +2065,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   // L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates.
   const liveProbeCache = new Map<string, { key: string; expiresAt: number; value: CrReviewLaunchResult }>()
   const liveProbeInFlight = new Map<string, Promise<CrReviewLaunchResult | null>>()
-  // Track assigned Devin slots per runId so multi-Devin sequential launches never cross-talk DEVIN_MODEL.
+  // Track assigned Devin/Codex slots per runId so multi-slot launches never cross-talk hook injections.
   const devinSlotCursorByRun = new Map<string, { assignedSlots: Set<ReviewerSlotId>; updatedAt: number }>()
+  const codexSlotCursorByRun = new Map<string, { assignedSlots: Set<ReviewerSlotId>; updatedAt: number }>()
   activeWorkerDisposers.add(() => {
     for (const entry of runWatchers.values()) clearInterval(entry.timer)
     runWatchers.clear()
     liveProbeCache.clear()
     liveProbeInFlight.clear()
     devinSlotCursorByRun.clear()
+    codexSlotCursorByRun.clear()
     workspaceCtxById.clear()
     lastResolvedScopeByWs.clear()
   })
@@ -3309,22 +3314,27 @@ export default function activate(orca: OrcaWorkerApi): void {
   // ReviewDock Devin run by default (DEFAULT_CONFIG.devinLaunchHook === false), so ordinary non-review
   // Devin sessions are untouched unless the user explicitly enables the global devinLaunchHook toggle.
   const DEVIN_CURSOR_TTL_MS = 6 * 60 * 60 * 1000
-  const getOrCreateDevinCursor = (runId: string): { assignedSlots: Set<ReviewerSlotId>; updatedAt: number } => {
+  const getOrCreateSlotCursor = (
+    store: Map<string, { assignedSlots: Set<ReviewerSlotId>; updatedAt: number }>,
+    runId: string
+  ): { assignedSlots: Set<ReviewerSlotId>; updatedAt: number } => {
     const now = Date.now()
-    if (devinSlotCursorByRun.size > 64) {
-      for (const [k, v] of devinSlotCursorByRun) {
-        if (now - v.updatedAt > DEVIN_CURSOR_TTL_MS) devinSlotCursorByRun.delete(k)
+    if (store.size > 64) {
+      for (const [k, v] of store) {
+        if (now - v.updatedAt > DEVIN_CURSOR_TTL_MS) store.delete(k)
       }
     }
-    let cursor = devinSlotCursorByRun.get(runId)
+    let cursor = store.get(runId)
     if (!cursor) {
       cursor = { assignedSlots: new Set<ReviewerSlotId>(), updatedAt: now }
-      devinSlotCursorByRun.set(runId, cursor)
+      store.set(runId, cursor)
     } else {
       cursor.updatedAt = now
     }
     return cursor
   }
+  const getOrCreateDevinCursor = (runId: string) => getOrCreateSlotCursor(devinSlotCursorByRun, runId)
+  const getOrCreateCodexCursor = (runId: string) => getOrCreateSlotCursor(codexSlotCursorByRun, runId)
 
   const isPathContainedInDir = (candidatePath: string, dirPath: string): boolean =>
     isPathContainedInDirForPlatform(candidatePath, dirPath)
@@ -3347,7 +3357,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   const extractCommandSpecMatches = (
     rawCommand: string | string[],
     rawArgs?: readonly unknown[],
-    activeReportDir?: string
+    activeReportDir?: string,
+    targetAgent: 'devin' | 'codex' = 'devin'
   ): { coordTokens: string[]; slotTokens: Array<{ token: string; slotId: ReviewerSlotId }> } => {
     const coordTokens: string[] = []
     const slotTokens: Array<{ token: string; slotId: ReviewerSlotId }> = []
@@ -3370,8 +3381,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       slotTokens.push({ token, slotId: normalizedSlot })
     }
 
+    const slotAgentPattern = `${targetAgent}(?:__(?:[2-9]|[1-9]\\d))?`
     const COORD_TAIL_RE = /^(?:.*[\\/])?coordinator-spec\.md$/i
-    const SLOT_TAIL_RE = /^(?:.*[\\/])?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/i
+    const SLOT_TAIL_RE = new RegExp(`^(?:.*[\\\\/])?(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md$`, 'i')
 
     // Refine an absolute match that may have spanned across an earlier absolute path (e.g. "compare /a b.ts with /review reports/r1/spec-devin__2.md")
     const refineAbsoluteSpecCandidate = (rawMatch: string): string => {
@@ -3459,7 +3471,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           if (!baseDir) continue
           const escaped = escapeRegexLiteral(baseDir).replace(/\\\\|\//g, '[\\\\/]')
           const anchoredRe = new RegExp(
-            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md))${SPEC_BOUNDARY}`,
+            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
             'gi'
           )
           let am: RegExpExecArray | null
@@ -3480,9 +3492,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (qm[2]) classifyStandalonePathArg(qm[2], true)
       }
 
-      // 3. General absolute paths (including spaces) ending in coordinator-spec.md or spec-devin*.md
+      // 3. General absolute paths (including spaces) ending in coordinator-spec.md or spec-<agent>*.md
       const absSpecRe = new RegExp(
-        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md))${SPEC_BOUNDARY}`,
+        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-spec\\.md|(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
         'gi'
       )
       let abm: RegExpExecArray | null
@@ -3501,7 +3513,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (cm[1]) addCoord(cm[1])
       }
       const slotRe = new RegExp(
-        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-)?(devin(?:__(?:[2-9]|[1-9]\\d))?)\\.md)${SPEC_BOUNDARY}`,
+        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-)?(${slotAgentPattern})\\.md)${SPEC_BOUNDARY}`,
         'gi'
       )
       let sm: RegExpExecArray | null
@@ -3569,6 +3581,91 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.hooks.on('agent.launch.before', (event, next) => {
+    if (event.agent === 'codex') {
+      if (typeof event.command !== 'string' || !event.command.trim()) return
+      const activeCodexRun = getActiveCodexLaunchSlots(event.workspaceId, cachedCatalog)
+      // Strictly fail-closed: never modify Codex launches outside an active ReviewDock run.
+      if (!activeCodexRun) return
+      let wsPath: string | undefined = event.workspaceId
+        ? (workspaceCtxById.get(event.workspaceId)?.path ??
+            workspaceCtxById.get(normalizeHostWorkspaceId(event.workspaceId))?.path)
+        : undefined
+      if (!wsPath && activeCodexRun.workspacePath) {
+        const validActivePath = validateProjectReviewPath(activeCodexRun.workspacePath, [], { allowBotWorkspace: true })
+        if (validActivePath.ok) wsPath = validActivePath.resolved
+      }
+      const rawArgs = (event as { args?: readonly unknown[] }).args
+      const { coordTokens, slotTokens } = extractCommandSpecMatches(
+        event.command,
+        rawArgs,
+        activeCodexRun.reportDir,
+        'codex'
+      )
+      const tokenBelongsToActiveDir = (token: string, reportDir: string): boolean => {
+        if (isAnyAbsolutePath(token)) {
+          return isPathContainedInDir(token, reportDir)
+        }
+        if (!token.includes('/') && !token.includes('\\')) {
+          return fs.existsSync(path.join(reportDir, token))
+        }
+        if (wsPath) {
+          return isPathContainedInDir(path.resolve(wsPath, token), reportDir)
+        }
+        return false
+      }
+      const isActiveCoordinatorCmd = coordTokens.some(t => tokenBelongsToActiveDir(t, activeCodexRun.reportDir))
+      const activeMatchedSlot = slotTokens.find(s => tokenBelongsToActiveDir(s.token, activeCodexRun.reportDir))?.slotId
+      const hasExplicitSpecRef = coordTokens.length > 0 || slotTokens.length > 0
+      const hasForeignExplicitSpecRef = hasExplicitSpecRef && !isActiveCoordinatorCmd && !activeMatchedSlot
+      // R2-1: Never bind a foreign or stopped spec path to an active ReviewDock run.
+      if (hasForeignExplicitSpecRef) return
+
+      let resolvedServiceTier: string | undefined
+      if (activeMatchedSlot) {
+        const matched = activeCodexRun.slots.find(s => s.slotId === activeMatchedSlot)
+        if (!matched) return
+        getOrCreateCodexCursor(activeCodexRun.runId).assignedSlots.add(activeMatchedSlot)
+        resolvedServiceTier = matched.serviceTier
+      } else if (isActiveCoordinatorCmd || activeCodexRun.coordinatorStarting) {
+        // M5: Strategy 2 coordinator startup must not consume sub-reviewer slot cursors.
+        resolvedServiceTier = activeCodexRun.coordinatorServiceTier
+      } else if (activeCodexRun.slots.length > 0) {
+        const { model: cmdModel, effort: cmdEffort } = extractCodexModelAndEffort(event.command, rawArgs)
+        let candidates = activeCodexRun.slots
+        if (cmdModel) {
+          candidates = candidates.filter(s => !s.model || s.model.toLowerCase() === cmdModel.toLowerCase())
+          // Fail closed when an explicit --model/-m matches none of the active ReviewDock Codex slots.
+          if (candidates.length === 0) return
+        }
+        if (cmdEffort) {
+          const effortMatched = candidates.filter(s => !s.effort || s.effort.toLowerCase() === cmdEffort.toLowerCase())
+          if (effortMatched.length === 0) return
+          candidates = effortMatched
+        }
+        const distinctTiers = new Set(candidates.map(s => s.serviceTier ?? ''))
+        if (distinctTiers.size >= 2) {
+          const cursor = getOrCreateCodexCursor(activeCodexRun.runId)
+          let picked = candidates.find(s => !cursor.assignedSlots.has(s.slotId))
+          if (!picked) {
+            cursor.assignedSlots.clear()
+            picked = candidates[0]
+          }
+          cursor.assignedSlots.add(picked.slotId)
+          resolvedServiceTier = picked.serviceTier
+        } else {
+          resolvedServiceTier = candidates[0]?.serviceTier
+        }
+      }
+
+      if (!resolvedServiceTier || !SAFE_SERVICE_TIER_RE.test(resolvedServiceTier)) return
+      const rewritten = injectCodexServiceTierIntoCommand(event.command, resolvedServiceTier)
+      if (!rewritten || rewritten === event.command) return
+      return next({
+        ...event,
+        command: rewritten
+      })
+    }
+
     if (event.agent !== 'devin') return
     let cachedConfig: CrConfig
     try { cachedConfig = reload() } catch { return }

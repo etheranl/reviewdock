@@ -148,6 +148,7 @@ function isSlotConfigUnchanged(
     if (srcEff.model && curEff.model && srcEff.model !== curEff.model) return false
     if (srcEff.effort && curEff.effort && srcEff.effort !== curEff.effort) return false
     if (srcEff.speed && curEff.speed && srcEff.speed !== curEff.speed) return false
+    if ((srcEff.serviceTier || '') !== (curEff.serviceTier || '')) return false
   }
   return true
 }
