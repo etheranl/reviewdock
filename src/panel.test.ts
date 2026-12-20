@@ -4472,3 +4472,176 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button visibility, double-click guard, dispatch, and 330px zero-overflow across ALL 11 locales', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'de', 'es', 'fr', 'pt', 'ru', 'tr'];
+        let rev = fixture.revision + 1;
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.defaultAgent = 'codex';
+        fixture.config.reviewMode = 'code';
+        fixture.config.reviewPolicy.maxRounds = 2;
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.revision = rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const nowTs = Date.now();
+        const baseBlockedRun = {
+          runId: 'run-continue-ui-r2',
+          revision: 7,
+          clientRequestId: 'req-continue-ui-r2',
+          round: 2,
+          maxRounds: 2,
+          startedAt: nowTs - 60000,
+          completedAt: nowTs - 2000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          dispatchSettled: true,
+          ownerPid: 1,
+          workspaceId: 'ws-demo',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/cr-reports/demo/run-continue-ui-r2',
+          summaryDocPath: '/tmp/cr-reports/demo/run-continue-ui-r2/review-summary.md',
+          focus: '',
+          reviewMode: 'code',
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: true,
+          fixWithReviewer: false,
+          allowDirectFixAndReReview: true,
+          fixPlan: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+          canContinueFixAndReReview: true,
+          continueFixEligibility: { eligible: true, remainingHigh: 1, remainingMedium: 2, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 2, low: 0, info: 0, blocking: 3, advisory: 0, total: 3, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 2, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/cr-reports/demo/run-continue-ui-r2/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 0, info: 0, blocking: 2, total: 2, round: 2 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', requested: { model: 'claude-opus-4-6' }, effective: { model: 'claude-opus-4-6' }, reportPath: '/tmp/cr-reports/demo/run-continue-ui-r2/claude-review.md', findings: { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1, round: 2 } }
+          ],
+          fixHandoff: {
+            mode: 'multiAgentCrossReview',
+            owner: 'originalSession',
+            fixerRole: 'origin',
+            fixer: 'codex',
+            reReviewers: ['codex', 'claude'],
+            phase: 'completed',
+            startedAt: nowTs - 30000,
+            completedAt: nowTs - 15000,
+            reportPath: '/tmp/cr-reports/demo/run-continue-ui-r2/fix-summary-codex.md',
+            queue: [
+              { agent: 'codex', role: 'origin', phase: 'fixed', reportPath: '/tmp/cr-reports/demo/run-continue-ui-r2/fix-summary-codex.md', patchPath: '/tmp/cr-reports/demo/run-continue-ui-r2/fix-origin.patch', patchLines: 8, filesChanged: 1, testsPassed: true }
+            ]
+          }
+        };
+
+        // 1. Visible in ALL 11 locales at 330px with ZERO horizontal overflow, zero clipping, and <= 88px pipeline height
+        window.nextLatestRun = copy(baseBlockedRun);
+        window.nextRunStatus = copy(baseBlockedRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo', displayName: 'demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          const bar = q('[data-continue-fix-bar="true"]');
+          const btn = q('[data-action="continue-fix-rereview"]');
+          check(Boolean(bar && btn), 'Continue +1 bar & button must render in ' + loc);
+          const text = (btn.textContent || '').trim();
+          if (loc === 'en') check(text === 'Fix & re-review +1 round', 'en label mismatch: ' + text);
+          if (loc === 'zh') check(text === '继续修复并复审一次', 'zh label mismatch: ' + text);
+          check(text.length > 0, 'Button text non-empty in ' + loc);
+          const barRect = bar.getBoundingClientRect();
+          const btnRect = btn.getBoundingClientRect();
+          check(btnRect.left >= barRect.left - 1 && btnRect.right <= barRect.right + 1, 'Button must fit inside bar without clipping in ' + loc);
+          const pipeBox = q('.fix-plan-preview');
+          if (pipeBox) {
+            const ph = pipeBox.getBoundingClientRect().height;
+            check(ph > 25 && ph <= 88, 'Pipeline height <= 88px violated in ' + loc + ': ' + ph);
+          }
+          check(document.documentElement.scrollWidth === 330, 'Zero horizontal overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // 2. Hidden when ineligible: PASS, Architecture mode, Bot Home read-only, and active runs
+        const passRun = copy(baseBlockedRun);
+        passRun.revision = 8;
+        passRun.canContinueFixAndReReview = false;
+        passRun.gate = { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        events['cr.runChanged'](passRun);
+        await tick();
+        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST hide on PASS run');
+
+        const archRun = copy(baseBlockedRun);
+        archRun.revision = 9;
+        archRun.reviewMode = 'architecture';
+        archRun.canContinueFixAndReReview = true; // even if spoofed, panel double-guards!
+        events['cr.runChanged'](archRun);
+        await tick();
+        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST NEVER render in Architecture mode');
+
+        const botRun = copy(baseBlockedRun);
+        botRun.revision = 10;
+        botRun.isBotHomeOnly = true;
+        botRun.canContinueFixAndReReview = true;
+        events['cr.runChanged'](botRun);
+        await tick();
+        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST NEVER render in Bot Home read-only mode');
+
+        // 3. Click dispatch + double-click disabled protection + transition to active Round 3 / 3 with +1 ext badge
+        fixture.uiLocale = 'en';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        const clickableRun = copy(baseBlockedRun);
+        clickableRun.revision = 11;
+        events['cr.runChanged'](clickableRun);
+        await tick();
+
+        const btn1 = q('[data-action="continue-fix-rereview"]');
+        btn1.click();
+        await tick();
+        const btnBusy = q('[data-action="continue-fix-rereview"]');
+        check(Boolean(btnBusy && btnBusy.disabled), 'Button must disable while dispatching to prevent double clicks');
+        btnBusy.click();
+        await tick();
+        const contCalls = calls.filter(c => c.method === 'cr.continueFixAndReReview');
+        check(contCalls.length === 1, 'Double click must only send 1 cr.continueFixAndReReview RPC, got ' + contCalls.length);
+        check(contCalls[0].input.runId === 'run-continue-ui-r2' && contCalls[0].input.expectedRevision === 11, 'RPC payload matches runId & expectedRevision');
+
+        const activeR3 = copy(baseBlockedRun);
+        activeR3.revision = 12;
+        activeR3.round = 3;
+        activeR3.maxRounds = 3;
+        activeR3.manualContinueRound = 3;
+        activeR3.manualExtensions = [{ at: nowTs, fromRound: 2, fromMaxRounds: 2, toMaxRounds: 3, remainingHigh: 1, remainingMedium: 2 }];
+        activeR3.canContinueFixAndReReview = false;
+        activeR3.fixHandoff.phase = 'fixing';
+        activeR3.launched[0].stage = 'promptDelivered';
+        activeR3.launched[1].stage = 'promptDelivered';
+        activeR3.reportsComplete = false;
+        activeR3.gate = { verdict: 'IN_PROGRESS', reason: 'fixing', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 3, canAutoPass: true };
+        pending['cr.continueFixAndReReview'].ok(activeR3);
+        await tick();
+
+        check(!q('[data-continue-fix-bar="true"]'), 'Button hides while extended Round 3 / 3 is active');
+        check(q('.run-round-pill').textContent.includes('3 / 3'), 'Round pill updates to Round 3 / 3, got ' + q('.run-round-pill').textContent);
+        check(Boolean(q('[data-manual-ext-badge="true"]')), 'Manual +1 extension badge renders on extended run');
+        check(document.documentElement.scrollWidth === 330, 'Zero overflow during active extended Round 3 / 3 at 330px');
+
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
