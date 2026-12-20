@@ -1,4 +1,4 @@
-import type { ArchitectureLensId, CrContinueFixEligibilityReason, LeadRejectionCategory, SessionCloseStatus, SupportedUiLocale } from './protocol'
+import type { ArchitectureLensId, CrContinueFixEligibilityReason, CrContinueNextRoundEligibilityReason, LeadRejectionCategory, SessionCloseStatus, SupportedUiLocale } from './protocol'
 
 export type ReviewDocStrings = {
   closeStatus: Record<'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed' | 'open', string>
@@ -10,6 +10,7 @@ export type ReviewDocStrings = {
     readOnly: string
     architecture: string
     architectureCrossReview: string
+    architectureAutoFix: string
   }
   summaryTitle: (project: string, round: number, maxRounds: number) => string
   architectureSummaryTitle: (project: string, round: number, maxRounds: number) => string
@@ -183,6 +184,11 @@ export type ReviewDocStrings = {
   historyManualExtensionsLabel: string
   manualExtensionSummary: (count: number, chain: string, lastHigh: number, lastMedium: number) => string
   continueFixIneligibleError: (reason: CrContinueFixEligibilityReason) => string
+  manualContinuationsField: string
+  historyManualContinuationsLabel: string
+  manualContinuationSummary: (count: number, chain: string, withNotesCount: number) => string
+  continueNextRoundIneligibleError: (reason: CrContinueNextRoundEligibilityReason) => string
+  ownerNotesLabel: string
   missingTerminalCliError: (agent: string) => string
 }
 
@@ -202,7 +208,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: 'Single-reviewer self-fix & self-check',
       readOnly: 'Read-only audit',
       architecture: 'Architecture & design review (read-only)',
-      architectureCrossReview: 'Architecture & design review · independent + peer cross-review (read-only)'
+      architectureCrossReview: 'Architecture & design review · independent + peer cross-review (read-only)',
+      architectureAutoFix: 'Architecture & design review · independent + peer cross-review + auto-fix'
     },
     summaryTitle: (p, r, m) => `# Code Review Summary · ${p} (Round ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Architecture Review Summary · ${p} (Round ${r} / ${m})`,
@@ -428,6 +435,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'Cannot continue fix & re-review for this run.'
       }
     },
+    manualContinuationsField: 'Manual Continuations',
+    historyManualContinuationsLabel: 'Manual continuation',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}x (${chain}${withNotes > 0 ? `; ${withNotes} with owner notes` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Bot Home review mode is strictly single-round read-only and cannot continue.'
+        case 'auto-fix-enabled': return 'Auto-fix is enabled for this run; use Fix & re-review (+1 round) instead.'
+        case 'run-active': return 'A review run is currently active. Wait for it to settle before continuing.'
+        case 'incomplete-run': return 'This round is incomplete or unparsed. Use Retry instead.'
+        default: return 'Cannot continue to the next round for this run.'
+      }
+    },
+    ownerNotesLabel: 'Owner Notes',
     missingTerminalCliError: (agent) =>
       `Orca launched ${agent} in terminal CLI mode, but the '${agent}' executable was not found in PATH. Switch ${agent} to native Chat in Orca, install its CLI into your terminal PATH, or move an available agent first.`
   },
@@ -447,7 +468,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: '单评审自修并自检',
       readOnly: '严格只读评审',
       architecture: '架构方案评审（严格只读）',
-      architectureCrossReview: '架构方案评审 · 独立评审 + 多轮同行交叉评审（严格只读）'
+      architectureCrossReview: '架构方案评审 · 独立评审 + 多轮同行交叉评审（严格只读）',
+      architectureAutoFix: '架构方案评审 · 独立评审 + 同行互审 + 自动修复'
     },
     summaryTitle: (p, r, m) => `# 代码评审纪要 · ${p}（第 ${r} / ${m} 轮）`,
     architectureSummaryTitle: (p, r, m) => `# 架构方案评审纪要 · ${p}（第 ${r} / ${m} 轮）`,
@@ -673,6 +695,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return '当前评审状态不满足继续修复并复审的条件。'
       }
     },
+    manualContinuationsField: '手动续轮',
+    historyManualContinuationsLabel: '手动续轮',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count} 次（${chain}${withNotes > 0 ? `；含 ${withNotes} 次补充说明` : ''}）`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Bot Home 审阅模式固定为单轮只读，不能继续下一轮。'
+        case 'auto-fix-enabled': return '当前运行已开启自动修复，请使用“修复并复审 +1 轮”。'
+        case 'run-active': return '当前有评审运行正在执行，请等待其结束后再继续。'
+        case 'incomplete-run': return '当前轮次未完整结束或报告无法解析，请使用重试。'
+        default: return '当前运行无法继续下一轮。'
+      }
+    },
+    ownerNotesLabel: '补充说明',
     missingTerminalCliError: (agent) =>
       `Orca 以终端 CLI 方式启动了 ${agent}，但本机 PATH 中未找到 '${agent}' 可执行文件。请在 Orca 中将 ${agent} 切换为原生 Chat、安装其 CLI 并加入终端 PATH，或调整首位评审代理。`
   },
@@ -692,7 +728,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: '單評審自修並自檢',
       readOnly: '嚴格唯讀評審',
       architecture: '架構方案評審（嚴格唯讀）',
-      architectureCrossReview: '架構方案評審 · 獨立評審 + 多輪同儕交叉評審（嚴格唯讀）'
+      architectureCrossReview: '架構方案評審 · 獨立評審 + 多輪同儕交叉評審（嚴格唯讀）',
+      architectureAutoFix: '架構方案評審 · 獨立評審 + 同儕互審 + 自動修復'
     },
     summaryTitle: (p, r, m) => `# 程式碼評審紀要 · ${p}（第 ${r} / ${m} 輪）`,
     architectureSummaryTitle: (p, r, m) => `# 架構方案評審紀要 · ${p}（第 ${r} / ${m} 輪）`,
@@ -918,6 +955,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return '目前評審狀態不符合繼續修復並複審的條件。'
       }
     },
+    manualContinuationsField: '手動續輪',
+    historyManualContinuationsLabel: '手動續輪',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count} 次（${chain}${withNotes > 0 ? `；含 ${withNotes} 次補充說明` : ''}）`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Bot Home 審閱模式固定為單輪唯讀，無法繼續下一輪。'
+        case 'auto-fix-enabled': return '目前執行已開啟自動修復，請使用「修復並複審 +1 輪」。'
+        case 'run-active': return '目前有評審執行正在進行，請等待其結束後再繼續。'
+        case 'incomplete-run': return '目前輪次未完整結束或報告無法解析，請使用重試。'
+        default: return '目前執行無法繼續下一輪。'
+      }
+    },
+    ownerNotesLabel: '補充說明',
     missingTerminalCliError: (agent) =>
       `Orca 以終端 CLI 模式啟動了 ${agent}，但本機 PATH 中找不到 '${agent}' 執行檔。請在 Orca 中將 ${agent} 切換為原生 Chat、安裝其 CLI 並加入終端 PATH，或調整首位評審代理。`
   },
@@ -937,7 +988,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: '単一レビュアー自己修正・自己検証',
       readOnly: '読み取り専用監査',
       architecture: '設計・構成レビュー（読み取り専用）',
-      architectureCrossReview: '設計・構成レビュー · 独立レビュー＋相互クロスレビュー（読み取り専用）'
+      architectureCrossReview: '設計・構成レビュー · 独立レビュー＋相互クロスレビュー（読み取り専用）',
+      architectureAutoFix: '設計・構成レビュー · 独立レビュー＋相互レビュー＋自動修正'
     },
     summaryTitle: (p, r, m) => `# コードレビュー要約 · ${p}（ラウンド ${r} / ${m}）`,
     architectureSummaryTitle: (p, r, m) => `# 設計・構成レビュー要約 · ${p}（ラウンド ${r} / ${m}）`,
@@ -1163,6 +1215,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'このレビューでは修正・再レビューの +1 ラウンド続行ができません。'
       }
     },
+    manualContinuationsField: '手動続行',
+    historyManualContinuationsLabel: '手動続行',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}回（${chain}${withNotes > 0 ? `・補足メモ ${withNotes}件` : ''}）`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Bot Home レビューモードは1ラウンド読み取り専用のため続行できません。'
+        case 'auto-fix-enabled': return '自動修正が有効な実行です。「修正して再レビュー (+1)」を使用してください。'
+        case 'run-active': return '現在アクティブなレビュー実行があります。完了を待ってから続行してください。'
+        case 'incomplete-run': return 'このラウンドは未完了または解析不能です。再試行を使用してください。'
+        default: return '次のラウンドへ続行できません。'
+      }
+    },
+    ownerNotesLabel: '補足メモ',
     missingTerminalCliError: (agent) =>
       `Orca は ${agent} をターミナル CLI モードで起動しましたが、PATH に '${agent}' 実行ファイルが見つかりません。Orca で ${agent} をネイティブ Chat に切り替えるか、CLI をターミナルの PATH に追加するか、利用可能なエージェントを先頭に移動してください。`
   },
@@ -1182,7 +1248,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: '단일 리뷰어 자체 수정 및 자체 검증',
       readOnly: '읽기 전용 리뷰',
       architecture: '아키텍처·설계 리뷰 (읽기 전용)',
-      architectureCrossReview: '아키텍처·설계 리뷰 · 독립 리뷰 + 다중 라운드 교차 리뷰 (읽기 전용)'
+      architectureCrossReview: '아키텍처·설계 리뷰 · 독립 리뷰 + 다중 라운드 교차 리뷰 (읽기 전용)',
+      architectureAutoFix: '아키텍처·설계 리뷰 · 독립 리뷰 + 상호 교차 리뷰 + 자동 수정'
     },
     summaryTitle: (p, r, m) => `# 코드 리뷰 요약 · ${p} (라운드 ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# 아키텍처 리뷰 요약 · ${p} (라운드 ${r} / ${m})`,
@@ -1408,6 +1475,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return '이 리뷰에서는 수정 및 재검토 +1 라운드를 계속할 수 없습니다.'
       }
     },
+    manualContinuationsField: '수동 계속',
+    historyManualContinuationsLabel: '수동 계속',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}회 (${chain}${withNotes > 0 ? `; 메모 ${withNotes}건 포함` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Bot Home 리뷰 모드는 1라운드 읽기 전용이므로 계속할 수 없습니다.'
+        case 'auto-fix-enabled': return '자동 수정이 켜져 있습니다. "수정 및 재검토 +1"을 사용하세요.'
+        case 'run-active': return '현재 실행 중인 리뷰가 있습니다. 완료될 때까지 기다려 주세요.'
+        case 'incomplete-run': return '현재 라운드가 미완료이거나 파싱할 수 없습니다. 재시도를 사용하세요.'
+        default: return '다음 라운드로 계속할 수 없습니다.'
+      }
+    },
+    ownerNotesLabel: '추가 메모',
     missingTerminalCliError: (agent) =>
       `Orca가 ${agent}을(를) 터미널 CLI 모드로 시작했지만 PATH에서 '${agent}' 실행 파일을 찾지 못했습니다. Orca에서 ${agent}을(를) 네이티브 Chat으로 전환하거나 CLI를 터미널 PATH에 설치하거나 사용 가능한 에이전트를 맨 앞으로 이동하세요.`
   },
@@ -1427,7 +1508,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: 'Autocorrección y autoverificación de un revisor',
       readOnly: 'Auditoría de solo lectura',
       architecture: 'Revisión de arquitectura y diseño (solo lectura)',
-      architectureCrossReview: 'Revisión de arquitectura y diseño · revisión independiente + cruzada entre pares (solo lectura)'
+      architectureCrossReview: 'Revisión de arquitectura y diseño · revisión independiente + cruzada entre pares (solo lectura)',
+      architectureAutoFix: 'Revisión de arquitectura y diseño · independiente + cruzada + corrección automática'
     },
     summaryTitle: (p, r, m) => `# Resumen de Revisión de Código · ${p} (Ronda ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Resumen de Revisión de Arquitectura · ${p} (Ronda ${r} / ${m})`,
@@ -1653,6 +1735,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'No se puede continuar con corregir y revisar +1 ronda en esta ejecución.'
       }
     },
+    manualContinuationsField: 'Continuaciones manuales',
+    historyManualContinuationsLabel: 'Continuación manual',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}x (${chain}${withNotes > 0 ? `; ${withNotes} con notas` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'El modo Bot Home es de 1 ronda en solo lectura y no puede continuar.'
+        case 'auto-fix-enabled': return 'La corrección automática está activa; usa Corregir y re-revisar (+1).'
+        case 'run-active': return 'Hay una revisión activa. Espera a que termine antes de continuar.'
+        case 'incomplete-run': return 'Esta ronda está incompleta o sin analizar. Usa Reintentar.'
+        default: return 'No se puede continuar a la siguiente ronda.'
+      }
+    },
+    ownerNotesLabel: 'Notas del propietario',
     missingTerminalCliError: (agent) =>
       `Orca inició ${agent} en modo terminal CLI, pero no se encontró el ejecutable '${agent}' en PATH. Cambia ${agent} a Chat nativo en Orca, instala su CLI en el PATH del terminal o coloca primero un agente disponible.`
   },
@@ -1672,7 +1768,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: 'Autocorrection et auto-vérification mono-réviseur',
       readOnly: 'Audit en lecture seule',
       architecture: 'Revue d’architecture et de conception (lecture seule)',
-      architectureCrossReview: 'Revue d’architecture et de conception · indépendante + revue croisée entre pairs (lecture seule)'
+      architectureCrossReview: 'Revue d’architecture et de conception · indépendante + revue croisée entre pairs (lecture seule)',
+      architectureAutoFix: 'Revue d’architecture et de conception · indépendante + croisée + correction auto'
     },
     summaryTitle: (p, r, m) => `# Résumé de Revue de Code · ${p} (Tour ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Résumé de Revue d’Architecture · ${p} (Tour ${r} / ${m})`,
@@ -1898,6 +1995,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'Impossible de lancer un tour supplémentaire de correction et contre-revue.'
       }
     },
+    manualContinuationsField: 'Poursuites manuelles',
+    historyManualContinuationsLabel: 'Poursuite manuelle',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}x (${chain}${withNotes > 0 ? ` ; ${withNotes} avec notes` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Le mode Bot Home est strictement en lecture seule (1 tour) et ne peut pas continuer.'
+        case 'auto-fix-enabled': return 'La correction auto est activée ; utilisez Corriger et revérifier (+1).'
+        case 'run-active': return 'Une revue est déjà en cours. Attendez la fin avant de continuer.'
+        case 'incomplete-run': return 'Ce tour est incomplet ou non analysé. Utilisez Réessayer.'
+        default: return 'Impossible de passer au tour suivant pour cette exécution.'
+      }
+    },
+    ownerNotesLabel: 'Notes du propriétaire',
     missingTerminalCliError: (agent) =>
       `Orca a lancé ${agent} en mode terminal CLI, mais l'exécutable '${agent}' est introuvable dans le PATH. Passez ${agent} en Chat natif dans Orca, installez son CLI dans le PATH du terminal ou placez un agent disponible en premier.`
   },
@@ -1917,7 +2028,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: 'Autocorreção e autoverificação de revisor único',
       readOnly: 'Auditoria somente leitura',
       architecture: 'Revisão de arquitetura e design (somente leitura)',
-      architectureCrossReview: 'Revisão de arquitetura e design · independente + revisão cruzada entre pares (somente leitura)'
+      architectureCrossReview: 'Revisão de arquitetura e design · independente + revisão cruzada entre pares (somente leitura)',
+      architectureAutoFix: 'Revisão de arquitetura e design · independente + cruzada + correção automática'
     },
     summaryTitle: (p, r, m) => `# Resumo da Revisão de Código · ${p} (Rodada ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Resumo da Revisão de Arquitetura · ${p} (Rodada ${r} / ${m})`,
@@ -2143,6 +2255,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'Não é possível continuar corrigindo e revisando +1 rodada nesta execução.'
       }
     },
+    manualContinuationsField: 'Continuações manuais',
+    historyManualContinuationsLabel: 'Continuação manual',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}x (${chain}${withNotes > 0 ? `; ${withNotes} com notas` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'O modo Bot Home é somente leitura (1 rodada) e não pode continuar.'
+        case 'auto-fix-enabled': return 'A correção automática está ativa; use Corrigir e revisar (+1).'
+        case 'run-active': return 'Há uma revisão ativa. Aguarde terminar antes de continuar.'
+        case 'incomplete-run': return 'Esta rodada está incompleta ou não analisada. Use Tentar novamente.'
+        default: return 'Não é possível continuar para a próxima rodada.'
+      }
+    },
+    ownerNotesLabel: 'Notas do proprietário',
     missingTerminalCliError: (agent) =>
       `O Orca iniciou ${agent} em modo terminal CLI, mas o executável '${agent}' não foi encontrado no PATH. Altere ${agent} para Chat nativo no Orca, instale a CLI no PATH do terminal ou mova um agente disponível para primeiro.`
   },
@@ -2162,7 +2288,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: 'Самоисправление и самопроверка одним ревьюером',
       readOnly: 'Аудит только для чтения',
       architecture: 'Ревью архитектуры и дизайна (только чтение)',
-      architectureCrossReview: 'Ревью архитектуры и дизайна · независимый + перекрёстный обзор (только чтение)'
+      architectureCrossReview: 'Ревью архитектуры и дизайна · независимый + перекрёстный обзор (только чтение)',
+      architectureAutoFix: 'Ревью архитектуры и дизайна · независимый + перекрёстный + автоисправление'
     },
     summaryTitle: (p, r, m) => `# Сводка код-ревью · ${p} (Раунд ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Сводка архитектурного ревью · ${p} (Раунд ${r} / ${m})`,
@@ -2388,6 +2515,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'Невозможно запустить дополнительный раунд исправления и перепроверки.'
       }
     },
+    manualContinuationsField: 'Ручные продолжения',
+    historyManualContinuationsLabel: 'Ручное продолжение',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}× (${chain}${withNotes > 0 ? `; ${withNotes} с заметками` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Режим Bot Home — строго 1 раунд только для чтения, продолжение недоступно.'
+        case 'auto-fix-enabled': return 'Автоисправление включено; используйте «Исправить и проверить +1».'
+        case 'run-active': return 'Ревью сейчас активно. Дождитесь завершения перед продолжением.'
+        case 'incomplete-run': return 'Этот раунд не завершён или не разобран. Используйте «Повторить».'
+        default: return 'Невозможно продолжить к следующему раунду.'
+      }
+    },
+    ownerNotesLabel: 'Заметки владельца',
     missingTerminalCliError: (agent) =>
       `Orca запустил ${agent} в режиме терминального CLI, но исполняемый файл '${agent}' не найден в PATH. Переключите ${agent} на встроенный Chat в Orca, добавьте его CLI в PATH терминала или поставьте первым доступного агента.`
   },
@@ -2407,7 +2548,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: 'Tek inceleyici öz düzeltme ve öz kontrol',
       readOnly: 'Salt okunur denetim',
       architecture: 'Mimari ve tasarım incelemesi (salt okunur)',
-      architectureCrossReview: 'Mimari ve tasarım incelemesi · bağımsız + eşler arası çapraz inceleme (salt okunur)'
+      architectureCrossReview: 'Mimari ve tasarım incelemesi · bağımsız + eşler arası çapraz inceleme (salt okunur)',
+      architectureAutoFix: 'Mimari ve tasarım incelemesi · bağımsız + çapraz inceleme + oto-düzeltme'
     },
     summaryTitle: (p, r, m) => `# Kod İnceleme Özeti · ${p} (Tur ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Mimari İnceleme Özeti · ${p} (Tur ${r} / ${m})`,
@@ -2633,6 +2775,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'Bu çalışma için düzeltme ve yeniden inceleme (+1 tur) başlatılamıyor.'
       }
     },
+    manualContinuationsField: 'Manuel Devamlar',
+    historyManualContinuationsLabel: 'Manuel devam',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}x (${chain}${withNotes > 0 ? `; ${withNotes} notlu` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Bot Home inceleme modu yalnızca 1 tur salt okunurdur ve devam ettirilemez.'
+        case 'auto-fix-enabled': return 'Otomatik düzeltme etkin; bunun yerine Düzelt ve tekrar incele (+1) kullanın.'
+        case 'run-active': return 'Aktif bir inceleme çalışması var. Devam etmeden önce bitmesini bekleyin.'
+        case 'incomplete-run': return 'Bu tur tamamlanmadı veya ayrıştırılamadı. Yeniden dene kullanın.'
+        default: return 'Sonraki tura devam edilemiyor.'
+      }
+    },
+    ownerNotesLabel: 'Sahip Notları',
     missingTerminalCliError: (agent) =>
       `Orca, ${agent} ajanını terminal CLI modunda başlattı ancak '${agent}' yürütülebilir dosyası PATH içinde bulunamadı. Orca'da ${agent} için yerel Chat moduna geçin, CLI'yı terminal PATH'ine ekleyin veya kullanılabilir bir ajanı ilk sıraya alın.`
   },
@@ -2652,7 +2808,8 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
       singleDirectFix: 'Einzelprüfer-Selbst-Fix & Selbstprüfung',
       readOnly: 'Nur-Lese-Audit',
       architecture: 'Architektur- & Design-Review (schreibgeschützt)',
-      architectureCrossReview: 'Architektur- & Design-Review · unabhängig + Peer-Cross-Review (schreibgeschützt)'
+      architectureCrossReview: 'Architektur- & Design-Review · unabhängig + Peer-Cross-Review (schreibgeschützt)',
+      architectureAutoFix: 'Architektur- & Design-Review · unabhängig + Peer-Cross-Review + Auto-Fix'
     },
     summaryTitle: (p, r, m) => `# Code-Review-Zusammenfassung · ${p} (Runde ${r} / ${m})`,
     architectureSummaryTitle: (p, r, m) => `# Architektur-Review-Zusammenfassung · ${p} (Runde ${r} / ${m})`,
@@ -2878,6 +3035,20 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         default: return 'Beheben & erneut prüfen (+1 Runde) ist für diesen Lauf nicht verfügbar.'
       }
     },
+    manualContinuationsField: 'Manuelle Fortsetzungen',
+    historyManualContinuationsLabel: 'Manuelle Fortsetzung',
+    manualContinuationSummary: (count, chain, withNotes) =>
+      `${count}x (${chain}${withNotes > 0 ? `; ${withNotes} mit Notizen` : ''})`,
+    continueNextRoundIneligibleError: (reason) => {
+      switch (reason) {
+        case 'bot-home-readonly': return 'Der Bot-Home-Modus ist auf 1 schreibgeschützte Runde begrenzt.'
+        case 'auto-fix-enabled': return 'Auto-Fix ist aktiv; verwende stattdessen Beheben & prüfen (+1).'
+        case 'run-active': return 'Ein Review läuft noch. Warte auf den Abschluss vor der Fortsetzung.'
+        case 'incomplete-run': return 'Diese Runde ist unvollständig oder nicht parsbar. Nutze Erneut versuchen.'
+        default: return 'Fortsetzung zur nächsten Runde nicht möglich.'
+      }
+    },
+    ownerNotesLabel: 'Eigentümer-Notizen',
     missingTerminalCliError: (agent) =>
       `Orca hat ${agent} im Terminal-CLI-Modus gestartet, aber die ausführbare Datei '${agent}' wurde im PATH nicht gefunden. Stelle ${agent} in Orca auf nativen Chat um, installiere die CLI im Terminal-PATH oder setze einen verfügbaren Agenten an die erste Stelle.`
   }

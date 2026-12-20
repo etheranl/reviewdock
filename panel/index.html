@@ -2023,6 +2023,83 @@
         flex-shrink: 0;
       }
 
+      .run-next-round-box {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 6px 7px;
+        border-radius: 6px;
+        border: 1px solid var(--hairline);
+        background: color-mix(in srgb, var(--surface-control) 82%, transparent);
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+      }
+
+      .run-owner-note-input {
+        width: 100%;
+        min-height: 44px;
+        max-height: 112px;
+        resize: vertical;
+        box-sizing: border-box;
+        border: 1px solid var(--hairline);
+        border-radius: 5px;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: inherit;
+        font-size: 11px;
+        line-height: 1.38;
+        padding: 5px 7px;
+        outline: none;
+        transition: border-color 140ms var(--ease-out);
+      }
+
+      .run-owner-note-input:focus {
+        border-color: color-mix(in srgb, var(--primary) 65%, var(--hairline));
+      }
+
+      .run-owner-note-input::placeholder {
+        color: var(--fg-muted);
+        opacity: 0.78;
+      }
+
+      .run-next-round-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .run-next-round-btn {
+        border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+        background: color-mix(in srgb, var(--primary) 15%, transparent);
+        color: var(--primary);
+        font-size: 10.5px;
+        font-weight: 600;
+        line-height: 1.25;
+        padding: 4px 10px;
+        border-radius: 5px;
+        cursor: pointer;
+        max-width: 100%;
+        white-space: normal;
+        text-align: center;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 140ms var(--ease-out),
+          border-color 140ms var(--ease-out);
+      }
+
+      .run-next-round-btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      .run-next-round-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
       .run-cov-tag {
         font-size: 9.5px;
         line-height: 1.25;
@@ -4414,6 +4491,20 @@
             flowExecOrigin: 'Current Chat',
             flowExecSelfFix: 'Self-fix',
             flowExecReadOnly: 'Read-only',
+            flowReviewersArchCap: 'Indep.+Peer',
+            flowPauseCap: 'Pause',
+            flowExecPause: 'Pause review',
+            ownerNotePlaceholder: 'Add notes, constraints, or manual changes (optional)',
+            continueNextRoundBtn: 'Continue to Round {next}',
+            continueNextRoundBusy: 'Starting Round {next}…',
+            continueNextRoundTip: 'Run Round {next} read-only with optional notes or your manual edits (saved maxRounds unchanged)',
+            toastContinueNextStarted: 'Continuing to Round {r} / {max}',
+            toastContinueNextFailed: 'Failed to continue round: {err}',
+            modeArchAutoFix: 'Arch · Auto-fix',
+            directFixArchOn: 'Apply approved code or proposal revisions & re-verify',
+            directFixArchOff: 'Pause after round for inspection & optional continue',
+            fixPlanArchPause: 'Read-only round (indep. + peer) → pause for owner',
+            fixPlanCodePause: 'Read-only review → pause for owner review & continue',
             flowNoneSelected: 'None',
             vLeadConfirming: 'Lead confirming ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -4693,6 +4784,20 @@
             flowExecOrigin: '当前对话',
             flowExecSelfFix: '发现者自修',
             flowExecReadOnly: '只读',
+            flowReviewersArchCap: '独立+互审',
+            flowPauseCap: '待确认',
+            flowExecPause: '审完待确认',
+            ownerNotePlaceholder: '补充说明、约束或已手动修改内容（可选）',
+            continueNextRoundBtn: '继续第 {next} 轮',
+            continueNextRoundBusy: '正在启动第 {next} 轮…',
+            continueNextRoundTip: '以只读方式继续第 {next} 轮，可附带补充说明或已手动修改内容（不修改已保存的 maxRounds）',
+            toastContinueNextStarted: '已继续第 {r} / {max} 轮',
+            toastContinueNextFailed: '继续下一轮失败：{err}',
+            modeArchAutoFix: '架构 · 自动修复',
+            directFixArchOn: '按结论修改代码或方案文档并复审',
+            directFixArchOff: '本轮审完暂停，可补充说明后继续下一轮',
+            fixPlanArchPause: '独立+互审后暂停，可补充说明继续下一轮',
+            fixPlanCodePause: '只读审完暂停，可补充说明继续下一轮',
             flowNoneSelected: '未选',
             vLeadConfirming: 'Lead 确认中（{lead}）',
             leadRowTitle: 'Lead · {lead}',
@@ -4972,6 +5077,20 @@
             flowExecOrigin: '目前對話',
             flowExecSelfFix: '發現者自修',
             flowExecReadOnly: '唯讀',
+            flowReviewersArchCap: '獨立+互審',
+            flowPauseCap: '待確認',
+            flowExecPause: '審完待確認',
+            ownerNotePlaceholder: '補充說明、約束或已手動修改內容（選填）',
+            continueNextRoundBtn: '繼續第 {next} 輪',
+            continueNextRoundBusy: '正在啟動第 {next} 輪…',
+            continueNextRoundTip: '以唯讀方式繼續第 {next} 輪，可附帶補充說明或已手動修改內容（不修改已儲存的 maxRounds）',
+            toastContinueNextStarted: '已繼續第 {r} / {max} 輪',
+            toastContinueNextFailed: '繼續下一輪失敗：{err}',
+            modeArchAutoFix: '架構 · 自動修復',
+            directFixArchOn: '依結論修改程式碼或方案文件並複審',
+            directFixArchOff: '本輪審完暫停，可補充說明後繼續下一輪',
+            fixPlanArchPause: '獨立+互審後暫停，可補充說明繼續下一輪',
+            fixPlanCodePause: '唯讀審完暫停，可補充說明繼續下一輪',
             flowNoneSelected: '未選',
             vLeadConfirming: 'Lead 確認中（{lead}）',
             leadRowTitle: 'Lead · {lead}',
@@ -5251,6 +5370,20 @@
             flowExecOrigin: '現在チャット',
             flowExecSelfFix: '発見者修正',
             flowExecReadOnly: '読取専用',
+            flowReviewersArchCap: '独立+相互',
+            flowPauseCap: '確認待ち',
+            flowExecPause: '完了後確認',
+            ownerNotePlaceholder: '補足・制約・手動変更内容（任意）',
+            continueNextRoundBtn: '第 {next} ラウンドへ続行',
+            continueNextRoundBusy: '第 {next} ラウンド開始中…',
+            continueNextRoundTip: '補足メモや手動変更を反映して第 {next} ラウンドを読み取り専用で続行（保存済み maxRounds は不変）',
+            toastContinueNextStarted: '第 {r} / {max} ラウンドを続行しました',
+            toastContinueNextFailed: '続行に失敗しました: {err}',
+            modeArchAutoFix: '設計 · 自動修正',
+            directFixArchOn: '承認されたコードまたは設計案を修正して再レビュー',
+            directFixArchOff: 'ラウンド後に一時停止し、メモを添えて続行可能',
+            fixPlanArchPause: '独立＋相互レビュー後に一時停止・任意で続行',
+            fixPlanCodePause: '読み取り専用後に一時停止・任意で続行',
             flowNoneSelected: '未選択',
             vLeadConfirming: 'Lead 確認中 ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -5530,6 +5663,20 @@
             flowExecOrigin: '현재 대화',
             flowExecSelfFix: '발견자 자가수정',
             flowExecReadOnly: '읽기전용',
+            flowReviewersArchCap: '독립+교차',
+            flowPauseCap: '확인 대기',
+            flowExecPause: '검토 후 대기',
+            ownerNotePlaceholder: '추가 설명, 제약 조건 또는 수동 수정 내용 (선택)',
+            continueNextRoundBtn: '{next}라운드 계속',
+            continueNextRoundBusy: '{next}라운드 시작 중…',
+            continueNextRoundTip: '메모나 수동 변경을 반영해 {next}라운드를 읽기 전용으로 계속 (저장된 maxRounds 유지)',
+            toastContinueNextStarted: '{r} / {max}라운드 계속 진행',
+            toastContinueNextFailed: '다음 라운드 계속 실패: {err}',
+            modeArchAutoFix: '아키텍처 · 자동 수정',
+            directFixArchOn: '승인된 코드 또는 설계 문서를 수정하고 재검토',
+            directFixArchOff: '라운드 후 일시 중지 · 메모 추가 후 계속 가능',
+            fixPlanArchPause: '독립+교차 리뷰 후 대기 · 선택 계속',
+            fixPlanCodePause: '읽기 전용 완료 후 대기 · 선택 계속',
             flowNoneSelected: '없음',
             vLeadConfirming: 'Lead 확인 중 ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -5809,6 +5956,20 @@
             flowExecOrigin: 'Chat actual',
             flowExecSelfFix: 'Autocorrección',
             flowExecReadOnly: 'Solo lectura',
+            flowReviewersArchCap: 'Indep.+Pares',
+            flowPauseCap: 'Pausa',
+            flowExecPause: 'Pausa rev.',
+            ownerNotePlaceholder: 'Notas, restricciones o cambios manuales (opcional)',
+            continueNextRoundBtn: 'Continuar a Ronda {next}',
+            continueNextRoundBusy: 'Iniciando Ronda {next}…',
+            continueNextRoundTip: 'Ejecutar Ronda {next} en solo lectura con notas o cambios manuales (sin cambiar maxRounds)',
+            toastContinueNextStarted: 'Continuando a Ronda {r} / {max}',
+            toastContinueNextFailed: 'Error al continuar ronda: {err}',
+            modeArchAutoFix: 'Arq. · Auto-fix',
+            directFixArchOn: 'Aplicar cambios aprobados en código o propuesta y re-revisar',
+            directFixArchOff: 'Pausar tras la ronda para revisar y continuar',
+            fixPlanArchPause: 'Indep. + pares (solo lectura) → pausa',
+            fixPlanCodePause: 'Solo lectura → pausa para revisar y continuar',
             flowNoneSelected: 'Ninguno',
             vLeadConfirming: 'Lead confirmando ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -6088,6 +6249,20 @@
             flowExecOrigin: 'Chat actuel',
             flowExecSelfFix: 'Auto-fix',
             flowExecReadOnly: 'Lecture seule',
+            flowReviewersArchCap: 'Indép.+Pairs',
+            flowPauseCap: 'Pause',
+            flowExecPause: 'Pause revue',
+            ownerNotePlaceholder: 'Notes, contraintes ou modifications manuelles (optionnel)',
+            continueNextRoundBtn: 'Continuer au tour {next}',
+            continueNextRoundBusy: 'Démarrage tour {next}…',
+            continueNextRoundTip: 'Lancer le tour {next} en lecture seule avec vos notes ou modifications (maxRounds inchangé)',
+            toastContinueNextStarted: 'Poursuite au tour {r} / {max}',
+            toastContinueNextFailed: 'Échec de la poursuite : {err}',
+            modeArchAutoFix: 'Archi · Auto-fix',
+            directFixArchOn: 'Appliquer les révisions approuvées (code ou proposition) et revérifier',
+            directFixArchOff: 'Pause après le tour pour examen et poursuite',
+            fixPlanArchPause: 'Indép. + pairs (lecture seule) → pause',
+            fixPlanCodePause: 'Lecture seule → pause pour examen et poursuite',
             flowNoneSelected: 'Aucun',
             vLeadConfirming: 'Lead confirme ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -6367,6 +6542,20 @@
             flowExecOrigin: 'Chat atual',
             flowExecSelfFix: 'Auto-fix',
             flowExecReadOnly: 'Somente leitura',
+            flowReviewersArchCap: 'Indep.+Pares',
+            flowPauseCap: 'Pausa',
+            flowExecPause: 'Pausa rev.',
+            ownerNotePlaceholder: 'Notas, restrições ou alterações manuais (opcional)',
+            continueNextRoundBtn: 'Continuar para Rodada {next}',
+            continueNextRoundBusy: 'Iniciando Rodada {next}…',
+            continueNextRoundTip: 'Executar Rodada {next} somente leitura com notas ou edições manuais (maxRounds inalterado)',
+            toastContinueNextStarted: 'Continuando para Rodada {r} / {max}',
+            toastContinueNextFailed: 'Falha ao continuar rodada: {err}',
+            modeArchAutoFix: 'Arq. · Auto-fix',
+            directFixArchOn: 'Aplicar revisões aprovadas no código ou proposta e reavaliar',
+            directFixArchOff: 'Pausar após a rodada para revisar e continuar',
+            fixPlanArchPause: 'Indep. + pares (somente leitura) → pausa',
+            fixPlanCodePause: 'Somente leitura → pausa para revisar e continuar',
             flowNoneSelected: 'Nenhum',
             vLeadConfirming: 'Lead confirmando ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -6646,6 +6835,20 @@
             flowExecOrigin: 'Текущий чат',
             flowExecSelfFix: 'Самофикс',
             flowExecReadOnly: 'Чтение',
+            flowReviewersArchCap: 'Незав.+Кросс',
+            flowPauseCap: 'Пауза',
+            flowExecPause: 'Пауза',
+            ownerNotePlaceholder: 'Заметки, ограничения или ручные правки (необяз.)',
+            continueNextRoundBtn: 'Перейти к раунду {next}',
+            continueNextRoundBusy: 'Запуск раунда {next}…',
+            continueNextRoundTip: 'Запустить раунд {next} только для чтения с заметками или ручными правками (maxRounds без изменений)',
+            toastContinueNextStarted: 'Переход к раунду {r} / {max}',
+            toastContinueNextFailed: 'Не удалось продолжить раунд: {err}',
+            modeArchAutoFix: 'Архит. · Автофикс',
+            directFixArchOn: 'Применить одобренные правки кода/проекта и перепроверить',
+            directFixArchOff: 'Пауза после раунда для проверки и продолжения',
+            fixPlanArchPause: 'Незав. + кросс (только чтение) → пауза',
+            fixPlanCodePause: 'Только чтение → пауза для проверки и продолжения',
             flowNoneSelected: 'Нет',
             vLeadConfirming: 'Проверка Lead ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -6925,6 +7128,20 @@
             flowExecOrigin: 'Mevcut Sohbet',
             flowExecSelfFix: 'Kendi düzeltir',
             flowExecReadOnly: 'Salt okunur',
+            flowReviewersArchCap: 'Bağ.+Çapraz',
+            flowPauseCap: 'Bekle',
+            flowExecPause: 'Onay bekle',
+            ownerNotePlaceholder: 'Notlar, kısıtlar veya manuel değişiklikler (isteğe bağlı)',
+            continueNextRoundBtn: 'Tur {next} ile devam et',
+            continueNextRoundBusy: 'Tur {next} başlatılıyor…',
+            continueNextRoundTip: 'Notlar veya manuel düzenlemelerle Tur {next} salt okunur çalıştır (maxRounds değişmez)',
+            toastContinueNextStarted: 'Tur {r} / {max} başlatıldı',
+            toastContinueNextFailed: 'Sonraki tur başlatılamadı: {err}',
+            modeArchAutoFix: 'Mimari · Oto-düzeltme',
+            directFixArchOn: 'Onaylı kod veya öneri revizyonlarını uygula ve doğrula',
+            directFixArchOff: 'Tur sonrası duraklat · not ekleyip devam et',
+            fixPlanArchPause: 'Bağ. + çapraz (salt okunur) → duraklat',
+            fixPlanCodePause: 'Salt okunur → inceleme ve devam için duraklat',
             flowNoneSelected: 'Yok',
             vLeadConfirming: 'Lead onaylıyor ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -7204,6 +7421,20 @@
             flowExecOrigin: 'Aktueller Chat',
             flowExecSelfFix: 'Selbst-Fix',
             flowExecReadOnly: 'Nur Lesen',
+            flowReviewersArchCap: 'Unabh.+Peer',
+            flowPauseCap: 'Pause',
+            flowExecPause: 'Pause Prüfung',
+            ownerNotePlaceholder: 'Hinweise, Vorgaben oder manuelle Änderungen (optional)',
+            continueNextRoundBtn: 'Weiter zu Runde {next}',
+            continueNextRoundBusy: 'Starte Runde {next}…',
+            continueNextRoundTip: 'Runde {next} schreibgeschützt mit Notizen oder manuellen Änderungen starten (maxRounds unverändert)',
+            toastContinueNextStarted: 'Fortsetzung zu Runde {r} / {max}',
+            toastContinueNextFailed: 'Nächste Runde fehlgeschlagen: {err}',
+            modeArchAutoFix: 'Arch. · Auto-Fix',
+            directFixArchOn: 'Freigegebene Code- oder Entwurfsänderungen anwenden & prüfen',
+            directFixArchOff: 'Nach Runde pausieren · mit Notiz fortsetzen',
+            fixPlanArchPause: 'Unabh. + Peer (nur Lesen) → Pause',
+            fixPlanCodePause: 'Nur Lesen → Pause zum Prüfen & Fortsetzen',
             flowNoneSelected: 'Keine',
             vLeadConfirming: 'Lead bestätigt ({lead})',
             leadRowTitle: 'Lead · {lead}',
@@ -7846,6 +8077,8 @@
           reapplyingKey: null,
           signingOffRunId: null,
           continuingRunId: null,
+          continuingNextRoundRunId: null,
+          ownerContinueNoteByRunId: {},
           triageBusyKey: null,
           triageReasonDraft: null,
           pendingUndoKey: null,
@@ -9458,11 +9691,14 @@
                 verdictLabel = T('vFixing', { fixer: fixerDisplay })
                 verdictClass = 'is-running'
               }
-            } else if (gate.reason === 'crossReviewing' || (lr.reviewMode === 'architecture' && round >= 2)) {
+            } else if (gate.reason === 'crossReviewing' || (lr.reviewMode === 'architecture' && acr && acr.intraRound !== true && round >= 2)) {
+              var crossDone = acr && Array.isArray(acr.readySlots) ? acr.readySlots.length : doneCount
               verdictLabel =
-                activeCount > 0
-                  ? T('vArchCrossReviewing', { done: doneCount, total: launched.length })
-                  : T('vArchAwaitingCross', { next: Math.min(maxRounds, round + 1) })
+                (acr && acr.intraRound === true)
+                  ? T('vArchCrossReviewing', { done: crossDone, total: launched.length })
+                  : activeCount > 0
+                    ? T('vArchCrossReviewing', { done: doneCount, total: launched.length })
+                    : T('vArchAwaitingCross', { next: Math.min(maxRounds, round + 1) })
               verdictClass = 'is-running'
             } else {
               verdictLabel = T('vReviewing', { done: doneCount, total: launched.length })
@@ -10748,8 +10984,9 @@
           if (
             lr.canContinueFixAndReReview === true &&
             !ov.active &&
-            lr.reviewMode !== 'architecture' &&
-            !lr.isBotHomeOnly
+            !lr.isBotHomeOnly &&
+            !(lr.fixPlan && lr.fixPlan.executor === 'none') &&
+            lr.autoFixAndReReview !== false
           ) {
             var cElig = lr.continueFixEligibility || {}
             var cHigh = typeof cElig.remainingHigh === 'number' ? cElig.remainingHigh : (ov.high || 0)
@@ -10776,7 +11013,50 @@
               '</div>'
           }
 
-          var manualExtCount = Array.isArray(lr.manualExtensions) ? lr.manualExtensions.length : 0
+          var continueNextRoundHtml = ''
+          if (
+            lr.canContinueNextRound === true &&
+            !ov.active &&
+            !lr.isBotHomeOnly &&
+            !(lr.fixPlan && lr.fixPlan.executor !== 'none')
+          ) {
+            var nrElig = lr.continueNextRoundEligibility || {}
+            var nrNextRound = typeof nrElig.nextRound === 'number' ? nrElig.nextRound : (ov.round + 1)
+            var nrBusy = state.continuingNextRoundRunId === lr.runId
+            var nrDraft = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[lr.runId]) || ''
+            var nrTip = T('continueNextRoundTip', { next: nrNextRound })
+            continueNextRoundHtml =
+              '<div class="run-next-round-box" data-continue-next-round-box="true">' +
+              '<textarea class="run-owner-note-input" data-owner-note-input="true" data-run-id="' +
+              esc(lr.runId) +
+              '" rows="2" maxlength="16384" placeholder="' +
+              esc(T('ownerNotePlaceholder')) +
+              '" aria-label="' +
+              esc(T('ownerNotePlaceholder')) +
+              '"' +
+              (nrBusy ? ' disabled' : '') +
+              '>' +
+              esc(nrDraft) +
+              '</textarea>' +
+              '<div class="run-next-round-actions">' +
+              '<button type="button" class="run-next-round-btn" data-action="continue-next-round" data-run-id="' +
+              esc(lr.runId) +
+              '" data-round="' +
+              esc(ov.round) +
+              '" title="' +
+              esc(nrTip) +
+              '"' +
+              (nrBusy ? ' disabled' : '') +
+              '>' +
+              esc(nrBusy ? T('continueNextRoundBusy', { next: nrNextRound }) : T('continueNextRoundBtn', { next: nrNextRound })) +
+              '</button>' +
+              '</div>' +
+              '</div>'
+          }
+
+          var manualExtCount =
+            (Array.isArray(lr.manualExtensions) ? lr.manualExtensions.length : 0) +
+            (Array.isArray(lr.manualContinuations) ? lr.manualContinuations.length : 0)
           var manualExtBadgeHtml =
             manualExtCount > 0
               ? '<span class="run-ext-badge" data-manual-ext-badge="true">' +
@@ -10832,6 +11112,7 @@
             '</div>' +
             signOffHtml +
             continueFixHtml +
+            continueNextRoundHtml +
             findingsHtml +
             archCrossNoteHtml +
             regressionNoteHtml +
@@ -11094,7 +11375,6 @@
         }
 
         function resolveDisplayedFixPlan(snap) {
-          var activeMode = getReviewMode(snap.config)
           var autoFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
@@ -11102,15 +11382,6 @@
             return {
               executor: 'none',
               reason: 'bot-home-readonly',
-              autoFixRequested: autoFix,
-              fixWithReviewerRequested: fixWithReviewer,
-              hasIndependentReReview: false
-            }
-          }
-          if (activeMode === 'architecture') {
-            return {
-              executor: 'none',
-              reason: 'architecture-mode',
               autoFixRequested: autoFix,
               fixWithReviewerRequested: fixWithReviewer,
               hasIndependentReReview: false
@@ -11232,7 +11503,7 @@
             text = T('fixPlanReviewerNeedsPeer')
             toneCls = ' is-warn'
           } else {
-            text = T('fixPlanPolicyOff')
+            text = activeMode === 'architecture' ? T('fixPlanArchPause') : T('fixPlanCodePause')
             toneCls = ' is-muted'
           }
 
@@ -11301,8 +11572,13 @@
               '</div>'
           }
 
-          var execLabel = T('flowExecReadOnly')
-          var execCap = T('flowReadOnlyCap')
+          var isBotReadOnlyFlow = plan.reason === 'bot-home-readonly'
+          var reviewersCapText =
+            activeMode === 'architecture' && reviewers.length >= 2 && !isBotReadOnlyFlow
+              ? T('flowReviewersArchCap')
+              : T('flowReviewersCap')
+          var execLabel = isBotReadOnlyFlow ? T('flowExecReadOnly') : T('flowExecPause')
+          var execCap = isBotReadOnlyFlow ? T('flowReadOnlyCap') : T('flowPauseCap')
           var execCls = ' is-readonly'
           if (plan.executor === 'origin') {
             execLabel = T('flowExecOrigin')
@@ -11318,10 +11594,10 @@
 
           var isSingleDirectWarn = plan.executor === 'reviewer' && plan.hasIndependentReReview === false
           var showMultiRound =
-            plan.reason !== 'bot-home-readonly' &&
+            !isBotReadOnlyFlow &&
             maxRounds >= 2 &&
-            ((activeMode === 'architecture' && reviewers.length >= 2) ||
-              (activeMode === 'code' && plan.executor !== 'none' && plan.hasIndependentReReview !== false))
+            plan.executor !== 'none' &&
+            plan.hasIndependentReReview !== false
           var roundBadgeHtml = showMultiRound
             ? '<span class="flow-round-badge" title="' + esc(T('maxRounds') + ': ' + maxRounds) + '">↺ ≤' + esc(maxRounds) + '</span>'
             : ''
@@ -11339,7 +11615,7 @@
             reviewerPillsHtml +
             '</div>' +
             '<span class="flow-cap">' +
-            esc(T('flowReviewersCap')) +
+            esc(reviewersCapText) +
             '</span>' +
             '</div>' +
             leadNodeHtml +
@@ -11407,6 +11683,16 @@
                     end: document.activeElement.selectionEnd
                   }
                 : null
+            var activeOwnerNoteInput =
+              document.activeElement &&
+              progressSlot.contains(document.activeElement) &&
+              document.activeElement.getAttribute('data-owner-note-input')
+                ? {
+                    runId: document.activeElement.getAttribute('data-run-id'),
+                    start: document.activeElement.selectionStart,
+                    end: document.activeElement.selectionEnd
+                  }
+                : null
             progressSlot.innerHTML = nextReceiptHtml
             if (activeReasonInput) {
               var restoredReasonInput = progressSlot.querySelector(
@@ -11417,6 +11703,18 @@
                 if (typeof activeReasonInput.start === 'number' && typeof activeReasonInput.end === 'number') {
                   try {
                     restoredReasonInput.setSelectionRange(activeReasonInput.start, activeReasonInput.end)
+                  } catch (_) {}
+                }
+              }
+            } else if (activeOwnerNoteInput) {
+              var restoredNoteInput = progressSlot.querySelector(
+                '[data-owner-note-input="true"][data-run-id="' + activeOwnerNoteInput.runId + '"]'
+              )
+              if (restoredNoteInput && !restoredNoteInput.disabled) {
+                restoredNoteInput.focus()
+                if (typeof activeOwnerNoteInput.start === 'number' && typeof activeOwnerNoteInput.end === 'number') {
+                  try {
+                    restoredNoteInput.setSelectionRange(activeOwnerNoteInput.start, activeOwnerNoteInput.end)
                   } catch (_) {}
                 }
               }
@@ -11503,24 +11801,26 @@
           var isArchMode = activeMode === 'architecture'
           var isBotReadOnly = isBotChatOnlyMode(snap)
           var isMaxRoundsDisabled = isBotReadOnly
-          var isCodePolicyDisabled = isArchMode || isBotReadOnly
-          var codePolicyInactiveText = isBotReadOnly ? T('botReadOnlyPolicyInactive') : T('archCodePolicyInactive')
+          var isCodePolicyDisabled = isBotReadOnly
+          var codePolicyInactiveText = T('botReadOnlyPolicyInactive')
           var allowAutoPass = Boolean(snap.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var allowDirectFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var autoCloseSessions = snap.config.reviewPolicy.autoCloseCompletedSessions !== false
           var directFixDesc = isCodePolicyDisabled
             ? codePolicyInactiveText
-            : !allowDirectFix
-              ? T('directFixOff')
-              : reviewers.length >= 2
-                ? T('directFixMulti')
-                : T('directFixSingle')
+            : isArchMode
+              ? (allowDirectFix ? T('directFixArchOn') : T('directFixArchOff'))
+              : !allowDirectFix
+                ? T('directFixOff')
+                : reviewers.length >= 2
+                  ? T('directFixMulti')
+                  : T('directFixSingle')
           var fixWithReviewerDescText = isCodePolicyDisabled ? codePolicyInactiveText : T('fixWithReviewerDesc')
-          var modeMetaLabel = isArchMode
-            ? T('modeArchReadOnly')
-            : isBotReadOnly
-              ? T('modeBotReadOnly')
+          var modeMetaLabel = isBotReadOnly
+            ? T('modeBotReadOnly')
+            : isArchMode
+              ? (allowDirectFix ? T('modeArchAutoFix') : T('modeArchReadOnly'))
               : !allowDirectFix
                 ? T('singleLoop')
                 : reviewers.length >= 2
@@ -14289,7 +14589,7 @@
           }
 
           if (action === 'allow-direct-fix') {
-            if (getReviewMode(snap.config) === 'architecture' || target.disabled) return
+            if (isBotChatOnlyMode(snap) || target.disabled) return
             var curAutoFix = getAutoFixEnabled(snap.config)
             var nextDirectFix = !curAutoFix
             changeConfig('cr.setReviewPolicy', {
@@ -14307,7 +14607,7 @@
           }
 
           if (action === 'fix-with-reviewer') {
-            if (getReviewMode(snap.config) === 'architecture' || !getAutoFixEnabled(snap.config) || target.disabled) return
+            if (isBotChatOnlyMode(snap) || !getAutoFixEnabled(snap.config) || target.disabled) return
             var nextFixWithReviewer = !getFixWithReviewerEnabled(snap.config)
             changeConfig('cr.setReviewPolicy', {
               fixWithReviewer: nextFixWithReviewer
@@ -14449,6 +14749,39 @@
               })
               .finally(function () {
                 state.continuingRunId = null
+                if (!drag) updateRunProgressInPlace(false)
+              })
+            return
+          }
+
+          if (action === 'continue-next-round') {
+            var nrRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
+            var nrReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
+            if (!nrRunId || !nrReqId || state.continuingNextRoundRunId) return
+            var nrNoteText = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[nrRunId]) || ''
+            state.continuingNextRoundRunId = nrRunId
+            updateRunProgressInPlace(false)
+            var nrPayload = { clientRequestId: nrReqId, runId: nrRunId, ownerNote: nrNoteText }
+            if (state.lastLaunch && typeof state.lastLaunch.revision === 'number') {
+              nrPayload.expectedRevision = state.lastLaunch.revision
+            }
+            window.orca.plugin
+              .request('cr.continueNextRound', nrPayload)
+              .then(function (updated) {
+                if (state.ownerContinueNoteByRunId) delete state.ownerContinueNoteByRunId[nrRunId]
+                if (updated) {
+                  receiveRun(updated, true)
+                  showToast(
+                    T('toastContinueNextStarted', { r: updated.round || 2, max: updated.maxRounds || updated.round || 2 }),
+                    false
+                  )
+                }
+              })
+              .catch(function (err) {
+                showToast(T('toastContinueNextFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+              .finally(function () {
+                state.continuingNextRoundRunId = null
                 if (!drag) updateRunProgressInPlace(false)
               })
             return
@@ -14699,6 +15032,14 @@
             var trIssueId = target.getAttribute('data-triage-reason-input')
             if (state.triageReasonDraft && state.triageReasonDraft.issueId === trIssueId) {
               state.triageReasonDraft.text = target.value || ''
+            }
+            return
+          }
+          if (target && target.getAttribute && target.getAttribute('data-owner-note-input')) {
+            var noteRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
+            if (noteRunId) {
+              if (!state.ownerContinueNoteByRunId) state.ownerContinueNoteByRunId = {}
+              state.ownerContinueNoteByRunId[noteRunId] = target.value || ''
             }
             return
           }
