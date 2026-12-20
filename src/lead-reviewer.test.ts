@@ -702,8 +702,8 @@ test('Active Devin & Codex launch hooks resolve Lead extra slots during lead-con
   assert.equal(activeDevin!.slots[0].model, 'claude-opus-5-5-xhigh')
 }))
 
-// ── 6. Architecture Mode with 2+ reviewers + Lead: R1 -> R2 cross-review -> Lead Final Architecture Confirmation ──
-test('Architecture Mode with Lead: skips Lead during R1->R2 cross-review, then runs Lead Final Architecture Confirmation after convergence', isolated(async (dir) => {
+// ── 6. Architecture Mode with 2+ reviewers + Lead: Intra-round R1.1 -> R1.2 cross-review -> R1.3 Lead Final Architecture Confirmation ──
+test('Architecture Mode with Lead: holds Lead until R1.2 intra-round cross-review completes, then runs R1.3 Lead Final Architecture Confirmation inside Round 1', isolated(async (dir) => {
   const repoDir = path.join(dir, 'repo')
   initGitRepo(repoDir)
   const catalog = discoverCatalog(true)
@@ -712,8 +712,10 @@ test('Architecture Mode with Lead: skips Lead during R1->R2 cross-review, then r
   cfg.reviewers = ['codex', 'claude']
   cfg.leadReviewer = 'codex'
   cfg.reviewPolicy.maxRounds = 3
+  cfg.reviewPolicy.autoFixAndReReview = false
+  cfg.reviewPolicy.allowDirectFixAndReReview = false
 
-  // Round 1 with maxRounds=3: after R1 reports land, prepare-triage returns continue-cross-review and leadConfirmationRequired=false!
+  // Round 1.1: after independent reports land, prepare-triage returns run-intra-round-cross-review and holds Lead until R1.2!
   const reqId = `lead-arch-${randomUUID()}`
   runMultiAgentReview({
     config: cfg,
@@ -727,34 +729,27 @@ test('Architecture Mode with Lead: skips Lead during R1->R2 cross-review, then r
   fs.writeFileSync(path.join(r1.reportDir, 'codex-review.md'), mkArchReport(1, []))
   fs.writeFileSync(path.join(r1.reportDir, 'claude-review.md'), mkArchReport(1, []))
   const r1Triage = JSON.parse(execFileSync('node', [path.join(r1.reportDir, 'prepare-triage.mjs')], { encoding: 'utf8' }))
-  assert.equal(r1Triage.architectureCrossReview.action, 'continue-cross-review')
+  assert.equal(r1Triage.architectureCrossReview.intraRound, true)
+  assert.equal(r1Triage.architectureCrossReview.action, 'run-intra-round-cross-review')
   assert.equal(r1Triage.leadConfirmationRequired, false)
 
   r1 = reconcileRunStatus(reqId)!
-  assert.equal(isLeadConfirmationRequiredForRound(r1), false)
+  assert.equal(r1.architectureCrossReview?.phase, 'awaitingCrossReview')
   assert.equal(r1.gate?.verdict, 'IN_PROGRESS')
   assert.equal(r1.gate?.reason, 'crossReviewing')
 
-  // Single-round architecture (maxRounds=1): settles after R1 -> Lead Final Architecture Confirmation IS required!
-  const cfgSingleRound = structuredClone(cfg)
-  cfgSingleRound.reviewPolicy.maxRounds = 1
-  const reqSingle = `lead-arch-r1-${randomUUID()}`
-  runMultiAgentReview({
-    config: cfgSingleRound,
-    workspace: mkWorkspace(repoDir, 'ws-lead-arch-r1'),
-    catalog,
-    clientRequestId: reqSingle,
-    execute: makeOrchestratedExec(),
-    now: new Date(Date.now() - 10_000)
-  })
-  let rSingle = await waitForSettled(reqSingle)
-  fs.writeFileSync(path.join(rSingle.reportDir, 'codex-review.md'), mkArchReport(1, [], { converged: true }))
-  fs.writeFileSync(path.join(rSingle.reportDir, 'claude-review.md'), mkArchReport(1, [], { converged: true }))
-  const rSinglePre = JSON.parse(execFileSync('node', [path.join(rSingle.reportDir, 'prepare-triage.mjs')], { encoding: 'utf8' }))
-  assert.equal(rSinglePre.leadConfirmationRequired, true)
+  // Round 1.2: intra-round peer cross-review reports land -> prepare-triage now requires Lead R1.3 confirmation inside Round 1!
+  fs.writeFileSync(path.join(r1.reportDir, 'codex-cross-review.md'), mkArchReport(1, [], { converged: true }))
+  fs.writeFileSync(path.join(r1.reportDir, 'claude-cross-review.md'), mkArchReport(1, [], { converged: true }))
+  const r1PostCross = JSON.parse(execFileSync('node', [path.join(r1.reportDir, 'prepare-triage.mjs')], { encoding: 'utf8' }))
+  assert.equal(r1PostCross.architectureCrossReview.action, 'synthesize-converged')
+  assert.equal(r1PostCross.leadConfirmationRequired, true)
+  r1 = reconcileRunStatus(reqId)!
+  assert.equal(isLeadConfirmationRequiredForRound(r1), true)
 
+  // Round 1.3: Lead Final Architecture Confirmation lands inside Round 1!
   fs.writeFileSync(
-    path.join(rSingle.reportDir, LEAD_CONFIRMATION_FILENAME),
+    path.join(r1.reportDir, LEAD_CONFIRMATION_FILENAME),
     [
       '# Lead Final Architecture Confirmation',
       '```reviewdock-lead-confirmation',
@@ -775,12 +770,13 @@ test('Architecture Mode with Lead: skips Lead during R1->R2 cross-review, then r
       '```'
     ].join('\n')
   )
-  const rSinglePost = JSON.parse(execFileSync('node', [path.join(rSingle.reportDir, 'prepare-triage.mjs'), '--apply-lead'], { encoding: 'utf8' }))
-  assert.equal(rSinglePost.leadConfirmationStatus, 'confirmed')
-  rSingle = reconcileRunStatus(reqSingle)!
-  assert.equal(rSingle.leadConfirmation?.phase, 'confirmed')
-  assert.equal(rSingle.gate?.verdict, 'PASS')
-  const docs = writeRunSummaryArtifacts(rSingle, 'en')
+  const r1PostLead = JSON.parse(execFileSync('node', [path.join(r1.reportDir, 'prepare-triage.mjs'), '--apply-lead'], { encoding: 'utf8' }))
+  assert.equal(r1PostLead.leadConfirmationStatus, 'confirmed')
+  r1 = reconcileRunStatus(reqId)!
+  assert.equal(r1.leadConfirmation?.phase, 'confirmed')
+  assert.equal(r1.gate?.verdict, 'PASS')
+  assert.equal(r1.canContinueNextRound, true)
+  const docs = writeRunSummaryArtifacts(r1, 'en')
   const summaryMd = fs.readFileSync(docs.summaryDocPath, 'utf8')
   assert.ok(summaryMd.includes('Lead-Confirmed Final Architecture Optimization Recommendation'))
   assert.ok(summaryMd.includes('Keep single deployable modular monolith'))

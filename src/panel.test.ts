@@ -2283,23 +2283,16 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
         const autoScopeTip = q('[data-action="set-review-scope"][data-scope="auto"]').getAttribute('title') || '';
         check(/architecture baseline/i.test(autoScopeTip), 'Architecture 模式下范围 tooltip 说明干净仓库回退基线: ' + autoScopeTip);
 
-        // Verify maxRounds stepper remains enabled & interactive in Architecture mode (for multi-reviewer cross-review),
-        // while Auto-fix and Fix with reviewer remain disabled and preserve stored values
+        // Verify maxRounds stepper, Auto-fix, and Fix with reviewer ALL remain enabled & interactive in Architecture mode (non-Bot-Home)
         const stepBtns = all('[data-action="step-max-rounds"]');
         const autoFixBtn = q('[data-action="allow-direct-fix"]');
         const reviewerFixBtn = q('[data-action="fix-with-reviewer"]');
         check(stepBtns.length === 2 && !stepBtns[0].disabled, 'Architecture 模式下 maxRounds 步进减号按钮保持可用');
-        check(autoFixBtn.disabled && autoFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下 Auto-fix 禁用且保留原值 true');
-        check(reviewerFixBtn.disabled && reviewerFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下 Fix-with-reviewer 禁用且保留原值 true');
+        check(!autoFixBtn.disabled && autoFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下 Auto-fix 解锁可用且保留原值 true');
+        check(!reviewerFixBtn.disabled && reviewerFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下 Fix-with-reviewer 解锁可用且保留原值 true');
         const autoFixDesc = autoFixBtn.closest('.policy-toggle-row').querySelector('.policy-desc').textContent || '';
-        const reviewerFixDesc = reviewerFixBtn.closest('.policy-toggle-row').querySelector('.policy-desc').textContent || '';
-        check(/inactive in Architecture/i.test(autoFixDesc) && /inactive in Architecture/i.test(reviewerFixDesc), 'Architecture 模式下禁用策略提示已保存代码策略不生效: ' + autoFixDesc);
-        check(q('.fix-plan-preview').dataset.fixPlanReason === 'architecture-mode', 'fixPlanPreview 展示 architecture-mode 说明');
-        const policyCallsBefore = calls.filter(c => c.method === 'cr.setReviewPolicy').length;
-        autoFixBtn.click();
-        reviewerFixBtn.click();
-        await tick();
-        check(calls.filter(c => c.method === 'cr.setReviewPolicy').length === policyCallsBefore, '点击禁用 Auto-fix 控件不得修改已保存的代码策略');
+        check(/Apply approved code|proposal revisions/i.test(autoFixDesc), 'Architecture 模式下 Auto-fix 描述说明按目标自动修改: ' + autoFixDesc);
+        check(q('.fix-plan-preview').dataset.fixPlanExecutor === 'reviewer', 'fixPlanPreview 在 Architecture 模式下按策略展示 reviewer 执行器');
         stepBtns[0].click();
         await tick();
         check(latest('cr.setReviewPolicy')?.input?.maxRounds === 4, 'Architecture 模式下点击 maxRounds 步进按钮可调整轮数 (5 -> 4)');
@@ -3818,7 +3811,7 @@ test('real Chromium removes active architecture lens badges, enables interactive
           check(Boolean(q('[data-progress-agent="codex"] [data-carried-forward="true"]')), 'Carried tag renders cleanly in ' + loc);
           check(Boolean(q('[data-progress-agent="antigravity"] .run-elapsed')), 'Live elapsed renders cleanly in ' + loc);
           const fp = q('.fix-plan-preview');
-          check(Boolean(fp) && fp.dataset.fixPlanReason === 'architecture-mode', 'Architecture fix-plan preview rendered in ' + loc);
+          check(Boolean(fp) && Boolean(fp.dataset.fixPlanExecutor), 'Architecture fix-plan preview rendered in ' + loc);
           check(document.documentElement.scrollWidth === 330, 'Architecture cross-review active zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
 
@@ -3871,13 +3864,15 @@ test('real Chromium removes active architecture lens badges, enables interactive
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        check(/2\\+ reviewers/i.test(q('.fix-plan-preview').textContent || ''), 'Single reviewer arch hint mentions adding 2+ reviewers: ' + (q('.fix-plan-preview')?.textContent || ''));
+        check(!(q('.flow-node.is-reviewers')?.textContent || '').includes('Indep.+Peer'), 'Single reviewer arch skips Indep.+Peer caption: ' + (q('.fix-plan-preview')?.textContent || ''));
         fixture.config.reviewers = ['codex', 'antigravity'];
+        fixture.config.reviewPolicy.autoFixAndReReview = false;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = false;
         fixture.config.reviewPolicy.maxRounds = 1;
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        check(/1 independent round/i.test(q('.fix-plan-preview').textContent || ''), 'maxRounds=1 arch hint mentions 1 independent round');
+        check((q('.flow-node.is-reviewers')?.textContent || '').includes('Indep.+Peer') && (q('.flow-node.is-executor')?.textContent || '').includes('Pause'), 'Multi-reviewer read-only arch shows Indep.+Peer -> Pause');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
@@ -4288,8 +4283,19 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        check((q('.flow-node.is-executor').textContent || '').includes('Read-only'), 'Executor node updates to Read-only in Architecture mode');
+        check((q('.flow-node.is-executor').textContent || '').includes('Self-fix'), 'Executor node keeps Self-fix in writable Architecture mode');
+        check((q('.flow-node.is-reviewers').textContent || '').includes('Indep.+Peer'), 'Architecture multi-reviewer node shows Indep.+Peer');
         check(q('[data-flow-diagram="true"]').getAttribute('data-flow-nodes') === '3', 'Architecture mode with 2+ reviewers + Lead keeps 3-node diagram');
+
+        // Turn off autoFix in Architecture mode -> executor node switches cleanly to Pause (read-only)
+        fixture.config.reviewPolicy.autoFixAndReReview = false;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = false;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check((q('.flow-node.is-executor').textContent || '').includes('Pause'), 'Executor node updates to Pause when autoFix=false in Architecture mode');
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
 
         fixture.config.reviewMode = 'code';
         fixture.config.reviewers = ['codex'];
@@ -4583,16 +4589,28 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         await tick();
         check(!q('[data-continue-fix-bar="true"]'), 'Button MUST hide on PASS run');
 
-        const archRun = copy(baseBlockedRun);
-        archRun.revision = 9;
-        archRun.reviewMode = 'architecture';
-        archRun.canContinueFixAndReReview = true; // even if spoofed, panel double-guards!
-        events['cr.runChanged'](archRun);
+        // Writable Architecture mode allows +1 continue-fix button; read-only Architecture mode hides it!
+        const archWritableRun = copy(baseBlockedRun);
+        archWritableRun.revision = 9;
+        archWritableRun.reviewMode = 'architecture';
+        archWritableRun.canContinueFixAndReReview = true;
+        events['cr.runChanged'](archWritableRun);
         await tick();
-        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST NEVER render in Architecture mode');
+        check(Boolean(q('[data-continue-fix-bar="true"]')), 'Button renders in writable Architecture mode (fixPlan.executor !== none)');
+
+        const archReadOnlyRun = copy(baseBlockedRun);
+        archReadOnlyRun.revision = 10;
+        archReadOnlyRun.reviewMode = 'architecture';
+        archReadOnlyRun.autoFixAndReReview = false;
+        archReadOnlyRun.allowDirectFixAndReReview = false;
+        archReadOnlyRun.fixPlan = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false };
+        archReadOnlyRun.canContinueFixAndReReview = true; // even if spoofed, panel double-guards!
+        events['cr.runChanged'](archReadOnlyRun);
+        await tick();
+        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST NEVER render in read-only Architecture mode');
 
         const botRun = copy(baseBlockedRun);
-        botRun.revision = 10;
+        botRun.revision = 11;
         botRun.isBotHomeOnly = true;
         botRun.canContinueFixAndReReview = true;
         events['cr.runChanged'](botRun);
@@ -4604,7 +4622,7 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
         const clickableRun = copy(baseBlockedRun);
-        clickableRun.revision = 11;
+        clickableRun.revision = 12;
         events['cr.runChanged'](clickableRun);
         await tick();
 
@@ -4617,10 +4635,10 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         await tick();
         const contCalls = calls.filter(c => c.method === 'cr.continueFixAndReReview');
         check(contCalls.length === 1, 'Double click must only send 1 cr.continueFixAndReReview RPC, got ' + contCalls.length);
-        check(contCalls[0].input.runId === 'run-continue-ui-r2' && contCalls[0].input.expectedRevision === 11, 'RPC payload matches runId & expectedRevision');
+        check(contCalls[0].input.runId === 'run-continue-ui-r2' && contCalls[0].input.expectedRevision === 12, 'RPC payload matches runId & expectedRevision');
 
         const activeR3 = copy(baseBlockedRun);
-        activeR3.revision = 12;
+        activeR3.revision = 13;
         activeR3.round = 3;
         activeR3.maxRounds = 3;
         activeR3.manualContinueRound = 3;
@@ -4638,6 +4656,188 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         check(q('.run-round-pill').textContent.includes('3 / 3'), 'Round pill updates to Round 3 / 3, got ' + q('.run-round-pill').textContent);
         check(Boolean(q('[data-manual-ext-badge="true"]')), 'Manual +1 extension badge renders on extended run');
         check(document.documentElement.scrollWidth === 330, 'Zero overflow during active extended Round 3 / 3 at 330px');
+
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/OFF), read-only owner-note + Continue Next Round (Code & Arch), bot-home lock, and zero 330px overflow across ALL 11 locales', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision;
+        const nowTs = Date.now() - 25000;
+        fixture.config.reviewMode = 'architecture';
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.leadReviewer = 'codex';
+        fixture.config.reviewPolicy.maxRounds = 3;
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        fixture.workspaceProfile = { workspaceKey: 'ws-arch-loop', source: 'workspace', hasOverride: true, displayName: 'demo-arch-loop', focus: '' };
+
+        const roRunBase = {
+          runId: 'run-ro-next-r1',
+          revision: 1,
+          clientRequestId: 'req-ro-next-r1',
+          round: 1,
+          maxRounds: 2,
+          startedAt: nowTs,
+          completedAt: nowTs + 12000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          workspaceId: 'ws-demo',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/cr-reports/demo/run-ro-next-r1',
+          focus: '',
+          reviewMode: 'architecture',
+          reviewScope: 'auto',
+          resolvedScopeSummary: 'Architecture baseline',
+          autoFixAndReReview: false,
+          allowDirectFixAndReReview: false,
+          fixWithReviewer: false,
+          fixPlan: { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false },
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoCloseCompletedSessions: true,
+          dispatchMode: 'orchestrated',
+          dispatchSettled: true,
+          ownerPid: 1,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          leadReviewer: 'codex',
+          leadConfirmation: { slotId: 'codex', agent: 'codex', phase: 'confirmed', reportPath: '/tmp/reports/demo-arch-loop/run-ro-next-r1/lead-confirmation.md' },
+          architectureCrossReview: { enabled: true, intraRound: true, phase: 'converged', round: 1, maxRounds: 2, activeReviewers: 2, convergedCount: 2, unconvergedCount: 0 },
+          canContinueNextRound: true,
+          continueNextRoundEligibility: { eligible: true, reason: 'ok', nextRound: 2, nextMaxRounds: 2 },
+          gate: { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: 'gpt-5.4' }, reportPath: '/tmp/reports/demo-arch-loop/run-ro-next-r1/codex-review.md', crossReviewReady: true, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', effective: { model: 'claude-opus-4-6' }, reportPath: '/tmp/reports/demo-arch-loop/run-ro-next-r1/claude-review.md', crossReviewReady: true, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+          ]
+        };
+
+        // 1. Check ALL 11 locales at 330px: Arch autoFix toggles enabled, pipeline <= 88px in ON & OFF, owner-note + Continue Next Round in BOTH Arch & Code read-only runs, ZERO horizontal overflow!
+        window.nextLatestRun = copy(roRunBase);
+        window.nextRunStatus = copy(roRunBase);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo', displayName: 'demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        let runRev = 1;
+        for (const loc of locales) {
+          // A. Architecture mode, autoFix = ON -> toggles enabled, <= 88px pipeline with loop pill
+          fixture.uiLocale = loc;
+          fixture.config.reviewMode = 'architecture';
+          fixture.config.reviewPolicy.autoFixAndReReview = true;
+          fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(!q('[data-action="allow-direct-fix"]').disabled, 'Arch autoFix toggle enabled in ' + loc);
+          check(!q('[data-action="fix-with-reviewer"]').disabled, 'Arch fixWithReviewer toggle enabled in ' + loc);
+          const hOn = q('.fix-plan-preview').getBoundingClientRect().height;
+          check(hOn <= 88, 'Arch ON pipeline <= 88px in ' + loc + ' (got ' + hOn + ')');
+          check(Boolean(q('.flow-round-badge')), 'Arch ON pipeline shows loop badge in ' + loc);
+          check(document.documentElement.scrollWidth <= 330, 'Arch ON 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+
+          // B. Architecture mode, autoFix = OFF -> <= 88px pipeline without loop pill + read-only owner-note & Continue to Round 2
+          fixture.config.reviewPolicy.autoFixAndReReview = false;
+          fixture.config.reviewPolicy.allowDirectFixAndReReview = false;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          const archRoRun = copy(roRunBase);
+          archRoRun.revision = ++runRev;
+          events['cr.runChanged'](archRoRun);
+          await tick();
+          const hOff = q('.fix-plan-preview').getBoundingClientRect().height;
+          check(hOff <= 88, 'Arch OFF pipeline <= 88px in ' + loc + ' (got ' + hOff + ')');
+          check(!q('.flow-round-badge'), 'Arch OFF pipeline hides loop badge in ' + loc);
+          check(Boolean(q('[data-continue-next-round-box="true"]')), 'Owner-note + Continue Next Round box renders in Arch read-only for ' + loc);
+          check(Boolean(q('[data-owner-note-input="true"]')) && Boolean(q('[data-action="continue-next-round"]')), 'Textarea & button render in ' + loc);
+          check(document.documentElement.scrollWidth <= 330, 'Arch OFF + owner-note 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+
+          // C. Code mode, autoFix = OFF -> <= 88px pipeline + read-only owner-note & Continue to Round 2
+          fixture.config.reviewMode = 'code';
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          const codeRoRun = copy(roRunBase);
+          codeRoRun.revision = ++runRev;
+          codeRoRun.reviewMode = 'code';
+          codeRoRun.architectureCrossReview = undefined;
+          events['cr.runChanged'](codeRoRun);
+          await tick();
+          const hCodeOff = q('.fix-plan-preview').getBoundingClientRect().height;
+          check(hCodeOff <= 88, 'Code OFF pipeline <= 88px in ' + loc + ' (got ' + hCodeOff + ')');
+          check(Boolean(q('[data-continue-next-round-box="true"]')), 'Owner-note + Continue Next Round box renders in Code read-only for ' + loc);
+          check(document.documentElement.scrollWidth <= 330, 'Code OFF + owner-note 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+        }
+
+        // 2. Hidden in bot-home-readonly and writable runs
+        fixture.uiLocale = 'en';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        const botRoRun = copy(roRunBase);
+        botRoRun.revision = ++runRev;
+        botRoRun.isBotHomeOnly = true;
+        botRoRun.canContinueNextRound = true; // even if spoofed, panel double-guards!
+        events['cr.runChanged'](botRoRun);
+        await tick();
+        check(!q('[data-continue-next-round-box="true"]'), 'Continue Next Round box MUST hide in bot-home-readonly');
+
+        const writableRun = copy(roRunBase);
+        writableRun.revision = ++runRev;
+        writableRun.autoFixAndReReview = true;
+        writableRun.fixPlan = { executor: 'origin', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true };
+        writableRun.canContinueNextRound = true; // even if spoofed, panel double-guards!
+        events['cr.runChanged'](writableRun);
+        await tick();
+        check(!q('[data-continue-next-round-box="true"]'), 'Continue Next Round box MUST hide when fixPlan.executor !== none');
+
+        // 3. Typing owner note + clicking Continue to Round 2 sends cr.continueNextRound with double-click protection
+        const readyRun = copy(roRunBase);
+        readyRun.revision = ++runRev;
+        events['cr.runChanged'](readyRun);
+        await tick();
+        const noteEl = q('[data-owner-note-input="true"]');
+        noteEl.value = 'Manual edit applied to src/service.ts; please re-check concurrency.';
+        noteEl.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        const nextBtn = q('[data-action="continue-next-round"]');
+        nextBtn.click();
+        await tick();
+        check(q('[data-action="continue-next-round"]').disabled && q('[data-owner-note-input="true"]').disabled, 'Button & textarea disable while cr.continueNextRound is in flight');
+        q('[data-action="continue-next-round"]').click();
+        await tick();
+        const nextCalls = calls.filter(c => c.method === 'cr.continueNextRound');
+        check(nextCalls.length === 1, 'Double click sends strictly 1 cr.continueNextRound RPC, got ' + nextCalls.length);
+        check(nextCalls[0].input.runId === 'run-ro-next-r1' && nextCalls[0].input.expectedRevision === readyRun.revision, 'RPC payload matches runId & expectedRevision');
+        check(nextCalls[0].input.ownerNote === 'Manual edit applied to src/service.ts; please re-check concurrency.', 'RPC payload carries exact ownerNote');
+
+        const activeNextR2 = copy(readyRun);
+        activeNextR2.revision = ++runRev;
+        activeNextR2.round = 2;
+        activeNextR2.maxRounds = 2;
+        activeNextR2.reportsComplete = false;
+        activeNextR2.canContinueNextRound = false;
+        activeNextR2.launched[0].stage = 'promptDelivered';
+        activeNextR2.launched[1].stage = 'promptDelivered';
+        activeNextR2.gate = { verdict: 'IN_PROGRESS', reason: 'waitingReports', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true };
+        pending['cr.continueNextRound'].ok(activeNextR2);
+        await tick();
+        check(!q('[data-continue-next-round-box="true"]'), 'Box hides cleanly while Round 2 is active');
+        check(q('.run-round-pill').textContent.includes('2 / 2'), 'Round pill updates to 2 / 2');
 
         check(errors.length === 0, errors.join('|'));
       }

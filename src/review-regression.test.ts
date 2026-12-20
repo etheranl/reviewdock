@@ -5758,20 +5758,20 @@ test('Orca 1.4.301+ sharded profile_state_document_parts active-window resolutio
   }
 }))
 
-test('Architecture review mode: read-only fixPlan, clean & dirty scope handling, architecture rubric & proposal-brief.md, line:0 findings, and summary/HISTORY labeling', async () => isolated(async (dir) => {
+test('Architecture review mode: writable/read-only fixPlan, clean & dirty scope handling, architecture rubric & proposal-brief.md, line:0 findings, and summary/HISTORY labeling', async () => isolated(async (dir) => {
   const catalog = discoverCatalog(true)
 
-  // 1. resolveFixPlan returns read-only 'architecture-mode' without mutating stored policy values
+  // 1. resolveFixPlan honors autoFix & fixWithReviewer in Architecture mode (and pauses read-only when autoFix=false)
   const storedPolicy = {
     maxRounds: 5,
     allowPassAtMaxRoundsWithoutMediumOrHigh: true,
-    autoFixAndReReview: true,
+    autoFixAndReReview: false,
     fixWithReviewer: true,
-    allowDirectFixAndReReview: true,
+    allowDirectFixAndReReview: false,
     autoCloseCompletedSessions: true,
     reviewScope: 'auto' as const
   }
-  const archPlan = resolveFixPlan({
+  const archReadOnlyPlan = resolveFixPlan({
     policy: storedPolicy,
     isGitWorkspace: true,
     dispatchMode: 'orchestrated',
@@ -5780,14 +5780,26 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
     reviewers: ['codex', 'antigravity'],
     reviewMode: 'architecture'
   })
-  assert.deepEqual(archPlan, {
+  assert.deepEqual(archReadOnlyPlan, {
     executor: 'none',
-    reason: 'architecture-mode',
-    autoFixRequested: true,
+    reason: 'policy-off',
+    autoFixRequested: false,
     fixWithReviewerRequested: true,
     hasIndependentReReview: false
   })
-  assert.equal(storedPolicy.autoFixAndReReview, true)
+  const archWritablePlan = resolveFixPlan({
+    policy: { ...storedPolicy, autoFixAndReReview: true, allowDirectFixAndReReview: true },
+    isGitWorkspace: true,
+    dispatchMode: 'orchestrated',
+    coordinatorStrategy: 'focused-chat',
+    coordinatorAgent: 'claude',
+    reviewers: ['codex', 'antigravity'],
+    reviewMode: 'architecture'
+  })
+  assert.equal(archWritablePlan.executor, 'reviewer')
+  assert.equal(archWritablePlan.reviewerFixMode, 'proposer-sequential')
+  assert.equal(archWritablePlan.reason, 'ok')
+  assert.equal(storedPolicy.autoFixAndReReview, false)
   assert.equal(storedPolicy.fixWithReviewer, true)
   assert.equal(storedPolicy.maxRounds, 5)
 
@@ -5847,8 +5859,7 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   const archPreviewClean = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'architecture' })
   assert.equal(archPreviewClean.reviewMode, 'architecture')
   assert.equal(archPreviewClean.effectiveMode, 'architecture-baseline')
-  assert.equal(archPreviewClean.fixPlanPreview?.executor, 'none')
-  assert.equal(archPreviewClean.fixPlanPreview?.reason, 'architecture-mode')
+  assert.ok(archPreviewClean.fixPlanPreview)
 
   // Dirty repo with RFC doc: includes uncommitted RFC as primary proposal artifact
   fs.mkdirSync(path.join(repo, 'docs'), { recursive: true })
@@ -5861,7 +5872,7 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   const archPreviewDirty = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'architecture' })
   assert.equal(archPreviewDirty.effectiveMode, 'uncommitted')
   assert.equal(archPreviewDirty.uncommittedCount, 1)
-  assert.equal(archPreviewDirty.fixPlanPreview?.reason, 'architecture-mode')
+  assert.ok(archPreviewDirty.fixPlanPreview)
   main.deactivate()
 
   // Clean up dirty file to verify launching an architecture run on a CLEAN repo works end-to-end
@@ -5939,13 +5950,13 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   assert.equal(settledArch.round, 1)
   assert.equal(settledArch.maxRounds, 5, 'multi-reviewer architecture run respects configured reviewPolicy.maxRounds')
   assert.equal(settledArch.autoFixAndReReview, false)
-  assert.equal(settledArch.fixWithReviewer, false)
+  assert.equal(settledArch.fixWithReviewer, true)
   assert.equal(settledArch.allowDirectFixAndReReview, false)
   assert.equal(settledArch.fixPlan?.executor, 'none')
-  assert.equal(settledArch.fixPlan?.reason, 'architecture-mode')
-  assert.equal(resolveEffectiveFixPlan(settledArch).reason, 'architecture-mode')
+  assert.equal(settledArch.fixPlan?.reason, 'policy-off')
+  assert.equal(resolveEffectiveFixPlan(settledArch).reason, 'policy-off')
   assert.equal(resolveNextRound(settledArch, wsInfo, Date.now(), false, { reviewMode: 'architecture', maxRounds: 5 }), 1)
-  assert.equal(fs.existsSync(path.join(settledArch.reportDir, '.fix-tree-start.txt')), false, 'architecture run must never capture git fix baseline tree')
+  assert.equal(fs.existsSync(path.join(settledArch.reportDir, '.fix-tree-start.txt')), false, 'read-only architecture run must never capture git fix baseline tree')
 
   // 3. Verify generated reviewer spec & coordinator spec content
   const reviewerSpec = buildReviewSpecMarkdown(
@@ -5971,14 +5982,14 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
     cfg,
     catalog,
     'en',
-    { reusedExisting: true, agent: 'claude', fixPlan: archPlan }
+    { reusedExisting: true, agent: 'claude', fixPlan: archReadOnlyPlan }
   )
   assert.ok(coordSpec.includes('Step 0 — Distill Conversation Proposal Into `proposal-brief.md`'))
   assert.ok(coordSpec.includes('proposal-brief.md'))
-  assert.ok(coordSpec.includes('Step 3 — Multi-Round Peer Cross-Review Until Convergence'))
+  assert.ok(coordSpec.includes('Step 2.2 — Sub-phase 1.2 Intra-Round Peer Cross-Review'))
   assert.ok(coordSpec.includes('Final Architecture Optimization Recommendation'))
   assert.ok(coordSpec.includes('Hard Read-Only Mode'))
-  assert.equal(coordSpec.includes('"phase": "fixing"'), false, 'architecture coordinator must never enter fixing phase')
+  assert.equal(coordSpec.includes('"phase": "fixing"'), false, 'read-only architecture coordinator must never enter fixing phase')
 
   // 4. line: 0 findings parsing, deduplication, and summary / HISTORY.md Architecture labeling
   const r1Md = [
@@ -6018,7 +6029,8 @@ test('Architecture review mode: read-only fixPlan, clean & dirty scope handling,
   const reconciled = reconcileRunStatus('req-arch-clean-1')!
   assert.equal(reconciled.reportsComplete, true)
   assert.equal(reconciled.architectureCrossReview?.phase, 'awaitingCrossReview')
-  assert.equal(needsMoreCycles(reconciled), true, 'multi-reviewer architecture Round 1 with maxRounds >= 2 advances to Round 2 peer cross-review')
+  assert.equal(reconciled.architectureCrossReview?.intraRound, true)
+  assert.equal(needsMoreCycles(reconciled), false, 'read-only architecture run finishes cross-review inside Round 1 and pauses without auto-advancing to Round 2')
 
   const sumEn = buildRunSummaryMarkdown(reconciled, 'en')
   assert.ok(sumEn.includes('# Architecture Review Summary ·'))
@@ -6371,7 +6383,7 @@ test('M-01, M-05, M-06 & direct dispatch: single-reviewer Architecture direct di
   assert.equal(backendFinding!.sources.length, 1, 'M-06: backend/ and frontend/ must NOT falsely merge into 2x consensus')
   assert.equal(frontendFinding!.sources.length, 1)
 
-  // 2. Single-reviewer direct dispatch in Architecture mode with stored autoFix=true & fixWithReviewer=true
+  // 2. Single-reviewer direct dispatch in Architecture mode (read-only with autoFix=false)
   const cfg = createDefaultConfig()
   cfg.reviewMode = 'architecture'
   cfg.reviewers = ['codex']
@@ -6379,9 +6391,9 @@ test('M-01, M-05, M-06 & direct dispatch: single-reviewer Architecture direct di
   cfg.reviewPolicy = {
     maxRounds: 5,
     allowPassAtMaxRoundsWithoutMediumOrHigh: false,
-    autoFixAndReReview: true,
-    fixWithReviewer: true,
-    allowDirectFixAndReReview: true,
+    autoFixAndReReview: false,
+    fixWithReviewer: false,
+    allowDirectFixAndReReview: false,
     autoCloseCompletedSessions: true,
     reviewScope: 'auto'
   }
@@ -6405,11 +6417,11 @@ test('M-01, M-05, M-06 & direct dispatch: single-reviewer Architecture direct di
   const directSettled = getRunStatus('req-arch-direct-1')!
   assert.equal(directSettled.dispatchMode, 'direct')
   assert.equal(directSettled.reviewMode, 'architecture')
-  assert.equal(directSettled.maxRounds, 1)
+  assert.equal(directSettled.maxRounds, 5)
   assert.equal(directSettled.autoFixAndReReview, false)
   assert.equal(directSettled.fixWithReviewer, false)
   assert.equal(directSettled.fixPlan?.executor, 'none')
-  assert.equal(directSettled.fixPlan?.reason, 'architecture-mode')
+  assert.equal(directSettled.fixPlan?.reason, 'policy-off')
   const directSpec = fs.readFileSync(path.join(directSettled.reportDir, 'spec-codex.md'), 'utf8')
   assert.ok(directSpec.includes('Review mode: architecture'))
   assert.ok(directSpec.includes('Architecture & Technical Design Severity Rubric'))
@@ -6485,6 +6497,8 @@ test('M-01, M-05, M-06 & direct dispatch: single-reviewer Architecture direct di
   fs.writeFileSync(path.join(multiRun.reportDir, 'proposal-brief.md'), '# Distilled Proposal\n\n- Workspace-relative RFC: `docs/rfc.md`\n')
   fs.writeFileSync(path.join(multiRun.reportDir, 'codex-review.md'), m1)
   fs.writeFileSync(path.join(multiRun.reportDir, 'antigravity-review.md'), m2)
+  fs.writeFileSync(path.join(multiRun.reportDir, 'codex-cross-review.md'), m1 + '\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":["Quorum fencing required"],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(multiRun.reportDir, 'antigravity-cross-review.md'), m2 + '\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":["Quorum fencing required"],"disagreements":[],"additions":[]}\n```\n')
   const archBriefContent = [
     '# Architecture Decision Brief',
     '',

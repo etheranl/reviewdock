@@ -274,7 +274,7 @@ test('Batch 4.3: active per-slot lens division is removed — all architecture r
   await tick()
   assert.equal(singleRun.architectureLenses, undefined)
   assert.equal(singleRun.launched[0].architectureLens, undefined)
-  assert.equal(singleRun.maxRounds, 1, 'single-reviewer architecture forces effective maxRounds = 1')
+  assert.equal(singleRun.maxRounds, 3, 'single-reviewer architecture honors configured maxRounds (non-Bot-Home)')
   const singleSpec = fs.readFileSync(path.join(singleRun.reportDir, 'spec-codex.md'), 'utf8')
   assert.equal(singleSpec.includes('Assigned architecture lens'), false)
   assert.equal(singleSpec.includes('Part B · Your Assigned Specialist Lens'), false)
@@ -312,11 +312,11 @@ test('Batch 4.3: active per-slot lens division is removed — all architecture r
     assert.ok(specText.includes('*-review.md') && specText.includes('spec-*.md'))
   }
 
-  // Coordinator spec omits lens allocation and documents multi-round peer cross-review + unified final synthesis
+  // Coordinator spec omits lens allocation and documents intra-round peer cross-review + unified final synthesis
   const coordSpec = buildCoordinatorSpecMarkdown(multiRun, cfgMulti, catalog, 'en', { reusedExisting: true, agent: 'codex' })
   assert.equal(coordSpec.includes('## Architecture Lens Allocation & Synthesis Discipline'), false)
   assert.equal(coordSpec.includes('lens=`failure-consistency`'), false)
-  assert.ok(coordSpec.includes('Step 3 — Multi-Round Peer Cross-Review Until Convergence'))
+  assert.ok(coordSpec.includes('Step 2.2 — Sub-phase 1.2 Intra-Round Peer Cross-Review'))
   assert.ok(coordSpec.includes('Final Architecture Optimization Recommendation'))
 
   // Bundled skills/cr/SKILL.md stays pure English and documents unified rubric + multi-round peer cross-review

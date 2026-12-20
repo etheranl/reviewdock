@@ -278,10 +278,22 @@ test('Continue +1 Eligibility Matrix: strict fail-closed invariants for mode, fi
   assert.equal(convHalted.nextRound, 3)
   assert.equal(convHalted.nextMaxRounds, 3)
 
-  // 3. Ineligible: Architecture mode (strictly read-only!)
-  const archElig = evaluateContinueFixAndReReview(makeBaseSettledRun({ reviewMode: 'architecture' }))
-  assert.equal(archElig.eligible, false)
-  assert.equal(archElig.reason, 'architecture-mode')
+  // 3a. Eligible: Writable Architecture mode (autoFix enabled) at maxRounds with H/M remaining
+  const archWritableElig = evaluateContinueFixAndReReview(makeBaseSettledRun({ reviewMode: 'architecture' }))
+  assert.equal(archWritableElig.eligible, true)
+  assert.equal(archWritableElig.reason, 'ok')
+
+  // 3b. Ineligible: Legacy read-only Architecture mode (fixPlan.reason === 'architecture-mode')
+  const archLegacyElig = evaluateContinueFixAndReReview(
+    makeBaseSettledRun({
+      reviewMode: 'architecture',
+      autoFixAndReReview: false,
+      allowDirectFixAndReReview: false,
+      fixPlan: { executor: 'none', reason: 'architecture-mode', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false }
+    })
+  )
+  assert.equal(archLegacyElig.eligible, false)
+  assert.equal(archLegacyElig.reason, 'architecture-mode')
 
   // 4. Ineligible: Bot Home read-only mode
   const botElig = evaluateContinueFixAndReReview(makeBaseSettledRun({ isBotHomeOnly: true }))
@@ -1125,10 +1137,25 @@ test('External Coordinator-Created Round 2 Run Promotion In-Place & Fail-Closed 
       return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '' }
     }
 
-    // Fail-closed rejection when Architecture mode is passed
+    // Fail-closed rejection when read-only / legacy Architecture mode or bot-home-readonly is passed
     await assert.rejects(
-      () => continueFixAndReReview({ run: { ...extRun, reviewMode: 'architecture' }, config: cfg, catalog, execute: mockExec }),
+      () => continueFixAndReReview({
+        run: {
+          ...extRun,
+          reviewMode: 'architecture',
+          autoFixAndReReview: false,
+          allowDirectFixAndReReview: false,
+          fixPlan: { executor: 'none', reason: 'architecture-mode', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false }
+        },
+        config: cfg,
+        catalog,
+        execute: mockExec
+      }),
       /read-only/i
+    )
+    await assert.rejects(
+      () => continueFixAndReReview({ run: { ...extRun, isBotHomeOnly: true }, config: cfg, catalog, execute: mockExec }),
+      /Bot Home|read-only/i
     )
 
     // External run promotes cleanly in-place with a valid UUID clientRequestId and run-meta.json!

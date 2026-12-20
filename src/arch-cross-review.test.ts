@@ -184,11 +184,11 @@ function makeArchReport(opts: {
   return lines.join('\n')
 }
 
-test('Arch Cross-Review 1: resolveEffectiveMaxRounds enforces 2+ reviewers -> maxRounds, 1 reviewer -> 1, bot-home-readonly -> 1, and preserves code mode', () => {
+test('Arch Cross-Review 1: resolveEffectiveMaxRounds honors configured maxRounds for Code & Architecture and enforces 1 strictly for bot-home-readonly', () => {
   assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'architecture', configuredMaxRounds: 3, reviewerCount: 2 }), 3)
   assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'architecture', configuredMaxRounds: 5, reviewerCount: 4 }), 5)
   assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'architecture', configuredMaxRounds: 1, reviewerCount: 3 }), 1)
-  assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'architecture', configuredMaxRounds: 4, reviewerCount: 1 }), 1)
+  assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'architecture', configuredMaxRounds: 4, reviewerCount: 1 }), 4)
   assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'architecture', isBotHomeOnly: true, configuredMaxRounds: 4, reviewerCount: 3 }), 1)
   assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'code', isBotHomeOnly: true, configuredMaxRounds: 4, reviewerCount: 3 }), 1)
   assert.equal(resolveEffectiveMaxRounds({ reviewMode: 'code', configuredMaxRounds: 4, reviewerCount: 1 }), 4)
@@ -264,7 +264,7 @@ test('Arch Cross-Review 2: parseReviewCrossReviewBlock parses valid blocks, cons
   assert.equal(fin.verdict, 'pass')
 })
 
-test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiting R2 -> R2 early convergence -> releases sessions and renders 11-locale summary', async () => isolated(async (dir) => {
+test('Arch Cross-Review 3: Multi-reviewer Architecture R1.1 independent -> R1.2 intra-round peer cross-review -> converges inside Round 1, releases sessions, and renders 11-locale summary', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir, 'arch-converge-repo')
   const ws = makeWorkspace(proj)
   const catalog = discoverCatalog(true)
@@ -272,8 +272,9 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
   cfg.reviewMode = 'architecture'
   cfg.reviewers = ['codex', 'antigravity']
   cfg.reviewPolicy.maxRounds = 3
-  cfg.reviewPolicy.autoFixAndReReview = true
-  cfg.reviewPolicy.fixWithReviewer = true
+  cfg.reviewPolicy.autoFixAndReReview = false
+  cfg.reviewPolicy.allowDirectFixAndReReview = false
+  cfg.reviewPolicy.fixWithReviewer = false
 
   const now0 = new Date(Date.now() - 60_000)
   runMultiAgentReview({
@@ -292,7 +293,7 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
   assert.equal(r1.round, 1)
   assert.equal(r1.maxRounds, 3)
   assert.equal(r1.fixPlan?.executor, 'none')
-  assert.equal(r1.fixPlan?.reason, 'architecture-mode')
+  assert.equal(r1.fixPlan?.reason, 'policy-off')
   assert.equal(isArchitectureCrossReviewEnabled(r1), true)
   assert.equal(r1.architectureLenses, undefined)
 
@@ -323,7 +324,7 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
     updatedAt: Date.now() - 20_000
   })
 
-  // Write Round 1 independent reports
+  // Write Round 1.1 independent reports
   fs.writeFileSync(
     path.join(r1.reportDir, 'codex-review.md'),
     makeArchReport({
@@ -345,17 +346,16 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
 
   const recR1 = reconcileRunStatus('req-arch-conv-r1')!
   assert.equal(recR1.reportsComplete, true)
-  assert.equal(recR1.fixHandoff, undefined, 'architecture mode must NEVER enter fixing')
+  assert.equal(recR1.fixHandoff, undefined, 'read-only architecture mode must NEVER enter fixing')
+  assert.equal(recR1.architectureCrossReview?.intraRound, true)
   assert.equal(recR1.architectureCrossReview?.phase, 'awaitingCrossReview')
   assert.equal(isArchitectureCrossReviewAwaitingNextRound(recR1), true)
   const gateR1 = evaluateGate(recR1)
-  assert.equal(gateR1.verdict, 'IN_PROGRESS', 'R1 must NOT settle early while R2 peer cross-review is pending')
+  assert.equal(gateR1.verdict, 'IN_PROGRESS', 'R1.1 must NOT settle early while R1.2 intra-round peer cross-review is pending')
   assert.equal(gateR1.reason, 'crossReviewing')
-  assert.equal(gateR1.needsNextRound, true)
-  assert.equal(gateR1.nextRound, 2)
   assert.equal(isRunActive(recR1), true)
 
-  // finalizeRunLifecycle MUST defer worker-release while awaiting R2 so live sessions stay reusable!
+  // finalizeRunLifecycle MUST defer worker-release while awaiting R1.2 so live sessions stay reusable!
   const releasedDuringR1: string[] = []
   await finalizeRunLifecycle({
     run: recR1,
@@ -365,9 +365,9 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
       return { stdout: JSON.stringify({ ok: true }), stderr: '' }
     }
   })
-  assert.equal(releasedDuringR1.length, 0, 'must NOT release live reviewer sessions while awaiting Round 2 cross-review')
+  assert.equal(releasedDuringR1.length, 0, 'must NOT release live reviewer sessions while awaiting R1.2 peer cross-review')
 
-  // Execute real prepare-triage.mjs on R1 -> action must be continue-cross-review (nextRound: 2), zero requiresVerification / proposerFixQueue
+  // Execute real prepare-triage.mjs after R1.1 -> action must be run-intra-round-cross-review
   writePrepareTriageScript(r1.reportDir)
   const r1TriageOut = JSON.parse(
     execFileSync(process.execPath, [path.join(r1.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME), '--dir', r1.reportDir], {
@@ -376,99 +376,21 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
   ) as {
     proposerFixQueue: unknown[]
     missingVerificationSlots?: string[]
-    architectureCrossReview: { action: string; nextRound?: number; round: number; maxRounds: number }
+    architectureCrossReview: { intraRound: boolean; action: string; round: number; maxRounds: number }
   }
   assert.equal(r1TriageOut.proposerFixQueue.length, 0)
   assert.equal((r1TriageOut.missingVerificationSlots ?? []).length, 0)
-  assert.equal(r1TriageOut.architectureCrossReview.action, 'continue-cross-review')
-  assert.equal(r1TriageOut.architectureCrossReview.nextRound, 2)
+  assert.equal(r1TriageOut.architectureCrossReview.intraRound, true)
+  assert.equal(r1TriageOut.architectureCrossReview.action, 'run-intra-round-cross-review')
 
-  // Simulate Coordinator opening Round 2 external peer cross-review directory
-  const bucketDir = path.dirname(r1.reportDir)
-  const r2RunId = `${r1.runId.slice(0, 16)}-r2`
-  const r2Dir = path.join(bucketDir, r2RunId)
-  fs.mkdirSync(r2Dir, { recursive: true })
-  writeCoordinatorState(r1.reportDir, {
-    schemaVersion: 1,
-    runId: r1.runId,
-    round: 1,
-    maxRounds: 3,
-    reviewMode: 'architecture',
-    projectDir: proj,
-    phase: 'cross-reviewing',
-    nextRoundDir: r2RunId,
-    expectedReviewers: ['codex', 'antigravity'],
-    updatedAt: Date.now() - 10_000
-  })
-
-  // Build Round 2 cross-review spec via buildReviewSpecMarkdown and verify peer R1 references + O8 R2 isolation
-  const scope = resolveGitScope(proj, 'auto', ws.workspaceId, 'architecture')
-  const r2SpecCodex = buildReviewSpecMarkdown(
-    'codex',
-    { ...recR1, runId: r2RunId, round: 2, previousRunId: r1.runId, reportDir: r2Dir },
-    scope.promptText,
-    path.join(r2Dir, 'codex-review.md'),
-    'en',
-    undefined,
-    {
-      previousRunId: r1.runId,
-      previousReports: [
-        path.join(r1.reportDir, 'codex-review.md'),
-        path.join(r1.reportDir, 'antigravity-review.md')
-      ]
-    }
-  )
-  assert.ok(r2SpecCodex.includes('Peer Architecture Cross-Review (Round 2 / 3)'))
-  assert.ok(r2SpecCodex.includes('## Peer Reports From Round 1 To Cross-Review'))
-  assert.ok(r2SpecCodex.includes(path.join(r1.reportDir, 'antigravity-review.md')), 'R2 spec must list peer R1 report')
-  assert.ok(r2SpecCodex.includes('reviewdock-cross-review'), 'R2 spec must instruct reviewdock-cross-review block')
-  assert.ok(r2SpecCodex.includes('Independent Review Isolation') && r2SpecCodex.includes('*-review.md'), 'R2 spec must keep O8 isolation inside Round 2 dir')
-  assert.equal(r2SpecCodex.includes('Assigned architecture lens'), false)
-
-  fs.writeFileSync(path.join(r2Dir, 'spec-codex.md'), r2SpecCodex)
+  // Write intra-round R1.2 peer cross-review reports INSIDE the same Round 1 directory!
   fs.writeFileSync(
-    path.join(r2Dir, 'spec-antigravity.md'),
-    buildReviewSpecMarkdown(
-      'antigravity',
-      { ...recR1, runId: r2RunId, round: 2, previousRunId: r1.runId, reportDir: r2Dir },
-      scope.promptText,
-      path.join(r2Dir, 'antigravity-review.md'),
-      'en',
-      undefined,
-      {
-        previousRunId: r1.runId,
-        previousReports: [
-          path.join(r1.reportDir, 'codex-review.md'),
-          path.join(r1.reportDir, 'antigravity-review.md')
-        ]
-      }
-    )
-  )
-  writeCoordinatorState(r2Dir, {
-    schemaVersion: 1,
-    runId: r2RunId,
-    round: 2,
-    maxRounds: 3,
-    reviewMode: 'architecture',
-    projectDir: proj,
-    previousRunId: r1.runId,
-    phase: 'collecting',
-    expectedReviewers: ['codex', 'antigravity'],
-    dispatches: [
-      { agent: 'codex', dispatchId: 'disp-codex-1', handle: 'orca_session_id:s-codex', workerMode: 'structured', status: 'completed' },
-      { agent: 'antigravity', dispatchId: 'disp-agy-1', handle: 'orca_session_id:s-agy', workerMode: 'structured', status: 'completed' }
-    ],
-    updatedAt: Date.now() - 5_000
-  })
-
-  // Both reviewers converge in Round 2 (early convergence before maxRounds=3!)
-  fs.writeFileSync(
-    path.join(r2Dir, 'codex-review.md'),
+    path.join(r1.reportDir, 'codex-cross-review.md'),
     makeArchReport({
-      round: 2,
+      round: 1,
       verdict: 'PASS',
       crossReview: {
-        round: 2,
+        round: 1,
         converged: true,
         agreements: ['Drop event bus in favor of outbox table + transactional RPC', 'Adopt explicit cache TTL'],
         disagreements: [],
@@ -479,12 +401,12 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
     })
   )
   fs.writeFileSync(
-    path.join(r2Dir, 'antigravity-review.md'),
+    path.join(r1.reportDir, 'antigravity-cross-review.md'),
     makeArchReport({
-      round: 2,
+      round: 1,
       verdict: 'PASS',
       crossReview: {
-        round: 2,
+        round: 1,
         converged: true,
         agreements: ['Agreed with codex on transactional outbox over dual-write event bus'],
         disagreements: [],
@@ -495,67 +417,56 @@ test('Arch Cross-Review 3: Multi-reviewer (maxRounds=3) R1 independent -> awaiti
     })
   )
 
-  // Run prepare-triage.mjs on Round 2 -> MUST report synthesize-converged (stops early without launching R3!)
-  const r2TriageOut = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [path.join(r1.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME), '--dir', r2Dir, '--prev', r1.reportDir],
-      { encoding: 'utf8' }
-    )
+  // Re-run prepare-triage.mjs -> MUST report synthesize-converged inside Round 1!
+  const r1PostCrossOut = JSON.parse(
+    execFileSync(process.execPath, [path.join(r1.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME), '--dir', r1.reportDir], {
+      encoding: 'utf8'
+    })
   ) as {
     missingVerificationSlots?: string[]
-    architectureCrossReview: { action: string; converged: boolean; convergedSlots: string[]; unconvergedSlots: string[] }
+    architectureCrossReview: { intraRound: boolean; action: string; converged: boolean; convergedSlots: string[]; unconvergedSlots: string[] }
   }
-  assert.equal((r2TriageOut.missingVerificationSlots ?? []).length, 0, 'architecture R2 must NEVER trigger code-mode missingVerification')
-  assert.equal(r2TriageOut.architectureCrossReview.action, 'synthesize-converged')
-  assert.equal(r2TriageOut.architectureCrossReview.converged, true)
-  assert.equal(r2TriageOut.architectureCrossReview.convergedSlots.length, 2)
-  assert.equal(r2TriageOut.architectureCrossReview.unconvergedSlots.length, 0)
+  assert.equal((r1PostCrossOut.missingVerificationSlots ?? []).length, 0)
+  assert.equal(r1PostCrossOut.architectureCrossReview.intraRound, true)
+  assert.equal(r1PostCrossOut.architectureCrossReview.action, 'synthesize-converged')
+  assert.equal(r1PostCrossOut.architectureCrossReview.converged, true)
+  assert.equal(r1PostCrossOut.architectureCrossReview.convergedSlots.length, 2)
+  assert.equal(r1PostCrossOut.architectureCrossReview.unconvergedSlots.length, 0)
 
-  // Latest workspace run discovers external Round 2, reconciles to converged, and settles cleanly
-  const discoveredR2 = latestWorkspaceRun(ws, cfg.reviewPolicy)!
-  assert.equal(discoveredR2.runId, r2RunId)
-  assert.equal(discoveredR2.round, 2)
-  assert.equal(discoveredR2.maxRounds, 3)
-  assert.equal(discoveredR2.previousRunId, r1.runId)
-  assert.equal(discoveredR2.fixPlan?.executor, 'none')
-  assert.equal(discoveredR2.fixHandoff, undefined)
+  const recR1Done = reconcileRunStatus('req-arch-conv-r1')!
+  assert.equal(recR1Done.round, 1, 'intra-round cross-review stays inside Round 1 and never consumes Round 2')
+  assert.equal(recR1Done.architectureCrossReview?.phase, 'converged')
+  assert.equal(recR1Done.canContinueNextRound, true, 'read-only settled Architecture run exposes manual Continue to Round 2')
+  assert.equal(isRunActive(recR1Done), false)
 
-  const recR2 = reconcileExternalRunState(discoveredR2)
-  assert.equal(recR2.architectureCrossReview?.phase, 'converged')
-  const gateR2 = evaluateGate(recR2)
-  assert.equal(gateR2.verdict, 'PASS')
-  assert.equal(gateR2.needsNextRound, false)
-  assert.equal(isRunActive(recR2), false)
-
-  // Now that final round settled, finalizeRunLifecycle releases worker sessions & writes summaries
+  // Now that Round 1 settled, finalizeRunLifecycle releases worker sessions & writes summaries
   const releasedAfterConverge: string[] = []
-  assert.equal(needsPostReviewFinalization(recR2), true)
-  const finR2 = await finalizeRunLifecycle({
-    run: recR2,
+  assert.equal(needsPostReviewFinalization(recR1Done), true)
+  const finR1 = await finalizeRunLifecycle({
+    run: recR1Done,
     uiLocale: 'en',
     execute: async (_bin, args) => {
       if (args.includes('worker-release')) releasedAfterConverge.push(args.join(' '))
       return { stdout: JSON.stringify({ ok: true, result: { state: 'released' } }), stderr: '' }
     }
   })
-  assert.ok(finR2)
+  assert.ok(finR1)
   assert.equal(releasedAfterConverge.length, 2, 'settled converged architecture run must release both worker sessions')
 
   // Summary & HISTORY render converged outcome cleanly across all 11 locales
   const locales: SupportedUiLocale[] = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
   for (const loc of locales) {
     const str = reviewDocStrings(loc)
-    const md = buildRunSummaryMarkdown(finR2!, loc, { summaryUpdatedAt: Date.now() })
-    assert.ok(md.includes(str.archOutcomeConverged(2, 3)), `${loc}: summary must show converged outcome`)
+    const md = buildRunSummaryMarkdown(finR1!, loc, { summaryUpdatedAt: Date.now() })
+    assert.ok(md.includes(str.archOutcomeConverged(1, 3)), `${loc}: summary must show converged outcome`)
     assert.ok(md.includes(str.archCrossReviewHighlightsHeading), `${loc}: fallback summary must include peer cross-review highlights`)
     assert.ok(md.includes('Transactional outbox table in existing Postgres'))
   }
-  const docs = writeRunSummaryArtifacts(finR2!, 'en')
-  assert.ok(fs.readFileSync(docs.historyDocPath, 'utf8').includes('Converged after Round 2/3 peer cross-review'))
+  const docs = writeRunSummaryArtifacts(finR1!, 'en')
+  assert.ok(fs.readFileSync(docs.historyDocPath, 'utf8').includes('Converged after Round 1/3 peer cross-review'))
 }))
 
-test('Arch Cross-Review 4: Ongoing disagreement advances R2 -> R3 -> caps cleanly at maxRounds=3 (never R4), and unchanged R3 triggers deadlockHalted', async () => isolated(async (dir) => {
+test('Arch Cross-Review 4 (Legacy v1.6.2 Backward Compatibility): Historical architecture-mode runs still advance R2 -> R3 -> cap at maxRounds=3 and trigger deadlockHalted', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir, 'arch-deadlock-repo')
   const ws = makeWorkspace(proj, 'wt-deadlock')
   const bucketDir = path.join(process.env.CR_MODEL_SWITCHER_REPORTS_DIR!, path.basename(proj))
@@ -563,7 +474,11 @@ test('Arch Cross-Review 4: Ongoing disagreement advances R2 -> R3 -> caps cleanl
   const r2Dir = path.join(bucketDir, '20261215T100500Z-r2')
   const r3ProgressDir = path.join(bucketDir, '20261215T101000Z-r3p')
   const r3DeadlockDir = path.join(bucketDir, '20261215T101500Z-r3d')
-  for (const d of [r1Dir, r2Dir, r3ProgressDir, r3DeadlockDir]) fs.mkdirSync(d, { recursive: true })
+  const legacyArchFixPlan = { executor: 'none' as const, reason: 'architecture-mode' as const, autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false }
+  for (const d of [r1Dir, r2Dir, r3ProgressDir, r3DeadlockDir]) {
+    fs.mkdirSync(d, { recursive: true })
+    fs.writeFileSync(path.join(d, 'run-meta.json'), JSON.stringify({ reviewMode: 'architecture', fixPlan: legacyArchFixPlan }))
+  }
   writePrepareTriageScript(r1Dir)
   const triageScript = path.join(r1Dir, PREPARE_TRIAGE_SCRIPT_FILENAME)
 
@@ -685,6 +600,7 @@ test('Arch Cross-Review 4: Ongoing disagreement advances R2 -> R3 -> caps cleanl
     reportDir: r3ProgressDir,
     focus: '',
     reviewMode: 'architecture',
+    fixPlan: legacyArchFixPlan,
     previousRunId: path.basename(r2Dir),
     dispatchMode: 'orchestrated',
     dispatchSettled: true,
@@ -804,15 +720,19 @@ test('Arch Cross-Review 5: Malformed/missing reviewdock-cross-review stays isola
   const ws = makeWorkspace(proj, 'wt-iso')
   const catalog = discoverCatalog(true)
 
-  // 1. Malformed / missing reviewdock-cross-review in R2 NEVER triggers unparsedReport
-  const tmpDir = path.join(dir, 'r2-malformed')
+  // 1. Malformed / missing reviewdock-cross-review NEVER triggers unparsedReport (both intra-round & legacy v1.6.2)
+  const tmpDir = path.join(dir, 'r1-malformed')
   fs.mkdirSync(tmpDir, { recursive: true })
   const malformedPath = path.join(tmpDir, 'codex-review.md')
   const missingPath = path.join(tmpDir, 'antigravity-review.md')
-  fs.writeFileSync(malformedPath, makeArchReport({ round: 2, verdict: 'PASS', crossReview: '{ bad json' }))
-  fs.writeFileSync(missingPath, makeArchReport({ round: 2, verdict: 'PASS' }))
-  const rMalformed = assessReportFileReadiness(malformedPath, fs.lstatSync(malformedPath), { liveState: 'done' })
-  const rMissing = assessReportFileReadiness(missingPath, fs.lstatSync(missingPath), { liveState: 'done' })
+  const malformedCrossPath = path.join(tmpDir, 'codex-cross-review.md')
+  const missingCrossPath = path.join(tmpDir, 'antigravity-cross-review.md')
+  fs.writeFileSync(malformedPath, makeArchReport({ round: 1, verdict: 'PASS' }))
+  fs.writeFileSync(missingPath, makeArchReport({ round: 1, verdict: 'PASS' }))
+  fs.writeFileSync(malformedCrossPath, makeArchReport({ round: 1, verdict: 'PASS', crossReview: '{ bad json' }))
+  fs.writeFileSync(missingCrossPath, makeArchReport({ round: 1, verdict: 'PASS' }))
+  const rMalformed = assessReportFileReadiness(malformedCrossPath, fs.lstatSync(malformedCrossPath), { liveState: 'done' })
+  const rMissing = assessReportFileReadiness(missingCrossPath, fs.lstatSync(missingCrossPath), { liveState: 'done' })
   assert.equal(rMalformed.ready, true)
   assert.equal(rMalformed.findings?.parsed, true)
   assert.equal(rMalformed.crossReview?.present, true)
@@ -822,10 +742,10 @@ test('Arch Cross-Review 5: Malformed/missing reviewdock-cross-review stays isola
   assert.equal(rMissing.crossReview, undefined)
 
   const runMalformed: CrReviewLaunchResult = {
-    runId: 'run-r2-malformed',
+    runId: 'run-r1-malformed',
     revision: 1,
-    clientRequestId: 'req-r2-malformed',
-    round: 2,
+    clientRequestId: 'req-r1-malformed',
+    round: 1,
     maxRounds: 2,
     startedAt: Date.now() - 5_000,
     project: ws.project,
@@ -848,21 +768,24 @@ test('Arch Cross-Review 5: Malformed/missing reviewdock-cross-review stays isola
     failed: [],
     reportsComplete: true,
     launched: [
-      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: malformedPath, findings: rMalformed.findings },
-      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: missingPath, findings: rMissing.findings }
+      { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: malformedPath, crossReviewReportPath: malformedCrossPath, crossReviewReady: true, findings: rMalformed.findings, crossReview: rMalformed.crossReview },
+      { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: missingPath, crossReviewReportPath: missingCrossPath, crossReviewReady: true, findings: rMissing.findings }
     ]
   }
   runMalformed.architectureCrossReview = evaluateArchitectureCrossReview(runMalformed, tmpDir)
   const gateMal = evaluateGate(runMalformed)
   assert.notEqual(gateMal.reason, 'unparsedReport', 'malformed/missing reviewdock-cross-review must NEVER trigger unparsedReport')
+  assert.equal(runMalformed.architectureCrossReview?.intraRound, true)
   assert.equal(runMalformed.architectureCrossReview?.unconvergedSlots?.length, 2, 'missing/malformed cross-review conservatively counts as unconverged')
-  assert.equal(runMalformed.architectureCrossReview?.phase, 'maxRoundsReached')
+  assert.equal(runMalformed.architectureCrossReview?.phase, 'completed')
 
-  // 2. Single-reviewer architecture mode -> effective maxRounds = 1, skips cross-review
+  // 2. Single-reviewer architecture mode -> honors configured maxRounds, skips intra-round cross-review cleanly
   const cfgSingle = createDefaultConfig()
   cfgSingle.reviewMode = 'architecture'
   cfgSingle.reviewers = ['codex']
   cfgSingle.reviewPolicy.maxRounds = 4
+  cfgSingle.reviewPolicy.autoFixAndReReview = false
+  cfgSingle.reviewPolicy.allowDirectFixAndReReview = false
   runMultiAgentReview({
     workspace: ws,
     config: cfgSingle,
@@ -875,7 +798,7 @@ test('Arch Cross-Review 5: Malformed/missing reviewdock-cross-review stays isola
     execute: makeOrchestratedExecutor(proj)
   })
   const singleRun = await waitForSettled('req-single-arch')
-  assert.equal(singleRun.maxRounds, 1)
+  assert.equal(singleRun.maxRounds, 4)
   assert.equal(isArchitectureCrossReviewEnabled(singleRun), false)
   fs.writeFileSync(path.join(singleRun.reportDir, 'codex-review.md'), makeArchReport({ round: 1, verdict: 'PASS' }))
   const recSingle = reconcileRunStatus('req-single-arch')!
@@ -883,11 +806,13 @@ test('Arch Cross-Review 5: Malformed/missing reviewdock-cross-review stays isola
   assert.equal(evaluateGate(recSingle).verdict, 'PASS')
   assert.equal(evaluateGate(recSingle).needsNextRound, false)
 
-  // 3. Multi-reviewer architecture mode with maxRounds = 1 -> skips cross-review cleanly
+  // 3. Multi-reviewer architecture mode with maxRounds = 1 -> STILL runs intra-round peer cross-review inside Round 1!
   const cfgOneRound = createDefaultConfig()
   cfgOneRound.reviewMode = 'architecture'
   cfgOneRound.reviewers = ['codex', 'antigravity']
   cfgOneRound.reviewPolicy.maxRounds = 1
+  cfgOneRound.reviewPolicy.autoFixAndReReview = false
+  cfgOneRound.reviewPolicy.allowDirectFixAndReReview = false
   runMultiAgentReview({
     workspace: ws,
     config: cfgOneRound,
@@ -901,11 +826,15 @@ test('Arch Cross-Review 5: Malformed/missing reviewdock-cross-review stays isola
   })
   const oneRoundRun = await waitForSettled('req-one-round-arch')
   assert.equal(oneRoundRun.maxRounds, 1)
-  assert.equal(isArchitectureCrossReviewEnabled(oneRoundRun), false)
+  assert.equal(isArchitectureCrossReviewEnabled(oneRoundRun), true)
   fs.writeFileSync(path.join(oneRoundRun.reportDir, 'codex-review.md'), makeArchReport({ round: 1, verdict: 'PASS' }))
   fs.writeFileSync(path.join(oneRoundRun.reportDir, 'antigravity-review.md'), makeArchReport({ round: 1, verdict: 'PASS' }))
+  const recOnePre = reconcileRunStatus('req-one-round-arch')!
+  assert.equal(recOnePre.architectureCrossReview?.phase, 'awaitingCrossReview')
+  fs.writeFileSync(path.join(oneRoundRun.reportDir, 'codex-cross-review.md'), makeArchReport({ round: 1, verdict: 'PASS', crossReview: { round: 1, converged: true, agreements: ['OK'], disagreements: [], additions: [] } }))
+  fs.writeFileSync(path.join(oneRoundRun.reportDir, 'antigravity-cross-review.md'), makeArchReport({ round: 1, verdict: 'PASS', crossReview: { round: 1, converged: true, agreements: ['OK'], disagreements: [], additions: [] } }))
   const recOne = reconcileRunStatus('req-one-round-arch')!
-  assert.equal(recOne.architectureCrossReview?.phase, 'completed')
+  assert.equal(recOne.architectureCrossReview?.phase, 'converged')
   assert.equal(evaluateGate(recOne).verdict, 'PASS')
 
   // 4. bot-home-readonly stays strictly 1-round read-only even with 2+ reviewers and maxRounds=4
@@ -942,7 +871,7 @@ test('Arch Cross-Review 5: Malformed/missing reviewdock-cross-review stays isola
   assert.equal(isArchitectureCrossReviewEnabled(botRun), false)
 }))
 
-test('Arch Cross-Review 6: POSIX (sh) and Windows (PowerShell) coordinator specs both support multi-round peer cross-review with session reuse, worker-start fallback, and zero fixing phase', async () => isolated(async (dir) => {
+test('Arch Cross-Review 6: POSIX (sh) and Windows (PowerShell) coordinator specs both support intra-round peer cross-review with session reuse, worker-start fallback, read-only pause, and writable target-aware fixes', async () => isolated(async (dir) => {
   const proj = initGitRepo(dir, 'arch-xplat-repo')
   const ws = makeWorkspace(proj, 'wt-xplat')
   const catalog = discoverCatalog(true)
@@ -950,6 +879,8 @@ test('Arch Cross-Review 6: POSIX (sh) and Windows (PowerShell) coordinator specs
   cfg.reviewMode = 'architecture'
   cfg.reviewers = ['codex', 'antigravity', 'devin']
   cfg.reviewPolicy.maxRounds = 3
+  cfg.reviewPolicy.autoFixAndReReview = false
+  cfg.reviewPolicy.allowDirectFixAndReReview = false
 
   runMultiAgentReview({
     workspace: ws,
@@ -963,7 +894,7 @@ test('Arch Cross-Review 6: POSIX (sh) and Windows (PowerShell) coordinator specs
     execute: makeOrchestratedExecutor(proj)
   })
   const run = await waitForSettled('req-xplat-arch')
-  const fixPlan = resolveFixPlan({
+  const readOnlyPlan = resolveFixPlan({
     policy: cfg.reviewPolicy,
     isGitWorkspace: true,
     dispatchMode: 'orchestrated',
@@ -971,15 +902,16 @@ test('Arch Cross-Review 6: POSIX (sh) and Windows (PowerShell) coordinator specs
     reviewMode: 'architecture'
   })
 
-  // POSIX coordinator spec
+  // POSIX read-only coordinator spec (intra-round r.2 cross-review + pause, zero fixing)
   const posixSpec = buildCoordinatorSpecMarkdown(run, cfg, catalog, 'en', {
     reusedExisting: true,
     agent: 'claude',
-    fixPlan,
+    fixPlan: readOnlyPlan,
     platform: 'darwin'
   })
-  assert.ok(posixSpec.includes('Step 3 — Multi-Round Peer Cross-Review Until Convergence'))
-  assert.ok(posixSpec.includes('orchestration send --environment local --to "dispatch:$PREV_DISPATCH_ID"'))
+  assert.ok(posixSpec.includes('Step 2.2 — Sub-phase 1.2 Intra-Round Peer Cross-Review'))
+  assert.ok(posixSpec.includes('orchestration send --environment local --to "dispatch:$R1_DISPATCH_ID"'))
+  assert.ok(posixSpec.includes('spec-cross-'))
   assert.ok(posixSpec.includes('worker-start'))
   assert.ok(posixSpec.includes('prepare-triage.mjs'))
   assert.ok(posixSpec.includes('`phase: "cross-reviewing"`'))
@@ -988,21 +920,43 @@ test('Arch Cross-Review 6: POSIX (sh) and Windows (PowerShell) coordinator specs
   assert.equal(posixSpec.includes('"phase": "fixing"'), false)
   assert.equal(posixSpec.includes('Architecture Lens Allocation'), false)
 
-  // Windows PowerShell coordinator spec
+  // Windows PowerShell read-only coordinator spec
   const winSpec = buildCoordinatorSpecMarkdown(run, cfg, catalog, 'en', {
     reusedExisting: true,
     agent: 'claude',
-    fixPlan,
+    fixPlan: readOnlyPlan,
     platform: 'win32'
   })
-  assert.ok(winSpec.includes('Step 3 — Multi-Round Peer Cross-Review Until Convergence'))
-  assert.ok(winSpec.includes("'orchestration', 'send', '--environment', 'local', '--to', \"dispatch:$prevDispatchId\""))
+  assert.ok(winSpec.includes('Step 2.2 — Sub-phase 1.2 Intra-Round Peer Cross-Review'))
+  assert.ok(winSpec.includes("'orchestration', 'send', '--environment', 'local', '--to', \"dispatch:$r1DispatchId\""))
+  assert.ok(winSpec.includes('spec-cross-'))
   assert.ok(winSpec.includes('worker-start'))
   assert.ok(winSpec.includes('prepare-triage.mjs'))
   assert.ok(winSpec.includes('`phase: "cross-reviewing"`'))
   assert.ok(winSpec.includes('Final Architecture Optimization Recommendation'))
   assert.equal(winSpec.includes('"phase": "fixing"'), false)
   assert.equal(winSpec.includes('Architecture Lens Allocation'), false)
+
+  // Writable Architecture coordinator spec (autoFix = true) includes target-aware code/proposal modification!
+  const writablePlan = resolveFixPlan({
+    policy: { ...cfg.reviewPolicy, autoFixAndReReview: true, allowDirectFixAndReReview: true },
+    isGitWorkspace: true,
+    dispatchMode: 'orchestrated',
+    coordinatorStrategy: 'focused-chat',
+    coordinatorAgent: 'claude',
+    reviewers: cfg.reviewers,
+    reviewMode: 'architecture'
+  })
+  assert.equal(writablePlan.executor, 'origin')
+  const posixWritableSpec = buildCoordinatorSpecMarkdown(run, cfg, catalog, 'en', {
+    reusedExisting: true,
+    agent: 'claude',
+    fixPlan: writablePlan,
+    platform: 'darwin'
+  })
+  assert.ok(posixWritableSpec.includes('Step 2.2 — Sub-phase 1.2 Intra-Round Peer Cross-Review'))
+  assert.ok(posixWritableSpec.includes('Target-Aware Architecture Modification'))
+  assert.ok(posixWritableSpec.includes('revised-proposal.md'))
 }))
 
 test('Arch Cross-Review 7: Stopping mid-cross-review marks managed Round 1 ancestor stopped, preserves partial findings, and never flips to PASS', async () => isolated(async (dir) => {

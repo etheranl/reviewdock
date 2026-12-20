@@ -2160,7 +2160,7 @@ if (args[0] === 'terminal' && args[1] === 'list') {
       })
       assert.notEqual(archSeparate.runId, codeLaunch.runId, 'Active Code run must NEVER be cross-reused by Architecture mode')
       assert.equal(archSeparate.reviewMode, 'architecture')
-      assert.equal(archSeparate.maxRounds, 1)
+      assert.equal(archSeparate.maxRounds, 5)
     } finally {
       if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
       else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
