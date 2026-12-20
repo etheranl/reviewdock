@@ -1,4 +1,4 @@
-import type { ArchitectureLensId, LeadRejectionCategory, SessionCloseStatus, SupportedUiLocale } from './protocol'
+import type { ArchitectureLensId, CrContinueFixEligibilityReason, LeadRejectionCategory, SessionCloseStatus, SupportedUiLocale } from './protocol'
 
 export type ReviewDocStrings = {
   closeStatus: Record<'closed' | 'alreadyClosed' | 'unsupportedChatSurface' | 'failed' | 'open', string>
@@ -179,6 +179,10 @@ export type ReviewDocStrings = {
   coordFinalHeading: string
   coordFinalBody: (hasFix: boolean, summaryPath: string) => string
   coordArchFinalBody: (briefPath: string, summaryPath: string) => string
+  manualExtensionsField: string
+  historyManualExtensionsLabel: string
+  manualExtensionSummary: (count: number, chain: string, lastHigh: number, lastMedium: number) => string
+  continueFixIneligibleError: (reason: CrContinueFixEligibilityReason) => string
   missingTerminalCliError: (agent: string) => string
 }
 
@@ -406,6 +410,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `Once all reviews finish, read line 1 of \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirm \`runId\`, \`round\`, and \`final: true\`, then quote its \`verdict\` verbatim in this conversation alongside per-reviewer results and deduplicated findings (with file:line). If the plugin has not settled yet after retries, defer to the ReviewDock panel instead of declaring a verdict yourself. Remain strictly read-only: do NOT modify project files, apply patches, or run \`git commit\` / \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
       `Once all architecture rounds settle (Round 1 independent reviews plus any Round 2..maxRounds peer cross-review rounds), synthesize ONE unified, actionable read-only **Final Architecture Optimization Recommendation** structured into:\n1. **Round Progression & Convergence Outcome** — independent Round 1 → peer cross-review Round 2..k → whether peers converged early, reached \`maxRounds\`, or halted on deadlock;\n2. **Prioritized Consensus Architecture Optimization Recommendations** — ranked concrete improvements adopted across reviewers;\n3. **Resolved Disagreements & Revisions** — positions revised or adopted after peer challenge and the technical rationale;\n4. **Unresolved Trade-offs & Open Decisions** — any remaining material disagreements requiring owner decision (never manufacture fake consensus);\n5. **Simpler Alternatives & Overturn Conditions** — simpler designs and concrete conditions that would invalidate the recommendation.\nAtomically write this final synthesis inside the final round's report directory (temp file + rename) to \`${bp}\` (do **NOT** edit \`${sp}\` directly — ReviewDock auto-generates it and embeds \`architecture-brief.md\` automatically), then present the same Final Architecture Optimization Recommendation directly in this conversation and point to \`${sp}\`. Remain strictly read-only: NEVER modify project files, apply patches, run \`git commit\` / \`git push\`, or exceed \`maxRounds\`.`,
+    manualExtensionsField: 'Manual Extensions',
+    historyManualExtensionsLabel: 'Manual extension',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 round (${chain}; remaining ${h}H / ${m}M)`
+        : `${count}x (+1 each: ${chain}; last remaining ${h}H / ${m}M)`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'Architecture review mode is strictly read-only and cannot continue with code fixes.'
+        case 'bot-home-readonly': return 'Bot Home review mode is strictly read-only and cannot continue with code fixes.'
+        case 'fix-disabled': return 'Auto-fix is disabled for this review run (read-only).'
+        case 'run-active': return 'A review run is currently active. Wait for it to settle before continuing.'
+        case 'incomplete-run': return 'This round is incomplete or unparsed. Use Retry instead of continuing +1 round.'
+        case 'no-blocking-findings': return 'No remaining actionable High or Medium findings require another fix round.'
+        case 'not-settled-at-cap': return 'This run has not reached maxRounds or halted yet.'
+        default: return 'Cannot continue fix & re-review for this run.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca launched ${agent} in terminal CLI mode, but the '${agent}' executable was not found in PATH. Switch ${agent} to native Chat in Orca, install its CLI into your terminal PATH, or move an available agent first.`
   },
@@ -633,6 +655,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `全部评审完成后，先读取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核对 \`runId\`、\`round\` 与 \`final: true\`，再原样引用其中的 \`verdict\` 向用户汇报只读总结（各评审结果与去重缺陷/文件行号）；若重试后仍未结算，请说明“插件尚未结算，以 ReviewDock 面板为准”，严禁自行宣布通过。全程保持严格只读：严禁修改任何项目文件、应用补丁或执行 \`git commit\` / \`git push\`。`,
     coordArchFinalBody: (bp, sp) =>
       `全部架构评审轮次（第 1 轮独立评审及第 2..maxRounds 轮同行交叉评审）完成后，请综合所有轮次产出一份统一、可落地的只读**最终架构优化建议**，结构包含：\n1. **轮次演进与收敛结果**——说明第 1 轮独立评审 → 第 2..k 轮同行交叉评审的过程，以及最终是提前收敛、达到 \`maxRounds\` 还是分歧止损；\n2. **高优先级共识架构优化建议**——按优先级列出多方评审共识/互相采纳的具体优化方案；\n3. **已解决分歧与立场修正**——说明经同行质疑后修正或采纳的设计变化及技术依据；\n4. **未决权衡与待你拍板的决策**——如仍存在实质分歧，诚实呈现各方案权衡交由你决策（严禁伪造共识）；\n5. **更简替代方案与推翻/失效条件**——给出更简洁的替代设计与会推翻当前建议的具体条件。\n请先在最终轮次的报告目录内以临时文件 + 原子重命名写入 \`${bp}\`（**严禁**直接编辑 \`${sp}\`，该文件由 ReviewDock 自动生成并自动嵌入 \`architecture-brief.md\`），随后在当前对话直接呈现该最终架构优化建议并附上纪要路径 \`${sp}\`。全程保持严格只读：严禁修改任何项目文件、应用补丁、执行 \`git commit\` / \`git push\` 或超出 \`maxRounds\`。`,
+    manualExtensionsField: '手动续轮',
+    historyManualExtensionsLabel: '手动续轮',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 轮（${chain}；续轮前剩余 ${h} 高 / ${m} 中）`
+        : `共 ${count} 次（每次 +1 轮：${chain}；最近一次剩余 ${h} 高 / ${m} 中）`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return '架构评审模式为严格只读，无法执行代码修复续轮。'
+        case 'bot-home-readonly': return 'Bot 主目录评审为严格只读，无法执行代码修复续轮。'
+        case 'fix-disabled': return '本次评审未开启自动修复（只读模式），无法继续修复并复审。'
+        case 'run-active': return '当前工作区已有正在执行的评审，请等待本轮结束后再试。'
+        case 'incomplete-run': return '本轮报告未完整或无法解析，请使用“重试”而非“续审 +1 轮”。'
+        case 'no-blocking-findings': return '当前没有剩余可执行的高危或中危阻塞问题，无需继续修复。'
+        case 'not-settled-at-cap': return '当前评审尚未达到最大轮次或暂停状态。'
+        default: return '当前评审状态不满足继续修复并复审的条件。'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca 以终端 CLI 方式启动了 ${agent}，但本机 PATH 中未找到 '${agent}' 可执行文件。请在 Orca 中将 ${agent} 切换为原生 Chat、安装其 CLI 并加入终端 PATH，或调整首位评审代理。`
   },
@@ -860,6 +900,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `全部評審完成後，先讀取 \`${sp}\` 第 1 行（\`<!-- reviewdock-run-summary {...} -->\`），核對 \`runId\`、\`round\` 與 \`final: true\`，再原樣引用其中的 \`verdict\` 向使用者彙報唯讀總結（各評審結果與去重缺陷/檔案行號）；若重試後仍未結算，請說明「外掛尚未結算，以 ReviewDock 面板為準」，嚴禁自行宣告通過。全程保持嚴格唯讀：嚴禁修改任何專案檔案、套用修補或執行 \`git commit\` / \`git push\`。`,
     coordArchFinalBody: (bp, sp) =>
       `全部架構評審輪次（第 1 輪獨立評審及第 2..maxRounds 輪同儕交叉評審）完成後，請綜合所有輪次產出一份統一、可落地的唯讀**最終架構優化建議**，結構包含：\n1. **輪次演進與收斂結果**——說明第 1 輪獨立評審 → 第 2..k 輪同儕交叉評審歷程，以及最終為提前收斂、達到 \`maxRounds\` 或分歧止損；\n2. **高優先共識架構優化建議**——依優先級列出多方評審共識／互相採納的具體優化方案；\n3. **已解決分歧與立場修正**——說明經同儕質疑後修正或採納的設計變化與技術依據；\n4. **未決權衡與待您拍板的決策**——若仍存在實質分歧，誠實呈現各方案權衡交由您決策（嚴禁偽造共識）；\n5. **更簡替代方案與推翻／失效條件**——提供更簡潔的替代設計與會推翻目前建議的具體條件。\n請先於最終輪次報告目錄內以暫存檔＋原子重新命名寫入 \`${bp}\`（**切勿**直接編輯 \`${sp}\`，該檔由 ReviewDock 自動產生並嵌入 \`architecture-brief.md\`），再於目前對話直接呈現並附上紀要路徑 \`${sp}\`。全程嚴格唯讀：嚴禁修改專案檔案、套用修補、執行 \`git commit\` / \`git push\` 或超出 \`maxRounds\`。`,
+    manualExtensionsField: '手動續輪',
+    historyManualExtensionsLabel: '手動續輪',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 輪（${chain}；續輪前剩餘 ${h} 高 / ${m} 中）`
+        : `共 ${count} 次（每次 +1 輪：${chain}；最近一次剩餘 ${h} 高 / ${m} 中）`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return '架構評審模式為嚴格唯讀，無法執行程式碼修復續輪。'
+        case 'bot-home-readonly': return 'Bot 主目錄評審為嚴格唯讀，無法執行程式碼修復續輪。'
+        case 'fix-disabled': return '本次評審未開啟自動修復（唯讀模式），無法繼續修復並複審。'
+        case 'run-active': return '目前工作區已有正在執行的評審，請等待本輪結束後再試。'
+        case 'incomplete-run': return '本輪報告未完整或無法解析，請使用「重試」而非「續審 +1 輪」。'
+        case 'no-blocking-findings': return '目前沒有剩餘可執行的高危或中危阻塞問題，無需繼續修復。'
+        case 'not-settled-at-cap': return '目前評審尚未達到最大輪次或暫停狀態。'
+        default: return '目前評審狀態不符合繼續修復並複審的條件。'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca 以終端 CLI 模式啟動了 ${agent}，但本機 PATH 中找不到 '${agent}' 執行檔。請在 Orca 中將 ${agent} 切換為原生 Chat、安裝其 CLI 並加入終端 PATH，或調整首位評審代理。`
   },
@@ -1087,6 +1145,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `すべてのレビューが完了したら、\`${sp}\` の 1 行目（\`<!-- reviewdock-run-summary {...} -->\`）で \`runId\`・\`round\`・\`final: true\` を確認し、その \`verdict\` をそのまま引用して読み取り専用の要約（各結果と重複排除済み指摘・file:line）を報告してください。未確定なら独自に合格と宣言せず ReviewDock パネルを案内してください。読み取り専用を厳守し、ファイル変更や \`git commit\` / \`git push\` は絶対に実行しないでください。`,
     coordArchFinalBody: (bp, sp) =>
       `すべての設計レビューラウンド（ラウンド1独立レビューおよびラウンド2..maxRounds相互クロスレビュー）が完了したら、全ラウンドを統合した読み取り専用の**最終アーキテクチャ最適化提案**を1つにまとめてください：\n1. **ラウンド推移と収束結果** — ラウンド1独立レビュー→ラウンド2..k相互クロスレビューの推移と、早期収束／\`maxRounds\` 到達／膠着停止のいずれか；\n2. **優先度付き合意アーキテクチャ最適化提案** — 複数レビュアーが合意・採用した具体的な改善案；\n3. **解決済みの相違と見直し内容** — 相互指摘を受けて修正・採用された設計判断とその技術的根拠；\n4. **未解決のトレードオフと判断事項** — 依然として残る実質的な相違（見かけの合意は作らずオーナー判断へ提示）；\n5. **より単純な代替案と覆し／無効化条件** — より簡潔な代替案と提案を覆す具体条件。\n最終ラウンドのレポートディレクトリ内で一時ファイル作成→リネームにより \`${bp}\` へ原子書き込みしてください（\`${sp}\` は ReviewDock が自動生成し \`architecture-brief.md\` を組み込むため**直接編集しないでください**）。そのうえでこの会話に同じ最終提案を報告し、要約ファイル \`${sp}\` を案内してください。読み取り専用を厳守し、ファイル変更・パッチ適用・\`git commit\`/\`git push\`・\`maxRounds\` 超過は禁止です。`,
+    manualExtensionsField: '手動延長',
+    historyManualExtensionsLabel: '手動延長',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 ラウンド（${chain}；残存 高 ${h} / 中 ${m}）`
+        : `${count} 回（各 +1 ラウンド：${chain}；直近の残存 高 ${h} / 中 ${m}）`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'アーキテクチャレビューは厳格な読み取り専用のため、コード修正を続行できません。'
+        case 'bot-home-readonly': return 'Bot ホームレビューは厳格な読み取り専用のため、コード修正を続行できません。'
+        case 'fix-disabled': return 'このレビューでは自動修正が無効（読み取り専用）のため続行できません。'
+        case 'run-active': return '現在レビューが実行中です。完了を待ってから続行してください。'
+        case 'incomplete-run': return 'このラウンドは未完了または解析不可です。+1 延長ではなく再試行を使用してください。'
+        case 'no-blocking-findings': return '対応が必要な高・中レベルのブロッキング指摘が残っていません。'
+        case 'not-settled-at-cap': return 'まだ最大ラウンド到達または一時停止状態ではありません。'
+        default: return 'このレビューでは修正・再レビューの +1 ラウンド続行ができません。'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca は ${agent} をターミナル CLI モードで起動しましたが、PATH に '${agent}' 実行ファイルが見つかりません。Orca で ${agent} をネイティブ Chat に切り替えるか、CLI をターミナルの PATH に追加するか、利用可能なエージェントを先頭に移動してください。`
   },
@@ -1314,6 +1390,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `모든 리뷰가 끝나면 \`${sp}\` 첫 줄(\`<!-- reviewdock-run-summary {...} -->\`)에서 \`runId\`·\`round\`·\`final: true\`를 확인한 뒤 해당 \`verdict\`를 그대로 인용해 읽기 전용 요약(리뷰어 결과 및 중복 제거 결함 file:line)을 보고하세요. 정산 전이면 임의로 통과를 선언하지 말고 ReviewDock 패널을 안내하세요. 엄격한 읽기 전용을 유지하며 파일 수정이나 \`git commit\`/\`git push\`는 실행하지 마세요.`,
     coordArchFinalBody: (bp, sp) =>
       `모든 아키텍처 리뷰 라운드(라운드 1 독립 리뷰 및 라운드 2..maxRounds 동료 교차 리뷰)가 완료되면 전체 라운드를 통합한 하나의 읽기 전용 **최종 아키텍처 최적화 권고안**을 작성하세요:\n1. **라운드 진행 및 수렴 결과** — 라운드 1 독립 리뷰 → 라운드 2..k 교차 리뷰 흐름과 조기 수렴 / \`maxRounds\` 도달 / 교착 중단 여부;\n2. **우선순위별 합의 아키텍처 최적화 권고** — 리뷰어 간 합의·채택된 구체적 개선안;\n3. **해결된 이견 및 입장 수정** — 동료 반론 후 수정되거나 채택된 설계 변경과 기술적 근거;\n4. **미결 트레이드오프 및 의사결정 항목** — 종료 시점에도 남은 실질적 이견(억지 합의 금지, 소유자 결정 요청);\n5. **더 단순한 대안 및 번복·무효화 조건** — 더 단순한 대안과 권고안을 무효화할 구체적 조건.\n최종 라운드 리포트 디렉터리 내부에 임시 파일 후 이름 변경으로 \`${bp}\`에 원자적으로 기록하고(\`${sp}\`는 ReviewDock이 자동 생성하여 \`architecture-brief.md\`를 병합하므로 **직접 수정하지 마세요**), 이 대화에도 동일한 최종 권고안을 보고하며 요약 문서 \`${sp}\` 경로를 안내하세요. 엄격한 읽기 전용을 유지하고 파일 수정, 패치 적용, \`git commit\`/\`git push\`, \`maxRounds\` 초과를 금지합니다.`,
+    manualExtensionsField: '수동 연장',
+    historyManualExtensionsLabel: '수동 연장',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 라운드 (${chain}; 잔여 높음 ${h} / 중간 ${m})`
+        : `${count}회 (각 +1 라운드: ${chain}; 최근 잔여 높음 ${h} / 중간 ${m})`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return '아키텍처 리뷰 모드는 엄격한 읽기 전용이므로 코드 수정을 이어갈 수 없습니다.'
+        case 'bot-home-readonly': return 'Bot 홈 리뷰 모드는 엄격한 읽기 전용이므로 코드 수정을 이어갈 수 없습니다.'
+        case 'fix-disabled': return '이 리뷰에서는 자동 수정이 비활성화(읽기 전용)되어 있습니다.'
+        case 'run-active': return '현재 실행 중인 리뷰가 있습니다. 완료된 후 다시 시도하세요.'
+        case 'incomplete-run': return '이 라운드가 미완료이거나 파싱에 실패했습니다. +1 연장 대신 재시도를 사용하세요.'
+        case 'no-blocking-findings': return '처리할 높음 또는 중간 수준의 블로킹 이슈가 남아 있지 않습니다.'
+        case 'not-settled-at-cap': return '아직 최대 라운드 도달 또는 중단 상태가 아닙니다.'
+        default: return '이 리뷰에서는 수정 및 재검토 +1 라운드를 계속할 수 없습니다.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca가 ${agent}을(를) 터미널 CLI 모드로 시작했지만 PATH에서 '${agent}' 실행 파일을 찾지 못했습니다. Orca에서 ${agent}을(를) 네이티브 Chat으로 전환하거나 CLI를 터미널 PATH에 설치하거나 사용 가능한 에이전트를 맨 앞으로 이동하세요.`
   },
@@ -1541,6 +1635,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `Una vez terminadas todas las revisiones, lee la línea 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), verifica \`runId\`, \`round\` y \`final: true\`, y cita literalmente su \`verdict\` en un resumen de solo lectura (resultados y hallazgos deduplicados con file:line). Si el complemento aún no ha cerrado el resultado, remite al panel de ReviewDock sin declarar un aprobado propio. No modifiques ningún archivo ni ejecutes \`git commit\` ni \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
       `Una vez terminadas todas las rondas de arquitectura (ronda 1 independiente más rondas 2..maxRounds de revisión cruzada entre pares), sintetiza UNA **Recomendación Final de Optimización de Arquitectura** unificada, accionable y de solo lectura estructurada en:\n1. **Progresión de rondas y convergencia** — ronda 1 independiente → rondas 2..k cruzadas → si convergió antes, alcanzó \`maxRounds\` o se detuvo por estancamiento;\n2. **Recomendaciones priorizadas de consenso** — mejoras concretas adoptadas entre revisores;\n3. **Desacuerdos resueltos y revisiones** — posturas revisadas tras las observaciones de pares y su base técnica;\n4. **Compensaciones sin resolver y decisiones abiertas** — desacuerdos materiales pendientes para el propietario (nunca fabriques falso consenso);\n5. **Alternativas más simples y condiciones de invalidación** — diseños más simples y condiciones concretas que revocarían la recomendación.\nEscribe esta síntesis de forma atómica en el directorio de la ronda final (archivo temporal + renombrado) en \`${bp}\` (**NO** edites \`${sp}\` directamente; ReviewDock lo genera e incrusta \`architecture-brief.md\` automáticamente), y luego compártela aquí enlazando \`${sp}\`. Mantente estrictamente en solo lectura: no modifiques archivos del proyecto, no apliques parches, no ejecutes \`git commit\`/\`git push\` ni superes \`maxRounds\`.`,
+    manualExtensionsField: 'Extensiones manuales',
+    historyManualExtensionsLabel: 'Extensión manual',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 ronda (${chain}; pendientes ${h}A / ${m}M)`
+        : `${count}x (+1 c/u: ${chain}; últimos pendientes ${h}A / ${m}M)`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'El modo de arquitectura es estrictamente de solo lectura y no permite continuar con correcciones.'
+        case 'bot-home-readonly': return 'El modo Bot Home es estrictamente de solo lectura y no permite continuar con correcciones.'
+        case 'fix-disabled': return 'La corrección automática está desactivada en esta ejecución (solo lectura).'
+        case 'run-active': return 'Ya hay una revisión activa. Espera a que finalice antes de continuar.'
+        case 'incomplete-run': return 'Esta ronda está incompleta o sin analizar. Usa Reintentar en lugar de continuar +1 ronda.'
+        case 'no-blocking-findings': return 'No quedan hallazgos accionables de prioridad Alta o Media.'
+        case 'not-settled-at-cap': return 'La ejecución aún no alcanzó el límite de rondas ni se detuvo.'
+        default: return 'No se puede continuar con corregir y revisar +1 ronda en esta ejecución.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca inició ${agent} en modo terminal CLI, pero no se encontró el ejecutable '${agent}' en PATH. Cambia ${agent} a Chat nativo en Orca, instala su CLI en el PATH del terminal o coloca primero un agente disponible.`
   },
@@ -1768,6 +1880,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `Une fois toutes les revues terminées, lisez la ligne 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), vérifiez \`runId\`, \`round\` et \`final: true\`, puis citez exactement son \`verdict\` dans une synthèse en lecture seule (résultats et constats dédupliqués avec file:line). Si le plugin n’a pas encore tranché, renvoyez au panneau ReviewDock sans déclarer vous-même une validation. Ne modifiez aucun fichier et n’exécutez jamais \`git commit\` ni \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
       `Une fois tous les tours d’architecture terminés (tour 1 indépendant puis tours 2..maxRounds de revue croisée entre pairs), rédigez UNE **Recommandation Finale d’Optimisation d’Architecture** unifiée, actionnable et en lecture seule :\n1. **Progression des tours et convergence** — tour 1 indépendant → tours croisés 2..k → convergence anticipée, limite \`maxRounds\` atteinte ou arrêt sur blocage ;\n2. **Recommandations consensuelles priorisées** — améliorations concrètes adoptées par les relecteurs ;\n3. **Désaccords résolus et révisions** — positions ajustées après critique entre pairs et justification technique ;\n4. **Arbitrages non résolus et décisions ouvertes** — désaccords matériels restants soumis au propriétaire (ne fabriquez jamais de faux consensus) ;\n5. **Alternatives plus simples et conditions d’invalidation** — conceptions plus simples et conditions concrètes qui invalideraient la recommandation.\nÉcrivez cette synthèse de manière atomique dans le répertoire du tour final (fichier temporaire + renommage) vers \`${bp}\` (ne modifiez **PAS** \`${sp}\` directement — ReviewDock le génère et y intègre \`architecture-brief.md\` automatiquement), puis présentez-la ici en pointant vers \`${sp}\`. Restez strictement en lecture seule : ne modifiez aucun fichier du projet, n’appliquez aucun patch, n’exécutez ni \`git commit\` ni \`git push\` et ne dépassez jamais \`maxRounds\`.`,
+    manualExtensionsField: 'Prolongations manuelles',
+    historyManualExtensionsLabel: 'Prolongation manuelle',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 tour (${chain} ; restants ${h}H / ${m}M)`
+        : `${count}x (+1 chacun : ${chain} ; derniers restants ${h}H / ${m}M)`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'Le mode architecture est strictement en lecture seule et ne permet pas de corriger le code.'
+        case 'bot-home-readonly': return 'Le mode Bot Home est strictement en lecture seule et ne permet pas de corriger le code.'
+        case 'fix-disabled': return 'La correction automatique est désactivée pour cette exécution (lecture seule).'
+        case 'run-active': return 'Une revue est déjà en cours. Attendez sa fin avant de continuer.'
+        case 'incomplete-run': return 'Ce tour est incomplet ou non analysable. Utilisez Relancer plutôt que +1 tour.'
+        case 'no-blocking-findings': return 'Aucun problème bloquant Élevé ou Moyen actionnable ne subsiste.'
+        case 'not-settled-at-cap': return 'Cette exécution n’a pas encore atteint le plafond de tours ni été mise en pause.'
+        default: return 'Impossible de lancer un tour supplémentaire de correction et contre-revue.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca a lancé ${agent} en mode terminal CLI, mais l'exécutable '${agent}' est introuvable dans le PATH. Passez ${agent} en Chat natif dans Orca, installez son CLI dans le PATH du terminal ou placez un agent disponible en premier.`
   },
@@ -1995,6 +2125,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `Quando todas as revisões terminarem, leia a linha 1 de \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), confirme \`runId\`, \`round\` e \`final: true\`, e cite exatamente o \`verdict\` em um resumo somente leitura (resultados e achados deduplicados com file:line). Se o plugin ainda não tiver concluído, indique o painel do ReviewDock sem declarar aprovação por conta própria. Não modifique nenhum arquivo nem execute \`git commit\` ou \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
       `Quando todas as rodadas de arquitetura terminarem (rodada 1 independente mais rodadas 2..maxRounds de revisão cruzada entre pares), sintetize UMA **Recomendação Final de Otimização de Arquitetura** unificada, acionável e somente leitura estruturada em:\n1. **Progressão das rodadas e convergência** — rodada 1 independente → rodadas cruzadas 2..k → se convergiu antes, atingiu \`maxRounds\` ou parou por impasse;\n2. **Recomendações consensuais priorizadas** — melhorias concretas adotadas entre revisores;\n3. **Divergências resolvidas e revisões** — posições revisadas após questionamento entre pares e justificativa técnica;\n4. **Trade-offs em aberto e decisões pendentes** — divergências materiais restantes para decisão do responsável (nunca fabrique falso consenso);\n5. **Alternativas mais simples e condições de invalidação** — desenhos mais simples e condições concretas que reverteriam a recomendação.\nEscreva esta síntese atomicamente no diretório da rodada final (arquivo temporário + renomear) em \`${bp}\` (**NÃO** edite \`${sp}\` diretamente — o ReviewDock gera e incorpora \`architecture-brief.md\` automaticamente), depois apresente-a aqui indicando \`${sp}\`. Permaneça estritamente somente leitura: não modifique arquivos do projeto, não aplique patches, não execute \`git commit\`/\`git push\` nem exceda \`maxRounds\`.`,
+    manualExtensionsField: 'Extensões manuais',
+    historyManualExtensionsLabel: 'Extensão manual',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 rodada (${chain}; restantes ${h}A / ${m}M)`
+        : `${count}x (+1 cada: ${chain}; últimos restantes ${h}A / ${m}M)`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'O modo de arquitetura é estritamente somente leitura e não permite correções de código.'
+        case 'bot-home-readonly': return 'O modo Bot Home é estritamente somente leitura e não permite correções de código.'
+        case 'fix-disabled': return 'A correção automática está desativada nesta execução (somente leitura).'
+        case 'run-active': return 'Já existe uma revisão ativa. Aguarde a conclusão antes de continuar.'
+        case 'incomplete-run': return 'Esta rodada está incompleta ou sem análise. Use Tentar novamente em vez de +1 rodada.'
+        case 'no-blocking-findings': return 'Não restam achados acionáveis de severidade Alta ou Média.'
+        case 'not-settled-at-cap': return 'Esta execução ainda não atingiu o limite de rodadas nem foi pausada.'
+        default: return 'Não é possível continuar corrigindo e revisando +1 rodada nesta execução.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `O Orca iniciou ${agent} em modo terminal CLI, mas o executável '${agent}' não foi encontrado no PATH. Altere ${agent} para Chat nativo no Orca, instale a CLI no PATH do terminal ou mova um agente disponível para primeiro.`
   },
@@ -2222,6 +2370,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `После завершения всех проверок прочитайте строку 1 файла \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), проверьте \`runId\`, \`round\` и \`final: true\`, затем дословно процитируйте его \`verdict\` в кратком итоге только для чтения (результаты и дедуплицированные дефекты с file:line). Если плагин ещё не завершил расчёт, сошлитесь на панель ReviewDock и не объявляйте прохождение самостоятельно. Не изменяйте файлы проекта и не выполняйте \`git commit\` или \`git push\`.`,
     coordArchFinalBody: (bp, sp) =>
       `После завершения всех раундов архитектурного ревью (независимый раунд 1 и перекрёстные раунды 2..maxRounds) подготовьте ЕДИНУЮ практическую **Итоговую рекомендацию по оптимизации архитектуры** в режиме только чтения:\n1. **Динамика раундов и сходимость** — независимый раунд 1 → перекрёстные раунды 2..k → ранняя сходимость, достижение \`maxRounds\` или остановка по тупику;\n2. **Приоритетные согласованные рекомендации** — конкретные улучшения, поддержанные ревьюерами;\n3. **Разрешённые разногласия и пересмотры** — позиции, скорректированные после взаимной критики, и техническое обоснование;\n4. **Нерешённые компромиссы и открытые решения** — оставшиеся существенные разногласия для решения владельца (не имитируйте ложный консенсус);\n5. **Более простые альтернативы и условия пересмотра** — более простые варианты и конкретные условия отмены рекомендации.\nАтомарно запишите итог в каталог финального раунда (временный файл + переименование) по пути \`${bp}\` (**НЕ** редактируйте \`${sp}\` напрямую — ReviewDock формирует его сам и автоматически встраивает \`architecture-brief.md\`), затем представьте его в этом чате со ссылкой на \`${sp}\`. Оставайтесь строго в режиме чтения: не изменяйте файлы проекта, не применяйте патчи, не выполняйте \`git commit\`/\`git push\` и не превышайте \`maxRounds\`.`,
+    manualExtensionsField: 'Ручные продления',
+    historyManualExtensionsLabel: 'Ручное продление',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 раунд (${chain}; оставалось ${h}H / ${m}M)`
+        : `${count}x (по +1: ${chain}; в последний раз оставалось ${h}H / ${m}M)`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'Режим архитектурного ревью строго только для чтения и не поддерживает исправления кода.'
+        case 'bot-home-readonly': return 'Режим Bot Home строго только для чтения и не поддерживает исправления кода.'
+        case 'fix-disabled': return 'Автоисправление отключено для этого запуска (только чтение).'
+        case 'run-active': return 'Сейчас уже выполняется ревью. Дождитесь его завершения перед продолжением.'
+        case 'incomplete-run': return 'Этот раунд не завершён или отчёт не разобран. Используйте Повторить вместо +1 раунда.'
+        case 'no-blocking-findings': return 'Не осталось актуальных блокирующих проблем High или Medium.'
+        case 'not-settled-at-cap': return 'Запуск ещё не достиг лимита раундов и не приостановлен.'
+        default: return 'Невозможно запустить дополнительный раунд исправления и перепроверки.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca запустил ${agent} в режиме терминального CLI, но исполняемый файл '${agent}' не найден в PATH. Переключите ${agent} на встроенный Chat в Orca, добавьте его CLI в PATH терминала или поставьте первым доступного агента.`
   },
@@ -2449,6 +2615,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `Tüm incelemeler tamamlandığında \`${sp}\` dosyasının 1. satırını (\`<!-- reviewdock-run-summary {...} -->\`) okuyun; \`runId\`, \`round\` ve \`final: true\` değerlerini doğrulayıp \`verdict\` sonucunu salt okunur özetle (sonuçlar ve file:line ile tekilleştirilmiş bulgular) aynen alıntılayın. Eklenti henüz kesinleştirmediyse kendi başınıza geçti ilan etmeyip ReviewDock panelini işaret edin. Hiçbir proje dosyasını değiştirmeyin ve asla \`git commit\` veya \`git push\` çalıştırmayın.`,
     coordArchFinalBody: (bp, sp) =>
       `Tüm mimari turları tamamlandığında (bağımsız Tur 1 ve eşler arası çapraz inceleme Tur 2..maxRounds), tek bir eyleme dönüştürülebilir salt okunur **Nihai Mimari Optimizasyon Önerisi** sentezleyin:\n1. **Tur İlerlemesi ve Yakınsama Sonucu** — bağımsız Tur 1 → çapraz inceleme Tur 2..k → erken yakınsama, \`maxRounds\` sınırına ulaşma veya kilitlenme durdurması;\n2. **Öncelikli Uzlaşı Mimari Optimizasyon Önerileri** — inceleyicilerce benimsenen somut iyileştirmeler;\n3. **Çözülen Görüş Ayrılıkları ve Revizyonlar** — eş değerlendirmesi sonrası değişen tutumlar ve teknik gerekçeleri;\n4. **Çözülmemiş Dengeler ve Açık Kararlar** — kalan önemli görüş ayrılıkları (sahte uzlaşı üretmeden sahibe sunun);\n5. **Daha Basit Alternatifler ve Geçersiz Kılma Koşulları** — daha basit tasarımlar ve öneriyi tersine çevirecek somut koşullar.\nBu nihai sentezi son turun rapor dizini içinde atomik olarak (geçici dosya + yeniden adlandırma) \`${bp}\` konumuna yazın (\`${sp}\` dosyasını doğrudan **düzenlemeyin** — ReviewDock bunu otomatik üretir ve \`architecture-brief.md\` içeriğini gömer), ardından burada paylaşın ve \`${sp}\` yolunu gösterin. Kesinlikle salt okunur kalın: proje dosyalarını değiştirmeyin, yama uygulamayın, \`git commit\`/\`git push\` çalıştırmayın ve \`maxRounds\` sınırını aşmayın.`,
+    manualExtensionsField: 'Manuel Uzatmalar',
+    historyManualExtensionsLabel: 'Manuel uzatma',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 tur (${chain}; kalan ${h}Y / ${m}O)`
+        : `${count}x (her biri +1: ${chain}; son kalan ${h}Y / ${m}O)`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'Mimari inceleme modu salt okunurdur ve kod düzeltmesiyle devam edemez.'
+        case 'bot-home-readonly': return 'Bot Home inceleme modu salt okunurdur ve kod düzeltmesiyle devam edemez.'
+        case 'fix-disabled': return 'Bu incelemede otomatik düzeltme kapalı (salt okunur).'
+        case 'run-active': return 'Şu anda aktif bir inceleme çalışıyor. Devam etmeden önce bitmesini bekleyin.'
+        case 'incomplete-run': return 'Bu tur tamamlanmadı veya ayrıştırılamadı. +1 tur yerine Yeniden Dene kullanın.'
+        case 'no-blocking-findings': return 'Düzeltme gerektiren Yüksek veya Orta seviye engelleyici bulgu kalmadı.'
+        case 'not-settled-at-cap': return 'Bu çalışma henüz tur sınırına ulaşmadı veya durdurulmadı.'
+        default: return 'Bu çalışma için düzeltme ve yeniden inceleme (+1 tur) başlatılamıyor.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca, ${agent} ajanını terminal CLI modunda başlattı ancak '${agent}' yürütülebilir dosyası PATH içinde bulunamadı. Orca'da ${agent} için yerel Chat moduna geçin, CLI'yı terminal PATH'ine ekleyin veya kullanılabilir bir ajanı ilk sıraya alın.`
   },
@@ -2676,6 +2860,24 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
         : `Sobald alle Reviews abgeschlossen sind, lies Zeile 1 von \`${sp}\` (\`<!-- reviewdock-run-summary {...} -->\`), prüfe \`runId\`, \`round\` und \`final: true\` und zitiere das \`verdict\` wörtlich in einer schreibgeschützten Zusammenfassung (Ergebnisse und deduplizierte Befunde mit file:line). Falls das Plugin noch nicht abgeschlossen hat, verweise auf das ReviewDock-Panel statt selbst ein Bestehen zu verkünden. Ändere keine Projektdateien und führe niemals \`git commit\` oder \`git push\` aus.`,
     coordArchFinalBody: (bp, sp) =>
       `Sobald alle Architektur-Runden abgeschlossen sind (unabhängige Runde 1 plus Peer-Cross-Review-Runden 2..maxRounds), erstelle EINE umsetzbare, schreibgeschützte **Finale Architektur-Optimierungsempfehlung**:\n1. **Rundenverlauf & Konvergenzergebnis** — unabhängige Runde 1 → Peer-Cross-Review Runde 2..k → frühe Konvergenz, \`maxRounds\` erreicht oder Stillstand-Abbruch;\n2. **Priorisierte Konsens-Optimierungsempfehlungen** — konkret übernommene Verbesserungen über die Prüfer hinweg;\n3. **Gelöste Meinungsverschiedenheiten & Revisionen** — nach Peer-Feedback angepasste Positionen samt technischer Begründung;\n4. **Offene Trade-offs & Entscheidungen** — verbleibende wesentliche Meinungsverschiedenheiten für den Owner (niemals falschen Konsens erzeugen);\n5. **Einfachere Alternativen & Widerlegungsbedingungen** — einfachere Entwürfe und konkrete Bedingungen, die die Empfehlung widerlegen würden.\nSchreibe diese Synthese atomar im Verzeichnis der Abschlussrunde (temporäre Datei + Umbenennen) nach \`${bp}\` (bearbeite \`${sp}\` **NICHT** direkt — ReviewDock erzeugt diese Datei automatisch und bettet \`architecture-brief.md\` ein), gib sie anschließend hier im Chat aus und verweise auf \`${sp}\`. Bleibe strikt schreibgeschützt: ändere keine Projektdateien, wende keine Patches an, führe kein \`git commit\`/\`git push\` aus und überschreite niemals \`maxRounds\`.`,
+    manualExtensionsField: 'Manuelle Verlängerungen',
+    historyManualExtensionsLabel: 'Manuelle Verlängerung',
+    manualExtensionSummary: (count, chain, h, m) =>
+      count === 1
+        ? `+1 Runde (${chain}; offen ${h}H / ${m}M)`
+        : `${count}x (je +1: ${chain}; zuletzt offen ${h}H / ${m}M)`,
+    continueFixIneligibleError: (reason) => {
+      switch (reason) {
+        case 'architecture-mode': return 'Der Architektur-Modus ist strikt schreibgeschützt und kann keine Code-Fixes ausführen.'
+        case 'bot-home-readonly': return 'Der Bot-Home-Modus ist strikt schreibgeschützt und kann keine Code-Fixes ausführen.'
+        case 'fix-disabled': return 'Auto-Fix ist für diesen Review-Lauf deaktiviert (nur Lesen).'
+        case 'run-active': return 'Ein Review-Lauf ist bereits aktiv. Bitte warte, bis er abgeschlossen ist.'
+        case 'incomplete-run': return 'Diese Runde ist unvollständig oder nicht parsbar. Nutze Wiederholen statt +1 Runde.'
+        case 'no-blocking-findings': return 'Es verbleiben keine umsetzbaren High- oder Medium-Blocker.'
+        case 'not-settled-at-cap': return 'Dieser Lauf hat maxRounds noch nicht erreicht und wurde nicht angehalten.'
+        default: return 'Beheben & erneut prüfen (+1 Runde) ist für diesen Lauf nicht verfügbar.'
+      }
+    },
     missingTerminalCliError: (agent) =>
       `Orca hat ${agent} im Terminal-CLI-Modus gestartet, aber die ausführbare Datei '${agent}' wurde im PATH nicht gefunden. Stelle ${agent} in Orca auf nativen Chat um, installiere die CLI im Terminal-PATH oder setze einen verfügbaren Agenten an die erste Stelle.`
   }

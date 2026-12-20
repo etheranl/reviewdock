@@ -444,6 +444,24 @@ function reviewerContributionSummary(run: Run, slotLabels: Map<ReviewerSlotId, s
     .join(' · ')
 }
 
+function formatManualExtensionsText(run: Run, str: ReviewDocStrings): string {
+  if (!Array.isArray(run.manualExtensions) || run.manualExtensions.length === 0) return ''
+  const exts = run.manualExtensions
+  const steps: number[] = [exts[0].fromMaxRounds]
+  for (const e of exts) {
+    if (steps[steps.length - 1] !== e.toMaxRounds) steps.push(e.toMaxRounds)
+  }
+  const chain = steps.join(' → ')
+  const last = exts[exts.length - 1]
+  return str.manualExtensionSummary(exts.length, chain, last.remainingHigh, last.remainingMedium)
+}
+
+function relativeArtifactPath(reportDir: string, targetPath: string): string {
+  const rel = path.relative(reportDir, targetPath).replace(/\\/g, '/')
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel
+  return path.basename(targetPath)
+}
+
 export function computeSummaryFingerprint(run: Run): string {
   const gate = evaluateGate(run)
   const sessions = countClosedSessions(run)
@@ -499,6 +517,8 @@ export function computeSummaryFingerprint(run: Run): string {
       runId: run.runId,
       round: run.round,
       maxRounds: run.maxRounds,
+      manualContinueRound: run.manualContinueRound ?? 0,
+      manualExtensionsCount: Array.isArray(run.manualExtensions) ? run.manualExtensions.length : 0,
       verdict: gate.verdict,
       reason: gate.reason,
       counts: [gate.high, gate.medium, gate.low, gate.info, gate.parsedCount, gate.unparsedCount ?? 0],
@@ -621,6 +641,9 @@ export function buildRunSummaryMarkdown(
     ...(run.reconciledCoordinatorUpdatedAt !== undefined
       ? { reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt }
       : {}),
+    ...(Array.isArray(run.manualExtensions) && run.manualExtensions.length > 0
+      ? { manualExtensionsCount: run.manualExtensions.length }
+      : {}),
     runRevision: run.revision,
     summaryUpdatedAt,
     high: stats.high,
@@ -659,6 +682,10 @@ export function buildRunSummaryMarkdown(
   }
   if (run.focus) {
     lines.push(`| ${str.focusField} | ${truncateInline(run.focus, 200)} |`)
+  }
+  const manualExtText = formatManualExtensionsText(run, str)
+  if (manualExtText) {
+    lines.push(`| ${str.manualExtensionsField} | ${manualExtText} |`)
   }
   if (run.stopRequestedAt) {
     lines.push(`| ${str.stoppedField} | ${new Date(run.stopRequestedAt).toISOString()} |`)
@@ -800,7 +827,7 @@ export function buildRunSummaryMarkdown(
     const closeStr = item.carriedForward
       ? str.carriedForwardTag
       : formatCloseStatusLabel(item.sessionCloseStatus, item.agent, uiLocale)
-    const relReport = path.basename(item.reportPath)
+    const relReport = relativeArtifactPath(run.reportDir, item.reportPath)
     const lensId = resolveItemArchitectureLens(run, item)
     const lensSuffix = lensId ? ` (${str.archLensNames[lensId]})` : ''
     lines.push(`| \`${reviewerLabel}\`${lensSuffix} | ${modelStr} | ${verdictStr} | ${countsStr} | ${closeStr} | [\`${relReport}\`](./${relReport}) |`)
@@ -1082,8 +1109,8 @@ export function buildRunSummaryMarkdown(
         }]
     lines.push('', str.selfFixHeading, '')
     for (const step of steps) {
-      const relFix = path.basename(step.reportPath)
-      const relPatch = step.patchPath ? path.basename(step.patchPath) : ''
+      const relFix = relativeArtifactPath(run.reportDir, step.reportPath)
+      const relPatch = step.patchPath ? relativeArtifactPath(run.reportDir, step.patchPath) : ''
       const metaParts = [
         `status=${step.revertedAt ? 'reverted' : step.phase}`,
         Array.isArray(step.ownedIssueIds) && step.ownedIssueIds.length > 0 ? `issues=${step.ownedIssueIds.join(',')}` : '',
@@ -1114,7 +1141,14 @@ export function buildRunSummaryMarkdown(
   }
 
   lines.push(str.artifactsHeading, '')
-  const resolvedLeadArtifact = resolveLeadConfirmationFilePath(run.reportDir, { round: run.round })
+  const isInPlaceExtended = Boolean(
+    typeof run.manualContinueRound === 'number' &&
+    run.manualContinueRound === run.round
+  )
+  const resolvedLeadArtifact = resolveLeadConfirmationFilePath(run.reportDir, {
+    round: run.round,
+    ...(isInPlaceExtended ? { strictRoundSubdir: true } : {})
+  })
   if (resolvedLeadArtifact) {
     const relLead = path.relative(run.reportDir, resolvedLeadArtifact).replace(/\\/g, '/')
     if (relLead && !relLead.startsWith('..')) {
@@ -1220,6 +1254,10 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   }
   if (run.focus) {
     lines.push(`- **${str.historyFocusLabel}**: ${truncateInline(run.focus, 140)}`)
+  }
+  const historyManualExt = formatManualExtensionsText(run, str)
+  if (historyManualExt) {
+    lines.push(`- **${str.historyManualExtensionsLabel}**: ${historyManualExt}`)
   }
   const historyElapsed = reviewerElapsedSummary(run, slotLabels, str)
   if (historyElapsed) {
@@ -1376,7 +1414,10 @@ export function readRunReportDocument(
     if (candidateDir) {
       try {
         const safeTargetDir = assertReportDirInsideRoot(candidateDir)
-        if (path.dirname(safeTargetDir) !== bucketDir) {
+        const isValidSameRunRoundSubdir =
+          safeTargetDir === reportDir ||
+          (path.dirname(safeTargetDir) === reportDir && /^round-\d+$/i.test(path.basename(safeTargetDir)))
+        if (path.dirname(safeTargetDir) !== bucketDir && !isValidSameRunRoundSubdir) {
           return { ok: false, error: 'Target report directory does not belong to this project bucket' }
         }
         const fixInfo = resolveRegularFileInsideDir(safeTargetDir, matchedHistory?.reportPath || path.join(safeTargetDir, `fix-summary-${targetSlot}.md`))
@@ -1439,9 +1480,14 @@ export function readRunReportDocument(
     })
   }
 
+  const isInPlaceExt = Boolean(
+    typeof run.manualContinueRound === 'number' &&
+    run.manualContinueRound === run.round
+  )
   const resolvedLeadFile = resolveLeadConfirmationFilePath(reportDir, {
     round: run.round,
-    ...(run.leadConfirmation?.reportPath ? { explicitPath: run.leadConfirmation.reportPath } : {})
+    ...(run.leadConfirmation?.reportPath ? { explicitPath: run.leadConfirmation.reportPath } : {}),
+    ...(isInPlaceExt ? { strictRoundSubdir: true } : {})
   })
   const leadInfo = resolvedLeadFile ? resolveRegularFileInsideDir(reportDir, resolvedLeadFile) : null
   if (leadInfo) {
