@@ -2202,17 +2202,17 @@
 
       .fix-plan-preview {
         display: flex;
-        align-items: flex-start;
-        gap: 6px;
+        flex-direction: column;
+        gap: 4px;
         min-width: 0;
-        padding: 5px 8px;
+        max-width: 100%;
+        padding: 6px 7px;
         border-radius: 7px;
         border: 1px solid var(--hairline-subtle);
         background: var(--surface-track);
-        font-size: 10.5px;
-        line-height: 1.38;
+        font-size: 10px;
+        line-height: 1.3;
         color: var(--muted-fg);
-        overflow-wrap: anywhere;
       }
 
       .fix-plan-preview.is-warn {
@@ -2221,12 +2221,146 @@
         background: color-mix(in srgb, var(--status-warn) 8%, transparent);
       }
 
+      .flow-strip {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        min-width: 0;
+        max-width: 100%;
+        width: 100%;
+      }
+
+      .flow-node {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        min-width: 0;
+        flex: 1 1 0;
+      }
+
+      .flow-node.is-reviewers {
+        flex: 1.25 1 0;
+      }
+
+      .flow-pills {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        min-width: 0;
+        max-width: 100%;
+        width: 100%;
+      }
+
+      .flow-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        border: 1px solid var(--hairline);
+        background: var(--surface);
+        color: var(--fg);
+        font-size: 9.5px;
+        font-weight: 500;
+        line-height: 1;
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .flow-pill-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .flow-pill.is-lead-active {
+        border-color: color-mix(in srgb, var(--primary) 44%, transparent);
+        background: color-mix(in srgb, var(--primary) 13%, var(--surface));
+        color: var(--primary);
+        font-weight: 600;
+      }
+
+      .flow-pill.is-exec {
+        border-color: color-mix(in srgb, var(--primary) 34%, var(--hairline));
+        background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .flow-pill.is-exec.is-readonly {
+        border-color: var(--hairline);
+        background: transparent;
+        color: var(--muted-fg);
+        font-weight: 500;
+      }
+
+      .flow-pill.is-exec.is-warn {
+        border-color: color-mix(in srgb, var(--status-warn) 44%, transparent);
+        background: color-mix(in srgb, var(--status-warn) 12%, var(--surface));
+        color: var(--status-warn);
+      }
+
+      .flow-pill.is-more {
+        padding: 0 4px;
+        flex-shrink: 0;
+        color: var(--muted-fg);
+      }
+
+      .flow-round-badge {
+        display: inline-flex;
+        align-items: center;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 999px;
+        border: 1px solid var(--hairline-subtle);
+        background: var(--surface);
+        color: var(--muted-fg);
+        font-size: 9px;
+        font-weight: 500;
+        line-height: 1;
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
+
+      .flow-cap {
+        font-size: 9px;
+        line-height: 1.15;
+        color: var(--muted-fg);
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .flow-arrow {
+        color: var(--muted-fg);
+        opacity: 0.65;
+        font-size: 10px;
+        line-height: 1;
+        flex-shrink: 0;
+        margin-bottom: 11px;
+      }
+
+      .fix-plan-preview-meta {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        max-width: 100%;
+      }
+
       .fix-plan-preview-dot {
         width: 5px;
         height: 5px;
         border-radius: 999px;
         background: var(--primary);
-        margin-top: 4.5px;
         flex-shrink: 0;
       }
 
@@ -2242,6 +2376,22 @@
       .fix-plan-preview-text {
         min-width: 0;
         flex: 1 1 auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .run-finding-state-tag.is-lead-rejected {
+        color: var(--muted-fg);
+        border-color: var(--hairline);
+        background: var(--surface-track);
+        text-decoration: line-through;
+      }
+
+      .run-agent-row.is-lead-row {
+        border-top: 1px dashed var(--hairline-subtle);
+        padding-top: 5px;
+        margin-top: 2px;
       }
 
       #cr-fix-plan-preview-slot {
@@ -2804,6 +2954,64 @@
         height: 5px;
         border-radius: 999px;
         background: currentColor;
+        flex-shrink: 0;
+      }
+
+      .lead-pill {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        height: 20px;
+        padding: 0 5px;
+        border-radius: 999px;
+        border: 1px solid var(--hairline-subtle);
+        background: transparent;
+        color: var(--muted-fg);
+        font-family: inherit;
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1;
+        cursor: pointer;
+        flex-shrink: 0;
+        white-space: nowrap;
+        opacity: 0.78;
+        transition:
+          background 120ms var(--ease-out),
+          border-color 120ms var(--ease-out),
+          color 120ms var(--ease-out),
+          opacity 120ms var(--ease-out);
+      }
+
+      .lead-pill:hover {
+        opacity: 1;
+        color: var(--fg);
+        border-color: var(--hairline-strong);
+        background: var(--surface-hover);
+      }
+
+      .lead-pill.is-active {
+        opacity: 1;
+        color: var(--primary);
+        border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+        background: color-mix(in srgb, var(--primary) 13%, transparent);
+        font-weight: 600;
+      }
+
+      .lead-pill:focus-visible {
+        outline: 1.5px solid var(--focus-ring);
+        outline-offset: 1px;
+      }
+
+      .reviewer-chip.is-lead {
+        border-color: color-mix(in srgb, var(--primary) 42%, var(--hairline));
+        background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+      }
+
+      .reviewer-chip-star {
+        color: var(--primary);
+        font-size: 9.5px;
+        line-height: 1;
         flex-shrink: 0;
       }
 
@@ -4070,6 +4278,31 @@
             fixPlanReviewerSequential: 'Fixer: parallel audit → sequential self-fix by reviewers with blockers',
             undoLifoHint: 'Multiple patches in this round — undo later patches first if files overlap.',
             fixPlanPolicyOff: 'Read-only review (never modifies project files)',
+            leadPill: 'Lead',
+            leadSetTip: 'Set as Lead Reviewer (read-only final confirmation before fix/settlement)',
+            leadClearTip: 'Lead Reviewer active — click to clear',
+            toastLeadSet: 'Lead Reviewer set to {name}',
+            toastLeadCleared: 'Cleared Lead Reviewer',
+            flowReviewersCap: 'Reviewers',
+            flowLeadCap: 'Lead',
+            flowFixCap: 'Fix',
+            flowReadOnlyCap: 'Read-only',
+            flowExecOrigin: 'Current Chat',
+            flowExecSelfFix: 'Self-fix',
+            flowExecReadOnly: 'Read-only',
+            flowNoneSelected: 'None',
+            vLeadConfirming: 'Lead confirming ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'Verifying findings against source (read-only)',
+            leadRowSubDone: '{c} confirmed · {r} rejected · {d} downgraded',
+            stLeadConfirming: 'Lead confirming',
+            stLeadConfirmed: 'Confirmed',
+            stLeadUnparsed: 'Unparsed',
+            leadUnparsedNotice: 'Lead confirmation by {lead} failed or unparsed (fail-closed — held as INCOMPLETE).',
+            readerLeadTab: '★ Lead',
+            triageStateLeadConfirmed: 'Confirmed by Lead',
+            triageStateLeadRejected: 'Rejected by Lead',
+            triageStateLeadDowngraded: 'Downgraded by Lead',
             fixPlanNoOrigin: 'Read-only for this run: no reusable original conversation found',
             fixPlanNonGit: 'Read-only for this run: non-Git workspace (cannot capture undoable patch)',
             fixPlanReviewerNeedsPeer: 'Read-only this run: reviewer fix needs at least 2 reviewers',
@@ -4315,6 +4548,31 @@
             fixPlanReviewerSequential: '修复策略：并行只读评审 → 有阻断问题的评审者按序各自修复',
             undoLifoHint: '本轮含多个补丁，若文件重叠请按倒序先撤销后面的补丁。',
             fixPlanPolicyOff: '只读审阅（不修改项目文件）',
+            leadPill: 'Lead',
+            leadSetTip: '设为 Lead Reviewer（在修复或结算前做只读最终确认）',
+            leadClearTip: '当前 Lead Reviewer — 点击取消',
+            toastLeadSet: '已将 Lead Reviewer 设为 {name}',
+            toastLeadCleared: '已取消 Lead Reviewer',
+            flowReviewersCap: '初审',
+            flowLeadCap: 'Lead',
+            flowFixCap: '修复',
+            flowReadOnlyCap: '只读',
+            flowExecOrigin: '当前对话',
+            flowExecSelfFix: '发现者自修',
+            flowExecReadOnly: '只读',
+            flowNoneSelected: '未选',
+            vLeadConfirming: 'Lead 确认中（{lead}）',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: '对照源码只读核验中',
+            leadRowSubDone: '确认 {c} · 驳回 {r} · 降级 {d}',
+            stLeadConfirming: 'Lead 确认中',
+            stLeadConfirmed: '已确认',
+            stLeadUnparsed: '解析失败',
+            leadUnparsedNotice: '{lead} 的 Lead 最终确认缺失或解析失败（Fail-Closed，结论保持未完成）。',
+            readerLeadTab: '★ Lead 确认',
+            triageStateLeadConfirmed: 'Lead 已确认',
+            triageStateLeadRejected: 'Lead 驳回误报',
+            triageStateLeadDowngraded: 'Lead 已降级',
             fixPlanNoOrigin: '本次将只读：未找到可复用的原对话',
             fixPlanNonGit: '本次将只读：非 Git 工作区（无法生成可撤销补丁）',
             fixPlanReviewerNeedsPeer: '本次将只读：Reviewer 修复至少需要 2 个评审者',
@@ -4560,6 +4818,31 @@
             fixPlanReviewerSequential: '修復策略：並行唯讀評審 → 有阻斷問題的評審者依序各自修復',
             undoLifoHint: '本輪含多個補丁，若檔案重疊請依倒序先復原後面的補丁。',
             fixPlanPolicyOff: '唯讀審閱（不修改專案檔案）',
+            leadPill: 'Lead',
+            leadSetTip: '設為 Lead Reviewer（在修復或結算前進行唯讀最終確認）',
+            leadClearTip: '目前 Lead Reviewer — 點擊取消',
+            toastLeadSet: '已將 Lead Reviewer 設為 {name}',
+            toastLeadCleared: '已取消 Lead Reviewer',
+            flowReviewersCap: '初審',
+            flowLeadCap: 'Lead',
+            flowFixCap: '修復',
+            flowReadOnlyCap: '唯讀',
+            flowExecOrigin: '目前對話',
+            flowExecSelfFix: '發現者自修',
+            flowExecReadOnly: '唯讀',
+            flowNoneSelected: '未選',
+            vLeadConfirming: 'Lead 確認中（{lead}）',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: '對照源碼唯讀核驗中',
+            leadRowSubDone: '確認 {c} · 駁回 {r} · 降級 {d}',
+            stLeadConfirming: 'Lead 確認中',
+            stLeadConfirmed: '已確認',
+            stLeadUnparsed: '解析失敗',
+            leadUnparsedNotice: '{lead} 的 Lead 最終確認缺失或解析失敗（Fail-Closed，結論維持未完成）。',
+            readerLeadTab: '★ Lead 確認',
+            triageStateLeadConfirmed: 'Lead 已確認',
+            triageStateLeadRejected: 'Lead 駁回誤報',
+            triageStateLeadDowngraded: 'Lead 已降級',
             fixPlanNoOrigin: '本次將唯讀：找不到可重用的原對話',
             fixPlanNonGit: '本次將唯讀：非 Git 工作區（無法產生可撤銷補丁）',
             fixPlanReviewerNeedsPeer: '本次將唯讀：Reviewer 修復至少需要 2 個評審者',
@@ -4805,6 +5088,31 @@
             fixPlanReviewerSequential: '修正方針：並列監査 → ブロッカーを報告したレビュアーが順次自己修正',
             undoLifoHint: 'このラウンドに複数パッチがあります。重複時は後のパッチから順に戻してください。',
             fixPlanPolicyOff: '読み取り専用レビュー（プロジェクトを変更しません）',
+            leadPill: 'Lead',
+            leadSetTip: 'Lead Reviewer に指定（修正・完了前に読み取り専用で最終確認）',
+            leadClearTip: '現在の Lead Reviewer — クリックで解除',
+            toastLeadSet: 'Lead Reviewer を {name} に設定しました',
+            toastLeadCleared: 'Lead Reviewer を解除しました',
+            flowReviewersCap: '初審',
+            flowLeadCap: 'Lead',
+            flowFixCap: '修正',
+            flowReadOnlyCap: '読取専用',
+            flowExecOrigin: '現在チャット',
+            flowExecSelfFix: '発見者修正',
+            flowExecReadOnly: '読取専用',
+            flowNoneSelected: '未選択',
+            vLeadConfirming: 'Lead 確認中 ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'ソースと照合して最終確認中',
+            leadRowSubDone: '確認 {c} · 却下 {r} · 格下 {d}',
+            stLeadConfirming: 'Lead 確認中',
+            stLeadConfirmed: '確認済み',
+            stLeadUnparsed: '解析失敗',
+            leadUnparsedNotice: '{lead} の Lead 最終確認が欠落または解析失敗しました（フェイルクローズ）。',
+            readerLeadTab: '★ Lead 確認',
+            triageStateLeadConfirmed: 'Lead 確認済',
+            triageStateLeadRejected: 'Lead 却下',
+            triageStateLeadDowngraded: 'Lead 格下げ',
             fixPlanNoOrigin: '今回は読み取り専用：再利用可能な元会話が見つかりません',
             fixPlanNonGit: '今回は読み取り専用：非 Git ワークスペース（取り消し用パッチ不可）',
             fixPlanReviewerNeedsPeer: '今回は読み取り専用: Reviewer 修正にはレビュアーが 2 名以上必要です',
@@ -5050,6 +5358,31 @@
             fixPlanReviewerSequential: '수정 방식: 병렬 리뷰 → 차단 이슈를 보고한 리뷰어가 순차 자체 수정',
             undoLifoHint: '이 라운드에 여러 패치가 있습니다. 파일이 겹치면 나중 패치부터 역순으로 되돌리세요.',
             fixPlanPolicyOff: '읽기 전용 리뷰 (프로젝트 파일을 수정하지 않음)',
+            leadPill: 'Lead',
+            leadSetTip: 'Lead Reviewer로 지정 (수정/완료 전 읽기 전용 최종 확인)',
+            leadClearTip: '현재 Lead Reviewer — 클릭하여 해제',
+            toastLeadSet: 'Lead Reviewer를 {name}(으)로 설정했습니다',
+            toastLeadCleared: 'Lead Reviewer를 해제했습니다',
+            flowReviewersCap: '초심',
+            flowLeadCap: 'Lead',
+            flowFixCap: '수정',
+            flowReadOnlyCap: '읽기전용',
+            flowExecOrigin: '현재 대화',
+            flowExecSelfFix: '발견자 자가수정',
+            flowExecReadOnly: '읽기전용',
+            flowNoneSelected: '없음',
+            vLeadConfirming: 'Lead 확인 중 ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: '소스 기준 읽기 전용 검증 중',
+            leadRowSubDone: '확인 {c} · 기각 {r} · 하향 {d}',
+            stLeadConfirming: 'Lead 확인 중',
+            stLeadConfirmed: '확인됨',
+            stLeadUnparsed: '파싱 실패',
+            leadUnparsedNotice: '{lead}의 Lead 최종 확인이 누락되었거나 파싱에 실패했습니다(Fail-Closed).',
+            readerLeadTab: '★ Lead 확인',
+            triageStateLeadConfirmed: 'Lead 확인됨',
+            triageStateLeadRejected: 'Lead 기각',
+            triageStateLeadDowngraded: 'Lead 하향',
             fixPlanNoOrigin: '이번 실행은 읽기 전용: 재사용할 원래 대화를 찾을 수 없음',
             fixPlanNonGit: '이번 실행은 읽기 전용: 비 Git 워크스페이스 (되돌리기 패치 생성 불가)',
             fixPlanReviewerNeedsPeer: '이번 실행은 읽기 전용: 리뷰어 수정에는 리뷰어가 2명 이상 필요합니다',
@@ -5295,6 +5628,31 @@
             fixPlanReviewerSequential: 'Corrector: auditoría paralela → autocorrección secuencial por revisores con bloqueos',
             undoLifoHint: 'Varios parches en esta ronda: revierte primero los últimos si hay archivos solapados.',
             fixPlanPolicyOff: 'Revisión de solo lectura (no modifica archivos del proyecto)',
+            leadPill: 'Lead',
+            leadSetTip: 'Designar como Lead Reviewer (confirmación final solo lectura)',
+            leadClearTip: 'Lead Reviewer activo — clic para quitar',
+            toastLeadSet: 'Lead Reviewer asignado a {name}',
+            toastLeadCleared: 'Lead Reviewer desactivado',
+            flowReviewersCap: 'Revisores',
+            flowLeadCap: 'Lead',
+            flowFixCap: 'Fix',
+            flowReadOnlyCap: 'Solo lectura',
+            flowExecOrigin: 'Chat actual',
+            flowExecSelfFix: 'Autocorrección',
+            flowExecReadOnly: 'Solo lectura',
+            flowNoneSelected: 'Ninguno',
+            vLeadConfirming: 'Lead confirmando ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'Verificando hallazgos (solo lectura)',
+            leadRowSubDone: '{c} conf. · {r} rech. · {d} reb.',
+            stLeadConfirming: 'Confirmando',
+            stLeadConfirmed: 'Confirmado',
+            stLeadUnparsed: 'Sin analizar',
+            leadUnparsedNotice: 'La confirmación del Lead ({lead}) falta o es inválida (fail-closed).',
+            readerLeadTab: '★ Lead',
+            triageStateLeadConfirmed: 'Confirmado por Lead',
+            triageStateLeadRejected: 'Rechazado por Lead',
+            triageStateLeadDowngraded: 'Rebajado por Lead',
             fixPlanNoOrigin: 'Solo lectura esta vez: no se halló conversación original reutilizable',
             fixPlanNonGit: 'Solo lectura esta vez: espacio no Git (sin parche reversible)',
             fixPlanReviewerNeedsPeer: 'Solo lectura esta vez: la corrección por revisor necesita al menos 2 revisores',
@@ -5540,6 +5898,31 @@
             fixPlanReviewerSequential: 'Correcteur : audit parallèle → autocorrection séquentielle par les réviseurs ayant des blocages',
             undoLifoHint: 'Plusieurs patchs sur ce tour : annulez d’abord les plus récents en cas de chevauchement.',
             fixPlanPolicyOff: 'Revue en lecture seule (ne modifie aucun fichier)',
+            leadPill: 'Lead',
+            leadSetTip: 'Définir comme Lead Reviewer (confirmation finale en lecture seule)',
+            leadClearTip: 'Lead Reviewer actif — cliquer pour retirer',
+            toastLeadSet: 'Lead Reviewer défini sur {name}',
+            toastLeadCleared: 'Lead Reviewer retiré',
+            flowReviewersCap: 'Réviseurs',
+            flowLeadCap: 'Lead',
+            flowFixCap: 'Fix',
+            flowReadOnlyCap: 'Lecture seule',
+            flowExecOrigin: 'Chat actuel',
+            flowExecSelfFix: 'Auto-fix',
+            flowExecReadOnly: 'Lecture seule',
+            flowNoneSelected: 'Aucun',
+            vLeadConfirming: 'Lead confirme ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'Vérification en lecture seule',
+            leadRowSubDone: '{c} conf. · {r} rej. · {d} rétr.',
+            stLeadConfirming: 'Confirmation',
+            stLeadConfirmed: 'Confirmé',
+            stLeadUnparsed: 'Invalide',
+            leadUnparsedNotice: 'Confirmation du Lead ({lead}) absente ou invalide (fail-closed).',
+            readerLeadTab: '★ Lead',
+            triageStateLeadConfirmed: 'Confirmé par Lead',
+            triageStateLeadRejected: 'Rejeté par Lead',
+            triageStateLeadDowngraded: 'Rétrogradé par Lead',
             fixPlanNoOrigin: 'Lecture seule cette fois : aucune conversation d’origine réutilisable',
             fixPlanNonGit: 'Lecture seule cette fois : espace non-Git (patch annulable indisponible)',
             fixPlanReviewerNeedsPeer: 'Lecture seule cette fois : la correction par reviewer nécessite au moins 2 reviewers',
@@ -5785,6 +6168,31 @@
             fixPlanReviewerSequential: 'Corretor: auditoria paralela → autocorreção sequencial por revisores com bloqueios',
             undoLifoHint: 'Vários patches nesta rodada: reverta primeiro os últimos se houver sobreposição.',
             fixPlanPolicyOff: 'Revisão somente leitura (não modifica arquivos do projeto)',
+            leadPill: 'Lead',
+            leadSetTip: 'Definir como Lead Reviewer (confirmação final somente leitura)',
+            leadClearTip: 'Lead Reviewer ativo — clique para limpar',
+            toastLeadSet: 'Lead Reviewer definido para {name}',
+            toastLeadCleared: 'Lead Reviewer removido',
+            flowReviewersCap: 'Revisores',
+            flowLeadCap: 'Lead',
+            flowFixCap: 'Correção',
+            flowReadOnlyCap: 'Leitura',
+            flowExecOrigin: 'Chat atual',
+            flowExecSelfFix: 'Auto-fix',
+            flowExecReadOnly: 'Somente leitura',
+            flowNoneSelected: 'Nenhum',
+            vLeadConfirming: 'Lead confirmando ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'Verificando achados (somente leitura)',
+            leadRowSubDone: '{c} conf. · {r} rej. · {d} reb.',
+            stLeadConfirming: 'Confirmando',
+            stLeadConfirmed: 'Confirmado',
+            stLeadUnparsed: 'Inválido',
+            leadUnparsedNotice: 'Confirmação do Lead ({lead}) ausente ou inválida (fail-closed).',
+            readerLeadTab: '★ Lead',
+            triageStateLeadConfirmed: 'Confirmado pelo Lead',
+            triageStateLeadRejected: 'Rejeitado pelo Lead',
+            triageStateLeadDowngraded: 'Rebaixado pelo Lead',
             fixPlanNoOrigin: 'Somente leitura desta vez: nenhuma conversa original reutilizável encontrada',
             fixPlanNonGit: 'Somente leitura desta vez: workspace não-Git (sem patch reversível)',
             fixPlanReviewerNeedsPeer: 'Somente leitura desta vez: a correção por revisor precisa de pelo menos 2 revisores',
@@ -6030,6 +6438,31 @@
             fixPlanReviewerSequential: 'Исправляет: параллельный аудит → поочерёдное самоисправление авторами блокеров',
             undoLifoHint: 'В этом раунде несколько патчей: при пересечении откатывайте сначала более поздние.',
             fixPlanPolicyOff: 'Ревью только для чтения (файлы проекта не изменяются)',
+            leadPill: 'Lead',
+            leadSetTip: 'Назначить Lead Reviewer (финальная проверка только для чтения)',
+            leadClearTip: 'Активный Lead Reviewer — нажмите для сброса',
+            toastLeadSet: 'Lead Reviewer: {name}',
+            toastLeadCleared: 'Lead Reviewer сброшен',
+            flowReviewersCap: 'Ревьюеры',
+            flowLeadCap: 'Lead',
+            flowFixCap: 'Фикс',
+            flowReadOnlyCap: 'Чтение',
+            flowExecOrigin: 'Текущий чат',
+            flowExecSelfFix: 'Самофикс',
+            flowExecReadOnly: 'Чтение',
+            flowNoneSelected: 'Нет',
+            vLeadConfirming: 'Проверка Lead ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'Проверка находок (только чтение)',
+            leadRowSubDone: 'подтв. {c} · откл. {r} · пониж. {d}',
+            stLeadConfirming: 'Проверка Lead',
+            stLeadConfirmed: 'Подтверждено',
+            stLeadUnparsed: 'Ошибка разбора',
+            leadUnparsedNotice: 'Подтверждение Lead ({lead}) отсутствует или повреждено (fail-closed).',
+            readerLeadTab: '★ Lead',
+            triageStateLeadConfirmed: 'Подтверждено Lead',
+            triageStateLeadRejected: 'Отклонено Lead',
+            triageStateLeadDowngraded: 'Понижено Lead',
             fixPlanNoOrigin: 'Только чтение в этом запуске: не найден исходный чат для повторного использования',
             fixPlanNonGit: 'Только чтение в этом запуске: не Git-репозиторий (нельзя создать откатываемый патч)',
             fixPlanReviewerNeedsPeer: 'Только чтение в этом запуске: для исправления ревьюером нужно минимум 2 ревьюера',
@@ -6275,6 +6708,31 @@
             fixPlanReviewerSequential: 'Düzelten: paralel denetim → engelleyici bulan inceleyicilerin sıralı öz düzeltmesi',
             undoLifoHint: 'Bu turda birden fazla yama var: çakışma varsa önce sonraki yamaları geri alın.',
             fixPlanPolicyOff: 'Salt okunur inceleme (proje dosyalarını değiştirmez)',
+            leadPill: 'Lead',
+            leadSetTip: 'Lead Reviewer olarak ayarla (salt okunur nihai onay)',
+            leadClearTip: 'Aktif Lead Reviewer — temizlemek için tıklayın',
+            toastLeadSet: 'Lead Reviewer: {name}',
+            toastLeadCleared: 'Lead Reviewer kaldırıldı',
+            flowReviewersCap: 'İnceleyiciler',
+            flowLeadCap: 'Lead',
+            flowFixCap: 'Düzeltme',
+            flowReadOnlyCap: 'Salt okunur',
+            flowExecOrigin: 'Mevcut Sohbet',
+            flowExecSelfFix: 'Kendi düzeltir',
+            flowExecReadOnly: 'Salt okunur',
+            flowNoneSelected: 'Yok',
+            vLeadConfirming: 'Lead onaylıyor ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'Bulgular doğrulanıyor (salt okunur)',
+            leadRowSubDone: '{c} onay · {r} ret · {d} düş.',
+            stLeadConfirming: 'Lead onaylıyor',
+            stLeadConfirmed: 'Onaylandı',
+            stLeadUnparsed: 'Ayrıştırılamadı',
+            leadUnparsedNotice: '{lead} Lead onayı eksik veya geçersiz (fail-closed).',
+            readerLeadTab: '★ Lead',
+            triageStateLeadConfirmed: 'Lead onayladı',
+            triageStateLeadRejected: 'Lead reddetti',
+            triageStateLeadDowngraded: 'Lead düşürdü',
             fixPlanNoOrigin: 'Bu tur salt okunur: yeniden kullanılabilir kaynak sohbet bulunamadı',
             fixPlanNonGit: 'Bu tur salt okunur: Git dışı çalışma alanı (geri alınabilir yama oluşturulamaz)',
             fixPlanReviewerNeedsPeer: 'Bu tur salt okunur: reviewer düzeltmesi en az 2 reviewer gerektirir',
@@ -6520,6 +6978,31 @@
             fixPlanReviewerSequential: 'Fix-Modus: paralleles Audit → sequenzieller Selbst-Fix durch Prüfer mit Blockern',
             undoLifoHint: 'Mehrere Patches in dieser Runde: bei Überschneidung spätere Patches zuerst rückgängig machen.',
             fixPlanPolicyOff: 'Schreibgeschütztes Review (ändert keine Projektdateien)',
+            leadPill: 'Lead',
+            leadSetTip: 'Als Lead Reviewer festlegen (schreibgeschützte Endbestätigung)',
+            leadClearTip: 'Aktiver Lead Reviewer — zum Entfernen klicken',
+            toastLeadSet: 'Lead Reviewer: {name}',
+            toastLeadCleared: 'Lead Reviewer entfernt',
+            flowReviewersCap: 'Prüfer',
+            flowLeadCap: 'Lead',
+            flowFixCap: 'Fix',
+            flowReadOnlyCap: 'Nur Lesen',
+            flowExecOrigin: 'Aktueller Chat',
+            flowExecSelfFix: 'Selbst-Fix',
+            flowExecReadOnly: 'Nur Lesen',
+            flowNoneSelected: 'Keine',
+            vLeadConfirming: 'Lead bestätigt ({lead})',
+            leadRowTitle: 'Lead · {lead}',
+            leadRowSubConfirming: 'Prüft Befunde schreibgeschützt',
+            leadRowSubDone: '{c} best. · {r} abgel. · {d} herab.',
+            stLeadConfirming: 'Lead bestätigt',
+            stLeadConfirmed: 'Bestätigt',
+            stLeadUnparsed: 'Ungültig',
+            leadUnparsedNotice: 'Lead-Bestätigung von {lead} fehlt oder ungültig (Fail-Closed).',
+            readerLeadTab: '★ Lead',
+            triageStateLeadConfirmed: 'Vom Lead bestätigt',
+            triageStateLeadRejected: 'Vom Lead abgelehnt',
+            triageStateLeadDowngraded: 'Vom Lead herabgestuft',
             fixPlanNoOrigin: 'Dieser Lauf bleibt schreibgeschützt: kein wiederverwendbarer Ursprungs-Chat gefunden',
             fixPlanNonGit: 'Dieser Lauf bleibt schreibgeschützt: kein Git-Arbeitsbereich (kein rückgängig machbarer Patch)',
             fixPlanReviewerNeedsPeer: 'Dieser Lauf bleibt schreibgeschützt: Reviewer-Fix benötigt mindestens 2 Reviewer',
@@ -7435,6 +7918,14 @@
           return isKnownSlot(config, config.defaultAgent) ? [config.defaultAgent] : []
         }
 
+        function getLeadReviewer(config) {
+          if (!config || typeof config.leadReviewer !== 'string') return null
+          var lead = config.leadReviewer.trim()
+          if (!lead) return null
+          var selected = getSelectedReviewers(config)
+          return selected.indexOf(lead) >= 0 ? lead : null
+        }
+
         function normalizePluginVersion(raw) {
           if (typeof raw !== 'string') return ''
           return raw.trim().replace(/^v+/i, '')
@@ -7761,6 +8252,22 @@
               PLUS_ICON +
               '</button>'
           }
+          var leadReviewer = snap && snap.config ? getLeadReviewer(snap.config) : null
+          var isLead = Boolean(isSelected && leadReviewer === slotId)
+          var leadBtnHtml = isSelected
+            ? '<button type="button" class="lead-pill' +
+              (isLead ? ' is-active' : '') +
+              '" data-action="toggle-lead-reviewer" data-agent="' +
+              esc(slotId) +
+              '" title="' +
+              esc(isLead ? T('leadClearTip') : T('leadSetTip')) +
+              '" aria-pressed="' +
+              (isLead ? 'true' : 'false') +
+              '">' +
+              (isLead ? '★ ' : '☆ ') +
+              esc(T('leadPill')) +
+              '</button>'
+            : ''
           return (
             '<div class="card-head" data-drag-handle="true" title="' +
             esc(T('dragTitle')) +
@@ -7785,6 +8292,7 @@
             '</div>' +
             '<div class="card-head-actions">' +
             slotBtnHtml +
+            leadBtnHtml +
             '<button type="button" class="default-pill' +
             (isSelected ? ' is-active' : '') +
             '" data-action="toggle-reviewer" data-agent="' +
@@ -8694,11 +9202,23 @@
             : (lr.findingsLedger && Array.isArray(lr.findingsLedger.missingVerificationIssueIds) ? lr.findingsLedger.missingVerificationIssueIds : [])
           var verifiedBlockingCount = typeof gate.verifiedBlockingCount === 'number' ? gate.verifiedBlockingCount : undefined
           var trackedBlockingCount = typeof gate.trackedBlockingCount === 'number' ? gate.trackedBlockingCount : undefined
+          var lc = lr.leadConfirmation
+          var isLeadConfirming = Boolean(
+            !lr.stopRequestedAt &&
+              !lr.stalledAt &&
+              ((lc && (lc.phase === 'confirming' || lc.phase === 'pending')) ||
+                (gate.verdict === 'IN_PROGRESS' && gate.reason === 'leadConfirming'))
+          )
+          var leadSlotId = (lc && lc.slotId) || lr.leadReviewer || ''
+          var leadDisplayName = leadSlotId ? resolveRunSlotLabel(lr, leadSlotId) : ''
           if (gate.verdict === 'IN_PROGRESS') {
             if (lr.stopRequestedAt) {
               verdictLabel = T('vStopping')
               verdictClass = 'is-warn'
               barClass = 'is-warn'
+            } else if (isLeadConfirming) {
+              verdictLabel = T('vLeadConfirming', { lead: leadDisplayName || 'Lead' })
+              verdictClass = 'is-running'
             } else if (isFixing || gate.reason === 'fixing') {
               var fixerSlotId = fix && (fix.fixerSlotId || fix.fixer)
               var fixerDisplay = fixerSlotId ? resolveRunSlotLabel(lr, fixerSlotId) : ''
@@ -8745,6 +9265,8 @@
                 slots: missingVerificationSlots.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(missSep),
                 ids: missingVerificationIssueIds.join(', ')
               })
+            } else if (gate.reason === 'leadConfirmationUnparsed') {
+              verdictTip = T('leadUnparsedNotice', { lead: leadDisplayName || 'Lead' })
             }
             retryCurrentRound = true
           } else if (gate.verdict === 'BLOCKED') {
@@ -8811,6 +9333,8 @@
             doneCount: doneCount,
             failedCount: failedCount,
             activeCount: activeCount,
+            isLeadConfirming: isLeadConfirming,
+            leadDisplayName: leadDisplayName,
             isFixing: isFixing,
             isArchCrossReview: Boolean(
               isArchCrossReview || (gate.verdict === 'IN_PROGRESS' && gate.reason === 'crossReviewing')
@@ -8844,8 +9368,12 @@
         function renderRunProgressHtml(lr, ov) {
           var launched = Array.isArray(lr.launched) ? lr.launched : []
           var metricHtml = ''
-          if (ov.activeCount > 0 || ov.isFixing || ov.isArchCrossReview) {
-            var runStart = (ov.isFixing && lr.fixHandoff && lr.fixHandoff.startedAt) || lr.startedAt || (launched[0] && launched[0].startedAt)
+          if (ov.activeCount > 0 || ov.isLeadConfirming || ov.isFixing || ov.isArchCrossReview) {
+            var runStart =
+              (ov.isLeadConfirming && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
+              (ov.isFixing && lr.fixHandoff && lr.fixHandoff.startedAt) ||
+              lr.startedAt ||
+              (launched[0] && launched[0].startedAt)
             metricHtml = runStart
               ? '<span class="run-total-metric run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
               : ''
@@ -8866,7 +9394,7 @@
           }
 
           var headActionHtml =
-            ov.activeCount > 0 || ov.isFixing || ov.isArchCrossReview
+            ov.activeCount > 0 || ov.isLeadConfirming || ov.isFixing || ov.isArchCrossReview
               ? '<button type="button" class="run-head-btn" data-action="poll-run" title="' +
                 esc(T('pollRunTip')) +
                 '" aria-label="' +
@@ -9118,6 +9646,79 @@
               }
             }
             return { actionHtml: actionHtml, confirmHtml: confirmHtml }
+          }
+
+          var leadRowHtml = ''
+          if (lr.leadConfirmation && lr.leadConfirmation.phase !== 'skipped') {
+            var lcRow = lr.leadConfirmation
+            var lcSlot = lcRow.slotId || lr.leadReviewer || ''
+            var lcBase = baseAgentOf(lcSlot)
+            var lcIcon = ICONS[lcBase] || ICONS.codex
+            var lcIconCls = lcIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+            var lcName = resolveRunSlotLabel(lr, lcSlot)
+            var lcActive = lcRow.phase === 'confirming' || lcRow.phase === 'pending'
+            var lcRatio = lcActive ? 0.62 : 1
+            var lcBarCls =
+              lcRow.phase === 'unparsed' || lcRow.phase === 'failed' || lcRow.phase === 'stopped'
+                ? ' is-blocked'
+                : lcRow.phase === 'confirmed'
+                  ? ' is-pass'
+                  : ''
+            var lcSubText = lcActive
+              ? T('leadRowSubConfirming')
+              : lcRow.phase === 'confirmed'
+                ? (lcRow.summary ||
+                  T('leadRowSubDone', {
+                    c: lcRow.confirmedCount || 0,
+                    r: lcRow.rejectedCount || 0,
+                    d: lcRow.downgradedCount || 0
+                  }))
+                : (lcRow.error || '')
+            var lcStatusHtml = ''
+            if (lcActive) {
+              var lcElap = lcRow.startedAt
+                ? '<span class="run-elapsed" aria-live="off" data-elapsed-start="' + esc(lcRow.startedAt) + '">' + esc(formatElapsed(lcRow.startedAt)) + '</span>'
+                : ''
+              lcStatusHtml =
+                '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' +
+                esc(T('stLeadConfirming')) +
+                '</span>' +
+                lcElap
+            } else if (lcRow.phase === 'confirmed') {
+              lcStatusHtml = '<span class="run-stage-tag is-done">' + esc(T('stLeadConfirmed')) + '</span>'
+            } else if (lcRow.phase === 'stopped') {
+              lcStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
+            } else {
+              lcStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stLeadUnparsed')) + '</span>'
+            }
+            var lcInnerHtml =
+              '<span class="' + lcIconCls + '" aria-hidden="true">' + lcIcon.html + '</span>' +
+              '<div class="run-agent-meta">' +
+              '<span class="run-agent-name">★ ' + esc(T('leadRowTitle', { lead: lcName })) + '</span>' +
+              (lcSubText ? '<span class="run-agent-model" title="' + esc(lcSubText) + '">' + esc(lcSubText) + '</span>' : '') +
+              '</div>'
+            var canOpenLeadReport = lcRow.phase === 'confirmed' || lcRow.phase === 'unparsed'
+            var lcIdHtml = canOpenLeadReport
+              ? '<button type="button" class="run-agent-open-btn" data-action="open-lead-report" title="' +
+                esc(T('openReportTip') + ' — ' + (lcRow.reportPath || 'lead-confirmation.md')) +
+                '">' +
+                lcInnerHtml +
+                '</button>'
+              : '<div class="run-agent-id">' + lcInnerHtml + '</div>'
+            leadRowHtml =
+              '<div class="run-agent-row is-lead-row" data-lead-confirmation="' +
+              esc(lcRow.phase) +
+              '" data-lead-slot="' +
+              esc(lcSlot) +
+              '">' +
+              '<div class="run-agent-top">' +
+              lcIdHtml +
+              '<div class="run-agent-status">' + lcStatusHtml + '</div>' +
+              '</div>' +
+              '<div class="run-agent-bar-track" aria-hidden="true">' +
+              '<div class="run-bar-fill' + lcBarCls + '" style="transform:scaleX(' + lcRatio.toFixed(3) + ')"></div>' +
+              '</div>' +
+              '</div>'
           }
 
           var fixRowHtml = ''
@@ -9379,7 +9980,9 @@
                   : ''
 
                 var stateTags = []
-                if (entry.validity === 'rejected') {
+                if (entry.leadDecision === 'rejected' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
+                  stateTags.push({ label: T('triageStateLeadRejected'), cls: 'is-lead-rejected' })
+                } else if (entry.validity === 'rejected') {
                   if (entry.validityActor === 'user') {
                     stateTags.push({ label: T('triageStateUserRejected'), cls: '' })
                   } else if (entry.withdrawnWithEvidence) {
@@ -9389,6 +9992,10 @@
                   }
                 } else if (entry.validity === 'disputed') {
                   stateTags.push({ label: T('triageStateDisputed'), cls: 'is-warn' })
+                } else if (entry.leadDecision === 'downgraded') {
+                  stateTags.push({ label: T('triageStateLeadDowngraded'), cls: 'is-warn' })
+                } else if (entry.leadDecision === 'confirmed') {
+                  stateTags.push({ label: T('triageStateLeadConfirmed'), cls: 'is-ok' })
                 } else if (entry.validity === 'confirmed' && (!entry.disposition || entry.disposition === 'none')) {
                   stateTags.push({ label: T('triageStateConfirmed'), cls: '' })
                 }
@@ -9418,7 +10025,7 @@
                     '</div>'
                   : ''
 
-                var reasonText = entry.dispositionReason || entry.validityReason || entry.verificationReason || ''
+                var reasonText = entry.dispositionReason || entry.leadReason || entry.validityReason || entry.verificationReason || ''
                 var reasonHtml = reasonText
                   ? '<div class="run-finding-reason">' + esc(reasonText) + '</div>'
                   : ''
@@ -9776,6 +10383,13 @@
                 '</div>'
               : ''
 
+          var leadUnparsedNoteHtml =
+            ov.gateVerdict === 'INCOMPLETE' && ov.gateReason === 'leadConfirmationUnparsed'
+              ? '<div class="run-unparsed-note" data-lead-unparsed-notice="true">' +
+                esc(T('leadUnparsedNotice', { lead: ov.leadDisplayName || 'Lead' })) +
+                '</div>'
+              : ''
+
           var archCrossNoteHtml = ''
           if (lr.reviewMode === 'architecture' && lr.architectureCrossReview && !lr.stopRequestedAt) {
             var acrMeta = lr.architectureCrossReview
@@ -9860,6 +10474,7 @@
             '</div>' +
             '<div class="run-agent-list">' +
             rowsHtml +
+            leadRowHtml +
             fixRowHtml +
             '</div>' +
             signOffHtml +
@@ -9870,6 +10485,7 @@
             coverageNoteHtml +
             unparsedNoteHtml +
             missingVerificationNoteHtml +
+            leadUnparsedNoteHtml +
             stopCheckpointNoteHtml +
             sessionNoteHtml +
             footHtml +
@@ -10220,12 +10836,16 @@
 
         function renderFixPlanPreviewInnerHtml(snap) {
           var plan = resolveDisplayedFixPlan(snap)
+          var reviewers = getSelectedReviewers(snap.config)
+          var leadSlot = getLeadReviewer(snap.config)
+          var leadActive = Boolean(leadSlot && reviewers.length >= 2)
+          var activeMode = getReviewMode(snap.config)
+          var maxRounds = getMaxReviewRounds(snap.config)
           var text = ''
           var toneCls = ''
           if (plan.executor === 'origin') {
             text = T('fixPlanOrigin')
           } else if (plan.executor === 'reviewer') {
-            var reviewers = getSelectedReviewers(snap.config)
             var planSlot = plan.slotId || plan.agent || ''
             var agentLabel = planSlot ? formatSlotLabel(planSlot, snap.config, snap.catalog, reviewers) : ''
             if (plan.reason === 'single-reviewer-direct' || !plan.hasIndependentReReview) {
@@ -10240,11 +10860,9 @@
             text = T('fixPlanBotReadOnly')
             toneCls = ' is-muted'
           } else if (plan.reason === 'architecture-mode') {
-            var archReviewers = getSelectedReviewers(snap.config)
-            var archCfgRounds = getMaxReviewRounds(snap.config)
-            if (archReviewers.length >= 2 && archCfgRounds >= 2) {
-              text = T('fixPlanArchCrossReview', { max: archCfgRounds })
-            } else if (archReviewers.length >= 2) {
+            if (reviewers.length >= 2 && maxRounds >= 2) {
+              text = T('fixPlanArchCrossReview', { max: maxRounds })
+            } else if (reviewers.length >= 2) {
               text = T('fixPlanArchSingleRound')
             } else {
               text = T('fixPlanArchSingleReviewer')
@@ -10263,6 +10881,130 @@
             text = T('fixPlanPolicyOff')
             toneCls = ' is-muted'
           }
+
+          function shortFlowSlotName(slotId) {
+            var base = baseAgentOf(slotId)
+            var baseLbl = AGENT_LABELS[base] || slotId
+            var parsed = parseSlotId(slotId)
+            if (parsed && parsed.isExtra) return baseLbl + '#' + parsed.instance
+            return baseLbl
+          }
+
+          var maxVisibleReviewers = leadActive ? 2 : 3
+          var allReviewerNames = reviewers
+            .map(function (id) {
+              return (id === leadSlot ? '★ ' : '') + formatSlotLabel(id, snap.config, snap.catalog, reviewers)
+            })
+            .join(', ')
+          var reviewerPillsHtml = ''
+          if (reviewers.length === 0) {
+            reviewerPillsHtml = '<span class="flow-pill is-more"><span class="flow-pill-label">' + esc(T('flowNoneSelected')) + '</span></span>'
+          } else {
+            var visibleSlots = reviewers.slice(0, maxVisibleReviewers)
+            var extraCount = reviewers.length - visibleSlots.length
+            reviewerPillsHtml =
+              visibleSlots
+                .map(function (id) {
+                  var isSlotLead = id === leadSlot
+                  return (
+                    '<span class="flow-pill' +
+                    (isSlotLead ? ' is-lead-active' : '') +
+                    '" title="' +
+                    esc(formatSlotLabel(id, snap.config, snap.catalog, reviewers)) +
+                    '"><span class="flow-pill-label">' +
+                    (isSlotLead ? '★ ' : '') +
+                    esc(shortFlowSlotName(id)) +
+                    '</span></span>'
+                  )
+                })
+                .join('') +
+              (extraCount > 0
+                ? '<span class="flow-pill is-more" title="' + esc(allReviewerNames) + '">+' + esc(extraCount) + '</span>'
+                : '')
+          }
+
+          var leadNodeHtml = ''
+          if (leadActive && leadSlot) {
+            var leadFull = formatSlotLabel(leadSlot, snap.config, snap.catalog, reviewers)
+            leadNodeHtml =
+              '<span class="flow-arrow" aria-hidden="true">→</span>' +
+              '<div class="flow-node is-lead" data-flow-lead="' +
+              esc(leadSlot) +
+              '">' +
+              '<div class="flow-pills">' +
+              '<span class="flow-pill is-lead-active" title="' +
+              esc(leadFull) +
+              '"><span class="flow-pill-label">★ ' +
+              esc(shortFlowSlotName(leadSlot)) +
+              '</span></span>' +
+              '</div>' +
+              '<span class="flow-cap">' +
+              esc(T('flowLeadCap')) +
+              '</span>' +
+              '</div>'
+          }
+
+          var execLabel = T('flowExecReadOnly')
+          var execCap = T('flowReadOnlyCap')
+          var execCls = ' is-readonly'
+          if (plan.executor === 'origin') {
+            execLabel = T('flowExecOrigin')
+            execCap = T('flowFixCap')
+            execCls = ''
+          } else if (plan.executor === 'reviewer') {
+            execLabel = T('flowExecSelfFix')
+            execCap = T('flowFixCap')
+            execCls = plan.hasIndependentReReview === false ? ' is-warn' : ''
+          } else if (toneCls === ' is-warn') {
+            execCls = ' is-warn'
+          }
+
+          var isSingleDirectWarn = plan.executor === 'reviewer' && plan.hasIndependentReReview === false
+          var showMultiRound =
+            plan.reason !== 'bot-home-readonly' &&
+            maxRounds >= 2 &&
+            ((activeMode === 'architecture' && reviewers.length >= 2) ||
+              (activeMode === 'code' && plan.executor !== 'none' && plan.hasIndependentReReview !== false))
+          var roundBadgeHtml = showMultiRound
+            ? '<span class="flow-round-badge" title="' + esc(T('maxRounds') + ': ' + maxRounds) + '">↺ ≤' + esc(maxRounds) + '</span>'
+            : ''
+
+          var flowStripHtml =
+            '<div class="flow-strip" data-flow-diagram="true" data-flow-nodes="' +
+            (leadActive ? '3' : '2') +
+            '"' +
+            (leadActive && leadSlot ? ' data-flow-lead-slot="' + esc(leadSlot) + '"' : '') +
+            '>' +
+            '<div class="flow-node is-reviewers" title="' +
+            esc(allReviewerNames) +
+            '">' +
+            '<div class="flow-pills">' +
+            reviewerPillsHtml +
+            '</div>' +
+            '<span class="flow-cap">' +
+            esc(T('flowReviewersCap')) +
+            '</span>' +
+            '</div>' +
+            leadNodeHtml +
+            '<span class="flow-arrow" aria-hidden="true">→</span>' +
+            '<div class="flow-node is-executor" title="' +
+            esc(text) +
+            '">' +
+            '<div class="flow-pills">' +
+            '<span class="flow-pill is-exec' +
+            execCls +
+            '"><span class="flow-pill-label">' +
+            esc(execLabel) +
+            (isSingleDirectWarn ? ' !' : '') +
+            '</span></span>' +
+            roundBadgeHtml +
+            '</div>' +
+            '<span class="flow-cap">' +
+            esc(execCap) +
+            '</span>' +
+            '</div>' +
+            '</div>'
+
           return (
             '<div class="fix-plan-preview' +
             toneCls +
@@ -10270,11 +11012,18 @@
             esc(plan.executor) +
             '" data-fix-plan-reason="' +
             esc(plan.reason || '') +
+            '"' +
+            (leadSlot ? ' data-lead-reviewer="' + esc(leadSlot) + '"' : '') +
+            '>' +
+            flowStripHtml +
+            '<div class="fix-plan-preview-meta" title="' +
+            esc(text) +
             '">' +
             '<span class="fix-plan-preview-dot" aria-hidden="true"></span>' +
             '<span class="fix-plan-preview-text">' +
             esc(text) +
             '</span>' +
+            '</div>' +
             '</div>'
           )
         }
@@ -10359,14 +11108,18 @@
           var reviewers = getSelectedReviewers(snap.config)
           var canRemove = reviewers.length > 0
 
+          var leadReviewerSlot = getLeadReviewer(snap.config)
           var chipsHtml = reviewers
             .map(function (id) {
               var baseId = baseAgentOf(id)
               var iconSpec = ICONS[baseId] || ICONS.codex
               var iconCls = iconSpec.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
               var chipLabel = formatSlotLabel(id, snap.config, snap.catalog, reviewers)
+              var isChipLead = leadReviewerSlot === id
               return (
-                '<button type="button" class="reviewer-chip" data-action="toggle-reviewer" data-agent="' +
+                '<button type="button" class="reviewer-chip' +
+                (isChipLead ? ' is-lead' : '') +
+                '" data-action="toggle-reviewer" data-agent="' +
                 esc(id) +
                 '" title="' +
                 esc(T('removeChipTip')) +
@@ -10376,6 +11129,7 @@
                 '" aria-hidden="true">' +
                 iconSpec.html +
                 '</span>' +
+                (isChipLead ? '<span class="reviewer-chip-star" aria-hidden="true">★</span>' : '') +
                 '<span>' +
                 esc(chipLabel) +
                 '</span>' +
@@ -11062,6 +11816,7 @@
         function formatReportTabLabel(doc) {
           if (doc.kind === 'summary') return T('openSummary')
           if (doc.kind === 'brief') return T('readerArchBriefTab')
+          if (doc.kind === 'lead') return T('readerLeadTab')
           if (doc.kind === 'proposal') return T('readerProposalBriefTab')
           if (doc.kind === 'history') return T('readerHistoryTab')
           var docSlot = doc.slotId || doc.agent || ''
@@ -11252,7 +12007,9 @@
               ? 'summary'
               : payload.kind === 'brief'
                 ? 'brief'
-                : payload.kind === 'proposal'
+                : payload.kind === 'lead'
+                  ? 'lead'
+                  : payload.kind === 'proposal'
                   ? 'proposal'
                   : payload.kind === 'history'
                     ? 'history'
@@ -11433,6 +12190,17 @@
             convSig,
             dedupSig,
             historySig,
+            run.leadReviewer || '',
+            run.leadConfirmation
+              ? [
+                  run.leadConfirmation.phase || '',
+                  run.leadConfirmation.confirmedCount || 0,
+                  run.leadConfirmation.rejectedCount || 0,
+                  run.leadConfirmation.downgradedCount || 0,
+                  run.leadConfirmation.addedCount || 0,
+                  run.leadConfirmation.error || ''
+                ].join('~')
+              : '',
             fx ? [fx.phase, fx.fixerSlotId || fx.fixer, fx.liveState || '', fx.nextRunId || '', fx.reason || '', fx.error || '', fxQueueSig].join('~') : ''
           ].join('#')
           var rows = run.launched
@@ -12497,6 +13265,12 @@
               : ''
           state.lastLaunch = run
           var fixingActive = Boolean(run.fixHandoff && !run.stopRequestedAt && !run.stalledAt && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
+          var leadConfirmingActive = Boolean(
+            !run.stopRequestedAt &&
+              !run.stalledAt &&
+              ((run.leadConfirmation && (run.leadConfirmation.phase === 'confirming' || run.leadConfirmation.phase === 'pending')) ||
+                (run.gate && run.gate.verdict === 'IN_PROGRESS' && run.gate.reason === 'leadConfirming'))
+          )
           var archCrossReviewActive = Boolean(
             run.reviewMode === 'architecture' &&
               !run.isBotHomeOnly &&
@@ -12508,7 +13282,7 @@
                 (run.architectureCrossReview && run.architectureCrossReview.phase === 'awaitingCrossReview')
               )
           )
-          requestUncertain = !run.stalledAt && (fixingActive || archCrossReviewActive || run.launched.some(function (x) { return x.status === 'unknown' || x.status === 'pending' || (x.status === 'accepted' && x.stage !== 'reportReady') }))
+          requestUncertain = !run.stalledAt && (fixingActive || leadConfirmingActive || archCrossReviewActive || run.launched.some(function (x) { return x.status === 'unknown' || x.status === 'pending' || (x.status === 'accepted' && x.stage !== 'reportReady') }))
           var nextPatchSig =
             run.fixHandoff
               ? JSON.stringify(
@@ -12878,6 +13652,25 @@
             return
           }
 
+          if (action === 'toggle-lead-reviewer') {
+            var leadAgent = target.getAttribute('data-agent')
+            if (!leadAgent) return
+            var currentLead = getLeadReviewer(snap.config)
+            var nextLead = currentLead === leadAgent ? null : leadAgent
+            changeConfig('cr.setLeadReviewer', { agent: nextLead })
+              .then(function (next) {
+                var name = formatSlotCardToastName(leadAgent, next.config)
+                showToast(
+                  nextLead ? T('toastLeadSet', { name: name }) : T('toastLeadCleared'),
+                  false
+                )
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
+            return
+          }
+
           if (action === 'toggle-reviewer') {
             var revAgent = target.getAttribute('data-agent')
             if (!revAgent) return
@@ -12993,16 +13786,19 @@
             action === 'open-report' ||
             action === 'open-report-dir' ||
             action === 'open-agent-report' ||
+            action === 'open-lead-report' ||
             action === 'open-fix-report'
           ) {
             var openKind =
               action === 'open-summary-doc' || action === 'open-report-dir'
                 ? 'summary'
-                : action === 'open-report'
-                  ? 'report'
-                  : action === 'open-agent-report'
-                    ? 'agent'
-                    : 'fix'
+                : action === 'open-lead-report'
+                  ? 'lead'
+                  : action === 'open-report'
+                    ? 'report'
+                    : action === 'open-agent-report'
+                      ? 'agent'
+                      : 'fix'
             var targetAgent = target.getAttribute('data-slot-id') || target.getAttribute('data-agent') || undefined
             var targetRunId = target.getAttribute('data-target-run-id') || undefined
             var targetReportDir = target.getAttribute('data-target-report-dir') || undefined
