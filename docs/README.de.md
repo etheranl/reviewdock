@@ -76,7 +76,7 @@
 
 | Agent | Direkter Kanal | Modell | Reasoning | Tempo | Hinweise |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Aus lokalem Orca-Katalog erkannt; Fast folgt Client-Einstellungen |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal-CLI (`serviceTier`) | Aus lokalem Orca-Katalog erkannt; Fast injiziert `-c service_tier=priority` per `agent.launch.before` für Terminal-CLI-Starts (nativer Chat folgt Client-Einstellungen) |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | Über Modell-ID | ✅ | Setzt `DEVIN_MODEL` automatisch per `agent.launch.before`-Hook |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Aus lokalem Orca-Katalog erkannt |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Über Variante | Fast-Modus folgt den Claude-Client-Einstellungen |
@@ -123,9 +123,10 @@ ReviewDock läuft als Orca-`trusted-worker`-Plugin und deklariert fünf Berechti
 ### Lokale schreibgeschützte Caches & Zustandsdateien
 - Für die Modellauswahl und die Fokus-Eindeutigkeit bei mehreren Chats liest ReviewDock lokal schreibgeschützt Orcas `agent-model-catalog.db`, Orcas `profile-state.db` (extrahiert per SQLite `json_extract` nur `uiLanguage` und die für den Multi-Chat-Fokus benötigten `workspaceSession`-Felder für aktive Tabs), Devin Desktops `acp-messages`-Metadaten sowie die lokale Ausgabe von `devin models list`, falls kein Desktop-Cache vorhanden ist. Keine versteckten Netzwerkzugriffe, keine Telemetrie, keine Proxys.
 
-### `DEVIN_MODEL`-Start-Hook (`agent.launch.before`)
-- **Auf neue Terminals anwenden aus (Standard, `devinLaunchHook: false`)**: ReviewDock setzt das gewählte `DEVIN_MODEL` für von ReviewDock gestartete Devin-Reviews sowie für Devin-Starts in einem Workspace, **während dort ein aktives ReviewDock-Devin-Review läuft** (da Orca `devin acp` startet und Prompts erst später über ACP sendet, sodass die Kommandozeile allein nicht zur Unterscheidung ausreicht). Starts mit explizitem `--model` oder Verweis auf eine fremde Spec-Datei bleiben unangetastet.
-- **Auf neue Terminals anwenden an (`devinLaunchHook: true`)**: setzt `DEVIN_MODEL` bei allen offiziellen `devin`-Starts in diesem Workspace ohne explizites `--model`; ändert niemals globale Agenten-Konfigurationen und injiziert keine Proxys. **Veraltet**: Dieser Schalter wird in einer künftigen Version entfernt; Konfigurationen, die ihn bereits aktiviert haben, funktionieren bis dahin weiter.
+### Start-Hooks (`agent.launch.before`: `DEVIN_MODEL` & Codex `-c service_tier`)
+- **Codex `Fast` (`serviceTier`)-Terminal-Hook**: Wenn ein Codex-Slot für ein Modell mit `serviceTier` **Fast** (standardmäßig aus) aktiviert, injiziert ReviewDock `-c service_tier=priority` (oder das deklarierte Tier) **nur während eines aktiven ReviewDock-Reviews in diesem Workspace** in den Codex-CLI-Befehl. Reguläre Nicht-ReviewDock-Starts und `~/.codex/config.toml` bleiben unberührt; der Hook gilt ausschließlich für **Terminal-CLI**-Starts (native Orca-Chat-Sitzungen rufen `agent.launch.before` nicht auf).
+- **Devin `DEVIN_MODEL` — Auf neue Terminals anwenden aus (Standard, `devinLaunchHook: false`)**: ReviewDock setzt das gewählte `DEVIN_MODEL` für von ReviewDock gestartete Devin-Reviews sowie für Devin-Starts in einem Workspace, **während dort ein aktives ReviewDock-Devin-Review läuft** (da Orca `devin acp` startet und Prompts erst später über ACP sendet, sodass die Kommandozeile allein nicht zur Unterscheidung ausreicht). Starts mit explizitem `--model` oder Verweis auf eine fremde Spec-Datei bleiben unangetastet.
+- **Devin `DEVIN_MODEL` — Auf neue Terminals anwenden an (`devinLaunchHook: true`)**: setzt `DEVIN_MODEL` bei allen offiziellen `devin`-Starts in diesem Workspace ohne explizites `--model`; ändert niemals globale Agenten-Konfigurationen und injiziert keine Proxys. **Veraltet**: Dieser Schalter wird in einer künftigen Version entfernt; Konfigurationen, die ihn bereits aktiviert haben, funktionieren bis dahin weiter.
 
 ## Häufige Fragen
 

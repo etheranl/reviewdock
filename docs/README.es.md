@@ -76,7 +76,7 @@
 
 | Agente | Canal directo | Modelo | Razonamiento | Velocidad | Notas |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Descubierto desde el catálogo local de Orca; Fast sigue al cliente |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI (`serviceTier`) | Descubierto desde el catálogo local de Orca; Fast inyecta `-c service_tier=priority` vía `agent.launch.before` en lanzamientos Terminal CLI (el Chat nativo sigue al cliente) |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | Vía ID modelo | ✅ | Configura `DEVIN_MODEL` automáticamente vía hook `agent.launch.before` |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Detectado en catálogo local de Orca |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Vía variante | Modo rápido independiente sigue el cliente |
@@ -123,9 +123,10 @@ ReviewDock se ejecuta como plugin `trusted-worker` de Orca y declara cinco permi
 ### Cachés locales y archivos de estado en solo lectura
 - Para el selector de modelos y la desambiguación del foco multichat, ReviewDock lee localmente en solo lectura `agent-model-catalog.db` de Orca, `profile-state.db` de Orca (extrayendo solo `uiLanguage` y los campos de pestaña activa de `workspaceSession` mediante `json_extract` de SQLite), los metadatos `acp-messages` de Devin Desktop y la salida local de `devin models list` cuando no hay caché de Desktop. No realiza peticiones de red ocultas, telemetría ni cambios de proxy.
 
-### Hook `DEVIN_MODEL` (`agent.launch.before`)
-- **Aplicar en nuevas terminales desactivado (por defecto, `devinLaunchHook: false`)**: ReviewDock inyecta el `DEVIN_MODEL` elegido en las revisiones de Devin iniciadas por ReviewDock y en lanzamientos de Devin dentro de un espacio de trabajo **mientras haya una revisión activa de Devin en curso** (porque Orca lanza `devin acp` y envía los prompts después por ACP, por lo que la línea de comandos por sí sola no basta para distinguirlos). Los lanzamientos con `--model` explícito o que apunten a un spec ajeno no se modifican.
-- **Aplicar en nuevas terminales activado (`devinLaunchHook: true`)**: define `DEVIN_MODEL` en todos los lanzamientos oficiales de `devin` de ese espacio de trabajo sin `--model` explícito; nunca modifica configuraciones globales ni inyecta proxies. **Obsoleto**: este interruptor se eliminará en una versión futura; las configuraciones que ya lo tienen activado seguirán funcionando hasta entonces.
+### Hooks de inicio (`agent.launch.before`: `DEVIN_MODEL` y Codex `-c service_tier`)
+- **Hook de terminal Codex `Fast` (`serviceTier`)**: Cuando una ranura de Codex activa **Fast** (desactivado por defecto) en un modelo con `serviceTier`, ReviewDock inyecta `-c service_tier=priority` (o el nivel anunciado por el modelo) en el comando CLI de Codex **solo durante una revisión activa de ReviewDock en ese espacio de trabajo**. Nunca modifica lanzamientos normales fuera de ReviewDock ni `~/.codex/config.toml`, y solo se aplica a lanzamientos **Terminal CLI** (las sesiones de Chat nativo de Orca no invocan `agent.launch.before`).
+- **Devin `DEVIN_MODEL` — Aplicar en nuevas terminales desactivado (por defecto, `devinLaunchHook: false`)**: ReviewDock inyecta el `DEVIN_MODEL` elegido en las revisiones de Devin iniciadas por ReviewDock y en lanzamientos de Devin dentro de un espacio de trabajo **mientras haya una revisión activa de Devin en curso** (porque Orca lanza `devin acp` y envía los prompts después por ACP, por lo que la línea de comandos por sí sola no basta para distinguirlos). Los lanzamientos con `--model` explícito o que apunten a un spec ajeno no se modifican.
+- **Devin `DEVIN_MODEL` — Aplicar en nuevas terminales activado (`devinLaunchHook: true`)**: define `DEVIN_MODEL` en todos los lanzamientos oficiales de `devin` de ese espacio de trabajo sin `--model` explícito; nunca modifica configuraciones globales ni inyecta proxies. **Obsoleto**: este interruptor se eliminará en una versión futura; las configuraciones que ya lo tienen activado seguirán funcionando hasta entonces.
 
 ## Preguntas frecuentes
 

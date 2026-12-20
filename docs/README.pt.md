@@ -76,7 +76,7 @@
 
 | Agente | Canal direto | Modelo | Raciocínio | Velocidade | Notas |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Detectado no catálogo local do Orca; Fast segue o cliente |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI (`serviceTier`) | Detectado no catálogo local do Orca; Fast injeta `-c service_tier=priority` via `agent.launch.before` em execuções Terminal CLI (Chat nativo segue o cliente) |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | Via ID modelo | ✅ | Define `DEVIN_MODEL` automaticamente via hook `agent.launch.before` |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Descoberto no catálogo local do Orca |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Via variante | Modo rápido independente segue o cliente |
@@ -123,9 +123,10 @@ O ReviewDock roda como plugin `trusted-worker` do Orca e declara cinco permissõ
 ### Caches locais e arquivos de estado somente leitura
 - Para o seletor de modelos e desambiguação de foco em múltiplos chats, o ReviewDock lê localmente em modo somente leitura o `agent-model-catalog.db` do Orca, o `profile-state.db` do Orca (extraindo apenas `uiLanguage` e os campos de aba ativa de `workspaceSession` via SQLite `json_extract`), os metadados `acp-messages` do Devin Desktop e a saída local `devin models list` quando não há cache do Desktop. Sem requisições de rede ocultas, telemetria ou proxies.
 
-### Hook `DEVIN_MODEL` (`agent.launch.before`)
-- **Aplicar em novos terminais desativado (padrão, `devinLaunchHook: false`)**: o ReviewDock injeta o `DEVIN_MODEL` escolhido nas revisões Devin iniciadas pelo ReviewDock e em execuções do Devin em um workspace **enquanto houver uma revisão Devin ativa em andamento** (pois o Orca inicia `devin acp` e envia os prompts depois via ACP, não sendo possível distingui-los apenas pela linha de comando). Execuções com `--model` explícito ou que apontam para um spec não relacionado permanecem intocadas.
-- **Aplicar em novos terminais ativado (`devinLaunchHook: true`)**: define `DEVIN_MODEL` em todas as execuções oficiais do `devin` nesse workspace sem `--model` explícito; nunca altera configurações globais nem injeta proxies. **Obsoleto**: este interruptor será removido numa versão futura; as configurações que já o têm ativado continuarão a funcionar até lá.
+### Hooks de inicialização (`agent.launch.before`: `DEVIN_MODEL` e Codex `-c service_tier`)
+- **Hook de terminal Codex `Fast` (`serviceTier`)**: Quando um slot do Codex seleciona **Fast** (desativado por padrão) em um modelo com `serviceTier`, o ReviewDock injeta `-c service_tier=priority` (ou o nível anunciado pelo modelo) no comando CLI do Codex **apenas durante uma revisão ativa do ReviewDock nesse workspace**. Nunca altera execuções comuns fora do ReviewDock nem `~/.codex/config.toml`, e aplica-se apenas a execuções **Terminal CLI** (sessões de Chat nativo do Orca não acionam `agent.launch.before`).
+- **Devin `DEVIN_MODEL` — Aplicar em novos terminais desativado (padrão, `devinLaunchHook: false`)**: o ReviewDock injeta o `DEVIN_MODEL` escolhido nas revisões Devin iniciadas pelo ReviewDock e em execuções do Devin em um workspace **enquanto houver uma revisão Devin ativa em andamento** (pois o Orca inicia `devin acp` e envia os prompts depois via ACP, não sendo possível distingui-los apenas pela linha de comando). Execuções com `--model` explícito ou que apontam para um spec não relacionado permanecem intocadas.
+- **Devin `DEVIN_MODEL` — Aplicar em novos terminais ativado (`devinLaunchHook: true`)**: define `DEVIN_MODEL` em todas as execuções oficiais do `devin` nesse workspace sem `--model` explícito; nunca altera configurações globais nem injeta proxies. **Obsoleto**: este interruptor será removido numa versão futura; as configurações que já o têm ativado continuarão a funcionar até lá.
 
 ## Perguntas frequentes
 

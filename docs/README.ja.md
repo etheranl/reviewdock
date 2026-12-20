@@ -76,7 +76,7 @@
 
 | エージェント | 直接起動チャネル | モデル | 推論強度 | 速度オプション | 備考 |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | ローカル Orca カタログから自動取得；Fast はクライアント設定に準拠 |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI（`serviceTier`） | ローカル Orca カタログから自動取得；Fast は `agent.launch.before` で Terminal CLI 起動に `-c service_tier=priority` を注入（ネイティブ Chat はクライアント設定に準拠） |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | モデル ID 経由 | ✅ | `agent.launch.before` フックで `DEVIN_MODEL` を自動設定 |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | ローカル Orca カタログから検出 |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | バリアント ID 経由 | 単独 Fast は Claude クライアント設定準拠 |
@@ -123,9 +123,10 @@ ReviewDock は Orca `trusted-worker` プラグインとして、`orca-plugin.jso
 ### ローカルの読み取り専用キャッシュと状態ファイル
 - モデル選択およびマルチチャットフォーカス判別のため、ローカルで Orca の `agent-model-catalog.db`、Orca の `profile-state.db`（SQLite `json_extract` により `uiLanguage` 設定とマルチチャットフォーカスに必要な `workspaceSession` のアクティブタブ項目のみ抽出）、Devin Desktop の `acp-messages` メタデータ、および Desktop キャッシュが無い場合のローカル `devin models list` CLI 出力を読み取り専用で参照します。隠れた外部通信・テレメトリ・プロキシ変更は一切ありません。
 
-### `DEVIN_MODEL` 起動フック（`agent.launch.before`）
-- **新規ターミナルに自動適用がオフ（既定、`devinLaunchHook: false`）**：ReviewDock 起点の Devin レビューおよび**そのワークスペースでアクティブな Devin レビュー実行中の Devin 起動**に選択中の `DEVIN_MODEL` を注入します（Orca は `devin acp` 起動後に ACP 経由でプロンプトを送信するため、起動コマンドラインだけでは区別できないため）。`--model` を明示指定した起動や無関係な spec を指す起動はそのまま保持します。
-- **新規ターミナルに自動適用がオン（`devinLaunchHook: true`）**：そのワークスペースで `--model` を明示指定しない公式 `devin` 起動すべてに `DEVIN_MODEL` を設定します。グローバルエージェント設定の変更やプロキシ注入は行いません。 **非推奨**：このトグルは将来のバージョンで削除されます。すでに有効化している設定はそれまで引き続き動作します。
+### 起動フック（`agent.launch.before`：`DEVIN_MODEL` および Codex `-c service_tier`）
+- **Codex `Fast`（`serviceTier`）ターミナルフック**：`serviceTier` 対応モデルで Codex スロットの **Fast**（既定オフ）を選択した場合、ReviewDock は**そのワークスペースでアクティブな ReviewDock レビュー実行中のみ** Codex ターミナルコマンドへ `-c service_tier=priority`（またはモデル宣言ティア）を注入します。通常の Codex 起動や `~/.codex/config.toml` には一切触れず、**Terminal CLI** 起動のみに適用されます（Orca ネイティブ Chat セッションでは `agent.launch.before` は発火しません）。
+- **Devin `DEVIN_MODEL` — 新規ターミナルに自動適用がオフ（既定、`devinLaunchHook: false`）**：ReviewDock 起点の Devin レビューおよび**そのワークスペースでアクティブな Devin レビュー実行中の Devin 起動**に選択中の `DEVIN_MODEL` を注入します（Orca は `devin acp` 起動後に ACP 経由でプロンプトを送信するため、起動コマンドラインだけでは区別できないため）。`--model` を明示指定した起動や無関係な spec を指す起動はそのまま保持します。
+- **Devin `DEVIN_MODEL` — 新規ターミナルに自動適用がオン（`devinLaunchHook: true`）**：そのワークスペースで `--model` を明示指定しない公式 `devin` 起動すべてに `DEVIN_MODEL` を設定します。グローバルエージェント設定の変更やプロキシ注入は行いません。 **非推奨**：このトグルは将来のバージョンで削除されます。すでに有効化している設定はそれまで引き続き動作します。
 
 ## FAQ
 

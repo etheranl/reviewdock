@@ -76,7 +76,7 @@
 
 | 에이전트 | 직접 실행 채널 | 모델 | 추론 강도 | 속도 옵션 | 비고 |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | 로컬 Orca 카탈로그 자동 감지; Fast 모드는 클라이언트 설정 따름 |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI (`serviceTier`) | 로컬 Orca 카탈로그 자동 감지; Fast 선택 시 `agent.launch.before`로 Terminal CLI 실행에 `-c service_tier=priority` 주입(네이티브 Chat은 클라이언트 설정 따름) |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | 모델 ID 기반 | ✅ | `agent.launch.before` 훅으로 `DEVIN_MODEL` 자동 설정 |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | 로컬 Orca 카탈로그에서 자동 탐색 |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | 변형 ID 기반 | 단독 Fast 모드는 Claude 클라이언트 설정 준수 |
@@ -123,9 +123,10 @@ ReviewDock은 Orca `trusted-worker` 플러그인으로 `orca-plugin.json`에 다
 ### 로컬 읽기 전용 캐시 및 상태 파일
 - 모델 선택기와 다중 대화 포커스 판별을 위해 로컬에서 Orca의 `agent-model-catalog.db`, Orca의 `profile-state.db`(SQLite `json_extract`로 `uiLanguage` 설정 및 `workspaceSession` 활성 탭 필드만 추출), Devin Desktop의 `acp-messages` 메타데이터, 그리고 Desktop 캐시가 없을 때의 로컬 `devin models list` CLI 출력을 읽기 전용으로 읽습니다. 숨겨진 외부 네트워크 요청, 텔레메트리 또는 프록시 변경은 전혀 없습니다.
 
-### `DEVIN_MODEL` 실행 훅(`agent.launch.before`)
-- **새 터미널에 자동 적용 꺼짐(기본, `devinLaunchHook: false`)**: ReviewDock이 시작한 Devin 리뷰와 **해당 워크스페이스에서 활성 Devin 리뷰가 실행 중인 동안의 Devin 실행**에 선택한 `DEVIN_MODEL`을 주입합니다(Orca가 `devin acp` 실행 후 ACP로 프롬프트를 전달하므로 명령줄만으로 구분할 수 없기 때문입니다). `--model`을 명시했거나 무관한 spec 경로를 가리키는 실행은 그대로 둡니다.
-- **새 터미널에 자동 적용 켜짐(`devinLaunchHook: true`)**: 해당 워크스페이스에서 `--model`을 명시하지 않은 모든 공식 `devin` 실행에 `DEVIN_MODEL`을 설정합니다. 전역 에이전트 설정 변경이나 프록시 주입은 절대 하지 않습니다. **더 이상 사용되지 않음**: 이 토글은 향후 버전에서 제거됩니다. 이미 켜져 있는 설정은 그때까지 계속 동작합니다.
+### 실행 훅(`agent.launch.before`: `DEVIN_MODEL` 및 Codex `-c service_tier`)
+- **Codex `Fast`(`serviceTier`) 터미널 훅**: `serviceTier`를 지원하는 모델의 Codex 슬롯에서 **Fast**(기본 꺼짐)를 선택하면, ReviewDock은 **해당 워크스페이스에서 활성 ReviewDock 리뷰가 실행 중인 동안에만** Codex 터미널 실행 명령에 `-c service_tier=priority`(또는 모델이 선언한 티어)를 주입합니다. 일반 비-ReviewDock Codex 실행이나 `~/.codex/config.toml`은 건드리지 않으며 **Terminal CLI** 실행에만 적용됩니다(Orca 네이티브 Chat 세션에서는 `agent.launch.before`가 호출되지 않습니다).
+- **Devin `DEVIN_MODEL` — 새 터미널에 자동 적용 꺼짐(기본, `devinLaunchHook: false`)**: ReviewDock이 시작한 Devin 리뷰와 **해당 워크스페이스에서 활성 Devin 리뷰가 실행 중인 동안의 Devin 실행**에 선택한 `DEVIN_MODEL`을 주입합니다(Orca가 `devin acp` 실행 후 ACP로 프롬프트를 전달하므로 명령줄만으로 구분할 수 없기 때문입니다). `--model`을 명시했거나 무관한 spec 경로를 가리키는 실행은 그대로 둡니다.
+- **Devin `DEVIN_MODEL` — 새 터미널에 자동 적용 켜짐(`devinLaunchHook: true`)**: 해당 워크스페이스에서 `--model`을 명시하지 않은 모든 공식 `devin` 실행에 `DEVIN_MODEL`을 설정합니다. 전역 에이전트 설정 변경이나 프록시 주입은 절대 하지 않습니다. **더 이상 사용되지 않음**: 이 토글은 향후 버전에서 제거됩니다. 이미 켜져 있는 설정은 그때까지 계속 동작합니다.
 
 ## 자주 묻는 질문
 

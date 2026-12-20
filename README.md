@@ -76,7 +76,7 @@
 
 | Agent | Orca Dispatch Channel | Model | Reasoning Effort | Speed Variant | Notes |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Discovered from local Orca catalog; Fast tier follows client settings |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI (`serviceTier`) | Discovered from local Orca catalog; Fast injects `-c service_tier=priority` via `agent.launch.before` for Terminal CLI launches (native Chat follows client settings) |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | Via model ID | ✅ | Sets `DEVIN_MODEL` automatically via `agent.launch.before` hook |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Discovered from local Orca catalog |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Via variant ID | Standalone Fast mode follows Claude client settings |
@@ -123,9 +123,10 @@ ReviewDock runs as an Orca `trusted-worker` plugin and declares five capabilitie
 ### Local read-only caches & state files
 - For model discovery and multi-chat focus disambiguation, ReviewDock performs local read-only reads of Orca's `agent-model-catalog.db`, Orca's `profile-state.db` (extracting only `uiLanguage` and the `workspaceSession` active-tab fields via SQLite `json_extract`), Devin Desktop's `acp-messages` metadata, and local `devin models list` CLI output when no Desktop cache is present. ReviewDock makes zero hidden outbound network requests, telemetry calls, or proxy changes.
 
-### `DEVIN_MODEL` launch hook (`agent.launch.before`)
-- **Apply to new terminals off (default, `devinLaunchHook: false`)**: ReviewDock injects the selected `DEVIN_MODEL` for ReviewDock-initiated Devin reviews and for Devin launches in a workspace **while an active ReviewDock Devin review is running** (because Orca launches `devin acp` and delivers prompts later over ACP, so the launch command line alone cannot distinguish them). Launches that explicitly pass `--model` or reference an unrelated spec path are left untouched.
-- **Apply to new terminals on (`devinLaunchHook: true`)**: Sets `DEVIN_MODEL` on all official `devin` launches in that workspace that do not explicitly pass `--model`. It never modifies global agent configs or injects proxies. **Deprecated**: this toggle will be removed in a future version; configurations that already have it enabled keep working until then.
+### Launch hooks (`agent.launch.before`: `DEVIN_MODEL` & Codex `-c service_tier`)
+- **Codex `Fast` (`serviceTier`) terminal hook**: When a Codex reviewer slot selects **Fast** (off by default) on a model advertising `serviceTier`, ReviewDock injects `-c service_tier=priority` (or the model's advertised tier) into the Codex CLI command **only during an active ReviewDock run in that workspace**. It never modifies ordinary non-ReviewDock Codex launches, never edits `~/.codex/config.toml`, and only applies to **Terminal CLI** launches (Orca native Chat sessions do not invoke `agent.launch.before`).
+- **Devin `DEVIN_MODEL` — Apply to new terminals off (default, `devinLaunchHook: false`)**: ReviewDock injects the selected `DEVIN_MODEL` for ReviewDock-initiated Devin reviews and for Devin launches in a workspace **while an active ReviewDock Devin review is running** (because Orca launches `devin acp` and delivers prompts later over ACP, so the launch command line alone cannot distinguish them). Launches that explicitly pass `--model` or reference an unrelated spec path are left untouched.
+- **Devin `DEVIN_MODEL` — Apply to new terminals on (`devinLaunchHook: true`)**: Sets `DEVIN_MODEL` on all official `devin` launches in that workspace that do not explicitly pass `--model`. It never modifies global agent configs or injects proxies. **Deprecated**: this toggle will be removed in a future version; configurations that already have it enabled keep working until then.
 
 ## FAQ
 

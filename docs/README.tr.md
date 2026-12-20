@@ -76,7 +76,7 @@
 
 | Ajan | Doğrudan Kanal | Model | Akıl Yürütme | Hız | Notlar |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Yerel Orca kataloğundan bulunur; Fast istemci ayarını izler |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI (`serviceTier`) | Yerel Orca kataloğundan bulunur; Fast seçildiğinde Terminal CLI başlatmalarına `agent.launch.before` ile `-c service_tier=priority` enjekte edilir (yerel Chat istemci ayarını izler) |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | Model ID ile | ✅ | `agent.launch.before` kancasıyla `DEVIN_MODEL` değişkenini otomatik ayarlar |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Yerel Orca kataloğundan keşfedilir |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Varyant ID | Bağımsız hızlı mod istemci ayarını izler |
@@ -123,9 +123,10 @@ ReviewDock bir Orca `trusted-worker` eklentisi olarak çalışır ve `orca-plugi
 ### Yerel salt okunur önbellekler ve durum dosyaları
 - Model seçici ve çoklu sohbet odak ayrımı için ReviewDock yerel olarak salt okunur biçimde Orca'nın `agent-model-catalog.db` dosyasını, Orca'nın `profile-state.db` dosyasını (SQLite `json_extract` ile yalnızca `uiLanguage` ayarını ve çoklu sohbet odağı için gereken `workspaceSession` etkin sekme alanlarını çıkararak), Devin Desktop'un `acp-messages` üst verilerini ve Desktop önbelleği yoksa yerel `devin models list` CLI çıktısını okur. Gizli dış ağ isteği, telemetri veya proxy değişikliği yoktur.
 
-### `DEVIN_MODEL` başlatma kancası (`agent.launch.before`)
-- **Yeni terminallere uygula kapalı (varsayılan, `devinLaunchHook: false`)**: ReviewDock, kendi başlattığı Devin incelemeleri ve **ilgili çalışma alanında etkin bir Devin incelemesi çalışırken yapılan Devin başlatmaları** için seçili `DEVIN_MODEL` değerini enjekte eder (Orca `devin acp` başlattığında istemler daha sonra ACP üzerinden gönderildiğinden tek başına komut satırıyla ayırt edilemez). Açıkça `--model` geçen veya ilgisiz bir spec yoluna işaret eden başlatmalara dokunulmaz.
-- **Yeni terminallere uygula açık (`devinLaunchHook: true`)**: o çalışma alanında açıkça `--model` geçmeyen tüm resmi `devin` başlatmalarında `DEVIN_MODEL` tanımlar; genel ajan yapılandırmalarını değiştirmez veya proxy enjekte etmez. **Kullanımdan kaldırıldı**: bu anahtar gelecek sürümde kaldırılacak; zaten açık olan yapılandırmalar o zamana kadar çalışmaya devam eder.
+### Başlatma kancaları (`agent.launch.before`: `DEVIN_MODEL` ve Codex `-c service_tier`)
+- **Codex `Fast` (`serviceTier`) terminal kancası**: `serviceTier` destekleyen bir modelde Codex yuvası için **Fast** (varsayılan kapalı) seçildiğinde ReviewDock, **yalnızca ilgili çalışma alanında etkin bir ReviewDock incelemesi çalışırken** Codex CLI komutuna `-c service_tier=priority` (veya modelin bildirdiği düzeyi) enjekte eder. ReviewDock dışındaki normal Codex başlatmalarına veya `~/.codex/config.toml` dosyasına asla dokunmaz ve yalnızca **Terminal CLI** başlatmalarında geçerlidir (Orca yerel Chat oturumları `agent.launch.before` kancasını tetiklemez).
+- **Devin `DEVIN_MODEL` — Yeni terminallere uygula kapalı (varsayılan, `devinLaunchHook: false`)**: ReviewDock, kendi başlattığı Devin incelemeleri ve **ilgili çalışma alanında etkin bir Devin incelemesi çalışırken yapılan Devin başlatmaları** için seçili `DEVIN_MODEL` değerini enjekte eder (Orca `devin acp` başlattığında istemler daha sonra ACP üzerinden gönderildiğinden tek başına komut satırıyla ayırt edilemez). Açıkça `--model` geçen veya ilgisiz bir spec yoluna işaret eden başlatmalara dokunulmaz.
+- **Devin `DEVIN_MODEL` — Yeni terminallere uygula açık (`devinLaunchHook: true`)**: o çalışma alanında açıkça `--model` geçmeyen tüm resmi `devin` başlatmalarında `DEVIN_MODEL` tanımlar; genel ajan yapılandırmalarını değiştirmez veya proxy enjekte etmez. **Kullanımdan kaldırıldı**: bu anahtar gelecek sürümde kaldırılacak; zaten açık olan yapılandırmalar o zamana kadar çalışmaya devam eder.
 
 ## Sık Sorulan Sorular
 

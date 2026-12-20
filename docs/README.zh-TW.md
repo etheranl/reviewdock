@@ -76,7 +76,7 @@
 
 | 代理 | 直接啟動通道 | 模型 | 思考強度 | 速度檔位 | 說明 |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | 從本機 Orca 目錄自動探索；Fast 檔位跟隨用戶端設定 |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI（`serviceTier`） | 從本機 Orca 目錄自動探索；開啟 Fast 時透過 `agent.launch.before` 為終端啟動注入 `-c service_tier=priority`（原生 Chat 跟隨用戶端設定） |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | 隨模型 ID | ✅ | 透過 `agent.launch.before` Hook 自動設定 `DEVIN_MODEL` |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | 自動讀取本機 Orca 模型目錄 |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | 隨變體 ID | 獨立快速模式沿用 Claude 用戶端設定 |
@@ -123,9 +123,10 @@ ReviewDock 作為 Orca `trusted-worker` 外掛在 `orca-plugin.json` 中聲明�
 ### 本機唯讀快取與狀態檔
 - 模型選擇器與多對話聚焦辨識僅於本機唯讀存取 Orca 的 `agent-model-catalog.db`、Orca 的 `profile-state.db`（透過 SQLite `json_extract` 僅擷取 `uiLanguage` 設定與多對話聚焦所需的 `workspaceSession` 活躍分頁欄位）、Devin Desktop 的 `acp-messages` 中繼資料，以及無 Desktop 快取時的本機 `devin models list` CLI 輸出；外掛沒有任何隱藏對外網路請求、遙測或代理修改。
 
-### `DEVIN_MODEL` 啟動掛鉤（`agent.launch.before`）
-- **新建終端自動套用此模型關閉時（預設，`devinLaunchHook: false`）**：ReviewDock 會為 ReviewDock 發起的 Devin 評審以及**在該工作區有活躍 Devin 評審執行期間的 Devin 啟動**注入所選 `DEVIN_MODEL`（因 Orca 啟動 `devin acp` 時提示詞係透過 ACP 後續送達，無法單靠命令列區分）；已明確傳遞 `--model` 或指向無關 spec 的啟動維持原樣。
-- **開啟「新建終端自動套用此模型」後（`devinLaunchHook: true`）**：會在該工作區所有未明確傳遞 `--model` 的官方 `devin` 啟動中設定 `DEVIN_MODEL`；絕不修改全域代理設定或注入反代。 **已棄用**：該開關將在未來版本移除；已開啟的設定在此之前繼續生效。
+### 啟動掛鉤（`agent.launch.before`：`DEVIN_MODEL` 與 Codex `-c service_tier`）
+- **Codex `Fast`（`serviceTier`）終端掛鉤**：當支援 `serviceTier` 的 Codex 評審槽位開啟 **Fast**（預設關閉）時，ReviewDock **僅在該工作區有活躍 ReviewDock 評審執行期間**，為 Codex 終端啟動命令注入 `-c service_tier=priority`（或模型宣告的檔位值）。絕不修改非 ReviewDock 的一般 Codex 啟動，絕不改寫 `~/.codex/config.toml`，且僅對 **Terminal CLI** 啟動生效（Orca 原生 Chat 模式不會觸發 `agent.launch.before`）。
+- **Devin `DEVIN_MODEL` — 新建終端自動套用此模型關閉時（預設，`devinLaunchHook: false`）**：ReviewDock 會為 ReviewDock 發起的 Devin 評審以及**在該工作區有活躍 Devin 評審執行期間的 Devin 啟動**注入所選 `DEVIN_MODEL`（因 Orca 啟動 `devin acp` 時提示詞係透過 ACP 後續送達，無法單靠命令列區分）；已明確傳遞 `--model` 或指向無關 spec 的啟動維持原樣。
+- **Devin `DEVIN_MODEL` — 開啟「新建終端自動套用此模型」後（`devinLaunchHook: true`）**：會在該工作區所有未明確傳遞 `--model` 的官方 `devin` 啟動中設定 `DEVIN_MODEL`；絕不修改全域代理設定或注入反代。 **已棄用**：該開關將在未來版本移除；已開啟的設定在此之前繼續生效。
 
 ## 常見問題
 

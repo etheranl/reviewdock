@@ -76,7 +76,7 @@
 
 | Agent | Canal direct | Modèle | Effort | Vitesse | Notes |
 | --- | --- | :---: | :---: | :---: | --- |
-| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | — | Détecté dans le catalogue Orca local ; Fast suit le client |
+| **Codex** | `orca orchestration` / `agent launch` | ✅ | ✅ | Terminal CLI (`serviceTier`) | Détecté dans le catalogue Orca local ; Fast injecte `-c service_tier=priority` via `agent.launch.before` pour les lancements Terminal CLI (le Chat natif suit le client) |
 | **Devin** | `orca orchestration` / `agent launch` | ✅ | Via ID modèle | ✅ | Définit `DEVIN_MODEL` automatiquement via le hook `agent.launch.before` |
 | **Antigravity** | `orca orchestration` / `agent launch` | ✅ | ✅ | ✅ | Découvert depuis le catalogue local Orca |
 | **Claude** | `orca orchestration` / `agent launch` | ✅ | ✅ | Via variante | Mode rapide autonome selon le client Claude |
@@ -123,9 +123,10 @@ ReviewDock fonctionne en tant que plugin Orca `trusted-worker` et déclare cinq 
 ### Caches locaux et fichiers d'état en lecture seule
 - Pour le sélecteur de modèles et la levée d'ambiguïté du focus multi-chats, ReviewDock lit localement en lecture seule `agent-model-catalog.db` d'Orca, `profile-state.db` d'Orca (en extrayant uniquement `uiLanguage` et les champs d'onglet actif de `workspaceSession` via SQLite `json_extract`), les métadonnées `acp-messages` de Devin Desktop et la sortie locale `devin models list` lorsqu'aucun cache Desktop n'est présent. Aucune requête réseau cachée, télémétrie ni modification de proxy.
 
-### Hook `DEVIN_MODEL` (`agent.launch.before`)
-- **Appliquer aux nouveaux terminaux désactivé (par défaut, `devinLaunchHook: false`)** : ReviewDock injecte le `DEVIN_MODEL` sélectionné pour les revues Devin lancées par ReviewDock ainsi que pour les lancements Devin dans un espace de travail **pendant qu'une revue Devin active est en cours** (car Orca lance `devin acp` puis transmet les prompts via ACP, ce qui empêche de les distinguer par la seule ligne de commande). Les lancements précisant `--model` ou pointant vers un spec sans lien restent inchangés.
-- **Appliquer aux nouveaux terminaux activé (`devinLaunchHook: true`)** : définit `DEVIN_MODEL` pour tous les lancements officiels de `devin` dans cet espace de travail sans `--model` explicite ; ne modifie jamais les configurations globales ni n'injecte de proxy. **Obsolète** : ce commutateur sera supprimé dans une version future ; les configurations qui l’ont déjà activé continueront de fonctionner jusque-là.
+### Hooks de lancement (`agent.launch.before` : `DEVIN_MODEL` et Codex `-c service_tier`)
+- **Hook terminal Codex `Fast` (`serviceTier`)** : Lorsqu’un emplacement Codex active **Fast** (désactivé par défaut) sur un modèle déclarant `serviceTier`, ReviewDock injecte `-c service_tier=priority` (ou le niveau annoncé) dans la commande CLI de Codex **uniquement pendant une revue ReviewDock active dans cet espace de travail**. Les lancements Codex ordinaires et `~/.codex/config.toml` ne sont jamais modifiés, et le hook s’applique uniquement aux lancements **Terminal CLI** (les sessions Chat natives d’Orca n’invoquent pas `agent.launch.before`).
+- **Devin `DEVIN_MODEL` — Appliquer aux nouveaux terminaux désactivé (par défaut, `devinLaunchHook: false`)** : ReviewDock injecte le `DEVIN_MODEL` sélectionné pour les revues Devin lancées par ReviewDock ainsi que pour les lancements Devin dans un espace de travail **pendant qu'une revue Devin active est en cours** (car Orca lance `devin acp` puis transmet les prompts via ACP, ce qui empêche de les distinguer par la seule ligne de commande). Les lancements précisant `--model` ou pointant vers un spec sans lien restent inchangés.
+- **Devin `DEVIN_MODEL` — Appliquer aux nouveaux terminaux activé (`devinLaunchHook: true`)** : définit `DEVIN_MODEL` pour tous les lancements officiels de `devin` dans cet espace de travail sans `--model` explicite ; ne modifie jamais les configurations globales ni n'injecte de proxy. **Obsolète** : ce commutateur sera supprimé dans une version future ; les configurations qui l’ont déjà activé continueront de fonctionner jusque-là.
 
 ## FAQ
 
