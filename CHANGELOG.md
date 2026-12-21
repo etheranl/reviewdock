@@ -2,6 +2,28 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [1.7.0] - 2026-12-21
+
+### Added
+- **Lead Reviewer Full 5-Duty Curation Gate & Live Compact Role Pipeline**:
+  - Added an optional single **★ Lead Reviewer** toggle on every selected reviewer card (including same-tool extra slots like `codex__2`, persisted per worktree with 3-tier inheritance, auto-cleared on deselect/remove, and skipped automatically for single-reviewer runs), paired with an ultra-compact `<= 88px` live role-pipeline diagram (`Reviewers → [★ Lead →] Fix / Pause`) in the sidebar panel.
+  - Lead participates in Round 1 independent review (strict O8 isolation) and peer cross-review, then runs a strictly read-only curation & confirmation pass (reusing its live session with automatic model/hook-preserving fallback) executing 5 duties: (1) **re-merge** duplicates/symptoms into canonical root causes (`merged`/`mergedInto` with source absorption and fail-closed cycle/target validation), (2) **re-rank** execution priority (`#1`, `#2`, … via `rank`/`priorityOrder` across ledger, summaries, panel, and fix queues), (3) **audit & verify** against real source code plus Round 2+ `git diff` / `fix-*.patch` edits to catch unreasonable or regression-inducing fixes, (4) **re-rate** severity (upgrades into and downgrades out of auto-fix, preserving `originalSeverity`), and (5) **prune** false positives and unreasonable, over-engineered, or out-of-scope suggestions (`rejectionCategory`), failing closed as `INCOMPLETE` (`leadConfirmationUnparsed`) if missing or invalid.
+  - In Architecture mode, Lead produces a consolidated, priority-ranked **Lead-Confirmed Final Architecture Optimization Recommendation** with an explicit **Pruned / Rejected Proposals** section.
+- **Unified Single-Round Architecture Loop, Writable Architecture Auto-Fix & Dual-Mode Read-Only Owner-Note Continuation**:
+  - Redesigned Architecture mode (`reviewMode === 'architecture'`) so **1 Round (`Round r`) = Parallel Independent Review (`r.1`) → Parallel Intra-Round Peer Cross-Review (`r.2`, `<slotId>-cross-review.md` with strict O8 isolation and live session reuse, never consuming Round 2) → Lead Curation & Decision (`r.3`)**, skipping `r.2`/`r.3` cleanly for single-reviewer runs while preserving 100% read compatibility for legacy v1.6.2 multi-round architecture artifacts.
+  - Unlocked `autoFixAndReReview` and `fixWithReviewer` toggles in Architecture mode with target-aware modification: edits code/docs with undoable `fix-*.patch` snapshots in code repositories, or revises `proposal-brief.md` / `round-<r>/revised-proposal.md` for conversation design proposals, advancing to Round `r+1` (full `independent + cross-review + Lead`) up to `maxRounds`. `bot-home-readonly` strictly remains 1-round read-only protecting `SOUL.md`, `MEMORY.md`, and `bot.json`.
+  - Added dual-mode read-only pause & manual continuation (`cr.continueNextRound`) across **both Code and Architecture modes** when `autoFix = false`: after Round `r` settles read-only, ReviewDock pauses and renders a compact optional owner supplementary note textarea + **Continue to Round `r+1`** button. Continuing leaves `~/.orca/cr-models.json` untouched, persists optional notes (`<= 16 KiB`) atomically to `round-<r+1>/owner-notes.md` (`0o600`, strictly referenced by path and never interpolated into shell commands), re-snapshots workspace state (capturing manual edits made while paused), preserves `findings-ledger.json` (`RD-NNN` IDs & `actor === 'user'` decisions), records non-leaking continuation audit metadata in `review-summary.md` & `HISTORY.md`, and supports repeated manual rounds (`R1 → R2 → R3 → …`) with full POSIX and Windows PowerShell parity.
+- **Manual `+1` Round Fix & Re-Review Continuation (`cr.continueFixAndReReview`)**:
+  - Preserved strict automatic hard-stop at `maxRounds` while adding an inline **Fix & re-review +1 round** action for settled or convergence-halted writable runs (both Code and Architecture modes; never in `bot-home-readonly` or read-only runs) when actionable **High / Medium** blockers remain (honoring user triage and Lead curation).
+  - Extends only that run's `maxRounds` in `run-meta.json` by `+1` without modifying `~/.orca/cr-models.json`, continues in-place inside `round-<N+1>/` preserving `findings-ledger.json` (`RD-NNN` IDs, user decisions, Lead curation) and prior `fix-*.patch` LIFO undo chains, and hard-stops again after 1 scoped cycle.
+- **Opt-In Codex `Fast` (`serviceTier`) Support**:
+  - Added a standalone opt-in **Fast** speed pill on Codex cards for catalog models advertising `serviceTier` (off by default), injecting `-c service_tier=priority` strictly during active ReviewDock runs via the scoped `agent.launch.before` Terminal CLI hook (never editing `~/.codex/config.toml` or interfering with non-ReviewDock Codex launches; native Chat follows client settings).
+
+### Changed
+- **Storefront Conversion & Documentation Refresh**:
+  - Refreshed `orca-plugin.json` metadata (`version: 1.7.0`, outcome-driven description, concise `"ReviewDock"` status bar label, 0 new capabilities) and re-rendered `assets/cover.png` plus 4 real-Chromium `v1.7.0` screenshots (`screenshot-dark.png`, `screenshot-lead-flow.png`, `screenshot-architecture.png`, `screenshot-light.png`) showcasing curated findings, Lead pipeline, Architecture cross-review + report reader + owner-note continuation, and Light theme.
+  - Streamlined `README.md` and all 10 translated `docs/README.*.md` into scannable landing pages with `Open in Orca` CTA, visual showcase gallery, and `v1.7.0`-pinned `/cr` skill install commands, and synced pure-English `skills/cr/SKILL.md`.
+
 ## [1.6.2] - 2026-12-18
 
 ### Changed

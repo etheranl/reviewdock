@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "reviewdock",
   "name": "ReviewDock",
-  "version": "1.6.2",
-  "description": "Multi-agent code review workbench for Orca. Run parallel read-only audits across 8 AI agents with deduplicated findings, editor jumps, patch undo, and round gates.",
+  "version": "1.7.0",
+  "description": "Let Codex, Claude, Gemini, Devin & Cursor review your code and architecture together in Orca. Parallel reviews, cross-review, Lead Reviewer curation, and one-click fixes with patch undo — 100% local.",
   "author": {
     "name": "etheranl",
     "url": "https://github.com/etheranl"
@@ -14,19 +14,31 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "ReviewDock overview showcasing presets, max-round gate policy, and multi-agent model controls for Orca"
+    "alt": "ReviewDock v1.7.0 overview: multi-agent Code & Architecture reviews, live Lead pipeline, and curated findings ledger in Orca"
   },
   "screenshots": [
     {
       "path": "assets/screenshot-dark.png",
-      "alt": "ReviewDock in Orca dark theme showing joint review controls, round policy, Devin three-stage picker, and status bar",
-      "caption": "Dark theme — presets, joint review policy, Devin 3-stage picker, and status bar",
+      "alt": "ReviewDock curated findings ledger in dark theme with 2x consensus, Lead ranking, noise pruning, file:line jumps, and patch undo",
+      "caption": "Curated findings ledger — 2x consensus, Lead ranking & noise pruning, file:line jumps, and one-click patch undo",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-lead-flow.png",
+      "alt": "ReviewDock multi-agent setup in dark theme showing Code & Architecture modes, Lead Reviewer toggle, live pipeline, and Codex Fast",
+      "caption": "Multi-agent setup — Code & Architecture modes, ★ Lead Reviewer toggle, live role pipeline, and Codex Fast support",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-architecture.png",
+      "alt": "ReviewDock Architecture mode in dark theme showing peer cross-review with Lead decision, report viewer, and owner-note continuation",
+      "caption": "Architecture mode — independent + peer cross-review + Lead decision, built-in report viewer, and owner-note next round",
       "theme": "dark"
     },
     {
       "path": "assets/screenshot-light.png",
-      "alt": "ReviewDock in Orca light theme showing adaptive Orca theme tokens, drag-to-reorder agents, and status bar",
-      "caption": "Light theme — adaptive Orca theme tokens, drag-to-reorder groups, and one-click review",
+      "alt": "ReviewDock in Orca light theme showing adaptive theme tokens, 11 languages, live role pipeline, and drag-to-reorder agents",
+      "caption": "Light theme — adaptive Orca theme tokens, 11 languages, read-only by default, zero telemetry",
       "theme": "light"
     }
   ],
@@ -63,7 +75,7 @@
     "statusBarItems": [
       {
         "id": "cr-status",
-        "text": "ReviewDock · codex",
+        "text": "ReviewDock",
         "icon": "code",
         "tone": "accent",
         "tooltip": "Toggle the ReviewDock sidebar panel",
