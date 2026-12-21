@@ -901,15 +901,15 @@ echo '{"ok":true,"result":{}}'
       )
       fs.unlinkSync(lockPath)
 
-      // 6. Rejects bot-home-readonly & fix-enabled via evaluateContinueNextRound
+      // 6. Rejects bot-home-readonly, while settled writable autoFix=true runs ARE eligible for read-only re-review!
       assert.equal(evaluateContinueNextRound({ ...settledRun, isBotHomeOnly: true }).reason, 'bot-home-readonly')
       assert.equal(
         evaluateContinueNextRound({
           ...settledRun,
           autoFixAndReReview: true,
           fixPlan: { executor: 'origin', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true }
-        }).reason,
-        'auto-fix-enabled'
+        }).eligible,
+        true
       )
 
       // 7. Happy path via Worker RPC cr.continueNextRound!
@@ -929,4 +929,246 @@ echo '{"ok":true,"result":{}}'
     if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
     else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
   }
+}))
+
+// ── Test 5: Re-review Only (cr.continueNextRound) After Writable autoFix=true Stops at maxRounds / Halts ──
+test('Arch Round Loop 5: cr.continueNextRound runs strictly read-only regression verification on settled/halted autoFix=true runs (Code & Architecture), preserving ledger, patches, convergence lock, and fixPlan for Round N+1', () => isolated(async (dir) => {
+  const repo = initGitRepo(dir, 'writable-rereview-only')
+  const ws = makeWorkspace(repo)
+  const catalog = discoverCatalog(true)
+
+  const cfg = createDefaultConfig()
+  cfg.reviewMode = 'code'
+  cfg.reviewers = ['codex', 'claude']
+  cfg.leadReviewer = 'codex'
+  cfg.reviewPolicy.maxRounds = 2
+  cfg.reviewPolicy.autoFixAndReReview = true
+  cfg.reviewPolicy.allowDirectFixAndReReview = true
+  cfg.reviewPolicy.fixWithReviewer = false
+
+  const cfgPath = getConfigPath()
+  const initialDisk = readConfigFile(cfgPath)
+  writeConfig(cfg, initialDisk.etag, cfgPath)
+  const cfgBeforeBytes = fs.readFileSync(cfgPath, 'utf8')
+
+  const reqId = `writable-rereview-${randomUUID()}`
+  runMultiAgentReview({
+    workspace: ws,
+    config: cfg,
+    catalog,
+    clientRequestId: reqId,
+    mode: 'code',
+    dispatchMode: 'orchestrated',
+    resetRound: true,
+    now: new Date(Date.now() - 30_000),
+    execute: makeOrchestratedExec(repo)
+  })
+  let run = await waitForSettled(reqId)
+
+  // Settle Round 2 at maxRounds with 1 Medium blocker RD-001, Lead confirmation, and a prior fix-origin.patch
+  fs.writeFileSync(
+    path.join(run.reportDir, 'codex-review.md'),
+    makeReport({
+      round: 2,
+      verdict: 'BLOCKED',
+      findings: [
+        { severity: 'medium', file: 'src/service.ts', line: 1, title: 'Handle zero input explicitly', evidence: 'x === 0 skips validation' },
+        { severity: 'medium', file: 'src/service.ts', line: 1, title: 'Optional telemetry counter', evidence: 'Missing metric' }
+      ]
+    })
+  )
+  fs.writeFileSync(path.join(run.reportDir, 'claude-review.md'), makeReport({ round: 2, verdict: 'PASS' }))
+  fs.writeFileSync(
+    path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME),
+    [
+      '# Lead Round 2',
+      '```reviewdock-lead-confirmation',
+      JSON.stringify({
+        round: 2,
+        leadSlotId: 'codex',
+        summary: 'RD-001 confirmed, RD-002 confirmed.',
+        decisions: [
+          { issueId: 'RD-001', decision: 'confirmed', rank: 1, reason: 'Real edge case' },
+          { issueId: 'RD-002', decision: 'confirmed', rank: 2, reason: 'Operational gap' }
+        ]
+      }),
+      '```'
+    ].join('\n')
+  )
+  const priorPatchPath = path.join(run.reportDir, 'fix-origin.patch')
+  fs.writeFileSync(priorPatchPath, 'diff --git a/src/service.ts b/src/service.ts\n')
+  mutateRunMeta(run.reportDir, (disk) => {
+    disk.round = 2
+    disk.maxRounds = 2
+    disk.fixHandoff = {
+      mode: 'multiAgentCrossReview',
+      owner: 'originalSession',
+      fixerRole: 'origin',
+      fixer: 'claude',
+      reReviewers: ['codex', 'claude'],
+      phase: 'completed',
+      startedAt: Date.now() - 10_000,
+      completedAt: Date.now() - 5_000,
+      reportPath: path.join(run.reportDir, 'fix-summary-claude.md'),
+      queue: [
+        {
+          agent: 'claude',
+          role: 'origin',
+          phase: 'fixed',
+          reportPath: path.join(run.reportDir, 'fix-summary-claude.md'),
+          patchPath: priorPatchPath,
+          filesChanged: 1,
+          testsPassed: true
+        }
+      ]
+    }
+    return true
+  })
+
+  run = reconcileRunStatus(reqId)!
+  assert.equal(run.canContinueFixAndReReview, true, 'Writable run at maxRounds with M offers Fix & re-review')
+  assert.equal(run.canContinueNextRound, true, 'Writable run at maxRounds with M ALSO unlocks Re-review only')
+
+  // User triages RD-002 as accepted_risk and manually fixes RD-001 in workspace!
+  run = setRunFindingDecision({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 2,
+    issueId: 'RD-002',
+    action: 'accepted_risk',
+    reason: 'Telemetry tracked separately'
+  })
+  fs.writeFileSync(
+    path.join(repo, 'src', 'service.ts'),
+    'export function processOrder(x: number) { if (x === 0) throw Error("zero"); return x + 1 }\n'
+  )
+
+  // Trigger strictly read-only Re-review only (Round 3) with hostile shell chars in ownerNote!
+  const manualNote = 'Manually fixed zero check in src/service.ts; keep $(echo nope) & `id` safe.'
+  const r3 = await continueNextRound({
+    run,
+    config: cfg,
+    catalog,
+    ownerNote: manualNote,
+    execute: makeOrchestratedExec(repo)
+  })
+  assert.equal(r3.round, 3)
+  assert.equal(r3.maxRounds, 3)
+  assert.equal(r3.manualContinueRound, 3)
+  assert.equal(r3.convergenceLocked, true, 'Previously writable run keeps Round 2+ regression convergence lock')
+  assert.equal(r3.fixHandoff, undefined, 'Re-review only MUST NOT start a fix phase')
+  assert.equal(r3.fixPlan?.executor, 'origin', 'Frozen fixPlan metadata stays intact for Round N+1')
+  assert.equal(r3.autoFixAndReReview, true, 'autoFixAndReReview metadata stays intact')
+  assert.ok(r3.fixHistory?.some(h => h.patchPath === priorPatchPath), 'Prior fix-origin.patch snapshot preserved in fixHistory')
+  assert.equal(fs.readFileSync(cfgPath, 'utf8'), cfgBeforeBytes, 'cr-models.json MUST remain untouched')
+
+  // Verify coordinator-state.json started at phase: "collecting" (NOT "fixing")
+  const coordStateR3 = JSON.parse(fs.readFileSync(path.join(run.reportDir, 'coordinator-state.json'), 'utf8'))
+  assert.equal(coordStateR3.phase, 'collecting')
+  assert.equal(coordStateR3.round, 3)
+
+  // Verify round-3/owner-notes.md (0o600) and strictly read-only regression-locked reviewer & coordinator specs (POSIX + Windows)
+  const notesR3 = path.join(run.reportDir, 'round-3', 'owner-notes.md')
+  assert.ok(fs.existsSync(notesR3))
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(notesR3).mode & 0o777, 0o600)
+  }
+  const specCodexR3 = fs.readFileSync(path.join(run.reportDir, 'round-3', 'spec-codex.md'), 'utf8')
+  const coordR3Posix = fs.readFileSync(path.join(run.reportDir, 'coordinator-continue-readonly-r3.md'), 'utf8')
+  assert.ok(specCodexR3.includes('Round 2+ Convergence Lock'), 'Reviewer spec enforces regression convergence lock')
+  assert.ok(specCodexR3.includes('reviewdock-verification'), 'Reviewer spec requires per-issue verification of RD-001')
+  assert.ok(specCodexR3.includes('RD-001'), 'Reviewer spec lists tracked blocker RD-001')
+  assert.ok(specCodexR3.includes('src/service.ts'), 'Refreshed scope includes owner manual edit')
+  assert.ok(specCodexR3.includes(notesR3), 'Reviewer spec references owner-notes.md by path only')
+  assert.equal(specCodexR3.includes('Direct-fix & cross-review mode is ENABLED'), false, 'Read-only re-review spec must NOT advertise auto-fix phase')
+  assert.equal(specCodexR3.includes('$(echo nope)'), false, 'Raw ownerNote must NEVER be inlined in reviewer spec')
+  assert.ok(coordR3Posix.includes('STRICTLY READ-ONLY (NO FIX PHASE)'), 'Coordinator spec enforces no fix phase')
+  assert.ok(coordR3Posix.includes('Round 2+ Regression Convergence Lock'), 'Coordinator spec enforces convergence lock')
+  assert.equal(coordR3Posix.includes('$(echo nope)'), false, 'Raw ownerNote must NEVER be interpolated in POSIX coordinator spec')
+
+  const coordR3Win = buildReadOnlyContinuationCoordinatorSpecMarkdown(r3, cfg, catalog, 'en', {
+    fromRound: 2,
+    fromMaxRounds: 2,
+    nextRound: 3,
+    newMaxRounds: 3,
+    roundDir: path.join(run.reportDir, 'round-3'),
+    previousLedgerPath: path.join(run.reportDir, 'round-3', 'previous-ledger.json'),
+    previousReportPaths: [path.join(run.reportDir, 'codex-review.md')],
+    ownerNotesPath: notesR3,
+    regressionLock: true,
+    reusedExisting: true,
+    platform: 'win32'
+  })
+  assert.ok(coordR3Win.includes('Invoke-OrcaCapture') && coordR3Win.includes('Round 2+ Regression Convergence Lock'))
+  assert.equal(coordR3Win.includes('$(echo nope)'), false)
+
+  // Suppose Round 3 STILL finds RD-001 not_fixed -> settles cleanly WITHOUT starting a fix phase,
+  // preserving RD-002 user triage, AND keeping BOTH Fix & re-review AND Re-review only available for Round 4!
+  const notFixedReport = [
+    '<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->',
+    '# Round 3 Verification',
+    '```reviewdock-verification',
+    JSON.stringify([{ issueId: 'RD-001', result: 'not_fixed', note: 'Negative zero still slips through' }]),
+    '```'
+  ].join('\n') + '\n'
+  fs.writeFileSync(path.join(run.reportDir, 'round-3', 'codex-review.md'), notFixedReport)
+  fs.writeFileSync(path.join(run.reportDir, 'round-3', 'claude-review.md'), notFixedReport)
+  fs.writeFileSync(
+    path.join(run.reportDir, 'round-3', LEAD_CONFIRMATION_FILENAME),
+    '# Lead Round 3\n```reviewdock-lead-confirmation\n{"round":3,"leadSlotId":"codex","summary":"RD-001 still open","decisions":[{"issueId":"RD-001","decision":"confirmed","rank":1}]}\n```\n'
+  )
+
+  const r3SettledBlocked = reconcileRunStatus(reqId)!
+  assert.equal(r3SettledBlocked.gate?.verdict, 'BLOCKED')
+  assert.equal(r3SettledBlocked.fixHandoff, undefined, 'Reconcile must NEVER auto-start fixing during read-only re-review round')
+  assert.equal(r3SettledBlocked.canContinueFixAndReReview, true, 'User can STILL choose Fix & re-review for Round 4')
+  assert.equal(r3SettledBlocked.continueFixEligibility?.nextRound, 4)
+  assert.equal(r3SettledBlocked.canContinueNextRound, true, 'User can STILL choose Re-review only for Round 4')
+  assert.equal(r3SettledBlocked.continueNextRoundEligibility?.nextRound, 4)
+  const ledgerR3 = readFindingsLedger(run.reportDir)!
+  assert.equal(ledgerR3.entries.find(e => e.issueId === 'RD-002')?.disposition, 'accepted_risk', 'User triage decision survives read-only re-review')
+
+  // Writable Architecture Mode also supports read-only Re-review only with convergence lock in spec!
+  const cfgArch = createDefaultConfig()
+  cfgArch.reviewMode = 'architecture'
+  cfgArch.reviewers = ['codex', 'claude']
+  cfgArch.reviewPolicy.maxRounds = 1
+  cfgArch.reviewPolicy.autoFixAndReReview = true
+  cfgArch.reviewPolicy.allowDirectFixAndReReview = true
+  const archReqId = `writable-arch-rereview-${randomUUID()}`
+  runMultiAgentReview({
+    workspace: ws,
+    config: cfgArch,
+    catalog,
+    clientRequestId: archReqId,
+    mode: 'architecture',
+    dispatchMode: 'orchestrated',
+    resetRound: true,
+    now: new Date(Date.now() - 10_000),
+    execute: makeOrchestratedExec(repo)
+  })
+  let archRun = await waitForSettled(archReqId)
+  fs.writeFileSync(
+    path.join(archRun.reportDir, 'codex-review.md'),
+    makeReport({ round: 1, verdict: 'BLOCKED', findings: [{ severity: 'medium', file: 'src/service.ts', line: 1, title: 'Missing timeout', evidence: 'Hangs' }] })
+  )
+  fs.writeFileSync(path.join(archRun.reportDir, 'claude-review.md'), makeReport({ round: 1, verdict: 'PASS' }))
+  fs.writeFileSync(path.join(archRun.reportDir, 'codex-cross-review.md'), makeReport({ round: 1, verdict: 'BLOCKED', crossReview: { round: 1, converged: true, agreements: [], disagreements: [], additions: [] } }))
+  fs.writeFileSync(path.join(archRun.reportDir, 'claude-cross-review.md'), makeReport({ round: 1, verdict: 'PASS', crossReview: { round: 1, converged: true, agreements: [], disagreements: [], additions: [] } }))
+  archRun = reconcileRunStatus(archReqId)!
+  assert.equal(archRun.canContinueFixAndReReview, true)
+  assert.equal(archRun.canContinueNextRound, true)
+  const archR2 = await continueNextRound({
+    run: archRun,
+    config: cfgArch,
+    catalog,
+    ownerNote: 'Added timeout manually.',
+    execute: makeOrchestratedExec(repo)
+  })
+  assert.equal(archR2.round, 2)
+  assert.equal(archR2.convergenceLocked, true)
+  assert.equal(archR2.fixHandoff, undefined)
+  const archSpecR2 = fs.readFileSync(path.join(archRun.reportDir, 'round-2', 'spec-codex.md'), 'utf8')
+  assert.ok(archSpecR2.includes('Round 2+ Convergence Lock'), 'Writable Architecture read-only re-review includes convergence lock')
+  assert.ok(archSpecR2.includes('reviewdock-verification'), 'Writable Architecture read-only re-review includes verification block')
 }))

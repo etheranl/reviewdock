@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -4525,6 +4525,8 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
           fixPlan: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
           canContinueFixAndReReview: true,
           continueFixEligibility: { eligible: true, remainingHigh: 1, remainingMedium: 2, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
+          canContinueNextRound: true,
+          continueNextRoundEligibility: { eligible: true, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
           selectionSource: 'configured',
           authorizedSubstitutes: [],
           expected: ['codex', 'claude'],
@@ -4552,7 +4554,9 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
           }
         };
 
-        // 1. Visible in ALL 11 locales at 330px with ZERO horizontal overflow, zero clipping, and <= 88px pipeline height
+        // 1. Sub-case A: Promoted Primary CTA (Fix & re-review R3) + Secondary Row (Re-review only R3 + New review)
+        // in ALL 11 locales at 330px with ZERO horizontal overflow, ZERO button clipping, ZERO duplicate bottom buttons, and <= 88px pipeline height!
+        fixture.workspaceProfile = { workspaceKey: 'ws-demo', source: 'workspace', hasOverride: true, displayName: 'demo', focus: 'Saved auth focus' };
         window.nextLatestRun = copy(baseBlockedRun);
         window.nextRunStatus = copy(baseBlockedRun);
         hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo', displayName: 'demo', branch: 'main' } });
@@ -4562,16 +4566,33 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
           fixture.revision = ++rev;
           events['cr.stateChanged'](copy(fixture));
           await tick();
-          const bar = q('[data-continue-fix-bar="true"]');
-          const btn = q('[data-action="continue-fix-rereview"]');
-          check(Boolean(bar && btn), 'Continue +1 bar & button must render in ' + loc);
-          const text = (btn.textContent || '').trim();
-          if (loc === 'en') check(text === 'Fix & re-review +1 round', 'en label mismatch: ' + text);
-          if (loc === 'zh') check(text === '继续修复并复审一次', 'zh label mismatch: ' + text);
-          check(text.length > 0, 'Button text non-empty in ' + loc);
-          const barRect = bar.getBoundingClientRect();
-          const btnRect = btn.getBoundingClientRect();
-          check(btnRect.left >= barRect.left - 1 && btnRect.right <= barRect.right + 1, 'Button must fit inside bar without clipping in ' + loc);
+          const slot = q('#cr-launch-actions-slot');
+          const primaryBtn = q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-fix-rereview"]');
+          const reReviewBtn = q('#cr-launch-actions-slot .launch-secondary-btn[data-action="continue-next-round"]');
+          const newBtn = q('#cr-launch-actions-slot .launch-secondary-btn[data-action="new-review"]');
+          check(Boolean(slot && slot.classList.contains('is-continue-mode')), 'Launch actions slot must enter is-continue-mode in ' + loc);
+          check(Boolean(primaryBtn && reReviewBtn && newBtn), 'Primary Fix & re-review + Re-review only + New review must render in ' + loc);
+          check(!q('[data-continue-fix-bar="true"]') && !q('[data-continue-next-round-box="true"]'), 'No duplicated tiny continue controls in lower card in ' + loc);
+          const pText = (primaryBtn.textContent || '').trim();
+          const rText = (reReviewBtn.textContent || '').trim();
+          const nText = (newBtn.textContent || '').trim();
+          if (loc === 'en') {
+            check(pText === 'Fix & re-review (R3)', 'en primary label mismatch: ' + pText);
+            check(rText === 'Re-review only (R3)', 'en re-review label mismatch: ' + rText);
+            check(nText === 'New review', 'en new review label mismatch: ' + nText);
+          }
+          if (loc === 'zh') {
+            check(pText === '继续修复并复审 (第 3 轮)', 'zh primary label mismatch: ' + pText);
+            check(rText === '仅复审 (第 3 轮)', 'zh re-review label mismatch: ' + rText);
+            check(nText === '新开审阅', 'zh new review label mismatch: ' + nText);
+          }
+          const slotRect = slot.getBoundingClientRect();
+          for (const b of [primaryBtn, reReviewBtn, newBtn]) {
+            const br = b.getBoundingClientRect();
+            check(br.left >= slotRect.left - 1 && br.right <= slotRect.right + 1, 'CTA button must fit inside slot without clipping in ' + loc + ': ' + b.textContent);
+            const sp = b.querySelector('span');
+            if (sp) check(sp.scrollWidth <= sp.clientWidth + 1, 'CTA label must not truncate/clip at 330px in ' + loc + ': ' + sp.textContent);
+          }
           const pipeBox = q('.fix-plan-preview');
           if (pipeBox) {
             const ph = pipeBox.getBoundingClientRect().height;
@@ -4580,23 +4601,29 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
           check(document.documentElement.scrollWidth === 330, 'Zero horizontal overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
 
-        // 2. Hidden when ineligible: PASS, Architecture mode, Bot Home read-only, and active runs
+        // 2. Sub-case C: Writable PASS (0 H/M, even with canContinueNextRound: true!) MUST keep primary CTA as Start Review (never hijacked!)
+        fixture.uiLocale = 'en';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
         const passRun = copy(baseBlockedRun);
         passRun.revision = 8;
         passRun.canContinueFixAndReReview = false;
+        passRun.canContinueNextRound = true;
         passRun.gate = { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true };
         events['cr.runChanged'](passRun);
         await tick();
-        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST hide on PASS run');
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="run-review"]')), 'Writable PASS run must keep primary button as Start Review');
+        check(!q('[data-action="continue-fix-rereview"]') && !q('[data-action="continue-next-round"]'), 'Writable PASS run must not hijack primary CTA');
+        check(q('#cr-focus-input').getAttribute('data-input-mode') === 'focus' && q('#cr-focus-input').value === 'Saved auth focus', 'Focus input restores saved workspace focus on PASS');
 
-        // Writable Architecture mode allows +1 continue-fix button; read-only Architecture mode hides it!
+        // Writable Architecture mode promotes Fix & re-review; read-only Architecture mode promotes Continue Round N (never Fix & re-review)!
         const archWritableRun = copy(baseBlockedRun);
         archWritableRun.revision = 9;
         archWritableRun.reviewMode = 'architecture';
         archWritableRun.canContinueFixAndReReview = true;
         events['cr.runChanged'](archWritableRun);
         await tick();
-        check(Boolean(q('[data-continue-fix-bar="true"]')), 'Button renders in writable Architecture mode (fixPlan.executor !== none)');
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-fix-rereview"]')), 'Writable Architecture mode promotes Fix & re-review onto primary CTA');
 
         const archReadOnlyRun = copy(baseBlockedRun);
         archReadOnlyRun.revision = 10;
@@ -4605,37 +4632,62 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         archReadOnlyRun.allowDirectFixAndReReview = false;
         archReadOnlyRun.fixPlan = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false };
         archReadOnlyRun.canContinueFixAndReReview = true; // even if spoofed, panel double-guards!
+        archReadOnlyRun.canContinueNextRound = true;
         events['cr.runChanged'](archReadOnlyRun);
         await tick();
-        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST NEVER render in read-only Architecture mode');
+        check(!q('[data-action="continue-fix-rereview"]'), 'Read-only Architecture mode MUST NEVER show Fix & re-review');
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-next-round"]')), 'Read-only Architecture mode promotes Continue Round N onto primary CTA');
 
         const botRun = copy(baseBlockedRun);
         botRun.revision = 11;
         botRun.isBotHomeOnly = true;
         botRun.canContinueFixAndReReview = true;
+        botRun.canContinueNextRound = true;
         events['cr.runChanged'](botRun);
         await tick();
-        check(!q('[data-continue-fix-bar="true"]'), 'Button MUST NEVER render in Bot Home read-only mode');
+        check(!q('[data-action="continue-fix-rereview"]') && !q('[data-action="continue-next-round"]'), 'Bot Home read-only mode MUST NEVER show continue CTAs');
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="run-review"]')), 'Bot Home stays Start Review');
 
-        // 3. Click dispatch + double-click disabled protection + transition to active Round 3 / 3 with +1 ext badge
-        fixture.uiLocale = 'en';
-        fixture.revision = ++rev;
-        events['cr.stateChanged'](copy(fixture));
+        // 3. Typing continuation note in #cr-focus-input does NOT call cr.setWorkspaceFocus;
+        // clicking Fix & re-review sends cr.continueFixAndReReview with double-click protection & ownerNote!
         const clickableRun = copy(baseBlockedRun);
         clickableRun.revision = 12;
         events['cr.runChanged'](clickableRun);
         await tick();
 
-        const btn1 = q('[data-action="continue-fix-rereview"]');
+        const focusCallsBefore = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        const noteInput = q('#cr-focus-input');
+        check(noteInput.getAttribute('data-input-mode') === 'continue', 'Top input switches to continue mode');
+        check(noteInput.value === '', 'Continue note input starts clean without showing workspace focus');
+        noteInput.value = 'Focus fix on auth edge case only';
+        noteInput.dispatchEvent(new Event('input', { bubbles: true }));
+        noteInput.dispatchEvent(new Event('focusout', { bubbles: true }));
+        await tick();
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusCallsBefore, 'Typing continuation note MUST NOT call cr.setWorkspaceFocus or corrupt saved focus');
+
+        // 3a. Clicking Re-review only sends cr.continueNextRound with ownerNote!
+        const reRevBtn = q('#cr-launch-actions-slot [data-action="continue-next-round"]');
+        reRevBtn.click();
+        await tick();
+        check(q('#cr-launch-actions-slot [data-action="continue-fix-rereview"]').disabled && q('#cr-launch-actions-slot [data-action="continue-next-round"]').disabled, 'Both continue buttons cross-disable while RPC is in flight');
+        const nrCalls = calls.filter(c => c.method === 'cr.continueNextRound');
+        check(nrCalls.length === 1, 'Clicking Re-review only sends 1 cr.continueNextRound RPC');
+        check(nrCalls[0].input.runId === 'run-continue-ui-r2' && nrCalls[0].input.ownerNote === 'Focus fix on auth edge case only', 'Re-review only passes runId & ownerNote');
+        pending['cr.continueNextRound'].no(new Error('Simulated transient error'));
+        await tick();
+
+        // 3b. Clicking Fix & re-review sends cr.continueFixAndReReview with double-click protection & ownerNote!
+        const btn1 = q('#cr-launch-actions-slot [data-action="continue-fix-rereview"]');
         btn1.click();
         await tick();
-        const btnBusy = q('[data-action="continue-fix-rereview"]');
-        check(Boolean(btnBusy && btnBusy.disabled), 'Button must disable while dispatching to prevent double clicks');
+        const btnBusy = q('#cr-launch-actions-slot [data-action="continue-fix-rereview"]');
+        check(Boolean(btnBusy && btnBusy.disabled), 'Primary button must disable while dispatching to prevent double clicks');
         btnBusy.click();
         await tick();
         const contCalls = calls.filter(c => c.method === 'cr.continueFixAndReReview');
         check(contCalls.length === 1, 'Double click must only send 1 cr.continueFixAndReReview RPC, got ' + contCalls.length);
         check(contCalls[0].input.runId === 'run-continue-ui-r2' && contCalls[0].input.expectedRevision === 12, 'RPC payload matches runId & expectedRevision');
+        check(contCalls[0].input.ownerNote === 'Focus fix on auth edge case only', 'Fix & re-review forwards optional ownerNote');
 
         const activeR3 = copy(baseBlockedRun);
         activeR3.revision = 13;
@@ -4644,6 +4696,7 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         activeR3.manualContinueRound = 3;
         activeR3.manualExtensions = [{ at: nowTs, fromRound: 2, fromMaxRounds: 2, toMaxRounds: 3, remainingHigh: 1, remainingMedium: 2 }];
         activeR3.canContinueFixAndReReview = false;
+        activeR3.canContinueNextRound = false;
         activeR3.fixHandoff.phase = 'fixing';
         activeR3.launched[0].stage = 'promptDelivered';
         activeR3.launched[1].stage = 'promptDelivered';
@@ -4652,10 +4705,26 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         pending['cr.continueFixAndReReview'].ok(activeR3);
         await tick();
 
-        check(!q('[data-continue-fix-bar="true"]'), 'Button hides while extended Round 3 / 3 is active');
+        check(!q('[data-action="continue-fix-rereview"]'), 'Continue CTA hides while extended Round 3 / 3 is active');
         check(q('.run-round-pill').textContent.includes('3 / 3'), 'Round pill updates to Round 3 / 3, got ' + q('.run-round-pill').textContent);
         check(Boolean(q('[data-manual-ext-badge="true"]')), 'Manual +1 extension badge renders on extended run');
+        check(q('#cr-focus-input').getAttribute('data-input-mode') === 'focus' && q('#cr-focus-input').value === 'Saved auth focus', 'Saved workspace focus returns cleanly after dispatch');
         check(document.documentElement.scrollWidth === 330, 'Zero overflow during active extended Round 3 / 3 at 330px');
+
+        // 3c. Clicking New review from Continue mode starts fresh Round 1 via cr.runReview with resetRound: true & untouched saved focus!
+        const backToContinue = copy(baseBlockedRun);
+        backToContinue.revision = 14;
+        events['cr.runChanged'](backToContinue);
+        await tick();
+        q('#cr-focus-input').value = 'Transient note not for new review';
+        q('#cr-focus-input').dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        q('#cr-launch-actions-slot [data-action="new-review"]').click();
+        await tick();
+        const runCalls = calls.filter(c => c.method === 'cr.runReview');
+        check(runCalls.length === 1, 'Clicking New review sends cr.runReview, got ' + runCalls.length);
+        check(runCalls[0].input.resetRound === true, 'New review sends resetRound: true');
+        check(runCalls[0].input.focus === 'Saved auth focus', 'New review uses untouched saved focus, got ' + runCalls[0].input.focus);
 
         check(errors.length === 0, errors.join('|'));
       }
@@ -4664,7 +4733,7 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
   runPanelInChromium(t, scenario)
 })
 
-test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/OFF), read-only owner-note + Continue Next Round (Code & Arch), bot-home lock, and zero 330px overflow across ALL 11 locales', (t?: ChromiumTestContext) => {
+test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/OFF), promoted read-only Continue Round N CTA + New review (Code & Arch), bot-home lock, and zero 330px overflow across ALL 11 locales', (t?: ChromiumTestContext) => {
   const scenario = `<script>
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
       const tick = () => new Promise(r => setTimeout(r, 40));
@@ -4682,7 +4751,7 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
         fixture.config.reviewPolicy.autoFixAndReReview = true;
         fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
         fixture.config.reviewPolicy.fixWithReviewer = false;
-        fixture.workspaceProfile = { workspaceKey: 'ws-arch-loop', source: 'workspace', hasOverride: true, displayName: 'demo-arch-loop', focus: '' };
+        fixture.workspaceProfile = { workspaceKey: 'ws-arch-loop', source: 'workspace', hasOverride: true, displayName: 'demo-arch-loop', focus: 'Saved arch focus' };
 
         const roRunBase = {
           runId: 'run-ro-next-r1',
@@ -4730,7 +4799,7 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
           ]
         };
 
-        // 1. Check ALL 11 locales at 330px: Arch autoFix toggles enabled, pipeline <= 88px in ON & OFF, owner-note + Continue Next Round in BOTH Arch & Code read-only runs, ZERO horizontal overflow!
+        // 1. Check ALL 11 locales at 330px: Arch autoFix toggles enabled, pipeline <= 88px in ON & OFF, promoted Continue Round 2 CTA + New review in BOTH Arch & Code read-only runs, ZERO horizontal overflow & ZERO clipping!
         window.nextLatestRun = copy(roRunBase);
         window.nextRunStatus = copy(roRunBase);
         hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo', displayName: 'demo', branch: 'main' } });
@@ -4752,7 +4821,7 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
           check(Boolean(q('.flow-round-badge')), 'Arch ON pipeline shows loop badge in ' + loc);
           check(document.documentElement.scrollWidth <= 330, 'Arch ON 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
 
-          // B. Architecture mode, autoFix = OFF -> <= 88px pipeline without loop pill + read-only owner-note & Continue to Round 2
+          // B. Architecture mode, autoFix = OFF -> <= 88px pipeline without loop pill + promoted Primary Continue Round 2 CTA + New review
           fixture.config.reviewPolicy.autoFixAndReReview = false;
           fixture.config.reviewPolicy.allowDirectFixAndReReview = false;
           fixture.revision = ++rev;
@@ -4764,11 +4833,16 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
           const hOff = q('.fix-plan-preview').getBoundingClientRect().height;
           check(hOff <= 88, 'Arch OFF pipeline <= 88px in ' + loc + ' (got ' + hOff + ')');
           check(!q('.flow-round-badge'), 'Arch OFF pipeline hides loop badge in ' + loc);
-          check(Boolean(q('[data-continue-next-round-box="true"]')), 'Owner-note + Continue Next Round box renders in Arch read-only for ' + loc);
-          check(Boolean(q('[data-owner-note-input="true"]')) && Boolean(q('[data-action="continue-next-round"]')), 'Textarea & button render in ' + loc);
-          check(document.documentElement.scrollWidth <= 330, 'Arch OFF + owner-note 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+          const roPrimary = q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-next-round"]');
+          const roNew = q('#cr-launch-actions-slot .launch-secondary-btn[data-action="new-review"]');
+          check(Boolean(roPrimary && roNew), 'Promoted Continue Round 2 + New review render in Arch read-only for ' + loc);
+          check(!q('[data-continue-next-round-box="true"]') && !q('[data-owner-note-input="true"]'), 'No duplicate bottom textarea/button in ' + loc);
+          check(q('#cr-focus-input').getAttribute('data-input-mode') === 'continue', 'Top input switches to continue mode in ' + loc);
+          if (loc === 'en') check(roPrimary.textContent.trim() === 'Continue Round 2', 'en primary label mismatch: ' + roPrimary.textContent);
+          if (loc === 'zh') check(roPrimary.textContent.trim() === '继续第 2 轮审阅', 'zh primary label mismatch: ' + roPrimary.textContent);
+          check(document.documentElement.scrollWidth <= 330, 'Arch OFF promoted CTA 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
 
-          // C. Code mode, autoFix = OFF -> <= 88px pipeline + read-only owner-note & Continue to Round 2
+          // C. Code mode, autoFix = OFF -> <= 88px pipeline + promoted Primary Continue Round 2 CTA + New review
           fixture.config.reviewMode = 'code';
           fixture.revision = ++rev;
           events['cr.stateChanged'](copy(fixture));
@@ -4780,11 +4854,11 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
           await tick();
           const hCodeOff = q('.fix-plan-preview').getBoundingClientRect().height;
           check(hCodeOff <= 88, 'Code OFF pipeline <= 88px in ' + loc + ' (got ' + hCodeOff + ')');
-          check(Boolean(q('[data-continue-next-round-box="true"]')), 'Owner-note + Continue Next Round box renders in Code read-only for ' + loc);
-          check(document.documentElement.scrollWidth <= 330, 'Code OFF + owner-note 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
+          check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-next-round"]')), 'Promoted Continue Round 2 renders in Code read-only for ' + loc);
+          check(document.documentElement.scrollWidth <= 330, 'Code OFF promoted CTA 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
 
-        // 2. Hidden in bot-home-readonly and writable runs
+        // 2. Hidden in bot-home-readonly and writable PASS runs (not hijacked!)
         fixture.uiLocale = 'en';
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
@@ -4794,31 +4868,38 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
         botRoRun.canContinueNextRound = true; // even if spoofed, panel double-guards!
         events['cr.runChanged'](botRoRun);
         await tick();
-        check(!q('[data-continue-next-round-box="true"]'), 'Continue Next Round box MUST hide in bot-home-readonly');
+        check(!q('[data-action="continue-next-round"]'), 'Continue Round CTA MUST hide in bot-home-readonly');
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="run-review"]')), 'Bot home stays Start Review');
 
-        const writableRun = copy(roRunBase);
-        writableRun.revision = ++runRev;
-        writableRun.autoFixAndReReview = true;
-        writableRun.fixPlan = { executor: 'origin', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true };
-        writableRun.canContinueNextRound = true; // even if spoofed, panel double-guards!
-        events['cr.runChanged'](writableRun);
+        const writablePassRun = copy(roRunBase);
+        writablePassRun.revision = ++runRev;
+        writablePassRun.autoFixAndReReview = true;
+        writablePassRun.fixPlan = { executor: 'origin', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true };
+        writablePassRun.canContinueFixAndReReview = false;
+        writablePassRun.canContinueNextRound = true;
+        events['cr.runChanged'](writablePassRun);
         await tick();
-        check(!q('[data-continue-next-round-box="true"]'), 'Continue Next Round box MUST hide when fixPlan.executor !== none');
+        check(!q('[data-action="continue-next-round"]'), 'Writable PASS run MUST NOT hijack primary CTA with Continue Round');
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="run-review"]')), 'Writable PASS run stays Start Review');
 
-        // 3. Typing owner note + clicking Continue to Round 2 sends cr.continueNextRound with double-click protection
+        // 3. Typing owner note in top input does NOT pollute saved focus + clicking Continue Round 2 sends cr.continueNextRound with double-click protection
         const readyRun = copy(roRunBase);
         readyRun.revision = ++runRev;
         events['cr.runChanged'](readyRun);
         await tick();
-        const noteEl = q('[data-owner-note-input="true"]');
+        const focusSavesBefore = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        const noteEl = q('#cr-focus-input');
+        check(noteEl.getAttribute('data-input-mode') === 'continue', 'Top input is in continue mode');
         noteEl.value = 'Manual edit applied to src/service.ts; please re-check concurrency.';
         noteEl.dispatchEvent(new Event('input', { bubbles: true }));
+        noteEl.dispatchEvent(new Event('focusout', { bubbles: true }));
         await tick();
-        const nextBtn = q('[data-action="continue-next-round"]');
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusSavesBefore, 'Owner continue note MUST NOT save to cr.setWorkspaceFocus');
+        const nextBtn = q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-next-round"]');
         nextBtn.click();
         await tick();
-        check(q('[data-action="continue-next-round"]').disabled && q('[data-owner-note-input="true"]').disabled, 'Button & textarea disable while cr.continueNextRound is in flight');
-        q('[data-action="continue-next-round"]').click();
+        check(q('#cr-launch-actions-slot [data-action="continue-next-round"]').disabled && q('#cr-focus-input').disabled, 'Button & input disable while cr.continueNextRound is in flight');
+        q('#cr-launch-actions-slot [data-action="continue-next-round"]').click();
         await tick();
         const nextCalls = calls.filter(c => c.method === 'cr.continueNextRound');
         check(nextCalls.length === 1, 'Double click sends strictly 1 cr.continueNextRound RPC, got ' + nextCalls.length);
@@ -4836,7 +4917,8 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
         activeNextR2.gate = { verdict: 'IN_PROGRESS', reason: 'waitingReports', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true };
         pending['cr.continueNextRound'].ok(activeNextR2);
         await tick();
-        check(!q('[data-continue-next-round-box="true"]'), 'Box hides cleanly while Round 2 is active');
+        check(!q('[data-action="continue-next-round"]'), 'Continue CTA hides cleanly while Round 2 is active');
+        check(q('#cr-focus-input').getAttribute('data-input-mode') === 'focus' && q('#cr-focus-input').value === 'Saved arch focus', 'Saved workspace focus restored untouched after dispatch');
         check(q('.run-round-pill').textContent.includes('2 / 2'), 'Round pill updates to 2 / 2');
 
         check(errors.length === 0, errors.join('|'));

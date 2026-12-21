@@ -1325,15 +1325,64 @@ else:
         const settledCode = reconcileRunStatus(activeRun.clientRequestId)!
         assert.equal(settledCode.canContinueFixAndReReview, true)
 
+        // 6a. Fail-closed ownerNote validation on cr.continueFixAndReReview (non-string & >16 KiB)
+        await assert.rejects(
+          () => w.request('cr.continueFixAndReReview', {
+            clientRequestId: activeRun.clientRequestId,
+            runId: settledCode.runId,
+            ownerNote: 123 as unknown as string
+          }),
+          /string/i
+        )
+        await assert.rejects(
+          () => w.request('cr.continueFixAndReReview', {
+            clientRequestId: activeRun.clientRequestId,
+            runId: settledCode.runId,
+            ownerNote: 'a'.repeat(16 * 1024 + 1)
+          }),
+          /16 KiB/i
+        )
+
+        // 6b. Optional ownerNote on cr.continueFixAndReReview is persisted to round-3/owner-notes.md (0o600)
+        // and referenced strictly by path (never shell-interpolated!) in both POSIX and PowerShell specs
+        const guidanceNote = 'Keep existing export signature; do not run $(whoami) or `id`.'
         const continued = await w.request('cr.continueFixAndReReview', {
           clientRequestId: activeRun.clientRequestId,
           runId: settledCode.runId,
-          expectedRevision: settledCode.revision
+          expectedRevision: settledCode.revision,
+          ownerNote: guidanceNote
         })
         assert.equal(continued.round, 3)
         assert.equal(continued.maxRounds, 3)
         assert.equal(continued.manualContinueRound, 3)
         assert.equal(continued.manualExtensions?.length, 1)
+        assert.equal(continued.manualExtensions?.[0].hasOwnerNotes, true)
+        assert.equal(continued.ownerNotesPath, 'round-3/owner-notes.md')
+        const notesPath = path.join(continued.reportDir, 'round-3', 'owner-notes.md')
+        assert.ok(fs.existsSync(notesPath))
+        if (process.platform !== 'win32') {
+          assert.equal(fs.statSync(notesPath).mode & 0o777, 0o600)
+        }
+        assert.ok(fs.readFileSync(notesPath, 'utf8').includes(guidanceNote))
+        const contSpecPosix = fs.readFileSync(path.join(continued.reportDir, 'coordinator-continue-r3.md'), 'utf8')
+        assert.ok(contSpecPosix.includes(notesPath), 'coordinator-continue-r3.md references owner-notes.md by path')
+        assert.equal(contSpecPosix.includes('$(whoami)'), false, 'raw ownerNote must never appear in coordinator-continue-r3.md')
+        const contSpecWin = buildContinuationCoordinatorSpecMarkdown(continued, cfg, catalog, 'en', {
+          fromRound: 2,
+          fromMaxRounds: 2,
+          nextRound: 3,
+          newMaxRounds: 3,
+          roundDir: path.join(continued.reportDir, 'round-3'),
+          previousLedgerPath: path.join(continued.reportDir, 'round-3', 'previous-ledger.json'),
+          previousReportPaths: [path.join(continued.reportDir, 'codex-review.md')],
+          remainingHigh: 1,
+          remainingMedium: 0,
+          ownerNotesPath: notesPath,
+          reusedExisting: true,
+          platform: 'win32'
+        })
+        assert.ok(contSpecWin.includes('Invoke-OrcaCapture') && contSpecWin.includes(notesPath))
+        assert.equal(contSpecWin.includes('$(whoami)'), false)
         assert.equal(fs.readFileSync(getConfigPath(), 'utf8'), configRawBefore, 'RPC must never mutate cr-models.json')
       } finally {
         await w.deactivate()
