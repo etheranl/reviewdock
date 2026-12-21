@@ -865,6 +865,77 @@
         min-width: 0;
       }
 
+      .launch-actions.is-continue-mode {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+      }
+
+      .launch-actions.is-continue-mode .launch-primary-btn {
+        width: 100%;
+        flex: 0 0 auto;
+      }
+
+      .launch-secondary-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .launch-secondary-row.is-split {
+        grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+      }
+
+      .launch-secondary-btn {
+        min-width: 0;
+        height: 28px;
+        padding: 0 8px;
+        border-radius: var(--radius-control);
+        border: 1px solid var(--hairline-strong);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-size: 11px;
+        font-weight: 550;
+        letter-spacing: -0.01em;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        transition:
+          transform 130ms var(--ease-out),
+          background-color 150ms ease,
+          border-color 150ms ease,
+          opacity 150ms ease;
+      }
+
+      .launch-secondary-btn.is-accent {
+        border-color: color-mix(in srgb, var(--primary) 38%, var(--hairline-strong));
+        background: color-mix(in srgb, var(--primary) 9%, var(--surface-control));
+        color: var(--primary);
+      }
+
+      .launch-secondary-btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      .launch-secondary-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .launch-secondary-btn > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
       .launch-primary-btn {
         flex: 1 1 auto;
         min-width: 0;
@@ -1956,60 +2027,6 @@
         word-break: break-word;
       }
 
-      .run-continue-bar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px;
-        flex-wrap: wrap;
-        padding: 5px 7px;
-        border-radius: 6px;
-        border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--hairline));
-        background: color-mix(in srgb, var(--primary) 7%, var(--surface-control));
-        min-width: 0;
-        max-width: 100%;
-        box-sizing: border-box;
-      }
-
-      .run-continue-hint {
-        flex: 1 1 110px;
-        min-width: 0;
-        font-size: 10.5px;
-        line-height: 1.35;
-        color: var(--fg);
-        word-break: break-word;
-        overflow-wrap: anywhere;
-      }
-
-      .run-continue-btn {
-        border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
-        background: color-mix(in srgb, var(--primary) 16%, transparent);
-        color: var(--primary);
-        font-size: 10px;
-        font-weight: 600;
-        line-height: 1.25;
-        padding: 3.5px 8px;
-        border-radius: 5px;
-        cursor: pointer;
-        max-width: 100%;
-        white-space: normal;
-        text-align: center;
-        flex-shrink: 0;
-        transition:
-          transform 120ms var(--ease-out),
-          background-color 140ms var(--ease-out),
-          border-color 140ms var(--ease-out);
-      }
-
-      .run-continue-btn:active:not(:disabled) {
-        transform: scale(0.96);
-      }
-
-      .run-continue-btn:disabled {
-        opacity: 0.45;
-        cursor: default;
-      }
-
       .run-ext-badge {
         font-size: 9.5px;
         line-height: 1.2;
@@ -2021,83 +2038,6 @@
         color: var(--primary);
         white-space: nowrap;
         flex-shrink: 0;
-      }
-
-      .run-next-round-box {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding: 6px 7px;
-        border-radius: 6px;
-        border: 1px solid var(--hairline);
-        background: color-mix(in srgb, var(--surface-control) 82%, transparent);
-        min-width: 0;
-        max-width: 100%;
-        box-sizing: border-box;
-      }
-
-      .run-owner-note-input {
-        width: 100%;
-        min-height: 44px;
-        max-height: 112px;
-        resize: vertical;
-        box-sizing: border-box;
-        border: 1px solid var(--hairline);
-        border-radius: 5px;
-        background: var(--bg);
-        color: var(--fg);
-        font-family: inherit;
-        font-size: 11px;
-        line-height: 1.38;
-        padding: 5px 7px;
-        outline: none;
-        transition: border-color 140ms var(--ease-out);
-      }
-
-      .run-owner-note-input:focus {
-        border-color: color-mix(in srgb, var(--primary) 65%, var(--hairline));
-      }
-
-      .run-owner-note-input::placeholder {
-        color: var(--fg-muted);
-        opacity: 0.78;
-      }
-
-      .run-next-round-actions {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        gap: 6px;
-        min-width: 0;
-        max-width: 100%;
-      }
-
-      .run-next-round-btn {
-        border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
-        background: color-mix(in srgb, var(--primary) 15%, transparent);
-        color: var(--primary);
-        font-size: 10.5px;
-        font-weight: 600;
-        line-height: 1.25;
-        padding: 4px 10px;
-        border-radius: 5px;
-        cursor: pointer;
-        max-width: 100%;
-        white-space: normal;
-        text-align: center;
-        transition:
-          transform 120ms var(--ease-out),
-          background-color 140ms var(--ease-out),
-          border-color 140ms var(--ease-out);
-      }
-
-      .run-next-round-btn:active:not(:disabled) {
-        transform: scale(0.97);
-      }
-
-      .run-next-round-btn:disabled {
-        opacity: 0.45;
-        cursor: default;
       }
 
       .run-cov-tag {
@@ -4495,6 +4435,13 @@
             flowPauseCap: 'Pause',
             flowExecPause: 'Pause review',
             ownerNotePlaceholder: 'Add notes, constraints, or manual changes (optional)',
+            ownerNoteInputPh: 'Add notes or describe manual fixes (optional)',
+            continueFixPrimaryBtn: 'Fix & re-review (R{next})',
+            reReviewOnlyBtn: 'Re-review only (R{next})',
+            reReviewOnlyTip: 'Run Round {next} strictly read-only to verify your manual fixes (no auto-fix phase; saved maxRounds unchanged)',
+            continueNextRoundPrimaryBtn: 'Continue Round {next}',
+            newReviewBtn: 'New review',
+            newReviewTip: 'Start a fresh Round 1 review with current panel settings',
             continueNextRoundBtn: 'Continue to Round {next}',
             continueNextRoundBusy: 'Starting Round {next}…',
             continueNextRoundTip: 'Run Round {next} read-only with optional notes or your manual edits (saved maxRounds unchanged)',
@@ -4788,6 +4735,13 @@
             flowPauseCap: '待确认',
             flowExecPause: '审完待确认',
             ownerNotePlaceholder: '补充说明、约束或已手动修改内容（可选）',
+            ownerNoteInputPh: '补充说明 / 已手动修改内容（可选）',
+            continueFixPrimaryBtn: '继续修复并复审 (第 {next} 轮)',
+            reReviewOnlyBtn: '仅复审 (第 {next} 轮)',
+            reReviewOnlyTip: '以只读方式运行第 {next} 轮复审，验证你的手动修改而不触发自动修复（不修改已保存的 maxRounds）',
+            continueNextRoundPrimaryBtn: '继续第 {next} 轮审阅',
+            newReviewBtn: '新开审阅',
+            newReviewTip: '使用当前面板配置开启全新的第 1 轮审阅',
             continueNextRoundBtn: '继续第 {next} 轮',
             continueNextRoundBusy: '正在启动第 {next} 轮…',
             continueNextRoundTip: '以只读方式继续第 {next} 轮，可附带补充说明或已手动修改内容（不修改已保存的 maxRounds）',
@@ -5081,6 +5035,13 @@
             flowPauseCap: '待確認',
             flowExecPause: '審完待確認',
             ownerNotePlaceholder: '補充說明、約束或已手動修改內容（選填）',
+            ownerNoteInputPh: '補充說明 / 已手動修改內容（選填）',
+            continueFixPrimaryBtn: '繼續修復並複審 (第 {next} 輪)',
+            reReviewOnlyBtn: '僅複審 (第 {next} 輪)',
+            reReviewOnlyTip: '以唯讀方式執行第 {next} 輪複審，驗證你的手動修改而不觸發自動修復（不修改已儲存的 maxRounds）',
+            continueNextRoundPrimaryBtn: '繼續第 {next} 輪審閱',
+            newReviewBtn: '新開審閱',
+            newReviewTip: '使用目前面板設定開啟全新的第 1 輪審閱',
             continueNextRoundBtn: '繼續第 {next} 輪',
             continueNextRoundBusy: '正在啟動第 {next} 輪…',
             continueNextRoundTip: '以唯讀方式繼續第 {next} 輪，可附帶補充說明或已手動修改內容（不修改已儲存的 maxRounds）',
@@ -5374,6 +5335,13 @@
             flowPauseCap: '確認待ち',
             flowExecPause: '完了後確認',
             ownerNotePlaceholder: '補足・制約・手動変更内容（任意）',
+            ownerNoteInputPh: '補足メモ / 手動修正の内容（任意）',
+            continueFixPrimaryBtn: '修正して再レビュー (R{next})',
+            reReviewOnlyBtn: '再レビューのみ (R{next})',
+            reReviewOnlyTip: '自動修正なしで第 {next} ラウンドを読み取り専用で再レビューし手動修正を検証（保存済み maxRounds は不変）',
+            continueNextRoundPrimaryBtn: 'ラウンド {next} を続行',
+            newReviewBtn: '新規レビュー',
+            newReviewTip: '現在のパネル設定で新しく第 1 ラウンドのレビューを開始',
             continueNextRoundBtn: '第 {next} ラウンドへ続行',
             continueNextRoundBusy: '第 {next} ラウンド開始中…',
             continueNextRoundTip: '補足メモや手動変更を反映して第 {next} ラウンドを読み取り専用で続行（保存済み maxRounds は不変）',
@@ -5667,6 +5635,13 @@
             flowPauseCap: '확인 대기',
             flowExecPause: '검토 후 대기',
             ownerNotePlaceholder: '추가 설명, 제약 조건 또는 수동 수정 내용 (선택)',
+            ownerNoteInputPh: '추가 메모 / 수동 수정 내용 (선택)',
+            continueFixPrimaryBtn: '수정 후 재검토 (R{next})',
+            reReviewOnlyBtn: '재검토만 (R{next})',
+            reReviewOnlyTip: '자동 수정 없이 읽기 전용으로 {next}라운드를 재검토하여 수동 수정을 검증 (저장된 maxRounds 유지)',
+            continueNextRoundPrimaryBtn: '{next}라운드 계속',
+            newReviewBtn: '새 리뷰',
+            newReviewTip: '현재 패널 설정으로 새 1라운드 리뷰 시작',
             continueNextRoundBtn: '{next}라운드 계속',
             continueNextRoundBusy: '{next}라운드 시작 중…',
             continueNextRoundTip: '메모나 수동 변경을 반영해 {next}라운드를 읽기 전용으로 계속 (저장된 maxRounds 유지)',
@@ -5960,6 +5935,13 @@
             flowPauseCap: 'Pausa',
             flowExecPause: 'Pausa rev.',
             ownerNotePlaceholder: 'Notas, restricciones o cambios manuales (opcional)',
+            ownerNoteInputPh: 'Notas o cambios manuales (opcional)',
+            continueFixPrimaryBtn: 'Corregir y revisar (R{next})',
+            reReviewOnlyBtn: 'Solo revisar (R{next})',
+            reReviewOnlyTip: 'Ejecutar Ronda {next} en solo lectura para verificar tus cambios manuales sin autocorrección (maxRounds sin cambios)',
+            continueNextRoundPrimaryBtn: 'Seguir ronda {next}',
+            newReviewBtn: 'Nueva revisión',
+            newReviewTip: 'Iniciar una nueva Ronda 1 con la configuración actual del panel',
             continueNextRoundBtn: 'Continuar a Ronda {next}',
             continueNextRoundBusy: 'Iniciando Ronda {next}…',
             continueNextRoundTip: 'Ejecutar Ronda {next} en solo lectura con notas o cambios manuales (sin cambiar maxRounds)',
@@ -6253,6 +6235,13 @@
             flowPauseCap: 'Pause',
             flowExecPause: 'Pause revue',
             ownerNotePlaceholder: 'Notes, contraintes ou modifications manuelles (optionnel)',
+            ownerNoteInputPh: 'Notes ou correctifs manuels (facultatif)',
+            continueFixPrimaryBtn: 'Corriger & revoir (T{next})',
+            reReviewOnlyBtn: 'Revoir seul (T{next})',
+            reReviewOnlyTip: 'Lancer le tour {next} en lecture seule pour vérifier vos correctifs manuels sans correction auto (maxRounds inchangé)',
+            continueNextRoundPrimaryBtn: 'Continuer tour {next}',
+            newReviewBtn: 'Nouvelle revue',
+            newReviewTip: 'Démarrer un nouveau tour 1 avec la configuration actuelle du panneau',
             continueNextRoundBtn: 'Continuer au tour {next}',
             continueNextRoundBusy: 'Démarrage tour {next}…',
             continueNextRoundTip: 'Lancer le tour {next} en lecture seule avec vos notes ou modifications (maxRounds inchangé)',
@@ -6546,6 +6535,13 @@
             flowPauseCap: 'Pausa',
             flowExecPause: 'Pausa rev.',
             ownerNotePlaceholder: 'Notas, restrições ou alterações manuais (opcional)',
+            ownerNoteInputPh: 'Notas ou ajustes manuais (opcional)',
+            continueFixPrimaryBtn: 'Corrigir e revisar (R{next})',
+            reReviewOnlyBtn: 'Só revisar (R{next})',
+            reReviewOnlyTip: 'Executar Rodada {next} somente leitura para verificar seus ajustes manuais sem correção automática (maxRounds inalterado)',
+            continueNextRoundPrimaryBtn: 'Continuar rodada {next}',
+            newReviewBtn: 'Nova revisão',
+            newReviewTip: 'Iniciar uma nova Rodada 1 com as configurações atuais do painel',
             continueNextRoundBtn: 'Continuar para Rodada {next}',
             continueNextRoundBusy: 'Iniciando Rodada {next}…',
             continueNextRoundTip: 'Executar Rodada {next} somente leitura com notas ou edições manuais (maxRounds inalterado)',
@@ -6839,6 +6835,13 @@
             flowPauseCap: 'Пауза',
             flowExecPause: 'Пауза',
             ownerNotePlaceholder: 'Заметки, ограничения или ручные правки (необяз.)',
+            ownerNoteInputPh: 'Заметки или ручные правки (необяз.)',
+            continueFixPrimaryBtn: 'Исправить и проверить (Р{next})',
+            reReviewOnlyBtn: 'Только проверка (Р{next})',
+            reReviewOnlyTip: 'Запустить раунд {next} строго только для чтения для проверки ручных правок без автоисправления (maxRounds без изменений)',
+            continueNextRoundPrimaryBtn: 'Продолжить раунд {next}',
+            newReviewBtn: 'Новый обзор',
+            newReviewTip: 'Начать новый раунд 1 с текущими настройками панели',
             continueNextRoundBtn: 'Перейти к раунду {next}',
             continueNextRoundBusy: 'Запуск раунда {next}…',
             continueNextRoundTip: 'Запустить раунд {next} только для чтения с заметками или ручными правками (maxRounds без изменений)',
@@ -7132,6 +7135,13 @@
             flowPauseCap: 'Bekle',
             flowExecPause: 'Onay bekle',
             ownerNotePlaceholder: 'Notlar, kısıtlar veya manuel değişiklikler (isteğe bağlı)',
+            ownerNoteInputPh: 'Notlar veya manuel düzeltmeler (isteğe bağlı)',
+            continueFixPrimaryBtn: 'Düzelt ve incele (T{next})',
+            reReviewOnlyBtn: 'Sadece incele (T{next})',
+            reReviewOnlyTip: 'Otomatik düzeltme olmadan manuel düzeltmelerini doğrulamak için Tur {next} salt okunur çalıştır (maxRounds değişmez)',
+            continueNextRoundPrimaryBtn: 'Tur {next} devam et',
+            newReviewBtn: 'Yeni inceleme',
+            newReviewTip: 'Mevcut panel ayarlarıyla yeni bir 1. Tur inceleme başlat',
             continueNextRoundBtn: 'Tur {next} ile devam et',
             continueNextRoundBusy: 'Tur {next} başlatılıyor…',
             continueNextRoundTip: 'Notlar veya manuel düzenlemelerle Tur {next} salt okunur çalıştır (maxRounds değişmez)',
@@ -7425,6 +7435,13 @@
             flowPauseCap: 'Pause',
             flowExecPause: 'Pause Prüfung',
             ownerNotePlaceholder: 'Hinweise, Vorgaben oder manuelle Änderungen (optional)',
+            ownerNoteInputPh: 'Hinweise oder manuelle Fixes (optional)',
+            continueFixPrimaryBtn: 'Beheben & prüfen (R{next})',
+            reReviewOnlyBtn: 'Nur prüfen (R{next})',
+            reReviewOnlyTip: 'Runde {next} rein schreibgeschützt ausführen, um manuelle Korrekturen ohne Auto-Fix zu prüfen (maxRounds unverändert)',
+            continueNextRoundPrimaryBtn: 'Weiter zu Runde {next}',
+            newReviewBtn: 'Neues Review',
+            newReviewTip: 'Ein neues Runde-1-Review mit den aktuellen Panel-Einstellungen starten',
             continueNextRoundBtn: 'Weiter zu Runde {next}',
             continueNextRoundBusy: 'Starte Runde {next}…',
             continueNextRoundTip: 'Runde {next} schreibgeschützt mit Notizen oder manuellen Änderungen starten (maxRounds unverändert)',
@@ -10980,80 +10997,6 @@
                 '</div>'
               : ''
 
-          var continueFixHtml = ''
-          if (
-            lr.canContinueFixAndReReview === true &&
-            !ov.active &&
-            !lr.isBotHomeOnly &&
-            !(lr.fixPlan && lr.fixPlan.executor === 'none') &&
-            lr.autoFixAndReReview !== false
-          ) {
-            var cElig = lr.continueFixEligibility || {}
-            var cHigh = typeof cElig.remainingHigh === 'number' ? cElig.remainingHigh : (ov.high || 0)
-            var cMed = typeof cElig.remainingMedium === 'number' ? cElig.remainingMedium : (ov.medium || 0)
-            var cNextRound = typeof cElig.nextRound === 'number' ? cElig.nextRound : (ov.round + 1)
-            var cNextMax = typeof cElig.nextMaxRounds === 'number' ? cElig.nextMaxRounds : Math.max(ov.maxRounds, cNextRound)
-            var continueBusy = state.continuingRunId === lr.runId
-            var continueHint = T('continueFixHint', { h: cHigh, m: cMed })
-            var continueTip = T('continueFixTip', { next: cNextRound, max: cNextMax, h: cHigh, m: cMed })
-            continueFixHtml =
-              '<div class="run-continue-bar" data-continue-fix-bar="true">' +
-              '<span class="run-continue-hint" title="' + esc(continueTip) + '">' + esc(continueHint) + '</span>' +
-              '<button type="button" class="run-continue-btn" data-action="continue-fix-rereview" data-run-id="' +
-              esc(lr.runId) +
-              '" data-round="' +
-              esc(ov.round) +
-              '" title="' +
-              esc(continueTip) +
-              '"' +
-              (continueBusy ? ' disabled' : '') +
-              '>' +
-              esc(continueBusy ? T('continueFixBusy') : T('continueFixBtn')) +
-              '</button>' +
-              '</div>'
-          }
-
-          var continueNextRoundHtml = ''
-          if (
-            lr.canContinueNextRound === true &&
-            !ov.active &&
-            !lr.isBotHomeOnly &&
-            !(lr.fixPlan && lr.fixPlan.executor !== 'none')
-          ) {
-            var nrElig = lr.continueNextRoundEligibility || {}
-            var nrNextRound = typeof nrElig.nextRound === 'number' ? nrElig.nextRound : (ov.round + 1)
-            var nrBusy = state.continuingNextRoundRunId === lr.runId
-            var nrDraft = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[lr.runId]) || ''
-            var nrTip = T('continueNextRoundTip', { next: nrNextRound })
-            continueNextRoundHtml =
-              '<div class="run-next-round-box" data-continue-next-round-box="true">' +
-              '<textarea class="run-owner-note-input" data-owner-note-input="true" data-run-id="' +
-              esc(lr.runId) +
-              '" rows="2" maxlength="16384" placeholder="' +
-              esc(T('ownerNotePlaceholder')) +
-              '" aria-label="' +
-              esc(T('ownerNotePlaceholder')) +
-              '"' +
-              (nrBusy ? ' disabled' : '') +
-              '>' +
-              esc(nrDraft) +
-              '</textarea>' +
-              '<div class="run-next-round-actions">' +
-              '<button type="button" class="run-next-round-btn" data-action="continue-next-round" data-run-id="' +
-              esc(lr.runId) +
-              '" data-round="' +
-              esc(ov.round) +
-              '" title="' +
-              esc(nrTip) +
-              '"' +
-              (nrBusy ? ' disabled' : '') +
-              '>' +
-              esc(nrBusy ? T('continueNextRoundBusy', { next: nrNextRound }) : T('continueNextRoundBtn', { next: nrNextRound })) +
-              '</button>' +
-              '</div>' +
-              '</div>'
-          }
-
           var manualExtCount =
             (Array.isArray(lr.manualExtensions) ? lr.manualExtensions.length : 0) +
             (Array.isArray(lr.manualContinuations) ? lr.manualContinuations.length : 0)
@@ -11111,8 +11054,6 @@
             fixRowHtml +
             '</div>' +
             signOffHtml +
-            continueFixHtml +
-            continueNextRoundHtml +
             findingsHtml +
             archCrossNoteHtml +
             regressionNoteHtml +
@@ -11183,6 +11124,103 @@
           return null
         }
 
+        function resolvePrimaryContinueMode(snap, lr, runOverview) {
+          if (!snap || !lr || !runOverview) return null
+          if (requestUncertain || state.launching || state.stopping || runOverview.active) return null
+          if (isBotChatOnlyMode(snap) || lr.isBotHomeOnly || (lr.fixPlan && lr.fixPlan.reason === 'bot-home-readonly')) return null
+          if (runOverview.retryCurrentRound) return null
+          var isWritableRun = Boolean(
+            !(lr.fixPlan && lr.fixPlan.executor === 'none') &&
+            lr.autoFixAndReReview !== false
+          )
+          if (lr.canContinueFixAndReReview === true && isWritableRun) {
+            var cElig = lr.continueFixEligibility || {}
+            var cHigh = typeof cElig.remainingHigh === 'number' ? cElig.remainingHigh : (runOverview.high || 0)
+            var cMed = typeof cElig.remainingMedium === 'number' ? cElig.remainingMedium : (runOverview.medium || 0)
+            var cNextRound = typeof cElig.nextRound === 'number' ? cElig.nextRound : (runOverview.round + 1)
+            var cNextMax = typeof cElig.nextMaxRounds === 'number' ? cElig.nextMaxRounds : Math.max(runOverview.maxRounds, cNextRound)
+            return {
+              kind: 'fix-and-rereview',
+              runId: lr.runId,
+              round: runOverview.round,
+              nextRound: cNextRound,
+              nextMaxRounds: cNextMax,
+              remainingHigh: cHigh,
+              remainingMedium: cMed,
+              canReReviewOnly: lr.canContinueNextRound !== false
+            }
+          }
+          var isReadOnlyRun = Boolean(
+            (lr.fixPlan && lr.fixPlan.executor === 'none') ||
+            lr.autoFixAndReReview === false
+          )
+          if (lr.canContinueNextRound === true && isReadOnlyRun) {
+            var nrElig = lr.continueNextRoundEligibility || {}
+            var nrNextRound = typeof nrElig.nextRound === 'number' ? nrElig.nextRound : (runOverview.round + 1)
+            var nrNextMax = typeof nrElig.nextMaxRounds === 'number' ? nrElig.nextMaxRounds : Math.max(runOverview.maxRounds, nrNextRound)
+            return {
+              kind: 'readonly-next-round',
+              runId: lr.runId,
+              round: runOverview.round,
+              nextRound: nrNextRound,
+              nextMaxRounds: nrNextMax
+            }
+          }
+          return null
+        }
+
+        function getLaunchNoteInputProps(snap, runOverview) {
+          var activeMode = getReviewMode(snap.config)
+          var isArchMode = activeMode === 'architecture'
+          var cont = resolvePrimaryContinueMode(snap, state.lastLaunch, runOverview)
+          if (cont) {
+            var busy = state.continuingRunId === cont.runId || state.continuingNextRoundRunId === cont.runId
+            var ph = T('ownerNoteInputPh')
+            var val = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[cont.runId]) || ''
+            return {
+              mode: 'continue',
+              runId: cont.runId,
+              value: val,
+              placeholder: ph,
+              title: ph,
+              ariaLabel: ph,
+              maxlength: '16384',
+              disabled: Boolean(busy)
+            }
+          }
+          return {
+            mode: 'focus',
+            runId: '',
+            value: state.reviewFocus || '',
+            placeholder: isArchMode ? T('focusPhArch') : T('focusPh'),
+            title: isArchMode ? T('focusTipArch') : T('focusTip'),
+            ariaLabel: T('focusAria'),
+            maxlength: '',
+            disabled: false
+          }
+        }
+
+        function syncLaunchNoteInput(snap, runOverview) {
+          var el = document.getElementById('cr-focus-input')
+          if (!el) return
+          var props = getLaunchNoteInputProps(snap, runOverview)
+          var prevMode = el.getAttribute('data-input-mode') || 'focus'
+          var prevRunId = el.getAttribute('data-run-id') || ''
+          var switchedContext = prevMode !== props.mode || (props.mode === 'continue' && prevRunId !== props.runId)
+          el.setAttribute('data-input-mode', props.mode)
+          if (props.runId) el.setAttribute('data-run-id', props.runId)
+          else el.removeAttribute('data-run-id')
+          el.placeholder = props.placeholder
+          el.title = props.title
+          el.setAttribute('aria-label', props.ariaLabel)
+          if (props.maxlength) el.setAttribute('maxlength', props.maxlength)
+          else el.removeAttribute('maxlength')
+          el.disabled = props.disabled
+          if (switchedContext) {
+            el.value = props.value
+          }
+        }
+
         function renderLaunchActionsInnerHtml(snap, runOverview) {
           var activeMode = getReviewMode(snap.config)
           var isArchMode = activeMode === 'architecture'
@@ -11192,6 +11230,98 @@
           var activeScope = getReviewScope(snap.config)
           var preview = state.scopePreview
           var lr = state.lastLaunch
+          var scopeReady =
+            preview &&
+            preview.scopeToken &&
+            preview.requestedMode === activeScope &&
+            (!preview.reviewMode || preview.reviewMode === activeMode) &&
+            !(!isArchMode && preview.requestedMode === 'last-commit' && preview.effectiveMode === 'empty')
+          var continueMode = resolvePrimaryContinueMode(snap, lr, runOverview)
+          if (continueMode) {
+            var fixBusy = state.continuingRunId === continueMode.runId
+            var nextBusy = state.continuingNextRoundRunId === continueMode.runId
+            var anyContinueBusy = Boolean(fixBusy || nextBusy)
+            var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || anyContinueBusy)
+            var newReviewDisabled = Boolean(contDisabled || reviewers.length === 0 || !scopeReady)
+            if (continueMode.kind === 'fix-and-rereview') {
+              var fixTip = T('continueFixTip', {
+                next: continueMode.nextRound,
+                max: continueMode.nextMaxRounds,
+                h: continueMode.remainingHigh,
+                m: continueMode.remainingMedium
+              })
+              var reReviewTip = T('reReviewOnlyTip', { next: continueMode.nextRound })
+              var reReviewBtnHtml = continueMode.canReReviewOnly
+                ? '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
+                  esc(continueMode.runId) +
+                  '" data-round="' +
+                  esc(continueMode.round) +
+                  '" title="' +
+                  esc(reReviewTip) +
+                  '"' +
+                  (contDisabled ? ' disabled' : '') +
+                  '><span>' +
+                  esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('reReviewOnlyBtn', { next: continueMode.nextRound })) +
+                  '</span></button>'
+                : ''
+              var newBtnHtml =
+                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+                esc(reviewers.length === 0 ? T('selectReviewerHint') : T('newReviewTip')) +
+                '"' +
+                (newReviewDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('newReviewBtn')) +
+                '</span></button>'
+              return (
+                '<button type="button" class="launch-primary-btn" data-action="continue-fix-rereview" data-primary-cta="continue-fix" data-run-id="' +
+                esc(continueMode.runId) +
+                '" data-round="' +
+                esc(continueMode.round) +
+                '" title="' +
+                esc(fixTip) +
+                '"' +
+                (contDisabled ? ' disabled' : '') +
+                '>' +
+                PLAY_ICON +
+                '<span>' +
+                esc(fixBusy ? T('continueFixBusy') : T('continueFixPrimaryBtn', { next: continueMode.nextRound })) +
+                '</span>' +
+                '</button>' +
+                '<div class="launch-secondary-row' +
+                (continueMode.canReReviewOnly ? ' is-split' : '') +
+                '">' +
+                reReviewBtnHtml +
+                newBtnHtml +
+                '</div>'
+              )
+            }
+            var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
+            return (
+              '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="continue-next" data-run-id="' +
+              esc(continueMode.runId) +
+              '" data-round="' +
+              esc(continueMode.round) +
+              '" title="' +
+              esc(roTip) +
+              '"' +
+              (contDisabled ? ' disabled' : '') +
+              '>' +
+              PLAY_ICON +
+              '<span>' +
+              esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('continueNextRoundPrimaryBtn', { next: continueMode.nextRound })) +
+              '</span>' +
+              '</button>' +
+              '<div class="launch-secondary-row">' +
+              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+              esc(reviewers.length === 0 ? T('selectReviewerHint') : T('newReviewTip')) +
+              '"' +
+              (newReviewDisabled ? ' disabled' : '') +
+              '><span>' +
+              esc(T('newReviewBtn')) +
+              '</span></button>' +
+              '</div>'
+            )
+          }
           var sameScopeAsLast = Boolean(
             lr &&
               (lr.reviewMode || 'code') === activeMode &&
@@ -11235,12 +11365,6 @@
                   : retryPreview && retryPreview.fallbackReason === 'baseline-changed' && runOverview && runOverview.retryCurrentRound
                     ? T('retryBaselineChangedTip')
                     : ''
-          var scopeReady =
-            preview &&
-            preview.scopeToken &&
-            preview.requestedMode === activeScope &&
-            (!preview.reviewMode || preview.reviewMode === activeMode) &&
-            !(!isArchMode && preview.requestedMode === 'last-commit' && preview.effectiveMode === 'empty')
           var launchDisabled =
             state.launching ||
             state.stopping ||
@@ -11683,16 +11807,6 @@
                     end: document.activeElement.selectionEnd
                   }
                 : null
-            var activeOwnerNoteInput =
-              document.activeElement &&
-              progressSlot.contains(document.activeElement) &&
-              document.activeElement.getAttribute('data-owner-note-input')
-                ? {
-                    runId: document.activeElement.getAttribute('data-run-id'),
-                    start: document.activeElement.selectionStart,
-                    end: document.activeElement.selectionEnd
-                  }
-                : null
             progressSlot.innerHTML = nextReceiptHtml
             if (activeReasonInput) {
               var restoredReasonInput = progressSlot.querySelector(
@@ -11706,20 +11820,11 @@
                   } catch (_) {}
                 }
               }
-            } else if (activeOwnerNoteInput) {
-              var restoredNoteInput = progressSlot.querySelector(
-                '[data-owner-note-input="true"][data-run-id="' + activeOwnerNoteInput.runId + '"]'
-              )
-              if (restoredNoteInput && !restoredNoteInput.disabled) {
-                restoredNoteInput.focus()
-                if (typeof activeOwnerNoteInput.start === 'number' && typeof activeOwnerNoteInput.end === 'number') {
-                  try {
-                    restoredNoteInput.setSelectionRange(activeOwnerNoteInput.start, activeOwnerNoteInput.end)
-                  } catch (_) {}
-                }
-              }
             }
           }
+          syncLaunchNoteInput(snap, runOverview)
+          var nextIsContinueMode = Boolean(resolvePrimaryContinueMode(snap, state.lastLaunch, runOverview))
+          actionsSlot.classList.toggle('is-continue-mode', nextIsContinueMode)
           var nextActionsHtml = renderLaunchActionsInnerHtml(snap, runOverview)
           if (actionsSlot.innerHTML !== nextActionsHtml) {
             var activeAction =
@@ -11886,8 +11991,8 @@
             '</div>' +
             '</div>'
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
-          var focusPlaceholder = isArchMode ? T('focusPhArch') : T('focusPh')
-          var focusTitle = isArchMode ? T('focusTipArch') : T('focusTip')
+          var launchNoteProps = getLaunchNoteInputProps(snap, runOverview)
+          var isContinuePrimary = Boolean(resolvePrimaryContinueMode(snap, state.lastLaunch, runOverview))
           return (
             '<section class="section" aria-label="' +
             esc(T('reviewPolicy')) +
@@ -11929,16 +12034,25 @@
             '</div>' +
             '</div>' +
             scopeBlockHtml +
-            '<input type="text" class="focus-input" id="cr-focus-input" value="' +
-            esc(state.reviewFocus) +
+            '<input type="text" class="focus-input" id="cr-focus-input" data-input-mode="' +
+            esc(launchNoteProps.mode) +
+            '"' +
+            (launchNoteProps.runId ? ' data-run-id="' + esc(launchNoteProps.runId) + '"' : '') +
+            (launchNoteProps.maxlength ? ' maxlength="' + esc(launchNoteProps.maxlength) + '"' : '') +
+            ' value="' +
+            esc(launchNoteProps.value) +
             '" placeholder="' +
-            esc(focusPlaceholder) +
+            esc(launchNoteProps.placeholder) +
             '" title="' +
-            esc(focusTitle) +
+            esc(launchNoteProps.title) +
             '" aria-label="' +
-            esc(T('focusAria')) +
-            '" />' +
-            '<div class="launch-actions" id="cr-launch-actions-slot">' +
+            esc(launchNoteProps.ariaLabel) +
+            '"' +
+            (launchNoteProps.disabled ? ' disabled' : '') +
+            ' />' +
+            '<div class="launch-actions' +
+            (isContinuePrimary ? ' is-continue-mode' : '') +
+            '" id="cr-launch-actions-slot">' +
             launchActionsInnerHtml +
             '</div>' +
             '<div id="cr-run-progress-slot">' +
@@ -12208,11 +12322,25 @@
             anchor.before.apply(anchor, source.slice(0, index))
             anchor.after.apply(anchor, source.slice(index + 1))
             if (anchor.id === 'cr-focus-input') {
-              // 切换语言时保留输入值、光标及输入法组词。
+              // 切换语言时保留输入值、光标及输入法组词；切换 focus <-> continue 上下文时安全切换值与属性。
               var field = source[index]
+              var prevMode = anchor.getAttribute('data-input-mode') || 'focus'
+              var nextMode = field.getAttribute('data-input-mode') || 'focus'
+              var prevRunId = anchor.getAttribute('data-run-id') || ''
+              var nextRunId = field.getAttribute('data-run-id') || ''
+              var switchedContext = prevMode !== nextMode || (nextMode === 'continue' && prevRunId !== nextRunId)
+              anchor.setAttribute('data-input-mode', nextMode)
+              if (nextRunId) anchor.setAttribute('data-run-id', nextRunId)
+              else anchor.removeAttribute('data-run-id')
               anchor.placeholder = field.placeholder
               anchor.title = field.title
               anchor.setAttribute('aria-label', field.getAttribute('aria-label'))
+              anchor.disabled = field.disabled
+              if (field.hasAttribute('maxlength')) anchor.setAttribute('maxlength', field.getAttribute('maxlength'))
+              else anchor.removeAttribute('maxlength')
+              if (switchedContext) {
+                anchor.value = field.value
+              }
             } else {
               updateAroundInput(anchor, source[index])
             }
@@ -12979,6 +13107,9 @@
           state.sessionFocusHint = null
           state.progressSpotlight = false
           state.stopping = false
+          state.continuingRunId = null
+          state.continuingNextRoundRunId = null
+          state.ownerContinueNoteByRunId = {}
           requestId = null
           requestUncertain = false
           reuseRequestId = false
@@ -13080,7 +13211,8 @@
           var nextBotWsId = getSnapshotBotWorkspaceId(next)
           var nextWsFocus = next.workspaceProfile && typeof next.workspaceProfile.focus === 'string' ? next.workspaceProfile.focus : ''
           var focusInputEl = document.getElementById('cr-focus-input')
-          var isEditingFocus = Boolean(focusInputEl && document.activeElement === focusInputEl)
+          var isContinueNoteInput = Boolean(focusInputEl && focusInputEl.getAttribute('data-input-mode') === 'continue')
+          var isEditingFocus = Boolean(focusInputEl && !isContinueNoteInput && document.activeElement === focusInputEl)
           var wsChanged = hadPrev && prevWsKey !== nextWsKey
           var botWsChanged = hadPrev && prevBotWsId !== nextBotWsId
           if (wsChanged || botWsChanged) {
@@ -13105,7 +13237,7 @@
               focusSaveRetries = 0
               focusSavedSeq = focusEditSeq
               state.reviewFocus = nextWsFocus
-              if (focusInputEl) focusInputEl.value = nextWsFocus
+              if (focusInputEl && !isContinueNoteInput) focusInputEl.value = nextWsFocus
             }
           }
           if (wsChanged) {
@@ -13131,7 +13263,7 @@
             if (!focusComposing && !state.launching && !isEditingFocus && !focusSaveTimer && !hasUnsavedLocalDraft && (!hadPrev || nextWsFocus !== state.reviewFocus)) {
               if (!hadPrev || next.workspaceProfile) {
                 state.reviewFocus = nextWsFocus
-                if (focusInputEl && focusInputEl.value !== nextWsFocus) {
+                if (focusInputEl && !isContinueNoteInput && focusInputEl.value !== nextWsFocus) {
                   focusInputEl.value = nextWsFocus
                 }
               }
@@ -13434,7 +13566,7 @@
 
         function changeConfig(method, payload) {
           pendingWrites++
-          var btn = appEl.querySelector('[data-action="run-review"]')
+          var btn = appEl.querySelector('.launch-primary-btn')
           if (btn) btn.disabled = true
           var reqPayload = Object.assign({ expectedRevision: state.snapshot.revision }, payload)
           var curWsKey =
@@ -14007,6 +14139,7 @@
               state.lastLaunch = null
               state.sessionFocusHint = null
               state.progressSpotlight = false
+              state.ownerContinueNoteByRunId = {}
             }
             render()
             if (!queryOnly) {
@@ -14023,6 +14156,9 @@
               expectedScopeToken: clickedScopeToken
             }
             if (clickedWsKey) runPayload.expectedTargetWorkspaceKey = clickedWsKey
+            if (launchOpts && launchOpts.resetRound === true) {
+              runPayload.resetRound = true
+            }
             if (launchOpts && (launchOpts.retryScope === 'missing' || launchOpts.retryScope === 'all')) {
               runPayload.retryScope = launchOpts.retryScope
             }
@@ -14143,7 +14279,7 @@
             }
             state.mutatingSlot = true
             pendingWrites++
-            var disableEls = appEl.querySelectorAll('[data-action="add-extra-slot"], [data-action="remove-extra-slot"], [data-action="run-review"]')
+            var disableEls = appEl.querySelectorAll('[data-action="add-extra-slot"], [data-action="remove-extra-slot"], .launch-primary-btn, .launch-secondary-btn')
             for (var dIdx = 0; dIdx < disableEls.length; dIdx++) disableEls[dIdx].disabled = true
             var addPayload = { expectedRevision: snap.revision, baseAgent: addBase }
             var addWsKey =
@@ -14294,6 +14430,9 @@
                   state.pendingUndoKey = null
                   state.sessionFocusHint = null
                   state.progressSpotlight = false
+                  state.continuingRunId = null
+                  state.continuingNextRoundRunId = null
+                  state.ownerContinueNoteByRunId = {}
                   requestId = null
                   requestUncertain = false
                   reuseRequestId = false
@@ -14347,6 +14486,17 @@
               .catch(function (err) {
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
               })
+            return
+          }
+
+          if (action === 'new-review') {
+            if (pendingWrites || restoringRun || state.launching || state.stopping || state.continuingRunId || state.continuingNextRoundRunId) return
+            if (getSelectedReviewers(snap.config).length === 0) {
+              showToast(T('selectReviewerHint'), false)
+              return
+            }
+            state.ownerContinueNoteByRunId = {}
+            submitOrCheck(snap, { resetRound: true })
             return
           }
 
@@ -14425,6 +14575,9 @@
                 state.pendingUndoKey = null
                 state.sessionFocusHint = null
                 state.progressSpotlight = false
+                state.continuingRunId = null
+                state.continuingNextRoundRunId = null
+                state.ownerContinueNoteByRunId = {}
                 closeReportViewer()
                 requestId = null
                 requestUncertain = false
@@ -14729,16 +14882,19 @@
           if (action === 'continue-fix-rereview') {
             var cfRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
             var cfReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!cfRunId || !cfReqId || state.continuingRunId) return
+            if (!cfRunId || !cfReqId || state.continuingRunId || state.continuingNextRoundRunId) return
+            var cfNoteText = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[cfRunId]) || ''
             state.continuingRunId = cfRunId
             updateRunProgressInPlace(false)
             var cfPayload = { clientRequestId: cfReqId, runId: cfRunId }
+            if (cfNoteText) cfPayload.ownerNote = cfNoteText
             if (state.lastLaunch && typeof state.lastLaunch.revision === 'number') {
               cfPayload.expectedRevision = state.lastLaunch.revision
             }
             window.orca.plugin
               .request('cr.continueFixAndReReview', cfPayload)
               .then(function (updated) {
+                if (state.ownerContinueNoteByRunId) delete state.ownerContinueNoteByRunId[cfRunId]
                 if (updated) {
                   receiveRun(updated, true)
                   showToast(T('toastContinueStarted', { r: updated.round || 2, max: updated.maxRounds || updated.round || 2 }), false)
@@ -14757,7 +14913,7 @@
           if (action === 'continue-next-round') {
             var nrRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
             var nrReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!nrRunId || !nrReqId || state.continuingNextRoundRunId) return
+            if (!nrRunId || !nrReqId || state.continuingNextRoundRunId || state.continuingRunId) return
             var nrNoteText = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[nrRunId]) || ''
             state.continuingNextRoundRunId = nrRunId
             updateRunProgressInPlace(false)
@@ -15010,6 +15166,7 @@
         appEl.addEventListener('compositionstart', function (ev) {
           var target = ev.target
           if (target && target.id === 'cr-focus-input') {
+            if (target.getAttribute('data-input-mode') === 'continue') return
             focusComposing = true
             clearFocusSaveTimer()
           }
@@ -15018,6 +15175,14 @@
         appEl.addEventListener('compositionend', function (ev) {
           var target = ev.target
           if (target && target.id === 'cr-focus-input') {
+            if (target.getAttribute('data-input-mode') === 'continue') {
+              var cRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
+              if (cRunId) {
+                if (!state.ownerContinueNoteByRunId) state.ownerContinueNoteByRunId = {}
+                state.ownerContinueNoteByRunId[cRunId] = target.value || ''
+              }
+              return
+            }
             focusComposing = false
             focusSaveRetries = 0
             focusEditSeq++
@@ -15035,15 +15200,15 @@
             }
             return
           }
-          if (target && target.getAttribute && target.getAttribute('data-owner-note-input')) {
-            var noteRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
-            if (noteRunId) {
-              if (!state.ownerContinueNoteByRunId) state.ownerContinueNoteByRunId = {}
-              state.ownerContinueNoteByRunId[noteRunId] = target.value || ''
-            }
-            return
-          }
           if (target && target.id === 'cr-focus-input') {
+            if (target.getAttribute('data-input-mode') === 'continue') {
+              var noteRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
+              if (noteRunId) {
+                if (!state.ownerContinueNoteByRunId) state.ownerContinueNoteByRunId = {}
+                state.ownerContinueNoteByRunId[noteRunId] = target.value || ''
+              }
+              return
+            }
             focusEditSeq++
             state.reviewFocus = target.value || ''
             if (ev.isComposing || focusComposing) return
@@ -15055,6 +15220,7 @@
         appEl.addEventListener('focusout', function (ev) {
           var target = ev.target
           if (target && target.id === 'cr-focus-input') {
+            if (target.getAttribute('data-input-mode') === 'continue') return
             if (focusComposing) return
             flushWorkspaceFocusSave()
           }
