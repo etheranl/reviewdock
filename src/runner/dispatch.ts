@@ -3141,6 +3141,7 @@ export type ContinueFixOptions = {
   run: Run
   config: CrConfig
   catalog: CrCatalog
+  ownerNote?: string
   uiLocale?: SupportedUiLocale
   expectedRevision?: number
   signal?: AbortSignal
@@ -3199,6 +3200,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
   const effectiveCliProbe =
     options.resolveAgentCliBin ??
     (effectiveInvoke === execute ? (agent: AgentId) => resolveAgentCliBin(agent, { platform: effectivePlatform }) : undefined)
+  const trimmedNote = normalizeOwnerContinueNote(options.ownerNote)
   const reportDir = assertReportDirInsideRoot(options.run.reportDir)
   const continueLock = tryAcquireExclusiveLock(path.join(reportDir, '.continue.lock'), STATUS_LOCK_TTL_MS)
   if (!continueLock) {
@@ -3253,6 +3255,23 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     const diskLedger = readFindingsLedger(reportDir) ?? current.findingsLedger ?? null
     if (diskLedger) {
       atomicWriteFile(prevLedgerPath, JSON.stringify(diskLedger, null, 2) + '\n')
+    }
+
+    // Persist optional owner supplementary notes strictly as a 0o600 file on disk (NEVER in shell commands).
+    let ownerNotesAbsPath: string | undefined
+    let ownerNotesRelPath: string | undefined
+    if (trimmedNote.length > 0) {
+      ownerNotesRelPath = `round-${nextRound}/owner-notes.md`
+      ownerNotesAbsPath = path.join(roundDir, 'owner-notes.md')
+      const noteDoc = [
+        `# Owner Supplementary Notes — Round ${nextRound}`,
+        '',
+        'Authoritative guidance, constraints, answers, or summary of manual edits provided by the owner before continuing this round:',
+        '',
+        trimmedNote,
+        ''
+      ].join('\n')
+      atomicWriteFile(ownerNotesAbsPath, noteDoc)
     }
 
     const previousReportPaths = current.launched
@@ -3374,7 +3393,8 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       fromMaxRounds,
       toMaxRounds: newMaxRounds,
       remainingHigh: remaining.high,
-      remainingMedium: remaining.medium
+      remainingMedium: remaining.medium,
+      ...(ownerNotesRelPath ? { hasOwnerNotes: true, ownerNotesPath: ownerNotesRelPath } : {})
     }
 
     const initialFixHandoff = buildFixHandoffForRound(current.coordinator?.agent)
@@ -3409,6 +3429,8 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       target.convergenceLocked = true
       target.previousBlockingCount = remaining.total
       target.manualExtensions = [...(Array.isArray(target.manualExtensions) ? target.manualExtensions : []), extensionEntry]
+      if (ownerNotesRelPath) target.ownerNotesPath = ownerNotesRelPath
+      else delete target.ownerNotesPath
       target.fixPlan = structuredClone(frozenPlan)
       target.allowDirectFixAndReReview = true
       target.autoFixAndReReview = true
@@ -3495,6 +3517,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       expectedReviewers: [...persistedRun.expected],
       ...(persistedRun.leadReviewer ? { leadReviewer: persistedRun.leadReviewer } : {}),
       ...(fixQueueSlots.length > 0 ? { fixQueue: fixQueueSlots, activeFixSlot: fixQueueSlots[0] } : {}),
+      ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {}),
       updatedAt: nowMs
     })
 
@@ -3513,6 +3536,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
           previousReportPaths,
           remainingHigh: remaining.high,
           remainingMedium: remaining.medium,
+          ...(ownerNotesAbsPath ? { ownerNotesPath: ownerNotesAbsPath } : {}),
           reusedExisting,
           coordinatorAgent: coordAgent,
           fixPlan: frozenPlan,
@@ -3900,6 +3924,9 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     )
 
     const frozenPlan = resolveEffectiveFixPlan(current)
+    const wasWritable = frozenPlan.executor !== 'none'
+    const archivedHistory = collectCycleFixHistory(current)
+    const remainingBefore = wasWritable ? countRemainingActionableBlocking(current) : null
     const originLineup = current.originReviewers && current.originReviewers.length > 0
       ? [...current.originReviewers]
       : [...current.expected]
@@ -3948,10 +3975,12 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       ]
       if (ownerNotesRelPath) target.ownerNotesPath = ownerNotesRelPath
       else delete target.ownerNotesPath
+      // Preserve frozen fixPlan & auto-fix metadata so if Round N still finds H/M blockers,
+      // the owner can STILL choose either Fix & re-review OR Re-review only for Round N+1!
       target.fixPlan = structuredClone(frozenPlan)
-      target.allowDirectFixAndReReview = false
-      target.autoFixAndReReview = false
-      target.fixWithReviewer = false
+      target.allowDirectFixAndReReview = wasWritable
+      target.autoFixAndReReview = wasWritable
+      target.fixWithReviewer = wasWritable && frozenPlan.executor === 'reviewer'
       target.originReviewers = [...originLineup]
       target.dispatchMode = 'orchestrated'
       target.dispatchSettled = false
@@ -3962,9 +3991,15 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       if (refreshedScope.headSha) target.headSha = refreshedScope.headSha
       if (refreshedScope.baselineDigest) target.baselineDigest = refreshedScope.baselineDigest
       target.resolvedScopeSummary = refreshedScope.preview.summary
+      if (archivedHistory.length > 0) target.fixHistory = structuredClone(archivedHistory)
       target.launched = structuredClone(nextLaunched)
       if (diskLedger) target.findingsLedger = structuredClone(diskLedger)
-      delete target.convergenceLocked
+      if (wasWritable) {
+        target.convergenceLocked = true
+        if (remainingBefore) target.previousBlockingCount = remainingBefore.total
+      } else {
+        delete target.convergenceLocked
+      }
       delete target.stopRequestedAt
       delete target.stopReason
       delete target.stopCoordinatorDelivery
@@ -4022,6 +4057,15 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     }
 
     // Write per-reviewer strictly read-only specs inside round-<nextRound>/ (referencing owner-notes.md by path only).
+    // Always pass a read-only fixPlanOverride into reviewer specs so this pass never advertises an automatic fix phase,
+    // while keeping Round 2+ regression convergence lock active when continuing from a previously writable run.
+    const readOnlyRoundPlan: CrFixPlan = {
+      executor: 'none',
+      reason: 'policy-off',
+      autoFixRequested: false,
+      fixWithReviewerRequested: false,
+      hasIndependentReReview: false
+    }
     for (const item of persistedRun.launched) {
       const sKey = slotKeyOf(item)
       const specPath = path.join(roundDir, `spec-${sKey}.md`)
@@ -4030,7 +4074,8 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
         buildReviewSpecMarkdown(sKey, persistedRun, refreshedScope.promptText, item.reportPath, uiLocale, undefined, {
           readOnlyOverride: true,
           previousReports: previousReportPaths,
-          fixPlanOverride: frozenPlan,
+          ...(wasWritable ? { previousRunId: current.runId, previousLedger: diskLedger, sameScopeConfirmed: true } : {}),
+          fixPlanOverride: readOnlyRoundPlan,
           ...(ownerNotesAbsPath ? { ownerNotesPath: ownerNotesAbsPath } : {}),
           platform: effectivePlatform
         })
@@ -4066,6 +4111,7 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
           previousReportPaths,
           ...(ownerNotesAbsPath ? { ownerNotesPath: ownerNotesAbsPath } : {}),
           resolvedScopeSummary: refreshedScope.preview.summary,
+          regressionLock: wasWritable,
           reusedExisting,
           coordinatorAgent: coordAgent,
           platform: effectivePlatform

@@ -904,6 +904,8 @@ export type CrManualExtensionEntry = {
   toMaxRounds: number
   remainingHigh: number
   remainingMedium: number
+  hasOwnerNotes?: boolean
+  ownerNotesPath?: string
 }
 
 export type CrContinueFixEligibilityReason =
@@ -1023,13 +1025,13 @@ export type CrReviewLaunchResult = {
   continueFixEligibility?: CrContinueFixEligibility
   /** Audit trail of explicit user-triggered "+1 round" manual extensions for this run */
   manualExtensions?: CrManualExtensionEntry[]
-  /** Authoritative backend eligibility flag for manual read-only next-round continuation (autoFix=false, Code & Architecture) */
+  /** Authoritative backend eligibility flag for manual read-only next-round continuation (any settled/paused/halted non-Bot-Home Code or Architecture run) */
   canContinueNextRound?: boolean
   /** Detailed backend eligibility for manual read-only next-round continuation */
   continueNextRoundEligibility?: CrContinueNextRoundEligibility
   /** Audit trail of explicit user-triggered read-only manual continuations (with optional owner notes) */
   manualContinuations?: CrManualContinuationEntry[]
-  /** Relative path to current round's persisted owner-notes.md when provided via cr.continueNextRound */
+  /** Relative path to current round's persisted owner-notes.md when provided via cr.continueNextRound or cr.continueFixAndReReview */
   ownerNotesPath?: string
   /** Round number authorized by manual continuation so convergence halt never trips prematurely before this round settles */
   manualContinueRound?: number
@@ -1239,6 +1241,7 @@ declare module 'orca' {
         clientRequestId?: string
         runId?: string
         expectedRevision?: number
+        ownerNote?: string
       } | undefined
       output: CrReviewLaunchResult
     }

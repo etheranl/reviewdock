@@ -3256,6 +3256,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('cr.continueFixAndReReview', async (input, context) => {
     uiLocale = detectOrcaUiLocale()
     reloadSnapshot()
+    // Fail-closed ownerNote validation BEFORE touching workspace locks or state.
+    const validatedNote = normalizeOwnerContinueNote(input?.ownerNote)
     const { focusedCtx, configSnap } = await resolveFocusedContextForAction()
     if (focusedCtx.isBotHomeOnly) {
       throw Error('Bot Home review mode is strictly read-only and cannot continue with code fixes.')
@@ -3314,6 +3316,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         run: targetRun,
         config: effective,
         catalog: cachedCatalog,
+        ownerNote: validatedNote,
         uiLocale,
         expectedRevision: input?.expectedRevision,
         signal: context?.signal,

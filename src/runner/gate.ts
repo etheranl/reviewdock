@@ -1418,7 +1418,9 @@ export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRun
 /**
  * Authoritative fail-closed eligibility evaluator for manual read-only next-round continuation
  * (`cr.continueNextRound`) with optional owner supplementary notes (`owner-notes.md`).
- * Applies to BOTH Code Mode and Architecture Mode when `autoFix = false` (read-only) and NOT `bot-home-readonly`.
+ * Applies to ANY non-Bot-Home settled/paused/halted Code or Architecture run when no active run
+ * is running — including `autoFix = true` runs that stopped at `maxRounds` or halted (allowing
+ * strictly read-only re-review of manual edits without running another automatic fix phase).
  */
 export function evaluateContinueNextRound(run: Run, precomputedGate?: CrRunGate): CrContinueNextRoundEligibility {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
@@ -1434,10 +1436,6 @@ export function evaluateContinueNextRound(run: Run, precomputedGate?: CrRunGate)
 
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') {
     return fail('bot-home-readonly')
-  }
-  const plan = resolveEffectiveFixPlan(run)
-  if (plan.executor !== 'none') {
-    return fail('auto-fix-enabled')
   }
   if (isRunActive(run)) {
     return fail('run-active')

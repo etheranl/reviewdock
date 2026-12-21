@@ -316,6 +316,89 @@ export function buildReviewSpecMarkdown(
   const siblingIsolationInstruction =
     `**Independent Review Isolation**: Do NOT read, inspect, or reference sibling reviewers' \`*-review.md\` or \`spec-*.md\` files inside the current round directory (\`${currentReportDir}\`) — form your findings independently so parallel reviewers never anchor on each other. You MAY read files explicitly referenced in this spec (such as \`proposal-brief.md\`, previous-round reports from earlier directories, and peer fix summaries/patches).`
 
+  const buildConvergenceLockSections = (): string[] => {
+    const out: string[] = []
+    if (!handoffContext && round >= 2 && hasPreviousReportContext) {
+      out.push(
+        '## Previous Round Context',
+        [
+          ...(specOptions?.previousRunId ? [`Previous run ID: ${specOptions.previousRunId}`] : []),
+          'Previous round review reports (same confirmed review scope):',
+          ...previousReports.map(p => `- ${p}`),
+          `Verify whether the High/Medium findings reported in Round ${Math.max(1, round - 1)} are resolved without introducing regressions.`
+        ].join('\n')
+      )
+    }
+    out.push(
+      [
+        '## Round 2+ Convergence Lock (Strict Regression-Only Verification)',
+        '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium findings are actually resolved (and adjudicate any author-rejected findings listed below), and (b) whether the fix patch or manual edits introduced any **new, objectively demonstrable High/Medium regression**.',
+        isFullRepo
+          ? '2. **Do NOT expand scope or re-scan the entire repository**: never re-scan the full repository or re-audit untouched code from earlier rounds to hunt for fresh issues.'
+          : '2. **Do NOT expand scope**: never re-audit untouched code from earlier rounds to hunt for fresh issues.',
+        '3. **Never block on style or alternative designs**: if the fix is correct, safe, and tests pass — even if you would implement it differently — rate `PASS` or `PASS_WITH_NOTES` and place alternative suggestions under `Info` (NEVER `Medium` or `High`).'
+      ].join('\n')
+    )
+
+    const prevLedger = specOptions?.previousLedger
+    const trackedBlockers = prevLedger
+      ? prevLedger.entries.filter(e => isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e))
+      : []
+    const userTriagedItems = prevLedger
+      ? prevLedger.entries.filter(e => e.validityActor === 'user' || e.dispositionActor === 'user')
+      : []
+    const fixItems = trackedBlockers.filter(e => !isEntryAuthorRejectedOrDisputed(e))
+    const disputedItems = trackedBlockers.filter(e => isEntryAuthorRejectedOrDisputed(e))
+
+    const verificationLines: string[] = [
+      '## Required Per-Issue Verification (`reviewdock-verification`)',
+      'Report the verification status of EVERY tracked `issueId` from the previous round in a dedicated fenced `reviewdock-verification` JSON block (strictly separate from `reviewdock-findings`). Omitting the `reviewdock-verification` block or omitting any required `issueId` causes the round gate to settle as `INCOMPLETE` (`missingVerification`):'
+    ]
+    if (fixItems.length > 0) {
+      verificationLines.push('### Items To Verify Fix (`fixed` | `not_fixed` | `regressed`)')
+      for (const e of fixItems) {
+        const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
+        const note = e.dispositionReason ? ` — note: ${e.dispositionReason}` : ''
+        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]${loc}: ${e.title}${note}`)
+      }
+    }
+    if (disputedItems.length > 0) {
+      verificationLines.push(
+        '### Author-Rejected / Disputed Items To Adjudicate (`upheld` | `withdrawn`)',
+        'Independently inspect the code and the author’s counter-evidence below. Vote `"upheld"` if the defect still stands, or `"withdrawn"` **ONLY with concrete verified `"evidence"`** (a `"withdrawn"` vote without verified `"evidence"` is conservatively treated as `"upheld"` / `disputed`):'
+      )
+      for (const e of disputedItems) {
+        const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
+        const reasonPart = e.validityReason ? ` | Author reason: ${e.validityReason}` : ''
+        const counterPart = e.counterEvidence ? ` | Author counter-evidence: ${e.counterEvidence}` : ''
+        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]${loc}: ${e.title}${reasonPart}${counterPart}`)
+      }
+    }
+    if (userTriagedItems.length > 0) {
+      verificationLines.push('### Persisted User Triage Decisions (Honor These Decisions)')
+      for (const e of userTriagedItems) {
+        const decisionDesc =
+          e.validity === 'rejected' && e.validityActor === 'user'
+            ? 'user-rejected'
+            : e.disposition === 'accepted_risk'
+              ? 'user-accepted-risk'
+              : e.disposition === 'to_fix'
+                ? 'user-selected-to-fix'
+                : `${e.validity}/${e.disposition}`
+        const reasonPart = e.dispositionReason || e.validityReason ? ` (${e.dispositionReason || e.validityReason})` : ''
+        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]: ${decisionDesc}${reasonPart}`)
+      }
+    }
+    verificationLines.push(
+      '```reviewdock-verification',
+      '[{"issueId":"RD-001","result":"fixed","note":"Verified guard added"},{"issueId":"RD-002","result":"upheld","note":"Still reachable on empty input","evidence":"src/example.ts:42 has no null guard"}]',
+      '```',
+      '- Report ONLY **new** regressions introduced by the fix patch or manual edits in `reviewdock-findings` (do not duplicate prior `issueId`s as new findings).'
+    )
+    out.push(verificationLines.join('\n'))
+    return out
+  }
+
   if (isArchitecture) {
     const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
     if (isArchCrossReviewRound) {
@@ -423,6 +506,7 @@ export function buildReviewSpecMarkdown(
         '3. **Trade-offs, Simpler Alternatives & Overturn Conditions**',
         '4. **Open Questions for Decision**'
       ].join('\n'),
+      ...(shouldApplyConvergenceLock ? buildConvergenceLockSections() : []),
       `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
       'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links. For every **High / Medium** blocking finding, include `"evidence"` citing the concrete failure scenario, contract violation, or reproduction condition (omitting `"evidence"` flags the finding as "No evidence" without changing severity). Use workspace-relative doc/module/file paths when applicable; set `"line": 0` (or omit `line`/`file`) for system-level or document-level findings, and use concrete `"line": <n>` (`n > 0`) whenever citing a specific line in code or an RFC:\n```reviewdock-findings\n[{"severity":"high","file":"docs/rfc.md","line":0,"title":"Short architectural risk summary","detail":"Concrete failure scenario, trade-off, or recommended design change","evidence":"Concrete trigger condition or invariant broken in docs/rfc.md"}]\n```',
       ...(archWholeRepoCoverage ? [coverageBlockInstruction] : []),
@@ -553,73 +637,10 @@ export function buildReviewSpecMarkdown(
   )
 
   if (shouldApplyConvergenceLock) {
-    sections.push(
-      [
-        '## Round 2+ Convergence Lock (Strict Regression-Only Verification)',
-        '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium findings are actually resolved (and adjudicate any author-rejected findings listed below), and (b) whether the fix patch itself introduced any **new, objectively demonstrable High/Medium regression**.',
-        isFullRepo
-          ? '2. **Do NOT expand scope or re-scan the entire repository**: never re-scan the full repository or re-audit untouched code from earlier rounds to hunt for fresh issues.'
-          : '2. **Do NOT expand scope**: never re-audit untouched code from earlier rounds to hunt for fresh issues.',
-        '3. **Never block on style or alternative designs**: if the fix is correct, safe, and tests pass — even if you would implement it differently — rate `PASS` or `PASS_WITH_NOTES` and place alternative suggestions under `Info` (NEVER `Medium` or `High`).'
-      ].join('\n')
-    )
-
-    const prevLedger = specOptions?.previousLedger
-    const trackedBlockers = prevLedger
-      ? prevLedger.entries.filter(e => isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e))
-      : []
-    const userTriagedItems = prevLedger
-      ? prevLedger.entries.filter(e => e.validityActor === 'user' || e.dispositionActor === 'user')
-      : []
-    const fixItems = trackedBlockers.filter(e => !isEntryAuthorRejectedOrDisputed(e))
-    const disputedItems = trackedBlockers.filter(e => isEntryAuthorRejectedOrDisputed(e))
-
-    const verificationLines: string[] = [
-      '## Required Per-Issue Verification (`reviewdock-verification`)',
-      'Report the verification status of EVERY tracked `issueId` from the previous round in a dedicated fenced `reviewdock-verification` JSON block (strictly separate from `reviewdock-findings`). Omitting the `reviewdock-verification` block or omitting any required `issueId` causes the round gate to settle as `INCOMPLETE` (`missingVerification`):'
-    ]
-    if (fixItems.length > 0) {
-      verificationLines.push('### Items To Verify Fix (`fixed` | `not_fixed` | `regressed`)')
-      for (const e of fixItems) {
-        const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
-        const note = e.dispositionReason ? ` — note: ${e.dispositionReason}` : ''
-        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]${loc}: ${e.title}${note}`)
-      }
-    }
-    if (disputedItems.length > 0) {
-      verificationLines.push(
-        '### Author-Rejected / Disputed Items To Adjudicate (`upheld` | `withdrawn`)',
-        'Independently inspect the code and the author’s counter-evidence below. Vote `"upheld"` if the defect still stands, or `"withdrawn"` **ONLY with concrete verified `"evidence"`** (a `"withdrawn"` vote without verified `"evidence"` is conservatively treated as `"upheld"` / `disputed`):'
-      )
-      for (const e of disputedItems) {
-        const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
-        const reasonPart = e.validityReason ? ` | Author reason: ${e.validityReason}` : ''
-        const counterPart = e.counterEvidence ? ` | Author counter-evidence: ${e.counterEvidence}` : ''
-        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]${loc}: ${e.title}${reasonPart}${counterPart}`)
-      }
-    }
-    if (userTriagedItems.length > 0) {
-      verificationLines.push('### Persisted User Triage Decisions (Honor These Decisions)')
-      for (const e of userTriagedItems) {
-        const decisionDesc =
-          e.validity === 'rejected' && e.validityActor === 'user'
-            ? 'user-rejected'
-            : e.disposition === 'accepted_risk'
-              ? 'user-accepted-risk'
-              : e.disposition === 'to_fix'
-                ? 'user-selected-to-fix'
-                : `${e.validity}/${e.disposition}`
-        const reasonPart = e.dispositionReason || e.validityReason ? ` (${e.dispositionReason || e.validityReason})` : ''
-        verificationLines.push(`- **${e.issueId}** [${e.severity.toUpperCase()}]: ${decisionDesc}${reasonPart}`)
-      }
-    }
-    verificationLines.push(
-      '```reviewdock-verification',
-      '[{"issueId":"RD-001","result":"fixed","note":"Verified guard added"},{"issueId":"RD-002","result":"upheld","note":"Still reachable on empty input","evidence":"src/example.ts:42 has no null guard"}]',
-      '```',
-      '- Report ONLY **new** regressions introduced by the fix patch in `reviewdock-findings` (do not duplicate prior `issueId`s as new findings).'
-    )
-    sections.push(verificationLines.join('\n'))
+    const convSections = buildConvergenceLockSections()
+    // Avoid duplicating '## Previous Round Context' when already appended above for Code mode.
+    const alreadyHasPrevCtx = !handoffContext && round >= 2 && hasPreviousReportContext
+    sections.push(...(alreadyHasPrevCtx ? convSections.slice(2) : convSections))
   }
 
   sections.push(
@@ -1683,7 +1704,8 @@ export function buildCoordinatorSpecMarkdown(
 
 /**
  * Coordinator brief for manual read-only next-round continuation (`cr.continueNextRound`)
- * across BOTH Code Mode and Architecture Mode (`autoFix = false`, non-Bot-Home).
+ * across BOTH Code Mode and Architecture Mode (non-Bot-Home — including read-only re-review
+ * of manual user edits after a writable `autoFix = true` run settled/halted).
  *
  * Security: `ownerNotesPath` is referenced strictly as a file path on disk — raw owner note
  * text is NEVER interpolated into shell command strings or CLI arguments.
@@ -1703,6 +1725,7 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
     previousReportPaths: readonly string[]
     ownerNotesPath?: string
     resolvedScopeSummary?: string
+    regressionLock?: boolean
     reusedExisting: boolean
     coordinatorAgent?: AgentId
     platform?: NodeJS.Platform
@@ -1877,9 +1900,14 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
     `Before starting reviewers${isIntraArchCross ? ', peer cross-review,' : ''} or Lead confirmation, check \`${stopFile}\`. If it exists, stop immediately.`,
     '## Hard Read-Only & Continuity Rules',
     [
-      '- **STRICTLY READ-ONLY**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply patches, do **NOT** enter `phase: "fixing"`, and do **NOT** run `git commit`, `git push`, `git checkout`, or `git reset`.',
+      '- **STRICTLY READ-ONLY (NO FIX PHASE)**: Do **NOT** modify, create, or delete any project files in the workspace, do **NOT** apply patches, do **NOT** enter `phase: "fixing"`, and do **NOT** run `git commit`, `git push`, `git checkout`, or `git reset`. Honor the owner\'s manual edits cleanly.',
       `- **PAUSE AFTER ROUND ${nextRound} / ${newMaxRounds}**: Complete strictly ONE read-only Round ${nextRound}, then **PAUSE & STOP** so the owner can inspect results and optionally continue again!`,
-      `- **Shared Ledger & Prior History**: Keep all stable \`RD-NNN\` IDs, user per-finding triage decisions (\`actor === "user"\`), and prior rounds' reports intact. Previous ledger snapshot: \`${options.previousLedgerPath}\`.`,
+      `- **Shared Ledger & Prior History**: Keep all stable \`RD-NNN\` IDs, user per-finding triage decisions (\`actor === "user"\`), and prior rounds' reports & \`fix-*.patch\` snapshots intact. Previous ledger snapshot: \`${options.previousLedgerPath}\`.`,
+      ...(options.regressionLock
+        ? [
+            `- **Round 2+ Regression Convergence Lock**: Reviewers verify ONLY (a) whether remaining High/Medium blocking findings from Round ${options.fromRound} are resolved by the owner's manual edits (reporting per-issue status in \`reviewdock-verification\`), and (b) whether the manual edits introduced any new objective High/Medium regressions — **NO full baseline rescan**!`
+          ]
+        : []),
       ...(options.ownerNotesPath
         ? [`- **Owner Supplementary Notes**: Read \`${options.ownerNotesPath}\` from disk (also referenced inside every reviewer spec) and treat the owner's constraints, answers, or manual-change notes as authoritative guidance for Round ${nextRound}.`]
         : ['- **Refreshed Workspace State**: Inspect the current workspace diff/files cleanly so any manual edits the owner made while paused are reflected in Round ' + nextRound + '.'])
@@ -2036,6 +2064,7 @@ export function buildContinuationCoordinatorSpecMarkdown(
     previousReportPaths: readonly string[]
     remainingHigh: number
     remainingMedium: number
+    ownerNotesPath?: string
     reusedExisting: boolean
     coordinatorAgent?: AgentId
     fixPlan?: CrFixPlan
@@ -2255,6 +2284,7 @@ export function buildContinuationCoordinatorSpecMarkdown(
     `Run directory (shared in-place): ${run.reportDir}`,
     `Continuation round artifact directory: ${roundDir}`,
     `Authoritative shared findings ledger: ${ledgerPath}`,
+    ...(options.ownerNotesPath ? [`Owner supplementary notes file (authoritative): ${options.ownerNotesPath}`] : []),
     `Report language: ${reportLang}`,
     `Manual extension audit: Round ${options.fromRound} / ${options.fromMaxRounds} → Round ${nextRound} / ${newMaxRounds} (remaining ${options.remainingHigh} High / ${options.remainingMedium} Medium)`,
     `Before starting fixes, launching reviewers, running peer cross-review, or running Lead confirmation, check \`${stopFile}\`. If it exists, stop immediately.`,
@@ -2263,6 +2293,9 @@ export function buildContinuationCoordinatorSpecMarkdown(
       `- **STRICTLY ONE CYCLE — HARD STOP AT ROUND ${nextRound} / ${newMaxRounds}**: Execute ONLY this single user-authorized Fix → ${isIntraArchCross ? 'Independent Re-Review → Intra-Round Peer Cross-Review' : 'Regression Re-Review'}${leadSlot ? ' → Lead Confirmation' : ''} cycle for Round ${nextRound}. **NEVER** automatically start Round ${nextRound + 1} even if findings remain!`,
       `- **Preserve All Prior Artifacts**: Write all Round ${nextRound} fix summaries, isolated patches, specs, dispatch receipts, reviewer reports${isIntraArchCross ? ', intra-round `*-cross-review.md` files' : ''}, and Lead confirmation inside \`${roundDir}\` so previous rounds' reports and \`fix-*.patch\` files in \`${run.reportDir}\` remain completely intact and undoable via LIFO.`,
       `- **Shared Ledger Continuity**: Keep all stable \`RD-NNN\` IDs, user per-finding triage decisions (\`actor === "user"\`), and Lead Reviewer curation state in \`${ledgerPath}\` (previous-round snapshot saved at \`${options.previousLedgerPath}\`).`,
+      ...(options.ownerNotesPath
+        ? [`- **Owner Supplementary Notes**: Read \`${options.ownerNotesPath}\` from disk (and reference its file path in fixer/reviewer/Lead specs) — treat the owner's supplementary guidance, constraints, or manual-edit summary as authoritative for Round ${nextRound}.`]
+        : []),
       ...(isArchitecture
         ? [`- **Target-Aware Architecture Modification**: For a code repository target, edit the corresponding code/docs in workspace and capture \`fix-*.patch\`; for a conversation design proposal target (\`proposal-brief.md\` only), update \`proposal-brief.md\` and write \`${path.join(roundDir, 'revised-proposal.md')}\` recording applied revisions.`]
         : [])
@@ -2383,7 +2416,7 @@ export function buildContinuationCoordinatorSpecMarkdown(
       'Once Step 1 finishes with applied fixes (and `' + stopFile + '` does not exist):',
       `1. **Write Strictly Read-Only Regression Specs Inside \`${roundDir}\`**: For every frozen reviewer below, write \`${roundDir}/spec-<slotId>.md\` containing:`,
       `   - \`Review mode: code\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${run.expected.join(', ')}\`, \`Round: ${nextRound} / ${newMaxRounds}\`, \`Max rounds: ${newMaxRounds}\`;`,
-      `   - References to Round ${nextRound}'s \`fix-summary-*.md\` and isolated \`fix-*.patch\` files inside \`${roundDir}\`, \`${ledgerPath}\`, and previous-round reports:`,
+      `   - References to Round ${nextRound}'s \`fix-summary-*.md\` and isolated \`fix-*.patch\` files inside \`${roundDir}\`, \`${ledgerPath}\`${options.ownerNotesPath ? `, \`${options.ownerNotesPath}\`` : ''}, and previous-round reports:`,
       ...prevReportListLines.map(l => `     ${l}`),
       `   - **Strict O8 Intra-Round Isolation**: forbid reading sibling reviewers' in-progress \`*-review.md\` or \`spec-*.md\` files inside \`${roundDir}\`;`,
       '   - **Round 2+ Regression Convergence Lock**: verify ONLY (a) whether the remaining active High/Medium findings were fixed, and (b) whether the newly applied fix patch introduced any new objective High/Medium regressions in touched files. **NO full baseline rescan** and NEVER block on style or alternative designs;',
@@ -2454,7 +2487,7 @@ export function buildContinuationCoordinatorSpecMarkdown(
       `## Step 3 — Round ${nextRound} Lead Reviewer Confirmation (\`${leadSlot}\` — Strictly Read-Only Curation Gate)`,
       [
         `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "round-${nextRound}/${LEAD_CONFIRMATION_FILENAME}"\`.`,
-        `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports in \`${roundDir}\` + shared \`${ledgerPath}\` + \`git diff\` and \`${roundDir}/fix-*.patch\` (mandatory Round 2+ Fix-Diff Audit for unreasonable/over-broad edits), execute all 5 Lead curation duties (audit, re-merge, re-rate upgrades/downgrades, re-rank, prune unreasonable changes), and atomically write \`${leadReportPath}\` in ${reportLang} with a mandatory \`reviewdock-lead-confirmation\` JSON block.`,
+        `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports in \`${roundDir}\`${options.ownerNotesPath ? ` + \`${options.ownerNotesPath}\`` : ''} + shared \`${ledgerPath}\` + \`git diff\` and \`${roundDir}/fix-*.patch\` (mandatory Round 2+ Fix-Diff Audit for unreasonable/over-broad edits), execute all 5 Lead curation duties (audit, re-merge, re-rate upgrades/downgrades, re-rank, prune unreasonable changes), and atomically write \`${leadReportPath}\` in ${reportLang} with a mandatory \`reviewdock-lead-confirmation\` JSON block.`,
         `3. Dispatch Lead Confirmation (prefer reusing \`${leadSlot}\`'s live Round ${nextRound} session via \`orchestration send\`, falling back to \`worker-start\`):`,
         '```' + (isWin ? 'powershell' : 'sh'),
         leadDispatchCmd,

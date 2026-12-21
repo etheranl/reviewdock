@@ -819,7 +819,16 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   // decisions, capture per-fixer role-named patches incrementally, and guard fixing with an idle watchdog.
   const userStopped = Boolean(current.stopRequestedAt && current.stopReason !== 'convergence_halted')
   const fixPlan = resolveEffectiveFixPlan(current)
-  if (current.dispatchMode === 'orchestrated' && fixPlan.executor !== 'none' && !userStopped) {
+  const isCurrentRoundReadOnlyContinuation = Boolean(
+    Array.isArray(current.manualContinuations) &&
+    current.manualContinuations.some(c => c.toRound === current.round)
+  )
+  if (
+    current.dispatchMode === 'orchestrated' &&
+    fixPlan.executor !== 'none' &&
+    !userStopped &&
+    !isCurrentRoundReadOnlyContinuation
+  ) {
     const fixerRole: FixerRole = fixPlan.executor === 'reviewer' ? 'reviewer' : 'origin'
     const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
     const runFixReconcile = allReportsReady || (isInPlaceExtendedRound && Boolean(current.fixHandoff))
