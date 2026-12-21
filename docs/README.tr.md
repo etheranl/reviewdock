@@ -30,7 +30,7 @@
 
 - **8 Yapay Zeka Ajanıyla Kör Noktaları Yakalayın**: **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** ve **MiMo Code** üzerinde paralel bağımsız denetimler çalıştırın; aynı araçta çok modelli ek yuvalar (`+`) ve `2x` konsensüs rozetiyle.
 - **★ Lead Reviewer Gürültüyü Eler**: İsteğe bağlı bir **★ Lead Reviewer**, yinelenen bulguları kök nedenlerde birleştirir, engelleyicileri `#1/#2` sıralar, 2.+ tur düzeltme farklarını denetler, önem derecesini yeniden değerlendirir ve yanlış pozitif veya aşırı mühendisliği eler.
-- **Birleşik Kod ve Mimari Döngüleri — Otomatik Düzeltme VEYA Salt Okunur Duraklama**: Her Mimari turu tek turda **bağımsız inceleme → tur içi çapraz inceleme → Lead kararı** yürütür. **Otomatik düzeltme AÇIK** iken kod/öneri düzenlemeleri (LIFO `fix-*.patch` geri alma ve manuel **`+1` tur** ile) uygular; **KAPALI** iken her tur sonrası duraklar, isteğe bağlı sahip notuyla **Tur N'e devam et** sunar.
+- **Birleşik Kod ve Mimari Döngüleri — Otomatik Düzeltme VEYA Salt Okunur Duraklama**: Her Mimari turu tek turda **bağımsız inceleme → tur içi çapraz inceleme → Lead kararı** yürütür. **Otomatik düzeltme AÇIK** iken kod/öneri düzenlemeleri (LIFO `fix-*.patch` geri alma ve ana düğmede **Düzelt ve incele (TN)** + manuel düzeltmeler için salt okunur **Sadece incele (TN)** + **Yeni inceleme** ile) uygular; **KAPALI** iken her tur sonrası duraklar, isteğe bağlı sahip notuyla ana düğmede **Tur N devam et** sunar.
 - **%100 Yerel Öncelikli, Sıfır Telemetri**: Etkin Orca sohbetinizi yeniden kullanır (0 ek sekme), asla otomatik commit/push yapmaz, bulut/proxy kullanmaz ve Orca açık/koyu temasıyla 11 diline otomatik uyar.
 
 ## 2 Adımda Hızlı Başlangıç
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Tam Özellik Referansı, Komutlar ve Dosya Yolları</strong></summary>
 
 - **Worktree Profilleri (`workspaceProfiles`)**: `~/.orca/cr-models.json` içinde 3 katmanlı miras (`.lock` + SHA-256 CAS).
-- **5 Kademeli Kapsam, Defter ve Manuel Devamlar**: `Oto`, `Commit yok`, `Dal`, `Son commit`, `Full repo`; `findings-ledger.json` (`RD-NNN`); yazılabilir çalıştırmalarda manuel **`+1` Düzelt ve tekrar incele**; her iki modda salt okunur duraklama + **`owner-notes.md` (`0o600`) + Tur `r+1`'e devam et**; **Eksikleri yeniden dene (n)**.
+- **5 Kademeli Kapsam, Defter ve Ana Düğmeden Devam**: `Oto`, `Commit yok`, `Dal`, `Son commit`, `Full repo`; `findings-ledger.json` (`RD-NNN`); yazılabilir çalıştırmalarda ana düğmede **Düzelt ve incele (TN)** + salt okunur **Sadece incele (TN)** + **Yeni inceleme**; her iki modda salt okunur duraklama + **`owner-notes.md` (`0o600`) + Tur N devam et**; **Eksikleri yeniden dene (n)**.
 - **Durdurma Yakınsaması ve Yerel Salt Okunur Önbellekler**: **Durdur**, kesilen turları daima `STOPPED` olarak kapatır. Model keşfi için yalnızca yerel salt okunur olarak `agent-model-catalog.db`, `profile-state.db`, `acp-messages` ve `devin models list` okunur; açıkça `--model` verilmedikçe etkin çalıştırma sırasında `devin acp` için `DEVIN_MODEL` uygulanır.
 - **Komutlar**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; ortam değişkeni `REVIEWDOCK_UI_LOCALE`.
 

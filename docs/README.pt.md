@@ -30,7 +30,7 @@
 
 - **Encontre pontos cegos com 8 agentes de IA**: Execute auditorias paralelas independentes com **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** e **MiMo Code**, além de slots multimodelo da mesma ferramenta (`+`) com consenso `2x`.
 - **★ Lead Reviewer faz curadoria e corta ruído**: Designe um **★ Lead Reviewer** opcional para mesclar duplicados na causa raiz, priorizar bloqueadores `#1/#2`, auditar diffs de correção a partir da Rodada 2+, recalibrar severidades e podar falsos positivos ou superengenharia.
-- **Ciclos unificados de Código e Arquitetura — Autocorreção OU pausa somente leitura**: Cada rodada de Arquitetura executa **revisão independente → revisão cruzada intrarrodada → decisão do Lead** em 1 rodada. Com **Autocorreção ligada**, aplica ajustes no código/proposta (com `fix-*.patch` desfazíveis em LIFO e **`+1` rodada** manual); desligada, pausa após cada rodada para leitura, notas opcionais e **Continuar para Rodada N**.
+- **Ciclos unificados de Código e Arquitetura — Autocorreção OU pausa somente leitura**: Cada rodada de Arquitetura executa **revisão independente → revisão cruzada intrarrodada → decisão do Lead** em 1 rodada. Com **Autocorreção ligada**, aplica ajustes no código/proposta (com `fix-*.patch` desfazíveis em LIFO e botão principal **Corrigir e revisar (RN)** + **Só revisar (RN)** somente leitura para ajustes manuais + **Nova revisão**); desligada, pausa após cada rodada para leitura, notas opcionais e o botão principal **Continuar rodada N**.
 - **100% local, zero telemetria**: Reaproveita seu chat ativo do Orca (0 abas extras), nunca faz commit/push automático, sem servidores externos nem proxies, acompanhando os temas claro/escuro e 11 idiomas do Orca.
 
 ## Início rápido em 2 passos
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Referência completa, comandos e caminhos</strong></summary>
 
 - **Perfis por worktree (`workspaceProfiles`)**: herança em 3 níveis em `~/.orca/cr-models.json` (`.lock` + SHA-256 CAS).
-- **Escopo em 5 níveis, livro e continuações manuais**: `Auto`, `Não commitado`, `Branch`, `Último commit`, `Full repo`; `findings-ledger.json` (`RD-NNN`); **`+1` Corrigir e revisar** em execuções graváveis; pausa somente leitura + **`owner-notes.md` (`0o600`) + Continuar para Rodada `r+1`** em ambos os modos; **Reexecutar faltantes (n)**.
+- **Escopo em 5 níveis, livro e continuação no botão principal**: `Auto`, `Não commitado`, `Branch`, `Último commit`, `Full repo`; `findings-ledger.json` (`RD-NNN`); botão principal **Corrigir e revisar (RN)** + **Só revisar (RN)** (somente leitura) + **Nova revisão** em execuções graváveis; pausa somente leitura + **`owner-notes.md` (`0o600`) + Continuar rodada N** em ambos os modos; **Reexecutar faltantes (n)**.
 - **Convergência ao parar e caches locais somente leitura**: **Parar** encerra rodadas interrompidas sempre como `STOPPED`. Para descoberta de modelos, lê localmente em modo somente leitura `agent-model-catalog.db`, `profile-state.db`, `acp-messages` e `devin models list`; `DEVIN_MODEL` aplica-se a `devin acp` durante execuções ativas, exceto se `--model` explícito for informado.
 - **Comandos**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; variável `REVIEWDOCK_UI_LOCALE`.
 

@@ -30,7 +30,7 @@
 
 - **8 大 AI 代理并行找盲点**：同时调度 **Codex**、**Claude**、**Antigravity（Gemini/Claude）**、**Devin**、**Cursor**、**Pi**、**OpenCode** 与 **MiMo Code** 独立评审，支持同工具多模型副本（`+`）与跨模型 `2x` 共识去重。
 - **★ Lead Reviewer 策展去噪**：可选指定一名 **★ Lead Reviewer**，在自动修改或定稿前合并重复/衍生问题、按 `#1/#2` 重排执行优先级、核验源码与第 2+ 轮修复 diff、上调/下调严重度，并剔除误报与过度设计。
-- **统一代码与架构轮次——自动修复或只读暂停任选**：架构模式 1 轮即完成 **独立评审 → 轮内同行互审 → Lead 决策**。开启**自动修复**可按目标修改代码/文档（带 `fix-*.patch` LIFO 一键撤销与手动 **`+1` 轮**续修）或修订方案文档；关闭**自动修复**则在每轮只读审完暂停，在内置阅读器查报告、按需填写补充说明并点击**继续第 N 轮**。
+- **统一代码与架构轮次——自动修复或只读暂停任选**：架构模式 1 轮即完成 **独立评审 → 轮内同行互审 → Lead 决策**。开启**自动修复**可按目标修改代码/文档（带 `fix-*.patch` LIFO 一键撤销，触达上限/暂停后主按钮直接显示**继续修复并复审 (第 N 轮)**、**仅复审 (第 N 轮)** 与**新开审阅**）；关闭**自动修复**则在每轮只读审完暂停，在内置阅读器查报告、按需在顶部输入补充说明并直接点击主按钮**继续第 N 轮审阅**。
 - **100% 本地优先，零遥测**：复用当前活跃 Orca 对话（0 额外标签页），绝不自动 commit 或 push，无任何外部网络或代理，自动适配 Orca 深浅主题与 11 种界面语言。
 
 ## 两步快速上手
@@ -108,7 +108,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 - **5 档范围与实时预览**：支持 `Auto`、`未提交`、`分支改动`、`最近提交`、`Full repo`（含 `reviewdock-coverage` 追踪）；架构模式下干净仓库自动回退 `architecture-baseline` 并提炼 `proposal-brief.md`。
 - **停止收敛与本机只读缓存**：点击**停止**保证中断轮次结论为 `STOPPED`（绝不误判为 `PASS`）并保留部分补丁供撤销。模型发现与焦点识别仅做本机只读读取（`agent-model-catalog.db`、`profile-state.db`、`acp-messages` 与 `devin models list`）；活跃评审期间对 `devin acp` 注入 `DEVIN_MODEL`（显式传入 `--model` 时跳过）。
 - **逐条缺陷账本与确定性门禁**：跨轮稳定 `RD-NNN`、`prepare-triage.mjs` 同步预分诊、未解析报告 / 缺 R2+ 验证 / 无效 Lead 确认 fail-closed 为 `INCOMPLETE`、一键 `Approve & Pass` 签核、**仅重跑缺失 (n)** 结转与零会话**按有效报告结算**。
-- **拆分修复控制与手动续轮**：主开关**自动修复并复审** + 子开关**改由 Reviewer 修复**（提出者顺序自修或单评审自修并附未独立复核提示）；可写模式触达上限时支持手动 **`+1` 修复并复审**；只读模式审完暂停后支持双模式**可选 `owner-notes.md` (`0o600`) + 继续第 `r+1` 轮**。
+- **拆分修复控制与主按钮续轮**：主开关**自动修复并复审** + 子开关**改由 Reviewer 修复**（提出者顺序自修或单评审自修并附未独立复核提示）；可写模式触达上限/中止且仍有高/中阻断项时，主按钮直接显示**继续修复并复审 (第 N 轮)**，次级提供**仅复审 (第 N 轮)**（手动改完后纯只读回归验证，不触发自动修复）与**新开审阅**；只读模式审完暂停后主按钮直接显示**继续第 N 轮审阅**（可选 `owner-notes.md` `0o600`，不污染工作区 `focus`）。
 - **内置命令**：`ReviewDock: Toggle Panel`、`ReviewDock: Start Workspace Review`、`ReviewDock: Refresh Model Catalog`。
 - **路径**：`~/.orca/cr-models.json`、`~/.orca/cr-reports/<project>/<runId>/`、`~/.orca/cr-reports/<project>/HISTORY.md`、环境变量 `REVIEWDOCK_UI_LOCALE`。
 

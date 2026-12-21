@@ -30,7 +30,7 @@
 
 - **8 大 AI 代理並行捕捉盲點**：同步調度 **Codex**、**Claude**、**Antigravity（Gemini/Claude）**、**Devin**、**Cursor**、**Pi**、**OpenCode** 與 **MiMo Code** 獨立審查，支援同工具多模型副本（`+`）與跨模型 `2x` 共識去重。
 - **★ Lead Reviewer 策展去噪**：可選指定一名 **★ Lead Reviewer**，在自動修改或定稿前合併重複問題、依 `#1/#2` 重排優先順序、核驗原始碼與第 2+ 輪修復 diff、升降嚴重度，並剔除誤報與過度設計。
-- **統一程式碼與架構輪次——自動修復或唯讀暫停皆可**：架構模式 1 輪即完成 **獨立審查 → 輪內同儕互審 → Lead 決策**。開啟**自動修復**可依目標修改程式碼/文件（含 `fix-*.patch` LIFO 復原與手動 **`+1` 輪**續修）或修訂方案文件；關閉**自動修復**則於每輪唯讀審完暫停，在內建閱讀器檢視報告、可選填寫補充說明並點擊**繼續第 N 輪**。
+- **統一程式碼與架構輪次——自動修復或唯讀暫停皆可**：架構模式 1 輪即完成 **獨立審查 → 輪內同儕互審 → Lead 決策**。開啟**自動修復**可依目標修改程式碼/文件（含 `fix-*.patch` LIFO 復原，觸達上限/中止後主按鈕直接顯示**繼續修復並複審 (第 N 輪)**、**僅複審 (第 N 輪)** 與**新開審閱**）；關閉**自動修復**則於每輪唯讀審完暫停，在內建閱讀器檢視報告、可選填寫補充說明並直接點擊主按鈕**繼續第 N 輪審閱**。
 - **100% 本地優先、零遙測**：重用目前活躍 Orca 對話（0 額外分頁），絕不自動 commit 或 push，無外部網路與代理，自動跟隨 Orca 深淺主題與 11 種介面語言。
 
 ## 兩步快速開始
@@ -107,7 +107,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 - **每工作區獨立設定（`workspaceProfiles`）**：三層解析（目前工作區覆寫 → 同倉最近 sibling 唯讀繼承 → 全域預設），儲存於 `~/.orca/cr-models.json`（獨佔 `.lock` + SHA-256 CAS）。
 - **5 級範圍與即時預覽**：`Auto`、`未提交`、`分支變更`、`最新提交`、`Full repo`（含 `reviewdock-coverage`）；架構模式在乾淨倉庫自動回退 `architecture-baseline` 並提煉 `proposal-brief.md`。
 - **停止收斂與本機唯讀快取**：點擊**停止**保證中斷輪次結算為 `STOPPED`（絕不誤判為 `PASS`）。模型探索與焦點識別僅本機唯讀讀取 `agent-model-catalog.db`、`profile-state.db`、`acp-messages` 與 `devin models list`；活躍審查期間對 `devin acp` 注入 `DEVIN_MODEL`（顯式傳入 `--model` 時略過）。
-- **缺陷帳本、決定性門禁與手動續輪**：跨輪穩定 `RD-NNN`、`prepare-triage.mjs`、可寫模式手動 **`+1` 修復並複審**、雙模式唯讀暫停 + **`owner-notes.md` (`0o600`) + 繼續第 `r+1` 輪**、**僅重試缺失 (n)** 與零工作階段**按有效報告結算**。
+- **缺陷帳本、決定性門禁與主按鈕續輪**：跨輪穩定 `RD-NNN`、`prepare-triage.mjs`、可寫模式觸達上限後主按鈕直接顯示**繼續修復並複審 (第 N 輪)** 與唯讀**僅複審 (第 N 輪)** / **新開審閱**、唯讀暫停主按鈕顯示**繼續第 N 輪審閱**（可選 `owner-notes.md` `0o600`）、**僅重試缺失 (n)** 與零工作階段**按有效報告結算**。
 - **命令**：`ReviewDock: Toggle Panel`、`ReviewDock: Start Workspace Review`、`ReviewDock: Refresh Model Catalog`；環境變數 `REVIEWDOCK_UI_LOCALE`。
 
 </details>
