@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
 import { execCliSync, resolveAgentCliBin } from './cli-probe'
+import { rankDevinFamiliesForVendor, rankStandardModels } from './config'
 import { querySqliteScalarSync } from './sqlite-ro'
 import type {
   CatalogModel,
@@ -131,6 +132,8 @@ function querySqliteJson(dbPath: string, sql: string, deadline: number): string 
 type RawOrcaCatalogModel = {
   id?: string
   label?: string
+  isDefault?: boolean
+  defaultEffort?: string
   efforts?: Array<{ value?: string; label?: string }>
   supportsFastMode?: boolean
   serviceTiers?: Array<{ value?: string; label?: string; description?: string }>
@@ -313,11 +316,17 @@ export function normalizeStandardAgentModels(
     }
 
     const sortedSpeeds = sortSpeedOptions(speeds)
+    const defaultEffort =
+      typeof m.defaultEffort === 'string' && m.defaultEffort.trim() && efforts.includes(m.defaultEffort.trim())
+        ? m.defaultEffort.trim()
+        : undefined
     out.push({
       id,
       label: typeof m.label === 'string' && m.label.trim() || id,
       efforts,
-      ...(sortedSpeeds.length > 0 ? { speeds: sortedSpeeds } : {})
+      ...(sortedSpeeds.length > 0 ? { speeds: sortedSpeeds } : {}),
+      ...(m.isDefault === true ? { isDefault: true } : {}),
+      ...(defaultEffort ? { defaultEffort } : {})
     })
   }
   return out
@@ -334,6 +343,7 @@ const CLAUDE_FAST: CatalogSpeedOption[] = [{ value: 'fast', label: 'Fast', kind:
 function createFallbackAgents(): Record<StandardAgentId, CatalogModel[]> {
   return {
     codex: [
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'], speeds: CODEX_FAST_2X, isDefault: true },
       { id: 'gpt-6.2-astra', label: 'GPT-6.2-Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], speeds: CODEX_FAST_2X },
       { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], speeds: CODEX_FAST_2X },
       { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], speeds: CODEX_FAST_15X },
@@ -342,7 +352,7 @@ function createFallbackAgents(): Record<StandardAgentId, CatalogModel[]> {
       { id: 'gpt-6-sol', label: 'GPT-6-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], speeds: CODEX_FAST_15X }
     ],
     claude: [
-      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], speeds: CLAUDE_FAST },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], speeds: CLAUDE_FAST, isDefault: true },
       { id: 'claude-fable-5-1', label: 'Claude Fable 5.1', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', efforts: [] },
@@ -372,10 +382,12 @@ function createFallbackAgents(): Record<StandardAgentId, CatalogModel[]> {
       { id: 'xiaomi/mimo-v2.6-flash', label: 'MiMo V2.6 Flash', efforts: [] }
     ],
     cursor: [
-      { id: 'auto', label: 'Auto', efforts: [] },
+      { id: 'default', label: 'Auto', efforts: [] },
       { id: 'composer-2.5', label: 'Composer 2.5', efforts: [] },
+      { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', efforts: [] },
       { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: [] },
       { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', efforts: [] },
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', efforts: [] },
       { id: 'gpt-6.2-astra', label: 'GPT-6.2-Astra', efforts: [] },
       { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [] }
     ],
@@ -446,6 +458,16 @@ function createFallbackDevinVendors(): DevinVendorGroup[] {
     {
       vendor: 'OpenAI',
       models: [
+        {
+          family: 'GPT-6.3 Astra',
+          efforts: [
+            makeDevinEffort('gpt-6-3-astra-low', 'Low', 'priority'),
+            makeDevinEffort('gpt-6-3-astra-medium', 'Medium', 'priority'),
+            makeDevinEffort('gpt-6-3-astra-high', 'High', 'priority'),
+            makeDevinEffort('gpt-6-3-astra-xhigh', 'XHigh', 'priority'),
+            makeDevinEffort('gpt-6-3-astra-max', 'Max', 'priority')
+          ]
+        },
         {
           family: 'GPT-6.2 Astra',
           efforts: [
@@ -718,6 +740,41 @@ export function parseDevinOrcaCatalogModels(rawModels: readonly RawOrcaCatalogMo
 type OrcaCatalogLoadResult = {
   agents: Partial<Record<StandardAgentId, CatalogModel[]>>
   devinVendors?: DevinVendorGroup[]
+  configuredModels?: Partial<Record<StandardAgentId, string>>
+}
+
+function countDevinCatalogEfforts(vendors: readonly DevinVendorGroup[]): number {
+  let count = 0
+  for (const v of vendors) {
+    for (const g of v.models) {
+      count += g.efforts.length
+    }
+  }
+  return count
+}
+
+function mergePreservedModelSignals(
+  previous: readonly CatalogModel[] | undefined,
+  next: CatalogModel[]
+): CatalogModel[] {
+  if (!previous || previous.length === 0) return next
+  const nextHasDefault = next.some((m) => m.isDefault === true)
+  const prevById = new Map<string, CatalogModel>()
+  for (const m of previous) prevById.set(m.id, m)
+  return next.map((m) => {
+    const prev = prevById.get(m.id)
+    if (!prev) return m
+    const isDefault = m.isDefault === true || (!nextHasDefault && prev.isDefault === true)
+    const defaultEffort =
+      m.defaultEffort ??
+      (prev.defaultEffort && m.efforts.includes(prev.defaultEffort) ? prev.defaultEffort : undefined)
+    if (isDefault === Boolean(m.isDefault) && defaultEffort === m.defaultEffort) return m
+    return {
+      ...m,
+      ...(isDefault ? { isDefault: true } : {}),
+      ...(defaultEffort ? { defaultEffort } : {})
+    }
+  })
 }
 
 function rawDevinModelsHaveMetadata(
@@ -768,8 +825,10 @@ function loadOrcaAgentCatalog(deadline: number, cacheHome: string): OrcaCatalogL
     if (!Array.isArray(values)) return { agents: {} }
     const result: Partial<Record<StandardAgentId, CatalogModel[]>> = {}
     const existingHasMetaByAgent: Partial<Record<StandardAgentId, boolean>> = {}
+    const configuredModels: Partial<Record<StandardAgentId, string>> = {}
     let devinVendors: DevinVendorGroup[] | undefined
     let devinExistingHasMeta = false
+    let devinExistingCount = 0
     const supported = new Set<string>(['codex', 'claude', 'antigravity', 'pi', 'mimo-code', 'cursor', 'opencode'])
 
     for (const rawItem of values) {
@@ -780,21 +839,43 @@ function loadOrcaAgentCatalog(deadline: number, cacheHome: string): OrcaCatalogL
       try {
         const parsed = JSON.parse(itemText) as {
           agent?: string
+          configured?: {
+            modelId?: unknown
+          }
           discovered?: {
             models?: RawOrcaCatalogModel[]
           }
         }
         const agent = parsed.agent
         const models = parsed.discovered?.models
-        if (!agent || !Array.isArray(models) || models.length === 0) continue
+        if (!agent) continue
+
+        if (supported.has(agent)) {
+          const cfgModel =
+            typeof parsed.configured?.modelId === 'string' && parsed.configured.modelId.trim()
+              ? parsed.configured.modelId.trim()
+              : undefined
+          if (cfgModel) {
+            configuredModels[agent as StandardAgentId] = cfgModel
+          }
+        }
+
+        if (!Array.isArray(models) || models.length === 0) continue
 
         if (agent === 'devin') {
           const parsedDevin = parseDevinOrcaCatalogModels(models)
           if (parsedDevin.length === 0) continue
           const hasMeta = rawDevinModelsHaveMetadata(models, parsedDevin)
-          if (!devinVendors || hasMeta || !devinExistingHasMeta) {
+          const parsedCount = countDevinCatalogEfforts(parsedDevin)
+          // Avoid letting a sparse trailing row (e.g. 2 models) overwrite an earlier full catalog row.
+          const sparseRegression =
+            Boolean(devinVendors) &&
+            devinExistingCount >= 6 &&
+            parsedCount < Math.max(4, Math.floor(devinExistingCount * 0.5))
+          if (!devinVendors || (!sparseRegression && (hasMeta || !devinExistingHasMeta))) {
             devinVendors = parsedDevin
             devinExistingHasMeta = hasMeta
+            devinExistingCount = parsedCount
           }
           continue
         }
@@ -807,14 +888,15 @@ function loadOrcaAgentCatalog(deadline: number, cacheHome: string): OrcaCatalogL
         const existingHasMeta = existingHasMetaByAgent[stdAgent] === true
         const hasMeta = mapped.some((m) => m.efforts.length > 0 || (m.speeds?.length ?? 0) > 0)
         if (!existing || hasMeta || !existingHasMeta) {
-          result[stdAgent] = mapped
+          result[stdAgent] = mergePreservedModelSignals(existing, mapped)
           existingHasMetaByAgent[stdAgent] = hasMeta
         }
       } catch { continue }
     }
     return {
       agents: result,
-      ...(devinVendors && devinVendors.length > 0 ? { devinVendors } : {})
+      ...(devinVendors && devinVendors.length > 0 ? { devinVendors } : {}),
+      ...(Object.keys(configuredModels).length > 0 ? { configuredModels } : {})
     }
   } catch {
     return { agents: {} }
@@ -1962,12 +2044,13 @@ export function discoverCatalog(
 
   const liveOrca = loadOrcaAgentCatalog(deadline, resolvedCacheHome)
   for (const id of Object.keys(liveOrca.agents) as StandardAgentId[]) sources[id] = 'orca-cache'
+  const rawMimoModels = liveOrca.agents['mimo-code'] ?? fallbackAgents['mimo-code']
   const agents: Record<StandardAgentId, CatalogModel[]> = {
     codex: liveOrca.agents.codex ?? fallbackAgents.codex,
     claude: liveOrca.agents.claude ?? fallbackAgents.claude,
     antigravity: liveOrca.agents.antigravity ?? fallbackAgents.antigravity,
     pi: liveOrca.agents.pi ?? fallbackAgents.pi,
-    'mimo-code': liveOrca.agents['mimo-code'] ?? fallbackAgents['mimo-code'],
+    'mimo-code': rankStandardModels('mimo-code', rawMimoModels, liveOrca.configuredModels?.['mimo-code']),
     cursor: liveOrca.agents.cursor ?? fallbackAgents.cursor,
     opencode: liveOrca.agents.opencode ?? fallbackAgents.opencode
   }
@@ -1980,11 +2063,17 @@ export function discoverCatalog(
       ?? (liveOrca.devinVendors && liveOrca.devinVendors.length > 0
         ? { vendors: liveOrca.devinVendors, source: 'orca-cache' as const }
         : null)
+  const rawDevinVendors = devinResolved?.vendors ?? createFallbackDevinVendors()
+  const rankedDevinVendors = rawDevinVendors.map((v) => ({
+    vendor: v.vendor,
+    models: rankDevinFamiliesForVendor(v.vendor, v.models)
+  }))
   return {
-    devinVendors: devinResolved?.vendors ?? createFallbackDevinVendors(),
+    devinVendors: rankedDevinVendors,
     agents,
     sources,
     devinSource: devinResolved?.source ?? 'builtin',
+    ...(liveOrca.configuredModels ? { configuredModels: liveOrca.configuredModels } : {}),
     updatedAt: Date.now()
   }
 }

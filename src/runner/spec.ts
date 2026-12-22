@@ -7,6 +7,7 @@ import {
   inferSpeedFromModelId,
   isExtraSlotId,
   isFastSpeedValue,
+  resolveEffectiveSlotChoice,
   slotKeyOf
 } from '../config'
 import type {
@@ -123,7 +124,7 @@ export function resolveEffectiveServiceTier(
 
 export function launchSettings(slotId: ReviewerSlotId, config: CrConfig, catalog: CrCatalog): LaunchSettings {
   const base = baseAgentOf(slotId)
-  const choice = getSlotChoice(config, slotId) ?? config.agents[base]
+  const choice = resolveEffectiveSlotChoice(slotId, config, catalog)
   if (!launchCapabilities[base].model || choice.model === 'default') return {}
   const effective: LaunchSettings = { model: choice.model }
   const model = base !== 'devin' && catalog.agents[base].find(m => m.id === choice.model || m.speeds?.some(s => s.modelId === choice.model))

@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { baseAgentOf, getSlotChoice, slotKeyOf } from '../config'
+import { baseAgentOf, resolveEffectiveSlotChoice, slotKeyOf } from '../config'
 import type {
   AgentModelSelection,
   CrCarriedForwardSlotMeta,
@@ -124,7 +124,7 @@ function isSlotConfigUnchanged(
   const baseAgent = baseAgentOf(slotId)
   if (sourceItem.agent !== baseAgent) return false
 
-  const currentChoice = getSlotChoice(config, slotId) ?? config.agents[baseAgent]
+  const currentChoice = resolveEffectiveSlotChoice(slotId, config, catalog)
   if (hasAnyRequestedConfig(sourceItem.requested)) {
     const src = normalizeChoiceComparable(sourceItem.requested)
     const cur = normalizeChoiceComparable(currentChoice)

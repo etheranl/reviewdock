@@ -20,6 +20,7 @@ import {
   isExtraSlotId,
   isFastSpeedValue,
   isKnownSlotInConfig,
+  isLatestTrackableAgent,
   isReviewMode,
   isReviewScopeMode,
   isStandardAgentId,
@@ -37,11 +38,15 @@ import {
   normalizeStandardChoice,
   pickDistinctChoiceForNewSlot,
   readConfigFile,
+  resolveConfigWithCatalog,
   resolveEffectiveConfigForWorkspace,
+  resolveEffectiveSlotChoice,
   resolveGitCommonDirRepoKey,
+  resolveLatestChoiceForAgent,
   resolveWorkspaceProfileIdentifiers,
   sanitizeWorkspaceFocus,
   slotKeyOf,
+  syncAllFollowLatestMirrors,
   type WorkspaceProfileContext,
   workspaceProfileCoreEquals,
   writeConfig
@@ -141,10 +146,16 @@ export function mergeHigherQualityCatalog(
 
   const agents: CrCatalog['agents'] = { ...current.agents }
   const sources: CrCatalog['sources'] = { ...current.sources }
+  const configuredModels: Partial<Record<StandardAgentId, string>> = {
+    ...(current.configuredModels ?? {})
+  }
   for (const id of Object.keys(current.sources) as StandardAgentId[]) {
     if (standardSourceQualityRank(candidate.sources[id]) > standardSourceQualityRank(current.sources[id])) {
       agents[id] = candidate.agents[id]
       sources[id] = candidate.sources[id]
+      if (candidate.configuredModels?.[id]) {
+        configuredModels[id] = candidate.configuredModels[id]
+      }
       upgraded = true
     }
   }
@@ -156,6 +167,7 @@ export function mergeHigherQualityCatalog(
       agents,
       sources,
       devinSource,
+      ...(Object.keys(configuredModels).length > 0 ? { configuredModels } : {}),
       updatedAt: candidate.updatedAt
     },
     upgraded: true
@@ -1184,7 +1196,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const activeConfig = configSnap?.config ?? saved!.config
     const isStaleConfigSnap = Boolean(configSnap && saved && configSnap.etag !== saved.etag)
     const resolved = resolveEffectiveConfigForWorkspace(activeConfig, wsCtx ?? undefined)
-    const { workspaceProfiles: _profiles, botTargets: _botTargets, ...panelConfig } = resolved.config
+    const resolvedEffective = resolveConfigWithCatalog(resolved.config, cachedCatalog).config
+    const { workspaceProfiles: _profiles, botTargets: _botTargets, ...panelConfig } = resolvedEffective
     const workspaceProfile = {
       workspaceKey: resolved.workspaceKey,
       repoKey: resolved.repoKey,
@@ -1222,7 +1235,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const retryPreview = computeRetryPreviewForWorkspace(
       focusedCtx?.targetWorkspace,
-      resolved.config,
+      resolvedEffective,
       { workspaceKey: resolved.workspaceKey }
     )
     return {
@@ -1249,13 +1262,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     return next
   }
 
+  const syncFollowLatestMirrorsToDisk = async (): Promise<void> => {
+    try {
+      await enqueueConfigWrite(async () => {
+        const latest = reloadSnapshot()
+        if (latest.etag === 'missing') return
+        const synced = syncAllFollowLatestMirrors(latest.config, cachedCatalog)
+        if (!synced.changed) return
+        const written = writeConfig(synced.config, latest.etag, getConfigPath(), {
+          preserveRevision: true
+        })
+        saved = written
+      })
+    } catch {
+      // Fail-soft: mirror sync must never block reads, refresh, or concurrent writers.
+    }
+  }
+
   const syncStatusBar = async (
     wsCtx?: WorkspaceProfileContext | null,
     focusedCtx?: ResolvedFocusedContext | null
   ): Promise<void> => {
     const dict = strings()
     const effectiveConfig = saved
-      ? resolveEffectiveConfigForWorkspace(saved.config, wsCtx ?? undefined).config
+      ? resolveConfigWithCatalog(
+          resolveEffectiveConfigForWorkspace(saved.config, wsCtx ?? undefined).config,
+          cachedCatalog
+        ).config
       : undefined
     const { text, tooltip } = effectiveConfig
       ? formatStatusSummary(effectiveConfig, uiLocale, {
@@ -1314,7 +1347,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       assertEditSnapshotStillCurrent(base, expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
-      const { nextEffective, focus, includeLayout } = mutate(resolved.config, currentGlobal, wsCtx)
+      const { nextEffective: rawNextEffective, focus, includeLayout } = mutate(
+        resolveConfigWithCatalog(resolved.config, cachedCatalog).config,
+        currentGlobal,
+        wsCtx
+      )
+      const nextEffective = resolveConfigWithCatalog(rawNextEffective, cachedCatalog).config
       if (wsCtx && resolved.workspaceKey) {
         const now = Date.now()
         const existingEntry = findDirectWorkspaceProfile(currentGlobal, resolved.workspaceKey, wsCtx.workspaceId)
@@ -1414,7 +1452,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       uiLocale = nextLocale
       revision++
     }
-    maybeRecheckDegradedCatalog()
+    if (maybeRecheckDegradedCatalog()) {
+      void syncFollowLatestMirrorsToDisk()
+    }
     const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
     const snap = snapshot(wsCtx, focusedCtx, configSnap)
     void syncStatusBar(wsCtx, focusedCtx)
@@ -1426,6 +1466,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     cachedCatalog = discoverCatalog()
     lastCatalogCheckAt = Date.now()
     uiLocale = detectOrcaUiLocale()
+    await syncFollowLatestMirrorsToDisk()
     revision++
     const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
     const snap = snapshot(wsCtx, focusedCtx, configSnap)
@@ -1639,7 +1680,21 @@ export default function activate(orca: OrcaWorkerApi): void {
         const entry = currentGlobal.presets[preset as keyof CrConfig['presets']]
         const nextAgents = { ...effective.agents }
         for (const id of DEFAULT_AGENT_ORDER) {
-          const wanted = entry.agents[id]
+          const rawWanted = entry.agents[id]
+          const prev = resolveEffectiveSlotChoice(id, effective, cachedCatalog)
+          if (rawWanted.followLatest === true && isLatestTrackableAgent(id)) {
+            const resolvedWanted = resolveLatestChoiceForAgent(id, cachedCatalog, rawWanted)
+            if (JSON.stringify(prev) === JSON.stringify(resolvedWanted)) {
+              result.agents.push({ agent: id, status: 'unchanged', to: resolvedWanted.model })
+              result.unchanged++
+            } else {
+              result.agents.push({ agent: id, status: 'changed', from: prev.model, to: resolvedWanted.model })
+              result.changed++
+            }
+            nextAgents[id] = resolvedWanted as never
+            continue
+          }
+          const wanted = rawWanted
           const source = id === 'devin' ? cachedCatalog.devinSource : cachedCatalog.sources[id]
           const isSpecialValue = wanted.model === 'default' || wanted.model === 'auto'
           if (source !== 'builtin' && !isSpecialValue && !presetModelInCatalog(cachedCatalog, id, wanted)) {
@@ -1647,7 +1702,6 @@ export default function activate(orca: OrcaWorkerApi): void {
             result.skipped++
             continue
           }
-          const prev = effective.agents[id]
           if (JSON.stringify(prev) === JSON.stringify(wanted)) {
             result.agents.push({ agent: id, status: 'unchanged', to: wanted.model })
             result.unchanged++
@@ -1655,7 +1709,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             result.agents.push({ agent: id, status: 'changed', from: prev.model, to: wanted.model })
             result.changed++
           }
-          nextAgents[id] = { ...wanted }
+          nextAgents[id] = { ...wanted } as never
         }
         return {
           nextEffective: {
@@ -1676,13 +1730,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!isStandardAgentId(baseAgent)) {
       throw Error('Invalid agent: expected a supported non-Devin AgentId')
     }
-    const model = assertNonEmptyString(input?.model, 'model')
+    const followLatest = assertOptionalBoolean(input?.followLatest, 'followLatest')
+    const rawModel =
+      followLatest === true && isLatestTrackableAgent(baseAgent)
+        ? assertOptionalString(input?.model, 'model')?.trim() ?? ''
+        : assertNonEmptyString(input?.model, 'model')
+    if (followLatest !== true && (rawModel === '__latest__' || rawModel === 'latest')) {
+      throw Error('Invalid model: concrete model ID required when followLatest is not enabled')
+    }
     const effort = assertOptionalString(input?.effort, 'effort')
     const speed = assertOptionalString(input?.speed, 'speed')
     const fast = assertOptionalBoolean(input?.fast, 'fast')
     const serviceTier = assertOptionalString(input?.serviceTier, 'serviceTier')
     const expectedWorkspaceKey = assertOptionalWorkspaceKey(input?.expectedWorkspaceKey)
-    const nextChoice = buildStandardChoice({ model, effort, speed, fast, serviceTier })
+    const nextChoice =
+      followLatest === true && isLatestTrackableAgent(baseAgent)
+        ? (resolveLatestChoiceForAgent(baseAgent, cachedCatalog, {
+            model: rawModel,
+            effort,
+            speed,
+            fast,
+            serviceTier,
+            followLatest: true
+          }) as CrConfig['agents'][StandardAgentId])
+        : buildStandardChoice({ model: rawModel, effort, speed, fast, serviceTier })
     return persistWorkspaceIndependentEdit(
       input?.expectedRevision,
       (effective) => {
@@ -1724,11 +1795,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (baseAgentOf(slotId) !== 'devin') {
       throw Error('Invalid slotId: expected Devin or a Devin extra slot')
     }
+    const followLatest = assertOptionalBoolean(input?.followLatest, 'followLatest')
     const vendor = assertNonEmptyString(input?.vendor, 'vendor')
-    const family = assertNonEmptyString(input?.family, 'family')
-    const model = assertNonEmptyString(input?.model, 'model')
+    const family =
+      followLatest === true
+        ? assertOptionalString(input?.family, 'family')?.trim() ?? ''
+        : assertNonEmptyString(input?.family, 'family')
+    const model =
+      followLatest === true
+        ? assertOptionalString(input?.model, 'model')?.trim() ?? ''
+        : assertNonEmptyString(input?.model, 'model')
     if (/fusion/i.test(model) || /fusion/i.test(family)) {
       throw Error('Fusion models are not supported')
+    }
+    if (followLatest !== true && (model === '__latest__' || model === 'latest' || family === '__latest__')) {
+      throw Error('Invalid model: concrete Devin model ID required when followLatest is not enabled')
     }
     const speed = assertOptionalString(input?.speed, 'speed')
     const fast = assertOptionalBoolean(input?.fast, 'fast')
@@ -1739,13 +1820,23 @@ export default function activate(orca: OrcaWorkerApi): void {
         ? rawSpeed
         : inferSpeedFromModelId(model)
     const resolvedFast = typeof fast === 'boolean' ? fast : isFastSpeedValue(resolvedSpeed)
-    const nextDevinChoice = {
-      vendor,
-      family,
-      model,
-      ...(resolvedSpeed ? { speed: resolvedSpeed } : {}),
-      fast: resolvedFast
-    }
+    const nextDevinChoice: DevinModelChoice =
+      followLatest === true
+        ? (resolveLatestChoiceForAgent('devin', cachedCatalog, {
+            vendor,
+            family,
+            model,
+            ...(resolvedSpeed ? { speed: resolvedSpeed } : {}),
+            fast: resolvedFast,
+            followLatest: true
+          }) as DevinModelChoice)
+        : {
+            vendor,
+            family,
+            model,
+            ...(resolvedSpeed ? { speed: resolvedSpeed } : {}),
+            fast: resolvedFast
+          }
     return persistWorkspaceIndependentEdit(
       input?.expectedRevision,
       (effective) => {
@@ -2005,31 +2096,32 @@ export default function activate(orca: OrcaWorkerApi): void {
       assertEditSnapshotStillCurrent(base, input?.expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
+      const resolvedConfig = resolveConfigWithCatalog(resolved.config, cachedCatalog).config
       const nextExtraSlots =
-        resolved.config.extraSlots && Object.keys(resolved.config.extraSlots).length > 0
-          ? structuredClone(resolved.config.extraSlots)
+        resolvedConfig.extraSlots && Object.keys(resolvedConfig.extraSlots).length > 0
+          ? structuredClone(resolvedConfig.extraSlots)
           : undefined
       const nextLayout = normalizeAgentLayout(
-        resolved.config.primaryAgents,
-        resolved.config.agentOrder,
+        resolvedConfig.primaryAgents,
+        resolvedConfig.agentOrder,
         nextExtraSlots
       )
       const nextRev = normalizeReviewers(
-        resolved.config.reviewers,
+        resolvedConfig.reviewers,
         nextLayout.agentOrder,
-        resolved.config.defaultAgent
+        resolvedConfig.defaultAgent
       )
-      const nextLead = normalizeLeadReviewer(resolved.config.leadReviewer, nextRev.reviewers)
+      const nextLead = normalizeLeadReviewer(resolvedConfig.leadReviewer, nextRev.reviewers)
       const nextGlobal: CrConfig = {
         ...currentGlobal,
         defaultAgent: nextRev.defaultAgent,
         reviewers: nextRev.reviewers,
         primaryAgents: nextLayout.primaryAgents,
         agentOrder: nextLayout.agentOrder,
-        activePreset: resolved.config.activePreset,
-        agents: structuredClone(resolved.config.agents),
-        reviewMode: normalizeReviewMode(resolved.config.reviewMode),
-        reviewPolicy: normalizeReviewPolicy(resolved.config.reviewPolicy)
+        activePreset: resolvedConfig.activePreset,
+        agents: structuredClone(resolvedConfig.agents),
+        reviewMode: normalizeReviewMode(resolvedConfig.reviewMode),
+        reviewPolicy: normalizeReviewPolicy(resolvedConfig.reviewPolicy)
       }
       if (nextLead) {
         nextGlobal.leadReviewer = nextLead
@@ -2778,7 +2870,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         // Non-fatal: failing to refresh lastUsedAt/profile cache must not block starting the review.
       }
     }
-    const launched = runMultiAgentReview({ config: effective, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
+    const resolvedLaunchEffective = resolveConfigWithCatalog(effective, cachedCatalog).config
+    const launched = runMultiAgentReview({ config: resolvedLaunchEffective, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
       uiLocale, focus: effectiveFocus, mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, retryScope: input.retryScope, signal, selection: commandSelection,
       notify: run => orca.panels.post('cr.runChanged', run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
@@ -4007,7 +4100,10 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
       }
     }
-    const effectiveConfig = resolveEffectiveConfigForWorkspace(cachedConfig, wsCtx).config
+    const effectiveConfig = resolveConfigWithCatalog(
+      resolveEffectiveConfigForWorkspace(cachedConfig, wsCtx).config,
+      cachedCatalog
+    ).config
     const resolveEntryModel = (entry: { slotId: ReviewerSlotId; model?: string; useClientDefault?: boolean }): string => {
       if (entry.useClientDefault) return ''
       return (entry.model ?? getSlotChoice(effectiveConfig, entry.slotId)?.model ?? '').trim()

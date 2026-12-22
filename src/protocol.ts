@@ -50,6 +50,8 @@ export type AgentModelChoice = {
   fast?: boolean
   /** Provider service tier when applicable (e.g. 'priority' for Codex Fast) */
   serviceTier?: string
+  /** True when this slot tracks the channel's latest discovered model automatically; omitted when pinned */
+  followLatest?: boolean
 }
 
 export type DevinModelChoice = {
@@ -58,6 +60,8 @@ export type DevinModelChoice = {
   model: string
   speed?: string
   fast?: boolean
+  /** True when this slot tracks the selected vendor's latest discovered model family automatically; omitted when pinned */
+  followLatest?: boolean
 }
 
 export type AgentModelSelection = AgentModelChoice | DevinModelChoice
@@ -1090,6 +1094,10 @@ export type CatalogModel = {
   efforts: string[]
   /** Supported non-default speed options; empty or omitted means unsupported */
   speeds?: CatalogSpeedOption[]
+  /** True when the upstream catalog explicitly marks this model as the channel default */
+  isDefault?: boolean
+  /** Optional upstream default effort level for this model */
+  defaultEffort?: string
 }
 
 export type DevinEffortOption = {
@@ -1130,6 +1138,8 @@ export type CrCatalog = {
   agents: Record<StandardAgentId, CatalogModel[]>
   sources: Record<StandardAgentId, CatalogSourceKind>
   devinSource: CatalogSourceKind
+  /** Optional per-agent model ID currently configured in the upstream CLI/Orca cache */
+  configuredModels?: Partial<Record<StandardAgentId, string>>
   updatedAt: number
 }
 
@@ -1269,6 +1279,7 @@ declare module 'orca' {
         speed?: string
         fast?: boolean
         serviceTier?: string
+        followLatest?: boolean
       }
       output: CrStateSnapshot
     }
@@ -1283,6 +1294,7 @@ declare module 'orca' {
         model: string
         speed?: string
         fast?: boolean
+        followLatest?: boolean
       }
       output: CrStateSnapshot
     }

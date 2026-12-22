@@ -8,13 +8,17 @@ import type {
   AgentId,
   AgentModelChoice,
   AgentModelSelection,
+  CatalogModel,
+  CatalogSpeedOption,
   CrCatalog,
   CrConfig,
   CrExtraSlot,
   CrReviewPolicy,
   CrWorkspaceProfile,
   CrWorkspaceProfileSource,
+  DevinEffortOption,
   DevinModelChoice,
+  DevinModelGroup,
   LaunchSettings,
   ReviewerSlotId,
   ReviewMode,
@@ -60,6 +64,28 @@ export const STANDARD_AGENT_IDS: readonly StandardAgentId[] = [
   'cursor',
   'opencode'
 ]
+
+export const LATEST_TRACKABLE_AGENTS: readonly AgentId[] = [
+  'codex',
+  'claude',
+  'antigravity',
+  'mimo-code',
+  'devin'
+]
+
+export const CLIENT_ROUTED_AGENTS: readonly StandardAgentId[] = [
+  'cursor',
+  'pi',
+  'opencode'
+]
+
+export function isLatestTrackableAgent(agent: AgentId): boolean {
+  return LATEST_TRACKABLE_AGENTS.includes(agent)
+}
+
+export function isClientRoutedAgent(agent: AgentId): agent is 'cursor' | 'pi' | 'opencode' {
+  return CLIENT_ROUTED_AGENTS.includes(agent as StandardAgentId)
+}
 
 export const DEFAULT_PRIMARY_AGENTS: AgentId[] = ['codex', 'devin', 'antigravity', 'cursor']
 
@@ -128,13 +154,13 @@ export function createDefaultConfig(): CrConfig {
       reviewScope: DEFAULT_REVIEW_SCOPE
     },
     agents: {
-      codex: { model: 'gpt-6.2-astra', effort: 'high' },
-      devin: { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-high', fast: false },
-      claude: { model: 'claude-opus-5-5', effort: 'high' },
-      antigravity: { model: 'gemini-4-neon', effort: 'high' },
+      codex: { model: 'gpt-6.3-astra', effort: 'high', followLatest: true },
+      devin: { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-high', fast: false, followLatest: true },
+      claude: { model: 'claude-opus-5-5', effort: 'high', followLatest: true },
+      antigravity: { model: 'gemini-4-neon', effort: 'high', followLatest: true },
       pi: { model: 'default' },
-      'mimo-code': { model: 'xiaomi/mimo-v2.6-pro' },
-      cursor: { model: 'auto' },
+      'mimo-code': { model: 'xiaomi/mimo-v2.6-pro', followLatest: true },
+      cursor: { model: 'default' },
       opencode: { model: 'default' }
     },
     presets: {
@@ -148,7 +174,7 @@ export function createDefaultConfig(): CrConfig {
           antigravity: { model: 'gemini-4-carbon', effort: 'medium' },
           pi: { model: 'default' },
           'mimo-code': { model: 'xiaomi/mimo-v2.6-flash' },
-          cursor: { model: 'auto' },
+          cursor: { model: 'default' },
           opencode: { model: 'default' }
         }
       },
@@ -156,13 +182,13 @@ export function createDefaultConfig(): CrConfig {
         label: 'Balanced',
         description: 'Daily driver',
         agents: {
-          codex: { model: 'gpt-6.2-astra', effort: 'high' },
-          devin: { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-high', fast: false },
-          claude: { model: 'claude-opus-5-5', effort: 'high' },
-          antigravity: { model: 'gemini-4-neon', effort: 'high' },
+          codex: { model: 'gpt-6.3-astra', effort: 'high', followLatest: true },
+          devin: { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-high', fast: false, followLatest: true },
+          claude: { model: 'claude-opus-5-5', effort: 'high', followLatest: true },
+          antigravity: { model: 'gemini-4-neon', effort: 'high', followLatest: true },
           pi: { model: 'default' },
-          'mimo-code': { model: 'xiaomi/mimo-v2.6-pro' },
-          cursor: { model: 'auto' },
+          'mimo-code': { model: 'xiaomi/mimo-v2.6-pro', followLatest: true },
+          cursor: { model: 'default' },
           opencode: { model: 'default' }
         }
       },
@@ -170,13 +196,13 @@ export function createDefaultConfig(): CrConfig {
         label: 'Deep',
         description: 'Thorough audit',
         agents: {
-          codex: { model: 'gpt-6.2-astra', effort: 'ultra' },
-          devin: { vendor: 'Claude', family: 'Claude Opus 5.5', model: 'claude-opus-5-5-xhigh', fast: false },
-          claude: { model: 'claude-opus-5-5', effort: 'max' },
-          antigravity: { model: 'gemini-4-neon', effort: 'xhigh' },
+          codex: { model: 'gpt-6.3-astra', effort: 'ultra', followLatest: true },
+          devin: { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-xhigh', fast: false, followLatest: true },
+          claude: { model: 'claude-opus-5-5', effort: 'max', followLatest: true },
+          antigravity: { model: 'gemini-4-neon', effort: 'xhigh', followLatest: true },
           pi: { model: 'default' },
-          'mimo-code': { model: 'xiaomi/mimo-v2.6-pro' },
-          cursor: { model: 'auto' },
+          'mimo-code': { model: 'xiaomi/mimo-v2.6-pro', followLatest: true },
+          cursor: { model: 'default' },
           opencode: { model: 'default' }
         }
       }
@@ -282,18 +308,502 @@ const AGENT_DISPLAY_NAMES: Record<AgentId, string> = {
   opencode: 'OpenCode'
 }
 
+const BARE_MODEL_ALIASES = new Set(['opus', 'sonnet', 'haiku', 'default', 'auto'])
+
+const EFFORT_RANK_MAP = new Map<string, number>([
+  ['none', 0],
+  ['off', 0],
+  ['default', 1],
+  ['minimal', 2],
+  ['low', 3],
+  ['medium', 4],
+  ['high', 5],
+  ['xhigh', 6],
+  ['extra-high', 6],
+  ['max', 7],
+  ['ultra', 8],
+  ['persistent', 9]
+])
+
+function extractModelDateCode(text: string): number {
+  const full = text.match(/(?:^|[\s/_-])(20\d{6})(?=$|[\s/_-])/i)
+  if (full) return Number(full[1])
+  const mmdd = text.match(/(?:^|[\s/_-])((?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?=$|[\s/_-])/i)
+  if (mmdd) return Number(mmdd[1])
+  return 0
+}
+
+function extractModelVersionTuple(text: string): [number, number, number] {
+  const cleaned = text
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?[bmk]\b/gi, ' ')
+    .replace(/(?:^|[\s/_-])20\d{6}(?=$|[\s/_-])/g, ' ')
+    .replace(/(?:^|[\s/_-])(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?=$|[\s/_-])/g, ' ')
+  const m = cleaned.match(/(?:^|[\s/_-]|[a-z])(\d{1,2})(?:[.\-p](\d{1,2})(?:[.\-](\d{1,2}))?)?(?=$|[\s/_-]|[^0-9a-z])/i)
+  if (!m) return [0, 0, 0]
+  return [Number(m[1]) || 0, Number(m[2]) || 0, Number(m[3]) || 0]
+}
+
+function extractModelTierWeight(text: string): number {
+  const lower = text.toLowerCase()
+  if (/\borchestrator\b|\badaptive\b|\bslow\b/.test(lower)) return 0
+  if (/\bfable\b/.test(lower)) return 5
+  if (/\b(?:opus|astra|neon|ultra|pro)\b/.test(lower)) return 4
+  if (/\b(?:haiku|flash|mini|nano|argon|luna|lightning)\b/.test(lower)) return 1
+  if (/\b(?:sonnet|sol|terra|carbon|hydrogen|helium|super)\b/.test(lower)) return 2
+  return 3
+}
+
+function isBareAliasOrOrchestrator(model: Pick<CatalogModel, 'id' | 'label'>): boolean {
+  const idLower = model.id.trim().toLowerCase()
+  if (BARE_MODEL_ALIASES.has(idLower)) return true
+  if (/\borchestrator\b/i.test(idLower) || /\borchestrator\b/i.test(model.label)) return true
+  return false
+}
+
+function compareVersionTuplesDesc(a: [number, number, number], b: [number, number, number]): number {
+  if (b[0] !== a[0]) return b[0] - a[0]
+  if (b[1] !== a[1]) return b[1] - a[1]
+  return b[2] - a[2]
+}
+
+export function rankDevinFamiliesForVendor(
+  vendor: string,
+  families: readonly DevinModelGroup[]
+): DevinModelGroup[] {
+  if (!Array.isArray(families) || families.length <= 1) return [...families]
+  const canonicalVendor = vendor === '其他' ? 'Other' : vendor.trim()
+  if (canonicalVendor === 'Other') {
+    return [...families]
+  }
+  const isClaude = canonicalVendor.toLowerCase() === 'claude'
+  const decorated = families.map((group, idx) => {
+    const sampleId = group.efforts?.[0]?.id ?? ''
+    const ver = extractModelVersionTuple(group.family)
+    const effectiveVer: [number, number, number] =
+      ver[0] === 0 && ver[1] === 0 && sampleId ? extractModelVersionTuple(sampleId) : ver
+    const date = extractModelDateCode(group.family) || extractModelDateCode(sampleId)
+    const tier = extractModelTierWeight(group.family)
+    return { group, idx, ver: effectiveVer, date, tier }
+  })
+  decorated.sort((a, b) => {
+    if (isClaude) {
+      // Preserve Devin's official Claude flagship tier hierarchy within each major generation
+      // (e.g., Claude Fable 5.2 ahead of Claude Opus 5.6, while sorting 5.x above 4.x and 5.6 above 5.5).
+      if (b.ver[0] !== a.ver[0]) return b.ver[0] - a.ver[0]
+      if (b.tier !== a.tier) return b.tier - a.tier
+      if (b.ver[1] !== a.ver[1]) return b.ver[1] - a.ver[1]
+      if (b.ver[2] !== a.ver[2]) return b.ver[2] - a.ver[2]
+      if (b.date !== a.date) return b.date - a.date
+      return a.idx - b.idx
+    }
+    const vCmp = compareVersionTuplesDesc(a.ver, b.ver)
+    if (vCmp !== 0) return vCmp
+    if (b.date !== a.date) return b.date - a.date
+    if (b.tier !== a.tier) return b.tier - a.tier
+    return a.idx - b.idx
+  })
+  return decorated.map((d) => d.group)
+}
+
+export function rankStandardModels(
+  agent: StandardAgentId,
+  models: readonly CatalogModel[],
+  configuredModelId?: string
+): CatalogModel[] {
+  if (!Array.isArray(models) || models.length <= 1) return [...models]
+  if (agent === 'codex' || agent === 'claude' || agent === 'antigravity') {
+    return [...models]
+  }
+  if (agent === 'cursor') {
+    return [...models]
+  }
+  const cfgLower = typeof configuredModelId === 'string' ? configuredModelId.trim().toLowerCase() : ''
+  const decorated = models.map((model, idx) => {
+    const idLower = model.id.trim().toLowerCase()
+    const isDefaultSpecial = idLower === 'default' || idLower === 'auto'
+    const isConfigured = Boolean(cfgLower && idLower === cfgLower)
+    const tail = model.id.includes('/') ? model.id.split('/').pop() ?? model.id : model.id
+    const ver = extractModelVersionTuple(tail)
+    const date = extractModelDateCode(tail) || extractModelDateCode(model.label)
+    const tier = extractModelTierWeight(`${tail} ${model.label}`)
+    return { model, idx, isDefaultSpecial, isConfigured, ver, date, tier }
+  })
+  decorated.sort((a, b) => {
+    if (a.isDefaultSpecial !== b.isDefaultSpecial) return a.isDefaultSpecial ? -1 : 1
+    if (agent === 'pi' || agent === 'opencode') {
+      if (a.isConfigured !== b.isConfigured) return a.isConfigured ? -1 : 1
+    }
+    const vCmp = compareVersionTuplesDesc(a.ver, b.ver)
+    if (vCmp !== 0) return vCmp
+    if (b.date !== a.date) return b.date - a.date
+    if (b.tier !== a.tier) return b.tier - a.tier
+    return a.idx - b.idx
+  })
+  return decorated.map((d) => d.model)
+}
+
+function pickCompatibleStandardEffort(
+  efforts: readonly unknown[],
+  preferredEffort?: string,
+  modelDefaultEffort?: string
+): string | undefined {
+  if (!Array.isArray(efforts) || efforts.length === 0) return undefined
+  const validEfforts = efforts.filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+  if (validEfforts.length === 0) return undefined
+  if (preferredEffort && validEfforts.includes(preferredEffort)) return preferredEffort
+  if (preferredEffort) {
+    const targetRank = EFFORT_RANK_MAP.get(preferredEffort.trim().toLowerCase())
+    if (targetRank !== undefined) {
+      let best: string | undefined
+      let bestDist = Infinity
+      let bestRank = -1
+      for (const e of validEfforts) {
+        const rank = EFFORT_RANK_MAP.get(e.trim().toLowerCase())
+        if (rank === undefined) continue
+        const dist = Math.abs(rank - targetRank)
+        if (dist < bestDist || (dist === bestDist && rank > bestRank)) {
+          best = e
+          bestDist = dist
+          bestRank = rank
+        }
+      }
+      if (best) return best
+    }
+  }
+  if (modelDefaultEffort && validEfforts.includes(modelDefaultEffort)) return modelDefaultEffort
+  if (validEfforts.includes('high')) return 'high'
+  if (validEfforts.includes('medium')) return 'medium'
+  return validEfforts[0]
+}
+
+function matchCompatibleSpeedOption(
+  speeds: readonly CatalogSpeedOption[] | undefined,
+  currentChoice?: Partial<AgentModelChoice>
+): CatalogSpeedOption | undefined {
+  if (!Array.isArray(speeds) || speeds.length === 0 || !currentChoice) return undefined
+  const rawTier = typeof currentChoice.serviceTier === 'string' ? currentChoice.serviceTier.trim().toLowerCase() : ''
+  if (rawTier && rawTier !== 'default') {
+    const byTier = speeds.find(
+      (s) => s.kind === 'serviceTier' && typeof s.serviceTier === 'string' && s.serviceTier.trim().toLowerCase() === rawTier
+    )
+    if (byTier) return byTier
+  }
+  const rawSpeed = typeof currentChoice.speed === 'string' ? currentChoice.speed.trim().toLowerCase() : ''
+  if (rawSpeed && rawSpeed !== 'standard' && rawSpeed !== 'default') {
+    const byVal = speeds.find((s) => s.value.toLowerCase() === rawSpeed)
+    if (byVal) return byVal
+    if (isFastSpeedValue(rawSpeed)) {
+      const byFast = speeds.find((s) => isFastSpeedValue(s.value))
+      if (byFast) return byFast
+    }
+  }
+  if (currentChoice.fast === true) {
+    return speeds.find((s) => isFastSpeedValue(s.value)) ?? speeds[0]
+  }
+  return undefined
+}
+
+function pickCompatibleDevinEffort(
+  efforts: readonly DevinEffortOption[],
+  preferredModelId?: string
+): DevinEffortOption | undefined {
+  if (!Array.isArray(efforts) || efforts.length === 0) return undefined
+  const suffixMatch = typeof preferredModelId === 'string' ? preferredModelId.trim().match(SLOT_EFFORT_SUFFIX_RE) : null
+  const desiredToken = suffixMatch?.[1]?.toLowerCase()
+  if (desiredToken) {
+    const exact = efforts.find((e) => typeof e?.label === 'string' && e.label.trim().toLowerCase() === desiredToken)
+    if (exact) return exact
+    const targetRank = EFFORT_RANK_MAP.get(desiredToken)
+    if (targetRank !== undefined) {
+      let best: DevinEffortOption | undefined
+      let bestDist = Infinity
+      let bestRank = -1
+      for (const e of efforts) {
+        if (typeof e?.label !== 'string') continue
+        const rank = EFFORT_RANK_MAP.get(e.label.trim().toLowerCase())
+        if (rank === undefined) continue
+        const dist = Math.abs(rank - targetRank)
+        if (dist < bestDist || (dist === bestDist && rank > bestRank)) {
+          best = e
+          bestDist = dist
+          bestRank = rank
+        }
+      }
+      if (best) return best
+    }
+  }
+  return (
+    efforts.find((e) => typeof e?.label === 'string' && e.label.trim().toLowerCase() === 'high') ??
+    efforts.find((e) => typeof e?.label === 'string' && e.label.trim().toLowerCase() === 'medium') ??
+    efforts[0]
+  )
+}
+
+export function resolveLatestStandardModel(
+  agent: StandardAgentId,
+  catalog: CrCatalog
+): CatalogModel | undefined {
+  const rawModels = catalog.agents?.[agent] ?? []
+  if (rawModels.length === 0) return undefined
+  if (agent === 'mimo-code') {
+    const ranked = rankStandardModels(agent, rawModels, catalog.configuredModels?.[agent])
+    return ranked.find((m) => !isBareAliasOrOrchestrator(m)) ?? ranked[0]
+  }
+  const nonAlias = rawModels.filter((m) => !isBareAliasOrOrchestrator(m))
+  const explicitDefault = nonAlias.find((m) => m.isDefault === true)
+  if (explicitDefault) return explicitDefault
+  return nonAlias[0] ?? rawModels[0]
+}
+
+export function resolveLatestChoiceForAgent(
+  agent: AgentId,
+  catalog: CrCatalog,
+  currentChoice?: AgentModelSelection
+): AgentModelSelection {
+  if (agent === 'devin') {
+    const devCur = currentChoice as Partial<DevinModelChoice> | undefined
+    const rawVendor = typeof devCur?.vendor === 'string' && devCur.vendor.trim() ? devCur.vendor.trim() : 'Claude'
+    const canonicalVendor = rawVendor === '其他' || rawVendor.toLowerCase() === 'other' ? 'Other' : rawVendor
+    const vendors = catalog.devinVendors ?? []
+    const vendorGroup =
+      vendors.find((v) => v.vendor === canonicalVendor) ??
+      vendors.find((v) => v.vendor.toLowerCase() === canonicalVendor.toLowerCase()) ??
+      vendors[0]
+    if (!vendorGroup || !Array.isArray(vendorGroup.models) || vendorGroup.models.length === 0) {
+      const fb = createDefaultConfig().agents.devin
+      return {
+        ...fb,
+        ...(devCur?.vendor ? { vendor: canonicalVendor } : {}),
+        ...(devCur?.family ? { family: devCur.family } : {}),
+        ...(devCur?.model ? { model: devCur.model } : {}),
+        followLatest: true
+      }
+    }
+    const rankedFamilies = rankDevinFamiliesForVendor(vendorGroup.vendor, vendorGroup.models)
+    const topFamily = rankedFamilies.find((g) => Array.isArray(g.efforts) && g.efforts.length > 0) ?? rankedFamilies[0]
+    const effortObj = pickCompatibleDevinEffort(topFamily.efforts, devCur?.model)
+    if (!effortObj) {
+      return {
+        ...createDefaultConfig().agents.devin,
+        vendor: vendorGroup.vendor,
+        family: topFamily.family,
+        followLatest: true
+      }
+    }
+    const effortSpeeds: CatalogSpeedOption[] =
+      effortObj.speeds && effortObj.speeds.length > 0
+        ? effortObj.speeds
+        : effortObj.fastId
+          ? [{ value: 'fast', label: 'Fast', kind: 'variant', modelId: effortObj.fastId }]
+          : []
+    const matchedSpeed = matchCompatibleSpeedOption(effortSpeeds, {
+      speed: devCur?.speed,
+      fast: devCur?.fast
+    })
+    const model = matchedSpeed?.modelId ?? effortObj.id
+    const speed = matchedSpeed?.value
+    const fast = matchedSpeed ? isFastSpeedValue(matchedSpeed.value) : false
+    return {
+      vendor: vendorGroup.vendor,
+      family: topFamily.family,
+      model,
+      ...(speed ? { speed } : {}),
+      fast,
+      followLatest: true
+    }
+  }
+
+  if (isClientRoutedAgent(agent)) {
+    return { model: 'default' }
+  }
+
+  const stdCur = currentChoice as Partial<AgentModelChoice> | undefined
+  const targetModel = resolveLatestStandardModel(agent, catalog)
+  if (!targetModel) {
+    const fb = createDefaultConfig().agents[agent]
+    return buildStandardChoice({
+      model: stdCur?.model || fb.model,
+      effort: stdCur?.effort ?? fb.effort,
+      speed: stdCur?.speed,
+      fast: stdCur?.fast,
+      serviceTier: stdCur?.serviceTier,
+      followLatest: true
+    })
+  }
+  const effort = pickCompatibleStandardEffort(targetModel.efforts, stdCur?.effort, targetModel.defaultEffort)
+  const matchedSpeed = matchCompatibleSpeedOption(targetModel.speeds, stdCur)
+  let model = targetModel.id
+  let speed: string | undefined
+  let serviceTier: string | undefined
+  let fast: boolean | undefined = typeof stdCur?.fast === 'boolean' ? false : undefined
+  if (matchedSpeed) {
+    if (matchedSpeed.kind === 'variant' && matchedSpeed.modelId) {
+      model = matchedSpeed.modelId
+    }
+    speed = matchedSpeed.value
+    fast = isFastSpeedValue(matchedSpeed.value)
+    if (matchedSpeed.kind === 'serviceTier' && matchedSpeed.serviceTier) {
+      serviceTier = matchedSpeed.serviceTier
+    }
+  }
+  return buildStandardChoice({
+    model,
+    effort,
+    speed,
+    fast,
+    serviceTier,
+    followLatest: true
+  })
+}
+
+export function resolveEffectiveSlotChoice(
+  slotId: ReviewerSlotId,
+  config: CrConfig,
+  catalog?: CrCatalog
+): AgentModelSelection {
+  const base = baseAgentOf(slotId)
+  const raw = getSlotChoice(config, slotId) ?? config.agents[base]
+  if (!catalog || !raw || raw.followLatest !== true || !isLatestTrackableAgent(base)) {
+    return raw
+  }
+  return resolveLatestChoiceForAgent(base, catalog, raw)
+}
+
+export function resolveAgentsMapWithCatalog(
+  agents: CrConfig['agents'],
+  catalog: CrCatalog
+): { agents: CrConfig['agents']; changed: boolean } {
+  let changed = false
+  const nextAgents: CrConfig['agents'] = { ...agents }
+  for (const id of STANDARD_AGENT_IDS) {
+    const cur = agents[id]
+    if (cur?.followLatest === true && isLatestTrackableAgent(id)) {
+      const resolved = resolveLatestChoiceForAgent(id, catalog, cur) as AgentModelChoice
+      if (JSON.stringify(resolved) !== JSON.stringify(cur)) {
+        nextAgents[id] = resolved
+        changed = true
+      }
+    }
+  }
+  const curDevin = agents.devin
+  if (curDevin?.followLatest === true) {
+    const resolvedDevin = resolveLatestChoiceForAgent('devin', catalog, curDevin) as DevinModelChoice
+    if (JSON.stringify(resolvedDevin) !== JSON.stringify(curDevin)) {
+      nextAgents.devin = resolvedDevin
+      changed = true
+    }
+  }
+  return { agents: changed ? nextAgents : agents, changed }
+}
+
+export function resolveConfigWithCatalog(
+  config: CrConfig,
+  catalog: CrCatalog
+): { config: CrConfig; changed: boolean } {
+  const resolvedMain = resolveAgentsMapWithCatalog(config.agents, catalog)
+  let changed = resolvedMain.changed
+  let nextExtraSlots = config.extraSlots
+  if (config.extraSlots && typeof config.extraSlots === 'object') {
+    const cloned: Record<string, CrExtraSlot> = {}
+    let extraChanged = false
+    for (const [slotId, entry] of Object.entries(config.extraSlots)) {
+      if (!entry) continue
+      if (entry.choice?.followLatest === true && isLatestTrackableAgent(entry.baseAgent)) {
+        const resolvedChoice = resolveLatestChoiceForAgent(entry.baseAgent, catalog, entry.choice)
+        if (JSON.stringify(resolvedChoice) !== JSON.stringify(entry.choice)) {
+          cloned[slotId] = { ...entry, choice: resolvedChoice }
+          extraChanged = true
+          continue
+        }
+      }
+      cloned[slotId] = entry
+    }
+    if (extraChanged) {
+      nextExtraSlots = cloned
+      changed = true
+    }
+  }
+  if (!changed) return { config, changed: false }
+  return {
+    config: {
+      ...config,
+      agents: resolvedMain.agents,
+      ...(nextExtraSlots ? { extraSlots: nextExtraSlots } : {})
+    },
+    changed: true
+  }
+}
+
+export function syncAllFollowLatestMirrors(
+  globalConfig: CrConfig,
+  catalog: CrCatalog
+): { config: CrConfig; changed: boolean } {
+  const topResolved = resolveConfigWithCatalog(globalConfig, catalog)
+  let changed = topResolved.changed
+  let nextProfiles = globalConfig.workspaceProfiles
+  if (globalConfig.workspaceProfiles && typeof globalConfig.workspaceProfiles === 'object') {
+    const clonedProfiles: Record<string, CrWorkspaceProfile> = {}
+    let profilesChanged = false
+    for (const [key, profile] of Object.entries(globalConfig.workspaceProfiles)) {
+      if (!profile) continue
+      const resAgents = resolveAgentsMapWithCatalog(profile.agents, catalog)
+      let extraChanged = false
+      let nextExtra = profile.extraSlots
+      if (profile.extraSlots && typeof profile.extraSlots === 'object') {
+        const clonedExtra: Record<string, CrExtraSlot> = {}
+        for (const [slotId, entry] of Object.entries(profile.extraSlots)) {
+          if (!entry) continue
+          if (entry.choice?.followLatest === true && isLatestTrackableAgent(entry.baseAgent)) {
+            const resolvedChoice = resolveLatestChoiceForAgent(entry.baseAgent, catalog, entry.choice)
+            if (JSON.stringify(resolvedChoice) !== JSON.stringify(entry.choice)) {
+              clonedExtra[slotId] = { ...entry, choice: resolvedChoice }
+              extraChanged = true
+              continue
+            }
+          }
+          clonedExtra[slotId] = entry
+        }
+        if (extraChanged) nextExtra = clonedExtra
+      }
+      if (resAgents.changed || extraChanged) {
+        clonedProfiles[key] = {
+          ...profile,
+          agents: resAgents.agents,
+          ...(nextExtra ? { extraSlots: nextExtra } : {})
+        }
+        profilesChanged = true
+      } else {
+        clonedProfiles[key] = profile
+      }
+    }
+    if (profilesChanged) {
+      nextProfiles = clonedProfiles
+      changed = true
+    }
+  }
+  if (!changed) return { config: globalConfig, changed: false }
+  return {
+    config: {
+      ...topResolved.config,
+      ...(nextProfiles ? { workspaceProfiles: nextProfiles } : {})
+    },
+    changed: true
+  }
+}
+
 export function pickDistinctChoiceForNewSlot(
   baseAgent: AgentId,
   config: CrConfig,
   catalog: CrCatalog
 ): AgentModelSelection {
-  const siblingChoices: AgentModelSelection[] = [config.agents[baseAgent]]
+  const siblingChoices: AgentModelSelection[] = [resolveEffectiveSlotChoice(baseAgent, config, catalog)]
   if (config.extraSlots && typeof config.extraSlots === 'object') {
     for (const [key, entry] of Object.entries(config.extraSlots)) {
       if (FORBIDDEN_EXTRA_KEYS.has(key)) continue
       const parsed = parseReviewerSlotId(key)
       if (parsed?.isExtra && parsed.baseAgent === baseAgent && entry?.choice) {
-        siblingChoices.push(entry.choice)
+        siblingChoices.push(resolveEffectiveSlotChoice(key, config, catalog))
       }
     }
   }
@@ -315,7 +825,8 @@ export function pickDistinctChoiceForNewSlot(
       efforts[0]
 
     for (const vendor of catalog.devinVendors ?? []) {
-      for (const group of vendor.models ?? []) {
+      const rankedGroups = rankDevinFamiliesForVendor(vendor.vendor, vendor.models ?? [])
+      for (const group of rankedGroups) {
         if (!group.family || /fusion/i.test(group.family) || !Array.isArray(group.efforts) || group.efforts.length === 0) {
           continue
         }
@@ -333,7 +844,8 @@ export function pickDistinctChoiceForNewSlot(
       }
     }
     for (const vendor of catalog.devinVendors ?? []) {
-      for (const group of vendor.models ?? []) {
+      const rankedGroups = rankDevinFamiliesForVendor(vendor.vendor, vendor.models ?? [])
+      for (const group of rankedGroups) {
         if (!group.family || /fusion/i.test(group.family)) continue
         for (const eff of group.efforts ?? []) {
           if (!eff?.id || /fusion/i.test(eff.id)) continue
@@ -349,7 +861,8 @@ export function pickDistinctChoiceForNewSlot(
         }
       }
     }
-    return { ...config.agents.devin }
+    const { followLatest: _omitDevinLatest, ...fallbackDevin } = siblingChoices[0] as DevinModelChoice
+    return { ...fallbackDevin }
   }
 
   const usedModels = new Set<string>()
@@ -361,8 +874,12 @@ export function pickDistinctChoiceForNewSlot(
       usedModels.add(stripped)
     }
   }
-  const mainChoice = config.agents[baseAgent]
-  const catalogModels = catalog.agents?.[baseAgent] ?? []
+  const mainChoice = siblingChoices[0] as AgentModelChoice
+  const catalogModels = rankStandardModels(
+    baseAgent,
+    catalog.agents?.[baseAgent] ?? [],
+    catalog.configuredModels?.[baseAgent]
+  )
   const pickStandardEffort = (efforts: string[]): string | undefined => {
     if (!Array.isArray(efforts) || efforts.length === 0) return undefined
     if (mainChoice.effort && efforts.includes(mainChoice.effort)) return mainChoice.effort
@@ -370,9 +887,10 @@ export function pickDistinctChoiceForNewSlot(
     if (efforts.includes('medium')) return 'medium'
     return efforts[0]
   }
-  // Prefer concrete non-default models first, then allow 'default' if unused.
+  // Prefer concrete non-default/non-alias models first, then aliases, then 'default' if unused.
   const orderedCandidates = [
-    ...catalogModels.filter(m => m.id.trim().toLowerCase() !== 'default'),
+    ...catalogModels.filter(m => !isBareAliasOrOrchestrator(m)),
+    ...catalogModels.filter(m => isBareAliasOrOrchestrator(m) && m.id.trim().toLowerCase() !== 'default'),
     ...catalogModels.filter(m => m.id.trim().toLowerCase() === 'default')
   ]
   for (const m of orderedCandidates) {
@@ -381,7 +899,8 @@ export function pickDistinctChoiceForNewSlot(
     const effort = pickStandardEffort(m.efforts)
     return buildStandardChoice({ model: m.id, ...(effort ? { effort } : {}) })
   }
-  return { ...mainChoice }
+  const { followLatest: _omitStdLatest, ...fallbackMain } = mainChoice
+  return { ...fallbackMain }
 }
 
 export function formatSlotDisplayLabel(
@@ -724,6 +1243,7 @@ export function buildStandardChoice(input: {
   speed?: string
   fast?: boolean
   serviceTier?: string
+  followLatest?: boolean
 }): AgentModelChoice {
   const model = input.model.trim()
   const effort = input.effort?.trim() || undefined
@@ -750,6 +1270,7 @@ export function buildStandardChoice(input: {
   if (speed) choice.speed = speed
   if (fast || typeof input.fast === 'boolean') choice.fast = fast
   if (serviceTier) choice.serviceTier = serviceTier
+  if (input.followLatest === true) choice.followLatest = true
   return choice
 }
 
@@ -766,7 +1287,8 @@ export function normalizeStandardChoice(raw: unknown, fallback: AgentModelChoice
   const fast = typeof rec.fast === 'boolean' ? rec.fast : undefined
   const serviceTier =
     typeof rec.serviceTier === 'string' && rec.serviceTier.trim() ? rec.serviceTier.trim() : undefined
-  return buildStandardChoice({ model, effort, speed, fast, serviceTier })
+  const followLatest = rec.followLatest === true ? true : undefined
+  return buildStandardChoice({ model, effort, speed, fast, serviceTier, followLatest })
 }
 
 export function normalizeDevinChoice(raw: unknown, fallback: DevinModelChoice): DevinModelChoice {
@@ -789,12 +1311,14 @@ export function normalizeDevinChoice(raw: unknown, fallback: DevinModelChoice): 
   const fast = typeof rec.fast === 'boolean' ? rec.fast : isFastSpeedValue(speed)
   const rawVendor = typeof rec.vendor === 'string' && rec.vendor.trim() ? rec.vendor.trim() : safeFallback.vendor
   const vendor = rawVendor === '其他' || rawVendor.toLowerCase() === 'other' ? 'Other' : rawVendor
+  const followLatest = rec.followLatest === true ? true : undefined
   return {
     vendor,
     family: rawFamily,
     model: rawModel,
     ...(speed ? { speed } : {}),
-    fast
+    fast,
+    ...(followLatest ? { followLatest: true } : {})
   }
 }
 
@@ -1021,6 +1545,7 @@ function isValidAgentsMapStrict(rawAgents: unknown): boolean {
     if ('effort' in entry && entry.effort !== undefined && typeof entry.effort !== 'string') return false
     if ('speed' in entry && entry.speed !== undefined && typeof entry.speed !== 'string') return false
     if ('fast' in entry && entry.fast !== undefined && typeof entry.fast !== 'boolean') return false
+    if ('followLatest' in entry && entry.followLatest !== undefined && typeof entry.followLatest !== 'boolean') return false
     if ('serviceTier' in entry && entry.serviceTier !== undefined && typeof entry.serviceTier !== 'string') return false
     if (id === 'devin') {
       if ('vendor' in entry && (typeof entry.vendor !== 'string' || !entry.vendor.trim())) return false
@@ -1560,6 +2085,9 @@ export function validateConfigObject(data: unknown): asserts data is Record<stri
     if ('fast' in entry && entry.fast !== undefined && typeof entry.fast !== 'boolean') {
       throw Error(`Corrupted fast flag for "${id}"`)
     }
+    if ('followLatest' in entry && entry.followLatest !== undefined && typeof entry.followLatest !== 'boolean') {
+      throw Error(`Corrupted followLatest flag for "${id}"`)
+    }
     if (id === 'devin') {
       if ('vendor' in entry && (typeof entry.vendor !== 'string' || !entry.vendor.trim())) {
         throw Error('Corrupted vendor config for "devin"')
@@ -1586,6 +2114,9 @@ export function validateConfigObject(data: unknown): asserts data is Record<stri
         const entry = asRecord(value)
         if ('model' in entry && (typeof entry.model !== 'string' || !entry.model.trim())) {
           throw Error(`Corrupted model config for "${id}" in preset "${presetKey}"`)
+        }
+        if ('followLatest' in entry && entry.followLatest !== undefined && typeof entry.followLatest !== 'boolean') {
+          throw Error(`Corrupted followLatest flag for "${id}" in preset "${presetKey}"`)
         }
       }
     }

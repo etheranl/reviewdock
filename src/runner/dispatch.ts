@@ -18,6 +18,7 @@ import {
   normalizeLeadReviewer,
   normalizeReviewMode,
   parseReviewerSlotId,
+  resolveEffectiveSlotChoice,
   slotKeyOf
 } from '../config'
 import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT, tryAcquireExclusiveLock } from '../lock'
@@ -2594,7 +2595,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     const baseAgent = baseAgentOf(slotId)
     const sameBaseCount = selected.filter(s => baseAgentOf(s) === baseAgent).length
     if (sameBaseCount <= 1) continue
-    const choice = getSlotChoice(config, slotId) ?? config.agents[baseAgent]
+    const choice = resolveEffectiveSlotChoice(slotId, config, options.catalog)
     const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
     const canSpecifyModel = launchCapabilities[baseAgent].model
     const labelChoice = canSpecifyModel ? choice : undefined
@@ -2615,7 +2616,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
 
   const launched: AgentResult[] = selected.map(slotId => {
     const baseAgent = baseAgentOf(slotId)
-    const choice = getSlotChoice(config, slotId) ?? config.agents[baseAgent]
+    const choice = resolveEffectiveSlotChoice(slotId, config, options.catalog)
     const sameBaseCount = selected.filter(s => baseAgentOf(s) === baseAgent).length
     const displayLabel = sameBaseCount > 1 ? disambiguatedLabels.get(slotId) : undefined
     const destReportPath = path.join(dir, slotId + '-review.md')
