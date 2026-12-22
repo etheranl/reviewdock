@@ -5315,6 +5315,7 @@
             v3OpenSession: 'Open session',
             v3RefreshStatus: 'Refresh status',
             v3NextSetupRunning: 'Current run details & next review setup',
+            v3NextSetupRunningSub: 'Changes apply to your next review, not the active run',
             v3NextSetupContinue: 'Adjust settings for next review',
             v3NextSetupSub: 'Edit mode, scope, or reviewers then start a new Round 1',
             v3LockedRunTag: 'Locked to this run',
@@ -5436,7 +5437,7 @@
             fast: '快速 CR', fastSub: '轻量快审、省额度', balanced: '均衡 CR', balancedSub: '日常主力推荐', deep: '深度 CR', deepSub: '核心改动高强度',
             reviewPolicy: '评审与规则', singleLoop: '并发只读评审', selected: '已选评审',
             focusPh: '补充重点（选填，例如指定目录、模块或关注点）', focusTip: '可选填写重点模块、路径或专项要求，叠加在上方所选审阅范围之上', focusAria: '审阅重点',
-            startReview: '发起评审（{n}）', starting: '正在启动…', checkStatus: '查看进度',
+            startReview: '开始审阅 ({n})', starting: '正在启动…', checkStatus: '查看进度',
             maxRounds: '最大评审轮数', roundOne: '{n} 轮', roundMany: '{n} 轮',
             autoPass: '仅剩低优自动通过', autoPassOn: '无中高危缺陷时任意轮次直接通过，仅列低优建议', autoPassOff: '仅剩低优建议时，任意轮次均需人工确认',
             primaryAgents: '主力代理', dragHint: '拖动标题栏可排序或收纳', otherAgents: '其他代理',
@@ -5686,6 +5687,7 @@
             v3OpenSession: '打开会话',
             v3RefreshStatus: '刷新状态',
             v3NextSetupRunning: '本次运行详情与下次设置',
+            v3NextSetupRunningSub: '仅影响下次新审，不影响当前运行',
             v3NextSetupContinue: '调整下次新审配置',
             v3NextSetupSub: '更改模式、范围或代理后点「新建审阅（第 1 轮）」生效',
             v3LockedRunTag: '锁定原运行',
@@ -5807,7 +5809,7 @@
             fast: '快速 CR', fastSub: '輕量快審、省額度', balanced: '均衡 CR', balancedSub: '日常主力推薦', deep: '深度 CR', deepSub: '核心改動高強度',
             reviewPolicy: '評審與規則', singleLoop: '併發唯讀評審', selected: '已選評審',
             focusPh: "補充重點（選填，例如路徑或模組）", focusTip: "補充所選範圍內要檢查的路徑、模組或問題。", focusAria: '審閱重點',
-            startReview: '發起評審（{n}）', starting: '正在啟動…', checkStatus: '查看進度',
+            startReview: '開始審閱 ({n})', starting: '正在啟動…', checkStatus: '查看進度',
             maxRounds: '最大評審輪數', roundOne: '{n} 輪', roundMany: '{n} 輪',
             autoPass: '僅剩低優自動通過', autoPassOn: '無中高危缺陷時任意輪次直接通過，僅列低優建議', autoPassOff: '僅剩低優建議時，任意輪次均須人工確認',
             primaryAgents: '主力代理', dragHint: '拖曳標題列可排序或收納', otherAgents: '其他代理',
@@ -6057,6 +6059,7 @@
             v3OpenSession: '開啟對話',
             v3RefreshStatus: '重新整理狀態',
             v3NextSetupRunning: '本次執行詳情與下次設定',
+            v3NextSetupRunningSub: '僅影響下次新審，不影響目前執行',
             v3NextSetupContinue: '調整下次新審設定',
             v3NextSetupSub: '更改模式、範圍或代理後點「新建審閱（第 1 輪）」生效',
             v3LockedRunTag: '鎖定原執行',
@@ -6428,6 +6431,7 @@
             v3OpenSession: 'セッションを開く',
             v3RefreshStatus: '状態を更新',
             v3NextSetupRunning: '実行詳細と次回設定',
+            v3NextSetupRunningSub: '変更は次回レビューに適用（実行中には影響しません）',
             v3NextSetupContinue: '次回新規レビューの設定を調整',
             v3NextSetupSub: 'モード・範囲・代理変更後に「新規レビュー (R1)」で適用',
             v3LockedRunTag: 'この実行に固定',
@@ -6799,6 +6803,7 @@
             v3OpenSession: '세션 열기',
             v3RefreshStatus: '상태 새로고침',
             v3NextSetupRunning: '현재 실행 상세 및 다음 설정',
+            v3NextSetupRunningSub: '변경 사항은 현재 실행이 아닌 다음 리뷰에 적용',
             v3NextSetupContinue: '다음 새 리뷰 설정 조정',
             v3NextSetupSub: '모드·범위·리뷰어 변경 후 「새 리뷰 (R1)」로 실행',
             v3LockedRunTag: '현재 실행 고정',
@@ -7170,6 +7175,7 @@
             v3OpenSession: 'Abrir sesión',
             v3RefreshStatus: 'Actualizar',
             v3NextSetupRunning: 'Detalles y próxima revisión',
+            v3NextSetupRunningSub: 'Los cambios aplican a la próxima revisión, no a la actual',
             v3NextSetupContinue: 'Ajustar próxima revisión',
             v3NextSetupSub: 'Cambia modo, alcance o agentes y pulsa Nueva revisión (R1)',
             v3LockedRunTag: 'Fijado a esta ejecución',
@@ -7541,6 +7547,7 @@
             v3OpenSession: 'Ouvrir session',
             v3RefreshStatus: 'Actualiser',
             v3NextSetupRunning: 'Détails & prochaine revue',
+            v3NextSetupRunningSub: 'S\'applique à la prochaine revue, pas à celle en cours',
             v3NextSetupContinue: 'Régler la prochaine revue',
             v3NextSetupSub: 'Modifiez mode, portée ou agents puis Nouvelle revue (T1)',
             v3LockedRunTag: 'Verrouillé sur ce run',
@@ -7912,6 +7919,7 @@
             v3OpenSession: 'Abrir sessão',
             v3RefreshStatus: 'Atualizar',
             v3NextSetupRunning: 'Detalhes e próxima revisão',
+            v3NextSetupRunningSub: 'Alterações valem para a próxima revisão, não para a atual',
             v3NextSetupContinue: 'Ajustar próxima revisão',
             v3NextSetupSub: 'Altere modo, escopo ou agentes e clique Nova revisão (R1)',
             v3LockedRunTag: 'Preso a esta execução',
@@ -8283,6 +8291,7 @@
             v3OpenSession: 'Открыть чат',
             v3RefreshStatus: 'Обновить',
             v3NextSetupRunning: 'Детали и настройки далее',
+            v3NextSetupRunningSub: 'Изменения применятся к следующему обзору, не к текущему',
             v3NextSetupContinue: 'Настройки нового обзора',
             v3NextSetupSub: 'Измените режим, область или состав и нажмите Новый обзор (Р1)',
             v3LockedRunTag: 'Привязано к этому запуску',
@@ -8654,6 +8663,7 @@
             v3OpenSession: 'Oturumu aç',
             v3RefreshStatus: 'Durumu yenile',
             v3NextSetupRunning: 'Çalışma detayları ve sonraki ayar',
+            v3NextSetupRunningSub: 'Değişiklikler mevcut çalışmayı değil sonraki incelemeyi etkiler',
             v3NextSetupContinue: 'Sonraki yeni inceleme ayarları',
             v3NextSetupSub: 'Mod, kapsam veya ekip değiştirip Yeni inceleme (T1) başlatın',
             v3LockedRunTag: 'Bu çalışmaya kilitli',
@@ -9025,6 +9035,7 @@
             v3OpenSession: 'Sitzung öffnen',
             v3RefreshStatus: 'Aktualisieren',
             v3NextSetupRunning: 'Laufdetails & nächste Prüfung',
+            v3NextSetupRunningSub: 'Änderungen gelten für die nächste, nicht die laufende Prüfung',
             v3NextSetupContinue: 'Nächstes neues Review anpassen',
             v3NextSetupSub: 'Modus, Umfang oder Prüfer ändern, dann Neues Review (R1)',
             v3LockedRunTag: 'An diesen Lauf gebunden',
@@ -14431,6 +14442,7 @@
 
         function renderNextSetupDrawerHtml(snap, runOverview, isRunningView) {
           var title = isRunningView ? T('v3NextSetupRunning') : T('v3NextSetupContinue')
+          var sub = isRunningView ? T('v3NextSetupRunningSub') : T('v3NextSetupSub')
           var bodyHtml = state.nextSetupOpen
             ? '<div class="next-setup-body">' +
               renderIdleLaunchCardHtml(snap, runOverview) +
@@ -14449,7 +14461,7 @@
             esc(title) +
             '</span>' +
             '<span class="next-setup-sub">' +
-            esc(T('v3NextSetupSub')) +
+            esc(sub) +
             '</span>' +
             '</span>' +
             '<span class="opt-drawer-chev" aria-hidden="true">' +

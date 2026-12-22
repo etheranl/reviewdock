@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopeOptionPrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3CollapseResults', 'v3NewReviewR1', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopeOptionPrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3CollapseResults', 'v3NewReviewR1', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3NextSetupRunningSub']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -5095,11 +5095,55 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
             fixture.revision = ++rev;
             events['cr.stateChanged'](copy(fixture));
             await tick();
+            if (zoomPct === '100%' && loc === 'zh') {
+              check(q('[data-action="run-review"]').textContent.trim() === '开始审阅 (2)', 'zh idle CTA must say 开始审阅 (2), got: ' + q('[data-action="run-review"]').textContent);
+            }
+            if (zoomPct === '100%' && loc === 'zh-Hant') {
+              check(q('[data-action="run-review"]').textContent.trim() === '開始審閱 (2)', 'zh-Hant idle CTA must say 開始審閱 (2), got: ' + q('[data-action="run-review"]').textContent);
+            }
             check(document.documentElement.scrollWidth <= 330, loc + ' @ ' + zoomPct + ' root horizontal overflow: ' + document.documentElement.scrollWidth);
             const innerNodes = all('.role-flow, .exec-seg-btn, .v3-top-row, .launch-primary-btn, .launch-secondary-btn, .opt-drawer-btn');
             for (const el of innerNodes) {
               check(el.scrollWidth <= el.clientWidth + 1, loc + ' @ ' + zoomPct + ' inner clipping on ' + el.className + ': ' + el.scrollWidth + '>' + el.clientWidth + ' (' + (el.textContent || '').trim().slice(0, 40) + ')');
             }
+          }
+        }
+
+        // Running-state collapsed footer card uses dedicated running subtitle (never references Start new review R1) across all 11 locales at 100% and 125% zoom!
+        const runningForSub = {
+          ...copy(contRun),
+          runId: 'run-v3-running-sub',
+          revision: 4,
+          round: 1,
+          maxRounds: 3,
+          reportsComplete: false,
+          canContinueFixAndReReview: false,
+          canContinueNextRound: false,
+          gate: { verdict: 'IN_PROGRESS', reason: 'waitingReports', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowTs - 5000, effective: { model: 'gpt-5.4' } }
+          ]
+        };
+        events['cr.runChanged'](copy(runningForSub));
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'running', 'Resolver enters running state for subtitle check');
+        for (const zoomPct of ['100%', '125%']) {
+          document.documentElement.style.fontSize = zoomPct;
+          for (const loc of locales) {
+            fixture.uiLocale = loc;
+            fixture.revision = ++rev;
+            events['cr.stateChanged'](copy(fixture));
+            await tick();
+            const subEl = q('#cr-next-setup-drawer .next-setup-sub');
+            check(Boolean(subEl) && subEl.textContent.trim().length > 0, loc + ' running next-setup subtitle rendered');
+            if (loc === 'zh') {
+              check(subEl.textContent.trim() === '仅影响下次新审，不影响当前运行', 'zh running subtitle mismatch: ' + subEl.textContent);
+            }
+            if (loc === 'en') {
+              check(subEl.textContent.trim() === 'Changes apply to your next review, not the active run', 'en running subtitle mismatch: ' + subEl.textContent);
+            }
+            check(subEl.scrollWidth <= subEl.clientWidth + 1, loc + ' @ ' + zoomPct + ' running subtitle clipped: ' + subEl.scrollWidth + '>' + subEl.clientWidth);
+            check(document.documentElement.scrollWidth <= 330, loc + ' @ ' + zoomPct + ' running state overflow: ' + document.documentElement.scrollWidth);
           }
         }
         document.documentElement.style.fontSize = '';
