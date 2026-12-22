@@ -121,7 +121,7 @@ test('all 8 agents frozen requests, official CLI arg arrays, receipts, and paral
   config.reviewers = [...DEFAULT_AGENT_ORDER]
   config.agents.codex = { model: 'gpt-6.2-astra', effort: 'high', serviceTier: 'priority', fast: true }
   config.agents.claude = { model: 'claude-opus-5-5', effort: 'high', fast: true }
-  config.agents.devin.model = 'swe-high-lightning'
+  config.agents.devin = { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'swe-high-lightning', fast: false }
   config.agents.cursor = { model: 'cursor-fast', effort: 'high' }
   config.agents['mimo-code'] = { model: 'mimo-ultraspeed', fast: true }
   config.agents.pi = { model: 'provider/m', effort: 'high' }
@@ -305,10 +305,10 @@ test('applyPreset per-agent results: skips model missing from non-builtin catalo
     assert.equal(applied.result.agents.length, 8)
     const byAgent = Object.fromEntries(applied.result.agents.map((a: { agent: string }) => [a.agent, a]))
     assert.equal(byAgent['mimo-code'].status, 'skipped')
-    assert.equal(byAgent.codex.status, 'changed'); assert.equal(byAgent.codex.from, 'gpt-6.2-astra'); assert.equal(byAgent.codex.to, 'gpt-6.2-sol')
+    assert.equal(byAgent.codex.status, 'changed'); assert.equal(byAgent.codex.from, 'gpt-6.3-astra'); assert.equal(byAgent.codex.to, 'gpt-6.2-sol')
     assert.equal(byAgent.pi.status, 'unchanged')
-    // Skipped agent keeps its current selection; builtin-sourced agents still apply.
-    assert.equal(applied.snapshot.config.agents['mimo-code'].model, 'xiaomi/mimo-v2.6-pro')
+    // Skipped agent keeps its current live-resolved selection; builtin-sourced agents still apply.
+    assert.equal(applied.snapshot.config.agents['mimo-code'].model, 'xiaomi/local-only')
     assert.equal(applied.snapshot.config.agents.codex.model, 'gpt-6.2-sol')
     assert.equal(applied.snapshot.config.activePreset, 'fast')
     await worker.deactivate()

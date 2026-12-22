@@ -276,9 +276,9 @@ test('v1.4.0 Wave 1 (Task A): discoverCatalog decodes z1 rows, enforces seq ASC 
   fs.mkdirSync(emptyCache, { recursive: true })
   const builtinCat = discoverCatalog(false, emptyCache, 2000)
   assert.equal(builtinCat.sources.cursor, 'builtin')
-  assert.equal(builtinCat.agents.cursor[0]?.id, 'auto', 'Cursor fallback must keep auto first')
+  assert.equal(builtinCat.agents.cursor[0]?.id, 'default', 'Cursor fallback must keep default (Auto) first')
   const cursorIds = builtinCat.agents.cursor.map((m) => m.id)
-  for (const requiredId of ['composer-2.5', 'claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.2-astra', 'gemini-4-neon']) {
+  for (const requiredId of ['composer-2.5', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.3-astra', 'gemini-4-neon']) {
     assert.ok(cursorIds.includes(requiredId), `Cursor builtin fallback must include ${requiredId}`)
   }
   assert.equal(builtinCat.devinSource, 'builtin')

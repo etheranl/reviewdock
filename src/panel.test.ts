@@ -5487,3 +5487,172 @@ test('real Chromium verifies persistent top-right Reset across ALL 7 finished st
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('Panel followLatest UI: __latest__ option, Devin vendor switch latest family, Pi/OpenCode/Cursor client default without unlisted, 330px x 11 locales x 100%/125% zoom', t => {
+  const scenario = `
+    <script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const latest = method => calls.filter(c => c.method === method).at(-1);
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision || 1;
+        fixture.catalog.configuredModels = {
+          pi: 'xiaomi-token-plan-cn/mimo-v2.6-pro',
+          cursor: 'claude-fable-5-2'
+        };
+        fixture.catalog.agents.codex = [
+          { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], speeds: [{ value: 'fast', label: 'Fast', kind: 'serviceTier', serviceTier: 'priority' }], isDefault: true },
+          { id: 'gpt-6.2-astra', label: 'GPT-6.2-Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], speeds: [{ value: 'fast', label: 'Fast', kind: 'serviceTier', serviceTier: 'priority' }] }
+        ];
+        fixture.catalog.agents.pi = [
+          { id: 'xiaomi-token-plan-cn/mimo-v2.6-flash', label: 'MiMo-V2.6-Flash', efforts: ['off', 'high'] },
+          { id: 'xiaomi-token-plan-cn/mimo-v2.6-pro', label: 'MiMo-V2.6-Pro', efforts: ['off', 'high'] }
+        ];
+        fixture.catalog.agents.opencode = [
+          { id: 'nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017-abliterated', label: 'nearai/DeepSeek V4.1 Flash 1017', efforts: ['low', 'high'] }
+        ];
+        fixture.catalog.agents.cursor = [
+          { id: 'default', label: 'Auto', efforts: [] },
+          { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', efforts: [] }
+        ];
+        fixture.catalog.devinVendors = [
+          {
+            vendor: 'Claude',
+            models: [
+              { family: 'Claude Opus 5.6', efforts: [{ id: 'claude-opus-5-6-high', label: 'High' }] },
+              { family: 'Claude Fable 5.2', efforts: [{ id: 'claude-fable-5-2-high', label: 'High' }, { id: 'claude-fable-5-2-max', label: 'Max' }] }
+            ]
+          },
+          {
+            vendor: 'Google',
+            models: [
+              { family: 'Gemini 4 Carbon', efforts: [{ id: 'gemini-4-carbon-high', label: 'High' }] },
+              { family: 'Gemini 4 Neon', efforts: [{ id: 'gemini-4-neon-high', label: 'High' }, { id: 'gemini-4-neon-xhigh', label: 'XHigh' }] }
+            ]
+          }
+        ];
+        fixture.config.reviewers = ['codex', 'devin'];
+        fixture.config.primaryAgents = ['codex', 'devin', 'cursor', 'pi', 'opencode', 'antigravity'];
+        fixture.config.agentOrder = ['codex', 'devin', 'cursor', 'pi', 'opencode', 'antigravity', 'claude', 'mimo-code'];
+        fixture.config.agents.codex = { model: 'gpt-6.3-astra', effort: 'high', followLatest: true };
+        fixture.config.agents.devin = { vendor: 'Claude', family: 'Claude Fable 5.2', model: 'claude-fable-5-2-high', fast: false, followLatest: true };
+        fixture.config.agents.cursor = { model: 'default' };
+        fixture.config.agents.pi = { model: 'default' };
+        fixture.config.agents.opencode = { model: 'default' };
+        fixture.uiLocale = 'en';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 1. Codex renders __latest__ top option selected
+        const codexSel = q('select[data-action="select-model"][data-agent="codex"]');
+        check(Boolean(codexSel), 'Codex model select must render');
+        check(codexSel.value === '__latest__', 'Codex followLatest=true selects __latest__ option, got ' + codexSel.value);
+        check(codexSel.options[0].textContent.includes('Latest (GPT-6.3-Astra)'), 'Codex __latest__ label shows resolved latest model: ' + codexSel.options[0].textContent);
+
+        // 2. Clicking effort while in followLatest preserves followLatest: true!
+        const ultraBtn = q('[data-action="set-effort"][data-agent="codex"][data-effort="ultra"]');
+        check(Boolean(ultraBtn), 'Codex Ultra effort button must render');
+        ultraBtn.click();
+        await tick();
+        check(latest('cr.setAgentModel').input.followLatest === true, 'Changing effort while in Latest mode must preserve followLatest: true');
+        check(latest('cr.setAgentModel').input.model === 'gpt-6.3-astra' && latest('cr.setAgentModel').input.effort === 'ultra', 'Effort change sends resolved concrete model + new effort');
+        fixture.config.agents.codex.effort = 'ultra';
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+
+        // 3. Selecting concrete model clears followLatest
+        const codexSel1 = q('select[data-action="select-model"][data-agent="codex"]');
+        codexSel1.value = 'gpt-6.2-astra';
+        codexSel1.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        check(latest('cr.setAgentModel').input.followLatest === undefined, 'Picking concrete model omits followLatest');
+        check(latest('cr.setAgentModel').input.model === 'gpt-6.2-astra', 'Picking concrete model sends exact ID');
+        fixture.config.agents.codex = { model: 'gpt-6.2-astra', effort: 'ultra' };
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+
+        // 4. Selecting __latest__ re-enables followLatest: true with concrete resolved model
+        const codexSel2 = q('select[data-action="select-model"][data-agent="codex"]');
+        codexSel2.value = '__latest__';
+        codexSel2.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        check(latest('cr.setAgentModel').input.followLatest === true && latest('cr.setAgentModel').input.model === 'gpt-6.3-astra', 'Picking __latest__ sends followLatest: true + resolved concrete model');
+        fixture.config.agents.codex = { model: 'gpt-6.3-astra', effort: 'ultra', followLatest: true };
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+
+        // 5. Devin vendor switch Claude -> Google picks ranked latest Gemini 4 Neon (not index 0 Carbon) with followLatest: true!
+        const devinFamSel = q('select[data-action="select-devin-family"][data-agent="devin"]');
+        check(Boolean(devinFamSel) && devinFamSel.value === '__latest__', 'Devin followLatest selects __latest__');
+        check(devinFamSel.options[0].textContent.includes('Claude Fable 5.2'), 'Devin Claude __latest__ keeps Claude Fable 5.2: ' + devinFamSel.options[0].textContent);
+        const devinVendorSel = q('select[data-action="select-devin-vendor"][data-agent="devin"]');
+        devinVendorSel.value = 'Google';
+        devinVendorSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        const devinReq = latest('cr.setDevinModel').input;
+        check(devinReq.vendor === 'Google' && devinReq.family === 'Gemini 4 Neon' && devinReq.model === 'gemini-4-neon-high' && devinReq.followLatest === true, 'Switching Devin vendor to Google picks Gemini 4 Neon with followLatest: true: ' + JSON.stringify(devinReq));
+        fixture.config.agents.devin = { vendor: 'Google', family: 'Gemini 4 Neon', model: 'gemini-4-neon-high', fast: false, followLatest: true };
+        fixture.revision = ++rev;
+        pending['cr.setDevinModel'].ok(copy(fixture));
+        await tick();
+
+        // 6. Client-routed channels (Cursor, Pi, OpenCode) expand cleanly with ZERO '(unlisted)' warnings
+        for (const id of ['cursor', 'pi', 'opencode']) {
+          const card = q('[data-agent-card="' + id + '"]');
+          if (card && card.getAttribute('data-card-expanded') === 'false') {
+            card.querySelector('[data-action="toggle-card-expand"]').click();
+            await tick();
+          }
+          const sel = q('select[data-action="select-model"][data-agent="' + id + '"]');
+          check(Boolean(sel), id + ' select must render');
+          check(sel.value === 'default', id + ' defaults to default option, got ' + sel.value);
+          const opt0 = sel.options[0].textContent || '';
+          check(!opt0.includes('unlisted'), id + ' default option must never show unlisted: ' + opt0);
+          if (id === 'pi') {
+            check(opt0.includes('MiMo-V2.6-Pro'), 'Pi default option shows configuredModelId hint: ' + opt0);
+          }
+          if (id === 'cursor') {
+            check(opt0 === 'Auto', 'Cursor default option shows Auto: ' + opt0);
+          }
+        }
+
+        // 7. Collapsed 1-row summary shows Latest badge when followLatest=true
+        const codexCard = q('[data-agent-card="codex"]');
+        codexCard.querySelector('[data-action="toggle-card-expand"]').click();
+        await tick();
+        const compactEn = (q('[data-agent-card="codex"] .agent-compact-model').textContent || '').trim();
+        check(compactEn.includes('Latest') && compactEn.includes('GPT-6.3-Astra'), 'Collapsed Codex summary shows Latest + model in en: ' + compactEn);
+
+        // 8. 330px x 11 locales x 100%/125% zoom: zero overflow & zero clipping
+        for (const zoomPct of ['100%', '125%']) {
+          document.documentElement.style.fontSize = zoomPct;
+          for (const loc of locales) {
+            fixture.uiLocale = loc;
+            fixture.revision = ++rev;
+            events['cr.stateChanged'](copy(fixture));
+            await tick();
+            if (zoomPct === '100%' && loc === 'zh') {
+              const zhCompact = (q('[data-agent-card="codex"] .agent-compact-model').textContent || '').trim();
+              check(zhCompact.includes('最新') && zhCompact.includes('GPT-6.3-Astra'), 'Collapsed Codex summary in zh: ' + zhCompact);
+              const zhDevinOpt0 = q('select[data-action="select-devin-family"][data-agent="devin"]').options[0].textContent || '';
+              check(zhDevinOpt0.includes('最新（Gemini 4 Neon）'), 'Devin zh latest option: ' + zhDevinOpt0);
+              const zhPiOpt0 = q('select[data-action="select-model"][data-agent="pi"]').options[0].textContent || '';
+              check(zhPiOpt0.includes('客户端默认（MiMo-V2.6-Pro）') && !zhPiOpt0.includes('未收录'), 'Pi zh client default: ' + zhPiOpt0);
+            }
+            check(document.documentElement.scrollWidth <= 330, 'followLatest ' + loc + ' @ ' + zoomPct + ' overflow: ' + document.documentElement.scrollWidth);
+          }
+        }
+        document.documentElement.style.fontSize = '';
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
