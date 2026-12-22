@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopeOptionPrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3NewReviewR1', 'v3ToastNewReviewReady', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3NextSetupRunningSub', 'resetReviewers', 'clearRunTip']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopePrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3NewReviewR1', 'v3ToastNewReviewReady', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3NextSetupRunningSub', 'resetReviewers', 'clearRunTip']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -171,6 +171,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     'scopeBranch', 'scopeBranchTip',
     'scopeLastCommit', 'scopeLastCommitTip',
     'scopeFullRepo', 'scopeFullRepoTip',
+    'scopePrefix',
     'scopePreviewFullRepo',
     'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed',
     'maxRounds', 'autoPass', 'autoPassOn', 'autoPassOff',
@@ -204,6 +205,11 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     }
     assert.equal(dict.scopeAutoTip === dict.scopeAuto, false, `${loc}.scopeAutoTip must explain the option`)
     assert.equal(dict.scopeFullRepoTip === dict.scopeFullRepo, false, `${loc}.scopeFullRepoTip must explain the option`)
+    assert.equal(/[:：]/.test(dict.scopePrefix), false, `${loc}.scopePrefix should be a clean label without trailing colon`)
+    for (const optKey of ['scopeAuto', 'scopeUncommitted', 'scopeBranch', 'scopeLastCommit', 'scopeFullRepo']) {
+      assert.equal(dict[optKey].toLowerCase().includes(dict.scopePrefix.toLowerCase()), false, `${loc}.${optKey} must not repeat scopePrefix`)
+      assert.equal(/[:：]/.test(dict[optKey]), false, `${loc}.${optKey} must not include a prefix colon`)
+    }
     assert.equal(/各自修复|各自修復|各自の自己修正|각자 수정|each reviewer fixes/i.test(dict.toastDirectFixOn), false, `${loc}.toastDirectFixOn must not contain obsolete multi-fixer text`)
     assert.ok(
       /Devin[- ]CLI/i.test(dict.autoCloseOn) &&
@@ -671,6 +677,19 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           tr: 'ReviewDock sürümü',
           de: 'ReviewDock-Version'
         };
+        const scopePrefixByLocale = {
+          en: 'Scope',
+          zh: '范围',
+          'zh-Hant': '範圍',
+          ja: '範囲',
+          ko: '범위',
+          es: 'Alcance',
+          fr: 'Portée',
+          pt: 'Escopo',
+          ru: 'Область',
+          tr: 'Kapsam',
+          de: 'Umfang'
+        };
         let localeRevision=20;
         for (const lang of all11Locales) {
           fixture.uiLocale=lang;broadcast(++localeRevision);await tick();
@@ -679,11 +698,23 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           }
           check(versionEl.title.includes(versionLocaleHints[lang]) && versionEl.title.includes(fixture.pluginVersion) && versionEl.getAttribute('aria-label') === versionEl.title, '版本号提示对齐 11 语 ' + lang);
           check(document.documentElement.scrollWidth === 330, '330px 零横向溢出 ' + lang + ' (' + document.documentElement.scrollWidth + ')');
+          const wrap = q('label.v3-scope-wrap');
+          const prefixEl = q('.v3-scope-prefix');
           const sel = q('#cr-scope-select');
-          check(Boolean(sel) && sel.options.length === 5, '5 档原生范围下拉存在 ' + lang);
-          check(sel.getBoundingClientRect().right <= 330, '范围下拉框不超出 330px ' + lang);
+          const expectedPrefix = scopePrefixByLocale[lang];
+          check(Boolean(wrap) && wrap.getAttribute('for') === 'cr-scope-select', '范围标签包裹原生下拉 ' + lang);
+          check(Boolean(prefixEl) && prefixEl.textContent.trim() === expectedPrefix && prefixEl.getAttribute('aria-hidden') === 'true', '外部范围前缀文案准确且对读屏去重 ' + lang);
+          check(Boolean(sel) && sel.options.length === 5 && Boolean(sel.getAttribute('aria-label')), '5 档原生范围下拉存在且具无障碍标签 ' + lang);
+          check(wrap.getBoundingClientRect().right <= 330 && sel.getBoundingClientRect().right <= 330, '范围下拉框不超出 330px ' + lang);
+          const optLabels = [...sel.options].map(o => o.textContent.trim());
+          check(optLabels.every(lbl => lbl.length > 0 && !lbl.toLowerCase().includes(expectedPrefix.toLowerCase()) && !/[:：]/.test(lbl)), '所有 <option> 仅含简洁范围名且不重复前缀 ' + lang + ': ' + optLabels.join(', '));
+          if (lang === 'en') {
+            check(optLabels.join(',') === 'Auto,Uncommitted,Branch,Last commit,Full repo', '英文 5 档简洁范围选项文案: ' + optLabels.join(','));
+            prefixEl.click();
+            check(document.activeElement === sel, '点击外部前缀自然聚焦原生 <select>');
+          }
           if (lang === 'zh') {
-            check([...sel.options].map(o => o.textContent).join('|').includes('自动') && [...sel.options].map(o => o.textContent).join('|').includes('全仓库'), '中文 5 档范围选项文案');
+            check(optLabels.join(',') === '自动,未提交,分支改动,最近提交,全仓库', '中文 5 档简洁范围选项文案: ' + optLabels.join(','));
             check(q('.v3-scope-meta').textContent === '将审：全仓库源码（排除忽略与二进制文件）', '中文全仓库预览行');
             const appText = q('#app').textContent;
             check(appText.includes('最大评审轮数') && appText.includes('仅剩低优自动通过') && appText.includes('审完关闭子评审对话'), '中文折叠抽屉内策略文案完整');
@@ -5111,6 +5142,7 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
         check(q('#app').getAttribute('data-panel-view') === 'idle' && !q('#cr-compact-result-card') && !q('#cr-collapsed-result-strip'), 'Reset returns cleanly to Round 1 idle screen with no lingering card');
 
         // 11-Locale × 330px × BOTH 100% AND 125% font zoom check: zero root overflow AND zero inner child clipping!
+        const scopePrefixes11 = { en: 'Scope', zh: '范围', 'zh-Hant': '範圍', ja: '範囲', ko: '범위', es: 'Alcance', fr: 'Portée', pt: 'Escopo', ru: 'Область', tr: 'Kapsam', de: 'Umfang' };
         for (const zoomPct of ['100%', '125%']) {
           document.documentElement.style.fontSize = zoomPct;
           for (const loc of locales) {
@@ -5124,8 +5156,13 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
             if (zoomPct === '100%' && loc === 'zh-Hant') {
               check(q('[data-action="run-review"]').textContent.trim() === '開始審閱 (2)', 'zh-Hant idle CTA must say 開始審閱 (2), got: ' + q('[data-action="run-review"]').textContent);
             }
+            const scopePrefixEl = q('.v3-scope-prefix');
+            const scopeSelectEl = q('#cr-scope-select');
+            const expPrefix = scopePrefixes11[loc];
+            check(Boolean(scopePrefixEl) && scopePrefixEl.textContent.trim() === expPrefix, loc + ' @ ' + zoomPct + ' external scope prefix mismatch');
+            check(Boolean(scopeSelectEl) && [...scopeSelectEl.options].every(o => !o.textContent.toLowerCase().includes(expPrefix.toLowerCase()) && !/[:：]/.test(o.textContent)), loc + ' @ ' + zoomPct + ' scope <option> must not repeat prefix');
             check(document.documentElement.scrollWidth <= 330, loc + ' @ ' + zoomPct + ' root horizontal overflow: ' + document.documentElement.scrollWidth);
-            const innerNodes = all('.role-flow, .exec-seg-btn, .v3-top-row, .launch-primary-btn, .launch-secondary-btn, .opt-drawer-btn');
+            const innerNodes = all('.role-flow, .exec-seg-btn, .v3-top-row, .v3-scope-wrap, .v3-scope-prefix, .launch-primary-btn, .launch-secondary-btn, .opt-drawer-btn');
             for (const el of innerNodes) {
               check(el.scrollWidth <= el.clientWidth + 1, loc + ' @ ' + zoomPct + ' inner clipping on ' + el.className + ': ' + el.scrollWidth + '>' + el.clientWidth + ' (' + (el.textContent || '').trim().slice(0, 40) + ')');
             }

@@ -4306,19 +4306,51 @@
 
       .v3-scope-wrap {
         position: relative;
-        flex: 1 1 124px;
-        min-width: 112px;
+        display: inline-flex;
+        align-items: center;
+        flex: 1 1 132px;
+        min-width: 120px;
         max-width: 100%;
-      }
-
-      .v3-scope-select {
-        width: 100%;
-        min-width: 0;
-        min-height: 28px;
-        padding: 3px 24px 3px 8px;
+        min-height: 30px;
+        padding: 0 0 0 8px;
         border-radius: var(--radius-pill);
         border: 1px solid var(--hairline);
         background: var(--surface-control);
+        cursor: pointer;
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+
+      .v3-scope-wrap:focus-within {
+        border-color: var(--hairline-strong);
+      }
+
+      .v3-scope-wrap:has(.v3-scope-select:focus-visible) {
+        outline: 2px solid color-mix(in srgb, var(--ring) 70%, transparent);
+        outline-offset: 1px;
+      }
+
+      .v3-scope-prefix {
+        flex: 0 0 auto;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.2;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        user-select: none;
+        -webkit-user-select: none;
+        padding-right: 6px;
+        border-right: 1px solid var(--hairline-subtle);
+      }
+
+      .v3-scope-select {
+        flex: 1 1 0%;
+        width: 100%;
+        min-width: 0;
+        min-height: 28px;
+        padding: 3px 22px 3px 6px;
+        border: 0;
+        border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+        background: transparent;
         color: var(--fg);
         font-family: inherit;
         font-size: 11.5px;
@@ -4327,7 +4359,15 @@
         -webkit-appearance: none;
         cursor: pointer;
         text-overflow: ellipsis;
-        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+
+      .v3-scope-select option {
+        background: var(--card);
+        color: var(--fg);
+      }
+
+      .v3-scope-select:focus-visible {
+        outline: none;
       }
 
       .v3-scope-wrap svg {
@@ -5007,7 +5047,7 @@
           color: var(--fg);
           background: var(--surface-control-hover);
         }
-        .v3-scope-select:hover:not(:disabled),
+        .v3-scope-wrap:hover:not(:has(.v3-scope-select:disabled)),
         .preset-select:hover:not(:disabled) {
           border-color: var(--hairline-strong);
         }
@@ -5331,7 +5371,7 @@
             newReviewBtn: 'New review',
             newReviewTip: 'Clear this run and open a clean Round 1 setup form',
             botWsBadge: 'Bot Home · Read-only',
-            scopeOptionPrefix: 'Scope: {label}',
+            scopePrefix: 'Scope',
             v3StepReview: 'Review ({n})',
             v3StepEdit: 'Edit ›',
             v3StepPickHint: 'Pick reviewers below to start',
@@ -5704,7 +5744,7 @@
             newReviewBtn: '新开审阅',
             newReviewTip: '结束本次审阅并打开干净的第 1 轮配置页',
             botWsBadge: 'Bot · 只读',
-            scopeOptionPrefix: '范围：{label}',
+            scopePrefix: '范围',
             v3StepReview: '审阅 ({n})',
             v3StepEdit: '调整 ›',
             v3StepPickHint: '点下方「+ 选用」添加评审代理',
@@ -6077,7 +6117,7 @@
             newReviewBtn: '新開審閱',
             newReviewTip: '結束本次審閱並開啟乾淨的第 1 輪設定頁',
             botWsBadge: 'Bot · 唯讀',
-            scopeOptionPrefix: '範圍：{label}',
+            scopePrefix: '範圍',
             v3StepReview: '審閱 ({n})',
             v3StepEdit: '調整 ›',
             v3StepPickHint: '點下方「+ 選用」新增評審代理',
@@ -6450,7 +6490,7 @@
             newReviewBtn: '新規レビュー',
             newReviewTip: 'このレビューを終了して第 1 回の設定画面を開く',
             botWsBadge: 'Bot Home · 読取専用',
-            scopeOptionPrefix: '範囲: {label}',
+            scopePrefix: '範囲',
             v3StepReview: 'レビュー ({n})',
             v3StepEdit: '変更 ›',
             v3StepPickHint: '下の「+ 追加」からレビュアーを選択',
@@ -6823,7 +6863,7 @@
             newReviewBtn: '새 리뷰',
             newReviewTip: '현재 리뷰를 종료하고 깨끗한 1라운드 설정 화면 열기',
             botWsBadge: 'Bot Home · 읽기 전용',
-            scopeOptionPrefix: '범위: {label}',
+            scopePrefix: '범위',
             v3StepReview: '리뷰 ({n})',
             v3StepEdit: '변경 ›',
             v3StepPickHint: '아래 「+ 선택」으로 리뷰어를 추가하세요',
@@ -7196,7 +7236,7 @@
             newReviewBtn: 'Nueva revisión',
             newReviewTip: 'Finalizar esta revisión y abrir el formulario limpio de Ronda 1',
             botWsBadge: 'Bot Home · Solo lectura',
-            scopeOptionPrefix: 'Alcance: {label}',
+            scopePrefix: 'Alcance',
             v3StepReview: 'Revisar ({n})',
             v3StepEdit: 'Editar ›',
             v3StepPickHint: 'Elige revisores abajo para empezar',
@@ -7569,7 +7609,7 @@
             newReviewBtn: 'Nouvelle revue',
             newReviewTip: 'Terminer cette revue et ouvrir le formulaire propre du Tour 1',
             botWsBadge: 'Bot Home · Lecture seule',
-            scopeOptionPrefix: 'Portée : {label}',
+            scopePrefix: 'Portée',
             v3StepReview: 'Revue ({n})',
             v3StepEdit: 'Modifier ›',
             v3StepPickHint: 'Choisissez des réviseurs ci-dessous',
@@ -7942,7 +7982,7 @@
             newReviewBtn: 'Nova revisão',
             newReviewTip: 'Encerrar esta revisão e abrir o formulário limpo da Rodada 1',
             botWsBadge: 'Bot Home · Só leitura',
-            scopeOptionPrefix: 'Escopo: {label}',
+            scopePrefix: 'Escopo',
             v3StepReview: 'Revisão ({n})',
             v3StepEdit: 'Editar ›',
             v3StepPickHint: 'Escolha revisores abaixo para começar',
@@ -8315,7 +8355,7 @@
             newReviewBtn: 'Новый обзор',
             newReviewTip: 'Завершить этот обзор и открыть чистую форму раунда 1',
             botWsBadge: 'Bot Home · Чтение',
-            scopeOptionPrefix: 'Область: {label}',
+            scopePrefix: 'Область',
             v3StepReview: 'Обзор ({n})',
             v3StepEdit: 'Изм. ›',
             v3StepPickHint: 'Выберите ревьюеров ниже для старта',
@@ -8688,7 +8728,7 @@
             newReviewBtn: 'Yeni inceleme',
             newReviewTip: 'Bu incelemeyi bitirip temiz 1. Tur ayar ekranını aç',
             botWsBadge: 'Bot Home · Salt okunur',
-            scopeOptionPrefix: 'Kapsam: {label}',
+            scopePrefix: 'Kapsam',
             v3StepReview: 'İnceleme ({n})',
             v3StepEdit: 'Düzenle ›',
             v3StepPickHint: 'Başlamak için aşağıdan inceleyici seçin',
@@ -9061,7 +9101,7 @@
             newReviewBtn: 'Neues Review',
             newReviewTip: 'Dieses Review beenden und ein sauberes Runde-1-Formular öffnen',
             botWsBadge: 'Bot Home · Nur Lesen',
-            scopeOptionPrefix: 'Umfang: {label}',
+            scopePrefix: 'Umfang',
             v3StepReview: 'Prüfen ({n})',
             v3StepEdit: 'Ändern ›',
             v3StepPickHint: 'Prüfer unten über „+ Wählen“ hinzufügen',
@@ -13692,19 +13732,22 @@
                 '"' +
                 (selected ? ' selected' : '') +
                 '>' +
-                esc(T('scopeOptionPrefix', { label: getReviewScopeLabel(scopeVal) })) +
+                esc(getReviewScopeLabel(scopeVal)) +
                 '</option>'
               )
             }).join('')
             scopeSelectHtml =
-              '<div class="v3-scope-wrap">' +
+              '<label class="v3-scope-wrap" for="cr-scope-select">' +
+              '<span class="v3-scope-prefix" aria-hidden="true">' +
+              esc(T('scopePrefix')) +
+              '</span>' +
               '<select class="v3-scope-select" id="cr-scope-select" data-action="select-review-scope" aria-label="' +
               esc(T('scopeAria')) +
               '">' +
               scopeOptsHtml +
               '</select>' +
               CHEVRON_DOWN +
-              '</div>'
+              '</label>'
           }
 
           var scopePreviewHtml = renderScopePreviewInnerHtml(snap)
