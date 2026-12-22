@@ -90,7 +90,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopeOptionPrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3CollapseResults', 'v3NewReviewR1', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3NextSetupRunningSub']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopeOptionPrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3NewReviewR1', 'v3ToastNewReviewReady', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3NextSetupRunningSub', 'resetReviewers', 'clearRunTip']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
@@ -100,7 +100,8 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('data-action="select-review-scope"'))
   assert.ok(html.includes('data-action="select-preset"'))
   assert.ok(html.includes('data-action="clear-selected-reviewers"'))
-  assert.ok(html.includes('data-action="collapse-results"'))
+  assert.ok(html.includes('data-action="clear-run"'))
+  assert.ok(!html.includes('data-action="collapse-results"'))
   assert.ok(html.includes('id="cr-options-drawer"'))
   assert.ok(html.includes('id="cr-continue-note-input"'))
   assert.ok(html.includes('data-ws-profile-source'))
@@ -574,17 +575,19 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(latest('cr.revertFixPatch').input.targetRunId==='run-r1-hist' && latest('cr.revertFixPatch').input.targetReportDir==='/tmp/reports/demo/r1','M8：确认撤销跨轮历史补丁正确透传 targetRunId 与 targetReportDir');
         pending['cr.revertFixPatch'].ok({reverted:true,run:{...run,runId:'run-m3-m8',revision:2,round:3,maxRounds:4,fixHistory:[{runId:'run-r1-hist',round:1,agent:'antigravity',phase:'fixed',reportDir:'/tmp/reports/demo/r1',reportPath:'/tmp/reports/demo/r1/fix-summary-antigravity.md',patchPath:'/tmp/reports/demo/r1/fix-antigravity.patch',declaredFiles:['src/r1.ts'],revertedAt:Date.now()}],launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text}}]}});await tick();
         check(document.documentElement.scrollWidth===330,'M1-M10 与 I-1 新增 UI 在 330px 窄栏零横向溢出');
-        // Collapse results locally (NEVER calls cr.clearLatestRun!) and test Clear selection (decoupled from latestRun!)
+        // Persistent top-right Reset (cr.clearLatestRun) clears run state cleanly while preserving selected reviewers; Clear selection remains decoupled!
         const clearCallsBefore = calls.filter(c=>c.method==='cr.clearLatestRun').length;
-        act('collapse-results').click();await tick();
-        check(calls.filter(c=>c.method==='cr.clearLatestRun').length===clearCallsBefore,'本地收起结果不调用 cr.clearLatestRun');
-        check(Boolean(q('#cr-collapsed-result-strip')) && act('run-review').textContent.includes('Start Review (3)'),'收起结果后回到首屏且展示单行摘要条');
+        check(Boolean(q('.run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'),'结束态右上角显示重置按钮且移除收起结果');
+        act('clear-run').click();await tick();
+        check(calls.filter(c=>c.method==='cr.clearLatestRun').length===clearCallsBefore+1,'点击重置按钮调用 cr.clearLatestRun');
+        check(!q('#cr-compact-result-card') && !q('#cr-collapsed-result-strip') && act('run-review').textContent.includes('Start Review (3)'),'重置后清空结果卡并保留已选代理回到第 1 轮首屏');
+        const clearCallsAfterReset = calls.filter(c=>c.method==='cr.clearLatestRun').length;
         act('clear-selected-reviewers').click();await tick();
         const resetCall = latest('cr.setReviewers').input;
         check(Array.isArray(resetCall.reviewers) && resetCall.reviewers.length===0 && resetCall.expectedRevision===11,'清空选择发送空数组');
         fixture.config.reviewers=[];fixture.revision=12;pending['cr.setReviewers'].ok(copy(fixture));await tick();
-        check(calls.filter(c=>c.method==='cr.clearLatestRun').length===clearCallsBefore,'清空选择完全解耦，绝不调用 cr.clearLatestRun');
-        check(Boolean(q('#cr-collapsed-result-strip')) && !q('#cr-clear-selection-btn') && act('run-review').disabled,'清空选择后保留最近运行摘要并隐藏清空按钮且禁用启动');
+        check(calls.filter(c=>c.method==='cr.clearLatestRun').length===clearCallsAfterReset,'清空选择完全解耦，绝不调用 cr.clearLatestRun');
+        check(!q('#cr-clear-selection-btn') && act('run-review').disabled,'清空选择后隐藏清空按钮且禁用启动');
         fixture.uiLocale='zh';broadcast(13);
         q('[data-agent-card="devin"] [data-action="toggle-card-expand"]').click();await tick();
         check(document.documentElement.lang==='zh' && vendorLabels().includes('其他') && q('#cr-agents-section .section-label').textContent.includes('评审代理'),'跟随 Orca 中文设置');
@@ -1038,7 +1041,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(latest('cr.runReview').input.expectedBotWorkspaceId === null, 'R3-M01: direct project launches explicitly exclude Bot coordinators');
         pending['cr.runReview'].ok({ ...run, clientRequestId: latest('cr.runReview').input.clientRequestId, runId: 'run-gamma-1', revision: 1, reviewScope: 'full-repo', reportsComplete: true, launched: [{ ...run.launched[0], status: 'accepted', stage: 'reportReady', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }] });
         await tick();
-        act('collapse-results').click(); await tick();
+        act('clear-run').click(); await tick();
 
         // M01 path 1: workspace switches while Start Review is awaiting in-flight cr.setWorkspaceFocus -> MUST abort launch and never target ws:delta
         const focusM01a = q('#cr-focus-input');
@@ -1192,7 +1195,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.revision = ++localeRevision;
         pending['cr.setWorkspaceFocus'].ok(copy(fixture));
         await tick();
-        act('collapse-results').click(); await tick();
+        act('clear-run').click(); await tick();
 
         // 运行成功时磁盘仍是旧稿。面板须单独保存点击稿。
         const finalFocus = q('#cr-focus-input');
@@ -1212,7 +1215,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.revision = ++localeRevision;
         pending['cr.setWorkspaceFocus'].ok(copy(fixture));
         await tick();
-        act('collapse-results').click();
+        act('clear-run').click();
         await tick();
 
         // 切区后才到达的旧启动失败回执不能将新工作区置于查询状态。
@@ -1393,8 +1396,8 @@ test('并发修改最大轮数后保留草稿并在下一次启动时使用', (t
       pending['cr.setWorkspaceFocus'].ok(copy(fixture));
       await wait(0);
     }
-    act('collapse-results').click();
-    await wait(0);
+    act('clear-run').click();
+    await wait(20);
     act('run-review').click();
     await wait(0);
 
@@ -4552,12 +4555,12 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
           if (loc === 'en') {
             check(pText === 'Fix & re-review (R3)', 'en primary label mismatch: ' + pText);
             check(rText === 'Re-review only (R3)', 'en re-review label mismatch: ' + rText);
-            check(nText === 'Start new review (R1)', 'en new review label mismatch: ' + nText);
+            check(nText === '+ New review', 'en new review label mismatch: ' + nText);
           }
           if (loc === 'zh') {
             check(pText === '继续修复并复审 (第 3 轮)', 'zh primary label mismatch: ' + pText);
             check(rText === '仅复审 (第 3 轮)', 'zh re-review label mismatch: ' + rText);
-            check(nText === '新建审阅（第 1 轮）', 'zh new review label mismatch: ' + nText);
+            check(nText === '＋ 新建审阅', 'zh new review label mismatch: ' + nText);
           }
           const slotRect = slot.getBoundingClientRect();
           for (const b of [primaryBtn, reReviewBtn, newBtn]) {
@@ -4679,20 +4682,39 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         check(Boolean(q('[data-manual-ext-badge="true"]')), 'Manual +1 extension badge renders on extended run');
         check(document.documentElement.scrollWidth === 330, 'Zero overflow during active extended Round 3 / 3 at 330px');
 
-        // 3c. Clicking New review from Continue mode starts fresh Round 1 via cr.runReview with resetRound: true & untouched saved focus!
+        // 3c. Clicking + New review from Continue mode NEVER blindly calls cr.runReview — it clears latestRun, clears ownerNote & focus, resets scope to auto, preserves reviewers, and opens clean Round 1 idle form!
         const backToContinue = copy(baseBlockedRun);
         backToContinue.revision = 14;
+        fixture.config.reviewPolicy.reviewScope = 'full-repo';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
         events['cr.runChanged'](backToContinue);
         await tick();
         q('#cr-continue-note-input').value = 'Transient note not for new review';
         q('#cr-continue-note-input').dispatchEvent(new Event('input', { bubbles: true }));
         await tick();
+        const clearsBeforeNew = calls.filter(c => c.method === 'cr.clearLatestRun').length;
+        const revBeforeNew = fixture.revision;
         q('#cr-launch-actions-slot [data-action="new-review"]').click();
         await tick();
-        const runCalls = calls.filter(c => c.method === 'cr.runReview');
-        check(runCalls.length === 1, 'Clicking New review sends cr.runReview, got ' + runCalls.length);
-        check(runCalls[0].input.resetRound === true, 'New review sends resetRound: true');
-        check(runCalls[0].input.focus === 'Saved auth focus', 'New review uses untouched saved focus, got ' + runCalls[0].input.focus);
+        check(calls.filter(c => c.method === 'cr.runReview').length === 0, 'Clicking + New review MUST NEVER blindly call cr.runReview');
+        check(calls.filter(c => c.method === 'cr.clearLatestRun').length === clearsBeforeNew + 1, 'Clicking + New review calls cr.clearLatestRun');
+        const clearFocusCall = calls.filter(c => c.method === 'cr.setWorkspaceFocus').at(-1);
+        check(Boolean(clearFocusCall) && clearFocusCall.input.focus === '' && clearFocusCall.input.expectedRevision === revBeforeNew, '+ New review clears persisted focus with current revision');
+        fixture.workspaceProfile.focus = '';
+        fixture.revision = ++rev;
+        pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+        await tick();
+        const resetScopeCall = calls.filter(c => c.method === 'cr.setReviewPolicy').at(-1);
+        check(Boolean(resetScopeCall) && resetScopeCall.input.reviewScope === 'auto' && resetScopeCall.input.expectedRevision === rev, '+ New review resets scope to auto with updated sequential revision');
+        fixture.config.reviewPolicy.reviewScope = 'auto';
+        fixture.revision = ++rev;
+        pending['cr.setReviewPolicy'].ok(copy(fixture));
+        await tick();
+        check(calls.filter(c => c.method === 'cr.runReview').length === 0, '+ New review still NEVER calls cr.runReview after config reset settles');
+        check(q('#app').getAttribute('data-panel-view') === 'idle' && !q('#cr-compact-result-card'), '+ New review lands cleanly on Round 1 idle setup screen');
+        check(q('#cr-focus-input').value === '' && q('#cr-scope-select').value === 'auto', '+ New review cleared focus input and reset scope to auto');
+        check(q('[data-action="run-review"]').textContent.includes('Start Review (2)'), '+ New review preserved selected reviewers for Round 1 launch');
 
         check(errors.length === 0, errors.join('|'));
       }
@@ -5065,7 +5087,7 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
         check(q('#app').getAttribute('data-panel-view') === 'retry', 'Resolver prioritizes retry over continuable');
         check(q('[data-action="run-review"]').textContent.includes('Finish Lead review'), 'Incomplete Lead zero-rerun says Finish Lead review (never promises zero dispatches): ' + q('[data-action="run-review"]').textContent);
 
-        // Guard 1: NEEDS_SIGN_OFF with read-only continuation secondary toggle + Collapse results local-only
+        // Guard 1: NEEDS_SIGN_OFF with read-only continuation secondary toggle + Persistent top-right Reset (cr.clearLatestRun)
         const signOffContRun = {
           ...copy(contRun),
           runId: 'run-v3-signoff',
@@ -5078,14 +5100,15 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
         events['cr.runChanged'](copy(signOffContRun));
         await tick();
         check(q('#app').getAttribute('data-panel-view') === 'signoff', 'Resolver enters signoff state');
+        check(Boolean(q('.run-hero-right .run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'), 'NEEDS_SIGN_OFF renders top-right Reset and removes Collapse results');
         q('[data-action="toggle-signoff-continue"]').click();
         await tick();
         check(Boolean(q('#cr-continue-note-input')), 'Sign-off secondary continue reveals ownerNote input without forcing sign-off');
-        const clearCountBeforeCollapse = calls.filter(c => c.method === 'cr.clearLatestRun').length;
-        q('[data-action="collapse-results"]').click();
+        const clearCountBeforeReset = calls.filter(c => c.method === 'cr.clearLatestRun').length;
+        q('.run-reset-btn[data-action="clear-run"]').click();
         await tick();
-        check(calls.filter(c => c.method === 'cr.clearLatestRun').length === clearCountBeforeCollapse, 'Local collapse-results MUST NEVER call cr.clearLatestRun');
-        check(q('#app').getAttribute('data-panel-view') === 'idle' && Boolean(q('#cr-collapsed-result-strip')), 'Collapsed result falls back to idle + compact strip');
+        check(calls.filter(c => c.method === 'cr.clearLatestRun').length === clearCountBeforeReset + 1, 'Top-right Reset calls cr.clearLatestRun');
+        check(q('#app').getAttribute('data-panel-view') === 'idle' && !q('#cr-compact-result-card') && !q('#cr-collapsed-result-strip'), 'Reset returns cleanly to Round 1 idle screen with no lingering card');
 
         // 11-Locale × 330px × BOTH 100% AND 125% font zoom check: zero root overflow AND zero inner child clipping!
         for (const zoomPct of ['100%', '125%']) {
@@ -5124,8 +5147,9 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
             { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowTs - 5000, effective: { model: 'gpt-5.4' } }
           ]
         };
-        events['cr.runChanged'](copy(runningForSub));
-        await tick();
+        window.nextLatestRun = copy(runningForSub);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-v3-guards-run', displayName: 'demo-v3', branch: 'main' } });
+        await tick(); await tick();
         check(q('#app').getAttribute('data-panel-view') === 'running', 'Resolver enters running state for subtitle check');
         for (const zoomPct of ['100%', '125%']) {
           document.documentElement.style.fontSize = zoomPct;
@@ -5144,6 +5168,279 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
             }
             check(subEl.scrollWidth <= subEl.clientWidth + 1, loc + ' @ ' + zoomPct + ' running subtitle clipped: ' + subEl.scrollWidth + '>' + subEl.clientWidth);
             check(document.documentElement.scrollWidth <= 330, loc + ' @ ' + zoomPct + ' running state overflow: ' + document.documentElement.scrollWidth);
+          }
+        }
+        document.documentElement.style.fontSize = '';
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('real Chromium verifies persistent top-right Reset across ALL 7 finished states, Option-1 non-blind-launching New review (normal + Bot Home + fail-closed), and 11-locale 330px 100%/125% layout', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision;
+        let runRev = 10;
+        const nowTs = Date.now() - 25000;
+        fixture.uiLocale = 'en';
+        fixture.config.reviewMode = 'code';
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.leadReviewer = 'codex';
+        fixture.config.reviewPolicy.maxRounds = 3;
+        fixture.config.reviewPolicy.reviewScope = 'full-repo';
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.workspaceProfile = { workspaceKey: 'ws-reset-7', source: 'workspace', hasOverride: true, displayName: 'demo-reset', focus: 'Old task focus' };
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const baseRun = {
+          runId: 'run-r7-base',
+          revision: 1,
+          clientRequestId: 'req-r7-base',
+          round: 1,
+          maxRounds: 3,
+          startedAt: nowTs - 12000,
+          completedAt: nowTs - 1000,
+          project: 'demo-reset',
+          workspacePath: '/tmp/demo-reset',
+          dispatchSettled: true,
+          ownerPid: 1,
+          workspaceId: 'ws-reset-7',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/cr-reports/demo-reset/run-r7',
+          summaryDocPath: '/tmp/cr-reports/demo-reset/run-r7/review-summary.md',
+          focus: 'Old task focus',
+          reviewMode: 'code',
+          reviewScope: 'full-repo',
+          scopeToken: 'scope-full-repo',
+          autoFixAndReReview: true,
+          allowDirectFixAndReReview: true,
+          fixWithReviewer: false,
+          fixPlan: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+          canContinueFixAndReReview: false,
+          canContinueNextRound: false,
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          gate: { verdict: 'PASS', reason: 'noBlockingFindings', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: 'gpt-5.4' }, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', effective: { model: 'claude-opus-4-6' }, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+          ]
+        };
+
+        // 1) Writable PASS / PASS_WITH_NOTES
+        const s1Pass = { ...copy(baseRun), runId: 'r7-1-pass', revision: ++runRev };
+        window.nextLatestRun = copy(s1Pass);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-reset-7', displayName: 'demo-reset', branch: 'main' } });
+        await tick(); await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'idle', 'State 1 (Writable PASS) stays in idle view with compact result card');
+        check(Boolean(q('.run-progress-right .run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'), 'State 1 renders top-right Reset and no Collapse button');
+
+        // 2) Writable continuable (BLOCKED at maxRounds with H/M)
+        const s2Cont = {
+          ...copy(baseRun),
+          runId: 'r7-2-wcont',
+          revision: ++runRev,
+          round: 3,
+          maxRounds: 3,
+          canContinueFixAndReReview: true,
+          continueFixEligibility: { eligible: true, remainingHigh: 1, remainingMedium: 1, nextRound: 4, nextMaxRounds: 4, reason: 'ok' },
+          canContinueNextRound: true,
+          continueNextRoundEligibility: { eligible: true, nextRound: 4, nextMaxRounds: 4, reason: 'ok' },
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 1, low: 0, info: 0, blocking: 2, advisory: 0, total: 2, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 3, canAutoPass: true }
+        };
+        events['cr.runChanged'](s2Cont);
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'continuable', 'State 2 (Writable continuable) enters continuable view');
+        check(Boolean(q('.run-hero-right .run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'), 'State 2 renders top-right Reset and no Collapse button');
+
+        // 3) Read-only continuable (paused / read-only PASS)
+        const s3RoCont = {
+          ...copy(baseRun),
+          runId: 'r7-3-rocont',
+          revision: ++runRev,
+          autoFixAndReReview: false,
+          fixPlan: { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false },
+          canContinueFixAndReReview: false,
+          canContinueNextRound: true,
+          continueNextRoundEligibility: { eligible: true, nextRound: 2, nextMaxRounds: 3, reason: 'ok' }
+        };
+        events['cr.runChanged'](s3RoCont);
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'continuable', 'State 3 (Read-only continuable PASS) enters continuable view');
+        check(Boolean(q('.run-hero-right .run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'), 'State 3 renders top-right Reset and no Collapse button');
+
+        // 4) STOPPED / INCOMPLETE / retry
+        const s4Retry = {
+          ...copy(baseRun),
+          runId: 'r7-4-retry',
+          revision: ++runRev,
+          stopRequestedAt: nowTs - 1500,
+          gate: { verdict: 'STOPPED', reason: 'stoppedByUser', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 1, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: false }
+        };
+        events['cr.runChanged'](s4Retry);
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'retry', 'State 4 (STOPPED/retry) enters retry view');
+        check(Boolean(q('.run-hero-right .run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'), 'State 4 renders top-right Reset and no Collapse button');
+
+        // 5) NEEDS_SIGN_OFF
+        const s5SignOff = {
+          ...copy(baseRun),
+          runId: 'r7-5-signoff',
+          revision: ++runRev,
+          gate: { verdict: 'NEEDS_SIGN_OFF', reason: 'manualSignOffRequired', high: 0, medium: 0, low: 2, info: 0, blocking: 0, advisory: 2, total: 2, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: false }
+        };
+        events['cr.runChanged'](s5SignOff);
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'signoff', 'State 5 (NEEDS_SIGN_OFF) enters signoff view');
+        check(Boolean(q('.run-hero-right .run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'), 'State 5 renders top-right Reset and no Collapse button');
+
+        // 6) Non-continuable BLOCKED (round 1 / 3 with needsNextRound: true) -> before Reset CTA is Start Round 2; after Reset CTA returns to Round 1 Start Review (2), persists across workspace restore, and keeps reviewers/models!
+        const s6Blocked = {
+          ...copy(baseRun),
+          runId: 'r7-6-blocked',
+          revision: ++runRev,
+          round: 1,
+          maxRounds: 3,
+          scopeToken: 'scope-full-repo',
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: true }
+        };
+        events['cr.runChanged'](s6Blocked);
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'idle', 'State 6 (Non-continuable BLOCKED) renders idle + compact result card');
+        check(q('[data-action="run-review"]').textContent.includes('Round 2'), 'State 6 before Reset shows Start Round 2 CTA: ' + q('[data-action="run-review"]').textContent);
+        check(Boolean(q('.run-progress-right .run-reset-btn[data-action="clear-run"]')), 'State 6 renders top-right Reset');
+        const clearsBeforeS6 = calls.filter(c => c.method === 'cr.clearLatestRun').length;
+        window.nextLatestRun = copy(s6Blocked);
+        q('.run-progress-right .run-reset-btn[data-action="clear-run"]').click();
+        await tick();
+        check(calls.filter(c => c.method === 'cr.clearLatestRun').length === clearsBeforeS6 + 1, 'State 6 Reset calls cr.clearLatestRun');
+        check(!q('#cr-compact-result-card') && q('[data-action="run-review"]').textContent.trim() === 'Start Review (2)', 'State 6 Reset restores Round 1 Start Review (2) and preserves reviewers: ' + q('[data-action="run-review"]').textContent);
+        // Simulate reopen / workspace restore (cr.getLatestRun returns null after clearLatestRun) -> cleared run MUST NOT resurrect!
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-reset-7-reopen', displayName: 'demo-reset', branch: 'main' } });
+        await tick(); await tick();
+        check(!q('#cr-compact-result-card') && q('#app').getAttribute('data-panel-view') === 'idle', 'Reopen / restore after Reset never resurrects cleared run');
+
+        // 7) Bot Home finished review
+        fixture.isBotWorkspace = true;
+        fixture.focusedWorkspace = { isBotWorkspace: true, workspaceId: 'bot:home-1' };
+        fixture.botWorkspace = { workspaceId: 'bot:home-1', displayName: 'Bot Home' };
+        fixture.revision = ++rev;
+        const s7BotPass = {
+          ...copy(baseRun),
+          runId: 'r7-7-bot',
+          revision: ++runRev,
+          isBotHomeOnly: true,
+          autoFixAndReReview: false,
+          fixPlan: { executor: 'none', reason: 'bot-home-readonly', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false }
+        };
+        window.nextLatestRun = copy(s7BotPass);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'bot:home-1', displayName: 'Bot Home', branch: '' } });
+        await tick(); await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'idle' && q('#app').getAttribute('data-bot-home') === 'true', 'State 7 (Bot Home PASS) renders Bot Home compact result card');
+        check(Boolean(q('.run-progress-right .run-reset-btn[data-action="clear-run"]')) && !q('[data-action="collapse-results"]'), 'State 7 renders top-right Reset and no Collapse button');
+
+        // 7b) Bot Home retry -> + New review calls cr.clearLatestRun and SKIPS cr.setReviewPolicy scope write!
+        const s7BotRetry = { ...copy(s7BotPass), runId: 'r7-7-bot-retry', revision: ++runRev, stopRequestedAt: nowTs - 500, gate: { ...s4Retry.gate } };
+        events['cr.runChanged'](s7BotRetry);
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'retry', 'Bot Home STOPPED enters retry view');
+        const policyCallsBeforeBotNew = calls.filter(c => c.method === 'cr.setReviewPolicy').length;
+        const runCallsBeforeBotNew = calls.filter(c => c.method === 'cr.runReview').length;
+        q('[data-action="new-review"]').click();
+        await tick();
+        if (pending['cr.setWorkspaceFocus']) {
+          fixture.workspaceProfile.focus = '';
+          fixture.revision = ++rev;
+          pending['cr.setWorkspaceFocus'].ok(copy(fixture));
+          await tick();
+        }
+        check(calls.filter(c => c.method === 'cr.runReview').length === runCallsBeforeBotNew, 'Bot Home + New review NEVER calls cr.runReview');
+        check(calls.filter(c => c.method === 'cr.setReviewPolicy').length === policyCallsBeforeBotNew, 'Bot Home + New review skips reviewScope reset write');
+        check(q('#app').getAttribute('data-panel-view') === 'idle' && !q('#cr-compact-result-card'), 'Bot Home + New review returns cleanly to idle');
+
+        // Restore non-Bot workspace for fail-closed + 11-locale 100%/125% zoom checks
+        fixture.isBotWorkspace = false;
+        fixture.focusedWorkspace = { isBotWorkspace: false, workspaceId: 'ws-reset-7' };
+        fixture.botWorkspace = null;
+        fixture.workspaceProfile = { workspaceKey: 'ws-reset-7', source: 'workspace', hasOverride: true, displayName: 'demo-reset', focus: 'Keep on fail' };
+        fixture.config.reviewPolicy.reviewScope = 'full-repo';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // Fail-closed test: if cr.clearLatestRun rejects during Reset or + New review, UI stays intact and focus/scope are untouched!
+        const sFailCont = { ...copy(s2Cont), runId: 'r7-fail-closed', revision: ++runRev };
+        window.nextLatestRun = copy(sFailCont);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-reset-7-fail', displayName: 'demo-reset', branch: 'main' } });
+        await tick(); await tick();
+        const origReq = window.orca.plugin.request;
+        let failClearOnce = true;
+        window.orca.plugin.request = function(method, input) {
+          if (method === 'cr.clearLatestRun' && failClearOnce) {
+            failClearOnce = false;
+            calls.push({ method, input: copy(input) });
+            return Promise.reject(new Error('disk lock busy'));
+          }
+          return origReq.call(this, method, input);
+        };
+        const focusBeforeFail = calls.filter(c => c.method === 'cr.setWorkspaceFocus').length;
+        const policyBeforeFail = calls.filter(c => c.method === 'cr.setReviewPolicy').length;
+        q('[data-action="new-review"]').click();
+        await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'continuable', 'Fail-closed: failed cr.clearLatestRun keeps continuable hero card intact');
+        check(calls.filter(c => c.method === 'cr.setWorkspaceFocus').length === focusBeforeFail && calls.filter(c => c.method === 'cr.setReviewPolicy').length === policyBeforeFail, 'Fail-closed: failed cr.clearLatestRun does NOT mutate focus or scope');
+        window.orca.plugin.request = origReq;
+
+        // 11-Locale × 330px × 100%/125% zoom check across continuable, retry, signoff, and compact-result states
+        const layoutStates = [
+          { name: 'continuable', run: { ...copy(s2Cont), runId: 'r7-lay-cont', revision: ++runRev } },
+          { name: 'retry', run: { ...copy(s4Retry), runId: 'r7-lay-retry', revision: ++runRev } },
+          { name: 'signoff', run: { ...copy(s5SignOff), runId: 'r7-lay-signoff', revision: ++runRev } },
+          { name: 'compact', run: { ...copy(s1Pass), runId: 'r7-lay-pass', revision: ++runRev } }
+        ];
+        for (const st of layoutStates) {
+          events['cr.runChanged'](st.run);
+          await tick();
+          for (const zoomPct of ['100%', '125%']) {
+            document.documentElement.style.fontSize = zoomPct;
+            for (const loc of locales) {
+              fixture.uiLocale = loc;
+              fixture.revision = ++rev;
+              events['cr.stateChanged'](copy(fixture));
+              await tick();
+              const resetBtn = q('.run-reset-btn[data-action="clear-run"]');
+              check(Boolean(resetBtn), st.name + ' missing top-right Reset in ' + loc);
+              if (zoomPct === '100%' && loc === 'zh') {
+                check(resetBtn.textContent.trim() === '重置', 'zh Reset label mismatch: ' + resetBtn.textContent);
+                const newBtnZh = q('[data-action="new-review"]');
+                if (newBtnZh) check(newBtnZh.textContent.trim() === '＋ 新建审阅', 'zh New review label mismatch: ' + newBtnZh.textContent);
+              }
+              if (zoomPct === '100%' && loc === 'en') {
+                check(resetBtn.textContent.trim() === 'Reset', 'en Reset label mismatch: ' + resetBtn.textContent);
+                const newBtnEn = q('[data-action="new-review"]');
+                if (newBtnEn) check(newBtnEn.textContent.trim() === '+ New review', 'en New review label mismatch: ' + newBtnEn.textContent);
+              }
+              check(document.documentElement.scrollWidth <= 330, st.name + ' ' + loc + ' @ ' + zoomPct + ' root overflow: ' + document.documentElement.scrollWidth);
+              const checkNodes = all('.run-reset-btn, .run-progress-head, .run-hero-head, [data-action="new-review"], .launch-primary-btn, .launch-secondary-btn');
+              for (const el of checkNodes) {
+                check(el.scrollWidth <= el.clientWidth + 1, st.name + ' ' + loc + ' @ ' + zoomPct + ' inner clipping on ' + el.className + ': ' + el.scrollWidth + '>' + el.clientWidth + ' (' + (el.textContent || '').trim().slice(0, 40) + ')');
+              }
+            }
           }
         }
         document.documentElement.style.fontSize = '';

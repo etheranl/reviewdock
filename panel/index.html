@@ -1111,6 +1111,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: 6px;
         min-width: 0;
       }
@@ -1176,7 +1177,10 @@
       .run-progress-right {
         display: inline-flex;
         align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
         gap: 5px;
+        max-width: 100%;
         flex-shrink: 0;
       }
 
@@ -1225,6 +1229,47 @@
         width: 11px;
         height: 11px;
         display: block;
+      }
+
+      .run-reset-btn {
+        appearance: none;
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 6px;
+        border: 1px solid var(--hairline-strong);
+        background: var(--surface-control);
+        color: var(--muted-fg);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          transform 120ms var(--ease-out),
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease;
+      }
+
+      .run-reset-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .run-reset-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .run-reset-btn svg {
+        width: 11px;
+        height: 11px;
+        display: block;
+        flex-shrink: 0;
       }
 
       .run-bar-track {
@@ -3757,6 +3802,7 @@
         }
 
         .run-head-btn:hover,
+        .run-reset-btn:hover:not(:disabled),
         .run-copy-path-btn:hover {
           color: var(--fg);
           background: var(--surface-control-hover);
@@ -3802,6 +3848,7 @@
         .ws-profile-btn,
         .policy-sub-toggle,
         .run-head-btn,
+        .run-reset-btn,
         .run-copy-path-btn,
         .run-progress,
         .run-bar-fill,
@@ -4780,9 +4827,12 @@
       .run-hero-right {
         display: inline-flex;
         align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
         gap: 6px;
         font-size: 11px;
         color: var(--muted-fg);
+        max-width: 100%;
         min-width: 0;
       }
 
@@ -5279,7 +5329,7 @@
             reReviewOnlyTip: 'Run Round {next} strictly read-only to verify your manual fixes (no auto-fix phase; saved maxRounds unchanged)',
             continueNextRoundPrimaryBtn: 'Continue Round {next}',
             newReviewBtn: 'New review',
-            newReviewTip: 'Start a fresh Round 1 review with current panel settings',
+            newReviewTip: 'Clear this run and open a clean Round 1 setup form',
             botWsBadge: 'Bot Home · Read-only',
             scopeOptionPrefix: 'Scope: {label}',
             v3StepReview: 'Review ({n})',
@@ -5317,13 +5367,14 @@
             v3NextSetupRunning: 'Current run details & next review setup',
             v3NextSetupRunningSub: 'Changes apply to your next review, not the active run',
             v3NextSetupContinue: 'Adjust settings for next review',
-            v3NextSetupSub: 'Edit mode, scope, or reviewers then start a new Round 1',
+            v3NextSetupSub: 'Changes apply to your next Round 1 review',
             v3LockedRunTag: 'Locked to this run',
             v3FrozenRoster: 'Roster: {list}',
             v3FrozenFix: 'Auto-fix: {mode}',
             v3ContinueNotePh: 'Notes for this round (optional)',
             v3ContinueNoteTooLong: 'Notes exceed 16 KiB UTF-8 limit ({bytes} B)',
-            v3NewReviewR1: 'Start new review (R1)',
+            v3NewReviewR1: '+ New review',
+            v3ToastNewReviewReady: 'Ready for a clean Round 1 review',
             v3CollapseResults: 'Collapse results',
             v3ExpandResults: 'Show ›',
             v3LastReviewPrefix: 'Last review: ',
@@ -5651,7 +5702,7 @@
             reReviewOnlyTip: '以只读方式运行第 {next} 轮复审，验证你的手动修改而不触发自动修复（不修改已保存的 maxRounds）',
             continueNextRoundPrimaryBtn: '继续第 {next} 轮审阅',
             newReviewBtn: '新开审阅',
-            newReviewTip: '使用当前面板配置开启全新的第 1 轮审阅',
+            newReviewTip: '结束本次审阅并打开干净的第 1 轮配置页',
             botWsBadge: 'Bot · 只读',
             scopeOptionPrefix: '范围：{label}',
             v3StepReview: '审阅 ({n})',
@@ -5689,13 +5740,14 @@
             v3NextSetupRunning: '本次运行详情与下次设置',
             v3NextSetupRunningSub: '仅影响下次新审，不影响当前运行',
             v3NextSetupContinue: '调整下次新审配置',
-            v3NextSetupSub: '更改模式、范围或代理后点「新建审阅（第 1 轮）」生效',
+            v3NextSetupSub: '更改将应用于下一次第 1 轮审阅',
             v3LockedRunTag: '锁定原运行',
             v3FrozenRoster: '阵容：{list}',
             v3FrozenFix: '自动修复：{mode}',
             v3ContinueNotePh: '本轮补充（选填，仅用于本次续审）',
             v3ContinueNoteTooLong: '补充说明超出 16 KiB 限制（当前 {bytes} B）',
-            v3NewReviewR1: '新建审阅（第 1 轮）',
+            v3NewReviewR1: '＋ 新建审阅',
+            v3ToastNewReviewReady: '已重置为全新的第 1 轮审阅配置',
             v3CollapseResults: '收起结果',
             v3ExpandResults: '展开 ›',
             v3LastReviewPrefix: '上次审阅：',
@@ -6023,7 +6075,7 @@
             reReviewOnlyTip: '以唯讀方式執行第 {next} 輪複審，驗證你的手動修改而不觸發自動修復（不修改已儲存的 maxRounds）',
             continueNextRoundPrimaryBtn: '繼續第 {next} 輪審閱',
             newReviewBtn: '新開審閱',
-            newReviewTip: '使用目前面板設定開啟全新的第 1 輪審閱',
+            newReviewTip: '結束本次審閱並開啟乾淨的第 1 輪設定頁',
             botWsBadge: 'Bot · 唯讀',
             scopeOptionPrefix: '範圍：{label}',
             v3StepReview: '審閱 ({n})',
@@ -6061,13 +6113,14 @@
             v3NextSetupRunning: '本次執行詳情與下次設定',
             v3NextSetupRunningSub: '僅影響下次新審，不影響目前執行',
             v3NextSetupContinue: '調整下次新審設定',
-            v3NextSetupSub: '更改模式、範圍或代理後點「新建審閱（第 1 輪）」生效',
+            v3NextSetupSub: '更改將套用於下一次第 1 輪審閱',
             v3LockedRunTag: '鎖定原執行',
             v3FrozenRoster: '陣容：{list}',
             v3FrozenFix: '自動修復：{mode}',
             v3ContinueNotePh: '本輪補充（選填，僅用於本次續審）',
             v3ContinueNoteTooLong: '補充說明超出 16 KiB 限制（目前 {bytes} B）',
-            v3NewReviewR1: '新建審閱（第 1 輪）',
+            v3NewReviewR1: '＋ 新建審閱',
+            v3ToastNewReviewReady: '已重設為全新的第 1 輪審閱設定',
             v3CollapseResults: '收起結果',
             v3ExpandResults: '展開 ›',
             v3LastReviewPrefix: '上次審閱：',
@@ -6395,7 +6448,7 @@
             reReviewOnlyTip: '自動修正なしで第 {next} ラウンドを読み取り専用で再レビューし手動修正を検証（保存済み maxRounds は不変）',
             continueNextRoundPrimaryBtn: 'ラウンド {next} を続行',
             newReviewBtn: '新規レビュー',
-            newReviewTip: '現在のパネル設定で新しく第 1 ラウンドのレビューを開始',
+            newReviewTip: 'このレビューを終了して第 1 回の設定画面を開く',
             botWsBadge: 'Bot Home · 読取専用',
             scopeOptionPrefix: '範囲: {label}',
             v3StepReview: 'レビュー ({n})',
@@ -6433,13 +6486,14 @@
             v3NextSetupRunning: '実行詳細と次回設定',
             v3NextSetupRunningSub: '変更は次回レビューに適用（実行中には影響しません）',
             v3NextSetupContinue: '次回新規レビューの設定を調整',
-            v3NextSetupSub: 'モード・範囲・代理変更後に「新規レビュー (R1)」で適用',
+            v3NextSetupSub: '変更は次回の第 1 ラウンドに適用されます',
             v3LockedRunTag: 'この実行に固定',
             v3FrozenRoster: '構成: {list}',
             v3FrozenFix: '自動修正: {mode}',
             v3ContinueNotePh: 'このラウンドの補足（任意）',
             v3ContinueNoteTooLong: '補足が 16 KiB 上限を超えています ({bytes} B)',
-            v3NewReviewR1: '新規レビュー (R1)',
+            v3NewReviewR1: '＋ 新規レビュー',
+            v3ToastNewReviewReady: '第 1 ラウンドの新規設定を開きました',
             v3CollapseResults: '結果を閉じる',
             v3ExpandResults: '表示 ›',
             v3LastReviewPrefix: '前回: ',
@@ -6767,7 +6821,7 @@
             reReviewOnlyTip: '자동 수정 없이 읽기 전용으로 {next}라운드를 재검토하여 수동 수정을 검증 (저장된 maxRounds 유지)',
             continueNextRoundPrimaryBtn: '{next}라운드 계속',
             newReviewBtn: '새 리뷰',
-            newReviewTip: '현재 패널 설정으로 새 1라운드 리뷰 시작',
+            newReviewTip: '현재 리뷰를 종료하고 깨끗한 1라운드 설정 화면 열기',
             botWsBadge: 'Bot Home · 읽기 전용',
             scopeOptionPrefix: '범위: {label}',
             v3StepReview: '리뷰 ({n})',
@@ -6805,13 +6859,14 @@
             v3NextSetupRunning: '현재 실행 상세 및 다음 설정',
             v3NextSetupRunningSub: '변경 사항은 현재 실행이 아닌 다음 리뷰에 적용',
             v3NextSetupContinue: '다음 새 리뷰 설정 조정',
-            v3NextSetupSub: '모드·범위·리뷰어 변경 후 「새 리뷰 (R1)」로 실행',
+            v3NextSetupSub: '변경 사항은 다음 1라운드 리뷰에 적용됩니다',
             v3LockedRunTag: '현재 실행 고정',
             v3FrozenRoster: '구성: {list}',
             v3FrozenFix: '자동 수정: {mode}',
             v3ContinueNotePh: '이번 라운드 메모 (선택)',
             v3ContinueNoteTooLong: '메모가 16 KiB UTF-8 한도를 초과했습니다 ({bytes} B)',
-            v3NewReviewR1: '새 리뷰 (R1)',
+            v3NewReviewR1: '＋ 새 리뷰',
+            v3ToastNewReviewReady: '새 1라운드 리뷰 설정으로 초기화했습니다',
             v3CollapseResults: '결과 접기',
             v3ExpandResults: '펼치기 ›',
             v3LastReviewPrefix: '이전 리뷰: ',
@@ -7139,7 +7194,7 @@
             reReviewOnlyTip: 'Ejecutar Ronda {next} en solo lectura para verificar tus cambios manuales sin autocorrección (maxRounds sin cambios)',
             continueNextRoundPrimaryBtn: 'Seguir ronda {next}',
             newReviewBtn: 'Nueva revisión',
-            newReviewTip: 'Iniciar una nueva Ronda 1 con la configuración actual del panel',
+            newReviewTip: 'Finalizar esta revisión y abrir el formulario limpio de Ronda 1',
             botWsBadge: 'Bot Home · Solo lectura',
             scopeOptionPrefix: 'Alcance: {label}',
             v3StepReview: 'Revisar ({n})',
@@ -7177,13 +7232,14 @@
             v3NextSetupRunning: 'Detalles y próxima revisión',
             v3NextSetupRunningSub: 'Los cambios aplican a la próxima revisión, no a la actual',
             v3NextSetupContinue: 'Ajustar próxima revisión',
-            v3NextSetupSub: 'Cambia modo, alcance o agentes y pulsa Nueva revisión (R1)',
+            v3NextSetupSub: 'Los cambios se aplicarán a tu próxima Ronda 1',
             v3LockedRunTag: 'Fijado a esta ejecución',
             v3FrozenRoster: 'Equipo: {list}',
             v3FrozenFix: 'Auto-fix: {mode}',
             v3ContinueNotePh: 'Notas para esta ronda (opcional)',
             v3ContinueNoteTooLong: 'Las notas superan 16 KiB UTF-8 ({bytes} B)',
-            v3NewReviewR1: 'Nueva revisión (R1)',
+            v3NewReviewR1: '+ Nueva revisión',
+            v3ToastNewReviewReady: 'Listo para una nueva Ronda 1',
             v3CollapseResults: 'Ocultar',
             v3ExpandResults: 'Ver ›',
             v3LastReviewPrefix: 'Última: ',
@@ -7511,7 +7567,7 @@
             reReviewOnlyTip: 'Lancer le tour {next} en lecture seule pour vérifier vos correctifs manuels sans correction auto (maxRounds inchangé)',
             continueNextRoundPrimaryBtn: 'Continuer tour {next}',
             newReviewBtn: 'Nouvelle revue',
-            newReviewTip: 'Démarrer un nouveau tour 1 avec la configuration actuelle du panneau',
+            newReviewTip: 'Terminer cette revue et ouvrir le formulaire propre du Tour 1',
             botWsBadge: 'Bot Home · Lecture seule',
             scopeOptionPrefix: 'Portée : {label}',
             v3StepReview: 'Revue ({n})',
@@ -7549,13 +7605,14 @@
             v3NextSetupRunning: 'Détails & prochaine revue',
             v3NextSetupRunningSub: 'S\'applique à la prochaine revue, pas à celle en cours',
             v3NextSetupContinue: 'Régler la prochaine revue',
-            v3NextSetupSub: 'Modifiez mode, portée ou agents puis Nouvelle revue (T1)',
+            v3NextSetupSub: 'Les réglages s’appliqueront au prochain Tour 1',
             v3LockedRunTag: 'Verrouillé sur ce run',
             v3FrozenRoster: 'Équipe : {list}',
             v3FrozenFix: 'Auto-fix : {mode}',
             v3ContinueNotePh: 'Notes pour ce tour (facultatif)',
             v3ContinueNoteTooLong: 'Notes > 16 Kio UTF-8 ({bytes} o)',
-            v3NewReviewR1: 'Nouvelle revue (T1)',
+            v3NewReviewR1: '+ Nouvelle revue',
+            v3ToastNewReviewReady: 'Prêt pour un nouveau Tour 1',
             v3CollapseResults: 'Replier',
             v3ExpandResults: 'Voir ›',
             v3LastReviewPrefix: 'Dernière : ',
@@ -7883,7 +7940,7 @@
             reReviewOnlyTip: 'Executar Rodada {next} somente leitura para verificar seus ajustes manuais sem correção automática (maxRounds inalterado)',
             continueNextRoundPrimaryBtn: 'Continuar rodada {next}',
             newReviewBtn: 'Nova revisão',
-            newReviewTip: 'Iniciar uma nova Rodada 1 com as configurações atuais do painel',
+            newReviewTip: 'Encerrar esta revisão e abrir o formulário limpo da Rodada 1',
             botWsBadge: 'Bot Home · Só leitura',
             scopeOptionPrefix: 'Escopo: {label}',
             v3StepReview: 'Revisão ({n})',
@@ -7921,13 +7978,14 @@
             v3NextSetupRunning: 'Detalhes e próxima revisão',
             v3NextSetupRunningSub: 'Alterações valem para a próxima revisão, não para a atual',
             v3NextSetupContinue: 'Ajustar próxima revisão',
-            v3NextSetupSub: 'Altere modo, escopo ou agentes e clique Nova revisão (R1)',
+            v3NextSetupSub: 'As alterações valerão para a próxima Rodada 1',
             v3LockedRunTag: 'Preso a esta execução',
             v3FrozenRoster: 'Equipe: {list}',
             v3FrozenFix: 'Auto-fix: {mode}',
             v3ContinueNotePh: 'Notas para esta rodada (opcional)',
             v3ContinueNoteTooLong: 'Notas acima de 16 KiB UTF-8 ({bytes} B)',
-            v3NewReviewR1: 'Nova revisão (R1)',
+            v3NewReviewR1: '+ Nova revisão',
+            v3ToastNewReviewReady: 'Pronto para uma nova Rodada 1',
             v3CollapseResults: 'Recolher',
             v3ExpandResults: 'Ver ›',
             v3LastReviewPrefix: 'Última: ',
@@ -8255,7 +8313,7 @@
             reReviewOnlyTip: 'Запустить раунд {next} строго только для чтения для проверки ручных правок без автоисправления (maxRounds без изменений)',
             continueNextRoundPrimaryBtn: 'Продолжить раунд {next}',
             newReviewBtn: 'Новый обзор',
-            newReviewTip: 'Начать новый раунд 1 с текущими настройками панели',
+            newReviewTip: 'Завершить этот обзор и открыть чистую форму раунда 1',
             botWsBadge: 'Bot Home · Чтение',
             scopeOptionPrefix: 'Область: {label}',
             v3StepReview: 'Обзор ({n})',
@@ -8293,13 +8351,14 @@
             v3NextSetupRunning: 'Детали и настройки далее',
             v3NextSetupRunningSub: 'Изменения применятся к следующему обзору, не к текущему',
             v3NextSetupContinue: 'Настройки нового обзора',
-            v3NextSetupSub: 'Измените режим, область или состав и нажмите Новый обзор (Р1)',
+            v3NextSetupSub: 'Изменения применятся к следующему раунду 1',
             v3LockedRunTag: 'Привязано к этому запуску',
             v3FrozenRoster: 'Состав: {list}',
             v3FrozenFix: 'Автофикс: {mode}',
             v3ContinueNotePh: 'Заметки для этого раунда (необяз.)',
             v3ContinueNoteTooLong: 'Превышен лимит 16 КиБ UTF-8 ({bytes} Б)',
-            v3NewReviewR1: 'Новый обзор (Р1)',
+            v3NewReviewR1: '+ Новый обзор',
+            v3ToastNewReviewReady: 'Форма для нового раунда 1 готова',
             v3CollapseResults: 'Свернуть',
             v3ExpandResults: 'Показать ›',
             v3LastReviewPrefix: 'Прошлый: ',
@@ -8627,7 +8686,7 @@
             reReviewOnlyTip: 'Otomatik düzeltme olmadan manuel düzeltmelerini doğrulamak için Tur {next} salt okunur çalıştır (maxRounds değişmez)',
             continueNextRoundPrimaryBtn: 'Tur {next} devam et',
             newReviewBtn: 'Yeni inceleme',
-            newReviewTip: 'Mevcut panel ayarlarıyla yeni bir 1. Tur inceleme başlat',
+            newReviewTip: 'Bu incelemeyi bitirip temiz 1. Tur ayar ekranını aç',
             botWsBadge: 'Bot Home · Salt okunur',
             scopeOptionPrefix: 'Kapsam: {label}',
             v3StepReview: 'İnceleme ({n})',
@@ -8665,13 +8724,14 @@
             v3NextSetupRunning: 'Çalışma detayları ve sonraki ayar',
             v3NextSetupRunningSub: 'Değişiklikler mevcut çalışmayı değil sonraki incelemeyi etkiler',
             v3NextSetupContinue: 'Sonraki yeni inceleme ayarları',
-            v3NextSetupSub: 'Mod, kapsam veya ekip değiştirip Yeni inceleme (T1) başlatın',
+            v3NextSetupSub: 'Değişiklikler sonraki 1. Tur incelemede geçerli olur',
             v3LockedRunTag: 'Bu çalışmaya kilitli',
             v3FrozenRoster: 'Ekip: {list}',
             v3FrozenFix: 'Oto-düzeltme: {mode}',
             v3ContinueNotePh: 'Bu tur için notlar (isteğe bağlı)',
             v3ContinueNoteTooLong: 'Notlar 16 KiB UTF-8 sınırını aşıyor ({bytes} B)',
-            v3NewReviewR1: 'Yeni inceleme (T1)',
+            v3NewReviewR1: '+ Yeni inceleme',
+            v3ToastNewReviewReady: 'Temiz 1. Tur inceleme ekranı hazır',
             v3CollapseResults: 'Gizle',
             v3ExpandResults: 'Göster ›',
             v3LastReviewPrefix: 'Son: ',
@@ -8999,7 +9059,7 @@
             reReviewOnlyTip: 'Runde {next} rein schreibgeschützt ausführen, um manuelle Korrekturen ohne Auto-Fix zu prüfen (maxRounds unverändert)',
             continueNextRoundPrimaryBtn: 'Weiter zu Runde {next}',
             newReviewBtn: 'Neues Review',
-            newReviewTip: 'Ein neues Runde-1-Review mit den aktuellen Panel-Einstellungen starten',
+            newReviewTip: 'Dieses Review beenden und ein sauberes Runde-1-Formular öffnen',
             botWsBadge: 'Bot Home · Nur Lesen',
             scopeOptionPrefix: 'Umfang: {label}',
             v3StepReview: 'Prüfen ({n})',
@@ -9037,13 +9097,14 @@
             v3NextSetupRunning: 'Laufdetails & nächste Prüfung',
             v3NextSetupRunningSub: 'Änderungen gelten für die nächste, nicht die laufende Prüfung',
             v3NextSetupContinue: 'Nächstes neues Review anpassen',
-            v3NextSetupSub: 'Modus, Umfang oder Prüfer ändern, dann Neues Review (R1)',
+            v3NextSetupSub: 'Änderungen gelten für dein nächstes Runde-1-Review',
             v3LockedRunTag: 'An diesen Lauf gebunden',
             v3FrozenRoster: 'Team: {list}',
             v3FrozenFix: 'Auto-Fix: {mode}',
             v3ContinueNotePh: 'Hinweise für diese Runde (optional)',
             v3ContinueNoteTooLong: 'Hinweise überschreiten 16 KiB UTF-8 ({bytes} B)',
-            v3NewReviewR1: 'Neues Review (R1)',
+            v3NewReviewR1: '+ Neues Review',
+            v3ToastNewReviewReady: 'Bereit für ein neues Runde-1-Review',
             v3CollapseResults: 'Einklappen',
             v3ExpandResults: 'Zeigen ›',
             v3LastReviewPrefix: 'Letztes: ',
@@ -9725,6 +9786,8 @@
           mutatingSlot: false,
           launching: false,
           stopping: false,
+          resettingRun: false,
+          startingNewReview: false,
           findingsExpanded: false,
           revertingAgent: null,
           revertingKey: null,
@@ -11627,6 +11690,24 @@
           return T('v3OpenClean')
         }
 
+        function renderResetRunBtnHtml() {
+          var disabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview)
+          return (
+            '<button type="button" class="run-reset-btn" data-action="clear-run"' +
+            (disabled ? ' disabled' : '') +
+            ' title="' +
+            esc(T('clearRunTip')) +
+            '" aria-label="' +
+            esc(T('clearRunTip')) +
+            '">' +
+            RESET_XS_ICON +
+            '<span>' +
+            esc(T('resetReviewers')) +
+            '</span>' +
+            '</button>'
+          )
+        }
+
         function renderRunProgressHtml(lr, ov, renderOpts) {
           var opts = renderOpts || {}
           var launched = Array.isArray(lr.launched) ? lr.launched : []
@@ -11665,13 +11746,7 @@
                 '">' +
                 REFRESH_XS_ICON +
                 '</button>'
-              : '<button type="button" class="run-head-btn" data-action="clear-run" title="' +
-                esc(T('clearRunTip')) +
-                '" aria-label="' +
-                esc(T('clearRunTip')) +
-                '">' +
-                CLOSE_XS_ICON +
-                '</button>'
+              : renderResetRunBtnHtml()
 
           var rowsHtml = launched
             .map(function (x) {
@@ -12555,31 +12630,21 @@
               esc(T('openSummary')) +
               '</button>'
             : ''
-          var collapseFootBtnHtml = opts.showCollapseBtn
-            ? '<button type="button" class="run-copy-path-btn" data-action="collapse-results">' +
-              esc(T('v3CollapseResults')) +
-              '</button>'
-            : ''
-          var footHtml = lr.reportDir || collapseFootBtnHtml
+          var footHtml = lr.reportDir
             ? '<div class="run-progress-foot">' +
-              (lr.reportDir
-                ? '<button type="button" class="run-report-dir" data-action="open-report-dir" title="' +
-                  esc(T('openReportDirTip') + ' — ' + lr.reportDir) +
-                  '">' +
-                  esc(formatCompactReportDir(lr.reportDir)) +
-                  '</button>'
-                : '<span></span>') +
+              '<button type="button" class="run-report-dir" data-action="open-report-dir" title="' +
+              esc(T('openReportDirTip') + ' — ' + lr.reportDir) +
+              '">' +
+              esc(formatCompactReportDir(lr.reportDir)) +
+              '</button>' +
               closedMetaHtml +
               '<span class="run-foot-actions">' +
               summaryBtnHtml +
-              (lr.reportDir
-                ? '<button type="button" class="run-copy-path-btn" data-action="open-report" title="' +
-                  esc(T('openReportTip') + ' — ' + lr.reportDir) +
-                  '">' +
-                  esc(T('v3ViewReport')) +
-                  '</button>'
-                : '') +
-              collapseFootBtnHtml +
+              '<button type="button" class="run-copy-path-btn" data-action="open-report" title="' +
+              esc(T('openReportTip') + ' — ' + lr.reportDir) +
+              '">' +
+              esc(T('v3ViewReport')) +
+              '</button>' +
               '</span>' +
               '</div>'
             : ''
@@ -12833,6 +12898,7 @@
               '</div>' +
               '<div class="run-progress-right">' +
               metricHtml +
+              headActionHtml +
               '</div>' +
               '</div>' +
               '<div class="run-bar-track" aria-hidden="true">' +
@@ -12980,7 +13046,6 @@
 
         function resolvePanelViewState(snap, lr, ov) {
           var isBot = isBotChatOnlyMode(snap)
-          var collapsed = Boolean(lr && state.collapsedResultRunId && state.collapsedResultRunId === lr.runId)
           var effectiveActive = isRunEffectivelyActive(lr, ov)
           if (state.stopping || requestUncertain || effectiveActive) {
             return {
@@ -12992,7 +13057,7 @@
               continueMode: null
             }
           }
-          if (lr && ov && !collapsed) {
+          if (lr && ov) {
             if (ov.retryCurrentRound) {
               return {
                 kind: 'retry',
@@ -13022,7 +13087,7 @@
           return {
             kind: 'idle',
             isBot: isBot,
-            collapsed: collapsed,
+            collapsed: false,
             continueMode: null
           }
         }
@@ -13074,6 +13139,8 @@
           var launchDisabled = Boolean(
             state.launching ||
               state.stopping ||
+              state.resettingRun ||
+              state.startingNewReview ||
               pendingWrites ||
               restoringRun ||
               reviewers.length === 0 ||
@@ -13890,7 +13957,8 @@
             curSummaryParts.push(state.reviewFocus.trim().slice(0, 36))
           }
 
-          var primaryDisabled = Boolean(state.launching || state.stopping || pendingWrites || restoringRun || reviewers.length === 0 || !scopeReady)
+          var primaryDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun || reviewers.length === 0 || !scopeReady)
+          var newReviewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
           var primaryBtnHtml = ''
           var secondaryRowHtml = ''
 
@@ -13914,19 +13982,21 @@
               '><span>' +
               esc(T('v3RetryBtnAll')) +
               '</span></button>' +
-              '<button type="button" class="launch-secondary-btn" data-action="new-review"' +
-              (primaryDisabled ? ' disabled' : '') +
+              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+              esc(T('newReviewTip')) +
+              '"' +
+              (newReviewDisabled ? ' disabled' : '') +
               '><span>' +
               esc(T('v3NewReviewR1')) +
               '</span></button>' +
               '</div>'
           } else if (baselineChanged) {
             primaryBtnHtml =
-              '<button type="button" class="launch-primary-btn" data-action="new-review"' +
-              (primaryDisabled ? ' disabled' : '') +
-              '>' +
-              PLAY_ICON +
-              '<span>' +
+              '<button type="button" class="launch-primary-btn" data-action="new-review" title="' +
+              esc(T('newReviewTip')) +
+              '"' +
+              (newReviewDisabled ? ' disabled' : '') +
+              '><span>' +
               esc(T('v3NewReviewR1')) +
               '</span></button>'
             secondaryRowHtml =
@@ -13948,8 +14018,10 @@
               '</span></button>'
             secondaryRowHtml =
               '<div class="launch-secondary-row">' +
-              '<button type="button" class="launch-secondary-btn" data-action="new-review"' +
-              (primaryDisabled ? ' disabled' : '') +
+              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+              esc(T('newReviewTip')) +
+              '"' +
+              (newReviewDisabled ? ' disabled' : '') +
               '><span>' +
               esc(T('v3NewReviewR1')) +
               '</span></button>' +
@@ -13967,7 +14039,7 @@
               ? '<div class="frozen-run-line" style="color:var(--status-warn)">' + esc(T('retryBaselineChangedTip')) + '</div>'
               : ''
 
-          var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: true })
+          var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
 
           return (
             '<section class="v3-card is-warn" id="cr-hero-card" data-view-card="retry" aria-label="' +
@@ -13987,8 +14059,8 @@
             esc(ov.verdictLabel) +
             '</span>' +
             '</div>' +
-            '<div class="run-hero-right is-warn">' +
-            esc(T('v3RetryCurrentBadge')) +
+            '<div class="run-hero-right">' +
+            renderResetRunBtnHtml() +
             '</div>' +
             '</div>' +
             '<div class="frozen-run-strip" data-retry-current-settings="true">' +
@@ -14065,7 +14137,7 @@
               '</span></button>'
           }
 
-          var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: true })
+          var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
 
           return (
             '<section class="v3-card is-warn" id="cr-hero-card" data-view-card="signoff" aria-label="' +
@@ -14084,7 +14156,10 @@
             '</span>' +
             '</div>' +
             '<div class="run-hero-right is-warn">' +
+            '<span>' +
             esc(formatNaturalOpenCount(ov)) +
+            '</span>' +
+            renderResetRunBtnHtml() +
             '</div>' +
             '</div>' +
             '<div class="frozen-run-strip">' +
@@ -14149,8 +14224,8 @@
           var nextBusy = state.continuingNextRoundRunId === continueMode.runId
           var anyContinueBusy = Boolean(fixBusy || nextBusy)
           var noteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[continueMode.runId]) || ''
-          var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || anyContinueBusy || noteErr)
-          var newReviewDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || anyContinueBusy || reviewers.length === 0 || !scopeReady)
+          var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy || noteErr)
+          var newReviewDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy)
 
           var ctaHtml = ''
           if (continueMode.kind === 'fix-and-rereview') {
@@ -14193,7 +14268,7 @@
               '">' +
               reReviewBtnHtml +
               '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(reviewers.length === 0 ? T('selectReviewerHint') : T('newReviewTip')) +
+              esc(T('newReviewTip')) +
               '"' +
               (newReviewDisabled ? ' disabled' : '') +
               '><span>' +
@@ -14218,7 +14293,7 @@
               '</span></button>' +
               '<div class="launch-secondary-row">' +
               '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(reviewers.length === 0 ? T('selectReviewerHint') : T('newReviewTip')) +
+              esc(T('newReviewTip')) +
               '"' +
               (newReviewDisabled ? ' disabled' : '') +
               '><span>' +
@@ -14228,7 +14303,7 @@
           }
 
           var countToneCls = ov.high > 0 ? ' is-danger' : ov.medium > 0 ? ' is-warn' : ''
-          var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: true })
+          var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
 
           return (
             '<section class="v3-card is-locked" id="cr-hero-card" data-view-card="continuable" aria-label="' +
@@ -14251,7 +14326,10 @@
             '<div class="run-hero-right' +
             countToneCls +
             '">' +
+            '<span>' +
             esc(formatNaturalOpenCount(ov)) +
+            '</span>' +
+            renderResetRunBtnHtml() +
             '</div>' +
             '</div>' +
             '<div class="frozen-run-strip" data-frozen-run="true">' +
@@ -14281,7 +14359,7 @@
           return (
             '<section class="v3-card" id="cr-compact-result-card" data-view-card="compact-result">' +
             '<div id="cr-run-progress-slot">' +
-            renderRunProgressHtml(lr, ov, { hideHeader: false, hideSignOffBar: false, showCollapseBtn: true }) +
+            renderRunProgressHtml(lr, ov, { hideHeader: false, hideSignOffBar: false }) +
             '</div>' +
             '</section>'
           )
@@ -14506,12 +14584,12 @@
               }
             }
             var compactProgressSlot = document.getElementById('cr-run-progress-slot')
-            if (lr && runOverview && !nextView.collapsed) {
+            if (lr && runOverview) {
               if (!compactProgressSlot) {
                 render()
                 return
               }
-              var nextCompactHtml = renderRunProgressHtml(lr, runOverview, { hideHeader: false, hideSignOffBar: false, showCollapseBtn: true })
+              var nextCompactHtml = renderRunProgressHtml(lr, runOverview, { hideHeader: false, hideSignOffBar: false })
               if (compactProgressSlot.innerHTML !== nextCompactHtml) {
                 compactProgressSlot.innerHTML = nextCompactHtml
               }
@@ -14599,12 +14677,7 @@
               renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode) +
               renderNextSetupDrawerHtml(snap, runOverview, false)
           } else {
-            var recentResultHtml = ''
-            if (lr && runOverview) {
-              recentResultHtml = viewState.collapsed
-                ? renderCollapsedResultStripHtml(lr, runOverview)
-                : renderCompactResultCardHtml(lr, runOverview)
-            }
+            var recentResultHtml = lr && runOverview ? renderCompactResultCardHtml(lr, runOverview) : ''
             mainBodyHtml =
               renderIdleLaunchCardHtml(snap, runOverview) +
               recentResultHtml +
@@ -16910,19 +16983,6 @@
             return
           }
 
-          if (action === 'collapse-results') {
-            if (!state.lastLaunch || !state.lastLaunch.runId) return
-            state.collapsedResultRunId = state.lastLaunch.runId
-            render()
-            return
-          }
-
-          if (action === 'expand-results') {
-            state.collapsedResultRunId = null
-            render()
-            return
-          }
-
           if (action === 'toggle-signoff-continue') {
             var soContRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
             if (!soContRunId) return
@@ -17063,13 +17123,113 @@
           }
 
           if (action === 'new-review') {
-            if (pendingWrites || restoringRun || state.launching || state.stopping || state.continuingRunId || state.continuingNextRoundRunId) return
-            if (getSelectedReviewers(snap.config).length === 0) {
-              showToast(T('selectReviewerHint'), false)
+            if (
+              pendingWrites > 0 ||
+              restoringRun ||
+              state.launching ||
+              state.stopping ||
+              state.resettingRun ||
+              state.startingNewReview ||
+              state.continuingRunId ||
+              state.continuingNextRoundRunId
+            ) {
               return
             }
-            state.ownerContinueNoteByRunId = {}
-            submitOrCheck(snap, { resetRound: true })
+            ;(async function () {
+              state.startingNewReview = true
+              var startEpoch = runEpoch
+              var startWsKey = getSnapshotWorkspaceKey(state.snapshot)
+              var startBotWsId = getSnapshotBotWorkspaceId(state.snapshot)
+              function wsStillSame() {
+                return (
+                  runEpoch === startEpoch &&
+                  getSnapshotWorkspaceKey(state.snapshot) === startWsKey &&
+                  getSnapshotBotWorkspaceId(state.snapshot) === startBotWsId
+                )
+              }
+              if (!drag) render()
+              try {
+                clearFocusSaveTimer()
+                if (focusSavePromise) {
+                  try { await focusSavePromise } catch (_) {}
+                }
+                if (!wsStillSame()) return
+                // Step 1: Persist-clear the previous run (fail-closed: abort without corrupting UI on failure).
+                await window.orca.plugin.request('cr.clearLatestRun')
+                if (!wsStillSame()) return
+                // Step 2: Clear transient run UI state & local owner notes / collapse state.
+                runEpoch++
+                startEpoch = runEpoch
+                clearTransientRunUiState()
+                closeReportViewer()
+                // Step 3: Clear per-review workspace focus (UI + persisted config if non-empty).
+                var curSnap = state.snapshot
+                var persistedFocus =
+                  curSnap && curSnap.workspaceProfile && typeof curSnap.workspaceProfile.focus === 'string'
+                    ? curSnap.workspaceProfile.focus
+                    : ''
+                var focusInputEl = document.getElementById('cr-focus-input')
+                var hasAnyFocus = Boolean(
+                  (state.reviewFocus && state.reviewFocus.length > 0) ||
+                  persistedFocus.length > 0 ||
+                  lastSavedWorkspaceFocus.length > 0 ||
+                  (focusInputEl && focusInputEl.value && focusInputEl.value.length > 0)
+                )
+                var needPersistClearFocus = Boolean(
+                  getSnapshotWorkspaceKey(curSnap) &&
+                  (persistedFocus.length > 0 || lastSavedWorkspaceFocus.length > 0)
+                )
+                if (needPersistClearFocus) {
+                  clearFocusSaveTimer()
+                  await changeConfig('cr.setWorkspaceFocus', { focus: '' })
+                  if (!wsStillSame()) return
+                  state.reviewFocus = ''
+                  lastSavedWorkspaceFocus = ''
+                  focusSavedSeq = focusEditSeq
+                  var clearedFi = document.getElementById('cr-focus-input')
+                  if (clearedFi) clearedFi.value = ''
+                } else if (hasAnyFocus) {
+                  clearFocusSaveTimer()
+                  state.reviewFocus = ''
+                  lastSavedWorkspaceFocus = ''
+                  focusEditSeq++
+                  focusSavedSeq = focusEditSeq
+                  if (focusInputEl) focusInputEl.value = ''
+                }
+                // Step 4: Reset reviewScope to 'auto' outside Bot Home using latest revision.
+                curSnap = state.snapshot
+                if (curSnap && !isBotChatOnlyMode(curSnap) && getReviewScope(curSnap.config) !== 'auto') {
+                  await changeConfig('cr.setReviewPolicy', { reviewScope: 'auto' })
+                  if (!wsStillSame()) return
+                }
+                // Step 5: Refresh scope preview and return cleanly to Round 1 idle form (never calls cr.runReview).
+                if (state.snapshot) {
+                  refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
+                }
+                state.startingNewReview = false
+                if (!drag) render()
+                if (typeof window.scrollTo === 'function') {
+                  try {
+                    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+                  } catch (_) {
+                    window.scrollTo(0, 0)
+                  }
+                }
+                var freshFocusEl = document.getElementById('cr-focus-input')
+                if (freshFocusEl && !freshFocusEl.disabled) {
+                  freshFocusEl.focus()
+                }
+                showToast(T('v3ToastNewReviewReady'), false)
+              } catch (err) {
+                if (!wsStillSame()) return
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              } finally {
+                if (state.startingNewReview) {
+                  state.startingNewReview = false
+                  if (!drag) render()
+                }
+              }
+            })()
             return
           }
 
@@ -17135,32 +17295,47 @@
           }
 
           if (action === 'clear-run') {
-            if (state.launching || state.stopping) return
-            runEpoch++
-            window.orca.plugin
-              .request('cr.clearLatestRun')
-              .then(function () {
-                state.lastLaunch = null
-                state.findingsExpanded = false
-                state.revertingAgent = null
-                state.revertingKey = null
-                state.reapplyingKey = null
-                state.pendingUndoKey = null
-                state.sessionFocusHint = null
-                state.progressSpotlight = false
-                state.continuingRunId = null
-                state.continuingNextRoundRunId = null
-                state.ownerContinueNoteByRunId = {}
+            if (state.launching || state.stopping || state.resettingRun || state.startingNewReview) return
+            ;(async function () {
+              state.resettingRun = true
+              var startEpoch = runEpoch
+              var startWsKey = getSnapshotWorkspaceKey(state.snapshot)
+              var startBotWsId = getSnapshotBotWorkspaceId(state.snapshot)
+              if (!drag) render()
+              try {
+                await window.orca.plugin.request('cr.clearLatestRun')
+                if (
+                  runEpoch !== startEpoch ||
+                  getSnapshotWorkspaceKey(state.snapshot) !== startWsKey ||
+                  getSnapshotBotWorkspaceId(state.snapshot) !== startBotWsId
+                ) {
+                  return
+                }
+                runEpoch++
+                clearTransientRunUiState()
                 closeReportViewer()
-                requestId = null
-                requestUncertain = false
-                reuseRequestId = false
-                render()
+                state.resettingRun = false
+                if (!drag) render()
+                if (state.snapshot) {
+                  refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
+                }
                 showToast(T('toastRunCleared'), false)
-              })
-              .catch(function (err) {
+              } catch (err) {
+                if (
+                  runEpoch !== startEpoch ||
+                  getSnapshotWorkspaceKey(state.snapshot) !== startWsKey ||
+                  getSnapshotBotWorkspaceId(state.snapshot) !== startBotWsId
+                ) {
+                  return
+                }
                 showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
-              })
+              } finally {
+                if (state.resettingRun) {
+                  state.resettingRun = false
+                  if (!drag) render()
+                }
+              }
+            })()
             return
           }
 
