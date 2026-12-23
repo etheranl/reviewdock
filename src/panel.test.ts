@@ -6334,3 +6334,351 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('Multi-round pager i18n parity across all 11 locales & reduced-motion CSS contract', () => {
+  const html = fs.readFileSync(path.join(process.cwd(), 'panel', 'index.html'), 'utf8')
+  for (const key of [
+    'roundPagerPrev', 'roundPagerNext', 'roundPagerLabel',
+    'roundHistBadge', 'roundBackLatest', 'roundBackLatestTip',
+    'roundHistLoading', 'roundHistLoadFailed', 'roundHistRetry',
+    'histFixTimingPost', 'histFixTimingPre', 'histFixRoleOrigin', 'histFixRoleReviewer',
+    'histFixFiles', 'histFixTestsPass', 'histFixTestsFail',
+    'histViewFixSummary', 'histViewPatch', 'histViewSummary', 'histViewNotes',
+    'histOwnerNoteTitle', 'readerPatchPrefix', 'readerNotesTab',
+    'histFindingsMeta', 'histFindingsTruncated'
+  ]) {
+    const matches = html.match(new RegExp(`\\b${key}:`, 'g')) || []
+    assert.equal(matches.length, 11, `${key} must be defined across all 11 locales`)
+  }
+  const reducedIdx = html.indexOf('@media (prefers-reduced-motion: reduce)')
+  assert.ok(reducedIdx > 0, 'prefers-reduced-motion block must exist')
+  const reducedBlock = html.slice(reducedIdx, reducedIdx + 2200)
+  assert.ok(reducedBlock.includes('.round-live-dot'), 'reduced-motion must disable .round-live-dot animation')
+})
+
+test('real Chromium verifies multi-round left/right pager, lazy snapshot cache, historical findings & fix process, strict read-only isolation, patch viewer, zero polling hijack, keyboard arrows, and 330px x 11 locales x 100%/125% zoom', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+      async function scenario() {
+        await tick(); await tick();
+        let rev = fixture.revision;
+        const nowMs = Date.now();
+        fixture.config.reviewers = ['codex', 'antigravity'];
+        fixture.config.leadReviewer = 'antigravity';
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.workspaceProfile = { workspaceKey: 'ws-pager-1', repoId: 'repo-p', displayName: 'pager-demo', source: 'workspace', hasOverride: true, focus: '' };
+
+        // 1. Single-round run MUST show static round pill without ◀/▶ pager
+        const singleRun = {
+          runId: '20261224T010000Z-single',
+          revision: 1,
+          clientRequestId: 'req-single-1',
+          round: 1,
+          maxRounds: 3,
+          startedAt: nowMs - 20000,
+          completedAt: nowMs - 5000,
+          project: 'pager-demo',
+          workspacePath: '/tmp/pager-demo',
+          dispatchSettled: true,
+          ownerPid: 1,
+          workspaceId: 'ws-pager-1',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/cr/single',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'antigravity'],
+          actual: ['codex', 'antigravity'],
+          failed: [],
+          reportsComplete: true,
+          gate: { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/cr/single/codex-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 1 } },
+            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: { model: 'gemini-3-pro' }, effective: { model: 'gemini-3-pro' }, reportPath: '/tmp/cr/single/antigravity-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 1 } }
+          ]
+        };
+        window.nextLatestRun = copy(singleRun);
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-pager-1', displayName: 'pager-demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        check(!q('[data-round-pager="true"]') && Boolean(q('.run-round-pill')), 'Single-round run renders clean static round pill without pager');
+
+        // 2. Multi-round settled continuable run (Round 3 of 3) with availableRounds [R1, R2, R3]
+        const multiRun = {
+          ...copy(singleRun),
+          runId: '20261224T020000Z-r2',
+          revision: 10,
+          clientRequestId: 'req-multi-3',
+          round: 3,
+          maxRounds: 3,
+          previousRunId: '20261224T010000Z-r1',
+          canContinueFixAndReReview: true,
+          continueFixEligibility: { eligible: true, remainingHigh: 0, remainingMedium: 1, nextRound: 4, nextMaxRounds: 4, reason: 'ok' },
+          canContinueNextRound: true,
+          continueNextRoundEligibility: { eligible: true, nextRound: 4, nextMaxRounds: 4, reason: 'ok' },
+          availableRounds: [
+            { round: 1, runId: '20261224T010000Z-r1', storageKind: 'sibling', verdict: 'BLOCKED', high: 1, medium: 1, low: 0, hasFix: true },
+            { round: 2, runId: '20261224T020000Z-r2', storageKind: 'inplace-root', verdict: 'BLOCKED', high: 0, medium: 1, low: 0, hasFix: false, hasOwnerNotes: true },
+            { round: 3, runId: '20261224T020000Z-r2', storageKind: 'inplace-subdir', verdict: 'BLOCKED', high: 0, medium: 1, low: 0, hasFix: true }
+          ],
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 0, medium: 1, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 4, canAutoPass: false },
+          findingsLedger: {
+            schemaVersion: 1,
+            runId: '20261224T020000Z-r2',
+            round: 3,
+            updatedAt: new Date(nowMs).toISOString(),
+            entries: [
+              { issueId: 'RD-002', severity: 'medium', file: 'src/auth.ts', line: 24, title: 'R3 remaining medium bug', firstSeenRound: 1, lastSeenRound: 3, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'failed', history: [] }
+            ]
+          }
+        };
+        window.nextLatestRun = copy(multiRun);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick(); await tick(); await tick();
+        check(Boolean(q('[data-round-pager="true"]')), 'Multi-round continuable view renders compact round pager');
+        check(!q('[data-action="round-prev"]').disabled && q('[data-action="round-next"]').disabled, 'On latest round: ◀ enabled, ▶ disabled');
+        check(Boolean(q('[data-action="continue-fix-rereview"]')) && Boolean(q('[data-action="triage-finding"]')), 'Latest round retains write CTAs and triage buttons');
+
+        const r2Snapshot = {
+          runId: '20261224T020000Z-r2',
+          rootRunId: '20261224T020000Z-r2',
+          round: 2,
+          maxRounds: 2,
+          totalRounds: 3,
+          storageKind: 'inplace-root',
+          isHistorical: true,
+          reviewMode: 'code',
+          resolvedScopeSummary: 'uncommitted -> peer fixes',
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 0, medium: 1, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 2, canAutoPass: false },
+          hasReviewSummaryDoc: true,
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: 'gpt-5.4' }, findings: { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1, round: 2 }, hasReport: true },
+            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', effective: { model: 'gemini-3-pro' }, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 }, hasReport: true }
+          ],
+          leadReviewer: 'antigravity',
+          leadConfirmation: { slotId: 'antigravity', agent: 'antigravity', phase: 'confirmed', confirmedCount: 1, rejectedCount: 0, downgradedCount: 0, summary: 'RD-001 verified fixed; RD-002 remains open', hasReport: true },
+          findings: [
+            { issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 12, title: 'Missing auth token expiry check', sources: ['codex'], firstSeenRound: 1, lastSeenRound: 1, leadDecision: 'confirmed', leadRank: 1, validity: 'confirmed', disposition: 'fixed', verification: 'passed', roundVerification: { result: 'fixed', voters: ['codex'], note: 'Verified fixed' } },
+            { issueId: 'RD-002', severity: 'medium', file: 'src/auth.ts', line: 24, title: 'Unhandled empty token payload', sources: ['codex', 'antigravity'], firstSeenRound: 1, lastSeenRound: 2, leadDecision: 'confirmed', leadRank: 2, validity: 'confirmed', disposition: 'none', verification: 'failed' }
+          ],
+          newInRoundCount: 0,
+          verifiedInRoundCount: 2,
+          fixProcess: {
+            timing: 'pre-rereview',
+            steps: [
+              { agent: 'antigravity', role: 'origin', ownedIssueIds: ['RD-002'], phase: 'halted', reason: 'Reached maxRounds=2 cap before manual +1', hasFixSummary: false, hasPatch: false }
+            ]
+          },
+          outgoingOwnerNote: { toRound: 3, excerpt: 'Please fix RD-002 only and keep auth.ts minimal.', hasOwnerNotes: true }
+        };
+
+        const r1Snapshot = {
+          runId: '20261224T010000Z-r1',
+          rootRunId: '20261224T020000Z-r2',
+          round: 1,
+          maxRounds: 2,
+          totalRounds: 3,
+          storageKind: 'sibling',
+          isHistorical: true,
+          reviewMode: 'code',
+          resolvedScopeSummary: 'full-repo (main@abc1234)',
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 1, low: 0, info: 0, blocking: 2, advisory: 0, total: 2, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: false },
+          hasReviewSummaryDoc: true,
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: 'gpt-5.4' }, findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 0, info: 0, blocking: 2, total: 2, round: 1 }, hasReport: true },
+            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', effective: { model: 'gemini-3-pro' }, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 1 }, hasReport: true }
+          ],
+          leadReviewer: 'antigravity',
+          leadConfirmation: { slotId: 'antigravity', agent: 'antigravity', phase: 'confirmed', confirmedCount: 2, rejectedCount: 0, downgradedCount: 0, summary: 'Confirmed RD-001 and RD-002', hasReport: true },
+          findings: [
+            { issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 12, title: 'Missing auth token expiry check', sources: ['codex'], firstSeenRound: 1, lastSeenRound: 1, leadDecision: 'confirmed', leadRank: 1, validity: 'confirmed', disposition: 'fixed', verification: 'unverified' },
+            { issueId: 'RD-002', severity: 'medium', file: 'src/auth.ts', line: 24, title: 'Unhandled empty token payload', sources: ['codex', 'antigravity'], firstSeenRound: 1, lastSeenRound: 1, leadDecision: 'confirmed', leadRank: 2, validity: 'confirmed', disposition: 'fixed', verification: 'unverified' }
+          ],
+          newInRoundCount: 2,
+          verifiedInRoundCount: 0,
+          fixProcess: {
+            timing: 'post-review',
+            steps: [
+              {
+                agent: 'antigravity',
+                role: 'origin',
+                ownedIssueIds: ['RD-001', 'RD-002'],
+                phase: 'fixed',
+                filesChanged: 2,
+                testsPassed: true,
+                summaryExcerpt: ['Fixed auth token expiry bug in src/auth.ts:12', 'Added regression test for empty session'],
+                hasFixSummary: true,
+                hasPatch: true,
+                patchLines: 14,
+                patchFiles: ['src/auth.ts']
+              }
+            ]
+          }
+        };
+
+        // 3. Flip ◀ to Round 2 -> lazy fetch cr.getRoundSnapshot
+        q('[data-action="round-prev"]').click();
+        await tick();
+        check(Boolean(q('[data-hist-loading="true"]')), 'Shows loading state while fetching historical snapshot');
+        const reqR2 = [...calls].reverse().find(c => c.method === 'cr.getRoundSnapshot');
+        check(reqR2 && reqR2.input.round === 2, 'Clicking ◀ on R3 fetches Round 2 snapshot');
+        pending['cr.getRoundSnapshot'].ok({ ok: true, snapshot: copy(r2Snapshot) });
+        await tick();
+        check(Boolean(q('[data-round-history-badge="true"]')) && Boolean(q('[data-action="round-back-latest"]')), 'Historical Round 2 shows History badge & Back-to-latest button');
+        check(Boolean(q('[data-hist-owner-note="true"]')), 'Historical Round 2 displays outgoing owner note card');
+        check(q('[data-hist-fix-process="true"]')?.dataset.histFixTiming === 'pre-rereview', 'Fix process renders pre-rereview timing attribute');
+
+        // Strict Read-Only Isolation on historical round!
+        check(all('[data-action="triage-finding"]').length === 0, 'Historical view MUST NOT render triage write buttons');
+        check(all('[data-action="revert-fix-patch"]').length === 0, 'Historical view MUST NOT render patch undo write buttons');
+        check(!q('[data-action="continue-fix-rereview"]') && !q('[data-action="continue-next-round"]') && !q('#cr-continue-note-input'), 'Historical view MUST NOT render continuation CTAs or note input');
+
+        // 4. Flip ◀ to Round 1 -> verify ◀ disabled on R1, fix process card, patch viewer & tab targetRound preservation
+        q('[data-action="round-prev"]').click();
+        await tick();
+        const reqR1 = [...calls].reverse().find(c => c.method === 'cr.getRoundSnapshot');
+        check(reqR1 && reqR1.input.round === 1, 'Clicking ◀ on R2 fetches Round 1 snapshot');
+        pending['cr.getRoundSnapshot'].ok({ ok: true, snapshot: copy(r1Snapshot) });
+        await tick();
+        check(q('[data-action="round-prev"]').disabled && !q('[data-action="round-next"]').disabled, 'On Round 1: ◀ disabled, ▶ enabled');
+        check(q('[data-hist-fix-process="true"]')?.dataset.histFixTiming === 'post-review', 'Round 1 fix process renders post-review timing');
+        check(all('.hist-issue-chip').length === 2 && Boolean(q('[data-action="open-patch-doc"]')) && Boolean(q('[data-action="open-fix-report"]')), 'Round 1 renders ownedIssueIds chips, View Fix Summary, and View Patch buttons');
+
+        // Open Round 1 patch in Report Viewer -> verify targetRound=1, kind='patch', XSS-safe diff rendering, and tab switch preserving targetRound=1
+        q('[data-action="open-patch-doc"]').click();
+        await tick();
+        const patchReq = [...calls].reverse().find(c => c.method === 'cr.readReport');
+        check(patchReq && patchReq.input.kind === 'patch' && patchReq.input.targetRound === 1, 'View Patch requests cr.readReport(kind=patch, targetRound=1)');
+        pending['cr.readReport'].ok({
+          ok: true,
+          activeId: 'patch:origin',
+          fileName: 'fix-origin.patch',
+          content: 'diff --git a/src/auth.ts b/src/auth.ts\\n@@ -1 +1 @@\\n-<img src=x onerror="window.__xss=1">\\n+export const safe = true',
+          docs: [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: nowMs, size: 100 },
+            { id: 'patch:origin', kind: 'patch', fileName: 'fix-origin.patch', mtimeMs: nowMs, size: 100 }
+          ]
+        });
+        await tick();
+        check(!q('#report-viewer').hidden && Boolean(q('.report-patch-pre .patch-line.is-add')) && Boolean(q('.report-patch-pre .patch-line.is-del')) && !window.__xss, 'Patch viewer renders colorized XSS-safe diff lines');
+        q('.report-tab-btn[data-kind="summary"]').click();
+        await tick();
+        const tabReq = [...calls].reverse().find(c => c.method === 'cr.readReport');
+        check(tabReq && tabReq.input.kind === 'summary' && tabReq.input.targetRound === 1, 'Switching tabs inside Report Viewer preserves targetRound=1');
+        pending['cr.readReport'].ok({ ok: true, activeId: 'summary', fileName: 'review-summary.md', content: '# R1 Summary', docs: [] });
+        await tick();
+        q('[data-action="close-report-viewer"]').click();
+        await tick();
+
+        // 5. Caching + Keyboard ArrowRight/ArrowLeft navigation -> ZERO duplicate cr.getRoundSnapshot calls!
+        const snapCallsBeforeCacheCheck = calls.filter(c => c.method === 'cr.getRoundSnapshot').length;
+        const nextBtn = q('[data-round-pager="true"] [data-action="round-next"]');
+        nextBtn.focus();
+        nextBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        await tick();
+        check(q('[data-round-pager="true"]')?.dataset.viewingRound === '2', 'Keyboard ArrowRight flips from R1 to cached R2 immediately');
+        check(calls.filter(c => c.method === 'cr.getRoundSnapshot').length === snapCallsBeforeCacheCheck, 'Cached Round 2 triggers zero duplicate cr.getRoundSnapshot RPC calls');
+
+        // 6. Zero Polling Hijack: while reading Round 2, latest Round 3 updates (or becomes running) -> stays on Round 2 + shows live dot!
+        const updatedR3 = copy(multiRun);
+        updatedR3.revision = 11;
+        updatedR3.gate.verdict = 'PASS';
+        updatedR3.gate.medium = 0;
+        updatedR3.gate.blocking = 0;
+        updatedR3.gate.total = 0;
+        events['cr.runChanged'](copy(updatedR3));
+        await tick();
+        check(q('[data-round-pager="true"]')?.dataset.viewingRound === '2' && Boolean(q('[data-historical-round-body="2"]')), 'Incoming cr.runChanged MUST NOT snap user away from Round 2');
+        check(Boolean(q('[data-round-live-dot="true"]')), 'Back-to-latest button displays pulsing live dot when latest round updates');
+
+        // Clicking Back to Latest returns to Round 3 and clears live dot
+        q('[data-action="round-back-latest"]').click();
+        await tick();
+        check(q('[data-round-pager="true"]')?.dataset.viewingRound === '3' && !q('[data-round-history-badge="true"]') && !q('[data-round-live-dot="true"]'), 'Back-to-latest returns to latest round and clears live dot');
+
+        // 7. While actively RUNNING Round 2, flipping ◀ to Round 1 works cleanly and stays read-only
+        const runningR2 = copy(multiRun);
+        runningR2.runId = '20261224T030000Z-running-r2';
+        runningR2.revision = 20;
+        runningR2.round = 2;
+        runningR2.maxRounds = 3;
+        runningR2.canContinueFixAndReReview = false;
+        runningR2.canContinueNextRound = false;
+        runningR2.availableRounds = [
+          { round: 1, runId: '20261224T010000Z-r1', storageKind: 'sibling', verdict: 'BLOCKED', high: 1, medium: 1, low: 0, hasFix: true },
+          { round: 2, runId: '20261224T030000Z-running-r2', storageKind: 'sibling', verdict: 'IN_PROGRESS' }
+        ];
+        runningR2.gate = { verdict: 'IN_PROGRESS', reason: 'active', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: false };
+        runningR2.launched = [
+          { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowMs - 5000, requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/r2/codex-review.md' },
+          { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowMs - 5000, requested: { model: 'gemini-3-pro' }, effective: { model: 'gemini-3-pro' }, reportPath: '/tmp/r2/antigravity-review.md' }
+        ];
+        window.nextLatestRun = copy(runningR2);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick(); await tick(); await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'running' && Boolean(q('[data-round-pager="true"]')), 'Running Round 2 renders pager in active zone');
+        q('[data-action="round-prev"]').click();
+        await tick();
+        pending['cr.getRoundSnapshot'].ok({ ok: true, snapshot: copy({ ...r1Snapshot, rootRunId: runningR2.runId, totalRounds: 2 }) });
+        await tick();
+        check(Boolean(q('[data-viewing-historical-while-running="true"]')) && Boolean(q('[data-historical-round-body="1"]')) && !q('[data-action="stop-review"]'), 'Can browse historical Round 1 while Round 2 is actively running');
+        q('[data-action="round-back-latest"]').click();
+        await tick();
+        check(Boolean(q('[data-action="stop-review"]')) && !q('[data-viewing-historical-while-running="true"]'), 'Returning to active running Round 2 restores Stop button');
+
+        // 8. 330px x 11 locales x 100%/125% zoom -> ZERO horizontal overflow & ZERO inner clipping on historical view (with fix process + findings + owner note)!
+        window.nextLatestRun = copy(multiRun);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick(); await tick(); await tick();
+        check(q('[data-round-pager="true"]')?.dataset.viewingRound === '3', 'Returned to multiRun Round 3 before 11-locale zoom sweep');
+        q('[data-action="round-prev"]').click();
+        await tick();
+        if (pending['cr.getRoundSnapshot'] && !q('[data-historical-round-body="2"]')) {
+          pending['cr.getRoundSnapshot'].ok({ ok: true, snapshot: copy(r2Snapshot) });
+          await tick();
+        }
+        // Switch to Round 1 (has fix card + bullets + issue chips + buttons) for full stress check across 11 locales x 2 zooms
+        q('[data-action="round-prev"]').click();
+        await tick();
+        if (pending['cr.getRoundSnapshot'] && !q('[data-historical-round-body="1"]')) {
+          pending['cr.getRoundSnapshot'].ok({ ok: true, snapshot: copy(r1Snapshot) });
+          await tick();
+        }
+        check(Boolean(q('[data-historical-round-body="1"]')), 'Loaded Round 1 historical view before 11-locale zoom sweep');
+        for (const theme of ['dark', 'light']) {
+          document.documentElement.classList.toggle('light', theme === 'light');
+          for (const zoomPct of ['100%', '125%']) {
+            document.documentElement.style.fontSize = zoomPct;
+            for (const loc of locales) {
+              fixture.uiLocale = loc;
+              fixture.revision = ++rev;
+              events['cr.stateChanged'](copy(fixture));
+              await tick();
+              check(document.documentElement.scrollWidth <= 330, 'Historical pager view ' + theme + ' ' + loc + ' @ ' + zoomPct + ' horizontal overflow: ' + document.documentElement.scrollWidth);
+              const pager = q('[data-round-pager="true"]');
+              const backBtn = q('[data-action="round-back-latest"]');
+              const fixCard = q('[data-hist-fix-process="true"]');
+              check(Boolean(pager && backBtn && fixCard), 'Pager, Back-to-latest, and Fix Process card present in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+              check(pager.getBoundingClientRect().right <= 330.5, 'Pager clips right edge in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+              check(backBtn.getBoundingClientRect().right <= 330.5, 'Back-to-latest clips right edge in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+              check(fixCard.getBoundingClientRect().right <= 330.5, 'Fix process card clips right edge in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+            }
+          }
+        }
+        document.documentElement.classList.remove('light');
+        document.documentElement.style.fontSize = '';
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})

@@ -1134,6 +1134,359 @@
         letter-spacing: -0.01em;
       }
 
+      .round-pager {
+        display: inline-flex;
+        align-items: center;
+        gap: 0;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--surface-control);
+        border: 1px solid var(--hairline-subtle);
+        overflow: hidden;
+        flex-shrink: 0;
+        max-width: 100%;
+      }
+
+      .round-pager-btn {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--fg);
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        font-size: 9px;
+        line-height: 1;
+        transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+      }
+
+      .round-pager-btn:hover:not(:disabled) {
+        background: var(--surface-control-hover);
+      }
+
+      .round-pager-btn:disabled {
+        opacity: 0.34;
+        cursor: default;
+      }
+
+      .round-pager-label {
+        padding: 0 5px;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        letter-spacing: -0.01em;
+        border-left: 1px solid var(--hairline-subtle);
+        border-right: 1px solid var(--hairline-subtle);
+        line-height: 20px;
+      }
+
+      .round-history-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1.5px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        white-space: nowrap;
+        color: var(--muted-fg);
+        background: var(--surface-control);
+        border: 1px solid var(--hairline-subtle);
+      }
+
+      .round-latest-btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1.5px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        white-space: nowrap;
+        cursor: pointer;
+        color: var(--primary);
+        background: color-mix(in srgb, var(--primary) 11%, transparent);
+        border: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
+        transition: background-color 140ms ease, border-color 140ms ease;
+      }
+
+      .round-latest-btn:hover {
+        background: color-mix(in srgb, var(--primary) 18%, transparent);
+      }
+
+      .round-live-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--primary);
+        flex-shrink: 0;
+        animation: livePulse 1.8s ease-in-out infinite;
+      }
+
+      .hist-banner-status {
+        font-size: 11px;
+        color: var(--muted-fg);
+        background: var(--surface-control);
+        border: 1px solid var(--hairline-subtle);
+        border-radius: 8px;
+        padding: 10px 11px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .hist-banner-status.is-err {
+        color: var(--status-err);
+        border-color: color-mix(in srgb, var(--status-err) 28%, transparent);
+        background: color-mix(in srgb, var(--status-err) 8%, transparent);
+      }
+
+      .hist-scope-strip {
+        font-size: 10.5px;
+        color: var(--muted-fg);
+        background: var(--surface-control);
+        border: 1px solid var(--hairline-subtle);
+        border-radius: 7px;
+        padding: 5px 8px;
+        line-height: 1.4;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+
+      .hist-fix-card {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 8px 9px;
+        border-radius: 8px;
+        background: var(--surface-control);
+        border: 1px solid var(--hairline-subtle);
+        min-width: 0;
+      }
+
+      .hist-fix-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+
+      .hist-fix-timing-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1.5px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--primary);
+        background: color-mix(in srgb, var(--primary) 11%, transparent);
+        border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent);
+        max-width: 100%;
+        word-break: break-word;
+      }
+
+      .hist-fix-timing-pill.is-pre {
+        color: var(--status-warn);
+        background: color-mix(in srgb, var(--status-warn) 12%, transparent);
+        border-color: color-mix(in srgb, var(--status-warn) 26%, transparent);
+      }
+
+      .hist-fix-step {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding-top: 6px;
+        border-top: 1px solid var(--hairline-subtle);
+        min-width: 0;
+      }
+
+      .hist-fix-step:first-of-type {
+        padding-top: 0;
+        border-top: 0;
+      }
+
+      .hist-fix-step-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+
+      .hist-fix-step-id {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      .hist-fix-role-chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 9.5px;
+        font-weight: 600;
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        white-space: nowrap;
+      }
+
+      .hist-fix-meta-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        font-size: 10px;
+        color: var(--muted-fg);
+      }
+
+      .hist-issue-chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 9.5px;
+        font-weight: 600;
+        font-family: var(--font-mono);
+        color: var(--fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+      }
+
+      .hist-fix-bullets {
+        margin: 0;
+        padding-left: 15px;
+        font-size: 10.5px;
+        line-height: 1.45;
+        color: var(--fg);
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+
+      .hist-fix-bullets li {
+        margin: 2px 0;
+      }
+
+      .hist-fix-reason {
+        font-size: 10.5px;
+        line-height: 1.42;
+        color: var(--muted-fg);
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+
+      .hist-fix-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 1px;
+      }
+
+      .hist-doc-btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2.5px 7px;
+        border-radius: 5px;
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 140ms ease, border-color 140ms ease;
+      }
+
+      .hist-doc-btn:hover {
+        background: var(--surface-control-hover);
+      }
+
+      .hist-owner-note {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 7px 9px;
+        border-radius: 8px;
+        background: color-mix(in srgb, var(--primary) 6%, var(--surface-control));
+        border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--hairline-subtle));
+        min-width: 0;
+      }
+
+      .hist-owner-note-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+
+      .hist-owner-note-text {
+        font-size: 10.5px;
+        line-height: 1.42;
+        color: var(--muted-fg);
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+
+      .report-patch-pre {
+        margin: 0;
+        padding: 8px 9px;
+        border-radius: var(--radius-control);
+        background: var(--surface-control);
+        border: 1px solid var(--hairline);
+        overflow-x: auto;
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        line-height: 1.46;
+        white-space: pre;
+        word-break: normal;
+        overflow-wrap: normal;
+      }
+
+      .report-patch-pre .patch-line {
+        display: block;
+      }
+
+      .report-patch-pre .patch-line.is-add {
+        color: var(--status-ok);
+        background: color-mix(in srgb, var(--status-ok) 9%, transparent);
+      }
+
+      .report-patch-pre .patch-line.is-del {
+        color: var(--status-err);
+        background: color-mix(in srgb, var(--status-err) 9%, transparent);
+      }
+
+      .report-patch-pre .patch-line.is-hunk {
+        color: var(--primary);
+      }
+
+      .report-patch-pre .patch-line.is-meta {
+        color: var(--muted-fg);
+        font-weight: 600;
+      }
+
       .run-verdict-badge {
         display: inline-flex;
         align-items: center;
@@ -3919,6 +4272,7 @@
         .icon-btn.is-spinning svg,
         .live-pulse-dot,
         .live-finding-dot,
+        .round-live-dot,
         .run-finding-row.is-live-preview.is-new,
         .run-finding-row.is-live-preview.is-updated,
         .skel {
@@ -5507,6 +5861,15 @@
             findingsTitle: 'Deduplicated findings ({n})',
             liveFindingsTitle: 'Live findings ({n})',
             liveFindingsHint: 'Merged on finish',
+            roundPagerPrev: 'Previous round', roundPagerNext: 'Next round', roundPagerLabel: 'R{r}/{n}',
+            roundHistBadge: 'History', roundBackLatest: 'Latest', roundBackLatestTip: 'Back to latest Round {n}',
+            roundHistLoading: 'Loading Round {r}…', roundHistLoadFailed: 'Failed to load Round {r}', roundHistRetry: 'Retry',
+            histFixTimingPost: 'Post-review fix', histFixTimingPre: 'Pre-review fix (R{prev})',
+            histFixRoleOrigin: 'Origin', histFixRoleReviewer: 'Reviewer',
+            histFixFiles: '{n} files', histFixTestsPass: 'Tests pass', histFixTestsFail: 'Tests fail',
+            histViewFixSummary: 'Fix summary', histViewPatch: 'Patch', histViewSummary: 'Summary', histViewNotes: 'Notes',
+            histOwnerNoteTitle: 'Note to R{next}', readerPatchPrefix: 'Patch · ', readerNotesTab: 'Notes',
+            histFindingsMeta: '{newN} new · {verN} verified', histFindingsTruncated: 'Showing top {n} findings',
             liveFindingsHintLead: 'Pending Lead',
             findingsShowAll: 'Show all ({n})',
             findingsCollapse: 'Collapse',
@@ -5883,6 +6246,15 @@
             findingsTitle: '去重缺陷（{n}）',
             liveFindingsTitle: '实时发现（{n}）',
             liveFindingsHint: '审完统一汇总',
+            roundPagerPrev: '上一轮', roundPagerNext: '下一轮', roundPagerLabel: '第 {r}/{n} 轮',
+            roundHistBadge: '历史', roundBackLatest: '回到最新', roundBackLatestTip: '回到最新第 {n} 轮',
+            roundHistLoading: '正在读取第 {r} 轮…', roundHistLoadFailed: '读取第 {r} 轮失败', roundHistRetry: '重试',
+            histFixTimingPost: '本轮审后修复', histFixTimingPre: '续轮前置修复（第 {prev} 轮）',
+            histFixRoleOrigin: '原对话', histFixRoleReviewer: '评审自修',
+            histFixFiles: '{n} 个文件', histFixTestsPass: '测试通过', histFixTestsFail: '测试失败',
+            histViewFixSummary: '修复摘要', histViewPatch: '查看补丁', histViewSummary: '本轮纪要', histViewNotes: '续轮备注',
+            histOwnerNoteTitle: '传给第 {next} 轮的备注', readerPatchPrefix: '补丁 · ', readerNotesTab: '备注',
+            histFindingsMeta: '新发现 {newN} · 复核 {verN}', histFindingsTruncated: '仅展示前 {n} 项发现',
             liveFindingsHintLead: '待终审确认',
             findingsShowAll: '展开全部（{n}）',
             findingsCollapse: '收起',
@@ -6259,6 +6631,15 @@
             findingsTitle: '去重缺陷（{n}）',
             liveFindingsTitle: '即時發現（{n}）',
             liveFindingsHint: '審完統一彙總',
+            roundPagerPrev: '上一輪', roundPagerNext: '下一輪', roundPagerLabel: '第 {r}/{n} 輪',
+            roundHistBadge: '歷史', roundBackLatest: '回到最新', roundBackLatestTip: '回到最新第 {n} 輪',
+            roundHistLoading: '正在讀取第 {r} 輪…', roundHistLoadFailed: '讀取第 {r} 輪失敗', roundHistRetry: '重試',
+            histFixTimingPost: '本輪審後修復', histFixTimingPre: '續輪前置修復（第 {prev} 輪）',
+            histFixRoleOrigin: '原對話', histFixRoleReviewer: '評審自修',
+            histFixFiles: '{n} 個檔案', histFixTestsPass: '測試通過', histFixTestsFail: '測試失敗',
+            histViewFixSummary: '修復摘要', histViewPatch: '檢視補丁', histViewSummary: '本輪紀要', histViewNotes: '續輪備註',
+            histOwnerNoteTitle: '傳給第 {next} 輪的備註', readerPatchPrefix: '補丁 · ', readerNotesTab: '備註',
+            histFindingsMeta: '新發現 {newN} · 複核 {verN}', histFindingsTruncated: '僅顯示前 {n} 項發現',
             liveFindingsHintLead: '待終審確認',
             findingsShowAll: '展開全部（{n}）',
             findingsCollapse: '收起',
@@ -6635,6 +7016,15 @@
             findingsTitle: '重複統合済み指摘（{n}）',
             liveFindingsTitle: '検出中の指摘（{n}）',
             liveFindingsHint: '完了後に統合',
+            roundPagerPrev: '前のラウンド', roundPagerNext: '次のラウンド', roundPagerLabel: 'R{r}/{n}',
+            roundHistBadge: '履歴', roundBackLatest: '最新へ', roundBackLatestTip: '最新の第 {n} ラウンドへ戻る',
+            roundHistLoading: '第 {r} ラウンド読込中…', roundHistLoadFailed: '第 {r} ラウンドの読込失敗', roundHistRetry: '再試行',
+            histFixTimingPost: 'レビュー後修正', histFixTimingPre: '継続前修正 (R{prev})',
+            histFixRoleOrigin: '元会話', histFixRoleReviewer: 'レビュー修正',
+            histFixFiles: '{n} 件', histFixTestsPass: 'テスト成功', histFixTestsFail: 'テスト失敗',
+            histViewFixSummary: '修正要約', histViewPatch: 'パッチ', histViewSummary: '要約', histViewNotes: 'メモ',
+            histOwnerNoteTitle: 'R{next} へのメモ', readerPatchPrefix: 'パッチ · ', readerNotesTab: 'メモ',
+            histFindingsMeta: '新規 {newN} · 検証 {verN}', histFindingsTruncated: '上位 {n} 件を表示',
             liveFindingsHintLead: 'Lead 確認待ち',
             findingsShowAll: 'すべて表示（{n}）',
             findingsCollapse: '折りたたむ',
@@ -7011,6 +7401,15 @@
             findingsTitle: '중복 병합 이슈 ({n})',
             liveFindingsTitle: '실시간 발견 ({n})',
             liveFindingsHint: '완료 후 통합',
+            roundPagerPrev: '이전 라운드', roundPagerNext: '다음 라운드', roundPagerLabel: 'R{r}/{n}',
+            roundHistBadge: '기록', roundBackLatest: '최신', roundBackLatestTip: '최신 {n}라운드로 돌아가기',
+            roundHistLoading: '{r}라운드 불러오는 중…', roundHistLoadFailed: '{r}라운드 불러오기 실패', roundHistRetry: '재시도',
+            histFixTimingPost: '리뷰 후 수정', histFixTimingPre: '연장 선행 수정 (R{prev})',
+            histFixRoleOrigin: '원본 대화', histFixRoleReviewer: '리뷰어 수정',
+            histFixFiles: '{n}개 파일', histFixTestsPass: '테스트 통과', histFixTestsFail: '테스트 실패',
+            histViewFixSummary: '수정 요약', histViewPatch: '패치', histViewSummary: '요약', histViewNotes: '메모',
+            histOwnerNoteTitle: 'R{next} 전달 메모', readerPatchPrefix: '패치 · ', readerNotesTab: '메모',
+            histFindingsMeta: '신규 {newN} · 검증 {verN}', histFindingsTruncated: '상위 {n}건 표시',
             liveFindingsHintLead: 'Lead 확인 대기',
             findingsShowAll: '모두 보기 ({n})',
             findingsCollapse: '접기',
@@ -7387,6 +7786,15 @@
             findingsTitle: 'Hallazgos deduplicados ({n})',
             liveFindingsTitle: 'Hallazgos en curso ({n})',
             liveFindingsHint: 'Resumen al finalizar',
+            roundPagerPrev: 'Ronda anterior', roundPagerNext: 'Siguiente ronda', roundPagerLabel: 'R{r}/{n}',
+            roundHistBadge: 'Hist.', roundBackLatest: 'Última', roundBackLatestTip: 'Volver a la ronda {n}',
+            roundHistLoading: 'Cargando ronda {r}…', roundHistLoadFailed: 'Error al cargar ronda {r}', roundHistRetry: 'Reintentar',
+            histFixTimingPost: 'Fix pos-revisión', histFixTimingPre: 'Fix previo (R{prev})',
+            histFixRoleOrigin: 'Origen', histFixRoleReviewer: 'Revisor',
+            histFixFiles: '{n} arch.', histFixTestsPass: 'Tests OK', histFixTestsFail: 'Tests fallaron',
+            histViewFixSummary: 'Resumen fix', histViewPatch: 'Parche', histViewSummary: 'Resumen', histViewNotes: 'Notas',
+            histOwnerNoteTitle: 'Nota para R{next}', readerPatchPrefix: 'Parche · ', readerNotesTab: 'Notas',
+            histFindingsMeta: '{newN} nuevas · {verN} verif.', histFindingsTruncated: 'Top {n} hallazgos',
             liveFindingsHintLead: 'Pendiente de Lead',
             findingsShowAll: 'Ver todos ({n})',
             findingsCollapse: 'Ocultar',
@@ -7763,6 +8171,15 @@
             findingsTitle: 'Points dédoublonnés ({n})',
             liveFindingsTitle: 'Points en cours ({n})',
             liveFindingsHint: 'Fusionnés à la fin',
+            roundPagerPrev: 'Tour précédent', roundPagerNext: 'Tour suivant', roundPagerLabel: 'T{r}/{n}',
+            roundHistBadge: 'Hist.', roundBackLatest: 'Dernier', roundBackLatestTip: 'Revenir au tour {n}',
+            roundHistLoading: 'Chargement tour {r}…', roundHistLoadFailed: 'Échec chargement tour {r}', roundHistRetry: 'Réessayer',
+            histFixTimingPost: 'Fix post-revue', histFixTimingPre: 'Fix préalable (T{prev})',
+            histFixRoleOrigin: 'Origine', histFixRoleReviewer: 'Relecteur',
+            histFixFiles: '{n} fich.', histFixTestsPass: 'Tests OK', histFixTestsFail: 'Tests KO',
+            histViewFixSummary: 'Résumé fix', histViewPatch: 'Patch', histViewSummary: 'Résumé', histViewNotes: 'Notes',
+            histOwnerNoteTitle: 'Note pour T{next}', readerPatchPrefix: 'Patch · ', readerNotesTab: 'Notes',
+            histFindingsMeta: '{newN} nouv. · {verN} vérif.', histFindingsTruncated: 'Top {n} constats',
             liveFindingsHintLead: 'En attente Lead',
             findingsShowAll: 'Tout afficher ({n})',
             findingsCollapse: 'Réduire',
@@ -8139,6 +8556,15 @@
             findingsTitle: 'Achados deduplicados ({n})',
             liveFindingsTitle: 'Achados ao vivo ({n})',
             liveFindingsHint: 'Consolidados ao fim',
+            roundPagerPrev: 'Rodada anterior', roundPagerNext: 'Próxima rodada', roundPagerLabel: 'R{r}/{n}',
+            roundHistBadge: 'Hist.', roundBackLatest: 'Atual', roundBackLatestTip: 'Voltar à rodada {n}',
+            roundHistLoading: 'Carregando R{r}…', roundHistLoadFailed: 'Falha ao carregar R{r}', roundHistRetry: 'Tentar',
+            histFixTimingPost: 'Fix pós-revisão', histFixTimingPre: 'Fix prévio (R{prev})',
+            histFixRoleOrigin: 'Origem', histFixRoleReviewer: 'Revisor',
+            histFixFiles: '{n} arq.', histFixTestsPass: 'Testes OK', histFixTestsFail: 'Testes falharam',
+            histViewFixSummary: 'Resumo fix', histViewPatch: 'Patch', histViewSummary: 'Resumo', histViewNotes: 'Notas',
+            histOwnerNoteTitle: 'Nota para R{next}', readerPatchPrefix: 'Patch · ', readerNotesTab: 'Notas',
+            histFindingsMeta: '{newN} novos · {verN} verif.', histFindingsTruncated: 'Top {n} achados',
             liveFindingsHintLead: 'Aguardando Lead',
             findingsShowAll: 'Mostrar todos ({n})',
             findingsCollapse: 'Recolher',
@@ -8515,6 +8941,15 @@
             findingsTitle: 'Объединённые находки ({n})',
             liveFindingsTitle: 'Найдено ({n})',
             liveFindingsHint: 'Итог после проверки',
+            roundPagerPrev: 'Пред. раунд', roundPagerNext: 'След. раунд', roundPagerLabel: 'Р{r}/{n}',
+            roundHistBadge: 'Ист.', roundBackLatest: 'К новому', roundBackLatestTip: 'Вернуться к раунду {n}',
+            roundHistLoading: 'Загрузка Р{r}…', roundHistLoadFailed: 'Ошибка загрузки Р{r}', roundHistRetry: 'Повтор',
+            histFixTimingPost: 'Фикс после ревью', histFixTimingPre: 'Фикс до перепроверки (Р{prev})',
+            histFixRoleOrigin: 'Исходный', histFixRoleReviewer: 'Ревьюер',
+            histFixFiles: '{n} файл.', histFixTestsPass: 'Тесты ОК', histFixTestsFail: 'Тесты сбой',
+            histViewFixSummary: 'Итог фикса', histViewPatch: 'Патч', histViewSummary: 'Сводка', histViewNotes: 'Заметки',
+            histOwnerNoteTitle: 'Заметка к Р{next}', readerPatchPrefix: 'Патч · ', readerNotesTab: 'Заметки',
+            histFindingsMeta: 'Новых {newN} · пров. {verN}', histFindingsTruncated: 'Показаны топ-{n}',
             liveFindingsHintLead: 'Ждёт Lead',
             findingsShowAll: 'Показать все ({n})',
             findingsCollapse: 'Свернуть',
@@ -8891,6 +9326,15 @@
             findingsTitle: 'Tekilleştirilmiş bulgular ({n})',
             liveFindingsTitle: 'Anlık bulgular ({n})',
             liveFindingsHint: 'Bitince birleştirilir',
+            roundPagerPrev: 'Önceki tur', roundPagerNext: 'Sonraki tur', roundPagerLabel: 'T{r}/{n}',
+            roundHistBadge: 'Geçmiş', roundBackLatest: 'Güncel', roundBackLatestTip: 'Son tura dön ({n})',
+            roundHistLoading: 'Tur {r} yükleniyor…', roundHistLoadFailed: 'Tur {r} yüklenemedi', roundHistRetry: 'Tekrar',
+            histFixTimingPost: 'İnceleme sonrası fix', histFixTimingPre: 'Ön düzeltme (T{prev})',
+            histFixRoleOrigin: 'Kaynak', histFixRoleReviewer: 'İnceleyen',
+            histFixFiles: '{n} dosya', histFixTestsPass: 'Test OK', histFixTestsFail: 'Test hata',
+            histViewFixSummary: 'Fix özeti', histViewPatch: 'Yama', histViewSummary: 'Özet', histViewNotes: 'Notlar',
+            histOwnerNoteTitle: 'T{next} için not', readerPatchPrefix: 'Yama · ', readerNotesTab: 'Notlar',
+            histFindingsMeta: '{newN} yeni · {verN} doğr.', histFindingsTruncated: 'İlk {n} bulgu',
             liveFindingsHintLead: 'Lead onayı bekleniyor',
             findingsShowAll: 'Tümünü göster ({n})',
             findingsCollapse: 'Daralt',
@@ -9267,6 +9711,15 @@
             findingsTitle: 'Deduplizierte Funde ({n})',
             liveFindingsTitle: 'Laufende Funde ({n})',
             liveFindingsHint: 'Am Ende gebündelt',
+            roundPagerPrev: 'Vorherige Runde', roundPagerNext: 'Nächste Runde', roundPagerLabel: 'R{r}/{n}',
+            roundHistBadge: 'Verlauf', roundBackLatest: 'Aktuell', roundBackLatestTip: 'Zur neuesten Runde {n}',
+            roundHistLoading: 'Runde {r} wird geladen…', roundHistLoadFailed: 'Runde {r} konnte nicht geladen werden', roundHistRetry: 'Erneut',
+            histFixTimingPost: 'Fix nach Review', histFixTimingPre: 'Vorab-Fix (R{prev})',
+            histFixRoleOrigin: 'Ursprung', histFixRoleReviewer: 'Reviewer',
+            histFixFiles: '{n} Dat.', histFixTestsPass: 'Tests OK', histFixTestsFail: 'Tests fehl.',
+            histViewFixSummary: 'Fix-Bericht', histViewPatch: 'Patch', histViewSummary: 'Bericht', histViewNotes: 'Notizen',
+            histOwnerNoteTitle: 'Notiz für R{next}', readerPatchPrefix: 'Patch · ', readerNotesTab: 'Notizen',
+            histFindingsMeta: '{newN} neu · {verN} geprüft', histFindingsTruncated: 'Top {n} Befunde',
             liveFindingsHintLead: 'Lead ausstehend',
             findingsShowAll: 'Alle anzeigen ({n})',
             findingsCollapse: 'Einklappen',
@@ -10143,6 +10596,11 @@
           triageReasonDraft: null,
           pendingUndoKey: null,
           liveFindingTrackerByRunKey: {},
+          viewingRound: null,
+          roundSnapshotCache: {},
+          roundSnapshotLoading: null,
+          roundSnapshotError: null,
+          latestRoundHasUnseenUpdate: false,
           reportViewer: null,
           reviewFocus: '',
           scopePreview: null,
@@ -12587,6 +13045,543 @@
           tracker.pendingUpdatedKeys = {}
         }
 
+        var roundSnapshotReqSeq = 0
+
+        function getAvailableRounds(lr) {
+          if (!lr || !Array.isArray(lr.availableRounds) || lr.availableRounds.length < 2) return null
+          return lr.availableRounds
+            .slice()
+            .filter(function (r) { return r && typeof r.round === 'number' && Number.isSafeInteger(r.round) && r.round >= 1 })
+            .sort(function (a, b) { return a.round - b.round })
+        }
+
+        function getLatestRoundNumber(lr) {
+          var rounds = getAvailableRounds(lr)
+          var runRound = lr && typeof lr.round === 'number' && Number.isSafeInteger(lr.round) ? lr.round : 1
+          if (!rounds || rounds.length === 0) return runRound
+          return Math.max(runRound, rounds[rounds.length - 1].round)
+        }
+
+        function isViewingHistoricalRound(lr) {
+          if (!lr || !getAvailableRounds(lr)) return false
+          return typeof state.viewingRound === 'number' && Number.isSafeInteger(state.viewingRound) && state.viewingRound < getLatestRoundNumber(lr)
+        }
+
+        function getRoundSnapshotCacheKey(lr, roundNum) {
+          return String((lr && lr.runId) || '') + '::r' + String(roundNum)
+        }
+
+        function getCachedRoundSnapshot(lr, roundNum) {
+          if (!lr || !state.roundSnapshotCache) return null
+          return state.roundSnapshotCache[getRoundSnapshotCacheKey(lr, roundNum)] || null
+        }
+
+        function getHistoricalVerdictMeta(snapObj, indexEntry) {
+          var g = (snapObj && snapObj.gate) || {}
+          var v = g.verdict || (indexEntry && indexEntry.verdict) || ''
+          var reason = g.reason || ''
+          if (v === 'PASS') return { label: T('vPass'), cls: 'is-pass' }
+          if (v === 'PASS_WITH_NOTES') return { label: T('vPassNotes'), cls: 'is-pass' }
+          if (v === 'NEEDS_SIGN_OFF') return { label: T('vNeedsSignOff'), cls: 'is-warn' }
+          if (v === 'STOPPED') return { label: T('vStopped'), cls: 'is-warn' }
+          if (v === 'INCOMPLETE') return { label: T('vIncomplete'), cls: 'is-blocked' }
+          if (v === 'BLOCKED') {
+            if (reason === 'convergenceHalted' || reason === 'fixHalted') return { label: T('vHalted'), cls: 'is-warn' }
+            if (reason === 'fixFailed') return { label: T('vFixFailed'), cls: 'is-blocked' }
+            return { label: T('vBlocked'), cls: 'is-blocked' }
+          }
+          return { label: T('roundHistBadge'), cls: '' }
+        }
+
+        function renderRoundPagerHtml(lr, ov, activeRoundOverride) {
+          var rounds = getAvailableRounds(lr)
+          if (!rounds) {
+            return '<span class="run-round-pill">' + esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) + '</span>'
+          }
+          var latestRound = getLatestRoundNumber(lr)
+          var viewing =
+            typeof activeRoundOverride === 'number' && Number.isSafeInteger(activeRoundOverride)
+              ? activeRoundOverride
+              : (isViewingHistoricalRound(lr) ? state.viewingRound : latestRound)
+          var curIdx = -1
+          for (var i = 0; i < rounds.length; i++) {
+            if (rounds[i].round === viewing) { curIdx = i; break }
+          }
+          if (curIdx < 0) curIdx = rounds.length - 1
+          var prevRound = curIdx > 0 ? rounds[curIdx - 1].round : null
+          var nextRound = curIdx < rounds.length - 1 ? rounds[curIdx + 1].round : null
+          return (
+            '<span class="round-pager" data-round-pager="true" data-viewing-round="' +
+            esc(viewing) +
+            '" data-latest-round="' +
+            esc(latestRound) +
+            '" data-total-rounds="' +
+            esc(rounds.length) +
+            '">' +
+            '<button type="button" class="round-pager-btn" data-action="round-prev"' +
+            (prevRound === null ? ' disabled' : ' data-target-round="' + esc(prevRound) + '"') +
+            ' title="' + esc(T('roundPagerPrev')) + '" aria-label="' + esc(T('roundPagerPrev')) + '">◀</button>' +
+            '<span class="round-pager-label">' +
+            esc(T('roundPagerLabel', { r: viewing, n: latestRound })) +
+            '</span>' +
+            '<button type="button" class="round-pager-btn" data-action="round-next"' +
+            (nextRound === null ? ' disabled' : ' data-target-round="' + esc(nextRound) + '"') +
+            ' title="' + esc(T('roundPagerNext')) + '" aria-label="' + esc(T('roundPagerNext')) + '">▶</button>' +
+            '</span>'
+          )
+        }
+
+        function renderBackToLatestBtnHtml(lr) {
+          var latestRound = getLatestRoundNumber(lr)
+          var dotHtml = state.latestRoundHasUnseenUpdate
+            ? '<span class="round-live-dot" data-round-live-dot="true" aria-hidden="true"></span>'
+            : ''
+          return (
+            '<button type="button" class="round-latest-btn" data-action="round-back-latest" title="' +
+            esc(T('roundBackLatestTip', { n: latestRound })) +
+            '">' +
+            '<span>' + esc(T('roundBackLatest')) + '</span>' +
+            dotHtml +
+            '</button>'
+          )
+        }
+
+        function navigateToRound(targetRound) {
+          var lr = state.lastLaunch
+          if (!lr) return
+          var rounds = getAvailableRounds(lr)
+          if (!rounds) return
+          var latestRound = getLatestRoundNumber(lr)
+          var num = Number(targetRound)
+          if (!Number.isSafeInteger(num) || num < 1) return
+          if (num >= latestRound) {
+            roundSnapshotReqSeq++
+            state.viewingRound = null
+            state.roundSnapshotLoading = null
+            state.roundSnapshotError = null
+            state.latestRoundHasUnseenUpdate = false
+            state.findingsExpanded = false
+            render()
+            return
+          }
+          var entry = null
+          for (var i = 0; i < rounds.length; i++) {
+            if (rounds[i].round === num) { entry = rounds[i]; break }
+          }
+          if (!entry) return
+          state.viewingRound = num
+          state.findingsExpanded = false
+          state.roundSnapshotError = null
+          var cached = getCachedRoundSnapshot(lr, num)
+          if (cached) {
+            state.roundSnapshotLoading = null
+            render()
+            return
+          }
+          var reqSeq = ++roundSnapshotReqSeq
+          state.roundSnapshotLoading = num
+          render()
+          var reqPayload = { runId: entry.runId || lr.runId, round: num }
+          if (lr.clientRequestId) reqPayload.clientRequestId = lr.clientRequestId
+          window.orca.plugin
+            .request('cr.getRoundSnapshot', reqPayload)
+            .then(function (res) {
+              if (reqSeq !== roundSnapshotReqSeq) return
+              var curLr = state.lastLaunch
+              if (!curLr || state.viewingRound !== num) return
+              state.roundSnapshotLoading = null
+              if (res && res.ok && res.snapshot) {
+                if (!state.roundSnapshotCache) state.roundSnapshotCache = {}
+                state.roundSnapshotCache[getRoundSnapshotCacheKey(curLr, num)] = res.snapshot
+                state.roundSnapshotError = null
+              } else {
+                state.roundSnapshotError = (res && res.error) || T('roundHistLoadFailed', { r: num })
+              }
+              render()
+            })
+            .catch(function (err) {
+              if (reqSeq !== roundSnapshotReqSeq) return
+              if (state.viewingRound !== num) return
+              state.roundSnapshotLoading = null
+              state.roundSnapshotError = (err && err.message) || T('roundHistLoadFailed', { r: num })
+              render()
+            })
+        }
+
+        function renderHistoricalRoundBodyHtml(lr, viewingRound) {
+          var snapObj = getCachedRoundSnapshot(lr, viewingRound)
+          if (state.roundSnapshotLoading === viewingRound && !snapObj) {
+            return (
+              '<div class="run-progress" data-historical-round-body="' + esc(viewingRound) + '">' +
+              '<div class="hist-banner-status" data-hist-loading="true">' +
+              '<span>' + esc(T('roundHistLoading', { r: viewingRound })) + '</span>' +
+              '</div>' +
+              '</div>'
+            )
+          }
+          if (state.roundSnapshotError && !snapObj) {
+            return (
+              '<div class="run-progress" data-historical-round-body="' + esc(viewingRound) + '">' +
+              '<div class="hist-banner-status is-err" data-hist-error="true">' +
+              '<span>' + esc(state.roundSnapshotError) + '</span>' +
+              '<button type="button" class="hist-doc-btn" data-action="round-retry-load" data-target-round="' + esc(viewingRound) + '">' +
+              esc(T('roundHistRetry')) +
+              '</button>' +
+              '</div>' +
+              '</div>'
+            )
+          }
+          if (!snapObj) return ''
+
+          var targetRoundAttr = ' data-target-round="' + esc(snapObj.round) + '" data-target-run-id="' + esc(snapObj.runId) + '"'
+          var scopeStripHtml = snapObj.resolvedScopeSummary
+            ? '<div class="hist-scope-strip" title="' + esc(snapObj.resolvedScopeSummary) + '">' + esc(snapObj.resolvedScopeSummary) + '</div>'
+            : ''
+
+          // 1. Per-slot reviewer rows (strictly read-only open report)
+          var launchedList = Array.isArray(snapObj.launched) ? snapObj.launched : []
+          var rowsHtml = launchedList
+            .map(function (x) {
+              var rowSlotId = x.slotId || x.agent
+              var rowBaseId = baseAgentOf(rowSlotId)
+              var iconSpec = ICONS[rowBaseId] || ICONS.codex
+              var iconCls = iconSpec.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+              var settings = x.effective && (x.effective.model || x.effective.effort) ? x.effective : (x.requested || {})
+              var modelShort = settings.model ? String(settings.model).split('/').pop() : ''
+              var modelLine = [modelShort, settings.effort ? formatEffortShort(settings.effort) : ''].filter(Boolean).join(' · ')
+              var rowDisplayName = x.displayLabel || resolveRunSlotLabel(lr, rowSlotId)
+              var statusHtml = ''
+              if (x.findings && x.findings.parsed) {
+                var f = x.findings
+                var fLow = (f.low || 0) + (f.info || 0)
+                if (f.total === 0) {
+                  statusHtml = '<span class="sev-pill is-pass">' + esc(T('issuesZero')) + '</span>'
+                } else {
+                  var pills = []
+                  if (f.high > 0) pills.push('<span class="sev-pill is-high">' + esc(T('sevHigh', { n: f.high })) + '</span>')
+                  if (f.medium > 0) pills.push('<span class="sev-pill is-med">' + esc(T('sevMed', { n: f.medium })) + '</span>')
+                  if (fLow > 0) pills.push('<span class="sev-pill is-low">' + esc(T('sevLow', { n: fLow })) + '</span>')
+                  statusHtml = pills.join('')
+                }
+              } else if (x.stage === 'reportReady') {
+                statusHtml = '<span class="run-stage-tag is-done">' + esc(T('stReportReady')) + '</span>'
+              } else {
+                statusHtml = '<span class="run-stage-tag is-err">' + esc(T('stFailed')) + '</span>'
+              }
+              var idInnerHtml =
+                '<span class="' + iconCls + '" aria-hidden="true">' + iconSpec.html + '</span>' +
+                '<div class="run-agent-meta">' +
+                '<span class="run-agent-name" title="' + esc(rowDisplayName) + '">' + esc(rowDisplayName) + '</span>' +
+                (modelLine ? '<span class="run-agent-model" title="' + esc(modelLine) + '">' + esc(modelLine) + '</span>' : '') +
+                '</div>'
+              var idHtml = x.hasReport
+                ? '<button type="button" class="run-agent-open-btn" data-action="open-agent-report" data-agent="' +
+                  esc(rowSlotId) + '" data-slot-id="' + esc(rowSlotId) + '"' + targetRoundAttr +
+                  ' title="' + esc(T('openReportTip')) + '">' + idInnerHtml + '</button>'
+                : '<div class="run-agent-id">' + idInnerHtml + '</div>'
+              return (
+                '<div class="run-agent-row" data-hist-slot="' + esc(rowSlotId) + '">' +
+                '<div class="run-agent-top">' + idHtml + '<div class="run-agent-status">' + statusHtml + '</div></div>' +
+                '</div>'
+              )
+            })
+            .join('')
+
+          // 2. Lead confirmation row (if present)
+          var leadHtml = ''
+          if (snapObj.leadConfirmation) {
+            var lc = snapObj.leadConfirmation
+            var lcSlot = lc.slotId || snapObj.leadReviewer || ''
+            var lcBase = baseAgentOf(lcSlot)
+            var lcIcon = ICONS[lcBase] || ICONS.codex
+            var lcIconCls = lcIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+            var lcName = resolveRunSlotLabel(lr, lcSlot)
+            var lcSub = lc.summary || (lc.phase === 'confirmed'
+              ? T('leadRowSubDone', { c: lc.confirmedCount || 0, r: lc.rejectedCount || 0, d: lc.downgradedCount || 0 })
+              : (lc.error || ''))
+            var lcTagCls = lc.phase === 'confirmed' ? 'is-done' : 'is-err'
+            var lcTagText = lc.phase === 'confirmed' ? T('stLeadConfirmed') : T('stLeadUnparsed')
+            var lcInner =
+              '<span class="' + lcIconCls + '" aria-hidden="true">' + lcIcon.html + '</span>' +
+              '<div class="run-agent-meta">' +
+              '<span class="run-agent-name">★ ' + esc(T('leadRowTitle', { lead: lcName })) + '</span>' +
+              (lcSub ? '<span class="run-agent-model" title="' + esc(lcSub) + '">' + esc(lcSub) + '</span>' : '') +
+              '</div>'
+            var lcIdHtml = lc.hasReport
+              ? '<button type="button" class="run-agent-open-btn" data-action="open-lead-report"' + targetRoundAttr + '>' + lcInner + '</button>'
+              : '<div class="run-agent-id">' + lcInner + '</div>'
+            leadHtml =
+              '<div class="run-agent-row is-lead-row" data-hist-lead="' + esc(lc.phase) + '">' +
+              '<div class="run-agent-top">' + lcIdHtml + '<div class="run-agent-status"><span class="run-stage-tag ' + lcTagCls + '">' + esc(lcTagText) + '</span></div></div>' +
+              '</div>'
+          }
+
+          // 3. Historical Fix Process card (read-only: role, owned issues, status, summary bullets, view fix summary & patch)
+          var fixCardHtml = ''
+          if (snapObj.fixProcess && Array.isArray(snapObj.fixProcess.steps) && snapObj.fixProcess.steps.length > 0) {
+            var fp = snapObj.fixProcess
+            var isPreFix = fp.timing === 'pre-rereview'
+            var timingText = isPreFix
+              ? T('histFixTimingPre', { prev: Math.max(1, snapObj.round - 1) })
+              : T('histFixTimingPost')
+            var stepsHtml = fp.steps
+              .map(function (st) {
+                var stSlot = st.slotId || st.agent
+                var stBase = baseAgentOf(stSlot)
+                var stIcon = ICONS[stBase] || ICONS.codex
+                var stIconCls = stIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
+                var stName = st.displayLabel || resolveRunSlotLabel(lr, stSlot)
+                var roleLabel = st.role === 'origin' ? T('histFixRoleOrigin') : st.role === 'reviewer' ? T('histFixRoleReviewer') : ''
+                var stTagCls = st.revertedAt
+                  ? 'is-warn'
+                  : st.phase === 'fixed'
+                    ? 'is-done'
+                    : st.phase === 'halted' || st.phase === 'skipped'
+                      ? 'is-warn'
+                      : 'is-err'
+                var stTagText = st.revertedAt
+                  ? T('patchReverted')
+                  : st.phase === 'fixed'
+                    ? T('stFixed')
+                    : st.phase === 'halted'
+                      ? T('stHalted')
+                      : st.phase === 'skipped'
+                        ? T('stSkipped')
+                        : st.phase === 'stopped'
+                          ? T('stCancelled')
+                          : T('stFailed')
+                var metaParts = []
+                if (typeof st.filesChanged === 'number') metaParts.push('<span>' + esc(T('histFixFiles', { n: st.filesChanged })) + '</span>')
+                if (st.testsPassed === true) metaParts.push('<span class="run-stage-tag is-done">' + esc(T('histFixTestsPass')) + '</span>')
+                else if (st.testsPassed === false) metaParts.push('<span class="run-stage-tag is-err">' + esc(T('histFixTestsFail')) + '</span>')
+                var issueChipsHtml = Array.isArray(st.ownedIssueIds) && st.ownedIssueIds.length > 0
+                  ? st.ownedIssueIds.slice(0, 8).map(function (id) {
+                      return '<span class="hist-issue-chip">' + esc(id) + '</span>'
+                    }).join('')
+                  : ''
+                var metaRowHtml = (metaParts.length > 0 || issueChipsHtml)
+                  ? '<div class="hist-fix-meta-row">' + issueChipsHtml + metaParts.join('') + '</div>'
+                  : ''
+                var bulletsHtml = Array.isArray(st.summaryExcerpt) && st.summaryExcerpt.length > 0
+                  ? '<ul class="hist-fix-bullets">' +
+                    st.summaryExcerpt.slice(0, 5).map(function (b) { return '<li>' + esc(b) + '</li>' }).join('') +
+                    '</ul>'
+                  : (st.reason ? '<div class="hist-fix-reason">' + esc(st.reason) + '</div>' : (st.error ? '<div class="hist-fix-reason">' + esc(st.error) + '</div>' : ''))
+                var docBtns = []
+                if (st.hasFixSummary) {
+                  docBtns.push(
+                    '<button type="button" class="hist-doc-btn" data-action="open-fix-report" data-agent="' +
+                    esc(stSlot) + '" data-slot-id="' + esc(stSlot) + '"' + targetRoundAttr + '>' +
+                    esc(T('histViewFixSummary')) + '</button>'
+                  )
+                }
+                if (st.hasPatch) {
+                  docBtns.push(
+                    '<button type="button" class="hist-doc-btn" data-action="open-patch-doc" data-agent="' +
+                    esc(stSlot) + '" data-slot-id="' + esc(stSlot) + '"' + targetRoundAttr + '>' +
+                    esc(T('histViewPatch')) + (typeof st.patchLines === 'number' ? ' (' + esc(st.patchLines) + 'L)' : '') + '</button>'
+                  )
+                }
+                var actionsHtml = docBtns.length > 0 ? '<div class="hist-fix-actions">' + docBtns.join('') + '</div>' : ''
+                return (
+                  '<div class="hist-fix-step" data-hist-fix-slot="' + esc(stSlot) + '" data-hist-fix-phase="' + esc(st.revertedAt ? 'reverted' : st.phase) + '">' +
+                  '<div class="hist-fix-step-top">' +
+                  '<div class="hist-fix-step-id">' +
+                  '<span class="' + stIconCls + '" aria-hidden="true">' + stIcon.html + '</span>' +
+                  '<span class="run-agent-name">' + esc(stName) + '</span>' +
+                  (roleLabel ? '<span class="hist-fix-role-chip">' + esc(roleLabel) + '</span>' : '') +
+                  '</div>' +
+                  '<span class="run-stage-tag ' + stTagCls + '">' + esc(stTagText) + '</span>' +
+                  '</div>' +
+                  metaRowHtml +
+                  bulletsHtml +
+                  actionsHtml +
+                  '</div>'
+                )
+              })
+              .join('')
+            fixCardHtml =
+              '<div class="hist-fix-card" data-hist-fix-process="true" data-hist-fix-timing="' + esc(fp.timing) + '">' +
+              '<div class="hist-fix-head">' +
+              '<span class="hist-fix-timing-pill' + (isPreFix ? ' is-pre' : '') + '">' + esc(timingText) + '</span>' +
+              '</div>' +
+              stepsHtml +
+              '</div>'
+          }
+
+          // 4. Historical Findings Box (strictly read-only — NO triage write buttons!)
+          var histFindings = Array.isArray(snapObj.findings) ? snapObj.findings : []
+          var findingsHtml = ''
+          if (histFindings.length > 0) {
+            var histLimit = 4
+            var visibleHist = state.findingsExpanded ? histFindings : histFindings.slice(0, histLimit)
+            var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+            var fRowsHtml = visibleHist
+              .map(function (entry) {
+                var sevCls = entry.severity === 'high' ? 'is-high' : entry.severity === 'medium' ? 'is-med' : 'is-low'
+                var sevShort = entry.severity === 'high' ? 'H' : entry.severity === 'medium' ? 'M' : entry.severity === 'low' ? 'L' : 'I'
+                var fileBtnHtml = renderFindingFileChipHtml(entry.file, entry.line, entry.isDirectory)
+                var srcs = Array.isArray(entry.sources) ? entry.sources : []
+                var srcChipsHtml = srcs.map(function (id) {
+                  var lbl = resolveRunSlotLabel(lr, id)
+                  return '<span class="run-finding-src-chip" title="' + esc(lbl) + '">' + esc(lbl) + '</span>'
+                }).join('')
+                var metaHtml = fileBtnHtml || srcChipsHtml
+                  ? '<div class="run-finding-meta">' + fileBtnHtml + srcChipsHtml + '</div>'
+                  : ''
+                var tags = []
+                var isMerged = entry.leadDecision === 'merged' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user'
+                if (isMerged) {
+                  tags.push({ label: T('triageStateLeadMerged', { id: entry.mergedInto || '-' }), cls: 'is-lead-merged' })
+                } else if (entry.leadDecision === 'rejected' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') {
+                  tags.push({ label: T('triageStateLeadRejected'), cls: 'is-lead-rejected' })
+                } else if (entry.leadDecision === 'upgraded') {
+                  tags.push({ label: T('triageStateLeadUpgraded'), cls: 'is-lead-upgraded' })
+                } else if (entry.leadDecision === 'downgraded') {
+                  tags.push({ label: T('triageStateLeadDowngraded'), cls: 'is-warn' })
+                } else if (entry.leadDecision === 'confirmed') {
+                  tags.push({ label: T('triageStateLeadConfirmed'), cls: 'is-ok' })
+                }
+                if (entry.disposition === 'fixed') tags.push({ label: T('triageStateFixed'), cls: 'is-ok' })
+                else if (entry.disposition === 'accepted_risk') tags.push({ label: T('triageStateAcceptedRisk'), cls: 'is-warn' })
+                if (entry.verification === 'passed') tags.push({ label: T('triageStateVerified'), cls: 'is-ok' })
+                else if (entry.verification === 'failed') tags.push({ label: T('triageStateVerifyFailed'), cls: 'is-err' })
+                var statesHtml = tags.length > 0
+                  ? '<div class="run-finding-states">' +
+                    tags.map(function (st) { return '<span class="run-finding-state-tag ' + st.cls + '">' + esc(st.label) + '</span>' }).join('') +
+                    '</div>'
+                  : ''
+                var reasonText = entry.leadReason || entry.dispositionReason || entry.validityReason || (entry.roundVerification && entry.roundVerification.note) || ''
+                var reasonHtml = reasonText ? '<div class="run-finding-reason">' + esc(reasonText) + '</div>' : ''
+                var rankHtml = typeof entry.leadRank === 'number' && entry.leadRank >= 1
+                  ? '<span class="run-finding-rank">#' + esc(entry.leadRank) + '</span>'
+                  : ''
+                return (
+                  '<div class="run-finding-row is-ledger' + (isMerged ? ' is-lead-merged' : '') + '" data-hist-finding-id="' + esc(entry.issueId) + '">' +
+                  '<span class="sev-pill ' + sevCls + '">' + esc(sevShort) + '</span>' +
+                  '<div class="run-finding-body">' +
+                  '<div class="run-finding-head-line">' +
+                  rankHtml +
+                  '<span class="run-finding-id">' + esc(entry.issueId) + '</span>' +
+                  '<span class="run-finding-title">' + esc(entry.title) + '</span>' +
+                  '</div>' +
+                  metaHtml +
+                  statesHtml +
+                  reasonHtml +
+                  '</div>' +
+                  '</div>'
+                )
+              })
+              .join('')
+            var toggleHtml = histFindings.length > histLimit
+              ? '<button type="button" class="run-findings-toggle" data-action="toggle-findings-list">' +
+                esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: histFindings.length })) +
+                '</button>'
+              : ''
+            var subMetaHtml = (snapObj.round > 1 && (snapObj.newInRoundCount > 0 || snapObj.verifiedInRoundCount > 0))
+              ? '<span class="run-findings-live-hint">' + esc(T('histFindingsMeta', { newN: snapObj.newInRoundCount || 0, verN: snapObj.verifiedInRoundCount || 0 })) + '</span>'
+              : ''
+            var truncHtml = snapObj.findingsTruncated
+              ? '<div class="run-finding-reason">' + esc(T('histFindingsTruncated', { n: histFindings.length })) + '</div>'
+              : ''
+            findingsHtml =
+              '<div class="run-findings-box" data-hist-findings="true">' +
+              '<div class="run-findings-head">' +
+              '<span class="run-findings-label">' + esc(T('findingsTitle', { n: histFindings.length })) + '</span>' +
+              subMetaHtml +
+              toggleHtml +
+              '</div>' +
+              fRowsHtml +
+              truncHtml +
+              '</div>'
+          }
+
+          // 5. Outgoing Owner Note card (passed from Round k -> k+1)
+          var ownerNoteHtml = ''
+          if (snapObj.outgoingOwnerNote && snapObj.outgoingOwnerNote.hasOwnerNotes) {
+            ownerNoteHtml =
+              '<div class="hist-owner-note" data-hist-owner-note="true">' +
+              '<div class="hist-owner-note-head">' +
+              '<span>' + esc(T('histOwnerNoteTitle', { next: snapObj.outgoingOwnerNote.toRound })) + '</span>' +
+              '<button type="button" class="hist-doc-btn" data-action="open-notes-doc"' + targetRoundAttr + '>' +
+              esc(T('histViewNotes')) + '</button>' +
+              '</div>' +
+              (snapObj.outgoingOwnerNote.excerpt
+                ? '<div class="hist-owner-note-text">' + esc(snapObj.outgoingOwnerNote.excerpt) + '</div>'
+                : '') +
+              '</div>'
+          }
+
+          // 6. Read-only footer
+          var footBtns = []
+          if (snapObj.hasReviewSummaryDoc) {
+            footBtns.push(
+              '<button type="button" class="run-copy-path-btn" data-action="open-summary-doc"' + targetRoundAttr + '>' +
+              esc(T('histViewSummary')) + '</button>'
+            )
+          }
+          footBtns.push(
+            '<button type="button" class="run-copy-path-btn" data-action="open-report"' + targetRoundAttr + '>' +
+            esc(T('v3ViewReport')) + '</button>'
+          )
+          var footHtml =
+            '<div class="run-progress-foot">' +
+            '<span class="run-closed-meta">' + esc(snapObj.runId) + '</span>' +
+            '<span class="run-foot-actions">' + footBtns.join('') + '</span>' +
+            '</div>'
+
+          return (
+            '<div class="run-progress" data-historical-round-body="' + esc(snapObj.round) + '">' +
+            scopeStripHtml +
+            '<div class="run-agent-list">' + rowsHtml + leadHtml + '</div>' +
+            fixCardHtml +
+            findingsHtml +
+            ownerNoteHtml +
+            footHtml +
+            '</div>'
+          )
+        }
+
+        function renderHistoricalHeroCardHtml(lr, ov) {
+          var viewingRound = state.viewingRound
+          var rounds = getAvailableRounds(lr) || []
+          var idxEntry = null
+          for (var i = 0; i < rounds.length; i++) {
+            if (rounds[i].round === viewingRound) { idxEntry = rounds[i]; break }
+          }
+          var snapObj = getCachedRoundSnapshot(lr, viewingRound)
+          var vMeta = getHistoricalVerdictMeta(snapObj, idxEntry)
+          var hCnt = snapObj && snapObj.gate ? snapObj.gate.high : (idxEntry && idxEntry.high)
+          var mCnt = snapObj && snapObj.gate ? snapObj.gate.medium : (idxEntry && idxEntry.medium)
+          var lCnt = snapObj && snapObj.gate ? ((snapObj.gate.low || 0) + (snapObj.gate.info || 0)) : (idxEntry && idxEntry.low)
+          var countText = ''
+          if (typeof hCnt === 'number' || typeof mCnt === 'number') {
+            var parts = []
+            if (hCnt > 0) parts.push(T('sevHigh', { n: hCnt }))
+            if (mCnt > 0) parts.push(T('sevMed', { n: mCnt }))
+            if (lCnt > 0) parts.push(T('sevLow', { n: lCnt }))
+            countText = parts.length > 0 ? parts.join(' · ') : T('issuesZero')
+          }
+          return (
+            '<section class="v3-card is-historical" id="cr-hero-card" data-view-card="historical" data-viewing-round="' + esc(viewingRound) + '">' +
+            '<div class="run-hero-head">' +
+            '<div class="run-hero-left">' +
+            renderRoundPagerHtml(lr, ov, viewingRound) +
+            '<span class="round-history-pill" data-round-history-badge="true">' + esc(T('roundHistBadge')) + '</span>' +
+            '<span class="run-verdict-badge ' + esc(vMeta.cls) + '">' + esc(vMeta.label) + '</span>' +
+            '</div>' +
+            '<div class="run-hero-right">' +
+            renderBackToLatestBtnHtml(lr) +
+            '</div>' +
+            '</div>' +
+            (countText ? '<div class="frozen-run-strip"><div class="frozen-run-line">' + esc(countText) + '</div></div>' : '') +
+            '<div id="cr-run-progress-slot">' +
+            renderHistoricalRoundBodyHtml(lr, viewingRound) +
+            '</div>' +
+            '</section>'
+          )
+        }
+
         function renderRunProgressHtml(lr, ov, renderOpts) {
           var opts = renderOpts || {}
           var launched = Array.isArray(lr.launched) ? lr.launched : []
@@ -13882,9 +14877,7 @@
             ? ''
             : '<div class="run-progress-head">' +
               '<div class="run-progress-left">' +
-              '<span class="run-round-pill">' +
-              esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) +
-              '</span>' +
+              renderRoundPagerHtml(lr, ov) +
               manualExtBadgeHtml +
               archModeBadgeHtml +
               crossBadgeHtml +
@@ -14690,6 +15683,31 @@
         }
 
         function renderRunningActiveZoneInnerHtml(snap, lr, ov, viewState) {
+          if (lr && ov && isViewingHistoricalRound(lr)) {
+            var histRound = state.viewingRound
+            var roundsList = getAvailableRounds(lr) || []
+            var histIdx = null
+            for (var hi = 0; hi < roundsList.length; hi++) {
+              if (roundsList[hi].round === histRound) { histIdx = roundsList[hi]; break }
+            }
+            var histSnap = getCachedRoundSnapshot(lr, histRound)
+            var histVerdict = getHistoricalVerdictMeta(histSnap, histIdx)
+            return (
+              '<div class="run-hero-head" data-viewing-historical-while-running="true">' +
+              '<div class="run-hero-left">' +
+              renderRoundPagerHtml(lr, ov, histRound) +
+              '<span class="round-history-pill" data-round-history-badge="true">' + esc(T('roundHistBadge')) + '</span>' +
+              '<span class="run-verdict-badge ' + esc(histVerdict.cls) + '">' + esc(histVerdict.label) + '</span>' +
+              '</div>' +
+              '<div class="run-hero-right">' +
+              renderBackToLatestBtnHtml(lr) +
+              '</div>' +
+              '</div>' +
+              '<div id="cr-run-progress-slot">' +
+              renderHistoricalRoundBodyHtml(lr, histRound) +
+              '</div>'
+            )
+          }
           var isUnknown = Boolean(viewState && viewState.unknownSync)
           var isStopping = Boolean(viewState && viewState.stopping)
           var launched = lr && Array.isArray(lr.launched) ? lr.launched : []
@@ -14700,7 +15718,7 @@
             (launched[0] && launched[0].startedAt) ||
             0
           var roundPillHtml = ov
-            ? '<span class="run-round-pill">' + esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) + '</span>'
+            ? renderRoundPagerHtml(lr, ov)
             : ''
           var heroBadgesHtml = renderHeroRunBadgesHtml(lr, ov)
           var verdictText = isUnknown
@@ -15192,9 +16210,7 @@
             '">' +
             '<div class="run-hero-head">' +
             '<div class="run-hero-left">' +
-            '<span class="run-round-pill">' +
-            esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) +
-            '</span>' +
+            renderRoundPagerHtml(lr, ov) +
             renderHeroRunBadgesHtml(lr, ov) +
             '<span class="run-verdict-badge ' +
             ov.verdictClass +
@@ -15290,9 +16306,7 @@
             '">' +
             '<div class="run-hero-head">' +
             '<div class="run-hero-left">' +
-            '<span class="run-round-pill">' +
-            esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) +
-            '</span>' +
+            renderRoundPagerHtml(lr, ov) +
             renderHeroRunBadgesHtml(lr, ov) +
             '<span class="run-verdict-badge ' +
             ov.verdictClass +
@@ -15456,9 +16470,7 @@
             '">' +
             '<div class="run-hero-head">' +
             '<div class="run-hero-left">' +
-            '<span class="run-round-pill">' +
-            esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) +
-            '</span>' +
+            renderRoundPagerHtml(lr, ov) +
             renderHeroRunBadgesHtml(lr, ov) +
             '<span class="run-verdict-badge ' +
             ov.verdictClass +
@@ -15501,6 +16513,9 @@
         }
 
         function renderCompactResultCardHtml(lr, ov) {
+          if (isViewingHistoricalRound(lr)) {
+            return renderHistoricalHeroCardHtml(lr, ov)
+          }
           return (
             '<section class="v3-card" id="cr-compact-result-card" data-view-card="compact-result">' +
             '<div id="cr-run-progress-slot">' +
@@ -15717,11 +16732,39 @@
 
         var lastRenderedViewKind = ''
 
+        function syncHistoricalHeaderControlsInPlace(lr, ov) {
+          if (!appEl || !lr || !ov || !isViewingHistoricalRound(lr)) return
+          var pagerEl = appEl.querySelector('[data-round-pager="true"]')
+          if (pagerEl) {
+            var tmpPager = document.createElement('div')
+            tmpPager.innerHTML = renderRoundPagerHtml(lr, ov, state.viewingRound)
+            var nextPager = tmpPager.firstElementChild
+            if (nextPager && pagerEl.outerHTML !== nextPager.outerHTML) {
+              pagerEl.replaceWith(nextPager)
+            }
+          }
+          var backBtn = appEl.querySelector('[data-action="round-back-latest"]')
+          if (backBtn) {
+            var tmpBack = document.createElement('div')
+            tmpBack.innerHTML = renderBackToLatestBtnHtml(lr)
+            var nextBack = tmpBack.firstElementChild
+            if (nextBack && backBtn.outerHTML !== nextBack.outerHTML) {
+              backBtn.replaceWith(nextBack)
+            }
+          }
+        }
+
         function updateRunProgressInPlace(includeScope) {
           var snap = state.snapshot
           if (!snap) return
           var lr = state.lastLaunch
           var runOverview = lr ? computeRunOverview(lr) : null
+          // Zero polling hijack: while user is inspecting a historical round, NEVER snap back or rewrite body/scroll!
+          if (lr && runOverview && isViewingHistoricalRound(lr)) {
+            syncHistoricalHeaderControlsInPlace(lr, runOverview)
+            syncProgressTimers()
+            return
+          }
           var nextView = resolvePanelViewState(snap, lr, runOverview)
           if (nextView.kind !== lastRenderedViewKind) {
             render()
@@ -15854,8 +16897,13 @@
           }
 
           var mainBodyHtml = ''
+          var viewingHist = Boolean(lr && runOverview && isViewingHistoricalRound(lr))
           if (viewState.kind === 'running') {
             mainBodyHtml = renderRunningViewHtml(snap, runOverview, lr, viewState)
+          } else if (viewingHist && (viewState.kind === 'retry' || viewState.kind === 'signoff' || viewState.kind === 'continuable')) {
+            mainBodyHtml =
+              renderHistoricalHeroCardHtml(lr, runOverview) +
+              renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'retry') {
             mainBodyHtml =
               renderRetryHeroCardHtml(snap, lr, runOverview) +
@@ -15981,6 +17029,17 @@
             if (parseSlotId(fixSlot)) {
               return { kind: 'fix', agent: fixSlot, slotId: fixSlot }
             }
+          }
+          var mPatchRev = clean.match(/^(?:\.\/)?(?:round-\d+\/)?fix-reviewer-([a-z0-9_-]+)\.patch$/i)
+          if (mPatchRev && parseSlotId(mPatchRev[1].toLowerCase())) {
+            var pSlot = mPatchRev[1].toLowerCase()
+            return { kind: 'patch', agent: pSlot, slotId: pSlot }
+          }
+          var mPatchDirect = clean.match(/^(?:\.\/)?(?:round-\d+\/)?fix-([a-z0-9_-]+)\.patch$/i)
+          if (mPatchDirect) {
+            var pRaw = mPatchDirect[1].toLowerCase()
+            if (pRaw === 'origin') return { kind: 'patch' }
+            if (parseSlotId(pRaw)) return { kind: 'patch', agent: pRaw, slotId: pRaw }
           }
           if (/^(?:\.\/)?review-summary\.md$/i.test(clean)) return { kind: 'summary' }
           if (/^(?:\.\.\/|\.\/)?HISTORY\.md$/i.test(clean)) return { kind: 'history' }
@@ -16201,6 +17260,7 @@
           if (doc.kind === 'brief') return T('readerArchBriefTab')
           if (doc.kind === 'lead') return T('readerLeadTab')
           if (doc.kind === 'proposal') return T('readerProposalBriefTab')
+          if (doc.kind === 'notes') return T('readerNotesTab')
           if (doc.kind === 'history') return T('readerHistoryTab')
           var docSlot = doc.slotId || doc.agent || ''
           var slotText = ''
@@ -16237,7 +17297,32 @@
             }
           }
           if (doc.kind === 'fix') return T('readerFixPrefix') + slotText
+          if (doc.kind === 'patch') {
+            return docSlot ? T('readerPatchPrefix') + slotText : (T('readerPatchPrefix') + (doc.fileName || 'origin'))
+          }
           return slotText
+        }
+
+        function renderPatchDiffHtml(raw) {
+          var text = String(raw || '')
+          if (!text.trim()) return '<div class="report-viewer-status">' + esc(T('readerEmpty')) + '</div>'
+          var lines = text.split(/\r?\n/)
+          var html = lines
+            .map(function (line) {
+              var cls = 'patch-line'
+              if (line.indexOf('+++ ') === 0 || line.indexOf('--- ') === 0 || line.indexOf('diff --git ') === 0 || line.indexOf('index ') === 0) {
+                cls += ' is-meta'
+              } else if (line.indexOf('@@') === 0) {
+                cls += ' is-hunk'
+              } else if (line.charAt(0) === '+') {
+                cls += ' is-add'
+              } else if (line.charAt(0) === '-') {
+                cls += ' is-del'
+              }
+              return '<span class="' + cls + '">' + esc(line || ' ') + '</span>'
+            })
+            .join('')
+          return '<pre class="report-patch-pre"><code>' + html + '</code></pre>'
         }
 
         var lastReportViewerRenderKey = ''
@@ -16330,7 +17415,7 @@
           } else {
             bodyHtml =
               (rv.truncated ? '<div class="report-truncated-note">' + esc(T('readerTruncated')) + '</div>' : '') +
-              renderReportMarkdown(rv.content || '')
+              (rv.kind === 'patch' ? renderPatchDiffHtml(rv.content || '') : renderReportMarkdown(rv.content || ''))
           }
           var titleText = rv.fileName || (rv.kind === 'summary' ? 'review-summary.md' : T('openReport'))
           var readerModeBadgeHtml =
@@ -16384,7 +17469,15 @@
           }
           if (opts && opts.targetRunId) payload.targetRunId = opts.targetRunId
           if (opts && opts.targetReportDir) payload.targetReportDir = opts.targetReportDir
-          var prevDocs = state.reportViewer && Array.isArray(state.reportViewer.docs) ? state.reportViewer.docs : []
+          if (opts && typeof opts.targetRound === 'number' && Number.isSafeInteger(opts.targetRound) && opts.targetRound >= 1) {
+            payload.targetRound = opts.targetRound
+          }
+          var sameContext = Boolean(
+            state.reportViewer &&
+              (state.reportViewer.targetRound || null) === (payload.targetRound || null) &&
+              (state.reportViewer.targetRunId || null) === (payload.targetRunId || null)
+          )
+          var prevDocs = sameContext && Array.isArray(state.reportViewer.docs) ? state.reportViewer.docs : []
           var nextActiveId =
             payload.kind === 'summary'
               ? 'summary'
@@ -16393,19 +17486,25 @@
                 : payload.kind === 'lead'
                   ? 'lead'
                   : payload.kind === 'proposal'
-                  ? 'proposal'
-                  : payload.kind === 'history'
-                    ? 'history'
-                    : payload.kind === 'agent' && targetSlot
-                      ? 'agent:' + targetSlot
-                      : payload.kind === 'fix' && targetSlot
-                        ? 'fix:' + targetSlot
-                        : state.reportViewer && state.reportViewer.activeId
+                    ? 'proposal'
+                    : payload.kind === 'notes'
+                      ? 'notes'
+                      : payload.kind === 'history'
+                        ? 'history'
+                        : payload.kind === 'agent' && targetSlot
+                          ? 'agent:' + targetSlot
+                          : payload.kind === 'fix' && targetSlot
+                            ? 'fix:' + targetSlot
+                            : payload.kind === 'patch'
+                              ? (targetSlot ? 'patch:' + targetSlot : 'patch:origin')
+                              : state.reportViewer && state.reportViewer.activeId
           state.reportViewer = {
             loading: true,
             kind: payload.kind,
             activeId: nextActiveId,
             fileName: '',
+            targetRound: payload.targetRound,
+            targetRunId: payload.targetRunId,
             docs: prevDocs
           }
           renderReportViewer()
@@ -16421,6 +17520,8 @@
                   fileName: res.fileName || '',
                   content: res.content || '',
                   truncated: Boolean(res.truncated),
+                  targetRound: payload.targetRound,
+                  targetRunId: payload.targetRunId,
                   docs: Array.isArray(res.docs) ? res.docs : prevDocs
                 }
                 renderReportViewer()
@@ -16431,6 +17532,8 @@
                   kind: payload.kind,
                   activeId: nextActiveId,
                   fileName: '',
+                  targetRound: payload.targetRound,
+                  targetRunId: payload.targetRunId,
                   docs: prevDocs,
                   error: T('toastOpenReportFailed', { err: msg })
                 }
@@ -16445,6 +17548,8 @@
                 kind: payload.kind,
                 activeId: nextActiveId,
                 fileName: '',
+                targetRound: payload.targetRound,
+                targetRunId: payload.targetRunId,
                 docs: prevDocs,
                 error: T('toastOpenReportFailed', { err: msg })
               }
@@ -16464,7 +17569,10 @@
             if (action === 'switch-report-tab') {
               var tabKind = target.getAttribute('data-kind') || 'report'
               var tabSlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent') || undefined
-              openReportViewer({ kind: tabKind, agent: tabSlot, slotId: tabSlot })
+              var tabOpts = { kind: tabKind, agent: tabSlot, slotId: tabSlot }
+              if (state.reportViewer && state.reportViewer.targetRound) tabOpts.targetRound = state.reportViewer.targetRound
+              if (state.reportViewer && state.reportViewer.targetRunId) tabOpts.targetRunId = state.reportViewer.targetRunId
+              openReportViewer(tabOpts)
               return
             }
             if (action === 'open-finding-file') {
@@ -16496,6 +17604,27 @@
           if (e.key === 'Escape' && state.reportViewer) {
             e.preventDefault()
             closeReportViewer()
+            return
+          }
+          if (
+            !state.reportViewer &&
+            (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+            e.target &&
+            e.target.closest &&
+            e.target.closest('[data-round-pager="true"]')
+          ) {
+            var pagerEl = e.target.closest('[data-round-pager="true"]')
+            var btnSel = e.key === 'ArrowLeft' ? '[data-action="round-prev"]' : '[data-action="round-next"]'
+            var btn = pagerEl && pagerEl.querySelector(btnSel)
+            if (btn && !btn.disabled) {
+              e.preventDefault()
+              var tRound = Number(btn.getAttribute('data-target-round'))
+              if (Number.isSafeInteger(tRound) && tRound >= 1) {
+                navigateToRound(tRound)
+                var nextPager = appEl && appEl.querySelector('[data-round-pager="true"] ' + btnSel)
+                if (nextPager && !nextPager.disabled) nextPager.focus()
+              }
+            }
           }
         })
 
@@ -16575,9 +17704,15 @@
           var convSig = run.convergenceHalted
             ? [run.convergenceHalted.previousRound, run.convergenceHalted.previousBlocking, run.convergenceHalted.currentBlocking].join(':')
             : ''
+          var roundsSig = Array.isArray(run.availableRounds)
+            ? run.availableRounds
+                .map(function (r) { return [r.round, r.runId, r.verdict || '', r.high || 0, r.medium || 0, r.hasFix ? 1 : 0].join(':') })
+                .join(',')
+            : ''
           var head = [
             run.runId || '',
             run.round || 1,
+            roundsSig,
             run.scopeToken || '',
             run.reviewMode || 'code',
             run.reviewScope || '',
@@ -16725,6 +17860,11 @@
           state.pendingUndoKey = null
           state.triageReasonDraft = null
           state.liveFindingTrackerByRunKey = {}
+          state.viewingRound = null
+          state.roundSnapshotCache = {}
+          state.roundSnapshotLoading = null
+          state.roundSnapshotError = null
+          state.latestRoundHasUnseenUpdate = false
           state.sessionFocusHint = null
           state.progressSpotlight = false
           state.stopping = false
@@ -17754,27 +18894,67 @@
 
         function receiveRun(run, allowNewRun) {
           if (!run) return
-          var isLinkedNextRound = Boolean(state.lastLaunch && run.previousRunId && run.previousRunId === state.lastLaunch.runId)
+          var isLinkedNextRound = Boolean(
+            state.lastLaunch &&
+              ((run.previousRunId && run.previousRunId === state.lastLaunch.runId) ||
+                (Array.isArray(run.availableRounds) &&
+                  run.availableRounds.some(function (r) { return r && r.runId === state.lastLaunch.runId })))
+          )
           if (!allowNewRun && !isLinkedNextRound && run.clientRequestId !== requestId) return
           if ((allowNewRun || isLinkedNextRound) && run.clientRequestId && run.clientRequestId !== requestId) {
             requestId = run.clientRequestId
             reuseRequestId = false
           }
+          var prevRun = state.lastLaunch
+          var prevSig = prevRun ? runLiveSignature(prevRun) : ''
+          var incomingSig = runLiveSignature(run)
+          var prevLineageRunIds = {}
+          if (prevRun && prevRun.runId) prevLineageRunIds[prevRun.runId] = true
+          if (prevRun && Array.isArray(prevRun.availableRounds)) {
+            for (var pli = 0; pli < prevRun.availableRounds.length; pli++) {
+              if (prevRun.availableRounds[pli] && prevRun.availableRounds[pli].runId) {
+                prevLineageRunIds[prevRun.availableRounds[pli].runId] = true
+              }
+            }
+          }
+          var sameCycleForPager = Boolean(
+            prevRun &&
+              (prevRun.runId === run.runId ||
+                (run.previousRunId && prevLineageRunIds[run.previousRunId]) ||
+                (Array.isArray(run.availableRounds) &&
+                  run.availableRounds.some(function (r) {
+                    return r && r.runId && Boolean(prevLineageRunIds[r.runId])
+                  })))
+          )
           if (state.lastLaunch && state.lastLaunch.runId === run.runId) {
             if (run.revision < state.lastLaunch.revision) return
-            if (run.revision === state.lastLaunch.revision && runLiveSignature(run) === runLiveSignature(state.lastLaunch)) return
+            if (run.revision === state.lastLaunch.revision && incomingSig === prevSig) return
             if ((state.lastLaunch.round || 1) !== (run.round || 1)) {
-              state.findingsExpanded = false
+              if (!isViewingHistoricalRound(state.lastLaunch)) {
+                state.findingsExpanded = false
+              }
               state.liveFindingTrackerByRunKey = {}
             }
           } else {
-            state.findingsExpanded = false
+            if (!sameCycleForPager) {
+              state.viewingRound = null
+              state.roundSnapshotCache = {}
+              state.roundSnapshotLoading = null
+              state.roundSnapshotError = null
+              state.latestRoundHasUnseenUpdate = false
+              state.findingsExpanded = false
+            }
             state.sessionFocusHint = null
             state.pendingUndoKey = null
             state.triageReasonDraft = null
             state.liveFindingTrackerByRunKey = {}
             state.collapsedResultRunId = null
             state.signOffContinueOpenRunId = null
+          }
+          if (sameCycleForPager && typeof state.viewingRound === 'number' && state.viewingRound < getLatestRoundNumber(run)) {
+            if (incomingSig !== prevSig || (prevRun && prevRun.round !== run.round)) {
+              state.latestRoundHasUnseenUpdate = true
+            }
           }
           var prevUncertain = requestUncertain
           var prevPatchSig =
@@ -18016,6 +19196,10 @@
           'stop-review': true,
           'check-run-status': true,
           'poll-run': true,
+          'round-prev': true,
+          'round-next': true,
+          'round-back-latest': true,
+          'round-retry-load': true,
           'toggle-findings-list': true,
           'open-finding-file': true,
           'open-summary-doc': true,
@@ -18024,6 +19208,8 @@
           'open-agent-report': true,
           'open-lead-report': true,
           'open-fix-report': true,
+          'open-patch-doc': true,
+          'open-notes-doc': true,
           'revert-fix-patch': true,
           'cancel-revert-fix-patch': true,
           'confirm-revert-fix-patch': true,
@@ -18585,13 +19771,33 @@
             return
           }
 
+          if (action === 'round-prev' || action === 'round-next' || action === 'round-retry-load') {
+            var nextTargetRound = Number(target.getAttribute('data-target-round'))
+            if (Number.isSafeInteger(nextTargetRound) && nextTargetRound >= 1) {
+              if (action === 'round-retry-load' && state.lastLaunch && state.roundSnapshotCache) {
+                delete state.roundSnapshotCache[getRoundSnapshotCacheKey(state.lastLaunch, nextTargetRound)]
+              }
+              navigateToRound(nextTargetRound)
+            }
+            return
+          }
+
+          if (action === 'round-back-latest') {
+            if (state.lastLaunch) {
+              navigateToRound(getLatestRoundNumber(state.lastLaunch))
+            }
+            return
+          }
+
           if (
             action === 'open-summary-doc' ||
             action === 'open-report' ||
             action === 'open-report-dir' ||
             action === 'open-agent-report' ||
             action === 'open-lead-report' ||
-            action === 'open-fix-report'
+            action === 'open-fix-report' ||
+            action === 'open-patch-doc' ||
+            action === 'open-notes-doc'
           ) {
             var openKind =
               action === 'open-summary-doc' || action === 'open-report-dir'
@@ -18602,11 +19808,24 @@
                     ? 'report'
                     : action === 'open-agent-report'
                       ? 'agent'
-                      : 'fix'
+                      : action === 'open-patch-doc'
+                        ? 'patch'
+                        : action === 'open-notes-doc'
+                          ? 'notes'
+                          : 'fix'
             var targetAgent = target.getAttribute('data-slot-id') || target.getAttribute('data-agent') || undefined
             var targetRunId = target.getAttribute('data-target-run-id') || undefined
             var targetReportDir = target.getAttribute('data-target-report-dir') || undefined
-            openReportViewer({ kind: openKind, agent: targetAgent, slotId: targetAgent, targetRunId: targetRunId, targetReportDir: targetReportDir })
+            var rawTargetRound = target.getAttribute('data-target-round')
+            var targetRound = rawTargetRound !== null && rawTargetRound !== '' ? Number(rawTargetRound) : undefined
+            openReportViewer({
+              kind: openKind,
+              agent: targetAgent,
+              slotId: targetAgent,
+              targetRunId: targetRunId,
+              targetReportDir: targetReportDir,
+              targetRound: Number.isSafeInteger(targetRound) && targetRound >= 1 ? targetRound : undefined
+            })
             return
           }
 
@@ -18773,7 +19992,11 @@
 
           if (action === 'toggle-findings-list') {
             state.findingsExpanded = !state.findingsExpanded
-            updateRunProgressInPlace(false)
+            if (isViewingHistoricalRound(state.lastLaunch)) {
+              render()
+            } else {
+              updateRunProgressInPlace(false)
+            }
             return
           }
 
