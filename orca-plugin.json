@@ -43,7 +43,7 @@
     }
   ],
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.291"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -55,7 +55,8 @@
         "title": "ReviewDock",
         "icon": "code",
         "entry": "panel/index.html",
-        "ui": "html"
+        "ui": "html",
+        "whenHidden": "keep"
       }
     ],
     "commands": [

@@ -143,6 +143,37 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes('id="app-version"'))
   assert.ok(html.includes('pluginVersion'))
   assert.ok(html.includes('pluginVersionTitle'))
+  assert.equal(html.includes('class="app-title"'), false, 'duplicate mini-app title chrome must be removed in favor of Orca sidebar header')
+  assert.equal(html.includes('class="brand-mark"'), false, 'duplicate mini-app brand icon must be removed in favor of Orca sidebar header')
+  assert.equal(html.includes('<footer class="footer">'), false, 'developer footer must be removed from sidebar chrome')
+  assert.ok(html.includes("window.orca.on('theme'"), 'panel must listen to Orca theme events')
+  for (const token of [
+    '--orca-background',
+    '--orca-card',
+    '--orca-foreground',
+    '--orca-secondary',
+    '--orca-secondary-foreground',
+    '--orca-muted',
+    '--orca-muted-foreground',
+    '--orca-accent',
+    '--orca-accent-foreground',
+    '--orca-destructive',
+    '--orca-destructive-foreground',
+    '--orca-border',
+    '--orca-input',
+    '--orca-ring',
+    '--orca-radius',
+    '--orca-font-sans',
+    '--orca-font-mono'
+  ]) {
+    assert.ok(html.includes(token), `panel CSS must map official Orca token ${token}`)
+  }
+  const manifestJson = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  assert.equal(manifestJson.version, '1.7.0', 'manifest version must remain 1.7.0')
+  assert.equal(manifestJson.engines?.orca, '>=1.4.291', 'engines.orca must satisfy >=1.4.291 for whenHidden: keep')
+  assert.equal(manifestJson.contributes?.panels?.[0]?.whenHidden, 'keep', 'panel contribution must set whenHidden: keep')
+  assert.equal((manifestJson.capabilities || []).length, 5, 'capabilities must stay at exact 5')
+  assert.equal((manifestJson.contributes?.commands || []).length, 3, 'commands must stay at exact 3')
   assert.ok(manifestVersion.length > 0, 'orca-plugin.json must define version')
   assert.equal(html.includes(manifestVersion), false, 'panel HTML must not hardcode plugin version')
 
@@ -356,21 +387,25 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         await tick();
         const text = fixture.config.agents.codex.model;
         check(innerWidth===330 && document.documentElement.scrollWidth===330, '窄面板宽度 '+[innerWidth,document.documentElement.scrollWidth]);
-        const titleEl = q('.app-title');
+        check(!q('.app-title') && !q('.brand-mark') && !q('.footer'), '无重复迷你应用标题栏和开发者路径页脚');
         const versionEl = q('#app-version');
         const refreshEl = q('#refresh-btn');
-        check(Boolean(titleEl && versionEl && refreshEl) && !versionEl.hidden, '顶栏版本号元素可见');
+        check(Boolean(versionEl && refreshEl) && !versionEl.hidden, '顶栏版本号元素与刷新按钮可见');
         check(versionEl.textContent === 'v' + fixture.pluginVersion, '版本号渲染为 v<version>');
         check(versionEl.title === 'ReviewDock version ' + fixture.pluginVersion && versionEl.getAttribute('aria-label') === versionEl.title, '英文版本号提示文案正确');
-        const titleRect = titleEl.getBoundingClientRect();
         const verRect = versionEl.getBoundingClientRect();
         const refreshRect = refreshEl.getBoundingClientRect();
         check(verRect.width > 0 && verRect.height > 0 && verRect.height <= 22, '版本号单行显示无换行');
-        check(verRect.left >= titleRect.right - 1 && verRect.right <= refreshRect.left + 1, '330px 下版本号紧邻标题且不与刷新按钮重叠');
-        check(Math.abs((titleRect.top + titleRect.height / 2) - (verRect.top + verRect.height / 2)) <= 6, '版本号与主标题同排对齐');
-        document.documentElement.classList.add('light');
-        check(getComputedStyle(versionEl).display !== 'none', '亮色主题下版本号正常显示');
-        document.documentElement.classList.remove('light');
+        check(verRect.right <= refreshRect.left + 1, '330px 下版本号不与刷新按钮重叠');
+        check(Math.abs((verRect.top + verRect.height / 2) - (refreshRect.top + refreshRect.height / 2)) <= 6, '版本号与刷新按钮同排居中对齐');
+        // Verify flattened native launch surface (no outer card wrapper around role-flow)
+        const launchSurface = q('#cr-idle-launch-card');
+        check(Boolean(launchSurface) && launchSurface.classList.contains('v3-launch-surface') && getComputedStyle(launchSurface).backgroundColor === 'rgba(0, 0, 0, 0)', '顶部启动区去外层卡片外壳直接铺在背景上');
+        // Verify live Orca theme switching via orca.on('theme')
+        hostEvents['theme']({ colorScheme: 'light' });
+        check(document.documentElement.classList.contains('light') && document.documentElement.style.colorScheme === 'light' && getComputedStyle(versionEl).display !== 'none', 'orca.on(theme) 切换到亮色主题正常生效');
+        hostEvents['theme']({ colorScheme: 'dark' });
+        check(!document.documentElement.classList.contains('light') && document.documentElement.classList.contains('dark') && document.documentElement.style.colorScheme === 'dark', 'orca.on(theme) 切换回暗色主题正常生效');
         const model = q('[data-action="select-model"][data-agent="codex"]');
         check(model.value===text && model.title===text && /(目录未收录|unlisted)/.test(model.selectedOptions[0].textContent),'模型及属性往返');
         check([...q('#cr-preset-select').options].some(o => o.value === 'deep' && o.textContent === text),'自定义预设名称');
@@ -1450,12 +1485,13 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        // 1. Single-slot baseline: zero visual regression, '+' on primary card, no '×' or '#n', orca-cache footer label
+        // 1. Single-slot baseline: zero visual regression, '+' on primary card, no '×' or '#n', no dev footer (catalog meta in refresh tooltip)
         check(all('[data-agent-card]').length === 8, '单槽位初始仍为 8 张卡片');
         check(Boolean(q('[data-agent-card="antigravity"] [data-action="add-extra-slot"]')), '主卡片展示 + 添加副本按钮');
         check(!q('[data-agent-card="antigravity"] [data-action="remove-extra-slot"]'), '主卡片不展示 × 移除按钮');
         check(!q('[data-agent-card="antigravity"] .slot-badge'), '主卡片不展示 #n 徽标');
-        check(q('.footer-meta').textContent.includes('Orca cache'), 'Devin orca-cache 来源在页脚显示 Orca cache');
+        check(!q('.footer') && !q('.footer-meta') && !q('#app').textContent.includes('~/.orca/cr-models.json') && !q('#topbar').textContent.includes('~/.orca/cr-models.json'), '侧边栏不再暴露开发者路径页脚');
+        check((q('#refresh-btn').title || '').includes('Orca cache'), 'Devin orca-cache 来源收进刷新按钮 tooltip');
         check(document.documentElement.scrollWidth === 330, '单槽位 330px 零横向溢出');
 
         // 2. Click '+' on Antigravity (including double-click protection while in flight)
@@ -2153,10 +2189,11 @@ test('real Chromium renders devin-cli source label across all 11 locales with fu
             await tick();
             drawerOpened = true;
           }
-          const footerText = q('.footer-meta').textContent || '';
+          check(!q('.footer') && !q('.footer-meta'), loc + ' 侧边栏不应渲染开发者页脚');
+          const refreshTip = q('#refresh-btn').title || '';
           check(
-            footerText.includes(expectedLabel),
-            loc + ' 页脚应显示 ' + expectedLabel + '，实际: ' + footerText
+            refreshTip.includes(expectedLabel),
+            loc + ' 刷新按钮 tooltip 应包含 ' + expectedLabel + '，实际: ' + refreshTip
           );
           const effortBtns = all('[data-agent-card="devin"] [data-action="set-effort"]');
           check(effortBtns.length === 5, loc + ' Devin 卡片应展示 5 个思考档位，实际: ' + effortBtns.length);
