@@ -1107,231 +1107,6 @@
         min-width: 0;
       }
 
-      /* Built-In Active Session Peek Drawer */
-      #cr-session-peek-slot:empty {
-        display: none;
-      }
-
-      .session-peek-drawer {
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
-        padding: 8px 9px;
-        border-radius: 9px;
-        background: color-mix(in srgb, var(--primary) 5%, var(--surface-track));
-        border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--hairline-subtle));
-        min-width: 0;
-        max-width: 100%;
-      }
-
-      .session-peek-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 6px;
-        min-width: 0;
-      }
-
-      .session-peek-heading {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 11px;
-        font-weight: 600;
-        color: var(--fg);
-        min-width: 0;
-      }
-
-      .session-peek-count {
-        font-size: 10px;
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-        padding: 0 5px;
-        border-radius: 999px;
-        background: var(--surface-control);
-        border: 1px solid var(--hairline-subtle);
-        color: var(--muted-fg);
-      }
-
-      .session-peek-controls {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        flex-wrap: wrap;
-        min-width: 0;
-      }
-
-      .session-peek-ctrl-btn {
-        appearance: none;
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        padding: 2px 7px;
-        min-height: 21px;
-        border-radius: 6px;
-        border: 1px solid var(--hairline);
-        background: var(--surface-control);
-        color: var(--muted-fg);
-        font-size: 10.5px;
-        font-weight: 550;
-        line-height: 1.2;
-        cursor: pointer;
-        max-width: 100%;
-        white-space: nowrap;
-        transition:
-          background-color 140ms ease,
-          color 140ms ease,
-          border-color 140ms ease,
-          opacity 140ms ease;
-      }
-
-      .session-peek-ctrl-btn:hover:not(:disabled) {
-        background: var(--surface-control-hover);
-        color: var(--fg);
-        border-color: var(--hairline-strong);
-      }
-
-      .session-peek-ctrl-btn:disabled {
-        opacity: 0.55;
-        cursor: default;
-      }
-
-      .session-peek-notice {
-        font-size: 10.5px;
-        line-height: 1.4;
-        color: var(--muted-fg);
-        padding: 5px 7px;
-        border-radius: 6px;
-        background: var(--surface-card);
-        border: 1px solid var(--hairline-subtle);
-        overflow-wrap: anywhere;
-        word-break: break-word;
-      }
-
-      .session-peek-list {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        min-width: 0;
-      }
-
-      .session-peek-item {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-        padding: 7px 8px;
-        border-radius: 7px;
-        background: var(--surface-card);
-        border: 1px solid var(--hairline-subtle);
-        min-width: 0;
-      }
-
-      .session-peek-meta {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 4px 6px;
-        min-width: 0;
-      }
-
-      .session-peek-role {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-size: 10px;
-        font-weight: 600;
-        padding: 1px 6px;
-        border-radius: 999px;
-        background: var(--surface-track);
-        border: 1px solid var(--hairline-subtle);
-        color: var(--fg);
-        max-width: 100%;
-        overflow-wrap: anywhere;
-      }
-
-      .session-peek-role.is-coordinator {
-        border-color: color-mix(in srgb, var(--primary) 36%, var(--hairline-subtle));
-        background: color-mix(in srgb, var(--primary) 10%, var(--surface-track));
-        color: var(--primary);
-      }
-
-      .session-peek-role.is-lead {
-        border-color: color-mix(in srgb, var(--status-warn) 42%, var(--hairline-subtle));
-        background: color-mix(in srgb, var(--status-warn) 10%, var(--surface-track));
-        color: var(--status-warn);
-      }
-
-      .session-peek-state {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-size: 10px;
-        font-weight: 550;
-        color: var(--muted-fg);
-        white-space: nowrap;
-      }
-
-      .session-peek-state.is-working {
-        color: var(--primary);
-      }
-
-      .session-peek-state.is-waiting,
-      .session-peek-state.is-blocked {
-        color: var(--status-warn);
-      }
-
-      .session-peek-state.is-done {
-        color: var(--status-ok, #22c55e);
-      }
-
-      .session-peek-state.is-failed {
-        color: var(--orca-destructive, #ef4444);
-      }
-
-      .session-peek-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 999px;
-        background: currentColor;
-        flex-shrink: 0;
-      }
-
-      .session-peek-title {
-        font-size: 11.5px;
-        font-weight: 600;
-        line-height: 1.35;
-        color: var(--fg);
-        user-select: text;
-        -webkit-user-select: text;
-        overflow-wrap: anywhere;
-        word-break: break-word;
-      }
-
-      .session-peek-excerpt {
-        font-size: 10.5px;
-        line-height: 1.4;
-        color: var(--muted-fg);
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-        overflow-wrap: anywhere;
-        word-break: break-word;
-      }
-
-      .session-peek-excerpt.is-empty {
-        font-style: italic;
-        opacity: 0.78;
-      }
-
-      .launch-secondary-btn.is-open {
-        border-color: color-mix(in srgb, var(--primary) 58%, var(--hairline-strong));
-        background: color-mix(in srgb, var(--primary) 16%, var(--surface-control));
-        color: var(--primary);
-      }
-
       .run-progress-head {
         display: flex;
         align-items: center;
@@ -5726,26 +5501,6 @@
             v3PresetReapply: 'Re-apply',
             v3ClearSelection: 'Clear selection',
             v3SelectedCount: '{n} selected',
-            v3OpenSession: 'Open session',
-            sessionPeekOpening: 'Opening…',
-            sessionPeekBtnOpen: '▾ Sessions ({n})',
-            sessionPeekTitle: 'Active sessions',
-            sessionPeekRefresh: 'Refresh',
-            sessionPeekCollapse: 'Hide',
-            sessionPeekNotice: 'Orca can\'t switch native Chat tabs from plugins yet — view live updates here or click the tab name above',
-            sessionPeekNoticeSwitched: 'Switched to workspace — click the matching tab above to jump in',
-            sessionPeekRoleCoordinator: 'Coordinator',
-            sessionPeekRoleLead: 'Lead',
-            sessionPeekRoleFixer: 'Fixer',
-            sessionPeekStateWorking: 'Working',
-            sessionPeekStateWaiting: 'Waiting',
-            sessionPeekStateIdle: 'Awaiting summary',
-            sessionPeekStateDone: 'Done',
-            sessionPeekStateFailed: 'Failed',
-            sessionPeekStateActive: 'Active',
-            sessionPeekUntitled: 'Active chat tab',
-            sessionPeekNoExcerpt: 'No recent reply yet',
-            sessionPeekNoActiveRun: 'No active review session found',
             v3RefreshStatus: 'Refresh status',
             v3NextSetupRunning: 'Current run details & next review setup',
             v3NextSetupRunningSub: 'Changes apply to your next review, not the active run',
@@ -6122,26 +5877,6 @@
             v3PresetReapply: '重新应用',
             v3ClearSelection: '清空选择',
             v3SelectedCount: '已选 {n} 位',
-            v3OpenSession: '打开会话',
-            sessionPeekOpening: '打开中…',
-            sessionPeekBtnOpen: '▾ 会话实况 ({n})',
-            sessionPeekTitle: '活跃会话实况',
-            sessionPeekRefresh: '刷新',
-            sessionPeekCollapse: '收起',
-            sessionPeekNotice: 'Orca 暂不支持插件直跳原生 Chat 标签页，可在此看实况或点顶部对应标签切换',
-            sessionPeekNoticeSwitched: '已切回工作区，请点顶部对应标签页切换',
-            sessionPeekRoleCoordinator: '主控',
-            sessionPeekRoleLead: '终审',
-            sessionPeekRoleFixer: '修复',
-            sessionPeekStateWorking: '工作中',
-            sessionPeekStateWaiting: '等待中',
-            sessionPeekStateIdle: '等待汇总',
-            sessionPeekStateDone: '已完成',
-            sessionPeekStateFailed: '异常',
-            sessionPeekStateActive: '进行中',
-            sessionPeekUntitled: '进行中的原生对话',
-            sessionPeekNoExcerpt: '暂无最新回复摘要',
-            sessionPeekNoActiveRun: '未找到进行中的评审会话',
             v3RefreshStatus: '刷新状态',
             v3NextSetupRunning: '本次运行详情与下次设置',
             v3NextSetupRunningSub: '仅影响下次新审，不影响当前运行',
@@ -6518,26 +6253,6 @@
             v3PresetReapply: '重新套用',
             v3ClearSelection: '清空選擇',
             v3SelectedCount: '已選 {n} 位',
-            v3OpenSession: '開啟對話',
-            sessionPeekOpening: '開啟中…',
-            sessionPeekBtnOpen: '▾ 對話實況 ({n})',
-            sessionPeekTitle: '進行中對話實況',
-            sessionPeekRefresh: '重新整理',
-            sessionPeekCollapse: '收合',
-            sessionPeekNotice: 'Orca 暫不支援外掛直跳原生 Chat 分頁，可在此查看實況或點擊頂部對應分頁',
-            sessionPeekNoticeSwitched: '已切回工作區，請點擊頂部對應分頁切換',
-            sessionPeekRoleCoordinator: '主控',
-            sessionPeekRoleLead: '終審',
-            sessionPeekRoleFixer: '修復',
-            sessionPeekStateWorking: '工作中',
-            sessionPeekStateWaiting: '等待中',
-            sessionPeekStateIdle: '等待彙整',
-            sessionPeekStateDone: '已完成',
-            sessionPeekStateFailed: '異常',
-            sessionPeekStateActive: '進行中',
-            sessionPeekUntitled: '進行中的原生對話',
-            sessionPeekNoExcerpt: '尚無最新回覆摘要',
-            sessionPeekNoActiveRun: '找不到進行中的評審對話',
             v3RefreshStatus: '重新整理狀態',
             v3NextSetupRunning: '本次執行詳情與下次設定',
             v3NextSetupRunningSub: '僅影響下次新審，不影響目前執行',
@@ -6914,26 +6629,6 @@
             v3PresetReapply: '再適用',
             v3ClearSelection: '選択をクリア',
             v3SelectedCount: '{n} 件選択中',
-            v3OpenSession: 'セッションを開く',
-            sessionPeekOpening: '開いています…',
-            sessionPeekBtnOpen: '▾ セッション ({n})',
-            sessionPeekTitle: '実行中セッション',
-            sessionPeekRefresh: '更新',
-            sessionPeekCollapse: '閉じる',
-            sessionPeekNotice: 'Orca プラグインからはネイティブ Chat タブへ直接切替できません。ここで進捗を見るか上部タブを選択してください',
-            sessionPeekNoticeSwitched: 'ワークスペースへ移動しました。上部の該当タブをクリックしてください',
-            sessionPeekRoleCoordinator: '進行役',
-            sessionPeekRoleLead: '主審',
-            sessionPeekRoleFixer: '修正',
-            sessionPeekStateWorking: '実行中',
-            sessionPeekStateWaiting: '待機中',
-            sessionPeekStateIdle: '集計待ち',
-            sessionPeekStateDone: '完了',
-            sessionPeekStateFailed: '失敗',
-            sessionPeekStateActive: '進行中',
-            sessionPeekUntitled: '実行中のチャット',
-            sessionPeekNoExcerpt: '最新の応答はまだありません',
-            sessionPeekNoActiveRun: '実行中のレビューセッションが見つかりません',
             v3RefreshStatus: '状態を更新',
             v3NextSetupRunning: '実行詳細と次回設定',
             v3NextSetupRunningSub: '変更は次回レビューに適用（実行中には影響しません）',
@@ -7310,26 +7005,6 @@
             v3PresetReapply: '다시 적용',
             v3ClearSelection: '선택 비우기',
             v3SelectedCount: '{n}개 선택됨',
-            v3OpenSession: '세션 열기',
-            sessionPeekOpening: '여는 중…',
-            sessionPeekBtnOpen: '▾ 세션 ({n})',
-            sessionPeekTitle: '활성 세션',
-            sessionPeekRefresh: '새로고침',
-            sessionPeekCollapse: '접기',
-            sessionPeekNotice: 'Orca 플러그인은 네이티브 Chat 탭으로 직접 전환할 수 없습니다. 여기서 실시간 상태를 보거나 상단 탭을 클릭하세요',
-            sessionPeekNoticeSwitched: '워크스페이스로 전환했습니다. 상단에서 해당 탭을 클릭하세요',
-            sessionPeekRoleCoordinator: '코디네이터',
-            sessionPeekRoleLead: '주심',
-            sessionPeekRoleFixer: '수정',
-            sessionPeekStateWorking: '작업 중',
-            sessionPeekStateWaiting: '대기 중',
-            sessionPeekStateIdle: '집계 대기',
-            sessionPeekStateDone: '완료',
-            sessionPeekStateFailed: '실패',
-            sessionPeekStateActive: '진행 중',
-            sessionPeekUntitled: '진행 중인 채팅',
-            sessionPeekNoExcerpt: '아직 최근 응답이 없습니다',
-            sessionPeekNoActiveRun: '진행 중인 리뷰 세션을 찾을 수 없습니다',
             v3RefreshStatus: '상태 새로고침',
             v3NextSetupRunning: '현재 실행 상세 및 다음 설정',
             v3NextSetupRunningSub: '변경 사항은 현재 실행이 아닌 다음 리뷰에 적용',
@@ -7706,26 +7381,6 @@
             v3PresetReapply: 'Reaplicar',
             v3ClearSelection: 'Limpiar selección',
             v3SelectedCount: '{n} selec.',
-            v3OpenSession: 'Abrir sesión',
-            sessionPeekOpening: 'Abriendo…',
-            sessionPeekBtnOpen: '▾ Sesiones ({n})',
-            sessionPeekTitle: 'Sesiones activas',
-            sessionPeekRefresh: 'Actualizar',
-            sessionPeekCollapse: 'Ocultar',
-            sessionPeekNotice: 'Orca aún no permite cambiar pestañas de Chat desde plugins; consulta aquí el avance o haz clic en la pestaña arriba',
-            sessionPeekNoticeSwitched: 'Espacio de trabajo abierto; haz clic en la pestaña correspondiente arriba',
-            sessionPeekRoleCoordinator: 'Coordinador',
-            sessionPeekRoleLead: 'Líder',
-            sessionPeekRoleFixer: 'Corrección',
-            sessionPeekStateWorking: 'Trabajando',
-            sessionPeekStateWaiting: 'Esperando',
-            sessionPeekStateIdle: 'Esperando resumen',
-            sessionPeekStateDone: 'Listo',
-            sessionPeekStateFailed: 'Error',
-            sessionPeekStateActive: 'Activa',
-            sessionPeekUntitled: 'Chat activo',
-            sessionPeekNoExcerpt: 'Aún sin respuesta reciente',
-            sessionPeekNoActiveRun: 'No se encontró ninguna sesión activa',
             v3RefreshStatus: 'Actualizar',
             v3NextSetupRunning: 'Detalles y próxima revisión',
             v3NextSetupRunningSub: 'Los cambios aplican a la próxima revisión, no a la actual',
@@ -8102,26 +7757,6 @@
             v3PresetReapply: 'Réappliquer',
             v3ClearSelection: 'Tout décocher',
             v3SelectedCount: '{n} sélect.',
-            v3OpenSession: 'Ouvrir session',
-            sessionPeekOpening: 'Ouverture…',
-            sessionPeekBtnOpen: '▾ Sessions ({n})',
-            sessionPeekTitle: 'Sessions actives',
-            sessionPeekRefresh: 'Actualiser',
-            sessionPeekCollapse: 'Masquer',
-            sessionPeekNotice: 'Orca ne peut pas encore changer d\'onglet Chat depuis un plugin — suivez l\'avancement ici ou cliquez l\'onglet en haut',
-            sessionPeekNoticeSwitched: 'Espace ouvert — cliquez sur l\'onglet correspondant en haut',
-            sessionPeekRoleCoordinator: 'Coordinateur',
-            sessionPeekRoleLead: 'Lead',
-            sessionPeekRoleFixer: 'Correctif',
-            sessionPeekStateWorking: 'En cours',
-            sessionPeekStateWaiting: 'En attente',
-            sessionPeekStateIdle: 'Attente synthèse',
-            sessionPeekStateDone: 'Terminé',
-            sessionPeekStateFailed: 'Échec',
-            sessionPeekStateActive: 'Actif',
-            sessionPeekUntitled: 'Chat actif',
-            sessionPeekNoExcerpt: 'Pas encore de réponse récente',
-            sessionPeekNoActiveRun: 'Aucune session de revue active trouvée',
             v3RefreshStatus: 'Actualiser',
             v3NextSetupRunning: 'Détails & prochaine revue',
             v3NextSetupRunningSub: 'S\'applique à la prochaine revue, pas à celle en cours',
@@ -8498,26 +8133,6 @@
             v3PresetReapply: 'Reaplicar',
             v3ClearSelection: 'Limpar seleção',
             v3SelectedCount: '{n} selec.',
-            v3OpenSession: 'Abrir sessão',
-            sessionPeekOpening: 'Abrindo…',
-            sessionPeekBtnOpen: '▾ Sessões ({n})',
-            sessionPeekTitle: 'Sessões ativas',
-            sessionPeekRefresh: 'Atualizar',
-            sessionPeekCollapse: 'Ocultar',
-            sessionPeekNotice: 'O Orca ainda não alterna abas de Chat por plugins — veja o progresso aqui ou clique na aba acima',
-            sessionPeekNoticeSwitched: 'Workspace aberto — clique na aba correspondente acima',
-            sessionPeekRoleCoordinator: 'Coordenador',
-            sessionPeekRoleLead: 'Líder',
-            sessionPeekRoleFixer: 'Correção',
-            sessionPeekStateWorking: 'Em ação',
-            sessionPeekStateWaiting: 'Aguardando',
-            sessionPeekStateIdle: 'Aguardando resumo',
-            sessionPeekStateDone: 'Concluído',
-            sessionPeekStateFailed: 'Falha',
-            sessionPeekStateActive: 'Ativa',
-            sessionPeekUntitled: 'Chat ativo',
-            sessionPeekNoExcerpt: 'Ainda sem resposta recente',
-            sessionPeekNoActiveRun: 'Nenhuma sessão de revisão ativa encontrada',
             v3RefreshStatus: 'Atualizar',
             v3NextSetupRunning: 'Detalhes e próxima revisão',
             v3NextSetupRunningSub: 'Alterações valem para a próxima revisão, não para a atual',
@@ -8894,26 +8509,6 @@
             v3PresetReapply: 'Повторить',
             v3ClearSelection: 'Снять выбор',
             v3SelectedCount: 'Выбрано: {n}',
-            v3OpenSession: 'Открыть чат',
-            sessionPeekOpening: 'Открытие…',
-            sessionPeekBtnOpen: '▾ Сессии ({n})',
-            sessionPeekTitle: 'Активные сессии',
-            sessionPeekRefresh: 'Обновить',
-            sessionPeekCollapse: 'Скрыть',
-            sessionPeekNotice: 'Плагины Orca пока не переключают вкладки чата — следите за ходом здесь или нажмите нужную вкладку сверху',
-            sessionPeekNoticeSwitched: 'Рабочая область открыта — нажмите нужную вкладку сверху',
-            sessionPeekRoleCoordinator: 'Координатор',
-            sessionPeekRoleLead: 'Лид',
-            sessionPeekRoleFixer: 'Исправление',
-            sessionPeekStateWorking: 'В работе',
-            sessionPeekStateWaiting: 'Ожидание',
-            sessionPeekStateIdle: 'Ожидает сводку',
-            sessionPeekStateDone: 'Готово',
-            sessionPeekStateFailed: 'Ошибка',
-            sessionPeekStateActive: 'Активна',
-            sessionPeekUntitled: 'Активный чат',
-            sessionPeekNoExcerpt: 'Пока нет новых ответов',
-            sessionPeekNoActiveRun: 'Активная сессия обзора не найдена',
             v3RefreshStatus: 'Обновить',
             v3NextSetupRunning: 'Детали и настройки далее',
             v3NextSetupRunningSub: 'Изменения применятся к следующему обзору, не к текущему',
@@ -9290,26 +8885,6 @@
             v3PresetReapply: 'Tekrar uygula',
             v3ClearSelection: 'Seçimi temizle',
             v3SelectedCount: '{n} seçili',
-            v3OpenSession: 'Oturumu aç',
-            sessionPeekOpening: 'Açılıyor…',
-            sessionPeekBtnOpen: '▾ Oturumlar ({n})',
-            sessionPeekTitle: 'Aktif oturumlar',
-            sessionPeekRefresh: 'Yenile',
-            sessionPeekCollapse: 'Gizle',
-            sessionPeekNotice: 'Orca eklentileri yerel Chat sekmelerine henüz geçemiyor — canlı durumu buradan izleyin veya üstteki sekmeye tıklayın',
-            sessionPeekNoticeSwitched: 'Çalışma alanına geçildi — üstteki ilgili sekmeye tıklayın',
-            sessionPeekRoleCoordinator: 'Koordinatör',
-            sessionPeekRoleLead: 'Lider',
-            sessionPeekRoleFixer: 'Düzeltme',
-            sessionPeekStateWorking: 'Çalışıyor',
-            sessionPeekStateWaiting: 'Bekliyor',
-            sessionPeekStateIdle: 'Özet bekleniyor',
-            sessionPeekStateDone: 'Tamam',
-            sessionPeekStateFailed: 'Hata',
-            sessionPeekStateActive: 'Aktif',
-            sessionPeekUntitled: 'Aktif sohbet',
-            sessionPeekNoExcerpt: 'Henüz yeni yanıt yok',
-            sessionPeekNoActiveRun: 'Aktif inceleme oturumu bulunamadı',
             v3RefreshStatus: 'Durumu yenile',
             v3NextSetupRunning: 'Çalışma detayları ve sonraki ayar',
             v3NextSetupRunningSub: 'Değişiklikler mevcut çalışmayı değil sonraki incelemeyi etkiler',
@@ -9686,26 +9261,6 @@
             v3PresetReapply: 'Erneut anwenden',
             v3ClearSelection: 'Auswahl leeren',
             v3SelectedCount: '{n} gewählt',
-            v3OpenSession: 'Sitzung öffnen',
-            sessionPeekOpening: 'Öffnet…',
-            sessionPeekBtnOpen: '▾ Sitzungen ({n})',
-            sessionPeekTitle: 'Aktive Sitzungen',
-            sessionPeekRefresh: 'Aktualisieren',
-            sessionPeekCollapse: 'Ausblenden',
-            sessionPeekNotice: 'Orca-Plugins können Chat-Tabs noch nicht direkt wechseln — Live-Status hier ansehen oder oben den Tab anklicken',
-            sessionPeekNoticeSwitched: 'Workspace geöffnet — klicken Sie oben auf den passenden Tab',
-            sessionPeekRoleCoordinator: 'Koordinator',
-            sessionPeekRoleLead: 'Lead',
-            sessionPeekRoleFixer: 'Fixer',
-            sessionPeekStateWorking: 'Aktiv',
-            sessionPeekStateWaiting: 'Wartet',
-            sessionPeekStateIdle: 'Wartet auf Fazit',
-            sessionPeekStateDone: 'Fertig',
-            sessionPeekStateFailed: 'Fehler',
-            sessionPeekStateActive: 'Läuft',
-            sessionPeekUntitled: 'Aktiver Chat',
-            sessionPeekNoExcerpt: 'Noch keine aktuelle Antwort',
-            sessionPeekNoActiveRun: 'Keine aktive Prüfungssitzung gefunden',
             v3RefreshStatus: 'Aktualisieren',
             v3NextSetupRunning: 'Laufdetails & nächste Prüfung',
             v3NextSetupRunningSub: 'Änderungen gelten für die nächste, nicht die laufende Prüfung',
@@ -10420,9 +9975,7 @@
           lastLaunch: null,
           lastPresetApply: null,
           progressSpotlight: false,
-          sessionFocusHint: null,
-          focusingSession: false,
-          sessionPeek: null
+          sessionFocusHint: null
         }
 
         var MAX_OWNER_NOTE_UTF8_BYTES = 16 * 1024
@@ -10886,12 +10439,11 @@
 
         function buildCheckStatusToast(run, focusRes) {
           if (focusRes && focusRes.ok === false) {
-            if (focusRes.reason === 'noActiveRun') return T('sessionPeekNoActiveRun')
             return (typeof focusRes.error === 'string' && focusRes.error.trim()) ||
               (typeof focusRes.reason === 'string' && focusRes.reason.trim()) ||
               T('toastStatusUnconfirmed')
           }
-          if (focusRes && focusRes.focused) {
+          if (focusRes && focusRes.focused && focusRes.surface === 'terminal') {
             return T('toastFocusedSession', { target: resolveFocusTargetLabel(focusRes, run) })
           }
           var ov = computeRunOverview(run)
@@ -10913,125 +10465,6 @@
             })
           }
           return T('toastStatusProgress', { r: r, max: max, done: done, total: total })
-        }
-
-        function formatSessionPeekRoleLabel(entry, run) {
-          if (!entry) return T('sessionPeekRoleCoordinator')
-          var slot = entry.slotId || entry.agent
-          var agentName = slot ? resolveRunSlotLabel(run || state.lastLaunch, slot) : ''
-          if (entry.role === 'coordinator') {
-            return agentName ? T('sessionPeekRoleCoordinator') + ' · ' + agentName : T('sessionPeekRoleCoordinator')
-          }
-          if (entry.role === 'lead' || entry.isLead) {
-            return agentName ? '★ ' + T('sessionPeekRoleLead') + ' · ' + agentName : '★ ' + T('sessionPeekRoleLead')
-          }
-          if (entry.role === 'fixer') {
-            return agentName ? T('sessionPeekRoleFixer') + ' · ' + agentName : T('sessionPeekRoleFixer')
-          }
-          return agentName || T('sessionPeekRoleCoordinator')
-        }
-
-        function formatSessionPeekState(rawState) {
-          var s = String(rawState || '').toLowerCase()
-          if (s === 'working') return { cls: 'is-working', label: T('sessionPeekStateWorking'), dot: true }
-          if (s === 'waiting' || s === 'blocked') return { cls: 'is-waiting', label: T('sessionPeekStateWaiting'), dot: true }
-          if (s === 'idle') return { cls: 'is-idle', label: T('sessionPeekStateIdle'), dot: false }
-          if (s === 'done') return { cls: 'is-done', label: T('sessionPeekStateDone'), dot: false }
-          if (s === 'failed') return { cls: 'is-failed', label: T('sessionPeekStateFailed'), dot: true }
-          return { cls: 'is-active', label: T('sessionPeekStateActive'), dot: false }
-        }
-
-        function normalizePeekSessionsFromFocusRes(focusRes, run) {
-          if (focusRes && Array.isArray(focusRes.sessions) && focusRes.sessions.length > 0) {
-            return focusRes.sessions
-          }
-          var fallbackList = []
-          var hasTitle = Boolean(focusRes && typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim())
-          if (hasTitle || (focusRes && (focusRes.sessionHandle || focusRes.targetAgent || focusRes.targetRole))) {
-            fallbackList.push({
-              role: (focusRes && focusRes.targetRole) || 'coordinator',
-              agent: (focusRes && focusRes.targetAgent) || (run && run.coordinator && run.coordinator.agent) || undefined,
-              slotId: (focusRes && focusRes.targetSlotId) || undefined,
-              title: hasTitle ? focusRes.sessionTitle.trim() : undefined,
-              state: (focusRes && focusRes.targetRole === 'coordinator') ? 'idle' : 'working',
-              handle: (focusRes && focusRes.sessionHandle) || undefined,
-              surface: (focusRes && focusRes.surface === 'terminal') ? 'terminal' : 'chat'
-            })
-          }
-          if (run && Array.isArray(run.launched) && fallbackList.length <= 1) {
-            for (var i = 0; i < run.launched.length; i++) {
-              var item = run.launched[i]
-              if (!item) continue
-              var slot = item.slotId || item.agent
-              if (fallbackList.length === 1 && fallbackList[0].role === 'reviewer' && (fallbackList[0].slotId || fallbackList[0].agent) === slot) {
-                continue
-              }
-              var st = item.status === 'failed'
-                ? 'failed'
-                : item.stage === 'reportReady' || item.status === 'cancelled'
-                  ? 'done'
-                  : item.liveState || 'working'
-              fallbackList.push({
-                role: (run.leadReviewer && slot === run.leadReviewer) ? 'lead' : 'reviewer',
-                agent: item.agent,
-                slotId: item.slotId,
-                state: st,
-                isLead: Boolean(run.leadReviewer && slot === run.leadReviewer),
-                surface: item.launchSurface || 'chat'
-              })
-            }
-          }
-          return fallbackList
-        }
-
-        function renderSessionPeekDrawerHtml(lr, peek) {
-          if (!lr || !peek || !peek.open || peek.runId !== lr.runId) return ''
-          var items = Array.isArray(peek.sessions) ? peek.sessions : []
-          var noticeText = peek.workspaceSwitched ? T('sessionPeekNoticeSwitched') : T('sessionPeekNotice')
-          var rowsHtml = ''
-          for (var i = 0; i < items.length; i++) {
-            var entry = items[i]
-            if (!entry) continue
-            var roleLabel = formatSessionPeekRoleLabel(entry, lr)
-            var roleCls = entry.role === 'coordinator' ? ' is-coordinator' : ((entry.role === 'lead' || entry.isLead) ? ' is-lead' : '')
-            var st = formatSessionPeekState(entry.state)
-            var titleText = typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : T('sessionPeekUntitled')
-            var hasExcerpt = typeof entry.excerpt === 'string' && entry.excerpt.trim().length > 0
-            var excerptText = hasExcerpt ? entry.excerpt.trim() : T('sessionPeekNoExcerpt')
-            rowsHtml +=
-              '<div class="session-peek-item" data-session-peek-role="' + esc(entry.role || 'reviewer') + '">' +
-              '<div class="session-peek-meta">' +
-              '<span class="session-peek-role' + roleCls + '">' + esc(roleLabel) + '</span>' +
-              '<span class="session-peek-state ' + st.cls + '">' +
-              (st.dot ? '<span class="session-peek-dot" aria-hidden="true"></span>' : '') +
-              '<span>' + esc(st.label) + '</span>' +
-              '</span>' +
-              '</div>' +
-              '<div class="session-peek-title" title="' + esc(titleText) + '">' + esc(titleText) + '</div>' +
-              '<div class="session-peek-excerpt' + (hasExcerpt ? '' : ' is-empty') + '">' + esc(excerptText) + '</div>' +
-              '</div>'
-          }
-          return (
-            '<div class="session-peek-drawer" data-session-peek-drawer="true" role="region" aria-label="' +
-            esc(T('sessionPeekTitle')) +
-            '">' +
-            '<div class="session-peek-head">' +
-            '<span class="session-peek-heading">' +
-            '<span>' + esc(T('sessionPeekTitle')) + '</span>' +
-            (items.length > 0 ? '<span class="session-peek-count">' + esc(String(items.length)) + '</span>' : '') +
-            '</span>' +
-            '<div class="session-peek-controls">' +
-            '<button type="button" class="session-peek-ctrl-btn" data-action="refresh-session-peek"' +
-            (peek.refreshing || state.focusingSession ? ' disabled' : '') +
-            '>↻ <span>' + esc(T('sessionPeekRefresh')) + '</span></button>' +
-            '<button type="button" class="session-peek-ctrl-btn" data-action="close-session-peek">' +
-            '<span>' + esc(T('sessionPeekCollapse')) + '</span></button>' +
-            '</div>' +
-            '</div>' +
-            '<div class="session-peek-notice">' + esc(noticeText) + '</div>' +
-            (rowsHtml ? '<div class="session-peek-list">' + rowsHtml + '</div>' : '') +
-            '</div>'
-          )
         }
 
         function getSelectedReviewers(config) {
@@ -15176,14 +14609,6 @@
           var barRatio = ov ? ov.avgRatio : 0.15
           var barCls = isUnknown || isStopping ? ' is-warn' : (ov && ov.barClass ? ' ' + ov.barClass : '')
 
-          var peekOpen = Boolean(lr && state.sessionPeek && state.sessionPeek.open && state.sessionPeek.runId === lr.runId)
-          var peekCount = peekOpen && Array.isArray(state.sessionPeek.sessions) ? state.sessionPeek.sessions.length : 0
-          var openSessionBtnLabel = state.focusingSession
-            ? T('sessionPeekOpening')
-            : peekOpen
-              ? T('sessionPeekBtnOpen', { n: Math.max(1, peekCount) })
-              : T('v3OpenSession')
-
           var actionBtnsHtml = ''
           if (isUnknown) {
             actionBtnsHtml =
@@ -15205,16 +14630,7 @@
               '</div>'
           } else {
             actionBtnsHtml =
-              '<div class="launch-secondary-row is-split">' +
-              '<button type="button" class="launch-secondary-btn is-accent' +
-              (peekOpen ? ' is-open' : '') +
-              '" data-action="focus-run-session" aria-expanded="' +
-              (peekOpen ? 'true' : 'false') +
-              '"' +
-              (state.launching || state.focusingSession ? ' disabled' : '') +
-              '><span>' +
-              esc(openSessionBtnLabel) +
-              '</span></button>' +
+              '<div class="launch-secondary-row">' +
               '<button type="button" class="launch-secondary-btn" data-action="stop-review"' +
               (isStopping || state.launching ? ' disabled' : '') +
               '>' +
@@ -15225,7 +14641,6 @@
               '</div>'
           }
 
-          var sessionPeekHtml = peekOpen ? renderSessionPeekDrawerHtml(lr, state.sessionPeek) : ''
           var progressBodyHtml = lr && ov ? renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: false, isRunning: true }) : ''
 
           return (
@@ -15256,9 +14671,6 @@
             '</div>' +
             '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
             actionBtnsHtml +
-            '</div>' +
-            '<div id="cr-session-peek-slot">' +
-            sessionPeekHtml +
             '</div>' +
             '<div id="cr-run-progress-slot">' +
             progressBodyHtml +
@@ -16897,8 +16309,6 @@
           state.liveFindingTrackerByRunKey = {}
           state.sessionFocusHint = null
           state.progressSpotlight = false
-          state.focusingSession = false
-          state.sessionPeek = null
           state.stopping = false
           state.continuingRunId = null
           state.continuingNextRoundRunId = null
@@ -17938,8 +17348,6 @@
           } else {
             state.findingsExpanded = false
             state.sessionFocusHint = null
-            state.focusingSession = false
-            state.sessionPeek = null
             state.pendingUndoKey = null
             state.triageReasonDraft = null
             state.liveFindingTrackerByRunKey = {}
@@ -18050,8 +17458,6 @@
               state.lastLaunch = null
               state.sessionFocusHint = null
               state.progressSpotlight = false
-              state.focusingSession = false
-              state.sessionPeek = null
               state.ownerContinueNoteByRunId = {}
             }
             render()
@@ -18418,105 +17824,6 @@
             return
           }
 
-          if (action === 'close-session-peek') {
-            if (state.sessionPeek) {
-              state.sessionPeek = Object.assign({}, state.sessionPeek, { open: false, refreshing: false })
-              if (!drag) updateRunProgressInPlace(false)
-            }
-            return
-          }
-
-          if (action === 'focus-run-session' || action === 'refresh-session-peek') {
-            var isPeekRefresh = action === 'refresh-session-peek'
-            var activeRun = state.lastLaunch
-            var focReqId = (activeRun && activeRun.clientRequestId) || requestId
-            if (!focReqId) return
-            if (state.focusingSession) return
-            if (!isPeekRefresh && activeRun && state.sessionPeek && state.sessionPeek.open && state.sessionPeek.runId === activeRun.runId) {
-              state.sessionPeek = Object.assign({}, state.sessionPeek, { open: false, refreshing: false })
-              if (!drag) updateRunProgressInPlace(false)
-              return
-            }
-            var capturedRunId = activeRun && activeRun.runId
-            var capturedEpoch = runEpoch
-            state.focusingSession = true
-            if (isPeekRefresh && state.sessionPeek) {
-              state.sessionPeek = Object.assign({}, state.sessionPeek, { refreshing: true })
-            }
-            if (!drag) updateRunProgressInPlace(false)
-            window.orca.plugin
-              .request('cr.focusRunSession', { clientRequestId: focReqId })
-              .then(function (focusRes) {
-                if (capturedEpoch !== runEpoch) return
-                state.focusingSession = false
-                if (!focusRes || focusRes.ok === false) {
-                  if (state.sessionPeek && state.sessionPeek.refreshing) {
-                    state.sessionPeek = Object.assign({}, state.sessionPeek, { refreshing: false })
-                  }
-                  if (!drag) updateRunProgressInPlace(false)
-                  showToast(buildCheckStatusToast(state.lastLaunch, focusRes), true)
-                  return
-                }
-                var curRun = state.lastLaunch
-                var focusedDirect = Boolean(focusRes.focused)
-                if (focusedDirect) {
-                  state.sessionPeek = null
-                  if (!drag) updateRunProgressInPlace(false)
-                  if (curRun) {
-                    showToast(buildCheckStatusToast(curRun, focusRes), false, 2400)
-                  }
-                  return
-                }
-                if (curRun && (!capturedRunId || curRun.runId === capturedRunId)) {
-                  if (typeof focusRes.sessionTitle === 'string' && focusRes.sessionTitle.trim()) {
-                    state.sessionFocusHint = { runId: curRun.runId, title: focusRes.sessionTitle.trim() }
-                  }
-                  var peekSessions = normalizePeekSessionsFromFocusRes(focusRes, curRun)
-                  var shouldOpenPeek = Boolean(
-                    focusRes.surface === 'chat' ||
-                    focusRes.canSwitchTab === false ||
-                    peekSessions.length > 0
-                  )
-                  if (shouldOpenPeek) {
-                    state.sessionPeek = {
-                      open: true,
-                      refreshing: false,
-                      runId: curRun.runId,
-                      workspaceSwitched: Boolean(focusRes.workspaceSwitched),
-                      sameWorkspace: focusRes.sameWorkspace !== false,
-                      surface: focusRes.surface || 'chat',
-                      sessionTitle: typeof focusRes.sessionTitle === 'string' ? focusRes.sessionTitle.trim() : '',
-                      sessions: peekSessions,
-                      updatedAt: Date.now()
-                    }
-                  } else if (state.sessionPeek) {
-                    state.sessionPeek = Object.assign({}, state.sessionPeek, { refreshing: false })
-                  }
-                  triggerProgressSpotlight()
-                  if (!drag) updateRunProgressInPlace(false)
-                  var scrollTarget =
-                    (appEl && appEl.querySelector('.session-peek-drawer')) ||
-                    (appEl && appEl.querySelector('.run-progress'))
-                  if (scrollTarget && typeof scrollTarget.scrollIntoView === 'function') {
-                    scrollTarget.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' })
-                  }
-                  showToast(buildCheckStatusToast(curRun, focusRes), false, 3400)
-                } else {
-                  if (!drag) updateRunProgressInPlace(false)
-                }
-              })
-              .catch(function (err) {
-                if (capturedEpoch !== runEpoch) return
-                state.focusingSession = false
-                if (state.sessionPeek && state.sessionPeek.refreshing) {
-                  state.sessionPeek = Object.assign({}, state.sessionPeek, { refreshing: false })
-                }
-                if (!drag) updateRunProgressInPlace(false)
-                showToast((err && err.message) || T('toastStatusUnconfirmed'), true)
-              })
-            return
-          }
-
           if (action === 'check-run-status') {
             if (state.launching || state.stopping) return
             if (requestUncertain) submitOrCheck(snap)
@@ -18551,8 +17858,6 @@
                   state.pendingUndoKey = null
                   state.sessionFocusHint = null
                   state.progressSpotlight = false
-                  state.focusingSession = false
-                  state.sessionPeek = null
                   state.continuingRunId = null
                   state.continuingNextRoundRunId = null
                   state.ownerContinueNoteByRunId = {}

@@ -397,24 +397,11 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(!act('command-syntax') && !act('copy-cr-cmd'), '移除聊天指令与手动复制 /cr 按钮');
         check(Boolean(q('.run-progress')) && q('.run-round-pill').textContent.includes('1 / 3') && Boolean(q('.live-pulse-dot')) && Boolean(act('poll-run')) && Boolean(act('stop-review')),'展示评审轮次、实时进度与停止按钮');
         check(q('#app').getAttribute('aria-live') === null && q('.run-progress').getAttribute('aria-live') === null && q('.run-verdict-badge').getAttribute('aria-live') === 'polite' && all('.run-elapsed').every(el => el.getAttribute('aria-live') === 'off'), 'L14：计时器不触发 aria-live 读屏轰炸，仅结论徽章声明 aria-live=polite');
-        // Running hero card shows Open session + Stop without re-firing cr.runReview
-        check(act('focus-run-session').textContent.trim() === 'Open session', '审阅进行中展示 Open session 按钮');
-        window.nextRunStatus = run;
-        const runReviewCallsBeforeCheck = calls.filter(c => c.method === 'cr.runReview').length;
-        act('focus-run-session').click(); await tick();
-        check(calls.filter(c => c.method === 'cr.runReview').length === runReviewCallsBeforeCheck, '点击打开会话不重复发起 cr.runReview');
-        check(latest('cr.focusRunSession').input.clientRequestId === submit.clientRequestId, '点击打开会话调用 cr.focusRunSession');
-        pending['cr.focusRunSession'].ok({ ok: true, focused: true, surface: 'terminal', terminalId: 'term_1', sessionTitle: 'Codex Audit', targetRole: 'reviewer', targetAgent: 'codex', round: 1, maxRounds: 3, completedCount: 1, totalCount: 2 });
-        await tick();
-        check(q('#toast').classList.contains('is-visible') && q('#toast').textContent.includes('Focused Codex Audit'), '终端模式聚焦后弹出简洁切换反馈');
-        // Native Chat mode: Open session highlights progress card, displays coordinator chat title, and shows progress toast without overflow
-        act('focus-run-session').click(); await tick();
-        pending['cr.focusRunSession'].ok({ ok: true, focused: false, surface: 'chat', workspaceSwitched: true, sessionHandle: 'orca_session_id:chat-1', sessionTitle: 'Main Review Thread', targetRole: 'coordinator', targetAgent: 'antigravity', round: 1, maxRounds: 3, completedCount: 1, totalCount: 2, hasReport: true });
-        await tick();
-        check(q('.run-progress').classList.contains('is-spotlight'), '原生 Chat 模式高亮实时进度卡片');
-        check(Boolean(q('.run-session-note')) && q('.run-session-note').textContent.includes('Main Review Thread'), '原生 Chat 模式展示主控对话标题');
-        check(q('#toast').classList.contains('is-visible') && q('#toast').textContent.includes('Round 1/3') && q('#toast').textContent.includes('1/2 done') && q('#toast').textContent.includes('Main Review Thread'), '原生 Chat 模式弹出清晰轮次进度与主控标题反馈');
-        check(document.documentElement.scrollWidth === 330, '主控对话标题行在 330px 窄栏无横向溢出');
+        // Running hero card renders ONE clean main panel with full-width Stop (NO Open session button, NO Session Peek drawer)
+        check(!act('focus-run-session') && !q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), '审阅进行中不展示打开会话按钮或会话实况抽屉');
+        const stopRowEn = act('stop-review').closest('.launch-secondary-row');
+        check(Boolean(stopRowEn) && !stopRowEn.classList.contains('is-split') && act('stop-review').getBoundingClientRect().width >= stopRowEn.getBoundingClientRect().width - 2, '停止按钮占满整行宽度');
+        check(document.documentElement.scrollWidth <= 330, '精简运行主面板在 330px 窄栏无横向溢出');
         window.nextRunStatus = null;
         // Click Stop while active -> invokes cr.stopReview and switches verdict badge to Stopping…
         act('stop-review').click();await tick();
@@ -767,16 +754,12 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.uiLocale = 'zh'; broadcast(++localeRevision); await tick();
         const haltBadgeZh = q('.run-verdict-badge.is-warn');
         check(Boolean(haltBadgeZh) && haltBadgeZh.textContent === '已熔断 · 需裁决' && haltBadgeZh.title.includes('src/a.ts'), '中文界面展示震荡熔断徽章与提示');
-        // Verify ZH Open session label & native chat feedback localizes cleanly in ZH
+        // Verify ZH simplified running card shows full-width Stop button only (NO Open session, NO Session Peek)
         const activeZhRun = { ...run, runId: 'run-zh-check', clientRequestId: 'run-zh-check-client', revision: 1 };
         window.nextLatestRun = activeZhRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
-        check(act('focus-run-session').textContent.trim() === '打开会话', '中文界面保留打开会话文案');
-        window.nextRunStatus = activeZhRun;
-        act('focus-run-session').click(); await tick();
-        pending['cr.focusRunSession'].ok({ ok: true, focused: false, surface: 'chat', sessionTitle: '主控评审会话', targetRole: 'coordinator', round: 1, maxRounds: 3, completedCount: 1, totalCount: 2 });
-        await tick();
-        check(q('.run-session-note').textContent.includes('主控对话：主控评审会话'), '中文界面展示主控对话标题');
-        check(q('#toast').classList.contains('is-visible') && q('#toast').textContent.includes('第 1/3 轮') && q('#toast').textContent.includes('主控：主控评审会话'), '中文原生 Chat 模式弹出清晰进度反馈');
+        check(!act('focus-run-session') && !q('[data-session-peek-drawer]'), '中文运行态不展示打开会话按钮或会话实况抽屉');
+        check(act('stop-review').textContent.trim() === '停止', '中文运行态展示完整停止按钮');
+        check(document.documentElement.scrollWidth <= 330, '中文运行态 330px 无横向溢出');
         window.nextRunStatus = null; window.nextLatestRun = null;
         // Ensure next-setup drawer is open to test scope preview errors & Wave 2 workspace profile / fix-mode controls
         if (!q('#cr-scope-select') && act('toggle-next-setup')) { act('toggle-next-setup').click(); await tick(); }
@@ -5747,7 +5730,13 @@ test('real Chromium verifies overnight (>24h) continued runs show current-round 
   runPanelInChromium(t, scenario)
 })
 
-test('real Chromium verifies Open session direct focus, Built-In Session Peek drawer (refresh/collapse/error/empty-title spotlight), and 330px x 11 locales x 100%/125% zoom zero overflow & zero clipping', (t?: ChromiumTestContext) => {
+test('real Chromium verifies simplified running hero card has NO Open session button and NO Session Peek drawer, renders full-width Stop button above per-slot progress, and passes 330px x 11 locales x 100%/125% zoom zero overflow & zero clipping', (t?: ChromiumTestContext) => {
+  const html = fs.readFileSync(path.join(process.cwd(), 'panel', 'index.html'), 'utf8')
+  assert.ok(!html.includes('data-action="focus-run-session"'), 'panel/index.html must not contain focus-run-session button')
+  assert.ok(!html.includes('session-peek-drawer'), 'panel/index.html must not contain session-peek-drawer DOM/CSS')
+  assert.ok(!html.includes('cr-session-peek-slot'), 'panel/index.html must not contain cr-session-peek-slot')
+  assert.ok(!html.includes('sessionPeekTitle'), 'panel/index.html must not contain dead sessionPeek i18n keys')
+
   const scenario = `<script>
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
       const act = name => q('[data-action="' + name + '"]');
@@ -5759,7 +5748,7 @@ test('real Chromium verifies Open session direct focus, Built-In Session Peek dr
         await tick();
         let rev = fixture.revision + 1;
         fixture.uiLocale = 'en';
-        fixture.workspaceProfile = { workspaceKey: 'ws-demo-peek', repoId: 'repo-demo-peek', displayName: 'demo-wallet', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.workspaceProfile = { workspaceKey: 'ws-demo-clean', repoId: 'repo-demo-clean', displayName: 'demo-wallet', source: 'workspace', hasOverride: true, focus: '' };
         fixture.config.reviewers = ['codex', 'antigravity'];
         fixture.config.leadReviewer = 'antigravity';
         fixture.revision = ++rev;
@@ -5767,19 +5756,19 @@ test('real Chromium verifies Open session direct focus, Built-In Session Peek dr
         await tick();
 
         const activeRun = {
-          runId: 'run-peek-ui-1',
+          runId: 'run-clean-ui-1',
           revision: 5,
-          clientRequestId: 'req-peek-ui-1',
+          clientRequestId: 'req-clean-ui-1',
           round: 1,
           maxRounds: 2,
           startedAt: Date.now() - 15000,
           project: 'demo-wallet',
           workspacePath: '/tmp/demo-wallet',
-          workspaceId: 'ws-demo-peek',
+          workspaceId: 'ws-demo-clean',
           hostId: 'local',
           kind: 'worktree',
           branch: 'main',
-          reportDir: '/tmp/cr/run-peek-ui-1',
+          reportDir: '/tmp/cr/run-clean-ui-1',
           focus: '',
           dispatchSettled: true,
           ownerPid: 1,
@@ -5793,92 +5782,31 @@ test('real Chromium verifies Open session direct focus, Built-In Session Peek dr
           reportsComplete: false,
           gate: { verdict: 'IN_PROGRESS', reason: 'active', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
           launched: [
-            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', launchSurface: 'chat', dispatchId: 'ctx_c1', launchRef: 'structworker_c1', startedAt: Date.now() - 14000, requested: { model: 'gpt-6.3-astra' }, effective: { model: 'gpt-6.3-astra' }, reportPath: '/tmp/cr/run-peek-ui-1/codex-review.md' },
-            { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', liveState: 'working', launchSurface: 'chat', dispatchId: 'ctx_a1', launchRef: 'structworker_a1', startedAt: Date.now() - 14000, requested: { model: 'gemini-4-carbon' }, effective: { model: 'gemini-4-carbon' }, reportPath: '/tmp/cr/run-peek-ui-1/antigravity-review.md' }
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', launchSurface: 'chat', dispatchId: 'ctx_c1', launchRef: 'structworker_c1', startedAt: Date.now() - 14000, requested: { model: 'gpt-6.3-astra' }, effective: { model: 'gpt-6.3-astra' }, reportPath: '/tmp/cr/run-clean-ui-1/codex-review.md' },
+            { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', liveState: 'working', launchSurface: 'chat', dispatchId: 'ctx_a1', launchRef: 'structworker_a1', startedAt: Date.now() - 14000, requested: { model: 'gemini-4-carbon' }, effective: { model: 'gemini-4-carbon' }, reportPath: '/tmp/cr/run-clean-ui-1/antigravity-review.md' }
           ]
         };
         window.nextLatestRun = copy(activeRun);
         window.nextRunStatus = copy(activeRun);
-        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo-peek', displayName: 'demo-wallet', branch: 'main' } });
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo-clean', displayName: 'demo-wallet', branch: 'main' } });
         await tick(); await tick(); await tick();
 
-        // 1. Direct Terminal focus -> toast only, NO Session Peek drawer
-        act('focus-run-session').click(); await tick();
-        check(act('focus-run-session').disabled, 'Clicking Open session disables button while loading');
-        check(act('focus-run-session').textContent.includes('Opening'), 'Button shows loading label while pending');
-        const focusCountBeforeDup = calls.filter(c => c.method === 'cr.focusRunSession').length;
-        act('focus-run-session').click(); await tick();
-        check(calls.filter(c => c.method === 'cr.focusRunSession').length === focusCountBeforeDup, 'Double-click ignored while focus request is in flight');
-        pending['cr.focusRunSession'].ok({ ok: true, focused: true, canSwitchTab: true, surface: 'terminal', terminalId: 'term_9', sessionTitle: 'Codex Term', targetRole: 'reviewer', targetAgent: 'codex', round: 1, maxRounds: 2, completedCount: 0, totalCount: 2 });
-        await tick();
-        check(!q('[data-session-peek-drawer]'), 'Terminal direct focus must NOT open fallback Session Peek drawer');
-        check(q('#toast').classList.contains('is-visible') && !q('#toast').classList.contains('is-error') && q('#toast').textContent.includes('Focused Codex Term'), 'Terminal direct focus shows confirmation toast');
+        // 1. Single ultra-clean running hero card: NO Open session button, NO Session Peek drawer, full-width Stop directly above per-slot progress
+        check(Boolean(q('[data-view-card="running"]')), 'Running hero card renders');
+        check(!act('focus-run-session'), 'Running hero card must NOT render Open session button');
+        check(!q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), 'Running hero card must NOT render Session Peek drawer or slot');
+        check(!act('refresh-session-peek') && !act('close-session-peek'), 'Running hero card must NOT render Session Peek controls');
+        const stopBtn = act('stop-review');
+        const stopRow = stopBtn && stopBtn.closest('.launch-secondary-row');
+        const progressEl = q('.run-progress');
+        check(Boolean(stopBtn && stopRow && progressEl), 'Stop button, button row, and per-slot progress render');
+        check(!stopRow.classList.contains('is-split'), 'Stop button row is full-width single column (not split)');
+        check(all('#cr-launch-actions-slot button').length === 1, 'Running hero card actions slot has exactly one button (Stop)');
+        check(stopBtn.getBoundingClientRect().width >= stopRow.getBoundingClientRect().width - 2, 'Stop button spans full width of actions row');
+        check(stopBtn.getBoundingClientRect().bottom <= progressEl.getBoundingClientRect().top + 1, 'Stop button sits directly above per-slot progress bars');
+        check(Boolean(q('[data-progress-agent="codex"]')) && Boolean(q('[data-progress-agent="antigravity"]')), 'Per-slot progress rows render for all reviewers');
 
-        // 2. Direct Bot Chat focus -> toast only, NO Session Peek drawer
-        act('focus-run-session').click(); await tick();
-        pending['cr.focusRunSession'].ok({ ok: true, focused: true, canSwitchTab: true, surface: 'chat', sessionHandle: 'orca_session_id:bot-1', sessionTitle: 'Trade Bot Thread', targetRole: 'coordinator', round: 1, maxRounds: 2, completedCount: 0, totalCount: 2 });
-        await tick();
-        check(!q('[data-session-peek-drawer]'), 'Bot Chat direct focus must NOT open fallback Session Peek drawer');
-        check(q('#toast').classList.contains('is-visible') && !q('#toast').classList.contains('is-error') && q('#toast').textContent.includes('Focused Trade Bot Thread'), 'Bot Chat direct focus shows confirmation toast');
-
-        // 3. focusRes.ok === false -> error toast, NO drawer, NO fake progress toast
-        act('focus-run-session').click(); await tick();
-        pending['cr.focusRunSession'].ok({ ok: false, focused: false, surface: 'none', reason: 'noActiveRun', error: 'No active review run found' });
-        await tick();
-        check(!q('[data-session-peek-drawer]'), 'ok:false must NOT open Session Peek drawer');
-        check(q('#toast').classList.contains('is-visible') && q('#toast').classList.contains('is-error'), 'ok:false shows error toast');
-        check(!q('#toast').textContent.includes('Round 1/2'), 'ok:false must NOT show fake progress toast');
-
-        // 4. Empty sessionTitle still triggers spotlight and opens drawer gracefully
-        act('focus-run-session').click(); await tick();
-        pending['cr.focusRunSession'].ok({ ok: true, focused: false, canSwitchTab: false, sameWorkspace: true, surface: 'chat', sessionTitle: '', round: 1, maxRounds: 2, completedCount: 0, totalCount: 2 });
-        await tick();
-        check(q('.run-progress').classList.contains('is-spotlight'), 'Empty sessionTitle must still trigger progress spotlight');
-        check(Boolean(q('[data-session-peek-drawer]')), 'Empty sessionTitle still opens Session Peek drawer');
-        act('close-session-peek').click(); await tick();
-        check(!q('[data-session-peek-drawer]'), 'Hide button collapses Session Peek drawer');
-
-        // 5. Ordinary Native Chat with Coordinator + 2 structworker reviewers -> opens Session Peek drawer with all 3 sessions, refresh & toggle close
-        const peekPayload = {
-          ok: true,
-          focused: false,
-          canSwitchTab: false,
-          sameWorkspace: true,
-          workspaceSwitched: false,
-          surface: 'chat',
-          sessionHandle: 'orca_session_id:coord-1',
-          sessionTitle: 'Main Review Thread',
-          targetRole: 'coordinator',
-          targetAgent: 'antigravity',
-          round: 1,
-          maxRounds: 2,
-          completedCount: 0,
-          totalCount: 2,
-          sessions: [
-            { role: 'coordinator', agent: 'antigravity', title: 'Main Review Thread', state: 'idle', excerpt: 'Dispatched Round 1 reviewers and waiting for reports.' },
-            { role: 'reviewer', agent: 'codex', title: '[CR R1] demo-wallet (codex)', state: 'working', excerpt: 'Checking import conflict in wallet.ts.' },
-            { role: 'reviewer', agent: 'antigravity', isLead: true, title: '[CR R1] demo-wallet (antigravity)', state: 'working', excerpt: 'Auditing vault recovery flow and key derivation.' }
-          ]
-        };
-        act('focus-run-session').click(); await tick();
-        pending['cr.focusRunSession'].ok(copy(peekPayload));
-        await tick();
-        const drawer = q('[data-session-peek-drawer]');
-        check(Boolean(drawer), 'Native Chat fallback opens built-in Session Peek drawer');
-        check(all('.session-peek-item').length === 3, 'Session Peek drawer lists coordinator + 2 reviewers, got ' + all('.session-peek-item').length);
-        check(drawer.textContent.includes('Main Review Thread') && drawer.textContent.includes('[CR R1] demo-wallet (codex)') && drawer.textContent.includes('[CR R1] demo-wallet (antigravity)'), 'Drawer displays exact Orca tab titles');
-        check(drawer.textContent.includes('Checking import conflict'), 'Drawer displays live session excerpt');
-        check(act('focus-run-session').textContent.includes('Sessions (3)'), 'Button label reflects open Session Peek count: ' + act('focus-run-session').textContent);
-
-        // 6. Refresh inside drawer re-fetches live excerpts
-        act('refresh-session-peek').click(); await tick();
-        const refreshedPayload = copy(peekPayload);
-        refreshedPayload.sessions[1].excerpt = 'Reproduced recovery lockout with in-memory DB test.';
-        pending['cr.focusRunSession'].ok(refreshedPayload);
-        await tick();
-        check(q('[data-session-peek-drawer]').textContent.includes('Reproduced recovery lockout with in-memory DB test.'), 'Refresh button updates live session excerpt');
-
-        // 7. 330px x 11 locales x 100%/125% zoom with Session Peek drawer OPEN -> zero overflow & zero inner clipping
+        // 2. 330px x 11 locales x 100%/125% zoom -> zero horizontal overflow & zero inner child clipping
         for (const zoomPct of ['100%', '125%']) {
           document.documentElement.style.fontSize = zoomPct;
           for (const loc of locales) {
@@ -5886,23 +5814,22 @@ test('real Chromium verifies Open session direct focus, Built-In Session Peek dr
             fixture.revision = ++rev;
             events['cr.stateChanged'](copy(fixture));
             await tick();
-            check(Boolean(q('[data-session-peek-drawer]')), 'Session Peek drawer stays open across locale ' + loc);
-            check(document.documentElement.scrollWidth <= 330, 'Session Peek ' + loc + ' @ ' + zoomPct + ' horizontal overflow: ' + document.documentElement.scrollWidth);
-            const drawerEl = q('[data-session-peek-drawer]');
-            const drawerRect = drawerEl.getBoundingClientRect();
-            check(drawerRect.right <= 330.5, 'Session Peek drawer clips right edge in ' + loc + ' @ ' + zoomPct + ': ' + drawerRect.right);
-            for (const btn of all('.session-peek-ctrl-btn, [data-action="focus-run-session"]')) {
-              check(btn.scrollWidth <= btn.clientWidth + 1, 'Button inner clip in ' + loc + ' @ ' + zoomPct + ': ' + btn.textContent + ' (' + btn.scrollWidth + '>' + btn.clientWidth + ')');
+            check(!act('focus-run-session') && !q('[data-session-peek-drawer]'), 'No Open session / Session Peek in locale ' + loc);
+            check(document.documentElement.scrollWidth <= 330, 'Simplified running card ' + loc + ' @ ' + zoomPct + ' horizontal overflow: ' + document.documentElement.scrollWidth);
+            const hero = q('#cr-hero-card');
+            const curStop = act('stop-review');
+            const curRow = curStop.closest('.launch-secondary-row');
+            const curStopRect = curStop.getBoundingClientRect();
+            const curRowRect = curRow.getBoundingClientRect();
+            check(hero.getBoundingClientRect().right <= 330.5, 'Hero card clips right edge in ' + loc + ' @ ' + zoomPct);
+            check(curStopRect.width >= curRowRect.width - 2, 'Stop button stays full-width in ' + loc + ' @ ' + zoomPct);
+            check(curStop.scrollWidth <= curStop.clientWidth + 1, 'Stop button inner text clips in ' + loc + ' @ ' + zoomPct + ': ' + curStop.textContent);
+            for (const rowEl of all('.run-agent-row')) {
+              check(rowEl.getBoundingClientRect().right <= hero.getBoundingClientRect().right + 1, 'Per-slot progress row clips right edge in ' + loc + ' @ ' + zoomPct);
             }
           }
         }
         document.documentElement.style.fontSize = '';
-
-        // 8. Clicking Open session button again toggles drawer closed without extra RPC
-        const callsBeforeToggleClose = calls.filter(c => c.method === 'cr.focusRunSession').length;
-        act('focus-run-session').click(); await tick();
-        check(!q('[data-session-peek-drawer]'), 'Clicking Open session while open toggles drawer closed');
-        check(calls.filter(c => c.method === 'cr.focusRunSession').length === callsBeforeToggleClose, 'Toggle close does not fire redundant RPC');
 
         check(errors.length === 0, errors.join('|'));
       }
@@ -5925,7 +5852,7 @@ test('Live findings i18n parity & reduced-motion CSS contract across all 11 loca
   assert.ok(reducedBlock.includes('.run-finding-row.is-live-preview.is-updated'), 'reduced-motion must disable .is-updated animation')
 })
 
-test('real Chromium verifies live progressive findings preview, one-shot drift/poll-immune animation, triage write-lock, Session Peek coexistence, Round 2+/retry/architecture filtering, reduced-motion, and 330px x 11 locales x 100%/125% zoom', (t?: ChromiumTestContext) => {
+test('real Chromium verifies live progressive findings preview, one-shot drift/poll-immune animation, triage write-lock, simplified running card layout, Round 2+/retry/architecture filtering, reduced-motion, and 330px x 11 locales x 100%/125% zoom', (t?: ChromiumTestContext) => {
   const scenario = `<script>
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
       const tick = () => new Promise(r => setTimeout(r, 40));
@@ -6111,35 +6038,14 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
         check(!q('[data-issue-id="RD-001"]').classList.contains('is-new'), 'Existing RD-001 does NOT replay .is-new after Lead ranking');
         check(!q('[data-issue-id="RD-004"]'), 'Lead-merged RD-004 sinks below top 3 when collapsed');
 
-        // 5c. Coexistence with Item 107 Session Peek drawer: opening, refreshing, and closing drawer MUST NOT replay .is-new on already-seen findings!
-        q('[data-action="focus-run-session"]').click();
-        await tick();
-        pending['cr.focusRunSession'].ok({
-          ok: true,
-          focused: false,
-          canSwitchTab: false,
-          sameWorkspace: true,
-          workspaceSwitched: false,
-          surface: 'chat',
-          sessionHandle: 'orca_session_id:coord-live-1',
-          sessionTitle: 'Live Review Coordinator',
-          targetRole: 'coordinator',
-          targetAgent: 'codex',
-          round: 1,
-          maxRounds: 3,
-          completedCount: 2,
-          totalCount: 2,
-          sessions: [
-            { role: 'coordinator', agent: 'codex', title: 'Live Review Coordinator', state: 'working', excerpt: 'Applying fix for RD-006 and RD-001.' },
-            { role: 'reviewer', agent: 'claude', title: '[CR R1] live-demo (claude)', state: 'done', excerpt: 'Report written cleanly.' }
-          ]
-        });
-        await tick();
-        check(Boolean(q('[data-session-peek-drawer]')), 'Session Peek drawer opens alongside live findings preview');
-        check(all('.run-finding-row.is-new').length === 0, 'Opening Session Peek drawer must NOT replay .is-new on already-seen findings');
-        check(all('.run-finding-row.is-updated').length === 0, 'Opening Session Peek drawer must NOT replay .is-updated on already-seen findings');
+        // 5c. Simplified running main panel: NO Open session button and NO Session Peek drawer; full-width Stop sits cleanly above per-slot progress & live findings
+        check(!q('[data-action="focus-run-session"]'), 'Running hero card with live findings must NOT show Open session button');
+        check(!q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), 'Running hero card with live findings must NOT render Session Peek drawer');
+        const liveStopBtn = q('[data-action="stop-review"]');
+        const liveStopRow = liveStopBtn && liveStopBtn.closest('.launch-secondary-row');
+        check(Boolean(liveStopBtn && liveStopRow) && !liveStopRow.classList.contains('is-split'), 'Full-width Stop button sits directly above progress and live findings');
 
-        // 6. 330px x 11 locales x 100%/125% zoom zero overflow & zero inner clipping with BOTH Session Peek drawer AND Live Findings Preview open simultaneously!
+        // 6. 330px x 11 locales x 100%/125% zoom zero overflow & zero inner clipping with full-width Stop + Live Findings Preview!
         for (const zoomPct of ['100%', '125%']) {
           document.documentElement.style.fontSize = zoomPct;
           for (const loc of locales) {
@@ -6147,9 +6053,12 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
             fixture.revision = ++rev;
             events['cr.stateChanged'](copy(fixture));
             await tick();
-            check(document.documentElement.scrollWidth <= 330, 'Live findings + Session Peek running card overflow at 330px ' + loc + ' @ ' + zoomPct + ': ' + document.documentElement.scrollWidth);
-            const drawerEl = q('[data-session-peek-drawer]');
-            check(Boolean(drawerEl) && drawerEl.getBoundingClientRect().right <= 330.5, 'Session Peek drawer stays unclipped alongside live findings in ' + loc + ' @ ' + zoomPct);
+            check(document.documentElement.scrollWidth <= 330, 'Live findings running card overflow at 330px ' + loc + ' @ ' + zoomPct + ': ' + document.documentElement.scrollWidth);
+            check(!q('[data-action="focus-run-session"]') && !q('[data-session-peek-drawer]'), 'No Open session or Session Peek in ' + loc + ' @ ' + zoomPct);
+            const stopEl = q('[data-action="stop-review"]');
+            const stopRowEl = stopEl.closest('.launch-secondary-row');
+            check(stopEl.getBoundingClientRect().width >= stopRowEl.getBoundingClientRect().width - 2, 'Stop button stays full-width in ' + loc + ' @ ' + zoomPct);
+            check(stopEl.scrollWidth <= stopEl.clientWidth + 1, 'Stop button must not clip inner text in ' + loc + ' @ ' + zoomPct);
             const box = q('.run-findings-box[data-live-findings="true"]');
             check(Boolean(box), 'Live findings box visible in ' + loc + ' @ ' + zoomPct);
             const boxRect = box.getBoundingClientRect();
@@ -6166,9 +6075,7 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        q('[data-action="close-session-peek"]').click();
-        await tick();
-        check(!q('[data-session-peek-drawer]') && all('.run-finding-row.is-new').length === 0, 'Closing Session Peek drawer must NOT replay .is-new');
+        check(all('.run-finding-row.is-new').length === 0 && all('.run-finding-row.is-updated').length === 0, 'Locale re-renders must NOT replay .is-new or .is-updated');
 
         // 7. Round 2+ continuation: prior-round entries (firstSeenRound=1) MUST NOT appear or animate before R2 reports; only R2 entries animate once!
         const runR2Start = copy(runStep3Ledger);

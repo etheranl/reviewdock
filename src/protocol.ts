@@ -1070,35 +1070,9 @@ export type CrStopReviewResult = {
   coordinatorError?: string
 }
 
-export type CrRunSessionPeekRole = 'coordinator' | 'reviewer' | 'lead' | 'fixer'
-
-export type CrRunSessionPeekState =
-  | 'working'
-  | 'waiting'
-  | 'blocked'
-  | 'idle'
-  | 'done'
-  | 'failed'
-  | 'unknown'
-
-export type CrRunSessionPeekEntry = {
-  role: CrRunSessionPeekRole
-  agent?: AgentId
-  slotId?: ReviewerSlotId
-  title?: string
-  state: CrRunSessionPeekState
-  excerpt?: string
-  handle?: string
-  dispatchId?: string
-  surface?: 'chat' | 'terminal'
-  isLead?: boolean
-}
-
 export type CrFocusRunSessionResult = {
   ok: boolean
   focused: boolean
-  canSwitchTab?: boolean
-  sameWorkspace?: boolean
   surface?: 'terminal' | 'chat' | 'workspace' | 'none'
   workspaceSwitched?: boolean
   workspaceId?: string
@@ -1113,7 +1087,6 @@ export type CrFocusRunSessionResult = {
   completedCount?: number
   totalCount?: number
   hasReport?: boolean
-  sessions?: CrRunSessionPeekEntry[]
   reason?: string
   error?: string
 }

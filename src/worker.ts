@@ -70,9 +70,6 @@ import type {
   CrReviewLaunchResult,
   CrReviewPolicy,
   CrRetryPreview,
-  CrRunSessionPeekEntry,
-  CrRunSessionPeekRole,
-  CrRunSessionPeekState,
   CrStateSnapshot,
   CrWorkspaceProfile,
   DevinModelChoice,
@@ -428,193 +425,6 @@ function isTerminalHandle(value: unknown): value is string {
   return typeof value === 'string' && value.trim().startsWith('term_')
 }
 
-function isStructuredWorkerHandle(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().startsWith('structworker_')
-}
-
-export function sanitizeSessionExcerpt(raw: unknown, maxChars = 180): string | undefined {
-  if (typeof raw !== 'string') return undefined
-  let text = raw.replace(/\r\n?/g, '\n').trim()
-  if (!text) return undefined
-  // Never dump raw JSON blobs as human activity excerpts.
-  if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
-    try {
-      JSON.parse(text)
-      return undefined
-    } catch {
-      // Not valid JSON; treat as prose.
-    }
-  }
-  // Remove fenced code blocks (keep inner text only if brief non-JSON) and simplify markdown links/backticks.
-  text = text
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (!text) return undefined
-  if (text.length <= maxChars) return text
-  return `${text.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`
-}
-
-function normalizePeekState(raw: unknown): CrRunSessionPeekState | undefined {
-  if (typeof raw !== 'string') return undefined
-  const s = raw.trim().toLowerCase()
-  if (!s) return undefined
-  if (s === 'working' || s === 'active' || s === 'running' || s === 'dispatched' || s === 'fixing' || s === 'confirming') return 'working'
-  if (s === 'waiting' || s === 'queued' || s === 'pending') return 'waiting'
-  if (s === 'blocked' || s === 'permission') return 'blocked'
-  if (s === 'idle') return 'idle'
-  if (s === 'done' || s === 'completed' || s === 'succeeded' || s === 'fixed' || s === 'reportready') return 'done'
-  if (s === 'failed' || s === 'error' || s === 'cancelled' || s === 'aborted' || s === 'stopped' || s === 'halted') return 'failed'
-  return undefined
-}
-
-export type RunSessionPeekDescriptor = {
-  role: CrRunSessionPeekRole
-  agent?: AgentId
-  slotId?: ReviewerSlotId
-  handle?: string
-  dispatchId?: string
-  surface?: 'chat' | 'terminal'
-  baselineState: CrRunSessionPeekState
-  isLead?: boolean
-}
-
-export function collectRunSessionPeekDescriptors(run: CrReviewLaunchResult): RunSessionPeekDescriptor[] {
-  const out: RunSessionPeekDescriptor[] = []
-  const seen = new Set<string>()
-  const push = (desc: RunSessionPeekDescriptor) => {
-    const key = [
-      desc.role,
-      desc.handle ?? '',
-      desc.dispatchId ?? '',
-      desc.slotId ?? desc.agent ?? ''
-    ].join('|')
-    if (seen.has(key)) return
-    seen.add(key)
-    out.push(desc)
-  }
-
-  const normalizeAnyHandle = (raw: unknown): string | undefined => {
-    const norm = normalizeSessionHandle(raw)
-    if (norm) return norm
-    if (isTerminalHandle(raw) || isStructuredWorkerHandle(raw)) return raw.trim()
-    return undefined
-  }
-
-  const runStillActive = !run.gate || run.gate.verdict === 'IN_PROGRESS'
-
-  // 1. Coordinator session first
-  if (run.coordinator && (run.coordinator.handle || run.coordinator.agent)) {
-    const handle = normalizeAnyHandle(run.coordinator.handle)
-    const surface: 'chat' | 'terminal' =
-      run.coordinator.launchSurface ?? (isTerminalHandle(handle) ? 'terminal' : 'chat')
-    push({
-      role: 'coordinator',
-      ...(run.coordinator.agent ? { agent: run.coordinator.agent } : {}),
-      ...(handle ? { handle } : {}),
-      surface,
-      baselineState: runStillActive ? 'idle' : 'done'
-    })
-  }
-
-  // 2. Reviewers (preserving slot order, including structworker_* & dispatchId)
-  const launched = Array.isArray(run.launched) ? run.launched : []
-  const launchedHandles = new Set<string>()
-  const launchedDispatches = new Set<string>()
-  for (const item of launched) {
-    const slot = slotKeyOf(item)
-    const isLead = Boolean(run.leadReviewer && slot === run.leadReviewer)
-    const isLeadConfirming = Boolean(
-      isLead &&
-      run.leadConfirmation &&
-      (run.leadConfirmation.phase === 'confirming' || run.leadConfirmation.phase === 'pending')
-    )
-    const handle = normalizeAnyHandle(item.launchRef)
-    const dispatchId = typeof item.dispatchId === 'string' && item.dispatchId.trim() ? item.dispatchId.trim() : undefined
-    if (handle) launchedHandles.add(handle)
-    if (dispatchId) launchedDispatches.add(dispatchId)
-    let baselineState: CrRunSessionPeekState = 'unknown'
-    if (item.status === 'failed') baselineState = 'failed'
-    else if (item.stage === 'reportReady' || item.status === 'cancelled') baselineState = 'done'
-    else if (item.liveState === 'working') baselineState = 'working'
-    else if (item.liveState === 'waiting') baselineState = 'waiting'
-    else if (item.liveState === 'blocked') baselineState = 'blocked'
-    else if (item.liveState === 'done') baselineState = 'done'
-    else if (item.status === 'accepted' || item.status === 'pending') baselineState = 'working'
-    push({
-      role: isLeadConfirming ? 'lead' : 'reviewer',
-      agent: item.agent,
-      ...(item.slotId ? { slotId: item.slotId } : {}),
-      ...(handle ? { handle } : {}),
-      ...(dispatchId ? { dispatchId } : {}),
-      surface: item.launchSurface ?? (isTerminalHandle(handle) ? 'terminal' : 'chat'),
-      baselineState,
-      ...(isLead ? { isLead: true } : {})
-    })
-  }
-
-  // 2.5. Dedicated Lead confirmation session when launched separately
-  if (
-    run.leadConfirmation &&
-    (run.leadConfirmation.phase === 'confirming' || run.leadConfirmation.phase === 'pending' || run.leadConfirmation.phase === 'completed')
-  ) {
-    const handle = normalizeAnyHandle(run.leadConfirmation.launchRef)
-    const dispatchId = typeof run.leadConfirmation.dispatchId === 'string' && run.leadConfirmation.dispatchId.trim()
-      ? run.leadConfirmation.dispatchId.trim()
-      : undefined
-    const isDistinct = Boolean((handle && !launchedHandles.has(handle)) || (dispatchId && !launchedDispatches.has(dispatchId)))
-    if (isDistinct) {
-      push({
-        role: 'lead',
-        ...(run.leadConfirmation.agent ? { agent: run.leadConfirmation.agent } : {}),
-        ...(run.leadConfirmation.slotId ? { slotId: run.leadConfirmation.slotId } : {}),
-        ...(handle ? { handle } : {}),
-        ...(dispatchId ? { dispatchId } : {}),
-        surface: isTerminalHandle(handle) ? 'terminal' : 'chat',
-        baselineState: normalizePeekState(run.leadConfirmation.phase) ?? 'working',
-        isLead: true
-      })
-    }
-  }
-
-  // 3. Active or recent Fixer sessions
-  const handoff = run.fixHandoff
-  if (handoff) {
-    const queue = Array.isArray(handoff.queue) ? handoff.queue : []
-    for (const step of queue) {
-      const handle = normalizeAnyHandle(step.launchRef)
-      const dispatchId = typeof step.dispatchId === 'string' && step.dispatchId.trim() ? step.dispatchId.trim() : undefined
-      if (!handle && !dispatchId && step.phase !== 'fixing') continue
-      push({
-        role: 'fixer',
-        agent: step.agent,
-        ...(step.slotId ? { slotId: step.slotId } : {}),
-        ...(handle ? { handle } : {}),
-        ...(dispatchId ? { dispatchId } : {}),
-        surface: isTerminalHandle(handle) ? 'terminal' : 'chat',
-        baselineState: normalizePeekState(step.phase) ?? 'working'
-      })
-    }
-    if (queue.length === 0 && (handoff.launchRef || handoff.phase === 'fixing')) {
-      const handle = normalizeAnyHandle(handoff.launchRef)
-      push({
-        role: 'fixer',
-        agent: handoff.fixer,
-        ...(handoff.fixerSlotId ? { slotId: handoff.fixerSlotId } : {}),
-        ...(handle ? { handle } : {}),
-        surface: isTerminalHandle(handle) ? 'terminal' : 'chat',
-        baselineState: normalizePeekState(handoff.phase) ?? 'working'
-      })
-    }
-  }
-
-  return out
-}
-
 export function normalizeSessionHandle(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const raw = value.trim()
@@ -800,25 +610,7 @@ export function collectRunFocusTargets(run: CrReviewLaunchResult): RunFocusTarge
   return { terminals, sessions, ...(fallbackTarget ? { fallbackTarget } : {}) }
 }
 
-type ListedAgentSessionRow = {
-  orcaSessionId?: string
-  kind?: string
-  agent?: string
-  state?: string
-  title?: string
-  terminalHandle?: string
-  handle?: string
-  paneKey?: string
-  lastAssistantMessage?: string | null
-  updatedAt?: number
-}
-
-async function inspectAgentSession(handle: string): Promise<{
-  title?: string
-  terminalId?: string
-  state?: CrRunSessionPeekState
-  excerpt?: string
-}> {
+async function inspectAgentSession(handle: string): Promise<{ title?: string; terminalId?: string }> {
   const clean = handle.trim()
   if (!clean) return {}
   try {
@@ -832,17 +624,9 @@ async function inspectAgentSession(handle: string): Promise<{
       ok?: boolean
       result?: {
         title?: string
-        state?: string
-        lastAssistantMessage?: string | null
         terminalHandle?: string
         handle?: string
-        places?: Array<{
-          title?: string
-          state?: string
-          lastAssistantMessage?: string | null
-          terminalHandle?: string
-          handle?: string
-        }>
+        places?: Array<{ title?: string; terminalHandle?: string; handle?: string }>
       }
     }
     if (parsed?.ok !== true || !parsed.result) return {}
@@ -854,20 +638,16 @@ async function inspectAgentSession(handle: string): Promise<{
     const termPlace = places.find(p => isTerminalHandle(p?.terminalHandle) || isTerminalHandle(p?.handle))
     const rawTerm = termPlace?.terminalHandle ?? termPlace?.handle ?? parsed.result.terminalHandle ?? parsed.result.handle
     const terminalId = isTerminalHandle(rawTerm) ? rawTerm.trim() : undefined
-    const state = normalizePeekState(first?.state ?? parsed.result.state)
-    const excerpt = sanitizeSessionExcerpt(first?.lastAssistantMessage ?? parsed.result.lastAssistantMessage)
-    return {
-      ...(title ? { title } : {}),
-      ...(terminalId ? { terminalId } : {}),
-      ...(state ? { state } : {}),
-      ...(excerpt ? { excerpt } : {})
-    }
+    return { ...(title ? { title } : {}), ...(terminalId ? { terminalId } : {}) }
   } catch {
     return {}
   }
 }
 
-async function listWorkspaceAgentSessions(workspaceSelector?: string): Promise<ListedAgentSessionRow[]> {
+async function inspectAgentSessionFromList(handle: string, workspaceSelector?: string): Promise<{ title?: string; terminalId?: string }> {
+  const normalized = normalizeSessionHandle(handle)
+  if (!normalized) return {}
+  const bareId = normalized.replace(/^orca_session_id:/, '')
   const trimmedSelector = typeof workspaceSelector === 'string' ? workspaceSelector.trim() : ''
   const selector = trimmedSelector
     ? (/^(?:id:|identity:|folder:|path:|name:|branch:)/.test(trimmedSelector) ? trimmedSelector : `id:${trimmedSelector}`)
@@ -881,202 +661,34 @@ async function listWorkspaceAgentSessions(workspaceSelector?: string): Promise<L
     const parsed = JSON.parse(stdout) as {
       ok?: boolean
       result?: {
-        agents?: ListedAgentSessionRow[]
+        agents?: Array<{
+          orcaSessionId?: string
+          title?: string
+          terminalHandle?: string
+          handle?: string
+          paneKey?: string
+        }>
       }
     }
-    if (parsed?.ok !== true || !Array.isArray(parsed.result?.agents)) return []
-    return parsed.result.agents
-  } catch {
-    return []
-  }
-}
-
-function matchAgentRowByHandle(
-  rows: readonly ListedAgentSessionRow[],
-  handle: string
-): ListedAgentSessionRow | undefined {
-  const normalized = normalizeSessionHandle(handle)
-  if (!normalized) return undefined
-  const bareId = normalized.replace(/^orca_session_id:/, '')
-  return rows.find(a => {
-    if (!a) return false
-    const sid = typeof a.orcaSessionId === 'string' ? a.orcaSessionId.trim() : ''
-    if (sid && (sid === bareId || sid === normalized || normalizeSessionHandle(sid) === normalized)) return true
-    if (normalizeSessionHandle(a.handle) === normalized) return true
-    if (normalizeSessionHandle(a.paneKey) === normalized) return true
-    return false
-  })
-}
-
-async function readAgentSessionExcerpt(handle: string): Promise<{ excerpt?: string; state?: CrRunSessionPeekState }> {
-  const normalized = normalizeSessionHandle(handle)
-  if (!normalized) return {}
-  try {
-    const cli = resolveOrcaCliBin()
-    const { stdout } = await execCli(
-      cli,
-      ['agent', 'read', normalized, '--limit', '2', '--environment', 'local', '--json'],
-      { timeout: 1200, maxBuffer: 1024 * 1024 }
-    )
-    const parsed = JSON.parse(stdout) as {
-      ok?: boolean
-      result?: {
-        state?: string
-        entries?: Array<{ kind?: string; role?: string; text?: string }>
-      }
-    }
-    if (parsed?.ok !== true || !parsed.result) return {}
-    const state = normalizePeekState(parsed.result.state)
-    const entries = Array.isArray(parsed.result.entries) ? parsed.result.entries : []
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i]
-      if (entry?.role === 'assistant' && typeof entry.text === 'string') {
-        const excerpt = sanitizeSessionExcerpt(entry.text)
-        if (excerpt) return { ...(state ? { state } : {}), excerpt }
-      }
-    }
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i]
-      if (typeof entry?.text === 'string') {
-        const excerpt = sanitizeSessionExcerpt(entry.text)
-        if (excerpt) return { ...(state ? { state } : {}), excerpt }
-      }
-    }
-    return state ? { state } : {}
+    if (parsed?.ok !== true || !Array.isArray(parsed.result?.agents)) return {}
+    const matched = parsed.result.agents.find(a => {
+      if (!a) return false
+      const sid = typeof a.orcaSessionId === 'string' ? a.orcaSessionId.trim() : ''
+      if (sid && (sid === bareId || sid === normalized || normalizeSessionHandle(sid) === normalized)) return true
+      if (normalizeSessionHandle(a.handle) === normalized) return true
+      if (normalizeSessionHandle(a.paneKey) === normalized) return true
+      return false
+    })
+    if (!matched) return {}
+    const title = typeof matched.title === 'string' && matched.title.trim() ? matched.title.trim() : undefined
+    const rawTerm = isTerminalHandle(matched.terminalHandle)
+      ? matched.terminalHandle
+      : (isTerminalHandle(matched.handle) ? matched.handle : undefined)
+    const terminalId = rawTerm ? rawTerm.trim() : undefined
+    return { ...(title ? { title } : {}), ...(terminalId ? { terminalId } : {}) }
   } catch {
     return {}
   }
-}
-
-async function readWorkerDispatchExcerpt(dispatchId: string): Promise<{ excerpt?: string; state?: CrRunSessionPeekState }> {
-  const clean = dispatchId.trim()
-  if (!clean) return {}
-  try {
-    const cli = resolveOrcaCliBin()
-    const { stdout } = await execCli(
-      cli,
-      ['orchestration', 'worker-read', '--dispatch', clean, '--limit', '3', '--environment', 'local', '--json'],
-      { timeout: 1500, maxBuffer: 1024 * 1024 }
-    )
-    const parsed = JSON.parse(stdout) as {
-      ok?: boolean
-      result?: {
-        status?: { worker?: string; liveness?: string }
-        projection?: { stage?: { worker?: string; activity?: string } }
-        transcript?: {
-          messages?: Array<{
-            role?: string
-            text?: string
-            blocks?: Array<{ type?: string; text?: string }>
-          }>
-        }
-        terminal?: { lines?: string[] }
-      }
-    }
-    if (parsed?.ok !== true || !parsed.result) return {}
-    const state =
-      normalizePeekState(parsed.result.projection?.stage?.activity) ??
-      normalizePeekState(parsed.result.status?.worker) ??
-      normalizePeekState(parsed.result.projection?.stage?.worker)
-    const messages = Array.isArray(parsed.result.transcript?.messages) ? parsed.result.transcript.messages : []
-    const extractMsgText = (msg: { text?: string; blocks?: Array<{ type?: string; text?: string }> } | undefined): string | undefined => {
-      if (!msg) return undefined
-      if (typeof msg.text === 'string') {
-        const s = sanitizeSessionExcerpt(msg.text)
-        if (s) return s
-      }
-      if (Array.isArray(msg.blocks)) {
-        for (let b = msg.blocks.length - 1; b >= 0; b--) {
-          const s = sanitizeSessionExcerpt(msg.blocks[b]?.text)
-          if (s) return s
-        }
-      }
-      return undefined
-    }
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i]?.role === 'assistant') {
-        const excerpt = extractMsgText(messages[i])
-        if (excerpt) return { ...(state ? { state } : {}), excerpt }
-      }
-    }
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const excerpt = extractMsgText(messages[i])
-      if (excerpt) return { ...(state ? { state } : {}), excerpt }
-    }
-    const lines = Array.isArray(parsed.result.terminal?.lines) ? parsed.result.terminal.lines : []
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const excerpt = sanitizeSessionExcerpt(lines[i])
-      if (excerpt) return { ...(state ? { state } : {}), excerpt }
-    }
-    return state ? { state } : {}
-  } catch {
-    return {}
-  }
-}
-
-async function tryFocusBotChatTab(chatHandle: string, botName: string): Promise<{ ok: boolean; title?: string }> {
-  const cleanHandle = normalizeSessionHandle(chatHandle)
-  const cleanBot = botName.trim()
-  if (!cleanHandle || !cleanBot || /[/\\\x00-\x1f]/.test(cleanBot)) return { ok: false }
-  try {
-    const cli = resolveOrcaCliBin()
-    const { stdout } = await execCli(
-      cli,
-      ['bot', 'chats', 'open', cleanHandle, '--bot', cleanBot, '--focus', '--environment', 'local', '--json'],
-      { timeout: 2500, maxBuffer: 1024 * 1024 }
-    )
-    const parsed = JSON.parse(stdout) as {
-      ok?: boolean
-      result?: { title?: string; name?: string; chat?: { title?: string } }
-    }
-    if (parsed?.ok !== true) return { ok: false }
-    const rawTitle = parsed.result?.title ?? parsed.result?.chat?.title ?? parsed.result?.name
-    const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : undefined
-    return { ok: true, ...(title ? { title } : {}) }
-  } catch {
-    return { ok: false }
-  }
-}
-
-function resolveBotNameForFocus(
-  run: CrReviewLaunchResult,
-  preferCoordinatorWorkspace: boolean,
-  matchedRow?: HostWorkspaceRow & { name?: string; project?: string | null }
-): string | undefined {
-  const candidatePath = preferCoordinatorWorkspace
-    ? (run.coordinatorWorkspacePath || run.workspacePath)
-    : run.workspacePath
-  const isBot = Boolean(
-    run.isBotHomeOnly ||
-    matchedRow?.project === 'Bots' ||
-    isConcreteBotWorkspacePath(candidatePath) ||
-    (matchedRow?.path && isConcreteBotWorkspacePath(matchedRow.path))
-  )
-  if (!isBot) return undefined
-  const safeName = (raw: unknown): string | undefined => {
-    if (typeof raw !== 'string') return undefined
-    const t = raw.trim()
-    if (!t || t === 'Bots' || t === '.' || t === '..' || /[/\\\x00-\x1f]/.test(t)) return undefined
-    return t
-  }
-  const botDir = candidatePath || matchedRow?.path
-  if (botDir) {
-    try {
-      const botJsonPath = path.join(botDir, 'bot.json')
-      const raw = fs.readFileSync(botJsonPath, 'utf8')
-      const parsed = JSON.parse(raw) as { name?: unknown }
-      const fromJson = safeName(parsed?.name)
-      if (fromJson) return fromJson
-    } catch {
-      // Fall through to workspace name / directory basename.
-    }
-  }
-  const fromRow = safeName(matchedRow?.name)
-  if (fromRow) return fromRow
-  if (botDir) {
-    return safeName(path.basename(botDir))
-  }
-  return undefined
 }
 
 const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/
@@ -3367,10 +2979,6 @@ export default function activate(orca: OrcaWorkerApi): void {
           listedWorkspaces?.workspaces
         ) ?? run.coordinatorWorkspaceId!)
       : resolveHostWorkspaceId(run, listedWorkspaces?.workspaces)
-    const matchedWorkspaceRow = listedWorkspaces?.workspaces?.find(w =>
-      (hostWorkspaceId && (w.id === hostWorkspaceId || normalizeHostWorkspaceId(w.id) === normalizeHostWorkspaceId(hostWorkspaceId))) ||
-      (run!.workspacePath && isLocalWorkspaceRow(w) && sameLocalWorkspacePath(w.path, preferCoordinatorWorkspace ? (run!.coordinatorWorkspacePath || run!.workspacePath) : run!.workspacePath))
-    )
     const currentWsNorm = normalizeHostWorkspaceId(currentCtx?.workspaceId)
     const targetWsNorm = normalizeHostWorkspaceId(hostWorkspaceId)
     const sameWorkspace = Boolean(
@@ -3425,8 +3033,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         return {
           ok: true,
           focused: true,
-          canSwitchTab: true,
-          sameWorkspace,
           surface: 'terminal',
           workspaceSwitched,
           workspaceId: hostWorkspaceId ?? run!.workspaceId,
@@ -3453,199 +3059,33 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (focused) return focused
     }
 
-    // 3. Bot Workspace Native Chat: try real tab focus via `orca bot chats open <chat-id> --bot <name> --focus`.
+    // 3. Native Chat compatibility (orca_session_id:... / structured-agent-session-...): inspect live session metadata safely.
     const chatCand = targets.sessions[0]
-    const botName = resolveBotNameForFocus(run, preferCoordinatorWorkspace, matchedWorkspaceRow)
-    if (botName && chatCand) {
-      const botFocused = await tryFocusBotChatTab(chatCand.handle, botName)
-      if (botFocused.ok) {
-        const botTitle = botFocused.title || (await inspectAgentSession(chatCand.handle)).title
-        return {
-          ok: true,
-          focused: true,
-          canSwitchTab: true,
-          sameWorkspace,
-          surface: 'chat',
-          workspaceSwitched,
-          workspaceId: hostWorkspaceId ?? run.workspaceId,
-          sessionHandle: chatCand.handle,
-          ...(botTitle ? { sessionTitle: botTitle } : {}),
-          targetRole: chatCand.role,
-          ...(chatCand.agent ? { targetAgent: chatCand.agent } : {}),
-          ...(chatCand.slotId ? { targetSlotId: chatCand.slotId } : {}),
-          round,
-          maxRounds,
-          completedCount,
-          totalCount,
-          hasReport
-        }
-      }
-    }
-
-    // 4. Ordinary Project Native Chat (or Bot fallback): inspect primary chat + collect ALL active/completed sessions for built-in Session Peek.
     let sessionTitle: string | undefined
-    let primaryChatInfo: Awaited<ReturnType<typeof inspectAgentSession>> = {}
     if (chatCand) {
-      primaryChatInfo = await inspectAgentSession(chatCand.handle)
-      sessionTitle = primaryChatInfo.title
-      if (primaryChatInfo.terminalId) {
-        const focused = await tryFocusTerminal(primaryChatInfo.terminalId, chatCand.role, chatCand.agent, sessionTitle, chatCand.slotId)
+      const info = await inspectAgentSession(chatCand.handle)
+      sessionTitle = info.title
+      if (info.terminalId) {
+        const focused = await tryFocusTerminal(info.terminalId, chatCand.role, chatCand.agent, sessionTitle, chatCand.slotId)
         if (focused) return focused
       }
-    }
-
-    const descriptors = collectRunSessionPeekDescriptors(run)
-    const needsAgentList = Boolean(
-      (chatCand && !sessionTitle) ||
-      descriptors.length > 0
-    )
-    const listedAgents = needsAgentList
-      ? await listWorkspaceAgentSessions(hostWorkspaceId ?? run.workspaceId)
-      : []
-
-    if (chatCand) {
-      const matchedPrimary = matchAgentRowByHandle(listedAgents, chatCand.handle)
-      if (matchedPrimary) {
-        if (!sessionTitle && typeof matchedPrimary.title === 'string' && matchedPrimary.title.trim()) {
-          sessionTitle = matchedPrimary.title.trim()
-        }
-        const rawTerm = isTerminalHandle(matchedPrimary.terminalHandle)
-          ? matchedPrimary.terminalHandle
-          : (isTerminalHandle(matchedPrimary.handle) ? matchedPrimary.handle : undefined)
-        if (rawTerm) {
-          const focused = await tryFocusTerminal(rawTerm.trim(), chatCand.role, chatCand.agent, sessionTitle, chatCand.slotId)
+      if (!sessionTitle) {
+        const listInfo = await inspectAgentSessionFromList(chatCand.handle, hostWorkspaceId ?? run.workspaceId)
+        if (listInfo.title) sessionTitle = listInfo.title
+        if (listInfo.terminalId) {
+          const focused = await tryFocusTerminal(listInfo.terminalId, chatCand.role, chatCand.agent, sessionTitle, chatCand.slotId)
           if (focused) return focused
         }
       }
     }
 
-    // Match each descriptor (coordinator + reviewers/structworkers + Lead + fixer) to workspace agent list rows.
-    const claimedRowIndexes = new Set<number>()
-    const matchedRowsByIdx = new Map<number, ListedAgentSessionRow>()
-    // Pass 1: exact orca_session_id / paneKey / handle match
-    descriptors.forEach((desc, idx) => {
-      if (!desc.handle) return
-      const norm = normalizeSessionHandle(desc.handle)
-      if (!norm) return
-      const bare = norm.replace(/^orca_session_id:/, '')
-      const rowIdx = listedAgents.findIndex((row, rIdx) => {
-        if (claimedRowIndexes.has(rIdx) || !row) return false
-        const sid = typeof row.orcaSessionId === 'string' ? row.orcaSessionId.trim() : ''
-        if (sid && (sid === bare || sid === norm || normalizeSessionHandle(sid) === norm)) return true
-        if (normalizeSessionHandle(row.handle) === norm) return true
-        if (normalizeSessionHandle(row.paneKey) === norm) return true
-        return false
-      })
-      if (rowIdx >= 0) {
-        claimedRowIndexes.add(rowIdx)
-        matchedRowsByIdx.set(idx, listedAgents[rowIdx]!)
-      }
-    })
-    // Pass 2: match structured chat workers (`structworker_*` / `dispatchId`) by agent + title/round heuristics
-    const roundTag = `[cr r${round}]`
-    const projLower = typeof run.project === 'string' ? run.project.trim().toLowerCase() : ''
-    const runStartMs = typeof run.startedAt === 'number' && Number.isFinite(run.startedAt) ? run.startedAt : 0
-    descriptors.forEach((desc, idx) => {
-      if (matchedRowsByIdx.has(idx) || !desc.agent) return
-      if (desc.surface === 'terminal') return
-      const agentLower = desc.agent.toLowerCase()
-      const slotLower = (desc.slotId || desc.agent).toLowerCase()
-      let bestRowIdx = -1
-      let bestScore = -1
-      listedAgents.forEach((row, rIdx) => {
-        if (claimedRowIndexes.has(rIdx) || !row) return
-        if (row.kind && row.kind !== 'chat') return
-        if (typeof row.agent !== 'string' || row.agent.trim().toLowerCase() !== agentLower) return
-        const titleLower = typeof row.title === 'string' ? row.title.toLowerCase() : ''
-        let score = 1
-        if (titleLower.includes(roundTag)) score += 100
-        if (titleLower.includes(`(${slotLower})`) || titleLower.includes(slotLower)) score += 50
-        else if (titleLower.includes(`(${agentLower})`)) score += 35
-        if (projLower && titleLower.includes(projLower)) score += 25
-        const rowState = normalizePeekState(row.state)
-        if (rowState === 'working' && desc.baselineState === 'working') score += 15
-        if (typeof row.updatedAt === 'number' && runStartMs > 0 && row.updatedAt >= runStartMs - 60_000) score += 10
-        if (score > bestScore) {
-          bestScore = score
-          bestRowIdx = rIdx
-        }
-      })
-      if (bestRowIdx >= 0 && (bestScore >= 25 || (bestScore >= 11 && descriptors.length > 0))) {
-        claimedRowIndexes.add(bestRowIdx)
-        matchedRowsByIdx.set(idx, listedAgents[bestRowIdx]!)
-      }
-    })
-
-    // Pass 3: enrich excerpts in parallel (fail-soft, fast timeouts, only when agent list/show did not already supply one)
-    const sessions: CrRunSessionPeekEntry[] = await Promise.all(
-      descriptors.map(async (desc, idx): Promise<CrRunSessionPeekEntry> => {
-        const row = matchedRowsByIdx.get(idx)
-        const isPrimaryChat = Boolean(
-          chatCand &&
-          desc.handle &&
-          normalizeSessionHandle(desc.handle) === chatCand.handle
-        )
-        let title =
-          (typeof row?.title === 'string' && row.title.trim() ? row.title.trim() : undefined) ??
-          (isPrimaryChat ? primaryChatInfo.title : undefined)
-        let state: CrRunSessionPeekState =
-          normalizePeekState(row?.state) ??
-          (isPrimaryChat ? primaryChatInfo.state : undefined) ??
-          desc.baselineState
-        let excerpt =
-          sanitizeSessionExcerpt(row?.lastAssistantMessage) ??
-          (isPrimaryChat ? primaryChatInfo.excerpt : undefined)
-        const resolvedHandle =
-          (typeof row?.orcaSessionId === 'string' && row.orcaSessionId.trim()
-            ? normalizeSessionHandle(`orca_session_id:${row.orcaSessionId.trim()}`)
-            : null) ??
-          desc.handle
-
-        if (!excerpt) {
-          if (desc.dispatchId && desc.role !== 'coordinator') {
-            const workerRead = await readWorkerDispatchExcerpt(desc.dispatchId)
-            if (workerRead.excerpt) excerpt = workerRead.excerpt
-            if (workerRead.state && state === 'unknown') state = workerRead.state
-          }
-          const normForRead = normalizeSessionHandle(resolvedHandle)
-          if (!excerpt && normForRead) {
-            const agentRead = await readAgentSessionExcerpt(normForRead)
-            if (agentRead.excerpt) excerpt = agentRead.excerpt
-            if (agentRead.state && state === 'unknown') state = agentRead.state
-          }
-        }
-        if (!title && isPrimaryChat && sessionTitle) {
-          title = sessionTitle
-        }
-        return {
-          role: desc.role,
-          ...(desc.agent ? { agent: desc.agent } : {}),
-          ...(desc.slotId ? { slotId: desc.slotId } : {}),
-          ...(title ? { title } : {}),
-          state,
-          ...(excerpt ? { excerpt } : {}),
-          ...(resolvedHandle ? { handle: resolvedHandle } : {}),
-          ...(desc.dispatchId ? { dispatchId: desc.dispatchId } : {}),
-          ...(desc.surface ? { surface: desc.surface } : {}),
-          ...(desc.isLead ? { isLead: true } : {})
-        }
-      })
-    )
-
-    if (!sessionTitle) {
-      sessionTitle = sessions.find(s => s.title)?.title
-    }
-
-    const hasChatSurface = Boolean(chatCand || sessions.some(s => s.surface !== 'terminal'))
     const targetRole = chatCand?.role ?? targets.fallbackTarget?.role
     const targetAgent = chatCand?.agent ?? targets.fallbackTarget?.agent
     const targetSlotId = chatCand?.slotId ?? targets.fallbackTarget?.slotId
     return {
       ok: true,
       focused: false,
-      canSwitchTab: false,
-      sameWorkspace,
-      surface: hasChatSurface ? 'chat' : (workspaceSwitched ? 'workspace' : 'none'),
+      surface: chatCand ? 'chat' : (workspaceSwitched ? 'workspace' : 'none'),
       workspaceSwitched,
       workspaceId: hostWorkspaceId ?? run.workspaceId,
       ...(chatCand ? { sessionHandle: chatCand.handle } : {}),
@@ -3658,7 +3098,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       completedCount,
       totalCount,
       hasReport,
-      ...(sessions.length > 0 ? { sessions } : {}),
       ...(terminalFocusReason ? { reason: terminalFocusReason } : {})
     }
   })

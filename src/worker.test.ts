@@ -2983,25 +2983,13 @@ if (cmd === 'worktree show') {
   }
 })
 
-test('cr.focusRunSession supports Bot chat real focus, Native Chat full session peek with structworker reviewers, terminal failure reason, and noActiveRun error', async () => {
-  // 1. sanitizeSessionExcerpt strips raw JSON and simplifies markdown cleanly
-  assert.equal(main.sanitizeSessionExcerpt('{"ok":true,"result":{"foo":1}}'), undefined)
-  assert.equal(main.sanitizeSessionExcerpt('[1, 2, 3]'), undefined)
-  assert.equal(
-    main.sanitizeSessionExcerpt('Found bug in [wallet.ts](file:///tmp/wallet.ts) with `importSeed()`.\n```ts\nconst x = 1\n```\nChecking recovery path.'),
-    'Found bug in wallet.ts with importSeed(). Checking recovery path.'
-  )
-
-  const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-session-peek-test-')))
-  const fakeHome = path.join(tmpDir, 'home')
-  const botDir = path.join(fakeHome, '.orca', 'bots', 'trade')
+test('cr.focusRunSession stays minimal without Session Peek excerpt bloat while reporting terminal failure reason and noActiveRun error', async () => {
+  const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-focus-minimal-test-')))
   const repoDir = path.join(tmpDir, 'demo-wallet')
   const tmpCfg = path.join(tmpDir, 'cr-models.json')
   const tmpReports = path.join(tmpDir, 'reports')
   const reqDir = path.join(tmpReports, '.requests')
   const projDir = path.join(tmpReports, 'demo-wallet')
-  fs.mkdirSync(botDir, { recursive: true, mode: 0o700 })
-  fs.writeFileSync(path.join(botDir, 'bot.json'), JSON.stringify({ name: 'trade' }), { mode: 0o600 })
   fs.mkdirSync(repoDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(reqDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(projDir, { recursive: true, mode: 0o700 })
@@ -3027,61 +3015,39 @@ test('cr.focusRunSession supports Bot chat real focus, Native Chat full session 
     return saved
   }
 
-  const botFailFlag = path.join(tmpDir, 'bot-open-fail')
   const cliLog = path.join(tmpDir, 'cli.log')
-  const fakeCli = path.join(tmpDir, 'fake-orca-peek.sh')
+  const fakeCli = path.join(tmpDir, 'fake-orca-minimal.sh')
   fs.writeFileSync(
     fakeCli,
     [
       '#!/usr/bin/env python3',
-      'import json,os,sys',
+      'import json,sys',
       'args=sys.argv[1:]',
       `with open(${JSON.stringify(cliLog)}, "a") as fh: fh.write(json.dumps(args) + "\\n")`,
-      'if args[:3]==["bot","chats","open"]:',
-      `  if os.path.exists(${JSON.stringify(botFailFlag)}):`,
-      '    print(json.dumps({"ok":False,"error":{"code":"not_found"}}))',
-      '  else:',
-      '    print(json.dumps({"ok":True,"result":{"title":"Trade Strategy Thread"}}))',
-      'elif args[:3]==["agent","show","orca_session_id:coord-chat-01"]:',
-      '  print(json.dumps({"ok":True,"result":{"orcaSessionId":"coord-chat-01","kind":"chat","places":[{"title":"Main Review Thread","kind":"chat","state":"done","lastAssistantMessage":"Dispatched R1 reviewers."}]}}))',
-      'elif args[:3]==["agent","show","orca_session_id:bot-chat-99"]:',
-      '  print(json.dumps({"ok":True,"result":{"orcaSessionId":"bot-chat-99","kind":"chat","places":[{"title":"Trade Strategy Thread","kind":"chat","state":"working","lastAssistantMessage":"Checking bot checklist."}]}}))',
-      'elif args[:2]==["agent","list"]:',
-      '  print(json.dumps({"ok":True,"result":{"agents":['
-        + '{"orcaSessionId":"coord-chat-01","kind":"chat","agent":"antigravity","state":"done","title":"Main Review Thread","lastAssistantMessage":"Dispatched R1 reviewers.","updatedAt":1798047324132},'
-        + '{"orcaSessionId":"rev-codex-01","kind":"chat","agent":"codex","state":"working","title":"[CR R1] demo-wallet (codex)","lastAssistantMessage":"Inspecting import pairing conflict in [wallet.ts](file:///tmp/wallet.ts).","updatedAt":1798047456358},'
-        + '{"orcaSessionId":"rev-agy-01","kind":"chat","agent":"antigravity","state":"working","title":"[CR R1] demo-wallet (antigravity)","lastAssistantMessage":None,"updatedAt":1798047470273}'
-        + ']}}))',
-      'elif args[:2]==["orchestration","worker-read"] and "ctx_agy_01" in args:',
-      '  print(json.dumps({"ok":True,"result":{"status":{"worker":"working"},"transcript":{"messages":[{"role":"assistant","blocks":[{"type":"text","text":"Auditing encryption key derivation path."}]}]}}}))',
+      'if args[:3]==["agent","show","orca_session_id:coord-chat-01"]:',
+      '  print(json.dumps({"ok":True,"result":{"orcaSessionId":"coord-chat-01","kind":"chat","places":[{"title":"Main Review Thread","kind":"chat"}]}}))',
       'else:',
       '  print(json.dumps({"ok":False}))'
     ].join('\n') + '\n',
     { mode: 0o755 }
   )
 
-  const prevHome = process.env.HOME
-  const prevUserProfile = process.env.USERPROFILE
   const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
   const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
   const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
   const prevOrcaBin = process.env.CR_MODEL_SWITCHER_ORCA_BIN
-  process.env.HOME = fakeHome
-  process.env.USERPROFILE = fakeHome
   process.env.CR_MODEL_SWITCHER_CONFIG_PATH = tmpCfg
   process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
   process.env.CR_MODEL_SWITCHER_REPORTS_DIR = tmpReports
   process.env.CR_MODEL_SWITCHER_ORCA_BIN = fakeCli
 
   try {
-    const repoWsId = `repo-demo-peek::${repoDir}`
-    const botWsId = 'folder:bot-trade'
+    const repoWsId = `repo-demo-min::${repoDir}`
 
-    // Run A: Ordinary Native Chat with Coordinator + 2 structworker_* reviewers (Antigravity is Lead)
     persistRun({
-      runId: 'run-peek-native-1',
+      runId: 'run-min-native-1',
       revision: 3,
-      clientRequestId: 'req_peek_native_01',
+      clientRequestId: 'req_min_native_01',
       round: 1,
       maxRounds: 2,
       startedAt: 1798047275095,
@@ -3124,74 +3090,14 @@ test('cr.focusRunSession supports Bot chat real focus, Native Chat full session 
           reportPath: 'codex-review.md',
           requested: { model: 'm' },
           effective: { model: 'm' }
-        },
-        {
-          agent: 'antigravity',
-          status: 'accepted',
-          stage: 'promptDelivered',
-          liveState: 'working',
-          dispatchId: 'ctx_agy_01',
-          launchRef: 'structworker_3885069d-6d03-450a-9cb5-a5e985c212dc',
-          workerMode: 'structured',
-          launchSurface: 'chat',
-          reportPath: 'antigravity-review.md',
-          requested: { model: 'm' },
-          effective: { model: 'm' }
         }
       ]
     })
 
-    // Run B: Bot Home Native Chat
     persistRun({
-      runId: 'run-peek-bot-1',
+      runId: 'run-min-term-fail',
       revision: 2,
-      clientRequestId: 'req_peek_bot_01',
-      round: 1,
-      maxRounds: 1,
-      project: 'trade',
-      workspacePath: botDir,
-      workspaceId: botWsId,
-      isBotHomeOnly: true,
-      hostId: 'local',
-      kind: 'folder',
-      branch: null,
-      reportDir: '',
-      focus: '',
-      dispatchSettled: true,
-      ownerPid: process.pid,
-      allowPassAtMaxRoundsWithoutMediumOrHigh: true,
-      selectionSource: 'configured',
-      authorizedSubstitutes: [],
-      expected: ['codex'],
-      actual: ['codex'],
-      failed: [],
-      reportsComplete: false,
-      coordinator: {
-        strategy: 'focused-chat',
-        reusedExisting: true,
-        agent: 'opencode',
-        handle: 'orca_session_id:bot-chat-99',
-        launchSurface: 'chat',
-        specPath: 'coordinator-spec.md'
-      },
-      launched: [
-        {
-          agent: 'codex',
-          status: 'accepted',
-          stage: 'promptDelivered',
-          liveState: 'working',
-          reportPath: 'codex-review.md',
-          requested: { model: 'm' },
-          effective: { model: 'm' }
-        }
-      ]
-    })
-
-    // Run C: Terminal run whose terminal.focus fails
-    persistRun({
-      runId: 'run-peek-term-fail',
-      revision: 2,
-      clientRequestId: 'req_peek_term_fail_01',
+      clientRequestId: 'req_min_term_fail_01',
       round: 1,
       maxRounds: 2,
       project: 'demo-wallet',
@@ -3229,8 +3135,7 @@ test('cr.focusRunSession supports Bot chat real focus, Native Chat full session 
     const host = mockHost()
     host.respond('workspace.list', {
       workspaces: [
-        { id: repoWsId, kind: 'worktree', name: 'demo-wallet', path: repoDir, branch: 'main', hostId: 'local' },
-        { id: botWsId, kind: 'folder', name: 'trade', project: 'Bots', path: botDir, branch: null, hostId: 'local' }
+        { id: repoWsId, kind: 'worktree', name: 'demo-wallet', path: repoDir, branch: 'main', hostId: 'local' }
       ],
       truncated: false
     })
@@ -3240,62 +3145,27 @@ test('cr.focusRunSession supports Bot chat real focus, Native Chat full session 
 
     const worker = await mountWorker(main, { host })
 
-    // 2. Ordinary Project Native Chat (same workspace) -> returns full sessions[] including coordinator + both structworker_* reviewers
-    const resNative = await worker.request('cr.focusRunSession', { clientRequestId: 'req_peek_native_01' })
+    // 1. Native Chat returns minimal metadata without Session Peek excerpt fetching
+    const resNative = await worker.request('cr.focusRunSession', { clientRequestId: 'req_min_native_01' })
     assert.equal(resNative.ok, true)
     assert.equal(resNative.focused, false)
-    assert.equal(resNative.canSwitchTab, false)
-    assert.equal(resNative.sameWorkspace, true)
-    assert.equal(resNative.workspaceSwitched, false)
     assert.equal(resNative.surface, 'chat')
+    assert.equal(resNative.workspaceSwitched, false)
     assert.equal(resNative.sessionTitle, 'Main Review Thread')
-    assert.ok(Array.isArray(resNative.sessions) && resNative.sessions.length === 3, 'must include coordinator + 2 structworker reviewers')
-    assert.equal(resNative.sessions[0].role, 'coordinator')
-    assert.equal(resNative.sessions[0].title, 'Main Review Thread')
-    assert.equal(resNative.sessions[0].state, 'done')
-    assert.equal(resNative.sessions[0].excerpt, 'Dispatched R1 reviewers.')
-    assert.equal(resNative.sessions[1].role, 'reviewer')
-    assert.equal(resNative.sessions[1].agent, 'codex')
-    assert.equal(resNative.sessions[1].title, '[CR R1] demo-wallet (codex)')
-    assert.equal(resNative.sessions[1].state, 'working')
-    assert.equal(resNative.sessions[1].excerpt, 'Inspecting import pairing conflict in wallet.ts.')
-    assert.equal(resNative.sessions[2].agent, 'antigravity')
-    assert.equal(resNative.sessions[2].isLead, true)
-    assert.equal(resNative.sessions[2].title, '[CR R1] demo-wallet (antigravity)')
-    assert.equal(resNative.sessions[2].excerpt, 'Auditing encryption key derivation path.')
-
-    // 3. Bot workspace Native Chat -> calls `orca bot chats open ... --bot trade --focus` and returns focused: true!
-    host.respond('workspace.readContext', { workspaceId: botWsId, branch: '', displayName: 'trade', terminals: [] })
-    const resBotOk = await worker.request('cr.focusRunSession', { clientRequestId: 'req_peek_bot_01' })
-    assert.equal(resBotOk.ok, true)
-    assert.equal(resBotOk.focused, true)
-    assert.equal(resBotOk.canSwitchTab, true)
-    assert.equal(resBotOk.surface, 'chat')
-    assert.equal(resBotOk.sessionTitle, 'Trade Strategy Thread')
+    assert.equal('sessions' in resNative, false, 'must not return dead Session Peek sessions[] bloat')
     const logged = fs.readFileSync(cliLog, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[])
     assert.ok(
-      logged.some(a => a[0] === 'bot' && a[1] === 'chats' && a[2] === 'open' && a[3] === 'orca_session_id:bot-chat-99' && a.includes('--bot') && a.includes('trade') && a.includes('--focus')),
-      'must invoke orca bot chats open <chat-id> --bot <name> --focus'
+      !logged.some(a => (a[0] === 'agent' && a[1] === 'read') || (a[0] === 'orchestration' && a[1] === 'worker-read') || (a[0] === 'bot' && a[1] === 'chats')),
+      'must not spawn Session Peek excerpt-fetching or bot tab CLI calls'
     )
 
-    // 4. Bot workspace fail-soft -> falls back cleanly to session-peek when CLI returns ok:false
-    fs.writeFileSync(botFailFlag, '1')
-    const resBotFallback = await worker.request('cr.focusRunSession', { clientRequestId: 'req_peek_bot_01' })
-    assert.equal(resBotFallback.ok, true)
-    assert.equal(resBotFallback.focused, false)
-    assert.equal(resBotFallback.canSwitchTab, false)
-    assert.equal(resBotFallback.surface, 'chat')
-    assert.equal(resBotFallback.sessionTitle, 'Trade Strategy Thread')
-    assert.ok(Array.isArray(resBotFallback.sessions) && resBotFallback.sessions.length >= 1)
-
-    // 5. Terminal focus failure reports explicit reason
-    host.respond('workspace.readContext', { workspaceId: repoWsId, branch: 'main', displayName: 'demo-wallet', terminals: [] })
-    const resTermFail = await worker.request('cr.focusRunSession', { clientRequestId: 'req_peek_term_fail_01' })
+    // 2. Terminal focus failure reports explicit reason
+    const resTermFail = await worker.request('cr.focusRunSession', { clientRequestId: 'req_min_term_fail_01' })
     assert.equal(resTermFail.ok, true)
     assert.equal(resTermFail.focused, false)
     assert.equal(resTermFail.reason, 'terminalFocusFailed')
 
-    // 6. Missing run returns ok:false with explicit reason & error
+    // 3. Missing run returns ok:false with explicit reason & error
     host.respond('workspace.readContext', { workspaceId: 'ws-empty', branch: 'main', displayName: 'empty', terminals: [] })
     const resMissing = await worker.request('cr.focusRunSession', { clientRequestId: 'req_does_not_exist' })
     assert.equal(resMissing.ok, false)
@@ -3306,10 +3176,6 @@ test('cr.focusRunSession supports Bot chat real focus, Native Chat full session 
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
-    if (prevHome === undefined) delete process.env.HOME
-    else process.env.HOME = prevHome
-    if (prevUserProfile === undefined) delete process.env.USERPROFILE
-    else process.env.USERPROFILE = prevUserProfile
     if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
     else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
     if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
