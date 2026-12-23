@@ -4871,10 +4871,29 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: 6px;
         font-size: 10.5px;
         color: var(--muted-fg);
         padding: 0 2px;
+      }
+
+      .selection-lock-hint {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        color: var(--muted-fg);
+        font-size: 10.5px;
+        font-weight: 500;
+        line-height: 1.3;
+      }
+
+      .selection-lock-hint svg {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+        opacity: 0.85;
       }
 
       .selection-clear-btn {
@@ -5129,6 +5148,122 @@
         cursor: pointer;
       }
 
+      .v3-card.is-running-active {
+        border-color: color-mix(in srgb, var(--primary) 34%, var(--hairline));
+      }
+
+      .running-lock-strip {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        padding: 3px 7px;
+        border-radius: 6px;
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        color: var(--muted-fg);
+        font-size: 10.5px;
+        font-weight: 500;
+        line-height: 1.3;
+      }
+
+      .running-lock-strip svg {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+        opacity: 0.85;
+      }
+
+      .running-lock-strip span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .v3-setup-fields {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        min-width: 0;
+      }
+
+      .v3-setup-fields.is-locked {
+        opacity: 0.58;
+        transition: opacity 160ms ease;
+      }
+
+      .v3-setup-fields.is-locked .v3-scope-wrap,
+      .v3-setup-fields.is-locked .v3-scope-select,
+      .v3-setup-fields.is-locked .mode-pill,
+      .v3-setup-fields.is-locked .role-flow-row-btn,
+      .v3-setup-fields.is-locked .role-flow-act,
+      .v3-setup-fields.is-locked .role-flow-more-btn,
+      .v3-setup-fields.is-locked .exec-seg-btn,
+      .v3-setup-fields.is-locked .focus-input {
+        cursor: not-allowed;
+      }
+
+      .opt-drawer.is-locked {
+        opacity: 0.58;
+      }
+
+      .opt-drawer.is-locked .opt-drawer-btn,
+      .opt-drawer.is-locked button {
+        cursor: not-allowed;
+      }
+
+      .run-active-zone {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 9px;
+        border-radius: 9px;
+        background: color-mix(in srgb, var(--primary) 5.5%, var(--surface-track));
+        border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--hairline));
+        min-width: 0;
+      }
+
+      .run-active-zone .run-progress {
+        padding: 0;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+      }
+
+      .run-active-zone .run-progress.is-spotlight {
+        padding: 6px;
+        border-radius: 8px;
+        border: 1px solid var(--accent-border);
+        box-shadow: 0 0 0 2px var(--accent-soft);
+      }
+
+      .launch-secondary-btn.is-stop-cta {
+        min-height: 34px;
+        font-size: 12px;
+        font-weight: 600;
+        border-color: color-mix(in srgb, var(--status-err) 36%, var(--hairline-strong));
+        background: color-mix(in srgb, var(--status-err) 11%, var(--surface-control));
+        color: var(--status-err);
+      }
+
+      .section.is-running-locked,
+      .disclosure.is-running-locked {
+        opacity: 0.6;
+        transition: opacity 160ms ease;
+      }
+
+      .section.is-running-locked .card-head,
+      .section.is-running-locked .drag-grip,
+      .section.is-running-locked button,
+      .section.is-running-locked select,
+      .disclosure.is-running-locked .disclosure-trigger,
+      .disclosure.is-running-locked .card-head,
+      .disclosure.is-running-locked .drag-grip,
+      .disclosure.is-running-locked button,
+      .disclosure.is-running-locked select {
+        cursor: not-allowed;
+      }
+
       @media (hover: hover) and (pointer: fine) {
         .report-back-btn:hover {
           background: var(--surface-control-hover);
@@ -5145,6 +5280,10 @@
         .v3-scope-wrap:hover:not(:has(.v3-scope-select:disabled)),
         .preset-select:hover:not(:disabled) {
           border-color: var(--hairline-strong);
+        }
+        .launch-secondary-btn.is-stop-cta:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--status-err) 17%, var(--surface-control));
+          border-color: color-mix(in srgb, var(--status-err) 52%, var(--hairline-strong));
         }
       }
     </style>
@@ -5292,7 +5431,7 @@
             pollRunTip: 'Refresh live review progress', clearRunTip: 'Clear progress & reset to Round 1',
             openReport: 'Reports', openReportTip: 'Open review report', openReportDirTip: 'Open review report', readerBack: 'Back', readerLoading: 'Loading report…', readerHistoryTab: 'History', readerFixPrefix: 'Fix · ', readerTruncated: 'Showing the first 180 KB of this report.', readerEmpty: 'Report is empty.', toastOpenReportFailed: 'Unable to open report: {err}',
             toastRunCleared: 'Progress cleared — next review starts at Round 1',
-            stopReview: 'Stop', stopping: 'Stopping…',
+            stopReview: 'Stop review', stopping: 'Stopping…',
             stopReviewTip: 'Tell all active agents to stop here and list all defects found so far',
             vStopping: 'Stopping…',
             toastStopped: 'Told {agents} to stop and list current defects',
@@ -5502,8 +5641,7 @@
             v3ClearSelection: 'Clear selection',
             v3SelectedCount: '{n} selected',
             v3RefreshStatus: 'Refresh status',
-            v3NextSetupRunning: 'Current run details & next review setup',
-            v3NextSetupRunningSub: 'Changes apply to your next review, not the active run',
+            v3RunningLockedHint: 'Locked while running',
             v3NextSetupContinue: 'Adjust settings for next review',
             v3NextSetupSub: 'Changes apply to your next Round 1 review',
             v3LockedRunTag: 'Locked to this run',
@@ -5668,7 +5806,7 @@
             pollRunTip: '立即刷新评审进度', clearRunTip: '清除进度并重置为第 1 轮',
             openReport: '报告', openReportTip: '打开审阅报告', openReportDirTip: '查看审阅报告', readerBack: '返回', readerLoading: '正在读取报告…', readerHistoryTab: '历史', readerFixPrefix: '自修 · ', readerTruncated: '仅展示报告前 180 KB 内容。', readerEmpty: '报告内容为空。', toastOpenReportFailed: '无法打开报告：{err}',
             toastRunCleared: '已重置进度，下次评审将从第 1 轮开始',
-            stopReview: '停止', stopping: '正在停止…',
+            stopReview: '停止审阅', stopping: '正在停止…',
             stopReviewTip: '通知所有运行中的代理到此为止，立即列出目前发现的全部缺陷',
             vStopping: '收尾汇总中',
             toastStopped: '已通知 {agents} 到此为止并列出当前缺陷',
@@ -5878,8 +6016,7 @@
             v3ClearSelection: '清空选择',
             v3SelectedCount: '已选 {n} 位',
             v3RefreshStatus: '刷新状态',
-            v3NextSetupRunning: '本次运行详情与下次设置',
-            v3NextSetupRunningSub: '仅影响下次新审，不影响当前运行',
+            v3RunningLockedHint: '审阅中已锁定',
             v3NextSetupContinue: '调整下次新审配置',
             v3NextSetupSub: '更改将应用于下一次第 1 轮审阅',
             v3LockedRunTag: '锁定原运行',
@@ -6044,7 +6181,7 @@
             pollRunTip: '立即重新整理評審進度', clearRunTip: '清除進度並重設為第 1 輪',
             openReport: '報告', openReportTip: '開啟審閱報告', openReportDirTip: '檢視審閱報告', readerBack: '返回', readerLoading: '正在讀取報告…', readerHistoryTab: '歷史', readerFixPrefix: '自修 · ', readerTruncated: '僅顯示報告前 180 KB 內容。', readerEmpty: '報告內容為空。', toastOpenReportFailed: '無法開啟報告：{err}',
             toastRunCleared: '已重設進度，下次評審將從第 1 輪開始',
-            stopReview: '停止', stopping: '正在停止…',
+            stopReview: '停止審閱', stopping: '正在停止…',
             stopReviewTip: '通知所有執行中的代理到此為止，立即列出目前發現的全部缺陷',
             vStopping: '收尾彙整中',
             toastStopped: '已通知 {agents} 到此為止並列出目前缺陷',
@@ -6254,8 +6391,7 @@
             v3ClearSelection: '清空選擇',
             v3SelectedCount: '已選 {n} 位',
             v3RefreshStatus: '重新整理狀態',
-            v3NextSetupRunning: '本次執行詳情與下次設定',
-            v3NextSetupRunningSub: '僅影響下次新審，不影響目前執行',
+            v3RunningLockedHint: '審閱中已鎖定',
             v3NextSetupContinue: '調整下次新審設定',
             v3NextSetupSub: '更改將套用於下一次第 1 輪審閱',
             v3LockedRunTag: '鎖定原執行',
@@ -6420,7 +6556,7 @@
             pollRunTip: '進捗を今すぐ更新', clearRunTip: '進捗を閉じて第 1 回へリセット',
             openReport: 'レポート', openReportTip: 'レビューレポートを開く', openReportDirTip: 'レビューレポートを表示', readerBack: '戻る', readerLoading: 'レポートを読み込み中…', readerHistoryTab: '履歴', readerFixPrefix: '修正 · ', readerTruncated: '先頭 180 KB のみを表示しています。', readerEmpty: 'レポートは空です。', toastOpenReportFailed: 'レポートを開けません: {err}',
             toastRunCleared: '進捗をリセットしました（次回は第 1 回から開始）',
-            stopReview: '停止', stopping: '停止中…',
+            stopReview: 'レビューを停止', stopping: '停止中…',
             stopReviewTip: '実行中の全エージェントに終了を伝え、現時点の指摘をすべて一覧化',
             vStopping: '終了集計中',
             toastStopped: '{agents} に停止と現時点の指摘一覧出力を指示しました',
@@ -6630,8 +6766,7 @@
             v3ClearSelection: '選択をクリア',
             v3SelectedCount: '{n} 件選択中',
             v3RefreshStatus: '状態を更新',
-            v3NextSetupRunning: '実行詳細と次回設定',
-            v3NextSetupRunningSub: '変更は次回レビューに適用（実行中には影響しません）',
+            v3RunningLockedHint: '実行中はロック',
             v3NextSetupContinue: '次回新規レビューの設定を調整',
             v3NextSetupSub: '変更は次回の第 1 ラウンドに適用されます',
             v3LockedRunTag: 'この実行に固定',
@@ -6796,7 +6931,7 @@
             pollRunTip: '지금 진행 상황 새로고침', clearRunTip: '진행 닫기 및 1라운드로 초기화',
             openReport: '리포트', openReportTip: '리뷰 리포트 열기', openReportDirTip: '리뷰 리포트 보기', readerBack: '뒤로', readerLoading: '리포트 불러오는 중…', readerHistoryTab: '기록', readerFixPrefix: '수정 · ', readerTruncated: '리포트 앞부분 180 KB만 표시합니다.', readerEmpty: '리포트 내용이 비어 있습니다.', toastOpenReportFailed: '리포트를 열 수 없습니다: {err}',
             toastRunCleared: '진행을 초기화했습니다 — 다음 리뷰는 1라운드부터 시작',
-            stopReview: '중지', stopping: '중지 중…',
+            stopReview: '리뷰 중지', stopping: '중지 중…',
             stopReviewTip: '실행 중인 모든 에이전트에 여기서 중지하고 현재까지 발견한 결함을 모두 나열하도록 지시',
             vStopping: '마무리 중',
             toastStopped: '{agents}에 중지 및 현재 결함 요약을 지시했습니다',
@@ -7006,8 +7141,7 @@
             v3ClearSelection: '선택 비우기',
             v3SelectedCount: '{n}개 선택됨',
             v3RefreshStatus: '상태 새로고침',
-            v3NextSetupRunning: '현재 실행 상세 및 다음 설정',
-            v3NextSetupRunningSub: '변경 사항은 현재 실행이 아닌 다음 리뷰에 적용',
+            v3RunningLockedHint: '실행 중 잠김',
             v3NextSetupContinue: '다음 새 리뷰 설정 조정',
             v3NextSetupSub: '변경 사항은 다음 1라운드 리뷰에 적용됩니다',
             v3LockedRunTag: '현재 실행 고정',
@@ -7172,7 +7306,7 @@
             pollRunTip: 'Actualizar progreso ahora', clearRunTip: 'Cerrar progreso y reiniciar a Ronda 1',
             openReport: 'Informes', openReportTip: 'Abrir informe de revisión', openReportDirTip: 'Ver informe de revisión', readerBack: 'Volver', readerLoading: 'Cargando informe…', readerHistoryTab: 'Historial', readerFixPrefix: 'Fix · ', readerTruncated: 'Mostrando los primeros 180 KB.', readerEmpty: 'El informe está vacío.', toastOpenReportFailed: 'No se pudo abrir el informe: {err}',
             toastRunCleared: 'Progreso borrado — la próxima revisión inicia en Ronda 1',
-            stopReview: 'Detener', stopping: 'Deteniendo…',
+            stopReview: 'Detener revisión', stopping: 'Deteniendo…',
             stopReviewTip: 'Indicar a todos los agentes activos que paren aquí y listen todos los defectos hallados',
             vStopping: 'Finalizando…',
             toastStopped: 'Se indicó a {agents} detenerse y listar los defectos actuales',
@@ -7382,8 +7516,7 @@
             v3ClearSelection: 'Limpiar selección',
             v3SelectedCount: '{n} selec.',
             v3RefreshStatus: 'Actualizar',
-            v3NextSetupRunning: 'Detalles y próxima revisión',
-            v3NextSetupRunningSub: 'Los cambios aplican a la próxima revisión, no a la actual',
+            v3RunningLockedHint: 'Bloqueado en curso',
             v3NextSetupContinue: 'Ajustar próxima revisión',
             v3NextSetupSub: 'Los cambios se aplicarán a tu próxima Ronda 1',
             v3LockedRunTag: 'Fijado a esta ejecución',
@@ -7548,7 +7681,7 @@
             pollRunTip: 'Actualiser la progression', clearRunTip: 'Effacer et réinitialiser au Tour 1',
             openReport: 'Rapports', openReportTip: 'Ouvrir le rapport de revue', openReportDirTip: 'Afficher le rapport', readerBack: 'Retour', readerLoading: 'Chargement du rapport…', readerHistoryTab: 'Historique', readerFixPrefix: 'Fix · ', readerTruncated: 'Affichage des 180 premiers Ko.', readerEmpty: 'Le rapport est vide.', toastOpenReportFailed: 'Impossible d’ouvrir le rapport : {err}',
             toastRunCleared: 'Progression effacée — prochain lancement au Tour 1',
-            stopReview: 'Arrêter', stopping: 'Arrêt…',
+            stopReview: 'Arrêter la revue', stopping: 'Arrêt…',
             stopReviewTip: 'Demander aux agents actifs de s’arrêter ici et de lister tous les défauts trouvés',
             vStopping: 'Synthèse…',
             toastStopped: '{agents} invités à s’arrêter et lister les défauts actuels',
@@ -7758,8 +7891,7 @@
             v3ClearSelection: 'Tout décocher',
             v3SelectedCount: '{n} sélect.',
             v3RefreshStatus: 'Actualiser',
-            v3NextSetupRunning: 'Détails & prochaine revue',
-            v3NextSetupRunningSub: 'S\'applique à la prochaine revue, pas à celle en cours',
+            v3RunningLockedHint: 'Verrouillé en cours',
             v3NextSetupContinue: 'Régler la prochaine revue',
             v3NextSetupSub: 'Les réglages s’appliqueront au prochain Tour 1',
             v3LockedRunTag: 'Verrouillé sur ce run',
@@ -7924,7 +8056,7 @@
             pollRunTip: 'Atualizar progresso agora', clearRunTip: 'Limpar progresso e reiniciar na Rodada 1',
             openReport: 'Relatórios', openReportTip: 'Abrir relatório de revisão', openReportDirTip: 'Ver relatório de revisão', readerBack: 'Voltar', readerLoading: 'Carregando relatório…', readerHistoryTab: 'Histórico', readerFixPrefix: 'Fix · ', readerTruncated: 'Exibindo os primeiros 180 KB.', readerEmpty: 'O relatório está vazio.', toastOpenReportFailed: 'Não foi possível abrir o relatório: {err}',
             toastRunCleared: 'Progresso limpo — próxima revisão começa na Rodada 1',
-            stopReview: 'Parar', stopping: 'Parando…',
+            stopReview: 'Parar revisão', stopping: 'Parando…',
             stopReviewTip: 'Pedir aos agentes ativos que parem aqui e listem todos os defeitos encontrados até agora',
             vStopping: 'Finalizando…',
             toastStopped: '{agents} notificados para parar e listar os defeitos atuais',
@@ -8134,8 +8266,7 @@
             v3ClearSelection: 'Limpar seleção',
             v3SelectedCount: '{n} selec.',
             v3RefreshStatus: 'Atualizar',
-            v3NextSetupRunning: 'Detalhes e próxima revisão',
-            v3NextSetupRunningSub: 'Alterações valem para a próxima revisão, não para a atual',
+            v3RunningLockedHint: 'Bloqueado em curso',
             v3NextSetupContinue: 'Ajustar próxima revisão',
             v3NextSetupSub: 'As alterações valerão para a próxima Rodada 1',
             v3LockedRunTag: 'Preso a esta execução',
@@ -8300,7 +8431,7 @@
             pollRunTip: 'Обновить прогресс сейчас', clearRunTip: 'Скрыть прогресс и сбросить к раунду 1',
             openReport: 'Отчёты', openReportTip: 'Открыть отчёт ревью', openReportDirTip: 'Показать отчёт ревью', readerBack: 'Назад', readerLoading: 'Загрузка отчёта…', readerHistoryTab: 'История', readerFixPrefix: 'Фикс · ', readerTruncated: 'Показаны первые 180 КБ отчёта.', readerEmpty: 'Отчёт пуст.', toastOpenReportFailed: 'Не удалось открыть отчёт: {err}',
             toastRunCleared: 'Прогресс сброшен — следующий запуск начнётся с раунда 1',
-            stopReview: 'Стоп', stopping: 'Остановка…',
+            stopReview: 'Остановить обзор', stopping: 'Остановка…',
             stopReviewTip: 'Попросить активных агентов остановиться и перечислить все найденные к этому моменту дефекты',
             vStopping: 'Итоги…',
             toastStopped: 'Агентам ({agents}) отправлена команда остановиться и перечислить дефекты',
@@ -8510,8 +8641,7 @@
             v3ClearSelection: 'Снять выбор',
             v3SelectedCount: 'Выбрано: {n}',
             v3RefreshStatus: 'Обновить',
-            v3NextSetupRunning: 'Детали и настройки далее',
-            v3NextSetupRunningSub: 'Изменения применятся к следующему обзору, не к текущему',
+            v3RunningLockedHint: 'Заблокировано в ходе обзора',
             v3NextSetupContinue: 'Настройки нового обзора',
             v3NextSetupSub: 'Изменения применятся к следующему раунду 1',
             v3LockedRunTag: 'Привязано к этому запуску',
@@ -8676,7 +8806,7 @@
             pollRunTip: 'Canlı ilerlemeyi şimdi yenile', clearRunTip: 'İlerlemeyi temizle ve 1. Tura sıfırla',
             openReport: 'Raporlar', openReportTip: 'İnceleme raporunu aç', openReportDirTip: 'İnceleme raporunu görüntüle', readerBack: 'Geri', readerLoading: 'Rapor yükleniyor…', readerHistoryTab: 'Geçmiş', readerFixPrefix: 'Düzelt · ', readerTruncated: 'Raporun ilk 180 KB bölümü gösteriliyor.', readerEmpty: 'Rapor boş.', toastOpenReportFailed: 'Rapor açılamadı: {err}',
             toastRunCleared: 'İlerleme temizlendi — sonraki inceleme 1. Turdan başlar',
-            stopReview: 'Durdur', stopping: 'Durduruluyor…',
+            stopReview: 'İncelemeyi durdur', stopping: 'Durduruluyor…',
             stopReviewTip: 'Aktif tüm ajanlara burada durmalarını ve şu ana kadar bulunan tüm kusurları listelemelerini söyle',
             vStopping: 'Özetleniyor…',
             toastStopped: '{agents} durduruldu ve mevcut kusurları listelemesi istendi',
@@ -8886,8 +9016,7 @@
             v3ClearSelection: 'Seçimi temizle',
             v3SelectedCount: '{n} seçili',
             v3RefreshStatus: 'Durumu yenile',
-            v3NextSetupRunning: 'Çalışma detayları ve sonraki ayar',
-            v3NextSetupRunningSub: 'Değişiklikler mevcut çalışmayı değil sonraki incelemeyi etkiler',
+            v3RunningLockedHint: 'Çalışırken kilitli',
             v3NextSetupContinue: 'Sonraki yeni inceleme ayarları',
             v3NextSetupSub: 'Değişiklikler sonraki 1. Tur incelemede geçerli olur',
             v3LockedRunTag: 'Bu çalışmaya kilitli',
@@ -9052,7 +9181,7 @@
             pollRunTip: 'Fortschritt jetzt aktualisieren', clearRunTip: 'Fortschritt ausblenden & auf Runde 1 setzen',
             openReport: 'Berichte', openReportTip: 'Review-Bericht öffnen', openReportDirTip: 'Review-Bericht anzeigen', readerBack: 'Zurück', readerLoading: 'Bericht wird geladen…', readerHistoryTab: 'Verlauf', readerFixPrefix: 'Fix · ', readerTruncated: 'Erste 180 KB des Berichts werden angezeigt.', readerEmpty: 'Bericht ist leer.', toastOpenReportFailed: 'Bericht konnte nicht geöffnet werden: {err}',
             toastRunCleared: 'Fortschritt zurückgesetzt — nächster Lauf startet in Runde 1',
-            stopReview: 'Stoppen', stopping: 'Wird gestoppt…',
+            stopReview: 'Review stoppen', stopping: 'Wird gestoppt…',
             stopReviewTip: 'Alle aktiven Agenten anweisen, hier zu stoppen und alle bisher gefundenen Mängel aufzulisten',
             vStopping: 'Abschluss…',
             toastStopped: '{agents} angewiesen zu stoppen und bisherige Mängel aufzulisten',
@@ -9262,8 +9391,7 @@
             v3ClearSelection: 'Auswahl leeren',
             v3SelectedCount: '{n} gewählt',
             v3RefreshStatus: 'Aktualisieren',
-            v3NextSetupRunning: 'Laufdetails & nächste Prüfung',
-            v3NextSetupRunningSub: 'Änderungen gelten für die nächste, nicht die laufende Prüfung',
+            v3RunningLockedHint: 'Während Lauf gesperrt',
             v3NextSetupContinue: 'Nächstes neues Review anpassen',
             v3NextSetupSub: 'Änderungen gelten für dein nächstes Runde-1-Review',
             v3LockedRunTag: 'An diesen Lauf gebunden',
@@ -9564,6 +9692,10 @@
 
         var PLUS_ICON =
           '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>'
+
+        var LOCK_XS_ICON =
+          '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<rect x="2.2" y="5.4" width="7.6" height="5.2" rx="1.2"/><path d="M3.8 5.4V3.8a2.2 2.2 0 0 1 4.4 0v1.6"/></svg>'
 
         var MAX_EXTRA_SLOTS_PER_AGENT = 3
         var MAX_TOTAL_EXTRA_SLOTS = 12
@@ -10645,8 +10777,9 @@
           return s
         }
 
-        function renderSpeedRowHtml(agentId, speeds, activeSpeed) {
+        function renderSpeedRowHtml(agentId, speeds, activeSpeed, isLocked) {
           if (!speeds || speeds.length === 0) return ''
+          var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
           var activeVal = activeSpeed ? activeSpeed.value : 'standard'
           var buttons = [
             '<button type="button" class="seg-btn' +
@@ -10655,7 +10788,9 @@
               esc(agentId) +
               '" data-speed="standard" aria-pressed="' +
               (activeVal === 'standard' ? 'true' : 'false') +
-              '">' +
+              '"' +
+              lockAttrs +
+              '>' +
               esc(T('standard')) +
               '</button>'
           ]
@@ -10676,6 +10811,7 @@
                 (isSelected ? 'true' : 'false') +
                 '"' +
                 (sp.description ? ' title="' + esc(formatSpeedHint(sp.description)) + '"' : '') +
+                lockAttrs +
                 '>' +
                 (isFlex ? '' : BOLT_ICON) +
                 esc(sp.label) +
@@ -10707,8 +10843,9 @@
           )
         }
 
-        function renderEffortRowHtml(agentId, efforts, activeEffortValue, labelFn) {
+        function renderEffortRowHtml(agentId, efforts, activeEffortValue, labelFn, isLocked) {
           if (!efforts || efforts.length === 0) return ''
+          var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
           if (efforts.length === 1) {
             var singleLabel = labelFn(efforts[0])
             if (isDefaultEffortLabel(singleLabel)) return ''
@@ -10743,7 +10880,9 @@
               esc(agentId) +
               '" aria-label="' +
               esc(formatSlotCardToastName(agentId, state.snapshot && state.snapshot.config) + ' ' + T('effort')) +
-              '">' +
+              '"' +
+              lockAttrs +
+              '>' +
               opts +
               '</select>' +
               CHEVRON_DOWN +
@@ -10769,7 +10908,9 @@
                 esc(isDefaultEffortLabel(fullLabel) ? T('defaultLabel') : fullLabel) +
                 '" aria-pressed="' +
                 (active ? 'true' : 'false') +
-                '">' +
+                '"' +
+                lockAttrs +
+                '>' +
                 esc(shortLabel) +
                 '</button>'
               )
@@ -10836,30 +10977,32 @@
           return bits.join(' · ')
         }
 
-        function renderCardHeaderHtml(snap, slotId, label, isSelected, selectedCount, isExpanded) {
+        function renderCardHeaderHtml(snap, slotId, label, isSelected, selectedCount, isExpanded, isLocked) {
           var parsed = parseSlotId(slotId)
           var baseId = parsed ? parsed.baseAgent : slotId
           var extra = Boolean(parsed && parsed.isExtra)
+          var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
           var iconSpec = ICONS[baseId] || ICONS.codex
           var iconClass = iconSpec.mode === 'fullbleed' ? 'agent-icon is-fullbleed' : 'agent-icon is-glyph'
           var pillInner = isSelected
             ? (selectedCount > 1 ? CHECK_ICON : '<span class="default-pill-dot" aria-hidden="true"></span>') + esc(T('pillSelected'))
             : esc(T('pillAdd'))
-          var pillTitle = isSelected ? T('removeChipTip') : T('pillAdd')
+          var pillTitle = isLocked ? T('v3RunningLockedHint') : (isSelected ? T('removeChipTip') : T('pillAdd'))
           var badgeHtml = extra
             ? '<span class="slot-badge" aria-label="#' + esc(parsed.instance) + '">#' + esc(parsed.instance) + '</span>'
             : ''
           var slotBtnHtml = ''
           if (extra) {
             var removeName = formatSlotCardToastName(slotId, snap && snap.config)
-            var removeBusy = Boolean(state.mutatingSlot || pendingWrites > 0)
+            var removeBusy = Boolean(isLocked || state.mutatingSlot || pendingWrites > 0)
             slotBtnHtml =
               '<button type="button" class="slot-action-btn is-remove" data-action="remove-extra-slot" data-slot-id="' +
               esc(slotId) +
               '"' +
               (removeBusy ? ' disabled' : '') +
+              (isLocked ? ' aria-disabled="true"' : '') +
               ' title="' +
-              esc(T('removeSlotTitle', { name: removeName })) +
+              esc(isLocked ? T('v3RunningLockedHint') : T('removeSlotTitle', { name: removeName })) +
               '" aria-label="' +
               esc(T('removeSlotAria', { name: removeName })) +
               '">' +
@@ -10867,14 +11010,15 @@
               '</button>'
           } else if (isExpanded) {
             var limit = getAddSlotLimitState(snap && snap.config, baseId)
-            var addDisabled = Boolean(state.mutatingSlot || pendingWrites > 0 || !limit.allowed)
-            var addTitle = limit.allowed ? T('addSlotTitle', { name: label }) : limit.reason
+            var addDisabled = Boolean(isLocked || state.mutatingSlot || pendingWrites > 0 || !limit.allowed)
+            var addTitle = isLocked ? T('v3RunningLockedHint') : (limit.allowed ? T('addSlotTitle', { name: label }) : limit.reason)
             var addAria = limit.allowed ? T('addSlotAria', { name: label }) : limit.reason
             slotBtnHtml =
               '<button type="button" class="slot-action-btn" data-action="add-extra-slot" data-base-agent="' +
               esc(baseId) +
               '"' +
               (addDisabled ? ' disabled' : '') +
+              (isLocked ? ' aria-disabled="true"' : '') +
               ' title="' +
               esc(addTitle) +
               '" aria-label="' +
@@ -10891,10 +11035,12 @@
               '" data-action="toggle-lead-reviewer" data-agent="' +
               esc(slotId) +
               '" title="' +
-              esc(isLead ? T('leadClearTip') : T('leadSetTip')) +
+              esc(isLocked ? T('v3RunningLockedHint') : (isLead ? T('leadClearTip') : T('leadSetTip'))) +
               '" aria-pressed="' +
               (isLead ? 'true' : 'false') +
-              '">' +
+              '"' +
+              lockAttrs +
+              '>' +
               (isLead ? '★ ' + esc(T('v3LeadActiveBtn')) : '☆ ' + esc(T('v3LeadSetBtn'))) +
               '</button>'
             : ''
@@ -10902,14 +11048,20 @@
             ? '<span class="agent-compact-model">' + esc(formatCompactCardModelSummary(snap, slotId)) + '</span>'
             : ''
           return (
-            '<div class="card-head" data-drag-handle="true" title="' +
-            esc(T('dragTitle')) +
+            '<div class="card-head"' +
+            (isLocked ? ' draggable="false"' : ' data-drag-handle="true"') +
+            ' title="' +
+            esc(isLocked ? T('v3RunningLockedHint') : T('dragTitle')) +
             '">' +
             '<div class="agent-identity">' +
-            '<span class="drag-grip" role="button" tabindex="0" aria-label="' +
+            '<span class="drag-grip" role="button" tabindex="' +
+            (isLocked ? '-1' : '0') +
+            '"' +
+            (isLocked ? ' aria-disabled="true"' : '') +
+            ' aria-label="' +
             esc(T('gripAria')) +
             '" title="' +
-            esc(T('gripAria')) +
+            esc(isLocked ? T('v3RunningLockedHint') : T('gripAria')) +
             '">' +
             GRIP_ICON +
             '</span>' +
@@ -10917,7 +11069,9 @@
             esc(slotId) +
             '" aria-expanded="' +
             (isExpanded ? 'true' : 'false') +
-            '">' +
+            '"' +
+            lockAttrs +
+            '>' +
             '<span class="' +
             iconClass +
             '" aria-hidden="true">' +
@@ -10945,7 +11099,9 @@
             esc(pillTitle) +
             '" aria-pressed="' +
             (isSelected ? 'true' : 'false') +
-            '">' +
+            '"' +
+            lockAttrs +
+            '>' +
             pillInner +
             '</button>' +
             '</div>' +
@@ -10953,7 +11109,7 @@
           )
         }
 
-        function renderStandardCardHtml(snap, slotId, label) {
+        function renderStandardCardHtml(snap, slotId, label, isLocked) {
           var config = snap.config
           var baseId = baseAgentOf(slotId)
           var extra = isExtraSlot(slotId)
@@ -10985,6 +11141,7 @@
           var isExpanded = isCardExpanded(snap, slotId, isSelected)
           var cardAriaName = formatSlotCardToastName(slotId, config)
 
+          var cardLockAttrs = isLocked ? ' draggable="false" data-running-locked="true"' : ''
           if (!isExpanded) {
             return (
               '<article class="agent-card is-collapsed' +
@@ -10993,8 +11150,9 @@
               esc(slotId) +
               '" data-card-expanded="false"' +
               (extra ? ' data-base-agent="' + esc(baseId) + '" data-extra-slot="true"' : '') +
+              cardLockAttrs +
               '>' +
-              renderCardHeaderHtml(snap, slotId, label, isSelected, reviewers.length, false) +
+              renderCardHeaderHtml(snap, slotId, label, isSelected, reviewers.length, false, isLocked) +
               '</article>'
             )
           }
@@ -11041,8 +11199,9 @@
             esc(slotId) +
             '" data-card-expanded="true"' +
             (extra ? ' data-base-agent="' + esc(baseId) + '" data-extra-slot="true"' : '') +
+            cardLockAttrs +
             '>' +
-            renderCardHeaderHtml(snap, slotId, label, isSelected, reviewers.length, true) +
+            renderCardHeaderHtml(snap, slotId, label, isSelected, reviewers.length, true, isLocked) +
             '<div class="card-rows">' +
             '<div class="control-row">' +
             '<span class="row-label">' +
@@ -11051,7 +11210,7 @@
             '<div class="row-control"><div class="select-wrap">' +
             '<select class="select-input" data-action="select-model" data-agent="' +
             esc(slotId) +
-            '"' + (caps.model ? '' : ' disabled') + ' title="' +
+            '"' + (!caps.model || isLocked ? ' disabled' : '') + (isLocked ? ' aria-disabled="true"' : '') + ' title="' +
             esc(current.model) +
             '" aria-label="' +
             esc(cardAriaName + ' ' + T('model')) +
@@ -11063,8 +11222,8 @@
             '</div>' +
             renderEffortRowHtml(slotId, efforts, activeEffort, function (e) {
               return e
-            }) +
-            renderSpeedRowHtml(slotId, supportedSpeeds, activeSpeed) +
+            }, isLocked) +
+            renderSpeedRowHtml(slotId, supportedSpeeds, activeSpeed, isLocked) +
             (hasServiceTierSpeed
               ? '<span class="row-hint is-wrap" data-speed-scope-hint="terminal" title="' +
                 esc(T('speedTerminalTip')) +
@@ -11082,7 +11241,7 @@
           )
         }
 
-        function renderDevinCardHtml(snap, slotId) {
+        function renderDevinCardHtml(snap, slotId, isLocked) {
           var targetSlot = slotId || 'devin'
           var extra = isExtraSlot(targetSlot)
           var config = snap.config
@@ -11092,6 +11251,8 @@
           var dev = resolveDevinSelection(snap, targetSlot)
           var cur = dev.current || config.agents.devin
           var cardAriaName = formatSlotCardToastName(targetSlot, config)
+          var devinCardLockAttrs = isLocked ? ' draggable="false" data-running-locked="true"' : ''
+          var devinCtrlLockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
 
           if (!isExpanded) {
             return (
@@ -11101,8 +11262,9 @@
               esc(targetSlot) +
               '" data-card-expanded="false"' +
               (extra ? ' data-base-agent="devin" data-extra-slot="true"' : '') +
+              devinCardLockAttrs +
               '>' +
-              renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length, false) +
+              renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length, false, isLocked) +
               '</article>'
             )
           }
@@ -11115,8 +11277,9 @@
               esc(targetSlot) +
               '" data-card-expanded="true"' +
               (extra ? ' data-base-agent="devin" data-extra-slot="true"' : '') +
+              devinCardLockAttrs +
               '>' +
-              renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length, true) +
+              renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length, true, isLocked) +
               '<div class="card-rows"><span class="row-hint">' + esc(T('devinEmpty')) + '</span></div>' +
               '</article>'
             )
@@ -11181,7 +11344,9 @@
                 '</div>' +
                 '<button type="button" class="switch-btn" role="switch" data-action="toggle-devin-hook" aria-checked="true" aria-label="' +
                 esc(T('devinApply')) +
-                '">' +
+                '"' +
+                devinCtrlLockAttrs +
+                '>' +
                 '<span class="switch-knob" aria-hidden="true"></span>' +
                 '</button>' +
                 '</div>'
@@ -11194,8 +11359,9 @@
             esc(targetSlot) +
             '" data-card-expanded="true"' +
             (extra ? ' data-base-agent="devin" data-extra-slot="true"' : '') +
+            devinCardLockAttrs +
             '>' +
-            renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length, true) +
+            renderCardHeaderHtml(snap, targetSlot, 'Devin', isSelected, reviewers.length, true, isLocked) +
             '<div class="card-rows">' +
             '<div class="control-row">' +
             '<span class="row-label">' +
@@ -11210,7 +11376,9 @@
             esc(cardAriaName + ' ' + T('devinVendor')) +
             '" title="' +
             esc(T('devinVendor')) +
-            '">' +
+            '"' +
+            devinCtrlLockAttrs +
+            '>' +
             vendorOptionsHtml +
             '</select>' +
             CHEVRON_DOWN +
@@ -11222,7 +11390,9 @@
             esc(cardAriaName + ' ' + T('model')) +
             '" title="' +
             esc(cur.model) +
-            '">' +
+            '"' +
+            devinCtrlLockAttrs +
+            '>' +
             familyOptionsHtml +
             '</select>' +
             CHEVRON_DOWN +
@@ -11232,8 +11402,8 @@
             '</div>' +
             renderEffortRowHtml(targetSlot, dev.familyObj.efforts, dev.effortObj.id, function (e) {
               return e.label
-            }) +
-            renderSpeedRowHtml(targetSlot, dev.effortSpeeds, dev.activeSpeed) +
+            }, isLocked) +
+            renderSpeedRowHtml(targetSlot, dev.effortSpeeds, dev.activeSpeed, isLocked) +
             hookOrHintHtml +
             '</div>' +
             '</article>'
@@ -11288,7 +11458,7 @@
           )
         }
 
-        function presetApplyResultHtml(snap) {
+        function presetApplyResultHtml(snap, isLocked) {
           var r = state.lastPresetApply
           if (!r || !Array.isArray(r.agents)) return ''
           var rEntry = snap.config.presets[r.preset]
@@ -11303,7 +11473,7 @@
             return '<div class="preset-apply-line">' + esc(text) + '</div>'
           }).join('')
           var reapplyHtml = r.skipped > 0
-            ? '<button type="button" class="preset-reapply-btn" data-action="reapply-preset" data-preset="' + esc(r.preset) + '">' + esc(T('v3PresetReapply')) + '</button>'
+            ? '<button type="button" class="preset-reapply-btn" data-action="reapply-preset" data-preset="' + esc(r.preset) + '"' + (isLocked ? ' disabled aria-disabled="true"' : '') + '>' + esc(T('v3PresetReapply')) + '</button>'
             : ''
           return (
             '<div class="preset-apply-result' +
@@ -11378,11 +11548,11 @@
           return { primary: primary, secondary: secondary }
         }
 
-        function renderAgentCardById(snap, id) {
+        function renderAgentCardById(snap, id, isLocked) {
           var baseId = baseAgentOf(id)
           var meta = AGENT_META[baseId]
           if (!meta || !isKnownSlot(snap.config, id)) return ''
-          return meta.kind === 'devin' ? renderDevinCardHtml(snap, id) : renderStandardCardHtml(snap, id, meta.label)
+          return meta.kind === 'devin' ? renderDevinCardHtml(snap, id, isLocked) : renderStandardCardHtml(snap, id, meta.label, isLocked)
         }
 
         var MIN_REVIEW_ROUNDS = 1
@@ -13808,6 +13978,12 @@
           return null
         }
 
+        function isRunningLocked() {
+          var lr = state.lastLaunch
+          var ov = lr ? computeRunOverview(lr) : null
+          return Boolean(state.stopping || requestUncertain || isRunEffectivelyActive(lr, ov))
+        }
+
         function resolvePanelViewState(snap, lr, ov) {
           var isBot = isBotChatOnlyMode(snap)
           var effectiveActive = isRunEffectivelyActive(lr, ov)
@@ -14045,7 +14221,7 @@
           return baseLbl
         }
 
-        function renderFixPlanPreviewInnerHtml(snap) {
+        function renderFixPlanPreviewInnerHtml(snap, isLocked) {
           var plan = resolveDisplayedFixPlan(snap)
           var reviewers = getSelectedReviewers(snap.config)
           var leadSlot = getLeadReviewer(snap.config)
@@ -14055,6 +14231,7 @@
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var activeFixMode = !autoFix ? 'off' : fixWithReviewer ? 'reviewer' : 'origin'
           var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+          var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
 
           var baseCounts = {}
           for (var bc = 0; bc < reviewers.length; bc++) {
@@ -14082,7 +14259,9 @@
           }
           var moreBtnHtml =
             hiddenCount > 0
-              ? '<button type="button" class="role-flow-more-btn" data-action="toggle-reviewers-expand">+' +
+              ? '<button type="button" class="role-flow-more-btn" data-action="toggle-reviewers-expand"' +
+                lockAttrs +
+                '>+' +
                 esc(hiddenCount) +
                 '</button>'
               : ''
@@ -14091,7 +14270,9 @@
             '<span class="role-node">1</span>' +
             '<div class="role-flow-body">' +
             '<div class="role-flow-line">' +
-            '<button type="button" class="role-flow-row-btn" data-action="focus-agents-section" style="flex:1 1 130px;width:auto">' +
+            '<button type="button" class="role-flow-row-btn" data-action="focus-agents-section" style="flex:1 1 130px;width:auto"' +
+            lockAttrs +
+            '>' +
             '<span class="role-flow-left">' +
             '<span class="role-flow-k">' +
             esc(T('v3StepReview', { n: reviewers.length })) +
@@ -14100,7 +14281,9 @@
             '</span>' +
             '</button>' +
             moreBtnHtml +
-            '<button type="button" class="role-flow-act" data-action="focus-agents-section" style="border:0;background:transparent;padding:0;font-family:inherit;cursor:pointer">' +
+            '<button type="button" class="role-flow-act" data-action="focus-agents-section" style="border:0;background:transparent;padding:0;font-family:inherit;cursor:pointer"' +
+            lockAttrs +
+            '>' +
             esc(T('v3StepEdit')) +
             '</button>' +
             '</div>' +
@@ -14122,7 +14305,9 @@
               '<div class="role-flow-line">' +
               '<button type="button" class="role-flow-row-btn" data-action="focus-agents-section" title="' +
               esc(leadFull + ' — ' + T('flowLeadTip')) +
-              '">' +
+              '"' +
+              lockAttrs +
+              '>' +
               '<span class="role-flow-left">' +
               '<span class="role-flow-k">' +
               esc(T('v3StepLead')) +
@@ -14181,7 +14366,7 @@
               }
             }
             var fixNodeCls = isWarnState ? 'role-node is-warn' : activeFixMode !== 'off' ? 'role-node is-fix' : 'role-node'
-            var segDisabled = Boolean(state.launching || state.stopping)
+            var segDisabled = Boolean(isLocked || state.launching || state.stopping)
             var fixOpts = [
               { id: 'off', label: T('v3FixOff') },
               { id: 'origin', label: T('v3FixOrigin') },
@@ -14199,6 +14384,7 @@
                   esc(opt.id) +
                   '"' +
                   (segDisabled ? ' disabled' : '') +
+                  (isLocked ? ' aria-disabled="true"' : '') +
                   '>' +
                   esc(opt.label) +
                   '</button>'
@@ -14249,7 +14435,7 @@
           )
         }
 
-        function renderOptionsDisclosureHtml(snap) {
+        function renderOptionsDisclosureHtml(snap, isLocked) {
           var isBotReadOnly = isBotChatOnlyMode(snap)
           var rounds = getMaxReviewRounds(snap.config)
           var roundsText = rounds === 1 ? T('roundOne', { n: rounds }) : T('roundMany', { n: rounds })
@@ -14271,7 +14457,9 @@
                 : 'ws-profile-badge'
           var displayName = typeof wp.displayName === 'string' ? wp.displayName.trim() : ''
           var hasRepoParent = Boolean(wp.repoId && source === 'workspace')
-          var actionsDisabled = pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : ''
+          var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
+          var actionsDisabled = isLocked || pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : ''
+          var wsActionAria = isLocked ? ' aria-disabled="true"' : ''
 
           var line1Text = isBotReadOnly
             ? (autoCloseSessions ? T('v3OptLine1BotOn') : T('v3OptLine1BotOff'))
@@ -14294,7 +14482,8 @@
                 '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="-1" aria-label="' +
                 esc(T('decRounds')) +
                 '"' +
-                (rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
+                (isLocked || rounds <= MIN_REVIEW_ROUNDS ? ' disabled' : '') +
+                (isLocked ? ' aria-disabled="true"' : '') +
                 '>' +
                 MINUS_ICON +
                 '</button>' +
@@ -14304,7 +14493,8 @@
                 '<button type="button" class="stepper-btn" data-action="step-max-rounds" data-delta="1" aria-label="' +
                 esc(T('incRounds')) +
                 '"' +
-                (rounds >= PANEL_MAX_REVIEW_ROUNDS ? ' disabled' : '') +
+                (isLocked || rounds >= PANEL_MAX_REVIEW_ROUNDS ? ' disabled' : '') +
+                (isLocked ? ' aria-disabled="true"' : '') +
                 '>' +
                 PLUS_ICON +
                 '</button>' +
@@ -14317,6 +14507,7 @@
                 '<div class="opt-drawer-ws-actions">' +
                 '<button type="button" class="ws-profile-btn" data-action="save-workspace-global"' +
                 actionsDisabled +
+                wsActionAria +
                 ' title="' +
                 esc(T('wsSaveGlobalTip')) +
                 '">' +
@@ -14325,6 +14516,7 @@
                 (hasRepoParent
                   ? '<button type="button" class="ws-profile-btn" data-action="reset-workspace-profile" data-reset-scope="inherit"' +
                     actionsDisabled +
+                    wsActionAria +
                     ' title="' +
                     esc(T('v3WsResetInherit')) +
                     '">' +
@@ -14333,6 +14525,7 @@
                   : '') +
                 '<button type="button" class="ws-profile-btn" data-action="reset-workspace-profile" data-reset-scope="global"' +
                 actionsDisabled +
+                wsActionAria +
                 ' title="' +
                 esc(T('wsResetGlobalTip')) +
                 '">' +
@@ -14357,7 +14550,9 @@
               (allowAutoPass ? 'true' : 'false') +
               '" aria-label="' +
               esc(T('autoPass')) +
-              '">' +
+              '"' +
+              lockAttrs +
+              '>' +
               '<span class="switch-knob" aria-hidden="true"></span>' +
               '</button>' +
               '</div>' +
@@ -14374,7 +14569,9 @@
               (autoCloseSessions ? 'true' : 'false') +
               '" aria-label="' +
               esc(T('autoClose')) +
-              '">' +
+              '"' +
+              lockAttrs +
+              '>' +
               '<span class="switch-knob" aria-hidden="true"></span>' +
               '</button>' +
               '</div>' +
@@ -14400,12 +14597,17 @@
           return (
             '<div class="opt-drawer' +
             (state.optionsDrawerOpen ? ' is-open' : '') +
+            (isLocked ? ' is-locked' : '') +
             '" id="cr-options-drawer" data-auto-close="' +
             (autoCloseSessions ? 'on' : 'off') +
-            '">' +
+            '"' +
+            (isLocked ? ' data-running-locked="true" aria-disabled="true"' : '') +
+            '>' +
             '<button type="button" class="opt-drawer-btn" data-action="toggle-options-drawer" aria-expanded="' +
             (state.optionsDrawerOpen ? 'true' : 'false') +
-            '">' +
+            '"' +
+            lockAttrs +
+            '>' +
             '<span class="opt-drawer-line1">' +
             '<span class="opt-drawer-line1-text">' +
             esc(line1Text) +
@@ -14421,7 +14623,115 @@
           )
         }
 
-        function renderIdleLaunchCardHtml(snap, runOverview) {
+        function renderRunningActiveZoneInnerHtml(snap, lr, ov, viewState) {
+          var isUnknown = Boolean(viewState && viewState.unknownSync)
+          var isStopping = Boolean(viewState && viewState.stopping)
+          var launched = lr && Array.isArray(lr.launched) ? lr.launched : []
+          var runStart =
+            (ov && ov.isLeadConfirming && lr && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
+            (ov && ov.isFixing && lr && lr.fixHandoff && lr.fixHandoff.startedAt) ||
+            resolveActiveRunStartTs(lr) ||
+            (launched[0] && launched[0].startedAt) ||
+            0
+          var roundPillHtml = ov
+            ? '<span class="run-round-pill">' + esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) + '</span>'
+            : ''
+          var heroBadgesHtml = renderHeroRunBadgesHtml(lr, ov)
+          var verdictText = isUnknown
+            ? T('checkStatus')
+            : isStopping
+              ? T('vStopping')
+              : (ov ? ov.verdictLabel : T('starting'))
+          var verdictCls = isUnknown || isStopping ? 'is-warn' : (ov ? ov.verdictClass : 'is-running')
+          var elapsedHtml = runStart
+            ? '<span class="run-total-metric run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
+            : ''
+          var pollBtnHtml =
+            '<button type="button" class="run-icon-btn" data-action="poll-run" title="' +
+            esc(T('v3RefreshStatus')) +
+            '" aria-label="' +
+            esc(T('v3RefreshStatus')) +
+            '">' +
+            REFRESH_XS_ICON +
+            '</button>'
+          var barRatio = ov ? ov.avgRatio : 0.15
+          var barCls = isUnknown || isStopping ? ' is-warn' : (ov && ov.barClass ? ' ' + ov.barClass : '')
+
+          var actionBtnsHtml = ''
+          if (isUnknown) {
+            actionBtnsHtml =
+              '<button type="button" class="launch-primary-btn" data-action="check-run-status"' +
+              (state.launching ? ' disabled' : '') +
+              '><span>' +
+              esc(T('checkStatus')) +
+              '</span></button>' +
+              '<div class="launch-secondary-row">' +
+              (lr
+                ? '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
+                  esc(T('stopReviewTip')) +
+                  '"' +
+                  (state.stopping || state.launching ? ' disabled' : '') +
+                  '>' +
+                  STOP_XS_ICON +
+                  '<span>' +
+                  esc(state.stopping ? T('stopping') : T('stopReview')) +
+                  '</span></button>'
+                : '') +
+              '</div>'
+          } else {
+            actionBtnsHtml =
+              '<div class="launch-secondary-row">' +
+              '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
+              esc(T('stopReviewTip')) +
+              '"' +
+              (isStopping || state.launching ? ' disabled' : '') +
+              '>' +
+              STOP_XS_ICON +
+              '<span>' +
+              esc(isStopping ? T('stopping') : T('stopReview')) +
+              '</span></button>' +
+              '</div>'
+          }
+
+          var progressBodyHtml = lr && ov
+            ? renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: false, isRunning: true })
+            : ''
+
+          return (
+            '<div class="run-hero-head">' +
+            '<div class="run-hero-left">' +
+            roundPillHtml +
+            heroBadgesHtml +
+            '<span class="run-verdict-badge ' +
+            verdictCls +
+            '" role="status" aria-live="polite" aria-atomic="true">' +
+            esc(verdictText) +
+            '</span>' +
+            '</div>' +
+            '<div class="run-hero-right">' +
+            elapsedHtml +
+            pollBtnHtml +
+            '</div>' +
+            '</div>' +
+            '<div class="run-bar-track" aria-hidden="true">' +
+            '<div class="run-bar-fill' +
+            barCls +
+            '" style="transform:scaleX(' +
+            barRatio.toFixed(3) +
+            ')"></div>' +
+            '</div>' +
+            '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
+            actionBtnsHtml +
+            '</div>' +
+            '<div id="cr-run-progress-slot">' +
+            progressBodyHtml +
+            '</div>'
+          )
+        }
+
+        function renderIdleLaunchCardHtml(snap, runOverview, lr, viewState) {
+          var isRunning = Boolean(viewState && viewState.kind === 'running')
+          var lockAttrs = isRunning ? ' disabled aria-disabled="true"' : ''
           var activeMode = getReviewMode(snap.config)
           var isArchMode = activeMode === 'architecture'
           var isBotReadOnly = isBotChatOnlyMode(snap)
@@ -14435,12 +14745,14 @@
               '" role="radio" aria-checked="' +
               (active ? 'true' : 'false') +
               '" tabindex="' +
-              (active ? '0' : '-1') +
+              (isRunning ? '-1' : (active ? '0' : '-1')) +
               '" data-action="set-review-mode" data-mode="' +
               esc(modeVal) +
               '" title="' +
-              esc(getReviewModeTip(modeVal)) +
-              '">' +
+              esc(isRunning ? T('v3RunningLockedHint') : getReviewModeTip(modeVal)) +
+              '"' +
+              lockAttrs +
+              '>' +
               esc(getReviewModeLabel(modeVal)) +
               '</button>'
             )
@@ -14467,7 +14779,9 @@
               '</span>' +
               '<select class="v3-scope-select" id="cr-scope-select" data-action="select-review-scope" aria-label="' +
               esc(T('scopeAria')) +
-              '">' +
+              '"' +
+              lockAttrs +
+              '>' +
               scopeOptsHtml +
               '</select>' +
               CHEVRON_DOWN +
@@ -14475,16 +14789,42 @@
           }
 
           var scopePreviewHtml = renderScopePreviewInnerHtml(snap)
-          var fixPlanPreviewHtml = renderFixPlanPreviewInnerHtml(snap)
+          var fixPlanPreviewHtml = renderFixPlanPreviewInnerHtml(snap, isRunning)
           var focusPh = isArchMode ? T('v3FocusPhArch') : T('v3FocusPh')
-          var focusTip = isArchMode ? T('focusTipArch') : T('focusTip')
-          var ctaHtml = renderIdleLaunchCtaHtml(snap, runOverview)
-          var optDrawerHtml = renderOptionsDisclosureHtml(snap)
+          var focusTip = isRunning ? T('v3RunningLockedHint') : (isArchMode ? T('focusTipArch') : T('focusTip'))
+          var primarySlotHtml = isRunning
+            ? '<div class="run-active-zone" id="cr-run-active-zone" data-run-active-zone="true">' +
+              renderRunningActiveZoneInnerHtml(snap, lr, runOverview, viewState) +
+              '</div>'
+            : '<div class="launch-actions" id="cr-launch-actions-slot">' +
+              renderIdleLaunchCtaHtml(snap, runOverview) +
+              '</div>'
+          var optDrawerHtml = renderOptionsDisclosureHtml(snap, isRunning)
+          var lockStripHtml = isRunning
+            ? '<div class="running-lock-strip" data-running-lock-hint="true">' +
+              LOCK_XS_ICON +
+              '<span>' +
+              esc(T('v3RunningLockedHint')) +
+              '</span>' +
+              '</div>'
+            : ''
 
           return (
-            '<section class="v3-card" id="cr-idle-launch-card" data-view-card="idle" aria-label="' +
+            '<section class="v3-card' +
+            (isRunning ? ' is-running-active' : '') +
+            '" id="cr-idle-launch-card" data-view-card="' +
+            (isRunning ? 'running' : 'idle') +
+            '"' +
+            (isRunning ? ' data-running-locked="true"' : '') +
+            ' aria-label="' +
             esc(T('reviewPolicy')) +
             '">' +
+            lockStripHtml +
+            '<div class="v3-setup-fields' +
+            (isRunning ? ' is-locked' : '') +
+            '" id="cr-setup-fields"' +
+            (isRunning ? ' aria-disabled="true"' : '') +
+            '>' +
             '<div class="v3-top-row">' +
             '<div class="v3-mode-seg" role="radiogroup" aria-label="' +
             esc(T('reviewModeAria')) +
@@ -14507,10 +14847,11 @@
             esc(focusTip) +
             '" aria-label="' +
             esc(T('focusAria')) +
-            '" />' +
-            '<div class="launch-actions" id="cr-launch-actions-slot">' +
-            ctaHtml +
+            '"' +
+            lockAttrs +
+            ' />' +
             '</div>' +
+            primarySlotHtml +
             optDrawerHtml +
             '</section>'
           )
@@ -14573,110 +14914,6 @@
             out += '<span class="run-fix-badge" title="' + esc(T('crossReviewTip', { fixer: fixNames })) + '">' + esc(T('crossReviewBadge')) + '</span>'
           }
           return out
-        }
-
-        function renderRunningHeroCardHtml(snap, lr, ov, viewState) {
-          var isUnknown = Boolean(viewState.unknownSync)
-          var isStopping = Boolean(viewState.stopping)
-          var launched = lr && Array.isArray(lr.launched) ? lr.launched : []
-          var runStart =
-            (ov && ov.isLeadConfirming && lr && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
-            (ov && ov.isFixing && lr && lr.fixHandoff && lr.fixHandoff.startedAt) ||
-            resolveActiveRunStartTs(lr) ||
-            (launched[0] && launched[0].startedAt) ||
-            0
-          var roundPillHtml = ov
-            ? '<span class="run-round-pill">' + esc(T('roundOf', { r: ov.round, max: ov.maxRounds })) + '</span>'
-            : ''
-          var heroBadgesHtml = renderHeroRunBadgesHtml(lr, ov)
-          var verdictText = isUnknown
-            ? T('checkStatus')
-            : isStopping
-              ? T('vStopping')
-              : (ov ? ov.verdictLabel : T('starting'))
-          var verdictCls = isUnknown || isStopping ? 'is-warn' : (ov ? ov.verdictClass : 'is-running')
-          var elapsedHtml = runStart
-            ? '<span class="run-total-metric run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
-            : ''
-          var pollBtnHtml =
-            '<button type="button" class="run-icon-btn" data-action="poll-run" title="' +
-            esc(T('v3RefreshStatus')) +
-            '" aria-label="' +
-            esc(T('v3RefreshStatus')) +
-            '">' +
-            REFRESH_XS_ICON +
-            '</button>'
-          var barRatio = ov ? ov.avgRatio : 0.15
-          var barCls = isUnknown || isStopping ? ' is-warn' : (ov && ov.barClass ? ' ' + ov.barClass : '')
-
-          var actionBtnsHtml = ''
-          if (isUnknown) {
-            actionBtnsHtml =
-              '<button type="button" class="launch-primary-btn" data-action="check-run-status"' +
-              (state.launching ? ' disabled' : '') +
-              '><span>' +
-              esc(T('checkStatus')) +
-              '</span></button>' +
-              '<div class="launch-secondary-row">' +
-              (lr
-                ? '<button type="button" class="launch-secondary-btn" data-action="stop-review"' +
-                  (state.stopping || state.launching ? ' disabled' : '') +
-                  '>' +
-                  STOP_XS_ICON +
-                  '<span>' +
-                  esc(state.stopping ? T('stopping') : T('stopReview')) +
-                  '</span></button>'
-                : '') +
-              '</div>'
-          } else {
-            actionBtnsHtml =
-              '<div class="launch-secondary-row">' +
-              '<button type="button" class="launch-secondary-btn" data-action="stop-review"' +
-              (isStopping || state.launching ? ' disabled' : '') +
-              '>' +
-              STOP_XS_ICON +
-              '<span>' +
-              esc(isStopping ? T('stopping') : T('stopReview')) +
-              '</span></button>' +
-              '</div>'
-          }
-
-          var progressBodyHtml = lr && ov ? renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: false, isRunning: true }) : ''
-
-          return (
-            '<section class="v3-card" id="cr-hero-card" data-view-card="running" aria-label="' +
-            esc(verdictText) +
-            '">' +
-            '<div class="run-hero-head">' +
-            '<div class="run-hero-left">' +
-            roundPillHtml +
-            heroBadgesHtml +
-            '<span class="run-verdict-badge ' +
-            verdictCls +
-            '" role="status" aria-live="polite" aria-atomic="true">' +
-            esc(verdictText) +
-            '</span>' +
-            '</div>' +
-            '<div class="run-hero-right">' +
-            elapsedHtml +
-            pollBtnHtml +
-            '</div>' +
-            '</div>' +
-            '<div class="run-bar-track" aria-hidden="true">' +
-            '<div class="run-bar-fill' +
-            barCls +
-            '" style="transform:scaleX(' +
-            barRatio.toFixed(3) +
-            ')"></div>' +
-            '</div>' +
-            '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-            actionBtnsHtml +
-            '</div>' +
-            '<div id="cr-run-progress-slot">' +
-            progressBodyHtml +
-            '</div>' +
-            '</section>'
-          )
         }
 
         function renderRetryHeroCardHtml(snap, lr, ov) {
@@ -15148,7 +15385,9 @@
           )
         }
 
-        function renderAgentsSectionHtml(snap) {
+        function renderAgentsSectionHtml(snap, isLocked) {
+          var locked = Boolean(isLocked)
+          var lockAttrs = locked ? ' disabled aria-disabled="true"' : ''
           var lists = resolveAgentLists(snap.config)
           var primaryIds = lists.primary
           var secondaryIds = lists.secondary
@@ -15157,7 +15396,7 @@
 
           var primaryHtml = primaryIds
             .map(function (id) {
-              return renderAgentCardById(snap, id)
+              return renderAgentCardById(snap, id, locked)
             })
             .join('')
 
@@ -15166,7 +15405,7 @@
           }).length
           var secondaryHtml = secondaryIds
             .map(function (id) {
-              return renderAgentCardById(snap, id)
+              return renderAgentCardById(snap, id, locked)
             })
             .join('')
 
@@ -15189,14 +15428,21 @@
               return '<option value="' + esc(p.id) + '"' + (sel ? ' selected' : '') + '>' + esc(lbl) + '</option>'
             }).join('')
 
+          var selectionHintHtml = locked
+            ? '<span class="selection-lock-hint" data-running-lock-hint="true">' +
+              LOCK_XS_ICON +
+              '<span>' +
+              esc(T('v3RunningLockedHint')) +
+              '</span></span>'
+            : '<span>' + esc(T('dragHint')) + '</span>'
+
           var selectionMgrHtml =
             '<div class="selection-mgr-row">' +
-            '<span>' +
-            esc(T('dragHint')) +
-            '</span>' +
+            selectionHintHtml +
             (selectedReviewers.length > 0
               ? '<button type="button" class="selection-clear-btn" id="cr-clear-selection-btn" data-action="clear-selected-reviewers"' +
-                (pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : '') +
+                (locked || pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : '') +
+                (locked ? ' aria-disabled="true"' : '') +
                 '>' +
                 esc(T('v3ClearSelection')) +
                 '</button>'
@@ -15204,7 +15450,11 @@
             '</div>'
 
           return (
-            '<section class="section" id="cr-agents-section" aria-label="' +
+            '<section class="section' +
+            (locked ? ' is-running-locked' : '') +
+            '" id="cr-agents-section"' +
+            (locked ? ' data-running-locked="true" aria-disabled="true"' : '') +
+            ' aria-label="' +
             esc(T('primaryAgents')) +
             '">' +
             '<div class="agents-header-row">' +
@@ -15215,14 +15465,15 @@
             '<select class="preset-select" id="cr-preset-select" data-action="select-preset" aria-label="' +
             esc(T('v3PresetAria')) +
             '"' +
-            (pendingWrites > 0 ? ' disabled' : '') +
+            (locked || pendingWrites > 0 ? ' disabled' : '') +
+            (locked ? ' aria-disabled="true"' : '') +
             '>' +
             presetOptsHtml +
             '</select>' +
             CHEVRON_DOWN +
             '</div>' +
             '</div>' +
-            presetApplyResultHtml(snap) +
+            presetApplyResultHtml(snap, locked) +
             selectionMgrHtml +
             '<div class="agent-list" id="primary-list" data-drop-zone="primary">' +
             primaryHtml +
@@ -15235,12 +15486,17 @@
             '</section>' +
             '<section class="disclosure' +
             (state.otherOpen ? ' is-open' : '') +
-            '" id="other-disclosure" aria-label="' +
+            (locked ? ' is-running-locked' : '') +
+            '" id="other-disclosure"' +
+            (locked ? ' data-running-locked="true" aria-disabled="true"' : '') +
+            ' aria-label="' +
             esc(T('otherAgents')) +
             '">' +
             '<button type="button" class="disclosure-trigger" id="other-trigger" data-action="toggle-other" aria-expanded="' +
             (state.otherOpen ? 'true' : 'false') +
-            '">' +
+            '"' +
+            lockAttrs +
+            '>' +
             '<span class="disclosure-left">' +
             CHEVRON_RIGHT +
             '<span class="disclosure-title">' +
@@ -15280,13 +15536,13 @@
           )
         }
 
-        function renderNextSetupDrawerHtml(snap, runOverview, isRunningView) {
-          var title = isRunningView ? T('v3NextSetupRunning') : T('v3NextSetupContinue')
-          var sub = isRunningView ? T('v3NextSetupRunningSub') : T('v3NextSetupSub')
+        function renderNextSetupDrawerHtml(snap, runOverview) {
+          var title = T('v3NextSetupContinue')
+          var sub = T('v3NextSetupSub')
           var bodyHtml = state.nextSetupOpen
             ? '<div class="next-setup-body">' +
-              renderIdleLaunchCardHtml(snap, runOverview) +
-              renderAgentsSectionHtml(snap) +
+              renderIdleLaunchCardHtml(snap, runOverview, null, { kind: 'idle', isBot: isBotChatOnlyMode(snap) }) +
+              renderAgentsSectionHtml(snap, false) +
               '</div>'
             : ''
           return (
@@ -15341,7 +15597,7 @@
               }
               var fixPlanSlot = document.getElementById('cr-fix-plan-preview-slot')
               if (fixPlanSlot) {
-                var nextFixPlanHtml = renderFixPlanPreviewInnerHtml(snap)
+                var nextFixPlanHtml = renderFixPlanPreviewInnerHtml(snap, false)
                 if (fixPlanSlot.innerHTML !== nextFixPlanHtml) fixPlanSlot.innerHTML = nextFixPlanHtml
               }
             }
@@ -15362,20 +15618,32 @@
             syncProgressTimers()
             return
           }
-          if (includeScope === 'scopeOnly' && nextView.kind === 'running') {
-            var runningScopeSlot = document.getElementById('cr-scope-preview-slot')
-            if (runningScopeSlot) {
-              var nextRunningScopeHtml = renderScopePreviewInnerHtml(snap)
-              if (runningScopeSlot.innerHTML !== nextRunningScopeHtml) runningScopeSlot.innerHTML = nextRunningScopeHtml
+          if (nextView.kind === 'running') {
+            if (includeScope === 'scopeOnly') {
+              var runningScopeSlot = document.getElementById('cr-scope-preview-slot')
+              if (runningScopeSlot) {
+                var nextRunningScopeHtml = renderScopePreviewInnerHtml(snap)
+                if (runningScopeSlot.innerHTML !== nextRunningScopeHtml) runningScopeSlot.innerHTML = nextRunningScopeHtml
+              }
+              var runningFixPlanSlot = document.getElementById('cr-fix-plan-preview-slot')
+              if (runningFixPlanSlot) {
+                var nextRunningFixPlanHtml = renderFixPlanPreviewInnerHtml(snap, true)
+                if (runningFixPlanSlot.innerHTML !== nextRunningFixPlanHtml) runningFixPlanSlot.innerHTML = nextRunningFixPlanHtml
+              }
+              return
             }
-            var runningFixPlanSlot = document.getElementById('cr-fix-plan-preview-slot')
-            if (runningFixPlanSlot) {
-              var nextRunningFixPlanHtml = renderFixPlanPreviewInnerHtml(snap)
-              if (runningFixPlanSlot.innerHTML !== nextRunningFixPlanHtml) runningFixPlanSlot.innerHTML = nextRunningFixPlanHtml
+            var activeZone = document.getElementById('cr-run-active-zone')
+            if (activeZone) {
+              var nextActiveZoneHtml = renderRunningActiveZoneInnerHtml(snap, lr, runOverview, nextView)
+              if (activeZone.innerHTML !== nextActiveZoneHtml) {
+                activeZone.innerHTML = nextActiveZoneHtml
+              }
+              if (lr) consumeLiveFindingPendingMotion(lr)
+              syncProgressTimers()
+              return
             }
-            return
           }
-          // For hero states (running / retry / signoff / continuable), re-render while preserving inputs & focus cleanly.
+          // For settled hero states (retry / signoff / continuable), re-render while preserving inputs & focus cleanly.
           var activeReasonInput =
             document.activeElement &&
             document.activeElement.getAttribute &&
@@ -15437,26 +15705,26 @@
           var mainBodyHtml = ''
           if (viewState.kind === 'running') {
             mainBodyHtml =
-              renderRunningHeroCardHtml(snap, lr, runOverview, viewState) +
-              renderNextSetupDrawerHtml(snap, runOverview, true)
+              renderIdleLaunchCardHtml(snap, runOverview, lr, viewState) +
+              renderAgentsSectionHtml(snap, true)
           } else if (viewState.kind === 'retry') {
             mainBodyHtml =
               renderRetryHeroCardHtml(snap, lr, runOverview) +
-              renderNextSetupDrawerHtml(snap, runOverview, false)
+              renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'signoff') {
             mainBodyHtml =
               renderSignOffHeroCardHtml(snap, lr, runOverview) +
-              renderNextSetupDrawerHtml(snap, runOverview, false)
+              renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'continuable') {
             mainBodyHtml =
               renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode) +
-              renderNextSetupDrawerHtml(snap, runOverview, false)
+              renderNextSetupDrawerHtml(snap, runOverview)
           } else {
             var recentResultHtml = lr && runOverview ? renderCompactResultCardHtml(lr, runOverview) : ''
             mainBodyHtml =
-              renderIdleLaunchCardHtml(snap, runOverview) +
+              renderIdleLaunchCardHtml(snap, runOverview, null, viewState) +
               recentResultHtml +
-              renderAgentsSectionHtml(snap)
+              renderAgentsSectionHtml(snap, false)
           }
 
           appEl.className = 'page'
@@ -15515,11 +15783,23 @@
               anchor.title = field.title
               anchor.setAttribute('aria-label', field.getAttribute('aria-label') || '')
               anchor.disabled = field.disabled
+              if (field.hasAttribute('aria-disabled')) anchor.setAttribute('aria-disabled', field.getAttribute('aria-disabled'))
+              else anchor.removeAttribute('aria-disabled')
               if (field.hasAttribute('data-run-id')) anchor.setAttribute('data-run-id', field.getAttribute('data-run-id'))
               else anchor.removeAttribute('data-run-id')
             } else {
-              // Copy updated classes/attributes on ancestor container so state classes stay fresh
+              // Copy updated classes and data-/aria- attributes on ancestor container so state stays fresh
               if (anchor.className !== source[index].className) anchor.className = source[index].className
+              Array.from(anchor.attributes).forEach(function (attr) {
+                if (attr.name !== 'id' && attr.name !== 'class' && !source[index].hasAttribute(attr.name)) {
+                  anchor.removeAttribute(attr.name)
+                }
+              })
+              Array.from(source[index].attributes).forEach(function (attr) {
+                if (attr.name !== 'id' && attr.name !== 'class' && anchor.getAttribute(attr.name) !== attr.value) {
+                  anchor.setAttribute(attr.name, attr.value)
+                }
+              })
               updatePreservingInput(anchor, source[index], inputId)
             }
           }
@@ -16911,6 +17191,7 @@
           }
         }
         function selectReviewMode(snap, nextMode, focusRadio) {
+          if (isRunningLocked()) return
           var baseSnap = state.snapshot || snap
           if (!baseSnap || REVIEW_MODE_OPTIONS.indexOf(nextMode) < 0) return
           // M-03: Never discard a rapid click by comparing against a stale confirmed snapshot while a write
@@ -17008,6 +17289,7 @@
         }
 
         function selectFixMode(snap, nextMode, focusRadio) {
+          if (isRunningLocked()) return
           var baseSnap = state.snapshot || snap
           if (!baseSnap || isBotChatOnlyMode(baseSnap) || FIX_MODE_OPTIONS.indexOf(nextMode) < 0) return
           if (!fixModeWriteInFlight && workspaceFocusSaved() && getCurrentFixMode(baseSnap.config) === nextMode) {
@@ -17025,6 +17307,7 @@
         }
 
         function selectReviewScope(snap, nextScope, focusRadio) {
+          if (isRunningLocked()) return
           if (!snap || REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
           if (getReviewScope(snap.config) === nextScope) {
             refreshScopePreview(nextScope, getReviewMode(snap.config))
@@ -17078,6 +17361,7 @@
         }
 
         appEl.addEventListener('keydown', function (ev) {
+          if (isRunningLocked()) return
           var reasonInput = ev.target && ev.target.getAttribute && ev.target.getAttribute('data-triage-reason-input')
           if (reasonInput) {
             if (ev.key === 'Enter') {
@@ -17225,7 +17509,7 @@
         }
 
         appEl.addEventListener('pointerdown', function (ev) {
-          if (ev.button !== 0 || drag || !state.snapshot) return
+          if (ev.button !== 0 || drag || !state.snapshot || isRunningLocked()) return
           var target = ev.target
           if (!target || !target.closest) return
           if (target.closest('button, select, input, a')) return
@@ -17582,10 +17866,29 @@
           if (fallback) fallback.focus()
         }
 
+        var RUNNING_ALLOWED_ACTIONS = {
+          'stop-review': true,
+          'check-run-status': true,
+          'poll-run': true,
+          'toggle-findings-list': true,
+          'open-finding-file': true,
+          'open-summary-doc': true,
+          'open-report': true,
+          'open-report-dir': true,
+          'open-agent-report': true,
+          'open-lead-report': true,
+          'open-fix-report': true,
+          'revert-fix-patch': true,
+          'cancel-revert-fix-patch': true,
+          'confirm-revert-fix-patch': true,
+          'reapply-fix-patch': true
+        }
+
         function onActionClick(target) {
           var snap = state.snapshot
           if (!snap) return
           var action = target.getAttribute('data-action')
+          if (isRunningLocked() && !RUNNING_ALLOWED_ACTIONS[action]) return
 
           if (action === 'add-extra-slot') {
             if (state.mutatingSlot || pendingWrites > 0) return
@@ -18619,6 +18922,7 @@
         }
 
         function onSelectChange(selectEl) {
+          if (isRunningLocked()) return
           var snap = state.snapshot
           if (!snap) return
           var action = selectEl.getAttribute('data-action')
@@ -18798,6 +19102,7 @@
           }
           if (target && target.id === 'cr-focus-input') {
             focusComposing = false
+            if (isRunningLocked()) return
             focusSaveRetries = 0
             focusEditSeq++
             state.reviewFocus = target.value || ''
@@ -18820,6 +19125,7 @@
             return
           }
           if (target && target.id === 'cr-focus-input') {
+            if (isRunningLocked()) return
             focusEditSeq++
             state.reviewFocus = target.value || ''
             if (ev.isComposing || focusComposing) return
@@ -18831,7 +19137,7 @@
         appEl.addEventListener('focusout', function (ev) {
           var target = ev.target
           if (target && target.id === 'cr-focus-input') {
-            if (focusComposing) return
+            if (focusComposing || isRunningLocked()) return
             flushWorkspaceFocusSave()
           }
         })

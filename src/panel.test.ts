@@ -90,10 +90,12 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopePrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3NewReviewR1', 'v3ToastNewReviewReady', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3NextSetupRunningSub', 'resetReviewers', 'clearRunTip']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopePrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3NewReviewR1', 'v3ToastNewReviewReady', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3RunningLockedHint', 'resetReviewers', 'clearRunTip']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
+  assert.ok(!html.includes('v3NextSetupRunning'), 'dead v3NextSetupRunning i18n key must be removed')
+  assert.ok(!html.includes('renderRunningHeroCardHtml'), 'dead renderRunningHeroCardHtml takeover renderer must be removed')
   assert.ok(html.includes('data-action="save-workspace-global"'))
   assert.ok(html.includes('data-action="reset-workspace-profile"'))
   assert.ok(html.includes('data-action="set-fix-mode"'))
@@ -416,9 +418,10 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         window.nextLatestRun={...run,runId:'run-round-2',clientRequestId:'external-round2-abcdef1234',revision:1796094200000,round:2,maxRounds:5,stopRequestedAt:undefined,launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'blocked',high:4,medium:3,low:0,info:0,blocking:7,total:7}},{agent:'antigravity',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-5000,effective:{model:'gemini-4-carbon'}}]};
         act('poll-run').click();await tick();
         check(q('.run-round-pill').textContent.includes('2 / 5') && q('[data-progress-agent="codex"]').textContent.includes('4H'),'自动同步第 2 轮外部 /cr 评审进度');
-        // Restore original Round 1 run and expand next-setup drawer to test drag, keyboard reorder, and policy controls
+        // Restore original Round 1 run: verify single-panel running stays in main panel (no next-setup drawer) and locks controls in place, then settle to idle to test drag, keyboard reorder, and policy controls
         window.nextLatestRun=run; act('poll-run').click();await tick(); window.nextLatestRun=null;
-        act('toggle-next-setup').click();await tick();
+        check(!q('#cr-next-setup-drawer') && q('#cr-idle-launch-card')?.dataset.viewCard === 'running' && q('#cr-focus-input')?.disabled && q('#cr-agents-section')?.dataset.runningLocked === 'true', '审阅进行中留在单一主面板且锁定配置与代理列表，无底部展开抽屉');
+        events['cr.runChanged']({...run,revision:2.5,reportsComplete:true,launched:[{...run.launched[0],stage:'reportReady',liveState:'done',findings:{parsed:true,verdict:'pass',high:0,medium:0,low:0,info:0,blocking:0,total:0}},run.launched[1]]});await tick();
         const panel=q('.disclosure-panel');check(panel.inert,'折叠 inert');
         const hidden=panel.querySelector('button');hidden.focus();check(document.activeElement!==hidden,'隐藏控件焦点');
         act('toggle-other').click();check(!panel.inert,'展开');act('toggle-other').click();
@@ -757,12 +760,12 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         // Verify ZH simplified running card shows full-width Stop button only (NO Open session, NO Session Peek)
         const activeZhRun = { ...run, runId: 'run-zh-check', clientRequestId: 'run-zh-check-client', revision: 1 };
         window.nextLatestRun = activeZhRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
-        check(!act('focus-run-session') && !q('[data-session-peek-drawer]'), '中文运行态不展示打开会话按钮或会话实况抽屉');
-        check(act('stop-review').textContent.trim() === '停止', '中文运行态展示完整停止按钮');
+        check(!act('focus-run-session') && !q('[data-session-peek-drawer]') && !q('#cr-next-setup-drawer'), '中文运行态不展示打开会话按钮、会话实况抽屉或独立下次设置抽屉');
+        check(act('stop-review').textContent.trim() === '停止审阅', '中文运行态展示完整停止审阅按钮');
         check(document.documentElement.scrollWidth <= 330, '中文运行态 330px 无横向溢出');
         window.nextRunStatus = null; window.nextLatestRun = null;
-        // Ensure next-setup drawer is open to test scope preview errors & Wave 2 workspace profile / fix-mode controls
-        if (!q('#cr-scope-select') && act('toggle-next-setup')) { act('toggle-next-setup').click(); await tick(); }
+        // Settle activeZhRun cleanly to idle so options drawer & Wave 2 controls are unlocked and editable
+        events['cr.runChanged']({ ...activeZhRun, revision: 2, reportsComplete: true, launched: [{ ...run.launched[0], stage: 'reportReady', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }, run.launched[1]] }); await tick();
         if (!q('[data-ws-profile-source]') && act('toggle-options-drawer')) { act('toggle-options-drawer').click(); await tick(); }
         // Scope preview error classification, sanitized unknown error details, XSS safety, and 330px wrapping
         const triggerScopeRefresh = async () => {
@@ -2430,8 +2433,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
         };
         events['cr.runChanged'](copy(activeArchRun));
         await tick();
-        q('[data-action="toggle-next-setup"]').click();
-        await tick();
+        check(!q('#cr-next-setup-drawer') && codePill().disabled && archPill().disabled, '进行中 Architecture 留在主面板并就地锁定模式切换');
 
         const expectedModeLabels = {
           en: ['Code', 'Architecture'],
@@ -2464,10 +2466,17 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           check(document.documentElement.scrollWidth === 330, loc + ' Architecture 进行中 330px 零横向溢出，实际: ' + document.documentElement.scrollWidth);
         }
 
-        // 4. Keyboard ArrowLeft switches back Architecture -> Code and restores controls & stored values
+        // 4. Settle active run cleanly -> controls unlock, then Keyboard ArrowLeft switches back Architecture -> Code and restores controls & stored values
         fixture.uiLocale = 'en';
         fixture.revision++;
         events['cr.stateChanged'](copy(fixture));
+        events['cr.runChanged']({
+          ...copy(activeArchRun),
+          revision: 4,
+          reportsComplete: true,
+          gate: { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: activeArchRun.launched.map(item => ({ ...item, stage: 'reportReady', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }))
+        });
         await tick();
         archPill().focus();
         archPill().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
@@ -2877,35 +2886,7 @@ test('real Chromium guards Bot workspace switching, F1+F2 focus drain on mode ch
         await tick();
         await tick();
         check(Boolean(q('.run-progress')), 'Bot Alpha 活跃运行卡片应渲染');
-
-        // 2. R3-M03: Open next-setup drawer during active run; mode switch must drain unsaved F2 and preserve F2 on conflict without calling cr.setReviewMode
-        q('[data-action="toggle-next-setup"]').click();
-        await tick();
-        const draft = q('#cr-focus-input');
-        const edit = value => {
-          draft.focus();
-          draft.value = value;
-          draft.dispatchEvent(new Event('input', { bubbles: true }));
-        };
-        edit('Saved F1');
-        draft.blur();
-        edit('  Unsaved F2  ');
-        check(deferred.setFocus[0]?.input.focus === 'Saved F1', 'F1 must be in flight');
-        deferred.setFocus.shift().ok(makeBotSnap(99, 'alpha', 'Saved F1'));
-        await tick();
-
-        const code = q('[data-action="set-review-mode"][data-mode="code"]');
-        code.focus();
-        code.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-        await tick();
-        check(deferred.setFocus[0]?.input.focus === '  Unsaved F2  ', 'Mode change must drain F2');
-        deferred.setFocus.shift().fail(new Error('Config revision changed'));
-        await tick();
-        deferred.getState.shift().ok(makeBotSnap(100, 'alpha', 'Saved F1'));
-        await tick();
-        check(!calls.some(c => c.method === 'cr.setReviewMode'), 'A conflicting snapshot is not an F2 acknowledgement');
-        check(document.activeElement?.dataset.mode === 'code' && document.activeElement.getAttribute('aria-checked') === 'true', 'Restore the active mode');
-        check(q('#cr-focus-input').value === '  Unsaved F2  ' && q('#toast.is-error.is-visible')?.textContent.includes('revision'), 'Preserve F2 on conflict and report the error');
+        check(!q('#cr-next-setup-drawer') && q('#cr-idle-launch-card')?.dataset.viewCard === 'running' && q('#cr-focus-input')?.disabled && q('[data-action="set-review-mode"][data-mode="code"]')?.disabled, 'Bot Home 活跃运行留在单一主面板并锁定设置');
 
         q('[data-action="poll-run"]').click();
         deferred.getLatest.shift().ok(null);
@@ -2913,7 +2894,7 @@ test('real Chromium guards Bot workspace switching, F1+F2 focus drain on mode ch
         const lateStatusAlpha = deferred.getRunStatus.shift();
         check(lateStatusAlpha?.input.clientRequestId === activeRunForAlpha.clientRequestId, 'Capture an outstanding Alpha status poll');
 
-        // 3. Switch to Bot Beta -> immediately clears Alpha run UI even if Beta getLatestRun fails, and ignores late Alpha poll!
+        // 2. Switch to Bot Beta -> immediately clears Alpha run UI even if Beta getLatestRun fails, and ignores late Alpha poll!
         events['cr.stateChanged'](makeBotSnap(103, 'beta', 'beta focus'));
         await tick();
         await tick();
@@ -2927,6 +2908,38 @@ test('real Chromium guards Bot workspace switching, F1+F2 focus drain on mode ch
 
         check(!q('.run-progress'), 'Beta getLatestRun 失败后依然不得残留 Alpha 运行状态');
         check(deferred.getRunStatus.length === 0, '不得用旧 requestId 轮询 Alpha 状态');
+
+        // 3. R3-M03 (unlocked Bot Beta idle): mode switch must drain unsaved F2 and preserve F2 on conflict without calling cr.setReviewMode
+        const draft = q('#cr-focus-input');
+        const edit = value => {
+          draft.focus();
+          draft.value = value;
+          draft.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        edit('Saved F1');
+        draft.blur();
+        edit('  Unsaved F2  ');
+        check(deferred.setFocus[0]?.input.focus === 'Saved F1', 'F1 must be in flight');
+        deferred.setFocus.shift().ok(makeBotSnap(104, 'beta', 'Saved F1'));
+        await tick();
+
+        const code = q('[data-action="set-review-mode"][data-mode="code"]');
+        code.focus();
+        code.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        await tick();
+        check(deferred.setFocus[0]?.input.focus === '  Unsaved F2  ', 'Mode change must drain F2');
+        deferred.setFocus.shift().fail(new Error('Config revision changed'));
+        await tick();
+        deferred.getState.shift().ok(makeBotSnap(105, 'beta', 'Saved F1'));
+        await tick();
+        check(!calls.some(c => c.method === 'cr.setReviewMode'), 'A conflicting snapshot is not an F2 acknowledgement');
+        check(document.activeElement?.dataset.mode === 'code' && document.activeElement.getAttribute('aria-checked') === 'true', 'Restore the active mode');
+        check(q('#cr-focus-input').value === '  Unsaved F2  ' && q('#toast.is-error.is-visible')?.textContent.includes('revision'), 'Preserve F2 on conflict and report the error');
+        // Clear pending unsaved F2 back to Saved F1 before launch check
+        edit('Saved F1');
+        draft.blur();
+        if (deferred.setFocus.length > 0) deferred.setFocus.shift().ok(makeBotSnap(106, 'beta', 'Saved F1'));
+        await tick();
 
         // 4. Mismatched botWorkspaceId / workspaceKey in cr.getScopePreview response MUST be rejected by panel!
         const scopeReqForBeta = deferred.getScope.pop();
@@ -3783,11 +3796,8 @@ test('real Chromium removes active architecture lens badges, enables interactive
         await tick();
         await tick();
 
-        // 1. Verify ZERO active lens preview/badges, interactive maxRounds stepper (inside next-setup -> options drawer), cross-review badge, and zero 330px overflow across ALL 11 locales
-        q('[data-action="toggle-next-setup"]').click();
-        await tick();
-        q('[data-action="toggle-options-drawer"]').click();
-        await tick();
+        // 1. Verify ZERO active lens preview/badges, locked options drawer while running, cross-review badge, and zero 330px overflow across ALL 11 locales
+        check(!q('#cr-next-setup-drawer') && q('#cr-options-drawer')?.dataset.runningLocked === 'true', 'Active architecture run stays in single main panel with options drawer locked');
         for (const loc of locales) {
           fixture.uiLocale = loc;
           fixture.revision = ++rev;
@@ -3795,8 +3805,6 @@ test('real Chromium removes active architecture lens badges, enables interactive
           await tick();
           check(!q('[data-arch-lens-preview="true"]'), 'No active architecture lens preview in ' + loc);
           check(all('[data-arch-lens]').length === 0, 'Zero active architecture lens badges in ' + loc);
-          const stepBtns = all('[data-action="step-max-rounds"]');
-          check(stepBtns.length === 2 && !stepBtns[0].disabled && !stepBtns[1].disabled, 'maxRounds stepper interactive in architecture mode for ' + loc);
           check(Boolean(q('[data-arch-cross-badge="true"]')), 'Peer cross-review badge rendered on Round 2 in ' + loc);
           check(Boolean(q('[data-progress-agent="codex"] [data-carried-forward="true"]')), 'Carried tag renders cleanly in ' + loc);
           check(Boolean(q('[data-progress-agent="antigravity"] .run-elapsed')), 'Live elapsed renders cleanly in ' + loc);
@@ -3805,7 +3813,8 @@ test('real Chromium removes active architecture lens badges, enables interactive
           check(document.documentElement.scrollWidth === 330, 'Architecture cross-review active zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
 
-        // 2. Verify converged, maxRoundsReached, and deadlockHalted outcome notices across ALL 11 locales with zero 330px overflow
+        // 2. Verify converged, maxRoundsReached, and deadlockHalted outcome notices AND interactive maxRounds stepper in architecture mode across ALL 11 locales with zero 330px overflow
+        let openedArchOptions = false;
         for (const outcomePhase of ['converged', 'maxRoundsReached', 'deadlockHalted']) {
           const settledRun = copy(crossReviewActiveRun);
           settledRun.runId = 'run-arch-' + outcomePhase;
@@ -3837,11 +3846,20 @@ test('real Chromium removes active architecture lens badges, enables interactive
           };
           events['cr.runChanged'](settledRun);
           await tick();
+          if (!openedArchOptions) {
+            q('[data-action="toggle-options-drawer"]').click();
+            await tick();
+            openedArchOptions = true;
+          }
           for (const loc of locales) {
             fixture.uiLocale = loc;
             fixture.revision = ++rev;
             events['cr.stateChanged'](copy(fixture));
             await tick();
+            if (outcomePhase === 'converged') {
+              const stepBtns = all('[data-action="step-max-rounds"]');
+              check(stepBtns.length === 2 && !stepBtns[0].disabled && !stepBtns[1].disabled, 'maxRounds stepper interactive in architecture mode for ' + loc);
+            }
             const notice = q('[data-arch-cross-review-outcome="' + outcomePhase + '"]');
             check(Boolean(notice) && notice.textContent.trim().length > 0, 'Outcome notice ' + outcomePhase + ' missing in ' + loc);
             check(document.documentElement.scrollWidth === 330, 'Outcome ' + outcomePhase + ' zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
@@ -3985,13 +4003,12 @@ test('real Chromium renders proposer-sequential fix preview, single-reviewer sel
         hostEvents['workspace.changed']({ context: { workspaceId: 'wt-self-fix', displayName: 'demo-self-fix', branch: 'main' } });
         await tick(); await tick(); await tick();
 
-        // Click Undo on Fixer #1 -> opens confirm bar WITH LIFO hint
+        // Click Undo on Fixer #1 -> opens confirm bar WITH LIFO hint (role-flow is already visible in place inside single main panel)
         const undoFirstBtn = q('[data-action="revert-fix-patch"][data-slot-id="antigravity"]');
         check(Boolean(undoFirstBtn), 'Undo button rendered for Fixer #1');
         undoFirstBtn.click();
         await tick();
-        q('[data-action="toggle-next-setup"]').click();
-        await tick();
+        check(!q('#cr-next-setup-drawer') && Boolean(q('.role-flow')), 'Single main panel keeps role-flow visible in place while fixing');
 
         for (const loc of locales) {
           fixture.uiLocale = loc;
@@ -5152,7 +5169,7 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
           }
         }
 
-        // Running-state collapsed footer card uses dedicated running subtitle (never references Start new review R1) across all 11 locales at 100% and 125% zoom!
+        // Running state stays inside the ONE main panel (NO separate hero card, NO next-setup drawer) and renders localized in-place lock hint across all 11 locales at 100% and 125% zoom!
         const runningForSub = {
           ...copy(contRun),
           runId: 'run-v3-running-sub',
@@ -5170,7 +5187,8 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
         window.nextLatestRun = copy(runningForSub);
         hostEvents['workspace.changed']({ context: { workspaceId: 'ws-v3-guards-run', displayName: 'demo-v3', branch: 'main' } });
         await tick(); await tick();
-        check(q('#app').getAttribute('data-panel-view') === 'running', 'Resolver enters running state for subtitle check');
+        check(q('#app').getAttribute('data-panel-view') === 'running', 'Resolver enters running state for single-panel lock check');
+        check(!q('#cr-hero-card') && !q('#cr-next-setup-drawer') && q('#cr-idle-launch-card')?.dataset.viewCard === 'running', 'Running stays in single main panel with no separate hero card or next-setup drawer');
         for (const zoomPct of ['100%', '125%']) {
           document.documentElement.style.fontSize = zoomPct;
           for (const loc of locales) {
@@ -5178,15 +5196,17 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
             fixture.revision = ++rev;
             events['cr.stateChanged'](copy(fixture));
             await tick();
-            const subEl = q('#cr-next-setup-drawer .next-setup-sub');
-            check(Boolean(subEl) && subEl.textContent.trim().length > 0, loc + ' running next-setup subtitle rendered');
+            const lockHints = all('[data-running-lock-hint="true"]');
+            check(lockHints.length === 2 && lockHints.every(el => el.textContent.trim().length > 0), loc + ' running lock hints rendered');
             if (loc === 'zh') {
-              check(subEl.textContent.trim() === '仅影响下次新审，不影响当前运行', 'zh running subtitle mismatch: ' + subEl.textContent);
+              check(lockHints[0].textContent.trim() === '审阅中已锁定', 'zh running lock hint mismatch: ' + lockHints[0].textContent);
             }
             if (loc === 'en') {
-              check(subEl.textContent.trim() === 'Changes apply to your next review, not the active run', 'en running subtitle mismatch: ' + subEl.textContent);
+              check(lockHints[0].textContent.trim() === 'Locked while running', 'en running lock hint mismatch: ' + lockHints[0].textContent);
             }
-            check(subEl.scrollWidth <= subEl.clientWidth + 1, loc + ' @ ' + zoomPct + ' running subtitle clipped: ' + subEl.scrollWidth + '>' + subEl.clientWidth);
+            for (const lh of lockHints) {
+              check(lh.scrollWidth <= lh.clientWidth + 1, loc + ' @ ' + zoomPct + ' running lock hint clipped: ' + lh.scrollWidth + '>' + lh.clientWidth);
+            }
             check(document.documentElement.scrollWidth <= 330, loc + ' @ ' + zoomPct + ' running state overflow: ' + document.documentElement.scrollWidth);
           }
         }
@@ -5730,12 +5750,14 @@ test('real Chromium verifies overnight (>24h) continued runs show current-round 
   runPanelInChromium(t, scenario)
 })
 
-test('real Chromium verifies simplified running hero card has NO Open session button and NO Session Peek drawer, renders full-width Stop button above per-slot progress, and passes 330px x 11 locales x 100%/125% zoom zero overflow & zero clipping', (t?: ChromiumTestContext) => {
+test('real Chromium verifies single-panel active review locks setup & agents in place (DOM + handlers), renders Stop CTA + progress + live findings inline without takeover/accordion, covers Bot Home & stopping/unknown/checkpointOnly, and passes 330px x 11 locales x 100%/125% zoom', (t?: ChromiumTestContext) => {
   const html = fs.readFileSync(path.join(process.cwd(), 'panel', 'index.html'), 'utf8')
   assert.ok(!html.includes('data-action="focus-run-session"'), 'panel/index.html must not contain focus-run-session button')
   assert.ok(!html.includes('session-peek-drawer'), 'panel/index.html must not contain session-peek-drawer DOM/CSS')
   assert.ok(!html.includes('cr-session-peek-slot'), 'panel/index.html must not contain cr-session-peek-slot')
   assert.ok(!html.includes('sessionPeekTitle'), 'panel/index.html must not contain dead sessionPeek i18n keys')
+  assert.ok(!html.includes('renderRunningHeroCardHtml'), 'panel/index.html must not contain separate running takeover renderer')
+  assert.ok(!html.includes('v3NextSetupRunning'), 'panel/index.html must not contain dead v3NextSetupRunning i18n keys')
 
   const scenario = `<script>
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
@@ -5748,11 +5770,14 @@ test('real Chromium verifies simplified running hero card has NO Open session bu
         await tick();
         let rev = fixture.revision + 1;
         fixture.uiLocale = 'en';
-        fixture.workspaceProfile = { workspaceKey: 'ws-demo-clean', repoId: 'repo-demo-clean', displayName: 'demo-wallet', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.workspaceProfile = { workspaceKey: 'ws-demo-clean', repoId: 'repo-demo-clean', displayName: 'demo-wallet', source: 'workspace', hasOverride: true, focus: 'Check auth flow' };
         fixture.config.reviewers = ['codex', 'antigravity'];
         fixture.config.leadReviewer = 'antigravity';
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
+        await tick();
+        // Open options drawer BEFORE running so we verify inner drawer controls also lock cleanly!
+        act('toggle-options-drawer').click();
         await tick();
 
         const activeRun = {
@@ -5769,7 +5794,7 @@ test('real Chromium verifies simplified running hero card has NO Open session bu
           kind: 'worktree',
           branch: 'main',
           reportDir: '/tmp/cr/run-clean-ui-1',
-          focus: '',
+          focus: 'Check auth flow',
           dispatchSettled: true,
           ownerPid: 1,
           allowPassAtMaxRoundsWithoutMediumOrHigh: true,
@@ -5791,22 +5816,98 @@ test('real Chromium verifies simplified running hero card has NO Open session bu
         hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo-clean', displayName: 'demo-wallet', branch: 'main' } });
         await tick(); await tick(); await tick();
 
-        // 1. Single ultra-clean running hero card: NO Open session button, NO Session Peek drawer, full-width Stop directly above per-slot progress
-        check(Boolean(q('[data-view-card="running"]')), 'Running hero card renders');
-        check(!act('focus-run-session'), 'Running hero card must NOT render Open session button');
-        check(!q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), 'Running hero card must NOT render Session Peek drawer or slot');
-        check(!act('refresh-session-peek') && !act('close-session-peek'), 'Running hero card must NOT render Session Peek controls');
+        // 1. Single main panel: NO separate #cr-hero-card takeover, NO #cr-next-setup-drawer, NO start-review/new-review CTA!
+        const mainCard = q('#cr-idle-launch-card');
+        check(Boolean(mainCard) && mainCard.dataset.viewCard === 'running' && mainCard.dataset.runningLocked === 'true', 'Active review stays directly inside #cr-idle-launch-card with running lock');
+        check(!q('#cr-hero-card'), 'Must NOT render separate #cr-hero-card takeover while running');
+        check(!q('#cr-next-setup-drawer'), 'Must NOT render bottom #cr-next-setup-drawer accordion while running');
+        check(!act('run-review') && !act('new-review'), 'Must NEVER render Start Review or New Review while active');
+        check(!act('focus-run-session') && !q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), 'Must NOT render Open session or Session Peek');
+
+        // 2. Setup controls & agent list stay visible in place and locked in DOM (disabled / aria-disabled / draggable="false")
+        check(Boolean(q('#cr-setup-fields.is-locked')) && Boolean(q('#cr-agents-section.is-running-locked')) && Boolean(q('#other-disclosure.is-running-locked')), 'Setup fields and agent list stay visible in place with locked styling');
+        check(all('[data-running-lock-hint="true"]').length === 2, 'Running lock hints visible in setup card and agents section');
+        for (const el of all('#cr-setup-fields button, #cr-setup-fields select, #cr-setup-fields input, #cr-options-drawer button, #cr-agents-section button, #cr-agents-section select, #other-disclosure button, #other-disclosure select')) {
+          check(el.disabled && el.getAttribute('aria-disabled') === 'true', 'Locked control must have disabled + aria-disabled=true: ' + (el.dataset.action || el.id || el.className));
+        }
+        for (const card of all('.agent-card')) {
+          check(card.getAttribute('draggable') === 'false' && card.dataset.runningLocked === 'true', 'Agent card must set draggable=false while running: ' + card.dataset.agentCard);
+          const grip = card.querySelector('.drag-grip');
+          check(grip && grip.getAttribute('aria-disabled') === 'true' && grip.getAttribute('tabindex') === '-1', 'Drag grip must be disabled while running');
+        }
+
+        // 3. Enforce lock in event handlers: synthetic clicks / selects / input / drag / keyboard reorder emit ZERO config or launch writes!
+        const writeMethods = new Set(['cr.runReview', 'cr.setReviewMode', 'cr.setReviewPolicy', 'cr.setReviewers', 'cr.setLeadReviewer', 'cr.setAgentModel', 'cr.setDevinModel', 'cr.setAgentLayout', 'cr.applyPreset', 'cr.setWorkspaceFocus', 'cr.addExtraSlot', 'cr.removeExtraSlot', 'cr.saveWorkspaceAsGlobalDefault', 'cr.resetWorkspaceProfile']);
+        const beforeWrites = calls.filter(c => writeMethods.has(c.method)).length;
+        q('[data-action="set-review-mode"][data-mode="architecture"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('[data-action="set-fix-mode"][data-fix-mode="off"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('#cr-scope-select').value = 'full-repo';
+        q('#cr-scope-select').dispatchEvent(new Event('change', { bubbles: true }));
+        q('#cr-focus-input').value = 'Mutated while running';
+        q('#cr-focus-input').dispatchEvent(new Event('input', { bubbles: true }));
+        q('#cr-focus-input').dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        q('#cr-preset-select').value = 'deep';
+        q('#cr-preset-select').dispatchEvent(new Event('change', { bubbles: true }));
+        q('#cr-clear-selection-btn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('[data-agent-card="codex"] [data-action="toggle-reviewer"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('[data-agent-card="antigravity"] [data-action="toggle-lead-reviewer"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('[data-agent-card="codex"] [data-action="add-extra-slot"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('[data-agent-card="codex"] [data-action="select-model"]').dispatchEvent(new Event('change', { bubbles: true }));
+        q('[data-agent-card="codex"] .drag-grip').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        q('[data-agent-card="codex"] .card-head').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 42, clientX: 50, clientY: 50 }));
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 42, clientX: 50, clientY: 160 }));
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 42, clientX: 50, clientY: 160 }));
+        q('[data-action="step-max-rounds"][data-delta="1"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('[data-action="allow-pass"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        q('[data-action="auto-close-sessions"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await tick();
+        check(calls.filter(c => writeMethods.has(c.method)).length === beforeWrites, 'Zero config or launch mutations may fire while running');
+        check(!document.body.classList.contains('is-dragging'), 'Pointer drag must not start while running');
+
+        // 4. Layout order: setup fields -> active run zone (header + bar + full-width Stop + progress) -> options drawer -> locked agents
+        const setupEl = q('#cr-setup-fields');
+        const activeZoneEl = q('#cr-run-active-zone');
         const stopBtn = act('stop-review');
         const stopRow = stopBtn && stopBtn.closest('.launch-secondary-row');
         const progressEl = q('.run-progress');
-        check(Boolean(stopBtn && stopRow && progressEl), 'Stop button, button row, and per-slot progress render');
-        check(!stopRow.classList.contains('is-split'), 'Stop button row is full-width single column (not split)');
-        check(all('#cr-launch-actions-slot button').length === 1, 'Running hero card actions slot has exactly one button (Stop)');
-        check(stopBtn.getBoundingClientRect().width >= stopRow.getBoundingClientRect().width - 2, 'Stop button spans full width of actions row');
+        const optEl = q('#cr-options-drawer');
+        const agentsEl = q('#cr-agents-section');
+        check(Boolean(setupEl && activeZoneEl && stopBtn && stopRow && progressEl && optEl && agentsEl), 'All single-panel running sections render');
+        check(setupEl.getBoundingClientRect().bottom <= activeZoneEl.getBoundingClientRect().top + 1, 'Active run zone sits directly below setup fields in primary CTA slot');
+        check(activeZoneEl.getBoundingClientRect().bottom <= optEl.getBoundingClientRect().top + 1, 'Options drawer sits below active run zone inside main card');
+        check(mainCard.getBoundingClientRect().bottom <= agentsEl.getBoundingClientRect().top + 1, 'Locked agents section sits below main card');
+        check(!stopRow.classList.contains('is-split'), 'Stop button row is full-width single column');
+        check(all('#cr-launch-actions-slot button').length === 1, 'Running actions slot has exactly one button (Stop review)');
+        check(stopBtn.getBoundingClientRect().width >= stopRow.getBoundingClientRect().width - 2, 'Stop button spans full width');
         check(stopBtn.getBoundingClientRect().bottom <= progressEl.getBoundingClientRect().top + 1, 'Stop button sits directly above per-slot progress bars');
         check(Boolean(q('[data-progress-agent="codex"]')) && Boolean(q('[data-progress-agent="antigravity"]')), 'Per-slot progress rows render for all reviewers');
 
-        // 2. 330px x 11 locales x 100%/125% zoom -> zero horizontal overflow & zero inner child clipping
+        // 5. Read-only / active affordances remain fully interactive: poll-run, open-report, and stop-review!
+        const pollsBefore = calls.filter(c => c.method === 'cr.getLatestRun').length;
+        act('poll-run').click();
+        await tick();
+        check(calls.filter(c => c.method === 'cr.getLatestRun').length > pollsBefore, 'Refresh status icon stays interactive while running');
+        act('open-report').click();
+        await tick();
+        check(calls.some(c => c.method === 'cr.readReport'), 'View report stays interactive while running');
+        if (pending['cr.readReport']) pending['cr.readReport'].ok({ kind: 'summary', title: 'Summary', content: '# Live Summary', tabs: [] });
+        await tick();
+        if (q('[data-action="close-report-viewer"]')) { q('[data-action="close-report-viewer"]').click(); await tick(); }
+
+        // 6. Verify stopping + checkpointOnly stays in the single main panel cleanly
+        const stoppingRun = copy(activeRun);
+        stoppingRun.revision = 6;
+        stoppingRun.stopRequestedAt = Date.now();
+        stoppingRun.stopCoordinatorDelivery = 'checkpointOnly';
+        events['cr.runChanged'](copy(stoppingRun));
+        await tick();
+        check(q('#cr-idle-launch-card')?.dataset.viewCard === 'running' && !q('#cr-next-setup-drawer') && Boolean(q('.run-stop-checkpoint-note')) && act('stop-review').disabled, 'Stopping + checkpointOnly stays in single main panel with disabled Stopping button');
+
+        // Restore normal running state for 11-locale x 100%/125% zoom layout checks
+        events['cr.runChanged']({ ...copy(activeRun), revision: 7 });
+        await tick();
+
+        // 7. 330px x 11 locales x 100%/125% zoom -> zero horizontal overflow & zero inner child clipping
         for (const zoomPct of ['100%', '125%']) {
           document.documentElement.style.fontSize = zoomPct;
           for (const loc of locales) {
@@ -5814,22 +5915,60 @@ test('real Chromium verifies simplified running hero card has NO Open session bu
             fixture.revision = ++rev;
             events['cr.stateChanged'](copy(fixture));
             await tick();
-            check(!act('focus-run-session') && !q('[data-session-peek-drawer]'), 'No Open session / Session Peek in locale ' + loc);
-            check(document.documentElement.scrollWidth <= 330, 'Simplified running card ' + loc + ' @ ' + zoomPct + ' horizontal overflow: ' + document.documentElement.scrollWidth);
-            const hero = q('#cr-hero-card');
+            check(!act('focus-run-session') && !q('[data-session-peek-drawer]') && !q('#cr-next-setup-drawer'), 'Single-panel running invariant holds in ' + loc);
+            check(document.documentElement.scrollWidth <= 330, 'Single-panel running ' + loc + ' @ ' + zoomPct + ' horizontal overflow: ' + document.documentElement.scrollWidth);
+            const curCard = q('#cr-idle-launch-card');
             const curStop = act('stop-review');
             const curRow = curStop.closest('.launch-secondary-row');
             const curStopRect = curStop.getBoundingClientRect();
             const curRowRect = curRow.getBoundingClientRect();
-            check(hero.getBoundingClientRect().right <= 330.5, 'Hero card clips right edge in ' + loc + ' @ ' + zoomPct);
+            check(curCard.getBoundingClientRect().right <= 330.5, 'Main card clips right edge in ' + loc + ' @ ' + zoomPct);
             check(curStopRect.width >= curRowRect.width - 2, 'Stop button stays full-width in ' + loc + ' @ ' + zoomPct);
             check(curStop.scrollWidth <= curStop.clientWidth + 1, 'Stop button inner text clips in ' + loc + ' @ ' + zoomPct + ': ' + curStop.textContent);
+            for (const hintEl of all('[data-running-lock-hint="true"]')) {
+              check(hintEl.scrollWidth <= hintEl.clientWidth + 1, 'Lock hint clips in ' + loc + ' @ ' + zoomPct + ': ' + hintEl.textContent);
+            }
             for (const rowEl of all('.run-agent-row')) {
-              check(rowEl.getBoundingClientRect().right <= hero.getBoundingClientRect().right + 1, 'Per-slot progress row clips right edge in ' + loc + ' @ ' + zoomPct);
+              check(rowEl.getBoundingClientRect().right <= curCard.getBoundingClientRect().right + 1, 'Per-slot progress row clips right edge in ' + loc + ' @ ' + zoomPct);
             }
           }
         }
         document.documentElement.style.fontSize = '';
+
+        // 8. Bot Home active run stays inside single main panel with zero overflow
+        fixture.uiLocale = 'en';
+        fixture.isBotWorkspace = true;
+        fixture.focusedWorkspace = { workspaceId: 'folder:bot-single', displayName: 'Bot Single', isBotWorkspace: true };
+        fixture.botWorkspace = { workspaceId: 'folder:bot-single', name: 'Bot Single', path: '/home/.orca/bots/bot-single' };
+        fixture.revision = ++rev;
+        const botActiveRun = { ...copy(activeRun), runId: 'run-bot-single-1', revision: 8, maxRounds: 1, isBotHomeOnly: true };
+        window.nextLatestRun = copy(botActiveRun);
+        window.nextRunStatus = copy(botActiveRun);
+        events['cr.stateChanged'](copy(fixture));
+        hostEvents['workspace.changed']({ context: { workspaceId: 'folder:bot-single', displayName: 'Bot Single', branch: '' } });
+        await tick(); await tick(); await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'running' && q('#app').getAttribute('data-bot-home') === 'true', 'Bot Home enters single-panel running view');
+        check(q('#cr-idle-launch-card')?.dataset.viewCard === 'running' && !q('#cr-hero-card') && !q('#cr-next-setup-drawer') && !q('#cr-scope-select') && q('#cr-focus-input')?.disabled && Boolean(act('stop-review')), 'Bot Home running stays in single main panel with locked controls and full-width Stop');
+        check(document.documentElement.scrollWidth <= 330, 'Bot Home single-panel running has zero overflow at 330px');
+
+        // 9. Unknown-sync state (transient launch timeout) also stays inside single main panel with Check Status button & locked setup controls
+        fixture.isBotWorkspace = false;
+        fixture.focusedWorkspace = { workspaceId: 'ws-unknown-sync', displayName: 'demo-unknown', isBotWorkspace: false };
+        delete fixture.botWorkspace;
+        fixture.workspaceProfile = { workspaceKey: 'ws-unknown-sync', repoId: 'repo-u', displayName: 'demo-unknown', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.revision = ++rev;
+        window.nextLatestRun = null;
+        window.nextRunStatus = null;
+        events['cr.stateChanged'](copy(fixture));
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-unknown-sync', displayName: 'demo-unknown', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'idle' && !q('#cr-focus-input').disabled && Boolean(act('run-review')), 'Idle state unlocks controls cleanly');
+        act('run-review').click();
+        await tick();
+        pending['cr.runReview'].no(new Error('IPC timeout'));
+        await tick(); await tick();
+        check(q('#app').getAttribute('data-panel-view') === 'running' && q('#cr-idle-launch-card')?.dataset.viewCard === 'running' && !q('#cr-hero-card') && !q('#cr-next-setup-drawer'), 'Unknown-sync stays in single main panel');
+        check(Boolean(act('check-run-status')) && !act('run-review') && q('#cr-focus-input').disabled && q('#cr-agents-section')?.dataset.runningLocked === 'true', 'Unknown-sync shows Check Status CTA and locks controls in place');
 
         check(errors.length === 0, errors.join('|'));
       }
