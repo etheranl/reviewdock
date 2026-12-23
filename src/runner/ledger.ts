@@ -583,7 +583,7 @@ function normalizeLedgerEntry(raw: unknown): LedgerFindingEntry | null {
   }
 }
 
-function readFindingsLedgerFromFile(filePath: string, rootDir: string): CrFindingsLedger | null {
+export function readFindingsLedgerFromFile(filePath: string, rootDir: string): CrFindingsLedger | null {
   try {
     const fileInfo = resolveRegularFileInsideDir(rootDir, filePath)
     if (!fileInfo || fileInfo.size === 0 || fileInfo.size > MAX_LEDGER_BYTES) return null

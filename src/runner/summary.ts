@@ -24,8 +24,9 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings, type ReviewDocStrings } from '../review-i18n'
-import { evaluateGate, isArchitectureCrossReviewEnabled, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, runRequiresCoverageDeclaration } from './gate'
+import { evaluateGate, isArchitectureCrossReviewEnabled, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, resolveFixPatchFileName, runRequiresCoverageDeclaration } from './gate'
 import { computeReviewerContributions, FINDINGS_LEDGER_FILENAME, sortLedgerEntriesByPriority } from './ledger'
+import { frozenReviewSummaryPath, resolveLineageNodeForReport } from './round-history'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -1417,7 +1418,14 @@ export function writeRunSummaryArtifacts(
 
 export function readRunReportDocument(
   run: Run,
-  options: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'history'; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+  options: {
+    kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+    agent?: ReviewerSlotId
+    slotId?: ReviewerSlotId
+    targetRunId?: string
+    targetReportDir?: string
+    targetRound?: number
+  }
 ): CrReadReportResult {
   let reportDir: string
   let bucketDir: string
@@ -1429,6 +1437,237 @@ export function readRunReportDocument(
   }
 
   const targetSlot = options.slotId ?? options.agent
+
+  // Whitelisted historical-round reader when `targetRound` is explicitly provided.
+  if (options.targetRound !== undefined) {
+    const node = resolveLineageNodeForReport(run, {
+      targetRound: options.targetRound,
+      ...(options.targetRunId ? { targetRunId: options.targetRunId } : {})
+    })
+    if (!node) {
+      return { ok: false, error: `Requested round ${String(options.targetRound)} is not part of this review lineage` }
+    }
+    const nodeArtifactDir = assertReportDirInsideRoot(node.artifactDir)
+    const nodeParentDir = assertReportDirInsideRoot(node.parentRunDir)
+
+    type ResolvedHistDoc = CrReportDocEntry & { fullPath: string }
+    const histDocs: ResolvedHistDoc[] = []
+    const seenHist = new Set<string>()
+    const pushHist = (doc: ResolvedHistDoc) => {
+      if (seenHist.has(doc.id)) return
+      seenHist.add(doc.id)
+      histDocs.push(doc)
+    }
+
+    // 1. Summary doc (archived round-snapshots/review-summary-r<k>.md or matching root review-summary.md)
+    const archivedSum = resolveRegularFileInsideDir(nodeParentDir, frozenReviewSummaryPath(nodeParentDir, node.round))
+    let summaryInfo = archivedSum
+    if (!summaryInfo) {
+      const rootSum = resolveRegularFileInsideDir(nodeParentDir, path.join(nodeParentDir, 'review-summary.md'))
+      if (rootSum) {
+        const hdrMatch = readTextPrefix(rootSum.path, 2048).match(/<!--\s*reviewdock-run-summary\s+(\{[\s\S]*?\})\s*-->/i)
+        let matchesRound = node.storageKind === 'sibling'
+        if (hdrMatch?.[1]) {
+          try {
+            const parsedHdr = JSON.parse(hdrMatch[1]) as { round?: unknown }
+            if (typeof parsedHdr.round === 'number') matchesRound = parsedHdr.round === node.round
+          } catch { /* ignore */ }
+        }
+        if (matchesRound) summaryInfo = rootSum
+      }
+    }
+    if (summaryInfo) {
+      pushHist({
+        id: 'summary',
+        kind: 'summary',
+        fileName: path.basename(summaryInfo.path),
+        mtimeMs: summaryInfo.mtimeMs,
+        size: summaryInfo.size,
+        fullPath: summaryInfo.path
+      })
+    }
+
+    // 2. Architecture brief / lead confirmation / proposal / owner notes
+    const briefInfo = resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, 'architecture-brief.md'))
+    if (briefInfo) {
+      pushHist({ id: 'brief', kind: 'brief', fileName: path.basename(briefInfo.path), mtimeMs: briefInfo.mtimeMs, size: briefInfo.size, fullPath: briefInfo.path })
+    }
+    const leadInfo = resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, LEAD_CONFIRMATION_FILENAME))
+    if (leadInfo) {
+      const leadSlotId = run.leadReviewer
+      pushHist({
+        id: 'lead',
+        kind: 'lead',
+        ...(leadSlotId ? { agent: baseAgentOf(leadSlotId), slotId: leadSlotId } : {}),
+        fileName: path.basename(leadInfo.path),
+        mtimeMs: leadInfo.mtimeMs,
+        size: leadInfo.size,
+        fullPath: leadInfo.path
+      })
+    }
+    const propInfo =
+      resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, 'revised-proposal.md')) ??
+      resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, 'proposal-brief.md'))
+    if (propInfo) {
+      pushHist({ id: 'proposal', kind: 'proposal', fileName: path.basename(propInfo.path), mtimeMs: propInfo.mtimeMs, size: propInfo.size, fullPath: propInfo.path })
+    }
+    // Owner notes: prefer outgoing round-<k+1>/owner-notes.md (notes passed from round k -> k+1), else incoming round-<k>/owner-notes.md
+    const notesInfo =
+      resolveRegularFileInsideDir(nodeParentDir, path.join(nodeParentDir, `round-${node.round + 1}`, 'owner-notes.md')) ??
+      resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, 'owner-notes.md'))
+    if (notesInfo) {
+      pushHist({ id: 'notes', kind: 'notes', fileName: path.basename(notesInfo.path), mtimeMs: notesInfo.mtimeMs, size: notesInfo.size, fullPath: notesInfo.path })
+    }
+
+    // 3. Scan directory for reviewer reports, cross-review reports, fix summaries, and patches
+    let dirFiles: string[] = []
+    try { dirFiles = fs.readdirSync(nodeArtifactDir).sort() } catch { dirFiles = [] }
+    const slotLabels = buildSlotLabelMap(run)
+
+    const discoveredAgentSlots: ReviewerSlotId[] = []
+    for (const name of dirFiles) {
+      const m = name.match(/^([a-z0-9_-]+)-review\.md$/)
+      if (m && isValidReviewerSlotId(m[1]) && !discoveredAgentSlots.includes(m[1])) {
+        discoveredAgentSlots.push(m[1])
+      }
+    }
+    for (const sKey of discoveredAgentSlots) {
+      const info = resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, `${sKey}-review.md`))
+      if (info) {
+        pushHist({
+          id: `agent:${sKey}`,
+          kind: 'agent',
+          agent: baseAgentOf(sKey),
+          ...(isExtraSlotId(sKey) ? { slotId: sKey } : {}),
+          ...(slotLabels.get(sKey) ? { displayLabel: slotLabels.get(sKey) } : {}),
+          fileName: path.basename(info.path),
+          mtimeMs: info.mtimeMs,
+          size: info.size,
+          fullPath: info.path
+        })
+      }
+      const crossInfo = resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, `${sKey}-cross-review.md`))
+      if (crossInfo) {
+        pushHist({
+          id: `crossReview:${sKey}`,
+          kind: 'crossReview',
+          agent: baseAgentOf(sKey),
+          ...(isExtraSlotId(sKey) ? { slotId: sKey } : {}),
+          ...(slotLabels.get(sKey) ? { displayLabel: slotLabels.get(sKey) } : {}),
+          fileName: path.basename(crossInfo.path),
+          mtimeMs: crossInfo.mtimeMs,
+          size: crossInfo.size,
+          fullPath: crossInfo.path
+        })
+      }
+    }
+
+    for (const name of dirFiles) {
+      const fm = name.match(/^fix-summary-([a-z0-9_-]+)\.md$/)
+      if (fm && isValidReviewerSlotId(fm[1])) {
+        const sKey = fm[1]
+        const info = resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, name))
+        if (info) {
+          pushHist({
+            id: `fix:${sKey}`,
+            kind: 'fix',
+            agent: baseAgentOf(sKey),
+            ...(isExtraSlotId(sKey) ? { slotId: sKey } : {}),
+            ...(slotLabels.get(sKey) ? { displayLabel: slotLabels.get(sKey) } : {}),
+            fileName: path.basename(info.path),
+            mtimeMs: info.mtimeMs,
+            size: info.size,
+            fullPath: info.path
+          })
+        }
+      }
+    }
+
+    for (const name of dirFiles) {
+      if (!/^fix-[a-z0-9_-]+\.patch$/i.test(name)) continue
+      const info = resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, name))
+      if (!info) continue
+      let patchSlot: ReviewerSlotId | undefined
+      const revMatch = name.match(/^fix-reviewer-([a-z0-9_-]+)\.patch$/i)
+      const directMatch = name.match(/^fix-([a-z0-9_-]+)\.patch$/i)
+      if (revMatch && isValidReviewerSlotId(revMatch[1])) patchSlot = revMatch[1]
+      else if (directMatch && directMatch[1] !== 'origin' && isValidReviewerSlotId(directMatch[1])) patchSlot = directMatch[1]
+      const docId = patchSlot ? `patch:${patchSlot}` : 'patch:origin'
+      pushHist({
+        id: docId,
+        kind: 'patch',
+        ...(patchSlot ? { agent: baseAgentOf(patchSlot), ...(isExtraSlotId(patchSlot) ? { slotId: patchSlot } : {}) } : {}),
+        ...(patchSlot && slotLabels.get(patchSlot) ? { displayLabel: slotLabels.get(patchSlot) } : {}),
+        fileName: path.basename(info.path),
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        fullPath: info.path
+      })
+    }
+
+    let selectedHist: ResolvedHistDoc | undefined
+    if (options.kind === 'agent') {
+      if (!targetSlot || !isValidReviewerSlotId(targetSlot)) return { ok: false, error: 'Invalid reviewer agent' }
+      selectedHist = histDocs.find(d => d.id === `agent:${targetSlot}`)
+      if (!selectedHist) return { ok: false, error: 'Report file is not ready yet' }
+    } else if (options.kind === 'fix') {
+      if (targetSlot) {
+        if (!isValidReviewerSlotId(targetSlot)) return { ok: false, error: 'Invalid fixer agent' }
+        selectedHist = histDocs.find(d => d.id === `fix:${targetSlot}`)
+      } else {
+        selectedHist = histDocs.find(d => d.kind === 'fix')
+      }
+      if (!selectedHist) return { ok: false, error: 'Fix summary file is not available for this round' }
+    } else if (options.kind === 'patch') {
+      if (targetSlot && isValidReviewerSlotId(targetSlot)) {
+        selectedHist =
+          histDocs.find(d => d.id === `patch:${targetSlot}`) ??
+          histDocs.find(d => d.fileName === resolveFixPatchFileName('reviewer', targetSlot)) ??
+          histDocs.find(d => d.id === 'patch:origin') ??
+          histDocs.find(d => d.kind === 'patch')
+      } else {
+        selectedHist = histDocs.find(d => d.id === 'patch:origin') ?? histDocs.find(d => d.kind === 'patch')
+      }
+      if (!selectedHist) return { ok: false, error: 'Patch file is not available for this round' }
+    } else if (options.kind === 'crossReview') {
+      if (!targetSlot || !isValidReviewerSlotId(targetSlot)) return { ok: false, error: 'Invalid reviewer agent' }
+      selectedHist = histDocs.find(d => d.id === `crossReview:${targetSlot}`)
+      if (!selectedHist) return { ok: false, error: 'Cross-review report file is not available for this round' }
+    } else if (options.kind === 'notes') {
+      selectedHist = histDocs.find(d => d.id === 'notes')
+      if (!selectedHist) return { ok: false, error: 'Owner notes file is not available for this round' }
+    } else if (options.kind === 'brief') {
+      selectedHist = histDocs.find(d => d.id === 'brief')
+      if (!selectedHist) return { ok: false, error: 'Architecture brief is not available for this round' }
+    } else if (options.kind === 'lead') {
+      selectedHist = histDocs.find(d => d.id === 'lead')
+      if (!selectedHist) return { ok: false, error: 'Lead confirmation report is not available for this round' }
+    } else if (options.kind === 'proposal') {
+      selectedHist = histDocs.find(d => d.id === 'proposal')
+      if (!selectedHist) return { ok: false, error: 'Proposal brief is not available for this round' }
+    } else if (options.kind === 'summary') {
+      selectedHist = histDocs.find(d => d.kind === 'summary') || histDocs.find(d => d.kind === 'agent') || histDocs[0]
+    } else {
+      selectedHist = histDocs.find(d => d.kind === 'agent') || histDocs.find(d => d.kind === 'summary') || histDocs[0]
+    }
+
+    if (!selectedHist) {
+      return { ok: false, error: 'No review report file is available for this round' }
+    }
+    try {
+      const { content, truncated } = readBoundedUtf8(selectedHist.fullPath, MAX_READER_BYTES)
+      return {
+        ok: true,
+        activeId: selectedHist.id,
+        fileName: selectedHist.fileName,
+        content,
+        truncated,
+        docs: histDocs.map(({ fullPath: _ignore, ...entry }) => entry)
+      }
+    } catch (err) {
+      return { ok: false, error: String((err as Error)?.message || err) }
+    }
+  }
 
   // Support reading a historical round's fix summary when clicking a cross-round fixHistory entry (M8).
   if (options.kind === 'fix' && (options.targetRunId || options.targetReportDir)) {
@@ -1654,6 +1893,31 @@ export function readRunReportDocument(
     })
   }
 
+  // Also expose patch files from the active round directory when kind === 'patch' is requested on the latest round.
+  try {
+    const patchScanDir = activeRoundDirForDocs
+    for (const name of fs.readdirSync(patchScanDir).sort()) {
+      if (!/^fix-[a-z0-9_-]+\.patch$/i.test(name)) continue
+      const pInfo = resolveRegularFileInsideDir(reportDir, path.join(patchScanDir, name))
+      if (!pInfo) continue
+      let pSlot: ReviewerSlotId | undefined
+      const revMatch = name.match(/^fix-reviewer-([a-z0-9_-]+)\.patch$/i)
+      const directMatch = name.match(/^fix-([a-z0-9_-]+)\.patch$/i)
+      if (revMatch && isValidReviewerSlotId(revMatch[1])) pSlot = revMatch[1]
+      else if (directMatch && directMatch[1] !== 'origin' && isValidReviewerSlotId(directMatch[1])) pSlot = directMatch[1]
+      pushDoc({
+        id: pSlot ? `patch:${pSlot}` : 'patch:origin',
+        kind: 'patch',
+        ...(pSlot ? { agent: baseAgentOf(pSlot), ...(isExtraSlotId(pSlot) ? { slotId: pSlot } : {}) } : {}),
+        ...(pSlot && (sameBaseCounts.get(baseAgentOf(pSlot)) ?? 1) > 1 ? { displayLabel: slotLabels.get(pSlot) } : {}),
+        fileName: path.basename(pInfo.path),
+        mtimeMs: pInfo.mtimeMs,
+        size: pInfo.size,
+        fullPath: pInfo.path
+      })
+    }
+  } catch { /* ignore */ }
+
   let selected: ResolvedDoc | undefined
   if (options.kind === 'agent') {
     if (!targetSlot || !isValidReviewerSlotId(targetSlot)) {
@@ -1667,6 +1931,16 @@ export function readRunReportDocument(
     }
     selected = docs.find(d => d.id === `fix:${targetSlot}`)
     if (!selected) return { ok: false, error: 'Fix summary file is not ready yet' }
+  } else if (options.kind === 'patch') {
+    if (targetSlot && isValidReviewerSlotId(targetSlot)) {
+      selected =
+        docs.find(d => d.id === `patch:${targetSlot}`) ??
+        docs.find(d => d.id === 'patch:origin') ??
+        docs.find(d => d.kind === 'patch')
+    } else {
+      selected = docs.find(d => d.id === 'patch:origin') ?? docs.find(d => d.kind === 'patch')
+    }
+    if (!selected) return { ok: false, error: 'Patch file is not available yet' }
   } else if (options.kind === 'crossReview') {
     if (!targetSlot || !isValidReviewerSlotId(targetSlot)) {
       return { ok: false, error: 'Invalid reviewer agent' }

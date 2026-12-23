@@ -81,7 +81,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -2357,6 +2357,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     return workspaceWatchMode(workspace, run) !== 'none'
   }
 
+  function enrichRunForPanel<T extends CrReviewLaunchResult | null>(run: T): T {
+    return attachAvailableRounds(run)
+  }
+
+  function postRunChanged(run: CrReviewLaunchResult): void {
+    orca.panels.post('cr.runChanged', enrichRunForPanel(run))
+  }
+
   async function tickRunLifecycle(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): Promise<CrReviewLaunchResult | null> {
     let current: CrReviewLaunchResult | null = run
     try {
@@ -2379,7 +2387,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       current = (await finalizeRunLifecycle({
         run: current,
         uiLocale,
-        notify: updated => orca.panels.post('cr.runChanged', updated)
+        notify: updated => postRunChanged(updated)
       })) ?? current
       if (workspaceNeedsWatching(workspace, current)) {
         ensureRunWatcher(workspace, current)
@@ -2427,7 +2435,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             const probed = await probeRunLiveStatesCached(advanced)
             if (probed) {
               if (probed.revision !== advanced.revision) {
-                orca.panels.post('cr.runChanged', probed)
+                postRunChanged(probed)
               }
               advanced = probed
             }
@@ -2450,7 +2458,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = await focusedWorkspace()
     const latest = latestWorkspaceRun(workspace, effectivePolicyForWorkspace(workspace))
     const advanced = await tickRunLifecycle(workspace, latest)
-    return probeRunLiveStatesCached(advanced)
+    return enrichRunForPanel(await probeRunLiveStatesCached(advanced))
   })
   orca.panels.handle('cr.clearLatestRun', async () => {
     const workspace = await focusedWorkspace()
@@ -2874,10 +2882,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const resolvedLaunchEffective = resolveConfigWithCatalog(effective, cachedCatalog).config
     const launched = runMultiAgentReview({ config: resolvedLaunchEffective, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
       uiLocale, focus: effectiveFocus, mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, retryScope: input.retryScope, signal, selection: commandSelection,
-      notify: run => orca.panels.post('cr.runChanged', run),
+      notify: run => postRunChanged(run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
     ensureRunWatcher(workspace, launched)
-    return launched
+    return enrichRunForPanel(launched)
   }
   orca.panels.handle('cr.runReview', (input, context) => executeReview(input, context.signal))
   orca.panels.handle('cr.getRunStatus', async ({ clientRequestId }) => {
@@ -2886,21 +2894,41 @@ export default function activate(orca: OrcaWorkerApi): void {
       const finalized = (await finalizeRunLifecycle({
         run: direct,
         uiLocale,
-        notify: updated => orca.panels.post('cr.runChanged', updated)
+        notify: updated => postRunChanged(updated)
       })) ?? direct
-      return probeRunLiveStatesCached(finalized)
+      return enrichRunForPanel(await probeRunLiveStatesCached(finalized))
     }
     try {
       const workspace = await focusedWorkspace()
       const latest = latestWorkspaceRun(workspace, effectivePolicyForWorkspace(workspace))
       if (latest && latest.clientRequestId === clientRequestId) {
         const advanced = await tickRunLifecycle(workspace, latest)
-        return probeRunLiveStatesCached(advanced)
+        return enrichRunForPanel(await probeRunLiveStatesCached(advanced))
       }
     } catch {
       // No focused workspace available
     }
     return null
+  })
+  orca.panels.handle('cr.getRoundSnapshot', async ({ clientRequestId, runId, round }) => {
+    let run: CrReviewLaunchResult | null = null
+    if (clientRequestId && !clientRequestId.startsWith('external-')) {
+      try {
+        run = getRunStatus(clientRequestId)
+      } catch {
+        run = null
+      }
+    }
+    if (!run) {
+      try {
+        const ws = await focusedWorkspace()
+        run = latestWorkspaceRun(ws, effectivePolicyForWorkspace(ws))
+      } catch {
+        run = null
+      }
+    }
+    if (!run) return { ok: false, error: 'No review run found for the focused workspace' }
+    return buildRoundSnapshot(run, { runId, round })
   })
   orca.panels.handle('cr.focusRunSession', async (input): Promise<CrFocusRunSessionResult> => {
     let run: CrReviewLaunchResult | null = null
@@ -3137,7 +3165,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const finalized = (await finalizeRunLifecycle({
       run: result.run,
       uiLocale,
-      notify: updated => orca.panels.post('cr.runChanged', updated)
+      notify: updated => postRunChanged(updated)
     })) ?? result.run
     if (workspace && workspaceNeedsWatching(workspace, finalized)) {
       ensureRunWatcher(workspace, finalized)
@@ -3145,8 +3173,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       stopRunWatcher(finalized.workspaceId)
     }
     invalidateLiveProbeCache(finalized.runId)
-    const hydrated = (await probeRunLiveStatesCached(finalized, true)) ?? finalized
-    orca.panels.post('cr.runChanged', hydrated)
+    const hydrated = enrichRunForPanel((await probeRunLiveStatesCached(finalized, true)) ?? finalized)
+    postRunChanged(hydrated)
     return { ...result, run: hydrated }
   })
 
@@ -3303,7 +3331,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { opened: false, error: 'Editor open is unavailable in this environment' }
   })
 
-  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent, slotId, targetRunId, targetReportDir }) => {
+  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent, slotId, targetRunId, targetReportDir, targetRound }) => {
     let run: CrReviewLaunchResult | null = null
     if (clientRequestId && !clientRequestId.startsWith('external-')) {
       run = getRunStatus(clientRequestId)
@@ -3317,7 +3345,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (!run) return { ok: false, error: 'No review report found for the focused workspace' }
-    return readRunReportDocument(run, { kind, agent, slotId, targetRunId, targetReportDir })
+    return readRunReportDocument(run, { kind, agent, slotId, targetRunId, targetReportDir, targetRound })
   })
 
   async function resolvePatchFallbackRun(clientRequestId: string): Promise<CrReviewLaunchResult | null> {
@@ -3334,31 +3362,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
     const res = revertFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, fallbackRun, uiLocale })
-    orca.panels.post('cr.runChanged', res.run)
-    return res
+    const enriched = enrichRunForPanel(res.run)
+    postRunChanged(enriched)
+    return { ...res, run: enriched }
   })
 
   orca.panels.handle('cr.reapplyFixPatch', async ({ clientRequestId, agent, slotId, targetRunId, targetReportDir }) => {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
     const res = reapplyFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, fallbackRun, uiLocale })
-    orca.panels.post('cr.runChanged', res.run)
-    return res
+    const enriched = enrichRunForPanel(res.run)
+    postRunChanged(enriched)
+    return { ...res, run: enriched }
   })
 
   orca.panels.handle('cr.signOffRun', async ({ clientRequestId, runId, round, reason }) => {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
-    const updated = signOffReviewRun({ clientRequestId, runId, round, reason, fallbackRun, uiLocale })
-    orca.panels.post('cr.runChanged', updated)
+    const updated = enrichRunForPanel(signOffReviewRun({ clientRequestId, runId, round, reason, fallbackRun, uiLocale }))
+    postRunChanged(updated)
     return updated
   })
 
   orca.panels.handle('cr.setFindingDecision', async ({ clientRequestId, runId, round, issueId, action, reason }) => {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
-    const updated = setRunFindingDecision({ clientRequestId, runId, round, issueId, action, reason, fallbackRun, uiLocale })
-    orca.panels.post('cr.runChanged', updated)
+    const updated = enrichRunForPanel(setRunFindingDecision({ clientRequestId, runId, round, issueId, action, reason, fallbackRun, uiLocale }))
+    postRunChanged(updated)
     return updated
   })
 
@@ -3429,13 +3459,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         uiLocale,
         expectedRevision: input?.expectedRevision,
         signal: context?.signal,
-        notify: updated => orca.panels.post('cr.runChanged', updated),
+        notify: updated => postRunChanged(updated),
         onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
       })
       invalidateLiveProbeCache(continued.runId)
       ensureRunWatcher(workspace, continued)
-      orca.panels.post('cr.runChanged', continued)
-      return continued
+      const enriched = enrichRunForPanel(continued)
+      postRunChanged(enriched)
+      return enriched
     } finally {
       continuingWorkspaces.delete(lockKey)
     }
@@ -3507,13 +3538,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         uiLocale,
         expectedRevision: input?.expectedRevision,
         signal: context?.signal,
-        notify: updated => orca.panels.post('cr.runChanged', updated),
+        notify: updated => postRunChanged(updated),
         onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
       })
       invalidateLiveProbeCache(continued.runId)
       ensureRunWatcher(workspace, continued)
-      orca.panels.post('cr.runChanged', continued)
-      return continued
+      const enriched = enrichRunForPanel(continued)
+      postRunChanged(enriched)
+      return enriched
     } finally {
       continuingWorkspaces.delete(lockKey)
     }

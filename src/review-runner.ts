@@ -75,6 +75,13 @@ export {
   buildRunSummaryMarkdown, computeSummaryFingerprint, readRunReportDocument, writeRunSummaryArtifacts
 } from './runner/summary'
 
+export {
+  ROUND_SNAPSHOTS_DIR, attachAvailableRounds, buildAvailableRoundsIndex, buildRoundSnapshot,
+  clearRoundIndexCache, freezePriorRoundSnapshot, frozenReviewSummaryPath, frozenRoundSnapshotPath,
+  readFrozenRoundSnapshot, resolveLineageNodeForReport, resolveRunRoundLineage,
+  type FrozenRoundSnapshotFile, type ResolvedRoundNode
+} from './runner/round-history'
+
 export { reapplyFixerPatch, revertFixerPatch } from './runner/patch'
 
 export { evaluateArchitectureCrossReview, evaluateConvergenceHalt } from './runner/convergence'

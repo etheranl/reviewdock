@@ -837,6 +837,7 @@ export type CrFixHistoryEntry = {
   agent: AgentId
   slotId?: ReviewerSlotId
   role?: FixerRole
+  ownedIssueIds?: string[]
   runId: string
   clientRequestId?: string
   reportDir: string
@@ -851,6 +852,152 @@ export type CrFixHistoryEntry = {
   reason?: string
   completedAt?: number
   revertedAt?: number
+}
+
+export type CrRoundStorageKind = 'sibling' | 'inplace-root' | 'inplace-subdir'
+
+export type CrRoundIndexEntry = {
+  round: number
+  runId: string
+  storageKind: CrRoundStorageKind
+  verdict?: CrGateVerdict
+  high?: number
+  medium?: number
+  low?: number
+  hasFix?: boolean
+  hasOwnerNotes?: boolean
+  completedAt?: number
+}
+
+export type CrRoundSnapshotSlot = {
+  agent: AgentId
+  slotId?: ReviewerSlotId
+  displayLabel?: string
+  status: ReviewState
+  stage: CrReviewAgentLaunchResult['stage']
+  effective?: LaunchSettings
+  requested?: LaunchSettings
+  findings?: ReportFindingsSummary
+  coverage?: ReportCoverageSummary
+  carriedForward?: boolean
+  carriedForwardFromRunId?: string
+  startedAt?: number
+  completedAt?: number
+  hasReport: boolean
+  hasCrossReview?: boolean
+  error?: string
+}
+
+export type CrRoundSnapshotLead = {
+  slotId: ReviewerSlotId
+  agent: AgentId
+  phase: LeadConfirmationPhase
+  confirmedCount?: number
+  upgradedCount?: number
+  mergedCount?: number
+  rejectedCount?: number
+  prunedUnreasonableCount?: number
+  downgradedCount?: number
+  addedCount?: number
+  summary?: string
+  error?: string
+  hasReport: boolean
+}
+
+export type CrRoundSnapshotFinding = {
+  issueId: string
+  severity: FindingSeverity
+  originalSeverity?: FindingSeverity
+  file?: string
+  line?: number
+  isDirectory?: boolean
+  title: string
+  sources: ReviewerSlotId[]
+  firstSeenRound: number
+  lastSeenRound: number
+  leadDecision?: LeadConfirmationDecision
+  leadRank?: number
+  mergedInto?: string
+  mergedFrom?: string[]
+  leadRejectionCategory?: LeadRejectionCategory
+  leadReason?: string
+  validity: FindingValidity
+  validityActor?: FindingActor
+  validityReason?: string
+  withdrawnWithEvidence?: boolean
+  disposition: FindingDisposition
+  dispositionActor?: FindingActor
+  dispositionReason?: string
+  verification: FindingVerification
+  verificationReason?: string
+  requiresVerification?: boolean
+  missingEvidence?: boolean
+  roundVerification?: {
+    result: ReviewVerificationResult
+    voters: ReviewerSlotId[]
+    note?: string
+  }
+}
+
+export type CrRoundSnapshotFixStep = {
+  agent: AgentId
+  slotId?: ReviewerSlotId
+  displayLabel?: string
+  role?: FixerRole
+  ownedIssueIds?: string[]
+  phase: FixStepPhase
+  filesChanged?: number
+  testsPassed?: boolean
+  revertedAt?: number
+  reason?: string
+  error?: string
+  summaryExcerpt?: string[]
+  hasFixSummary: boolean
+  hasPatch: boolean
+  patchLines?: number
+  patchFiles?: string[]
+  completedAt?: number
+}
+
+export type CrRoundSnapshotFixProcess = {
+  timing: 'post-review' | 'pre-rereview'
+  steps: CrRoundSnapshotFixStep[]
+}
+
+export type CrRoundSnapshot = {
+  runId: string
+  rootRunId: string
+  round: number
+  maxRounds: number
+  totalRounds: number
+  storageKind: CrRoundStorageKind
+  isHistorical: boolean
+  reviewMode: ReviewMode
+  reviewScope?: ReviewScopeMode
+  resolvedScopeSummary?: string
+  startedAt?: number
+  completedAt?: number
+  gate: CrRunGate
+  hasReviewSummaryDoc: boolean
+  launched: CrRoundSnapshotSlot[]
+  leadReviewer?: ReviewerSlotId
+  leadConfirmation?: CrRoundSnapshotLead
+  findings: CrRoundSnapshotFinding[]
+  findingsTruncated?: boolean
+  newInRoundCount: number
+  verifiedInRoundCount: number
+  fixProcess?: CrRoundSnapshotFixProcess
+  outgoingOwnerNote?: {
+    toRound: number
+    excerpt: string
+    hasOwnerNotes: boolean
+  }
+}
+
+export type CrGetRoundSnapshotResult = {
+  ok: boolean
+  snapshot?: CrRoundSnapshot
+  error?: string
 }
 
 export type CrFixHandoffState = {
@@ -1051,6 +1198,8 @@ export type CrReviewLaunchResult = {
   reconciledCoordinatorUpdatedAt?: number
   sessionsClosedCount?: number
   sessionsClosedAt?: number
+  /** Lightweight multi-round index populated ONLY when a review cycle has >= 2 rounds */
+  availableRounds?: CrRoundIndexEntry[]
   selectionSource: 'configured' | 'explicit' | 'authorizedSubstitute'
   authorizedSubstitutes: NonNullable<ReviewerSelection["authorizedSubstitutes"]>
   expected: ReviewerSlotId[]
@@ -1146,7 +1295,7 @@ export type CrCatalog = {
   updatedAt: number
 }
 
-export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'proposal' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'history'
+export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'proposal' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
 export type CrReportDocEntry = {
   id: string
   kind: CrReportDocKind
@@ -1270,6 +1419,10 @@ declare module 'orca' {
     'cr.getLatestRun': { output: CrReviewLaunchResult | null }
     'cr.clearLatestRun': { output: { cleared: boolean } }
     'cr.getRunStatus': { input: { clientRequestId: string }; output: CrReviewLaunchResult | null }
+    'cr.getRoundSnapshot': {
+      input: { clientRequestId?: string; runId: string; round: number }
+      output: CrGetRoundSnapshotResult
+    }
     'cr.focusRunSession': { input: { clientRequestId?: string } | undefined; output: CrFocusRunSessionResult }
     'cr.applyPreset': { input: { expectedRevision?: number; expectedWorkspaceKey?: string; preset: string }; output: { snapshot: CrStateSnapshot; result: CrPresetApplyResult } }
     'cr.setAgentModel': {
@@ -1371,7 +1524,15 @@ declare module 'orca' {
       output: { opened: boolean; path?: string; error?: string }
     }
     'cr.readReport': {
-      input: { kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'history'; clientRequestId?: string; agent?: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+      input: {
+        kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+        clientRequestId?: string
+        agent?: ReviewerSlotId
+        slotId?: ReviewerSlotId
+        targetRunId?: string
+        targetReportDir?: string
+        targetRound?: number
+      }
       output: CrReadReportResult
     }
     'cr.revertFixPatch': {

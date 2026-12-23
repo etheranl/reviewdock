@@ -121,6 +121,7 @@ import {
   syncRunFindingsLedger,
   writeFindingsLedger
 } from './ledger'
+import { clearRoundIndexCache, freezePriorRoundSnapshot } from './round-history'
 import { planRetryCarryForward } from './retry-plan'
 import { writeRunSummaryArtifacts } from './summary'
 import { writePrepareTriageScript } from './triage-script'
@@ -3254,6 +3255,12 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     const roundDir = path.join(reportDir, `round-${nextRound}`)
     fs.mkdirSync(roundDir, { recursive: true, mode: 0o700 })
 
+    // Freeze Round N's read-only metadata & review-summary.md BEFORE overwriting root run-meta.json.
+    try {
+      freezePriorRoundSnapshot(current, reportDir, fromRound, nowMs)
+      clearRoundIndexCache()
+    } catch { /* non-fatal: legacy disk fallback still reconstructs prior round */ }
+
     // Snapshot Round N's finalized ledger into round-<N+1>/previous-ledger.json so Round N+1
     // preserves all stable RD-NNN IDs, user triage decisions, and Lead curation cleanly.
     const prevLedgerPath = path.join(roundDir, 'previous-ledger.json')
@@ -3867,6 +3874,12 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     const newMaxRounds = elig.nextMaxRounds
     const roundDir = path.join(reportDir, `round-${nextRound}`)
     fs.mkdirSync(roundDir, { recursive: true, mode: 0o700 })
+
+    // Freeze Round N's read-only metadata & review-summary.md BEFORE overwriting root run-meta.json.
+    try {
+      freezePriorRoundSnapshot(current, reportDir, fromRound, nowMs)
+      clearRoundIndexCache()
+    } catch { /* non-fatal: legacy disk fallback still reconstructs prior round */ }
 
     // Snapshot Round N's finalized ledger so Round N+1 preserves all stable RD-NNN IDs & user decisions.
     const prevLedgerPath = path.join(roundDir, 'previous-ledger.json')

@@ -90,8 +90,9 @@ export function saveRun(run: Run, expectedRevision?: number): void {
     }
   }
   run.revision = expected + 1
+  const persisted = run.availableRounds !== undefined ? { ...run, availableRounds: undefined } : run
   const tmp = meta + '.' + randomUUID()
-  fs.writeFileSync(tmp, JSON.stringify(run, null, 2), { flag: 'wx', mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify(persisted, null, 2), { flag: 'wx', mode: 0o600 })
   renameSyncWithRetry(tmp, meta)
 }
 
@@ -240,6 +241,7 @@ export function fixStepsToHistoryEntries(
       agent: step.agent,
       ...(step.slotId ? { slotId: step.slotId } : {}),
       ...(step.role ? { role: step.role } : fx.fixerRole ? { role: fx.fixerRole } : {}),
+      ...(Array.isArray(step.ownedIssueIds) && step.ownedIssueIds.length > 0 ? { ownedIssueIds: [...step.ownedIssueIds] } : {}),
       runId: run.runId,
       ...(run.clientRequestId ? { clientRequestId: run.clientRequestId } : {}),
       reportDir: stepDir || run.reportDir,
