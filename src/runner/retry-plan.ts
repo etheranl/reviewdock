@@ -16,6 +16,7 @@ import type {
 } from '../protocol'
 import { evaluateGate, isRunActive, isRunConvergenceLocked } from './gate'
 import {
+  resolveActiveRunStartedAt,
   resolveRegularFileInsideDir,
   ROUND_CARRYOVER_WINDOW_MS,
   sameLocalWorkspacePath
@@ -262,7 +263,8 @@ export function planRetryCarryForward(input: PlanRetryCarryForwardInput): RetryC
     return makeFull('not-retryable-verdict', false)
   }
 
-  if (sourceRun.startedAt && nowMs - sourceRun.startedAt > ROUND_CARRYOVER_WINDOW_MS) {
+  const sourceStartedAt = resolveActiveRunStartedAt(sourceRun)
+  if (sourceStartedAt && nowMs - sourceStartedAt > ROUND_CARRYOVER_WINDOW_MS) {
     return makeFull('expired', false)
   }
 

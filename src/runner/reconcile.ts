@@ -48,6 +48,7 @@ import {
   readStopRequested,
   readTextPrefix,
   requestKey,
+  resolveActiveRunStartedAt,
   resolveDispatchMaxAgeMs,
   resolveFixIdleGraceMs,
   resolveFixStaleMs,
@@ -1319,7 +1320,12 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
             fixProbeAt > 0 &&
             nowMs - fixProbeAt <= liveWorkingWindowMs
           )
-          const lastActivity = Math.max(current.fixHandoff.startedAt || 0, latestDirFileActivityMs(dir))
+          const activeFixRoundDir = resolveActiveRoundArtifactDir(current, dir)
+          const lastActivity = Math.max(
+            current.fixHandoff.startedAt || 0,
+            latestDirFileActivityMs(dir),
+            activeFixRoundDir !== dir ? latestDirFileActivityMs(activeFixRoundDir) : 0
+          )
           const staleTimedOut = Boolean(!fixerActivelyWorking && lastActivity > 0 && nowMs - lastActivity >= staleMs)
           if (idleTimedOut || staleTimedOut) {
             const reason = idleTimedOut
@@ -1542,7 +1548,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       instanceId: run.ownerInstanceId,
       ownerStartedAt: run.ownerStartedAt
     })
-    const dispatchExpired = Boolean(run.startedAt && Date.now() - run.startedAt > resolveDispatchMaxAgeMs())
+    const activeStartedAt = resolveActiveRunStartedAt(run)
+    const dispatchExpired = Boolean(activeStartedAt && Date.now() - activeStartedAt > resolveDispatchMaxAgeMs())
     stopped = !ownerAlive || dispatchExpired
     if (!stopped) {
       summarize(run)
@@ -1729,7 +1736,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
           role: 'reviewer',
           phase: 'fixed',
           reportPath: fixMeta.fixReportPath,
-          startedAt: singleItem.startedAt ?? current.startedAt,
+          startedAt: singleItem.startedAt ?? (resolveActiveRunStartedAt(current) || current.startedAt),
           completedAt: singleItem.completedAt ?? singleItem.reportMtimeMs ?? nowMs,
           ...(fixMeta.filesChanged !== undefined ? { filesChanged: fixMeta.filesChanged } : {}),
           ...(fixMeta.testsPassed !== undefined ? { testsPassed: fixMeta.testsPassed } : {}),
@@ -1940,7 +1947,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       const maxAgeMs = resolveManagedRunMaxAgeMs()
       const idleStallMs = resolveManagedRunIdleStallMs()
       const liveWorkingWindowMs = resolveLiveWorkingWindowMs()
-      const ageExceeded = Boolean(current.startedAt && nowMs - current.startedAt >= maxAgeMs)
+      const activeStartedAt = resolveActiveRunStartedAt(current)
+      const ageExceeded = Boolean(activeStartedAt && nowMs - activeStartedAt >= maxAgeMs)
       const hasActiveWorkingReviewer = current.launched.some(x => {
         const probeAt = Math.max(x.liveCheckedAt || 0, x.liveUpdatedAt || 0)
         return (
@@ -1966,13 +1974,15 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         nowMs - leadLiveProbeAt <= liveWorkingWindowMs
       )
       const anyLiveWorking = hasActiveWorkingReviewer || hasActiveWorkingFixer || hasActiveWorkingLead
+      const activeWatchdogRoundDir = resolveActiveRoundArtifactDir(current, dir)
       const lastProgressAt = Math.max(
-        current.startedAt || 0,
+        activeStartedAt || 0,
         current.coordinator?.deliveredAt || 0,
         current.leadConfirmation?.startedAt || 0,
         current.fixHandoff?.startedAt || 0,
         runActivityTimestamp(current),
-        latestDirFileActivityMs(dir)
+        latestDirFileActivityMs(dir),
+        activeWatchdogRoundDir !== dir ? latestDirFileActivityMs(activeWatchdogRoundDir) : 0
       )
       // L-4: Do not trip inactivity stall while a recent live probe confirms a reviewer or fixer is actively working.
       const idleExceeded = Boolean(!anyLiveWorking && lastProgressAt > 0 && nowMs - lastProgressAt >= idleStallMs)
@@ -2610,7 +2620,7 @@ export function reconcileExternalRunState(run: Run): Run {
     !isLeadConfirmationPendingOrActive(cloned, nowMs) &&
     cloned.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
   if (allTerm && !cloned.completedAt) {
-    cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), cloned.leadConfirmation?.completedAt || 0) || cloned.startedAt || nowMs
+    cloned.completedAt = cloned.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), cloned.leadConfirmation?.completedAt || 0) || resolveActiveRunStartedAt(cloned) || nowMs
   } else if (!allTerm && cloned.completedAt) {
     delete cloned.completedAt
   }

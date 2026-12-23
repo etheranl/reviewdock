@@ -5656,3 +5656,93 @@ test('Panel followLatest UI: __latest__ option, Devin vendor switch latest famil
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('real Chromium verifies overnight (>24h) continued runs show current-round elapsed timer instead of stale original startedAt', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision + 1;
+        fixture.workspaceProfile = { workspaceKey: 'ws-demo', repoId: 'repo-demo', displayName: 'demo', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const nowMs = Date.now();
+        const oldStartedAt = nowMs - 25 * 60 * 60 * 1000; // 25 hours ago
+        const contStartedAt = nowMs - 5000; // 5 seconds ago
+
+        // 1. Overnight cr.continueNextRound active run with activeRoundStartedAt
+        const contNextRun = {
+          runId: '20261222T181221Z-r2',
+          revision: 20,
+          clientRequestId: 'req-overnight-next',
+          round: 3,
+          maxRounds: 3,
+          startedAt: oldStartedAt,
+          activeRoundStartedAt: contStartedAt,
+          manualContinueRound: 3,
+          manualContinuations: [{ at: contStartedAt, fromRound: 2, toRound: 3, fromMaxRounds: 2, toMaxRounds: 3, hasOwnerNotes: false }],
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          workspaceId: 'ws-demo',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/cr/20261222T181221Z-r2',
+          focus: '',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: false,
+          gate: { verdict: 'IN_PROGRESS', reason: 'waitingReports', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 3, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', startedAt: contStartedAt, requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/cr/round-3/codex-review.md' },
+            { agent: 'claude', status: 'accepted', stage: 'promptDelivered', startedAt: contStartedAt, requested: { model: 'claude-opus-4-6' }, effective: { model: 'claude-opus-4-6' }, reportPath: '/tmp/cr/round-3/claude-review.md' }
+          ]
+        };
+        window.nextLatestRun = copy(contNextRun);
+        window.nextRunStatus = copy(contNextRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo', displayName: 'demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+
+        const heroElapsed = q('.run-total-metric.run-elapsed');
+        check(Boolean(heroElapsed), 'Running hero elapsed metric must render');
+        check(Number(heroElapsed.getAttribute('data-elapsed-start')) === contStartedAt, 'Hero data-elapsed-start must use activeRoundStartedAt (' + contStartedAt + '), got ' + heroElapsed.getAttribute('data-elapsed-start'));
+        const heroText = (heroElapsed.textContent || '').trim();
+        check(!heroText.startsWith('25:') && !heroText.includes('25h'), 'Hero elapsed text must show current round seconds (e.g. 0:05), NOT 25h: ' + heroText);
+
+        // 2. Overnight cr.continueFixAndReReview post-fix re-review (legacy run without activeRoundStartedAt, falling back to manualExtensions[].at)
+        const contFixReReviewStart = nowMs - 8000;
+        const contFixRun = copy(contNextRun);
+        contFixRun.revision = 21;
+        delete contFixRun.activeRoundStartedAt;
+        delete contFixRun.manualContinuations;
+        contFixRun.manualExtensions = [{ at: contFixReReviewStart, fromRound: 2, fromMaxRounds: 2, toMaxRounds: 3, remainingHigh: 1, remainingMedium: 0 }];
+        contFixRun.fixHandoff = { mode: 'multiAgentCrossReview', fixer: 'claude', fixerRole: 'origin', reReviewers: ['codex', 'claude'], phase: 'completed', startedAt: contFixReReviewStart, completedAt: nowMs - 2000, reportPath: '/tmp/cr/round-3/fix-summary-claude.md' };
+        contFixRun.launched[0].startedAt = contFixReReviewStart;
+        contFixRun.launched[1].startedAt = contFixReReviewStart;
+        events['cr.runChanged'](contFixRun);
+        await tick();
+
+        const heroElapsed2 = q('.run-total-metric.run-elapsed');
+        check(Boolean(heroElapsed2), 'Running hero elapsed metric must render on legacy continued run');
+        check(Number(heroElapsed2.getAttribute('data-elapsed-start')) === contFixReReviewStart, 'Legacy continued run must fall back to manualExtensions[].at (' + contFixReReviewStart + '), got ' + heroElapsed2.getAttribute('data-elapsed-start'));
+        const heroText2 = (heroElapsed2.textContent || '').trim();
+        check(!heroText2.startsWith('25:') && !heroText2.includes('25h'), 'Legacy continued run elapsed text must show current round seconds, NOT 25h: ' + heroText2);
+
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})

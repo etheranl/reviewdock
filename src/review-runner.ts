@@ -12,7 +12,7 @@ export type {
 export {
   FINALIZE_LOCK_TTL_MS, REPORT_LANGUAGE_NAMES, STATUS_LOCK_TTL_MS,
   buildWindowsCmdCommandLine, escapeWindowsCmdArg, execCli, isConcreteBotWorkspacePath,
-  resolveOrcaCliBin, resolveStopConvergenceTimeoutMs, sameLocalWorkspacePath,
+  resolveActiveRunStartedAt, resolveOrcaCliBin, resolveStopConvergenceTimeoutMs, sameLocalWorkspacePath,
   validateProjectReviewPath, type ValidateProjectReviewPathOptions
 } from './runner/paths'
 

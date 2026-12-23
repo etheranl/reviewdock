@@ -11979,6 +11979,27 @@
           )
         }
 
+        function resolveActiveRunStartTs(lr) {
+          if (!lr) return 0
+          var latest = typeof lr.startedAt === 'number' && isFinite(lr.startedAt) && lr.startedAt > 0 ? lr.startedAt : 0
+          if (typeof lr.activeRoundStartedAt === 'number' && isFinite(lr.activeRoundStartedAt) && lr.activeRoundStartedAt > latest) {
+            latest = lr.activeRoundStartedAt
+          }
+          if (Array.isArray(lr.manualExtensions)) {
+            for (var i = 0; i < lr.manualExtensions.length; i++) {
+              var extAt = lr.manualExtensions[i] && lr.manualExtensions[i].at
+              if (typeof extAt === 'number' && isFinite(extAt) && extAt > latest) latest = extAt
+            }
+          }
+          if (Array.isArray(lr.manualContinuations)) {
+            for (var j = 0; j < lr.manualContinuations.length; j++) {
+              var contAt = lr.manualContinuations[j] && lr.manualContinuations[j].at
+              if (typeof contAt === 'number' && isFinite(contAt) && contAt > latest) latest = contAt
+            }
+          }
+          return latest
+        }
+
         function renderRunProgressHtml(lr, ov, renderOpts) {
           var opts = renderOpts || {}
           var launched = Array.isArray(lr.launched) ? lr.launched : []
@@ -11987,7 +12008,7 @@
             var runStart =
               (ov.isLeadConfirming && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
               (ov.isFixing && lr.fixHandoff && lr.fixHandoff.startedAt) ||
-              lr.startedAt ||
+              resolveActiveRunStartTs(lr) ||
               (launched[0] && launched[0].startedAt)
             metricHtml = runStart
               ? '<span class="run-total-metric run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
@@ -14089,7 +14110,7 @@
           var runStart =
             (ov && ov.isLeadConfirming && lr && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
             (ov && ov.isFixing && lr && lr.fixHandoff && lr.fixHandoff.startedAt) ||
-            (lr && lr.startedAt) ||
+            resolveActiveRunStartTs(lr) ||
             (launched[0] && launched[0].startedAt) ||
             0
           var roundPillHtml = ov

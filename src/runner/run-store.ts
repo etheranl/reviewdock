@@ -41,6 +41,7 @@ import {
   readTextPrefix,
   renameSyncWithRetry,
   requestKey,
+  resolveActiveRunStartedAt,
   resolveDispatchMaxAgeMs,
   resolveMaxBucketScanDirs,
   resolveMaxRunsPerProject,
@@ -1344,7 +1345,8 @@ export function pruneOldRunsInBucket(
         instanceId: meta.ownerInstanceId,
         ownerStartedAt: meta.ownerStartedAt
       })
-      const expired = Boolean(meta.startedAt && Date.now() - meta.startedAt > resolveDispatchMaxAgeMs())
+      const activeStartedAt = resolveActiveRunStartedAt(meta)
+      const expired = Boolean(activeStartedAt && Date.now() - activeStartedAt > resolveDispatchMaxAgeMs())
       if (alive && !expired) continue
     }
     // Remove matching request index hard-link if it points to this runId.

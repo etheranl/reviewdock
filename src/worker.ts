@@ -81,7 +81,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -2318,7 +2318,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   function singleRunNeedsWatching(run: CrReviewLaunchResult | null): boolean {
     if (!run) return false
     if (run.clientRequestId.startsWith('external-')) {
-      const recent = !run.startedAt || Date.now() - run.startedAt <= EXTERNAL_WATCH_MAX_AGE_MS
+      const activeStartedAt = resolveActiveRunStartedAt(run)
+      const recent = !activeStartedAt || Date.now() - activeStartedAt <= EXTERNAL_WATCH_MAX_AGE_MS
       return (recent && isRunActive(run)) || needsPostReviewFinalization(run)
     }
     return isRunActive(run) || needsPostReviewFinalization(run)

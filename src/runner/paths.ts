@@ -628,12 +628,49 @@ export function parseRunIdTimestamp(runId: string): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
+export function resolveActiveRunStartedAt(
+  run: Partial<Pick<Run, 'startedAt' | 'activeRoundStartedAt' | 'manualExtensions' | 'manualContinuations'>> | null | undefined
+): number {
+  if (!run) return 0
+  let latest =
+    typeof run.startedAt === 'number' && Number.isFinite(run.startedAt) && run.startedAt > 0
+      ? run.startedAt
+      : 0
+  if (
+    typeof run.activeRoundStartedAt === 'number' &&
+    Number.isFinite(run.activeRoundStartedAt) &&
+    run.activeRoundStartedAt > latest
+  ) {
+    latest = run.activeRoundStartedAt
+  }
+  if (Array.isArray(run.manualExtensions)) {
+    for (const ext of run.manualExtensions) {
+      if (typeof ext?.at === 'number' && Number.isFinite(ext.at) && ext.at > latest) {
+        latest = ext.at
+      }
+    }
+  }
+  if (Array.isArray(run.manualContinuations)) {
+    for (const cont of run.manualContinuations) {
+      if (typeof cont?.at === 'number' && Number.isFinite(cont.at) && cont.at > latest) {
+        latest = cont.at
+      }
+    }
+  }
+  return latest
+}
+
 export function runStartTimestamp(run: Run): number {
-  return run.startedAt || parseRunIdTimestamp(run.runId) || 0
+  return resolveActiveRunStartedAt(run) || parseRunIdTimestamp(run.runId) || 0
 }
 
 export function runActivityTimestamp(run: Run): number {
-  let maxTs = Math.max(run.startedAt || 0, run.completedAt || 0, run.stopRequestedAt || 0)
+  let maxTs = Math.max(
+    run.startedAt || 0,
+    resolveActiveRunStartedAt(run),
+    run.completedAt || 0,
+    run.stopRequestedAt || 0
+  )
   for (const item of run.launched) {
     maxTs = Math.max(maxTs, item.startedAt || 0, item.completedAt || 0, item.reportMtimeMs || 0)
   }
@@ -820,10 +857,8 @@ export function inspectRunDirSortTimestamp(dir: string, runId: string): { sortTs
   const metaStat = fs.lstatSync(metaPath, { throwIfNoEntry: false })
   if (metaStat?.isFile()) {
     try {
-      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { startedAt?: unknown }
-      const ts = typeof meta?.startedAt === 'number' && Number.isFinite(meta.startedAt)
-        ? meta.startedAt
-        : parseRunIdTimestamp(runId) ?? Math.floor(metaStat.mtimeMs)
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<Run>
+      const ts = resolveActiveRunStartedAt(meta) || parseRunIdTimestamp(runId) || Math.floor(metaStat.mtimeMs)
       return { sortTs: ts, hasMeta: true, valid: true }
     } catch {
       return { sortTs: parseRunIdTimestamp(runId) ?? Math.floor(metaStat.mtimeMs), hasMeta: true, valid: true }

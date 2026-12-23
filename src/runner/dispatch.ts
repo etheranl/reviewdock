@@ -73,6 +73,7 @@ import {
   readStopRequested,
   renameSyncWithRetry,
   requestKey,
+  resolveActiveRunStartedAt,
   resolveDispatchMaxAgeMs,
   resolveManagedRunMaxAgeMs,
   resolveMaxBucketScanDirs,
@@ -1484,7 +1485,8 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
         if (!run) continue
         if (!matchesWorkspaceIdentity(run.workspaceId, workspaceId)) continue
         if (run.stopRequestedAt || run.stalledAt) continue
-        if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        const activeStartedAt = resolveActiveRunStartedAt(run)
+        if (activeStartedAt && now - activeStartedAt > MAX_AGE_MS) continue
         let ownerDead = false
         if (!run.dispatchSettled) {
           const alive = isOwnerInstanceAlive({
@@ -1492,7 +1494,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
             instanceId: run.ownerInstanceId,
             ownerStartedAt: run.ownerStartedAt
           })
-          const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
+          const dispatchExpired = Boolean(activeStartedAt && now - activeStartedAt > resolveDispatchMaxAgeMs())
           ownerDead = !alive || dispatchExpired
         }
 
@@ -1526,7 +1528,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           reviewSlots.push(buildSlotEntry(slotKeyOf(item), item.effective?.model || item.requested?.model))
         }
         if (reviewSlots.length > 0) {
-          const ts = run.startedAt || 0
+          const ts = activeStartedAt || 0
           if (!best || ts >= best.startedAt) {
             best = {
               startedAt: ts,
@@ -1563,7 +1565,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
             }
           }
           if (crossDevinSlots.length > 0) {
-            const ts = run.architectureCrossReview?.updatedAt || run.startedAt || 0
+            const ts = run.architectureCrossReview?.updatedAt || activeStartedAt || 0
             if (!best || ts >= best.startedAt) {
               best = {
                 startedAt: ts,
@@ -1605,7 +1607,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           const leadEntry = frozenLead
             ? buildSlotEntry(leadSlotDevin, frozenLead.effective?.model || frozenLead.requested?.model)
             : { slotId: leadSlotDevin }
-          const ts = run.leadConfirmation?.startedAt || leadCoordStateDevin?.updatedAt || run.startedAt || 0
+          const ts = run.leadConfirmation?.startedAt || leadCoordStateDevin?.updatedAt || activeStartedAt || 0
           if (!best || ts >= best.startedAt) {
             best = {
               startedAt: ts,
@@ -1701,7 +1703,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
                 ? buildSlotEntry(sId, frozenItem.effective?.model || frozenItem.requested?.model)
                 : { slotId: sId }
             })
-            const ts = run.fixHandoff?.startedAt || fixCoordState?.updatedAt || run.startedAt || 0
+            const ts = run.fixHandoff?.startedAt || fixCoordState?.updatedAt || activeStartedAt || 0
             if (!best || ts >= best.startedAt) {
               best = {
                 startedAt: ts,
@@ -1779,7 +1781,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
               }
               return { slotId: sId }
             })
-            const ts = idTs || entry.estTs || run.startedAt || 0
+            const ts = idTs || entry.estTs || activeStartedAt || 0
             if (!best || ts >= best.startedAt) {
               best = {
                 startedAt: ts,
@@ -1867,7 +1869,8 @@ export function getActiveCodexLaunchSlots(
         if (!run) continue
         if (!matchesWorkspaceIdentity(run.workspaceId, workspaceId)) continue
         if (run.stopRequestedAt || run.stalledAt) continue
-        if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        const activeStartedAt = resolveActiveRunStartedAt(run)
+        if (activeStartedAt && now - activeStartedAt > MAX_AGE_MS) continue
         let ownerDead = false
         if (!run.dispatchSettled) {
           const alive = isOwnerInstanceAlive({
@@ -1875,7 +1878,7 @@ export function getActiveCodexLaunchSlots(
             instanceId: run.ownerInstanceId,
             ownerStartedAt: run.ownerStartedAt
           })
-          const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
+          const dispatchExpired = Boolean(activeStartedAt && now - activeStartedAt > resolveDispatchMaxAgeMs())
           ownerDead = !alive || dispatchExpired
         }
 
@@ -1905,7 +1908,7 @@ export function getActiveCodexLaunchSlots(
           reviewSlots.push(buildSlotEntry(slotKeyOf(item), item))
         }
         if (reviewSlots.length > 0) {
-          const ts = run.startedAt || 0
+          const ts = activeStartedAt || 0
           if (!best || ts >= best.startedAt) {
             best = {
               startedAt: ts,
@@ -1943,7 +1946,7 @@ export function getActiveCodexLaunchSlots(
             }
           }
           if (crossCodexSlots.length > 0) {
-            const ts = run.architectureCrossReview?.updatedAt || run.startedAt || 0
+            const ts = run.architectureCrossReview?.updatedAt || activeStartedAt || 0
             if (!best || ts >= best.startedAt) {
               best = {
                 startedAt: ts,
@@ -1982,7 +1985,7 @@ export function getActiveCodexLaunchSlots(
         )
         if (isLeadConfirmingCodex && leadSlotCodex) {
           const leadEntry = buildSlotEntry(leadSlotCodex, run.launched.find(x => slotKeyOf(x) === leadSlotCodex))
-          const ts = run.leadConfirmation?.startedAt || leadCoordStateCodex?.updatedAt || run.startedAt || 0
+          const ts = run.leadConfirmation?.startedAt || leadCoordStateCodex?.updatedAt || activeStartedAt || 0
           if (!best || ts >= best.startedAt) {
             best = {
               startedAt: ts,
@@ -2068,7 +2071,7 @@ export function getActiveCodexLaunchSlots(
             const fixEntries: ActiveCodexSlotEntry[] = orderedFixSlotIds.map(sId =>
               buildSlotEntry(sId, run.launched.find(x => slotKeyOf(x) === sId))
             )
-            const ts = run.fixHandoff?.startedAt || fixCoordState?.updatedAt || run.startedAt || 0
+            const ts = run.fixHandoff?.startedAt || fixCoordState?.updatedAt || activeStartedAt || 0
             if (!best || ts >= best.startedAt) {
               best = {
                 startedAt: ts,
@@ -2143,7 +2146,7 @@ export function getActiveCodexLaunchSlots(
               const baseItem = subItem ?? run.launched.find(x => slotKeyOf(x) === sId)
               return buildSlotEntry(sId, baseItem)
             })
-            const ts = idTs || entry.estTs || run.startedAt || 0
+            const ts = idTs || entry.estTs || activeStartedAt || 0
             if (!best || ts >= best.startedAt) {
               best = {
                 startedAt: ts,
@@ -2199,7 +2202,8 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
         if (!run) continue
         if (!matchesWorkspaceIdentity(run.workspaceId, workspaceId)) continue
         if (run.stopRequestedAt || run.stalledAt) continue
-        if (run.startedAt && now - run.startedAt > MAX_AGE_MS) continue
+        const activeStartedAt = resolveActiveRunStartedAt(run)
+        if (activeStartedAt && now - activeStartedAt > MAX_AGE_MS) continue
         // L8: Verify owner identity (pid + instanceId + startTime) and dispatch timeout instead of bare kill(pid, 0).
         let ownerDead = false
         if (!run.dispatchSettled) {
@@ -2208,7 +2212,7 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
             instanceId: run.ownerInstanceId,
             ownerStartedAt: run.ownerStartedAt
           })
-          const dispatchExpired = Boolean(run.startedAt && now - run.startedAt > resolveDispatchMaxAgeMs())
+          const dispatchExpired = Boolean(activeStartedAt && now - activeStartedAt > resolveDispatchMaxAgeMs())
           ownerDead = !alive || dispatchExpired
         }
         const itemActive = run.launched.some(
@@ -3424,6 +3428,8 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     })
 
     const applyContinueState = (target: Run) => {
+      if (!target.startedAt) target.startedAt = nowMs
+      target.activeRoundStartedAt = nowMs
       target.round = nextRound
       target.maxRounds = newMaxRounds
       target.manualContinueRound = nextRound
@@ -3455,6 +3461,9 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       delete target.stalledReason
       delete target.convergenceHalted
       delete target.completedAt
+      delete target.directFixPatchCheckedAt
+      delete target.sessionsClosedAt
+      delete target.sessionsClosedCount
       delete target.userSignOff
       delete target.leadConfirmation
       delete target.architectureCrossReview
@@ -3967,6 +3976,8 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     })
 
     const applyNextRoundState = (target: Run) => {
+      if (!target.startedAt) target.startedAt = nowMs
+      target.activeRoundStartedAt = nowMs
       target.round = nextRound
       target.maxRounds = newMaxRounds
       target.manualContinueRound = nextRound
@@ -4010,6 +4021,9 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       delete target.stalledReason
       delete target.convergenceHalted
       delete target.completedAt
+      delete target.directFixPatchCheckedAt
+      delete target.sessionsClosedAt
+      delete target.sessionsClosedCount
       delete target.userSignOff
       delete target.leadConfirmation
       delete target.architectureCrossReview

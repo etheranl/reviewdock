@@ -963,6 +963,8 @@ export type CrReviewLaunchResult = {
   clientRequestId: string
   round: number
   startedAt?: number
+  /** Fresh start timestamp of the current active round (updated on in-place continuations while preserving original `startedAt`) */
+  activeRoundStartedAt?: number
   completedAt?: number
   directFixPatchCheckedAt?: number
   stalledAt?: number

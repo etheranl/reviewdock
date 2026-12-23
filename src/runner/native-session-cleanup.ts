@@ -5,7 +5,7 @@ import { resolveCodexBin, resolveDevinBin, resolveSqlite3Bin } from '../cli-prob
 import { slotKeyOf } from '../config'
 import type { NativeSessionCleanStatus } from '../protocol'
 import { isNodeSqliteAvailable, querySqliteRowsReadOnly } from '../sqlite-ro'
-import { execCli, readTextPrefix, sameLocalWorkspacePath } from './paths'
+import { execCli, readTextPrefix, resolveActiveRunStartedAt, sameLocalWorkspacePath } from './paths'
 import { isPrimaryResultSession } from './summary'
 import type { AgentResult, Execute, Run } from './types'
 
@@ -275,9 +275,7 @@ async function cleanupDevinNativeSessions(
     return { status: 'skipped', cleanedAt: now }
   }
 
-  const startedAtMs = typeof run.startedAt === 'number' && Number.isFinite(run.startedAt) && run.startedAt > 0
-    ? run.startedAt
-    : now
+  const startedAtMs = resolveActiveRunStartedAt(run) || now
   const minCreatedAtSec = Math.max(0, Math.floor(startedAtMs / 1000) - 10)
 
   const sessionQuery = await querySqliteReadOnlyJson(
@@ -493,9 +491,7 @@ async function archiveCodexNativeSessions(
     return { status: 'skipped', cleanedAt: now }
   }
 
-  const startedAtMs = typeof run.startedAt === 'number' && Number.isFinite(run.startedAt) && run.startedAt > 0
-    ? run.startedAt
-    : now
+  const startedAtMs = resolveActiveRunStartedAt(run) || now
   const minMs = startedAtMs - 60_000
   const maxMs = Math.max(now, startedAtMs) + 60_000
   const candidateDays = listCandidateDateSegments(minMs, maxMs)

@@ -22,7 +22,7 @@ import {
   isEntryExcludedByLead,
   sortLedgerEntriesByPriority
 } from './ledger'
-import { ROUND_CARRYOVER_WINDOW_MS } from './paths'
+import { resolveActiveRunStartedAt, ROUND_CARRYOVER_WINDOW_MS } from './paths'
 import type { AgentResult, FocusedWorkspaceInfo, Run } from './types'
 
 export type ResolveFixPlanInput = {
@@ -1201,7 +1201,8 @@ export function resolveNextRound(
       ? (options!.maxRounds as number)
       : prevMaxRounds
   const maxRounds = Math.max(1, hasManualExtension ? Math.max(configuredMaxRounds, prevMaxRounds) : configuredMaxRounds)
-  if (previous.startedAt && nowMs - previous.startedAt > ROUND_CARRYOVER_WINDOW_MS) return 1
+  const prevStartedAt = resolveActiveRunStartedAt(previous)
+  if (prevStartedAt && nowMs - prevStartedAt > ROUND_CARRYOVER_WINDOW_MS) return 1
   // Scope mode or baseline/working-tree scope token changed -> start fresh at Round 1.
   // For convergence-locked R2+ runs (which resolve handoff scope as 'uncommitted' while storing the user's
   // configured reviewScope), allow an unchanged baselineDigest + headSha to keep the current round on retry.

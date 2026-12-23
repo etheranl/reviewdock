@@ -34,6 +34,7 @@ import {
   MAX_REPORT_PARSE_BYTES,
   readBoundedUtf8,
   readTextPrefix,
+  resolveActiveRunStartedAt,
   resolveRegularFileInsideDir
 } from './paths'
 import { LEAD_CONFIRMATION_FILENAME, parseReviewArchitectureLensBlock, parseReviewCrossReviewBlock, recomputeRunDedupedFindings, resolveLeadConfirmationFilePath } from './report-parse'
@@ -1206,7 +1207,7 @@ function buildHistoryEntryMarkdown(run: Run, uiLocale: SupportedUiLocale): strin
   const stats = computeRunSummaryVerdict(run)
   const sessions = countClosedSessions(run)
   const slotLabels = buildSlotLabelMap(run)
-  const iso = new Date(run.completedAt || run.startedAt || Date.now()).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const iso = new Date(run.completedAt || resolveActiveRunStartedAt(run) || Date.now()).toISOString().replace(/\.\d{3}Z$/, 'Z')
   const startMarker = `<!-- reviewdock-run:${run.runId} -->`
   const endMarker = `<!-- /reviewdock-run:${run.runId} -->`
 

@@ -54,6 +54,7 @@ import {
   readJson,
   readStopRequested,
   REPORT_LANGUAGE_NAMES,
+  resolveActiveRunStartedAt,
   resolveOrcaCliBin,
   writeExternalRunSidecar,
   writeStopRequested
@@ -2022,11 +2023,16 @@ function isLatestRunInBucket(run: Run, reportDir: string): boolean {
     if (metaStat?.isFile()) {
       try {
         const siblingMeta = readJson(siblingMetaPath) as Partial<Run>
-        if (typeof siblingMeta.startedAt === 'number' && siblingMeta.startedAt > run.startedAt) {
+        const siblingStart = resolveActiveRunStartedAt(siblingMeta)
+        const currentStart = resolveActiveRunStartedAt(run)
+        if (siblingStart > currentStart) {
           return false
         }
         if (siblingMeta.previousRunId === run.runId) {
           return false
+        }
+        if (siblingStart > 0 && siblingStart < currentStart) {
+          continue
         }
       } catch {
         // Fall through to lexicographical check

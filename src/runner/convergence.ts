@@ -28,6 +28,7 @@ import {
   readJson,
   readStopRequested,
   readTextPrefix,
+  resolveActiveRunStartedAt,
   resolveMaxBucketScanDirs,
   sameLocalWorkspacePath,
   selectRecentBucketEntries,
@@ -374,7 +375,7 @@ export function findFollowUpRunInBucket(
         const launched = Array.isArray(meta.launched) ? meta.launched : []
         const stopRequested = Boolean(meta.stopRequestedAt || readStopRequested(full))
         let allTerminal = launched.length > 0
-        let activityTs = meta.startedAt || 0
+        let activityTs = resolveActiveRunStartedAt(meta)
         const metaSt = fs.lstatSync(path.join(full, 'run-meta.json'), { throwIfNoEntry: false })
         if (metaSt?.isFile()) activityTs = Math.max(activityTs, Math.floor(metaSt.mtimeMs))
         const evalLaunched: AgentResult[] = launched.map((item) => {
@@ -416,7 +417,7 @@ export function findFollowUpRunInBucket(
           launched: evalLaunched
         })
         const settled = stopRequested || (allTerminal && !moreCycles) || orchestratedWaitStale(activityTs, now)
-        followUps.push({ runId: subId, round: effRound, sortTs: meta.startedAt || info.sortTs, settled })
+        followUps.push({ runId: subId, round: effRound, sortTs: resolveActiveRunStartedAt(meta) || info.sortTs, settled })
       } catch {
         continue
       }
