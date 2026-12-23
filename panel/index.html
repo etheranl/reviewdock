@@ -5172,6 +5172,47 @@
         word-break: break-word;
       }
 
+      .v3-running-surface {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .running-context-strip {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 6.5px 9px;
+        border-radius: var(--radius-control);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        min-width: 0;
+      }
+
+      .running-context-line {
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--muted-fg);
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .running-context-line strong {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .running-context-focus {
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+      }
+
       .v3-setup-fields {
         display: flex;
         flex-direction: column;
@@ -5633,6 +5674,7 @@
             v3SelectedCount: '{n} selected',
             v3RefreshStatus: 'Refresh status',
             v3RunningLockedHint: 'Locked while running',
+            v3FocusPrefix: 'Focus: {text}',
             v3NextSetupContinue: 'Adjust settings for next review',
             v3NextSetupSub: 'Changes apply to your next Round 1 review',
             v3LockedRunTag: 'Locked to this run',
@@ -6008,6 +6050,7 @@
             v3SelectedCount: '已选 {n} 位',
             v3RefreshStatus: '刷新状态',
             v3RunningLockedHint: '审阅中已锁定',
+            v3FocusPrefix: '重点：{text}',
             v3NextSetupContinue: '调整下次新审配置',
             v3NextSetupSub: '更改将应用于下一次第 1 轮审阅',
             v3LockedRunTag: '锁定原运行',
@@ -6383,6 +6426,7 @@
             v3SelectedCount: '已選 {n} 位',
             v3RefreshStatus: '重新整理狀態',
             v3RunningLockedHint: '審閱中已鎖定',
+            v3FocusPrefix: '重點：{text}',
             v3NextSetupContinue: '調整下次新審設定',
             v3NextSetupSub: '更改將套用於下一次第 1 輪審閱',
             v3LockedRunTag: '鎖定原執行',
@@ -6758,6 +6802,7 @@
             v3SelectedCount: '{n} 件選択中',
             v3RefreshStatus: '状態を更新',
             v3RunningLockedHint: '実行中はロック',
+            v3FocusPrefix: '重点：{text}',
             v3NextSetupContinue: '次回新規レビューの設定を調整',
             v3NextSetupSub: '変更は次回の第 1 ラウンドに適用されます',
             v3LockedRunTag: 'この実行に固定',
@@ -7133,6 +7178,7 @@
             v3SelectedCount: '{n}개 선택됨',
             v3RefreshStatus: '상태 새로고침',
             v3RunningLockedHint: '실행 중 잠김',
+            v3FocusPrefix: '중점: {text}',
             v3NextSetupContinue: '다음 새 리뷰 설정 조정',
             v3NextSetupSub: '변경 사항은 다음 1라운드 리뷰에 적용됩니다',
             v3LockedRunTag: '현재 실행 고정',
@@ -7508,6 +7554,7 @@
             v3SelectedCount: '{n} selec.',
             v3RefreshStatus: 'Actualizar',
             v3RunningLockedHint: 'Bloqueado en curso',
+            v3FocusPrefix: 'Foco: {text}',
             v3NextSetupContinue: 'Ajustar próxima revisión',
             v3NextSetupSub: 'Los cambios se aplicarán a tu próxima Ronda 1',
             v3LockedRunTag: 'Fijado a esta ejecución',
@@ -7883,6 +7930,7 @@
             v3SelectedCount: '{n} sélect.',
             v3RefreshStatus: 'Actualiser',
             v3RunningLockedHint: 'Verrouillé en cours',
+            v3FocusPrefix: 'Priorité : {text}',
             v3NextSetupContinue: 'Régler la prochaine revue',
             v3NextSetupSub: 'Les réglages s’appliqueront au prochain Tour 1',
             v3LockedRunTag: 'Verrouillé sur ce run',
@@ -8258,6 +8306,7 @@
             v3SelectedCount: '{n} selec.',
             v3RefreshStatus: 'Atualizar',
             v3RunningLockedHint: 'Bloqueado em curso',
+            v3FocusPrefix: 'Foco: {text}',
             v3NextSetupContinue: 'Ajustar próxima revisão',
             v3NextSetupSub: 'As alterações valerão para a próxima Rodada 1',
             v3LockedRunTag: 'Preso a esta execução',
@@ -8633,6 +8682,7 @@
             v3SelectedCount: 'Выбрано: {n}',
             v3RefreshStatus: 'Обновить',
             v3RunningLockedHint: 'Заблокировано в ходе обзора',
+            v3FocusPrefix: 'Фокус: {text}',
             v3NextSetupContinue: 'Настройки нового обзора',
             v3NextSetupSub: 'Изменения применятся к следующему раунду 1',
             v3LockedRunTag: 'Привязано к этому запуску',
@@ -9008,6 +9058,7 @@
             v3SelectedCount: '{n} seçili',
             v3RefreshStatus: 'Durumu yenile',
             v3RunningLockedHint: 'Çalışırken kilitli',
+            v3FocusPrefix: 'Odak: {text}',
             v3NextSetupContinue: 'Sonraki yeni inceleme ayarları',
             v3NextSetupSub: 'Değişiklikler sonraki 1. Tur incelemede geçerli olur',
             v3LockedRunTag: 'Bu çalışmaya kilitli',
@@ -9383,6 +9434,7 @@
             v3SelectedCount: '{n} gewählt',
             v3RefreshStatus: 'Aktualisieren',
             v3RunningLockedHint: 'Während Lauf gesperrt',
+            v3FocusPrefix: 'Fokus: {text}',
             v3NextSetupContinue: 'Nächstes neues Review anpassen',
             v3NextSetupSub: 'Änderungen gelten für dein nächstes Runde-1-Review',
             v3LockedRunTag: 'An diesen Lauf gebunden',
@@ -11914,7 +11966,15 @@
           var avgRatio = launched.length > 0 ? Math.max(0.08, Math.min(1, ratioSum / launched.length)) : 0.08
           var allowAutoPass = Boolean(lr.allowPassAtMaxRoundsWithoutMediumOrHigh)
           var fix = lr.fixHandoff || null
-          var isFixing = Boolean(fix && !lr.stopRequestedAt && !lr.stalledAt && (fix.phase === 'fixing' || fix.phase === 'fixApplied'))
+          var fixHasPendingReReview = Boolean(
+            !(lr.fixPlan && lr.fixPlan.hasIndependentReReview === false && (!Array.isArray(fix && fix.reReviewers) || fix.reReviewers.length === 0))
+          )
+          var isFixing = Boolean(
+            fix &&
+              !lr.stopRequestedAt &&
+              !lr.stalledAt &&
+              (fix.phase === 'fixing' || (fix.phase === 'fixApplied' && fixHasPendingReReview))
+          )
           var acr = lr.reviewMode === 'architecture' && !lr.isBotHomeOnly ? lr.architectureCrossReview || null : null
           var isArchCrossReview = Boolean(
             acr &&
@@ -14735,6 +14795,86 @@
           )
         }
 
+        function renderRunningContextStripHtml(snap, lr) {
+          var isBotReadOnly = Boolean(isBotChatOnlyMode(snap) || (lr && lr.isBotHomeOnly))
+          var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
+          var launched = lr && Array.isArray(lr.launched) && lr.launched.length > 0 ? lr.launched : null
+          var leadId = (lr && lr.leadReviewer) || (snap && snap.config && snap.config.leadReviewer) || ''
+          var rosterText = ''
+          if (launched) {
+            rosterText = launched
+              .map(function (x) {
+                var sid = x.slotId || x.agent
+                var lbl = resolveRunSlotLabel(lr, sid)
+                return (leadId && leadId === sid ? '★ ' : '') + lbl
+              })
+              .join(sep)
+          } else {
+            var selected = getSelectedReviewers(snap.config)
+            rosterText = selected
+              .map(function (sid) {
+                var lbl = shortFlowSlotName(sid)
+                return (leadId && leadId === sid ? '★ ' : '') + lbl
+              })
+              .join(sep)
+          }
+
+          var partsHtml = []
+          if (isBotReadOnly) {
+            partsHtml.push('<strong>' + esc(T('botWsBadge')) + '</strong>')
+            if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
+          } else {
+            var runMode = (lr && lr.reviewMode) || getReviewMode(snap.config)
+            var runScope = (lr && lr.reviewScope) || getReviewScope(snap.config)
+            partsHtml.push('<strong>' + esc(getReviewModeLabel(runMode)) + '</strong>')
+            partsHtml.push(esc(getReviewScopeLabel(runScope)))
+            if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
+            var fixLabel = lr
+              ? formatFrozenFixModeLabel(lr)
+              : (getAutoFixEnabled(snap.config)
+                  ? (getFixWithReviewerEnabled(snap.config) ? T('v3FixReviewers') : T('v3FixOrigin'))
+                  : T('v3FixOff'))
+            if (fixLabel && fixLabel !== T('v3FixOff')) {
+              partsHtml.push(esc(T('v3FrozenFix', { mode: fixLabel })))
+            } else {
+              partsHtml.push(esc(T('v3StepReadOnlyTag')))
+            }
+          }
+
+          var rawFocus = lr
+            ? (typeof lr.focus === 'string' ? lr.focus.trim() : '')
+            : (typeof state.reviewFocus === 'string' ? state.reviewFocus.trim() : '')
+          var focusHtml = rawFocus
+            ? '<div class="running-context-focus" data-running-context-focus="true" title="' +
+              esc(rawFocus) +
+              '">' +
+              esc(T('v3FocusPrefix', { text: rawFocus })) +
+              '</div>'
+            : ''
+
+          return (
+            '<div class="running-context-strip" id="cr-running-context-strip" data-running-context="true">' +
+            '<div class="running-context-line">' +
+            partsHtml.join(' · ') +
+            '</div>' +
+            focusHtml +
+            '</div>'
+          )
+        }
+
+        function renderRunningViewHtml(snap, runOverview, lr, viewState) {
+          return (
+            '<section class="v3-running-surface is-running-active" id="cr-idle-launch-card" data-view-card="running" data-running-locked="true" aria-label="' +
+            esc(T('reviewPolicy')) +
+            '">' +
+            renderRunningContextStripHtml(snap, lr) +
+            '<div class="run-active-zone" id="cr-run-active-zone" data-run-active-zone="true">' +
+            renderRunningActiveZoneInnerHtml(snap, lr, runOverview, viewState) +
+            '</div>' +
+            '</section>'
+          )
+        }
+
         function renderIdleLaunchCardHtml(snap, runOverview, lr, viewState) {
           var isRunning = Boolean(viewState && viewState.kind === 'running')
           var lockAttrs = isRunning ? ' disabled aria-disabled="true"' : ''
@@ -15626,17 +15766,16 @@
           }
           if (nextView.kind === 'running') {
             if (includeScope === 'scopeOnly') {
-              var runningScopeSlot = document.getElementById('cr-scope-preview-slot')
-              if (runningScopeSlot) {
-                var nextRunningScopeHtml = renderScopePreviewInnerHtml(snap)
-                if (runningScopeSlot.innerHTML !== nextRunningScopeHtml) runningScopeSlot.innerHTML = nextRunningScopeHtml
-              }
-              var runningFixPlanSlot = document.getElementById('cr-fix-plan-preview-slot')
-              if (runningFixPlanSlot) {
-                var nextRunningFixPlanHtml = renderFixPlanPreviewInnerHtml(snap, true)
-                if (runningFixPlanSlot.innerHTML !== nextRunningFixPlanHtml) runningFixPlanSlot.innerHTML = nextRunningFixPlanHtml
-              }
               return
+            }
+            var ctxStrip = document.getElementById('cr-running-context-strip')
+            if (ctxStrip) {
+              var nextCtxWrap = document.createElement('div')
+              nextCtxWrap.innerHTML = renderRunningContextStripHtml(snap, lr)
+              var nextCtxEl = nextCtxWrap.firstElementChild
+              if (nextCtxEl && ctxStrip.outerHTML !== nextCtxEl.outerHTML) {
+                ctxStrip.replaceWith(nextCtxEl)
+              }
             }
             var activeZone = document.getElementById('cr-run-active-zone')
             if (activeZone) {
@@ -15716,9 +15855,7 @@
 
           var mainBodyHtml = ''
           if (viewState.kind === 'running') {
-            mainBodyHtml =
-              renderIdleLaunchCardHtml(snap, runOverview, lr, viewState) +
-              renderAgentsSectionHtml(snap, true)
+            mainBodyHtml = renderRunningViewHtml(snap, runOverview, lr, viewState)
           } else if (viewState.kind === 'retry') {
             mainBodyHtml =
               renderRetryHeroCardHtml(snap, lr, runOverview) +
@@ -17649,7 +17786,15 @@
                 )
               : ''
           state.lastLaunch = run
-          var fixingActive = Boolean(run.fixHandoff && !run.stopRequestedAt && !run.stalledAt && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied'))
+          var runFixHasPendingReReview = Boolean(
+            !(run.fixPlan && run.fixPlan.hasIndependentReReview === false && (!Array.isArray(run.fixHandoff && run.fixHandoff.reReviewers) || run.fixHandoff.reReviewers.length === 0))
+          )
+          var fixingActive = Boolean(
+            run.fixHandoff &&
+              !run.stopRequestedAt &&
+              !run.stalledAt &&
+              (run.fixHandoff.phase === 'fixing' || (run.fixHandoff.phase === 'fixApplied' && runFixHasPendingReReview))
+          )
           var leadConfirmingActive = Boolean(
             !run.stopRequestedAt &&
               !run.stalledAt &&
