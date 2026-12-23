@@ -1355,6 +1355,7 @@ else:
         assert.equal(continued.round, 3)
         assert.equal(continued.maxRounds, 3)
         assert.equal(continued.manualContinueRound, 3)
+        assert.equal(continued.dedupedFindings, undefined, 'continueFixAndReReview must clear stale prior-round dedupedFindings')
         assert.equal(continued.manualExtensions?.length, 1)
         assert.equal(continued.manualExtensions?.[0].hasOwnerNotes, true)
         assert.equal(continued.ownerNotesPath, 'round-3/owner-notes.md')

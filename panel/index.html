@@ -1758,17 +1758,51 @@
         border-top: 1px solid var(--hairline-subtle);
       }
 
+      .run-findings-box.is-live-preview {
+        gap: 4px;
+      }
+
       .run-findings-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 6px;
+        min-width: 0;
       }
 
       .run-findings-label {
         font-size: 10.5px;
         font-weight: 600;
         color: var(--muted-fg);
+      }
+
+      .run-findings-label.is-live {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        color: var(--fg);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .live-finding-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--status-warn);
+        flex-shrink: 0;
+        animation: livePulse 1.8s ease-in-out infinite;
+      }
+
+      .run-findings-live-hint {
+        font-size: 9.5px;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex-shrink: 1;
       }
 
       .run-findings-toggle {
@@ -1782,6 +1816,12 @@
         border-radius: 5px;
       }
 
+      .run-findings-toggle.is-live-more {
+        align-self: flex-start;
+        padding: 2px 4px;
+        font-size: 10px;
+      }
+
       .run-finding-row {
         display: flex;
         align-items: flex-start;
@@ -1790,6 +1830,51 @@
         border-radius: 6px;
         background: var(--surface-control);
         min-width: 0;
+      }
+
+      .run-finding-row.is-live-preview {
+        position: relative;
+        border: 1px solid transparent;
+      }
+
+      .run-finding-row.is-live-preview .run-finding-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .run-finding-row.is-live-preview.is-new {
+        animation:
+          liveFindingEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--live-stagger, 0) * 50ms) both,
+          liveFindingHighlight 1500ms ease-out calc(var(--live-stagger, 0) * 50ms) both;
+        will-change: transform, opacity;
+      }
+
+      .run-finding-row.is-live-preview.is-updated {
+        animation: liveFindingHighlight 1200ms ease-out both;
+      }
+
+      @keyframes liveFindingEnter {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes liveFindingHighlight {
+        0% {
+          background: color-mix(in srgb, var(--status-warn) 13%, var(--surface-control));
+          border-color: color-mix(in srgb, var(--status-warn) 38%, transparent);
+        }
+        100% {
+          background: var(--surface-control);
+          border-color: transparent;
+        }
       }
 
       .run-finding-body {
@@ -4085,8 +4170,18 @@
 
         .icon-btn.is-spinning svg,
         .live-pulse-dot,
+        .live-finding-dot,
+        .run-finding-row.is-live-preview.is-new,
+        .run-finding-row.is-live-preview.is-updated,
         .skel {
           animation: none;
+        }
+
+        .run-finding-row.is-live-preview.is-new,
+        .run-finding-row.is-live-preview.is-updated {
+          opacity: 1;
+          transform: none;
+          will-change: auto;
         }
 
         .toast {
@@ -5464,6 +5559,9 @@
             coordCliFallbackTip: 'First reviewer CLI was not found in PATH — selected an available reviewer as the Orca coordinator without changing your lineup',
             coordCliMissingTip: 'Orca launched the coordinator in terminal CLI mode, but its executable was not found in PATH',
             findingsTitle: 'Deduplicated findings ({n})',
+            liveFindingsTitle: 'Live findings ({n})',
+            liveFindingsHint: 'Merged on finish',
+            liveFindingsHintLead: 'Pending Lead',
             findingsShowAll: 'Show all ({n})',
             findingsCollapse: 'Collapse',
             openFileTip: 'Open in Orca editor',
@@ -5857,6 +5955,9 @@
             coordCliFallbackTip: '首位评审代理未检测到本地 CLI，已自动优先选用可用代理作为主控协调器（评审员列表保持不变）',
             coordCliMissingTip: 'Orca 以终端 CLI 模式启动了主控代理，但本机 PATH 中未找到对应可执行文件',
             findingsTitle: '去重缺陷（{n}）',
+            liveFindingsTitle: '实时发现（{n}）',
+            liveFindingsHint: '审完统一汇总',
+            liveFindingsHintLead: '待终审确认',
             findingsShowAll: '展开全部（{n}）',
             findingsCollapse: '收起',
             openFileTip: '在 Orca 编辑器中打开',
@@ -6250,6 +6351,9 @@
             coordCliFallbackTip: '首位評審代理未偵測到本機 CLI，已自動優先選用可用代理作為主控協調器（評審員清單保持不變）',
             coordCliMissingTip: 'Orca 以終端 CLI 模式啟動了主控代理，但本機 PATH 中找不到對應執行檔',
             findingsTitle: '去重缺陷（{n}）',
+            liveFindingsTitle: '即時發現（{n}）',
+            liveFindingsHint: '審完統一彙總',
+            liveFindingsHintLead: '待終審確認',
             findingsShowAll: '展開全部（{n}）',
             findingsCollapse: '收起',
             openFileTip: '在 Orca 編輯器中開啟',
@@ -6643,6 +6747,9 @@
             coordCliFallbackTip: '先頭レビュアーの CLI が PATH に見つからないため、構成を変えずに利用可能なレビュアーをコーディネーターに選びました',
             coordCliMissingTip: 'Orca がコーディネーターをターミナル CLI で起動しましたが、実行ファイルが PATH に見つかりません',
             findingsTitle: '重複統合済み指摘（{n}）',
+            liveFindingsTitle: '検出中の指摘（{n}）',
+            liveFindingsHint: '完了後に統合',
+            liveFindingsHintLead: 'Lead 確認待ち',
             findingsShowAll: 'すべて表示（{n}）',
             findingsCollapse: '折りたたむ',
             openFileTip: 'Orcaエディタで開く',
@@ -7036,6 +7143,9 @@
             coordCliFallbackTip: '첫 리뷰어 CLI를 PATH에서 찾지 못해 리뷰어 구성을 유지한 채 사용 가능한 리뷰어를 코디네이터로 선택했습니다',
             coordCliMissingTip: 'Orca가 코디네이터를 터미널 CLI 모드로 시작했지만 실행 파일을 PATH에서 찾지 못했습니다',
             findingsTitle: '중복 병합 이슈 ({n})',
+            liveFindingsTitle: '실시간 발견 ({n})',
+            liveFindingsHint: '완료 후 통합',
+            liveFindingsHintLead: 'Lead 확인 대기',
             findingsShowAll: '모두 보기 ({n})',
             findingsCollapse: '접기',
             openFileTip: 'Orca 편집기에서 열기',
@@ -7429,6 +7539,9 @@
             coordCliFallbackTip: 'No se encontró la CLI del primer revisor en PATH; se eligió otro revisor disponible como coordinador sin cambiar tu selección',
             coordCliMissingTip: 'Orca inició el coordinador en modo terminal CLI, pero no se encontró su ejecutable en PATH',
             findingsTitle: 'Hallazgos deduplicados ({n})',
+            liveFindingsTitle: 'Hallazgos en curso ({n})',
+            liveFindingsHint: 'Resumen al finalizar',
+            liveFindingsHintLead: 'Pendiente de Lead',
             findingsShowAll: 'Ver todos ({n})',
             findingsCollapse: 'Ocultar',
             openFileTip: 'Abrir en editor Orca',
@@ -7822,6 +7935,9 @@
             coordCliFallbackTip: 'CLI du premier relecteur introuvable dans le PATH ; un autre relecteur disponible a été choisi comme coordinateur sans modifier votre sélection',
             coordCliMissingTip: 'Orca a lancé le coordinateur en mode terminal CLI, mais son exécutable est introuvable dans le PATH',
             findingsTitle: 'Points dédoublonnés ({n})',
+            liveFindingsTitle: 'Points en cours ({n})',
+            liveFindingsHint: 'Fusionnés à la fin',
+            liveFindingsHintLead: 'En attente Lead',
             findingsShowAll: 'Tout afficher ({n})',
             findingsCollapse: 'Réduire',
             openFileTip: 'Ouvrir dans l’éditeur Orca',
@@ -8215,6 +8331,9 @@
             coordCliFallbackTip: 'CLI do primeiro revisor não encontrada no PATH; outro revisor disponível foi escolhido como coordenador sem alterar sua seleção',
             coordCliMissingTip: 'O Orca iniciou o coordenador em modo terminal CLI, mas o executável não foi encontrado no PATH',
             findingsTitle: 'Achados deduplicados ({n})',
+            liveFindingsTitle: 'Achados ao vivo ({n})',
+            liveFindingsHint: 'Consolidados ao fim',
+            liveFindingsHintLead: 'Aguardando Lead',
             findingsShowAll: 'Mostrar todos ({n})',
             findingsCollapse: 'Recolher',
             openFileTip: 'Abrir no editor Orca',
@@ -8608,6 +8727,9 @@
             coordCliFallbackTip: 'CLI первого ревьюера не найден в PATH; координатором выбран доступный ревьюер без изменения состава',
             coordCliMissingTip: 'Orca запустил координатор в режиме терминального CLI, но исполняемый файл не найден в PATH',
             findingsTitle: 'Объединённые находки ({n})',
+            liveFindingsTitle: 'Найдено ({n})',
+            liveFindingsHint: 'Итог после проверки',
+            liveFindingsHintLead: 'Ждёт Lead',
             findingsShowAll: 'Показать все ({n})',
             findingsCollapse: 'Свернуть',
             openFileTip: 'Открыть в редакторе Orca',
@@ -9001,6 +9123,9 @@
             coordCliFallbackTip: 'İlk inceleyicinin CLI dosyası PATH içinde bulunamadı; listeniz değişmeden kullanılabilir bir inceleyici koordinatör seçildi',
             coordCliMissingTip: 'Orca koordinatörü terminal CLI modunda başlattı ancak yürütülebilir dosya PATH içinde bulunamadı',
             findingsTitle: 'Tekilleştirilmiş bulgular ({n})',
+            liveFindingsTitle: 'Anlık bulgular ({n})',
+            liveFindingsHint: 'Bitince birleştirilir',
+            liveFindingsHintLead: 'Lead onayı bekleniyor',
             findingsShowAll: 'Tümünü göster ({n})',
             findingsCollapse: 'Daralt',
             openFileTip: 'Orca düzenleyicide aç',
@@ -9394,6 +9519,9 @@
             coordCliFallbackTip: 'CLI des ersten Prüfers wurde im PATH nicht gefunden; ein verfügbarer Prüfer wurde als Koordinator gewählt, ohne die Auswahl zu ändern',
             coordCliMissingTip: 'Orca hat den Koordinator im Terminal-CLI-Modus gestartet, aber die ausführbare Datei wurde im PATH nicht gefunden',
             findingsTitle: 'Deduplizierte Funde ({n})',
+            liveFindingsTitle: 'Laufende Funde ({n})',
+            liveFindingsHint: 'Am Ende gebündelt',
+            liveFindingsHintLead: 'Lead ausstehend',
             findingsShowAll: 'Alle anzeigen ({n})',
             findingsCollapse: 'Einklappen',
             openFileTip: 'Im Orca-Editor öffnen',
@@ -10284,6 +10412,7 @@
           triageBusyKey: null,
           triageReasonDraft: null,
           pendingUndoKey: null,
+          liveFindingTrackerByRunKey: {},
           reportViewer: null,
           reviewFocus: '',
           scopePreview: null,
@@ -12064,7 +12193,7 @@
               if (state.snapshot && preview && preview.reviewMode && preview.reviewMode !== getReviewMode(state.snapshot.config)) return null
               state.scopeError = null
               state.scopePreview = preview && typeof preview === 'object' ? preview : null
-              if (!drag && state.snapshot) updateRunProgressInPlace(true)
+              if (!drag && state.snapshot) updateRunProgressInPlace('scopeOnly')
               return state.scopePreview
             })
             .catch(function (err) {
@@ -12073,7 +12202,7 @@
               if (getSnapshotBotWorkspaceId(state.snapshot) !== reqBotWsId) return null
               state.scopePreview = null
               state.scopeError = classifyScopePreviewError(err)
-              if (!drag && state.snapshot) updateRunProgressInPlace(true)
+              if (!drag && state.snapshot) updateRunProgressInPlace('scopeOnly')
               return null
             })
         }
@@ -12559,6 +12688,234 @@
             }
           }
           return latest
+        }
+
+        function liveFindingRunKey(lr) {
+          if (!lr || !lr.runId) return ''
+          var r = Number.isSafeInteger(lr.round) && lr.round >= 1 ? lr.round : 1
+          return String(lr.runId) + ':r' + r
+        }
+
+        function normalizeLiveFindingFile(raw) {
+          if (typeof raw !== 'string') return ''
+          return raw
+            .trim()
+            .replace(/^`+|`+$/g, '')
+            .replace(/^["']+|["']+$/g, '')
+            .replace(/\\/g, '/')
+            .replace(/^\.\//, '')
+            .replace(/\/+$/, '')
+            .toLowerCase()
+        }
+
+        function computeLiveFindingSemanticStem(file, line, title) {
+          var f = normalizeLiveFindingFile(file)
+          var b = typeof line === 'number' && Number.isSafeInteger(line) && line > 0 ? Math.floor(line / 6) : 0
+          var stem = String(title || '')
+            .toLowerCase()
+            .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+            .trim()
+            .slice(0, 60)
+          return 'sem:' + f + '|' + b + '|' + stem
+        }
+
+        function collectLiveFindingAliases(item) {
+          var aliases = []
+          var seen = {}
+          var add = function (k) {
+            if (!k || seen[k]) return
+            seen[k] = true
+            aliases.push(k)
+          }
+          if (!item || typeof item !== 'object') return aliases
+          add(computeLiveFindingSemanticStem(item.file, item.line, item.title))
+          if (item.id) add('id:' + String(item.id))
+          if (item.issueId) add('issue:' + String(item.issueId).toUpperCase())
+          if (Array.isArray(item.observations)) {
+            for (var i = 0; i < item.observations.length; i++) {
+              var obs = item.observations[i]
+              if (obs) add(computeLiveFindingSemanticStem(obs.file, obs.line, obs.title))
+            }
+          }
+          return aliases
+        }
+
+        function isLedgerEntryForRound(entry, round) {
+          if (!entry) return false
+          if (!round || round <= 1) return true
+          if (entry.firstSeenRound === round) return true
+          if (
+            Array.isArray(entry.observations) &&
+            entry.observations.some(function (o) {
+              return o && o.round === round
+            })
+          ) {
+            return true
+          }
+          return false
+        }
+
+        function selectLivePreviewFindings(lr, ov) {
+          if (!lr) return { mode: 'deduped', items: [] }
+          var round = Number.isSafeInteger(lr.round) && lr.round >= 1 ? lr.round : 1
+          var launched = Array.isArray(lr.launched) ? lr.launched : []
+          var hasReportReady = launched.some(function (x) {
+            return x && x.stage === 'reportReady'
+          })
+          var inPostReviewPhase = Boolean(ov && (ov.isArchCrossReview || ov.isLeadConfirming || ov.isFixing))
+          var hasLedger = Boolean(
+            lr.findingsLedger && Array.isArray(lr.findingsLedger.entries) && lr.findingsLedger.entries.length > 0
+          )
+          if (hasLedger) {
+            if (round > 1) {
+              if (!hasReportReady && !inPostReviewPhase) {
+                return { mode: 'ledger', items: [] }
+              }
+              var curRoundEntries = lr.findingsLedger.entries.filter(function (e) {
+                return isLedgerEntryForRound(e, round)
+              })
+              if (curRoundEntries.length > 0) {
+                return { mode: 'ledger', items: curRoundEntries }
+              }
+              if (hasReportReady && Array.isArray(lr.dedupedFindings) && lr.dedupedFindings.length > 0) {
+                return { mode: 'deduped', items: lr.dedupedFindings.slice() }
+              }
+              return { mode: 'ledger', items: [] }
+            }
+            return { mode: 'ledger', items: lr.findingsLedger.entries.slice() }
+          }
+          if (Array.isArray(lr.dedupedFindings) && lr.dedupedFindings.length > 0) {
+            if (round > 1 && !hasReportReady) {
+              return { mode: 'deduped', items: [] }
+            }
+            return { mode: 'deduped', items: lr.dedupedFindings.slice() }
+          }
+          return { mode: 'deduped', items: [] }
+        }
+
+        function getOrCreateLiveFindingTracker(lr, createIfMissing) {
+          var key = liveFindingRunKey(lr)
+          if (!key) return null
+          if (!state.liveFindingTrackerByRunKey) state.liveFindingTrackerByRunKey = {}
+          var existing = state.liveFindingTrackerByRunKey[key]
+          if (existing) return existing
+          if (!createIfMissing) return null
+          var fresh = {
+            runKey: key,
+            seq: 0,
+            records: [],
+            seenKeys: {},
+            sourceCountByKey: {},
+            firstSeenSeqByKey: {},
+            pendingNewKeys: {},
+            pendingUpdatedKeys: {}
+          }
+          state.liveFindingTrackerByRunKey = {}
+          state.liveFindingTrackerByRunKey[key] = fresh
+          return fresh
+        }
+
+        function resolveLiveFindingRecord(tracker, item, mode) {
+          if (!tracker || !item) return null
+          var aliases = collectLiveFindingAliases(item)
+          for (var i = 0; i < aliases.length; i++) {
+            if (tracker.seenKeys[aliases[i]]) return tracker.seenKeys[aliases[i]]
+          }
+          var normFile = normalizeLiveFindingFile(item.file)
+          var lineNum = typeof item.line === 'number' && Number.isSafeInteger(item.line) ? item.line : 0
+          var srcs = Array.isArray(item.sources) ? item.sources : []
+          if (normFile && srcs.length > 0) {
+            for (var rIdx = 0; rIdx < tracker.records.length; rIdx++) {
+              var rec = tracker.records[rIdx]
+              if (!rec || rec.file !== normFile) continue
+              var lineNear = lineNum === 0 || rec.line === 0 || Math.abs(lineNum - rec.line) <= 6
+              if (!lineNear) continue
+              var sharesSource = rec.sources.some(function (s) {
+                return srcs.indexOf(s) >= 0
+              })
+              if (!sharesSource) continue
+              if (srcs.length > rec.sourceCount || mode === 'ledger') {
+                return rec
+              }
+            }
+          }
+          return null
+        }
+
+        function syncLiveFindingsTracker(lr, ov) {
+          if (!lr || !lr.runId) return null
+          var effectiveOv = ov || computeRunOverview(lr)
+          if (!isRunEffectivelyActive(lr, effectiveOv)) return null
+          var tracker = getOrCreateLiveFindingTracker(lr, true)
+          if (!tracker) return null
+          var selected = selectLivePreviewFindings(lr, effectiveOv)
+          var carriedSlots = {}
+          var hasCarriedSlots = false
+          var launched = Array.isArray(lr.launched) ? lr.launched : []
+          for (var li = 0; li < launched.length; li++) {
+            if (launched[li] && launched[li].carriedForward === true) {
+              carriedSlots[launched[li].slotId || launched[li].agent] = true
+              hasCarriedSlots = true
+            }
+          }
+          for (var i = 0; i < selected.items.length; i++) {
+            var item = selected.items[i]
+            if (!item) continue
+            var aliases = collectLiveFindingAliases(item)
+            var srcs = Array.isArray(item.sources) ? item.sources : []
+            var normFile = normalizeLiveFindingFile(item.file)
+            var lineNum = typeof item.line === 'number' && Number.isSafeInteger(item.line) ? item.line : 0
+            var rec = resolveLiveFindingRecord(tracker, item, selected.mode)
+            if (!rec) {
+              tracker.seq++
+              var canonicalKey = aliases[0] || ('seq:' + tracker.seq)
+              rec = {
+                canonicalKey: canonicalKey,
+                file: normFile,
+                line: lineNum,
+                sources: srcs.slice(),
+                sourceCount: srcs.length,
+                firstSeenSeq: tracker.seq
+              }
+              tracker.records.push(rec)
+              tracker.sourceCountByKey[canonicalKey] = srcs.length
+              tracker.firstSeenSeqByKey[canonicalKey] = rec.firstSeenSeq
+              for (var ai = 0; ai < aliases.length; ai++) {
+                tracker.seenKeys[aliases[ai]] = rec
+              }
+              var isCarriedSeed =
+                hasCarriedSlots &&
+                srcs.length > 0 &&
+                srcs.every(function (s) {
+                  return Boolean(carriedSlots[s])
+                })
+              if (!isCarriedSeed) {
+                tracker.pendingNewKeys[canonicalKey] = true
+              }
+            } else {
+              for (var aj = 0; aj < aliases.length; aj++) {
+                tracker.seenKeys[aliases[aj]] = rec
+              }
+              if (!rec.file && normFile) rec.file = normFile
+              if (rec.line === 0 && lineNum > 0) rec.line = lineNum
+              if (srcs.length > rec.sourceCount) {
+                rec.sourceCount = srcs.length
+                rec.sources = srcs.slice()
+                tracker.sourceCountByKey[rec.canonicalKey] = srcs.length
+                if (!tracker.pendingNewKeys[rec.canonicalKey]) {
+                  tracker.pendingUpdatedKeys[rec.canonicalKey] = true
+                }
+              }
+            }
+          }
+          return tracker
+        }
+
+        function consumeLiveFindingPendingMotion(lr) {
+          var tracker = getOrCreateLiveFindingTracker(lr, false)
+          if (!tracker) return
+          tracker.pendingNewKeys = {}
+          tracker.pendingUpdatedKeys = {}
         }
 
         function renderRunProgressHtml(lr, ov, renderOpts) {
@@ -13134,23 +13491,50 @@
             fixRowHtml += historyHtml
           }
 
-          var ledgerEntries =
-            lr.findingsLedger && Array.isArray(lr.findingsLedger.entries) && lr.findingsLedger.entries.length > 0
-              ? lr.findingsLedger.entries.slice()
-              : null
+          var isLiveFindingsMode = Boolean(opts.isRunning || isRunEffectivelyActive(lr, ov))
+          var liveTracker = null
+          if (isLiveFindingsMode) {
+            liveTracker = getOrCreateLiveFindingTracker(lr, false) || syncLiveFindingsTracker(lr, ov)
+          }
+          var liveSelected = isLiveFindingsMode ? selectLivePreviewFindings(lr, ov) : null
+          var ledgerEntries = isLiveFindingsMode
+            ? (liveSelected && liveSelected.mode === 'ledger' && liveSelected.items.length > 0 ? liveSelected.items.slice() : null)
+            : (lr.findingsLedger && Array.isArray(lr.findingsLedger.entries) && lr.findingsLedger.entries.length > 0
+                ? lr.findingsLedger.entries.slice()
+                : null)
+          var panelSevRank = { high: 0, medium: 1, low: 2, info: 3 }
+          var panelIssueNum = function (id) {
+            var m = String(id || '').match(/(\d+)$/)
+            return m ? Number(m[1]) : 0
+          }
+          var panelIsLeadExcluded = function (e) {
+            return (
+              (e.leadDecision === 'rejected' || e.leadDecision === 'merged') &&
+              e.validityActor !== 'user' &&
+              e.dispositionActor !== 'user'
+            )
+          }
+          var liveSeqOf = function (item, mode) {
+            if (!liveTracker) return 0
+            var rec = resolveLiveFindingRecord(liveTracker, item, mode)
+            return rec ? rec.firstSeenSeq : 0
+          }
+          var liveMotionAttrs = function (item, mode, staggerCounter) {
+            if (!isLiveFindingsMode || !liveTracker) return { cls: '', style: '', keyAttr: '' }
+            var rec = resolveLiveFindingRecord(liveTracker, item, mode)
+            if (!rec) return { cls: '', style: '', keyAttr: '' }
+            var cKey = rec.canonicalKey
+            var keyAttr = ' data-live-finding-key="' + esc(cKey) + '"'
+            if (liveTracker.pendingNewKeys[cKey]) {
+              var stIdx = Math.min(3, staggerCounter.n++)
+              return { cls: ' is-new', style: ' style="--live-stagger:' + stIdx + '"', keyAttr: keyAttr }
+            }
+            if (liveTracker.pendingUpdatedKeys[cKey]) {
+              return { cls: ' is-updated', style: '', keyAttr: keyAttr }
+            }
+            return { cls: '', style: '', keyAttr: keyAttr }
+          }
           if (ledgerEntries) {
-            var panelSevRank = { high: 0, medium: 1, low: 2, info: 3 }
-            var panelIssueNum = function (id) {
-              var m = String(id || '').match(/(\d+)$/)
-              return m ? Number(m[1]) : 0
-            }
-            var panelIsLeadExcluded = function (e) {
-              return (
-                (e.leadDecision === 'rejected' || e.leadDecision === 'merged') &&
-                e.validityActor !== 'user' &&
-                e.dispositionActor !== 'user'
-              )
-            }
             var hasAnyLeadRank = ledgerEntries.some(function (e) {
               return typeof e.leadRank === 'number' && Number.isSafeInteger(e.leadRank) && e.leadRank >= 1
             })
@@ -13168,16 +13552,46 @@
                 }
                 return panelIssueNum(a.issueId) - panelIssueNum(b.issueId)
               })
+            } else if (isLiveFindingsMode) {
+              ledgerEntries.sort(function (a, b) {
+                var aEx = panelIsLeadExcluded(a) ? 1 : 0
+                var bEx = panelIsLeadExcluded(b) ? 1 : 0
+                if (aEx !== bEx) return aEx - bEx
+                var sDiff = (panelSevRank[a.severity] ?? 9) - (panelSevRank[b.severity] ?? 9)
+                if (sDiff !== 0) return sDiff
+                var seqDiff = liveSeqOf(b, 'ledger') - liveSeqOf(a, 'ledger')
+                if (seqDiff !== 0) return seqDiff
+                return panelIssueNum(a.issueId) - panelIssueNum(b.issueId)
+              })
             }
           }
           var panelSevCompact = function (s) {
             return s === 'high' ? 'High' : s === 'medium' ? 'Med' : s === 'low' ? 'Low' : 'Info'
           }
           var panelSevRankMap = { high: 0, medium: 1, low: 2, info: 3 }
-          var deduped = Array.isArray(lr.dedupedFindings) ? lr.dedupedFindings : []
+          var deduped = isLiveFindingsMode
+            ? (liveSelected && liveSelected.mode === 'deduped' ? liveSelected.items.slice() : [])
+            : (Array.isArray(lr.dedupedFindings) ? lr.dedupedFindings.slice() : [])
+          if (isLiveFindingsMode && deduped.length > 1) {
+            deduped.sort(function (a, b) {
+              var sDiff = (panelSevRank[a.severity] ?? 9) - (panelSevRank[b.severity] ?? 9)
+              if (sDiff !== 0) return sDiff
+              var seqDiff = liveSeqOf(b, 'deduped') - liveSeqOf(a, 'deduped')
+              if (seqDiff !== 0) return seqDiff
+              var srcDiff = (Array.isArray(b.sources) ? b.sources.length : 0) - (Array.isArray(a.sources) ? a.sources.length : 0)
+              if (srcDiff !== 0) return srcDiff
+              return String(a.file || '').localeCompare(String(b.file || '')) || (Number(a.line || 0) - Number(b.line || 0))
+            })
+          }
+          var liveLeadPending = Boolean(
+            isLiveFindingsMode && lr.leadReviewer && (!lr.leadConfirmation || lr.leadConfirmation.phase !== 'confirmed')
+          )
+          var liveStageHintText = liveLeadPending ? T('liveFindingsHintLead') : T('liveFindingsHint')
+          var findingsCollapseLimit = isLiveFindingsMode ? 3 : 4
+          var liveStaggerCounter = { n: 0 }
           var findingsHtml = ''
           if (ledgerEntries) {
-            var visibleLedger = state.findingsExpanded ? ledgerEntries : ledgerEntries.slice(0, 4)
+            var visibleLedger = state.findingsExpanded ? ledgerEntries : ledgerEntries.slice(0, findingsCollapseLimit)
             var ledgerSep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
             var showLedgerSlotChips = hasMultiSlotSameBaseInRun(lr)
             var ledgerRowsHtml = visibleLedger
@@ -13299,59 +13713,72 @@
                     '</div>'
                   : ''
 
-                var reasonText = entry.dispositionReason || entry.leadReason || entry.validityReason || entry.verificationReason || ''
+                var reasonText = !isLiveFindingsMode
+                  ? (entry.dispositionReason || entry.leadReason || entry.validityReason || entry.verificationReason || '')
+                  : ''
                 var reasonHtml = reasonText
                   ? '<div class="run-finding-reason">' + esc(reasonText) + '</div>'
                   : ''
 
-                var busyKey = lr.runId + ':' + entry.issueId
-                var isBusy = state.triageBusyKey === busyKey
-                var fixActive = entry.disposition === 'to_fix' && entry.dispositionActor === 'user'
-                var rejectActive = entry.validity === 'rejected' && entry.validityActor === 'user'
-                var riskActive = entry.disposition === 'accepted_risk' && entry.dispositionActor === 'user'
-                var actionsHtml =
-                  '<div class="run-finding-actions">' +
-                  '<button type="button" class="run-finding-act-btn' + (fixActive ? ' is-active' : '') + '"' +
-                  ' data-action="triage-finding" data-issue-id="' + esc(entry.issueId) + '" data-triage-action="' + (fixActive ? 'reset' : 'to_fix') + '"' +
-                  ' aria-pressed="' + (fixActive ? 'true' : 'false') + '"' +
-                  (isBusy ? ' disabled' : '') + '>' + esc(T('triageFix')) + '</button>' +
-                  '<button type="button" class="run-finding-act-btn is-reject' + (rejectActive ? ' is-active' : '') + '"' +
-                  ' data-action="triage-finding" data-issue-id="' + esc(entry.issueId) + '" data-triage-action="' + (rejectActive ? 'reset' : 'rejected') + '"' +
-                  ' aria-pressed="' + (rejectActive ? 'true' : 'false') + '"' +
-                  (isBusy ? ' disabled' : '') + '>' + esc(T('triageReject')) + '</button>' +
-                  '<button type="button" class="run-finding-act-btn is-risk' + (riskActive ? ' is-active' : '') + '"' +
-                  ' data-action="triage-finding" data-issue-id="' + esc(entry.issueId) + '" data-triage-action="' + (riskActive ? 'reset' : 'accepted_risk') + '"' +
-                  ' aria-pressed="' + (riskActive ? 'true' : 'false') + '"' +
-                  (isBusy ? ' disabled' : '') + '>' + esc(T('triageAcceptRisk')) + '</button>' +
-                  '</div>'
-
+                var actionsHtml = ''
                 var draftFormHtml = ''
-                if (
-                  state.triageReasonDraft &&
-                  state.triageReasonDraft.runId === lr.runId &&
-                  state.triageReasonDraft.issueId === entry.issueId
-                ) {
-                  draftFormHtml =
-                    '<div class="run-finding-reason-form" data-triage-reason-form="' + esc(entry.issueId) + '">' +
-                    '<input type="text" class="run-finding-reason-input" maxlength="200"' +
-                    ' data-triage-reason-input="' + esc(entry.issueId) + '"' +
-                    ' placeholder="' + esc(T('triageReasonPh')) + '"' +
-                    ' value="' + esc(state.triageReasonDraft.text || '') + '"' +
-                    (isBusy ? ' disabled' : '') + ' />' +
-                    '<button type="button" class="run-finding-act-btn is-active" data-action="triage-finding-confirm" data-issue-id="' + esc(entry.issueId) + '"' +
-                    (isBusy ? ' disabled' : '') + '>' + esc(T('triageConfirm')) + '</button>' +
-                    '<button type="button" class="run-finding-act-btn" data-action="triage-finding-cancel" data-issue-id="' + esc(entry.issueId) + '"' +
-                    (isBusy ? ' disabled' : '') + '>' + esc(T('triageCancel')) + '</button>' +
+                if (!isLiveFindingsMode) {
+                  var busyKey = lr.runId + ':' + entry.issueId
+                  var isBusy = state.triageBusyKey === busyKey
+                  var fixActive = entry.disposition === 'to_fix' && entry.dispositionActor === 'user'
+                  var rejectActive = entry.validity === 'rejected' && entry.validityActor === 'user'
+                  var riskActive = entry.disposition === 'accepted_risk' && entry.dispositionActor === 'user'
+                  actionsHtml =
+                    '<div class="run-finding-actions">' +
+                    '<button type="button" class="run-finding-act-btn' + (fixActive ? ' is-active' : '') + '"' +
+                    ' data-action="triage-finding" data-issue-id="' + esc(entry.issueId) + '" data-triage-action="' + (fixActive ? 'reset' : 'to_fix') + '"' +
+                    ' aria-pressed="' + (fixActive ? 'true' : 'false') + '"' +
+                    (isBusy ? ' disabled' : '') + '>' + esc(T('triageFix')) + '</button>' +
+                    '<button type="button" class="run-finding-act-btn is-reject' + (rejectActive ? ' is-active' : '') + '"' +
+                    ' data-action="triage-finding" data-issue-id="' + esc(entry.issueId) + '" data-triage-action="' + (rejectActive ? 'reset' : 'rejected') + '"' +
+                    ' aria-pressed="' + (rejectActive ? 'true' : 'false') + '"' +
+                    (isBusy ? ' disabled' : '') + '>' + esc(T('triageReject')) + '</button>' +
+                    '<button type="button" class="run-finding-act-btn is-risk' + (riskActive ? ' is-active' : '') + '"' +
+                    ' data-action="triage-finding" data-issue-id="' + esc(entry.issueId) + '" data-triage-action="' + (riskActive ? 'reset' : 'accepted_risk') + '"' +
+                    ' aria-pressed="' + (riskActive ? 'true' : 'false') + '"' +
+                    (isBusy ? ' disabled' : '') + '>' + esc(T('triageAcceptRisk')) + '</button>' +
                     '</div>'
+
+                  if (
+                    state.triageReasonDraft &&
+                    state.triageReasonDraft.runId === lr.runId &&
+                    state.triageReasonDraft.issueId === entry.issueId
+                  ) {
+                    draftFormHtml =
+                      '<div class="run-finding-reason-form" data-triage-reason-form="' + esc(entry.issueId) + '">' +
+                      '<input type="text" class="run-finding-reason-input" maxlength="200"' +
+                      ' data-triage-reason-input="' + esc(entry.issueId) + '"' +
+                      ' placeholder="' + esc(T('triageReasonPh')) + '"' +
+                      ' value="' + esc(state.triageReasonDraft.text || '') + '"' +
+                      (isBusy ? ' disabled' : '') + ' />' +
+                      '<button type="button" class="run-finding-act-btn is-active" data-action="triage-finding-confirm" data-issue-id="' + esc(entry.issueId) + '"' +
+                      (isBusy ? ' disabled' : '') + '>' + esc(T('triageConfirm')) + '</button>' +
+                      '<button type="button" class="run-finding-act-btn" data-action="triage-finding-cancel" data-issue-id="' + esc(entry.issueId) + '"' +
+                      (isBusy ? ' disabled' : '') + '>' + esc(T('triageCancel')) + '</button>' +
+                      '</div>'
+                  }
                 }
 
                 var rankChipHtml = typeof entry.leadRank === 'number' && entry.leadRank >= 1
                   ? '<span class="run-finding-rank" data-lead-rank="' + esc(entry.leadRank) + '">#' + esc(entry.leadRank) + '</span>'
                   : ''
 
+                var lm = liveMotionAttrs(entry, 'ledger', liveStaggerCounter)
                 return (
-                  '<div class="run-finding-row is-ledger' + (isLeadMergedAway ? ' is-lead-merged' : '') + '" data-finding-id="' + esc(entry.issueId) + '" data-issue-id="' + esc(entry.issueId) + '"' +
-                  (entry.leadDecision ? ' data-lead-decision="' + esc(entry.leadDecision) + '"' : '') + '>' +
+                  '<div class="run-finding-row is-ledger' +
+                  (isLiveFindingsMode ? ' is-live-preview' : '') +
+                  (isLeadMergedAway ? ' is-lead-merged' : '') +
+                  lm.cls +
+                  '" data-finding-id="' + esc(entry.issueId) + '" data-issue-id="' + esc(entry.issueId) + '"' +
+                  (entry.leadDecision ? ' data-lead-decision="' + esc(entry.leadDecision) + '"' : '') +
+                  lm.keyAttr +
+                  lm.style +
+                  '>' +
                   '<span class="sev-pill ' + sevCls + '">' + esc(sevShort) + '</span>' +
                   '<div class="run-finding-body">' +
                   '<div class="run-finding-head-line">' +
@@ -13369,21 +13796,43 @@
                 )
               })
               .join('')
-            var toggleLedgerHtml = ledgerEntries.length > 4
-              ? '<button type="button" class="run-findings-toggle" data-action="toggle-findings-list">' +
-                esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: ledgerEntries.length })) +
-                '</button>'
-              : ''
-            findingsHtml =
-              '<div class="run-findings-box" data-ledger-findings="true">' +
-              '<div class="run-findings-head">' +
-              '<span class="run-findings-label">' + esc(T('findingsTitle', { n: ledgerEntries.length })) + '</span>' +
-              toggleLedgerHtml +
-              '</div>' +
-              ledgerRowsHtml +
-              '</div>'
+            if (isLiveFindingsMode) {
+              var liveLedgerExtra = ledgerEntries.length - findingsCollapseLimit
+              var liveLedgerToggleHtml = liveLedgerExtra > 0
+                ? '<button type="button" class="run-findings-toggle is-live-more" data-action="toggle-findings-list" aria-label="' +
+                  esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: ledgerEntries.length })) +
+                  '">' +
+                  esc(state.findingsExpanded ? T('findingsCollapse') : '+' + liveLedgerExtra) +
+                  '</button>'
+                : ''
+              findingsHtml =
+                '<div class="run-findings-box is-live-preview" data-ledger-findings="true" data-live-findings="true">' +
+                '<div class="run-findings-head">' +
+                '<span class="run-findings-label is-live"><span class="live-finding-dot" aria-hidden="true"></span><span>' +
+                esc(T('liveFindingsTitle', { n: ledgerEntries.length })) +
+                '</span></span>' +
+                '<span class="run-findings-live-hint" title="' + esc(liveStageHintText) + '">' + esc(liveStageHintText) + '</span>' +
+                '</div>' +
+                ledgerRowsHtml +
+                liveLedgerToggleHtml +
+                '</div>'
+            } else {
+              var toggleLedgerHtml = ledgerEntries.length > findingsCollapseLimit
+                ? '<button type="button" class="run-findings-toggle" data-action="toggle-findings-list">' +
+                  esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: ledgerEntries.length })) +
+                  '</button>'
+                : ''
+              findingsHtml =
+                '<div class="run-findings-box" data-ledger-findings="true">' +
+                '<div class="run-findings-head">' +
+                '<span class="run-findings-label">' + esc(T('findingsTitle', { n: ledgerEntries.length })) + '</span>' +
+                toggleLedgerHtml +
+                '</div>' +
+                ledgerRowsHtml +
+                '</div>'
+            }
           } else if (deduped.length > 0) {
-            var visibleFindings = state.findingsExpanded ? deduped : deduped.slice(0, 4)
+            var visibleFindings = state.findingsExpanded ? deduped : deduped.slice(0, findingsCollapseLimit)
             var sepList = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
             var showSlotSrcChips = hasMultiSlotSameBaseInRun(lr)
             var findingRowsHtml = visibleFindings
@@ -13396,12 +13845,12 @@
                 var consensusHtml = srcs.length >= 2
                   ? '<span class="run-finding-consensus" title="' + esc(srcNames) + '">' + esc(T('v3ReportedBy', { n: srcs.length })) + '</span>'
                   : ''
-                var needsSrcChips = showSlotSrcChips || srcs.some(isExtraSlot)
+                var needsSrcChips = isLiveFindingsMode || showSlotSrcChips || srcs.some(isExtraSlot)
                 var srcChipsHtml = needsSrcChips && srcs.length > 0
                   ? srcs
                       .map(function (id) {
                         var fullLbl = resolveRunSlotLabel(lr, id)
-                        var chipLbl = resolveRunSlotChipLabel(lr, id)
+                        var chipLbl = showSlotSrcChips || isExtraSlot(id) ? resolveRunSlotChipLabel(lr, id) : fullLbl
                         return '<span class="run-finding-src-chip" title="' + esc(fullLbl) + '">' + esc(chipLbl) + '</span>'
                       })
                       .join('')
@@ -13409,8 +13858,15 @@
                 var metaHtml = fileBtnHtml || consensusHtml || srcChipsHtml
                   ? '<div class="run-finding-meta">' + fileBtnHtml + consensusHtml + srcChipsHtml + '</div>'
                   : ''
+                var dm = liveMotionAttrs(item, 'deduped', liveStaggerCounter)
                 return (
-                  '<div class="run-finding-row" data-finding-id="' + esc(item.id) + '">' +
+                  '<div class="run-finding-row' +
+                  (isLiveFindingsMode ? ' is-live-preview' : '') +
+                  dm.cls +
+                  '" data-finding-id="' + esc(item.id) + '"' +
+                  dm.keyAttr +
+                  dm.style +
+                  '>' +
                   '<span class="sev-pill ' + sevCls + '">' + esc(sevShort) + '</span>' +
                   '<div class="run-finding-body">' +
                   '<span class="run-finding-title">' + esc(item.title) + '</span>' +
@@ -13420,19 +13876,41 @@
                 )
               })
               .join('')
-            var toggleFindingsHtml = deduped.length > 4
-              ? '<button type="button" class="run-findings-toggle" data-action="toggle-findings-list">' +
-                esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: deduped.length })) +
-                '</button>'
-              : ''
-            findingsHtml =
-              '<div class="run-findings-box">' +
-              '<div class="run-findings-head">' +
-              '<span class="run-findings-label">' + esc(T('findingsTitle', { n: deduped.length })) + '</span>' +
-              toggleFindingsHtml +
-              '</div>' +
-              findingRowsHtml +
-              '</div>'
+            if (isLiveFindingsMode) {
+              var liveDedupExtra = deduped.length - findingsCollapseLimit
+              var liveDedupToggleHtml = liveDedupExtra > 0
+                ? '<button type="button" class="run-findings-toggle is-live-more" data-action="toggle-findings-list" aria-label="' +
+                  esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: deduped.length })) +
+                  '">' +
+                  esc(state.findingsExpanded ? T('findingsCollapse') : '+' + liveDedupExtra) +
+                  '</button>'
+                : ''
+              findingsHtml =
+                '<div class="run-findings-box is-live-preview" data-live-findings="true">' +
+                '<div class="run-findings-head">' +
+                '<span class="run-findings-label is-live"><span class="live-finding-dot" aria-hidden="true"></span><span>' +
+                esc(T('liveFindingsTitle', { n: deduped.length })) +
+                '</span></span>' +
+                '<span class="run-findings-live-hint" title="' + esc(liveStageHintText) + '">' + esc(liveStageHintText) + '</span>' +
+                '</div>' +
+                findingRowsHtml +
+                liveDedupToggleHtml +
+                '</div>'
+            } else {
+              var toggleFindingsHtml = deduped.length > findingsCollapseLimit
+                ? '<button type="button" class="run-findings-toggle" data-action="toggle-findings-list">' +
+                  esc(state.findingsExpanded ? T('findingsCollapse') : T('findingsShowAll', { n: deduped.length })) +
+                  '</button>'
+                : ''
+              findingsHtml =
+                '<div class="run-findings-box">' +
+                '<div class="run-findings-head">' +
+                '<span class="run-findings-label">' + esc(T('findingsTitle', { n: deduped.length })) + '</span>' +
+                toggleFindingsHtml +
+                '</div>' +
+                findingRowsHtml +
+                '</div>'
+            }
           }
 
           var crossFixers =
@@ -14748,7 +15226,7 @@
           }
 
           var sessionPeekHtml = peekOpen ? renderSessionPeekDrawerHtml(lr, state.sessionPeek) : ''
-          var progressBodyHtml = lr && ov ? renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: false }) : ''
+          var progressBodyHtml = lr && ov ? renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: false, isRunning: true }) : ''
 
           return (
             '<section class="v3-card" id="cr-hero-card" data-view-card="running" aria-label="' +
@@ -15472,6 +15950,19 @@
             syncProgressTimers()
             return
           }
+          if (includeScope === 'scopeOnly' && nextView.kind === 'running') {
+            var runningScopeSlot = document.getElementById('cr-scope-preview-slot')
+            if (runningScopeSlot) {
+              var nextRunningScopeHtml = renderScopePreviewInnerHtml(snap)
+              if (runningScopeSlot.innerHTML !== nextRunningScopeHtml) runningScopeSlot.innerHTML = nextRunningScopeHtml
+            }
+            var runningFixPlanSlot = document.getElementById('cr-fix-plan-preview-slot')
+            if (runningFixPlanSlot) {
+              var nextRunningFixPlanHtml = renderFixPlanPreviewInnerHtml(snap)
+              if (runningFixPlanSlot.innerHTML !== nextRunningFixPlanHtml) runningFixPlanSlot.innerHTML = nextRunningFixPlanHtml
+            }
+            return
+          }
           // For hero states (running / retry / signoff / continuable), re-render while preserving inputs & focus cleanly.
           var activeReasonInput =
             document.activeElement &&
@@ -15634,6 +16125,9 @@
 
           if (scrollY > 0) {
             window.scrollTo(0, scrollY)
+          }
+          if (viewState.kind === 'running' && lr) {
+            consumeLiveFindingPendingMotion(lr)
           }
           syncProgressTimers()
           renderReportViewer()
@@ -16217,6 +16711,26 @@
           var dedupSig = Array.isArray(run.dedupedFindings)
             ? run.dedupedFindings.map(function (d) { return [d.id, d.severity, (d.sources || []).join('+')].join(':') }).join(',')
             : ''
+          var ledgerSig = run.findingsLedger && Array.isArray(run.findingsLedger.entries)
+            ? [
+                run.findingsLedger.leadConfirmationStatus || '',
+                run.findingsLedger.entries
+                  .map(function (e) {
+                    return [
+                      e.issueId || '',
+                      e.severity || '',
+                      e.validity || '',
+                      e.disposition || '',
+                      e.verification || '',
+                      e.leadDecision || '',
+                      e.leadRank || '',
+                      (e.sources || []).join('+'),
+                      Array.isArray(e.observations) ? e.observations.length : 0
+                    ].join(':')
+                  })
+                  .join(',')
+              ].join('~')
+            : ''
           var gateSig = run.gate
             ? [
                 run.gate.verdict || '',
@@ -16248,6 +16762,7 @@
             gateSig,
             convSig,
             dedupSig,
+            ledgerSig,
             historySig,
             run.leadReviewer || '',
             run.leadConfirmation
@@ -16378,6 +16893,8 @@
           state.revertingKey = null
           state.reapplyingKey = null
           state.pendingUndoKey = null
+          state.triageReasonDraft = null
+          state.liveFindingTrackerByRunKey = {}
           state.sessionFocusHint = null
           state.progressSpotlight = false
           state.focusingSession = false
@@ -17119,6 +17636,7 @@
           var lr = state.lastLaunch
           var reqId = (lr && lr.clientRequestId) || requestId
           if (!lr || !lr.runId || !reqId || !issueId || !triageAction) return
+          if (isRunEffectivelyActive(lr, computeRunOverview(lr))) return
           var busyKey = lr.runId + ':' + issueId
           if (state.triageBusyKey === busyKey) return
           state.triageBusyKey = busyKey
@@ -17413,12 +17931,18 @@
           if (state.lastLaunch && state.lastLaunch.runId === run.runId) {
             if (run.revision < state.lastLaunch.revision) return
             if (run.revision === state.lastLaunch.revision && runLiveSignature(run) === runLiveSignature(state.lastLaunch)) return
+            if ((state.lastLaunch.round || 1) !== (run.round || 1)) {
+              state.findingsExpanded = false
+              state.liveFindingTrackerByRunKey = {}
+            }
           } else {
             state.findingsExpanded = false
             state.sessionFocusHint = null
             state.focusingSession = false
             state.sessionPeek = null
             state.pendingUndoKey = null
+            state.triageReasonDraft = null
+            state.liveFindingTrackerByRunKey = {}
             state.collapsedResultRunId = null
             state.signOffContinueOpenRunId = null
           }
@@ -17453,6 +17977,11 @@
           requestUncertain = !run.stalledAt && (fixingActive || leadConfirmingActive || archCrossReviewActive || run.launched.some(function (x) { return x.status === 'unknown' || x.status === 'pending' || (x.status === 'accepted' && x.stage !== 'reportReady') }))
           if (requestUncertain && state.ownerNoteErrorByRunId && run.runId) {
             delete state.ownerNoteErrorByRunId[run.runId]
+          }
+          var incomingOv = computeRunOverview(run)
+          if (isRunEffectivelyActive(run, incomingOv)) {
+            state.triageReasonDraft = null
+            syncLiveFindingsTracker(run, incomingOv)
           }
           var nextPatchSig =
             run.fixHandoff
@@ -18674,6 +19203,7 @@
             var tfAction = target.getAttribute('data-triage-action')
             var tfRunId = state.lastLaunch && state.lastLaunch.runId
             if (!tfIssueId || !tfAction || !tfRunId) return
+            if (isRunEffectivelyActive(state.lastLaunch, computeRunOverview(state.lastLaunch))) return
             if (tfAction === 'rejected' || tfAction === 'accepted_risk') {
               if (
                 state.triageReasonDraft &&

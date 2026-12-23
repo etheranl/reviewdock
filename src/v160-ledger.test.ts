@@ -1331,3 +1331,189 @@ test('CR R1 regression (RD-002): prepare-triage.mjs consumes Round 2+ reviewdock
   assert.deepEqual(missingDisk.missingVerificationSlots, ['codex', 'antigravity'])
   assert.deepEqual(missingDisk.missingVerificationIssueIds, ['RD-001', 'RD-002'])
 }))
+
+test('Live findings write-lock: setRunFindingDecision rejects mutations while run is actively running (slot active / fixing / lead-confirming) and allows settled/stopped/incomplete runs', async () => isolated(async (dir) => {
+  const proj = initGitRepoForLedger(dir)
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'antigravity']
+  cfg.leadReviewer = 'codex'
+  cfg.reviewPolicy = { ...cfg.reviewPolicy, autoFixAndReReview: false, maxRounds: 3 }
+  const catalog = discoverCatalog(cfg)
+  const ws: FocusedWorkspaceInfo = {
+    workspaceId: 'ws-live-lock',
+    project: 'demo-live-lock',
+    branch: 'main',
+    path: proj,
+    hostId: 'local',
+    kind: 'worktree'
+  }
+  const mockExec = (cmd: string, args: string[]) => {
+    if (cmd.endsWith('mock-orca')) {
+      if (args[0] === 'terminal' && args[1] === 'create') return { ok: true, stdout: '{"terminalId":"term-lock-1"}\n', stderr: '' }
+      return { ok: true, stdout: '{}\n', stderr: '' }
+    }
+    return { ok: true, stdout: '', stderr: '' }
+  }
+
+  const run = await new Promise<CrReviewLaunchResult>((resolve) => {
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog,
+      clientRequestId: randomUUID(),
+      resetRound: true,
+      uiLocale: 'en',
+      onSettled: resolve,
+      execute: mockExec
+    })
+  })
+
+  // 1. Mid-run: Slot 1 finished, Slot 2 still actively running -> dedupedFindings populated, even if a seeded ledger exists, setRunFindingDecision MUST reject!
+  fs.writeFileSync(
+    run.launched[0].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"index.ts","line":1,"title":"Mid-run blocker","evidence":"repro"}]\n```\n'
+  )
+  const seededMid = buildOrReconcileFindingsLedger({
+    runId: run.runId,
+    round: 1,
+    reports: [{ slotId: 'codex', parsed: true, findings: [{ id: 'f1', severity: 'high', file: 'index.ts', line: 1, title: 'Mid-run blocker', evidence: 'repro', sources: ['codex'], status: 'open' }] }],
+    nowIso: '2026-01-06T00:00:00.000Z'
+  })
+  writeFindingsLedger(run.reportDir, seededMid)
+  const mid = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(mid.dedupedFindings?.length, 1, 'Mid-run dedupedFindings populated once Slot 1 completes')
+  assert.equal(mid.gate?.verdict, 'IN_PROGRESS')
+  assert.throws(
+    () => setRunFindingDecision({ clientRequestId: run.clientRequestId, runId: run.runId, round: 1, issueId: 'RD-001', action: 'rejected' }),
+    /actively in progress/i
+  )
+
+  // 2. Both reports ready, but Lead confirmation is still pending/confirming (active) -> MUST reject!
+  fs.writeFileSync(
+    run.launched[1].reportPath,
+    '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nNo findings.\n'
+  )
+  const leadPending = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(leadPending.gate?.verdict, 'IN_PROGRESS')
+  assert.equal(leadPending.gate?.reason, 'leadConfirming')
+  assert.throws(
+    () => setRunFindingDecision({ clientRequestId: run.clientRequestId, runId: run.runId, round: 1, issueId: 'RD-001', action: 'to_fix' }),
+    /actively in progress/i
+  )
+
+  // 3. Lead finishes -> run settles as BLOCKED -> setRunFindingDecision MUST succeed!
+  fs.writeFileSync(
+    path.join(run.reportDir, 'lead-confirmation.md'),
+    '```reviewdock-lead-confirmation\n{"round":1,"leadSlotId":"codex","summary":"Confirmed RD-001","items":[{"issueId":"RD-001","decision":"confirmed","severity":"high","rank":1,"reason":"Real bug"}]}\n```\n'
+  )
+  const settled = reconcileRunStatus(run.clientRequestId)!
+  assert.equal(settled.gate?.verdict, 'BLOCKED')
+  const triaged = setRunFindingDecision({
+    clientRequestId: run.clientRequestId,
+    runId: run.runId,
+    round: 1,
+    issueId: 'RD-001',
+    action: 'accepted_risk',
+    reason: 'Tracked for next release',
+    uiLocale: 'en'
+  })
+  assert.equal(triaged.gate?.verdict, 'PASS_WITH_NOTES')
+  assert.equal(triaged.findingsLedger?.entries[0].disposition, 'accepted_risk')
+
+  // 4. External run in active fixing phase -> MUST reject; once halted/paused -> MUST allow!
+  const extDir = path.join(dir, 'reports', 'ext-lock', '20260106T000000Z-r1')
+  fs.mkdirSync(extDir, { recursive: true })
+  const extRep = path.join(extDir, 'codex-review.md')
+  fs.writeFileSync(
+    extRep,
+    '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"index.ts","line":1,"title":"Ext fixing blocker","evidence":"repro"}]\n```\n'
+  )
+  const extLedger = buildOrReconcileFindingsLedger({
+    runId: '20260106T000000Z-r1',
+    round: 1,
+    reports: [{ slotId: 'codex', parsed: true, findings: [{ id: '1', severity: 'high', file: 'index.ts', line: 1, title: 'Ext fixing blocker', evidence: 'repro', sources: ['codex'], status: 'open' }] }],
+    nowIso: '2026-01-06T00:01:00.000Z'
+  })
+  writeFindingsLedger(extDir, extLedger)
+  const extFixing: CrReviewLaunchResult = {
+    runId: '20260106T000000Z-r1',
+    revision: 1,
+    clientRequestId: 'external-20260106T000000Z-r1',
+    round: 1,
+    maxRounds: 3,
+    startedAt: 1700002000000,
+    reportDir: extDir,
+    project: 'ext-lock',
+    workspaceId: 'ws-ext-lock',
+    workspacePath: proj,
+    dispatchSettled: true,
+    ownerPid: process.pid,
+    hostId: 'local',
+    kind: 'worktree',
+    branch: 'main',
+    expected: ['codex'],
+    actual: ['codex'],
+    failed: [],
+    reportsComplete: true,
+    allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+    findingsLedger: extLedger,
+    fixHandoff: {
+      mode: 'singleDirectFix',
+      fixer: 'codex',
+      fixerRole: 'origin',
+      reReviewers: ['codex'],
+      phase: 'fixing',
+      startedAt: Date.now(),
+      reportPath: path.join(extDir, 'fix-summary-codex.md')
+    },
+    launched: [
+      {
+        agent: 'codex',
+        status: 'accepted',
+        stage: 'reportReady',
+        requested: { model: 'gpt-5.4' },
+        effective: { model: 'gpt-5.4' },
+        reportPath: extRep,
+        findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1 }
+      }
+    ]
+  }
+  assert.throws(
+    () => setRunFindingDecision({
+      clientRequestId: extFixing.clientRequestId,
+      runId: extFixing.runId,
+      round: 1,
+      issueId: 'RD-001',
+      action: 'rejected',
+      fallbackRun: extFixing
+    }),
+    /actively in progress/i
+  )
+  // Transition external run on disk to halted via coordinator-state.json (real external reconcile path)
+  writeCoordinatorState(extDir, {
+    schemaVersion: 1,
+    runId: extFixing.runId,
+    round: 1,
+    maxRounds: 3,
+    projectDir: proj,
+    phase: 'halted',
+    decision: 'halted',
+    reason: 'Paused for owner review',
+    expectedReviewers: ['codex'],
+    updatedAt: Date.now()
+  })
+  const extHalted: CrReviewLaunchResult = {
+    ...extFixing,
+    fixHandoff: { ...extFixing.fixHandoff!, phase: 'halted', completedAt: Date.now(), reason: 'Paused for owner review' }
+  }
+  const extHaltedUpdated = setRunFindingDecision({
+    clientRequestId: extHalted.clientRequestId,
+    runId: extHalted.runId,
+    round: 1,
+    issueId: 'RD-001',
+    action: 'rejected',
+    reason: 'Safe after halt',
+    fallbackRun: extHalted
+  })
+  assert.equal(extHaltedUpdated.findingsLedger?.entries[0].validity, 'rejected')
+}))

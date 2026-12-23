@@ -27,6 +27,7 @@ import {
   isArchitectureCrossReviewAwaitingNextRound,
   isIntraRoundArchCrossReviewEnabled,
   isLeadConfirmationEnabled,
+  isRunActive,
   orchestratedWaitStale,
   resolveEffectiveFixPlan,
   summarize
@@ -2134,6 +2135,9 @@ export function setRunFindingDecision(options: {
   if (current.runId !== options.runId || current.round !== options.round) {
     throw Error('Finding decision target does not match the active runId and round')
   }
+  if (isRunActive(current) || evaluateGate(current).verdict === 'IN_PROGRESS') {
+    throw Error('Cannot triage findings while a review run is actively in progress')
+  }
 
   const reportDir = assertReportDirInsideRoot(current.reportDir)
   const applyOnRun = (target: Run): void => {
@@ -2178,6 +2182,9 @@ export function setRunFindingDecision(options: {
   return mutateRunMeta(reportDir, (disk) => {
     if (disk.runId !== options.runId || disk.round !== options.round) {
       throw Error('Finding decision target does not match persisted run metadata')
+    }
+    if (isRunActive(disk) || evaluateGate(disk).verdict === 'IN_PROGRESS') {
+      throw Error('Cannot triage findings while a review run is actively in progress')
     }
     applyOnRun(disk)
     return true

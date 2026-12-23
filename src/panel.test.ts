@@ -5910,3 +5910,353 @@ test('real Chromium verifies Open session direct focus, Built-In Session Peek dr
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('Live findings i18n parity & reduced-motion CSS contract across all 11 locales', () => {
+  const html = fs.readFileSync(path.join(process.cwd(), 'panel', 'index.html'), 'utf8')
+  for (const key of ['liveFindingsTitle', 'liveFindingsHint', 'liveFindingsHintLead']) {
+    const matches = html.match(new RegExp(`\\b${key}:`, 'g')) || []
+    assert.equal(matches.length, 11, `${key} must be defined across all 11 locales`)
+  }
+  const reducedIdx = html.indexOf('@media (prefers-reduced-motion: reduce)')
+  assert.ok(reducedIdx > 0, 'prefers-reduced-motion block must exist')
+  const reducedBlock = html.slice(reducedIdx, reducedIdx + 2200)
+  assert.ok(reducedBlock.includes('.live-finding-dot'), 'reduced-motion must disable .live-finding-dot animation')
+  assert.ok(reducedBlock.includes('.run-finding-row.is-live-preview.is-new'), 'reduced-motion must disable .is-new animation')
+  assert.ok(reducedBlock.includes('.run-finding-row.is-live-preview.is-updated'), 'reduced-motion must disable .is-updated animation')
+})
+
+test('real Chromium verifies live progressive findings preview, one-shot drift/poll-immune animation, triage write-lock, Session Peek coexistence, Round 2+/retry/architecture filtering, reduced-motion, and 330px x 11 locales x 100%/125% zoom', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) throw Error(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision + 1;
+        fixture.workspaceProfile = { workspaceKey: 'ws-live', repoId: 'repo-live', displayName: 'live-demo', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const nowMs = Date.now();
+        const baseRun = {
+          runId: '20261224T010000Z-live',
+          revision: 1,
+          clientRequestId: 'req-live-findings-1',
+          round: 1,
+          maxRounds: 3,
+          startedAt: nowMs - 12000,
+          activeRoundStartedAt: nowMs - 12000,
+          project: 'live-demo',
+          workspacePath: '/tmp/live-demo',
+          workspaceId: 'ws-live',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/cr/20261224T010000Z-live',
+          focus: '',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: false,
+          gate: { verdict: 'IN_PROGRESS', reason: 'active', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowMs - 12000, requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/cr/codex-review.md' },
+            { agent: 'claude', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowMs - 12000, requested: { model: 'claude-opus-4-6' }, effective: { model: 'claude-opus-4-6' }, reportPath: '/tmp/cr/claude-review.md' }
+          ]
+        };
+
+        // 1. 0 findings while running -> NO .run-findings-box bloat
+        window.nextLatestRun = copy(baseRun);
+        window.nextRunStatus = copy(baseRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-live', displayName: 'live-demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        check(Boolean(q('[data-view-card="running"]')), 'Running hero card renders');
+        check(!q('.run-findings-box'), 'No findings box rendered when 0 findings exist');
+
+        // 2. Slot 1 (claude) completes with 4 findings -> shows top 3 + "+1" toggle, source chip, clickable file:line, NO triage buttons, and .is-new ONCE!
+        const runStep1 = copy(baseRun);
+        runStep1.revision = 2;
+        runStep1.launched[1].stage = 'reportReady';
+        runStep1.launched[1].liveState = 'done';
+        runStep1.launched[1].findings = { parsed: true, verdict: 'blocked', high: 1, medium: 2, low: 1, info: 0, blocking: 3, total: 4 };
+        runStep1.dedupedFindings = [
+          { id: 'claude-h1', severity: 'high', file: 'src/auth.ts', line: 42, title: 'Auth bypass on missing session cookie', sources: ['claude'], status: 'open' },
+          { id: 'claude-m1', severity: 'medium', file: 'src/db.ts', line: 18, title: 'Unbounded SQL query page size', sources: ['claude'], status: 'open' },
+          { id: 'claude-m2', severity: 'medium', file: 'src/api.ts', line: 90, title: 'Missing retry jitter on upstream timeout', sources: ['claude'], status: 'open' },
+          { id: 'claude-l1', severity: 'low', file: 'src/log.ts', line: 11, title: 'Verbose debug log left in handler', sources: ['claude'], status: 'open' }
+        ];
+        events['cr.runChanged'](copy(runStep1));
+        await tick();
+
+        check(Boolean(q('.run-findings-box[data-live-findings="true"]')), 'Live findings box renders once Slot 1 completes');
+        check(Boolean(q('.live-finding-dot')), 'Live findings pulsing dot renders');
+        check(q('.run-findings-label.is-live').textContent.includes('4'), 'Live findings count shows 4');
+        check(all('.run-finding-row.is-live-preview').length === 3, 'Live findings defaults to top 3 rows, got ' + all('.run-finding-row.is-live-preview').length);
+        check(all('.run-finding-row.is-live-preview.is-new').length === 3, 'All 3 newly arrived visible findings get .is-new on first appearance');
+        check(q('[data-action="toggle-findings-list"]').textContent.trim() === '+1', 'Expand toggle shows +1');
+        check(all('.run-finding-src-chip').length >= 3 && q('.run-finding-src-chip').textContent.includes('Claude'), 'Single-slot live finding displays reporting slot source chip');
+        check(all('[data-action="triage-finding"]').length === 0, 'Triage mutation buttons must be hidden during active running state');
+
+        // Clicking file:line during running invokes cr.openFindingFile cleanly
+        q('[data-action="open-finding-file"][data-file="src/auth.ts"]').click();
+        await tick();
+        const openCall = calls.filter(c => c.method === 'cr.openFindingFile').at(-1);
+        check(Boolean(openCall) && openCall.input.file === 'src/auth.ts' && openCall.input.line === 42, 'file:line click opens editor safely during running');
+        pending['cr.openFindingFile'].ok({ opened: true, path: 'src/auth.ts' });
+        await tick();
+
+        // 3. Subsequent poll / unrelated slot liveState change / clicking +1 expand MUST NOT replay .is-new!
+        const runPollNoFindingChange = copy(runStep1);
+        runPollNoFindingChange.revision = 3;
+        runPollNoFindingChange.launched[0].liveState = 'waiting';
+        events['cr.runChanged'](copy(runPollNoFindingChange));
+        await tick();
+        check(all('.run-finding-row.is-new').length === 0, 'Unrelated slot change poll must NOT replay .is-new');
+        check(all('.run-finding-row.is-updated').length === 0, 'Unrelated poll must NOT trigger .is-updated');
+
+        q('[data-action="toggle-findings-list"]').click();
+        await tick();
+        check(all('.run-finding-row.is-live-preview').length === 4, 'Clicking +1 expands all 4 live findings');
+        check(all('.run-finding-row.is-new').length === 0, 'Expanding +N must NOT replay .is-new');
+        // Collapse back to 3 for next steps
+        q('[data-action="toggle-findings-list"]').click();
+        await tick();
+
+        // 4. Slot 0 (codex) finishes, merging into claude-h1 with DRIFTED id + reworded title (1->2 sources -> .is-updated ONCE, NOT .is-new!) + 1 genuinely new High finding (-> .is-new ONCE & ranked first within High!)
+        const runStep2 = copy(runPollNoFindingChange);
+        runStep2.revision = 4;
+        runStep2.launched[0].stage = 'reportReady';
+        runStep2.launched[0].liveState = 'done';
+        runStep2.launched[0].findings = { parsed: true, verdict: 'blocked', high: 2, medium: 0, low: 0, info: 0, blocking: 2, total: 2 };
+        runStep2.leadReviewer = 'codex';
+        runStep2.leadConfirmation = { slotId: 'codex', agent: 'codex', phase: 'confirming', reportPath: '/tmp/cr/lead-confirmation.md', startedAt: nowMs - 1000 };
+        runStep2.gate = { verdict: 'IN_PROGRESS', reason: 'leadConfirming', high: 2, medium: 2, low: 1, info: 0, blocking: 4, advisory: 1, total: 5, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        runStep2.dedupedFindings = [
+          { id: 'codex-drifted-h1', severity: 'high', file: 'src/auth.ts', line: 41, title: 'Missing session verification allows auth bypass', sources: ['codex', 'claude'], status: 'open' },
+          { id: 'codex-new-h2', severity: 'high', file: 'src/cache.ts', line: 77, title: 'Cache poisoning via untrusted host header', sources: ['codex'], status: 'open' },
+          { id: 'claude-m1', severity: 'medium', file: 'src/db.ts', line: 18, title: 'Unbounded SQL query page size', sources: ['claude'], status: 'open' },
+          { id: 'claude-m2', severity: 'medium', file: 'src/api.ts', line: 90, title: 'Missing retry jitter on upstream timeout', sources: ['claude'], status: 'open' },
+          { id: 'claude-l1', severity: 'low', file: 'src/log.ts', line: 11, title: 'Verbose debug log left in handler', sources: ['claude'], status: 'open' }
+        ];
+        events['cr.runChanged'](copy(runStep2));
+        await tick();
+
+        const rowsAfterStep2 = all('.run-finding-row.is-live-preview');
+        check(rowsAfterStep2.length === 3, 'Still capped at 3 rows when collapsed');
+        check(rowsAfterStep2[0].getAttribute('data-finding-id') === 'codex-new-h2', 'Newest High finding appears first within High severity, got ' + rowsAfterStep2[0].getAttribute('data-finding-id'));
+        check(rowsAfterStep2[0].classList.contains('is-new'), 'Brand-new finding codex-new-h2 gets .is-new');
+        check(rowsAfterStep2[1].getAttribute('data-finding-id') === 'codex-drifted-h1', 'Drifted merged finding stays second');
+        check(!rowsAfterStep2[1].classList.contains('is-new') && rowsAfterStep2[1].classList.contains('is-updated'), 'Drifted finding gaining 2nd agent gets .is-updated ONCE, NOT .is-new');
+        check(Boolean(rowsAfterStep2[1].querySelector('.run-finding-consensus')), '2-agent finding renders consensus badge');
+        check(q('.run-findings-live-hint').textContent.includes('Lead'), 'Lead-pending stage hint renders when Lead confirmation is pending');
+
+        // 5. Transition from dedupedFindings -> findingsLedger during lead-confirming / cross-reviewing (even with SAME revision on external-style update!) -> NO replay on existing items, new cross-review/Lead item gets .is-new ONCE, triage buttons stay hidden!
+        const runStep3Ledger = copy(runStep2);
+        // Keep SAME revision (4) to prove runLiveSignature detects findingsLedger changes!
+        runStep3Ledger.reviewMode = 'architecture';
+        runStep3Ledger.architectureCrossReview = { phase: 'crossReviewing', round: 1, maxRounds: 1, intraRound: true };
+        runStep3Ledger.findingsLedger = {
+          schemaVersion: 1,
+          runId: runStep3Ledger.runId,
+          round: 1,
+          updatedAt: new Date(nowMs).toISOString(),
+          leadReviewer: 'codex',
+          leadConfirmationStatus: 'pending',
+          entries: [
+            { issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 41, title: 'Missing session verification allows auth bypass', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex', 'claude'], observations: [{ slotId: 'claude', severity: 'high', file: 'src/auth.ts', line: 42, title: 'Auth bypass on missing session cookie', round: 1 }], validity: 'pending', disposition: 'none', verification: 'unverified', history: [] },
+            { issueId: 'RD-002', severity: 'high', file: 'src/cache.ts', line: 77, title: 'Cache poisoning via untrusted host header', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [{ slotId: 'codex', severity: 'high', file: 'src/cache.ts', line: 77, title: 'Cache poisoning via untrusted host header', round: 1 }], validity: 'pending', disposition: 'none', verification: 'unverified', history: [] },
+            { issueId: 'RD-003', severity: 'high', file: 'src/queue.ts', line: 15, title: 'Cross-review discovered dead-letter starvation', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [{ slotId: 'claude', severity: 'high', file: 'src/queue.ts', line: 15, title: 'Cross-review discovered dead-letter starvation', round: 1 }], validity: 'pending', disposition: 'none', verification: 'unverified', history: [] },
+            { issueId: 'RD-004', severity: 'medium', file: 'src/db.ts', line: 18, title: 'Unbounded SQL query page size', firstSeenRound: 1, lastSeenRound: 1, sources: ['claude'], observations: [], validity: 'pending', disposition: 'none', verification: 'unverified', history: [] }
+          ]
+        };
+        events['cr.runChanged'](copy(runStep3Ledger));
+        await tick();
+
+        check(Boolean(q('.run-findings-box[data-ledger-findings="true"][data-live-findings="true"]')), 'Same-revision findingsLedger update detected by runLiveSignature and rendered');
+        check(all('[data-action="triage-finding"]').length === 0, 'Ledger triage buttons MUST stay hidden while running');
+        check(q('[data-issue-id="RD-003"]').classList.contains('is-new'), 'Cross-review newly added RD-003 gets .is-new');
+        check(!q('[data-issue-id="RD-001"]').classList.contains('is-new') && !q('[data-issue-id="RD-001"]').classList.contains('is-updated'), 'Already-seen RD-001 does NOT replay motion on deduped->ledger switch');
+        check(!q('[data-issue-id="RD-002"]').classList.contains('is-new'), 'Already-seen RD-002 does NOT replay motion on deduped->ledger switch');
+
+        // 5b. Lead confirmation adds a new finding RD-006 and merges RD-004 into RD-001 while fixing is active -> RD-006 animates ONCE, RD-004 sinks cleanly
+        const runStep3Lead = copy(runStep3Ledger);
+        runStep3Lead.revision = 5;
+        runStep3Lead.leadConfirmation = { slotId: 'codex', agent: 'codex', phase: 'confirmed', reportPath: '/tmp/cr/lead-confirmation.md', startedAt: nowMs - 1000, completedAt: nowMs - 200 };
+        runStep3Lead.fixHandoff = { mode: 'multiAgentCrossReview', fixer: 'codex', fixerRole: 'origin', reReviewers: ['codex', 'claude'], phase: 'fixing', startedAt: nowMs - 100, reportPath: '/tmp/cr/fix-summary-codex.md' };
+        runStep3Lead.gate = { verdict: 'IN_PROGRESS', reason: 'fixing', high: 4, medium: 0, low: 0, info: 0, blocking: 4, advisory: 0, total: 4, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        runStep3Lead.findingsLedger.leadConfirmationStatus = 'confirmed';
+        runStep3Lead.findingsLedger.entries[0].leadDecision = 'confirmed';
+        runStep3Lead.findingsLedger.entries[0].leadRank = 2;
+        runStep3Lead.findingsLedger.entries[3].leadDecision = 'merged';
+        runStep3Lead.findingsLedger.entries[3].mergedInto = 'RD-001';
+        runStep3Lead.findingsLedger.entries.push({
+          issueId: 'RD-006', severity: 'high', file: 'src/guard.ts', line: 9, title: 'Lead synthesized missing rate-limit guard',
+          firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'],
+          observations: [{ slotId: 'codex', severity: 'high', file: 'src/guard.ts', line: 9, title: 'Lead synthesized missing rate-limit guard', round: 1 }],
+          validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'confirmed', leadRank: 1, history: []
+        });
+        events['cr.runChanged'](copy(runStep3Lead));
+        await tick();
+        const leadRows = all('.run-finding-row.is-live-preview');
+        check(leadRows[0].getAttribute('data-issue-id') === 'RD-006' && leadRows[0].classList.contains('is-new'), 'Lead-added #1 RD-006 ranks first and plays .is-new ONCE');
+        check(!q('[data-issue-id="RD-001"]').classList.contains('is-new'), 'Existing RD-001 does NOT replay .is-new after Lead ranking');
+        check(!q('[data-issue-id="RD-004"]'), 'Lead-merged RD-004 sinks below top 3 when collapsed');
+
+        // 5c. Coexistence with Item 107 Session Peek drawer: opening, refreshing, and closing drawer MUST NOT replay .is-new on already-seen findings!
+        q('[data-action="focus-run-session"]').click();
+        await tick();
+        pending['cr.focusRunSession'].ok({
+          ok: true,
+          focused: false,
+          canSwitchTab: false,
+          sameWorkspace: true,
+          workspaceSwitched: false,
+          surface: 'chat',
+          sessionHandle: 'orca_session_id:coord-live-1',
+          sessionTitle: 'Live Review Coordinator',
+          targetRole: 'coordinator',
+          targetAgent: 'codex',
+          round: 1,
+          maxRounds: 3,
+          completedCount: 2,
+          totalCount: 2,
+          sessions: [
+            { role: 'coordinator', agent: 'codex', title: 'Live Review Coordinator', state: 'working', excerpt: 'Applying fix for RD-006 and RD-001.' },
+            { role: 'reviewer', agent: 'claude', title: '[CR R1] live-demo (claude)', state: 'done', excerpt: 'Report written cleanly.' }
+          ]
+        });
+        await tick();
+        check(Boolean(q('[data-session-peek-drawer]')), 'Session Peek drawer opens alongside live findings preview');
+        check(all('.run-finding-row.is-new').length === 0, 'Opening Session Peek drawer must NOT replay .is-new on already-seen findings');
+        check(all('.run-finding-row.is-updated').length === 0, 'Opening Session Peek drawer must NOT replay .is-updated on already-seen findings');
+
+        // 6. 330px x 11 locales x 100%/125% zoom zero overflow & zero inner clipping with BOTH Session Peek drawer AND Live Findings Preview open simultaneously!
+        for (const zoomPct of ['100%', '125%']) {
+          document.documentElement.style.fontSize = zoomPct;
+          for (const loc of locales) {
+            fixture.uiLocale = loc;
+            fixture.revision = ++rev;
+            events['cr.stateChanged'](copy(fixture));
+            await tick();
+            check(document.documentElement.scrollWidth <= 330, 'Live findings + Session Peek running card overflow at 330px ' + loc + ' @ ' + zoomPct + ': ' + document.documentElement.scrollWidth);
+            const drawerEl = q('[data-session-peek-drawer]');
+            check(Boolean(drawerEl) && drawerEl.getBoundingClientRect().right <= 330.5, 'Session Peek drawer stays unclipped alongside live findings in ' + loc + ' @ ' + zoomPct);
+            const box = q('.run-findings-box[data-live-findings="true"]');
+            check(Boolean(box), 'Live findings box visible in ' + loc + ' @ ' + zoomPct);
+            const boxRect = box.getBoundingClientRect();
+            const headRect = box.querySelector('.run-findings-head').getBoundingClientRect();
+            check(headRect.right <= boxRect.right + 1, 'Live findings header must not clip right in ' + loc + ' @ ' + zoomPct);
+            const toggleBtn = box.querySelector('[data-action="toggle-findings-list"]');
+            if (toggleBtn) {
+              check(toggleBtn.getBoundingClientRect().right <= boxRect.right + 1, 'Live findings +N toggle must not clip in ' + loc + ' @ ' + zoomPct);
+            }
+          }
+        }
+        document.documentElement.style.fontSize = '';
+        fixture.uiLocale = 'en';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        q('[data-action="close-session-peek"]').click();
+        await tick();
+        check(!q('[data-session-peek-drawer]') && all('.run-finding-row.is-new').length === 0, 'Closing Session Peek drawer must NOT replay .is-new');
+
+        // 7. Round 2+ continuation: prior-round entries (firstSeenRound=1) MUST NOT appear or animate before R2 reports; only R2 entries animate once!
+        const runR2Start = copy(runStep3Ledger);
+        runR2Start.revision = 10;
+        runR2Start.round = 2;
+        runR2Start.maxRounds = 3;
+        runR2Start.manualContinueRound = 2;
+        runR2Start.reviewMode = 'code';
+        delete runR2Start.architectureCrossReview;
+        delete runR2Start.leadConfirmation;
+        delete runR2Start.dedupedFindings;
+        runR2Start.gate = { verdict: 'IN_PROGRESS', reason: 'active', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true };
+        runR2Start.launched = [
+          { agent: 'codex', status: 'accepted', stage: 'queued', startedAt: nowMs, requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/cr/round-2/codex-review.md' },
+          { agent: 'claude', status: 'accepted', stage: 'queued', startedAt: nowMs, requested: { model: 'claude-opus-4-6' }, effective: { model: 'claude-opus-4-6' }, reportPath: '/tmp/cr/round-2/claude-review.md' }
+        ];
+        events['cr.runChanged'](copy(runR2Start));
+        await tick();
+        check(!q('.run-findings-box'), 'Round 2 start must NOT show stale Round 1 ledger entries as live discoveries');
+
+        const runR2Found = copy(runR2Start);
+        runR2Found.revision = 11;
+        runR2Found.launched[0].stage = 'reportReady';
+        runR2Found.launched[0].liveState = 'done';
+        runR2Found.launched[0].findings = { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 };
+        runR2Found.findingsLedger.round = 2;
+        runR2Found.findingsLedger.entries.push({
+          issueId: 'RD-005', severity: 'high', file: 'src/retry.ts', line: 22, title: 'Round 2 regression in backoff loop',
+          firstSeenRound: 2, lastSeenRound: 2, sources: ['codex'],
+          observations: [{ slotId: 'codex', severity: 'high', file: 'src/retry.ts', line: 22, title: 'Round 2 regression in backoff loop', round: 2 }],
+          validity: 'pending', disposition: 'none', verification: 'unverified', history: []
+        });
+        events['cr.runChanged'](copy(runR2Found));
+        await tick();
+        check(all('.run-finding-row.is-live-preview').length === 1 && Boolean(q('[data-issue-id="RD-005"].is-new')), 'Round 2 live preview renders & animates ONLY Round 2 regression RD-005');
+
+        // 8. Partial retry (carriedForward slot): carried-forward finding seeded silently without .is-new; rerun slot finding gets .is-new!
+        const retryRun = copy(baseRun);
+        retryRun.runId = '20261224T011500Z-retry';
+        retryRun.revision = 1;
+        retryRun.clientRequestId = 'req-live-retry-1';
+        retryRun.retryOfRunId = baseRun.runId;
+        retryRun.launched = [
+          { agent: 'codex', status: 'accepted', stage: 'reportReady', carriedForward: true, startedAt: nowMs - 5000, requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/cr/r/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 } },
+          { agent: 'claude', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowMs - 1000, requested: { model: 'claude-opus-4-6' }, effective: { model: 'claude-opus-4-6' }, reportPath: '/tmp/cr/r/claude-review.md' }
+        ];
+        retryRun.dedupedFindings = [
+          { id: 'carried-f1', severity: 'high', file: 'src/old.ts', line: 5, title: 'Carried forward finding from codex', sources: ['codex'], status: 'open' }
+        ];
+        window.nextLatestRun = copy(retryRun);
+        window.nextRunStatus = copy(retryRun);
+        q('[data-action="poll-run"]').click();
+        await tick(); await tick();
+        check(all('.run-finding-row.is-live-preview').length === 1 && Boolean(q('[data-finding-id="carried-f1"]')) && !q('[data-finding-id="carried-f1"]').classList.contains('is-new'), 'Carried-forward finding MUST NOT play .is-new on retry start');
+
+        const retryStep2 = copy(retryRun);
+        retryStep2.revision = 2;
+        retryStep2.launched[1].stage = 'reportReady';
+        retryStep2.launched[1].liveState = 'done';
+        retryStep2.leadReviewer = 'codex';
+        retryStep2.leadConfirmation = { slotId: 'codex', agent: 'codex', phase: 'confirming', reportPath: '/tmp/cr/r/lead.md' };
+        retryStep2.dedupedFindings.push({ id: 'rerun-f2', severity: 'high', file: 'src/new.ts', line: 12, title: 'Fresh finding from rerun claude slot', sources: ['claude'], status: 'open' });
+        events['cr.runChanged'](copy(retryStep2));
+        await tick();
+        check(Boolean(q('[data-finding-id="rerun-f2"].is-new')) && Boolean(q('[data-finding-id="carried-f1"]')) && !q('[data-finding-id="carried-f1"]').classList.contains('is-new'), 'Only rerun slot finding plays .is-new on partial retry');
+
+        // 9. Verify CSS stylesheet contains prefers-reduced-motion: reduce rule disabling live finding animations
+        let reducedNewDisabled = false;
+        let reducedUpdatedDisabled = false;
+        let reducedDotDisabled = false;
+        for (const sheet of Array.from(document.styleSheets)) {
+          for (const rule of Array.from(sheet.cssRules || [])) {
+            if (rule.type === CSSRule.MEDIA_RULE && String(rule.conditionText || '').includes('prefers-reduced-motion')) {
+              for (const child of Array.from(rule.cssRules || [])) {
+                const sel = String(child.selectorText || '');
+                const animNone = child.style && (child.style.animationName === 'none' || child.style.animation === 'none');
+                if (animNone && sel.includes('.run-finding-row.is-live-preview.is-new')) reducedNewDisabled = true;
+                if (animNone && sel.includes('.run-finding-row.is-live-preview.is-updated')) reducedUpdatedDisabled = true;
+                if (animNone && sel.includes('.live-finding-dot')) reducedDotDisabled = true;
+              }
+            }
+          }
+        }
+        check(reducedNewDisabled && reducedUpdatedDisabled && reducedDotDisabled, 'Stylesheet must contain prefers-reduced-motion: reduce disabling .is-new, .is-updated, and .live-finding-dot');
+
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})

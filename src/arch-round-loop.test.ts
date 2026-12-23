@@ -628,6 +628,7 @@ test('Arch Round Loop 3: Read-only autoFix=false pauses cleanly and cr.continueN
   assert.equal(r2Code.reportDir, codeRun.reportDir, 'continues in-place in same runDir')
   assert.equal(r2Code.round, 2)
   assert.equal(r2Code.maxRounds, 3, 'keeps existing maxRounds when nextRound <= maxRounds')
+  assert.equal(r2Code.dedupedFindings, undefined, 'continueNextRound must clear stale prior-round dedupedFindings')
   assert.equal(r2Code.manualContinuations?.length, 1)
   assert.equal(r2Code.manualContinuations?.[0].hasOwnerNotes, true)
   assert.equal(fs.readFileSync(cfgPath, 'utf8'), cfgBeforeBytes, 'cr.continueNextRound must NEVER mutate cr-models.json')

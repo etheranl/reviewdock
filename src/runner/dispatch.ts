@@ -3452,6 +3452,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       target.fixHandoff = structuredClone(initialFixHandoff)
       target.launched = structuredClone(nextLaunched)
       if (diskLedger) target.findingsLedger = structuredClone(diskLedger)
+      delete target.dedupedFindings
       delete target.stopRequestedAt
       delete target.stopReason
       delete target.stopCoordinatorDelivery
@@ -4006,6 +4007,7 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       if (archivedHistory.length > 0) target.fixHistory = structuredClone(archivedHistory)
       target.launched = structuredClone(nextLaunched)
       if (diskLedger) target.findingsLedger = structuredClone(diskLedger)
+      delete target.dedupedFindings
       if (wasWritable) {
         target.convergenceLocked = true
         if (remainingBefore) target.previousBlockingCount = remainingBefore.total
