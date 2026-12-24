@@ -5366,6 +5366,118 @@
         word-break: break-word;
       }
 
+      .frozen-run-line.is-muted-note {
+        font-size: 10.5px;
+        color: var(--status-warn);
+      }
+
+      .continue-config-box {
+        background: var(--surface-control);
+        border: 1px solid var(--hairline);
+        border-radius: 7px;
+        padding: 7px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .continue-config-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+
+      .continue-config-k {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--fg);
+        flex-shrink: 0;
+      }
+
+      .continue-changed-badge {
+        font-size: 10px;
+        font-weight: 600;
+        padding: 1px 5px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--primary) 14%, transparent);
+        color: var(--primary);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .continue-config-hint {
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .continue-config-hint.is-warn {
+        color: var(--status-warn);
+      }
+
+      .continue-lineup-row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 6px;
+        padding-top: 5px;
+        border-top: 1px solid var(--hairline-subtle);
+        font-size: 11px;
+        line-height: 1.38;
+        min-width: 0;
+      }
+
+      .continue-lineup-row.is-sole {
+        padding-top: 0;
+        border-top: 0;
+      }
+
+      .continue-lineup-text {
+        color: var(--muted-fg);
+        min-width: 0;
+        flex: 1 1 auto;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .continue-lineup-text strong {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .continue-edit-link {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        color: var(--primary);
+        font: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .continue-edit-link:hover:not(:disabled) {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+
+      .continue-edit-link:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
       .inline-link-btn {
         border: 0;
         background: transparent;
@@ -6043,6 +6155,19 @@
             v3LockedRunTag: 'Locked to this run',
             v3FrozenRoster: 'Roster: {list}',
             v3FrozenFix: 'Auto-fix: {mode}',
+            v3ContinueLineageTag: 'Continuing ledger',
+            v3ContinueModeScopeNote: 'Mode/scope changes apply to + New review',
+            v3ContinueNextRoster: 'Next roster:',
+            v3ContinueEditRoster: 'Edit roster/models ›',
+            v3ContinueAdjusted: 'Edited',
+            v3ContinueSwitchedReviewer: 'Switched to Reviewers',
+            v3ContinueNoOriginHint: 'No reusable session found — focus your chat/terminal or switch to Reviewers',
+            v3ContinueFixDescOrigin: 'Your active session fixes blockers, then reviewers re-verify',
+            v3ContinueFixDescReviewer: 'Proposing reviewers fix their own blockers sequentially, then peers verify',
+            v3ContinueFixDescOff: 'Read-only next round — no files modified automatically',
+            v3NextSetupEditContinue: 'Adjust lineup & settings',
+            v3NextSetupEditContinueSub: 'Fixer, roster, models & Lead apply to Round {next}; mode & scope apply to + New review',
+            continueFixReviewerPrimaryBtn: 'Reviewer fix & re-review (R{next})',
             v3ContinueNotePh: 'Notes for this round (optional)',
             v3ContinueNoteTooLong: 'Notes exceed 16 KiB UTF-8 limit ({bytes} B)',
             v3NewReviewR1: '+ New review',
@@ -6428,6 +6553,19 @@
             v3LockedRunTag: '锁定原运行',
             v3FrozenRoster: '阵容：{list}',
             v3FrozenFix: '自动修复：{mode}',
+            v3ContinueLineageTag: '延续本轮台账',
+            v3ContinueModeScopeNote: '模式/范围变更将用于「＋ 新建审阅」',
+            v3ContinueNextRoster: '下轮阵容：',
+            v3ContinueEditRoster: '调整阵容/模型 ›',
+            v3ContinueAdjusted: '已调整',
+            v3ContinueSwitchedReviewer: '已切为评审代理',
+            v3ContinueNoOriginHint: '未检测到可复用的当前会话，请先聚焦会话或切换为「评审代理」',
+            v3ContinueFixDescOrigin: '由当前会话修复阻塞项，再由评审代理回归复审',
+            v3ContinueFixDescReviewer: '由提出问题的评审代理依次自修，再由同行回归复审',
+            v3ContinueFixDescOff: '下一轮仅只读审阅，不自动修改任何文件',
+            v3NextSetupEditContinue: '调整评审阵容与配置',
+            v3NextSetupEditContinueSub: '修复方式、评审阵容、模型与 Lead 立即生效于第 {next} 轮；模式与范围仅用于「＋ 新建审阅」',
+            continueFixReviewerPrimaryBtn: '评审代理修复并复审 (第 {next} 轮)',
             v3ContinueNotePh: '本轮补充（选填，仅用于本次续审）',
             v3ContinueNoteTooLong: '补充说明超出 16 KiB 限制（当前 {bytes} B）',
             v3NewReviewR1: '＋ 新建审阅',
@@ -6813,6 +6951,19 @@
             v3LockedRunTag: '鎖定原執行',
             v3FrozenRoster: '陣容：{list}',
             v3FrozenFix: '自動修復：{mode}',
+            v3ContinueLineageTag: '延續本輪台帳',
+            v3ContinueModeScopeNote: '模式/範圍變更將用於「＋ 新建審閱」',
+            v3ContinueNextRoster: '下輪陣容：',
+            v3ContinueEditRoster: '調整陣容/模型 ›',
+            v3ContinueAdjusted: '已調整',
+            v3ContinueSwitchedReviewer: '已切為評審代理',
+            v3ContinueNoOriginHint: '未偵測到可複用的目前對話，請先聚焦對話或切換為「評審代理」',
+            v3ContinueFixDescOrigin: '由目前對話修復阻塞項，再由評審代理回歸複審',
+            v3ContinueFixDescReviewer: '由提出問題的評審代理依序自修，再由同行回歸複審',
+            v3ContinueFixDescOff: '下一輪僅唯讀審閱，不自動修改任何檔案',
+            v3NextSetupEditContinue: '調整評審陣容與設定',
+            v3NextSetupEditContinueSub: '修復方式、評審陣容、模型與 Lead 立即生效於第 {next} 輪；模式與範圍僅用於「＋ 新建審閱」',
+            continueFixReviewerPrimaryBtn: '評審代理修復並複審 (第 {next} 輪)',
             v3ContinueNotePh: '本輪補充（選填，僅用於本次續審）',
             v3ContinueNoteTooLong: '補充說明超出 16 KiB 限制（目前 {bytes} B）',
             v3NewReviewR1: '＋ 新建審閱',
@@ -7198,6 +7349,19 @@
             v3LockedRunTag: 'この実行に固定',
             v3FrozenRoster: '構成: {list}',
             v3FrozenFix: '自動修正: {mode}',
+            v3ContinueLineageTag: 'この台帳を継続',
+            v3ContinueModeScopeNote: 'モード/範囲の変更は「＋ 新規レビュー」に適用',
+            v3ContinueNextRoster: '次回構成:',
+            v3ContinueEditRoster: '構成/モデル編集 ›',
+            v3ContinueAdjusted: '変更済',
+            v3ContinueSwitchedReviewer: 'レビュアーに切替',
+            v3ContinueNoOriginHint: '再利用できる会話がありません。会話にフォーカスするか「レビュアー」に切替えてください',
+            v3ContinueFixDescOrigin: '現在の会話がブロッカーを修正し、レビュアーが再検証',
+            v3ContinueFixDescReviewer: '指摘したレビュアーが順に修正し、仲間が再検証',
+            v3ContinueFixDescOff: '次ラウンドは読み取り専用（自動修正なし）',
+            v3NextSetupEditContinue: '構成と設定を調整',
+            v3NextSetupEditContinueSub: '修正方法・構成・モデル・Lead は R{next} に即反映。モード/範囲は新規レビューに適用',
+            continueFixReviewerPrimaryBtn: 'レビュアー修正＆再レビュー (R{next})',
             v3ContinueNotePh: 'このラウンドの補足（任意）',
             v3ContinueNoteTooLong: '補足が 16 KiB 上限を超えています ({bytes} B)',
             v3NewReviewR1: '＋ 新規レビュー',
@@ -7583,6 +7747,19 @@
             v3LockedRunTag: '현재 실행 고정',
             v3FrozenRoster: '구성: {list}',
             v3FrozenFix: '자동 수정: {mode}',
+            v3ContinueLineageTag: '현재 원장 이어가기',
+            v3ContinueModeScopeNote: '모드/범위 변경은 「＋ 새 리뷰」에 적용됩니다',
+            v3ContinueNextRoster: '다음 구성:',
+            v3ContinueEditRoster: '구성/모델 편집 ›',
+            v3ContinueAdjusted: '변경됨',
+            v3ContinueSwitchedReviewer: '리뷰어로 전환됨',
+            v3ContinueNoOriginHint: '재사용할 대화가 없습니다. 대화에 포커스하거나 「리뷰어」로 전환하세요',
+            v3ContinueFixDescOrigin: '현재 대화에서 수정 후 리뷰어가 회귀 재검증',
+            v3ContinueFixDescReviewer: '제기한 리뷰어가 순차 수정 후 동료가 회귀 재검증',
+            v3ContinueFixDescOff: '다음 라운드는 읽기 전용(자동 수정 없음)',
+            v3NextSetupEditContinue: '리뷰어 구성 및 설정 조정',
+            v3NextSetupEditContinueSub: '수정 방식·구성·모델·Lead는 {next}라운드에 즉시 적용, 모드/범위는 새 리뷰에 적용',
+            continueFixReviewerPrimaryBtn: '리뷰어 수정 후 재검토 (R{next})',
             v3ContinueNotePh: '이번 라운드 메모 (선택)',
             v3ContinueNoteTooLong: '메모가 16 KiB UTF-8 한도를 초과했습니다 ({bytes} B)',
             v3NewReviewR1: '＋ 새 리뷰',
@@ -7968,6 +8145,19 @@
             v3LockedRunTag: 'Fijado a esta ejecución',
             v3FrozenRoster: 'Equipo: {list}',
             v3FrozenFix: 'Auto-fix: {mode}',
+            v3ContinueLineageTag: 'Continuando registro',
+            v3ContinueModeScopeNote: 'Cambios de modo/alcance aplican a + Nueva revisión',
+            v3ContinueNextRoster: 'Siguiente equipo:',
+            v3ContinueEditRoster: 'Editar equipo ›',
+            v3ContinueAdjusted: 'Editado',
+            v3ContinueSwitchedReviewer: 'Cambiado a Revisores',
+            v3ContinueNoOriginHint: 'Sin sesión reutilizable — enfoca tu chat o cambia a Revisores',
+            v3ContinueFixDescOrigin: 'Esta sesión corrige bloqueos y los revisores verifican',
+            v3ContinueFixDescReviewer: 'Los revisores corrigen sus hallazgos en secuencia y verifican',
+            v3ContinueFixDescOff: 'Siguiente ronda solo lectura (sin ediciones automáticas)',
+            v3NextSetupEditContinue: 'Ajustar equipo y ajustes',
+            v3NextSetupEditContinueSub: 'Corrector, equipo, modelos y Lead aplican a R{next}; modo/alcance a + Nueva revisión',
+            continueFixReviewerPrimaryBtn: 'Corregir por revisores (R{next})',
             v3ContinueNotePh: 'Notas para esta ronda (opcional)',
             v3ContinueNoteTooLong: 'Las notas superan 16 KiB UTF-8 ({bytes} B)',
             v3NewReviewR1: '+ Nueva revisión',
@@ -8353,6 +8543,19 @@
             v3LockedRunTag: 'Verrouillé sur ce run',
             v3FrozenRoster: 'Équipe : {list}',
             v3FrozenFix: 'Auto-fix : {mode}',
+            v3ContinueLineageTag: 'Suite du registre',
+            v3ContinueModeScopeNote: 'Mode/périmètre appliqués à + Nouvelle revue',
+            v3ContinueNextRoster: 'Prochaine équipe :',
+            v3ContinueEditRoster: 'Modifier équipe ›',
+            v3ContinueAdjusted: 'Modifié',
+            v3ContinueSwitchedReviewer: 'Passé sur Réviseurs',
+            v3ContinueNoOriginHint: 'Aucune session réutilisable — activez votre chat ou passez sur Réviseurs',
+            v3ContinueFixDescOrigin: 'Ce chat corrige les bloquants, puis les réviseurs vérifient',
+            v3ContinueFixDescReviewer: 'Les réviseurs corrigent leurs anomalies à tour de rôle puis vérifient',
+            v3ContinueFixDescOff: 'Prochain tour en lecture seule (aucune édition auto)',
+            v3NextSetupEditContinue: 'Régler équipe et options',
+            v3NextSetupEditContinueSub: 'Correction, équipe, modèles et Lead s’appliquent au T{next} ; mode/périmètre à + Nouvelle revue',
+            continueFixReviewerPrimaryBtn: 'Correction réviseurs (T{next})',
             v3ContinueNotePh: 'Notes pour ce tour (facultatif)',
             v3ContinueNoteTooLong: 'Notes > 16 Kio UTF-8 ({bytes} o)',
             v3NewReviewR1: '+ Nouvelle revue',
@@ -8738,6 +8941,19 @@
             v3LockedRunTag: 'Preso a esta execução',
             v3FrozenRoster: 'Equipe: {list}',
             v3FrozenFix: 'Auto-fix: {mode}',
+            v3ContinueLineageTag: 'Continuando registro',
+            v3ContinueModeScopeNote: 'Modo/escopo valem para + Nova revisão',
+            v3ContinueNextRoster: 'Próxima equipe:',
+            v3ContinueEditRoster: 'Editar equipe ›',
+            v3ContinueAdjusted: 'Editado',
+            v3ContinueSwitchedReviewer: 'Mudado p/ Revisores',
+            v3ContinueNoOriginHint: 'Sem sessão reutilizável — foque no chat ou mude para Revisores',
+            v3ContinueFixDescOrigin: 'Esta sessão corrige bloqueios e os revisores verificam',
+            v3ContinueFixDescReviewer: 'Revisores corrigem seus achados em sequência e verificam',
+            v3ContinueFixDescOff: 'Próxima rodada somente leitura (sem edição automática)',
+            v3NextSetupEditContinue: 'Ajustar equipe e opções',
+            v3NextSetupEditContinueSub: 'Corretor, equipe, modelos e Lead valem na R{next}; modo/escopo em + Nova revisão',
+            continueFixReviewerPrimaryBtn: 'Corrigir por revisores (R{next})',
             v3ContinueNotePh: 'Notas para esta rodada (opcional)',
             v3ContinueNoteTooLong: 'Notas acima de 16 KiB UTF-8 ({bytes} B)',
             v3NewReviewR1: '+ Nova revisão',
@@ -9123,6 +9339,19 @@
             v3LockedRunTag: 'Привязано к этому запуску',
             v3FrozenRoster: 'Состав: {list}',
             v3FrozenFix: 'Автофикс: {mode}',
+            v3ContinueLineageTag: 'Продолжение реестра',
+            v3ContinueModeScopeNote: 'Режим/охват применятся к + Новое ревью',
+            v3ContinueNextRoster: 'Состав:',
+            v3ContinueEditRoster: 'Изменить состав ›',
+            v3ContinueAdjusted: 'Изменено',
+            v3ContinueSwitchedReviewer: 'Перекл. на ревьюеров',
+            v3ContinueNoOriginHint: 'Нет доступной сессии — откройте чат или выберите «Ревьюеры»',
+            v3ContinueFixDescOrigin: 'Этот чат исправит блокеры, затем ревьюеры перепроверят',
+            v3ContinueFixDescReviewer: 'Ревьюеры по очереди правят свои замечания, затем перепроверка',
+            v3ContinueFixDescOff: 'Следующий раунд только чтение (без автоправок)',
+            v3NextSetupEditContinue: 'Настроить состав и параметры',
+            v3NextSetupEditContinueSub: 'Исправление, состав, модели и Lead применятся к Р{next}; режим/охват — к новому ревью',
+            continueFixReviewerPrimaryBtn: 'Правка ревьюеров (Р{next})',
             v3ContinueNotePh: 'Заметки для этого раунда (необяз.)',
             v3ContinueNoteTooLong: 'Превышен лимит 16 КиБ UTF-8 ({bytes} Б)',
             v3NewReviewR1: '+ Новый обзор',
@@ -9508,6 +9737,19 @@
             v3LockedRunTag: 'Bu çalışmaya kilitli',
             v3FrozenRoster: 'Ekip: {list}',
             v3FrozenFix: 'Oto-düzeltme: {mode}',
+            v3ContinueLineageTag: 'Kayıt sürdürülüyor',
+            v3ContinueModeScopeNote: 'Mod/kapsam değişiklikleri + Yeni incelemede geçerli',
+            v3ContinueNextRoster: 'Sonraki ekip:',
+            v3ContinueEditRoster: 'Ekibi düzenle ›',
+            v3ContinueAdjusted: 'Düzenlendi',
+            v3ContinueSwitchedReviewer: 'İnceleyicilere geçildi',
+            v3ContinueNoOriginHint: 'Yeniden kullanılabilir oturum yok — sohbete odaklanın veya İnceleyicilere geçin',
+            v3ContinueFixDescOrigin: 'Bu oturum engelleri düzeltir, inceleyiciler doğrular',
+            v3ContinueFixDescReviewer: 'İnceleyiciler kendi bulgularını sırayla düzeltir, sonra doğrular',
+            v3ContinueFixDescOff: 'Sonraki tur salt okunur (otomatik düzenleme yok)',
+            v3NextSetupEditContinue: 'Ekip ve ayarları düzenle',
+            v3NextSetupEditContinueSub: 'Düzeltici, ekip, modeller ve Lead T{next} için geçerli; mod/kapsam + Yeni inceleme için',
+            continueFixReviewerPrimaryBtn: 'İnceleyici düzeltmesi (T{next})',
             v3ContinueNotePh: 'Bu tur için notlar (isteğe bağlı)',
             v3ContinueNoteTooLong: 'Notlar 16 KiB UTF-8 sınırını aşıyor ({bytes} B)',
             v3NewReviewR1: '+ Yeni inceleme',
@@ -9893,6 +10135,19 @@
             v3LockedRunTag: 'An diesen Lauf gebunden',
             v3FrozenRoster: 'Team: {list}',
             v3FrozenFix: 'Auto-Fix: {mode}',
+            v3ContinueLineageTag: 'Ledger fortsetzen',
+            v3ContinueModeScopeNote: 'Modus/Umfang gelten für + Neues Review',
+            v3ContinueNextRoster: 'Nächstes Team:',
+            v3ContinueEditRoster: 'Team/Modelle ›',
+            v3ContinueAdjusted: 'Geändert',
+            v3ContinueSwitchedReviewer: 'Auf Prüfer gewechselt',
+            v3ContinueNoOriginHint: 'Keine nutzbare Sitzung — Chat fokussieren oder auf Prüfer wechseln',
+            v3ContinueFixDescOrigin: 'Dieser Chat behebt Blocker, dann prüfen Prüfer erneut',
+            v3ContinueFixDescReviewer: 'Prüfer beheben eigene Blocker nacheinander, dann Gegenprüfung',
+            v3ContinueFixDescOff: 'Nächste Runde nur Lesen (keine Auto-Änderungen)',
+            v3NextSetupEditContinue: 'Team & Einstellungen',
+            v3NextSetupEditContinueSub: 'Fixer, Team, Modelle & Lead gelten für R{next}; Modus & Umfang für + Neues Review',
+            continueFixReviewerPrimaryBtn: 'Prüfer-Fix & Prüfung (R{next})',
             v3ContinueNotePh: 'Hinweise für diese Runde (optional)',
             v3ContinueNoteTooLong: 'Hinweise überschreiten 16 KiB UTF-8 ({bytes} B)',
             v3NewReviewR1: '+ Neues Review',
@@ -14997,44 +15252,71 @@
           if (isBotChatOnlyMode(snap) || lr.isBotHomeOnly || (lr.fixPlan && lr.fixPlan.reason === 'bot-home-readonly')) return null
           if (runOverview.retryCurrentRound) return null
           if (runOverview.gateVerdict === 'NEEDS_SIGN_OFF') return null
-          var isWritableRun = Boolean(
-            !(lr.fixPlan && lr.fixPlan.executor === 'none') &&
-            lr.autoFixAndReReview !== false
+          var isLegacyArchReadOnly = Boolean(lr.fixPlan && lr.fixPlan.reason === 'architecture-mode')
+          var wasReadOnlyRun = Boolean(
+            (lr.fixPlan && lr.fixPlan.executor === 'none') ||
+            lr.autoFixAndReReview === false
           )
-          if (lr.canContinueFixAndReReview === true && isWritableRun) {
-            var cElig = lr.continueFixEligibility || {}
-            var cHigh = typeof cElig.remainingHigh === 'number' ? cElig.remainingHigh : (runOverview.high || 0)
-            var cMed = typeof cElig.remainingMedium === 'number' ? cElig.remainingMedium : (runOverview.medium || 0)
-            var cNextRound = typeof cElig.nextRound === 'number' ? cElig.nextRound : (runOverview.round + 1)
-            var cNextMax = typeof cElig.nextMaxRounds === 'number' ? cElig.nextMaxRounds : Math.max(runOverview.maxRounds, cNextRound)
+          var cElig = lr.continueFixEligibility || {}
+          var nrElig = lr.continueNextRoundEligibility || {}
+          var cHigh = typeof cElig.remainingHigh === 'number' ? cElig.remainingHigh : (runOverview.high || 0)
+          var cMed = typeof cElig.remainingMedium === 'number' ? cElig.remainingMedium : (runOverview.medium || 0)
+          var hasRemainingHM = (cHigh + cMed) > 0 && runOverview.gateVerdict === 'BLOCKED'
+          var fixBlockedOnlyByLiveConfig = Boolean(
+            !lr.canContinueFixAndReReview &&
+            (cElig.reason === 'fix-disabled' || cElig.reason === 'no-origin-session' || cElig.reason === 'non-git') &&
+            hasRemainingHM
+          )
+          var canSwitchToFix = Boolean(
+            !isLegacyArchReadOnly &&
+            hasRemainingHM &&
+            (lr.canContinueFixAndReReview === true ||
+              fixBlockedOnlyByLiveConfig ||
+              (wasReadOnlyRun && lr.canContinueNextRound === true))
+          )
+          var canContinueAny = Boolean(canSwitchToFix || (wasReadOnlyRun && lr.canContinueNextRound === true))
+          if (!canContinueAny) return null
+          var activeFixMode = !getAutoFixEnabled(snap.config)
+            ? 'off'
+            : getFixWithReviewerEnabled(snap.config)
+              ? 'reviewer'
+              : 'origin'
+          var nextRound = typeof cElig.nextRound === 'number'
+            ? cElig.nextRound
+            : typeof nrElig.nextRound === 'number'
+              ? nrElig.nextRound
+              : (runOverview.round + 1)
+          var nextMaxRounds = typeof cElig.nextMaxRounds === 'number'
+            ? cElig.nextMaxRounds
+            : typeof nrElig.nextMaxRounds === 'number'
+              ? nrElig.nextMaxRounds
+              : Math.max(runOverview.maxRounds, nextRound)
+          if (canSwitchToFix && activeFixMode !== 'off') {
             return {
               kind: 'fix-and-rereview',
               runId: lr.runId,
               round: runOverview.round,
-              nextRound: cNextRound,
-              nextMaxRounds: cNextMax,
+              nextRound: nextRound,
+              nextMaxRounds: nextMaxRounds,
               remainingHigh: cHigh,
               remainingMedium: cMed,
-              canReReviewOnly: lr.canContinueNextRound !== false
+              canReReviewOnly: lr.canContinueNextRound !== false,
+              canSwitchToFix: true,
+              activeFixMode: activeFixMode
             }
           }
-          var isReadOnlyRun = Boolean(
-            (lr.fixPlan && lr.fixPlan.executor === 'none') ||
-            lr.autoFixAndReReview === false
-          )
-          if (lr.canContinueNextRound === true && isReadOnlyRun) {
-            var nrElig = lr.continueNextRoundEligibility || {}
-            var nrNextRound = typeof nrElig.nextRound === 'number' ? nrElig.nextRound : (runOverview.round + 1)
-            var nrNextMax = typeof nrElig.nextMaxRounds === 'number' ? nrElig.nextMaxRounds : Math.max(runOverview.maxRounds, nrNextRound)
-            return {
-              kind: 'readonly-next-round',
-              runId: lr.runId,
-              round: runOverview.round,
-              nextRound: nrNextRound,
-              nextMaxRounds: nrNextMax
-            }
+          if (lr.canContinueNextRound === false) return null
+          return {
+            kind: 'readonly-next-round',
+            runId: lr.runId,
+            round: runOverview.round,
+            nextRound: nextRound,
+            nextMaxRounds: nextMaxRounds,
+            remainingHigh: cHigh,
+            remainingMedium: cMed,
+            canSwitchToFix: canSwitchToFix,
+            activeFixMode: activeFixMode
           }
-          return null
         }
 
         function isRunningLocked() {
@@ -16361,30 +16643,179 @@
         }
 
         function renderContinueHeroCardHtml(snap, lr, ov, continueMode) {
-          var reviewers = getSelectedReviewers(snap.config)
-          var scopeReady = isScopeReadyForLaunch(snap)
+          var liveReviewers = getSelectedReviewers(snap.config)
+          var liveLead = getLeadReviewer(snap.config)
+          var liveLeadActive = Boolean(liveLead && liveReviewers.length >= 2)
           var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
           var launched = Array.isArray(lr.launched) ? lr.launched : []
-          var frozenRoster = launched
-            .map(function (x) {
-              var sid = x.slotId || x.agent
-              return (lr.leadReviewer && lr.leadReviewer === sid ? '★ ' : '') + resolveRunSlotLabel(lr, sid)
+          var priorSlots = launched.map(function (x) { return x.slotId || x.agent })
+          var priorLead = lr.leadReviewer && priorSlots.length >= 2 ? lr.leadReviewer : null
+
+          var baseCounts = {}
+          for (var bc = 0; bc < liveReviewers.length; bc++) {
+            var bId = baseAgentOf(liveReviewers[bc])
+            baseCounts[bId] = (baseCounts[bId] || 0) + 1
+          }
+          var liveRosterLabel = liveReviewers.length > 0
+            ? liveReviewers
+                .map(function (sid) {
+                  var bId = baseAgentOf(sid)
+                  var name = (baseCounts[bId] || 0) >= 2
+                    ? formatSlotLabel(sid, snap.config, snap.catalog, liveReviewers)
+                    : shortFlowSlotName(sid)
+                  return (liveLeadActive && liveLead === sid ? '★ ' : '') + name
+                })
+                .join(sep)
+            : T('v3StepPickHint')
+
+          var rosterChanged =
+            liveReviewers.length !== priorSlots.length ||
+            (liveLeadActive ? liveLead : null) !== priorLead ||
+            liveReviewers.some(function (sid, idx) {
+              if (priorSlots[idx] !== sid) return true
+              var prevItem = launched[idx]
+              var curChoice = getSlotChoice(snap.config, sid)
+              if (!prevItem || !curChoice) return false
+              var prevModel = (prevItem.requested && prevItem.requested.model) || (prevItem.effective && prevItem.effective.model) || ''
+              var curModel = curChoice.model || ''
+              if (prevModel && curModel && prevModel !== curModel) return true
+              var prevEffort = (prevItem.requested && prevItem.requested.effort) || (prevItem.effective && prevItem.effective.effort) || ''
+              var curEffort = curChoice.effort || ''
+              if (prevEffort !== curEffort && (prevEffort || curEffort)) return true
+              var prevFast = Boolean((prevItem.requested && prevItem.requested.fast) || (prevItem.effective && prevItem.effective.serviceTier))
+              var curFast = Boolean(curChoice.fast || curChoice.serviceTier)
+              if (prevFast !== curFast) return true
+              return false
             })
-            .join(sep)
+
+          var runMode = lr.reviewMode || 'code'
+          var runScope = lr.reviewScope || ''
+          var liveMode = getReviewMode(snap.config)
+          var liveScope = getReviewScope(snap.config)
+          var modeOrScopeDrifted = liveMode !== runMode || (Boolean(runScope) && liveScope !== runScope)
           var frozenModeScope = [
-            getReviewModeLabel(lr.reviewMode || 'code'),
-            lr.reviewScope ? getReviewScopeLabel(lr.reviewScope) : ''
+            getReviewModeLabel(runMode),
+            runScope ? getReviewScopeLabel(runScope) : ''
           ]
             .filter(Boolean)
             .join(' · ')
-          var frozenFix = formatFrozenFixModeLabel(lr)
+
+          var priorFixMode =
+            lr.fixPlan && lr.fixPlan.executor === 'origin'
+              ? 'origin'
+              : lr.fixPlan && lr.fixPlan.executor === 'reviewer'
+                ? 'reviewer'
+                : lr.fixPlan && lr.fixPlan.executor === 'none'
+                  ? 'off'
+                  : lr.autoFixAndReReview === false
+                    ? 'off'
+                    : lr.fixWithReviewer
+                      ? 'reviewer'
+                      : 'origin'
+          var activeFixMode = continueMode.activeFixMode || getCurrentFixMode(snap.config)
+          var fixerChanged = Boolean(continueMode.canSwitchToFix && activeFixMode !== priorFixMode)
+          var plan = resolveDisplayedFixPlan(snap)
 
           var fixBusy = state.continuingRunId === continueMode.runId
           var nextBusy = state.continuingNextRoundRunId === continueMode.runId
           var anyContinueBusy = Boolean(fixBusy || nextBusy)
           var noteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[continueMode.runId]) || ''
-          var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy || noteErr)
+          var noReviewers = liveReviewers.length === 0
+          var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy || noteErr || noReviewers)
+          var fixCtaDisabled = Boolean(contDisabled || plan.reason === 'non-git')
           var newReviewDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy)
+          var segDisabled = Boolean(state.launching || state.stopping || anyContinueBusy)
+
+          var fixerBlockHtml = ''
+          if (continueMode.canSwitchToFix) {
+            var fixOpts = [
+              { id: 'off', label: T('v3FixOff') },
+              { id: 'origin', label: T('v3FixOrigin') },
+              { id: 'reviewer', label: T('v3FixReviewers') }
+            ]
+            var segBtnsHtml = fixOpts
+              .map(function (opt) {
+                var isAct = opt.id === activeFixMode
+                return (
+                  '<button type="button" class="exec-seg-btn' +
+                  (isAct ? ' is-active' : '') +
+                  '" role="radio" aria-checked="' +
+                  (isAct ? 'true' : 'false') +
+                  '" data-action="set-fix-mode" data-fix-mode="' +
+                  esc(opt.id) +
+                  '"' +
+                  (segDisabled ? ' disabled' : '') +
+                  '>' +
+                  esc(opt.label) +
+                  '</button>'
+                )
+              })
+              .join('')
+            var hintText = ''
+            var hintWarn = false
+            if (activeFixMode === 'off') {
+              hintText = T('v3ContinueFixDescOff')
+            } else if (plan.reason === 'non-git') {
+              hintText = T('v3FixWarnNonGit')
+              hintWarn = true
+            } else if (activeFixMode === 'origin' && plan.reason === 'no-origin-session') {
+              hintText = T('v3ContinueNoOriginHint')
+              hintWarn = true
+            } else if (activeFixMode === 'reviewer' && liveReviewers.length === 1) {
+              hintText = T('v3FixWarnSingle')
+              hintWarn = true
+            } else if (activeFixMode === 'reviewer') {
+              hintText = T('v3ContinueFixDescReviewer')
+            } else {
+              hintText = T('v3ContinueFixDescOrigin')
+            }
+            var changedBadgeLabel = activeFixMode === 'reviewer' ? T('v3ContinueSwitchedReviewer') : T('v3ContinueAdjusted')
+            fixerBlockHtml =
+              '<div class="continue-config-head">' +
+              '<span class="continue-config-k">' +
+              esc(T('v3StepAutoFix')) +
+              '</span>' +
+              (fixerChanged
+                ? '<span class="continue-changed-badge" data-continue-fixer-changed="true">' + esc(changedBadgeLabel) + '</span>'
+                : '') +
+              '</div>' +
+              '<div class="exec-seg" role="radiogroup" aria-label="' +
+              esc(T('v3StepAutoFix')) +
+              '" data-continue-fix-seg="true" data-fix-mode-active="' +
+              esc(activeFixMode) +
+              '">' +
+              segBtnsHtml +
+              '</div>' +
+              '<div class="continue-config-hint' +
+              (hintWarn ? ' is-warn' : '') +
+              '" data-continue-fix-hint="true">' +
+              esc(hintText) +
+              '</div>'
+          }
+
+          var lineupRowHtml =
+            '<div class="continue-lineup-row' +
+            (continueMode.canSwitchToFix ? '' : ' is-sole') +
+            '" data-continue-lineup-row="true">' +
+            '<span class="continue-lineup-text">' +
+            '<span>' +
+            esc(T('v3ContinueNextRoster')) +
+            '</span>' +
+            '<strong' +
+            (noReviewers ? ' style="color:var(--status-warn)"' : '') +
+            '>' +
+            esc(liveRosterLabel) +
+            '</strong>' +
+            (rosterChanged
+              ? '<span class="continue-changed-badge" data-continue-roster-changed="true">' + esc(T('v3ContinueAdjusted')) + '</span>'
+              : '') +
+            '</span>' +
+            '<button type="button" class="continue-edit-link" data-action="open-next-setup"' +
+            (anyContinueBusy ? ' disabled' : '') +
+            '>' +
+            esc(T('v3ContinueEditRoster')) +
+            '</button>' +
+            '</div>'
 
           var ctaHtml = ''
           if (continueMode.kind === 'fix-and-rereview') {
@@ -16408,6 +16839,11 @@
                 esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('reReviewOnlyBtn', { next: continueMode.nextRound })) +
                 '</span></button>'
               : ''
+            var fixBtnLabel = fixBusy
+              ? T('continueFixBusy')
+              : activeFixMode === 'reviewer'
+                ? T('continueFixReviewerPrimaryBtn', { next: continueMode.nextRound })
+                : T('continueFixPrimaryBtn', { next: continueMode.nextRound })
             ctaHtml =
               '<button type="button" class="launch-primary-btn" data-action="continue-fix-rereview" data-primary-cta="continue-fix" data-run-id="' +
               esc(continueMode.runId) +
@@ -16416,11 +16852,11 @@
               '" title="' +
               esc(fixTip) +
               '"' +
-              (contDisabled ? ' disabled' : '') +
+              (fixCtaDisabled ? ' disabled' : '') +
               '>' +
               PLAY_ICON +
               '<span>' +
-              esc(fixBusy ? T('continueFixBusy') : T('continueFixPrimaryBtn', { next: continueMode.nextRound })) +
+              esc(fixBtnLabel) +
               '</span></button>' +
               '<div class="launch-secondary-row' +
               (continueMode.canReReviewOnly ? ' is-split' : '') +
@@ -16466,7 +16902,7 @@
 
           return (
             '<section class="v3-card is-locked" id="cr-hero-card" data-view-card="continuable" aria-label="' +
-            esc(T('v3LockedRunTag')) +
+            esc(T('v3ContinueLineageTag')) +
             '">' +
             '<div class="run-hero-head">' +
             '<div class="run-hero-left">' +
@@ -16491,15 +16927,19 @@
             '</div>' +
             '<div class="frozen-run-strip" data-frozen-run="true">' +
             '<div class="frozen-run-line"><strong>' +
-            esc(T('v3LockedRunTag')) +
+            esc(T('v3ContinueLineageTag')) +
             '</strong> · ' +
             esc(frozenModeScope) +
             '</div>' +
-            '<div class="frozen-run-line">' +
-            esc(T('v3FrozenRoster', { list: frozenRoster || '-' })) +
-            ' · ' +
-            esc(T('v3FrozenFix', { mode: frozenFix })) +
+            (modeOrScopeDrifted
+              ? '<div class="frozen-run-line is-muted-note" data-continue-locked-drift="true">' +
+                esc(T('v3ContinueModeScopeNote')) +
+                '</div>'
+              : '') +
             '</div>' +
+            '<div class="continue-config-box" data-continue-config="true">' +
+            fixerBlockHtml +
+            lineupRowHtml +
             '</div>' +
             renderContinueNoteInputHtml(continueMode.runId, anyContinueBusy) +
             '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
@@ -16697,9 +17137,12 @@
           )
         }
 
-        function renderNextSetupDrawerHtml(snap, runOverview) {
-          var title = T('v3NextSetupContinue')
-          var sub = T('v3NextSetupSub')
+        function renderNextSetupDrawerHtml(snap, runOverview, continueMode) {
+          var isContinueEdit = Boolean(continueMode)
+          var title = isContinueEdit ? T('v3NextSetupEditContinue') : T('v3NextSetupContinue')
+          var sub = isContinueEdit
+            ? T('v3NextSetupEditContinueSub', { next: continueMode.nextRound })
+            : T('v3NextSetupSub')
           var bodyHtml = state.nextSetupOpen
             ? '<div class="next-setup-body">' +
               renderIdleLaunchCardHtml(snap, runOverview, null, { kind: 'idle', isBot: isBotChatOnlyMode(snap) }) +
@@ -16915,7 +17358,7 @@
           } else if (viewState.kind === 'continuable') {
             mainBodyHtml =
               renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode) +
-              renderNextSetupDrawerHtml(snap, runOverview)
+              renderNextSetupDrawerHtml(snap, runOverview, viewState.continueMode)
           } else {
             var recentResultHtml = lr && runOverview ? renderCompactResultCardHtml(lr, runOverview) : ''
             mainBodyHtml =

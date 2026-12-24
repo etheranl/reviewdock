@@ -4681,21 +4681,47 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         await tick();
         check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-fix-rereview"]')), 'Writable Architecture mode promotes Fix & re-review onto primary CTA');
 
+        // Legacy read-only Architecture mode (architecture-mode) MUST NEVER show Fix & re-review even if live config enables auto-fix;
+        // Policy-off read-only Architecture run shows Continue Round N when live auto-fix is OFF, and unlocks Fix & re-review when live auto-fix is ON!
+        const archLegacyReadOnlyRun = copy(baseBlockedRun);
+        archLegacyReadOnlyRun.revision = 10;
+        archLegacyReadOnlyRun.reviewMode = 'architecture';
+        archLegacyReadOnlyRun.autoFixAndReReview = false;
+        archLegacyReadOnlyRun.allowDirectFixAndReReview = false;
+        archLegacyReadOnlyRun.fixPlan = { executor: 'none', reason: 'architecture-mode', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false };
+        archLegacyReadOnlyRun.canContinueFixAndReReview = true; // even if spoofed, panel double-guards!
+        archLegacyReadOnlyRun.canContinueNextRound = true;
+        events['cr.runChanged'](archLegacyReadOnlyRun);
+        await tick();
+        check(!q('[data-action="continue-fix-rereview"]'), 'Legacy read-only Architecture mode MUST NEVER show Fix & re-review');
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-next-round"]')), 'Legacy read-only Architecture mode promotes Continue Round N onto primary CTA');
+
+        fixture.config.reviewPolicy.autoFixAndReReview = false;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = false;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
         const archReadOnlyRun = copy(baseBlockedRun);
-        archReadOnlyRun.revision = 10;
+        archReadOnlyRun.revision = 11;
         archReadOnlyRun.reviewMode = 'architecture';
         archReadOnlyRun.autoFixAndReReview = false;
         archReadOnlyRun.allowDirectFixAndReReview = false;
         archReadOnlyRun.fixPlan = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false };
-        archReadOnlyRun.canContinueFixAndReReview = true; // even if spoofed, panel double-guards!
+        archReadOnlyRun.canContinueFixAndReReview = false;
         archReadOnlyRun.canContinueNextRound = true;
         events['cr.runChanged'](archReadOnlyRun);
         await tick();
-        check(!q('[data-action="continue-fix-rereview"]'), 'Read-only Architecture mode MUST NEVER show Fix & re-review');
+        check(!q('[data-action="continue-fix-rereview"]'), 'Read-only Architecture mode with live autoFix=false MUST show Continue Round N only');
         check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-next-round"]')), 'Read-only Architecture mode promotes Continue Round N onto primary CTA');
+        // Restore fixture autoFix = true for subsequent checks
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-fix-rereview"]')), 'Enabling live autoFix unlocks Fix & re-review on policy-off Architecture run with H/M findings');
 
         const botRun = copy(baseBlockedRun);
-        botRun.revision = 11;
+        botRun.revision = 12;
         botRun.isBotHomeOnly = true;
         botRun.canContinueFixAndReReview = true;
         botRun.canContinueNextRound = true;
@@ -4707,7 +4733,7 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         // 3. Typing continuation note in independent #cr-continue-note-input does NOT call cr.setWorkspaceFocus;
         // clicking Fix & re-review sends cr.continueFixAndReReview with double-click protection & ownerNote!
         const clickableRun = copy(baseBlockedRun);
-        clickableRun.revision = 12;
+        clickableRun.revision = 13;
         events['cr.runChanged'](clickableRun);
         await tick();
 
@@ -4742,11 +4768,11 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         await tick();
         const contCalls = calls.filter(c => c.method === 'cr.continueFixAndReReview');
         check(contCalls.length === 1, 'Double click must only send 1 cr.continueFixAndReReview RPC, got ' + contCalls.length);
-        check(contCalls[0].input.runId === 'run-continue-ui-r2' && contCalls[0].input.expectedRevision === 12, 'RPC payload matches runId & expectedRevision');
+        check(contCalls[0].input.runId === 'run-continue-ui-r2' && contCalls[0].input.expectedRevision === 13, 'RPC payload matches runId & expectedRevision');
         check(contCalls[0].input.ownerNote === 'Focus fix on auth edge case only', 'Fix & re-review forwards optional ownerNote');
 
         const activeR3 = copy(baseBlockedRun);
-        activeR3.revision = 13;
+        activeR3.revision = 14;
         activeR3.round = 3;
         activeR3.maxRounds = 3;
         activeR3.manualContinueRound = 3;
@@ -6671,6 +6697,212 @@ test('real Chromium verifies multi-round left/right pager, lazy snapshot cache, 
               check(pager.getBoundingClientRect().right <= 330.5, 'Pager clips right edge in ' + theme + ' ' + loc + ' @ ' + zoomPct);
               check(backBtn.getBoundingClientRect().right <= 330.5, 'Back-to-latest clips right edge in ' + theme + ' ' + loc + ' @ ' + zoomPct);
               check(fixCard.getBoundingClientRect().right <= 330.5, 'Fix process card clips right edge in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+            }
+          }
+        }
+        document.documentElement.classList.remove('light');
+        document.documentElement.style.fontSize = '';
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+
+test('Option 1+ Continuation Editable Config: inline 3-way fixer switch, live CTA & badges, edit roster shortcut, read-only-to-fix unlock, historical/Bot-Home guards, and 330px x 11 locales x Dark/Light x 100%/125% zoom', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(r => setTimeout(r, 35));
+      const check = (cond, msg) => { if (!cond) { errors.push(msg); throw Error(msg); } };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick(); await tick();
+        let rev = fixture.revision;
+        fixture.uiLocale = 'zh';
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.leadReviewer = 'codex';
+        fixture.config.agents.codex = { model: 'gpt-5.4', effort: 'high' };
+        fixture.config.agents.claude = { model: 'claude-opus-4-6', effort: 'high' };
+        fixture.config.reviewMode = 'code';
+        fixture.config.reviewPolicy.reviewScope = 'branch';
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        fixture.workspaceProfile = { workspaceKey: 'ws-opt1', source: 'workspace', hasOverride: true, displayName: 'demo', focus: '' };
+
+        let scopePreviewState = {
+          scopeToken: 'branch:main..HEAD',
+          reviewMode: 'code',
+          requestedMode: 'branch',
+          effectiveMode: 'branch',
+          isGit: true,
+          branch: 'feat/opt1',
+          uncommittedCount: 1,
+          summary: 'Branch changes',
+          workspaceKey: 'ws-opt1',
+          fixPlanPreview: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true }
+        };
+        const origRequest = window.orca.plugin.request;
+        window.orca.plugin.request = function(method, input) {
+          if (method === 'cr.getScopePreview') {
+            calls.push({ method, input: copy(input || null) });
+            return Promise.resolve(copy(scopePreviewState));
+          }
+          if (method === 'cr.getFixPlanPreview') {
+            calls.push({ method, input: copy(input || null) });
+            return Promise.resolve(copy(scopePreviewState.fixPlanPreview));
+          }
+          if (method === 'cr.setReviewPolicy') {
+            calls.push({ method, input: copy(input || null) });
+            Object.assign(fixture.config.reviewPolicy, input || {});
+            fixture.revision = ++rev;
+            return Promise.resolve(copy(fixture));
+          }
+          return origRequest.call(this, method, input);
+        };
+
+        const blockedOriginRun = {
+          runId: '20261224T050000Z-opt1',
+          revision: 5,
+          clientRequestId: 'req-opt1-panel',
+          round: 2,
+          maxRounds: 2,
+          project: 'demo',
+          workspaceId: 'ws-opt1',
+          workspacePath: '/tmp/demo',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'feat/opt1',
+          reportDir: '/tmp/reports/demo/20261224T050000Z-opt1',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'branch',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: true,
+          fixWithReviewer: false,
+          allowDirectFixAndReReview: true,
+          fixPlan: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+          expected: ['codex', 'claude'],
+          originReviewers: ['codex', 'claude'],
+          leadReviewer: 'codex',
+          leadConfirmation: { slotId: 'codex', agent: 'codex', phase: 'confirmed', reportPath: '/tmp/lead.md' },
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          canContinueFixAndReReview: true,
+          continueFixEligibility: { eligible: true, remainingHigh: 1, remainingMedium: 0, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
+          canContinueNextRound: true,
+          continueNextRoundEligibility: { eligible: true, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
+          availableRounds: [
+            { round: 1, runId: '20261224T050000Z-opt1', storageKind: 'inplace-root', verdict: 'BLOCKED', high: 2, medium: 0, low: 0, hasFix: true },
+            { round: 2, runId: '20261224T050000Z-opt1', storageKind: 'inplace-subdir', verdict: 'BLOCKED', high: 1, medium: 0, low: 0, hasFix: true }
+          ],
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: { model: 'gpt-5.4', effort: 'high' }, effective: { model: 'gpt-5.4', effort: 'high' }, reportPath: '/tmp/codex.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1, round: 2 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', requested: { model: 'claude-opus-4-6', effort: 'high' }, effective: { model: 'claude-opus-4-6', effort: 'high' }, reportPath: '/tmp/claude.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 } }
+          ]
+        };
+
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        window.nextLatestRun = copy(blockedOriginRun);
+        window.nextRunStatus = copy(blockedOriginRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-opt1', displayName: 'demo', branch: 'feat/opt1' } });
+        await tick(); await tick(); await tick();
+
+        // 1. Inline 3-way fixer switch + live roster row render inside continuation hero card
+        check(Boolean(q('[data-continue-config="true"]')), 'Inline continuation config box must render');
+        check(Boolean(q('[data-continue-fix-seg="true"]')), 'Inline 3-way fixer segmented control must render');
+        check(Boolean(q('[data-continue-lineup-row="true"]')), 'Live lineup row must render');
+        check(!q('[data-continue-fixer-changed="true"]') && !q('[data-continue-roster-changed="true"]'), 'No edited badges before config changes');
+
+        // 2. Clicking "评审代理" sends cr.setReviewPolicy, updates CTA to reviewer fix, and displays "已切为评审代理" badge
+        scopePreviewState.fixPlanPreview = { executor: 'reviewer', reviewerFixMode: 'proposer-sequential', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true };
+        q('[data-continue-fix-seg="true"] [data-action="set-fix-mode"][data-fix-mode="reviewer"]').click();
+        await tick(); await tick();
+        const revPolicyCall = calls.filter(c => c.method === 'cr.setReviewPolicy').pop();
+        check(Boolean(revPolicyCall && revPolicyCall.input.fixWithReviewer === true && revPolicyCall.input.autoFixAndReReview === true), 'Clicking reviewer pill persists fixWithReviewer: true');
+        check(Boolean(q('[data-continue-fixer-changed="true"]')), 'Switching origin -> reviewer displays switched badge');
+        check((q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-fix-rereview"]')?.textContent || '').includes('评审代理修复并复审'), 'Primary CTA reflects reviewer fix mode');
+
+        // 3. Clicking "关闭" switches CTA live to Continue Round 3 (read-only)
+        scopePreviewState.fixPlanPreview = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: true, hasIndependentReReview: false };
+        q('[data-continue-fix-seg="true"] [data-action="set-fix-mode"][data-fix-mode="off"]').click();
+        await tick(); await tick();
+        check(Boolean(q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-next-round"]')), 'Clicking Off switches primary CTA to Continue Round 3 read-only');
+        check(!q('#cr-launch-actions-slot [data-action="continue-fix-rereview"]'), 'Off mode hides Fix & re-review CTA');
+
+        // 4. Switching back to "当前会话" with no-origin-session shows inline warning hint
+        scopePreviewState.fixPlanPreview = { executor: 'none', reason: 'no-origin-session', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false };
+        q('[data-continue-fix-seg="true"] [data-action="set-fix-mode"][data-fix-mode="origin"]').click();
+        await tick(); await tick();
+        const hintEl = q('[data-continue-fix-hint="true"]');
+        check(Boolean(hintEl && hintEl.classList.contains('is-warn') && hintEl.textContent.includes('评审代理')), 'no-origin-session shows clear amber guidance hint');
+
+        // 5. Clicking "调整阵容/模型 ›" opens drawer with updated continuation title/subtitle; changing roster & mode/scope reflects live badges & drift note
+        check(!q('#cr-next-setup-drawer').classList.contains('is-open'), 'Drawer starts collapsed');
+        q('[data-continue-lineup-row="true"] [data-action="open-next-setup"]').click();
+        await tick();
+        check(q('#cr-next-setup-drawer').classList.contains('is-open'), 'Edit roster shortcut expands bottom drawer');
+        check((q('#cr-next-setup-drawer .next-setup-title')?.textContent || '').includes('调整评审阵容与配置'), 'Drawer uses editable continuation title');
+
+        fixture.config.reviewers = ['antigravity', 'claude'];
+        fixture.config.leadReviewer = 'claude';
+        fixture.config.reviewMode = 'architecture';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(Boolean(q('[data-continue-roster-changed="true"]')), 'Roster/Lead change displays Edited badge on continuation card');
+        check(Boolean(q('[data-continue-locked-drift="true"]')), 'Mode/scope change displays drift note explaining it applies to + New review');
+
+        // 6. Historical round view (Round 1 < 2) MUST stay strictly read-only (hides inline config & continue CTAs)
+        q('[data-action="round-prev"]').click();
+        await tick();
+        if (pending['cr.getRoundSnapshot']) {
+          pending['cr.getRoundSnapshot'].ok({
+            ok: true,
+            snapshot: {
+              runId: blockedOriginRun.runId, rootRunId: blockedOriginRun.runId, round: 1, maxRounds: 2, totalRounds: 2,
+              storageKind: 'inplace-root', isHistorical: true, reviewMode: 'code', reviewScope: 'branch',
+              gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 2, medium: 0, low: 0, info: 0, blocking: 2, advisory: 0, total: 2, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: true, nextRound: 2, canAutoPass: true },
+              hasReviewSummaryDoc: true, launched: blockedOriginRun.launched, findings: [], newInRoundCount: 2, verifiedInRoundCount: 0
+            }
+          });
+        }
+        await tick();
+        check(!q('[data-continue-config="true"]') && !q('[data-action="continue-fix-rereview"]'), 'Historical round view stays strictly read-only');
+        q('[data-action="round-back-latest"]').click();
+        await tick();
+        check(Boolean(q('[data-continue-config="true"]')), 'Returning to latest round restores editable continuation config');
+
+        // 7. 330px x ALL 11 locales x Dark & Light x 100% & 125% zoom -> ZERO horizontal overflow & ZERO inner clipping!
+        fixture.config.reviewPolicy.fixWithReviewer = true;
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        scopePreviewState.fixPlanPreview = { executor: 'reviewer', reviewerFixMode: 'proposer-sequential', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true };
+        q('[data-action="toggle-next-setup"]').click(); // collapse drawer to verify hero card cleanly
+        await tick();
+        for (const theme of ['dark', 'light']) {
+          document.documentElement.classList.toggle('light', theme === 'light');
+          for (const zoomPct of ['100%', '125%']) {
+            document.documentElement.style.fontSize = zoomPct;
+            for (const loc of locales) {
+              fixture.uiLocale = loc;
+              fixture.revision = ++rev;
+              events['cr.stateChanged'](copy(fixture));
+              await tick();
+              check(document.documentElement.scrollWidth <= 330, 'Continue editable card overflow in ' + theme + ' ' + loc + ' @ ' + zoomPct + ': ' + document.documentElement.scrollWidth);
+              const seg = q('[data-continue-fix-seg="true"]');
+              const cfgBox = q('[data-continue-config="true"]');
+              const primaryBtn = q('#cr-launch-actions-slot .launch-primary-btn');
+              check(Boolean(seg && cfgBox && primaryBtn), 'Editable continuation controls missing in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+              check(cfgBox.getBoundingClientRect().right <= 330.5, 'Config box clips right edge in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+              check(seg.scrollWidth <= seg.clientWidth + 1, 'Segmented control inner overflow in ' + theme + ' ' + loc + ' @ ' + zoomPct);
+              const sp = primaryBtn.querySelector('span');
+              if (sp) check(sp.scrollWidth <= sp.clientWidth + 1, 'Primary CTA clips text in ' + theme + ' ' + loc + ' @ ' + zoomPct + ': ' + sp.textContent);
             }
           }
         }
