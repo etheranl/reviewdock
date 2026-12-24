@@ -4,7 +4,7 @@
   <p><strong>Codex・Claude・Gemini・Devin・Cursor が Orca 内でコードとアーキテクチャを並列レビュー — 100% ローカル動作。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca で開く →</strong></a> ·
-    <a href="../CHANGELOG.md">v1.7.0 変更履歴</a> ·
+    <a href="../CHANGELOG.md">v2.0.0 変更履歴</a> ·
     <a href="../LICENSE">MIT ライセンス</a> ·
     <span>11 言語対応</span>
   </p>
@@ -21,17 +21,17 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v1.7.0 — Orca 向けマルチエージェントコード＆アーキテクチャレビューワークベンチ" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Orca 向けマルチエージェントコード＆アーキテクチャレビューワークベンチ" width="100%" />
 </div>
 
 ---
 
 ## ReviewDock を選ぶ理由
 
-- **8 種の AI エージェントで盲点を並列検出**：**Codex**、**Claude**、**Antigravity（Gemini/Claude）**、**Devin**、**Cursor**、**Pi**、**OpenCode**、**MiMo Code** で独立監査を実行し、同一ツール複数モデル枠（`+`）と `2x` 重複統合コンセンサスに対応。
-- **★ Lead Reviewer によるキュレーションとノイズ除去**：任意の **★ Lead Reviewer** が重複指摘を根本原因へ統合し、`#1/#2` 優先順位付け、第 2 ラウンド以降の修正差分監査、重大度見直し、誤検出・過剰設計の除外を実行。
-- **統一コード＆アーキテクチャレビュー — トグル不要の自動収束**：すべてのレビューで**具体的な実装バグとアーキテクチャ／設計品質の両方**を監査し、6 段階スコープ（`自動`、`未コミット`、`直近コミット`、`ブランチ`、`全リポジトリ`、`現在の会話 / 提案`；クリーンなリポジトリや非 Git では `自動` が `現在の会話 / 提案` へ自動フォールバック）に対応。レビュアーが 2 名以上の場合、**★ Lead Reviewer** を指定すると Lead キュレーションを直接実行（相互レビュー省略）、未指定なら**ラウンド内ピア相互レビューを自動実行**します。**自動修正 ON/OFF** にも対応。
-- **100% ローカルファースト・テレメトリゼロ**：アクティブな Orca チャットを再利用（余分なタブ 0）、自動コミット／プッシュなし、外部通信・プロキシなし、Orca ダーク／ライトテーマと 11 言語に自動追従。
+- **8 種の AI エージェントで盲点を並列検出**：**Codex**、**Claude**、**Antigravity（Gemini/Claude）**、**Devin**、**Cursor**、**Pi**、**OpenCode**、**MiMo Code** で独立監査を実行。各チャネルの最新モデル自動追従（`Latest`）、同一ツール複数モデル枠（`+`）、`2x` 重複統合コンセンサスに対応。
+- **統一コード＆アーキテクチャレビュー — トグル不要の自動収束**：すべてのレビューで**具体的な実装バグとアーキテクチャ／設計品質の両方**を監査し、6 段階スコープ（`自動`、`未コミット`、`直近コミット`、`ブランチ`、`全リポジトリ`、`現在の会話 / 提案`；クリーンなリポジトリや非 Git では `自動` が `現在の会話 / 提案` へ自動フォールバック）に対応。2 名以上のレビュアーでは、**★ Lead Reviewer** 指定時に直接キュレーション（重複統合・`#1/#2` 順位付け・誤検出除外）、未指定時に**ラウンド内ピア相互レビューを自動実行**します。
+- **Apple macOS HIG サイドバー・ライブ指摘プレビュー・マルチラウンドページャー**：実行中のライブ指摘プレビュー、`◀ R1 / R2 ▶` 履歴ページャーによる過去ラウンドや修正パッチの読み取り専用参照、続行画面での**自動修正**・構成編集、`fix-*.patch` LIFO 取り消しを一画面で完結。
+- **100% ローカルファースト・テレメトリゼロ**：アクティブな Orca チャットを再利用（余分なタブ 0）、自動コミット／プッシュなし、外部通信・プロキシなし、最小 **5 権限**、Orca ダーク／ライトテーマと 11 言語に自動追従。
 
 ## 2 ステップ クイックスタート
 
@@ -47,22 +47,22 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-dark.png" alt="Lead キュレーション済み指摘台帳・2x コンセンサス・パッチ取り消し" width="100%" />
-      <p align="center"><strong>キュレーション済み指摘台帳とパッチ取り消し</strong><br/><sub>#1/#2 優先順位、2x コンセンサス、ノイズ除外、インライン判断、Undo、手動 +1 ラウンド</sub></p>
+      <img src="../assets/screenshot-dark.png" alt="6 段階統一スコープ・上部自動修正・Apple macOS HIG サイドバー・追加スロット" width="100%" />
+      <p align="center"><strong>統一セットアップ・上部自動修正・複数モデル枠</strong><br/><sub>6 段階スコープ、上部配置の自動修正、macOS HIG サイドバー、Codex Fast Hook、Devin 3 段階ピッカー、(+) 枠</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer・ライブ役割パイプライン・Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer・上部自動修正・Codex Fast</strong><br/><sub>6 段階統一スコープ、上部配置の自動修正、コンパクトな macOS 固定フッター、Codex Fast Hook、Devin 3 段階ピッカー</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="マルチラウンドページャー・Lead キュレーション・パッチ取り消し" width="100%" />
+      <p align="center"><strong>マルチラウンドページャー・Lead キュレーション・パッチ Undo</strong><br/><sub>◀ R1 / R2 ▶ 履歴切替、#1/#2 Lead 順位、インライン判断、Undo パッチ、コンパクト macOS 固定フッター</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="アーキテクチャ相互レビュー・内蔵ビューア・補足メモ続行" width="100%" />
-      <p align="center"><strong>自動相互レビューと補足メモ続行</strong><br/><sub>Lead 未指定で自動ピア相互レビュー・指定で直接キュレーション、内蔵 Markdown ビューア、任意の補足メモ続行</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="ライブ指摘プレビュー・自動ピア相互レビュー・48px 停止バー・内蔵ビューア" width="100%" />
+      <p align="center"><strong>ライブ指摘プレビュー・相互レビュー・レポートビューア</strong><br/><sub>実行中の漸進的指摘プレビュー、自動ラウンド内相互レビュー、48px 停止バー、内蔵 Markdown ビューア</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-light.png" alt="Orca ライトテーマとドラッグ並び替え" width="100%" />
-      <p align="center"><strong>ライトテーマとローカルファースト設計</strong><br/><sub>Orca テーマトークン自動追従、11 言語、ドラッグ並び替え、同一ツール複数モデル（+）枠</sub></p>
+      <img src="../assets/screenshot-light.png" alt="ネイティブ macOS ライトテーマ・上部自動修正・マルチラウンド台帳" width="100%" />
+      <p align="center"><strong>macOS ライトテーマとローカルファースト設計</strong><br/><sub>Orca テーマトークン自動追従、11 言語、上部自動修正、マルチラウンド台帳、テレメトリゼロ</sub></p>
     </td>
   </tr>
 </table>
@@ -94,11 +94,11 @@ ReviewDock は Orca `trusted-worker` プラグインとして **最小 5 権限*
 
 ## 任意：`/cr` チャットスキル
 
-プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v1.7.0` 固定の英語版スキルを導入できます：
+プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v2.0.0` 固定の英語版スキルを導入できます：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

@@ -4,7 +4,7 @@
   <p><strong>Orca에서 Codex, Claude, Gemini, Devin, Cursor가 코드와 아키텍처를 함께 리뷰합니다 — 100% 로컬 실행.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca에서 열기 →</strong></a> ·
-    <a href="../CHANGELOG.md">v1.7.0 변경 이력</a> ·
+    <a href="../CHANGELOG.md">v2.0.0 변경 이력</a> ·
     <a href="../LICENSE">MIT 라이선스</a> ·
     <span>11개 언어 지원</span>
   </p>
@@ -21,17 +21,17 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v1.7.0 — Orca 멀티 에이전트 코드 및 아키텍처 리뷰 워크벤치" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Orca 멀티 에이전트 코드 및 아키텍처 리뷰 워크벤치" width="100%" />
 </div>
 
 ---
 
 ## 왜 ReviewDock인가요?
 
-- **8개 AI 에이전트로 사각지대 동시 탐지**: **Codex**, **Claude**, **Antigravity(Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode**, **MiMo Code** 병렬 독립 감사와 동일 도구 멀티 모델 슬롯(`+`), `2x` 중복 합의 배지를 지원합니다.
-- **★ Lead Reviewer 큐레이션으로 노이즈 제거**: 선택형 **★ Lead Reviewer**가 중복 항목을 근본 원인으로 병합하고 `#1/#2` 우선순위를 매기며, 2라운드 이상 수정 diff 감사·심각도 재평가·오탐/과잉 설계 제거를 수행합니다.
-- **통합 코드·아키텍처 리뷰 — 토글 없는 자동 수렴**: 모든 리뷰에서 **구체적 구현 버그와 아키텍처·설계 품질을 함께** 점검하며 6단계 범위(`자동`, `커밋 전`, `최근 커밋`, `브랜치`, `전체 저장소`, `현재 대화 / 제안서`; 클린 저장소·비 Git 폴더에서는 `자동`이 `현재 대화 / 제안서`로 자동 전환)를 지원합니다. 리뷰어 2명 이상일 때 **★ Lead Reviewer**를 지정하면 Lead 큐레이션이 바로 실행(교차 리뷰 생략)되고, 미지정 시 **라운드 내 동료 교차 리뷰가 자동 실행**됩니다. **자동 수정 ON/OFF** 모두 지원합니다.
-- **100% 로컬 우선, 텔레메트리 제로**: 활성 Orca 채팅 재사용(추가 탭 0), 자동 커밋/푸시 없음, 외부 서버/프록시 없음, Orca 다크/라이트 테마 및 11개 UI 언어 자동 동기화.
+- **8개 AI 에이전트로 사각지대 동시 탐지**: **Codex**, **Claude**, **Antigravity(Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode**, **MiMo Code** 병렬 독립 감사를 실행하며 채널별 최신 모델 자동 추적(`Latest`), 동일 도구 멀티 모델 슬롯(`+`), `2x` 중복 합의 배지를 지원합니다.
+- **통합 코드·아키텍처 리뷰 — 토글 없는 자동 수렴**: 모든 리뷰에서 **구체적 구현 버그와 아키텍처·설계 품질을 함께** 점검하며 6단계 범위(`자동`, `커밋 전`, `최근 커밋`, `브랜치`, `전체 저장소`, `현재 대화 / 제안서`; 클린 저장소·비 Git 폴더에서는 `자동`이 `현재 대화 / 제안서`로 자동 전환)를 지원합니다. 리뷰어 2명 이상일 때 **★ Lead Reviewer**를 지정하면 Lead 큐레이션(중복 병합·`#1/#2` 순위·오탐 제거)이 바로 실행되고, 미지정 시 **라운드 내 동료 교차 리뷰가 자동 실행**됩니다.
+- **Apple macOS HIG 사이드바, 실시간 지적 미리보기 & 멀티 라운드 페이저**: 실행 중 도착하는 지적을 실시간으로 확인하고 `◀ R1 / R2 ▶` 페이저로 과거 라운드·수정 패치를 읽기 전용으로 탐색하며, 계속 화면 상단에서 **자동 수정**과 구성을 바로 편집해 `fix-*.patch` LIFO 되돌리기와 함께 다음 라운드를 실행할 수 있습니다.
+- **100% 로컬 우선, 텔레메트리 제로**: 활성 Orca 채팅 재사용(추가 탭 0), 자동 커밋/푸시 없음, 외부 서버/프록시 없음, 최소 **5개 권한**, Orca 다크/라이트 테마 및 11개 UI 언어 자동 동기화.
 
 ## 2단계 빠른 시작
 
@@ -47,22 +47,22 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-dark.png" alt="Lead 큐레이션 지적 원장, 2x 합의 및 패치 되돌리기" width="100%" />
-      <p align="center"><strong>큐레이션 지적 원장 &amp; 패치 되돌리기</strong><br/><sub>#1/#2 Lead 순위, 2x 합의, 노이즈 제거, 인라인 수정/기각/위험 수용, 되돌리기 및 수동 +1 라운드</sub></p>
+      <img src="../assets/screenshot-dark.png" alt="6단계 통합 범위, 상단 자동 수정, Apple macOS HIG 사이드바 및 추가 슬롯" width="100%" />
+      <p align="center"><strong>통합 설정, 상단 자동 수정 &amp; 멀티 모델 슬롯</strong><br/><sub>6단계 범위, 상단 배치 자동 수정, macOS HIG 사이드바, Codex Fast 훅, Devin 3단계 선택기 및 (+) 슬롯</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer 토글, 실시간 역할 파이프라인 및 Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, 상단 자동 수정 &amp; Codex Fast</strong><br/><sub>6단계 통합 범위, 상단 배치 자동 수정, 컴팩트 macOS 고정 푸터, Codex Fast 훅 및 Devin 3단계 선택기</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="멀티 라운드 페이저, Lead 큐레이션, 인라인 트리아지 및 패치 되돌리기" width="100%" />
+      <p align="center"><strong>멀티 라운드 페이저, Lead 큐레이션 &amp; 패치 되돌리기</strong><br/><sub>◀ R1 / R2 ▶ 이력 페이저, #1/#2 Lead 순위, 인라인 수정/기각/위험 수용, Undo 패치 및 컴팩트 macOS 푸터</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="아키텍처 교차 리뷰, 내장 리포트 뷰어 및 메모 다음 라운드" width="100%" />
-      <p align="center"><strong>자동 교차 리뷰 &amp; 소유자 메모 계속</strong><br/><sub>Lead 미지정 시 자동 동료 교차 리뷰 또는 Lead 직접 큐레이션, 내장 Markdown 뷰어 및 선택 메모 계속</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="실시간 지적 미리보기, 자동 동료 교차 리뷰, 48px 중지 바 및 내장 마크다운 뷰어" width="100%" />
+      <p align="center"><strong>실시간 지적 미리보기, 교차 리뷰 &amp; 리포트 뷰어</strong><br/><sub>실행 중 실시간 지적 미리보기, 자동 라운드 내 교차 리뷰, 48px 단일 행 중지 바 및 내장 Markdown 뷰어</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-light.png" alt="Orca 라이트 테마 및 드래그 정렬" width="100%" />
-      <p align="center"><strong>라이트 테마 &amp; 로컬 우선 완성도</strong><br/><sub>Orca 테마 토큰 자동 적응, 11개 언어, 드래그 정렬 및 동일 도구 멀티 모델(+) 슬롯</sub></p>
+      <img src="../assets/screenshot-light.png" alt="네이티브 macOS 라이트 테마, 상단 자동 수정 및 멀티 라운드 지적 원장" width="100%" />
+      <p align="center"><strong>macOS 라이트 테마 &amp; 로컬 우선 완성도</strong><br/><sub>Orca 테마 토큰 자동 적응, 11개 언어, 상단 자동 수정, 멀티 라운드 원장 및 텔레메트리 제로</sub></p>
     </td>
   </tr>
 </table>
@@ -94,11 +94,11 @@ ReviewDock은 Orca `trusted-worker` 플러그인으로서 **최소 5개 권한**
 
 ## 선택 사항: `/cr` 채팅 스킬
 
-프로젝트 채팅에서 `/cr`로 다중 라운드 리뷰를 실행하려면 `v1.7.0` 고정 영문 스킬을 설치하세요:
+프로젝트 채팅에서 `/cr`로 다중 라운드 리뷰를 실행하려면 `v2.0.0` 고정 영문 스킬을 설치하세요:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

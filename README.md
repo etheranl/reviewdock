@@ -4,7 +4,7 @@
   <p><strong>Let Codex, Claude, Gemini, Devin &amp; Cursor review your code and architecture together in Orca — 100% local.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Open in Orca →</strong></a> ·
-    <a href="CHANGELOG.md">v1.7.0 Changelog</a> ·
+    <a href="CHANGELOG.md">v2.0.0 Changelog</a> ·
     <a href="LICENSE">MIT License</a> ·
     <span>11 Languages</span>
   </p>
@@ -21,17 +21,17 @@
     <a href="docs/README.tr.md">Türkçe</a> ·
     <a href="docs/README.de.md">Deutsch</a>
   </p>
-  <img src="assets/cover.png" alt="ReviewDock v1.7.0 — Multi-Agent Code & Architecture Review Workbench for Orca" width="100%" />
+  <img src="assets/cover.png" alt="ReviewDock v2.0.0 — Multi-Agent Code & Architecture Review Workbench for Orca" width="100%" />
 </div>
 
 ---
 
 ## Why ReviewDock?
 
-- **Catch Blind Spots Across 8 AI Agents**: Run parallel independent audits across **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode**, and **MiMo Code** — plus same-tool multi-model extra slots (`+`) with `2x` deduplicated consensus.
-- **Lead Reviewer Curates & Cuts Noise**: Designate an optional **★ Lead Reviewer** to re-merge duplicates into root causes, rank blockers `#1/#2`, audit Round 2+ fix diffs, upgrade/downgrade severities, and prune false positives or over-engineered suggestions before anything touches your code.
-- **Unified Code & Architecture Review — Zero-Toggle Automatic Convergence**: Every review inspects **both concrete implementation bugs and architectural/design quality** across 6 scopes (`Auto`, `Uncommitted`, `Last commit`, `Branch`, `Full repo`, and `Conversation / Proposal`; `Auto` falls back smoothly to `Conversation / Proposal` on clean repos). With `>= 2` reviewers, picking a **★ Lead Reviewer** runs Lead curation directly (no peer cross-review); leaving Lead unset automatically runs **intra-round peer cross-review** to filter false positives and build consensus. Turn **Auto-fix** on for target-aware code/proposal edits with reversible `fix-*.patch` LIFO undo — or keep it off to pause read-only with optional owner notes.
-- **100% Local-First, Zero Telemetry**: Reuses your active Orca chat (0 extra tabs), never auto-commits or pushes, never sends code or telemetry to third-party servers, and adapts automatically to Orca's Dark/Light themes and 11 UI languages.
+- **Catch Blind Spots Across 8 AI Agents**: Run parallel independent audits across **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode**, and **MiMo Code** — with automatic channel-latest model tracking, same-tool multi-model extra slots (`+`), and `2x` deduplicated consensus.
+- **Unified Code & Architecture Review — Zero-Toggle Automatic Convergence**: Every review inspects **both concrete implementation bugs and architectural/design quality** across 6 scopes (`Auto`, `Uncommitted`, `Last commit`, `Branch`, `Full repo`, and `Conversation / Proposal`; `Auto` falls back smoothly to `Conversation / Proposal` on clean repos). With `>= 2` reviewers, picking a **★ Lead Reviewer** runs Lead curation directly (merging duplicates, ranking blockers `#1/#2`, auditing fix diffs, and pruning false positives or over-engineering); leaving Lead unset automatically runs **intra-round peer cross-review** to build consensus.
+- **Apple macOS HIG Sidebar, Live Findings & Multi-Round Pager**: Watch live progressive findings arrive while reviewers run, flip through historical rounds (`◀ R1 / R2 ▶`) with read-only fix summaries and patches, edit **Auto-fix** or your reviewer lineup right on the continuation view, and drive next rounds with **Fix & re-review**, **Re-review**, or reversible `fix-*.patch` LIFO undo.
+- **100% Local-First, Zero Telemetry**: Reuses your active Orca chat (0 extra tabs), never auto-commits or pushes, never sends code or telemetry to third-party servers, declares only **5 minimal capabilities**, and adapts automatically to Orca's Dark/Light themes and 11 UI languages.
 
 ## 2-Step Quick Start
 
@@ -47,22 +47,22 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="assets/screenshot-dark.png" alt="Curated findings ledger with Lead ranking, 2x consensus, and patch undo" width="100%" />
-      <p align="center"><strong>Curated Findings Ledger &amp; Patch Undo</strong><br/><sub>#1/#2 Lead rank, 2x consensus, noise pruning, inline Fix/Reject/Accept risk, Undo Patch, and manual +1 round</sub></p>
+      <img src="assets/screenshot-dark.png" alt="Unified 6-tier scope, top Auto-fix, Apple macOS HIG sidebar, Codex Fast hook, and extra multi-model slots" width="100%" />
+      <p align="center"><strong>Unified Setup, Top Auto-Fix &amp; Multi-Model Slots</strong><br/><sub>6-tier scope, top-placed Auto-fix, Apple macOS HIG sidebar, Codex Fast hook, Devin 3-stage picker, and (+) slots</sub></p>
     </td>
     <td width="50%">
-      <img src="assets/screenshot-lead-flow.png" alt="Multi-agent setup with Lead Reviewer toggle, live role pipeline, and Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, Top Auto-Fix &amp; Codex Fast</strong><br/><sub>Unified 6-tier scope, top-placed Auto-fix, compact macOS sticky footer, Codex Fast hook, and Devin 3-stage picker</sub></p>
+      <img src="assets/screenshot-lead-flow.png" alt="Multi-round pager, editable continuation, Lead curation, inline triage, and LIFO patch undo" width="100%" />
+      <p align="center"><strong>Multi-Round Pager, Lead Curation &amp; Patch Undo</strong><br/><sub>◀ R1 / R2 ▶ history pager, #1/#2 Lead rank, inline Fix/Reject/Accept risk, Undo patch, and compact macOS sticky footer</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="assets/screenshot-architecture.png" alt="Architecture mode cross-review, built-in report reader, and owner-note continuation" width="100%" />
-      <p align="center"><strong>Auto Cross-Review &amp; Owner-Note Next Round</strong><br/><sub>Automatic peer cross-review (no Lead) or Lead curation, built-in report reader, and optional owner notes</sub></p>
+      <img src="assets/screenshot-architecture.png" alt="Live progressive findings while running, automatic peer cross-review, 48px Stop bar, and built-in Markdown reader" width="100%" />
+      <p align="center"><strong>Live Progressive Findings, Cross-Review &amp; Report Reader</strong><br/><sub>Real-time progressive findings preview, automatic intra-round peer cross-review, 48px Stop bar, and built-in Markdown reader</sub></p>
     </td>
     <td width="50%">
-      <img src="assets/screenshot-light.png" alt="Adaptive Orca light theme with drag-to-reorder agents and 11 languages" width="100%" />
-      <p align="center"><strong>Light Theme &amp; Local-First Craft</strong><br/><sub>Adaptive Orca theme tokens, 11 languages, drag-to-reorder cards, and same-tool multi-model (+) slots</sub></p>
+      <img src="assets/screenshot-light.png" alt="Authentic macOS light theme with adaptive Orca tokens, multi-round ledger, and 11 languages" width="100%" />
+      <p align="center"><strong>Authentic macOS Light Theme &amp; Local-First Craft</strong><br/><sub>Adaptive Orca theme tokens, 11 languages, top Auto-fix, multi-round findings ledger, and zero telemetry</sub></p>
     </td>
   </tr>
 </table>
@@ -94,11 +94,11 @@ ReviewDock runs as an Orca `trusted-worker` plugin with **5 minimal capabilities
 
 ## Optional: `/cr` Chat Skill
 
-Prefer triggering multi-round reviews by typing `/cr` directly inside any project chat? Install the bundled pure-English skill pinned to `v1.7.0`:
+Prefer triggering multi-round reviews by typing `/cr` directly inside any project chat? Install the bundled pure-English skill pinned to `v2.0.0`:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

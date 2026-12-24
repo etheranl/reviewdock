@@ -4,7 +4,7 @@
   <p><strong>讓 Codex、Claude、Gemini、Devin 與 Cursor 在 Orca 中聯合審查你的程式碼與架構——100% 本地運行。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>在 Orca 中開啟 →</strong></a> ·
-    <a href="../CHANGELOG.md">v1.7.0 更新日誌</a> ·
+    <a href="../CHANGELOG.md">v2.0.0 更新日誌</a> ·
     <a href="../LICENSE">MIT 授權</a> ·
     <span>11 種語言</span>
   </p>
@@ -21,17 +21,17 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v1.7.0 — Orca 多代理程式碼與架構聯合審查工作台" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Orca 多代理程式碼與架構聯合審查工作台" width="100%" />
 </div>
 
 ---
 
 ## 為什麼選擇 ReviewDock？
 
-- **8 大 AI 代理並行捕捉盲點**：同步調度 **Codex**、**Claude**、**Antigravity（Gemini/Claude）**、**Devin**、**Cursor**、**Pi**、**OpenCode** 與 **MiMo Code** 獨立審查，支援同工具多模型副本（`+`）與跨模型 `2x` 共識去重。
-- **★ Lead Reviewer 策展去噪**：可選指定一名 **★ Lead Reviewer**，在自動修改或定稿前合併重複問題、依 `#1/#2` 重排優先順序、核驗原始碼與第 2+ 輪修復 diff、升降嚴重度，並剔除誤報與過度設計。
-- **統一程式碼與架構審查流——零開關自動收斂**：每次審查同時檢視**具體程式實作缺陷與架構/設計品質**，支援 6 級範圍（`自動`、`未提交變更`、`最新提交`、`目前分支`、`全倉庫`、`目前對話 / 方案`；`自動`在乾淨倉庫或非 Git 目錄平滑回退至`目前對話 / 方案`）。`≥ 2` 位審查代理時，指定 **★ Lead Reviewer** 直接由 Lead 終審策展（略過互審），未選 Lead 則**自動執行輪內同儕交叉互審**去偽存真。開啟**自動修復**可依目標修改程式碼/方案（含 `fix-*.patch` LIFO 復原），關閉則每輪唯讀暫停並支援補充說明續輪。
-- **100% 本地優先、零遙測**：重用目前活躍 Orca 對話（0 額外分頁），絕不自動 commit 或 push，無外部網路與代理，自動跟隨 Orca 深淺主題與 11 種介面語言。
+- **8 大 AI 代理並行捕捉盲點**：同步調度 **Codex**、**Claude**、**Antigravity（Gemini/Claude）**、**Devin**、**Cursor**、**Pi**、**OpenCode** 與 **MiMo Code** 獨立審查，支援自動追蹤最新模型（`Latest`）、同工具多模型副本（`+`）與跨模型 `2x` 共識去重。
+- **統一程式碼與架構審查流——零開關自動收斂**：每次審查同時檢視**具體程式實作缺陷與架構/設計品質**，支援 6 級範圍（`自動`、`未提交變更`、`最新提交`、`目前分支`、`全倉庫`、`目前對話 / 方案`；`自動`在乾淨倉庫或非 Git 目錄平滑回退至`目前對話 / 方案`）。`≥ 2` 位審查代理時，指定 **★ Lead Reviewer** 直接由 Lead 終審策展（合併重複、`#1/#2` 排序、審閱修復 diff、剔除誤報與過度設計）；未選 Lead 則**自動執行輪內同儕交叉互審**凝聚共識。
+- **Apple macOS HIG 原生側邊欄、即時漸進缺陷與多輪歷史翻頁**：審查進行中即時預覽新到達缺陷，透過 `◀ R1 / R2 ▶` 翻頁唯讀回溯歷輪結果、修復摘要與補丁，於可續審態直接編輯**自動修復**或審查陣容，一鍵執行**修復並複審**、**僅複審**或 `fix-*.patch` LIFO 復原。
+- **100% 本地優先、零遙測**：重用目前活躍 Orca 對話（0 額外分頁），絕不自動 commit 或 push，無外部網路與代理，僅宣告 **5 項最小權限**，自動跟隨 Orca 深淺主題與 11 種介面語言。
 
 ## 兩步快速開始
 
@@ -47,22 +47,22 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-dark.png" alt="Lead 策展排序缺陷帳本、2x 共識與一鍵復原補丁" width="100%" />
-      <p align="center"><strong>策展缺陷帳本與補丁復原</strong><br/><sub>#1/#2 Lead 排序、2x 共識、誤報剔除、行內修復/駁回/接受風險、復原補丁與手動 +1 輪</sub></p>
+      <img src="../assets/screenshot-dark.png" alt="6 級統一範圍、頂部自動修復、Apple macOS HIG 側邊欄與同工具多模型副本" width="100%" />
+      <p align="center"><strong>統一設定、頂部自動修復與多模型副本</strong><br/><sub>6 級範圍、頂部自動修復、Apple macOS HIG 側邊欄、Codex Fast Hook、Devin 三段式選擇與 (+) 副本</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer 切換、即時角色流程圖與 Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer、頂部自動修復與 Codex Fast</strong><br/><sub>6 級統一範圍、頂部自動修復、精簡 macOS 底部操作列、Codex Fast 終端 Hook 與 Devin 三段式選擇器</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="多輪歷史翻頁、Lead 策展排序、行內分診與補丁復原" width="100%" />
+      <p align="center"><strong>多輪翻頁、Lead 策展與補丁復原</strong><br/><sub>◀ R1 / R2 ▶ 歷輪翻頁、#1/#2 Lead 排序、行內修復/駁回/接受風險、Undo 復原補丁與精簡底欄</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="架構模式輪內互審、內建報告閱讀器與補充說明續輪" width="100%" />
-      <p align="center"><strong>自動同儕互審與補充說明續輪</strong><br/><sub>未選 Lead 自動輪內互審或選 Lead 直接終審、內建 Markdown 閱讀器與可選補充說明續輪</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="執行中即時漸進缺陷預覽、自動同儕互審、48px 停止列與內建報告閱讀器" width="100%" />
+      <p align="center"><strong>即時漸進缺陷、同儕互審與報告閱讀器</strong><br/><sub>執行中漸進缺陷預覽、自動輪內同儕互審、48px 單行停止列與內建 Markdown 閱讀器</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-light.png" alt="自適應 Orca 淺色主題與拖曳排序" width="100%" />
-      <p align="center"><strong>淺色主題與本地優先工藝</strong><br/><sub>自適應 Orca 主題變數、11 種語言、卡片拖曳排序與同工具多模型（+）副本</sub></p>
+      <img src="../assets/screenshot-light.png" alt="原生 macOS 淺色主題、頂部自動修復與多輪缺陷帳本" width="100%" />
+      <p align="center"><strong>原生 macOS 淺色主題與本地優先工藝</strong><br/><sub>自適應 Orca 主題變數、11 種語言、頂部自動修復、多輪缺陷帳本與零遙測</sub></p>
     </td>
   </tr>
 </table>
@@ -94,11 +94,11 @@ ReviewDock 以 Orca `trusted-worker` 外掛程式運行，僅宣告 **5 項最�
 
 ## 選用：安裝 `/cr` 對話技能
 
-若希望在專案對話直接輸入 `/cr` 驅動多輪審查，可安裝鎖定至 `v1.7.0` 的純英文內建技能：
+若希望在專案對話直接輸入 `/cr` 驅動多輪審查，可安裝鎖定至 `v2.0.0` 的純英文內建技能：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

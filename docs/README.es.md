@@ -4,7 +4,7 @@
   <p><strong>Deja que Codex, Claude, Gemini, Devin y Cursor revisen juntos tu código y arquitectura en Orca — 100 % local.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Abrir en Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Cambios v1.7.0</a> ·
+    <a href="../CHANGELOG.md">Cambios v2.0.0</a> ·
     <a href="../LICENSE">Licencia MIT</a> ·
     <span>11 idiomas</span>
   </p>
@@ -21,17 +21,17 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v1.7.0 — Banco de revisión multiagente de código y arquitectura para Orca" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Banco de revisión multiagente de código y arquitectura para Orca" width="100%" />
 </div>
 
 ---
 
 ## ¿Por qué ReviewDock?
 
-- **Detecta puntos ciegos con 8 agentes de IA**: Ejecuta auditorías paralelas e independientes con **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** y **MiMo Code**, además de ranuras multimodelo del mismo agente (`+`) con consenso deduplicado `2x`.
-- **★ Lead Reviewer cura y elimina ruido**: Designa un **★ Lead Reviewer** opcional para fusionar duplicados en causas raíz, priorizar bloqueadores `#1/#2`, auditar diffs de corrección desde la Ronda 2+, recalificar severidades y descartar falsos positivos o sobreingeniería.
-- **Revisión unificada de Código y Arquitectura — Convergencia automática sin interruptor**: Cada revisión evalúa **tanto errores de implementación como calidad arquitectónica y de diseño** en 6 alcances (`Auto`, `Sin commit`, `Último commit`, `Rama`, `Repo completo` y `Conversación / Propuesta`; en repos limpios o sin Git, `Auto` recurre suavemente a `Conversación / Propuesta`). Con `>= 2` revisores, elegir **★ Lead Reviewer** ejecuta curación directa del Lead (sin revisión cruzada); sin Lead, ejecuta automáticamente **revisión cruzada intrarronda entre pares**. Compatible con **Autocorrección** (con parches `fix-*.patch` LIFO) o pausa de solo lectura con notas opcionales.
-- **100 % local, cero telemetría**: Reutiliza tu chat activo de Orca (0 pestañas extra), nunca hace commit/push automático, sin servidores externos ni proxies, y sigue automáticamente los temas claro/oscuro y 11 idiomas de Orca.
+- **Detecta puntos ciegos con 8 agentes de IA**: Ejecuta auditorías paralelas e independientes con **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** y **MiMo Code**, con seguimiento automático del modelo más reciente (`Latest`), ranuras multimodelo (`+`) y consenso deduplicado `2x`.
+- **Revisión unificada de Código y Arquitectura — Convergencia automática sin interruptor**: Cada revisión evalúa **tanto errores de implementación como calidad arquitectónica y de diseño** en 6 alcances (`Auto`, `Sin commit`, `Último commit`, `Rama`, `Repo completo` y `Conversación / Propuesta`; en repos limpios o sin Git, `Auto` recurre suavemente a `Conversación / Propuesta`). Con `>= 2` revisores, elegir **★ Lead Reviewer** ejecuta curación directa (fusiona duplicados, prioriza `#1/#2` y descarta ruido); sin Lead, ejecuta automáticamente **revisión cruzada intrarronda entre pares**.
+- **Barra lateral Apple macOS HIG, hallazgos en vivo y paginador multirronda**: Observa los hallazgos progresivos mientras corren los revisores, navega rondas pasadas (`◀ R1 / R2 ▶`) con sus resúmenes y parches en modo solo lectura, edita **Auto-fix** o el equipo antes de continuar y revierte cambios con `fix-*.patch` LIFO.
+- **100 % local, cero telemetría**: Reutiliza tu chat activo de Orca (0 pestañas extra), nunca hace commit/push automático, declara solo **5 capacidades mínimas** y sigue automáticamente los temas claro/oscuro y 11 idiomas de Orca.
 
 ## Inicio rápido en 2 pasos
 
@@ -47,22 +47,22 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-dark.png" alt="Registro de hallazgos curado con prioridad Lead, consenso 2x y deshacer parche" width="100%" />
-      <p align="center"><strong>Registro curado y deshacer parche</strong><br/><sub>Prioridad #1/#2, consenso 2x, filtrado de ruido, triaje en línea, Deshacer y +1 ronda manual</sub></p>
+      <img src="../assets/screenshot-dark.png" alt="Alcance unificado en 6 niveles, Auto-fix superior, barra lateral Apple macOS HIG y ranuras extra" width="100%" />
+      <p align="center"><strong>Configuración unificada, Auto-fix superior y ranuras (+)</strong><br/><sub>Alcance en 6 niveles, Auto-fix arriba, barra lateral macOS HIG, hook Codex Fast, selector Devin y ranuras (+)</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer, pipeline de roles en vivo y Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, Auto-fix superior y Codex Fast</strong><br/><sub>Alcance unificado en 6 niveles, Auto-fix en la parte superior, barra inferior compacta estilo macOS, hook Codex Fast y selector Devin</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="Paginador multirronda, curación Lead, triaje en línea y deshacer parche" width="100%" />
+      <p align="center"><strong>Paginador multirronda, curación Lead y deshacer parche</strong><br/><sub>Paginador ◀ R1 / R2 ▶, prioridad #1/#2, triaje en línea, Deshacer parche y barra inferior compacta macOS</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="Revisión cruzada de Arquitectura, lector integrado y notas del propietario" width="100%" />
-      <p align="center"><strong>Revisión cruzada automática y continuación con notas</strong><br/><sub>Revisión cruzada automática sin Lead o curación directa del Lead, lector Markdown integrado y notas opcionales</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="Hallazgos progresivos en vivo, revisión cruzada automática, barra Detener de 48px y lector Markdown" width="100%" />
+      <p align="center"><strong>Hallazgos en vivo, revisión cruzada y lector Markdown</strong><br/><sub>Vista previa progresiva en tiempo real, revisión cruzada automática, barra Detener de 48px y lector integrado</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-light.png" alt="Tema claro adaptativo de Orca con reordenación por arrastre y 11 idiomas" width="100%" />
-      <p align="center"><strong>Tema claro y cuidado local-first</strong><br/><sub>Tokens nativos de Orca, 11 idiomas, arrastrar para ordenar y copias multimodelo (+)</sub></p>
+      <img src="../assets/screenshot-light.png" alt="Tema claro nativo macOS con tokens adaptativos de Orca y registro multirronda" width="100%" />
+      <p align="center"><strong>Tema claro macOS y cuidado local-first</strong><br/><sub>Tokens nativos de Orca, 11 idiomas, Auto-fix superior, registro multirronda y cero telemetría</sub></p>
     </td>
   </tr>
 </table>
@@ -94,11 +94,11 @@ ReviewDock funciona como plugin `trusted-worker` con **5 capacidades mínimas** 
 
 ## Opcional: Skill de chat `/cr`
 
-Instala la skill en inglés fijada a `v1.7.0` para iniciar ciclos multirronda con `/cr` en cualquier chat de proyecto:
+Instala la skill en inglés fijada a `v2.0.0` para iniciar ciclos multirronda con `/cr` en cualquier chat de proyecto:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

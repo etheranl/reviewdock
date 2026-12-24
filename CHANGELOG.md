@@ -2,6 +2,37 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [2.0.0] - 2026-12-25
+
+### Added
+- **Unified Code & Architecture Review Stream with 6-Tier Scope & Zero-Toggle Automatic Convergence**:
+  - Merged the separate Code and Architecture mode toggle into a single unified review rubric that inspects both concrete implementation correctness and architectural/design quality on every run, preserving full backward compatibility for existing `~/.orca/cr-models.json` profiles and legacy `reviewMode: "architecture"` reports.
+  - Added the 6th scope option **`Conversation / Proposal`** (`conversation`) alongside `Auto`, `Uncommitted`, `Last commit`, `Branch`, and `Full repo`; on clean Git repositories or non-Git folders, `Auto` now smoothly falls back to `Conversation / Proposal` (`proposal-brief.md` extraction) instead of dead-ending on an empty diff.
+  - Enabled deterministic zero-toggle convergence for `>= 2` reviewers across all scopes and rounds: designating a **★ Lead Reviewer** runs Lead curation directly (skipping peer cross-review); leaving Lead unset automatically runs **intra-round peer cross-review** (`r.2`, `<slotId>-cross-review.md`) to surface consensus and filter false positives.
+- **Multi-Round Left / Right History Pager (`cr.getRoundSnapshot`) & Unified Round Lineage**:
+  - Added unified round lineage tracking, frozen per-round snapshots, and an inline `◀ R1 / R2 ▶` pager in the sidebar header so you can inspect historical rounds read-only (including per-round verdicts, Lead curation, post-review/pre-rereview fix process excerpts, `Fix summary` & `Patch` viewers, and outgoing owner notes) even while a newer round is actively running, then jump back with **Back to latest**.
+- **Live Progressive Findings Preview While Running**:
+  - Streams newly arrived findings into the active running panel as soon as the first reviewer finishes (defaulting to the top 3 with an expandable `+N` toggle, clickable `file:line` jumps, consensus source badges, and restrained one-shot entrance motion) while keeping triage write buttons locked until the round settles.
+- **Editable Continuation & Primary-CTA Multi-Round Controls**:
+  - Unlocked live editing of **Auto-fix** (`Off` / `This session` / `Reviewers`), reviewer roster, models, and `★ Lead` directly inside the top of the Continuable view before clicking **Fix & re-review** or **Re-review** — applying changes cleanly to the next round without losing prior `findings-ledger.json` history or patch undo chains.
+  - Unlocked strictly read-only **Re-review** (`cr.continueNextRound`) on settled/halted writable runs alongside **Fix & re-review** (`cr.continueFixAndReReview`), with optional transient round notes persisted safely to `round-<r+1>/owner-notes.md` (`0o600`).
+- **Automatic Channel-Latest Model Defaults (`followLatest`)**:
+  - Added a `Latest` channel option and `followLatest` tracking with concrete model mirrors and Devin vendor-latest ranking so fresh setups automatically stay aligned with the newest locally discovered models across Orca and Devin catalogs.
+
+### Changed
+- **Apple macOS Sequoia HIG Sidebar Redesign**:
+  - Rebuilt the sidebar chrome around native Orca tokens (`--orca-background`, `--orca-card`, `--orca-border`, `--orca-primary`, `--orca-radius`, `--orca-font-sans/mono`), removing duplicate mini-app headers and developer footers, elevating **Scope** and **Auto-fix** to the top of both Idle and Continuable views, adopting compact inset grouped expandable reviewer cards, and replacing greyed-out running walls with a clean read-only context strip.
+  - Redesigned `#cr-sticky-footer` into a crisp native macOS desktop inspector action bar adapting cleanly to Idle (`Start Review`), Running (48px single-row status + compact `Stop` button), Historical (`Viewing Round N` + `Back to latest`), and Continuable (`+ New review` / `Re-review` / `Fix & re-review`) across all 11 Orca UI languages at 100% and 125% zoom.
+  - Simplified the running view by removing the redundant Session Peek drawer and Open session button while keeping live progressive findings and one-click report opening front and center.
+- **Storefront Assets, Metadata & 11-Locale Documentation Refresh**:
+  - Upgraded `orca-plugin.json` to `v2.0.0` (retaining the exact **5 minimal capabilities**, **3 commands**, `"whenHidden": "keep"`, and `"engines": { "orca": ">=1.4.291" }` — zero re-consent required), re-rendered `assets/cover.png` and all 4 real-Chromium `1600×1000` storefront screenshots directly from the `v2.0.0` sidebar, refreshed `README.md` and all 10 localized `docs/README.*.md` guides with `v2.0.0`-pinned `/cr` skill URLs, and aligned pure-English `skills/cr/SKILL.md`.
+
+### Fixed
+- **Continuation Watchdog, Revision Stability & Lead Count Parity**:
+  - Anchored continuation watchdog lifetime, hooks, and elapsed timers to `activeRoundStartedAt` instead of initial Round 1 `startedAt`.
+  - Eliminated false run revision conflicts and redundant `findings-ledger.json` rewrite churn during reconciliation.
+  - Aligned Lead confirmation merged and pruned summary counts with the canonical ledger, fixed upward footer pick hints and duplicate outer continuation accordions across all 11 locales, and restored persistent Reset / clean Round 1 **New review** semantics.
+
 ## [1.7.0] - 2026-12-21
 
 ### Added

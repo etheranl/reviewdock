@@ -4,7 +4,7 @@
   <p><strong>Codex, Claude, Gemini, Devin ve Cursor kodunuzu ve mimarinizi Orca içinde birlikte incelesin — %100 yerel.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca'da Aç →</strong></a> ·
-    <a href="../CHANGELOG.md">v1.7.0 Değişiklikler</a> ·
+    <a href="../CHANGELOG.md">v2.0.0 Değişiklikler</a> ·
     <a href="../LICENSE">MIT Lisansı</a> ·
     <span>11 Dil</span>
   </p>
@@ -21,17 +21,17 @@
     <strong>Türkçe</strong> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v1.7.0 — Orca için Çoklu Ajan Kod ve Mimari İnceleme Tezgâhı" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Orca için Çoklu Ajan Kod ve Mimari İnceleme Tezgâhı" width="100%" />
 </div>
 
 ---
 
 ## Neden ReviewDock?
 
-- **8 Yapay Zeka Ajanıyla Kör Noktaları Yakalayın**: **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** ve **MiMo Code** üzerinde paralel bağımsız denetimler çalıştırın; aynı araçta çok modelli ek yuvalar (`+`) ve `2x` konsensüs rozetiyle.
-- **★ Lead Reviewer Gürültüyü Eler**: İsteğe bağlı bir **★ Lead Reviewer**, yinelenen bulguları kök nedenlerde birleştirir, engelleyicileri `#1/#2` sıralar, 2.+ tur düzeltme farklarını denetler, önem derecesini yeniden değerlendirir ve yanlış pozitif veya aşırı mühendisliği eler.
-- **Birleşik Kod ve Mimari İnceleme Akışı — Anahtarsız Otomatik Yakınsama**: Her inceleme **hem somut uygulama hatalarını hem mimari/tasarım kalitesini birlikte** denetler ve 6 kapsam sunar (`Oto`, `Commit edilmemiş`, `Son commit`, `Dal`, `Tüm depo` ve `Mevcut sohbet / tasarım`; temiz depoda veya Git dışı klasörde `Oto` otomatik olarak `Mevcut sohbet / tasarım` kapsamına geçer). `>= 2` inceleyiciyle **★ Lead Reviewer** seçilirse doğrudan Lead kürasyonu çalışır (çapraz inceleme atlanır); Lead seçilmezse **tur içi eşler arası çapraz inceleme otomatik çalışır**. **Otomatik düzeltme** (`fix-*.patch` LIFO) veya isteğe bağlı notlarla salt okunur duraklama desteklenir.
-- **%100 Yerel Öncelikli, Sıfır Telemetri**: Etkin Orca sohbetinizi yeniden kullanır (0 ek sekme), asla otomatik commit/push yapmaz, bulut/proxy kullanmaz ve Orca açık/koyu temasıyla 11 diline otomatik uyar.
+- **8 Yapay Zeka Ajanıyla Kör Noktaları Yakalayın**: **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** ve **MiMo Code** üzerinde paralel bağımsız denetimler çalıştırın; otomatik en güncel model izleme (`Latest`), ek yuvalar (`+`) ve `2x` konsensüs rozetiyle.
+- **Birleşik Kod ve Mimari İnceleme Akışı — Anahtarsız Otomatik Yakınsama**: Her inceleme **hem somut uygulama hatalarını hem mimari/tasarım kalitesini birlikte** denetler ve 6 kapsam sunar (`Oto`, `Commit edilmemiş`, `Son commit`, `Dal`, `Tüm depo` ve `Mevcut sohbet / tasarım`; temiz depoda veya Git dışı klasörde `Oto` otomatik olarak `Mevcut sohbet / tasarım` kapsamına geçer). `>= 2` inceleyiciyle **★ Lead Reviewer** seçilirse doğrudan kürasyon (yineleme birleştirme, `#1/#2` sıralama, gürültü eleme) çalışır; Lead seçilmezse **tur içi çapraz inceleme otomatik çalışır**.
+- **Apple macOS HIG Kenar Çubuğu, Canlı Bulgular ve Çok Turlu Sayfalayıcı**: Çalışırken canlı ilerleyen bulguları izleyin, `◀ R1 / R2 ▶` ile önceki turları ve yama özetlerini salt okunur inceleyin, devam görünümünde **Otomatik Düzeltme** veya ekibi düzenleyin ve `fix-*.patch` LIFO ile yamaları tek tıkla geri alın.
+- **%100 Yerel Öncelikli, Sıfır Telemetri**: Etkin Orca sohbetinizi yeniden kullanır (0 ek sekme), asla otomatik commit/push yapmaz, yalnızca **5 asgari yetki** ister ve Orca açık/koyu temasıyla 11 diline otomatik uyar.
 
 ## 2 Adımda Hızlı Başlangıç
 
@@ -47,22 +47,22 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-dark.png" alt="Lead sıralaması, 2x konsensüs ve yama geri alma ile kürasyonlu bulgu defteri" width="100%" />
-      <p align="center"><strong>Kürasyonlu Bulgu Defteri ve Yama Geri Alma</strong><br/><sub>#1/#2 Lead sırası, 2x konsensüs, gürültü eleme, satır içi triyaj, Geri Al ve manuel +1 tur</sub></p>
+      <img src="../assets/screenshot-dark.png" alt="6 kademeli kapsam, üstte Otomatik Düzeltme, Apple macOS HIG kenar çubuğu ve ek yuvalar" width="100%" />
+      <p align="center"><strong>Birleşik Kurulum, Üstte Otomatik Düzeltme &amp; (+) Yuvalar</strong><br/><sub>6 kademeli kapsam, üstte Otomatik Düzeltme, macOS HIG kenar çubuğu, Codex Fast hook, Devin seçici ve (+) yuvalar</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer düğmesi, canlı rol akışı ve Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, Üstte Otomatik Düzeltme ve Codex Fast</strong><br/><sub>6 kademeli birleşik kapsam, üstte Otomatik Düzeltme, kompakt macOS sabit alt çubuk, Codex Fast hook ve Devin seçici</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="Çok turlu sayfalayıcı, Lead kürasyonu, satır içi triyaj ve yama geri alma" width="100%" />
+      <p align="center"><strong>Çok Turlu Sayfalayıcı, Lead Kürasyonu &amp; Yama Geri Alma</strong><br/><sub>◀ R1 / R2 ▶ geçmiş sayfalayıcı, #1/#2 Lead sırası, satır içi triyaj, Geri Al ve kompakt macOS alt çubuğu</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="Mimari çapraz inceleme, yerleşik okuyucu ve sahip notu ile devam" width="100%" />
-      <p align="center"><strong>Otomatik Çapraz İnceleme ve Sahip Notu Devamı</strong><br/><sub>Lead olmadan otomatik çapraz inceleme veya Lead doğrudan kürasyonu, yerleşik Markdown okuyucu ve sahip notları</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="Canlı bulgular, otomatik çapraz inceleme, 48px Durdur çubuğu ve yerleşik Markdown okuyucu" width="100%" />
+      <p align="center"><strong>Canlı Bulgular, Çapraz İnceleme &amp; Rapor Okuyucu</strong><br/><sub>Çalışırken canlı bulgu önizlemesi, otomatik tur içi çapraz inceleme, 48px Durdur çubuğu ve yerleşik okuyucu</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-light.png" alt="Sürükle-bırak ve 11 dille uyarlanabilir Orca açık teması" width="100%" />
-      <p align="center"><strong>Açık Tema ve Yerel Öncelikli İncelik</strong><br/><sub>Yerel Orca tema belirteçleri, 11 dil, sürükle-bırak sıralama ve çok modelli (+) yuvalar</sub></p>
+      <img src="../assets/screenshot-light.png" alt="Yerel macOS açık teması, üstte Otomatik Düzeltme ve çok turlu bulgu defteri" width="100%" />
+      <p align="center"><strong>macOS Açık Tema &amp; Yerel Öncelikli İncelik</strong><br/><sub>Yerel Orca tema belirteçleri, 11 dil, üstte Otomatik Düzeltme, çok turlu defter ve sıfır telemetri</sub></p>
     </td>
   </tr>
 </table>
@@ -94,11 +94,11 @@ ReviewDock, **5 asgari yetki** ile `trusted-worker` eklentisi olarak çalışır
 
 ## İsteğe Bağlı: `/cr` Sohbet Yeteneği
 
-Herhangi bir proje sohbetinde `/cr` yazarak çok turlu inceleme başlatmak için `v1.7.0` sürümüne sabitlenmiş İngilizce yeteneği kurun:
+Herhangi bir proje sohbetinde `/cr` yazarak çok turlu inceleme başlatmak için `v2.0.0` sürümüne sabitlenmiş İngilizce yeteneği kurun:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>
