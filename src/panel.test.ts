@@ -2515,7 +2515,8 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           events['cr.stateChanged'](copy(fixture));
           await tick();
           const ctxStrip = q('#cr-running-context-strip');
-          check(Boolean(ctxStrip) && ctxStrip.textContent.includes(expArch), loc + ' 进行中上下文条应展示 Architecture 标签: ' + (ctxStrip && ctxStrip.textContent));
+          const ctxLineText = (ctxStrip && ctxStrip.querySelector('.running-context-line') && ctxStrip.querySelector('.running-context-line').textContent || '').trim();
+          check(Boolean(ctxStrip) && !ctxLineText.startsWith(expArch + ' ·') && !ctxLineText.startsWith(expCode + ' ·'), loc + ' 统一审阅流进行中上下文条省略旧模式前缀: ' + ctxLineText);
           const modeBadge = q('[data-run-mode="architecture"]');
           const stopBtn = q('[data-action="stop-review"]');
           const elapsed = q('.run-elapsed');
@@ -5970,7 +5971,7 @@ test('real Chromium verifies clean running view (read-only context strip + full-
         const ctxFocus = q('[data-running-context-focus="true"]');
         const activeZoneEl = q('#cr-run-active-zone');
         check(Boolean(mainCard) && mainCard.dataset.viewCard === 'running' && mainCard.dataset.runningLocked === 'true', 'Active review renders inside clean running surface');
-        check(Boolean(ctxStrip) && ctxStrip.textContent.includes('Code') && ctxStrip.textContent.includes('Codex') && ctxStrip.textContent.includes('★ Antigravity'), 'Read-only context summary strip shows mode, scope, Lead roster, and fix policy: ' + (ctxStrip && ctxStrip.textContent));
+        check(Boolean(ctxStrip) && !ctxStrip.textContent.startsWith('Code') && ctxStrip.textContent.includes('Auto') && ctxStrip.textContent.includes('Codex') && ctxStrip.textContent.includes('★ Antigravity'), 'Read-only context summary strip omits legacy Code prefix and shows scope, Lead roster, and fix policy: ' + (ctxStrip && ctxStrip.textContent));
         check(Boolean(ctxFocus) && ctxFocus.textContent.includes('Focus: Check auth flow'), 'Optional truncated 1-line focus note renders when active focus is non-empty');
         check(!q('#cr-setup-fields') && !q('#cr-focus-input') && !q('#cr-scope-select') && !q('.role-flow'), 'Must NOT render greyed-out disabled top setup form while running');
         check(!q('#cr-agents-section') && !q('#other-disclosure') && !q('.agent-card') && !q('#cr-options-drawer'), 'Must NOT render greyed-out disabled agent cards or options drawer while running');
@@ -7523,6 +7524,8 @@ test('Codex P0/P1 & Item 117 Real-Viewport Audit: disabled styles, 0-reviewer/no
         };
         events['cr.runChanged'](copy(liveRun));
         await tick();
+        const liveCtxText = (q('#cr-running-context-strip') && q('#cr-running-context-strip').textContent || '').trim();
+        check(liveCtxText.startsWith('自动') && !liveCtxText.startsWith('代码') && !liveCtxText.startsWith('架构方案'), 'Unified running context strip omits legacy mode prefix and starts with scope: ' + liveCtxText);
         const stopBtn = q('#cr-sticky-footer [data-action="stop-review"]');
         stopBtn.focus();
         check(document.activeElement === stopBtn, 'Stop button focused before live poll');

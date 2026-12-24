@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer, живая схема ролей и Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, живая схема и Codex Fast</strong><br/><sub>Переключатель Код/Архитектура, компактная схема, хук Codex Fast и 3-шаговый выбор Devin</sub></p>
+      <p align="center"><strong>★ Lead Reviewer, Автофикс сверху и Codex Fast</strong><br/><sub>Единая 6-уровневая область, автофикс сверху, компактная нижняя панель в стиле macOS, хук Codex Fast и выбор Devin</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="Архитектурное перекрёстное ревью, встроенный просмотрщик и заметка владельца" width="100%" />
-      <p align="center"><strong>Архитектура и продолжение с заметкой</strong><br/><sub>Независимое + перекрёстное + Lead в 1 раунде, встроенный просмотрщик и заметки владельца</sub></p>
+      <p align="center"><strong>Авто-перекрёстное ревью и продолжение с заметкой</strong><br/><sub>Автоматическое перекрёстное ревью без Lead или прямая курация Lead, встроенный просмотрщик и заметки владельца</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Адаптивная светлая тема Orca с перетаскиванием и 11 языками" width="100%" />
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Полный справочник, команды и пути файлов</strong></summary>
 
 - **Профили по worktree (`workspaceProfiles`)**: 3-уровневое наследование в `~/.orca/cr-models.json` (`.lock` + SHA-256 CAS).
-- **6 уровней единой области, автоматическая сходимость и реестр**: `Авто` (в чистом репозитории — `Текущий диалог / план`), `Незакоммиченные`, `Последний коммит`, `Ветка`, `Full repo` и `Текущий диалог / план`; `findings-ledger.json` (`RD-NNN`); `>= 2` ревьюеров с Lead — прямая курация, без Lead — автоматическое перекрёстное ревью; продолжение с `owner-notes.md` (`0o600`) и **Повторить недостающих (n)**.
+- **6 уровней единой области, автофикс сверху и компактная панель macOS**: `Авто` (в чистом репозитории — `Текущий диалог / план`), `Незакоммиченные`, `Последний коммит`, `Ветка`, `Full repo` и `Текущий диалог / план`; `findings-ledger.json` (`RD-NNN`); `>= 2` ревьюеров с Lead — прямая курация, без Lead — автоматическое перекрёстное ревью; **Автофикс** расположен сверху в режиме ожидания и продолжения с компактной закреплённой панелью macOS, `owner-notes.md` (`0o600`) и **Повторить недостающих (n)**.
 - **Сходимость при остановке и локальные кэши только для чтения**: **Стоп** гарантирует статус `STOPPED` для прерванных раундов. Для поиска моделей читаются локально в режиме чтения `agent-model-catalog.db`, `profile-state.db`, `acp-messages` и `devin models list`; `DEVIN_MODEL` применяется к `devin acp` во время активного запуска, если не передан явный `--model`.
 - **Команды**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; переменная `REVIEWDOCK_UI_LOCALE`.
 

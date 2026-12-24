@@ -18175,10 +18175,8 @@
             partsHtml.push('<strong>' + esc(T('botWsBadge')) + '</strong>')
             if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
           } else {
-            var runMode = (lr && lr.reviewMode) || getReviewMode(snap.config)
             var runScope = (lr && lr.reviewScope) || getReviewScope(snap.config)
-            partsHtml.push('<strong>' + esc(getReviewModeLabel(runMode)) + '</strong>')
-            partsHtml.push(esc(getReviewScopeLabel(runScope)))
+            partsHtml.push('<strong>' + esc(getReviewScopeLabel(runScope)) + '</strong>')
             if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
             var activeSlotCount = launched ? launched.length : getSelectedReviewers(snap.config).length
             if (activeSlotCount >= 2 && !leadId) {
@@ -18441,7 +18439,6 @@
           var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
           var curRosterNames = reviewers.length > 0 ? reviewers.map(shortFlowSlotName).join(sep) : T('noneSelected')
           var curSummaryParts = [
-            getReviewModeLabel(activeMode),
             isBotReadOnly ? T('botWsBadge') : getReviewScopeLabel(activeScope),
             curRosterNames
           ]
@@ -18614,12 +18611,7 @@
           var liveMode = getReviewMode(snap.config)
           var liveScope = getReviewScope(snap.config)
           var modeOrScopeDrifted = liveMode !== runMode || (Boolean(runScope) && liveScope !== runScope)
-          var frozenModeScope = [
-            getReviewModeLabel(runMode),
-            runScope ? getReviewScopeLabel(runScope) : ''
-          ]
-            .filter(Boolean)
-            .join(' · ')
+          var frozenModeScope = runScope ? getReviewScopeLabel(runScope) : ''
 
           var priorFixMode =
             lr.fixPlan && lr.fixPlan.executor === 'origin'

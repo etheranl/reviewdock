@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer 切换、实时角色流程图与 Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer、实时流程图与 Codex Fast</strong><br/><sub>代码/架构双模式切换、紧凑实时角色流、Codex Fast 终端 Hook 与 Devin 三段式选择器</sub></p>
+      <p align="center"><strong>★ Lead Reviewer、顶部自动修复与 Codex Fast</strong><br/><sub>6 档统一范围、顶部自动修复、紧凑 macOS 底部操作栏、Codex Fast 终端 Hook 与 Devin 三段式选择器</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="架构模式轮内互审、内置报告阅读器与补充说明继续下一轮" width="100%" />
-      <p align="center"><strong>架构轮内互审与补充说明续轮</strong><br/><sub>轮内独立评审 + 同行互审 + Lead 定稿、内置 Markdown 阅读器与可选补充说明继续第 2 轮</sub></p>
+      <p align="center"><strong>自动同行互审与补充说明续轮</strong><br/><sub>未选 Lead 自动轮内互审或选 Lead 直接终审、内置 Markdown 阅读器与可选补充说明续轮</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="自适应 Orca 浅色主题与拖拽排序" width="100%" />
@@ -108,7 +108,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 - **6 档统一范围与零开关自动收敛**：支持 `自动`（有代码改动审代码，干净仓库或非 Git 目录自动回退`当前对话 / 方案`）、`未提交改动`、`最近一次提交`、`当前分支`、`全仓库`（`Full repo`，含 `reviewdock-coverage` 追踪）与`当前对话 / 方案`（提炼 `proposal-brief.md`）；`≥ 2` 代理选 Lead 走终审，未选 Lead 自动轮内同行互审。
 - **停止收敛与本机只读缓存**：点击**停止**保证中断轮次结论为 `STOPPED`（绝不误判为 `PASS`）并保留部分补丁供撤销。模型发现与焦点识别仅做本机只读读取（`agent-model-catalog.db`、`profile-state.db`、`acp-messages` 与 `devin models list`）；活跃评审期间对 `devin acp` 注入 `DEVIN_MODEL`（显式传入 `--model` 时跳过）。
 - **逐条缺陷账本与确定性门禁**：跨轮稳定 `RD-NNN`、`prepare-triage.mjs` 同步预分诊、未解析报告 / 缺 R2+ 验证 / 无效 Lead 确认 fail-closed 为 `INCOMPLETE`、一键 `Approve & Pass` 签核、**仅重跑缺失 (n)** 结转与零会话**按有效报告结算**。
-- **拆分修复控制与主按钮续轮**：主开关**自动修复并复审** + 子开关**改由 Reviewer 修复**（提出者顺序自修或单评审自修并附未独立复核提示）；可写模式触达上限/中止且仍有高/中阻断项时，主按钮直接显示**继续修复并复审 (第 N 轮)**，次级提供**仅复审 (第 N 轮)**（手动改完后纯只读回归验证，不触发自动修复）与**新开审阅**；只读模式审完暂停后主按钮直接显示**继续第 N 轮审阅**（可选 `owner-notes.md` `0o600`，不污染工作区 `focus`）。
+- **顶部自动修复与紧凑 macOS 底部操作栏**：空闲态与可续审态均将**自动修复**（`关闭` / `当前会话` / `评审代理`，附 `fix-*.patch` LIFO 撤销）置于顶部；底部紧凑 macOS 桌面固定操作栏随状态清晰呈现主次动作（`开始审阅`、`停止`、`修复并复审` / `仅复审` / `新建审阅` 及可选 `owner-notes.md` `0o600`）。
 - **内置命令**：`ReviewDock: Toggle Panel`、`ReviewDock: Start Workspace Review`、`ReviewDock: Refresh Model Catalog`。
 - **路径**：`~/.orca/cr-models.json`、`~/.orca/cr-reports/<project>/<runId>/`、`~/.orca/cr-reports/<project>/HISTORY.md`、环境变量 `REVIEWDOCK_UI_LOCALE`。
 

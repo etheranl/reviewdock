@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="assets/screenshot-lead-flow.png" alt="Multi-agent setup with Lead Reviewer toggle, live role pipeline, and Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, Live Role Pipeline &amp; Codex Fast</strong><br/><sub>Code/Architecture toggle, live pipeline strip, Codex Fast terminal hook, and Devin 3-stage picker</sub></p>
+      <p align="center"><strong>★ Lead Reviewer, Top Auto-Fix &amp; Codex Fast</strong><br/><sub>Unified 6-tier scope, top-placed Auto-fix, compact macOS sticky footer, Codex Fast hook, and Devin 3-stage picker</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="assets/screenshot-architecture.png" alt="Architecture mode cross-review, built-in report reader, and owner-note continuation" width="100%" />
-      <p align="center"><strong>Architecture Cross-Review &amp; Owner-Note Next Round</strong><br/><sub>Intra-round independent + peer cross-review + Lead decision, built-in report reader, and optional owner notes</sub></p>
+      <p align="center"><strong>Auto Cross-Review &amp; Owner-Note Next Round</strong><br/><sub>Automatic peer cross-review (no Lead) or Lead curation, built-in report reader, and optional owner notes</sub></p>
     </td>
     <td width="50%">
       <img src="assets/screenshot-light.png" alt="Adaptive Orca light theme with drag-to-reorder agents and 11 languages" width="100%" />
@@ -109,7 +109,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 - **6-Tier Unified Scope & Live Preview**: `Auto` (reviews changes when present, or falls back smoothly to `Conversation / Proposal` on clean repos/non-Git folders), `Uncommitted`, `Last commit`, `Branch`, `Full repo` (with `reviewdock-coverage` tracking), and `Conversation / Proposal` (distilled `proposal-brief.md`). Automatic convergence: `>= 2` reviewers with **★ Lead** runs Lead curation directly; `>= 2` reviewers without Lead runs automatic intra-round peer cross-review.
 - **Stop Convergence & Local Read-Only Caches**: Clicking **Stop** settles interrupted runs cleanly as `STOPPED` (never falsely `PASS`) and captures partial patches for Undo. For model discovery and active-chat detection, ReviewDock performs local read-only reads of `agent-model-catalog.db`, `profile-state.db`, Devin Desktop's `acp-messages`, and local `devin models list` output; `DEVIN_MODEL` applies to `devin acp` launches during an active ReviewDock run unless explicit `--model` is passed.
 - **Per-Finding Ledger (`findings-ledger.json`) & Deterministic Gate**: Stable `RD-NNN` IDs across rounds, `prepare-triage.mjs` synchronous pre-triage, fail-closed `INCOMPLETE` on unparsed reports / missing R2+ `reviewdock-verification` / invalid Lead confirmation, one-click `Approve & Pass` sign-off, and **Retry missing (n)** carry-forward + zero-session **Settle valid**.
-- **Split Auto-Fix & Primary-CTA Continuations**: Master **Auto-fix & re-review** (reused current chat edits; downgrades cleanly to read-only if non-Git or no origin chat) + subordinate **Fix with reviewer** (proposer-owned sequential self-fix or single-reviewer self-fix with unverified notice); when writable runs stop at `maxRounds`/halt with High/Medium blockers remaining, the primary button promotes **Fix & re-review (RN)** with secondary **Re-review only (RN)** (read-only regression check of manual fixes) and **New review**; read-only paused runs promote **Continue Round N** + **New review** with optional `owner-notes.md` (`0o600`) across both Code and Architecture modes.
+- **Top-Placed Auto-Fix &amp; Compact macOS Sticky Footer**: Auto-fix (`Off` / `Current chat` / `Reviewers`) sits right at the top in both Idle and Continuable views with reversible `fix-*.patch` LIFO undo; the compact macOS desktop sticky action bar adapts seamlessly to Idle (`Start Review`), Running (`Stop`), and Continuable (`Fix & re-review` / `Re-review only` / `New review`, plus optional `owner-notes.md` `0o600`).
 - **11 Built-In Languages**: Defaults to English and follows Orca `uiLanguage` (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`), or override via `REVIEWDOCK_UI_LOCALE`.
 
 ### Commands

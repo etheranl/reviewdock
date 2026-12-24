@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer düğmesi, canlı rol akışı ve Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, Canlı Rol Akışı ve Codex Fast</strong><br/><sub>Kod/Mimari geçişi, kompakt akış şeridi, Codex Fast hook ve 3 aşamalı Devin seçici</sub></p>
+      <p align="center"><strong>★ Lead Reviewer, Üstte Otomatik Düzeltme ve Codex Fast</strong><br/><sub>6 kademeli birleşik kapsam, üstte Otomatik Düzeltme, kompakt macOS sabit alt çubuk, Codex Fast hook ve Devin seçici</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="Mimari çapraz inceleme, yerleşik okuyucu ve sahip notu ile devam" width="100%" />
-      <p align="center"><strong>Mimari Çapraz İnceleme ve Sahip Notu Devamı</strong><br/><sub>Tek turda bağımsız + çapraz + Lead, yerleşik Markdown okuyucu ve isteğe bağlı sahip notları</sub></p>
+      <p align="center"><strong>Otomatik Çapraz İnceleme ve Sahip Notu Devamı</strong><br/><sub>Lead olmadan otomatik çapraz inceleme veya Lead doğrudan kürasyonu, yerleşik Markdown okuyucu ve sahip notları</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Sürükle-bırak ve 11 dille uyarlanabilir Orca açık teması" width="100%" />
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Tam Özellik Referansı, Komutlar ve Dosya Yolları</strong></summary>
 
 - **Worktree Profilleri (`workspaceProfiles`)**: `~/.orca/cr-models.json` içinde 3 katmanlı miras (`.lock` + SHA-256 CAS).
-- **6 Kademeli Birleşik Kapsam, Otomatik Yakınsama ve Defter**: `Oto` (temiz depoda `Mevcut sohbet / tasarım` kapsamına döner), `Commit edilmemiş`, `Son commit`, `Dal`, `Full repo` ve `Mevcut sohbet / tasarım`; `findings-ledger.json` (`RD-NNN`); `>= 2` inceleyici + Lead doğrudan kürasyon, Lead yoksa otomatik çapraz inceleme; `owner-notes.md` (`0o600`) ile devam ve **Eksikleri yeniden dene (n)**.
+- **6 Kademeli Birleşik Kapsam, Üstte Otomatik Düzeltme ve macOS Sabit Alt Çubuk**: `Oto` (temiz depoda `Mevcut sohbet / tasarım` kapsamına döner), `Commit edilmemiş`, `Son commit`, `Dal`, `Full repo` ve `Mevcut sohbet / tasarım`; `findings-ledger.json` (`RD-NNN`); `>= 2` inceleyici + Lead doğrudan kürasyon, Lead yoksa otomatik çapraz inceleme; boşta ve devam edilebilir görünümlerde üstte **Otomatik Düzeltme** ve kompakt macOS sabit alt çubuk ile `owner-notes.md` (`0o600`) ve **Eksikleri yeniden dene (n)**.
 - **Durdurma Yakınsaması ve Yerel Salt Okunur Önbellekler**: **Durdur**, kesilen turları daima `STOPPED` olarak kapatır. Model keşfi için yalnızca yerel salt okunur olarak `agent-model-catalog.db`, `profile-state.db`, `acp-messages` ve `devin models list` okunur; açıkça `--model` verilmedikçe etkin çalıştırma sırasında `devin acp` için `DEVIN_MODEL` uygulanır.
 - **Komutlar**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; ortam değişkeni `REVIEWDOCK_UI_LOCALE`.
 

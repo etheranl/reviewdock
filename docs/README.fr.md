@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer, pipeline de rôles en direct et Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, pipeline en direct &amp; Codex Fast</strong><br/><sub>Bascule Code/Architecture, schéma compact, hook Codex Fast et sélecteur Devin 3 étapes</sub></p>
+      <p align="center"><strong>★ Lead Reviewer, Auto-fix en haut &amp; Codex Fast</strong><br/><sub>Portée unifiée à 6 niveaux, Auto-fix en haut, barre inférieure fixe compacte macOS, hook Codex Fast et sélecteur Devin</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="Revue croisée Architecture, lecteur intégré et suite avec note propriétaire" width="100%" />
-      <p align="center"><strong>Architecture &amp; suite avec note propriétaire</strong><br/><sub>Indépendant + croisée + Lead en 1 tour, lecteur Markdown intégré et notes optionnelles</sub></p>
+      <p align="center"><strong>Revue croisée automatique &amp; suite avec note</strong><br/><sub>Revue croisée automatique sans Lead ou curation directe du Lead, lecteur Markdown intégré et notes optionnelles</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Thème clair adaptatif Orca avec glisser-déposer et 11 langues" width="100%" />
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Référence complète, commandes et chemins</strong></summary>
 
 - **Profils par worktree (`workspaceProfiles`)** : héritage sur 3 niveaux dans `~/.orca/cr-models.json` (`.lock` + SHA-256 CAS).
-- **Portée unifiée à 6 niveaux, convergence automatique & registre** : `Auto` (bascule vers `Conversation / Proposition` si le dépôt est propre), `Non commité`, `Dernier commit`, `Branche`, `Full repo` et `Conversation / Proposition` ; `findings-ledger.json` (`RD-NNN`) ; `>= 2` réviseurs avec Lead lancent la curation directe et sans Lead la revue croisée automatique ; poursuite avec `owner-notes.md` (`0o600`) et **Relancer manquants (n)**.
+- **Portée unifiée à 6 niveaux, Auto-fix en haut &amp; pied fixe macOS** : `Auto` (bascule vers `Conversation / Proposition` si le dépôt est propre), `Non commité`, `Dernier commit`, `Branche`, `Full repo` et `Conversation / Proposition` ; `findings-ledger.json` (`RD-NNN`) ; `>= 2` réviseurs avec Lead lancent la curation directe et sans Lead la revue croisée automatique ; **Auto-fix** placé en haut en mode inactif et continuable, barre d'actions fixe compacte macOS, `owner-notes.md` (`0o600`) et **Relancer manquants (n)**.
 - **Convergence à l'arrêt & caches locaux en lecture seule** : **Arrêter** conclut toujours tout tour interrompu en `STOPPED`. Pour la découverte des modèles, ReviewDock lit localement en lecture seule `agent-model-catalog.db`, `profile-state.db`, `acp-messages` et `devin models list` ; `DEVIN_MODEL` s'applique à `devin acp` pendant une exécution active sauf `--model` explicite.
 - **Commandes** : `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog` ; variable `REVIEWDOCK_UI_LOCALE`.
 

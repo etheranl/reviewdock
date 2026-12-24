@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer・ライブ役割パイプライン・Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer・ライブ役割図・Codex Fast</strong><br/><sub>コード／アーキテクチャ切替、コンパクト役割フロー、Codex Fast Hook、Devin 3 段階ピッカー</sub></p>
+      <p align="center"><strong>★ Lead Reviewer・上部自動修正・Codex Fast</strong><br/><sub>6 段階統一スコープ、上部配置の自動修正、コンパクトな macOS 固定フッター、Codex Fast Hook、Devin 3 段階ピッカー</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="アーキテクチャ相互レビュー・内蔵ビューア・補足メモ続行" width="100%" />
-      <p align="center"><strong>アーキテクチャ相互レビューと補足メモ続行</strong><br/><sub>ラウンド内独立＋相互レビュー＋Lead 決定、内蔵 Markdown ビューア、任意の補足メモで第 2 ラウンドへ</sub></p>
+      <p align="center"><strong>自動相互レビューと補足メモ続行</strong><br/><sub>Lead 未指定で自動ピア相互レビュー・指定で直接キュレーション、内蔵 Markdown ビューア、任意の補足メモ続行</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Orca ライトテーマとドラッグ並び替え" width="100%" />
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>詳細機能・コマンド・設定ファイルパス</strong></summary>
 
 - **ワークツリー別独立プロファイル（`workspaceProfiles`）**：3 層解決（現在ワークツリー → 同一リポ最新 sibling 継承 → グローバル既定）を `~/.orca/cr-models.json` に安全保存（`.lock` + SHA-256 CAS）。
-- **6 段階統一スコープ・自動収束・台帳**：`自動`（クリーン時は `現在の会話 / 提案` へフォールバック）/`未コミット`/`直近コミット`/`ブランチ`/`Full repo`（全リポジトリ）/`現在の会話 / 提案`、`findings-ledger.json`（`RD-NNN`）、2 名以上＋Lead で直接キュレーション・Lead 未指定で自動ピア相互レビュー、書き込み／読み取り専用続行と `owner-notes.md`（`0o600`）、不足分のみ再実行。
+- **6 段階統一スコープ・上部自動修正・macOS 固定フッター**：`自動`（クリーン時は `現在の会話 / 提案` へフォールバック）/`未コミット`/`直近コミット`/`ブランチ`/`Full repo`（全リポジトリ）/`現在の会話 / 提案`、`findings-ledger.json`（`RD-NNN`）、2 名以上＋Lead で直接キュレーション・Lead 未指定で自動ピア相互レビュー；待機・続行どちらでも上部に**自動修正**を配置し、コンパクトな macOS 固定アクションバーから `owner-notes.md`（`0o600`）続行や不足分のみ再実行に対応。
 - **停止収束とローカル読み取り専用キャッシュ**：**停止**押下時は中断ラウンドを必ず `STOPPED` として確定します。モデル検出は `agent-model-catalog.db`・`profile-state.db`・`acp-messages`・`devin models list` をローカル読み取り専用で参照し、アクティブ実行中の `devin acp` 起動時のみ `DEVIN_MODEL` を適用します（明示的 `--model` 指定時は除外）。
 - **コマンド**：`ReviewDock: Toggle Panel`、`ReviewDock: Start Workspace Review`、`ReviewDock: Refresh Model Catalog`；環境変数 `REVIEWDOCK_UI_LOCALE`。
 

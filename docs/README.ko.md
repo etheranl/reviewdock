@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer 토글, 실시간 역할 파이프라인 및 Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, 실시간 역할 흐름 &amp; Codex Fast</strong><br/><sub>코드/아키텍처 전환, 컴팩트 역할 파이프라인, Codex Fast 훅 및 Devin 3단계 선택기</sub></p>
+      <p align="center"><strong>★ Lead Reviewer, 상단 자동 수정 &amp; Codex Fast</strong><br/><sub>6단계 통합 범위, 상단 배치 자동 수정, 컴팩트 macOS 고정 푸터, Codex Fast 훅 및 Devin 3단계 선택기</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="아키텍처 교차 리뷰, 내장 리포트 뷰어 및 메모 다음 라운드" width="100%" />
-      <p align="center"><strong>아키텍처 교차 리뷰 &amp; 소유자 메모 계속</strong><br/><sub>라운드 내 독립 + 동료 교차 리뷰 + Lead 결정, 내장 Markdown 뷰어 및 선택 메모로 2라운드 계속</sub></p>
+      <p align="center"><strong>자동 교차 리뷰 &amp; 소유자 메모 계속</strong><br/><sub>Lead 미지정 시 자동 동료 교차 리뷰 또는 Lead 직접 큐레이션, 내장 Markdown 뷰어 및 선택 메모 계속</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Orca 라이트 테마 및 드래그 정렬" width="100%" />
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>상세 기능, 명령어 및 설정 경로</strong></summary>
 
 - **워크트리별 독립 프로필(`workspaceProfiles`)**: 3단계 상속(현재 워크트리 → 같은 저장소 최신 sibling → 전역 기본값)을 `~/.orca/cr-models.json`에 안전 저장(`.lock` + SHA-256 CAS).
-- **6단계 통합 범위·자동 수렴·원장**: `자동`(클린 시 `현재 대화 / 제안서` 자동 전환) / `커밋 전` / `최근 커밋` / `브랜치` / `Full repo`(전체 저장소) / `현재 대화 / 제안서`, `findings-ledger.json`(`RD-NNN`), 2명 이상 + Lead 지정 시 직접 큐레이션·미지정 시 자동 교차 리뷰, `owner-notes.md`(`0o600`) 계속 실행 및 누락 리뷰어만 재시도.
+- **6단계 통합 범위·상단 자동 수정·macOS 고정 푸터**: `자동`(클린 시 `현재 대화 / 제안서` 자동 전환) / `커밋 전` / `최근 커밋` / `브랜치` / `Full repo`(전체 저장소) / `현재 대화 / 제안서`, `findings-ledger.json`(`RD-NNN`), 2명 이상 + Lead 지정 시 직접 큐레이션·미지정 시 자동 교차 리뷰; 대기 및 계속 화면 상단의 **자동 수정**과 컴팩트 macOS 고정 액션 바에서 `owner-notes.md`(`0o600`) 계속 실행 및 누락 리뷰어만 재시도 지원.
 - **중지 수렴 및 로컬 읽기 전용 캐시**: **중지** 시 중단된 라운드는 항상 `STOPPED`로 확정됩니다. 모델 탐색은 `agent-model-catalog.db`, `profile-state.db`, `acp-messages`, `devin models list`를 로컬 읽기 전용으로 참조하며, 활성 실행 중 `devin acp` 실행에만 `DEVIN_MODEL`을 적용합니다(명시적 `--model` 전달 시 제외).
 - **명령어**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; 환경 변수 `REVIEWDOCK_UI_LOCALE`.
 

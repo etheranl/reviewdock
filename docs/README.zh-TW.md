@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead Reviewer 切換、即時角色流程圖與 Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer、即時流程圖與 Codex Fast</strong><br/><sub>程式碼/架構雙模式、精簡即時角色流、Codex Fast 終端 Hook 與 Devin 三段式選擇器</sub></p>
+      <p align="center"><strong>★ Lead Reviewer、頂部自動修復與 Codex Fast</strong><br/><sub>6 級統一範圍、頂部自動修復、精簡 macOS 底部操作列、Codex Fast 終端 Hook 與 Devin 三段式選擇器</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="架構模式輪內互審、內建報告閱讀器與補充說明續輪" width="100%" />
-      <p align="center"><strong>架構輪內互審與補充說明續輪</strong><br/><sub>輪內獨立審查 + 同儕互審 + Lead 定稿、內建 Markdown 閱讀器與可選補充說明繼續第 2 輪</sub></p>
+      <p align="center"><strong>自動同儕互審與補充說明續輪</strong><br/><sub>未選 Lead 自動輪內互審或選 Lead 直接終審、內建 Markdown 閱讀器與可選補充說明續輪</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="自適應 Orca 淺色主題與拖曳排序" width="100%" />
@@ -107,7 +107,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 - **每工作區獨立設定（`workspaceProfiles`）**：三層解析（目前工作區覆寫 → 同倉最近 sibling 唯讀繼承 → 全域預設），儲存於 `~/.orca/cr-models.json`（獨佔 `.lock` + SHA-256 CAS）。
 - **6 級統一範圍與零開關自動收斂**：`自動`（有變更審程式碼，乾淨倉庫或非 Git 目錄自動回退`目前對話 / 方案`）、`未提交變更`、`最新提交`、`目前分支`、`全倉庫`（`Full repo`，含 `reviewdock-coverage`）與`目前對話 / 方案`（提煉 `proposal-brief.md`）；`≥ 2` 代理選 Lead 走終審，未選 Lead 自動輪內同儕互審。
 - **停止收斂與本機唯讀快取**：點擊**停止**保證中斷輪次結算為 `STOPPED`（絕不誤判為 `PASS`）。模型探索與焦點識別僅本機唯讀讀取 `agent-model-catalog.db`、`profile-state.db`、`acp-messages` 與 `devin models list`；活躍審查期間對 `devin acp` 注入 `DEVIN_MODEL`（顯式傳入 `--model` 時略過）。
-- **缺陷帳本、決定性門禁與主按鈕續輪**：跨輪穩定 `RD-NNN`、`prepare-triage.mjs`、可寫模式觸達上限後主按鈕直接顯示**繼續修復並複審 (第 N 輪)** 與唯讀**僅複審 (第 N 輪)** / **新開審閱**、唯讀暫停主按鈕顯示**繼續第 N 輪審閱**（可選 `owner-notes.md` `0o600`）、**僅重試缺失 (n)** 與零工作階段**按有效報告結算**。
+- **缺陷帳本、頂部自動修復與精簡 macOS 底部操作列**：跨輪穩定 `RD-NNN`、`prepare-triage.mjs`；空閒與可續審檢視皆將**自動修復**（`關閉` / `目前對話` / `評審代理`）置頂，搭配精簡 macOS 固定底欄（`修復並複審` / `僅複審` / `新建審閱`、可選 `owner-notes.md` `0o600`、**僅重試缺失 (n)** 與零工作階段**按有效報告結算**）。
 - **命令**：`ReviewDock: Toggle Panel`、`ReviewDock: Start Workspace Review`、`ReviewDock: Refresh Model Catalog`；環境變數 `REVIEWDOCK_UI_LOCALE`。
 
 </details>

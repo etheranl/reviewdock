@@ -52,13 +52,13 @@
     </td>
     <td width="50%">
       <img src="../assets/screenshot-lead-flow.png" alt="Lead-Reviewer-Schalter, Live-Rollen-Pipeline und Codex Fast" width="100%" />
-      <p align="center"><strong>★ Lead Reviewer, Live-Pipeline &amp; Codex Fast</strong><br/><sub>Code/Architektur-Wechsel, kompakte Live-Pipeline, Codex-Fast-Hook und Devin-3-Stufen-Auswahl</sub></p>
+      <p align="center"><strong>★ Lead Reviewer, Auto-Fix oben &amp; Codex Fast</strong><br/><sub>6-stufiger einheitlicher Umfang, Auto-Fix oben, kompakte macOS-Footer-Leiste, Codex-Fast-Hook und Devin-3-Stufen-Auswahl</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <img src="../assets/screenshot-architecture.png" alt="Architektur-Cross-Review, integrierter Berichtsleser und Notiz-Fortsetzung" width="100%" />
-      <p align="center"><strong>Architektur-Cross-Review &amp; Notiz-Fortsetzung</strong><br/><sub>Unabhängige + Peer-Prüfung + Lead-Entscheidung, integrierter Markdown-Leser und optionale Notizen</sub></p>
+      <p align="center"><strong>Auto-Cross-Review &amp; Notiz-Fortsetzung</strong><br/><sub>Automatisches Peer-Cross-Review ohne Lead oder direkte Lead-Kuration, Markdown-Leser und optionale Notizen</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Adaptives Orca-Hell-Theme mit Drag-to-Reorder und 11 Sprachen" width="100%" />
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Vollständige Referenz, Befehle &amp; Dateipfade</strong></summary>
 
 - **Worktree-Profile (`workspaceProfiles`)**: 3-stufige Vererbung in `~/.orca/cr-models.json` (`.lock` + SHA-256-CAS).
-- **6-Stufen-Umfang, automatische Konvergenz & Register**: `Auto` (fällt bei sauberem Repo auf `Aktueller Chat / Entwurf` zurück), `Nicht committet`, `Letzter Commit`, `Branch`, `Full repo` und `Aktueller Chat / Entwurf`; `findings-ledger.json` (`RD-NNN`); `>= 2` Prüfer mit Lead führen direkte Kuration, ohne Lead automatisches Peer-Cross-Review aus; Fortsetzung mit `owner-notes.md` (`0o600`) und **Nur fehlende wiederholen**.
+- **6-Stufen-Umfang, Auto-Fix oben &amp; kompakte macOS-Footer-Leiste**: `Auto` (fällt bei sauberem Repo auf `Aktueller Chat / Entwurf` zurück), `Nicht committet`, `Letzter Commit`, `Branch`, `Full repo` und `Aktueller Chat / Entwurf`; `findings-ledger.json` (`RD-NNN`); `>= 2` Prüfer mit Lead führen direkte Kuration, ohne Lead automatisches Peer-Cross-Review aus; **Auto-Fix** steht im Leerlauf und bei Fortsetzungen ganz oben mit kompakter macOS-Aktionsleiste, `owner-notes.md` (`0o600`) und **Nur fehlende wiederholen**.
 - **Stopp-Konvergenz & lokale Nur-Lesen-Caches**: **Stopp** schließt unterbrochene Läufe stets als `STOPPED` ab. Zur Modellerkennung liest ReviewDock lokal schreibgeschützt `agent-model-catalog.db`, `profile-state.db`, `acp-messages` und `devin models list`; `DEVIN_MODEL` gilt für `devin acp`-Starts während aktiver Läufe (sofern kein explizites `--model` übergeben wurde).
 - **Befehle**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; Umgebungsvariable `REVIEWDOCK_UI_LOCALE`.
 
