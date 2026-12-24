@@ -473,10 +473,16 @@ export function reconcileLeadConfirmationState(
           parsed.items.filter(i => i.decision === 'upgraded').length,
           current.findingsLedger?.leadUpgradedCount ?? 0
         )
-        const mergedCnt = parsed.items.filter(i => i.decision === 'merged').length
-        const prunedUnreasonableCnt = parsed.items.filter(
-          i => i.decision === 'rejected' && isUnreasonableRejectionCategory(i.rejectionCategory)
-        ).length
+        const mergedCnt =
+          typeof current.findingsLedger?.leadMergedCount === 'number' && current.findingsLedger.leadMergedCount > 0
+            ? current.findingsLedger.leadMergedCount
+            : parsed.items.filter(i => i.decision === 'merged').length
+        const prunedUnreasonableCnt =
+          typeof current.findingsLedger?.leadPrunedUnreasonableCount === 'number' && current.findingsLedger.leadPrunedUnreasonableCount > 0
+            ? current.findingsLedger.leadPrunedUnreasonableCount
+            : parsed.items.filter(
+                i => i.decision === 'rejected' && isUnreasonableRejectionCategory(i.rejectionCategory)
+              ).length
         next = preserveCloseFields({
           slotId: leadSlot,
           agent: leadAgent,
@@ -516,10 +522,16 @@ export function reconcileLeadConfirmationState(
         parsed.items.filter(i => i.decision === 'upgraded').length,
         current.findingsLedger?.leadUpgradedCount ?? 0
       )
-      const mergedCnt = parsed.items.filter(i => i.decision === 'merged').length
-      const prunedUnreasonableCnt = parsed.items.filter(
-        i => i.decision === 'rejected' && isUnreasonableRejectionCategory(i.rejectionCategory)
-      ).length
+      const mergedCnt =
+        typeof current.findingsLedger?.leadMergedCount === 'number' && current.findingsLedger.leadMergedCount > 0
+          ? current.findingsLedger.leadMergedCount
+          : parsed.items.filter(i => i.decision === 'merged').length
+      const prunedUnreasonableCnt =
+        typeof current.findingsLedger?.leadPrunedUnreasonableCount === 'number' && current.findingsLedger.leadPrunedUnreasonableCount > 0
+          ? current.findingsLedger.leadPrunedUnreasonableCount
+          : parsed.items.filter(
+              i => i.decision === 'rejected' && isUnreasonableRejectionCategory(i.rejectionCategory)
+            ).length
       next = preserveCloseFields({
         slotId: leadSlot,
         agent: leadAgent,

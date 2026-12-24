@@ -226,6 +226,39 @@ function writeLeadSettledR2Reports(run: CrReviewLaunchResult): void {
         disposition: 'to_fix',
         verification: 'unverified',
         history: []
+      },
+      {
+        issueId: 'RD-003',
+        severity: 'low',
+        file: 'src/auth.ts',
+        line: 1,
+        title: 'Inherited out-of-scope note pruned in R1',
+        detail: 'Unrelated stylistic suggestion rejected by Lead in R1',
+        evidence: 'src/auth.ts:1 style note',
+        firstSeenRound: 1,
+        lastSeenRound: 1,
+        sources: ['codex'],
+        observations: [
+          {
+            slotId: 'codex',
+            severity: 'low',
+            file: 'src/auth.ts',
+            line: 1,
+            title: 'Inherited out-of-scope note pruned in R1',
+            evidence: 'src/auth.ts:1 style note',
+            round: 1
+          }
+        ],
+        validity: 'rejected',
+        validityActor: 'antigravity',
+        validityReason: 'Out of scope',
+        disposition: 'none',
+        verification: 'unverified',
+        leadDecision: 'rejected',
+        leadRejectionCategory: 'out_of_scope',
+        leadSlotId: 'antigravity',
+        leadUpdatedAt: '2026-12-23T18:00:00.000Z',
+        history: []
       }
     ]
   }
@@ -358,6 +391,7 @@ test('Scenario 1 & 2: Ledger idempotency, canonical key order (history last), an
     assert.equal(rd1.leadRank, 1)
     assert.equal(rd1.requiresVerification, true)
     assert.ok(Array.isArray(rd1.verifications) && rd1.verifications.length > 0)
+    assert.equal(r1.leadConfirmation?.prunedUnreasonableCount, 1, 'Inherited R1 pruned unreasonable count must populate leadConfirmation without ping-pong')
 
     // Every entry written to findings-ledger.json MUST have `history` as its final key
     for (const entry of diskLedger1.entries) {
