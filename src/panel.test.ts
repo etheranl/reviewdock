@@ -406,6 +406,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(document.documentElement.classList.contains('light') && document.documentElement.style.colorScheme === 'light' && getComputedStyle(versionEl).display !== 'none', 'orca.on(theme) 切换到亮色主题正常生效');
         hostEvents['theme']({ colorScheme: 'dark' });
         check(!document.documentElement.classList.contains('light') && document.documentElement.classList.contains('dark') && document.documentElement.style.colorScheme === 'dark', 'orca.on(theme) 切换回暗色主题正常生效');
+        q('[data-agent-card="codex"] [data-action="toggle-card-expand"]').click();
         const model = q('[data-action="select-model"][data-agent="codex"]');
         check(model.value===text && model.title===text && /(目录未收录|unlisted)/.test(model.selectedOptions[0].textContent),'模型及属性往返');
         check([...q('#cr-preset-select').options].some(o => o.value === 'deep' && o.textContent === text),'自定义预设名称');
@@ -424,8 +425,8 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(!latest('cr.runReview') && act('run-review').disabled, '等待保存');
         fixture.config.reviewers=['codex','devin']; const stale=copy(fixture);stale.revision=3;
         fixture.config.reviewers.push('pi');broadcast(4);pending['cr.toggleReviewer'].ok(stale);await tick();
-        check(q('[data-flow-step="review"]').textContent.includes('(3)'),'迟到的保存回执');
-        events['cr.stateChanged'](stale);check(q('[data-flow-step="review"]').textContent.includes('(3)'),'迟到的广播');
+        check(q('#cr-agents-section .section-label').textContent.includes('(3)') && q('#cr-sticky-footer .launch-primary-btn').textContent.includes('(3)'),'迟到的保存回执');
+        events['cr.stateChanged'](stale);check(q('#cr-agents-section .section-label').textContent.includes('(3)') && q('#cr-sticky-footer .launch-primary-btn').textContent.includes('(3)'),'迟到的广播');
         act('run-review').click();await tick();
         const submit=latest('cr.runReview').input;
         check(submit.expectedRevision===4 && !('reviewers' in submit) && submit.focus===text,'启动采用确认版本');
@@ -497,6 +498,9 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('auto-close-sessions').click();check(latest('cr.setReviewPolicy').input.autoCloseCompletedSessions===false && !('allowDirectFixAndReReview' in latest('cr.setReviewPolicy').input),'切换自动关闭对话开关且保留其他策略');
         fixture.config.reviewPolicy.autoCloseCompletedSessions=false;fixture.revision=11;pending['cr.setReviewPolicy'].ok(copy(fixture));await tick();
         check(act('auto-close-sessions').getAttribute('aria-checked')==='false' && q('#toast').textContent.includes('summaries are still saved'),'自动关闭开关回执更新与精修提示');
+        if (q('[data-agent-card="devin"]').getAttribute('data-card-expanded') === 'false') {
+          q('[data-agent-card="devin"] [data-action="toggle-card-expand"]').click();await tick();
+        }
         const vendorLabels = () => [...q('[data-action="select-devin-vendor"]').options].map(o => o.textContent);
         check(document.documentElement.lang==='en' && vendorLabels().includes('Other') && !vendorLabels().includes('其他'),'英文界面无中文其他泄露');
         // Test per-reviewer self-fix queue with M7 inline Undo confirmation + Reapply and linked Round 2 cross-review switch
@@ -620,7 +624,9 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(calls.filter(c=>c.method==='cr.clearLatestRun').length===clearCallsAfterReset,'清空选择完全解耦，绝不调用 cr.clearLatestRun');
         check(!q('#cr-clear-selection-btn') && act('run-review').disabled,'清空选择后隐藏清空按钮且禁用启动');
         fixture.uiLocale='zh';broadcast(13);
-        q('[data-agent-card="devin"] [data-action="toggle-card-expand"]').click();await tick();
+        if (q('[data-agent-card="devin"]').getAttribute('data-card-expanded') === 'false') {
+          q('[data-agent-card="devin"] [data-action="toggle-card-expand"]').click();await tick();
+        }
         check(document.documentElement.lang==='zh' && vendorLabels().includes('其他') && q('#cr-agents-section .section-label').textContent.includes('评审代理'),'跟随 Orca 中文设置');
         fixture.uiLocale='ja';broadcast(14);
         check(document.documentElement.lang==='ja' && vendorLabels().includes('その他') && q('#cr-agents-section .section-label').textContent.includes('レビュアー'),'支持 Orca 日语对齐');
@@ -912,13 +918,14 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.revision = ++localeRevision;
         pending['cr.setWorkspaceFocus'].ok(copy(fixture)); await tick();
 
-        // 3. 3-way Auto-fix segmented control & 6-state role-flow preview
+        // 3. 3-way Auto-fix segmented control & 6-state fixPlan preview
         window.nonGitFullRepo = false;
         fixture.config.reviewPolicy.reviewScope = 'auto';
         fixture.config.reviewers = ['codex', 'antigravity'];
         broadcast(++localeRevision); await tick();
+        const fixPlanBox = () => q('#cr-fix-plan-preview-slot [data-fix-plan-executor]');
         check(q('[data-action="set-fix-mode"][data-fix-mode="off"]').getAttribute('aria-checked') === 'true', '自动修复当前为关闭态');
-        check(q('.role-flow').dataset.fixPlanExecutor === 'none' && q('.role-flow').dataset.fixPlanReason === 'policy-off', 'fixPlanPreview 态 6：policy-off 展示只读态');
+        check(fixPlanBox().dataset.fixPlanExecutor === 'none' && fixPlanBox().dataset.fixPlanReason === 'policy-off', 'fixPlanPreview 态 6：policy-off 展示只读态');
         // Switch to This session (origin)
         window.nextFixPlanPreview = { executor: 'origin', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true };
         q('[data-action="set-fix-mode"][data-fix-mode="origin"]').click(); await tick();
@@ -928,7 +935,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.config.reviewPolicy.fixWithReviewer = false;
         fixture.revision = ++localeRevision;
         pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
-        check(q('[data-action="set-fix-mode"][data-fix-mode="origin"]').getAttribute('aria-checked') === 'true' && q('.role-flow').dataset.fixPlanExecutor === 'origin', 'fixPlanPreview 态 1：origin 由当前原对话修复');
+        check(q('[data-action="set-fix-mode"][data-fix-mode="origin"]').getAttribute('aria-checked') === 'true' && fixPlanBox().dataset.fixPlanExecutor === 'origin', 'fixPlanPreview 态 1：origin 由当前原对话修复');
         // Switch to Reviewers (reviewer) -> State 2: proposer-owned sequential self-fix (>= 2 reviewers)
         window.nextFixPlanPreview = { executor: 'reviewer', reviewerFixMode: 'proposer-sequential', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true };
         q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]').click(); await tick();
@@ -936,25 +943,25 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         fixture.config.reviewPolicy.fixWithReviewer = true;
         fixture.revision = ++localeRevision;
         pending['cr.setReviewPolicy'].ok(copy(fixture)); await tick(); await tick();
-        check(q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]').getAttribute('aria-checked') === 'true' && q('.role-flow').dataset.fixPlanExecutor === 'reviewer' && q('.role-flow').dataset.fixPlanReason === 'ok', 'fixPlanPreview 态 2：多评审员并行只读审计 + 顺序各自修复');
+        check(q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]').getAttribute('aria-checked') === 'true' && fixPlanBox().dataset.fixPlanExecutor === 'reviewer' && fixPlanBox().dataset.fixPlanReason === 'ok', 'fixPlanPreview 态 2：多评审员并行只读审计 + 顺序各自修复');
         // State 3: single-reviewer self-fix warning
         fixture.config.reviewers = ['antigravity'];
         window.nextFixPlanPreview = { executor: 'reviewer', agent: 'antigravity', reviewerFixMode: 'single-self-fix', reason: 'single-reviewer-direct', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
         broadcast(++localeRevision); await tick(); await tick();
-        check(q('.role-flow').dataset.fixPlanExecutor === 'reviewer' && q('.role-flow').dataset.fixPlanReason === 'single-reviewer-direct' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 态 3：单评审槽位提示无独立复核');
+        check(fixPlanBox().dataset.fixPlanExecutor === 'reviewer' && fixPlanBox().dataset.fixPlanReason === 'single-reviewer-direct' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 态 3：单评审槽位提示无独立复核');
         // Backward compatibility: historical reviewer-fix-needs-peer preview
         window.nextFixPlanPreview = { executor: 'none', reason: 'reviewer-fix-needs-peer', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: false };
         await triggerScopeRefresh();
-        check(q('.role-flow').dataset.fixPlanExecutor === 'none' && q('.role-flow').dataset.fixPlanReason === 'reviewer-fix-needs-peer' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 兼容态：历史 reviewer-fix-needs-peer 记录仍可正常渲染');
+        check(fixPlanBox().dataset.fixPlanExecutor === 'none' && fixPlanBox().dataset.fixPlanReason === 'reviewer-fix-needs-peer' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 兼容态：历史 reviewer-fix-needs-peer 记录仍可正常渲染');
         // State 4: no-origin-session warning
         fixture.config.reviewPolicy.fixWithReviewer = false;
         window.nextFixPlanPreview = { executor: 'none', reason: 'no-origin-session', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false };
         broadcast(++localeRevision); await tick(); await tick();
-        check(q('.role-flow').dataset.fixPlanExecutor === 'none' && q('.role-flow').dataset.fixPlanReason === 'no-origin-session' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 态 4：无原对话降级只读警告态');
+        check(fixPlanBox().dataset.fixPlanExecutor === 'none' && fixPlanBox().dataset.fixPlanReason === 'no-origin-session' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 态 4：无原对话降级只读警告态');
         // State 5: non-git warning
         window.nextFixPlanPreview = { executor: 'none', reason: 'non-git', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false };
         await triggerScopeRefresh();
-        check(q('.role-flow').dataset.fixPlanExecutor === 'none' && q('.role-flow').dataset.fixPlanReason === 'non-git' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 态 5：非 Git 目录降级只读警告态');
+        check(fixPlanBox().dataset.fixPlanExecutor === 'none' && fixPlanBox().dataset.fixPlanReason === 'non-git' && Boolean(q('.role-flow-warn')), 'fixPlanPreview 态 5：非 Git 目录降级只读警告态');
 
         // 4. All 11 locales 330px zero-horizontal-overflow check with Options Drawer + Role Flow warning visible
         fixture.workspaceProfile = { workspaceKey: 'ws:beta', displayName: 'long-project-name-check-330px', source: 'workspace', hasOverride: true, focus: 'Beta blur save' };
@@ -1485,9 +1492,11 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        // 1. Single-slot baseline: zero visual regression, '+' on primary card, no '×' or '#n', no dev footer (catalog meta in refresh tooltip)
+        // 1. Single-slot baseline: compact collapsed by default, expanding reveals '+' add-slot button, no '×' or '#n', no dev footer
         check(all('[data-agent-card]').length === 8, '单槽位初始仍为 8 张卡片');
-        check(Boolean(q('[data-agent-card="antigravity"] [data-action="add-extra-slot"]')), '主卡片展示 + 添加副本按钮');
+        q('[data-agent-card="antigravity"] [data-action="toggle-card-expand"]').click();
+        await tick();
+        check(Boolean(q('[data-agent-card="antigravity"] [data-action="add-extra-slot"]')), '主卡片展开后展示 + 添加副本按钮');
         check(!q('[data-agent-card="antigravity"] [data-action="remove-extra-slot"]'), '主卡片不展示 × 移除按钮');
         check(!q('[data-agent-card="antigravity"] .slot-badge'), '主卡片不展示 #n 徽标');
         check(!q('.footer') && !q('.footer-meta') && !q('#app').textContent.includes('~/.orca/cr-models.json') && !q('#topbar').textContent.includes('~/.orca/cr-models.json'), '侧边栏不再暴露开发者路径页脚');
@@ -1524,8 +1533,8 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
         check(!q('[data-agent-card="antigravity"] [data-action="remove-extra-slot"]'), '主卡片仍不显示 × 移除按钮');
         const summaryText = q('#active-summary').textContent;
         check(summaryText.includes('Claude Opus 5.5') && summaryText.includes('Gemini 4 Carbon'), '顶栏按模型名区分两个同工具槽位');
-        const flowText = q('[data-flow-step="review"]').textContent;
-        check(flowText.includes('Claude Opus 5.5') && flowText.includes('Gemini 4 Carbon'), '流程步骤按模型名区分两个同工具槽位');
+        const footerSummaryText = q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent;
+        check(footerSummaryText.includes('Claude Opus 5.5') && footerSummaryText.includes('Gemini 4 Carbon'), '吸底摘要按模型名区分两个同工具槽位');
         check(document.documentElement.scrollWidth === 330, '添加副本后 330px 零横向溢出');
 
         // 3. Edit extra slot model, effort, and toggle selection
@@ -1940,10 +1949,10 @@ test('v1.4.0 Wave 3 regression (L1, L3, M9): all 11 locales render clean removeS
           summaryDevin.includes('Claude Fable 5.2 · High') && summaryDevin.includes('Claude Fable 5.2 · Max'),
           'L1 顶栏摘要应通过思考档位区分同族 Devin 槽位，实际: ' + summaryDevin
         );
-        const flowDevin = q('[data-flow-step="review"]').textContent;
+        const footerDevin = q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent;
         check(
-          flowDevin.includes('Claude Fable 5.2 · High') && flowDevin.includes('Claude Fable 5.2 · Max'),
-          'L1 流程步骤应通过思考档位区分同族 Devin 槽位，实际: ' + flowDevin
+          footerDevin.includes('Claude Fable 5.2 · High') && footerDevin.includes('Claude Fable 5.2 · Max'),
+          'L1 吸底摘要应通过思考档位区分同族 Devin 槽位，实际: ' + footerDevin
         );
 
         // 3. L1 (Run progress, dedup source chips, and report viewer tabs — even when upstream displayLabel collides!)
@@ -2046,14 +2055,14 @@ test('v1.4.0 Wave 3 regression (L1, L3, M9): all 11 locales render clean removeS
         fixture.revision++;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        const sameEffFlow = q('[data-flow-step="review"]').textContent || '';
+        const sameEffFooter = q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent || '';
         check(
-          sameEffFlow.includes('Devin · Claude Fable 5.2 · High') &&
-            sameEffFlow.includes('Devin · Claude Fable 5.2 · High #2'),
-          'L1 同模型同思考档位时应退回 #2 消歧，实际: ' + sameEffFlow
+          sameEffFooter.includes('Devin · Claude Fable 5.2 · High') &&
+            sameEffFooter.includes('Devin · Claude Fable 5.2 · High #2'),
+          'L1 同模型同思考档位时应退回 #2 消歧，实际: ' + sameEffFooter
         );
 
-        // 5. Frontend M9: dual MiMo Code slots must omit unverified model names (Pro/Flash) in header, role flow, and run rows
+        // 5. Frontend M9: dual MiMo Code slots must omit unverified model names (Pro/Flash) in header, sticky footer, and run rows
         fixture.config.agents['mimo-code'] = { model: 'xiaomi/mimo-v2.6-pro' };
         fixture.config.extraSlots = {
           'mimo-code__2': { id: 'mimo-code__2', baseAgent: 'mimo-code', choice: { model: 'xiaomi/mimo-v2.6-flash' } }
@@ -2066,14 +2075,14 @@ test('v1.4.0 Wave 3 regression (L1, L3, M9): all 11 locales render clean removeS
         events['cr.stateChanged'](copy(fixture));
         await tick();
         const mimoHeader = q('#active-summary').textContent;
-        const mimoFlow = q('[data-flow-step="review"]').textContent || '';
+        const mimoFooter = q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent || '';
         check(
           !/Pro|Flash/.test(mimoHeader) && mimoHeader.includes('MiMo Code') && mimoHeader.includes('#2'),
           'M9 顶栏不应归因未核验 MiMo 模型，实际: ' + mimoHeader
         );
         check(
-          !/Pro|Flash/.test(mimoFlow) && mimoFlow.includes('MiMo Code') && mimoFlow.includes('#2'),
-          'M9 流程步骤不应归因未核验 MiMo 模型，实际: ' + mimoFlow
+          !/Pro|Flash/.test(mimoFooter) && mimoFooter.includes('MiMo Code') && mimoFooter.includes('#2'),
+          'M9 吸底摘要不应归因未核验 MiMo 模型，实际: ' + mimoFooter
         );
 
         act('run-review').click();
@@ -2186,6 +2195,7 @@ test('real Chromium renders devin-cli source label across all 11 locales with fu
           await tick();
           if (!drawerOpened) {
             q('[data-action="toggle-options-drawer"]').click();
+            q('[data-agent-card="devin"] [data-action="toggle-card-expand"]').click();
             await tick();
             drawerOpened = true;
           }
@@ -2313,7 +2323,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
         const reviewerFixBtn = q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]');
         check(stepBtns.length === 2 && !stepBtns[0].disabled, 'Architecture 模式下 maxRounds 步进减号按钮保持可用');
         check(Boolean(reviewerFixBtn) && !reviewerFixBtn.disabled && reviewerFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下自动修复保持 Reviewers 激活');
-        check(q('.role-flow').dataset.fixPlanExecutor === 'reviewer', 'fixPlanPreview 在 Architecture 模式下按策略展示 reviewer 执行器');
+        check(q('#cr-fix-plan-preview-slot [data-fix-plan-executor]').dataset.fixPlanExecutor === 'reviewer', 'fixPlanPreview 在 Architecture 模式下按策略展示 reviewer 执行器');
         stepBtns[0].click();
         await tick();
         check(latest('cr.setReviewPolicy')?.input?.maxRounds === 4, 'Architecture 模式下点击 maxRounds 步进按钮可调整轮数 (5 -> 4)');
@@ -2769,7 +2779,7 @@ test('real Chromium renders simplified Bot current-conversation panel (no target
         check(!q('#cr-bot-target-select'), 'Bot 工作区不得再渲染目标项目下拉框');
         check(!q('#cr-scope-select'), 'Bot 当前对话模式必须隐藏不适用的仓库范围选择器');
         check(Boolean(q('.v3-mode-seg')), 'Bot 当前对话模式保留代码/架构模式切换');
-        check(q('.role-flow').getAttribute('data-fix-plan-reason') === 'bot-home-readonly', 'Bot 工作区默认展示 bot-home-readonly 提示');
+        check(q('#cr-fix-plan-preview-slot [data-fix-plan-reason]').getAttribute('data-fix-plan-reason') === 'bot-home-readonly', 'Bot 工作区默认展示 bot-home-readonly 提示');
         check(!q('[data-action="set-fix-mode"]'), 'Bot 模式隐藏自动修复选择器而不修改底层策略');
         check(!q('[data-policy-control="max-rounds"]'), 'Bot 模式隐藏 maxRounds 编辑器而不修改底层策略');
         check(!q('[data-action="run-review"]').disabled, 'Bot 当前对话模式下 Start Review 立即可点击');
@@ -3912,13 +3922,13 @@ test('real Chromium removes active architecture lens badges, enables interactive
           }
         }
 
-        // 3. Single-reviewer & read-only architecture mode role-flow updates cleanly
+        // 3. Single-reviewer & read-only architecture mode auto-fix controls update cleanly
         fixture.uiLocale = 'en';
         fixture.config.reviewers = ['codex'];
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        check(q('.role-flow').getAttribute('data-flow-nodes') === '2', 'Single reviewer arch shows 2-step flow');
+        check(Boolean(q('#cr-fix-plan-preview-slot [data-fix-plan-executor]')), 'Single reviewer arch renders standalone Auto-fix control');
         fixture.config.reviewers = ['codex', 'antigravity'];
         fixture.config.reviewPolicy.autoFixAndReReview = false;
         fixture.config.reviewPolicy.allowDirectFixAndReReview = false;
@@ -4132,7 +4142,7 @@ test('real Chromium renders proposer-sequential fix preview, single-reviewer sel
           fixture.revision = ++rev;
           events['cr.stateChanged'](copy(fixture));
           await tick();
-          const preview = q('.role-flow');
+          const preview = q('#cr-fix-plan-preview-slot [data-fix-plan-reason]');
           check(Boolean(preview) && preview.dataset.fixPlanReason === 'single-reviewer-direct' && Boolean(preview.querySelector('.role-flow-warn')), 'Single-reviewer preview warning tone in ' + loc);
           const unverified = q('[data-unverified-fix-notice="true"]');
           check(Boolean(unverified) && unverified.textContent.trim().length > 0, 'Unverified single-reviewer fix notice rendered in ' + loc);
@@ -4154,7 +4164,7 @@ test('real Chromium renders proposer-sequential fix preview, single-reviewer sel
           fixture.revision = ++rev;
           events['cr.stateChanged'](copy(fixture));
           await tick();
-          const preview = q('.role-flow');
+          const preview = q('#cr-fix-plan-preview-slot [data-fix-plan-reason]');
           check(Boolean(preview) && preview.dataset.fixPlanReason === 'reviewer-fix-needs-peer' && Boolean(preview.querySelector('.role-flow-warn')), 'Legacy reviewer-fix-needs-peer renders in ' + loc);
           check(document.documentElement.scrollWidth === 330, 'Legacy reviewer-fix-needs-peer zero overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
         }
@@ -4199,7 +4209,8 @@ test('real Chromium renders Codex Fast (serviceTier) toggle, persists selection,
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        // 1. Codex renders Standard (active by default) + Fast button + Terminal-CLI hint; expand unselected Claude card to verify NO speed buttons & speedClient hint
+        // 1. Expand Codex & Claude cards to verify Standard (active by default) + Fast button + Terminal-CLI hint, and NO Claude speed buttons
+        q('[data-agent-card="codex"] [data-action="toggle-card-expand"]').click();
         q('[data-agent-card="claude"] [data-action="toggle-card-expand"]').click();
         await tick();
         const codexCard = q('[data-agent-card="codex"]');
@@ -4296,7 +4307,7 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         let rev = fixture.revision;
         const nowTs = Date.now();
 
-        // 1. Two selected reviewers, NO Lead yet -> 2-node compact flow diagram (Reviewers -> Fix)
+        // 1. Two selected reviewers, NO Lead yet -> no ★ Lead badge on rows or sticky footer
         fixture.config.reviewers = ['codex', 'claude'];
         delete fixture.config.leadReviewer;
         fixture.config.primaryAgents = ['codex', 'claude', 'devin', 'antigravity'];
@@ -4308,12 +4319,13 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        const strip2 = q('[data-flow-diagram="true"]');
-        check(Boolean(strip2) && strip2.getAttribute('data-flow-nodes') === '2', '2-step vertical pipeline diagram when no Lead set');
-        check(!q('[data-flow-lead]'), 'Lead row omitted when no Lead set');
-        check(all('.role-flow-step').length === 2, '2 consecutive role steps rendered');
+        check(!q('[data-lead-badge="true"]'), 'No Lead badge rendered when no Lead set');
+        check(!q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent.includes('★'), 'Sticky footer omits ★ when no Lead set');
 
-        // 2. Click Lead toggle on Codex card -> calls cr.setLeadReviewer({ agent: 'codex' }) -> 3-step vertical diagram (Reviewers -> ★ Lead -> Auto-fix)
+        // 2. Expand Codex & Devin -> Lead toggle rendered on selected card, hidden on unselected card; click Lead toggle -> calls cr.setLeadReviewer
+        q('[data-agent-card="codex"] [data-action="toggle-card-expand"]').click();
+        q('[data-agent-card="devin"] [data-action="toggle-card-expand"]').click();
+        await tick();
         const codexLeadBtn = q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]');
         check(Boolean(codexLeadBtn) && codexLeadBtn.getAttribute('aria-pressed') === 'false', 'Lead toggle rendered on selected card');
         check(!q('[data-agent-card="devin"] [data-action="toggle-lead-reviewer"]'), 'Lead toggle hidden on unselected card');
@@ -4326,13 +4338,11 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         pending['cr.setLeadReviewer'].ok(copy(fixture));
         await tick();
 
-        const strip3 = q('[data-flow-diagram="true"]');
-        check(Boolean(strip3) && strip3.getAttribute('data-flow-nodes') === '3', '3-step vertical pipeline diagram when Lead active with 2+ reviewers');
-        check(q('[data-flow-lead="codex"]') !== null, 'Lead step shows codex');
-        check(q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]').getAttribute('aria-pressed') === 'true', 'Codex Lead pill active');
-        check(all('.role-flow-step').length === 3, '3 role steps rendered when Lead is active');
+        check(Boolean(q('[data-agent-card="codex"] [data-lead-badge="true"]')), 'Codex row displays ★ Lead badge');
+        check(q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent.includes('★ Codex'), 'Sticky footer displays ★ Codex when Lead active with 2+ reviewers');
+        check(q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]').getAttribute('aria-pressed') === 'true', 'Codex Lead pill active and card stays expanded');
 
-        // 3. Reactive updates: fixWithReviewer=true -> Reviewers; Architecture mode -> preserves Reviewers; single reviewer -> hides Lead step
+        // 3. Reactive updates: fixWithReviewer=true -> Reviewers; Architecture mode -> preserves Reviewers; single reviewer -> omits ★ from sticky footer
         fixture.config.reviewPolicy.fixWithReviewer = true;
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
@@ -4344,7 +4354,7 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         events['cr.stateChanged'](copy(fixture));
         await tick();
         check(q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]').getAttribute('aria-checked') === 'true', 'Auto-fix keeps Reviewers in writable Architecture mode');
-        check(q('[data-flow-diagram="true"]').getAttribute('data-flow-nodes') === '3', 'Architecture mode with 2+ reviewers + Lead keeps 3-step diagram');
+        check(q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent.includes('★ Codex'), 'Architecture mode with 2+ reviewers + Lead keeps ★ Codex in footer');
 
         // Turn off autoFix in Architecture mode -> segmented control switches cleanly to Off
         fixture.config.reviewPolicy.autoFixAndReReview = false;
@@ -4361,7 +4371,7 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        check(q('[data-flow-diagram="true"]').getAttribute('data-flow-nodes') === '2', 'Single reviewer omits Lead step in diagram');
+        check(!q('#cr-sticky-footer [data-footer-idle-summary="true"]').textContent.includes('★'), 'Single reviewer omits ★ Lead from footer summary');
         check(Boolean(q('.role-flow-warn')), 'Single reviewer self-fix shows concise no-independent-reverify warning');
 
         // Restore 3-node with 3 selected reviewers (Codex ★, Claude, Devin) + Lead confirming live run + ledger badges
@@ -4477,8 +4487,8 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         check(Boolean(q('[data-issue-id="RD-005"] [data-lead-merged-into="RD-001"]')), 'Merged -> RD-001 badge rendered on collapsed RD-005');
         check(Boolean(q('[data-issue-id="RD-002"] [data-lead-rejection-category="false-positive"].is-lead-rejected')), 'False positive badge rendered');
         check(Boolean(q('[data-issue-id="RD-006"] [data-lead-rejection-category="unreasonable-change"].is-lead-pruned')), 'Pruned unreasonable-change badge rendered distinctly');
-        const leadFlowNode = q('[data-flow-lead="codex"]');
-        check(Boolean(leadFlowNode && (leadFlowNode.querySelector('button').getAttribute('title') || '').length > 10), 'Lead pipeline step includes curation tooltip');
+        const leadRowBadge = q('[data-agent-card="codex"] [data-lead-badge="true"]');
+        check(Boolean(leadRowBadge) && leadRowBadge.textContent.includes('★'), 'Lead row displays ★ Lead badge');
 
         // Open Lead report in Report Viewer and verify ★ Lead tab renders
         q('[data-action="open-lead-report"]').click();
@@ -4500,15 +4510,15 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         q('[data-action="close-report-viewer"]').click();
         await tick();
 
-        // Check ALL 11 locales at 330px for ZERO horizontal overflow, flexible-height vertical pipeline, and Lead curation UI presence
+        // Check ALL 11 locales at 330px for ZERO horizontal overflow, sticky footer, and Lead curation UI presence
         for (const loc of locales) {
           fixture.uiLocale = loc;
           fixture.revision = ++rev;
           events['cr.stateChanged'](copy(fixture));
           await tick();
-          const box = q('.role-flow');
-          check(Boolean(box), 'Vertical pipeline diagram rendered in ' + loc);
-          check(box.scrollWidth <= box.clientWidth + 1, 'Pipeline diagram zero inner overflow in ' + loc);
+          const footerBox = q('#cr-sticky-footer');
+          check(Boolean(footerBox), 'Sticky footer rendered in ' + loc);
+          check(footerBox.scrollWidth <= footerBox.clientWidth + 1, 'Sticky footer zero inner overflow in ' + loc);
           check(Boolean(q('[data-issue-id="RD-006"] [data-lead-rejection-category="unreasonable-change"]')), 'Pruned badge rendered in ' + loc);
           check(Boolean(q('[data-issue-id="RD-005"] [data-lead-merged-into="RD-001"]')), 'Merged badge rendered in ' + loc);
           check(document.documentElement.scrollWidth === 330, 'Lead Reviewer UI zero horizontal overflow at 330px in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
@@ -4527,6 +4537,10 @@ test('real Chromium renders Lead Reviewer toggle, ultra-compact live pipeline di
         // Expand next-setup drawer during retry state to click active Lead toggle and clear Lead
         q('[data-action="toggle-next-setup"]').click();
         await tick();
+        if (q('[data-agent-card="codex"]').getAttribute('data-card-expanded') === 'false') {
+          q('[data-agent-card="codex"] [data-action="toggle-card-expand"]').click();
+          await tick();
+        }
         q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]').click();
         await tick();
         const clearCall = [...calls].reverse().find(c => c.method === 'cr.setLeadReviewer');
@@ -4948,7 +4962,8 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
           await tick();
           check(!q('[data-action="set-fix-mode"][data-fix-mode="origin"]').disabled, 'Arch autoFix origin button enabled in ' + loc);
           check(!q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]').disabled, 'Arch autoFix reviewer button enabled in ' + loc);
-          check(q('.role-flow').scrollWidth <= q('.role-flow').clientWidth + 1, 'Arch ON role-flow zero inner overflow in ' + loc);
+          const fixSegArch = q('.exec-seg');
+          check(Boolean(fixSegArch) && fixSegArch.scrollWidth <= fixSegArch.clientWidth + 1, 'Arch ON auto-fix segmented control zero inner overflow in ' + loc);
           check(document.documentElement.scrollWidth <= 330, 'Arch ON 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
 
           // B. Architecture mode, autoFix = OFF -> promoted Primary Continue Round 2 CTA + Start new review (R1)
@@ -5092,11 +5107,11 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        // Guard 5: Agent 3-dimension independence (no jump-to-top, selected expanded, unselected 1-row collapsed, front-loaded cleanup disclosure ON 2-line / OFF 1-line)
+        // Guard 5 (Scheme A): Agent 3-dimension independence (no jump-to-top, ALL cards default compact collapsed, front-loaded cleanup disclosure ON 2-line / OFF 1-line)
         const cardIdsBefore = all('#primary-list > [data-agent-card]').map(el => el.dataset.agentCard);
         check(cardIdsBefore.join(',') === 'codex,devin,antigravity,antigravity__2,cursor', 'Exact user agentOrder preserved (no auto-reorder to top): ' + cardIdsBefore.join(','));
-        check(!q('[data-agent-card="codex"]').classList.contains('is-collapsed'), 'Selected card defaults expanded');
-        check(q('[data-agent-card="devin"]').classList.contains('is-collapsed'), 'Unselected card defaults collapsed to 1-row');
+        check(q('[data-agent-card="codex"]').classList.contains('is-collapsed'), 'Selected card defaults compact collapsed in Scheme A');
+        check(q('[data-agent-card="devin"]').classList.contains('is-collapsed'), 'Unselected card defaults compact collapsed in Scheme A');
         check(Boolean(q('#cr-options-drawer [data-cleanup-disclosure="true"]')), 'Front-loaded 2-line cleanup disclosure visible when autoCloseSessions=ON');
 
         // Guard 4a: Auto-fix Off preserves dormant fixWithReviewer (never sends fixWithReviewer: false)
@@ -5189,7 +5204,7 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
         const contInput = q('#cr-continue-note-input');
         const focusInput = q('#cr-focus-input');
         check(Boolean(contInput && focusInput) && contInput !== focusInput, 'Dual independent inputs exist with distinct DOM nodes');
-        check(contInput.closest('#cr-hero-card') && focusInput.closest('#cr-next-setup-drawer'), 'Dual inputs live under separate stable DOM ancestors');
+        check(contInput.closest('#cr-sticky-footer') && focusInput.closest('#cr-next-setup-drawer'), 'Dual inputs live under separate stable DOM ancestors (sticky footer vs next-setup drawer)');
 
         // UTF-8 16 KiB validation with 3-byte CJK chars (6000 CJK chars = 18000 UTF-8 bytes > 16384 bytes even though length < 16384!)
         contInput.value = '中'.repeat(6000);
@@ -5659,7 +5674,10 @@ test('Panel followLatest UI: __latest__ option, Devin vendor switch latest famil
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        // 1. Codex renders __latest__ top option selected
+        // 1. Expand Codex & Devin rows -> Codex renders __latest__ top option selected
+        q('[data-agent-card="codex"] [data-action="toggle-card-expand"]').click();
+        q('[data-agent-card="devin"] [data-action="toggle-card-expand"]').click();
+        await tick();
         const codexSel = q('select[data-action="select-model"][data-agent="codex"]');
         check(Boolean(codexSel), 'Codex model select must render');
         check(codexSel.value === '__latest__', 'Codex followLatest=true selects __latest__ option, got ' + codexSel.value);
@@ -5956,7 +5974,7 @@ test('real Chromium verifies clean running view (read-only context strip + full-
         check(!stopRow.classList.contains('is-split'), 'Stop button row is full-width single column');
         check(all('#cr-launch-actions-slot button').length === 1, 'Running actions slot has exactly one button (Stop review)');
         check(stopBtn.getBoundingClientRect().width >= stopRow.getBoundingClientRect().width - 2, 'Stop button spans full width');
-        check(stopBtn.getBoundingClientRect().bottom <= progressEl.getBoundingClientRect().top + 1, 'Stop button sits directly above per-slot progress bars');
+        check(Boolean(stopBtn.closest('#cr-sticky-footer')) && stopBtn.getBoundingClientRect().top >= progressEl.getBoundingClientRect().top, 'Stop button is pinned in sticky bottom action footer below scrollable progress');
         check(Boolean(q('[data-progress-agent="codex"]')) && Boolean(q('[data-progress-agent="antigravity"]')), 'Per-slot progress rows render for all reviewers');
         // Item 106 live progressive findings preview remains intact with clickable file:line and zero triage write buttons!
         const liveRow = q('.run-finding-row.is-live-preview[data-finding-id="live-f1"]');
@@ -6684,7 +6702,7 @@ test('real Chromium verifies multi-round left/right pager, lazy snapshot cache, 
         await tick();
         pending['cr.getRoundSnapshot'].ok({ ok: true, snapshot: copy({ ...r1Snapshot, rootRunId: runningR2.runId, totalRounds: 2 }) });
         await tick();
-        check(Boolean(q('[data-viewing-historical-while-running="true"]')) && Boolean(q('[data-historical-round-body="1"]')) && !q('[data-action="stop-review"]'), 'Can browse historical Round 1 while Round 2 is actively running');
+        check(Boolean(q('[data-viewing-historical-while-running="true"]')) && Boolean(q('[data-historical-round-body="1"]')) && Boolean(q('#cr-sticky-footer [data-action="round-back-latest"]')) && Boolean(q('#cr-sticky-footer .rd-footer-stop-compact[data-action="stop-review"]')), 'Can browse historical Round 1 while Round 2 is actively running with Back-to-latest + compact Stop in sticky footer');
         q('[data-action="round-back-latest"]').click();
         await tick();
         check(Boolean(q('[data-action="stop-review"]')) && !q('[data-viewing-historical-while-running="true"]'), 'Returning to active running Round 2 restores Stop button');
@@ -6871,11 +6889,14 @@ test('Option 1+ Continuation Editable Config: inline 3-way fixer switch, live CT
         const hintEl = q('[data-continue-fix-hint="true"]');
         check(Boolean(hintEl && hintEl.classList.contains('is-warn') && hintEl.textContent.includes('评审代理')), 'no-origin-session shows clear amber guidance hint');
 
-        // 5. Clicking "调整阵容/模型 ›" opens drawer with updated continuation title/subtitle; changing roster & mode/scope reflects live badges & drift note
-        check(!q('#cr-next-setup-drawer').classList.contains('is-open'), 'Drawer starts collapsed');
-        q('[data-continue-lineup-row="true"] [data-action="open-next-setup"]').click();
+        // 5. Clicking inline roster accordion expands compact expandable agent rows right in place (zero scroll-back!); changing roster & mode/scope reflects live badges & drift note
+        check(q('[data-continue-lineup-row="true"]').getAttribute('data-continue-roster-open') === 'false', 'Inline continuation roster starts collapsed');
+        q('[data-continue-lineup-row="true"] [data-action="toggle-continue-roster"]').click();
         await tick();
-        check(q('#cr-next-setup-drawer').classList.contains('is-open'), 'Edit roster shortcut expands bottom drawer');
+        check(q('[data-continue-lineup-row="true"]').getAttribute('data-continue-roster-open') === 'true' && Boolean(q('[data-continue-roster-body="true"] #cr-agents-section')), 'Clicking inline roster accordion expands compact agent rows right in place');
+        q('[data-action="toggle-next-setup"]').click();
+        await tick();
+        check(q('#cr-next-setup-drawer').classList.contains('is-open'), 'Secondary next-setup drawer still opens for Mode/Scope/Focus/Options');
         check((q('#cr-next-setup-drawer .next-setup-title')?.textContent || '').includes('调整评审阵容与配置'), 'Drawer uses editable continuation title');
 
         fixture.config.reviewers = ['antigravity', 'claude'];
@@ -6942,3 +6963,293 @@ test('Option 1+ Continuation Editable Config: inline 3-way fixer switch, live CT
     </script>`
   runPanelInChromium(t, scenario)
 })
+
+test('Item 115 i18n completeness guard: every static T(...) key in panel/index.html exists and is non-empty across all 11 locales', () => {
+  const html = readPanelHtml()
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+  assert.ok(scriptMatch, 'expected inline <script>')
+  const script = scriptMatch[1]
+  const i18nMatch = script.match(/var I18N = (\{[\s\S]*?\n        \})\n\n        function T/)
+  assert.ok(i18nMatch, 'expected var I18N dictionary')
+  const i18n = new vm.Script('(' + i18nMatch[1] + ')').runInNewContext({}) as Record<string, Record<string, string>>
+  const allLocales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
+  const usedKeys = new Set<string>()
+  const re = /\bT\(\s*['"]([a-zA-Z0-9_.-]+)['"]/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(script)) !== null) {
+    usedKeys.add(m[1])
+  }
+  assert.ok(usedKeys.size >= 400, `expected >= 400 static T(...) keys, got ${usedKeys.size}`)
+  assert.ok(usedKeys.has('manualExtBadge'), 'expected manualExtBadge to be extracted')
+  assert.ok(usedKeys.has('manualExtBadgeTip'), 'expected manualExtBadgeTip to be extracted')
+  const missing: string[] = []
+  for (const key of [...usedKeys].sort()) {
+    for (const loc of allLocales) {
+      const val = i18n[loc]?.[key]
+      if (typeof val !== 'string' || !val.trim()) {
+        missing.push(`${loc}.${key}`)
+      }
+    }
+  }
+  assert.deepEqual(missing, [], `Missing or empty i18n keys: ${missing.join(', ')}`)
+  // Explicitly verify manualExtBadge never falls back to raw key
+  for (const loc of allLocales) {
+    assert.notEqual(i18n[loc].manualExtBadge, 'manualExtBadge', `${loc}.manualExtBadge must be translated`)
+    assert.notEqual(i18n[loc].manualExtBadgeTip, 'manualExtBadgeTip', `${loc}.manualExtBadgeTip must be translated`)
+  }
+})
+
+test('Item 115 Scheme A Sidebar Layout: sticky bottom footer stays pinned during .rd-scroll scrolling across Idle/Continue/Running/Historical, compact expandable agent rows persist across edits, localized manualExtBadge, and 11 locales x Dark/Light x 330px x 100%/125% zoom', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 35));
+      const check = (cond, msg) => { if (!cond) { errors.push(msg); throw Error(msg); } };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick(); await tick();
+        let rev = fixture.revision;
+        fixture.uiLocale = 'zh';
+        fixture.workspaceProfile = { workspaceKey: 'ws-scheme-a', repoId: 'repo-a', displayName: 'demo-scheme-a', source: 'workspace', hasOverride: true, focus: '' };
+        fixture.catalog.agents.codex = [
+          {
+            id: 'gpt-6.3-astra',
+            label: 'GPT-6.3-Astra',
+            efforts: ['low', 'medium', 'high', 'xhigh'],
+            speeds: [{ value: 'fast', label: 'Fast', kind: 'serviceTier', serviceTier: 'priority' }],
+            isDefault: true
+          }
+        ];
+        fixture.catalog.agents.claude = [
+          { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', efforts: ['medium', 'high', 'max'], isDefault: true }
+        ];
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.leadReviewer = 'codex';
+        fixture.config.primaryAgents = ['codex', 'claude', 'devin', 'antigravity'];
+        fixture.config.agentOrder = ['codex', 'claude', 'devin', 'antigravity', 'cursor', 'pi', 'mimo-code', 'opencode'];
+        fixture.config.agents.codex = { model: 'gpt-6.3-astra', effort: 'high', speed: 'fast', fast: true, serviceTier: 'priority', followLatest: true };
+        fixture.config.agents.claude = { model: 'claude-opus-5-6', effort: 'high', followLatest: true };
+        fixture.config.reviewMode = 'code';
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        fixture.config.reviewPolicy.autoCloseCompletedSessions = true;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 1. Idle state: zero redundant top role-flow summary box, ALL agent rows compact collapsed by default
+        check(!q('.role-flow') && !q('[data-flow-diagram]'), 'Redundant top role summary box must be removed in Scheme A');
+        const codexCard = q('[data-agent-card="codex"]');
+        const claudeCard = q('[data-agent-card="claude"]');
+        check(codexCard.getAttribute('data-card-expanded') === 'false' && claudeCard.getAttribute('data-card-expanded') === 'false', 'Selected agent rows start compact collapsed by default');
+        const compactHeight = codexCard.getBoundingClientRect().height;
+        check(compactHeight >= 32 && compactHeight <= 64, 'Compact collapsed row height stays tight: ' + compactHeight);
+        check(Boolean(codexCard.querySelector('[data-lead-badge="true"]')), 'Collapsed Lead row displays ★ 终审 badge inline');
+        const compactModelText = (codexCard.querySelector('.agent-compact-model')?.textContent || '').trim();
+        check(compactModelText.includes('最新') && compactModelText.includes('GPT-6.3-Astra') && compactModelText.includes('High'), 'Compact row shows 1-line model/effort summary: ' + compactModelText);
+
+        // Expand Codex row by clicking header -> edit effort -> row MUST stay expanded across render()!
+        codexCard.querySelector('[data-action="toggle-card-expand"]').click();
+        await tick();
+        check(q('[data-agent-card="codex"]').getAttribute('data-card-expanded') === 'true', 'Clicking row header expands inline config body');
+        check(Boolean(q('[data-agent-card="codex"] [data-action="select-model"]')) && Boolean(q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]')) && Boolean(q('[data-agent-card="codex"] [data-action="add-extra-slot"]')), 'Expanded body shows model, Lead toggle, and + Add slot');
+        q('[data-agent-card="codex"] [data-action="set-effort"][data-effort="xhigh"]').click();
+        await tick();
+        fixture.config.agents.codex.effort = 'xhigh';
+        fixture.revision = ++rev;
+        pending['cr.setAgentModel'].ok(copy(fixture));
+        await tick();
+        check(q('[data-agent-card="codex"]').getAttribute('data-card-expanded') === 'true', 'Expanded row stays open across in-place effort edit & render()');
+
+        // Expand other agents + options drawer to create overflow in #rd-scroll, then verify sticky footer stays pinned while #rd-scroll scrolls!
+        q('[data-action="toggle-other"]').click();
+        q('[data-action="toggle-options-drawer"]').click();
+        await tick();
+        const scrollElIdle = q('#rd-scroll');
+        const footerIdle = q('#cr-sticky-footer');
+        check(Boolean(scrollElIdle && footerIdle), 'Flex-column #rd-scroll and #cr-sticky-footer exist');
+        check(scrollElIdle.scrollHeight > scrollElIdle.clientHeight + 20, 'Idle middle pane overflows and scrolls vertically');
+        const idleFooterBefore = footerIdle.getBoundingClientRect();
+        check(Math.abs(idleFooterBefore.bottom - window.innerHeight) <= 2, 'Idle sticky footer pinned to viewport bottom: ' + idleFooterBefore.bottom + ' vs ' + window.innerHeight);
+        scrollElIdle.scrollTop = 240;
+        await tick();
+        const idleFooterAfter = footerIdle.getBoundingClientRect();
+        check(scrollElIdle.scrollTop > 100, 'Idle #rd-scroll actually scrolled: ' + scrollElIdle.scrollTop);
+        check(Math.abs(idleFooterAfter.top - idleFooterBefore.top) <= 1 && Math.abs(idleFooterAfter.bottom - window.innerHeight) <= 2, 'Idle sticky footer does not move while .rd-scroll scrolls');
+
+        // Collapse extras for clean multi-locale sweep later
+        q('[data-action="toggle-other"]').click();
+        q('[data-action="toggle-options-drawer"]').click();
+        await tick();
+
+        // 2. Continuable state: inline config directly below findings + in-place expandable roster + sticky footer pinned during scroll!
+        const manyFindings = Array.from({ length: 8 }, (_, idx) => ({
+          id: 'RD-00' + (idx + 1),
+          severity: idx < 2 ? 'high' : 'medium',
+          file: 'src/module-' + (idx + 1) + '.ts',
+          line: 10 + idx * 7,
+          title: 'Finding #' + (idx + 1) + ' verifying sticky footer stays visible during long findings list scroll',
+          sources: ['codex', 'claude'],
+          status: 'open'
+        }));
+        const contRun = {
+          runId: '20261224T120000Z-schemea',
+          revision: 10,
+          clientRequestId: 'req-schemea-cont',
+          round: 2,
+          maxRounds: 3,
+          startedAt: Date.now() - 40000,
+          completedAt: Date.now() - 2000,
+          project: 'demo-scheme-a',
+          workspaceId: 'ws-scheme-a',
+          workspacePath: '/tmp/demo-scheme-a',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'feat/scheme-a',
+          reportDir: '/tmp/reports/demo-scheme-a/20261224T120000Z-schemea',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: true,
+          allowDirectFixAndReReview: true,
+          fixWithReviewer: false,
+          fixPlan: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+          expected: ['codex', 'claude'],
+          leadReviewer: 'codex',
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          manualContinueRound: true,
+          manualExtensions: [{ round: 2, extendedAt: Date.now() - 40000 }],
+          canContinueFixAndReReview: true,
+          continueFixEligibility: { eligible: true, remainingHigh: 2, remainingMedium: 6, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
+          canContinueNextRound: true,
+          continueNextRoundEligibility: { eligible: true, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
+          availableRounds: [
+            { round: 1, runId: '20261224T120000Z-schemea', storageKind: 'inplace-root', verdict: 'BLOCKED', high: 3, medium: 5, low: 0, hasFix: true },
+            { round: 2, runId: '20261224T120000Z-schemea', storageKind: 'inplace-subdir', verdict: 'BLOCKED', high: 2, medium: 6, low: 0, hasFix: false }
+          ],
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 2, medium: 6, low: 0, info: 0, blocking: 8, advisory: 0, total: 8, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 2, canAutoPass: true },
+          dedupedFindings: manyFindings,
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: 'gpt-6.3-astra', effort: 'high' }, reportPath: '/tmp/codex.md', findings: { parsed: true, verdict: 'blocked', high: 2, medium: 3, low: 0, info: 0, blocking: 5, total: 5 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', effective: { model: 'claude-opus-5-6', effort: 'high' }, reportPath: '/tmp/claude.md', findings: { parsed: true, verdict: 'blocked', high: 0, medium: 3, low: 0, info: 0, blocking: 3, total: 3 } }
+          ]
+        };
+        window.nextLatestRun = copy(contRun);
+        window.nextRunStatus = copy(contRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-scheme-a', displayName: 'demo-scheme-a', branch: 'feat/scheme-a' } });
+        await tick(); await tick(); await tick();
+
+        // Findings appear ABOVE inline continuation config; sticky footer stays pinned during scroll
+        const findingsBox = q('.run-findings-box');
+        const cfgBox = q('[data-continue-config="true"]');
+        check(Boolean(findingsBox && cfgBox) && findingsBox.getBoundingClientRect().bottom <= cfgBox.getBoundingClientRect().top + 2, 'Inline continuation config sits directly below findings list');
+        // Expand inline roster right in place -> scroll #rd-scroll -> sticky footer stays pinned!
+        q('[data-action="toggle-continue-roster"]').click();
+        await tick();
+        check(Boolean(q('[data-continue-roster-body="true"] [data-agent-card="codex"]')), 'Inline continuation roster expands compact agent rows in place');
+        const scrollCont = q('#rd-scroll');
+        const footerCont = q('#cr-sticky-footer');
+        const contFooterBefore = footerCont.getBoundingClientRect();
+        check(Math.abs(contFooterBefore.bottom - window.innerHeight) <= 2, 'Continuable sticky footer pinned to bottom');
+        scrollCont.scrollTop = 260;
+        await tick();
+        const contFooterAfter = footerCont.getBoundingClientRect();
+        check(scrollCont.scrollTop > 80 && Math.abs(contFooterAfter.top - contFooterBefore.top) <= 1, 'Continuable sticky footer stays fixed while .rd-scroll scrolls');
+
+        // Verify manualExtBadge renders localized text (NEVER raw "manualExtBadge") across ALL 11 locales!
+        const extBadgeZh = q('[data-manual-ext-badge="true"]');
+        check(Boolean(extBadgeZh) && extBadgeZh.textContent.trim() === '续审', 'zh manualExtBadge must say 续审, got: ' + (extBadgeZh && extBadgeZh.textContent));
+
+        // 3. Running state: sticky footer shows live status + elapsed + full-width Stop pinned at bottom while .rd-scroll scrolls!
+        const runningRun = {
+          ...copy(contRun),
+          revision: 11,
+          round: 4,
+          maxRounds: 4,
+          completedAt: undefined,
+          reportsComplete: false,
+          canContinueFixAndReReview: false,
+          canContinueNextRound: false,
+          availableRounds: [
+            { round: 1, runId: contRun.runId, storageKind: 'inplace-root', verdict: 'BLOCKED', high: 3, medium: 5, low: 0, hasFix: true },
+            { round: 4, runId: contRun.runId, storageKind: 'inplace-subdir', verdict: 'IN_PROGRESS' }
+          ],
+          gate: { verdict: 'IN_PROGRESS', reason: 'active', high: 2, medium: 6, low: 0, info: 0, blocking: 8, advisory: 0, total: 8, parsedCount: 1, reportsComplete: false, anyBlockedVerdict: true, needsNextRound: false, nextRound: 4, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: Date.now() - 55000, effective: { model: 'gpt-6.3-astra', effort: 'high' } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', liveState: 'done', startedAt: Date.now() - 55000, effective: { model: 'claude-opus-5-6', effort: 'high' }, findings: { parsed: true, verdict: 'blocked', high: 2, medium: 6, low: 0, info: 0, blocking: 8, total: 8 } }
+          ]
+        };
+        events['cr.runChanged'](copy(runningRun));
+        await tick();
+        const scrollRun = q('#rd-scroll');
+        const footerRun = q('#cr-sticky-footer');
+        const runFooterBefore = footerRun.getBoundingClientRect();
+        check(Math.abs(runFooterBefore.bottom - window.innerHeight) <= 2, 'Running sticky footer pinned to bottom');
+        check(Boolean(footerRun.querySelector('[data-action="stop-review"]')) && footerRun.textContent.includes('4/4'), 'Running sticky footer shows round status + Stop review');
+        // Expand findings so #rd-scroll scrolls
+        if (q('[data-action="toggle-findings-list"]')) { q('[data-action="toggle-findings-list"]').click(); await tick(); }
+        scrollRun.scrollTop = 180;
+        await tick();
+        const runFooterAfter = footerRun.getBoundingClientRect();
+        check(Math.abs(runFooterAfter.top - runFooterBefore.top) <= 1, 'Running sticky footer stays pinned while live findings scroll');
+
+        // Check manualExtBadge across ALL 11 locales × Dark + Light × 100% + 125% zoom -> NEVER raw key, ZERO overflow!
+        for (const scheme of ['dark', 'light']) {
+          hostEvents['theme']({ colorScheme: scheme });
+          for (const zoomPct of ['100%', '125%']) {
+            document.documentElement.style.fontSize = zoomPct;
+            for (const loc of locales) {
+              fixture.uiLocale = loc;
+              fixture.revision = ++rev;
+              events['cr.stateChanged'](copy(fixture));
+              await tick();
+              const mb = q('[data-manual-ext-badge="true"]');
+              check(Boolean(mb) && mb.textContent.trim().length > 0 && !mb.textContent.includes('manualExtBadge'), 'manualExtBadge localized in ' + loc + ': ' + (mb && mb.textContent));
+              check(document.documentElement.scrollWidth <= 330, 'Scheme A running overflow in ' + scheme + ' ' + loc + ' @ ' + zoomPct + ': ' + document.documentElement.scrollWidth);
+              const fRect = q('#cr-sticky-footer').getBoundingClientRect();
+              check(fRect.right <= 330.5 && Math.abs(fRect.bottom - window.innerHeight) <= 2, 'Running sticky footer bounds clean in ' + scheme + ' ' + loc + ' @ ' + zoomPct);
+            }
+          }
+        }
+        hostEvents['theme']({ colorScheme: 'dark' });
+        document.documentElement.style.fontSize = '';
+
+        // 4. Historical Pager while running -> sticky footer shows Back to latest (Round 4) + compact Stop, pinned at bottom!
+        fixture.uiLocale = 'zh';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        q('[data-action="round-prev"]').click();
+        await tick();
+        if (pending['cr.getRoundSnapshot']) {
+          pending['cr.getRoundSnapshot'].ok({
+            ok: true,
+            snapshot: {
+              runId: runningRun.runId, rootRunId: runningRun.runId, round: 1, maxRounds: 4, totalRounds: 4,
+              storageKind: 'inplace-root', isHistorical: true, reviewMode: 'code', reviewScope: 'auto',
+              gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 3, medium: 5, low: 0, info: 0, blocking: 8, advisory: 0, total: 8, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: true },
+              hasReviewSummaryDoc: true, launched: contRun.launched, findings: manyFindings, newInRoundCount: 8, verifiedInRoundCount: 0
+            }
+          });
+        }
+        await tick();
+        const histFooter = q('#cr-sticky-footer');
+        check(Boolean(histFooter.querySelector('[data-action="round-back-latest"]')) && histFooter.textContent.includes('回到最新（第 4 轮）'), 'Historical footer shows full localized Back to latest (Round 4)');
+        check(Boolean(histFooter.querySelector('.rd-footer-stop-compact[data-action="stop-review"]')), 'Historical-while-running footer keeps compact Stop button 1 click away');
+        const histFooterRect = histFooter.getBoundingClientRect();
+        check(Math.abs(histFooterRect.bottom - window.innerHeight) <= 2, 'Historical sticky footer pinned to bottom');
+
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario)
+})
+

@@ -120,6 +120,10 @@
         box-sizing: border-box;
       }
 
+      html {
+        height: 100%;
+      }
+
       html,
       body {
         margin: 0;
@@ -132,6 +136,13 @@
         -webkit-font-smoothing: antialiased;
         text-rendering: optimizeLegibility;
         overflow-x: hidden;
+      }
+
+      body {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
       }
 
       button,
@@ -4263,6 +4274,9 @@
         .run-copy-path-btn,
         .run-progress,
         .run-bar-fill,
+        .card-expand-chev,
+        .rd-footer-stop-compact,
+        .continue-roster-chev,
         .disclosure-trigger {
           transition-property: opacity, background-color, color, border-color;
           transition-duration: 140ms;
@@ -4307,6 +4321,11 @@
           background: var(--card);
           backdrop-filter: none;
           -webkit-backdrop-filter: none;
+        }
+
+        .rd-footer {
+          background: var(--bg);
+          box-shadow: none;
         }
       }
 
@@ -5775,6 +5794,477 @@
         cursor: not-allowed;
       }
 
+      /* ── Scheme A Flex-Column Shell, Sticky Bottom Action Footer & Compact Expandable Agent Rows ── */
+      .topbar {
+        flex: 0 0 auto;
+        position: relative;
+        top: auto;
+        z-index: 20;
+        padding: 6px 12px;
+      }
+
+      .page {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        padding: 0;
+        gap: 0;
+      }
+
+      .page.loading-view {
+        padding: 10px 12px 16px;
+        gap: 10px;
+        overflow-y: auto;
+      }
+
+      .rd-scroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 8px 12px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        overscroll-behavior: contain;
+        min-width: 0;
+      }
+
+      .rd-scroll::-webkit-scrollbar {
+        width: 5px;
+      }
+
+      .rd-scroll::-webkit-scrollbar-thumb {
+        background: var(--hairline-strong);
+        border-radius: 999px;
+      }
+
+      .rd-footer {
+        flex: 0 0 auto;
+        position: relative;
+        z-index: 15;
+        border-top: 1px solid var(--hairline);
+        background: color-mix(in srgb, var(--bg) 94%, var(--card) 6%);
+        padding: 8px 12px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+        box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.22);
+      }
+
+      html.light .rd-footer {
+        background: color-mix(in srgb, var(--card) 94%, var(--bg) 6%);
+        box-shadow: 0 -6px 16px rgba(15, 23, 42, 0.06);
+      }
+
+      .rd-footer-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--muted-fg);
+        min-width: 0;
+      }
+
+      .rd-footer-summary-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        flex: 1 1 auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .rd-footer-summary-left strong {
+        color: var(--fg);
+        font-weight: 600;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .rd-footer-summary-left.is-warn {
+        color: var(--status-warn);
+      }
+
+      .rd-footer-summary-right {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        max-width: 54%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .rd-footer-hist-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .rd-footer-hist-row .launch-primary-btn {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .rd-footer-stop-compact {
+        flex: 0 0 auto;
+        min-height: 34px;
+        padding: 0 11px;
+        border-radius: var(--radius-control);
+        border: 1px solid color-mix(in srgb, var(--status-err) 38%, var(--hairline-strong));
+        background: color-mix(in srgb, var(--status-err) 12%, var(--surface-control));
+        color: var(--status-err);
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 140ms ease,
+          border-color 140ms ease,
+          transform 120ms var(--ease-out);
+      }
+
+      .rd-footer-stop-compact:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      .rd-footer-stop-compact:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .rd-footer-stop-compact svg {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+        display: block;
+      }
+
+      .toast {
+        bottom: 68px;
+      }
+
+      /* Flat idle mode/scope header surface without redundant bottom divider */
+      .v3-launch-surface {
+        border-bottom: 0;
+        padding: 0;
+        gap: 5px;
+      }
+
+      /* Standalone Auto-fix & Review Focus idle controls */
+      .idle-autofix-block {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .idle-autofix-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding: 0 2px;
+        min-width: 0;
+      }
+
+      .idle-bot-readonly-banner {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 9px;
+        border-radius: var(--radius-control);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-subtle);
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        min-width: 0;
+      }
+
+      .idle-bot-readonly-banner strong {
+        color: var(--fg);
+        font-weight: 600;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      /* Agents header with inline Preset + Clear selection */
+      .agents-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex-shrink: 1;
+      }
+
+      /* Compact expandable agent rows */
+      .agent-card.is-collapsed {
+        padding: 0;
+      }
+
+      .agent-card.is-collapsed .card-head {
+        padding: 6.5px 9px;
+        gap: 6px;
+      }
+
+      .agent-card.is-expanded .card-head {
+        padding: 7px 9px;
+        gap: 6px;
+      }
+
+      .agent-card.is-default {
+        border-color: color-mix(in srgb, var(--primary) 34%, var(--hairline));
+      }
+
+      .agent-identity {
+        gap: 6px;
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .agent-lead-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 1px 5px;
+        border-radius: 999px;
+        font-size: 9.5px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--primary);
+        background: color-mix(in srgb, var(--primary) 14%, transparent);
+        border: 1px solid color-mix(in srgb, var(--primary) 36%, transparent);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .default-pill.is-compact-check {
+        min-width: 24px;
+        height: 22px;
+        padding: 0 6px;
+        justify-content: center;
+        gap: 0;
+        border-radius: 6px;
+      }
+
+      .default-pill.is-compact-add {
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 6px;
+        font-size: 10.5px;
+      }
+
+      .card-expand-btn {
+        appearance: none;
+        width: 20px;
+        height: 22px;
+        padding: 0;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--muted-fg);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 140ms ease, color 140ms ease;
+      }
+
+      .card-expand-btn:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      .card-expand-chev {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform 160ms var(--ease-out);
+      }
+
+      .card-expand-chev svg,
+      .card-expand-chev .select-chevron {
+        position: static;
+        right: auto;
+        top: auto;
+        transform: none;
+        width: 11px;
+        height: 11px;
+        display: block;
+      }
+
+      .agent-card.is-expanded .card-expand-chev {
+        transform: rotate(180deg);
+      }
+
+      .card-role-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding-top: 5px;
+        border-top: 1px solid var(--hairline-subtle);
+        min-width: 0;
+      }
+
+      .card-role-label {
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--muted-fg);
+        white-space: nowrap;
+      }
+
+      .card-role-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        min-width: 0;
+      }
+
+      .card-add-slot-btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        height: 20px;
+        padding: 0 7px;
+        border-radius: 999px;
+        border: 1px solid var(--hairline);
+        background: var(--surface-control);
+        color: var(--fg);
+        font-family: inherit;
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 140ms ease,
+          border-color 140ms ease,
+          transform 120ms var(--ease-out);
+      }
+
+      .card-add-slot-btn:active:not(:disabled) {
+        transform: scale(0.96);
+      }
+
+      .card-add-slot-btn:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      /* Inline expandable continuation roster right above sticky footer */
+      .continue-roster-accordion {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-top: 6px;
+        border-top: 1px solid var(--hairline-subtle);
+        min-width: 0;
+      }
+
+      .continue-roster-accordion.is-sole {
+        padding-top: 0;
+        border-top: 0;
+      }
+
+      .continue-roster-trigger {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        padding: 2px 0;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .continue-roster-trigger:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      .continue-roster-toggle-lbl {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--primary);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .continue-roster-chev {
+        display: inline-flex;
+        align-items: center;
+        transition: transform 160ms var(--ease-out);
+      }
+
+      .continue-roster-chev svg,
+      .continue-roster-chev .select-chevron {
+        position: static;
+        right: auto;
+        top: auto;
+        transform: none;
+        width: 11px;
+        height: 11px;
+        display: block;
+      }
+
+      .continue-roster-accordion.is-open .continue-roster-chev {
+        transform: rotate(180deg);
+      }
+
+      .continue-roster-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding-top: 4px;
+        min-width: 0;
+      }
+
+      .run-manual-ext-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--primary);
+        background: color-mix(in srgb, var(--primary) 13%, transparent);
+        border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
       @media (hover: hover) and (pointer: fine) {
         .report-back-btn:hover {
           background: var(--surface-control-hover);
@@ -5792,9 +6282,21 @@
         .preset-select:hover:not(:disabled) {
           border-color: var(--hairline-strong);
         }
-        .launch-secondary-btn.is-stop-cta:hover:not(:disabled) {
+        .launch-secondary-btn.is-stop-cta:hover:not(:disabled),
+        .rd-footer-stop-compact:hover:not(:disabled) {
           background: color-mix(in srgb, var(--status-err) 17%, var(--surface-control));
           border-color: color-mix(in srgb, var(--status-err) 52%, var(--hairline-strong));
+        }
+        .agent-card.is-collapsed .card-head:hover {
+          background: color-mix(in srgb, var(--fg) 3%, transparent);
+        }
+        .card-expand-btn:hover:not(:disabled) {
+          color: var(--fg);
+          background: var(--surface-control-hover);
+        }
+        .card-add-slot-btn:hover:not(:disabled) {
+          background: var(--surface-control-hover);
+          border-color: var(--hairline-strong);
         }
       }
     </style>
@@ -6157,6 +6659,22 @@
             v3FrozenFix: 'Auto-fix: {mode}',
             v3ContinueLineageTag: 'Continuing ledger',
             v3ContinueModeScopeNote: 'Mode/scope changes apply to + New review',
+            manualExtBadge: 'Extended',
+            manualExtBadgeTip: 'Manually continued extra round',
+            signOffLowOnlyDesc: 'Only Low notes remain — approve to pass or inspect findings below.',
+            signOffRejectedDesc: 'Blocking findings were dismissed as false positives — confirm to pass or inspect disputes.',
+            stReportReady: 'Report ready',
+            toastFileOpened: 'Opened {file}',
+            toastFileOpenFailed: 'Could not open file: {err}',
+            footerRunActive: 'Round {r}/{max} running',
+            footerRunActiveFound: 'Round {r}/{max} · {n} found',
+            footerBackLatest: 'Back to latest (Round {n})',
+            footerStopShort: 'Stop',
+            rosterExpand: 'Expand',
+            rosterCollapse: 'Collapse',
+            rosterInlineTitle: 'Roster & models',
+            cardRoleLabel: 'Role & slots',
+            cardAddSlotShort: '+ Add slot',
             v3ContinueNextRoster: 'Next roster:',
             v3ContinueEditRoster: 'Edit roster/models ›',
             v3ContinueAdjusted: 'Edited',
@@ -6555,6 +7073,22 @@
             v3FrozenFix: '自动修复：{mode}',
             v3ContinueLineageTag: '延续本轮台账',
             v3ContinueModeScopeNote: '模式/范围变更将用于「＋ 新建审阅」',
+            manualExtBadge: '续审',
+            manualExtBadgeTip: '手动续审追加的评审轮次',
+            signOffLowOnlyDesc: '仅剩低优建议，确认后即可通过，或先查看下方发现。',
+            signOffRejectedDesc: '阻断级发现被判为误报，请确认是否通过或查看争议项。',
+            stReportReady: '报告已就绪',
+            toastFileOpened: '已打开 {file}',
+            toastFileOpenFailed: '无法打开文件：{err}',
+            footerRunActive: '第 {r}/{max} 轮进行中',
+            footerRunActiveFound: '第 {r}/{max} 轮进行中 · 已发现 {n} 项',
+            footerBackLatest: '回到最新（第 {n} 轮）',
+            footerStopShort: '停止',
+            rosterExpand: '展开',
+            rosterCollapse: '收起',
+            rosterInlineTitle: '评审阵容与模型',
+            cardRoleLabel: '角色与多开',
+            cardAddSlotShort: '+ 加一个槽位',
             v3ContinueNextRoster: '下轮阵容：',
             v3ContinueEditRoster: '调整阵容/模型 ›',
             v3ContinueAdjusted: '已调整',
@@ -6953,6 +7487,22 @@
             v3FrozenFix: '自動修復：{mode}',
             v3ContinueLineageTag: '延續本輪台帳',
             v3ContinueModeScopeNote: '模式/範圍變更將用於「＋ 新建審閱」',
+            manualExtBadge: '續審',
+            manualExtBadgeTip: '手動續審追加的評審輪次',
+            signOffLowOnlyDesc: '僅剩低優建議，確認後即可通過，或先查看下方發現。',
+            signOffRejectedDesc: '阻斷級發現被判為誤報，請確認是否通過或查看爭議項。',
+            stReportReady: '報告已就緒',
+            toastFileOpened: '已開啟 {file}',
+            toastFileOpenFailed: '無法開啟檔案：{err}',
+            footerRunActive: '第 {r}/{max} 輪進行中',
+            footerRunActiveFound: '第 {r}/{max} 輪進行中 · 已發現 {n} 項',
+            footerBackLatest: '回到最新（第 {n} 輪）',
+            footerStopShort: '停止',
+            rosterExpand: '展開',
+            rosterCollapse: '收起',
+            rosterInlineTitle: '評審陣容與模型',
+            cardRoleLabel: '角色與多開',
+            cardAddSlotShort: '+ 新增槽位',
             v3ContinueNextRoster: '下輪陣容：',
             v3ContinueEditRoster: '調整陣容/模型 ›',
             v3ContinueAdjusted: '已調整',
@@ -7351,6 +7901,22 @@
             v3FrozenFix: '自動修正: {mode}',
             v3ContinueLineageTag: 'この台帳を継続',
             v3ContinueModeScopeNote: 'モード/範囲の変更は「＋ 新規レビュー」に適用',
+            manualExtBadge: '延長',
+            manualExtBadgeTip: '手動で延長された追加ラウンド',
+            signOffLowOnlyDesc: '低優先度のコメントのみ残っています。承認するか下の指摘を確認してください。',
+            signOffRejectedDesc: 'ブロッカーが誤検知として却下されました。承認するか異議内容を確認してください。',
+            stReportReady: 'レポート完了',
+            toastFileOpened: '{file} を開きました',
+            toastFileOpenFailed: 'ファイルを開けません: {err}',
+            footerRunActive: '第 {r}/{max} ラウンド実行中',
+            footerRunActiveFound: '第 {r}/{max} ラウンド · {n} 件検出',
+            footerBackLatest: '最新へ戻る（第 {n} ラウンド）',
+            footerStopShort: '停止',
+            rosterExpand: '展開',
+            rosterCollapse: '折りたたむ',
+            rosterInlineTitle: '構成とモデル',
+            cardRoleLabel: '役割と枠',
+            cardAddSlotShort: '+ 枠を追加',
             v3ContinueNextRoster: '次回構成:',
             v3ContinueEditRoster: '構成/モデル編集 ›',
             v3ContinueAdjusted: '変更済',
@@ -7749,6 +8315,22 @@
             v3FrozenFix: '자동 수정: {mode}',
             v3ContinueLineageTag: '현재 원장 이어가기',
             v3ContinueModeScopeNote: '모드/범위 변경은 「＋ 새 리뷰」에 적용됩니다',
+            manualExtBadge: '연장',
+            manualExtBadgeTip: '수동으로 연장된 추가 라운드',
+            signOffLowOnlyDesc: '저위험 참고 항목만 남았습니다. 승인하거나 아래 발견 항목을 확인하세요.',
+            signOffRejectedDesc: '차단 항목이 오탐으로 기각되었습니다. 승인하거나 이의 항목을 확인하세요.',
+            stReportReady: '보고서 완료',
+            toastFileOpened: '{file} 열림',
+            toastFileOpenFailed: '파일을 열 수 없습니다: {err}',
+            footerRunActive: '{r}/{max}라운드 진행 중',
+            footerRunActiveFound: '{r}/{max}라운드 · {n}건 발견',
+            footerBackLatest: '최신으로 돌아가기 ({n}라운드)',
+            footerStopShort: '중지',
+            rosterExpand: '펼치기',
+            rosterCollapse: '접기',
+            rosterInlineTitle: '구성 및 모델',
+            cardRoleLabel: '역할 및 슬롯',
+            cardAddSlotShort: '+ 슬롯 추가',
             v3ContinueNextRoster: '다음 구성:',
             v3ContinueEditRoster: '구성/모델 편집 ›',
             v3ContinueAdjusted: '변경됨',
@@ -8147,6 +8729,22 @@
             v3FrozenFix: 'Auto-fix: {mode}',
             v3ContinueLineageTag: 'Continuando registro',
             v3ContinueModeScopeNote: 'Cambios de modo/alcance aplican a + Nueva revisión',
+            manualExtBadge: 'Extendida',
+            manualExtBadgeTip: 'Ronda adicional continuada manualmente',
+            signOffLowOnlyDesc: 'Solo quedan notas bajas: aprueba para pasar o revisa los hallazgos.',
+            signOffRejectedDesc: 'Los bloqueadores fueron descartados como falsos positivos: confirma o revisa las disputas.',
+            stReportReady: 'Informe listo',
+            toastFileOpened: 'Abierto {file}',
+            toastFileOpenFailed: 'No se pudo abrir el archivo: {err}',
+            footerRunActive: 'Ronda {r}/{max} en curso',
+            footerRunActiveFound: 'Ronda {r}/{max} · {n} hallados',
+            footerBackLatest: 'Volver a la última (Ronda {n})',
+            footerStopShort: 'Detener',
+            rosterExpand: 'Expandir',
+            rosterCollapse: 'Contraer',
+            rosterInlineTitle: 'Equipo y modelos',
+            cardRoleLabel: 'Rol y plazas',
+            cardAddSlotShort: '+ Añadir plaza',
             v3ContinueNextRoster: 'Siguiente equipo:',
             v3ContinueEditRoster: 'Editar equipo ›',
             v3ContinueAdjusted: 'Editado',
@@ -8545,6 +9143,22 @@
             v3FrozenFix: 'Auto-fix : {mode}',
             v3ContinueLineageTag: 'Suite du registre',
             v3ContinueModeScopeNote: 'Mode/périmètre appliqués à + Nouvelle revue',
+            manualExtBadge: 'Prolongée',
+            manualExtBadgeTip: 'Tour supplémentaire poursuivi manuellement',
+            signOffLowOnlyDesc: 'Seules des notes mineures subsistent : validez ou consultez les constats.',
+            signOffRejectedDesc: 'Des bloquants ont été écartés comme faux positifs : validez ou vérifiez les contestations.',
+            stReportReady: 'Rapport prêt',
+            toastFileOpened: 'Ouvert : {file}',
+            toastFileOpenFailed: 'Impossible d\'ouvrir le fichier : {err}',
+            footerRunActive: 'Tour {r}/{max} en cours',
+            footerRunActiveFound: 'Tour {r}/{max} · {n} trouvés',
+            footerBackLatest: 'Retour au dernier (Tour {n})',
+            footerStopShort: 'Arrêter',
+            rosterExpand: 'Déplier',
+            rosterCollapse: 'Replier',
+            rosterInlineTitle: 'Équipe et modèles',
+            cardRoleLabel: 'Rôle et créneaux',
+            cardAddSlotShort: '+ Ajouter',
             v3ContinueNextRoster: 'Prochaine équipe :',
             v3ContinueEditRoster: 'Modifier équipe ›',
             v3ContinueAdjusted: 'Modifié',
@@ -8943,6 +9557,22 @@
             v3FrozenFix: 'Auto-fix: {mode}',
             v3ContinueLineageTag: 'Continuando registro',
             v3ContinueModeScopeNote: 'Modo/escopo valem para + Nova revisão',
+            manualExtBadge: 'Estendida',
+            manualExtBadgeTip: 'Rodada extra continuada manualmente',
+            signOffLowOnlyDesc: 'Restam apenas notas baixas: aprove para concluir ou veja os achados.',
+            signOffRejectedDesc: 'Bloqueadores foram descartados como falsos positivos: confirme ou revise as disputas.',
+            stReportReady: 'Relatório pronto',
+            toastFileOpened: 'Aberto: {file}',
+            toastFileOpenFailed: 'Não foi possível abrir o arquivo: {err}',
+            footerRunActive: 'Rodada {r}/{max} em andamento',
+            footerRunActiveFound: 'Rodada {r}/{max} · {n} achados',
+            footerBackLatest: 'Voltar à última (Rodada {n})',
+            footerStopShort: 'Parar',
+            rosterExpand: 'Expandir',
+            rosterCollapse: 'Recolher',
+            rosterInlineTitle: 'Equipe e modelos',
+            cardRoleLabel: 'Função e vagas',
+            cardAddSlotShort: '+ Adicionar',
             v3ContinueNextRoster: 'Próxima equipe:',
             v3ContinueEditRoster: 'Editar equipe ›',
             v3ContinueAdjusted: 'Editado',
@@ -9341,6 +9971,22 @@
             v3FrozenFix: 'Автофикс: {mode}',
             v3ContinueLineageTag: 'Продолжение реестра',
             v3ContinueModeScopeNote: 'Режим/охват применятся к + Новое ревью',
+            manualExtBadge: 'Продлено',
+            manualExtBadgeTip: 'Дополнительный раунд, запущенный вручную',
+            signOffLowOnlyDesc: 'Остались только низкие заметки — подтвердите или проверьте их ниже.',
+            signOffRejectedDesc: 'Блокеры отклонены как ложные — подтвердите или проверьте спорные пункты.',
+            stReportReady: 'Отчёт готов',
+            toastFileOpened: 'Открыт файл {file}',
+            toastFileOpenFailed: 'Не удалось открыть файл: {err}',
+            footerRunActive: 'Раунд {r}/{max} идёт',
+            footerRunActiveFound: 'Раунд {r}/{max} · найдено {n}',
+            footerBackLatest: 'К последнему (Раунд {n})',
+            footerStopShort: 'Стоп',
+            rosterExpand: 'Развернуть',
+            rosterCollapse: 'Свернуть',
+            rosterInlineTitle: 'Состав и модели',
+            cardRoleLabel: 'Роль и слоты',
+            cardAddSlotShort: '+ Слот',
             v3ContinueNextRoster: 'Состав:',
             v3ContinueEditRoster: 'Изменить состав ›',
             v3ContinueAdjusted: 'Изменено',
@@ -9739,6 +10385,22 @@
             v3FrozenFix: 'Oto-düzeltme: {mode}',
             v3ContinueLineageTag: 'Kayıt sürdürülüyor',
             v3ContinueModeScopeNote: 'Mod/kapsam değişiklikleri + Yeni incelemede geçerli',
+            manualExtBadge: 'Uzatıldı',
+            manualExtBadgeTip: 'Elle devam ettirilen ek tur',
+            signOffLowOnlyDesc: 'Yalnızca düşük notlar kaldı — geçmek için onaylayın veya bulguları inceleyin.',
+            signOffRejectedDesc: 'Engelleyiciler yanlış pozitif olarak reddedildi — onaylayın veya itirazları inceleyin.',
+            stReportReady: 'Rapor hazır',
+            toastFileOpened: '{file} açıldı',
+            toastFileOpenFailed: 'Dosya açılamadı: {err}',
+            footerRunActive: 'Tur {r}/{max} sürüyor',
+            footerRunActiveFound: 'Tur {r}/{max} · {n} bulgu',
+            footerBackLatest: 'Son tura dön (Tur {n})',
+            footerStopShort: 'Durdur',
+            rosterExpand: 'Genişlet',
+            rosterCollapse: 'Daralt',
+            rosterInlineTitle: 'Ekip ve modeller',
+            cardRoleLabel: 'Rol ve yuvalar',
+            cardAddSlotShort: '+ Yuva ekle',
             v3ContinueNextRoster: 'Sonraki ekip:',
             v3ContinueEditRoster: 'Ekibi düzenle ›',
             v3ContinueAdjusted: 'Düzenlendi',
@@ -10137,6 +10799,22 @@
             v3FrozenFix: 'Auto-Fix: {mode}',
             v3ContinueLineageTag: 'Ledger fortsetzen',
             v3ContinueModeScopeNote: 'Modus/Umfang gelten für + Neues Review',
+            manualExtBadge: 'Verlängert',
+            manualExtBadgeTip: 'Manuell fortgesetzte Zusatzrunde',
+            signOffLowOnlyDesc: 'Nur noch Low-Hinweise offen — freigeben oder Befunde unten prüfen.',
+            signOffRejectedDesc: 'Blocker als Fehlalarm verworfen — bestätigen oder Einsprüche prüfen.',
+            stReportReady: 'Bericht bereit',
+            toastFileOpened: '{file} geöffnet',
+            toastFileOpenFailed: 'Datei konnte nicht geöffnet werden: {err}',
+            footerRunActive: 'Runde {r}/{max} läuft',
+            footerRunActiveFound: 'Runde {r}/{max} · {n} gefunden',
+            footerBackLatest: 'Zur neuesten (Runde {n})',
+            footerStopShort: 'Stopp',
+            rosterExpand: 'Aufklappen',
+            rosterCollapse: 'Einklappen',
+            rosterInlineTitle: 'Team & Modelle',
+            cardRoleLabel: 'Rolle & Slots',
+            cardAddSlotShort: '+ Slot',
             v3ContinueNextRoster: 'Nächstes Team:',
             v3ContinueEditRoster: 'Team/Modelle ›',
             v3ContinueAdjusted: 'Geändert',
@@ -10828,8 +11506,9 @@
           otherOpen: false,
           optionsDrawerOpen: false,
           nextSetupOpen: false,
+          continueRosterOpen: false,
           reviewersExpanded: false,
-          cardExpandedByKey: {},
+          expandedAgentKeys: new Set(),
           collapsedResultRunId: null,
           signOffContinueOpenRunId: null,
           ownerNoteErrorByRunId: {},
@@ -10886,22 +11565,21 @@
           return wsKey + '::' + slotId
         }
 
-        function isCardExpanded(snap, slotId, isSelected) {
+        function isCardExpanded(snap, slotId) {
           var key = cardExpandStorageKey(snap, slotId)
-          if (state.cardExpandedByKey && Object.prototype.hasOwnProperty.call(state.cardExpandedByKey, key)) {
-            return Boolean(state.cardExpandedByKey[key])
-          }
-          return Boolean(isSelected)
+          return Boolean(state.expandedAgentKeys && state.expandedAgentKeys.has(key))
         }
 
         function setCardExpanded(snap, slotId, expanded) {
-          if (!state.cardExpandedByKey) state.cardExpandedByKey = {}
-          state.cardExpandedByKey[cardExpandStorageKey(snap, slotId)] = Boolean(expanded)
+          if (!state.expandedAgentKeys) state.expandedAgentKeys = new Set()
+          var key = cardExpandStorageKey(snap, slotId)
+          if (expanded) state.expandedAgentKeys.add(key)
+          else state.expandedAgentKeys.delete(key)
         }
 
         function removeCardExpanded(snap, slotId) {
-          if (!state.cardExpandedByKey) return
-          delete state.cardExpandedByKey[cardExpandStorageKey(snap, slotId)]
+          if (!state.expandedAgentKeys) return
+          state.expandedAgentKeys.delete(cardExpandStorageKey(snap, slotId))
         }
 
         var toastTimer = null
@@ -11711,13 +12389,15 @@
             var dev = resolveDevinSelection(snap, slotId)
             var cur = dev.current || config.agents.devin
             var parts = []
-            if (dev.isFollowLatest) {
-              parts.push(T('latestBadge'))
-            } else if (dev.vendorObj && dev.vendorObj.vendor) {
-              parts.push(formatVendorLabel(dev.vendorObj.vendor))
+            var devModelName = (dev.familyObj && dev.familyObj.family) || (cur && cur.model) || ''
+            if (dev.isFollowLatest && devModelName) {
+              parts.push(T('latestOption', { model: devModelName }))
+            } else {
+              if (dev.vendorObj && dev.vendorObj.vendor) {
+                parts.push(formatVendorLabel(dev.vendorObj.vendor))
+              }
+              if (devModelName) parts.push(devModelName)
             }
-            if (dev.familyObj && dev.familyObj.family) parts.push(dev.familyObj.family)
-            else if (cur && cur.model) parts.push(cur.model)
             if (dev.effortObj && dev.effortObj.label && !isDefaultEffortLabel(dev.effortObj.label)) {
               parts.push(dev.effortObj.label)
             }
@@ -11741,66 +12421,21 @@
           var caps = snap.launchCapabilities && snap.launchCapabilities[baseId]
           var spOk = Boolean(sp && caps && ((caps.variant && sp.kind === 'variant') || (caps.serviceTier && sp.kind === 'serviceTier')))
           var bits = []
-          if (isFollowLatest) bits.push(T('latestBadge'))
-          if (modelLbl) bits.push(modelLbl)
+          if (isFollowLatest && modelLbl) bits.push(T('latestOption', { model: modelLbl }))
+          else if (modelLbl) bits.push(modelLbl)
           if (effLbl) bits.push(effLbl)
           if (spOk) bits.push(formatSpeedLabel(sp.value))
           return bits.join(' · ')
         }
 
-        function renderCardHeaderHtml(snap, slotId, label, isSelected, selectedCount, isExpanded, isLocked) {
+        function renderCardRoleRowHtml(snap, slotId, label, isSelected, isLocked) {
           var parsed = parseSlotId(slotId)
           var baseId = parsed ? parsed.baseAgent : slotId
           var extra = Boolean(parsed && parsed.isExtra)
           var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
-          var iconSpec = ICONS[baseId] || ICONS.codex
-          var iconClass = iconSpec.mode === 'fullbleed' ? 'agent-icon is-fullbleed' : 'agent-icon is-glyph'
-          var pillInner = isSelected
-            ? (selectedCount > 1 ? CHECK_ICON : '<span class="default-pill-dot" aria-hidden="true"></span>') + esc(T('pillSelected'))
-            : esc(T('pillAdd'))
-          var pillTitle = isLocked ? T('v3RunningLockedHint') : (isSelected ? T('removeChipTip') : T('pillAdd'))
-          var badgeHtml = extra
-            ? '<span class="slot-badge" aria-label="#' + esc(parsed.instance) + '">#' + esc(parsed.instance) + '</span>'
-            : ''
-          var slotBtnHtml = ''
-          if (extra) {
-            var removeName = formatSlotCardToastName(slotId, snap && snap.config)
-            var removeBusy = Boolean(isLocked || state.mutatingSlot || pendingWrites > 0)
-            slotBtnHtml =
-              '<button type="button" class="slot-action-btn is-remove" data-action="remove-extra-slot" data-slot-id="' +
-              esc(slotId) +
-              '"' +
-              (removeBusy ? ' disabled' : '') +
-              (isLocked ? ' aria-disabled="true"' : '') +
-              ' title="' +
-              esc(isLocked ? T('v3RunningLockedHint') : T('removeSlotTitle', { name: removeName })) +
-              '" aria-label="' +
-              esc(T('removeSlotAria', { name: removeName })) +
-              '">' +
-              CLOSE_XS_ICON +
-              '</button>'
-          } else if (isExpanded) {
-            var limit = getAddSlotLimitState(snap && snap.config, baseId)
-            var addDisabled = Boolean(isLocked || state.mutatingSlot || pendingWrites > 0 || !limit.allowed)
-            var addTitle = isLocked ? T('v3RunningLockedHint') : (limit.allowed ? T('addSlotTitle', { name: label }) : limit.reason)
-            var addAria = limit.allowed ? T('addSlotAria', { name: label }) : limit.reason
-            slotBtnHtml =
-              '<button type="button" class="slot-action-btn" data-action="add-extra-slot" data-base-agent="' +
-              esc(baseId) +
-              '"' +
-              (addDisabled ? ' disabled' : '') +
-              (isLocked ? ' aria-disabled="true"' : '') +
-              ' title="' +
-              esc(addTitle) +
-              '" aria-label="' +
-              esc(addAria) +
-              '">' +
-              PLUS_ICON +
-              '</button>'
-          }
           var leadReviewer = snap && snap.config ? getLeadReviewer(snap.config) : null
           var isLead = Boolean(isSelected && leadReviewer === slotId)
-          var leadBtnHtml = isSelected && isExpanded
+          var leadBtnHtml = isSelected
             ? '<button type="button" class="lead-pill' +
               (isLead ? ' is-active' : '') +
               '" data-action="toggle-lead-reviewer" data-agent="' +
@@ -11815,8 +12450,80 @@
               (isLead ? '★ ' + esc(T('v3LeadActiveBtn')) : '☆ ' + esc(T('v3LeadSetBtn'))) +
               '</button>'
             : ''
-          var compactModelLine = !isExpanded
-            ? '<span class="agent-compact-model">' + esc(formatCompactCardModelSummary(snap, slotId)) + '</span>'
+          var addSlotBtnHtml = ''
+          if (!extra) {
+            var limit = getAddSlotLimitState(snap && snap.config, baseId)
+            var addDisabled = Boolean(isLocked || state.mutatingSlot || pendingWrites > 0 || !limit.allowed)
+            var addTitle = isLocked ? T('v3RunningLockedHint') : (limit.allowed ? T('addSlotTitle', { name: label }) : limit.reason)
+            var addAria = limit.allowed ? T('addSlotAria', { name: label }) : limit.reason
+            addSlotBtnHtml =
+              '<button type="button" class="card-add-slot-btn" data-action="add-extra-slot" data-base-agent="' +
+              esc(baseId) +
+              '"' +
+              (addDisabled ? ' disabled' : '') +
+              (isLocked ? ' aria-disabled="true"' : '') +
+              ' title="' +
+              esc(addTitle) +
+              '" aria-label="' +
+              esc(addAria) +
+              '">' +
+              esc(T('cardAddSlotShort')) +
+              '</button>'
+          }
+          if (!leadBtnHtml && !addSlotBtnHtml) return ''
+          return (
+            '<div class="card-role-row">' +
+            '<span class="card-role-label">' +
+            esc(T('cardRoleLabel')) +
+            '</span>' +
+            '<div class="card-role-actions">' +
+            addSlotBtnHtml +
+            leadBtnHtml +
+            '</div>' +
+            '</div>'
+          )
+        }
+
+        function renderCardHeaderHtml(snap, slotId, label, isSelected, selectedCount, isExpanded, isLocked) {
+          var parsed = parseSlotId(slotId)
+          var baseId = parsed ? parsed.baseAgent : slotId
+          var extra = Boolean(parsed && parsed.isExtra)
+          var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
+          var iconSpec = ICONS[baseId] || ICONS.codex
+          var iconClass = iconSpec.mode === 'fullbleed' ? 'agent-icon is-fullbleed' : 'agent-icon is-glyph'
+          var pillInner = isSelected ? CHECK_ICON : esc(T('pillAdd'))
+          var pillCls = isSelected ? 'default-pill is-active is-compact-check' : 'default-pill is-compact-add'
+          var pillTitle = isLocked ? T('v3RunningLockedHint') : (isSelected ? T('removeChipTip') : T('pillAdd'))
+          var pillAria = isSelected ? (label + ' — ' + T('pillSelected')) : (label + ' — ' + T('pillAdd'))
+          var badgeHtml = extra
+            ? '<span class="slot-badge" aria-label="#' + esc(parsed.instance) + '">#' + esc(parsed.instance) + '</span>'
+            : ''
+          var removeBtnHtml = ''
+          if (extra) {
+            var removeName = formatSlotCardToastName(slotId, snap && snap.config)
+            var removeBusy = Boolean(isLocked || state.mutatingSlot || pendingWrites > 0)
+            removeBtnHtml =
+              '<button type="button" class="slot-action-btn is-remove" data-action="remove-extra-slot" data-slot-id="' +
+              esc(slotId) +
+              '"' +
+              (removeBusy ? ' disabled' : '') +
+              (isLocked ? ' aria-disabled="true"' : '') +
+              ' title="' +
+              esc(isLocked ? T('v3RunningLockedHint') : T('removeSlotTitle', { name: removeName })) +
+              '" aria-label="' +
+              esc(T('removeSlotAria', { name: removeName })) +
+              '">' +
+              CLOSE_XS_ICON +
+              '</button>'
+          }
+          var leadReviewer = snap && snap.config ? getLeadReviewer(snap.config) : null
+          var isLead = Boolean(isSelected && leadReviewer === slotId)
+          var leadTagHtml = isLead
+            ? '<span class="agent-lead-badge" data-lead-badge="true">★ ' + esc(T('v3LeadActiveBtn')) + '</span>'
+            : ''
+          var compactSummary = !isExpanded ? formatCompactCardModelSummary(snap, slotId) : ''
+          var compactModelLine = !isExpanded && compactSummary
+            ? '<span class="agent-compact-model" title="' + esc(compactSummary) + '">' + esc(compactSummary) + '</span>'
             : ''
           return (
             '<div class="card-head"' +
@@ -11854,26 +12561,41 @@
             esc(label) +
             '</span>' +
             badgeHtml +
+            leadTagHtml +
             '</span>' +
             compactModelLine +
             '</span>' +
             '</button>' +
             '</div>' +
             '<div class="card-head-actions">' +
-            slotBtnHtml +
-            leadBtnHtml +
-            '<button type="button" class="default-pill' +
-            (isSelected ? ' is-active' : '') +
+            removeBtnHtml +
+            '<button type="button" class="' +
+            pillCls +
             '" data-action="toggle-reviewer" data-agent="' +
             esc(slotId) +
             '" title="' +
             esc(pillTitle) +
+            '" aria-label="' +
+            esc(pillAria) +
             '" aria-pressed="' +
             (isSelected ? 'true' : 'false') +
             '"' +
             lockAttrs +
             '>' +
             pillInner +
+            '</button>' +
+            '<button type="button" class="card-expand-btn" data-action="toggle-card-expand" data-agent="' +
+            esc(slotId) +
+            '" aria-expanded="' +
+            (isExpanded ? 'true' : 'false') +
+            '" aria-label="' +
+            esc(label + ' ' + (isExpanded ? T('rosterCollapse') : T('rosterExpand'))) +
+            '"' +
+            lockAttrs +
+            '>' +
+            '<span class="card-expand-chev" aria-hidden="true">' +
+            CHEVRON_DOWN +
+            '</span>' +
             '</button>' +
             '</div>' +
             '</div>'
@@ -11995,6 +12717,7 @@
               return e
             }, isLocked) +
             renderSpeedRowHtml(slotId, supportedSpeeds, activeSpeed, isLocked) +
+            renderCardRoleRowHtml(snap, slotId, label, isSelected, isLocked) +
             (hasServiceTierSpeed
               ? '<span class="row-hint is-wrap" data-speed-scope-hint="terminal" title="' +
                 esc(T('speedTerminalTip')) +
@@ -12175,6 +12898,7 @@
               return e.label
             }, isLocked) +
             renderSpeedRowHtml(targetSlot, dev.effortSpeeds, dev.activeSpeed, isLocked) +
+            renderCardRoleRowHtml(snap, targetSlot, 'Devin', isSelected, isLocked) +
             hookOrHintHtml +
             '</div>' +
             '</article>'
@@ -13824,9 +14548,6 @@
             renderRoundPagerHtml(lr, ov, viewingRound) +
             '<span class="round-history-pill" data-round-history-badge="true">' + esc(T('roundHistBadge')) + '</span>' +
             '<span class="run-verdict-badge ' + esc(vMeta.cls) + '">' + esc(vMeta.label) + '</span>' +
-            '</div>' +
-            '<div class="run-hero-right">' +
-            renderBackToLatestBtnHtml(lr) +
             '</div>' +
             '</div>' +
             (countText ? '<div class="frozen-run-strip"><div class="frozen-run-line">' + esc(countText) + '</div></div>' : '') +
@@ -15564,214 +16285,96 @@
 
         function renderFixPlanPreviewInnerHtml(snap, isLocked) {
           var plan = resolveDisplayedFixPlan(snap)
-          var reviewers = getSelectedReviewers(snap.config)
-          var leadSlot = getLeadReviewer(snap.config)
-          var leadActive = Boolean(leadSlot && reviewers.length >= 2)
           var isBotReadOnly = isBotChatOnlyMode(snap)
           var autoFix = getAutoFixEnabled(snap.config)
           var fixWithReviewer = getFixWithReviewerEnabled(snap.config)
           var activeFixMode = !autoFix ? 'off' : fixWithReviewer ? 'reviewer' : 'origin'
-          var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
-          var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
 
-          var baseCounts = {}
-          for (var bc = 0; bc < reviewers.length; bc++) {
-            var bId = baseAgentOf(reviewers[bc])
-            baseCounts[bId] = (baseCounts[bId] || 0) + 1
-          }
-          function flowSlotDisplayName(slotId) {
-            var bId = baseAgentOf(slotId)
-            if ((baseCounts[bId] || 0) >= 2) {
-              return formatSlotLabel(slotId, snap.config, snap.catalog, reviewers)
-            }
-            return shortFlowSlotName(slotId)
-          }
-
-          // Step 1: Reviewers
-          var maxShown = state.reviewersExpanded ? reviewers.length : 3
-          var shownSlots = reviewers.slice(0, maxShown)
-          var hiddenCount = reviewers.length - shownSlots.length
-          var reviewersValueHtml = ''
-          if (reviewers.length === 0) {
-            reviewersValueHtml = '<span class="role-flow-v is-empty">' + esc(T('v3StepPickHint')) + '</span>'
-          } else {
-            var namesStr = shownSlots.map(flowSlotDisplayName).join(sep)
-            reviewersValueHtml = '<span class="role-flow-v">' + esc(namesStr) + '</span>'
-          }
-          var moreBtnHtml =
-            hiddenCount > 0
-              ? '<button type="button" class="role-flow-more-btn" data-action="toggle-reviewers-expand"' +
-                lockAttrs +
-                '>+' +
-                esc(hiddenCount) +
-                '</button>'
-              : ''
-          var step1Html =
-            '<div class="role-flow-step" data-flow-step="review">' +
-            '<span class="role-node">1</span>' +
-            '<div class="role-flow-body">' +
-            '<div class="role-flow-line">' +
-            '<button type="button" class="role-flow-row-btn" data-action="focus-agents-section" style="flex:1 1 130px;width:auto"' +
-            lockAttrs +
-            '>' +
-            '<span class="role-flow-left">' +
-            '<span class="role-flow-k">' +
-            esc(T('v3StepReview', { n: reviewers.length })) +
-            '</span>' +
-            reviewersValueHtml +
-            '</span>' +
-            '</button>' +
-            moreBtnHtml +
-            '<button type="button" class="role-flow-act" data-action="focus-agents-section" style="border:0;background:transparent;padding:0;font-family:inherit;cursor:pointer"' +
-            lockAttrs +
-            '>' +
-            esc(T('v3StepEdit')) +
-            '</button>' +
-            '</div>' +
-            '</div>' +
-            '</div>'
-
-          // Step 2 (Conditional): Lead — ONLY shown when leadReviewer is set AND >= 2 selected slots
-          var stepNum = 2
-          var stepLeadHtml = ''
-          if (leadActive && leadSlot) {
-            var leadShort = shortFlowSlotName(leadSlot)
-            var leadFull = formatSlotLabel(leadSlot, snap.config, snap.catalog, reviewers)
-            stepLeadHtml =
-              '<div class="role-flow-step" data-flow-step="lead" data-flow-lead="' +
-              esc(leadSlot) +
-              '">' +
-              '<span class="role-node is-lead">★</span>' +
-              '<div class="role-flow-body">' +
-              '<div class="role-flow-line">' +
-              '<button type="button" class="role-flow-row-btn" data-action="focus-agents-section" title="' +
-              esc(leadFull + ' — ' + T('flowLeadTip')) +
-              '"' +
-              lockAttrs +
-              '>' +
-              '<span class="role-flow-left">' +
-              '<span class="role-flow-k">' +
-              esc(T('v3StepLead')) +
-              '</span>' +
-              '<span class="role-flow-v">' +
-              esc(leadShort) +
-              '</span>' +
-              '</span>' +
-              '</button>' +
-              '</div>' +
-              '</div>' +
-              '</div>'
-            stepNum = 3
-          }
-
-          // Final step: Bot Home read-only summary OR Auto-fix 3-way segmented control
-          var stepFixHtml = ''
           if (isBotReadOnly) {
-            stepFixHtml =
-              '<div class="role-flow-step" data-flow-step="readonly">' +
-              '<span class="role-node">' +
-              esc(stepNum) +
-              '</span>' +
-              '<div class="role-flow-body">' +
-              '<div class="role-flow-line">' +
-              '<span class="role-flow-left">' +
-              '<span class="role-flow-k">' +
+            return (
+              '<div class="idle-bot-readonly-banner" data-fix-plan-executor="' +
+              esc(plan.executor) +
+              '" data-fix-plan-reason="' +
+              esc(plan.reason || '') +
+              '">' +
+              '<strong>' +
               esc(T('v3StepReadOnlyTag')) +
-              '</span>' +
-              '<span class="role-flow-muted">' +
+              '</strong>' +
+              '<span>' +
               esc(T('fixPlanBotReadOnly')) +
               '</span>' +
-              '</span>' +
-              '</div>' +
-              '</div>' +
               '</div>'
-          } else {
-            var previewPending = Boolean(!state.scopePreview && !state.scopeError)
-            var warnText = ''
-            var isWarnState = false
-            if (activeFixMode !== 'off') {
-              if (plan.reason === 'non-git') {
-                warnText = T('v3FixWarnNonGit')
-                isWarnState = true
-              } else if (plan.reason === 'no-origin-session') {
-                warnText = T('v3FixWarnNoOrigin')
-                isWarnState = true
-              } else if (plan.reason === 'reviewer-fix-needs-peer') {
-                warnText = T('v3FixWarnNeedsPeer')
-                isWarnState = true
-              } else if (plan.executor === 'reviewer' && plan.hasIndependentReReview === false) {
-                warnText = T('v3FixWarnSingle')
-                isWarnState = true
-              } else if (previewPending) {
-                warnText = T('v3FixChecking')
-              }
-            }
-            var fixNodeCls = isWarnState ? 'role-node is-warn' : activeFixMode !== 'off' ? 'role-node is-fix' : 'role-node'
-            var segDisabled = Boolean(isLocked || state.launching || state.stopping)
-            var fixOpts = [
-              { id: 'off', label: T('v3FixOff') },
-              { id: 'origin', label: T('v3FixOrigin') },
-              { id: 'reviewer', label: T('v3FixReviewers') }
-            ]
-            var segBtnsHtml = fixOpts
-              .map(function (opt) {
-                var isAct = opt.id === activeFixMode
-                return (
-                  '<button type="button" class="exec-seg-btn' +
-                  (isAct ? ' is-active' : '') +
-                  '" role="radio" aria-checked="' +
-                  (isAct ? 'true' : 'false') +
-                  '" data-action="set-fix-mode" data-fix-mode="' +
-                  esc(opt.id) +
-                  '"' +
-                  (segDisabled ? ' disabled' : '') +
-                  (isLocked ? ' aria-disabled="true"' : '') +
-                  '>' +
-                  esc(opt.label) +
-                  '</button>'
-                )
-              })
-              .join('')
-            stepFixHtml =
-              '<div class="role-flow-step" data-flow-step="autofix">' +
-              '<span class="' +
-              fixNodeCls +
-              '">' +
-              esc(stepNum) +
-              '</span>' +
-              '<div class="role-flow-body">' +
-              '<div class="role-flow-line">' +
-              '<span class="role-flow-k">' +
-              esc(T('v3StepAutoFix')) +
-              '</span>' +
-              (warnText
-                ? '<span class="' + (isWarnState ? 'role-flow-warn' : 'role-flow-muted') + '">' + esc(warnText) + '</span>'
-                : '') +
-              '</div>' +
-              '<div class="exec-seg" role="radiogroup" aria-label="' +
-              esc(T('v3StepAutoFix')) +
-              '" data-fix-mode-active="' +
-              esc(activeFixMode) +
-              '">' +
-              segBtnsHtml +
-              '</div>' +
-              '</div>' +
-              '</div>'
+            )
           }
 
+          var previewPending = Boolean(!state.scopePreview && !state.scopeError)
+          var warnText = ''
+          var isWarnState = false
+          if (activeFixMode !== 'off') {
+            if (plan.reason === 'non-git') {
+              warnText = T('v3FixWarnNonGit')
+              isWarnState = true
+            } else if (plan.reason === 'no-origin-session') {
+              warnText = T('v3FixWarnNoOrigin')
+              isWarnState = true
+            } else if (plan.reason === 'reviewer-fix-needs-peer') {
+              warnText = T('v3FixWarnNeedsPeer')
+              isWarnState = true
+            } else if (plan.executor === 'reviewer' && plan.hasIndependentReReview === false) {
+              warnText = T('v3FixWarnSingle')
+              isWarnState = true
+            } else if (previewPending) {
+              warnText = T('v3FixChecking')
+            }
+          }
+
+          var segDisabled = Boolean(isLocked || state.launching || state.stopping)
+          var fixOpts = [
+            { id: 'off', label: T('v3FixOff') },
+            { id: 'origin', label: T('v3FixOrigin') },
+            { id: 'reviewer', label: T('v3FixReviewers') }
+          ]
+          var segBtnsHtml = fixOpts
+            .map(function (opt) {
+              var isAct = opt.id === activeFixMode
+              return (
+                '<button type="button" class="exec-seg-btn' +
+                (isAct ? ' is-active' : '') +
+                '" role="radio" aria-checked="' +
+                (isAct ? 'true' : 'false') +
+                '" data-action="set-fix-mode" data-fix-mode="' +
+                esc(opt.id) +
+                '"' +
+                (segDisabled ? ' disabled' : '') +
+                (isLocked ? ' aria-disabled="true"' : '') +
+                '>' +
+                esc(opt.label) +
+                '</button>'
+              )
+            })
+            .join('')
+
           return (
-            '<div class="role-flow" data-flow-diagram="true" data-flow-nodes="' +
-            (leadActive ? '3' : '2') +
-            '" data-fix-plan-executor="' +
+            '<div class="idle-autofix-block" data-fix-plan-executor="' +
             esc(plan.executor) +
             '" data-fix-plan-reason="' +
             esc(plan.reason || '') +
-            '"' +
-            (leadActive && leadSlot ? ' data-flow-lead-slot="' + esc(leadSlot) + '"' : '') +
-            '>' +
-            step1Html +
-            stepLeadHtml +
-            stepFixHtml +
+            '">' +
+            '<div class="idle-autofix-head">' +
+            '<span class="section-label">' +
+            esc(T('v3StepAutoFix')) +
+            '</span>' +
+            (warnText
+              ? '<span class="' + (isWarnState ? 'role-flow-warn' : 'role-flow-muted') + '">' + esc(warnText) + '</span>'
+              : '') +
+            '</div>' +
+            '<div class="exec-seg" role="radiogroup" aria-label="' +
+            esc(T('v3StepAutoFix')) +
+            '" data-fix-mode-active="' +
+            esc(activeFixMode) +
+            '">' +
+            segBtnsHtml +
+            '</div>' +
             '</div>'
           )
         }
@@ -15981,9 +16584,6 @@
               '<span class="round-history-pill" data-round-history-badge="true">' + esc(T('roundHistBadge')) + '</span>' +
               '<span class="run-verdict-badge ' + esc(histVerdict.cls) + '">' + esc(histVerdict.label) + '</span>' +
               '</div>' +
-              '<div class="run-hero-right">' +
-              renderBackToLatestBtnHtml(lr) +
-              '</div>' +
               '</div>' +
               '<div id="cr-run-progress-slot">' +
               renderHistoricalRoundBodyHtml(lr, histRound) +
@@ -16023,42 +16623,6 @@
           var barRatio = ov ? ov.avgRatio : 0.15
           var barCls = isUnknown || isStopping ? ' is-warn' : (ov && ov.barClass ? ' ' + ov.barClass : '')
 
-          var actionBtnsHtml = ''
-          if (isUnknown) {
-            actionBtnsHtml =
-              '<button type="button" class="launch-primary-btn" data-action="check-run-status"' +
-              (state.launching ? ' disabled' : '') +
-              '><span>' +
-              esc(T('checkStatus')) +
-              '</span></button>' +
-              '<div class="launch-secondary-row">' +
-              (lr
-                ? '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
-                  esc(T('stopReviewTip')) +
-                  '"' +
-                  (state.stopping || state.launching ? ' disabled' : '') +
-                  '>' +
-                  STOP_XS_ICON +
-                  '<span>' +
-                  esc(state.stopping ? T('stopping') : T('stopReview')) +
-                  '</span></button>'
-                : '') +
-              '</div>'
-          } else {
-            actionBtnsHtml =
-              '<div class="launch-secondary-row">' +
-              '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
-              esc(T('stopReviewTip')) +
-              '"' +
-              (isStopping || state.launching ? ' disabled' : '') +
-              '>' +
-              STOP_XS_ICON +
-              '<span>' +
-              esc(isStopping ? T('stopping') : T('stopReview')) +
-              '</span></button>' +
-              '</div>'
-          }
-
           var progressBodyHtml = lr && ov
             ? renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true, showCollapseBtn: false, isRunning: true })
             : ''
@@ -16085,9 +16649,6 @@
             '" style="transform:scaleX(' +
             barRatio.toFixed(3) +
             ')"></div>' +
-            '</div>' +
-            '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-            actionBtnsHtml +
             '</div>' +
             '<div id="cr-run-progress-slot">' +
             progressBodyHtml +
@@ -16176,10 +16737,7 @@
         }
 
         function renderIdleLaunchCardHtml(snap, runOverview, lr, viewState) {
-          var isRunning = Boolean(viewState && viewState.kind === 'running')
-          var lockAttrs = isRunning ? ' disabled aria-disabled="true"' : ''
           var activeMode = getReviewMode(snap.config)
-          var isArchMode = activeMode === 'architecture'
           var isBotReadOnly = isBotChatOnlyMode(snap)
           var activeScope = getReviewScope(snap.config)
 
@@ -16191,14 +16749,12 @@
               '" role="radio" aria-checked="' +
               (active ? 'true' : 'false') +
               '" tabindex="' +
-              (isRunning ? '-1' : (active ? '0' : '-1')) +
+              (active ? '0' : '-1') +
               '" data-action="set-review-mode" data-mode="' +
               esc(modeVal) +
               '" title="' +
-              esc(isRunning ? T('v3RunningLockedHint') : getReviewModeTip(modeVal)) +
-              '"' +
-              lockAttrs +
-              '>' +
+              esc(getReviewModeTip(modeVal)) +
+              '">' +
               esc(getReviewModeLabel(modeVal)) +
               '</button>'
             )
@@ -16225,9 +16781,7 @@
               '</span>' +
               '<select class="v3-scope-select" id="cr-scope-select" data-action="select-review-scope" aria-label="' +
               esc(T('scopeAria')) +
-              '"' +
-              lockAttrs +
-              '>' +
+              '">' +
               scopeOptsHtml +
               '</select>' +
               CHEVRON_DOWN +
@@ -16235,42 +16789,12 @@
           }
 
           var scopePreviewHtml = renderScopePreviewInnerHtml(snap)
-          var fixPlanPreviewHtml = renderFixPlanPreviewInnerHtml(snap, isRunning)
-          var focusPh = isArchMode ? T('v3FocusPhArch') : T('v3FocusPh')
-          var focusTip = isRunning ? T('v3RunningLockedHint') : (isArchMode ? T('focusTipArch') : T('focusTip'))
-          var primarySlotHtml = isRunning
-            ? '<div class="run-active-zone" id="cr-run-active-zone" data-run-active-zone="true">' +
-              renderRunningActiveZoneInnerHtml(snap, lr, runOverview, viewState) +
-              '</div>'
-            : '<div class="launch-actions" id="cr-launch-actions-slot">' +
-              renderIdleLaunchCtaHtml(snap, runOverview) +
-              '</div>'
-          var optDrawerHtml = renderOptionsDisclosureHtml(snap, isRunning)
-          var lockStripHtml = isRunning
-            ? '<div class="running-lock-strip" data-running-lock-hint="true">' +
-              LOCK_XS_ICON +
-              '<span>' +
-              esc(T('v3RunningLockedHint')) +
-              '</span>' +
-              '</div>'
-            : ''
 
           return (
-            '<section class="v3-launch-surface' +
-            (isRunning ? ' is-running-active' : '') +
-            '" id="cr-idle-launch-card" data-view-card="' +
-            (isRunning ? 'running' : 'idle') +
-            '"' +
-            (isRunning ? ' data-running-locked="true"' : '') +
-            ' aria-label="' +
+            '<section class="v3-launch-surface" id="cr-idle-launch-card" data-view-card="idle" aria-label="' +
             esc(T('reviewPolicy')) +
             '">' +
-            lockStripHtml +
-            '<div class="v3-setup-fields' +
-            (isRunning ? ' is-locked' : '') +
-            '" id="cr-setup-fields"' +
-            (isRunning ? ' aria-disabled="true"' : '') +
-            '>' +
+            '<div class="v3-setup-fields" id="cr-setup-fields">' +
             '<div class="v3-top-row">' +
             '<div class="v3-mode-seg" role="radiogroup" aria-label="' +
             esc(T('reviewModeAria')) +
@@ -16282,9 +16806,27 @@
             '<div id="cr-scope-preview-slot">' +
             scopePreviewHtml +
             '</div>' +
-            '<div id="cr-fix-plan-preview-slot">' +
-            fixPlanPreviewHtml +
             '</div>' +
+            '</section>'
+          )
+        }
+
+        function renderIdleBottomControlsHtml(snap, opts) {
+          var cfg = opts || {}
+          var activeMode = getReviewMode(snap.config)
+          var isArchMode = activeMode === 'architecture'
+          var focusPh = isArchMode ? T('v3FocusPhArch') : T('v3FocusPh')
+          var focusTip = isArchMode ? T('focusTipArch') : T('focusTip')
+          var fixPlanHtml = cfg.hideAutoFix
+            ? ''
+            : '<div id="cr-fix-plan-preview-slot">' +
+              renderFixPlanPreviewInnerHtml(snap, false) +
+              '</div>'
+          return (
+            '<section class="v3-setup-fields" id="cr-idle-policy-controls" aria-label="' +
+            esc(T('reviewPolicy')) +
+            '">' +
+            fixPlanHtml +
             '<input type="text" class="focus-input" id="cr-focus-input" value="' +
             esc(state.reviewFocus || '') +
             '" placeholder="' +
@@ -16293,12 +16835,8 @@
             esc(focusTip) +
             '" aria-label="' +
             esc(T('focusAria')) +
-            '"' +
-            lockAttrs +
-            ' />' +
-            '</div>' +
-            primarySlotHtml +
-            optDrawerHtml +
+            '" />' +
+            renderOptionsDisclosureHtml(snap, false) +
             '</section>'
           )
         }
@@ -16367,7 +16905,6 @@
           var activeMode = getReviewMode(snap.config)
           var activeScope = getReviewScope(snap.config)
           var reviewers = getSelectedReviewers(snap.config)
-          var scopeReady = isScopeReadyForLaunch(snap)
           var sameScopeAsLast = isSameScopeAsLastRun(snap, lr)
           var retryPreview = resolveActiveRetryPreview(snap, lr, ov)
           var canPartialRetry = Boolean(
@@ -16381,15 +16918,6 @@
           )
           var carriedSlots = canPartialRetry ? retryPreview.carriedForwardSlots : []
           var rerunSlots = canPartialRetry && Array.isArray(retryPreview.rerunSlots) ? retryPreview.rerunSlots : []
-          var carriedCount = carriedSlots.length
-          var rerunCount = rerunSlots.length
-          var isZeroRerun = Boolean(canPartialRetry && (retryPreview.zeroRerunSettle === true || rerunCount === 0))
-          var leadStillNeeded = Boolean(
-            lr.leadReviewer &&
-              (ov.gateReason === 'leadConfirmationUnparsed' ||
-                !lr.leadConfirmation ||
-                lr.leadConfirmation.phase !== 'confirmed')
-          )
           var baselineChanged = Boolean(retryPreview && retryPreview.fallbackReason === 'baseline-changed')
           var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
           var curRosterNames = reviewers.length > 0 ? reviewers.map(shortFlowSlotName).join(sep) : T('noneSelected')
@@ -16400,77 +16928,6 @@
           ]
           if (state.reviewFocus && state.reviewFocus.trim()) {
             curSummaryParts.push(state.reviewFocus.trim().slice(0, 36))
-          }
-
-          var primaryDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun || reviewers.length === 0 || !scopeReady)
-          var newReviewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
-          var primaryBtnHtml = ''
-          var secondaryRowHtml = ''
-
-          if (canPartialRetry) {
-            var primaryLabel = isZeroRerun
-              ? (leadStillNeeded ? T('v3RetryBtnFinishLead') : T('v3RetryBtnUseReports'))
-              : T('v3RetryBtnMissing', { n: rerunCount })
-            primaryBtnHtml =
-              '<button type="button" class="launch-primary-btn is-amber" data-action="run-review" data-retry-scope="missing"' +
-              (isZeroRerun ? ' data-zero-rerun="true"' : '') +
-              (primaryDisabled ? ' disabled' : '') +
-              '>' +
-              PLAY_ICON +
-              '<span>' +
-              esc(primaryLabel) +
-              '</span></button>'
-            secondaryRowHtml =
-              '<div class="launch-secondary-row is-split">' +
-              '<button type="button" class="launch-secondary-btn" data-action="retry-all-review"' +
-              (primaryDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3RetryBtnAll')) +
-              '</span></button>' +
-              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(T('newReviewTip')) +
-              '"' +
-              (newReviewDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3NewReviewR1')) +
-              '</span></button>' +
-              '</div>'
-          } else if (baselineChanged) {
-            primaryBtnHtml =
-              '<button type="button" class="launch-primary-btn" data-action="new-review" title="' +
-              esc(T('newReviewTip')) +
-              '"' +
-              (newReviewDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3NewReviewR1')) +
-              '</span></button>'
-            secondaryRowHtml =
-              '<div class="launch-secondary-row">' +
-              '<button type="button" class="launch-secondary-btn" data-action="run-review"' +
-              (primaryDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3RetryBtnAll')) +
-              '</span></button>' +
-              '</div>'
-          } else {
-            primaryBtnHtml =
-              '<button type="button" class="launch-primary-btn is-amber" data-action="run-review"' +
-              (primaryDisabled ? ' disabled' : '') +
-              '>' +
-              PLAY_ICON +
-              '<span>' +
-              esc(T('retryRound', { r: ov.round, n: reviewers.length })) +
-              '</span></button>'
-            secondaryRowHtml =
-              '<div class="launch-secondary-row">' +
-              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(T('newReviewTip')) +
-              '"' +
-              (newReviewDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3NewReviewR1')) +
-              '</span></button>' +
-              '</div>'
           }
 
           var reusedHtml = canPartialRetry
@@ -16519,10 +16976,6 @@
             '</div>' +
             reusedHtml +
             '</div>' +
-            '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-            primaryBtnHtml +
-            secondaryRowHtml +
-            '</div>' +
             '<div id="cr-run-progress-slot">' +
             progressBodyHtml +
             '</div>' +
@@ -16531,16 +16984,7 @@
         }
 
         function renderSignOffHeroCardHtml(snap, lr, ov) {
-          var isBotReadOnly = isBotChatOnlyMode(snap)
           var isDispute = ov.gateReason === 'authorRejectedFindings'
-          var busy = state.signingOffRunId === lr.runId
-          var canRoContinue = Boolean(!isBotReadOnly && lr.canContinueNextRound === true && !lr.isBotHomeOnly)
-          var nrElig = lr.continueNextRoundEligibility || {}
-          var nextRound = typeof nrElig.nextRound === 'number' ? nrElig.nextRound : (ov.round + 1)
-          var showContinueComposer = Boolean(canRoContinue && state.signOffContinueOpenRunId === lr.runId)
-          var noteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[lr.runId]) || ''
-          var nextBusy = state.continuingNextRoundRunId === lr.runId
-
           var disputeLinesHtml = ''
           if (isDispute && lr.findingsLedger && Array.isArray(lr.findingsLedger.items)) {
             var rejectedItems = lr.findingsLedger.items.filter(function (it) {
@@ -16562,22 +17006,6 @@
                 })
                 .join('')
             }
-          }
-
-          var continueComposerHtml = ''
-          if (showContinueComposer) {
-            var contBtnDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || nextBusy || noteErr)
-            continueComposerHtml =
-              renderContinueNoteInputHtml(lr.runId, nextBusy) +
-              '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
-              esc(lr.runId) +
-              '" data-round="' +
-              esc(ov.round) +
-              '"' +
-              (contBtnDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(nextBusy ? T('continueNextRoundBusy', { next: nextRound }) : T('continueNextRoundPrimaryBtn', { next: nextRound })) +
-              '</span></button>'
           }
 
           var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
@@ -16608,32 +17036,6 @@
             esc(isDispute ? T('signOffRejectedDesc') : T('signOffLowOnlyDesc')) +
             '</div>' +
             disputeLinesHtml +
-            '</div>' +
-            '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-            '<button type="button" class="launch-primary-btn is-green" data-action="sign-off-run" data-run-id="' +
-            esc(lr.runId) +
-            '" data-round="' +
-            esc(ov.round) +
-            '"' +
-            (busy ? ' disabled' : '') +
-            '><span>' +
-            esc(busy ? T('signOffBusy') : T('v3SignOffApprove')) +
-            '</span></button>' +
-            '<div class="launch-secondary-row' +
-            (canRoContinue ? ' is-split' : '') +
-            '">' +
-            '<button type="button" class="launch-secondary-btn" data-action="scroll-to-findings"><span>' +
-            esc(isDispute ? T('v3SignOffViewDisputed') : T('v3SignOffViewFindings')) +
-            '</span></button>' +
-            (canRoContinue
-              ? '<button type="button" class="launch-secondary-btn is-accent" data-action="toggle-signoff-continue" data-run-id="' +
-                esc(lr.runId) +
-                '"><span>' +
-                esc(T('v3SignOffContinueBtn', { next: nextRound })) +
-                '</span></button>'
-              : '') +
-            '</div>' +
-            continueComposerHtml +
             '</div>' +
             '<div id="cr-run-progress-slot">' +
             progressBodyHtml +
@@ -16719,11 +17121,7 @@
           var fixBusy = state.continuingRunId === continueMode.runId
           var nextBusy = state.continuingNextRoundRunId === continueMode.runId
           var anyContinueBusy = Boolean(fixBusy || nextBusy)
-          var noteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[continueMode.runId]) || ''
           var noReviewers = liveReviewers.length === 0
-          var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy || noteErr || noReviewers)
-          var fixCtaDisabled = Boolean(contDisabled || plan.reason === 'non-git')
-          var newReviewDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy)
           var segDisabled = Boolean(state.launching || state.stopping || anyContinueBusy)
 
           var fixerBlockHtml = ''
@@ -16793,13 +17191,22 @@
               '</div>'
           }
 
-          var lineupRowHtml =
-            '<div class="continue-lineup-row' +
+          var rosterOpen = Boolean(state.continueRosterOpen)
+          var lineupAccordionHtml =
+            '<div class="continue-roster-accordion' +
             (continueMode.canSwitchToFix ? '' : ' is-sole') +
-            '" data-continue-lineup-row="true">' +
+            (rosterOpen ? ' is-open' : '') +
+            '" data-continue-lineup-row="true" data-continue-roster-open="' +
+            (rosterOpen ? 'true' : 'false') +
+            '">' +
+            '<button type="button" class="continue-roster-trigger" data-action="toggle-continue-roster" aria-expanded="' +
+            (rosterOpen ? 'true' : 'false') +
+            '"' +
+            (anyContinueBusy ? ' disabled' : '') +
+            '>' +
             '<span class="continue-lineup-text">' +
             '<span>' +
-            esc(T('v3ContinueNextRoster')) +
+            esc(T('rosterInlineTitle')) +
             '</span>' +
             '<strong' +
             (noReviewers ? ' style="color:var(--status-warn)"' : '') +
@@ -16810,92 +17217,21 @@
               ? '<span class="continue-changed-badge" data-continue-roster-changed="true">' + esc(T('v3ContinueAdjusted')) + '</span>'
               : '') +
             '</span>' +
-            '<button type="button" class="continue-edit-link" data-action="open-next-setup"' +
-            (anyContinueBusy ? ' disabled' : '') +
-            '>' +
-            esc(T('v3ContinueEditRoster')) +
+            '<span class="continue-roster-toggle-lbl">' +
+            '<span>' +
+            esc(rosterOpen ? T('rosterCollapse') : T('rosterExpand')) +
+            '</span>' +
+            '<span class="continue-roster-chev" aria-hidden="true">' +
+            CHEVRON_DOWN +
+            '</span>' +
+            '</span>' +
             '</button>' +
+            (rosterOpen
+              ? '<div class="continue-roster-body" data-continue-roster-body="true">' +
+                renderAgentsSectionHtml(snap, false) +
+                '</div>'
+              : '') +
             '</div>'
-
-          var ctaHtml = ''
-          if (continueMode.kind === 'fix-and-rereview') {
-            var fixTip = T('continueFixTip', {
-              next: continueMode.nextRound,
-              max: continueMode.nextMaxRounds,
-              h: continueMode.remainingHigh,
-              m: continueMode.remainingMedium
-            })
-            var reReviewTip = T('reReviewOnlyTip', { next: continueMode.nextRound })
-            var reReviewBtnHtml = continueMode.canReReviewOnly
-              ? '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
-                esc(continueMode.runId) +
-                '" data-round="' +
-                esc(continueMode.round) +
-                '" title="' +
-                esc(reReviewTip) +
-                '"' +
-                (contDisabled ? ' disabled' : '') +
-                '><span>' +
-                esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('reReviewOnlyBtn', { next: continueMode.nextRound })) +
-                '</span></button>'
-              : ''
-            var fixBtnLabel = fixBusy
-              ? T('continueFixBusy')
-              : activeFixMode === 'reviewer'
-                ? T('continueFixReviewerPrimaryBtn', { next: continueMode.nextRound })
-                : T('continueFixPrimaryBtn', { next: continueMode.nextRound })
-            ctaHtml =
-              '<button type="button" class="launch-primary-btn" data-action="continue-fix-rereview" data-primary-cta="continue-fix" data-run-id="' +
-              esc(continueMode.runId) +
-              '" data-round="' +
-              esc(continueMode.round) +
-              '" title="' +
-              esc(fixTip) +
-              '"' +
-              (fixCtaDisabled ? ' disabled' : '') +
-              '>' +
-              PLAY_ICON +
-              '<span>' +
-              esc(fixBtnLabel) +
-              '</span></button>' +
-              '<div class="launch-secondary-row' +
-              (continueMode.canReReviewOnly ? ' is-split' : '') +
-              '">' +
-              reReviewBtnHtml +
-              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(T('newReviewTip')) +
-              '"' +
-              (newReviewDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3NewReviewR1')) +
-              '</span></button>' +
-              '</div>'
-          } else {
-            var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
-            ctaHtml =
-              '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="continue-next" data-run-id="' +
-              esc(continueMode.runId) +
-              '" data-round="' +
-              esc(continueMode.round) +
-              '" title="' +
-              esc(roTip) +
-              '"' +
-              (contDisabled ? ' disabled' : '') +
-              '>' +
-              PLAY_ICON +
-              '<span>' +
-              esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('continueNextRoundPrimaryBtn', { next: continueMode.nextRound })) +
-              '</span></button>' +
-              '<div class="launch-secondary-row">' +
-              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(T('newReviewTip')) +
-              '"' +
-              (newReviewDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3NewReviewR1')) +
-              '</span></button>' +
-              '</div>'
-          }
 
           var countToneCls = ov.high > 0 ? ' is-danger' : ov.medium > 0 ? ' is-warn' : ''
           var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
@@ -16937,16 +17273,12 @@
                 '</div>'
               : '') +
             '</div>' +
-            '<div class="continue-config-box" data-continue-config="true">' +
-            fixerBlockHtml +
-            lineupRowHtml +
-            '</div>' +
-            renderContinueNoteInputHtml(continueMode.runId, anyContinueBusy) +
-            '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-            ctaHtml +
-            '</div>' +
             '<div id="cr-run-progress-slot">' +
             progressBodyHtml +
+            '</div>' +
+            '<div class="continue-config-box" data-continue-config="true">' +
+            fixerBlockHtml +
+            lineupAccordionHtml +
             '</div>' +
             '</section>'
           )
@@ -17029,26 +17361,14 @@
               return '<option value="' + esc(p.id) + '"' + (sel ? ' selected' : '') + '>' + esc(lbl) + '</option>'
             }).join('')
 
-          var selectionHintHtml = locked
-            ? '<span class="selection-lock-hint" data-running-lock-hint="true">' +
-              LOCK_XS_ICON +
-              '<span>' +
-              esc(T('v3RunningLockedHint')) +
-              '</span></span>'
-            : '<span>' + esc(T('dragHint')) + '</span>'
-
-          var selectionMgrHtml =
-            '<div class="selection-mgr-row">' +
-            selectionHintHtml +
-            (selectedReviewers.length > 0
-              ? '<button type="button" class="selection-clear-btn" id="cr-clear-selection-btn" data-action="clear-selected-reviewers"' +
-                (locked || pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : '') +
-                (locked ? ' aria-disabled="true"' : '') +
-                '>' +
-                esc(T('v3ClearSelection')) +
-                '</button>'
-              : '') +
-            '</div>'
+          var clearBtnHtml = selectedReviewers.length > 0
+            ? '<button type="button" class="selection-clear-btn" id="cr-clear-selection-btn" data-action="clear-selected-reviewers"' +
+              (locked || pendingWrites > 0 || state.launching || state.stopping ? ' disabled' : '') +
+              (locked ? ' aria-disabled="true"' : '') +
+              '>' +
+              esc(T('v3ClearSelection')) +
+              '</button>'
+            : ''
 
           return (
             '<section class="section' +
@@ -17062,6 +17382,7 @@
             '<span class="section-label">' +
             esc(T('v3ReviewersTitle', { n: selectedReviewers.length })) +
             '</span>' +
+            '<div class="agents-header-actions">' +
             '<div class="preset-select-wrap">' +
             '<select class="preset-select" id="cr-preset-select" data-action="select-preset" aria-label="' +
             esc(T('v3PresetAria')) +
@@ -17073,9 +17394,10 @@
             '</select>' +
             CHEVRON_DOWN +
             '</div>' +
+            clearBtnHtml +
+            '</div>' +
             '</div>' +
             presetApplyResultHtml(snap, locked) +
-            selectionMgrHtml +
             '<div class="agent-list" id="primary-list" data-drop-zone="primary">' +
             primaryHtml +
             '<div class="empty-drop-hint' +
@@ -17146,7 +17468,8 @@
           var bodyHtml = state.nextSetupOpen
             ? '<div class="next-setup-body">' +
               renderIdleLaunchCardHtml(snap, runOverview, null, { kind: 'idle', isBot: isBotChatOnlyMode(snap) }) +
-              renderAgentsSectionHtml(snap, false) +
+              (isContinueEdit ? '' : renderAgentsSectionHtml(snap, false)) +
+              renderIdleBottomControlsHtml(snap, { hideAutoFix: Boolean(continueMode && continueMode.canSwitchToFix) }) +
               '</div>'
             : ''
           return (
@@ -17173,7 +17496,485 @@
           )
         }
 
+        function countLiveDiscoveredFindings(lr, ov) {
+          if (!lr) return 0
+          if (Array.isArray(lr.dedupedFindings) && lr.dedupedFindings.length > 0) return lr.dedupedFindings.length
+          if (lr.findingsLedger && Array.isArray(lr.findingsLedger.items) && lr.findingsLedger.items.length > 0) {
+            return lr.findingsLedger.items.length
+          }
+          if (ov && typeof ov.total === 'number' && ov.total > 0) return ov.total
+          var launched = Array.isArray(lr.launched) ? lr.launched : []
+          var sum = 0
+          for (var i = 0; i < launched.length; i++) {
+            var f = launched[i] && launched[i].findings
+            if (f && f.parsed && typeof f.total === 'number') sum += f.total
+          }
+          return sum
+        }
+
+        function renderStickyFooterInnerHtml(snap, ov, lr, viewState) {
+          var viewingHist = Boolean(lr && ov && isViewingHistoricalRound(lr))
+          if (viewingHist) {
+            var latestRound = getLatestRoundNumber(lr)
+            var dotHtml = state.latestRoundHasUnseenUpdate
+              ? '<span class="round-live-dot" data-round-live-dot="true" aria-hidden="true"></span>'
+              : ''
+            if (viewState.kind === 'running') {
+              var histIsStopping = Boolean(viewState.stopping)
+              var histRunStart =
+                (ov && ov.isLeadConfirming && lr && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
+                (ov && ov.isFixing && lr && lr.fixHandoff && lr.fixHandoff.startedAt) ||
+                resolveActiveRunStartTs(lr) ||
+                ((lr && Array.isArray(lr.launched) && lr.launched[0] && lr.launched[0].startedAt) || 0)
+              var histStatusText = histIsStopping
+                ? T('vStopping')
+                : T('footerRunActive', { r: ov.round, max: ov.maxRounds })
+              var histElapsedHtml = histRunStart
+                ? '<span class="rd-footer-summary-right run-elapsed" aria-live="off" data-elapsed-start="' + esc(histRunStart) + '">' + esc(formatElapsed(histRunStart)) + '</span>'
+                : ''
+              return (
+                '<div class="rd-footer-summary">' +
+                '<span class="rd-footer-summary-left"><span class="live-pulse-dot" aria-hidden="true"></span><strong>' +
+                esc(histStatusText) +
+                '</strong></span>' +
+                histElapsedHtml +
+                '</div>' +
+                '<div class="rd-footer-hist-row" id="cr-launch-actions-slot">' +
+                '<button type="button" class="launch-primary-btn" data-action="round-back-latest" title="' +
+                esc(T('roundBackLatestTip', { n: latestRound })) +
+                '">' +
+                '<span>' + esc(T('footerBackLatest', { n: latestRound })) + '</span>' +
+                dotHtml +
+                '</button>' +
+                '<button type="button" class="rd-footer-stop-compact" data-action="stop-review" title="' +
+                esc(T('stopReviewTip')) +
+                '"' +
+                (histIsStopping || state.launching ? ' disabled' : '') +
+                '>' +
+                STOP_XS_ICON +
+                '<span>' + esc(histIsStopping ? T('stopping') : T('footerStopShort')) + '</span>' +
+                '</button>' +
+                '</div>'
+              )
+            }
+            return (
+              '<div class="launch-actions" id="cr-launch-actions-slot">' +
+              '<button type="button" class="launch-primary-btn" data-action="round-back-latest" title="' +
+              esc(T('roundBackLatestTip', { n: latestRound })) +
+              '">' +
+              '<span>' + esc(T('footerBackLatest', { n: latestRound })) + '</span>' +
+              dotHtml +
+              '</button>' +
+              '</div>'
+            )
+          }
+
+          if (viewState.kind === 'running') {
+            var isUnknown = Boolean(viewState.unknownSync)
+            var isStopping = Boolean(viewState.stopping)
+            var launched = lr && Array.isArray(lr.launched) ? lr.launched : []
+            var runStart =
+              (ov && ov.isLeadConfirming && lr && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
+              (ov && ov.isFixing && lr && lr.fixHandoff && lr.fixHandoff.startedAt) ||
+              resolveActiveRunStartTs(lr) ||
+              (launched[0] && launched[0].startedAt) ||
+              0
+            var foundCount = countLiveDiscoveredFindings(lr, ov)
+            var liveStatusText = isUnknown
+              ? T('checkStatus')
+              : isStopping
+                ? T('vStopping')
+                : ov
+                  ? (foundCount > 0
+                      ? T('footerRunActiveFound', { r: ov.round, max: ov.maxRounds, n: foundCount })
+                      : T('footerRunActive', { r: ov.round, max: ov.maxRounds }))
+                  : T('starting')
+            var liveElapsedHtml = runStart
+              ? '<span class="rd-footer-summary-right run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
+              : ''
+            var runBtnsHtml = isUnknown
+              ? '<button type="button" class="launch-primary-btn" data-action="check-run-status"' +
+                (state.launching ? ' disabled' : '') +
+                '><span>' +
+                esc(T('checkStatus')) +
+                '</span></button>' +
+                (lr
+                  ? '<div class="launch-secondary-row">' +
+                    '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
+                    esc(T('stopReviewTip')) +
+                    '"' +
+                    (state.stopping || state.launching ? ' disabled' : '') +
+                    '>' +
+                    STOP_XS_ICON +
+                    '<span>' +
+                    esc(state.stopping ? T('stopping') : T('stopReview')) +
+                    '</span></button>' +
+                    '</div>'
+                  : '')
+              : '<div class="launch-secondary-row">' +
+                '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
+                esc(T('stopReviewTip')) +
+                '"' +
+                (isStopping || state.launching ? ' disabled' : '') +
+                '>' +
+                STOP_XS_ICON +
+                '<span>' +
+                esc(isStopping ? T('stopping') : T('stopReview')) +
+                '</span></button>' +
+                '</div>'
+            return (
+              '<div class="rd-footer-summary">' +
+              '<span class="rd-footer-summary-left"><span class="live-pulse-dot" aria-hidden="true"></span><strong>' +
+              esc(liveStatusText) +
+              '</strong></span>' +
+              liveElapsedHtml +
+              '</div>' +
+              '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
+              runBtnsHtml +
+              '</div>'
+            )
+          }
+
+          if (viewState.kind === 'continuable' && viewState.continueMode) {
+            var continueMode = viewState.continueMode
+            var liveReviewers = getSelectedReviewers(snap.config)
+            var activeFixMode = continueMode.activeFixMode || getCurrentFixMode(snap.config)
+            var plan = resolveDisplayedFixPlan(snap)
+            var fixBusy = state.continuingRunId === continueMode.runId
+            var nextBusy = state.continuingNextRoundRunId === continueMode.runId
+            var anyContinueBusy = Boolean(fixBusy || nextBusy)
+            var noteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[continueMode.runId]) || ''
+            var noReviewers = liveReviewers.length === 0
+            var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy || noteErr || noReviewers)
+            var fixCtaDisabled = Boolean(contDisabled || plan.reason === 'non-git')
+            var newReviewDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy)
+            var ctaHtml = ''
+            if (continueMode.kind === 'fix-and-rereview') {
+              var fixTip = T('continueFixTip', {
+                next: continueMode.nextRound,
+                max: continueMode.nextMaxRounds,
+                h: continueMode.remainingHigh,
+                m: continueMode.remainingMedium
+              })
+              var reReviewTip = T('reReviewOnlyTip', { next: continueMode.nextRound })
+              var reReviewBtnHtml = continueMode.canReReviewOnly
+                ? '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
+                  esc(continueMode.runId) +
+                  '" data-round="' +
+                  esc(continueMode.round) +
+                  '" title="' +
+                  esc(reReviewTip) +
+                  '"' +
+                  (contDisabled ? ' disabled' : '') +
+                  '><span>' +
+                  esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('reReviewOnlyBtn', { next: continueMode.nextRound })) +
+                  '</span></button>'
+                : ''
+              var fixBtnLabel = fixBusy
+                ? T('continueFixBusy')
+                : activeFixMode === 'reviewer'
+                  ? T('continueFixReviewerPrimaryBtn', { next: continueMode.nextRound })
+                  : T('continueFixPrimaryBtn', { next: continueMode.nextRound })
+              ctaHtml =
+                '<button type="button" class="launch-primary-btn" data-action="continue-fix-rereview" data-primary-cta="continue-fix" data-run-id="' +
+                esc(continueMode.runId) +
+                '" data-round="' +
+                esc(continueMode.round) +
+                '" title="' +
+                esc(fixTip) +
+                '"' +
+                (fixCtaDisabled ? ' disabled' : '') +
+                '>' +
+                PLAY_ICON +
+                '<span>' +
+                esc(fixBtnLabel) +
+                '</span></button>' +
+                '<div class="launch-secondary-row' +
+                (continueMode.canReReviewOnly ? ' is-split' : '') +
+                '">' +
+                reReviewBtnHtml +
+                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+                esc(T('newReviewTip')) +
+                '"' +
+                (newReviewDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3NewReviewR1')) +
+                '</span></button>' +
+                '</div>'
+            } else {
+              var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
+              ctaHtml =
+                '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="continue-next" data-run-id="' +
+                esc(continueMode.runId) +
+                '" data-round="' +
+                esc(continueMode.round) +
+                '" title="' +
+                esc(roTip) +
+                '"' +
+                (contDisabled ? ' disabled' : '') +
+                '>' +
+                PLAY_ICON +
+                '<span>' +
+                esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('continueNextRoundPrimaryBtn', { next: continueMode.nextRound })) +
+                '</span></button>' +
+                '<div class="launch-secondary-row">' +
+                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+                esc(T('newReviewTip')) +
+                '"' +
+                (newReviewDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3NewReviewR1')) +
+                '</span></button>' +
+                '</div>'
+            }
+            return (
+              renderContinueNoteInputHtml(continueMode.runId, anyContinueBusy) +
+              '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
+              ctaHtml +
+              '</div>'
+            )
+          }
+
+          if (viewState.kind === 'retry' && lr && ov) {
+            var retryReviewers = getSelectedReviewers(snap.config)
+            var scopeReady = isScopeReadyForLaunch(snap)
+            var sameScopeAsLast = isSameScopeAsLastRun(snap, lr)
+            var retryPreview = resolveActiveRetryPreview(snap, lr, ov)
+            var canPartialRetry = Boolean(
+              !requestUncertain &&
+                !state.launching &&
+                sameScopeAsLast &&
+                retryPreview &&
+                retryPreview.eligible === true &&
+                Array.isArray(retryPreview.carriedForwardSlots) &&
+                retryPreview.carriedForwardSlots.length > 0
+            )
+            var rerunSlots = canPartialRetry && Array.isArray(retryPreview.rerunSlots) ? retryPreview.rerunSlots : []
+            var rerunCount = rerunSlots.length
+            var isZeroRerun = Boolean(canPartialRetry && (retryPreview.zeroRerunSettle === true || rerunCount === 0))
+            var leadStillNeeded = Boolean(
+              lr.leadReviewer &&
+                (ov.gateReason === 'leadConfirmationUnparsed' ||
+                  !lr.leadConfirmation ||
+                  lr.leadConfirmation.phase !== 'confirmed')
+            )
+            var baselineChanged = Boolean(retryPreview && retryPreview.fallbackReason === 'baseline-changed')
+            var primaryDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun || retryReviewers.length === 0 || !scopeReady)
+            var retryNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
+            var primaryBtnHtml = ''
+            var secondaryRowHtml = ''
+            if (canPartialRetry) {
+              var primaryLabel = isZeroRerun
+                ? (leadStillNeeded ? T('v3RetryBtnFinishLead') : T('v3RetryBtnUseReports'))
+                : T('v3RetryBtnMissing', { n: rerunCount })
+              primaryBtnHtml =
+                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review" data-retry-scope="missing"' +
+                (isZeroRerun ? ' data-zero-rerun="true"' : '') +
+                (primaryDisabled ? ' disabled' : '') +
+                '>' +
+                PLAY_ICON +
+                '<span>' +
+                esc(primaryLabel) +
+                '</span></button>'
+              secondaryRowHtml =
+                '<div class="launch-secondary-row is-split">' +
+                '<button type="button" class="launch-secondary-btn" data-action="retry-all-review"' +
+                (primaryDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3RetryBtnAll')) +
+                '</span></button>' +
+                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+                esc(T('newReviewTip')) +
+                '"' +
+                (retryNewDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3NewReviewR1')) +
+                '</span></button>' +
+                '</div>'
+            } else if (baselineChanged) {
+              primaryBtnHtml =
+                '<button type="button" class="launch-primary-btn" data-action="new-review" title="' +
+                esc(T('newReviewTip')) +
+                '"' +
+                (retryNewDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3NewReviewR1')) +
+                '</span></button>'
+              secondaryRowHtml =
+                '<div class="launch-secondary-row">' +
+                '<button type="button" class="launch-secondary-btn" data-action="run-review"' +
+                (primaryDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3RetryBtnAll')) +
+                '</span></button>' +
+                '</div>'
+            } else {
+              primaryBtnHtml =
+                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review"' +
+                (primaryDisabled ? ' disabled' : '') +
+                '>' +
+                PLAY_ICON +
+                '<span>' +
+                esc(T('retryRound', { r: ov.round, n: retryReviewers.length })) +
+                '</span></button>'
+              secondaryRowHtml =
+                '<div class="launch-secondary-row">' +
+                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+                esc(T('newReviewTip')) +
+                '"' +
+                (retryNewDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3NewReviewR1')) +
+                '</span></button>' +
+                '</div>'
+            }
+            return (
+              '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
+              primaryBtnHtml +
+              secondaryRowHtml +
+              '</div>'
+            )
+          }
+
+          if (viewState.kind === 'signoff' && lr && ov) {
+            var isBotReadOnlySo = isBotChatOnlyMode(snap)
+            var soBusy = state.signingOffRunId === lr.runId
+            var canRoContinue = Boolean(!isBotReadOnlySo && lr.canContinueNextRound === true && !lr.isBotHomeOnly)
+            var nrElig = lr.continueNextRoundEligibility || {}
+            var nextRound = typeof nrElig.nextRound === 'number' ? nrElig.nextRound : (ov.round + 1)
+            var showContinueComposer = Boolean(canRoContinue && state.signOffContinueOpenRunId === lr.runId)
+            var soNoteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[lr.runId]) || ''
+            var soNextBusy = state.continuingNextRoundRunId === lr.runId
+            var soNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun || soBusy || soNextBusy)
+            var continueComposerHtml = ''
+            if (showContinueComposer) {
+              var soContBtnDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || soNextBusy || soNoteErr)
+              continueComposerHtml =
+                renderContinueNoteInputHtml(lr.runId, soNextBusy) +
+                '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
+                esc(lr.runId) +
+                '" data-round="' +
+                esc(ov.round) +
+                '"' +
+                (soContBtnDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(soNextBusy ? T('continueNextRoundBusy', { next: nextRound }) : T('continueNextRoundPrimaryBtn', { next: nextRound })) +
+                '</span></button>'
+            }
+            return (
+              continueComposerHtml +
+              '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
+              '<button type="button" class="launch-primary-btn is-green" data-action="sign-off-run" data-run-id="' +
+              esc(lr.runId) +
+              '" data-round="' +
+              esc(ov.round) +
+              '"' +
+              (soBusy ? ' disabled' : '') +
+              '><span>' +
+              esc(soBusy ? T('signOffBusy') : T('v3SignOffApprove')) +
+              '</span></button>' +
+              '<div class="launch-secondary-row' +
+              (canRoContinue ? ' is-split' : '') +
+              '">' +
+              (canRoContinue
+                ? '<button type="button" class="launch-secondary-btn is-accent" data-action="toggle-signoff-continue" data-run-id="' +
+                  esc(lr.runId) +
+                  '"><span>' +
+                  esc(T('v3SignOffContinueBtn', { next: nextRound })) +
+                  '</span></button>'
+                : '') +
+              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+              esc(T('newReviewTip')) +
+              '"' +
+              (soNewDisabled ? ' disabled' : '') +
+              '><span>' +
+              esc(T('v3NewReviewR1')) +
+              '</span></button>' +
+              '</div>' +
+              '</div>'
+            )
+          }
+
+          // Idle state (fresh OR settled PASS / PASS_WITH_NOTES / non-continuable BLOCKED)
+          var idleReviewers = getSelectedReviewers(snap.config)
+          var idleLead = getLeadReviewer(snap.config)
+          var idleLeadActive = Boolean(idleLead && idleReviewers.length >= 2)
+          var idleIsBot = isBotChatOnlyMode(snap)
+          var idleBaseCounts = {}
+          for (var ibc = 0; ibc < idleReviewers.length; ibc++) {
+            var ibId = baseAgentOf(idleReviewers[ibc])
+            idleBaseCounts[ibId] = (idleBaseCounts[ibId] || 0) + 1
+          }
+          var idleRosterText = idleReviewers.length > 0
+            ? idleReviewers
+                .map(function (sid) {
+                  var bId = baseAgentOf(sid)
+                  var lbl = (idleBaseCounts[bId] || 0) >= 2
+                    ? formatSlotLabel(sid, snap.config, snap.catalog, idleReviewers)
+                    : shortFlowSlotName(sid)
+                  return (idleLeadActive && idleLead === sid ? '★ ' : '') + lbl
+                })
+                .join(' · ')
+            : T('v3StepPickHint')
+          var idleFixMode = getCurrentFixMode(snap.config)
+          var idleFixLabel = idleIsBot
+            ? T('v3StepReadOnlyTag')
+            : T('v3FrozenFix', {
+                mode: idleFixMode === 'off'
+                  ? T('v3FixOff')
+                  : idleFixMode === 'reviewer'
+                    ? T('v3FixReviewers')
+                    : T('v3FixOrigin')
+              })
+          var idleNewReviewHtml = ''
+          if (lr && ov) {
+            var idleNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
+            idleNewReviewHtml =
+              '<div class="launch-secondary-row">' +
+              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+              esc(T('newReviewTip')) +
+              '"' +
+              (idleNewDisabled ? ' disabled' : '') +
+              '><span>' +
+              esc(T('v3NewReviewR1')) +
+              '</span></button>' +
+              '</div>'
+          }
+          return (
+            '<div class="rd-footer-summary" data-footer-idle-summary="true">' +
+            '<span class="rd-footer-summary-left' +
+            (idleReviewers.length === 0 ? ' is-warn' : '') +
+            '" title="' +
+            esc(idleRosterText) +
+            '">' +
+            (idleReviewers.length > 0 ? '<strong>' + esc(idleRosterText) + '</strong>' : esc(idleRosterText)) +
+            '</span>' +
+            '<span class="rd-footer-summary-right" title="' +
+            esc(idleFixLabel) +
+            '">' +
+            esc(idleFixLabel) +
+            '</span>' +
+            '</div>' +
+            '<div class="launch-actions' +
+            (idleNewReviewHtml ? ' is-continue-mode' : '') +
+            '" id="cr-launch-actions-slot">' +
+            renderIdleLaunchCtaHtml(snap, ov) +
+            idleNewReviewHtml +
+            '</div>'
+          )
+        }
+
         var lastRenderedViewKind = ''
+
+        function syncStickyFooterInPlace(snap, ov, lr, viewState) {
+          var footerEl = document.getElementById('cr-sticky-footer')
+          if (!footerEl) return false
+          var nextHtml = renderStickyFooterInnerHtml(snap, ov, lr, viewState)
+          if (footerEl.innerHTML !== nextHtml) {
+            footerEl.innerHTML = nextHtml
+          }
+          return true
+        }
 
         function syncHistoricalHeaderControlsInPlace(lr, ov) {
           if (!appEl || !lr || !ov || !isViewingHistoricalRound(lr)) return
@@ -17186,14 +17987,10 @@
               pagerEl.replaceWith(nextPager)
             }
           }
-          var backBtn = appEl.querySelector('[data-action="round-back-latest"]')
-          if (backBtn) {
-            var tmpBack = document.createElement('div')
-            tmpBack.innerHTML = renderBackToLatestBtnHtml(lr)
-            var nextBack = tmpBack.firstElementChild
-            if (nextBack && backBtn.outerHTML !== nextBack.outerHTML) {
-              backBtn.replaceWith(nextBack)
-            }
+          var snap = state.snapshot
+          if (snap) {
+            var viewState = resolvePanelViewState(snap, lr, ov)
+            syncStickyFooterInPlace(snap, ov, lr, viewState)
           }
         }
 
@@ -17214,13 +18011,7 @@
             return
           }
           if (nextView.kind === 'idle') {
-            var actionsSlot = document.getElementById('cr-launch-actions-slot')
-            if (actionsSlot) {
-              var nextIdleCta = renderIdleLaunchCtaHtml(snap, runOverview)
-              if (actionsSlot.innerHTML !== nextIdleCta) {
-                actionsSlot.innerHTML = nextIdleCta
-              }
-            }
+            syncStickyFooterInPlace(snap, runOverview, lr, nextView)
             if (includeScope) {
               var scopeSlot = document.getElementById('cr-scope-preview-slot')
               if (scopeSlot) {
@@ -17269,6 +18060,7 @@
               if (activeZone.innerHTML !== nextActiveZoneHtml) {
                 activeZone.innerHTML = nextActiveZoneHtml
               }
+              syncStickyFooterInPlace(snap, runOverview, lr, nextView)
               if (lr) consumeLiveFindingPendingMotion(lr)
               syncProgressTimers()
               return
@@ -17301,6 +18093,20 @@
           }
         }
 
+        function bindScrollShadow(scrollEl) {
+          if (!scrollEl || scrollEl._rdScrollBound) return
+          scrollEl._rdScrollBound = true
+          scrollEl.addEventListener(
+            'scroll',
+            function () {
+              if (topbarEl) {
+                topbarEl.classList.toggle('is-scrolled', scrollEl.scrollTop > 2)
+              }
+            },
+            { passive: true }
+          )
+        }
+
         function render() {
           var snap = state.snapshot
           if (!snap) return
@@ -17311,7 +18117,8 @@
           }
           if (drag) finishDrag(true)
 
-          var scrollY = window.scrollY
+          var prevScrollEl = document.getElementById('rd-scroll')
+          var savedScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0
           renderPluginVersion(snap)
           renderHeaderSummary(snap)
 
@@ -17339,41 +18146,43 @@
             refreshBtn.setAttribute('data-catalog-meta', catalogMeta)
           }
 
-          var mainBodyHtml = ''
+          var scrollBodyHtml = ''
           var viewingHist = Boolean(lr && runOverview && isViewingHistoricalRound(lr))
           if (viewState.kind === 'running') {
-            mainBodyHtml = renderRunningViewHtml(snap, runOverview, lr, viewState)
-          } else if (viewingHist && (viewState.kind === 'retry' || viewState.kind === 'signoff' || viewState.kind === 'continuable')) {
-            mainBodyHtml =
+            scrollBodyHtml = renderRunningViewHtml(snap, runOverview, lr, viewState)
+          } else if (viewingHist) {
+            scrollBodyHtml =
               renderHistoricalHeroCardHtml(lr, runOverview) +
-              renderNextSetupDrawerHtml(snap, runOverview)
+              (viewState.kind === 'idle' ? '' : renderNextSetupDrawerHtml(snap, runOverview))
           } else if (viewState.kind === 'retry') {
-            mainBodyHtml =
+            scrollBodyHtml =
               renderRetryHeroCardHtml(snap, lr, runOverview) +
               renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'signoff') {
-            mainBodyHtml =
+            scrollBodyHtml =
               renderSignOffHeroCardHtml(snap, lr, runOverview) +
               renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'continuable') {
-            mainBodyHtml =
+            scrollBodyHtml =
               renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode) +
               renderNextSetupDrawerHtml(snap, runOverview, viewState.continueMode)
           } else {
             var recentResultHtml = lr && runOverview ? renderCompactResultCardHtml(lr, runOverview) : ''
-            mainBodyHtml =
-              renderIdleLaunchCardHtml(snap, runOverview, null, viewState) +
+            scrollBodyHtml =
               recentResultHtml +
-              renderAgentsSectionHtml(snap, false)
+              renderIdleLaunchCardHtml(snap, runOverview, null, viewState) +
+              renderAgentsSectionHtml(snap, false) +
+              renderIdleBottomControlsHtml(snap)
           }
+
+          var footerBodyHtml = renderStickyFooterInnerHtml(snap, runOverview, lr, viewState)
 
           appEl.className = 'page'
           appEl.setAttribute('data-panel-view', viewState.kind)
           appEl.setAttribute('data-bot-home', viewState.isBot ? 'true' : 'false')
-          var nextPage = document.createElement('div')
-          nextPage.innerHTML = mainBodyHtml
 
-          // Preserve live DOM input nodes (IME composition + caret) for BOTH #cr-focus-input and #cr-continue-note-input independently.
+          // Preserve live DOM input nodes (IME composition + caret) for BOTH #cr-focus-input (in #rd-scroll)
+          // and #cr-continue-note-input (in #cr-sticky-footer) independently.
           function preserveInputNode(oldRoot, newRoot, inputId, matchAttr) {
             var oldEl = oldRoot.querySelector('#' + inputId)
             var newEl = newRoot.querySelector('#' + inputId)
@@ -17417,7 +18226,6 @@
               if (field.hasAttribute('data-run-id')) anchor.setAttribute('data-run-id', field.getAttribute('data-run-id'))
               else anchor.removeAttribute('data-run-id')
             } else {
-              // Copy updated classes and data-/aria- attributes on ancestor container so state stays fresh
               if (anchor.className !== source[index].className) anchor.className = source[index].className
               Array.from(anchor.attributes).forEach(function (attr) {
                 if (attr.name !== 'id' && attr.name !== 'class' && !source[index].hasAttribute(attr.name)) {
@@ -17433,19 +18241,41 @@
             }
           }
 
-          var activeEl = document.activeElement
-          var keepContinue = preserveInputNode(appEl, nextPage, 'cr-continue-note-input', 'data-run-id')
-          var keepFocus = preserveInputNode(appEl, nextPage, 'cr-focus-input', null)
-          if (keepContinue && (activeEl && activeEl.id === 'cr-continue-note-input' || !keepFocus)) {
-            updatePreservingInput(appEl, nextPage, 'cr-continue-note-input')
-          } else if (keepFocus) {
-            updatePreservingInput(appEl, nextPage, 'cr-focus-input')
+          var scrollEl = document.getElementById('rd-scroll')
+          var footerEl = document.getElementById('cr-sticky-footer')
+          if (!scrollEl || !footerEl || scrollEl.parentNode !== appEl || footerEl.parentNode !== appEl) {
+            scrollEl = document.createElement('div')
+            scrollEl.className = 'rd-scroll'
+            scrollEl.id = 'rd-scroll'
+            footerEl = document.createElement('div')
+            footerEl.className = 'rd-footer'
+            footerEl.id = 'cr-sticky-footer'
+            footerEl.setAttribute('data-sticky-footer', 'true')
+            appEl.replaceChildren(scrollEl, footerEl)
+          }
+          bindScrollShadow(scrollEl)
+
+          var nextScrollWrap = document.createElement('div')
+          nextScrollWrap.innerHTML = scrollBodyHtml
+          if (preserveInputNode(scrollEl, nextScrollWrap, 'cr-focus-input', null)) {
+            updatePreservingInput(scrollEl, nextScrollWrap, 'cr-focus-input')
           } else {
-            appEl.replaceChildren.apply(appEl, Array.from(nextPage.children))
+            scrollEl.replaceChildren.apply(scrollEl, Array.from(nextScrollWrap.children))
           }
 
-          if (scrollY > 0) {
-            window.scrollTo(0, scrollY)
+          var nextFooterWrap = document.createElement('div')
+          nextFooterWrap.innerHTML = footerBodyHtml
+          if (preserveInputNode(footerEl, nextFooterWrap, 'cr-continue-note-input', 'data-run-id')) {
+            updatePreservingInput(footerEl, nextFooterWrap, 'cr-continue-note-input')
+          } else {
+            footerEl.replaceChildren.apply(footerEl, Array.from(nextFooterWrap.children))
+          }
+
+          if (savedScrollTop > 0) {
+            scrollEl.scrollTop = savedScrollTop
+          }
+          if (topbarEl) {
+            topbarEl.classList.toggle('is-scrolled', scrollEl.scrollTop > 2)
           }
           if (viewState.kind === 'running' && lr) {
             consumeLiveFindingPendingMotion(lr)
@@ -18318,6 +19148,7 @@
           state.collapsedResultRunId = null
           state.signOffContinueOpenRunId = null
           state.nextSetupOpen = false
+          state.continueRosterOpen = false
           requestId = null
           requestUncertain = false
           reuseRequestId = false
@@ -18653,20 +19484,39 @@
 
         function runAutoScroll() {
           if (!drag || !drag.committed) return
+          var scrollEl = document.getElementById('rd-scroll')
           var y = drag.lastClientY
-          var topEdge = 74
-          var bottomEdge = window.innerHeight - 54
           var dy = 0
-          if (y < topEdge) {
-            dy = -Math.ceil(((topEdge - y) / topEdge) * 10)
-          } else if (y > bottomEdge) {
-            dy = Math.ceil(((y - bottomEdge) / 54) * 10)
-          }
-          if (dy !== 0) {
-            var before = window.scrollY
-            window.scrollBy(0, dy)
-            if (window.scrollY !== before) {
-              updateDropTarget(drag.lastClientY)
+          if (scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight + 1) {
+            var sRect = scrollEl.getBoundingClientRect()
+            var topEdge = sRect.top + 46
+            var bottomEdge = sRect.bottom - 46
+            if (y < topEdge) {
+              dy = -Math.ceil(((topEdge - y) / 46) * 10)
+            } else if (y > bottomEdge) {
+              dy = Math.ceil(((y - bottomEdge) / 46) * 10)
+            }
+            if (dy !== 0) {
+              var beforeTop = scrollEl.scrollTop
+              scrollEl.scrollTop += dy
+              if (scrollEl.scrollTop !== beforeTop) {
+                updateDropTarget(drag.lastClientY)
+              }
+            }
+          } else {
+            var winTopEdge = 74
+            var winBottomEdge = window.innerHeight - 54
+            if (y < winTopEdge) {
+              dy = -Math.ceil(((winTopEdge - y) / winTopEdge) * 10)
+            } else if (y > winBottomEdge) {
+              dy = Math.ceil(((y - winBottomEdge) / 54) * 10)
+            }
+            if (dy !== 0) {
+              var before = window.scrollY
+              window.scrollBy(0, dy)
+              if (window.scrollY !== before) {
+                updateDropTarget(drag.lastClientY)
+              }
             }
           }
           drag.scrollRaf = requestAnimationFrame(runAutoScroll)
@@ -19693,6 +20543,7 @@
                   applySnapshot(nextSnap)
                 }
                 var activeSnap = state.snapshot || nextSnap || snap
+                if (createdSlotId) setCardExpanded(activeSnap, createdSlotId, true)
                 refreshScopePreview(getReviewScope(activeSnap.config))
                 var toastName = createdSlotId ? formatSlotCardToastName(createdSlotId, activeSnap.config) : (AGENT_LABELS[addBase] || addBase)
                 var createdChoice = createdSlotId ? getSlotChoice(activeSnap.config, createdSlotId) : null
@@ -19841,6 +20692,12 @@
             return
           }
 
+          if (action === 'toggle-continue-roster') {
+            state.continueRosterOpen = !state.continueRosterOpen
+            render()
+            return
+          }
+
           if (action === 'open-next-setup') {
             state.nextSetupOpen = true
             render()
@@ -19874,8 +20731,7 @@
           if (action === 'toggle-card-expand') {
             var expSlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent')
             if (!expSlot) return
-            var expSelected = getSelectedReviewers(snap.config).indexOf(expSlot) >= 0
-            setCardExpanded(snap, expSlot, !isCardExpanded(snap, expSlot, expSelected))
+            setCardExpanded(snap, expSlot, !isCardExpanded(snap, expSlot))
             render()
             return
           }
@@ -19980,7 +20836,6 @@
               .then(function (next) {
                 var nextRev = getSelectedReviewers(next.config)
                 var added = nextRev.indexOf(revAgent) >= 0
-                setCardExpanded(next, revAgent, added)
                 var name = formatSlotCardToastName(revAgent, next.config)
                 refreshScopePreview(getReviewScope(next.config))
                 if (!drag) render()
@@ -20083,6 +20938,10 @@
                 }
                 state.startingNewReview = false
                 if (!drag) render()
+                var rdScrollResetEl = document.getElementById('rd-scroll')
+                if (rdScrollResetEl) {
+                  rdScrollResetEl.scrollTop = 0
+                }
                 if (typeof window.scrollTo === 'function') {
                   try {
                     window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
@@ -20876,6 +21735,12 @@
             return
           }
           var target = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null
+          if (!target && ev.target && ev.target.closest) {
+            var cardHeadEl = ev.target.closest('.card-head')
+            if (cardHeadEl && !ev.target.closest('.drag-grip, button, select, input, a')) {
+              target = cardHeadEl.querySelector('[data-action="toggle-card-expand"]')
+            }
+          }
           if (!target || target.tagName === 'SELECT') return
           onActionClick(target)
         })
