@@ -4948,7 +4948,8 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
         window.nextRunStatus = copy(roRunBase);
         hostEvents['workspace.changed']({ context: { workspaceId: 'ws-demo', displayName: 'demo', branch: 'main' } });
         await tick(); await tick(); await tick();
-        q('[data-action="toggle-next-setup"]').click();
+        check(!q('#cr-next-setup-drawer'), 'Continuable state renders single inline config without duplicate outer drawer');
+        q('[data-action="toggle-continue-roster"]').click();
         await tick();
         let runRev = 1;
         for (const loc of locales) {
@@ -5198,13 +5199,14 @@ test('real Chromium verifies v3 engineering guards (5 guards) AND zero overflow 
         await tick(); await tick(); await tick();
         check(q('#app').getAttribute('data-panel-view') === 'continuable', 'Resolver enters continuable state');
 
-        // Expand next-setup drawer so BOTH #cr-continue-note-input and #cr-focus-input coexist on distinct DOM ancestors
-        q('[data-action="toggle-next-setup"]').click();
+        // Expand inline continuation roster so BOTH #cr-continue-note-input and #cr-focus-input coexist on distinct DOM ancestors without a duplicate outer drawer
+        check(!q('#cr-next-setup-drawer'), 'Continuable state must not render duplicate outer #cr-next-setup-drawer');
+        q('[data-action="toggle-continue-roster"]').click();
         await tick();
         const contInput = q('#cr-continue-note-input');
         const focusInput = q('#cr-focus-input');
         check(Boolean(contInput && focusInput) && contInput !== focusInput, 'Dual independent inputs exist with distinct DOM nodes');
-        check(contInput.closest('#cr-sticky-footer') && focusInput.closest('#cr-next-setup-drawer'), 'Dual inputs live under separate stable DOM ancestors (sticky footer vs next-setup drawer)');
+        check(contInput.closest('#cr-sticky-footer') && focusInput.closest('[data-continue-roster-body="true"]'), 'Dual inputs live under separate stable DOM ancestors (sticky footer vs inline roster body)');
 
         // UTF-8 16 KiB validation with 3-byte CJK chars (6000 CJK chars = 18000 UTF-8 bytes > 16384 bytes even though length < 16384!)
         contInput.value = '中'.repeat(6000);
@@ -6889,15 +6891,12 @@ test('Option 1+ Continuation Editable Config: inline 3-way fixer switch, live CT
         const hintEl = q('[data-continue-fix-hint="true"]');
         check(Boolean(hintEl && hintEl.classList.contains('is-warn') && hintEl.textContent.includes('评审代理')), 'no-origin-session shows clear amber guidance hint');
 
-        // 5. Clicking inline roster accordion expands compact expandable agent rows right in place (zero scroll-back!); changing roster & mode/scope reflects live badges & drift note
+        // 5. Clicking inline roster accordion expands compact expandable agent rows right in place (zero duplicate outer drawer!); changing roster & mode/scope reflects live badges & drift note
+        check(!q('#cr-next-setup-drawer'), 'Continuable state omits duplicate outer #cr-next-setup-drawer');
         check(q('[data-continue-lineup-row="true"]').getAttribute('data-continue-roster-open') === 'false', 'Inline continuation roster starts collapsed');
         q('[data-continue-lineup-row="true"] [data-action="toggle-continue-roster"]').click();
         await tick();
         check(q('[data-continue-lineup-row="true"]').getAttribute('data-continue-roster-open') === 'true' && Boolean(q('[data-continue-roster-body="true"] #cr-agents-section')), 'Clicking inline roster accordion expands compact agent rows right in place');
-        q('[data-action="toggle-next-setup"]').click();
-        await tick();
-        check(q('#cr-next-setup-drawer').classList.contains('is-open'), 'Secondary next-setup drawer still opens for Mode/Scope/Focus/Options');
-        check((q('#cr-next-setup-drawer .next-setup-title')?.textContent || '').includes('调整评审阵容与配置'), 'Drawer uses editable continuation title');
 
         fixture.config.reviewers = ['antigravity', 'claude'];
         fixture.config.leadReviewer = 'claude';
@@ -6932,7 +6931,7 @@ test('Option 1+ Continuation Editable Config: inline 3-way fixer switch, live CT
         fixture.config.reviewPolicy.fixWithReviewer = true;
         fixture.config.reviewPolicy.autoFixAndReReview = true;
         scopePreviewState.fixPlanPreview = { executor: 'reviewer', reviewerFixMode: 'proposer-sequential', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: true, hasIndependentReReview: true };
-        q('[data-action="toggle-next-setup"]').click(); // collapse drawer to verify hero card cleanly
+        q('[data-action="toggle-continue-roster"]').click(); // collapse inline roster to verify hero card cleanly
         await tick();
         for (const theme of ['dark', 'light']) {
           document.documentElement.classList.toggle('light', theme === 'light');
@@ -6992,10 +6991,15 @@ test('Item 115 i18n completeness guard: every static T(...) key in panel/index.h
     }
   }
   assert.deepEqual(missing, [], `Missing or empty i18n keys: ${missing.join(', ')}`)
-  // Explicitly verify manualExtBadge never falls back to raw key
+  // Explicitly verify manualExtBadge never falls back to raw key and sticky footer pick hint points UP (above), never DOWN (below)
   for (const loc of allLocales) {
     assert.notEqual(i18n[loc].manualExtBadge, 'manualExtBadge', `${loc}.manualExtBadge must be translated`)
     assert.notEqual(i18n[loc].manualExtBadgeTip, 'manualExtBadgeTip', `${loc}.manualExtBadgeTip must be translated`)
+    assert.equal(
+      /下方|below|abajo|ci-dessous|abaixo|ниже|aşağı|unten|아래|下の/i.test(i18n[loc].v3StepPickHint),
+      false,
+      `${loc}.v3StepPickHint must point upward (above), not downward: ${i18n[loc].v3StepPickHint}`
+    )
   }
 })
 

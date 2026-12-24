@@ -6621,7 +6621,7 @@
             scopePrefix: 'Scope',
             v3StepReview: 'Review ({n})',
             v3StepEdit: 'Edit ›',
-            v3StepPickHint: 'Pick reviewers below to start',
+            v3StepPickHint: 'Pick a reviewer above with "+ Add"',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Read-only',
             v3StepAutoFix: 'Auto-fix',
@@ -7035,7 +7035,7 @@
             scopePrefix: '范围',
             v3StepReview: '审阅 ({n})',
             v3StepEdit: '调整 ›',
-            v3StepPickHint: '点下方「+ 选用」添加评审代理',
+            v3StepPickHint: '在上方点「+ 选用」添加评审代理',
             v3StepLead: '终审',
             v3StepReadOnlyTag: '单轮只读',
             v3StepAutoFix: '自动修复',
@@ -7449,7 +7449,7 @@
             scopePrefix: '範圍',
             v3StepReview: '審閱 ({n})',
             v3StepEdit: '調整 ›',
-            v3StepPickHint: '點下方「+ 選用」新增評審代理',
+            v3StepPickHint: '在上方點「+ 選用」新增評審代理',
             v3StepLead: '終審',
             v3StepReadOnlyTag: '單輪唯讀',
             v3StepAutoFix: '自動修復',
@@ -7863,7 +7863,7 @@
             scopePrefix: '範囲',
             v3StepReview: 'レビュー ({n})',
             v3StepEdit: '変更 ›',
-            v3StepPickHint: '下の「+ 追加」からレビュアーを選択',
+            v3StepPickHint: '上の「+ 追加」からレビュアーを選択',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: '読取専用',
             v3StepAutoFix: '自動修正',
@@ -8277,7 +8277,7 @@
             scopePrefix: '범위',
             v3StepReview: '리뷰 ({n})',
             v3StepEdit: '변경 ›',
-            v3StepPickHint: '아래 「+ 선택」으로 리뷰어를 추가하세요',
+            v3StepPickHint: '위 「+ 추가」로 리뷰어를 선택하세요',
             v3StepLead: '리드',
             v3StepReadOnlyTag: '읽기 전용',
             v3StepAutoFix: '자동 수정',
@@ -8691,7 +8691,7 @@
             scopePrefix: 'Alcance',
             v3StepReview: 'Revisar ({n})',
             v3StepEdit: 'Editar ›',
-            v3StepPickHint: 'Elige revisores abajo para empezar',
+            v3StepPickHint: 'Elige revisores arriba con "+ Añadir"',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Solo lectura',
             v3StepAutoFix: 'Auto-fix',
@@ -9105,7 +9105,7 @@
             scopePrefix: 'Portée',
             v3StepReview: 'Revue ({n})',
             v3StepEdit: 'Modifier ›',
-            v3StepPickHint: 'Choisissez des réviseurs ci-dessous',
+            v3StepPickHint: 'Choisissez des réviseurs ci-dessus',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Lecture seule',
             v3StepAutoFix: 'Auto-fix',
@@ -9519,7 +9519,7 @@
             scopePrefix: 'Escopo',
             v3StepReview: 'Revisão ({n})',
             v3StepEdit: 'Editar ›',
-            v3StepPickHint: 'Escolha revisores abaixo para começar',
+            v3StepPickHint: 'Escolha revisores acima com "+ Adicionar"',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Só leitura',
             v3StepAutoFix: 'Auto-fix',
@@ -9933,7 +9933,7 @@
             scopePrefix: 'Область',
             v3StepReview: 'Обзор ({n})',
             v3StepEdit: 'Изм. ›',
-            v3StepPickHint: 'Выберите ревьюеров ниже для старта',
+            v3StepPickHint: 'Выберите ревьюеров выше («+ Добавить»)',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Чтение',
             v3StepAutoFix: 'Автофикс',
@@ -10347,7 +10347,7 @@
             scopePrefix: 'Kapsam',
             v3StepReview: 'İnceleme ({n})',
             v3StepEdit: 'Düzenle ›',
-            v3StepPickHint: 'Başlamak için aşağıdan inceleyici seçin',
+            v3StepPickHint: 'Yukarıdan "+ Ekle" ile inceleyici seçin',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Salt okunur',
             v3StepAutoFix: 'Oto-düzeltme',
@@ -10761,7 +10761,7 @@
             scopePrefix: 'Umfang',
             v3StepReview: 'Prüfen ({n})',
             v3StepEdit: 'Ändern ›',
-            v3StepPickHint: 'Prüfer unten über „+ Wählen“ hinzufügen',
+            v3StepPickHint: 'Prüfer oben über „+ Hinzufügen“ wählen',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Nur Lesen',
             v3StepAutoFix: 'Auto-Fix',
@@ -17068,7 +17068,7 @@
                   return (liveLeadActive && liveLead === sid ? '★ ' : '') + name
                 })
                 .join(sep)
-            : T('v3StepPickHint')
+            : T('selectReviewerHint')
 
           var rosterChanged =
             liveReviewers.length !== priorSlots.length ||
@@ -17229,6 +17229,7 @@
             (rosterOpen
               ? '<div class="continue-roster-body" data-continue-roster-body="true">' +
                 renderAgentsSectionHtml(snap, false) +
+                renderIdleBottomControlsHtml(snap, { hideAutoFix: Boolean(continueMode && continueMode.canSwitchToFix) }) +
                 '</div>'
               : '') +
             '</div>'
@@ -18151,9 +18152,7 @@
           if (viewState.kind === 'running') {
             scrollBodyHtml = renderRunningViewHtml(snap, runOverview, lr, viewState)
           } else if (viewingHist) {
-            scrollBodyHtml =
-              renderHistoricalHeroCardHtml(lr, runOverview) +
-              (viewState.kind === 'idle' ? '' : renderNextSetupDrawerHtml(snap, runOverview))
+            scrollBodyHtml = renderHistoricalHeroCardHtml(lr, runOverview)
           } else if (viewState.kind === 'retry') {
             scrollBodyHtml =
               renderRetryHeroCardHtml(snap, lr, runOverview) +
@@ -18163,9 +18162,7 @@
               renderSignOffHeroCardHtml(snap, lr, runOverview) +
               renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'continuable') {
-            scrollBodyHtml =
-              renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode) +
-              renderNextSetupDrawerHtml(snap, runOverview, viewState.continueMode)
+            scrollBodyHtml = renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode)
           } else {
             var recentResultHtml = lr && runOverview ? renderCompactResultCardHtml(lr, runOverview) : ''
             scrollBodyHtml =
