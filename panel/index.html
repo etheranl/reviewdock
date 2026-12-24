@@ -7,111 +7,113 @@
     <style>
       :root {
         --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-        --bg: var(--orca-background, #141416);
-        --fg: var(--orca-foreground, #f2f2f5);
-        --card: var(--orca-card, #1c1c20);
-        --primary: var(--orca-primary, #3b82f6);
+        --ease-apple: cubic-bezier(0.2, 0.8, 0.2, 1);
+        --bg: var(--orca-background, #161618);
+        --fg: var(--orca-foreground, #f5f5f7);
+        --card: var(--orca-card, #1f1f23);
+        --primary: var(--orca-primary, #0a84ff);
         --primary-fg: var(--orca-primary-foreground, #ffffff);
-        --secondary: var(--orca-secondary, #26262b);
+        --secondary: var(--orca-secondary, #27272c);
         --secondary-fg: var(--orca-secondary-foreground, var(--fg));
-        --muted: var(--orca-muted, #222227);
-        --muted-fg: var(--orca-muted-foreground, #9494a0);
-        --accent: var(--orca-accent, #28282f);
+        --muted: var(--orca-muted, #232328);
+        --muted-fg: var(--orca-muted-foreground, #98989f);
+        --accent: var(--orca-accent, #2c2c32);
         --accent-fg: var(--orca-accent-foreground, var(--fg));
-        --destructive: var(--orca-destructive, #ef4444);
+        --destructive: var(--orca-destructive, #ff453a);
         --destructive-fg: var(--orca-destructive-foreground, #ffffff);
         --border: var(--orca-border, rgba(255, 255, 255, 0.1));
         --input: var(--orca-input, var(--border));
         --ring: var(--orca-ring, var(--primary));
         --radius-base: var(--orca-radius, 8px);
-        --font-sans: var(
-          --orca-font-sans,
-          -apple-system,
-          BlinkMacSystemFont,
-          "SF Pro Text",
-          "PingFang SC",
-          "Hiragino Sans GB",
-          system-ui,
-          sans-serif
-        );
-        --font-mono: var(
-          --orca-font-mono,
-          "SF Mono",
-          ui-monospace,
-          SFMono-Regular,
-          Menlo,
-          monospace
-        );
+        --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", var(--orca-font-sans, system-ui, sans-serif);
+        --font-mono: "SF Mono", ui-monospace, var(--orca-font-mono, SFMono-Regular, Menlo, monospace);
 
-        --surface-card: var(--card);
+        --rd-apple-blue: var(--primary);
+        --rd-radius-group: 10px;
+        --rd-radius-control: 8px;
+        --rd-radius-pill: 6px;
+        --rd-group-bg: color-mix(in srgb, var(--card) 94%, var(--fg) 3%);
+        --rd-group-border: color-mix(in srgb, var(--border) 90%, transparent);
+        --rd-group-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.16);
+        --rd-drawer-bg: color-mix(in srgb, var(--bg) 44%, var(--card) 56%);
+        --rd-divider: color-mix(in srgb, var(--border) 72%, transparent);
+
+        --surface-card: var(--rd-group-bg);
         --surface-card-active: color-mix(in srgb, var(--card) 92%, var(--fg) 4%);
-        --surface-track: color-mix(in srgb, var(--muted) 86%, var(--bg));
-        --surface-thumb: color-mix(in srgb, var(--card) 82%, var(--fg) 10%);
-        --surface-control: color-mix(in srgb, var(--secondary) 72%, var(--bg));
-        --surface-control-hover: var(--accent);
-        --hairline: var(--border);
-        --hairline-subtle: color-mix(in srgb, var(--border) 62%, transparent);
-        --hairline-strong: color-mix(in srgb, var(--fg) 16%, var(--border));
-        --input-border: var(--input);
-        --accent-soft: color-mix(in srgb, var(--primary) 14%, transparent);
-        --accent-border: color-mix(in srgb, var(--primary) 40%, var(--border));
-        --selected-pill-bg: var(--fg);
-        --selected-pill-fg: var(--bg);
-        --status-ok: #10b981;
-        --status-warn: var(--orca-warning, #f59e0b);
-        --status-err: color-mix(in srgb, var(--destructive) 88%, var(--destructive-fg) 12%);
-        --fast-color: var(--status-warn);
-        --fast-soft: color-mix(in srgb, var(--status-warn) 14%, transparent);
-        --fast-border: color-mix(in srgb, var(--status-warn) 34%, transparent);
-        --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 0.5px color-mix(in srgb, var(--fg) 10%, transparent) inset;
-        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.12);
-        --shadow-toast: 0 8px 24px rgba(0, 0, 0, 0.34), 0 0 0 0.5px var(--border) inset;
-        --radius-card: calc(var(--radius-base) + 2px);
-        --radius-control: var(--radius-base);
-        --radius-pill: max(5px, calc(var(--radius-base) - 2px));
-      }
-
-      html.light {
-        --bg: var(--orca-background, #f6f7f9);
-        --fg: var(--orca-foreground, #18181b);
-        --card: var(--orca-card, #ffffff);
-        --primary: var(--orca-primary, #2563eb);
-        --primary-fg: var(--orca-primary-foreground, #ffffff);
-        --secondary: var(--orca-secondary, #eef0f4);
-        --secondary-fg: var(--orca-secondary-foreground, var(--fg));
-        --muted: var(--orca-muted, #e9ecf1);
-        --muted-fg: var(--orca-muted-foreground, #5c6270);
-        --accent: var(--orca-accent, #e4e8ef);
-        --accent-fg: var(--orca-accent-foreground, var(--fg));
-        --destructive: var(--orca-destructive, #dc2626);
-        --destructive-fg: var(--orca-destructive-foreground, #ffffff);
-        --border: var(--orca-border, rgba(15, 23, 42, 0.11));
-        --input: var(--orca-input, rgba(15, 23, 42, 0.16));
-        --ring: var(--orca-ring, var(--primary));
-
-        --surface-card: var(--card);
-        --surface-card-active: var(--card);
-        --surface-track: color-mix(in srgb, var(--muted) 88%, var(--bg));
-        --surface-thumb: var(--card);
-        --surface-control: color-mix(in srgb, var(--card) 68%, var(--secondary) 32%);
+        --surface-track: color-mix(in srgb, var(--fg) 6.5%, transparent);
+        --surface-thumb: color-mix(in srgb, var(--card) 72%, var(--fg) 16%);
+        --surface-control: color-mix(in srgb, var(--secondary) 74%, var(--bg));
         --surface-control-hover: var(--accent);
         --hairline: var(--border);
         --hairline-subtle: color-mix(in srgb, var(--border) 68%, transparent);
-        --hairline-strong: color-mix(in srgb, var(--fg) 22%, var(--border));
+        --hairline-strong: color-mix(in srgb, var(--fg) 16%, var(--border));
+        --input-border: var(--input);
+        --accent-soft: color-mix(in srgb, var(--primary) 15%, transparent);
+        --accent-border: color-mix(in srgb, var(--primary) 38%, var(--border));
+        --selected-pill-bg: var(--rd-apple-blue);
+        --selected-pill-fg: #ffffff;
+        --status-ok: #30d158;
+        --status-warn: var(--orca-warning, #ff9f0a);
+        --status-err: color-mix(in srgb, var(--destructive) 90%, var(--destructive-fg) 10%);
+        --fast-color: var(--status-warn);
+        --fast-soft: color-mix(in srgb, var(--status-warn) 14%, transparent);
+        --fast-border: color-mix(in srgb, var(--status-warn) 32%, transparent);
+        --shadow-thumb: 0 1px 2.5px rgba(0, 0, 0, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+        --shadow-card: var(--rd-group-shadow);
+        --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.36), 0 0 0 0.5px var(--border) inset;
+        --radius-card: var(--rd-radius-group);
+        --radius-control: var(--rd-radius-control);
+        --radius-pill: var(--rd-radius-pill);
+      }
+
+      html.light {
+        --bg: var(--orca-background, #f2f2f7);
+        --fg: var(--orca-foreground, #1d1d1f);
+        --card: var(--orca-card, #ffffff);
+        --primary: var(--orca-primary, #007aff);
+        --primary-fg: var(--orca-primary-foreground, #ffffff);
+        --secondary: var(--orca-secondary, #eceef2);
+        --secondary-fg: var(--orca-secondary-foreground, var(--fg));
+        --muted: var(--orca-muted, #e8eaf0);
+        --muted-fg: var(--orca-muted-foreground, #6e6e73);
+        --accent: var(--orca-accent, #e4e6ec);
+        --accent-fg: var(--orca-accent-foreground, var(--fg));
+        --destructive: var(--orca-destructive, #d70015);
+        --destructive-fg: var(--orca-destructive-foreground, #ffffff);
+        --border: var(--orca-border, rgba(15, 23, 42, 0.1));
+        --input: var(--orca-input, rgba(15, 23, 42, 0.14));
+        --ring: var(--orca-ring, var(--primary));
+
+        --rd-apple-blue: var(--primary);
+        --rd-group-bg: var(--card);
+        --rd-group-border: color-mix(in srgb, var(--border) 84%, transparent);
+        --rd-group-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 0.5px 1px rgba(0, 0, 0, 0.03);
+        --rd-drawer-bg: color-mix(in srgb, var(--bg) 52%, var(--card) 48%);
+        --rd-divider: color-mix(in srgb, var(--border) 72%, transparent);
+
+        --surface-card: var(--rd-group-bg);
+        --surface-card-active: var(--card);
+        --surface-track: color-mix(in srgb, var(--fg) 5.5%, transparent);
+        --surface-thumb: var(--card);
+        --surface-control: color-mix(in srgb, var(--card) 74%, var(--secondary) 26%);
+        --surface-control-hover: var(--accent);
+        --hairline: var(--border);
+        --hairline-subtle: color-mix(in srgb, var(--border) 72%, transparent);
+        --hairline-strong: color-mix(in srgb, var(--fg) 18%, var(--border));
         --input-border: var(--input);
         --accent-soft: color-mix(in srgb, var(--primary) 11%, transparent);
-        --accent-border: color-mix(in srgb, var(--primary) 36%, var(--border));
-        --selected-pill-bg: var(--fg);
-        --selected-pill-fg: var(--bg);
-        --status-ok: #059669;
-        --status-warn: var(--orca-warning, #b45309);
+        --accent-border: color-mix(in srgb, var(--primary) 34%, var(--border));
+        --selected-pill-bg: var(--rd-apple-blue);
+        --selected-pill-fg: #ffffff;
+        --status-ok: #248a3d;
+        --status-warn: var(--orca-warning, #b25000);
         --status-err: var(--destructive);
         --fast-color: var(--status-warn);
         --fast-soft: color-mix(in srgb, var(--status-warn) 11%, transparent);
-        --fast-border: color-mix(in srgb, var(--status-warn) 30%, transparent);
-        --shadow-thumb: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 0.5px color-mix(in srgb, var(--border) 88%, transparent);
-        --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
-        --shadow-toast: 0 8px 24px rgba(15, 23, 42, 0.12), 0 0 0 0.5px var(--border);
+        --fast-border: color-mix(in srgb, var(--status-warn) 28%, transparent);
+        --shadow-thumb: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+        --shadow-card: var(--rd-group-shadow);
+        --shadow-toast: 0 10px 26px rgba(15, 23, 42, 0.12), 0 0 0 0.5px var(--border);
       }
 
       *,
@@ -4311,10 +4313,15 @@
 
       /* Reduced transparency accessibility */
       @media (prefers-reduced-transparency: reduce) {
-        .topbar {
+        .topbar,
+        .rd-footer {
           background: var(--bg);
           backdrop-filter: none;
           -webkit-backdrop-filter: none;
+        }
+
+        html.light .rd-footer {
+          background: var(--card);
         }
 
         .toast {
@@ -6299,6 +6306,795 @@
           border-color: var(--hairline-strong);
         }
       }
+
+      /* ── Apple macOS Sequoia Inspector Visual Polish (Item #116) ── */
+      .rd-scroll {
+        padding: 10px 12px 18px;
+        gap: 12px;
+      }
+
+      /* Inset Grouped Surfaces — eliminate stacked box soup */
+      .rd-inset-group {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        overflow: hidden;
+        min-width: 0;
+      }
+
+      .v3-launch-surface {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        gap: 0;
+        box-shadow: none;
+      }
+
+      .v3-setup-fields.rd-inset-group {
+        gap: 0;
+      }
+
+      .rd-setup-row {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 9px 10px;
+        min-width: 0;
+      }
+
+      .rd-setup-autofix {
+        padding: 8px 10px 9px;
+        border-top: 1px solid var(--rd-divider);
+        min-width: 0;
+      }
+
+      .rd-setup-autofix .idle-autofix-head {
+        padding: 0 1px;
+      }
+
+      .rd-setup-autofix .idle-bot-readonly-banner {
+        border: 0;
+        background: transparent;
+        padding: 1px 0;
+        border-radius: 0;
+      }
+
+      /* Unified Apple macOS Segmented Controls */
+      .v3-mode-seg,
+      .exec-seg,
+      .seg-group {
+        background: var(--surface-track);
+        border: 0;
+        box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.14);
+        border-radius: var(--rd-radius-control);
+        padding: 2px;
+        gap: 2px;
+      }
+
+      html.light .v3-mode-seg,
+      html.light .exec-seg,
+      html.light .seg-group {
+        box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.06);
+      }
+
+      .v3-mode-seg .mode-pill,
+      .exec-seg-btn,
+      .seg-btn {
+        border: 0;
+        border-radius: var(--rd-radius-pill);
+        transition:
+          background-color 150ms var(--ease-apple),
+          color 150ms var(--ease-apple),
+          box-shadow 150ms var(--ease-apple),
+          transform 130ms var(--ease-out);
+      }
+
+      .v3-mode-seg .mode-pill {
+        min-height: 24px;
+        padding: 2px 9px;
+      }
+
+      .exec-seg-btn {
+        padding: 4px 5px;
+        min-height: 24px;
+      }
+
+      .v3-mode-seg .mode-pill.is-active,
+      .exec-seg-btn.is-active,
+      .seg-btn.is-active {
+        background: var(--surface-thumb);
+        color: var(--fg);
+        font-weight: 600;
+        box-shadow: var(--shadow-thumb);
+      }
+
+      .v3-scope-wrap {
+        border-radius: var(--rd-radius-control);
+        border: 1px solid var(--rd-group-border);
+        background: color-mix(in srgb, var(--bg) 40%, var(--card) 60%);
+        min-height: 28px;
+      }
+
+      html.light .v3-scope-wrap {
+        background: color-mix(in srgb, var(--bg) 52%, var(--card) 48%);
+      }
+
+      /* Section Header */
+      .section {
+        gap: 6px;
+      }
+
+      .agents-header-row {
+        padding: 0 3px;
+      }
+
+      .section-label {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: var(--muted-fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .preset-select {
+        border-radius: var(--rd-radius-pill);
+        border: 1px solid var(--rd-group-border);
+        background: var(--rd-group-bg);
+        height: 23px;
+        padding: 0 21px 0 8px;
+        font-size: 11px;
+      }
+
+      /* Inset Grouped Reviewer List */
+      .agent-list {
+        gap: 0;
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        overflow: hidden;
+      }
+
+      .agent-list > .agent-card,
+      .disclosure-body > .agent-card {
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        transition: background-color 150ms var(--ease-apple);
+      }
+
+      .agent-list > .agent-card + .agent-card,
+      .disclosure-body > .agent-card + .agent-card {
+        border-top: 1px solid var(--rd-divider);
+      }
+
+      .agent-list > .agent-card.is-drag-source + .agent-card,
+      .disclosure-body > .agent-card.is-drag-source + .agent-card {
+        border-top: 0;
+      }
+
+      .agent-list > .agent-card.is-default,
+      .disclosure-body > .agent-card.is-default {
+        background: transparent;
+        border-color: var(--rd-divider);
+      }
+
+      .agent-card.is-collapsed .card-head {
+        padding: 7px 9px 7px 6px;
+        gap: 6px;
+        min-height: 44px;
+      }
+
+      .agent-card.is-expanded .card-head {
+        padding: 7.5px 9px 7.5px 6px;
+        gap: 6px;
+      }
+
+      .agent-card:not(.is-default) .agent-name {
+        color: color-mix(in srgb, var(--fg) 82%, var(--muted-fg) 18%);
+        font-weight: 550;
+      }
+
+      .agent-card.is-default .agent-name {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .drag-grip {
+        opacity: 0.26;
+        transition: opacity 150ms var(--ease-apple), color 150ms var(--ease-apple);
+      }
+
+      .card-head:focus-within .drag-grip {
+        opacity: 0.76;
+      }
+
+      .agent-icon {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+      }
+
+      .agent-compact-model {
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Quiet macOS Circular Selection Toggle (20x20 Apple Blue Check / Calm Hollow + Circle) */
+      .default-pill.is-compact-check,
+      .default-pill.is-compact-add {
+        width: 20px;
+        min-width: 20px;
+        height: 20px;
+        padding: 0;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+        transition:
+          background-color 150ms var(--ease-apple),
+          border-color 150ms var(--ease-apple),
+          color 150ms var(--ease-apple),
+          box-shadow 150ms var(--ease-apple),
+          transform 130ms var(--ease-out);
+      }
+
+      .default-pill.is-compact-check {
+        background: var(--rd-apple-blue);
+        color: #ffffff;
+        border: 1px solid color-mix(in srgb, var(--rd-apple-blue) 84%, #000000 16%);
+        box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.16);
+      }
+
+      .default-pill.is-compact-add {
+        background: transparent;
+        border: 1.5px solid color-mix(in srgb, var(--muted-fg) 42%, var(--border));
+        color: color-mix(in srgb, var(--muted-fg) 74%, transparent);
+        box-shadow: none;
+      }
+
+      .default-pill.is-compact-check svg,
+      .default-pill.is-compact-add svg {
+        width: 11px;
+        height: 11px;
+        display: block;
+        flex-shrink: 0;
+      }
+
+      .agent-lead-badge {
+        padding: 1px 5.5px;
+        border-radius: 999px;
+        font-size: 9.5px;
+        font-weight: 600;
+        color: var(--rd-apple-blue);
+        background: color-mix(in srgb, var(--rd-apple-blue) 14%, transparent);
+        border: 0;
+      }
+
+      /* SF-style Disclosure Chevron (rotates 90deg smoothly when open) */
+      .card-expand-btn {
+        width: 20px;
+        height: 20px;
+        border-radius: var(--rd-radius-pill);
+        color: color-mix(in srgb, var(--muted-fg) 76%, transparent);
+      }
+
+      .card-expand-chev svg,
+      .card-expand-chev .disclosure-chevron,
+      .continue-roster-chev svg,
+      .continue-roster-chev .disclosure-chevron,
+      .opt-drawer-chev svg,
+      .opt-drawer-chev .disclosure-chevron {
+        position: static;
+        right: auto;
+        top: auto;
+        transform: none;
+        width: 12px;
+        height: 12px;
+        display: block;
+      }
+
+      .agent-card.is-expanded .card-expand-chev,
+      .continue-roster-accordion.is-open .continue-roster-chev,
+      .opt-drawer.is-open .opt-drawer-chev,
+      .next-setup-drawer.is-open .opt-drawer-chev {
+        transform: rotate(90deg);
+      }
+
+      .next-setup-drawer {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        overflow: hidden;
+      }
+
+      .next-setup-body {
+        border-top: 1px solid var(--rd-divider);
+        background: var(--rd-drawer-bg);
+      }
+
+      /* Recessed Inline Expanded Drawer inside Inset Group */
+      .agent-card.is-expanded .card-rows {
+        background: var(--rd-drawer-bg);
+        border-top: 1px solid var(--rd-divider);
+        padding: 9px 10px 10px;
+        gap: 8px;
+      }
+
+      .agent-card.is-expanded .select-input {
+        background: var(--rd-group-bg);
+        border-color: var(--rd-group-border);
+        border-radius: var(--rd-radius-control);
+        height: 28px;
+        line-height: 26px;
+        font-size: 12px;
+      }
+
+      /* Detached macOS Card feel during Drag */
+      .agent-card.drag-ghost {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--accent-border);
+        border-radius: var(--rd-radius-group);
+      }
+
+      .drop-placeholder {
+        margin: 4px 8px;
+        border-radius: var(--rd-radius-control);
+        min-height: 40px;
+      }
+
+      .agent-list > .empty-drop-hint,
+      .disclosure-body > .empty-drop-hint {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        padding: 13px 10px;
+      }
+
+      /* Secondary Agents Disclosure — Seamless Inset Grouped Expansion */
+      .disclosure-trigger {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        padding: 8px 10px;
+      }
+
+      .disclosure.is-open .disclosure-trigger {
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
+        border-bottom-color: var(--rd-divider);
+        box-shadow: none;
+      }
+
+      .disclosure-body {
+        padding-top: 0;
+        gap: 0;
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-top: 0;
+        border-radius: 0 0 var(--rd-radius-group) var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        overflow: hidden;
+      }
+
+      /* Unified Focus + Advanced Options Inset Group */
+      .rd-bottom-group {
+        gap: 0;
+      }
+
+      .rd-bottom-group > .rd-setup-autofix {
+        border-top: 0;
+        border-bottom: 1px solid var(--rd-divider);
+      }
+
+      .rd-bottom-group > .focus-input {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        height: 34px;
+        line-height: 34px;
+        padding: 0 10px;
+        font-size: 12px;
+      }
+
+      .rd-bottom-group > .focus-input:focus-visible {
+        outline: none;
+        background: color-mix(in srgb, var(--primary) 5%, transparent);
+        box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ring) 65%, transparent);
+        border-radius: var(--rd-radius-group) var(--rd-radius-group) 0 0;
+      }
+
+      .rd-bottom-group > .opt-drawer {
+        background: transparent;
+        border: 0;
+        border-top: 1px solid var(--rd-divider);
+        border-radius: 0;
+      }
+
+      .rd-bottom-group > .opt-drawer .opt-drawer-btn {
+        padding: 8px 10px;
+      }
+
+      .rd-bottom-group > .opt-drawer .opt-drawer-body {
+        background: var(--rd-drawer-bg);
+        border-top: 1px solid var(--rd-divider);
+        padding: 9px 10px 10px;
+      }
+
+      /* Eliminate Box-on-Box Borders in Continuable, Retry, Sign-off, Historical & Running Views */
+      .v3-card {
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        padding: 0;
+        box-shadow: none;
+        gap: 10px;
+      }
+
+      .v3-card.is-locked,
+      .v3-card.is-warn,
+      .v3-card.is-running-active {
+        border-color: transparent;
+      }
+
+      .v3-card > .run-hero-head {
+        padding: 0 2px;
+        row-gap: 5px;
+      }
+
+      .v3-card > .run-hero-head > .run-hero-right {
+        flex: 1 0 auto;
+        justify-content: flex-end;
+      }
+
+      .v3-card > .run-hero-head > .run-hero-right > span:first-child {
+        margin-right: auto;
+      }
+
+      .rd-footer-summary-left .live-pulse-dot {
+        background: var(--rd-apple-blue);
+      }
+
+      .v3-card .frozen-run-strip {
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        padding: 0 2px;
+        gap: 2px;
+        font-size: 11px;
+        color: var(--muted-fg);
+      }
+
+      .v3-card .frozen-run-strip strong {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      /* Top-Placed Continuation Auto-Fix & Roster Inset Group */
+      .continue-config-box {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        padding: 9px 10px;
+        gap: 7px;
+      }
+
+      .continue-roster-accordion {
+        padding-top: 7px;
+        border-top: 1px solid var(--rd-divider);
+        gap: 8px;
+      }
+
+      .continue-roster-body {
+        padding-top: 4px;
+        gap: 10px;
+      }
+
+      .continue-roster-toggle-lbl {
+        color: var(--rd-apple-blue);
+        font-weight: 500;
+      }
+
+      /* Clean Inset Grouped Progress & Findings inside Hero Cards */
+      .v3-card > #cr-run-progress-slot > .run-progress {
+        padding-top: 0;
+        border-top: 0;
+        gap: 10px;
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-agent-list {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        gap: 0;
+        overflow: hidden;
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-agent-list > .run-agent-row {
+        padding: 8px 10px;
+        margin-top: 0;
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-agent-list > .run-agent-row + .run-agent-row {
+        border-top: 1px solid var(--rd-divider);
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-agent-list > .run-agent-row.is-fix-row {
+        border-top-style: solid;
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-findings-box {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        padding: 0;
+        gap: 0;
+        overflow: hidden;
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-findings-box > .run-findings-head {
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--rd-divider);
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-findings-box > .run-finding-row {
+        padding: 8px 10px;
+        border-radius: 0;
+        background: transparent;
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-findings-box > .run-finding-row + .run-finding-row {
+        border-top: 1px solid var(--rd-divider);
+      }
+
+      .v3-card > #cr-run-progress-slot > .run-progress > .run-progress-foot {
+        padding: 6px 2px 0;
+        border-top: 0;
+      }
+
+      /* Running State — Quiet Context Bar + Single Clean Inset Inspector Card (Zero Loud Blue Outer Box) */
+      .v3-running-surface {
+        gap: 10px;
+      }
+
+      .running-context-strip {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        padding: 8px 10px;
+      }
+
+      .run-active-zone {
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+        border-radius: var(--rd-radius-group);
+        box-shadow: var(--rd-group-shadow);
+        padding: 10px;
+        gap: 9px;
+      }
+
+      .run-active-zone .run-agent-list {
+        gap: 0;
+      }
+
+      .run-active-zone .run-agent-row {
+        padding: 7px 0;
+      }
+
+      .run-active-zone .run-agent-row:first-child {
+        padding-top: 2px;
+      }
+
+      .run-active-zone .run-agent-row:last-child {
+        padding-bottom: 2px;
+      }
+
+      .run-active-zone .run-agent-row + .run-agent-row {
+        border-top: 1px solid var(--rd-divider);
+      }
+
+      .run-active-zone .run-findings-box {
+        padding-top: 8px;
+        border-top: 1px solid var(--rd-divider);
+        gap: 0;
+      }
+
+      .run-active-zone .run-findings-head {
+        padding-bottom: 5px;
+      }
+
+      .run-active-zone .run-finding-row {
+        padding: 6.5px 2px;
+        border-radius: 0;
+        background: transparent;
+      }
+
+      .run-active-zone .run-finding-row + .run-finding-row {
+        border-top: 1px solid var(--rd-divider);
+      }
+
+      /* Crisp Inline File Path Chips & Tabular Metrics */
+      .run-finding-file-btn,
+      .run-finding-file-tag {
+        font-family: var(--font-mono);
+        font-size: 9.5px;
+        padding: 1.5px 6px;
+        border-radius: 5px;
+        background: color-mix(in srgb, var(--primary) 8%, var(--surface-track));
+        border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--hairline-subtle));
+      }
+
+      .run-finding-file-tag {
+        background: var(--surface-track);
+        border-color: var(--hairline-subtle);
+      }
+
+      .run-finding-act-btn {
+        border-radius: var(--rd-radius-pill);
+        border: 1px solid var(--rd-group-border);
+        background: color-mix(in srgb, var(--bg) 35%, var(--card) 65%);
+        padding: 2.5px 7.5px;
+        font-size: 10px;
+      }
+
+      .run-hero-right,
+      .run-verdict-badge,
+      .sev-pill,
+      .round-pager-label,
+      .run-elapsed,
+      .run-total-metric,
+      .count-badge {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .round-pager {
+        height: 23px;
+        border-radius: 7px;
+        background: var(--rd-group-bg);
+        border: 1px solid var(--rd-group-border);
+      }
+
+      .run-reset-btn {
+        height: 23px;
+        border-radius: 7px;
+        border: 1px solid var(--rd-group-border);
+        background: var(--rd-group-bg);
+        color: var(--muted-fg);
+      }
+
+      /* Signature Craft: Frosted Translucent Sticky Footer + Anodized Apple Primary CTA */
+      .rd-footer {
+        background: color-mix(in srgb, var(--bg) 82%, transparent);
+        backdrop-filter: blur(20px) saturate(165%);
+        -webkit-backdrop-filter: blur(20px) saturate(165%);
+        border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+        padding: 9px 12px 11px;
+        gap: 7px;
+        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.16);
+      }
+
+      html.light .rd-footer {
+        background: color-mix(in srgb, var(--card) 84%, transparent);
+        border-top: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+        box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.055);
+      }
+
+      .rd-footer .focus-input {
+        height: 31px;
+        line-height: 29px;
+        border-radius: var(--rd-radius-control);
+        background: color-mix(in srgb, var(--card) 86%, var(--bg) 14%);
+        border: 1px solid var(--input-border);
+      }
+
+      .launch-primary-btn {
+        min-height: 34px;
+        border-radius: 9px;
+        border: 1px solid color-mix(in srgb, var(--rd-apple-blue) 82%, #000000 18%);
+        background: var(--rd-apple-blue);
+        color: var(--primary-fg);
+        font-size: 12.5px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.18);
+        transition:
+          transform 130ms var(--ease-out),
+          opacity 150ms var(--ease-apple),
+          filter 150ms var(--ease-apple),
+          background-color 150ms var(--ease-apple);
+      }
+
+      .launch-primary-btn:active:not(:disabled) {
+        transform: scale(0.99);
+      }
+
+      .launch-secondary-btn {
+        min-height: 30px;
+        border-radius: var(--rd-radius-control);
+        border: 1px solid var(--rd-group-border);
+        background: var(--rd-group-bg);
+        box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.06);
+        font-size: 11.5px;
+      }
+
+      .launch-secondary-btn.is-accent {
+        border-color: color-mix(in srgb, var(--rd-apple-blue) 32%, var(--rd-group-border));
+        background: color-mix(in srgb, var(--rd-apple-blue) 10%, var(--rd-group-bg));
+        color: var(--rd-apple-blue);
+      }
+
+      .launch-secondary-btn.is-stop-cta,
+      .rd-footer-stop-compact {
+        border-radius: 9px;
+        border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+        background: color-mix(in srgb, var(--destructive) 14%, transparent);
+        color: var(--status-err);
+        box-shadow: none;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .default-pill.is-compact-add:hover:not(:disabled) {
+          border-color: var(--rd-apple-blue);
+          background: var(--accent-soft);
+          color: var(--rd-apple-blue);
+        }
+
+        .default-pill.is-compact-check:hover:not(:disabled) {
+          opacity: 0.9;
+        }
+
+        .agent-list > .agent-card.is-collapsed .card-head:hover,
+        .disclosure-body > .agent-card.is-collapsed .card-head:hover {
+          background: color-mix(in srgb, var(--fg) 3.5%, transparent);
+        }
+
+        .launch-primary-btn:hover:not(:disabled) {
+          opacity: 1;
+          filter: brightness(1.06);
+        }
+
+        html.light .launch-primary-btn:hover:not(:disabled) {
+          filter: brightness(0.95);
+        }
+
+        .launch-secondary-btn:hover:not(:disabled) {
+          background: var(--surface-control-hover);
+        }
+
+        .launch-secondary-btn.is-accent:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--rd-apple-blue) 16%, var(--rd-group-bg));
+        }
+
+        .launch-secondary-btn.is-stop-cta:hover:not(:disabled),
+        .rd-footer-stop-compact:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--destructive) 20%, transparent);
+          border-color: color-mix(in srgb, var(--destructive) 42%, transparent);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .v3-mode-seg .mode-pill,
+        .exec-seg-btn,
+        .seg-btn,
+        .default-pill.is-compact-check,
+        .default-pill.is-compact-add,
+        .opt-drawer-chev,
+        .agent-list > .agent-card,
+        .disclosure-body > .agent-card {
+          transition-property: opacity, background-color, color, border-color;
+          transition-duration: 140ms;
+          transition-timing-function: ease;
+        }
+      }
     </style>
   </head>
   <body>
@@ -6621,7 +7417,7 @@
             scopePrefix: 'Scope',
             v3StepReview: 'Review ({n})',
             v3StepEdit: 'Edit ›',
-            v3StepPickHint: 'Pick a reviewer above with "+ Add"',
+            v3StepPickHint: 'Pick a reviewer above with "+"',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Read-only',
             v3StepAutoFix: 'Auto-fix',
@@ -7035,7 +7831,7 @@
             scopePrefix: '范围',
             v3StepReview: '审阅 ({n})',
             v3StepEdit: '调整 ›',
-            v3StepPickHint: '在上方点「+ 选用」添加评审代理',
+            v3StepPickHint: '在上方点「+」添加评审代理',
             v3StepLead: '终审',
             v3StepReadOnlyTag: '单轮只读',
             v3StepAutoFix: '自动修复',
@@ -7449,7 +8245,7 @@
             scopePrefix: '範圍',
             v3StepReview: '審閱 ({n})',
             v3StepEdit: '調整 ›',
-            v3StepPickHint: '在上方點「+ 選用」新增評審代理',
+            v3StepPickHint: '在上方點「+」新增評審代理',
             v3StepLead: '終審',
             v3StepReadOnlyTag: '單輪唯讀',
             v3StepAutoFix: '自動修復',
@@ -7863,7 +8659,7 @@
             scopePrefix: '範囲',
             v3StepReview: 'レビュー ({n})',
             v3StepEdit: '変更 ›',
-            v3StepPickHint: '上の「+ 追加」からレビュアーを選択',
+            v3StepPickHint: '上の「+」からレビュアーを選択',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: '読取専用',
             v3StepAutoFix: '自動修正',
@@ -8277,7 +9073,7 @@
             scopePrefix: '범위',
             v3StepReview: '리뷰 ({n})',
             v3StepEdit: '변경 ›',
-            v3StepPickHint: '위 「+ 추가」로 리뷰어를 선택하세요',
+            v3StepPickHint: '위 「+」로 리뷰어를 선택하세요',
             v3StepLead: '리드',
             v3StepReadOnlyTag: '읽기 전용',
             v3StepAutoFix: '자동 수정',
@@ -8691,7 +9487,7 @@
             scopePrefix: 'Alcance',
             v3StepReview: 'Revisar ({n})',
             v3StepEdit: 'Editar ›',
-            v3StepPickHint: 'Elige revisores arriba con "+ Añadir"',
+            v3StepPickHint: 'Elige revisores arriba con "+"',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Solo lectura',
             v3StepAutoFix: 'Auto-fix',
@@ -9105,7 +9901,7 @@
             scopePrefix: 'Portée',
             v3StepReview: 'Revue ({n})',
             v3StepEdit: 'Modifier ›',
-            v3StepPickHint: 'Choisissez des réviseurs ci-dessus',
+            v3StepPickHint: 'Choisissez des réviseurs ci-dessus (« + »)',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Lecture seule',
             v3StepAutoFix: 'Auto-fix',
@@ -9519,7 +10315,7 @@
             scopePrefix: 'Escopo',
             v3StepReview: 'Revisão ({n})',
             v3StepEdit: 'Editar ›',
-            v3StepPickHint: 'Escolha revisores acima com "+ Adicionar"',
+            v3StepPickHint: 'Escolha revisores acima com "+"',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Só leitura',
             v3StepAutoFix: 'Auto-fix',
@@ -9933,7 +10729,7 @@
             scopePrefix: 'Область',
             v3StepReview: 'Обзор ({n})',
             v3StepEdit: 'Изм. ›',
-            v3StepPickHint: 'Выберите ревьюеров выше («+ Добавить»)',
+            v3StepPickHint: 'Выберите ревьюеров выше («+»)',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Чтение',
             v3StepAutoFix: 'Автофикс',
@@ -10347,7 +11143,7 @@
             scopePrefix: 'Kapsam',
             v3StepReview: 'İnceleme ({n})',
             v3StepEdit: 'Düzenle ›',
-            v3StepPickHint: 'Yukarıdan "+ Ekle" ile inceleyici seçin',
+            v3StepPickHint: 'Yukarıdan "+" ile inceleyici seçin',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Salt okunur',
             v3StepAutoFix: 'Oto-düzeltme',
@@ -10761,7 +11557,7 @@
             scopePrefix: 'Umfang',
             v3StepReview: 'Prüfen ({n})',
             v3StepEdit: 'Ändern ›',
-            v3StepPickHint: 'Prüfer oben über „+ Hinzufügen“ wählen',
+            v3StepPickHint: 'Prüfer oben über „+“ wählen',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Nur Lesen',
             v3StepAutoFix: 'Auto-Fix',
@@ -12491,7 +13287,7 @@
           var lockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
           var iconSpec = ICONS[baseId] || ICONS.codex
           var iconClass = iconSpec.mode === 'fullbleed' ? 'agent-icon is-fullbleed' : 'agent-icon is-glyph'
-          var pillInner = isSelected ? CHECK_ICON : esc(T('pillAdd'))
+          var pillInner = isSelected ? CHECK_ICON : PLUS_ICON
           var pillCls = isSelected ? 'default-pill is-active is-compact-check' : 'default-pill is-compact-add'
           var pillTitle = isLocked ? T('v3RunningLockedHint') : (isSelected ? T('removeChipTip') : T('pillAdd'))
           var pillAria = isSelected ? (label + ' — ' + T('pillSelected')) : (label + ' — ' + T('pillAdd'))
@@ -12594,7 +13390,7 @@
             lockAttrs +
             '>' +
             '<span class="card-expand-chev" aria-hidden="true">' +
-            CHEVRON_DOWN +
+            CHEVRON_RIGHT +
             '</span>' +
             '</button>' +
             '</div>' +
@@ -16557,7 +17353,7 @@
             esc(line1Text) +
             '</span>' +
             '<span class="opt-drawer-chev" aria-hidden="true">' +
-            CHEVRON_DOWN +
+            CHEVRON_RIGHT +
             '</span>' +
             '</span>' +
             line2Html +
@@ -16736,7 +17532,8 @@
           )
         }
 
-        function renderIdleLaunchCardHtml(snap, runOverview, lr, viewState) {
+        function renderIdleLaunchCardHtml(snap, runOverview, lr, viewState, opts) {
+          var cfg = opts || {}
           var activeMode = getReviewMode(snap.config)
           var isBotReadOnly = isBotChatOnlyMode(snap)
           var activeScope = getReviewScope(snap.config)
@@ -16789,12 +17586,18 @@
           }
 
           var scopePreviewHtml = renderScopePreviewInnerHtml(snap)
+          var topFixPlanHtml = cfg.hideAutoFix
+            ? ''
+            : '<div class="rd-setup-autofix" id="cr-fix-plan-preview-slot">' +
+              renderFixPlanPreviewInnerHtml(snap, false) +
+              '</div>'
 
           return (
             '<section class="v3-launch-surface" id="cr-idle-launch-card" data-view-card="idle" aria-label="' +
             esc(T('reviewPolicy')) +
             '">' +
-            '<div class="v3-setup-fields" id="cr-setup-fields">' +
+            '<div class="v3-setup-fields rd-inset-group" id="cr-setup-fields">' +
+            '<div class="rd-setup-row">' +
             '<div class="v3-top-row">' +
             '<div class="v3-mode-seg" role="radiogroup" aria-label="' +
             esc(T('reviewModeAria')) +
@@ -16807,6 +17610,8 @@
             scopePreviewHtml +
             '</div>' +
             '</div>' +
+            topFixPlanHtml +
+            '</div>' +
             '</section>'
           )
         }
@@ -16817,13 +17622,13 @@
           var isArchMode = activeMode === 'architecture'
           var focusPh = isArchMode ? T('v3FocusPhArch') : T('v3FocusPh')
           var focusTip = isArchMode ? T('focusTipArch') : T('focusTip')
-          var fixPlanHtml = cfg.hideAutoFix
-            ? ''
-            : '<div id="cr-fix-plan-preview-slot">' +
+          var fixPlanHtml = cfg.includeAutoFix
+            ? '<div class="rd-setup-autofix" id="cr-fix-plan-preview-slot">' +
               renderFixPlanPreviewInnerHtml(snap, false) +
               '</div>'
+            : ''
           return (
-            '<section class="v3-setup-fields" id="cr-idle-policy-controls" aria-label="' +
+            '<section class="v3-setup-fields rd-inset-group rd-bottom-group" id="cr-idle-policy-controls" aria-label="' +
             esc(T('reviewPolicy')) +
             '">' +
             fixPlanHtml +
@@ -17222,14 +18027,14 @@
             esc(rosterOpen ? T('rosterCollapse') : T('rosterExpand')) +
             '</span>' +
             '<span class="continue-roster-chev" aria-hidden="true">' +
-            CHEVRON_DOWN +
+            CHEVRON_RIGHT +
             '</span>' +
             '</span>' +
             '</button>' +
             (rosterOpen
               ? '<div class="continue-roster-body" data-continue-roster-body="true">' +
                 renderAgentsSectionHtml(snap, false) +
-                renderIdleBottomControlsHtml(snap, { hideAutoFix: Boolean(continueMode && continueMode.canSwitchToFix) }) +
+                renderIdleBottomControlsHtml(snap, { includeAutoFix: Boolean(!continueMode || !continueMode.canSwitchToFix) }) +
                 '</div>'
               : '') +
             '</div>'
@@ -17274,12 +18079,12 @@
                 '</div>'
               : '') +
             '</div>' +
-            '<div id="cr-run-progress-slot">' +
-            progressBodyHtml +
-            '</div>' +
             '<div class="continue-config-box" data-continue-config="true">' +
             fixerBlockHtml +
             lineupAccordionHtml +
+            '</div>' +
+            '<div id="cr-run-progress-slot">' +
+            progressBodyHtml +
             '</div>' +
             '</section>'
           )
@@ -17468,9 +18273,9 @@
             : T('v3NextSetupSub')
           var bodyHtml = state.nextSetupOpen
             ? '<div class="next-setup-body">' +
-              renderIdleLaunchCardHtml(snap, runOverview, null, { kind: 'idle', isBot: isBotChatOnlyMode(snap) }) +
+              renderIdleLaunchCardHtml(snap, runOverview, null, { kind: 'idle', isBot: isBotChatOnlyMode(snap) }, { hideAutoFix: Boolean(continueMode && continueMode.canSwitchToFix) }) +
               (isContinueEdit ? '' : renderAgentsSectionHtml(snap, false)) +
-              renderIdleBottomControlsHtml(snap, { hideAutoFix: Boolean(continueMode && continueMode.canSwitchToFix) }) +
+              renderIdleBottomControlsHtml(snap) +
               '</div>'
             : ''
           return (
@@ -17489,7 +18294,7 @@
             '</span>' +
             '</span>' +
             '<span class="opt-drawer-chev" aria-hidden="true">' +
-            CHEVRON_DOWN +
+            CHEVRON_RIGHT +
             '</span>' +
             '</button>' +
             bodyHtml +

@@ -6991,7 +6991,7 @@ test('Item 115 i18n completeness guard: every static T(...) key in panel/index.h
     }
   }
   assert.deepEqual(missing, [], `Missing or empty i18n keys: ${missing.join(', ')}`)
-  // Explicitly verify manualExtBadge never falls back to raw key and sticky footer pick hint points UP (above), never DOWN (below)
+  // Explicitly verify manualExtBadge never falls back to raw key and sticky footer pick hint points UP (above) and matches circular "+" toggle
   for (const loc of allLocales) {
     assert.notEqual(i18n[loc].manualExtBadge, 'manualExtBadge', `${loc}.manualExtBadge must be translated`)
     assert.notEqual(i18n[loc].manualExtBadgeTip, 'manualExtBadgeTip', `${loc}.manualExtBadgeTip must be translated`)
@@ -7000,10 +7000,14 @@ test('Item 115 i18n completeness guard: every static T(...) key in panel/index.h
       false,
       `${loc}.v3StepPickHint must point upward (above), not downward: ${i18n[loc].v3StepPickHint}`
     )
+    assert.ok(
+      i18n[loc].v3StepPickHint.includes('+'),
+      `${loc}.v3StepPickHint must reference circular "+" toggle: ${i18n[loc].v3StepPickHint}`
+    )
   }
 })
 
-test('Item 115 Scheme A Sidebar Layout: sticky bottom footer stays pinned during .rd-scroll scrolling across Idle/Continue/Running/Historical, compact expandable agent rows persist across edits, localized manualExtBadge, and 11 locales x Dark/Light x 330px x 100%/125% zoom', (t?: ChromiumTestContext) => {
+test('Item 116 Top-Placed Auto-Fix + Apple macOS HIG Polish: Auto-fix sits at top in Idle & Continuable states, sticky bottom footer stays pinned during .rd-scroll scrolling across Idle/Continue/Running/Historical, compact expandable agent rows persist across edits, localized manualExtBadge, and 11 locales x Dark/Light x 330px x 100%/125% zoom', (t?: ChromiumTestContext) => {
   const scenario = `<script>
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
       const tick = () => new Promise(r => setTimeout(r, 35));
@@ -7042,8 +7046,16 @@ test('Item 115 Scheme A Sidebar Layout: sticky bottom footer stays pinned during
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        // 1. Idle state: zero redundant top role-flow summary box, ALL agent rows compact collapsed by default
-        check(!q('.role-flow') && !q('[data-flow-diagram]'), 'Redundant top role summary box must be removed in Scheme A');
+        // 1. Idle state: Auto-fix renders at TOP above reviewers list, zero redundant top role-flow summary box, ALL agent rows compact collapsed by default
+        check(!q('.role-flow') && !q('[data-flow-diagram]'), 'Redundant top role summary box must be removed');
+        const idleAutoFixSlot = q('#cr-fix-plan-preview-slot');
+        const idleAgentsSection = q('#cr-agents-section');
+        check(
+          Boolean(idleAutoFixSlot && idleAgentsSection) &&
+            idleAutoFixSlot.getBoundingClientRect().top < idleAgentsSection.getBoundingClientRect().top &&
+            idleAutoFixSlot.getBoundingClientRect().bottom <= idleAgentsSection.getBoundingClientRect().top + 2,
+          'Idle Auto-fix control must render strictly above the Reviewers list'
+        );
         const codexCard = q('[data-agent-card="codex"]');
         const claudeCard = q('[data-agent-card="claude"]');
         check(codexCard.getAttribute('data-card-expanded') === 'false' && claudeCard.getAttribute('data-card-expanded') === 'false', 'Selected agent rows start compact collapsed by default');
@@ -7053,8 +7065,32 @@ test('Item 115 Scheme A Sidebar Layout: sticky bottom footer stays pinned during
         const compactModelText = (codexCard.querySelector('.agent-compact-model')?.textContent || '').trim();
         check(compactModelText.includes('最新') && compactModelText.includes('GPT-6.3-Astra') && compactModelText.includes('High'), 'Compact row shows 1-line model/effort summary: ' + compactModelText);
 
+        // Idle multi-locale x Dark/Light x 100%/125% zoom sweep: zero horizontal overflow & circular toggle intact
+        for (const scheme of ['dark', 'light']) {
+          hostEvents['theme']({ colorScheme: scheme });
+          for (const zoomPct of ['100%', '125%']) {
+            document.documentElement.style.fontSize = zoomPct;
+            for (const loc of locales) {
+              fixture.uiLocale = loc;
+              fixture.revision = ++rev;
+              events['cr.stateChanged'](copy(fixture));
+              await tick();
+              check(document.documentElement.scrollWidth <= 330, 'Idle Apple layout overflow in ' + scheme + ' ' + loc + ' @ ' + zoomPct + ': ' + document.documentElement.scrollWidth);
+              const af = q('#cr-fix-plan-preview-slot');
+              const ag = q('#cr-agents-section');
+              check(Boolean(af && ag) && af.getBoundingClientRect().top < ag.getBoundingClientRect().top, 'Idle Auto-fix stays above agents in ' + scheme + ' ' + loc + ' @ ' + zoomPct);
+            }
+          }
+        }
+        hostEvents['theme']({ colorScheme: 'dark' });
+        document.documentElement.style.fontSize = '';
+        fixture.uiLocale = 'zh';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
         // Expand Codex row by clicking header -> edit effort -> row MUST stay expanded across render()!
-        codexCard.querySelector('[data-action="toggle-card-expand"]').click();
+        q('[data-agent-card="codex"] [data-action="toggle-card-expand"]').click();
         await tick();
         check(q('[data-agent-card="codex"]').getAttribute('data-card-expanded') === 'true', 'Clicking row header expands inline config body');
         check(Boolean(q('[data-agent-card="codex"] [data-action="select-model"]')) && Boolean(q('[data-agent-card="codex"] [data-action="toggle-lead-reviewer"]')) && Boolean(q('[data-agent-card="codex"] [data-action="add-extra-slot"]')), 'Expanded body shows model, Lead toggle, and + Add slot');
@@ -7149,10 +7185,19 @@ test('Item 115 Scheme A Sidebar Layout: sticky bottom footer stays pinned during
         hostEvents['workspace.changed']({ context: { workspaceId: 'ws-scheme-a', displayName: 'demo-scheme-a', branch: 'feat/scheme-a' } });
         await tick(); await tick(); await tick();
 
-        // Findings appear ABOVE inline continuation config; sticky footer stays pinned during scroll
+        // Inline continuation config sits at TOP above per-agent bars and findings list; zero duplicate outer accordion; sticky footer stays pinned during scroll
+        check(!q('#cr-next-setup-drawer'), 'Continuable state must never render duplicate outer accordion');
+        const agentBarsList = q('#cr-run-progress-slot .run-agent-list');
         const findingsBox = q('.run-findings-box');
         const cfgBox = q('[data-continue-config="true"]');
-        check(Boolean(findingsBox && cfgBox) && findingsBox.getBoundingClientRect().bottom <= cfgBox.getBoundingClientRect().top + 2, 'Inline continuation config sits directly below findings list');
+        check(
+          Boolean(agentBarsList && findingsBox && cfgBox) &&
+            cfgBox.getBoundingClientRect().top < agentBarsList.getBoundingClientRect().top &&
+            cfgBox.getBoundingClientRect().bottom <= agentBarsList.getBoundingClientRect().top + 2 &&
+            cfgBox.getBoundingClientRect().top < findingsBox.getBoundingClientRect().top &&
+            cfgBox.getBoundingClientRect().bottom <= findingsBox.getBoundingClientRect().top + 2,
+          'Inline continuation Auto-fix & Roster config must render strictly above per-agent bars and findings list'
+        );
         // Expand inline roster right in place -> scroll #rd-scroll -> sticky footer stays pinned!
         q('[data-action="toggle-continue-roster"]').click();
         await tick();
