@@ -6971,74 +6971,327 @@
         color: var(--muted-fg);
       }
 
-      /* Signature Craft: Frosted Translucent Sticky Footer + Anodized Apple Primary CTA */
+      /* Signature Craft: Authentic macOS Desktop Inspector Action Bar (#cr-sticky-footer) */
       .rd-footer {
         background: color-mix(in srgb, var(--bg) 82%, transparent);
-        backdrop-filter: blur(20px) saturate(165%);
-        -webkit-backdrop-filter: blur(20px) saturate(165%);
-        border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-        padding: 9px 12px 11px;
+        backdrop-filter: blur(18px) saturate(145%);
+        -webkit-backdrop-filter: blur(18px) saturate(145%);
+        border-top: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+        padding: 9px 12px;
         gap: 7px;
-        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.16);
+        box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.14);
       }
 
       html.light .rd-footer {
-        background: color-mix(in srgb, var(--card) 84%, transparent);
-        border-top: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
-        box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.055);
+        background: color-mix(in srgb, var(--card) 86%, transparent);
+        border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+        box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.045);
       }
 
-      .rd-footer .focus-input {
-        height: 31px;
-        line-height: 29px;
-        border-radius: var(--rd-radius-control);
-        background: color-mix(in srgb, var(--card) 86%, var(--bg) 14%);
-        border: 1px solid var(--input-border);
+      .rd-footer:has(.continue-note-wrap) {
+        padding: 8px 12px 10px;
       }
 
-      .launch-primary-btn {
-        min-height: 34px;
-        border-radius: 9px;
-        border: 1px solid color-mix(in srgb, var(--rd-apple-blue) 82%, #000000 18%);
+      .rd-footer-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 10px;
+        flex-wrap: wrap;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .rd-footer-context {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+        flex: 1 1 116px;
+      }
+
+      .rd-footer-ctx-primary {
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.3;
+        color: var(--fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        letter-spacing: -0.005em;
+      }
+
+      .rd-footer-ctx-primary.is-warn {
+        color: var(--status-warn);
+      }
+
+      .rd-footer-ctx-sub {
+        font-size: 11px;
+        font-weight: 400;
+        line-height: 1.3;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .rd-footer-live-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex: 1 1 136px;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.3;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .rd-footer-live-meta.is-muted {
+        color: var(--muted-fg);
+        font-weight: 500;
+      }
+
+      .rd-footer-live-meta .live-pulse-dot {
         background: var(--rd-apple-blue);
+      }
+
+      .rd-footer-live-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .rd-footer-live-sep {
+        color: var(--muted-fg);
+        opacity: 0.6;
+        flex: 0 0 auto;
+      }
+
+      .rd-footer-live-time {
+        flex: 0 0 auto;
+        font-size: 11.5px;
+        font-weight: 400;
+        color: var(--muted-fg);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      /* Sleek recessed 30px macOS note field (zero harsh border at rest) */
+      .rd-footer .focus-input {
+        height: 30px;
+        line-height: 28px;
+        padding: 0 10px;
+        border-radius: 7px;
+        font-size: 12px;
+        border: 1px solid transparent;
+        background: color-mix(in srgb, var(--fg) 6.5%, transparent);
+        box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.14);
+        transition:
+          background-color 150ms var(--ease-apple),
+          border-color 150ms var(--ease-apple),
+          box-shadow 150ms var(--ease-apple);
+      }
+
+      html.light .rd-footer .focus-input {
+        background: color-mix(in srgb, var(--fg) 4.8%, transparent);
+        box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.06);
+      }
+
+      .rd-footer .focus-input:focus,
+      .rd-footer .focus-input:focus-visible {
+        outline: none;
+        background: var(--card);
+        border-color: color-mix(in srgb, var(--ring) 65%, transparent);
+        box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ring) 20%, transparent);
+      }
+
+      /* Footer action slot layouts */
+      .rd-footer .launch-actions.is-bar-actions {
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 6px;
+        flex: 0 1 auto;
+        margin-left: auto;
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .rd-footer .launch-actions.is-continue-mode {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 6px 8px;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .rd-footer-secondary-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        flex-wrap: wrap;
+        min-width: 0;
+        margin-left: 0;
+      }
+
+      /* Compact macOS Desktop Default Primary Button (30px, content-sized, right-aligned) */
+      .rd-footer .launch-primary-btn,
+      .rd-footer .launch-actions.is-continue-mode .launch-primary-btn {
+        flex: 0 0 auto;
+        width: auto;
+        max-width: 100%;
+        min-height: 30px;
+        height: 30px;
+        padding: 0 13px;
+        margin-left: auto;
+        border-radius: 7px;
+        border: 1px solid color-mix(in srgb, var(--rd-apple-blue) 80%, #000000 20%);
+        background: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--rd-apple-blue) 88%, #ffffff 12%),
+          var(--rd-apple-blue)
+        );
         color: var(--primary-fg);
         font-size: 12.5px;
-        font-weight: 600;
+        font-weight: 500;
         letter-spacing: -0.01em;
-        box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28), 0 1px 2px rgba(0, 0, 0, 0.18);
+        line-height: 1.25;
+        font-variant-numeric: tabular-nums;
+        box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.26), 0 1px 2px rgba(0, 0, 0, 0.18);
         transition:
-          transform 130ms var(--ease-out),
-          opacity 150ms var(--ease-apple),
-          filter 150ms var(--ease-apple),
-          background-color 150ms var(--ease-apple);
+          transform 120ms var(--ease-out),
+          filter 140ms var(--ease-apple),
+          background-color 140ms var(--ease-apple),
+          box-shadow 140ms var(--ease-apple);
       }
 
-      .launch-primary-btn:active:not(:disabled) {
-        transform: scale(0.99);
+      .rd-footer .launch-primary-btn:active:not(:disabled) {
+        transform: scale(0.985);
+        filter: brightness(0.94);
       }
 
-      .launch-secondary-btn {
-        min-height: 30px;
-        border-radius: var(--rd-radius-control);
-        border: 1px solid var(--rd-group-border);
-        background: var(--rd-group-bg);
-        box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.06);
-        font-size: 11.5px;
+      .rd-footer .launch-primary-btn.is-amber {
+        background: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--status-warn) 88%, #ffffff 12%),
+          var(--status-warn)
+        );
+        border-color: color-mix(in srgb, var(--status-warn) 82%, #000000 18%);
+        color: #141416;
       }
 
-      .launch-secondary-btn.is-accent {
-        border-color: color-mix(in srgb, var(--rd-apple-blue) 32%, var(--rd-group-border));
-        background: color-mix(in srgb, var(--rd-apple-blue) 10%, var(--rd-group-bg));
-        color: var(--rd-apple-blue);
+      .rd-footer .launch-primary-btn.is-green {
+        background: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--status-ok) 88%, #ffffff 12%),
+          var(--status-ok)
+        );
+        border-color: color-mix(in srgb, var(--status-ok) 82%, #000000 18%);
+        color: #06281e;
       }
 
-      .launch-secondary-btn.is-stop-cta,
-      .rd-footer-stop-compact {
-        border-radius: 9px;
-        border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
-        background: color-mix(in srgb, var(--destructive) 14%, transparent);
-        color: var(--status-err);
+      html.light .rd-footer .launch-primary-btn.is-amber,
+      html.light .rd-footer .launch-primary-btn.is-green {
+        color: #ffffff;
+      }
+
+      .rd-footer .launch-primary-btn:disabled {
+        opacity: 1;
+        background: color-mix(in srgb, var(--fg) 10%, transparent);
+        color: color-mix(in srgb, var(--fg) 36%, transparent);
+        border-color: color-mix(in srgb, var(--border) 72%, transparent);
         box-shadow: none;
+        cursor: default;
+      }
+
+      html.light .rd-footer .launch-primary-btn:disabled {
+        background: color-mix(in srgb, var(--fg) 7%, transparent);
+        color: color-mix(in srgb, var(--fg) 34%, transparent);
+      }
+
+      /* Quiet Borderless Secondary Controls (macOS Text/Hover-Pill Prominence) */
+      .rd-footer .launch-secondary-btn {
+        flex: 0 0 auto;
+        width: auto;
+        max-width: 100%;
+        min-height: 28px;
+        height: 28px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        box-shadow: none;
+        color: var(--muted-fg);
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: -0.005em;
+        line-height: 1.25;
+        white-space: nowrap;
+        transition:
+          background-color 140ms var(--ease-apple),
+          color 140ms var(--ease-apple),
+          transform 120ms var(--ease-out);
+      }
+
+      .rd-footer .launch-secondary-btn span {
+        white-space: nowrap;
+      }
+
+      .rd-footer .launch-secondary-btn.is-accent {
+        border: 0;
+        background: transparent;
+        color: color-mix(in srgb, var(--fg) 84%, var(--muted-fg) 16%);
+      }
+
+      .rd-footer .launch-secondary-btn:disabled {
+        opacity: 0.42;
+        cursor: default;
+      }
+
+      /* Compact Tinted Destructive Stop Control (28px, content-sized, right-aligned) */
+      .rd-footer .launch-secondary-btn.is-stop-cta,
+      .rd-footer .rd-footer-stop-compact {
+        flex: 0 0 auto;
+        width: auto;
+        min-height: 28px;
+        height: 28px;
+        padding: 0 11px;
+        border-radius: 7px;
+        border: 1px solid color-mix(in srgb, var(--destructive) 26%, transparent);
+        background: color-mix(in srgb, var(--destructive) 13%, transparent);
+        color: var(--status-err);
+        font-size: 12px;
+        font-weight: 500;
+        gap: 5px;
+        box-shadow: none;
+      }
+
+      .rd-footer .launch-secondary-btn.is-stop-cta svg,
+      .rd-footer .rd-footer-stop-compact svg {
+        width: 8px;
+        height: 8px;
+        flex-shrink: 0;
+        display: block;
+      }
+
+      .rd-footer-signoff-compose {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .rd-footer-signoff-compose .launch-secondary-btn {
+        align-self: flex-end;
       }
 
       @media (hover: hover) and (pointer: fine) {
@@ -7057,27 +7310,24 @@
           background: color-mix(in srgb, var(--fg) 3.5%, transparent);
         }
 
-        .launch-primary-btn:hover:not(:disabled) {
+        .rd-footer .launch-primary-btn:hover:not(:disabled) {
           opacity: 1;
           filter: brightness(1.06);
         }
 
-        html.light .launch-primary-btn:hover:not(:disabled) {
+        html.light .rd-footer .launch-primary-btn:hover:not(:disabled) {
           filter: brightness(0.95);
         }
 
-        .launch-secondary-btn:hover:not(:disabled) {
-          background: var(--surface-control-hover);
+        .rd-footer .launch-secondary-btn:hover:not(:disabled):not(.is-stop-cta) {
+          color: var(--fg);
+          background: color-mix(in srgb, var(--fg) 7%, transparent);
         }
 
-        .launch-secondary-btn.is-accent:hover:not(:disabled) {
-          background: color-mix(in srgb, var(--rd-apple-blue) 16%, var(--rd-group-bg));
-        }
-
-        .launch-secondary-btn.is-stop-cta:hover:not(:disabled),
-        .rd-footer-stop-compact:hover:not(:disabled) {
+        .rd-footer .launch-secondary-btn.is-stop-cta:hover:not(:disabled),
+        .rd-footer .rd-footer-stop-compact:hover:not(:disabled) {
           background: color-mix(in srgb, var(--destructive) 20%, transparent);
-          border-color: color-mix(in srgb, var(--destructive) 42%, transparent);
+          border-color: color-mix(in srgb, var(--destructive) 40%, transparent);
         }
       }
 
@@ -7089,7 +7339,10 @@
         .default-pill.is-compact-add,
         .opt-drawer-chev,
         .agent-list > .agent-card,
-        .disclosure-body > .agent-card {
+        .disclosure-body > .agent-card,
+        .rd-footer .focus-input,
+        .rd-footer .launch-primary-btn,
+        .rd-footer .launch-secondary-btn {
           transition-property: opacity, background-color, color, border-color;
           transition-duration: 140ms;
           transition-timing-function: ease;
@@ -7407,8 +7660,8 @@
             flowExecPause: 'Pause review',
             ownerNotePlaceholder: 'Add notes, constraints, or manual changes (optional)',
             ownerNoteInputPh: 'Add notes or describe manual fixes (optional)',
-            continueFixPrimaryBtn: 'Fix & re-review (R{next})',
-            reReviewOnlyBtn: 'Re-review only (R{next})',
+            continueFixPrimaryBtn: 'Fix & re-review',
+            reReviewOnlyBtn: 'Re-review',
             reReviewOnlyTip: 'Run Round {next} strictly read-only to verify your manual fixes (no auto-fix phase; saved maxRounds unchanged)',
             continueNextRoundPrimaryBtn: 'Continue Round {next}',
             newReviewBtn: 'New review',
@@ -7464,7 +7717,8 @@
             toastFileOpenFailed: 'Could not open file: {err}',
             footerRunActive: 'Round {r}/{max} running',
             footerRunActiveFound: 'Round {r}/{max} · {n} found',
-            footerBackLatest: 'Back to latest (Round {n})',
+            footerBackLatest: 'Back to R{n}',
+            footerViewingRound: 'Viewing Round {r}',
             footerStopShort: 'Stop',
             rosterExpand: 'Expand',
             rosterCollapse: 'Collapse',
@@ -7481,10 +7735,10 @@
             v3ContinueFixDescOff: 'Read-only next round — no files modified automatically',
             v3NextSetupEditContinue: 'Adjust lineup & settings',
             v3NextSetupEditContinueSub: 'Fixer, roster, models & Lead apply to Round {next}; mode & scope apply to + New review',
-            continueFixReviewerPrimaryBtn: 'Reviewer fix & re-review (R{next})',
+            continueFixReviewerPrimaryBtn: 'Reviewer fix',
             v3ContinueNotePh: 'Notes for this round (optional)',
             v3ContinueNoteTooLong: 'Notes exceed 16 KiB UTF-8 limit ({bytes} B)',
-            v3NewReviewR1: '+ New review',
+            v3NewReviewR1: 'New review',
             v3ToastNewReviewReady: 'Ready for a clean Round 1 review',
             v3CollapseResults: 'Collapse results',
             v3ExpandResults: 'Show ›',
@@ -7821,10 +8075,10 @@
             flowExecPause: '审完待确认',
             ownerNotePlaceholder: '补充说明、约束或已手动修改内容（可选）',
             ownerNoteInputPh: '补充说明 / 已手动修改内容（可选）',
-            continueFixPrimaryBtn: '继续修复并复审 (第 {next} 轮)',
-            reReviewOnlyBtn: '仅复审 (第 {next} 轮)',
+            continueFixPrimaryBtn: '修复并复审',
+            reReviewOnlyBtn: '仅复审',
             reReviewOnlyTip: '以只读方式运行第 {next} 轮复审，验证你的手动修改而不触发自动修复（不修改已保存的 maxRounds）',
-            continueNextRoundPrimaryBtn: '继续第 {next} 轮审阅',
+            continueNextRoundPrimaryBtn: '继续第 {next} 轮',
             newReviewBtn: '新开审阅',
             newReviewTip: '结束本次审阅并打开干净的第 1 轮配置页',
             botWsBadge: 'Bot · 只读',
@@ -7876,9 +8130,10 @@
             stReportReady: '报告已就绪',
             toastFileOpened: '已打开 {file}',
             toastFileOpenFailed: '无法打开文件：{err}',
-            footerRunActive: '第 {r}/{max} 轮进行中',
-            footerRunActiveFound: '第 {r}/{max} 轮进行中 · 已发现 {n} 项',
-            footerBackLatest: '回到最新（第 {n} 轮）',
+            footerRunActive: '第 {r}/{max} 轮审阅中',
+            footerRunActiveFound: '第 {r}/{max} 轮 · 已发现 {n} 项',
+            footerBackLatest: '回到第 {n} 轮',
+            footerViewingRound: '正在查看第 {r} 轮',
             footerStopShort: '停止',
             rosterExpand: '展开',
             rosterCollapse: '收起',
@@ -7895,10 +8150,10 @@
             v3ContinueFixDescOff: '下一轮仅只读审阅，不自动修改任何文件',
             v3NextSetupEditContinue: '调整评审阵容与配置',
             v3NextSetupEditContinueSub: '修复方式、评审阵容、模型与 Lead 立即生效于第 {next} 轮；模式与范围仅用于「＋ 新建审阅」',
-            continueFixReviewerPrimaryBtn: '评审代理修复并复审 (第 {next} 轮)',
+            continueFixReviewerPrimaryBtn: '评审代理修复',
             v3ContinueNotePh: '本轮补充（选填，仅用于本次续审）',
             v3ContinueNoteTooLong: '补充说明超出 16 KiB 限制（当前 {bytes} B）',
-            v3NewReviewR1: '＋ 新建审阅',
+            v3NewReviewR1: '新建审阅',
             v3ToastNewReviewReady: '已重置为全新的第 1 轮审阅配置',
             v3CollapseResults: '收起结果',
             v3ExpandResults: '展开 ›',
@@ -8235,10 +8490,10 @@
             flowExecPause: '審完待確認',
             ownerNotePlaceholder: '補充說明、約束或已手動修改內容（選填）',
             ownerNoteInputPh: '補充說明 / 已手動修改內容（選填）',
-            continueFixPrimaryBtn: '繼續修復並複審 (第 {next} 輪)',
-            reReviewOnlyBtn: '僅複審 (第 {next} 輪)',
+            continueFixPrimaryBtn: '修復並複審',
+            reReviewOnlyBtn: '僅複審',
             reReviewOnlyTip: '以唯讀方式執行第 {next} 輪複審，驗證你的手動修改而不觸發自動修復（不修改已儲存的 maxRounds）',
-            continueNextRoundPrimaryBtn: '繼續第 {next} 輪審閱',
+            continueNextRoundPrimaryBtn: '繼續第 {next} 輪',
             newReviewBtn: '新開審閱',
             newReviewTip: '結束本次審閱並開啟乾淨的第 1 輪設定頁',
             botWsBadge: 'Bot · 唯讀',
@@ -8290,9 +8545,10 @@
             stReportReady: '報告已就緒',
             toastFileOpened: '已開啟 {file}',
             toastFileOpenFailed: '無法開啟檔案：{err}',
-            footerRunActive: '第 {r}/{max} 輪進行中',
-            footerRunActiveFound: '第 {r}/{max} 輪進行中 · 已發現 {n} 項',
-            footerBackLatest: '回到最新（第 {n} 輪）',
+            footerRunActive: '第 {r}/{max} 輪審閱中',
+            footerRunActiveFound: '第 {r}/{max} 輪 · 已發現 {n} 項',
+            footerBackLatest: '回到第 {n} 輪',
+            footerViewingRound: '正在檢視第 {r} 輪',
             footerStopShort: '停止',
             rosterExpand: '展開',
             rosterCollapse: '收起',
@@ -8309,10 +8565,10 @@
             v3ContinueFixDescOff: '下一輪僅唯讀審閱，不自動修改任何檔案',
             v3NextSetupEditContinue: '調整評審陣容與設定',
             v3NextSetupEditContinueSub: '修復方式、評審陣容、模型與 Lead 立即生效於第 {next} 輪；模式與範圍僅用於「＋ 新建審閱」',
-            continueFixReviewerPrimaryBtn: '評審代理修復並複審 (第 {next} 輪)',
+            continueFixReviewerPrimaryBtn: '評審代理修復',
             v3ContinueNotePh: '本輪補充（選填，僅用於本次續審）',
             v3ContinueNoteTooLong: '補充說明超出 16 KiB 限制（目前 {bytes} B）',
-            v3NewReviewR1: '＋ 新建審閱',
+            v3NewReviewR1: '新建審閱',
             v3ToastNewReviewReady: '已重設為全新的第 1 輪審閱設定',
             v3CollapseResults: '收起結果',
             v3ExpandResults: '展開 ›',
@@ -8649,8 +8905,8 @@
             flowExecPause: '完了後確認',
             ownerNotePlaceholder: '補足・制約・手動変更内容（任意）',
             ownerNoteInputPh: '補足メモ / 手動修正の内容（任意）',
-            continueFixPrimaryBtn: '修正して再レビュー (R{next})',
-            reReviewOnlyBtn: '再レビューのみ (R{next})',
+            continueFixPrimaryBtn: '修正して再レビュー',
+            reReviewOnlyBtn: '再レビュー',
             reReviewOnlyTip: '自動修正なしで第 {next} ラウンドを読み取り専用で再レビューし手動修正を検証（保存済み maxRounds は不変）',
             continueNextRoundPrimaryBtn: 'ラウンド {next} を続行',
             newReviewBtn: '新規レビュー',
@@ -8706,7 +8962,8 @@
             toastFileOpenFailed: 'ファイルを開けません: {err}',
             footerRunActive: '第 {r}/{max} ラウンド実行中',
             footerRunActiveFound: '第 {r}/{max} ラウンド · {n} 件検出',
-            footerBackLatest: '最新へ戻る（第 {n} ラウンド）',
+            footerBackLatest: '第 {n} へ戻る',
+            footerViewingRound: '第 {r} ラウンドを表示中',
             footerStopShort: '停止',
             rosterExpand: '展開',
             rosterCollapse: '折りたたむ',
@@ -8723,10 +8980,10 @@
             v3ContinueFixDescOff: '次ラウンドは読み取り専用（自動修正なし）',
             v3NextSetupEditContinue: '構成と設定を調整',
             v3NextSetupEditContinueSub: '修正方法・構成・モデル・Lead は R{next} に即反映。モード/範囲は新規レビューに適用',
-            continueFixReviewerPrimaryBtn: 'レビュアー修正＆再レビュー (R{next})',
+            continueFixReviewerPrimaryBtn: 'レビュアー修正',
             v3ContinueNotePh: 'このラウンドの補足（任意）',
             v3ContinueNoteTooLong: '補足が 16 KiB 上限を超えています ({bytes} B)',
-            v3NewReviewR1: '＋ 新規レビュー',
+            v3NewReviewR1: '新規レビュー',
             v3ToastNewReviewReady: '第 1 ラウンドの新規設定を開きました',
             v3CollapseResults: '結果を閉じる',
             v3ExpandResults: '表示 ›',
@@ -9063,8 +9320,8 @@
             flowExecPause: '검토 후 대기',
             ownerNotePlaceholder: '추가 설명, 제약 조건 또는 수동 수정 내용 (선택)',
             ownerNoteInputPh: '추가 메모 / 수동 수정 내용 (선택)',
-            continueFixPrimaryBtn: '수정 후 재검토 (R{next})',
-            reReviewOnlyBtn: '재검토만 (R{next})',
+            continueFixPrimaryBtn: '수정 후 재검토',
+            reReviewOnlyBtn: '재검토만',
             reReviewOnlyTip: '자동 수정 없이 읽기 전용으로 {next}라운드를 재검토하여 수동 수정을 검증 (저장된 maxRounds 유지)',
             continueNextRoundPrimaryBtn: '{next}라운드 계속',
             newReviewBtn: '새 리뷰',
@@ -9120,7 +9377,8 @@
             toastFileOpenFailed: '파일을 열 수 없습니다: {err}',
             footerRunActive: '{r}/{max}라운드 진행 중',
             footerRunActiveFound: '{r}/{max}라운드 · {n}건 발견',
-            footerBackLatest: '최신으로 돌아가기 ({n}라운드)',
+            footerBackLatest: '{n}라운드 복귀',
+            footerViewingRound: '{r}라운드 보는 중',
             footerStopShort: '중지',
             rosterExpand: '펼치기',
             rosterCollapse: '접기',
@@ -9137,10 +9395,10 @@
             v3ContinueFixDescOff: '다음 라운드는 읽기 전용(자동 수정 없음)',
             v3NextSetupEditContinue: '리뷰어 구성 및 설정 조정',
             v3NextSetupEditContinueSub: '수정 방식·구성·모델·Lead는 {next}라운드에 즉시 적용, 모드/범위는 새 리뷰에 적용',
-            continueFixReviewerPrimaryBtn: '리뷰어 수정 후 재검토 (R{next})',
+            continueFixReviewerPrimaryBtn: '리뷰어 수정',
             v3ContinueNotePh: '이번 라운드 메모 (선택)',
             v3ContinueNoteTooLong: '메모가 16 KiB UTF-8 한도를 초과했습니다 ({bytes} B)',
-            v3NewReviewR1: '＋ 새 리뷰',
+            v3NewReviewR1: '새 리뷰',
             v3ToastNewReviewReady: '새 1라운드 리뷰 설정으로 초기화했습니다',
             v3CollapseResults: '결과 접기',
             v3ExpandResults: '펼치기 ›',
@@ -9477,8 +9735,8 @@
             flowExecPause: 'Pausa rev.',
             ownerNotePlaceholder: 'Notas, restricciones o cambios manuales (opcional)',
             ownerNoteInputPh: 'Notas o cambios manuales (opcional)',
-            continueFixPrimaryBtn: 'Corregir y revisar (R{next})',
-            reReviewOnlyBtn: 'Solo revisar (R{next})',
+            continueFixPrimaryBtn: 'Corregir y revisar',
+            reReviewOnlyBtn: 'Solo revisar',
             reReviewOnlyTip: 'Ejecutar Ronda {next} en solo lectura para verificar tus cambios manuales sin autocorrección (maxRounds sin cambios)',
             continueNextRoundPrimaryBtn: 'Seguir ronda {next}',
             newReviewBtn: 'Nueva revisión',
@@ -9534,7 +9792,8 @@
             toastFileOpenFailed: 'No se pudo abrir el archivo: {err}',
             footerRunActive: 'Ronda {r}/{max} en curso',
             footerRunActiveFound: 'Ronda {r}/{max} · {n} hallados',
-            footerBackLatest: 'Volver a la última (Ronda {n})',
+            footerBackLatest: 'Volver a R{n}',
+            footerViewingRound: 'Viendo ronda {r}',
             footerStopShort: 'Detener',
             rosterExpand: 'Expandir',
             rosterCollapse: 'Contraer',
@@ -9551,10 +9810,10 @@
             v3ContinueFixDescOff: 'Siguiente ronda solo lectura (sin ediciones automáticas)',
             v3NextSetupEditContinue: 'Ajustar equipo y ajustes',
             v3NextSetupEditContinueSub: 'Corrector, equipo, modelos y Lead aplican a R{next}; modo/alcance a + Nueva revisión',
-            continueFixReviewerPrimaryBtn: 'Corregir por revisores (R{next})',
+            continueFixReviewerPrimaryBtn: 'Corregir (revisores)',
             v3ContinueNotePh: 'Notas para esta ronda (opcional)',
             v3ContinueNoteTooLong: 'Las notas superan 16 KiB UTF-8 ({bytes} B)',
-            v3NewReviewR1: '+ Nueva revisión',
+            v3NewReviewR1: 'Nueva revisión',
             v3ToastNewReviewReady: 'Listo para una nueva Ronda 1',
             v3CollapseResults: 'Ocultar',
             v3ExpandResults: 'Ver ›',
@@ -9891,8 +10150,8 @@
             flowExecPause: 'Pause revue',
             ownerNotePlaceholder: 'Notes, contraintes ou modifications manuelles (optionnel)',
             ownerNoteInputPh: 'Notes ou correctifs manuels (facultatif)',
-            continueFixPrimaryBtn: 'Corriger & revoir (T{next})',
-            reReviewOnlyBtn: 'Revoir seul (T{next})',
+            continueFixPrimaryBtn: 'Corriger et revoir',
+            reReviewOnlyBtn: 'Revoir seul',
             reReviewOnlyTip: 'Lancer le tour {next} en lecture seule pour vérifier vos correctifs manuels sans correction auto (maxRounds inchangé)',
             continueNextRoundPrimaryBtn: 'Continuer tour {next}',
             newReviewBtn: 'Nouvelle revue',
@@ -9948,7 +10207,8 @@
             toastFileOpenFailed: 'Impossible d\'ouvrir le fichier : {err}',
             footerRunActive: 'Tour {r}/{max} en cours',
             footerRunActiveFound: 'Tour {r}/{max} · {n} trouvés',
-            footerBackLatest: 'Retour au dernier (Tour {n})',
+            footerBackLatest: 'Retour T{n}',
+            footerViewingRound: 'Consultation tour {r}',
             footerStopShort: 'Arrêter',
             rosterExpand: 'Déplier',
             rosterCollapse: 'Replier',
@@ -9965,10 +10225,10 @@
             v3ContinueFixDescOff: 'Prochain tour en lecture seule (aucune édition auto)',
             v3NextSetupEditContinue: 'Régler équipe et options',
             v3NextSetupEditContinueSub: 'Correction, équipe, modèles et Lead s’appliquent au T{next} ; mode/périmètre à + Nouvelle revue',
-            continueFixReviewerPrimaryBtn: 'Correction réviseurs (T{next})',
+            continueFixReviewerPrimaryBtn: 'Corriger (réviseurs)',
             v3ContinueNotePh: 'Notes pour ce tour (facultatif)',
             v3ContinueNoteTooLong: 'Notes > 16 Kio UTF-8 ({bytes} o)',
-            v3NewReviewR1: '+ Nouvelle revue',
+            v3NewReviewR1: 'Nouvelle revue',
             v3ToastNewReviewReady: 'Prêt pour un nouveau Tour 1',
             v3CollapseResults: 'Replier',
             v3ExpandResults: 'Voir ›',
@@ -10305,8 +10565,8 @@
             flowExecPause: 'Pausa rev.',
             ownerNotePlaceholder: 'Notas, restrições ou alterações manuais (opcional)',
             ownerNoteInputPh: 'Notas ou ajustes manuais (opcional)',
-            continueFixPrimaryBtn: 'Corrigir e revisar (R{next})',
-            reReviewOnlyBtn: 'Só revisar (R{next})',
+            continueFixPrimaryBtn: 'Corrigir e revisar',
+            reReviewOnlyBtn: 'Só revisar',
             reReviewOnlyTip: 'Executar Rodada {next} somente leitura para verificar seus ajustes manuais sem correção automática (maxRounds inalterado)',
             continueNextRoundPrimaryBtn: 'Continuar rodada {next}',
             newReviewBtn: 'Nova revisão',
@@ -10362,7 +10622,8 @@
             toastFileOpenFailed: 'Não foi possível abrir o arquivo: {err}',
             footerRunActive: 'Rodada {r}/{max} em andamento',
             footerRunActiveFound: 'Rodada {r}/{max} · {n} achados',
-            footerBackLatest: 'Voltar à última (Rodada {n})',
+            footerBackLatest: 'Voltar à R{n}',
+            footerViewingRound: 'Vendo rodada {r}',
             footerStopShort: 'Parar',
             rosterExpand: 'Expandir',
             rosterCollapse: 'Recolher',
@@ -10379,10 +10640,10 @@
             v3ContinueFixDescOff: 'Próxima rodada somente leitura (sem edição automática)',
             v3NextSetupEditContinue: 'Ajustar equipe e opções',
             v3NextSetupEditContinueSub: 'Corretor, equipe, modelos e Lead valem na R{next}; modo/escopo em + Nova revisão',
-            continueFixReviewerPrimaryBtn: 'Corrigir por revisores (R{next})',
+            continueFixReviewerPrimaryBtn: 'Corrigir (revisores)',
             v3ContinueNotePh: 'Notas para esta rodada (opcional)',
             v3ContinueNoteTooLong: 'Notas acima de 16 KiB UTF-8 ({bytes} B)',
-            v3NewReviewR1: '+ Nova revisão',
+            v3NewReviewR1: 'Nova revisão',
             v3ToastNewReviewReady: 'Pronto para uma nova Rodada 1',
             v3CollapseResults: 'Recolher',
             v3ExpandResults: 'Ver ›',
@@ -10719,8 +10980,8 @@
             flowExecPause: 'Пауза',
             ownerNotePlaceholder: 'Заметки, ограничения или ручные правки (необяз.)',
             ownerNoteInputPh: 'Заметки или ручные правки (необяз.)',
-            continueFixPrimaryBtn: 'Исправить и проверить (Р{next})',
-            reReviewOnlyBtn: 'Только проверка (Р{next})',
+            continueFixPrimaryBtn: 'Исправить и проверить',
+            reReviewOnlyBtn: 'Только ревью',
             reReviewOnlyTip: 'Запустить раунд {next} строго только для чтения для проверки ручных правок без автоисправления (maxRounds без изменений)',
             continueNextRoundPrimaryBtn: 'Продолжить раунд {next}',
             newReviewBtn: 'Новый обзор',
@@ -10776,7 +11037,8 @@
             toastFileOpenFailed: 'Не удалось открыть файл: {err}',
             footerRunActive: 'Раунд {r}/{max} идёт',
             footerRunActiveFound: 'Раунд {r}/{max} · найдено {n}',
-            footerBackLatest: 'К последнему (Раунд {n})',
+            footerBackLatest: 'К раунду {n}',
+            footerViewingRound: 'Просмотр раунда {r}',
             footerStopShort: 'Стоп',
             rosterExpand: 'Развернуть',
             rosterCollapse: 'Свернуть',
@@ -10793,10 +11055,10 @@
             v3ContinueFixDescOff: 'Следующий раунд только чтение (без автоправок)',
             v3NextSetupEditContinue: 'Настроить состав и параметры',
             v3NextSetupEditContinueSub: 'Исправление, состав, модели и Lead применятся к Р{next}; режим/охват — к новому ревью',
-            continueFixReviewerPrimaryBtn: 'Правка ревьюеров (Р{next})',
+            continueFixReviewerPrimaryBtn: 'Правка ревьюеров',
             v3ContinueNotePh: 'Заметки для этого раунда (необяз.)',
             v3ContinueNoteTooLong: 'Превышен лимит 16 КиБ UTF-8 ({bytes} Б)',
-            v3NewReviewR1: '+ Новый обзор',
+            v3NewReviewR1: 'Новое ревью',
             v3ToastNewReviewReady: 'Форма для нового раунда 1 готова',
             v3CollapseResults: 'Свернуть',
             v3ExpandResults: 'Показать ›',
@@ -11133,8 +11395,8 @@
             flowExecPause: 'Onay bekle',
             ownerNotePlaceholder: 'Notlar, kısıtlar veya manuel değişiklikler (isteğe bağlı)',
             ownerNoteInputPh: 'Notlar veya manuel düzeltmeler (isteğe bağlı)',
-            continueFixPrimaryBtn: 'Düzelt ve incele (T{next})',
-            reReviewOnlyBtn: 'Sadece incele (T{next})',
+            continueFixPrimaryBtn: 'Düzelt ve incele',
+            reReviewOnlyBtn: 'Yalnız incele',
             reReviewOnlyTip: 'Otomatik düzeltme olmadan manuel düzeltmelerini doğrulamak için Tur {next} salt okunur çalıştır (maxRounds değişmez)',
             continueNextRoundPrimaryBtn: 'Tur {next} devam et',
             newReviewBtn: 'Yeni inceleme',
@@ -11190,7 +11452,8 @@
             toastFileOpenFailed: 'Dosya açılamadı: {err}',
             footerRunActive: 'Tur {r}/{max} sürüyor',
             footerRunActiveFound: 'Tur {r}/{max} · {n} bulgu',
-            footerBackLatest: 'Son tura dön (Tur {n})',
+            footerBackLatest: '{n}. tura dön',
+            footerViewingRound: '{r}. tur görüntüleniyor',
             footerStopShort: 'Durdur',
             rosterExpand: 'Genişlet',
             rosterCollapse: 'Daralt',
@@ -11207,10 +11470,10 @@
             v3ContinueFixDescOff: 'Sonraki tur salt okunur (otomatik düzenleme yok)',
             v3NextSetupEditContinue: 'Ekip ve ayarları düzenle',
             v3NextSetupEditContinueSub: 'Düzeltici, ekip, modeller ve Lead T{next} için geçerli; mod/kapsam + Yeni inceleme için',
-            continueFixReviewerPrimaryBtn: 'İnceleyici düzeltmesi (T{next})',
+            continueFixReviewerPrimaryBtn: 'İnceleyici düzeltsin',
             v3ContinueNotePh: 'Bu tur için notlar (isteğe bağlı)',
             v3ContinueNoteTooLong: 'Notlar 16 KiB UTF-8 sınırını aşıyor ({bytes} B)',
-            v3NewReviewR1: '+ Yeni inceleme',
+            v3NewReviewR1: 'Yeni inceleme',
             v3ToastNewReviewReady: 'Temiz 1. Tur inceleme ekranı hazır',
             v3CollapseResults: 'Gizle',
             v3ExpandResults: 'Göster ›',
@@ -11547,8 +11810,8 @@
             flowExecPause: 'Pause Prüfung',
             ownerNotePlaceholder: 'Hinweise, Vorgaben oder manuelle Änderungen (optional)',
             ownerNoteInputPh: 'Hinweise oder manuelle Fixes (optional)',
-            continueFixPrimaryBtn: 'Beheben & prüfen (R{next})',
-            reReviewOnlyBtn: 'Nur prüfen (R{next})',
+            continueFixPrimaryBtn: 'Beheben & prüfen',
+            reReviewOnlyBtn: 'Nur prüfen',
             reReviewOnlyTip: 'Runde {next} rein schreibgeschützt ausführen, um manuelle Korrekturen ohne Auto-Fix zu prüfen (maxRounds unverändert)',
             continueNextRoundPrimaryBtn: 'Weiter zu Runde {next}',
             newReviewBtn: 'Neues Review',
@@ -11604,7 +11867,8 @@
             toastFileOpenFailed: 'Datei konnte nicht geöffnet werden: {err}',
             footerRunActive: 'Runde {r}/{max} läuft',
             footerRunActiveFound: 'Runde {r}/{max} · {n} gefunden',
-            footerBackLatest: 'Zur neuesten (Runde {n})',
+            footerBackLatest: 'Zu R{n}',
+            footerViewingRound: 'Runde {r} ansehen',
             footerStopShort: 'Stopp',
             rosterExpand: 'Aufklappen',
             rosterCollapse: 'Einklappen',
@@ -11621,10 +11885,10 @@
             v3ContinueFixDescOff: 'Nächste Runde nur Lesen (keine Auto-Änderungen)',
             v3NextSetupEditContinue: 'Team & Einstellungen',
             v3NextSetupEditContinueSub: 'Fixer, Team, Modelle & Lead gelten für R{next}; Modus & Umfang für + Neues Review',
-            continueFixReviewerPrimaryBtn: 'Prüfer-Fix & Prüfung (R{next})',
+            continueFixReviewerPrimaryBtn: 'Prüfer-Fix starten',
             v3ContinueNotePh: 'Hinweise für diese Runde (optional)',
             v3ContinueNoteTooLong: 'Hinweise überschreiten 16 KiB UTF-8 ({bytes} B)',
-            v3NewReviewR1: '+ Neues Review',
+            v3NewReviewR1: 'Neue Prüfung',
             v3ToastNewReviewReady: 'Bereit für ein neues Runde-1-Review',
             v3CollapseResults: 'Einklappen',
             v3ExpandResults: 'Zeigen ›',
@@ -11906,7 +12170,7 @@
           '<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3.5H10"/></svg>'
 
         var STOP_XS_ICON =
-          '<svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.6"/></svg>'
+          '<svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true"><rect x="0.5" y="0.5" width="7" height="7" rx="1.6"/></svg>'
 
         var BACK_XS_ICON =
           '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -16949,7 +17213,6 @@
             (launchDisabled ? ' disabled' : '') +
             (launchBtnTitle ? ' title="' + esc(launchBtnTitle) + '"' : '') +
             '>' +
-            PLAY_ICON +
             '<span>' +
             esc(launchBtnLabel) +
             '</span>' +
@@ -18322,6 +18585,7 @@
           var viewingHist = Boolean(lr && ov && isViewingHistoricalRound(lr))
           if (viewingHist) {
             var latestRound = getLatestRoundNumber(lr)
+            var histViewingRound = state.viewingRound || ov.round
             var dotHtml = state.latestRoundHasUnseenUpdate
               ? '<span class="round-live-dot" data-round-live-dot="true" aria-hidden="true"></span>'
               : ''
@@ -18336,16 +18600,16 @@
                 ? T('vStopping')
                 : T('footerRunActive', { r: ov.round, max: ov.maxRounds })
               var histElapsedHtml = histRunStart
-                ? '<span class="rd-footer-summary-right run-elapsed" aria-live="off" data-elapsed-start="' + esc(histRunStart) + '">' + esc(formatElapsed(histRunStart)) + '</span>'
+                ? '<span class="rd-footer-live-sep" aria-hidden="true">·</span><span class="rd-footer-live-time run-elapsed" aria-live="off" data-elapsed-start="' + esc(histRunStart) + '">' + esc(formatElapsed(histRunStart)) + '</span>'
                 : ''
               return (
-                '<div class="rd-footer-summary">' +
-                '<span class="rd-footer-summary-left"><span class="live-pulse-dot" aria-hidden="true"></span><strong>' +
-                esc(histStatusText) +
-                '</strong></span>' +
+                '<div class="rd-footer-bar is-historical-running">' +
+                '<div class="rd-footer-live-meta">' +
+                '<span class="live-pulse-dot" aria-hidden="true"></span>' +
+                '<span class="rd-footer-live-text" title="' + esc(histStatusText) + '">' + esc(histStatusText) + '</span>' +
                 histElapsedHtml +
                 '</div>' +
-                '<div class="rd-footer-hist-row" id="cr-launch-actions-slot">' +
+                '<div class="launch-actions is-bar-actions" id="cr-launch-actions-slot">' +
                 '<button type="button" class="launch-primary-btn" data-action="round-back-latest" title="' +
                 esc(T('roundBackLatestTip', { n: latestRound })) +
                 '">' +
@@ -18360,17 +18624,24 @@
                 STOP_XS_ICON +
                 '<span>' + esc(histIsStopping ? T('stopping') : T('footerStopShort')) + '</span>' +
                 '</button>' +
+                '</div>' +
                 '</div>'
               )
             }
+            var histViewingLabel = T('footerViewingRound', { r: histViewingRound })
             return (
-              '<div class="launch-actions" id="cr-launch-actions-slot">' +
+              '<div class="rd-footer-bar is-historical">' +
+              '<div class="rd-footer-live-meta is-muted">' +
+              '<span class="rd-footer-live-text" title="' + esc(histViewingLabel) + '">' + esc(histViewingLabel) + '</span>' +
+              '</div>' +
+              '<div class="launch-actions is-bar-actions" id="cr-launch-actions-slot">' +
               '<button type="button" class="launch-primary-btn" data-action="round-back-latest" title="' +
               esc(T('roundBackLatestTip', { n: latestRound })) +
               '">' +
               '<span>' + esc(T('footerBackLatest', { n: latestRound })) + '</span>' +
               dotHtml +
               '</button>' +
+              '</div>' +
               '</div>'
             )
           }
@@ -18396,7 +18667,7 @@
                       : T('footerRunActive', { r: ov.round, max: ov.maxRounds }))
                   : T('starting')
             var liveElapsedHtml = runStart
-              ? '<span class="rd-footer-summary-right run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
+              ? '<span class="rd-footer-live-sep" aria-hidden="true">·</span><span class="rd-footer-live-time run-elapsed" aria-live="off" data-elapsed-start="' + esc(runStart) + '">' + esc(formatElapsed(runStart)) + '</span>'
               : ''
             var runBtnsHtml = isUnknown
               ? '<button type="button" class="launch-primary-btn" data-action="check-run-status"' +
@@ -18405,38 +18676,35 @@
                 esc(T('checkStatus')) +
                 '</span></button>' +
                 (lr
-                  ? '<div class="launch-secondary-row">' +
-                    '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
+                  ? '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
                     esc(T('stopReviewTip')) +
                     '"' +
                     (state.stopping || state.launching ? ' disabled' : '') +
                     '>' +
                     STOP_XS_ICON +
                     '<span>' +
-                    esc(state.stopping ? T('stopping') : T('stopReview')) +
-                    '</span></button>' +
-                    '</div>'
+                    esc(state.stopping ? T('stopping') : T('footerStopShort')) +
+                    '</span></button>'
                   : '')
-              : '<div class="launch-secondary-row">' +
-                '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
+              : '<button type="button" class="launch-secondary-btn is-stop-cta" data-action="stop-review" title="' +
                 esc(T('stopReviewTip')) +
                 '"' +
                 (isStopping || state.launching ? ' disabled' : '') +
                 '>' +
                 STOP_XS_ICON +
                 '<span>' +
-                esc(isStopping ? T('stopping') : T('stopReview')) +
-                '</span></button>' +
-                '</div>'
+                esc(isStopping ? T('stopping') : T('footerStopShort')) +
+                '</span></button>'
             return (
-              '<div class="rd-footer-summary">' +
-              '<span class="rd-footer-summary-left"><span class="live-pulse-dot" aria-hidden="true"></span><strong>' +
-              esc(liveStatusText) +
-              '</strong></span>' +
+              '<div class="rd-footer-bar is-running">' +
+              '<div class="rd-footer-live-meta">' +
+              '<span class="live-pulse-dot" aria-hidden="true"></span>' +
+              '<span class="rd-footer-live-text" title="' + esc(liveStatusText) + '">' + esc(liveStatusText) + '</span>' +
               liveElapsedHtml +
               '</div>' +
-              '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
+              '<div class="launch-actions is-bar-actions" id="cr-launch-actions-slot">' +
               runBtnsHtml +
+              '</div>' +
               '</div>'
             )
           }
@@ -18454,7 +18722,8 @@
             var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy || noteErr || noReviewers)
             var fixCtaDisabled = Boolean(contDisabled || plan.reason === 'non-git')
             var newReviewDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy)
-            var ctaHtml = ''
+            var secondaryHtml = ''
+            var primaryHtml = ''
             if (continueMode.kind === 'fix-and-rereview') {
               var fixTip = T('continueFixTip', {
                 next: continueMode.nextRound,
@@ -18481,23 +18750,8 @@
                 : activeFixMode === 'reviewer'
                   ? T('continueFixReviewerPrimaryBtn', { next: continueMode.nextRound })
                   : T('continueFixPrimaryBtn', { next: continueMode.nextRound })
-              ctaHtml =
-                '<button type="button" class="launch-primary-btn" data-action="continue-fix-rereview" data-primary-cta="continue-fix" data-run-id="' +
-                esc(continueMode.runId) +
-                '" data-round="' +
-                esc(continueMode.round) +
-                '" title="' +
-                esc(fixTip) +
-                '"' +
-                (fixCtaDisabled ? ' disabled' : '') +
-                '>' +
-                PLAY_ICON +
-                '<span>' +
-                esc(fixBtnLabel) +
-                '</span></button>' +
-                '<div class="launch-secondary-row' +
-                (continueMode.canReReviewOnly ? ' is-split' : '') +
-                '">' +
+              secondaryHtml =
+                '<div class="rd-footer-secondary-group">' +
                 reReviewBtnHtml +
                 '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
                 esc(T('newReviewTip')) +
@@ -18507,23 +18761,22 @@
                 esc(T('v3NewReviewR1')) +
                 '</span></button>' +
                 '</div>'
-            } else {
-              var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
-              ctaHtml =
-                '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="continue-next" data-run-id="' +
+              primaryHtml =
+                '<button type="button" class="launch-primary-btn" data-action="continue-fix-rereview" data-primary-cta="continue-fix" data-run-id="' +
                 esc(continueMode.runId) +
                 '" data-round="' +
                 esc(continueMode.round) +
                 '" title="' +
-                esc(roTip) +
+                esc(fixTip) +
                 '"' +
-                (contDisabled ? ' disabled' : '') +
-                '>' +
-                PLAY_ICON +
-                '<span>' +
-                esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('continueNextRoundPrimaryBtn', { next: continueMode.nextRound })) +
-                '</span></button>' +
-                '<div class="launch-secondary-row">' +
+                (fixCtaDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(fixBtnLabel) +
+                '</span></button>'
+            } else {
+              var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
+              secondaryHtml =
+                '<div class="rd-footer-secondary-group">' +
                 '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
                 esc(T('newReviewTip')) +
                 '"' +
@@ -18532,11 +18785,24 @@
                 esc(T('v3NewReviewR1')) +
                 '</span></button>' +
                 '</div>'
+              primaryHtml =
+                '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="continue-next" data-run-id="' +
+                esc(continueMode.runId) +
+                '" data-round="' +
+                esc(continueMode.round) +
+                '" title="' +
+                esc(roTip) +
+                '"' +
+                (contDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('continueNextRoundPrimaryBtn', { next: continueMode.nextRound })) +
+                '</span></button>'
             }
             return (
               renderContinueNoteInputHtml(continueMode.runId, anyContinueBusy) +
               '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-              ctaHtml +
+              secondaryHtml +
+              primaryHtml +
               '</div>'
             )
           }
@@ -18567,23 +18833,14 @@
             var baselineChanged = Boolean(retryPreview && retryPreview.fallbackReason === 'baseline-changed')
             var primaryDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun || retryReviewers.length === 0 || !scopeReady)
             var retryNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
-            var primaryBtnHtml = ''
-            var secondaryRowHtml = ''
+            var retryPrimaryBtnHtml = ''
+            var retrySecondaryGroupHtml = ''
             if (canPartialRetry) {
               var primaryLabel = isZeroRerun
                 ? (leadStillNeeded ? T('v3RetryBtnFinishLead') : T('v3RetryBtnUseReports'))
                 : T('v3RetryBtnMissing', { n: rerunCount })
-              primaryBtnHtml =
-                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review" data-retry-scope="missing"' +
-                (isZeroRerun ? ' data-zero-rerun="true"' : '') +
-                (primaryDisabled ? ' disabled' : '') +
-                '>' +
-                PLAY_ICON +
-                '<span>' +
-                esc(primaryLabel) +
-                '</span></button>'
-              secondaryRowHtml =
-                '<div class="launch-secondary-row is-split">' +
+              retrySecondaryGroupHtml =
+                '<div class="rd-footer-secondary-group">' +
                 '<button type="button" class="launch-secondary-btn" data-action="retry-all-review"' +
                 (primaryDisabled ? ' disabled' : '') +
                 '><span>' +
@@ -18597,8 +18854,23 @@
                 esc(T('v3NewReviewR1')) +
                 '</span></button>' +
                 '</div>'
+              retryPrimaryBtnHtml =
+                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review" data-retry-scope="missing"' +
+                (isZeroRerun ? ' data-zero-rerun="true"' : '') +
+                (primaryDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(primaryLabel) +
+                '</span></button>'
             } else if (baselineChanged) {
-              primaryBtnHtml =
+              retrySecondaryGroupHtml =
+                '<div class="rd-footer-secondary-group">' +
+                '<button type="button" class="launch-secondary-btn" data-action="run-review"' +
+                (primaryDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('v3RetryBtnAll')) +
+                '</span></button>' +
+                '</div>'
+              retryPrimaryBtnHtml =
                 '<button type="button" class="launch-primary-btn" data-action="new-review" title="' +
                 esc(T('newReviewTip')) +
                 '"' +
@@ -18606,25 +18878,9 @@
                 '><span>' +
                 esc(T('v3NewReviewR1')) +
                 '</span></button>'
-              secondaryRowHtml =
-                '<div class="launch-secondary-row">' +
-                '<button type="button" class="launch-secondary-btn" data-action="run-review"' +
-                (primaryDisabled ? ' disabled' : '') +
-                '><span>' +
-                esc(T('v3RetryBtnAll')) +
-                '</span></button>' +
-                '</div>'
             } else {
-              primaryBtnHtml =
-                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review"' +
-                (primaryDisabled ? ' disabled' : '') +
-                '>' +
-                PLAY_ICON +
-                '<span>' +
-                esc(T('retryRound', { r: ov.round, n: retryReviewers.length })) +
-                '</span></button>'
-              secondaryRowHtml =
-                '<div class="launch-secondary-row">' +
+              retrySecondaryGroupHtml =
+                '<div class="rd-footer-secondary-group">' +
                 '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
                 esc(T('newReviewTip')) +
                 '"' +
@@ -18633,11 +18889,17 @@
                 esc(T('v3NewReviewR1')) +
                 '</span></button>' +
                 '</div>'
+              retryPrimaryBtnHtml =
+                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review"' +
+                (primaryDisabled ? ' disabled' : '') +
+                '><span>' +
+                esc(T('retryRound', { r: ov.round, n: retryReviewers.length })) +
+                '</span></button>'
             }
             return (
               '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-              primaryBtnHtml +
-              secondaryRowHtml +
+              retrySecondaryGroupHtml +
+              retryPrimaryBtnHtml +
               '</div>'
             )
           }
@@ -18656,6 +18918,7 @@
             if (showContinueComposer) {
               var soContBtnDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || soNextBusy || soNoteErr)
               continueComposerHtml =
+                '<div class="rd-footer-signoff-compose">' +
                 renderContinueNoteInputHtml(lr.runId, soNextBusy) +
                 '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
                 esc(lr.runId) +
@@ -18665,23 +18928,13 @@
                 (soContBtnDisabled ? ' disabled' : '') +
                 '><span>' +
                 esc(soNextBusy ? T('continueNextRoundBusy', { next: nextRound }) : T('continueNextRoundPrimaryBtn', { next: nextRound })) +
-                '</span></button>'
+                '</span></button>' +
+                '</div>'
             }
             return (
               continueComposerHtml +
               '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-              '<button type="button" class="launch-primary-btn is-green" data-action="sign-off-run" data-run-id="' +
-              esc(lr.runId) +
-              '" data-round="' +
-              esc(ov.round) +
-              '"' +
-              (soBusy ? ' disabled' : '') +
-              '><span>' +
-              esc(soBusy ? T('signOffBusy') : T('v3SignOffApprove')) +
-              '</span></button>' +
-              '<div class="launch-secondary-row' +
-              (canRoContinue ? ' is-split' : '') +
-              '">' +
+              '<div class="rd-footer-secondary-group">' +
               (canRoContinue
                 ? '<button type="button" class="launch-secondary-btn is-accent" data-action="toggle-signoff-continue" data-run-id="' +
                   esc(lr.runId) +
@@ -18697,6 +18950,15 @@
               esc(T('v3NewReviewR1')) +
               '</span></button>' +
               '</div>' +
+              '<button type="button" class="launch-primary-btn is-green" data-action="sign-off-run" data-run-id="' +
+              esc(lr.runId) +
+              '" data-round="' +
+              esc(ov.round) +
+              '"' +
+              (soBusy ? ' disabled' : '') +
+              '><span>' +
+              esc(soBusy ? T('signOffBusy') : T('v3SignOffApprove')) +
+              '</span></button>' +
               '</div>'
             )
           }
@@ -18732,40 +18994,38 @@
                     ? T('v3FixReviewers')
                     : T('v3FixOrigin')
               })
-          var idleNewReviewHtml = ''
+          var idleNewReviewBtnHtml = ''
           if (lr && ov) {
             var idleNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
-            idleNewReviewHtml =
-              '<div class="launch-secondary-row">' +
+            idleNewReviewBtnHtml =
               '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
               esc(T('newReviewTip')) +
               '"' +
               (idleNewDisabled ? ' disabled' : '') +
               '><span>' +
               esc(T('v3NewReviewR1')) +
-              '</span></button>' +
-              '</div>'
+              '</span></button>'
           }
           return (
-            '<div class="rd-footer-summary" data-footer-idle-summary="true">' +
-            '<span class="rd-footer-summary-left' +
+            '<div class="rd-footer-bar is-idle">' +
+            '<div class="rd-footer-context" data-footer-idle-summary="true">' +
+            '<span class="rd-footer-ctx-primary' +
             (idleReviewers.length === 0 ? ' is-warn' : '') +
             '" title="' +
             esc(idleRosterText) +
             '">' +
-            (idleReviewers.length > 0 ? '<strong>' + esc(idleRosterText) + '</strong>' : esc(idleRosterText)) +
+            esc(idleRosterText) +
             '</span>' +
-            '<span class="rd-footer-summary-right" title="' +
+            '<span class="rd-footer-ctx-sub" title="' +
             esc(idleFixLabel) +
             '">' +
             esc(idleFixLabel) +
             '</span>' +
             '</div>' +
-            '<div class="launch-actions' +
-            (idleNewReviewHtml ? ' is-continue-mode' : '') +
-            '" id="cr-launch-actions-slot">' +
+            '<div class="launch-actions is-bar-actions" id="cr-launch-actions-slot">' +
+            idleNewReviewBtnHtml +
             renderIdleLaunchCtaHtml(snap, ov) +
-            idleNewReviewHtml +
+            '</div>' +
             '</div>'
           )
         }

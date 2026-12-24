@@ -435,10 +435,11 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(!act('command-syntax') && !act('copy-cr-cmd'), '移除聊天指令与手动复制 /cr 按钮');
         check(Boolean(q('.run-progress')) && q('.run-round-pill').textContent.includes('1 / 3') && Boolean(q('.live-pulse-dot')) && Boolean(act('poll-run')) && Boolean(act('stop-review')),'展示评审轮次、实时进度与停止按钮');
         check(q('#app').getAttribute('aria-live') === null && q('.run-progress').getAttribute('aria-live') === null && q('.run-verdict-badge').getAttribute('aria-live') === 'polite' && all('.run-elapsed').every(el => el.getAttribute('aria-live') === 'off'), 'L14：计时器不触发 aria-live 读屏轰炸，仅结论徽章声明 aria-live=polite');
-        // Running hero card renders ONE clean main panel with full-width Stop (NO Open session button, NO Session Peek drawer)
+        // Running activity bar renders compact right-aligned macOS Stop control inside #cr-sticky-footer
         check(!act('focus-run-session') && !q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), '审阅进行中不展示打开会话按钮或会话实况抽屉');
-        const stopRowEn = act('stop-review').closest('.launch-secondary-row');
-        check(Boolean(stopRowEn) && !stopRowEn.classList.contains('is-split') && act('stop-review').getBoundingClientRect().width >= stopRowEn.getBoundingClientRect().width - 2, '停止按钮占满整行宽度');
+        const stopBarEn = act('stop-review').closest('.rd-footer-bar.is-running');
+        const stopRectEn = act('stop-review').getBoundingClientRect();
+        check(Boolean(stopBarEn) && stopRectEn.width > 0 && stopRectEn.width < 140 && stopRectEn.right <= window.innerWidth, '停止按钮为紧凑右对齐 macOS 控件');
         check(document.documentElement.scrollWidth <= 330, '精简运行主面板在 330px 窄栏无横向溢出');
         window.nextRunStatus = null;
         // Click Stop while active -> invokes cr.stopReview and switches verdict badge to Stopping…
@@ -802,7 +803,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         const activeZhRun = { ...run, runId: 'run-zh-check', clientRequestId: 'run-zh-check-client', revision: 1 };
         window.nextLatestRun = activeZhRun; document.dispatchEvent(new Event('visibilitychange')); await tick();
         check(!act('focus-run-session') && !q('[data-session-peek-drawer]') && !q('#cr-next-setup-drawer'), '中文运行态不展示打开会话按钮、会话实况抽屉或独立下次设置抽屉');
-        check(act('stop-review').textContent.trim() === '停止审阅', '中文运行态展示完整停止审阅按钮');
+        check(act('stop-review').textContent.trim() === '停止', '中文运行态展示紧凑 macOS 停止按钮');
         check(document.documentElement.scrollWidth <= 330, '中文运行态 330px 无横向溢出');
         window.nextRunStatus = null; window.nextLatestRun = null;
         // Settle activeZhRun cleanly to idle so options drawer & Wave 2 controls are unlocked and editable
@@ -4651,14 +4652,14 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
           const rText = (reReviewBtn.textContent || '').trim();
           const nText = (newBtn.textContent || '').trim();
           if (loc === 'en') {
-            check(pText === 'Fix & re-review (R3)', 'en primary label mismatch: ' + pText);
-            check(rText === 'Re-review only (R3)', 'en re-review label mismatch: ' + rText);
-            check(nText === '+ New review', 'en new review label mismatch: ' + nText);
+            check(pText === 'Fix & re-review', 'en primary label mismatch: ' + pText);
+            check(rText === 'Re-review', 'en re-review label mismatch: ' + rText);
+            check(nText === 'New review', 'en new review label mismatch: ' + nText);
           }
           if (loc === 'zh') {
-            check(pText === '继续修复并复审 (第 3 轮)', 'zh primary label mismatch: ' + pText);
-            check(rText === '仅复审 (第 3 轮)', 'zh re-review label mismatch: ' + rText);
-            check(nText === '＋ 新建审阅', 'zh new review label mismatch: ' + nText);
+            check(pText === '修复并复审', 'zh primary label mismatch: ' + pText);
+            check(rText === '仅复审', 'zh re-review label mismatch: ' + rText);
+            check(nText === '新建审阅', 'zh new review label mismatch: ' + nText);
           }
           const slotRect = slot.getBoundingClientRect();
           for (const b of [primaryBtn, reReviewBtn, newBtn]) {
@@ -4982,7 +4983,7 @@ test('real Chromium verifies Architecture autoFix toggles, <=88px pipeline (ON/O
           check(!q('[data-continue-next-round-box="true"]') && !q('[data-owner-note-input="true"]'), 'No duplicate bottom textarea/button in ' + loc);
           check(Boolean(q('#cr-continue-note-input')), 'Independent #cr-continue-note-input renders in ' + loc);
           if (loc === 'en') check(roPrimary.textContent.trim() === 'Continue Round 2', 'en primary label mismatch: ' + roPrimary.textContent);
-          if (loc === 'zh') check(roPrimary.textContent.trim() === '继续第 2 轮审阅', 'zh primary label mismatch: ' + roPrimary.textContent);
+          if (loc === 'zh') check(roPrimary.textContent.trim() === '继续第 2 轮', 'zh primary label mismatch: ' + roPrimary.textContent);
           check(document.documentElement.scrollWidth <= 330, 'Arch OFF promoted CTA 330px zero overflow in ' + loc + ' (got ' + document.documentElement.scrollWidth + ')');
 
           // C. Code mode, autoFix = OFF -> promoted Primary Continue Round 2 CTA + New review
@@ -5594,12 +5595,12 @@ test('real Chromium verifies persistent top-right Reset across ALL 7 finished st
               if (zoomPct === '100%' && loc === 'zh') {
                 check(resetBtn.textContent.trim() === '重置', 'zh Reset label mismatch: ' + resetBtn.textContent);
                 const newBtnZh = q('[data-action="new-review"]');
-                if (newBtnZh) check(newBtnZh.textContent.trim() === '＋ 新建审阅', 'zh New review label mismatch: ' + newBtnZh.textContent);
+                if (newBtnZh) check(newBtnZh.textContent.trim() === '新建审阅', 'zh New review label mismatch: ' + newBtnZh.textContent);
               }
               if (zoomPct === '100%' && loc === 'en') {
                 check(resetBtn.textContent.trim() === 'Reset', 'en Reset label mismatch: ' + resetBtn.textContent);
                 const newBtnEn = q('[data-action="new-review"]');
-                if (newBtnEn) check(newBtnEn.textContent.trim() === '+ New review', 'en New review label mismatch: ' + newBtnEn.textContent);
+                if (newBtnEn) check(newBtnEn.textContent.trim() === 'New review', 'en New review label mismatch: ' + newBtnEn.textContent);
               }
               check(document.documentElement.scrollWidth <= 330, st.name + ' ' + loc + ' @ ' + zoomPct + ' root overflow: ' + document.documentElement.scrollWidth);
               const checkNodes = all('.run-reset-btn, .run-progress-head, .run-hero-head, [data-action="new-review"], .launch-primary-btn, .launch-secondary-btn');
@@ -5965,17 +5966,16 @@ test('real Chromium verifies clean running view (read-only context strip + full-
         check(!act('focus-run-session') && !q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), 'Must NOT render Open session or Session Peek');
         check(all('#cr-running-context-strip input, #cr-running-context-strip select, #cr-running-context-strip button').length === 0, 'Context strip must be pure read-only text (no disabled form widgets)');
 
-        // 2. Layout order right below slim topbar: read-only context strip -> full-attention active zone (Stop + progress + live findings with clickable file:line + View report)
+        // 2. Layout order right below slim topbar: read-only context strip -> full-attention active zone -> single-row compact macOS activity footer with right-aligned Stop
         const topbarEl = q('#topbar');
         const stopBtn = act('stop-review');
-        const stopRow = stopBtn && stopBtn.closest('.launch-secondary-row');
+        const stopBar = stopBtn && stopBtn.closest('.rd-footer-bar.is-running');
         const progressEl = q('.run-progress');
-        check(Boolean(topbarEl && activeZoneEl && stopBtn && stopRow && progressEl), 'All clean running sections render');
+        check(Boolean(topbarEl && activeZoneEl && stopBtn && stopBar && progressEl), 'All clean running sections render');
         check(ctxStrip.getBoundingClientRect().top <= topbarEl.getBoundingClientRect().bottom + 20, 'Context strip sits directly beneath slim top utility bar');
         check(ctxStrip.getBoundingClientRect().bottom <= activeZoneEl.getBoundingClientRect().top + 12, 'Active run zone sits directly below read-only context strip');
-        check(!stopRow.classList.contains('is-split'), 'Stop button row is full-width single column');
         check(all('#cr-launch-actions-slot button').length === 1, 'Running actions slot has exactly one button (Stop review)');
-        check(stopBtn.getBoundingClientRect().width >= stopRow.getBoundingClientRect().width - 2, 'Stop button spans full width');
+        check(stopBtn.getBoundingClientRect().width < 140 && stopBtn.getBoundingClientRect().right >= window.innerWidth - 20, 'Stop button is compact content-sized and right-aligned');
         check(Boolean(stopBtn.closest('#cr-sticky-footer')) && stopBtn.getBoundingClientRect().top >= progressEl.getBoundingClientRect().top, 'Stop button is pinned in sticky bottom action footer below scrollable progress');
         check(Boolean(q('[data-progress-agent="codex"]')) && Boolean(q('[data-progress-agent="antigravity"]')), 'Per-slot progress rows render for all reviewers');
         // Item 106 live progressive findings preview remains intact with clickable file:line and zero triage write buttons!
@@ -6022,10 +6022,9 @@ test('real Chromium verifies clean running view (read-only context strip + full-
               const curCard = q('#cr-idle-launch-card');
               const curCtx = q('#cr-running-context-strip');
               const curStop = act('stop-review');
-              const curRow = curStop.closest('.launch-secondary-row');
               check(curCard.getBoundingClientRect().right <= 330.5, 'Main surface clips right edge in ' + loc + ' (' + scheme + ') @ ' + zoomPct);
               check(curCtx.getBoundingClientRect().right <= 330.5 && curCtx.scrollWidth <= curCtx.clientWidth + 1, 'Context strip clips in ' + loc + ' (' + scheme + ') @ ' + zoomPct);
-              check(curStop.getBoundingClientRect().width >= curRow.getBoundingClientRect().width - 2, 'Stop button stays full-width in ' + loc + ' (' + scheme + ') @ ' + zoomPct);
+              check(curStop.getBoundingClientRect().right <= 330.5 && curStop.getBoundingClientRect().width < 160, 'Stop button stays compact and inside 330px in ' + loc + ' (' + scheme + ') @ ' + zoomPct);
               check(curStop.scrollWidth <= curStop.clientWidth + 1, 'Stop button inner text clips in ' + loc + ' (' + scheme + ') @ ' + zoomPct + ': ' + curStop.textContent);
               for (const rowEl of all('.run-agent-row')) {
                 check(rowEl.getBoundingClientRect().right <= curCard.getBoundingClientRect().right + 1, 'Per-slot progress row clips right edge in ' + loc + ' (' + scheme + ') @ ' + zoomPct);
@@ -6279,14 +6278,14 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
         check(!q('[data-issue-id="RD-001"]').classList.contains('is-new'), 'Existing RD-001 does NOT replay .is-new after Lead ranking');
         check(!q('[data-issue-id="RD-004"]'), 'Lead-merged RD-004 sinks below top 3 when collapsed');
 
-        // 5c. Simplified running main panel: NO Open session button and NO Session Peek drawer; full-width Stop sits cleanly above per-slot progress & live findings
+        // 5c. Simplified running main panel: NO Open session button and NO Session Peek drawer; compact Stop sits cleanly in sticky activity bar
         check(!q('[data-action="focus-run-session"]'), 'Running hero card with live findings must NOT show Open session button');
         check(!q('[data-session-peek-drawer]') && !q('#cr-session-peek-slot'), 'Running hero card with live findings must NOT render Session Peek drawer');
         const liveStopBtn = q('[data-action="stop-review"]');
-        const liveStopRow = liveStopBtn && liveStopBtn.closest('.launch-secondary-row');
-        check(Boolean(liveStopBtn && liveStopRow) && !liveStopRow.classList.contains('is-split'), 'Full-width Stop button sits directly above progress and live findings');
+        const liveStopBar = liveStopBtn && liveStopBtn.closest('.rd-footer-bar.is-running');
+        check(Boolean(liveStopBtn && liveStopBar) && liveStopBtn.getBoundingClientRect().width < 140, 'Compact Stop button renders cleanly inside sticky running activity bar');
 
-        // 6. 330px x 11 locales x 100%/125% zoom zero overflow & zero inner clipping with full-width Stop + Live Findings Preview!
+        // 6. 330px x 11 locales x 100%/125% zoom zero overflow & zero inner clipping with compact macOS Stop + Live Findings Preview!
         for (const zoomPct of ['100%', '125%']) {
           document.documentElement.style.fontSize = zoomPct;
           for (const loc of locales) {
@@ -6297,8 +6296,7 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
             check(document.documentElement.scrollWidth <= 330, 'Live findings running card overflow at 330px ' + loc + ' @ ' + zoomPct + ': ' + document.documentElement.scrollWidth);
             check(!q('[data-action="focus-run-session"]') && !q('[data-session-peek-drawer]'), 'No Open session or Session Peek in ' + loc + ' @ ' + zoomPct);
             const stopEl = q('[data-action="stop-review"]');
-            const stopRowEl = stopEl.closest('.launch-secondary-row');
-            check(stopEl.getBoundingClientRect().width >= stopRowEl.getBoundingClientRect().width - 2, 'Stop button stays full-width in ' + loc + ' @ ' + zoomPct);
+            check(stopEl.getBoundingClientRect().right <= 330.5 && stopEl.getBoundingClientRect().width < 160, 'Stop button stays compact and inside 330px in ' + loc + ' @ ' + zoomPct);
             check(stopEl.scrollWidth <= stopEl.clientWidth + 1, 'Stop button must not clip inner text in ' + loc + ' @ ' + zoomPct);
             const box = q('.run-findings-box[data-live-findings="true"]');
             check(Boolean(box), 'Live findings box visible in ' + loc + ' @ ' + zoomPct);
@@ -6875,7 +6873,7 @@ test('Option 1+ Continuation Editable Config: inline 3-way fixer switch, live CT
         const revPolicyCall = calls.filter(c => c.method === 'cr.setReviewPolicy').pop();
         check(Boolean(revPolicyCall && revPolicyCall.input.fixWithReviewer === true && revPolicyCall.input.autoFixAndReReview === true), 'Clicking reviewer pill persists fixWithReviewer: true');
         check(Boolean(q('[data-continue-fixer-changed="true"]')), 'Switching origin -> reviewer displays switched badge');
-        check((q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-fix-rereview"]')?.textContent || '').includes('评审代理修复并复审'), 'Primary CTA reflects reviewer fix mode');
+        check((q('#cr-launch-actions-slot .launch-primary-btn[data-action="continue-fix-rereview"]')?.textContent || '').includes('评审代理修复'), 'Primary CTA reflects reviewer fix mode');
 
         // 3. Clicking "关闭" switches CTA live to Continue Round 3 (read-only)
         scopePreviewState.fixPlanPreview = { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: true, hasIndependentReReview: false };
@@ -7111,6 +7109,11 @@ test('Item 116 Top-Placed Auto-Fix + Apple macOS HIG Polish: Auto-fix sits at to
         check(Boolean(scrollElIdle && footerIdle), 'Flex-column #rd-scroll and #cr-sticky-footer exist');
         check(scrollElIdle.scrollHeight > scrollElIdle.clientHeight + 20, 'Idle middle pane overflows and scrolls vertically');
         const idleFooterBefore = footerIdle.getBoundingClientRect();
+        const idlePrimaryBtn = footerIdle.querySelector('.launch-primary-btn');
+        const idlePrimaryRect = idlePrimaryBtn.getBoundingClientRect();
+        check(idleFooterBefore.height <= 68, 'Idle macOS desktop footer stays compact single-row: ' + idleFooterBefore.height);
+        check(idlePrimaryRect.height >= 28 && idlePrimaryRect.height <= 34 && idlePrimaryRect.width < 200 && idlePrimaryRect.right >= window.innerWidth - 20, 'Idle primary button is compact content-sized and right-aligned: ' + JSON.stringify(idlePrimaryRect));
+        check(!idlePrimaryBtn.querySelector('svg'), 'Idle macOS primary button uses pure typography without play triangle');
         check(Math.abs(idleFooterBefore.bottom - window.innerHeight) <= 2, 'Idle sticky footer pinned to viewport bottom: ' + idleFooterBefore.bottom + ' vs ' + window.innerHeight);
         scrollElIdle.scrollTop = 240;
         await tick();
@@ -7205,6 +7208,14 @@ test('Item 116 Top-Placed Auto-Fix + Apple macOS HIG Polish: Auto-fix sits at to
         const scrollCont = q('#rd-scroll');
         const footerCont = q('#cr-sticky-footer');
         const contFooterBefore = footerCont.getBoundingClientRect();
+        const contPrimaryBtn = footerCont.querySelector('.launch-primary-btn[data-action="continue-fix-rereview"]');
+        const contReRevBtn = footerCont.querySelector('.launch-secondary-btn[data-action="continue-next-round"]');
+        const contNewBtn = footerCont.querySelector('.launch-secondary-btn[data-action="new-review"]');
+        const contPrimaryRect = contPrimaryBtn.getBoundingClientRect();
+        check(contFooterBefore.height <= 104, 'Continuable macOS desktop footer stays compact (~82px, not 152px slab): ' + contFooterBefore.height);
+        check(contPrimaryRect.height >= 28 && contPrimaryRect.height <= 34 && contPrimaryRect.right >= window.innerWidth - 20 && contPrimaryRect.left >= contNewBtn.getBoundingClientRect().right - 1, 'Continuable primary button is compact and right-aligned opposite quiet left secondaries');
+        check(getComputedStyle(contReRevBtn).borderTopWidth === '0px' && getComputedStyle(contNewBtn).borderTopWidth === '0px', 'Continuable secondary controls are quiet borderless macOS actions');
+        check(!contPrimaryBtn.querySelector('svg'), 'Continuable primary button uses pure typography without play triangle');
         check(Math.abs(contFooterBefore.bottom - window.innerHeight) <= 2, 'Continuable sticky footer pinned to bottom');
         scrollCont.scrollTop = 260;
         await tick();
@@ -7240,6 +7251,10 @@ test('Item 116 Top-Placed Auto-Fix + Apple macOS HIG Polish: Auto-fix sits at to
         const scrollRun = q('#rd-scroll');
         const footerRun = q('#cr-sticky-footer');
         const runFooterBefore = footerRun.getBoundingClientRect();
+        const runStopBtn = footerRun.querySelector('[data-action="stop-review"]');
+        const runStopRect = runStopBtn.getBoundingClientRect();
+        check(runFooterBefore.height <= 64, 'Running macOS activity footer stays compact single-row (~48px): ' + runFooterBefore.height);
+        check(runStopRect.height >= 26 && runStopRect.height <= 32 && runStopRect.width < 120 && runStopRect.right >= window.innerWidth - 20, 'Running Stop button is compact content-sized and right-aligned: ' + JSON.stringify(runStopRect));
         check(Math.abs(runFooterBefore.bottom - window.innerHeight) <= 2, 'Running sticky footer pinned to bottom');
         check(Boolean(footerRun.querySelector('[data-action="stop-review"]')) && footerRun.textContent.includes('4/4'), 'Running sticky footer shows round status + Stop review');
         // Expand findings so #rd-scroll scrolls
@@ -7290,7 +7305,7 @@ test('Item 116 Top-Placed Auto-Fix + Apple macOS HIG Polish: Auto-fix sits at to
         }
         await tick();
         const histFooter = q('#cr-sticky-footer');
-        check(Boolean(histFooter.querySelector('[data-action="round-back-latest"]')) && histFooter.textContent.includes('回到最新（第 4 轮）'), 'Historical footer shows full localized Back to latest (Round 4)');
+        check(Boolean(histFooter.querySelector('[data-action="round-back-latest"]')) && histFooter.textContent.includes('回到第 4 轮'), 'Historical footer shows concise localized Back to R4');
         check(Boolean(histFooter.querySelector('.rd-footer-stop-compact[data-action="stop-review"]')), 'Historical-while-running footer keeps compact Stop button 1 click away');
         const histFooterRect = histFooter.getBoundingClientRect();
         check(Math.abs(histFooterRect.bottom - window.innerHeight) <= 2, 'Historical sticky footer pinned to bottom');
