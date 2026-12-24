@@ -30,7 +30,7 @@
 
 - **8개 AI 에이전트로 사각지대 동시 탐지**: **Codex**, **Claude**, **Antigravity(Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode**, **MiMo Code** 병렬 독립 감사와 동일 도구 멀티 모델 슬롯(`+`), `2x` 중복 합의 배지를 지원합니다.
 - **★ Lead Reviewer 큐레이션으로 노이즈 제거**: 선택형 **★ Lead Reviewer**가 중복 항목을 근본 원인으로 병합하고 `#1/#2` 우선순위를 매기며, 2라운드 이상 수정 diff 감사·심각도 재평가·오탐/과잉 설계 제거를 수행합니다.
-- **통합 코드·아키텍처 루프 — 자동 수정 또는 읽기 전용 일시정지**: 아키텍처 모드는 1라운드 안에서 **독립 리뷰 → 라운드 내 동료 교차 리뷰 → Lead 결정**을 완료합니다. **자동 수정 ON** 시 코드/문서 수정(LIFO `fix-*.patch` 되돌리기 포함, 한도 도달·중단 시 기본 버튼에 **수정 후 재검토 (RN)** 및 수동 수정 검증용 읽기 전용 **재검토만 (RN)**·**새 리뷰** 승격 표시)을 수행하고, **OFF** 시 각 라운드 후 일시정지해 내장 뷰어로 검토한 뒤 선택 메모와 함께 기본 버튼 **N라운드 계속**을 실행합니다.
+- **통합 코드·아키텍처 리뷰 — 토글 없는 자동 수렴**: 모든 리뷰에서 **구체적 구현 버그와 아키텍처·설계 품질을 함께** 점검하며 6단계 범위(`자동`, `커밋 전`, `최근 커밋`, `브랜치`, `전체 저장소`, `현재 대화 / 제안서`; 클린 저장소·비 Git 폴더에서는 `자동`이 `현재 대화 / 제안서`로 자동 전환)를 지원합니다. 리뷰어 2명 이상일 때 **★ Lead Reviewer**를 지정하면 Lead 큐레이션이 바로 실행(교차 리뷰 생략)되고, 미지정 시 **라운드 내 동료 교차 리뷰가 자동 실행**됩니다. **자동 수정 ON/OFF** 모두 지원합니다.
 - **100% 로컬 우선, 텔레메트리 제로**: 활성 Orca 채팅 재사용(추가 탭 0), 자동 커밋/푸시 없음, 외부 서버/프록시 없음, Orca 다크/라이트 테마 및 11개 UI 언어 자동 동기화.
 
 ## 2단계 빠른 시작
@@ -40,7 +40,7 @@
    orca plugin install etheranl/reviewdock
    ```
    *(또는 Orca UI: **설정 → 플러그인 → 플러그인 추가 → Git URL에서…**에 `https://github.com/etheranl/reviewdock` 입력. 활성화 전 5개 권한이 명확히 표시됩니다.)*
-2. **리뷰어 선택 후 리뷰 시작**: 상태 표시줄에서 `ReviewDock`을 열고 리뷰어(선택형 **★ Lead**, **코드 / 아키텍처** 모드)를 고른 뒤 **리뷰 시작** 클릭 — 리포트, 우선순위 원장, `file:line` 점프, 되돌리기 패치가 사이드바에 바로 표시됩니다.
+2. **범위와 리뷰어 선택 후 리뷰 시작**: 상태 표시줄에서 `ReviewDock`을 열고 범위와 리뷰어(**★ Lead** 지정 시 Lead 큐레이션, 미지정 시 자동 교차 리뷰)를 고른 뒤 **리뷰 시작** 클릭 — 리포트, 우선순위 원장, `file:line` 점프, 되돌리기 패치가 사이드바에 바로 표시됩니다.
 
 ## 화면 미리보기
 
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>상세 기능, 명령어 및 설정 경로</strong></summary>
 
 - **워크트리별 독립 프로필(`workspaceProfiles`)**: 3단계 상속(현재 워크트리 → 같은 저장소 최신 sibling → 전역 기본값)을 `~/.orca/cr-models.json`에 안전 저장(`.lock` + SHA-256 CAS).
-- **5단계 범위·원장·기본 버튼 계속**: `Auto` / `커밋 전` / `브랜치` / `최근 커밋` / `Full repo`, `findings-ledger.json`(`RD-NNN`), 쓰기 가능 실행의 기본 버튼 **수정 후 재검토 (RN)** + 읽기 전용 **재검토만 (RN)** + **새 리뷰**, 양 모드 읽기 전용 일시정지 + **`owner-notes.md`(`0o600`) + N라운드 계속**, **누락 리뷰어만 재시도**.
+- **6단계 통합 범위·자동 수렴·원장**: `자동`(클린 시 `현재 대화 / 제안서` 자동 전환) / `커밋 전` / `최근 커밋` / `브랜치` / `Full repo`(전체 저장소) / `현재 대화 / 제안서`, `findings-ledger.json`(`RD-NNN`), 2명 이상 + Lead 지정 시 직접 큐레이션·미지정 시 자동 교차 리뷰, `owner-notes.md`(`0o600`) 계속 실행 및 누락 리뷰어만 재시도.
 - **중지 수렴 및 로컬 읽기 전용 캐시**: **중지** 시 중단된 라운드는 항상 `STOPPED`로 확정됩니다. 모델 탐색은 `agent-model-catalog.db`, `profile-state.db`, `acp-messages`, `devin models list`를 로컬 읽기 전용으로 참조하며, 활성 실행 중 `devin acp` 실행에만 `DEVIN_MODEL`을 적용합니다(명시적 `--model` 전달 시 제외).
 - **명령어**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; 환경 변수 `REVIEWDOCK_UI_LOCALE`.
 

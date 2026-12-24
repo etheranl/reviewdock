@@ -309,6 +309,8 @@ test('O2: full-repo coverage parsing, JSON isolation, D2 PASS_WITH_NOTES downgra
     runFull.launched[1].reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-coverage\n{"complete":false,"reviewed":["index.ts"],"skipped":[{"path":"panel","reason":"context limit"}]}\n```\n'
   )
+  fs.writeFileSync(path.join(runFull.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(runFull.reportDir, 'antigravity-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const recFull = reconcileRunStatus(runFull.clientRequestId)!
   assert.equal(recFull.gate?.verdict, 'PASS_WITH_NOTES')
   assert.equal(recFull.gate?.reason, 'incompleteCoverage')
@@ -474,6 +476,8 @@ test('O3: single source of truth summary header, fingerprint-driven R1 HISTORY r
     r1.launched[1].reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean.\n'
   )
+  fs.writeFileSync(path.join(r1.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(r1.reportDir, 'antigravity-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const r1Fixing = (await finalizeRunLifecycle({ run: reconcileRunStatus(r1.clientRequestId)!, uiLocale: 'en', execute: execChat }))!
   assert.equal(r1Fixing.gate?.verdict, 'IN_PROGRESS')
   const r1SumBefore = fs.readFileSync(path.join(r1.reportDir, 'review-summary.md'), 'utf8')

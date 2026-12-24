@@ -30,7 +30,7 @@
 
 - **Détectez les angles morts sur 8 agents IA** : Lancez des audits indépendants en parallèle sur **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** et **MiMo Code**, plus des emplacements multimodèles d'un même outil (`+`) avec consensus dédupliqué `2x`.
 - **★ Lead Reviewer filtre le bruit** : Désignez un **★ Lead Reviewer** optionnel pour fusionner les doublons en causes racines, classer les bloquants `#1/#2`, auditer les diffs de correction dès le Tour 2+, réévaluer les sévérités et écarter faux positifs ou sur-ingénierie.
-- **Cycles Code & Architecture unifiés — Auto-fix OU pause en lecture seule** : Chaque tour d'Architecture exécute **revue indépendante → revue croisée intra-tour → décision du Lead** en un seul tour. Avec **Auto-fix activé**, appliquez des modifications ciblées (avec `fix-*.patch` annulables LIFO et bouton principal **Corriger & revoir (TN)** + **Revoir seul (TN)** en lecture seule pour vos correctifs manuels + **Nouvelle revue**) ; désactivé, mettez en pause après chaque tour pour inspecter, ajouter des notes optionnelles et cliquer sur le bouton principal **Continuer tour N**.
+- **Revue unifiée Code & Architecture — Convergence automatique sans interrupteur** : Chaque revue vérifie **à la fois les bugs d'implémentation et la qualité architecturale/conception** sur 6 portées (`Auto`, `Non commité`, `Dernier commit`, `Branche`, `Dépôt complet` et `Conversation / Proposition` ; sur dépôt propre ou hors Git, `Auto` bascule vers `Conversation / Proposition`). Avec `>= 2` réviseurs, choisir **★ Lead Reviewer** lance directement la curation du Lead (sans revue croisée) ; sans Lead, la **revue croisée intra-tour entre pairs** s'exécute automatiquement. Compatible **Auto-fix** (`fix-*.patch` LIFO) ou pause en lecture seule avec notes optionnelles.
 - **100 % local, zéro télémétrie** : Réutilise votre chat Orca actif (0 onglet supplémentaire), jamais de commit/push automatique, aucun serveur externe ni proxy, et suit automatiquement les thèmes sombre/clair et les 11 langues d'Orca.
 
 ## Démarrage rapide en 2 étapes
@@ -40,7 +40,7 @@
    orca plugin install etheranl/reviewdock
    ```
    *(Ou dans Orca : **Paramètres → Plugins → Ajouter un plugin → Depuis une URL Git…** → `https://github.com/etheranl/reviewdock`. Les 5 capacités exactes s'affichent avant activation.)*
-2. **Choisir vos réviseurs et cliquer sur Lancer** : Ouvrez `ReviewDock` dans la barre d'état, sélectionnez vos agents (plus **★ Lead** et mode **Code / Architecture** en option) et lancez — rapports, registre classé, liens `file:line` et patchs annulables apparaissent directement dans la barre latérale.
+2. **Choisir portée & réviseurs puis cliquer sur Lancer** : Ouvrez `ReviewDock` dans la barre d'état, sélectionnez la portée et vos agents (**★ Lead** pour curation directe ou sans Lead pour revue croisée automatique) et lancez — rapports, registre classé, liens `file:line` et patchs annulables apparaissent directement dans la barre latérale.
 
 ## Aperçu visuel
 
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Référence complète, commandes et chemins</strong></summary>
 
 - **Profils par worktree (`workspaceProfiles`)** : héritage sur 3 niveaux dans `~/.orca/cr-models.json` (`.lock` + SHA-256 CAS).
-- **Portée à 5 niveaux, registre & poursuites sur le bouton principal** : `Auto`, `Non commité`, `Branche`, `Dernier commit`, `Full repo` ; `findings-ledger.json` (`RD-NNN`) ; bouton principal **Corriger & revoir (TN)** + **Revoir seul (TN)** (lecture seule) + **Nouvelle revue** en écriture ; pause lecture seule + **`owner-notes.md` (`0o600`) + Continuer tour N** dans les deux modes ; **Relancer manquants (n)**.
+- **Portée unifiée à 6 niveaux, convergence automatique & registre** : `Auto` (bascule vers `Conversation / Proposition` si le dépôt est propre), `Non commité`, `Dernier commit`, `Branche`, `Full repo` et `Conversation / Proposition` ; `findings-ledger.json` (`RD-NNN`) ; `>= 2` réviseurs avec Lead lancent la curation directe et sans Lead la revue croisée automatique ; poursuite avec `owner-notes.md` (`0o600`) et **Relancer manquants (n)**.
 - **Convergence à l'arrêt & caches locaux en lecture seule** : **Arrêter** conclut toujours tout tour interrompu en `STOPPED`. Pour la découverte des modèles, ReviewDock lit localement en lecture seule `agent-model-catalog.db`, `profile-state.db`, `acp-messages` et `devin models list` ; `DEVIN_MODEL` s'applique à `devin acp` pendant une exécution active sauf `--model` explicite.
 - **Commandes** : `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog` ; variable `REVIEWDOCK_UI_LOCALE`.
 

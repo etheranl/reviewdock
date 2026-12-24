@@ -597,6 +597,8 @@ test('Batch 3.2: Partial retry dispatches only rerunSlots (direct + orchestrated
     rerunAgy.reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nNo issues.\n'
   )
+  fs.writeFileSync(path.join(run2.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(run2.reportDir, 'antigravity-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const finalRun2 = reconcileRunStatus(run2.clientRequestId)!
   assert.equal(finalRun2.reportsComplete, true)
   const ledger2 = readFindingsLedger(finalRun2.reportDir)!

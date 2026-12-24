@@ -3130,6 +3130,9 @@ test('v1.4.0 Wave 5 regression (R3-1, R3-4): multi-hop lineage A1->A2->A3 resolv
     '# Review\n\n## Summary\n\n- Verdict: BLOCKED\n\n### [Medium] Issue 2\n- File: `src/app.ts:1`\n- Problem: edge\n',
     'utf8'
   )
+  for (const s of ['codex', 'devin', 'devin__2']) {
+    fs.writeFileSync(path.join(runA1.reportDir, `${s}-cross-review.md`), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n', 'utf8')
+  }
   const reconciledFixing = reconcileRunStatus(reqIdA1)
   assert.equal(reconciledFixing?.fixHandoff?.phase, 'fixing')
   assert.equal(reconciledFixing?.fixHandoff?.nextRunId, undefined)

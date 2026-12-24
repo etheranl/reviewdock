@@ -1209,8 +1209,8 @@ const reports = reportSlots.map((slotId) => {
   const findings = extractStructuredFindings(raw, slotId, workspacePath)
   const crossFilePath = path.join(activeRoundDir, slotId + '-cross-review.md')
   const hasIntraCrossFile = Boolean(
-    isArchitectureMode &&
     !isLegacyArch &&
+    !isBotHomeOnly &&
     fs.lstatSync(crossFilePath, { throwIfNoEntry: false })?.isFile() &&
     (fs.lstatSync(crossFilePath, { throwIfNoEntry: false })?.size ?? 0) > 0
   )
@@ -1774,8 +1774,20 @@ const proposerFixQueue = (isArchitectureMode && explicitFixEnabled !== true)
   ? []
   : computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot, activeLeadSlot)
 
+const hasActiveLeadForRound = Boolean(
+  activeLeadSlot &&
+  configuredSlots.length >= 2 &&
+  configuredSlots.includes(activeLeadSlot)
+)
+const shouldEvaluateIntraPeerCross = Boolean(
+  !isLegacyArch &&
+  !isBotHomeOnly &&
+  configuredSlots.length >= 2 &&
+  !hasActiveLeadForRound
+)
+
 let architectureCrossReview
-if (isArchitectureMode) {
+if (isLegacyArch || shouldEvaluateIntraPeerCross || (isArchitectureMode && !hasActiveLeadForRound)) {
   const effectiveMaxRounds = isBotHomeOnly ? 1 : Math.max(1, rawMaxRounds)
   const convergedSlots = []
   const unconvergedSlots = []
@@ -1807,16 +1819,16 @@ if (isArchitectureMode) {
     let reason = ''
     if (isBotHomeOnly || configuredSlots.length < 2) {
       action = 'synthesize-single-round'
-      reason = 'Single-reviewer or bot-home-readonly architecture review (no peer cross-review needed)'
+      reason = 'Single-reviewer or bot-home-readonly review (no peer cross-review needed)'
     } else if (pendingSlots.length > 0) {
       action = 'run-intra-round-cross-review'
-      reason = 'Round ' + round + ' independent reviews complete; run intra-round peer cross-review (r.2) inside Round ' + round
+      reason = 'Round ' + round + ' independent reviews complete (no Lead selected); run automatic intra-round peer cross-review (r.2) inside Round ' + round
     } else if (reports.length > 0 && convergedSlots.length === reports.length) {
       action = 'synthesize-converged'
       reason = 'All reviewers converged during Round ' + round + ' intra-round peer cross-review'
     } else {
       action = 'synthesize-round'
-      reason = 'Round ' + round + ' intra-round peer cross-review complete; proceed to Lead decision / round synthesis'
+      reason = 'Round ' + round + ' intra-round peer cross-review complete; proceed to round synthesis / triage'
     }
     architectureCrossReview = {
       round,

@@ -30,7 +30,7 @@
 
 - **Blinde Flecken über 8 KI-Agenten aufdecken**: Parallele unabhängige Reviews mit **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** und **MiMo Code** — plus Multi-Modell-Zusatzslots (`+`) desselben Tools mit `2x`-Konsens.
 - **★ Lead Reviewer kuratiert & entfernt Rauschen**: Ein optionaler **★ Lead Reviewer** führt Duplikate auf Ursachen zusammen, priorisiert Blocker `#1/#2`, prüft Fix-Diffs ab Runde 2+, bewertet Schweregrade neu und streicht Fehlalarme oder Over-Engineering.
-- **Einheitliche Code- & Architektur-Runden — Auto-Fix ODER Nur-Lesen-Pause**: Jede Architektur-Runde führt **unabhängige Prüfung → Intra-Runden-Peer-Cross-Review → Lead-Entscheidung** in einer einzigen Runde aus. Mit **Auto-Fix AN** werden Code/Docs (mit LIFO-`fix-*.patch`-Rücknahme sowie Hauptbutton **Beheben & prüfen (RN)**, rein lesendem **Nur prüfen (RN)** für manuelle Fixes und **Neues Review**) oder Vorschlagsdokumente aktualisiert; mit **Auto-Fix AUS** pausiert ReviewDock nach jeder Runde für eigene Notizen und den Hauptbutton **Weiter zu Runde N**.
+- **Einheitlicher Code- & Architektur-Review-Stream — Automatische Konvergenz ohne Schalter**: Jedes Review prüft **sowohl konkrete Implementierungsfehler als auch Architektur- und Designqualität** über 6 Umfänge (`Auto`, `Nicht committet`, `Letzter Commit`, `Branch`, `Gesamtes Repo` und `Aktueller Chat / Entwurf`; bei sauberem Repo oder ohne Git fällt `Auto` nahtlos auf `Aktueller Chat / Entwurf` zurück). Bei `>= 2` Prüfern führt ein gewählter **★ Lead Reviewer** direkt die Lead-Kuration aus (ohne Peer-Cross-Review); ohne Lead läuft automatisch ein **Intra-Runden-Peer-Cross-Review**. Unterstützt **Auto-Fix** (`fix-*.patch` LIFO) oder Nur-Lesen-Pause mit optionalen Notizen.
 - **100 % Lokal, Null Telemetrie**: Nutzt deinen aktiven Orca-Chat weiter (0 Extra-Tabs), führt niemals Auto-Commits/Pushes aus, keine externen Server oder Proxys, passt sich automatisch an Orca Hell/Dunkel und 11 Sprachen an.
 
 ## Schnellstart in 2 Schritten
@@ -40,7 +40,7 @@
    orca plugin install etheranl/reviewdock
    ```
    *(Oder in der Orca-UI: **Einstellungen → Plugins → Plugin hinzufügen → Aus Git-URL…** → `https://github.com/etheranl/reviewdock`. Vor dem Aktivieren zeigt Orca alle 5 Berechtigungen.)*
-2. **Prüfer wählen & Review starten**: Klicke auf `ReviewDock` in der Statusleiste, wähle Prüfer (optional **★ Lead** und **Code / Architektur**) und starte — Berichte, priorisierte Fundliste, `file:line`-Sprünge und rücknehmbare Patches erscheinen direkt in der Seitenleiste.
+2. **Umfang & Prüfer wählen und Review starten**: Klicke auf `ReviewDock` in der Statusleiste, wähle Umfang und Prüfer (**★ Lead** für direkte Kuration oder ohne Lead für automatisches Cross-Review) und starte — Berichte, priorisierte Fundliste, `file:line`-Sprünge und rücknehmbare Patches erscheinen direkt in der Seitenleiste.
 
 ## Vorschau
 
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Vollständige Referenz, Befehle &amp; Dateipfade</strong></summary>
 
 - **Worktree-Profile (`workspaceProfiles`)**: 3-stufige Vererbung in `~/.orca/cr-models.json` (`.lock` + SHA-256-CAS).
-- **5-Stufen-Umfang, Register & Hauptbutton-Fortsetzung**: `Auto`, `Uncommitted`, `Branch`, `Letzter Commit`, `Full repo`; `findings-ledger.json` (`RD-NNN`); Hauptbutton **Beheben & prüfen (RN)** + rein lesendes **Nur prüfen (RN)** + **Neues Review** für schreibbare Läufe; Nur-Lesen-Pause + **`owner-notes.md` (`0o600`) + Weiter zu Runde N** in beiden Modi; **Nur fehlende wiederholen**.
+- **6-Stufen-Umfang, automatische Konvergenz & Register**: `Auto` (fällt bei sauberem Repo auf `Aktueller Chat / Entwurf` zurück), `Nicht committet`, `Letzter Commit`, `Branch`, `Full repo` und `Aktueller Chat / Entwurf`; `findings-ledger.json` (`RD-NNN`); `>= 2` Prüfer mit Lead führen direkte Kuration, ohne Lead automatisches Peer-Cross-Review aus; Fortsetzung mit `owner-notes.md` (`0o600`) und **Nur fehlende wiederholen**.
 - **Stopp-Konvergenz & lokale Nur-Lesen-Caches**: **Stopp** schließt unterbrochene Läufe stets als `STOPPED` ab. Zur Modellerkennung liest ReviewDock lokal schreibgeschützt `agent-model-catalog.db`, `profile-state.db`, `acp-messages` und `devin models list`; `DEVIN_MODEL` gilt für `devin acp`-Starts während aktiver Läufe (sofern kein explizites `--model` übergeben wurde).
 - **Befehle**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; Umgebungsvariable `REVIEWDOCK_UI_LOCALE`.
 

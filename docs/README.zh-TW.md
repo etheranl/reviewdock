@@ -30,7 +30,7 @@
 
 - **8 大 AI 代理並行捕捉盲點**：同步調度 **Codex**、**Claude**、**Antigravity（Gemini/Claude）**、**Devin**、**Cursor**、**Pi**、**OpenCode** 與 **MiMo Code** 獨立審查，支援同工具多模型副本（`+`）與跨模型 `2x` 共識去重。
 - **★ Lead Reviewer 策展去噪**：可選指定一名 **★ Lead Reviewer**，在自動修改或定稿前合併重複問題、依 `#1/#2` 重排優先順序、核驗原始碼與第 2+ 輪修復 diff、升降嚴重度，並剔除誤報與過度設計。
-- **統一程式碼與架構輪次——自動修復或唯讀暫停皆可**：架構模式 1 輪即完成 **獨立審查 → 輪內同儕互審 → Lead 決策**。開啟**自動修復**可依目標修改程式碼/文件（含 `fix-*.patch` LIFO 復原，觸達上限/中止後主按鈕直接顯示**繼續修復並複審 (第 N 輪)**、**僅複審 (第 N 輪)** 與**新開審閱**）；關閉**自動修復**則於每輪唯讀審完暫停，在內建閱讀器檢視報告、可選填寫補充說明並直接點擊主按鈕**繼續第 N 輪審閱**。
+- **統一程式碼與架構審查流——零開關自動收斂**：每次審查同時檢視**具體程式實作缺陷與架構/設計品質**，支援 6 級範圍（`自動`、`未提交變更`、`最新提交`、`目前分支`、`全倉庫`、`目前對話 / 方案`；`自動`在乾淨倉庫或非 Git 目錄平滑回退至`目前對話 / 方案`）。`≥ 2` 位審查代理時，指定 **★ Lead Reviewer** 直接由 Lead 終審策展（略過互審），未選 Lead 則**自動執行輪內同儕交叉互審**去偽存真。開啟**自動修復**可依目標修改程式碼/方案（含 `fix-*.patch` LIFO 復原），關閉則每輪唯讀暫停並支援補充說明續輪。
 - **100% 本地優先、零遙測**：重用目前活躍 Orca 對話（0 額外分頁），絕不自動 commit 或 push，無外部網路與代理，自動跟隨 Orca 深淺主題與 11 種介面語言。
 
 ## 兩步快速開始
@@ -40,7 +40,7 @@
    orca plugin install etheranl/reviewdock
    ```
    *（亦可於 Orca 介面：**設定 → 外掛程式 → 新增外掛程式 → 從 Git URL…** 輸入 `https://github.com/etheranl/reviewdock`。啟用前 Orca 會列出全部 5 項權限供確認。）*
-2. **選擇審查代理並點擊開始審查**：點擊狀態列 `ReviewDock`，挑選審查代理（可選 **★ Lead** 與 **程式碼 / 架構** 模式）並點擊**開始審查**——報告、排序缺陷帳本、`file:line` 編輯器跳轉與可復原補丁隨即顯示於側邊欄。
+2. **選擇範圍與審查代理並點擊開始審查**：點擊狀態列 `ReviewDock`，挑選範圍與審查代理（指定 **★ Lead** 走終審，不選 Lead 則自動同儕互審）並點擊**開始審查**——報告、排序缺陷帳本、`file:line` 編輯器跳轉與可復原補丁隨即顯示於側邊欄。
 
 ## 畫面預覽
 
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>完整功能參考、命令與設定路徑</strong></summary>
 
 - **每工作區獨立設定（`workspaceProfiles`）**：三層解析（目前工作區覆寫 → 同倉最近 sibling 唯讀繼承 → 全域預設），儲存於 `~/.orca/cr-models.json`（獨佔 `.lock` + SHA-256 CAS）。
-- **5 級範圍與即時預覽**：`Auto`、`未提交`、`分支變更`、`最新提交`、`Full repo`（含 `reviewdock-coverage`）；架構模式在乾淨倉庫自動回退 `architecture-baseline` 並提煉 `proposal-brief.md`。
+- **6 級統一範圍與零開關自動收斂**：`自動`（有變更審程式碼，乾淨倉庫或非 Git 目錄自動回退`目前對話 / 方案`）、`未提交變更`、`最新提交`、`目前分支`、`全倉庫`（`Full repo`，含 `reviewdock-coverage`）與`目前對話 / 方案`（提煉 `proposal-brief.md`）；`≥ 2` 代理選 Lead 走終審，未選 Lead 自動輪內同儕互審。
 - **停止收斂與本機唯讀快取**：點擊**停止**保證中斷輪次結算為 `STOPPED`（絕不誤判為 `PASS`）。模型探索與焦點識別僅本機唯讀讀取 `agent-model-catalog.db`、`profile-state.db`、`acp-messages` 與 `devin models list`；活躍審查期間對 `devin acp` 注入 `DEVIN_MODEL`（顯式傳入 `--model` 時略過）。
 - **缺陷帳本、決定性門禁與主按鈕續輪**：跨輪穩定 `RD-NNN`、`prepare-triage.mjs`、可寫模式觸達上限後主按鈕直接顯示**繼續修復並複審 (第 N 輪)** 與唯讀**僅複審 (第 N 輪)** / **新開審閱**、唯讀暫停主按鈕顯示**繼續第 N 輪審閱**（可選 `owner-notes.md` `0o600`）、**僅重試缺失 (n)** 與零工作階段**按有效報告結算**。
 - **命令**：`ReviewDock: Toggle Panel`、`ReviewDock: Start Workspace Review`、`ReviewDock: Refresh Model Catalog`；環境變數 `REVIEWDOCK_UI_LOCALE`。

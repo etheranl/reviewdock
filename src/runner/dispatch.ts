@@ -2839,6 +2839,14 @@ export function runMultiAgentReview(options: StartOptions): Run {
     const inheritedHistory = collectCycleFixHistory(run, sourceRun ? [sourceRun] : previousRun ? [previousRun] : [])
     if (inheritedHistory.length > 0) run.fixHistory = inheritedHistory
   }
+  if (isIntraRoundArchCrossReviewEnabled(run)) {
+    run.architectureCrossReview = {
+      phase: 'independent',
+      round: run.round,
+      maxRounds: run.maxRounds,
+      intraRound: true
+    }
+  }
 
   // Seed findings-ledger.json from sourceRun when carrying forward so persisted user triage decisions
   // (`actor === 'user'`) survive partial retry and zero-rerun settlement cleanly.

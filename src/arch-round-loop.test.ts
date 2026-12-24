@@ -183,8 +183,8 @@ function makeReport(opts: {
   return lines.join('\n') + '\n'
 }
 
-// ── Test 1: Unified Single-Round Architecture (r.1 independent -> r.2 peer cross-review -> r.3 Lead) + Hooks + Stop ──
-test('Arch Round Loop 1: Single round runs r.1 independent -> r.2 intra-round cross-review -> r.3 Lead inside Round 1, resolves Devin/Codex hooks on spec-cross, and handles stop cleanly', () => isolated(async (dir) => {
+// ── Test 1: Unified Single-Round Automatic Convergence (no-Lead -> r.1 + r.2 cross-review + hooks + stop; with-Lead -> r.1 + Lead, skips cross-review) ──
+test('Arch Round Loop 1: Single round runs r.1 independent -> r.2 intra-round cross-review when no Lead (with Devin/Codex hooks & stop), and skips cross-review when Lead is selected', () => isolated(async (dir) => {
   const repo = initGitRepo(dir, 'arch-intra-round')
   const ws = makeWorkspace(repo)
   const catalog = discoverCatalog(true)
@@ -196,10 +196,11 @@ test('Arch Round Loop 1: Single round runs r.1 independent -> r.2 intra-round cr
       speeds: [{ value: 'fast', label: 'Fast', kind: 'serviceTier', serviceTier: 'priority' }]
     }
   ]
+  // Part A: 3 reviewers WITHOUT Lead -> automatic r.1 independent -> r.2 intra-round peer cross-review
   const cfg = createDefaultConfig()
   cfg.reviewMode = 'architecture'
   cfg.reviewers = ['codex', 'claude', 'devin']
-  cfg.leadReviewer = 'codex'
+  cfg.leadReviewer = undefined
   cfg.agents.codex.model = 'gpt-5.4'
   cfg.agents.codex.speed = 'fast'
   cfg.agents.devin.model = 'claude-opus-4-6'
@@ -229,7 +230,7 @@ test('Arch Round Loop 1: Single round runs r.1 independent -> r.2 intra-round cr
   assert.ok(devinSlots && devinSlots.slots.some(s => s.slotId === 'devin'), 'active Devin hook must resolve devin slot for spec-cross-devin.md')
   assert.ok(codexSlots && codexSlots.slots.some(s => s.slotId === 'codex' && s.serviceTier === 'priority'), 'active Codex hook must resolve fast codex slot')
 
-  // Sub-phase 1.1: Independent reports land -> MUST hold at awaitingCrossReview, NEVER jump to Lead or settle!
+  // Sub-phase 1.1: Independent reports land -> MUST hold at awaitingCrossReview!
   fs.writeFileSync(
     path.join(run.reportDir, 'codex-review.md'),
     makeReport({
@@ -260,14 +261,13 @@ test('Arch Round Loop 1: Single round runs r.1 independent -> r.2 intra-round cr
   assert.equal(run.architectureCrossReview?.phase, 'awaitingCrossReview')
   assert.equal(run.gate?.verdict, 'IN_PROGRESS')
   assert.equal(run.gate?.reason, 'crossReviewing')
-  assert.equal(isLeadConfirmationRequiredForRound(run), true, 'Lead r.3 is part of Round 1 in the unified intra-round model')
-  assert.notEqual(run.leadConfirmation?.phase, 'confirming', 'Lead r.3 must wait until r.2 cross-review completes')
+  assert.equal(isLeadConfirmationRequiredForRound(run), false, 'no Lead selected -> cross-review only')
 
   const triageAfterR11 = JSON.parse(
     execFileSync(process.execPath, [path.join(run.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME), '--dir', run.reportDir], { encoding: 'utf8' })
   )
   assert.equal(triageAfterR11.architectureCrossReview.action, 'run-intra-round-cross-review')
-  assert.equal(triageAfterR11.leadConfirmationRequired, false)
+  assert.ok(!triageAfterR11.leadConfirmationRequired)
 
   // Sub-phase 1.2: Peer cross-review reports land INSIDE Round 1 (merging a new medium finding surfaced during cross-review!)
   fs.writeFileSync(
@@ -301,32 +301,65 @@ test('Arch Round Loop 1: Single round runs r.1 independent -> r.2 intra-round cr
   )
   assert.equal(triageAfterR12.architectureCrossReview.intraRound, true)
   assert.equal(triageAfterR12.architectureCrossReview.action, 'synthesize-converged')
-  assert.equal(triageAfterR12.leadConfirmationRequired, true)
+  assert.ok(!triageAfterR12.leadConfirmationRequired)
   const ledgerAfterR12 = readFindingsLedger(run.reportDir)!
-  assert.equal(ledgerAfterR12.entries.length, 3, 'r.2 cross-review finding must be merged into shared ledger before r.3 Lead')
+  assert.equal(ledgerAfterR12.entries.length, 3, 'r.2 cross-review finding must be merged into shared ledger')
 
   run = reconcileRunStatus(reqId)!
-  assert.equal(isLeadConfirmationRequiredForRound(run), true)
-  assert.equal(run.gate?.verdict, 'IN_PROGRESS')
-  assert.equal(run.gate?.reason, 'leadConfirming')
+  assert.equal(run.round, 1)
+  assert.equal(run.architectureCrossReview?.phase, 'converged')
+  assert.equal(run.gate?.verdict, 'BLOCKED')
+  assert.equal(run.canContinueNextRound, true, 'Settled read-only run offers Continue to Round 2')
 
-  // Sub-phase 1.3: Lead curates combined r.1 + r.2 findings inside Round 1!
+  // Part B: 2+ reviewers WITH Lead -> skips intra-round peer cross-review, goes directly from r.1 to Lead curation!
+  const cfgLead = structuredClone(cfg)
+  cfgLead.reviewers = ['codex', 'claude']
+  cfgLead.leadReviewer = 'codex'
+  const leadReqId = `arch-lead-no-cross-${randomUUID()}`
+  runMultiAgentReview({
+    workspace: ws,
+    config: cfgLead,
+    catalog,
+    clientRequestId: leadReqId,
+    mode: 'architecture',
+    dispatchMode: 'orchestrated',
+    resetRound: true,
+    now: new Date(Date.now() - 30_000),
+    execute: makeOrchestratedExec(repo)
+  })
+  let leadRun = await waitForSettled(leadReqId)
   fs.writeFileSync(
-    path.join(run.reportDir, LEAD_CONFIRMATION_FILENAME),
+    path.join(leadRun.reportDir, 'codex-review.md'),
+    makeReport({
+      round: 1,
+      verdict: 'BLOCKED',
+      findings: [{ severity: 'high', file: 'src/service.ts', line: 1, title: 'Missing idempotency key on order write', evidence: 'Retries duplicate orders' }]
+    })
+  )
+  fs.writeFileSync(path.join(leadRun.reportDir, 'claude-review.md'), makeReport({ round: 1, verdict: 'PASS' }))
+  const triageLeadR1 = JSON.parse(
+    execFileSync(process.execPath, [path.join(leadRun.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME), '--dir', leadRun.reportDir], { encoding: 'utf8' })
+  )
+  assert.equal(triageLeadR1.architectureCrossReview, undefined, 'Lead selected -> NO intra-round peer cross-review')
+  assert.equal(triageLeadR1.leadConfirmationRequired, true, 'Lead curation runs directly after r.1')
+  leadRun = reconcileRunStatus(leadReqId)!
+  assert.equal(leadRun.architectureCrossReview, undefined)
+  assert.equal(leadRun.gate?.verdict, 'IN_PROGRESS')
+  assert.equal(leadRun.gate?.reason, 'leadConfirming')
+
+  fs.writeFileSync(
+    path.join(leadRun.reportDir, LEAD_CONFIRMATION_FILENAME),
     [
       '# Lead Curation Round 1',
       '```reviewdock-lead-confirmation',
       JSON.stringify({
         round: 1,
         leadSlotId: 'codex',
-        summary: 'Confirmed idempotency key (#1) and timeout bound (#2).',
-        priorityOrder: ['RD-001', 'RD-003'],
-        decisions: [
-          { issueId: 'RD-001', decision: 'confirmed', rank: 1, reason: 'Critical write safety' },
-          { issueId: 'RD-003', decision: 'confirmed', rank: 2, reason: 'Prevents worker exhaustion' }
-        ],
+        summary: 'Confirmed idempotency key (#1).',
+        priorityOrder: ['RD-001'],
+        decisions: [{ issueId: 'RD-001', decision: 'confirmed', rank: 1, reason: 'Critical write safety' }],
         architectureRecommendation: {
-          confirmedOptimizations: ['Enforce idempotency key', 'Add 5s downstream timeout'],
+          confirmedOptimizations: ['Enforce idempotency key'],
           adjudicatedDisagreements: [],
           rejectedProposals: [],
           remainingTradeOffs: []
@@ -335,14 +368,13 @@ test('Arch Round Loop 1: Single round runs r.1 independent -> r.2 intra-round cr
       '```'
     ].join('\n')
   )
-  const triageAfterR13 = JSON.parse(
-    execFileSync(process.execPath, [path.join(run.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME), '--dir', run.reportDir, '--apply-lead'], { encoding: 'utf8' })
+  const triageLeadApplied = JSON.parse(
+    execFileSync(process.execPath, [path.join(leadRun.reportDir, PREPARE_TRIAGE_SCRIPT_FILENAME), '--dir', leadRun.reportDir, '--apply-lead'], { encoding: 'utf8' })
   )
-  assert.equal(triageAfterR13.leadConfirmationStatus, 'confirmed')
-  run = reconcileRunStatus(reqId)!
-  assert.equal(run.round, 1, 'Entire 1.1 -> 1.2 -> 1.3 completed inside Round 1!')
-  assert.equal(run.leadConfirmation?.phase, 'confirmed')
-  assert.equal(run.canContinueNextRound, true, 'Settled read-only Architecture run offers Continue to Round 2')
+  assert.equal(triageLeadApplied.leadConfirmationStatus, 'confirmed')
+  leadRun = reconcileRunStatus(leadReqId)!
+  assert.equal(leadRun.leadConfirmation?.phase, 'confirmed')
+  assert.equal(leadRun.canContinueNextRound, true)
 
   // Stop mid-r.2 stops active crossReviewDispatches and marks architectureCrossReview.phase === 'stopped'
   const stopReqId = `arch-stop-r12-${randomUUID()}`
@@ -596,6 +628,8 @@ test('Arch Round Loop 3: Read-only autoFix=false pauses cleanly and cr.continueN
     })
   )
   fs.writeFileSync(path.join(codeRun.reportDir, 'claude-review.md'), makeReport({ round: 1, verdict: 'PASS' }))
+  fs.writeFileSync(path.join(codeRun.reportDir, 'codex-cross-review.md'), makeReport({ round: 1, verdict: 'BLOCKED', crossReview: { round: 1, converged: true, agreements: [], disagreements: [], additions: [] } }))
+  fs.writeFileSync(path.join(codeRun.reportDir, 'claude-cross-review.md'), makeReport({ round: 1, verdict: 'PASS', crossReview: { round: 1, converged: true, agreements: [], disagreements: [], additions: [] } }))
 
   codeRun = reconcileRunStatus(codeReqId)!
   assert.equal(needsMoreCycles(codeRun), false, 'autoFix=false Code run pauses after Round 1')
@@ -672,6 +706,8 @@ test('Arch Round Loop 3: Read-only autoFix=false pauses cleanly and cr.continueN
   // Round 2 read-only reports settle WITHOUT requiring reviewdock-verification, preserving RD-002 user rejection!
   fs.writeFileSync(path.join(codeRun.reportDir, 'round-2', 'codex-review.md'), makeReport({ round: 2, verdict: 'PASS' }))
   fs.writeFileSync(path.join(codeRun.reportDir, 'round-2', 'claude-review.md'), makeReport({ round: 2, verdict: 'PASS' }))
+  fs.writeFileSync(path.join(codeRun.reportDir, 'round-2', 'codex-cross-review.md'), makeReport({ round: 2, verdict: 'PASS', crossReview: { round: 2, converged: true, agreements: [], disagreements: [], additions: [] } }))
+  fs.writeFileSync(path.join(codeRun.reportDir, 'round-2', 'claude-cross-review.md'), makeReport({ round: 2, verdict: 'PASS', crossReview: { round: 2, converged: true, agreements: [], disagreements: [], additions: [] } }))
   const r2Settled = reconcileRunStatus(r2Code.clientRequestId)!
   assert.equal(r2Settled.gate?.reason !== 'missingVerification', true, 'read-only manual continuation must NOT fail closed on missingVerification')
   const ledgerR2 = readFindingsLedger(codeRun.reportDir)!
@@ -745,9 +781,9 @@ test('Arch Round Loop 3: Read-only autoFix=false pauses cleanly and cr.continueN
   assert.equal(archR2.maxRounds, 2, 'extends run maxRounds from 1 to 2 in-place without mutating cr-models.json')
   const archR2Posix = fs.readFileSync(path.join(archRun.reportDir, 'coordinator-continue-readonly-r2.md'), 'utf8')
   assert.ok(archR2Posix.includes('Step 1 — Dispatch Round 2 Independent Reviewers In Parallel'))
-  assert.ok(archR2Posix.includes('Step 2 — Sub-phase 2.2 Intra-Round Peer Cross-Review'))
-  assert.ok(archR2Posix.includes('Step 3 — Round 2 Lead Reviewer Curation & Confirmation'))
-  assert.ok(archR2Posix.includes('Step 4 — Pause Read-Only & Finalize Round 2 / 2'))
+  assert.equal(archR2Posix.includes('Intra-Round Peer Cross-Review'), false, 'Lead selected -> skips peer cross-review in R2 continuation')
+  assert.ok(archR2Posix.includes('Step 2 — Round 2 Lead Reviewer Curation & Confirmation'))
+  assert.ok(archR2Posix.includes('Step 3 — Pause Read-Only & Finalize Round 2 / 2'))
 }))
 
 // ── Test 4: Fail-Closed Security, Concurrency, Length Cap, Bot-Home-Readonly & Worker RPC cr.continueNextRound ──
@@ -861,9 +897,11 @@ echo '{"ok":true,"result":{}}'
         /active|progress/i
       )
 
-      // Settle R1 reports
+      // Settle R1 reports (2 reviewers without Lead -> r.1 independent + r.2 peer cross-review)
       fs.writeFileSync(path.join(settledRun.reportDir, 'codex-review.md'), makeReport({ round: 1, verdict: 'PASS' }))
       fs.writeFileSync(path.join(settledRun.reportDir, 'claude-review.md'), makeReport({ round: 1, verdict: 'PASS' }))
+      fs.writeFileSync(path.join(settledRun.reportDir, 'codex-cross-review.md'), makeReport({ round: 1, verdict: 'PASS', crossReview: { round: 1, converged: true, agreements: [], disagreements: [], additions: [] } }))
+      fs.writeFileSync(path.join(settledRun.reportDir, 'claude-cross-review.md'), makeReport({ round: 1, verdict: 'PASS', crossReview: { round: 1, converged: true, agreements: [], disagreements: [], additions: [] } }))
       settledRun = reconcileRunStatus(runReqId)!
       assert.equal(settledRun.canContinueNextRound, true)
 

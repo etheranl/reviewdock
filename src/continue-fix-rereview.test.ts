@@ -1899,9 +1899,11 @@ test('Option 1+ Active Hook Cursor Isolation (runId:rN) when Codex Fast & Devin 
     assert.equal(r1Codex?.slots[0]?.serviceTier, undefined)
     assert.equal(r1Devin?.slots[0]?.model, 'swe-1.5')
 
-    // Settle R1
+    // Settle R1 (2 reviewers without Lead -> r.1 + r.2 peer cross-review)
     fs.writeFileSync(path.join(r1.reportDir, 'codex-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
     fs.writeFileSync(path.join(r1.reportDir, 'devin-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+    fs.writeFileSync(path.join(r1.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+    fs.writeFileSync(path.join(r1.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
     const r1Settled = reconcileRunStatus(r1.clientRequestId)!
 
     // Update R2 config: enable Codex Fast (priority) + change Devin model to claude-opus-4-6-fast

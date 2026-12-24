@@ -100,7 +100,7 @@ export type ArchitectureLensId =
   | 'simplicity-alternatives'
   | 'evolution-operability'
   | 'balanced-synthesis'
-export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo'
+export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'conversation'
 export type RetryScope = 'missing' | 'all'
 export type RetryFallbackReason =
   | 'forced-all'
@@ -154,7 +154,7 @@ export type CrScopePreview = {
   scopeToken?: string
   reviewMode?: ReviewMode
   requestedMode: ReviewScopeMode
-  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'non-git' | 'architecture-baseline' | 'empty'
+  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'non-git' | 'architecture-baseline' | 'conversation' | 'empty'
   isGit: boolean
   branch?: string
   baseline?: string

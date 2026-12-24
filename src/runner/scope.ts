@@ -152,12 +152,67 @@ function makeFullRepoScopeResult(
   }
 }
 
+function makeConversationScopeResult(
+  dir: string,
+  requestedMode: ReviewScopeMode,
+  reviewMode: ReviewMode = DEFAULT_REVIEW_MODE,
+  gitFacts?: { head?: string; branch?: string; rawStatus?: string },
+  fallbackReason?: string
+): ResolvedGitScope {
+  const isGit = Boolean(gitFacts)
+  const head = gitFacts?.head || ''
+  const branch = gitFacts?.branch || ''
+  const rawStatus = gitFacts?.rawStatus || ''
+  const headShort = head ? head.slice(0, 7) : ''
+  const statusLines = rawStatus ? rawStatus.split(/\r?\n/).filter(Boolean) : []
+  const uncommittedCount = statusLines.length
+  const fencedBranch = formatFencedRepoMetadata([['Branch', branch]])
+  const modeLabel = requestedMode === 'auto' ? 'auto → conversation' : 'conversation'
+  const lines = [
+    `Scope mode: ${modeLabel} (active conversation proposal & technical design review${fallbackReason ? `; ${fallbackReason}` : ''})`,
+    `Audit the active conversation's technical proposal / design plan in \`proposal-brief.md\` (distilled in the report directory) and/or Additional Focus Notes grounded against the workspace architecture, design docs/RFCs, and code inside ${dir}.`,
+    'Check BOTH architectural/design soundness (boundaries, trade-offs, failure modes, simplicity) AND concrete implementation/edge-case risks. When auto-fix is enabled outside Bot Home, revise the proposal/design document (`proposal-brief.md` + `revised-proposal.md`) without modifying unrelated source code.',
+    `Automatically skip ${FULL_REPO_SKIP_PATTERNS}.`
+  ]
+  if (isGit) lines.push(`Current HEAD: ${head || 'no commits yet'}`)
+  if (fencedBranch) lines.push(fencedBranch)
+  const refTag =
+    branch && headShort
+      ? `${branch}@${headShort}`
+      : headShort
+        ? headShort
+        : branch
+          ? branch
+          : !isGit
+            ? 'non-git'
+            : ''
+  const summarySuffix = fallbackReason
+    ? (refTag ? `${fallbackReason} · ${refTag}` : fallbackReason)
+    : (refTag || 'active proposal & design')
+  return {
+    preview: {
+      reviewMode,
+      requestedMode,
+      effectiveMode: 'conversation',
+      isGit,
+      ...(branch ? { branch } : {}),
+      ...(headShort ? { headShort } : {}),
+      uncommittedCount,
+      commitCount: 0,
+      summary: `conversation (${summarySuffix})`
+    },
+    ...(isGit ? { statusDigest: digest(rawStatus) } : {}),
+    promptText: lines.join('\n')
+  }
+}
+
 function makeNonGitScopeResult(
   dir: string,
   requestedMode: ReviewScopeMode,
   reviewMode: ReviewMode = DEFAULT_REVIEW_MODE
 ): ResolvedGitScope {
   if (requestedMode === 'full-repo') return makeFullRepoScopeResult(dir, undefined, reviewMode)
+  if (requestedMode === 'conversation') return makeConversationScopeResult(dir, 'conversation', reviewMode, undefined, 'non-git')
   if (reviewMode === 'architecture') {
     return {
       preview: {
@@ -174,6 +229,9 @@ function makeNonGitScopeResult(
         `Automatically skip ${FULL_REPO_SKIP_PATTERNS}.`
       ].join('\n')
     }
+  }
+  if (requestedMode === 'auto') {
+    return makeConversationScopeResult(dir, 'auto', reviewMode, undefined, 'non-git')
   }
   return {
     preview: {
@@ -526,29 +584,18 @@ function assembleGitScopeResult(facts: GitScopeFacts): ResolvedGitScope {
     return makeArchitectureBaselineResult('clean working tree & branch')
   }
 
-  // L2: In auto mode, gracefully fall back when baseline exists but no common ancestor is locally available
-  // (e.g. shallow clones or orphan branches) instead of throwing and blocking review launch.
-  if (baseline && !base) {
-    const reason = `fallback: no common ancestor with ${baseline}`
-    if (uncommittedCount > 0) return makeUncommittedResult(true, reason)
-    if (head) return makeLastCommitResult(true, reason)
-  }
+  // Unified auto mode: review branch commits or uncommitted changes when present;
+  // when the Git workspace is clean (0 branch commits ahead of base and 0 uncommitted changes),
+  // fall back cleanly to reviewing the active conversation / technical proposal (conversation scope)
+  // instead of dead-ending on a clean repository.
   if (baseline && base && base !== head) return makeBranchResult(true)
-  if (uncommittedCount > 0) return makeUncommittedResult(true)
-  if (head) return makeLastCommitResult(true)
-  return {
-    preview: {
-      reviewMode: 'code',
-      requestedMode: 'auto',
-      effectiveMode: 'empty',
-      isGit: true,
-      ...(branch ? { branch } : {}),
-      uncommittedCount: 0,
-      commitCount: 0,
-      summary: 'empty (no commits or changes)'
-    },
-    promptText: 'Current HEAD: no commits yet. Working tree is clean; review project source files or wait for changes.'
+  if (uncommittedCount > 0) {
+    return makeUncommittedResult(true, baseline && !base ? `no common ancestor with ${baseline}` : undefined)
   }
+  if (baseline && !base) {
+    return makeConversationScopeResult(dir, 'auto', reviewMode, { head, branch, rawStatus }, `clean workspace · no common ancestor with ${baseline}`)
+  }
+  return makeConversationScopeResult(dir, 'auto', reviewMode, { head, branch, rawStatus }, 'clean workspace')
 }
 
 function hashUntrackedPathsForBaseline(dir: string, rawStatus: string): string {
@@ -676,6 +723,13 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode, reviewMode
     res.baselineDigest = computeBaselineDigest(rawStatus)
     return res
   }
+  if (requestedMode === 'conversation') {
+    const rawStatus = (() => { try { return readStatusWithFallback() } catch { return '' } })()
+    const res = makeConversationScopeResult(dir, 'conversation', reviewMode, { head, branch, rawStatus })
+    if (head) res.headSha = head
+    res.baselineDigest = computeBaselineDigest(rawStatus)
+    return res
+  }
   const rawStatus = readStatusWithFallback()
   const refs = [ref('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), ...BASELINE_REF_CANDIDATES]
   const baseline = head && refs.find(name => name && ref('rev-parse', '--verify', name + '^{commit}')) || ''
@@ -688,7 +742,7 @@ function readGitScope(dir: string, requestedModeRaw: ReviewScopeMode, reviewMode
     : 0
   const commitSubject = head ? ref('log', '-1', '--format=%s', head).slice(0, 120) : ''
   const autoWillTryBranch = Boolean(baseline && base && base !== head)
-  const needLastCommitCheck = Boolean(head && (requestedMode === 'last-commit' || (reviewMode !== 'architecture' && requestedMode === 'auto' && !autoWillTryBranch && !rawStatus)))
+  const needLastCommitCheck = Boolean(head && requestedMode === 'last-commit')
   const parent = needLastCommitCheck ? ref('rev-parse', '--verify', `${head}~1^{commit}`) : ''
   const missingParentHistory = Boolean(needLastCommitCheck && !parent && /^parent /m.test(git('cat-file', '-p', head).split('\n\n', 1)[0]))
 
@@ -787,6 +841,17 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
     res.baselineDigest = await computeBaselineDigestAsync(head, rawStatus)
     return res
   }
+  if (requestedMode === 'conversation') {
+    const [head, branch, rawStatus] = await Promise.all([
+      refAsync('rev-parse', '--verify', 'HEAD'),
+      refAsync('symbolic-ref', '--short', 'HEAD'),
+      readStatusWithFallbackAsync().catch(() => '')
+    ])
+    const res = makeConversationScopeResult(dir, 'conversation', reviewMode, { head, branch, rawStatus })
+    if (head) res.headSha = head
+    res.baselineDigest = await computeBaselineDigestAsync(head, rawStatus)
+    return res
+  }
   const [head, branch, rawStatus, originHead] = await Promise.all([
     refAsync('rev-parse', '--verify', 'HEAD'),
     refAsync('symbolic-ref', '--short', 'HEAD'),
@@ -817,7 +882,7 @@ async function readGitScopeAsync(dir: string, requestedModeRaw: ReviewScopeMode,
     ? Number(await gitAsync('rev-list', '--count', head))
     : 0
   const autoWillTryBranch = Boolean(baseline && base && base !== head)
-  const needLastCommitCheck = Boolean(head && (requestedMode === 'last-commit' || (reviewMode !== 'architecture' && requestedMode === 'auto' && !autoWillTryBranch && !rawStatus)))
+  const needLastCommitCheck = Boolean(head && requestedMode === 'last-commit')
   const parent = needLastCommitCheck ? await refAsync('rev-parse', '--verify', `${head}~1^{commit}`) : ''
   let missingParentHistory = false
   if (needLastCommitCheck && !parent) {

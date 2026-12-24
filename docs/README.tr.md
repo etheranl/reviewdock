@@ -30,7 +30,7 @@
 
 - **8 Yapay Zeka Ajanıyla Kör Noktaları Yakalayın**: **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** ve **MiMo Code** üzerinde paralel bağımsız denetimler çalıştırın; aynı araçta çok modelli ek yuvalar (`+`) ve `2x` konsensüs rozetiyle.
 - **★ Lead Reviewer Gürültüyü Eler**: İsteğe bağlı bir **★ Lead Reviewer**, yinelenen bulguları kök nedenlerde birleştirir, engelleyicileri `#1/#2` sıralar, 2.+ tur düzeltme farklarını denetler, önem derecesini yeniden değerlendirir ve yanlış pozitif veya aşırı mühendisliği eler.
-- **Birleşik Kod ve Mimari Döngüleri — Otomatik Düzeltme VEYA Salt Okunur Duraklama**: Her Mimari turu tek turda **bağımsız inceleme → tur içi çapraz inceleme → Lead kararı** yürütür. **Otomatik düzeltme AÇIK** iken kod/öneri düzenlemeleri (LIFO `fix-*.patch` geri alma ve ana düğmede **Düzelt ve incele (TN)** + manuel düzeltmeler için salt okunur **Sadece incele (TN)** + **Yeni inceleme** ile) uygular; **KAPALI** iken her tur sonrası duraklar, isteğe bağlı sahip notuyla ana düğmede **Tur N devam et** sunar.
+- **Birleşik Kod ve Mimari İnceleme Akışı — Anahtarsız Otomatik Yakınsama**: Her inceleme **hem somut uygulama hatalarını hem mimari/tasarım kalitesini birlikte** denetler ve 6 kapsam sunar (`Oto`, `Commit edilmemiş`, `Son commit`, `Dal`, `Tüm depo` ve `Mevcut sohbet / tasarım`; temiz depoda veya Git dışı klasörde `Oto` otomatik olarak `Mevcut sohbet / tasarım` kapsamına geçer). `>= 2` inceleyiciyle **★ Lead Reviewer** seçilirse doğrudan Lead kürasyonu çalışır (çapraz inceleme atlanır); Lead seçilmezse **tur içi eşler arası çapraz inceleme otomatik çalışır**. **Otomatik düzeltme** (`fix-*.patch` LIFO) veya isteğe bağlı notlarla salt okunur duraklama desteklenir.
 - **%100 Yerel Öncelikli, Sıfır Telemetri**: Etkin Orca sohbetinizi yeniden kullanır (0 ek sekme), asla otomatik commit/push yapmaz, bulut/proxy kullanmaz ve Orca açık/koyu temasıyla 11 diline otomatik uyar.
 
 ## 2 Adımda Hızlı Başlangıç
@@ -40,7 +40,7 @@
    orca plugin install etheranl/reviewdock
    ```
    *(Veya Orca arayüzü: **Ayarlar → Eklentiler → Eklenti ekle → Git URL'sinden…** → `https://github.com/etheranl/reviewdock`. Etkinleştirme öncesi tam 5 yetki gösterilir.)*
-2. **İnceleyicileri Seçin ve Başlat'a Tıklayın**: Durum çubuğundan `ReviewDock`'u açın, inceleyicileri (isteğe bağlı **★ Lead** ve **Kod / Mimari** modu) seçip **Başlat**'a basın — raporlar, sıralı bulgu defteri, `file:line` atlamaları ve geri alınabilir yamalar kenar çubuğunda belirir.
+2. **Kapsam ve İnceleyicileri Seçip Başlat'a Tıklayın**: Durum çubuğundan `ReviewDock`'u açın, kapsamı ve inceleyicileri (**★ Lead** seçerseniz doğrudan kürasyon, seçmezseniz otomatik çapraz inceleme) seçip **Başlat**'a basın — raporlar, sıralı bulgu defteri, `file:line` atlamaları ve geri alınabilir yamalar kenar çubuğunda belirir.
 
 ## Görsel Vitrin
 
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Tam Özellik Referansı, Komutlar ve Dosya Yolları</strong></summary>
 
 - **Worktree Profilleri (`workspaceProfiles`)**: `~/.orca/cr-models.json` içinde 3 katmanlı miras (`.lock` + SHA-256 CAS).
-- **5 Kademeli Kapsam, Defter ve Ana Düğmeden Devam**: `Oto`, `Commit yok`, `Dal`, `Son commit`, `Full repo`; `findings-ledger.json` (`RD-NNN`); yazılabilir çalıştırmalarda ana düğmede **Düzelt ve incele (TN)** + salt okunur **Sadece incele (TN)** + **Yeni inceleme**; her iki modda salt okunur duraklama + **`owner-notes.md` (`0o600`) + Tur N devam et**; **Eksikleri yeniden dene (n)**.
+- **6 Kademeli Birleşik Kapsam, Otomatik Yakınsama ve Defter**: `Oto` (temiz depoda `Mevcut sohbet / tasarım` kapsamına döner), `Commit edilmemiş`, `Son commit`, `Dal`, `Full repo` ve `Mevcut sohbet / tasarım`; `findings-ledger.json` (`RD-NNN`); `>= 2` inceleyici + Lead doğrudan kürasyon, Lead yoksa otomatik çapraz inceleme; `owner-notes.md` (`0o600`) ile devam ve **Eksikleri yeniden dene (n)**.
 - **Durdurma Yakınsaması ve Yerel Salt Okunur Önbellekler**: **Durdur**, kesilen turları daima `STOPPED` olarak kapatır. Model keşfi için yalnızca yerel salt okunur olarak `agent-model-catalog.db`, `profile-state.db`, `acp-messages` ve `devin models list` okunur; açıkça `--model` verilmedikçe etkin çalıştırma sırasında `devin acp` için `DEVIN_MODEL` uygulanır.
 - **Komutlar**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; ortam değişkeni `REVIEWDOCK_UI_LOCALE`.
 

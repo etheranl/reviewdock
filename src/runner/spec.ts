@@ -27,6 +27,7 @@ import type {
 import { reviewDocStrings } from '../review-i18n'
 import { COORDINATOR_STATE_FILENAME } from './coordinator-state'
 import {
+  isIntraRoundArchCrossReviewEnabled,
   isLeadConfirmationEnabled,
   isProposerSequentialFixPlan,
   resolveEffectiveFixPlan,
@@ -628,12 +629,31 @@ export function buildReviewSpecMarkdown(
     }
   }
 
+  const isConversationScope = Boolean(
+    run.reviewScope === 'conversation' ||
+    scope.includes('Scope mode: conversation') ||
+    scope.includes('Scope mode: auto → conversation') ||
+    (run.resolvedScopeSummary || '').startsWith('conversation')
+  )
+  if (isConversationScope && !isBotHomeOnly) {
+    const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
+    sections.push(
+      '## Active Conversation Proposal & Design Context',
+      [
+        `1. Check \`${proposalBriefPath}\` first. If it exists, read it thoroughly — it contains the technical proposal, design plan, goals, constraints, and referenced RFC/design doc paths distilled from the active conversation.`,
+        '2. Combine `proposal-brief.md` (if present), Additional Focus Notes, any referenced design docs/RFCs, and relevant repository architecture/code inside the project directory to evaluate both design trade-offs and concrete implementation risks.',
+        '3. If auto-fix is enabled for a proposal-only target, revise only the proposal/design document (`proposal-brief.md` + `revised-proposal.md`) without modifying unrelated source code.'
+      ].join('\n')
+    )
+  }
+
   sections.push(
     [
-      '## Objective Severity Rubric (Anti-Ping-Pong Policy)',
-      '- **High**: reproducible crash/hang, data loss or corruption, security vulnerability, or deterministic core logic failure.',
-      '- **Medium**: concrete functional, state, or edge-case defect on a real execution path — you MUST cite a specific trigger path and failure consequence. Never rate style preferences, refactoring taste, or hypothetical defensive checks as `Medium`.',
-      '- **Low / Info**: naming, style, minor cleanup, or optional hardening — **advisory only**; NEVER blocks and NEVER triggers automated fixes or another review round.'
+      '## Unified Review Rubric — Implementation Correctness & Architectural Design (Anti-Ping-Pong Policy)',
+      'Inspect **BOTH concrete implementation correctness** (bugs, edge cases, state/concurrency races, security/trust boundaries, error handling, resource leaks) **AND architectural/design quality** (module boundaries, data flow, contract clarity, failure-mode resilience, unnecessary complexity or simpler alternatives):',
+      '- **High**: reproducible crash/hang, data loss or corruption, security or trust-boundary vulnerability, deterministic core logic failure, or fatal architectural/consistency flaw with no safe rollback.',
+      '- **Medium**: concrete functional, state, edge-case, or architectural/coupling defect on a real execution path or design boundary — you MUST cite a specific trigger path, failure scenario, or concrete trade-off. Never rate pure style preferences, formatting taste, or speculative refactors as `Medium`.',
+      '- **Low / Info**: naming, style, minor cleanup, optional future-proofing, or alternative ideas — **advisory only**; NEVER blocks and NEVER triggers automated fixes or another review round.'
     ].join('\n')
   )
 
@@ -688,10 +708,19 @@ export function buildCoordinatorSpecMarkdown(
     reviewerCount: originLineup.length
   })
   const round = isBotHomeOnly ? 1 : (Number.isSafeInteger(run.round) && run.round >= 1 ? Math.min(effectiveMaxRounds, run.round) : 1)
-  const isIntraArchCross = Boolean(isArchitecture && !isBotHomeOnly && originLineup.length >= 2)
-  const hasAutoFix = !isReadOnlyLocked && plan.executor !== 'none'
   const leadEnabled = isLeadConfirmationEnabled(run)
   const leadSlot: ReviewerSlotId | undefined = leadEnabled ? run.leadReviewer : undefined
+  const isIntraArchCross = isIntraRoundArchCrossReviewEnabled({
+    ...run,
+    dispatchMode: 'orchestrated',
+    expected: originLineup,
+    leadReviewer: leadSlot
+  })
+  const isConversationScope = Boolean(
+    run.reviewScope === 'conversation' ||
+    (run.resolvedScopeSummary || '').startsWith('conversation')
+  )
+  const hasAutoFix = !isReadOnlyLocked && plan.executor !== 'none'
   const isReusedCoordinator = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
   const hasSeparateCoordinatorWorkspace = Boolean(
     isReusedCoordinator && (
@@ -972,23 +1001,23 @@ export function buildCoordinatorSpecMarkdown(
     fs.lstatSync(proposalBriefFile, { throwIfNoEntry: false })?.isFile() &&
     (fs.lstatSync(proposalBriefFile, { throwIfNoEntry: false })?.size ?? 0) > 0
   )
-  const proposalDistillationSections: string[] = isReusedCoordinator && (isArchitecture || isBotHomeOnly)
+  const proposalDistillationSections: string[] = isReusedCoordinator && (isArchitecture || isConversationScope || isBotHomeOnly)
     ? proposalBriefAlreadyCarried
       ? [
           '## Step 0 — Reuse Carried-Forward `proposal-brief.md`',
           `- \`${proposalBriefFile}\` was already carried forward from the previous attempt in this round so rerun reviewer(s) audit the exact same distilled proposal brief. Keep it as-is without overwriting it.`
         ]
-      : isArchitecture
+      : (isArchitecture || isConversationScope)
       ? [
           '## Step 0 — Distill Conversation Proposal Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
           [
-            `Before running Step 1 to dispatch sub-reviewers, distill any technical proposal, architecture plan, goals, non-goals, constraints, open trade-offs, and referenced RFC/design doc paths from this conversation into \`${proposalBriefFile}\`:`,
+            `Before running Step 1 to dispatch sub-reviewers, distill any technical proposal, architecture/design plan, goals, non-goals, constraints, open trade-offs, and referenced RFC/design doc paths from this conversation into \`${proposalBriefFile}\`:`,
             hasSeparateCoordinatorWorkspace || isBotHomeOnly
               ? `- Write atomically strictly inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the Bot Home directory (\`${run.coordinatorWorkspacePath || run.workspacePath}\`, including \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`) or the project workspace (\`${run.workspacePath}\`).`
               : `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
-            '- **Data minimization & privacy**: distill ONLY technical architecture facts relevant to this review using workspace-relative paths; strictly exclude secrets, API keys, tokens, credentials, unrelated personal information, or PII (this brief is shared with sub-reviewers).',
+            '- **Data minimization & privacy**: distill ONLY technical facts relevant to this review using workspace-relative paths; strictly exclude secrets, API keys, tokens, credentials, unrelated personal information, or PII (this brief is shared with sub-reviewers).',
             '- Every sub-reviewer spec instructs workers to read `proposal-brief.md` alongside Additional Focus Notes, changed/referenced design docs, and repository code.',
-            '- If no architecture proposal was discussed in this conversation, write a short 2–3 line note in `proposal-brief.md` stating that no separate chat proposal was provided and pointing reviewers to Additional Focus Notes and the repository architecture.'
+            '- If no separate proposal was discussed in this conversation, write a short 2–3 line note in `proposal-brief.md` stating that no separate chat proposal was provided and pointing reviewers to Additional Focus Notes and the workspace.'
           ].join('\n')
         ]
       : [
@@ -1009,7 +1038,7 @@ export function buildCoordinatorSpecMarkdown(
   ]
   if (isIntraArchCross) {
     stateCheckpointBullets.push(
-      `- **During Sub-phase ${round}.2 Intra-Round Peer Cross-Review**: update \`phase: "cross-reviewing"\`, \`reviewMode: "architecture"\`, and \`crossReviewDispatches\` BEFORE Lead curation or settlement (peer cross-review runs inside the same Round ${round}, writing \`<slotId>-cross-review.md\`).`
+      `- **During Sub-phase ${round}.2 Intra-Round Peer Cross-Review**: update \`phase: "cross-reviewing"\`${isArchitecture ? ', `reviewMode: "architecture"`' : ''}, and \`crossReviewDispatches\` BEFORE settlement or fixes (peer cross-review runs automatically inside Round ${round} whenever ≥2 reviewers run without a Lead Reviewer, writing \`<slotId>-cross-review.md\`).`
     )
   }
   if (leadSlot) {
@@ -1184,8 +1213,8 @@ export function buildCoordinatorSpecMarkdown(
         ? '5. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
         : isIntraArchCross
           ? (isWin
-              ? `5. Sub-reviewer session reuse & cleanup: do **NOT** call \`worker-release\` after Sub-phase ${round}.1 (keep live worker sessions available for Sub-phase ${round}.2 intra-round peer cross-review via \`& $orca orchestration send --to dispatch:<dispatchId>\`${leadSlot ? `, and keep Lead \`${leadSlot}\` alive for Sub-phase ${round}.3` : ''}). Release settled sub-reviewers AFTER this round's cross-review${leadSlot ? ' and Lead curation' : ''} complete (or immediately if \`stop-requested.json\` appears), keeping this coordinator conversation open.`
-              : `5. Sub-reviewer session reuse & cleanup: do **NOT** call \`worker-release\` after Sub-phase ${round}.1 (keep live worker sessions available for Sub-phase ${round}.2 intra-round peer cross-review via \`"$ORCA" orchestration send --to dispatch:<dispatchId>\`${leadSlot ? `, and keep Lead \`${leadSlot}\` alive for Sub-phase ${round}.3` : ''}). Release settled sub-reviewers AFTER this round's cross-review${leadSlot ? ' and Lead curation' : ''} complete (or immediately if \`stop-requested.json\` appears), keeping this coordinator conversation open.`)
+              ? `5. Sub-reviewer session reuse & cleanup: do **NOT** call \`worker-release\` after Sub-phase ${round}.1 (keep live worker sessions available for Sub-phase ${round}.2 intra-round peer cross-review via \`& $orca orchestration send --to dispatch:<dispatchId>\`). Release settled sub-reviewers AFTER this round's cross-review completes via \`& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json\` (or immediately if \`stop-requested.json\` appears), keeping this coordinator conversation open.`
+              : `5. Sub-reviewer session reuse & cleanup: do **NOT** call \`worker-release\` after Sub-phase ${round}.1 (keep live worker sessions available for Sub-phase ${round}.2 intra-round peer cross-review via \`"$ORCA" orchestration send --to dispatch:<dispatchId>\`). Release settled sub-reviewers AFTER this round's cross-review completes via \`"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json\` (or immediately if \`stop-requested.json\` appears), keeping this coordinator conversation open.`)
           : leadSlot
             ? (isWin
                 ? `5. Lead Reviewer session reuse & cleanup: do **NOT** call \`worker-release\` on Lead Reviewer \`${leadSlot}\` after initial review (keep its live session available for Lead Confirmation via \`& $orca orchestration send --to dispatch:<leadDispatchId>\`). Release other settled sub-reviewers once their reports land, and release \`${leadSlot}\` AFTER Lead Confirmation finishes (or immediately if \`stop-requested.json\` appears).`
@@ -1755,8 +1784,13 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
   const targetWorktreeSelector = toWorktreeSelector(run.workspaceId)
   const workerWorktreeArg = hasSeparateCoordinatorWorkspace ? shellSingleQuote(targetWorktreeSelector) : 'current'
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
-  const isIntraArchCross = Boolean(isArchitecture && originLineup.length >= 2)
   const leadSlot = isLeadConfirmationEnabled(run) ? run.leadReviewer : undefined
+  const isIntraArchCross = isIntraRoundArchCrossReviewEnabled({
+    ...run,
+    dispatchMode: 'orchestrated',
+    expected: originLineup,
+    leadReviewer: leadSlot
+  })
   const sameBaseCounts = new Map<AgentId, number>()
   for (const item of run.launched) sameBaseCounts.set(item.agent, (sameBaseCounts.get(item.agent) ?? 0) + 1)
 
@@ -1990,7 +2024,7 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
       `## Step 2 — Sub-phase ${nextRound}.2 Intra-Round Peer Cross-Review (Inside Round ${nextRound})`,
       [
         `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "cross-reviewing"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`, \`crossReviewDispatches\`.`,
-        `2. Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` for every reviewer referencing all peers' Round ${nextRound}.1 \`${roundDir}/<peerSlot>-review.md\` reports${options.ownerNotesPath ? ` and \`${options.ownerNotesPath}\`` : ''}, enforcing strict O8 isolation (forbidding sibling \`*-cross-review.md\`), and writing \`${roundDir}/<slotId>-cross-review.md\` with a \`reviewdock-cross-review\` JSON block.`,
+        `2. Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` for every reviewer referencing all peers' Round ${nextRound}.1 \`${roundDir}/<peerSlot>-review.md\` reports${options.ownerNotesPath ? ` and \`${options.ownerNotesPath}\`` : ''}, enforcing strict O8 isolation (forbidding sibling \`*-cross-review.md\`)${options.regressionLock ? ' and honoring the Round 2+ regression convergence lock (verifying tracked issues and fix regressions only, never expanding out of scope)' : ''}, and writing \`${roundDir}/<slotId>-cross-review.md\` with a \`reviewdock-cross-review\` JSON block.`,
         '3. Dispatch in parallel (prefer reusing live Round ' + nextRound + '.1 sessions, clean fallback to `worker-start`):',
         crossReuseCmd,
         ...crossFallbackLines,
@@ -2096,8 +2130,13 @@ export function buildContinuationCoordinatorSpecMarkdown(
   const targetWorktreeSelector = toWorktreeSelector(run.workspaceId)
   const workerWorktreeArg = hasSeparateCoordinatorWorkspace ? shellSingleQuote(targetWorktreeSelector) : 'current'
   const originLineup = run.originReviewers && run.originReviewers.length > 0 ? run.originReviewers : run.expected
-  const isIntraArchCross = Boolean(isArchitecture && originLineup.length >= 2)
   const leadSlot = isLeadConfirmationEnabled(run) ? run.leadReviewer : undefined
+  const isIntraArchCross = isIntraRoundArchCrossReviewEnabled({
+    ...run,
+    dispatchMode: 'orchestrated',
+    expected: originLineup,
+    leadReviewer: leadSlot
+  })
   const isProposerSeq = isProposerSequentialFixPlan(plan)
   const isSingleSelfFix = plan.executor === 'reviewer' && plan.hasIndependentReReview === false
   const authorAgent: AgentId =
@@ -2471,7 +2510,7 @@ export function buildContinuationCoordinatorSpecMarkdown(
       '```',
       ...(isIntraArchCross
         ? [
-            `5. **Sub-phase ${nextRound}.2 Intra-Round Peer Cross-Review (Inside Round ${nextRound})**: Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` referencing peers' Round ${nextRound}.1 \`*-review.md\` reports (strict O8 isolation — never reading sibling \`*-cross-review.md\`), dispatch in parallel (reusing live Round ${nextRound}.1 sessions via \`orchestration send\` or falling back to \`worker-start\`), collect every \`${roundDir}/<slotId>-cross-review.md\`, and re-run \`${prepareTriageMergeCmd}\` BEFORE ${leadSlot ? 'Lead Confirmation' : 'Hard Stop'}.`
+            `5. **Sub-phase ${nextRound}.2 Intra-Round Peer Cross-Review (Inside Round ${nextRound} — No Lead Selected)**: Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` referencing peers' Round ${nextRound}.1 \`*-review.md\` reports (strict O8 isolation — never reading sibling \`*-cross-review.md\` — AND honoring the Round 2+ regression convergence lock so cross-review challenges false positives and verifies regressions without expanding scope), dispatch in parallel (reusing live Round ${nextRound}.1 sessions via \`orchestration send\` or falling back to \`worker-start\`), collect every \`${roundDir}/<slotId>-cross-review.md\`, and re-run \`${prepareTriageMergeCmd}\` BEFORE Hard Stop.`
           ]
         : [])
     ].join('\n')

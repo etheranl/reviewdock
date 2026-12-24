@@ -50,7 +50,7 @@ export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareT
 export {
   countRemainingActionableBlocking, evaluateContinueFixAndReReview, evaluateContinueNextRound, evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
-  isIntraRoundArchCrossReviewEnabled, isIntraRoundArchCrossReviewPendingOrActive,
+  isIntraRoundArchCrossReviewEnabled, isIntraRoundArchCrossReviewPendingOrActive, isIntraRoundPeerCrossReviewEnabled,
   isLeadConfirmationEnabled, isLeadConfirmationPendingOrActive, isLeadConfirmationRequiredForRound,
   isLegacyArchCrossReviewRun, isProposerSequentialFixPlan, isRunActive, needsMoreCycles,
   resolveEffectiveFixPlan, resolveEffectiveMaxRounds, resolveFixPatchFileName, resolveFixPlan,

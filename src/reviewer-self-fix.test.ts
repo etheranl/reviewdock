@@ -209,6 +209,10 @@ test('proposer-sequential: when only Slot #2 reports blocking findings, ONLY Slo
       'utf8'
     )
 
+    // Phase 1.2: intra-round peer cross-review reports land (2 reviewers without Lead)
+    fs.writeFileSync(path.join(run.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n', 'utf8')
+    fs.writeFileSync(path.join(run.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":2,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n', 'utf8')
+
     // Phase 2: prepare-triage.mjs computes proposerFixQueue with ONLY devin
     const triageOut = JSON.parse(runPrepareTriage(run.reportDir)) as {
       proposerFixQueue: Array<{ slotId: string; agent: string; issueIds: string[]; findingCount: number; highCount: number; mediumCount: number }>
@@ -340,6 +344,10 @@ test('proposer-sequential: consensus ownership, duplicate same-agent slots (devi
       ].join('\n'),
       'utf8'
     )
+
+    // Phase 1.2: intra-round peer cross-review reports land (2 reviewers without Lead)
+    fs.writeFileSync(path.join(run.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n', 'utf8')
+    fs.writeFileSync(path.join(run.reportDir, 'devin__2-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n', 'utf8')
 
     // prepare-triage.mjs assigns consensus RD-001 ONLY to first proposer (`devin`), never duplicated in `devin__2`
     const triage = JSON.parse(runPrepareTriage(run.reportDir)) as {

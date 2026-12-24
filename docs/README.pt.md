@@ -30,7 +30,7 @@
 
 - **Encontre pontos cegos com 8 agentes de IA**: Execute auditorias paralelas independentes com **Codex**, **Claude**, **Antigravity (Gemini/Claude)**, **Devin**, **Cursor**, **Pi**, **OpenCode** e **MiMo Code**, além de slots multimodelo da mesma ferramenta (`+`) com consenso `2x`.
 - **★ Lead Reviewer faz curadoria e corta ruído**: Designe um **★ Lead Reviewer** opcional para mesclar duplicados na causa raiz, priorizar bloqueadores `#1/#2`, auditar diffs de correção a partir da Rodada 2+, recalibrar severidades e podar falsos positivos ou superengenharia.
-- **Ciclos unificados de Código e Arquitetura — Autocorreção OU pausa somente leitura**: Cada rodada de Arquitetura executa **revisão independente → revisão cruzada intrarrodada → decisão do Lead** em 1 rodada. Com **Autocorreção ligada**, aplica ajustes no código/proposta (com `fix-*.patch` desfazíveis em LIFO e botão principal **Corrigir e revisar (RN)** + **Só revisar (RN)** somente leitura para ajustes manuais + **Nova revisão**); desligada, pausa após cada rodada para leitura, notas opcionais e o botão principal **Continuar rodada N**.
+- **Revisão unificada de Código e Arquitetura — Convergência automática sem interruptor**: Cada revisão avalia **tanto bugs de implementação quanto qualidade arquitetural/design** em 6 escopos (`Auto`, `Não commitado`, `Último commit`, `Branch`, `Repositório completo` e `Conversa / Proposta`; em repos limpos ou sem Git, `Auto` recorre suavemente a `Conversa / Proposta`). Com `>= 2` revisores, escolher **★ Lead Reviewer** executa curadoria direta do Lead (sem revisão cruzada); sem Lead, executa automaticamente **revisão cruzada intrarrodada entre pares**. Compatível com **Autocorreção** (`fix-*.patch` LIFO) ou pausa somente leitura com notas opcionais.
 - **100% local, zero telemetria**: Reaproveita seu chat ativo do Orca (0 abas extras), nunca faz commit/push automático, sem servidores externos nem proxies, acompanhando os temas claro/escuro e 11 idiomas do Orca.
 
 ## Início rápido em 2 passos
@@ -40,7 +40,7 @@
    orca plugin install etheranl/reviewdock
    ```
    *(Ou na UI do Orca: **Configurações → Plugins → Adicionar plugin → De URL Git…** → `https://github.com/etheranl/reviewdock`. O Orca exibe exatamente as 5 permissões antes de ativar.)*
-2. **Escolha revisores e clique em Iniciar**: Abra `ReviewDock` na barra de status, escolha os revisores (com **★ Lead** e modo **Código / Arquitetura** opcionais) e clique em **Iniciar** — relatórios, livro priorizado, saltos `file:line` e patches desfazíveis aparecem direto na barra lateral.
+2. **Escolha escopo e revisores e clique em Iniciar**: Abra `ReviewDock` na barra de status, escolha escopo e revisores (**★ Lead** para curadoria direta ou sem Lead para revisão cruzada automática) e clique em **Iniciar** — relatórios, livro priorizado, saltos `file:line` e patches desfazíveis aparecem direto na barra lateral.
 
 ## Prévia visual
 
@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v1.7.0/skills/c
 <summary><strong>Referência completa, comandos e caminhos</strong></summary>
 
 - **Perfis por worktree (`workspaceProfiles`)**: herança em 3 níveis em `~/.orca/cr-models.json` (`.lock` + SHA-256 CAS).
-- **Escopo em 5 níveis, livro e continuação no botão principal**: `Auto`, `Não commitado`, `Branch`, `Último commit`, `Full repo`; `findings-ledger.json` (`RD-NNN`); botão principal **Corrigir e revisar (RN)** + **Só revisar (RN)** (somente leitura) + **Nova revisão** em execuções graváveis; pausa somente leitura + **`owner-notes.md` (`0o600`) + Continuar rodada N** em ambos os modos; **Reexecutar faltantes (n)**.
+- **Escopo unificado em 6 níveis, convergência automática e livro**: `Auto` (recorre a `Conversa / Proposta` quando o repo está limpo), `Não commitado`, `Último commit`, `Branch`, `Full repo` e `Conversa / Proposta`; `findings-ledger.json` (`RD-NNN`); `>= 2` revisores com Lead fazem curadoria direta e sem Lead fazem revisão cruzada automática; continuação com `owner-notes.md` (`0o600`) e **Reexecutar faltantes (n)**.
 - **Convergência ao parar e caches locais somente leitura**: **Parar** encerra rodadas interrompidas sempre como `STOPPED`. Para descoberta de modelos, lê localmente em modo somente leitura `agent-model-catalog.db`, `profile-state.db`, `acp-messages` e `devin models list`; `DEVIN_MODEL` aplica-se a `devin acp` durante execuções ativas, exceto se `--model` explícito for informado.
 - **Comandos**: `ReviewDock: Toggle Panel`, `ReviewDock: Start Workspace Review`, `ReviewDock: Refresh Model Catalog`; variável `REVIEWDOCK_UI_LOCALE`.
 

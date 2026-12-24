@@ -1701,7 +1701,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     if (syncLeadConfirmationStateFromLedger(current)) {
       changed = true
     }
-    if (current.reviewMode === 'architecture') {
+    if (current.reviewMode === 'architecture' || isIntraRoundArchCrossReviewEnabled(current) || current.architectureCrossReview) {
       const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
       if (!stableJsonEquals(current.architectureCrossReview || null, nextArchCross || null)) {
         if (nextArchCross) current.architectureCrossReview = nextArchCross
@@ -1718,7 +1718,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     if (syncLeadConfirmationStateFromLedger(current)) {
       changed = true
     }
-    if (current.reviewMode === 'architecture') {
+    if (current.reviewMode === 'architecture' || isIntraRoundArchCrossReviewEnabled(current) || current.architectureCrossReview) {
       const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
       if (!stableJsonEquals(current.architectureCrossReview || null, nextArchCross || null)) {
         if (nextArchCross) current.architectureCrossReview = nextArchCross
@@ -2066,9 +2066,9 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
 }
 
 export function reconcileExternalRoundFixArtifacts(run: Run, dir: string, parentDir?: string): boolean {
-  // H-01: Architecture mode and Bot-chat-only mode are strictly read-only — never capture git worktree trees,
+  // H-01: Legacy read-only architecture mode and Bot-chat-only mode are strictly read-only — never capture git worktree trees,
   // write `.fix-tree-cursor.txt`, or project fixHandoff artifacts.
-  if (run.reviewMode === 'architecture' || run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (isLegacyArchCrossReviewRun(run) || run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   let changed = false
   if (run.stopRequestedAt && run.stopReason !== 'convergence_halted') return false
   const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
@@ -2557,7 +2557,7 @@ export function reconcileExternalRunState(run: Run): Run {
     if (!isReadOnlyLockedExternal && sidecar.fixHandoff) cloned.fixHandoff = structuredClone(sidecar.fixHandoff)
     if (sidecar.leadReviewer) cloned.leadReviewer = sidecar.leadReviewer
     if (sidecar.leadConfirmation) cloned.leadConfirmation = structuredClone(sidecar.leadConfirmation)
-    if (isArchExternal && !isBotReadOnlyExternal && sidecar.architectureCrossReview) {
+    if (!isBotReadOnlyExternal && sidecar.architectureCrossReview) {
       cloned.architectureCrossReview = structuredClone(sidecar.architectureCrossReview)
     }
     if (!isReadOnlyLockedExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
@@ -2619,7 +2619,7 @@ export function reconcileExternalRunState(run: Run): Run {
     }
   }
   let extArchCrossChanged = false
-  if (isArchExternal) {
+  if (isArchExternal || isIntraRoundArchCrossReviewEnabled(cloned) || cloned.architectureCrossReview) {
     const nextArchCross = evaluateArchitectureCrossReview(cloned, dir, nowMs)
     if (!stableJsonEquals(cloned.architectureCrossReview || null, nextArchCross || null)) {
       if (nextArchCross) cloned.architectureCrossReview = nextArchCross

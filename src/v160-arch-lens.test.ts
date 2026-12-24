@@ -319,12 +319,12 @@ test('Batch 4.3: active per-slot lens division is removed — all architecture r
   assert.ok(coordSpec.includes('Step 2.2 — Sub-phase 1.2 Intra-Round Peer Cross-Review'))
   assert.ok(coordSpec.includes('Final Architecture Optimization Recommendation'))
 
-  // Bundled skills/cr/SKILL.md stays pure English and documents unified rubric + multi-round peer cross-review
+  // Bundled skills/cr/SKILL.md stays pure English and documents unified review stream + automatic peer cross-review
   const skillMd = fs.readFileSync(path.resolve('skills/cr/SKILL.md'), 'utf8')
   assert.equal(/[\u4e00-\u9fff]/.test(skillMd), false, 'skills/cr/SKILL.md must remain pure English')
-  assert.ok(skillMd.includes('Unified Full Architecture Rubric'))
+  assert.ok(skillMd.includes('Unified Review Stream'))
   assert.ok(skillMd.includes('reviewdock-cross-review'))
-  assert.ok(skillMd.includes('Final Architecture Optimization Recommendation'))
+  assert.ok(skillMd.includes('Zero-Toggle Automatic Convergence Rule'))
 }))
 
 test('Batch 4.4: architecture partial retry carries proposal-brief.md + valid reports cleanly without lens division and stays compatible with reordered lineups and legacy runs', async () => isolated(async (dir) => {

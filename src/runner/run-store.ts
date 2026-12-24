@@ -990,7 +990,7 @@ export function synthesizeExternalRun(
       }
     : undefined
 
-  const projectedArchCrossReview = isArchExternal && !isBotReadOnlyExternal
+  const projectedArchCrossReview = !isBotReadOnlyExternal
     ? (sidecar?.architectureCrossReview
         ? structuredClone(sidecar.architectureCrossReview)
         : coordState?.phase === 'cross-reviewing'

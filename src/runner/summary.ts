@@ -278,10 +278,9 @@ function resolveItemArchitectureLensReport(
 }
 
 function resolveItemCrossReview(
-  run: Run,
+  _run: Run,
   item: Run['launched'][number]
 ): ReportCrossReviewSummary | undefined {
-  if (run.reviewMode !== 'architecture') return undefined
   if (item.crossReview) return item.crossReview
   if (item.architectureLensReport) return undefined
   if (item.stage !== 'reportReady' || !item.reportPath) return undefined
@@ -290,7 +289,6 @@ function resolveItemCrossReview(
 }
 
 function formatArchitectureCrossReviewOutcome(run: Run, str: ReviewDocStrings): string {
-  if (run.reviewMode !== 'architecture') return ''
   const acr = run.architectureCrossReview
   if (!acr) return ''
   switch (acr.phase) {
@@ -601,7 +599,7 @@ export function computeSummaryFingerprint(run: Run): string {
             })
           : [],
       architectureCrossReview:
-        run.reviewMode === 'architecture' && run.architectureCrossReview
+        run.architectureCrossReview
           ? [
               run.architectureCrossReview.phase,
               run.architectureCrossReview.round,

@@ -338,7 +338,7 @@ test('Git multi-commit, working tree, non-Git scope, locale-aware report languag
   const spec = (run: CrReviewLaunchResult) => fs.readFileSync(path.join(run.reportDir, 'spec-codex.md'), 'utf8')
   const launch = (uiLocale?: 'en' | 'zh' | 'ja') => runMultiAgentReview({ ...options, uiLocale, clientRequestId: randomUUID() })
   const nonGitSpec = spec(launch())
-  assert.match(nonGitSpec, /Review project source code, configuration, and tests/)
+  assert.match(nonGitSpec, /Active Conversation Proposal & Design Context|active conversation|non-git/i)
   assert.match(nonGitSpec, /Write the report in English/)
   assert.match(spec(launch('zh')), /Write the report in Simplified Chinese \(简体中文\)/)
   assert.match(spec(launch('ja')), /Write the report in Japanese \(日本語\)/)
@@ -971,7 +971,7 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   await tick()
   const r1CodexSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-codex.md'), 'utf8')
   const r1AgSpec = fs.readFileSync(path.join(r1.reportDir, 'spec-antigravity.md'), 'utf8')
-  assert.ok(r1CodexSpec.includes('Do not modify project files') && r1CodexSpec.includes('Reviewer-fix mode is ENABLED') && r1CodexSpec.includes('Objective Severity Rubric'))
+  assert.ok(r1CodexSpec.includes('Do not modify project files') && r1CodexSpec.includes('Reviewer-fix mode is ENABLED') && r1CodexSpec.includes('Unified Review Rubric'))
   assert.ok(r1AgSpec.includes('Do not modify project files'))
 
   // Parse fix summary helper
@@ -983,6 +983,8 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   // Both Codex AND Antigravity find blocking defects -> proposer-owned sequential queue [codex, antigravity]
   fs.writeFileSync(r1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":2,"medium":1,"low":0,"info":0} -->\n')
   fs.writeFileSync(r1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":1,"info":0} -->\n')
+  fs.writeFileSync(path.join(r1.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":2,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(r1.reportDir, 'antigravity-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":1,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const fixing0 = reconcileRunStatus(r1.clientRequestId)!
   assert.equal(fixing0.fixHandoff?.phase, 'fixing')
   assert.equal(fixing0.fixHandoff?.fixerRole, 'reviewer')
@@ -1036,6 +1038,8 @@ test('direct fix & cross-review mode: single-agent direct fix, multi-agent seque
   await tick()
   fs.writeFileSync(rStop.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
   fs.writeFileSync(rStop.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n')
+  fs.writeFileSync(path.join(rStop.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(rStop.reportDir, 'antigravity-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const rStopFixing = reconcileRunStatus(rStop.clientRequestId)!
   assert.equal(rStopFixing.fixHandoff?.phase, 'fixing')
   const stoppedFix = await stopActiveReview({ run: rStopFixing, uiLocale: 'zh', execute: execMock })
@@ -1350,6 +1354,8 @@ test('v1.1.0 unified managed-terminal launch (incl. Devin), cross-agent dedup, p
     orchRun.launched[1].reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n# Devin Audit\n'
   )
+  fs.writeFileSync(path.join(orchRun.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(orchRun.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const fixingRun = reconcileRunStatus(orchRun.clientRequestId)!
   assert.equal(fixingRun.fixHandoff?.fixer, 'codex')
   assert.equal(fixingRun.fixHandoff?.phase, 'fixing')
@@ -1537,6 +1543,8 @@ test('focused conversation reuse, native Orca Orchestration dispatch, incrementa
   // Simulate both Round 1 audit reports landing -> baseline cursor saved -> Round 1 fix is assigned to original session agent (`claude`)
   fs.writeFileSync(synced1.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src/a.ts","line":1,"title":"Bad value in a.ts"}]\n```\n')
   fs.writeFileSync(synced1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"src/b.ts","line":1,"title":"Bad value in b.ts"}]\n```\n')
+  fs.writeFileSync(path.join(synced1.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(synced1.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const audited1 = reconcileRunStatus(run1.clientRequestId)!
   assert.equal(audited1.reportsComplete, true)
   assert.ok(fs.existsSync(path.join(audited1.reportDir, '.fix-tree-cursor.txt')))
@@ -1766,6 +1774,9 @@ test('orchestrated direct-fix lifecycle guards, follow-up convergence, stop path
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
   fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":1,"info":0} -->\n')
   fs.writeFileSync(run.launched[2].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  for (const s of ['codex', 'devin', 'claude']) {
+    fs.writeFileSync(path.join(run.reportDir, `${s}-cross-review.md`), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  }
   fs.writeFileSync(path.join(proj, 'src', 'x.ts'), 'export const x = 100\n')
 
   // High 1: Mid-run finalization right after R1 reports land pre-inits reviewer-fixer fixHandoff (`codex`), releases read-only peer audit workers, and keeps fallback coordinator open!
@@ -2149,6 +2160,8 @@ test('devin round-1 self-fix hardening: stale claim recovery, focused-shell reje
   )
   fs.writeFileSync(orchFixRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n')
   fs.writeFileSync(orchFixRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n')
+  fs.writeFileSync(path.join(orchFixRun.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(orchFixRun.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const orchFixing = reconcileRunStatus(orchFixRun.clientRequestId)!
   assert.equal(orchFixing.fixHandoff?.phase, 'fixing')
 
@@ -2450,7 +2463,9 @@ else:
     path.join(r2Dir, 'devin-review.md'),
     '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":0,"info":1} -->\n```reviewdock-findings\n[{"severity":"info","file":"src/a.ts","line":1,"title":"Consider adding JSDoc comment on export"}]\n```\n'
   )
-  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), false, 'Once Round 2 devin-review.md lands, devin must become inactive')
+  fs.writeFileSync(path.join(r2Dir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":0,"info":1} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(r2Dir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS_WITH_NOTES","high":0,"medium":0,"low":0,"info":1} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  assert.equal(hasActiveReviewForAgent(ws.workspaceId, 'devin'), false, 'Once Round 2 devin-review.md and cross-review land, devin must become inactive')
 
   const r2Settled = (await worker.request('cr.getLatestRun'))!
   assert.equal(r2Settled.reportsComplete, true)
@@ -2534,6 +2549,8 @@ test('devin round-2 self-fix: stop during fixApplied/reReviewTriggered settles s
   fs.writeFileSync(path.join(run.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_s_devin', terminal: 'term_s_devin', mode: 'terminal' } }))
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n')
   fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+  fs.writeFileSync(path.join(run.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(run.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
 
   const audit = (await finalizeRunLifecycle({ run, uiLocale: 'en', execute: stubExec }))!
   assert.equal(audit.fixHandoff?.phase, 'fixing')
@@ -2662,14 +2679,14 @@ test('cr.readReport reads summary, detailed agent reports, fix summaries & histo
 }))
 
 test('4-tier review scope (auto/uncommitted/branch/last-commit), single-reviewer active Chat reuse, and worker cr.getScopePreview', async () => isolated(async dir => {
-  // 1. Non-Git folder -> non-git scope
+  // 1. Non-Git folder -> auto falls back to conversation scope
   const nonGit = path.join(dir, 'plain-folder')
   fs.mkdirSync(nonGit)
   const nonGitScope = previewWorkspaceScope(nonGit, 'auto')
   assert.equal(nonGitScope.isGit, false)
-  assert.equal(nonGitScope.effectiveMode, 'non-git')
+  assert.equal(nonGitScope.effectiveMode, 'conversation')
 
-  // 2. Git repo with initial single commit on main -> auto resolves to initial commit
+  // 2. Git repo with initial single commit on main (clean working tree) -> auto falls back to conversation; explicit last-commit resolves initial commit
   const repo = path.join(dir, 'scope-repo')
   fs.mkdirSync(repo)
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
@@ -2682,19 +2699,23 @@ test('4-tier review scope (auto/uncommitted/branch/last-commit), single-reviewer
   const c1 = git('rev-parse', 'HEAD')
 
   const initialAuto = resolveGitScope(repo, 'auto')
-  assert.equal(initialAuto.preview.effectiveMode, 'last-commit')
-  assert.equal(initialAuto.preview.headShort, c1.slice(0, 7))
-  assert.ok(initialAuto.promptText.includes('initial commit'))
+  assert.equal(initialAuto.preview.effectiveMode, 'conversation')
+  const initialLastCommit = resolveGitScope(repo, 'last-commit')
+  assert.equal(initialLastCommit.preview.effectiveMode, 'last-commit')
+  assert.equal(initialLastCommit.preview.headShort, c1.slice(0, 7))
+  assert.ok(initialLastCommit.promptText.includes('initial commit'))
 
-  // 3. Second commit on main, clean working tree -> auto MUST resolve to HEAD~1..HEAD (never an empty A..A range!)
+  // 3. Second commit on main, clean working tree -> auto falls back to conversation; explicit last-commit resolves HEAD~1..HEAD
   fs.writeFileSync(path.join(repo, 'b.ts'), 'export const b = 2\n')
   git('add', '.')
   git('commit', '-m', 'feat: add b.ts')
   const c2 = git('rev-parse', 'HEAD')
   const cleanMainAuto = resolveGitScope(repo, 'auto')
-  assert.equal(cleanMainAuto.preview.effectiveMode, 'last-commit')
-  assert.equal(cleanMainAuto.preview.range, `${c1.slice(0, 7)}..${c2.slice(0, 7)}`)
-  assert.ok(cleanMainAuto.promptText.includes(`${c1}..${c2}`), 'clean main auto must pass exact HEAD~1..HEAD range to all reviewers')
+  assert.equal(cleanMainAuto.preview.effectiveMode, 'conversation')
+  const cleanLastCommit = resolveGitScope(repo, 'last-commit')
+  assert.equal(cleanLastCommit.preview.effectiveMode, 'last-commit')
+  assert.equal(cleanLastCommit.preview.range, `${c1.slice(0, 7)}..${c2.slice(0, 7)}`)
+  assert.ok(cleanLastCommit.promptText.includes(`${c1}..${c2}`), 'explicit last-commit must pass exact HEAD~1..HEAD range to all reviewers')
 
   // Explicit uncommitted on clean main reports 0 uncommitted paths
   const cleanUncommitted = resolveGitScope(repo, 'uncommitted')
@@ -2904,9 +2925,9 @@ test('工作区状态、缺失历史与首轮范围不会改变用户指定的�
   const disconnected = git('commit-tree', 'HEAD^{tree}', '-m', '独立历史')
   git('update-ref', 'refs/remotes/origin/main', disconnected)
   assert.throws(() => resolveGitScope(repo, 'branch'), /no common ancestor/)
-  // L2: auto mode gracefully falls back to last-commit (or uncommitted when dirty) with clear reason instead of throwing
+  // L2: auto mode gracefully falls back to conversation (or uncommitted when dirty) with clear reason instead of throwing
   const autoFallback = resolveGitScope(repo, 'auto')
-  assert.equal(autoFallback.preview.effectiveMode, 'last-commit')
+  assert.equal(autoFallback.preview.effectiveMode, 'conversation')
   assert.match(autoFallback.preview.summary || '', /no common ancestor/i)
   assert.equal(resolveGitScope(repo, 'last-commit').preview.commitCount, 1)
 
@@ -2965,7 +2986,7 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   assert.equal(singleSt.coordinator?.agent, 'antigravity')
   const devinSpecR1 = fs.readFileSync(path.join(singleSt.reportDir, 'spec-devin.md'), 'utf8')
   assert.ok(devinSpecR1.includes('Independent Read-Only Code Review'), 'Background reviewer must stay strictly read-only across all rounds')
-  assert.ok(devinSpecR1.includes('Objective Severity Rubric (Anti-Ping-Pong Policy)'), 'Review spec must include objective severity rubric')
+  assert.ok(devinSpecR1.includes('Unified Review Rubric'), 'Review spec must include unified severity rubric')
   assert.equal(devinSpecR1.includes('Direct Fix & Verification Mode'), false)
   const singleCoordSpec = fs.readFileSync(singleSt.coordinator!.specPath, 'utf8')
   assert.ok(singleCoordSpec.includes('Single-Author Minimal Fix, Convergence Lock & Circuit Breaker'))
@@ -3039,6 +3060,8 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   const r2VerDevin = JSON.stringify(r1BlockingIds.map((id) => ({ issueId: id, result: 'fixed' })))
   fs.writeFileSync(r2St.launched[0].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"issueId":"${r1BlockingIds[1]}","severity":"medium","file":"src/b.ts","line":1,"title":"Remaining bug in b.ts"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerCodex}\n\`\`\`\n`)
   fs.writeFileSync(r2St.launched[1].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"low","file":"src/b.ts","line":1,"title":"Style nit"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerDevin}\n\`\`\`\n`)
+  fs.writeFileSync(path.join(r2St.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(r2St.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const r2Converging = reconcileRunStatus(r2Run.clientRequestId)!
   assert.equal(r2Converging.convergenceHalted, undefined, 'Strictly fewer blocking findings (2 -> 1) must NOT trip convergence breaker')
   assert.equal(r2Converging.fixHandoff?.owner, 'originalSession')
@@ -3082,6 +3105,8 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   const r3VerDevin = JSON.stringify(r2UnresolvedIds.map((id) => ({ issueId: id, result: 'fixed' })))
   fs.writeFileSync(r3St.launched[0].reportPath, `<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n\`\`\`reviewdock-findings\n[{"issueId":"${r2UnresolvedIds[0]}","severity":"high","file":"src/b.ts","line":1,"title":"Re-flagged b.ts after R2 patch"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r3VerCodex}\n\`\`\`\n`)
   fs.writeFileSync(r3St.launched[1].reportPath, `<!-- reviewdock-summary {"round":3,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n\`\`\`reviewdock-verification\n${r3VerDevin}\n\`\`\`\n`)
+  fs.writeFileSync(path.join(r3St.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":3,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":3,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(r3St.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":3,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":3,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const r3Osc = reconcileRunStatus(r3Run.clientRequestId)!
   assert.equal(r3Osc.convergenceHalted?.reason, 'oscillation')
   assert.equal(r3Osc.convergenceHalted?.previousRound, 2)
@@ -3328,7 +3353,7 @@ test('antigravity 首轮自修：终端回执重放与取消信号、工作区�
   process.env.PATH = dir
   try {
     const fallbackNonGit = await previewWorkspaceScopeAsync(plainDir, 'auto', 'ws-plain')
-    assert.equal(fallbackNonGit.effectiveMode, 'non-git')
+    assert.equal(fallbackNonGit.effectiveMode, 'conversation')
     await assert.rejects(previewWorkspaceScopeAsync(gitRepo, 'auto', 'ws-git'))
   } finally {
     process.env.PATH = prevPath
@@ -3869,6 +3894,8 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
   assert.ok(coordSpecText.includes('coordinator-decision.json'), 'Coordinator spec must document mandatory skipped/halted persistence')
   fs.writeFileSync(rSkip.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nFalse positive\n')
   fs.writeFileSync(rSkip.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  fs.writeFileSync(path.join(rSkip.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(rSkip.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const fixingSkip = reconcileRunStatus(rSkip.clientRequestId)!
   assert.equal(fixingSkip.fixHandoff?.phase, 'fixing')
   fs.writeFileSync(
@@ -3886,6 +3913,8 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
   await tick()
   fs.writeFileSync(rDec.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nConflict A\n')
   fs.writeFileSync(rDec.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nConflict B\n')
+  fs.writeFileSync(path.join(rDec.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(rDec.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   assert.equal(reconcileRunStatus(rDec.clientRequestId)!.fixHandoff?.phase, 'fixing')
   fs.writeFileSync(
     path.join(rDec.reportDir, 'coordinator-decision.json'),
@@ -3904,6 +3933,8 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
     await tick()
     fs.writeFileSync(rIdle.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nBug\n')
     fs.writeFileSync(rIdle.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+    fs.writeFileSync(path.join(rIdle.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+    fs.writeFileSync(path.join(rIdle.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
     const stIdle1 = reconcileRunStatus(rIdle.clientRequestId)!
     assert.equal(stIdle1.fixHandoff?.phase, 'fixing')
     const probed1 = (await probeRunLiveStates(stIdle1, execChat))!
@@ -3950,6 +3981,8 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
   sentToChat.length = 0
   fs.writeFileSync(rOsc.launched[0].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"issueId":"RD-001","severity":"high","file":"src.ts","line":1,"title":"Oscillating bug"}]\n```\n```reviewdock-verification\n[{"issueId":"RD-001","result":"regressed"}]\n```\n')
   fs.writeFileSync(rOsc.launched[1].reportPath, '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"}]\n```\n')
+  fs.writeFileSync(path.join(rOsc.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(rOsc.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const haltedRun = reconcileRunStatus(rOsc.clientRequestId)!
   assert.equal(haltedRun.convergenceHalted?.reason, 'oscillation')
   assert.equal(haltedRun.stopReason, 'convergence_halted')
@@ -4225,6 +4258,8 @@ test('M7: fail-closed Undo without changedFiles, pre-fix baseline re-snapshot ex
   // Both audit reports land -> first getRunStatus initializes fixing phase and re-snapshots pre-fix baseline!
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nFix src/fixme.ts\n')
   fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  fs.writeFileSync(path.join(run.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(run.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const fixing = reconcileRunStatus(run.clientRequestId)!
   assert.equal(fixing.fixHandoff?.phase, 'fixing')
   assert.ok(fs.existsSync(path.join(run.reportDir, '.fix-tree-pre-fix.marker')), 'Pre-fix baseline must be re-snapshotted when audit completes')

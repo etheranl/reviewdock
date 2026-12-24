@@ -255,11 +255,11 @@ test('L2: auto scope gracefully falls back on disconnected baseline while explic
   const orphan = git('commit-tree', 'HEAD^{tree}', '-m', 'orphan mainline')
   git('update-ref', 'refs/remotes/origin/main', orphan)
 
-  // Clean working tree -> auto falls back to last-commit with explicit reason
+  // Clean working tree -> auto falls back to conversation with explicit reason
   const cleanSync = resolveGitScope(repo, 'auto')
   const cleanAsync = await resolveGitScopeAsync(repo, 'auto')
-  assert.equal(cleanSync.preview.effectiveMode, 'last-commit')
-  assert.equal(cleanAsync.preview.effectiveMode, 'last-commit')
+  assert.equal(cleanSync.preview.effectiveMode, 'conversation')
+  assert.equal(cleanAsync.preview.effectiveMode, 'conversation')
   assert.match(cleanSync.preview.summary || '', /no common ancestor/i)
   assert.throws(() => resolveGitScope(repo, 'branch'), /no common ancestor/i)
 

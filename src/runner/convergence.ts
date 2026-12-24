@@ -709,11 +709,28 @@ export function evaluateArchitectureCrossReview(
   dir: string,
   now = Date.now()
 ): CrArchitectureCrossReviewState | undefined {
-  if (run.reviewMode !== 'architecture') return undefined
+  const isLegacy = isLegacyArchCrossReviewRun(run)
+  const intraEnabled = isIntraRoundArchCrossReviewEnabled(run)
+  if (!isLegacy && !intraEnabled) {
+    // Preserve backward-compatible `completed` marker ONLY for single-reviewer legacy architecture runs
+    // without an active Lead Reviewer; Lead-curated runs and single-reviewer code runs omit cross-review state.
+    if (run.reviewMode === 'architecture' && !run.leadReviewer) {
+      const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+      const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
+      const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
+      if (userStopped) return { phase: 'stopped', round, maxRounds, intraRound: true, updatedAt: run.stopRequestedAt }
+      const allReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+      if (!allReady || collectUnparsedReportSlots(run.launched).length > 0) {
+        return { phase: 'independent', round, maxRounds, intraRound: true }
+      }
+      const maxReportTs = run.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0) || now
+      return { phase: 'completed', round, maxRounds, intraRound: true, updatedAt: maxReportTs }
+    }
+    return undefined
+  }
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
   const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
-  const isLegacy = isLegacyArchCrossReviewRun(run)
 
   if (!isLegacy) {
     if (userStopped) {
@@ -724,9 +741,6 @@ export function evaluateArchitectureCrossReview(
       return { phase: 'independent', round, maxRounds, intraRound: true }
     }
     const maxReportTs = run.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0) || now
-    if (!isIntraRoundArchCrossReviewEnabled(run)) {
-      return { phase: 'completed', round, maxRounds, intraRound: true, updatedAt: maxReportTs }
-    }
 
     const activeRoundDir =
       run.launched[0]?.reportPath ? path.dirname(run.launched[0].reportPath) : dir
@@ -791,6 +805,52 @@ export function evaluateArchitectureCrossReview(
         }
       }
       const inProgress = anyCrossActivity || coordState?.phase === 'cross-reviewing' || (coordState?.crossReviewDispatches?.length ?? 0) > 0
+      // Anti-deadlock & backward compatibility: if the round already halted for convergence or
+      // advanced into post-triage phases (fixing, verifying, skipped, completed, sign-off, or next round)
+      // without active pending cross-review dispatches, treat cross-review as completed instead of deadlocking.
+      const hasPostCrossPhase = Boolean(
+        run.convergenceHalted ||
+        run.stopReason === 'convergence_halted' ||
+        run.userSignOff ||
+        run.nextRunId ||
+        coordState?.nextRoundDir ||
+        (run.fixHandoff &&
+          (run.fixHandoff.phase === 'fixing' ||
+            run.fixHandoff.phase === 'fixApplied' ||
+            run.fixHandoff.phase === 'reReviewTriggered' ||
+            run.fixHandoff.phase === 'skipped' ||
+            run.fixHandoff.phase === 'halted' ||
+            run.fixHandoff.phase === 'completed')) ||
+        (coordState?.phase &&
+          (coordState.phase === 'fixing' ||
+            coordState.phase === 'verifying' ||
+            coordState.phase === 'skipped' ||
+            coordState.phase === 'completed'))
+      )
+      let hasPostCrossArtifactOnDisk = hasPostCrossPhase
+      if (!hasPostCrossArtifactOnDisk && !inProgress) {
+        if (fs.lstatSync(path.join(activeRoundDir, 'coordinator-decision.json'), { throwIfNoEntry: false })?.isFile()) {
+          hasPostCrossArtifactOnDisk = true
+        } else {
+          try {
+            const names = fs.readdirSync(activeRoundDir)
+            if (names.some(n => /^fix-summary-.+\.md$/i.test(n))) {
+              hasPostCrossArtifactOnDisk = true
+            }
+          } catch { /* ignore */ }
+        }
+      }
+      if (hasPostCrossArtifactOnDisk && !inProgress) {
+        return {
+          phase: 'completed',
+          round,
+          maxRounds,
+          intraRound: true,
+          readySlots,
+          pendingSlots: [],
+          updatedAt: Math.max(maxCrossTs, coordState?.updatedAt || 0)
+        }
+      }
       return {
         phase: inProgress ? 'crossReviewing' : 'awaitingCrossReview',
         round,

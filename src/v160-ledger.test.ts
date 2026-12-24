@@ -815,6 +815,8 @@ test('O11-5: setRunFindingDecision RPC persists triage across managed & external
     run.launched[1].reportPath,
     '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nNo findings.\n'
   )
+  fs.writeFileSync(path.join(run.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(run.reportDir, 'antigravity-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const ready = reconcileRunStatus(run.clientRequestId)!
   assert.equal(ready.findingsLedger?.entries.length, 2)
   assert.equal(ready.gate?.verdict, 'BLOCKED')
@@ -1233,6 +1235,14 @@ test('CR R1 regression (RD-002): prepare-triage.mjs consumes Round 2+ reviewdock
       ]),
       '```'
     ].join('\n')
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'codex-cross-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n'
+  )
+  fs.writeFileSync(
+    path.join(r2Dir, 'antigravity-cross-review.md'),
+    '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n'
   )
 
   const r2Out = JSON.parse(

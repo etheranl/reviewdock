@@ -435,8 +435,12 @@ export function isLegacyArchCrossReviewRun(
 }
 
 /**
- * Returns true for new unified-round Architecture Mode runs with `>= 2` reviewers
- * where peer cross-review (`r.2`) runs INSIDE the same Round `r` right after independent review (`r.1`).
+ * Returns true for unified-round runs where automatic intra-round peer cross-review (`r.2`) runs
+ * INSIDE the same Round `r` right after independent review (`r.1`):
+ * - Zero-toggle convergence rule:
+ *   - `>= 2` reviewers WITH active Lead Reviewer -> Lead curation runs, NO peer cross-review.
+ *   - `>= 2` reviewers WITHOUT active Lead Reviewer -> automatic intra-round peer cross-review runs across ALL scopes.
+ *   - `1` reviewer (or `bot-home-readonly` or `direct` dispatch) -> neither Lead nor peer cross-review.
  */
 export function isIntraRoundArchCrossReviewEnabled(
   run: Partial<
@@ -447,16 +451,17 @@ export function isIntraRoundArchCrossReviewEnabled(
       | 'dispatchMode'
       | 'fixPlan'
       | 'architectureCrossReview'
+      | 'leadReviewer'
       | 'expected'
       | 'originReviewers'
       | 'launched'
     >
   >
 ): boolean {
-  if (run.reviewMode !== 'architecture') return false
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   if (isLegacyArchCrossReviewRun(run)) return false
   if (run.dispatchMode === 'direct') return false
+  if (isLeadConfirmationEnabled(run)) return false
   const lineupCount =
     Array.isArray(run.expected) && run.expected.length > 0
       ? run.expected.length
@@ -467,6 +472,8 @@ export function isIntraRoundArchCrossReviewEnabled(
           : 0
   return lineupCount >= 2
 }
+
+export const isIntraRoundPeerCrossReviewEnabled = isIntraRoundArchCrossReviewEnabled
 
 export function isIntraRoundArchCrossReviewPendingOrActive(
   run: Partial<
@@ -479,6 +486,7 @@ export function isIntraRoundArchCrossReviewPendingOrActive(
       | 'stalledAt'
       | 'fixPlan'
       | 'architectureCrossReview'
+      | 'leadReviewer'
       | 'expected'
       | 'originReviewers'
       | 'launched'
@@ -497,9 +505,8 @@ export function isIntraRoundArchCrossReviewPendingOrActive(
 
 export function isArchitectureCrossReviewEnabled(
   run: Pick<Run, 'reviewMode' | 'isBotHomeOnly' | 'maxRounds' | 'launched'> &
-    Partial<Pick<Run, 'expected' | 'originReviewers' | 'fixPlan' | 'architectureCrossReview' | 'dispatchMode'>>
+    Partial<Pick<Run, 'expected' | 'originReviewers' | 'fixPlan' | 'architectureCrossReview' | 'dispatchMode' | 'leadReviewer'>>
 ): boolean {
-  if (run.reviewMode !== 'architecture') return false
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
   if (isLegacyArchCrossReviewRun(run)) {
     const maxR = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 1
@@ -528,6 +535,7 @@ export function isArchitectureCrossReviewAwaitingNextRound(
       | 'stalledAt'
       | 'fixPlan'
       | 'architectureCrossReview'
+      | 'leadReviewer'
       | 'expected'
       | 'originReviewers'
       | 'launched'
@@ -535,11 +543,12 @@ export function isArchitectureCrossReviewAwaitingNextRound(
   >,
   now = Date.now()
 ): boolean {
-  if (run.reviewMode !== 'architecture' || run.isBotHomeOnly) return false
+  if (run.isBotHomeOnly) return false
   if (run.stopRequestedAt || run.stalledAt) return false
   if (isIntraRoundArchCrossReviewEnabled(run)) {
     return isIntraRoundArchCrossReviewPendingOrActive(run, now)
   }
+  if (run.reviewMode !== 'architecture') return false
   const acr = run.architectureCrossReview
   if (!acr || acr.phase !== 'awaitingCrossReview') return false
   if (run.dispatchMode === 'direct') return false
