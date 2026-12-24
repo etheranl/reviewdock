@@ -297,7 +297,11 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
 
 type ChromiumTestContext = { skip?: (message: string) => void }
 
-function runPanelInChromium(t: ChromiumTestContext | undefined, scenario: string): void {
+function runPanelInChromium(
+  t: ChromiumTestContext | undefined,
+  scenario: string,
+  viewport: { width: number; height: number } = { width: 330, height: 720 }
+): void {
   const chrome = process.env.CR_TEST_CHROME || [
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/usr/bin/chromium',
@@ -368,7 +372,7 @@ function runPanelInChromium(t: ChromiumTestContext | undefined, scenario: string
       .replace('<script>', bridge + '<script>').replace('</body>', scenario + '</body>')
     fs.writeFileSync(path.join(dir,'frame.html'),page)
     const index = path.join(dir,'index.html')
-    fs.writeFileSync(index, '<!doctype html><meta charset="utf-8"><pre id="result">等待完成</pre><script>onmessage=e=>document.getElementById("result").textContent=e.data</script><iframe style="width:330px;height:720px;border:0" src="frame.html"></iframe>')
+    fs.writeFileSync(index, `<!doctype html><meta charset="utf-8"><pre id="result">等待完成</pre><script>onmessage=e=>document.getElementById("result").textContent=e.data</script><iframe style="width:${viewport.width}px;height:${viewport.height}px;border:0" src="frame.html"></iframe>`)
     const result=execFileSync(chrome,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=8000','--dump-dom','file://'+index], {encoding:'utf8', timeout:30000,stdio:['ignore','pipe','pipe']})
     assert.equal(result.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1], '通过')
   } finally { fs.rmSync(dir,{recursive:true,force:true}) }
@@ -540,7 +544,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         act('poll-run').click();await tick();window.nextLatestRun=null;
         check(q('.run-verdict-badge.is-blocked').textContent==='Blocked' && q('.run-total-metric').textContent.includes('11 issues'),'汇总阻塞结论与剩余问题总数');
         check(q('.run-closed-meta').textContent.includes('2 closed') && Boolean(act('open-summary-doc')) && Boolean(act('open-report')),'展示已关闭对话计数与直接打开纪要/报告按钮');
-        check(all('.run-finding-row').length===4 && q('.run-finding-consensus').textContent==='Reported by 2' && act('toggle-findings-list').textContent.includes('5'),'去重缺陷列表默认折叠展示 4 条与 Reported by 2 徽章');
+        check(all('.run-finding-row').length===4 && q('.run-finding-sources-line').textContent.includes('Codex') && q('.run-finding-sources-line').textContent.includes('Antigravity') && act('toggle-findings-list').textContent.includes('5'),'去重缺陷列表默认折叠展示 4 条与合并单行来源');
         act('toggle-findings-list').click();check(all('.run-finding-row').length===5,'点击展开全部去重缺陷');
         q('[data-action="open-finding-file"][data-file="src/auth.ts"]').click();await tick();
         check(latest('cr.openFindingFile').input.file==='src/auth.ts' && latest('cr.openFindingFile').input.line===42,'点击文件行号调用 cr.openFindingFile');
@@ -634,12 +638,12 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         q('.agent-card [data-action="toggle-reviewer"][data-agent="antigravity"]').click();await tick();
         fixture.config.reviewers=['antigravity'];fixture.revision=15;pending['cr.toggleReviewer'].ok(copy(fixture));await tick();
         check(Boolean(q('#cr-clear-selection-btn')) && !act('run-review').disabled,'重新添加代理恢复可用');
-        // 5-tier native <select> review scope selector (including full-repo) & live preview + 330px 11-locale layout check
+        // 6-tier unified native <select> review scope selector (including full-repo & conversation) & live preview + 330px 11-locale layout check
         fixture.uiLocale='en';broadcast(16);await tick();
         const scopeSelect = () => q('#cr-scope-select');
         const scopeOptsInit = [...scopeSelect().options];
-        check(scopeOptsInit.length===5,'展示 5 档审阅范围下拉选项');
-        check(scopeOptsInit.map(o=>o.value).join(',')==='auto,uncommitted,branch,last-commit,full-repo','5 档审阅范围顺序正确');
+        check(scopeOptsInit.length===6,'展示 6 档统一审阅范围下拉选项');
+        check(scopeOptsInit.map(o=>o.value).join(',')==='auto,uncommitted,last-commit,branch,full-repo,conversation','6 档审阅范围顺序正确');
         check(scopeSelect().value==='auto','默认选中自动范围');
         check(Boolean(q('.v3-scope-meta')) && q('.v3-scope-meta').textContent.includes('origin/main..feat/demo'),'展示实时范围预览');
         scopeSelect().value = 'last-commit';
@@ -736,17 +740,17 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           const expectedPrefix = scopePrefixByLocale[lang];
           check(Boolean(wrap) && wrap.getAttribute('for') === 'cr-scope-select', '范围标签包裹原生下拉 ' + lang);
           check(Boolean(prefixEl) && prefixEl.textContent.trim() === expectedPrefix && prefixEl.getAttribute('aria-hidden') === 'true', '外部范围前缀文案准确且对读屏去重 ' + lang);
-          check(Boolean(sel) && sel.options.length === 5 && Boolean(sel.getAttribute('aria-label')), '5 档原生范围下拉存在且具无障碍标签 ' + lang);
+          check(Boolean(sel) && sel.options.length === 6 && Boolean(sel.getAttribute('aria-label')), '6 档原生范围下拉存在且具无障碍标签 ' + lang);
           check(wrap.getBoundingClientRect().right <= 330 && sel.getBoundingClientRect().right <= 330, '范围下拉框不超出 330px ' + lang);
           const optLabels = [...sel.options].map(o => o.textContent.trim());
           check(optLabels.every(lbl => lbl.length > 0 && !lbl.toLowerCase().includes(expectedPrefix.toLowerCase()) && !/[:：]/.test(lbl)), '所有 <option> 仅含简洁范围名且不重复前缀 ' + lang + ': ' + optLabels.join(', '));
           if (lang === 'en') {
-            check(optLabels.join(',') === 'Auto,Uncommitted,Branch,Last commit,Full repo', '英文 5 档简洁范围选项文案: ' + optLabels.join(','));
+            check(optLabels.join(',') === 'Auto,Uncommitted,Last commit,Branch,Full repo,Conversation / Proposal', '英文 6 档简洁范围选项文案: ' + optLabels.join(','));
             prefixEl.click();
             check(document.activeElement === sel, '点击外部前缀自然聚焦原生 <select>');
           }
           if (lang === 'zh') {
-            check(optLabels.join(',') === '自动,未提交,分支改动,最近提交,全仓库', '中文 5 档简洁范围选项文案: ' + optLabels.join(','));
+            check(optLabels.join(',') === '自动,未提交,最近提交,分支改动,全仓库,当前对话 / 方案', '中文 6 档简洁范围选项文案: ' + optLabels.join(','));
             check(q('.v3-scope-meta').textContent === '将审：全仓库源码（排除忽略与二进制文件）', '中文全仓库预览行');
             const appText = q('#app').textContent;
             check(appText.includes('最大评审轮数') && appText.includes('仅剩低优自动通过') && appText.includes('审完关闭子评审对话'), '中文折叠抽屉内策略文案完整');
@@ -1329,10 +1333,12 @@ function checkWorkspaceFocus(t: ChromiumTestContext | undefined, source: 'worksp
   </script>`)
 }
 
-test('R3-M03: continuous focus edits at the drain limit block a mode change', (t?: ChromiumTestContext) => {
+test('R3-M03: continuous focus edits at the drain limit block a scope change', (t?: ChromiumTestContext) => {
   checkWorkspaceFocus(t, 'workspace', `
     editFocus('draft 1');
-    document.querySelector('[data-action="set-review-mode"][data-mode="architecture"]').click();
+    const sel = document.querySelector('#cr-scope-select');
+    sel.value = 'conversation';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
     for (let n = 1; n <= 12; n++) {
       check(requests('cr.setWorkspaceFocus').at(-1)?.focus === 'draft ' + n, 'Expected an in-flight save for draft ' + n);
       editFocus('draft ' + (n + 1));
@@ -1341,12 +1347,12 @@ test('R3-M03: continuous focus edits at the drain limit block a mode change', (t
       pending['cr.setWorkspaceFocus'].ok(copy(fixture));
       await wait(0);
     }
-    check(!requests('cr.setReviewMode').length && focusInput().value === 'draft 13', 'Keep the unsaved draft and original mode');
+    check(!requests('cr.setReviewPolicy').length && focusInput().value === 'draft 13', 'Keep the unsaved draft and original scope');
     check(document.querySelector('#toast.is-error.is-visible'), 'Report the unfinished save');
   `)
 })
 
-test('L-1: unsaveable focus (null workspaceKey) and >4000-char truncated focus never deadlock mode switch', (t?: ChromiumTestContext) => {
+test('L-1: unsaveable focus (null workspaceKey) and >4000-char truncated focus never deadlock scope switch', (t?: ChromiumTestContext) => {
   checkWorkspaceFocus(t, 'global', `
     fixture.workspaceProfile = { workspaceKey: null, displayName: null, source: 'global', hasOverride: false, focus: '' };
     fixture.revision++;
@@ -1354,25 +1360,30 @@ test('L-1: unsaveable focus (null workspaceKey) and >4000-char truncated focus n
     await wait(0);
 
     editFocus('unsaved local focus without workspaceKey');
-    document.querySelector('[data-action="set-review-mode"][data-mode="architecture"]').click();
+    const setScope = (val) => {
+      const sel = document.querySelector('#cr-scope-select');
+      sel.value = val;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setScope('conversation');
     await wait(0);
     check(requests('cr.setWorkspaceFocus').length === 0, 'Must not attempt cr.setWorkspaceFocus when workspaceKey is null');
-    check(requests('cr.setReviewMode').length === 1 && requests('cr.setReviewMode')[0].reviewMode === 'architecture', 'Mode switch proceeds when workspaceKey is null');
+    check(requests('cr.setReviewPolicy').length === 1 && requests('cr.setReviewPolicy')[0].reviewScope === 'conversation', 'Scope switch proceeds when workspaceKey is null');
     check(!document.querySelector('#toast.is-error.is-visible'), 'No false save-failed error toast when workspaceKey is null');
 
-    fixture.config.reviewMode = 'architecture';
+    fixture.config.reviewPolicy.reviewScope = 'conversation';
     fixture.revision++;
-    pending['cr.setReviewMode'].ok(copy(fixture));
+    pending['cr.setReviewPolicy'].ok(copy(fixture));
     await wait(0);
-    check(document.querySelector('[data-action="set-review-mode"][data-mode="architecture"]').getAttribute('aria-checked') === 'true', 'Architecture mode active');
-    check(focusInput().value === 'unsaved local focus without workspaceKey', 'Local focus text preserved across mode switch');
+    check(document.querySelector('#cr-scope-select').value === 'conversation', 'Conversation scope active');
+    check(focusInput().value === 'unsaved local focus without workspaceKey', 'Local focus text preserved across scope switch');
 
     publishProfile('workspace', '');
     await wait(0);
     const overlong = 'x'.repeat(4500);
     const truncated = 'x'.repeat(4000);
     editFocus(overlong);
-    document.querySelector('[data-action="set-review-mode"][data-mode="code"]').click();
+    setScope('auto');
     await wait(0);
     check(requests('cr.setWorkspaceFocus').length === 1, 'Overlong focus sends a single save request');
     check(requests('cr.setWorkspaceFocus')[0].focus === truncated, 'Overlong focus normalized to 4000 chars before save');
@@ -1382,13 +1393,13 @@ test('L-1: unsaveable focus (null workspaceKey) and >4000-char truncated focus n
     pending['cr.setWorkspaceFocus'].ok(copy(fixture));
     await wait(0);
     check(requests('cr.setWorkspaceFocus').length === 1, 'Server-truncated 4000-char focus does not retry 12 times');
-    check(requests('cr.setReviewMode').length === 2 && requests('cr.setReviewMode')[1].reviewMode === 'code', 'Mode switch proceeds cleanly after 4000-char save');
+    check(requests('cr.setReviewPolicy').length === 2 && requests('cr.setReviewPolicy')[1].reviewScope === 'auto', 'Scope switch proceeds cleanly after 4000-char save');
 
-    fixture.config.reviewMode = 'code';
+    fixture.config.reviewPolicy.reviewScope = 'auto';
     fixture.revision++;
-    pending['cr.setReviewMode'].ok(copy(fixture));
+    pending['cr.setReviewPolicy'].ok(copy(fixture));
     await wait(0);
-    check(document.querySelector('[data-action="set-review-mode"][data-mode="code"]').getAttribute('aria-checked') === 'true', 'Code mode active');
+    check(document.querySelector('#cr-scope-select').value === 'auto', 'Auto scope active');
     check(!document.querySelector('#toast.is-error.is-visible'), 'No error toast after truncated focus save');
   `)
 })
@@ -1750,8 +1761,8 @@ test('real Chromium supports same-tool multi-slot copies, limits, Devin extra sl
 
         check(q('[data-progress-slot="antigravity"] .run-agent-name').textContent === 'Antigravity · Claude Opus 5.5', '主槽位进度行显示模型区分名');
         check(q('[data-progress-slot="antigravity__2"] .run-agent-name').textContent === 'Antigravity · Gemini 4 Carbon', '副本槽位进度行显示模型区分名');
-        const srcChips = all('.run-finding-src-chip').map(el => el.textContent);
-        check(q('.run-finding-consensus').textContent === 'Reported by 2' && srcChips.includes('Claude Opus 5.5') && srcChips.includes('Gemini 4 Carbon'), '去重缺陷展示 Reported by 2 共识及两枚模型来源芯片');
+        const srcLineText = q('.run-finding-sources-line').textContent;
+        check(srcLineText.includes('Claude Opus 5.5') && srcLineText.includes('Gemini 4 Carbon'), '去重缺陷单行展示两枚模型来源: ' + srcLineText);
 
         // Undo & reapply patch on extra slot antigravity__2
         q('[data-fix-slot="antigravity__2"] [data-action="revert-fix-patch"]').click();
@@ -2020,10 +2031,10 @@ test('v1.4.0 Wave 3 regression (L1, L3, M9): all 11 locales render clean removeS
           row1 === 'Devin · Claude Fable 5.2 · High' && row2 === 'Devin · Claude Fable 5.2 · Max',
           'L1 进度行应对重名旧 displayLabel 自动按思考档位消歧，实际: ' + JSON.stringify([row1, row2])
         );
-        const srcChipsL1 = all('.run-finding-src-chip').map(el => el.textContent);
+        const srcLineL1 = q('.run-finding-sources-line').textContent;
         check(
-          srcChipsL1.includes('Claude Fable 5.2 · High') && srcChipsL1.includes('Claude Fable 5.2 · Max'),
-          'L1 去重来源芯片应显示思考档位消歧名，实际: ' + JSON.stringify(srcChipsL1)
+          srcLineL1.includes('Claude Fable 5.2 · High') && srcLineL1.includes('Claude Fable 5.2 · Max'),
+          'L1 去重来源行应显示思考档位消歧名，实际: ' + srcLineL1
         );
         check(document.documentElement.scrollWidth === 330, 'L1 双 Devin 进度面板 330px 零横向溢出');
 
@@ -2291,38 +2302,40 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        const codePill = () => q('[data-action="set-review-mode"][data-mode="code"]');
-        const archPill = () => q('[data-action="set-review-mode"][data-mode="architecture"]');
-        check(Boolean(codePill()) && Boolean(archPill()), '应渲染 Code / Architecture 二态切换');
-        check(codePill().getAttribute('aria-checked') === 'true' && archPill().getAttribute('aria-checked') === 'false', '默认选中 Code 模式');
+        check(!q('.v3-mode-seg'), '统一审阅流移除顶部代码/架构二态切换');
+        const scopeSel = () => q('#cr-scope-select');
+        check(Boolean(scopeSel()), '渲染统一范围选择器');
+        const scopeVals = [...scopeSel().options].map(o => o.value);
+        check(scopeVals.join(',') === 'auto,uncommitted,last-commit,branch,full-repo,conversation', '统一 6 档范围选项完整: ' + scopeVals.join(','));
         const codePlaceholder = q('#cr-focus-input').placeholder;
 
-        // 1. Keyboard ArrowRight toggles Code -> Architecture
-        codePill().focus();
-        codePill().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        // 1. Switch scope to conversation -> triggers cr.setReviewPolicy(reviewScope: conversation) and cr.getScopePreview
+        scopeSel().value = 'conversation';
+        scopeSel().dispatchEvent(new Event('change', { bubbles: true }));
         await tick();
-        check(latest('cr.setReviewMode')?.input?.reviewMode === 'architecture', '键盘 ArrowRight 调用 cr.setReviewMode(architecture)');
+        check(latest('cr.setReviewPolicy')?.input?.reviewScope === 'conversation', '选择对话/方案触发 cr.setReviewPolicy(reviewScope: conversation)');
+        fixture.config.reviewPolicy.reviewScope = 'conversation';
         fixture.config.reviewMode = 'architecture';
         fixture.revision++;
-        pending['cr.setReviewMode'].ok(copy(fixture));
+        pending['cr.setReviewPolicy'].ok(copy(fixture));
         await tick();
         await tick();
 
-        check(archPill().getAttribute('aria-checked') === 'true' && codePill().getAttribute('aria-checked') === 'false', '切换后 Architecture 激活');
+        check(scopeSel().value === 'conversation', '切换后 conversation 范围激活');
         const archPlaceholder = q('#cr-focus-input').placeholder;
-        check(archPlaceholder !== codePlaceholder && /proposal|RFC|architecture/i.test(archPlaceholder), 'Architecture 模式下 focus placeholder 动态切换: ' + archPlaceholder);
+        check(archPlaceholder !== codePlaceholder && /proposal|RFC|architecture/i.test(archPlaceholder), 'Legacy architecture 模式下 focus placeholder 兼容切换: ' + archPlaceholder);
 
-        // Verify scope preview refreshed with mode: 'architecture' and clean tree is launchable
-        check(latest('cr.getScopePreview')?.input?.mode === 'architecture', '切换模式触发 cr.getScopePreview(mode: architecture)');
-        check(!q('.v3-scope-meta').classList.contains('is-warn'), '干净仓库 Architecture 预览不标告警');
-        check(!q('[data-action="run-review"]').disabled, '干净仓库 Architecture 模式可直接启动评审');
+        // Verify scope preview refreshed cleanly and clean tree is launchable
+        check(latest('cr.getScopePreview')?.input?.scope === 'conversation', '切换范围触发 cr.getScopePreview(scope: conversation)');
+        check(!q('.v3-scope-meta').classList.contains('is-warn'), '干净仓库 conversation 预览不标告警');
+        check(!q('[data-action="run-review"]').disabled, '干净仓库 conversation 范围可直接启动评审');
 
-        // Verify maxRounds stepper (in options drawer) and 3-way Auto-fix segmented control remain enabled & interactive in Architecture mode (non-Bot-Home)
+        // Verify maxRounds stepper (in options drawer) and 3-way Auto-fix segmented control remain enabled & interactive
         q('[data-action="toggle-options-drawer"]').click();
         await tick();
         const stepBtns = all('[data-action="step-max-rounds"]');
         const reviewerFixBtn = q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]');
-        check(stepBtns.length === 2 && !stepBtns[0].disabled, 'Architecture 模式下 maxRounds 步进减号按钮保持可用');
+        check(stepBtns.length === 2 && !stepBtns[0].disabled, '统一流下 maxRounds 步进减号按钮保持可用');
         check(Boolean(reviewerFixBtn) && !reviewerFixBtn.disabled && reviewerFixBtn.getAttribute('aria-checked') === 'true', 'Architecture 模式下自动修复保持 Reviewers 激活');
         check(q('#cr-fix-plan-preview-slot [data-fix-plan-executor]').dataset.fixPlanExecutor === 'reviewer', 'fixPlanPreview 在 Architecture 模式下按策略展示 reviewer 执行器');
         stepBtns[0].click();
@@ -2342,7 +2355,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
         q('[data-action="run-review"]').click();
         await tick();
         const runCall = latest('cr.runReview');
-        check(runCall?.input?.mode === 'architecture' && runCall?.input?.expectedScopeToken === 'scope-arch-clean-auto', '启动 Architecture 评审时 cr.runReview 携带 mode=architecture 与对齐 scopeToken');
+        check(runCall?.input?.mode === 'architecture' && runCall?.input?.expectedScopeToken === 'scope-arch-clean-conversation', '启动 Architecture 评审时 cr.runReview 携带 mode=architecture 与对齐 scopeToken: ' + JSON.stringify(runCall?.input));
         const archRun = {
           runId: '20261212T100000Z-arch1',
           revision: 2,
@@ -2512,7 +2525,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           check(document.documentElement.scrollWidth === 330, loc + ' Architecture 进行中 330px 零横向溢出，实际: ' + document.documentElement.scrollWidth);
         }
 
-        // 4. Settle active run cleanly -> verify Code/Architecture mode pills across all 11 locales, then Keyboard ArrowLeft switches back Architecture -> Code and restores controls & stored values
+        // 4. Settle active run cleanly, clear back to idle -> verify unified 6-option scope select across all 11 locales, then switch conversation -> auto and confirm preserved stored values
         events['cr.runChanged']({
           ...copy(activeArchRun),
           revision: 4,
@@ -2521,34 +2534,36 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           launched: activeArchRun.launched.map(item => ({ ...item, stage: 'reportReady', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }))
         });
         await tick();
-        for (const [loc, [expCode, expArch]] of Object.entries(expectedModeLabels)) {
+        q('[data-action="clear-run"]').click();
+        await tick();
+        for (const loc of Object.keys(expectedModeLabels)) {
           fixture.uiLocale = loc;
           fixture.revision++;
           events['cr.stateChanged'](copy(fixture));
           await tick();
-          check(codePill().textContent.trim() === expCode, loc + ' Code 标签不匹配: ' + codePill().textContent);
-          check(archPill().textContent.trim() === expArch, loc + ' Architecture 标签不匹配: ' + archPill().textContent);
-          check(codePill().scrollWidth <= codePill().clientWidth + 1, loc + ' Code 按钮文本截断');
-          check(archPill().scrollWidth <= archPill().clientWidth + 1, loc + ' Architecture 按钮文本截断');
+          check(!q('.v3-mode-seg'), loc + ' 统一审阅流不显示冗余模式切换');
+          check(scopeSel() && scopeSel().options.length === 6, loc + ' 统一审阅流渲染 6 档范围');
+          check(document.documentElement.scrollWidth === 330, loc + ' 空闲态 330px 零横向溢出: ' + document.documentElement.scrollWidth);
         }
         fixture.uiLocale = 'en';
         fixture.revision++;
         events['cr.stateChanged'](copy(fixture));
         await tick();
-        archPill().focus();
-        archPill().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+        scopeSel().value = 'auto';
+        scopeSel().dispatchEvent(new Event('change', { bubbles: true }));
         await tick();
-        check(latest('cr.setReviewMode')?.input?.reviewMode === 'code', '键盘 ArrowLeft 切回 Code 模式');
+        check(latest('cr.setReviewPolicy')?.input?.reviewScope === 'auto', '切回 auto 范围调用 cr.setReviewPolicy(reviewScope: auto)');
+        fixture.config.reviewPolicy.reviewScope = 'auto';
         fixture.config.reviewMode = 'code';
         fixture.revision++;
-        pending['cr.setReviewMode'].ok(copy(fixture));
+        pending['cr.setReviewPolicy'].ok(copy(fixture));
         await tick();
         await tick();
 
-        check(codePill().getAttribute('aria-checked') === 'true', '切回后 Code 激活');
-        check(q('#cr-focus-input').placeholder === codePlaceholder, '切回 Code 后恢复原 placeholder');
-        check(q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]').getAttribute('aria-checked') === 'true', '切回 Code 后恢复自动修复原值 Reviewers');
-        check(q('.stepper-val').textContent.includes('5'), '切回 Code 后完整保留原 maxRounds=5');
+        check(scopeSel().value === 'auto', '切回后 auto 激活');
+        check(q('#cr-focus-input').placeholder === codePlaceholder, '切回默认模式后恢复原 placeholder');
+        check(q('[data-action="set-fix-mode"][data-fix-mode="reviewer"]').getAttribute('aria-checked') === 'true', '切回后保留自动修复原值 Reviewers');
+        check(q('.stepper-val').textContent.includes('5'), '切回后完整保留原 maxRounds=5');
         check(errors.length === 0, errors.join('|'));
       }
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
@@ -2556,32 +2571,36 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
   runPanelInChromium(t, scenario)
 })
 
-test('real Chromium hardens M-02/M-03/M-04 mode toggle races: focus blur CAS, rapid mouse round-trip, and delayed receipt across workspace switch', (t?: ChromiumTestContext) => {
+test('real Chromium hardens M-02/M-03/M-04 scope switch races: focus blur CAS, rapid round-trip, and delayed receipt across workspace switch', (t?: ChromiumTestContext) => {
   const scenario = `<script>
       const q = sel => document.querySelector(sel);
       const tick = () => new Promise(ok => setTimeout(ok, 0));
       function check(ok, msg) { if (!ok) throw Error(msg) }
       async function scenario() {
         await tick();
-        const codePill = () => q('[data-action="set-review-mode"][data-mode="code"]');
-        const archPill = () => q('[data-action="set-review-mode"][data-mode="architecture"]');
+        const scopeSel = () => q('#cr-scope-select');
+        const setScope = (val) => {
+          const el = scopeSel();
+          el.value = val;
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
 
-        // Prepare Workspace A in Code mode with rev 10
+        // Prepare Workspace A in auto scope with rev 10
         fixture.workspaceProfile = { workspaceKey: '/repo/ws-a', repoKey: '/repo/ws-a', displayName: 'ws-a', source: 'workspace', hasOverride: true, focus: '' };
-        fixture.config.reviewMode = 'code';
+        fixture.config.reviewPolicy.reviewScope = 'auto';
         fixture.revision = 10;
         events['cr.stateChanged'](copy(fixture));
         await tick();
 
-        // Intercept cr.setReviewMode, cr.setWorkspaceFocus, cr.getState, cr.getScopePreview with manual deferred queues
-        const deferred = { setMode: [], setFocus: [], getState: [], getScope: [] };
+        // Intercept cr.setReviewPolicy, cr.setWorkspaceFocus, cr.getState, cr.getScopePreview with manual deferred queues
+        const deferred = { setPolicy: [], setFocus: [], getState: [], getScope: [] };
         const origRequest = window.orca.plugin.request;
         const reqLog = [];
         const safeCopy = v => v === undefined ? undefined : copy(v);
         window.orca.plugin.request = function (method, input) {
           reqLog.push({ method, input: safeCopy(input) });
-          if (method === 'cr.setReviewMode') {
-            return new Promise((ok, fail) => deferred.setMode.push({ input: safeCopy(input), ok, fail }));
+          if (method === 'cr.setReviewPolicy') {
+            return new Promise((ok, fail) => deferred.setPolicy.push({ input: safeCopy(input), ok, fail }));
           }
           if (method === 'cr.setWorkspaceFocus') {
             return new Promise((ok, fail) => deferred.setFocus.push({ input: safeCopy(input), ok, fail }));
@@ -2595,16 +2614,16 @@ test('real Chromium hardens M-02/M-03/M-04 mode toggle races: focus blur CAS, ra
           return origRequest.call(this, method, input);
         };
 
-        // 1. M-04: Focus edit + blur + immediate Architecture click waits for focus save (zero CAS conflict)
+        // 1. M-04: Focus edit + blur + immediate scope change waits for focus save (zero CAS conflict)
         const focusEl = q('#cr-focus-input');
         focusEl.focus();
         focusEl.value = 'Check multi-region failover';
         focusEl.dispatchEvent(new Event('input', { bubbles: true }));
         focusEl.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-        archPill().click();
+        setScope('conversation');
         await tick();
         check(deferred.setFocus.length === 1, 'M-04: focusout 触发 cr.setWorkspaceFocus');
-        check(deferred.setMode.length === 0, 'M-04: cr.setReviewMode 必须等待 focusSavePromise 完成，不得并发提交旧 revision');
+        check(deferred.setPolicy.length === 0, 'M-04: cr.setReviewPolicy 必须等待 focusSavePromise 完成，不得并发提交旧 revision');
 
         // Resolve focus save (rev 10 -> 11)
         fixture.revision = 11;
@@ -2613,81 +2632,76 @@ test('real Chromium hardens M-02/M-03/M-04 mode toggle races: focus blur CAS, ra
         await tick();
         await tick();
 
-        check(deferred.setMode.length === 1, 'M-04: focus 保存完成后发出 cr.setReviewMode');
-        check(deferred.setMode[0].input.expectedRevision === 11, 'M-04: cr.setReviewMode 携带最新 revision=11，实际: ' + deferred.setMode[0].input.expectedRevision);
+        check(deferred.setPolicy.length === 1, 'M-04: focus 保存完成后发出 cr.setReviewPolicy');
+        check(deferred.setPolicy[0].input.expectedRevision === 11, 'M-04: cr.setReviewPolicy 携带最新 revision=11，实际: ' + deferred.setPolicy[0].input.expectedRevision);
         fixture.revision = 12;
-        fixture.config.reviewMode = 'architecture';
-        deferred.setMode.shift().ok(copy(fixture));
+        fixture.config.reviewPolicy.reviewScope = 'conversation';
+        deferred.setPolicy.shift().ok(copy(fixture));
         await tick();
         await tick();
-        check(archPill().getAttribute('aria-checked') === 'true', 'M-04: 切换 Architecture 成功且无 CAS 冲突');
+        check(scopeSel().value === 'conversation', 'M-04: 切换 conversation 成功且无 CAS 冲突');
         while (deferred.getScope.length > 0) {
-          deferred.getScope.shift().ok({ reviewMode: 'architecture', requestedMode: 'auto', effectiveMode: 'architecture-baseline', isGit: true, uncommittedCount: 0, summary: 'arch clean', scopeToken: 'tok-a-arch' });
+          deferred.getScope.shift().ok({ reviewMode: 'code', requestedMode: 'conversation', effectiveMode: 'conversation', isGit: true, uncommittedCount: 0, summary: 'conversation', scopeToken: 'tok-a-conv' });
         }
         await tick();
 
-        // 2. M-03: Rapid mouse round-trip Architecture -> Code -> Architecture while write 1 is in flight
-        codePill().click();
+        // 2. M-03: Rapid scope round-trip conversation -> auto -> conversation while write 1 is in flight
+        setScope('auto');
         await tick();
-        check(deferred.setMode.length === 1 && deferred.setMode[0].input.reviewMode === 'code', 'M-03: 第一次点击发出 code 写入');
-        // User immediately clicks Architecture before code write returns!
-        archPill().click();
+        check(deferred.setPolicy.length === 1 && deferred.setPolicy[0].input.reviewScope === 'auto', 'M-03: 第一次切换发出 auto 写入');
+        setScope('conversation');
         await tick();
-        check(deferred.setMode.length === 1, 'M-03: 第二次点击不得并发发出第二个 RPC（严格串行）');
+        check(deferred.setPolicy.length === 1, 'M-03: 第二次切换不得并发发出第二个 RPC（严格串行）');
 
-        // Write 1 resolves (rev 12 -> 13, mode = code)
         fixture.revision = 13;
-        fixture.config.reviewMode = 'code';
-        deferred.setMode.shift().ok(copy(fixture));
+        fixture.config.reviewPolicy.reviewScope = 'auto';
+        deferred.setPolicy.shift().ok(copy(fixture));
         await tick();
         await tick();
 
-        // Queue immediately dispatches final intent (architecture) with rev 13!
-        check(deferred.setMode.length === 1 && deferred.setMode[0].input.reviewMode === 'architecture' && deferred.setMode[0].input.expectedRevision === 13, 'M-03: 串行队列紧接着提交最后意图 architecture 且使用最新 rev=13');
+        check(deferred.setPolicy.length === 1 && deferred.setPolicy[0].input.reviewScope === 'conversation' && deferred.setPolicy[0].input.expectedRevision === 13, 'M-03: 串行队列紧接着提交最后意图 conversation 且使用最新 rev=13');
         fixture.revision = 14;
-        fixture.config.reviewMode = 'architecture';
-        deferred.setMode.shift().ok(copy(fixture));
+        fixture.config.reviewPolicy.reviewScope = 'conversation';
+        deferred.setPolicy.shift().ok(copy(fixture));
         await tick();
         await tick();
-        check(archPill().getAttribute('aria-checked') === 'true', 'M-03: 快速往返点击后最终状态精确停留在用户最后点击的 Architecture');
+        check(scopeSel().value === 'conversation', 'M-03: 快速往返切换后最终状态精确停留在 conversation');
         while (deferred.getScope.length > 0) {
-          deferred.getScope.shift().ok({ reviewMode: 'architecture', requestedMode: 'auto', effectiveMode: 'architecture-baseline', isGit: true, uncommittedCount: 0, summary: 'arch clean', scopeToken: 'tok-a-arch-2' });
+          deferred.getScope.shift().ok({ reviewMode: 'code', requestedMode: 'conversation', effectiveMode: 'conversation', isGit: true, uncommittedCount: 0, summary: 'conversation', scopeToken: 'tok-a-conv-2' });
         }
         await tick();
 
-        // 3. M-02: Delayed cr.setReviewMode receipt from Workspace A must NOT cancel Workspace B's valid scope preview
-        codePill().click();
+        // 3. M-02: Delayed cr.setReviewPolicy receipt from Workspace A must NOT cancel Workspace B's valid scope preview
+        setScope('auto');
         await tick();
-        check(deferred.setMode.length === 1, 'M-02: Workspace A 发起延迟的 cr.setReviewMode');
-        const delayedWsAModeWrite = deferred.setMode.shift();
+        check(deferred.setPolicy.length === 1, 'M-02: Workspace A 发起延迟的 cr.setReviewPolicy');
+        const delayedWsAWrite = deferred.setPolicy.shift();
 
-        // Switch to Workspace B (Code mode, rev 20) BEFORE Workspace A's write resolves
+        // Switch to Workspace B (rev 20) BEFORE Workspace A's write resolves
         const wsBFixture = copy(fixture);
         wsBFixture.revision = 20;
         wsBFixture.config.reviewMode = 'code';
+        wsBFixture.config.reviewPolicy.reviewScope = 'auto';
         wsBFixture.workspaceProfile = { workspaceKey: '/repo/ws-b', repoKey: '/repo/ws-b', displayName: 'ws-b', source: 'workspace', hasOverride: true, focus: '' };
         hostEvents['workspace.changed']({ context: { workspaceId: 'ws:b', displayName: 'ws-b', branch: 'main' } });
         await tick();
         check(deferred.getState.length >= 1, 'M-02: 切到 Workspace B 触发 cr.getState');
         deferred.getState.shift().ok(copy(wsBFixture));
         await tick();
-        // Capture Workspace B's pending scope preview request
         const wsBScopeReq = deferred.getScope.pop();
-        check(Boolean(wsBScopeReq) && wsBScopeReq.input.mode === 'code', 'M-02: Workspace B 发出 mode=code 范围预览');
+        check(Boolean(wsBScopeReq), 'M-02: Workspace B 发出范围预览');
         const scopeCountBeforeStaleReceipt = deferred.getScope.length;
 
-        // Now resolve Workspace A's stale delayed write receipt (rev 15 < rev 20, ws-a)
         const staleWsAReceipt = copy(fixture);
         staleWsAReceipt.revision = 15;
         staleWsAReceipt.config.reviewMode = 'code';
-        delayedWsAModeWrite.ok(staleWsAReceipt);
+        staleWsAReceipt.config.reviewPolicy.reviewScope = 'auto';
+        delayedWsAWrite.ok(staleWsAReceipt);
         await tick();
         await tick();
 
-        // Stale receipt must NOT have triggered a new cr.getScopePreview (which would bump scopePreviewTicket and cancel wsBScopeReq!)
-        check(deferred.getScope.length === scopeCountBeforeStaleReceipt, 'M-02: 过期模式回执不得发出额外 cr.getScopePreview 冲掉 B 的票号');
+        check(deferred.getScope.length === scopeCountBeforeStaleReceipt, 'M-02: 过期回执不得发出额外 cr.getScopePreview 冲掉 B 的票号');
 
-        // Now resolve Workspace B's scope preview -> must apply cleanly and enable Start Review!
         wsBScopeReq.ok({ reviewMode: 'code', requestedMode: 'auto', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 2, summary: 'uncommitted (2 paths)', scopeToken: 'tok-b-code' });
         await tick();
         await tick();
@@ -2779,7 +2793,7 @@ test('real Chromium renders simplified Bot current-conversation panel (no target
         check(!q('.bot-target-bar'), 'Bot 工作区不得再渲染复杂 Bot Target Bar');
         check(!q('#cr-bot-target-select'), 'Bot 工作区不得再渲染目标项目下拉框');
         check(!q('#cr-scope-select'), 'Bot 当前对话模式必须隐藏不适用的仓库范围选择器');
-        check(Boolean(q('.v3-mode-seg')), 'Bot 当前对话模式保留代码/架构模式切换');
+        check(!q('.v3-mode-seg'), 'Bot 当前对话模式使用统一审阅流，不显示冗余双模式切换');
         check(q('#cr-fix-plan-preview-slot [data-fix-plan-reason]').getAttribute('data-fix-plan-reason') === 'bot-home-readonly', 'Bot 工作区默认展示 bot-home-readonly 提示');
         check(!q('[data-action="set-fix-mode"]'), 'Bot 模式隐藏自动修复选择器而不修改底层策略');
         check(!q('[data-policy-control="max-rounds"]'), 'Bot 模式隐藏 maxRounds 编辑器而不修改底层策略');
@@ -2966,7 +2980,7 @@ test('real Chromium guards Bot workspace switching, F1+F2 focus drain on mode ch
         check(!q('.run-progress'), 'Beta getLatestRun 失败后依然不得残留 Alpha 运行状态');
         check(deferred.getRunStatus.length === 0, '不得用旧 requestId 轮询 Alpha 状态');
 
-        // 3. R3-M03 (unlocked Bot Beta idle): mode switch must drain unsaved F2 and preserve F2 on conflict without calling cr.setReviewMode
+        // 3. R3-M03 (unlocked Bot Beta idle): focus blur saves F2 and preserves F2 on revision conflict
         const draft = q('#cr-focus-input');
         const edit = value => {
           draft.focus();
@@ -2980,22 +2994,21 @@ test('real Chromium guards Bot workspace switching, F1+F2 focus drain on mode ch
         deferred.setFocus.shift().ok(makeBotSnap(104, 'beta', 'Saved F1'));
         await tick();
 
-        const code = q('[data-action="set-review-mode"][data-mode="code"]');
-        code.focus();
-        code.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        draft.blur();
         await tick();
-        check(deferred.setFocus[0]?.input.focus === '  Unsaved F2  ', 'Mode change must drain F2');
+        check(deferred.setFocus[0]?.input.focus === '  Unsaved F2  ', 'Blur must flush F2');
         deferred.setFocus.shift().fail(new Error('Config revision changed'));
         await tick();
         deferred.getState.shift().ok(makeBotSnap(105, 'beta', 'Saved F1'));
         await tick();
-        check(!calls.some(c => c.method === 'cr.setReviewMode'), 'A conflicting snapshot is not an F2 acknowledgement');
-        check(document.activeElement?.dataset.mode === 'code' && document.activeElement.getAttribute('aria-checked') === 'true', 'Restore the active mode');
-        check(q('#cr-focus-input').value === '  Unsaved F2  ' && q('#toast.is-error.is-visible')?.textContent.includes('revision'), 'Preserve F2 on conflict and report the error');
+        check(!calls.some(c => c.method === 'cr.runReview'), 'A conflicting snapshot must not trigger launch');
+        check(q('#cr-focus-input').value === '  Unsaved F2  ', 'Preserve F2 on conflict');
         // Clear pending unsaved F2 back to Saved F1 before launch check
         edit('Saved F1');
         draft.blur();
         if (deferred.setFocus.length > 0) deferred.setFocus.shift().ok(makeBotSnap(106, 'beta', 'Saved F1'));
+        await tick();
+        document.dispatchEvent(new Event('visibilitychange'));
         await tick();
 
         // 4. Mismatched botWorkspaceId / workspaceKey in cr.getScopePreview response MUST be rejected by panel!
@@ -6170,7 +6183,7 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
         check(all('.run-finding-row.is-live-preview').length === 3, 'Live findings defaults to top 3 rows, got ' + all('.run-finding-row.is-live-preview').length);
         check(all('.run-finding-row.is-live-preview.is-new').length === 3, 'All 3 newly arrived visible findings get .is-new on first appearance');
         check(q('[data-action="toggle-findings-list"]').textContent.trim() === '+1', 'Expand toggle shows +1');
-        check(all('.run-finding-src-chip').length >= 3 && q('.run-finding-src-chip').textContent.includes('Claude'), 'Single-slot live finding displays reporting slot source chip');
+        check(all('.run-finding-sources-line').length >= 3 && q('.run-finding-sources-line').textContent.includes('Claude'), 'Single-slot live finding displays reporting slot source line');
         check(all('[data-action="triage-finding"]').length === 0, 'Triage mutation buttons must be hidden during active running state');
 
         // Clicking file:line during running invokes cr.openFindingFile cleanly
@@ -6223,7 +6236,7 @@ test('real Chromium verifies live progressive findings preview, one-shot drift/p
         check(rowsAfterStep2[0].classList.contains('is-new'), 'Brand-new finding codex-new-h2 gets .is-new');
         check(rowsAfterStep2[1].getAttribute('data-finding-id') === 'codex-drifted-h1', 'Drifted merged finding stays second');
         check(!rowsAfterStep2[1].classList.contains('is-new') && rowsAfterStep2[1].classList.contains('is-updated'), 'Drifted finding gaining 2nd agent gets .is-updated ONCE, NOT .is-new');
-        check(Boolean(rowsAfterStep2[1].querySelector('.run-finding-consensus')), '2-agent finding renders consensus badge');
+        check(Boolean(rowsAfterStep2[1].querySelector('.run-finding-sources-line[data-consensus="true"]')) && rowsAfterStep2[1].querySelector('.run-finding-sources-line').textContent.includes('Codex') && rowsAfterStep2[1].querySelector('.run-finding-sources-line').textContent.includes('Claude'), '2-agent finding renders unified single-line consensus sources');
         check(q('.run-findings-live-hint').textContent.includes('Lead'), 'Lead-pending stage hint renders when Lead confirmation is pending');
 
         // 5. Transition from dedupedFindings -> findingsLedger during lead-confirming / cross-reviewing (even with SAME revision on external-style update!) -> NO replay on existing items, new cross-review/Lead item gets .is-new ONCE, triage buttons stay hidden!
@@ -7256,7 +7269,7 @@ test('Item 116 Top-Placed Auto-Fix + Apple macOS HIG Polish: Auto-fix sits at to
         check(runFooterBefore.height <= 64, 'Running macOS activity footer stays compact single-row (~48px): ' + runFooterBefore.height);
         check(runStopRect.height >= 26 && runStopRect.height <= 32 && runStopRect.width < 120 && runStopRect.right >= window.innerWidth - 20, 'Running Stop button is compact content-sized and right-aligned: ' + JSON.stringify(runStopRect));
         check(Math.abs(runFooterBefore.bottom - window.innerHeight) <= 2, 'Running sticky footer pinned to bottom');
-        check(Boolean(footerRun.querySelector('[data-action="stop-review"]')) && footerRun.textContent.includes('4/4'), 'Running sticky footer shows round status + Stop review');
+        check(Boolean(footerRun.querySelector('[data-action="stop-review"]')) && footerRun.textContent.includes('第 4 轮'), 'Running sticky footer shows unambiguous round status + Stop review: ' + footerRun.textContent);
         // Expand findings so #rd-scroll scrolls
         if (q('[data-action="toggle-findings-list"]')) { q('[data-action="toggle-findings-list"]').click(); await tick(); }
         scrollRun.scrollTop = 180;
@@ -7315,5 +7328,258 @@ test('Item 116 Top-Placed Auto-Fix + Apple macOS HIG Polish: Auto-fix sits at to
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
     </script>`
   runPanelInChromium(t, scenario)
+})
+
+test('Codex P0/P1 & Item 117 Real-Viewport Audit: disabled styles, 0-reviewer/non-git note guard, {bytes}, signoff mutex, live Stop focus, Light focus ring, custom bright theme, reduced-transparency, and 330x660 + 264x528 (125% zoom) x 11 locales zero clipping', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(ok => setTimeout(ok, 0));
+      function check(ok, msg) { if (!ok) throw Error(msg) }
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision || 1;
+        const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+        // 1. Unified Scope (6 options incl. conversation) + NO .v3-mode-seg + Idle auto-convergence indicator
+        fixture.uiLocale = 'zh';
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.leadReviewer = undefined;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(!q('.v3-mode-seg'), 'Unified stream removes Code/Architecture mode toggle');
+        const scopeOpts = [...q('#cr-scope-select').options].map(o => o.value);
+        check(scopeOpts.includes('conversation') && scopeOpts.length === 6, '6 unified scopes include conversation');
+        check(q('#cr-sticky-footer').textContent.includes('互审'), '>=2 reviewers without Lead displays quiet peer cross-review tag in footer');
+
+        fixture.config.leadReviewer = 'codex';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(q('#cr-sticky-footer').textContent.includes('★') && !q('#cr-sticky-footer').textContent.includes('互审'), '>=2 reviewers with Lead shows ★ and omits peer cross-review tag');
+
+        // 2. Custom bright Orca theme (#D5FF87 / #111111): circular checkmark uses var(--primary-fg) (#111111), NOT hardcoded white!
+        document.documentElement.style.setProperty('--orca-primary', '#D5FF87');
+        document.documentElement.style.setProperty('--orca-primary-foreground', '#111111');
+        await tick();
+        const checkBtn = q('.default-pill.is-compact-check');
+        check(Boolean(checkBtn), 'Selected circular toggle renders');
+        check(getComputedStyle(checkBtn).color === 'rgb(17, 17, 17)', 'Circular checkmark uses paired --orca-primary-foreground (#111111), got: ' + getComputedStyle(checkBtn).color);
+        document.documentElement.style.removeProperty('--orca-primary');
+        document.documentElement.style.removeProperty('--orca-primary-foreground');
+
+        // 3. P0-1 & P0-2: Continuable disabled styles + 0-reviewer & non-git note-input guard + >16 KiB {bytes} interpolation!
+        const contRun = {
+          runId: 'run-p0-audit',
+          revision: 20,
+          clientRequestId: 'req-p0-audit',
+          round: 2,
+          maxRounds: 2,
+          startedAt: Date.now() - 30000,
+          completedAt: Date.now() - 1000,
+          project: 'demo-app',
+          workspacePath: '/tmp/demo-app',
+          dispatchSettled: true,
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          canContinueFixAndReReview: true,
+          canContinueNextRound: true,
+          continueFixEligibility: { eligible: true, nextRound: 3, nextMaxRounds: 3, remainingHigh: 1, remainingMedium: 1 },
+          continueNextRoundEligibility: { eligible: true, nextRound: 3, nextMaxRounds: 3 },
+          fixPlan: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+          gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 1, low: 0, info: 0, blocking: 2, advisory: 0, total: 2, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 3, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: 'gpt-6.3-astra', effort: 'high' }, findings: { parsed: true, verdict: 'blocked', high: 1, medium: 1, low: 0, info: 0, blocking: 2, total: 2 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', effective: { model: 'claude-opus-5-6', effort: 'high' }, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+          ]
+        };
+        // Enable Auto-fix + set 0 selected reviewers -> primary disabled in Dark must strip background image/shadow (no blue gradient slab!)
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        fixture.config.reviewers = [];
+        fixture.config.leadReviewer = undefined;
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        window.nextLatestRun = copy(contRun);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick();
+        await tick();
+        const fixBtn0 = q('[data-action="continue-fix-rereview"]');
+        const roBtn0 = q('[data-action="continue-next-round"]');
+        check(Boolean(fixBtn0) && Boolean(roBtn0) && fixBtn0.disabled && roBtn0.disabled, '0 reviewers disables both Continue Fix and Re-review');
+        const disStyle = getComputedStyle(fixBtn0);
+        check(disStyle.backgroundImage === 'none' && disStyle.boxShadow === 'none', 'Dark disabled continuable button strips gradient & shadow: ' + disStyle.backgroundImage + ' / ' + disStyle.boxShadow);
+
+        // Typing into note input with 0 reviewers MUST NOT re-enable Continue buttons!
+        const noteEl = q('#cr-continue-note-input');
+        noteEl.focus();
+        noteEl.value = 'a';
+        noteEl.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        check(q('[data-action="continue-fix-rereview"]').disabled && q('[data-action="continue-next-round"]').disabled, 'P0-2: typing note with 0 reviewers MUST keep both Continue buttons disabled');
+
+        // Restore 2 reviewers + simulate non-git writable fixPlan -> typing note MUST keep Continue Fix disabled while Re-review stays enabled!
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.reviewPolicy.reviewScope = 'full-repo';
+        fixture.revision = ++rev;
+        window.nonGitFullRepo = true;
+        window.nextFixPlanPreview = { executor: 'none', reason: 'non-git', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: false };
+        events['cr.stateChanged'](copy(fixture));
+        window.nextLatestRun = copy(contRun);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick();
+        await tick();
+        const noteElNonGit = q('#cr-continue-note-input');
+        noteElNonGit.value = 'non-git note';
+        noteElNonGit.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        check(q('[data-action="continue-fix-rereview"]').disabled && !q('[data-action="continue-next-round"]').disabled, 'P0-2: typing note in non-git writable mode MUST keep Continue Fix disabled');
+        window.nonGitFullRepo = false;
+        window.nextFixPlanPreview = null;
+        fixture.config.reviewPolicy.reviewScope = 'auto';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        window.nextLatestRun = copy(contRun);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await tick();
+        await tick();
+
+        // Simulate >16 KiB UTF-8 note -> interpolates real byte count (no literal {bytes}) + sets aria-invalid & aria-describedby
+        const bigNote = '中'.repeat(6000); // 18000 UTF-8 bytes > 16384
+        const noteEl2 = q('#cr-continue-note-input');
+        noteEl2.value = bigNote;
+        noteEl2.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        const errEl = q('#cr-continue-note-error');
+        check(!errEl.hidden && errEl.textContent.includes('18000') && !errEl.textContent.includes('{bytes}'), 'P0-2: >16 KiB note interpolates exact UTF-8 byte count: ' + errEl.textContent);
+        check(noteEl2.getAttribute('aria-invalid') === 'true' && noteEl2.getAttribute('aria-describedby') === 'cr-continue-note-error', 'P0-2: invalid note sets aria-invalid and aria-describedby');
+        noteEl2.value = 'short note';
+        noteEl2.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        check(errEl.hidden && !noteEl2.hasAttribute('aria-invalid'), 'Valid short note clears error and aria-invalid');
+
+        // P0-5 Light mode focus ring on #cr-continue-note-input preserves visible box-shadow ring!
+        hostEvents['theme']({ colorScheme: 'light' });
+        await tick();
+        noteEl2.focus();
+        await tick();
+        const lightFocusShadow = getComputedStyle(noteEl2).boxShadow;
+        check(lightFocusShadow && lightFocusShadow !== 'none' && !lightFocusShadow.includes('inset'), 'P0-5: Light mode note input focus keeps outer --ring focus shadow, got: ' + lightFocusShadow);
+        hostEvents['theme']({ colorScheme: 'dark' });
+        await tick();
+
+        // 4. P0-3: Sign-off in-place mutually exclusive mode swap + shared busy mutex!
+        const signOffRun = {
+          ...copy(contRun),
+          runId: 'run-p0-signoff',
+          revision: 21,
+          canContinueFixAndReReview: false,
+          canContinueNextRound: true,
+          gate: { verdict: 'NEEDS_SIGN_OFF', reason: 'manualSignOffRequired', high: 0, medium: 0, low: 1, info: 0, blocking: 0, advisory: 1, total: 1, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 3, canAutoPass: false }
+        };
+        events['cr.runChanged'](copy(signOffRun));
+        await tick();
+        check(Boolean(q('[data-action="sign-off-run"]')) && Boolean(q('[data-action="toggle-signoff-continue"]')) && !q('#cr-continue-note-input'), 'Sign-off collapsed shows Approve + Read-only continue toggle');
+        q('[data-action="toggle-signoff-continue"]').click();
+        await tick();
+        check(Boolean(q('#cr-signoff-continue-mode')) && !q('[data-action="sign-off-run"]') && all('[data-action="continue-next-round"]').length === 1, 'P0-3: Sign-off expanded swaps cleanly to single submit Continue button without duplicate Approve/Continue');
+        // Type draft, cancel, re-open -> draft preserved!
+        const soNote = q('#cr-continue-note-input');
+        soNote.value = 'keep my draft';
+        soNote.dispatchEvent(new Event('input', { bubbles: true }));
+        q('[data-action="toggle-signoff-continue"]').click();
+        await tick();
+        check(Boolean(q('[data-action="sign-off-run"]')), 'Cancel returns to Approve mode');
+        // Start Sign-off request -> while in-flight, toggle-signoff-continue MUST be disabled (shared mutex!)
+        q('[data-action="sign-off-run"]').click();
+        await tick();
+        check(q('[data-action="toggle-signoff-continue"]').disabled && q('[data-action="sign-off-run"]').disabled, 'P0-3: in-flight Sign-off disables toggle-signoff-continue via shared mutex');
+        if (pending['cr.signOffRun']) pending['cr.signOffRun'].ok(copy(signOffRun));
+        await tick();
+        q('[data-action="toggle-signoff-continue"]').click();
+        await tick();
+        check(q('#cr-continue-note-input').value === 'keep my draft', 'P0-3: Cancel preserved draft note');
+
+        // 5. P0-5: Live cr.runChanged poll updating findings count preserves keyboard focus on Stop button!
+        const liveRun = {
+          ...copy(contRun),
+          runId: 'run-p0-live',
+          revision: 30,
+          completedAt: undefined,
+          reportsComplete: false,
+          canContinueFixAndReReview: false,
+          canContinueNextRound: false,
+          gate: { verdict: 'IN_PROGRESS', reason: 'active', high: 1, medium: 7, low: 0, info: 0, blocking: 8, advisory: 0, total: 8, parsedCount: 1, reportsComplete: false, anyBlockedVerdict: true, needsNextRound: false, nextRound: 2, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: Date.now() - 20000, effective: { model: 'gpt-6.3-astra' } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', liveState: 'done', startedAt: Date.now() - 20000, effective: { model: 'claude-opus-5-6' }, findings: { parsed: true, verdict: 'blocked', high: 1, medium: 7, low: 0, info: 0, blocking: 8, total: 8 } }
+          ]
+        };
+        events['cr.runChanged'](copy(liveRun));
+        await tick();
+        const stopBtn = q('#cr-sticky-footer [data-action="stop-review"]');
+        stopBtn.focus();
+        check(document.activeElement === stopBtn, 'Stop button focused before live poll');
+        const liveRun2 = copy(liveRun);
+        liveRun2.revision = 31;
+        liveRun2.gate.total = 9;
+        liveRun2.gate.medium = 8;
+        liveRun2.launched[1].findings.total = 9;
+        events['cr.runChanged'](liveRun2);
+        await tick();
+        check(document.activeElement === stopBtn, 'P0-5: live cr.runChanged poll patched footer in-place without dropping focus from Stop button to BODY');
+        check(q('#cr-sticky-footer .rd-footer-live-text').textContent.includes('9'), 'Live footer updated count to 9 in place');
+
+        // 6. P0-4 Real viewport clipping check at 330x660 across ALL 11 locales on long Lead-finish Retry button
+        const retryLeadRun = {
+          ...copy(contRun),
+          runId: 'run-p0-retry-lead',
+          revision: 40,
+          leadReviewer: 'codex',
+          reportsComplete: true,
+          canContinueFixAndReReview: false,
+          canContinueNextRound: false,
+          gate: { verdict: 'INCOMPLETE', reason: 'leadConfirmationUnparsed', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true }
+        };
+        fixture.retryPreview = {
+          eligible: true,
+          mode: 'zero-rerun',
+          effectiveRetryScope: 'missing',
+          sourceRunId: retryLeadRun.runId,
+          carriedForwardSlots: ['codex', 'claude'],
+          rerunSlots: [],
+          zeroRerunSettle: true
+        };
+        events['cr.runChanged'](copy(retryLeadRun));
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'No horizontal overflow at ' + window.innerWidth + 'px in ' + loc + ': ' + document.documentElement.scrollWidth);
+          const pSpan = q('#cr-sticky-footer .launch-primary-btn > span');
+          check(Boolean(pSpan), 'Primary span present in ' + loc);
+          const pRect = pSpan.getBoundingClientRect();
+          const bRect = pSpan.parentElement.getBoundingClientRect();
+          check(pSpan.scrollWidth <= pSpan.clientWidth + 1 && pRect.right <= bRect.right + 1, 'P0-4: zero text clipping on Retry Finish Lead button at ' + window.innerWidth + 'px in ' + loc);
+        }
+
+        // Verify prefers-reduced-transparency rules sit AFTER .rd-footer component rules
+        const allStyles = [...document.querySelectorAll('style')].map(s => s.textContent).join('\\n');
+        check(allStyles.lastIndexOf('prefers-reduced-transparency') > allStyles.lastIndexOf('/* Signature Craft:'), 'P0-5: prefers-reduced-transparency placed after .rd-footer component rules');
+        check(allStyles.lastIndexOf('prefers-reduced-motion') > allStyles.lastIndexOf('/* Signature Craft:'), 'P0-5: prefers-reduced-motion placed after .rd-footer component rules');
+
+        check(errors.length === 0, errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario, { width: 330, height: 660 })
+  runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
 

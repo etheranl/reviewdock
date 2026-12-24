@@ -11,12 +11,12 @@
         --bg: var(--orca-background, #161618);
         --fg: var(--orca-foreground, #f5f5f7);
         --card: var(--orca-card, #1f1f23);
-        --primary: var(--orca-primary, #0a84ff);
+        --primary: var(--orca-primary, #006bd6);
         --primary-fg: var(--orca-primary-foreground, #ffffff);
         --secondary: var(--orca-secondary, #27272c);
         --secondary-fg: var(--orca-secondary-foreground, var(--fg));
         --muted: var(--orca-muted, #232328);
-        --muted-fg: var(--orca-muted-foreground, #98989f);
+        --muted-fg: var(--orca-muted-foreground, #9a9aa2);
         --accent: var(--orca-accent, #2c2c32);
         --accent-fg: var(--orca-accent-foreground, var(--fg));
         --destructive: var(--orca-destructive, #ff453a);
@@ -25,13 +25,13 @@
         --input: var(--orca-input, var(--border));
         --ring: var(--orca-ring, var(--primary));
         --radius-base: var(--orca-radius, 8px);
-        --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", var(--orca-font-sans, system-ui, sans-serif);
-        --font-mono: "SF Mono", ui-monospace, var(--orca-font-mono, SFMono-Regular, Menlo, monospace);
+        --font-sans: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif);
+        --font-mono: var(--orca-font-mono, "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
 
         --rd-apple-blue: var(--primary);
-        --rd-radius-group: 10px;
-        --rd-radius-control: 8px;
-        --rd-radius-pill: 6px;
+        --rd-radius-group: calc(var(--radius-base) + 2px);
+        --rd-radius-control: var(--radius-base);
+        --rd-radius-pill: max(4px, calc(var(--radius-base) - 2px));
         --rd-group-bg: color-mix(in srgb, var(--card) 94%, var(--fg) 3%);
         --rd-group-border: color-mix(in srgb, var(--border) 90%, transparent);
         --rd-group-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.16);
@@ -51,7 +51,7 @@
         --accent-soft: color-mix(in srgb, var(--primary) 15%, transparent);
         --accent-border: color-mix(in srgb, var(--primary) 38%, var(--border));
         --selected-pill-bg: var(--rd-apple-blue);
-        --selected-pill-fg: #ffffff;
+        --selected-pill-fg: var(--primary-fg);
         --status-ok: #30d158;
         --status-warn: var(--orca-warning, #ff9f0a);
         --status-err: color-mix(in srgb, var(--destructive) 90%, var(--destructive-fg) 10%);
@@ -70,15 +70,15 @@
         --bg: var(--orca-background, #f2f2f7);
         --fg: var(--orca-foreground, #1d1d1f);
         --card: var(--orca-card, #ffffff);
-        --primary: var(--orca-primary, #007aff);
+        --primary: var(--orca-primary, #006bd6);
         --primary-fg: var(--orca-primary-foreground, #ffffff);
         --secondary: var(--orca-secondary, #eceef2);
         --secondary-fg: var(--orca-secondary-foreground, var(--fg));
         --muted: var(--orca-muted, #e8eaf0);
-        --muted-fg: var(--orca-muted-foreground, #6e6e73);
+        --muted-fg: var(--orca-muted-foreground, #636369);
         --accent: var(--orca-accent, #e4e6ec);
         --accent-fg: var(--orca-accent-foreground, var(--fg));
-        --destructive: var(--orca-destructive, #d70015);
+        --destructive: var(--orca-destructive, #b80012);
         --destructive-fg: var(--orca-destructive-foreground, #ffffff);
         --border: var(--orca-border, rgba(15, 23, 42, 0.1));
         --input: var(--orca-input, rgba(15, 23, 42, 0.14));
@@ -104,7 +104,7 @@
         --accent-soft: color-mix(in srgb, var(--primary) 11%, transparent);
         --accent-border: color-mix(in srgb, var(--primary) 34%, var(--border));
         --selected-pill-bg: var(--rd-apple-blue);
-        --selected-pill-fg: #ffffff;
+        --selected-pill-fg: var(--primary-fg);
         --status-ok: #248a3d;
         --status-warn: var(--orca-warning, #b25000);
         --status-err: var(--destructive);
@@ -862,7 +862,7 @@
 
       .focus-input::placeholder {
         color: var(--muted-fg);
-        opacity: 0.78;
+        opacity: 1;
       }
 
       .focus-input:focus-visible {
@@ -4632,14 +4632,14 @@
         display: inline-flex;
         align-items: center;
         max-width: 100%;
-        padding: 1.5px 7.5px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 550;
+        padding: 0;
+        border-radius: 0;
+        font-size: 12px;
+        font-weight: 600;
         line-height: 1.35;
-        color: var(--secondary-fg);
-        background: var(--surface-control);
-        border: 1px solid var(--hairline);
+        color: var(--fg);
+        background: transparent;
+        border: 0;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -4648,9 +4648,12 @@
       }
 
       .header-ws-pill.is-bot {
-        color: var(--primary);
-        background: color-mix(in srgb, var(--primary) 13%, transparent);
-        border-color: color-mix(in srgb, var(--primary) 38%, transparent);
+        padding: 1.5px 7.5px;
+        border-radius: 999px;
+        font-size: 11px;
+        color: var(--fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline-strong);
         font-weight: 600;
       }
 
@@ -4863,6 +4866,13 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+
+      .v3-scope-meta-text.is-split {
+        display: inline-flex;
+        align-items: baseline;
+        min-width: 0;
+        max-width: 100%;
       }
 
       .v3-scope-meta.is-error .v3-scope-meta-text,
@@ -5527,23 +5537,6 @@
         font-size: 10.5px;
         color: var(--status-err);
         line-height: 1.35;
-      }
-
-      .launch-primary-btn.is-amber {
-        background: var(--status-warn);
-        border-color: color-mix(in srgb, var(--status-warn) 86%, var(--fg) 14%);
-        color: #141416;
-      }
-
-      .launch-primary-btn.is-green {
-        background: var(--status-ok);
-        border-color: color-mix(in srgb, var(--status-ok) 86%, var(--fg) 14%);
-        color: #06281e;
-      }
-
-      html.light .launch-primary-btn.is-amber,
-      html.light .launch-primary-btn.is-green {
-        color: #ffffff;
       }
 
       .next-setup-drawer {
@@ -6426,13 +6419,29 @@
       }
 
       .agents-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 8px;
+        min-width: 0;
         padding: 0 3px;
+      }
+
+      .agents-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        margin-left: auto;
       }
 
       .section-label {
         font-size: 11px;
         font-weight: 600;
-        letter-spacing: 0.01em;
+        letter-spacing: 0;
         color: var(--muted-fg);
         font-variant-numeric: tabular-nums;
       }
@@ -6440,7 +6449,8 @@
       .preset-select {
         border-radius: var(--rd-radius-pill);
         border: 1px solid var(--rd-group-border);
-        background: var(--rd-group-bg);
+        background: transparent;
+        box-shadow: none;
         height: 23px;
         padding: 0 21px 0 8px;
         font-size: 11px;
@@ -6518,46 +6528,95 @@
       }
 
       .agent-compact-model {
-        font-size: 10.5px;
+        font-size: 11px;
         font-variant-numeric: tabular-nums;
+        display: inline-flex;
+        align-items: center;
+        gap: 0;
+        min-width: 0;
+        max-width: 100%;
       }
 
-      /* Quiet macOS Circular Selection Toggle (20x20 Apple Blue Check / Calm Hollow + Circle) */
+      .agent-compact-model-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 0 1 auto;
+      }
+
+      .agent-compact-model-meta {
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
+
+      .agent-compact-model-name + .agent-compact-model-meta {
+        margin-left: 3.5px;
+      }
+
+      /* Quiet macOS Circular Selection Toggle (24x24 hit target, 20x20 visual circle) */
       .default-pill.is-compact-check,
       .default-pill.is-compact-add {
-        width: 20px;
-        min-width: 20px;
-        height: 20px;
+        position: relative;
+        width: 24px;
+        min-width: 24px;
+        height: 24px;
         padding: 0;
+        border: 0;
         border-radius: 999px;
+        background: transparent;
+        box-shadow: none;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 0;
         transition:
-          background-color 150ms var(--ease-apple),
-          border-color 150ms var(--ease-apple),
-          color 150ms var(--ease-apple),
-          box-shadow 150ms var(--ease-apple),
+          opacity 140ms var(--ease-apple),
           transform 130ms var(--ease-out);
       }
 
+      .default-pill.is-compact-add {
+        transition:
+          opacity 140ms var(--ease-apple),
+          color 140ms var(--ease-apple),
+          transform 130ms var(--ease-out);
+      }
+
+      .default-pill.is-compact-check::before,
+      .default-pill.is-compact-add::before {
+        content: "";
+        position: absolute;
+        inset: 2px;
+        border-radius: 999px;
+        transition:
+          background-color 150ms var(--ease-apple),
+          border-color 150ms var(--ease-apple),
+          box-shadow 150ms var(--ease-apple);
+      }
+
       .default-pill.is-compact-check {
+        color: var(--primary-fg);
+      }
+
+      .default-pill.is-compact-check::before {
         background: var(--rd-apple-blue);
-        color: #ffffff;
         border: 1px solid color-mix(in srgb, var(--rd-apple-blue) 84%, #000000 16%);
-        box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.16);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
       }
 
       .default-pill.is-compact-add {
+        color: color-mix(in srgb, var(--muted-fg) 84%, transparent);
+      }
+
+      .default-pill.is-compact-add::before {
         background: transparent;
-        border: 1.5px solid color-mix(in srgb, var(--muted-fg) 42%, var(--border));
-        color: color-mix(in srgb, var(--muted-fg) 74%, transparent);
-        box-shadow: none;
+        border: 1.5px solid color-mix(in srgb, var(--muted-fg) 46%, var(--border));
       }
 
       .default-pill.is-compact-check svg,
       .default-pill.is-compact-add svg {
+        position: relative;
+        z-index: 1;
         width: 11px;
         height: 11px;
         display: block;
@@ -6567,10 +6626,10 @@
       .agent-lead-badge {
         padding: 1px 5.5px;
         border-radius: 999px;
-        font-size: 9.5px;
-        font-weight: 600;
-        color: var(--rd-apple-blue);
-        background: color-mix(in srgb, var(--rd-apple-blue) 14%, transparent);
+        font-size: 10px;
+        font-weight: 550;
+        color: var(--muted-fg);
+        background: color-mix(in srgb, var(--fg) 6.5%, transparent);
         border: 0;
       }
 
@@ -6655,12 +6714,12 @@
         padding: 13px 10px;
       }
 
-      /* Secondary Agents Disclosure — Seamless Inset Grouped Expansion */
+      /* Secondary Agents Disclosure — Quiet Inset Grouped Expansion (no standalone shadow when collapsed) */
       .disclosure-trigger {
         background: var(--rd-group-bg);
         border: 1px solid var(--rd-group-border);
         border-radius: var(--rd-radius-group);
-        box-shadow: var(--rd-group-shadow);
+        box-shadow: none;
         padding: 8px 10px;
       }
 
@@ -6678,7 +6737,7 @@
         border: 1px solid var(--rd-group-border);
         border-top: 0;
         border-radius: 0 0 var(--rd-radius-group) var(--rd-radius-group);
-        box-shadow: var(--rd-group-shadow);
+        box-shadow: none;
         overflow: hidden;
       }
 
@@ -6693,20 +6752,33 @@
       }
 
       .rd-bottom-group > .focus-input {
-        border: 0;
-        border-radius: 0;
-        background: transparent;
-        height: 34px;
-        line-height: 34px;
-        padding: 0 10px;
+        margin: 8px 8px 7px;
+        width: calc(100% - 16px);
+        border: 1px solid transparent;
+        border-radius: max(5px, calc(var(--rd-radius-control) - 1px));
+        background: color-mix(in srgb, var(--fg) 5.5%, transparent);
+        height: 30px;
+        line-height: 28px;
+        padding: 0 9px;
         font-size: 12px;
       }
 
+      :where(html.light) .rd-bottom-group > .focus-input {
+        background: color-mix(in srgb, var(--fg) 4.2%, transparent);
+      }
+
+      .rd-bottom-group > .focus-input:focus,
       .rd-bottom-group > .focus-input:focus-visible {
         outline: none;
-        background: color-mix(in srgb, var(--primary) 5%, transparent);
-        box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ring) 65%, transparent);
-        border-radius: var(--rd-radius-group) var(--rd-radius-group) 0 0;
+        background: var(--card);
+        border-color: color-mix(in srgb, var(--ring) 65%, transparent);
+        box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ring) 20%, transparent);
+      }
+
+      .opt-drawer-line2 .rd-warn-phrase {
+        font-style: normal;
+        font-weight: 600;
+        color: var(--status-err);
       }
 
       .rd-bottom-group > .opt-drawer {
@@ -6744,16 +6816,45 @@
 
       .v3-card > .run-hero-head {
         padding: 0 2px;
-        row-gap: 5px;
+        row-gap: 4px;
       }
 
       .v3-card > .run-hero-head > .run-hero-right {
-        flex: 1 0 auto;
+        flex: 0 0 auto;
         justify-content: flex-end;
       }
 
-      .v3-card > .run-hero-head > .run-hero-right > span:first-child {
-        margin-right: auto;
+      .rd-continue-subline {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 3px 8px;
+        padding: 0 2px;
+        font-size: 11.5px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .rd-continue-count {
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      .rd-continue-count .rd-high-emph {
+        color: var(--status-err);
+        font-weight: 600;
+      }
+
+      .rd-continue-count.is-warn-only {
+        color: var(--status-warn);
+        font-weight: 550;
+      }
+
+      .rd-continue-scope-tag {
+        color: var(--muted-fg);
+        font-size: 11px;
       }
 
       .rd-footer-summary-left .live-pulse-dot {
@@ -6793,12 +6894,39 @@
 
       .continue-roster-body {
         padding-top: 4px;
-        gap: 10px;
+        gap: 8px;
+      }
+
+      /* Flatten nested borders & shadows inside expanded continuation roster */
+      .continue-roster-body .agent-list,
+      .continue-roster-body .disclosure-trigger,
+      .continue-roster-body .disclosure-body,
+      .continue-roster-body .rd-bottom-group {
+        border: 0;
+        box-shadow: none;
+        border-radius: var(--rd-radius-control);
+        background: color-mix(in srgb, var(--bg) 36%, var(--card) 64%);
+      }
+
+      .continue-roster-body .disclosure.is-open .disclosure-trigger {
+        border-bottom: 1px solid var(--rd-divider);
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
+      }
+
+      .continue-roster-body .disclosure-body {
+        border-top-left-radius: 0;
+        border-top-right-radius: 0;
       }
 
       .continue-roster-toggle-lbl {
-        color: var(--rd-apple-blue);
+        color: var(--muted-fg);
         font-weight: 500;
+      }
+
+      /* Hide settled horizontal progress bars (keep progress tracks strictly for live running state) */
+      .v3-card:not(.is-running-active) .run-agent-bar-track {
+        display: none;
       }
 
       /* Clean Inset Grouped Progress & Findings inside Hero Cards */
@@ -6860,17 +6988,17 @@
         border-top: 0;
       }
 
-      /* Running State — Quiet Context Bar + Single Clean Inset Inspector Card (Zero Loud Blue Outer Box) */
+      /* Running State — Quiet Flat Context Summary + Single Clean Inset Inspector Card */
       .v3-running-surface {
-        gap: 10px;
+        gap: 8px;
       }
 
       .running-context-strip {
-        background: var(--rd-group-bg);
-        border: 1px solid var(--rd-group-border);
-        border-radius: var(--rd-radius-group);
-        box-shadow: var(--rd-group-shadow);
-        padding: 8px 10px;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        padding: 0 2px;
       }
 
       .run-active-zone {
@@ -6922,20 +7050,38 @@
         border-top: 1px solid var(--rd-divider);
       }
 
-      /* Crisp Inline File Path Chips & Tabular Metrics */
+      /* Clean Monospace File Links (no blue box fill or blue border) & Single-Line Sources */
       .run-finding-file-btn,
       .run-finding-file-tag {
         font-family: var(--font-mono);
-        font-size: 9.5px;
-        padding: 1.5px 6px;
-        border-radius: 5px;
-        background: color-mix(in srgb, var(--primary) 8%, var(--surface-track));
-        border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--hairline-subtle));
+        font-size: 10.5px;
+        line-height: 1.35;
+        padding: 0;
+        border-radius: 3px;
+        background: transparent;
+        border: 0;
+        color: var(--fg);
+        text-decoration: none;
+      }
+
+      .run-finding-file-btn {
+        cursor: pointer;
+        text-decoration: underline;
+        text-decoration-color: color-mix(in srgb, var(--fg) 30%, transparent);
+        text-underline-offset: 2px;
       }
 
       .run-finding-file-tag {
-        background: var(--surface-track);
-        border-color: var(--hairline-subtle);
+        color: var(--muted-fg);
+      }
+
+      .run-finding-sources-line {
+        font-size: 11px;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
       }
 
       .run-finding-act-btn {
@@ -6943,7 +7089,7 @@
         border: 1px solid var(--rd-group-border);
         background: color-mix(in srgb, var(--bg) 35%, var(--card) 65%);
         padding: 2.5px 7.5px;
-        font-size: 10px;
+        font-size: 10.5px;
       }
 
       .run-hero-right,
@@ -6971,21 +7117,43 @@
         color: var(--muted-fg);
       }
 
-      /* Signature Craft: Authentic macOS Desktop Inspector Action Bar (#cr-sticky-footer) */
-      .rd-footer {
-        background: color-mix(in srgb, var(--bg) 82%, transparent);
-        backdrop-filter: blur(18px) saturate(145%);
-        -webkit-backdrop-filter: blur(18px) saturate(145%);
-        border-top: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-        padding: 9px 12px;
-        gap: 7px;
-        box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.14);
+      /* Unified Scope Preview: truncate branch first, keep counts pinned */
+      .v3-scope-meta {
+        display: flex;
+        align-items: center;
+        gap: 0;
+        min-width: 0;
       }
 
-      html.light .rd-footer {
-        background: color-mix(in srgb, var(--card) 86%, transparent);
-        border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-        box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.045);
+      .v3-scope-meta-branch {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 0 1 auto;
+      }
+
+      .v3-scope-meta-counts {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Signature Craft: Clean Native macOS Desktop Inspector Action Bar (#cr-sticky-footer) */
+      .rd-footer {
+        background: var(--bg);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        border-top: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
+        padding: 9px 12px;
+        gap: 7px;
+        box-shadow: none;
+      }
+
+      :where(html.light) .rd-footer {
+        background: var(--card);
+        border-top: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+        box-shadow: none;
       }
 
       .rd-footer:has(.continue-note-wrap) {
@@ -7018,11 +7186,13 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        letter-spacing: -0.005em;
+        letter-spacing: 0;
       }
 
       .rd-footer-ctx-primary.is-warn {
         color: var(--status-warn);
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
 
       .rd-footer-ctx-sub {
@@ -7041,7 +7211,7 @@
         align-items: center;
         gap: 6px;
         min-width: 0;
-        flex: 1 1 136px;
+        flex: 1 1 120px;
         font-size: 12px;
         font-weight: 500;
         line-height: 1.3;
@@ -7080,12 +7250,19 @@
         white-space: nowrap;
       }
 
-      /* Sleek recessed 30px macOS note field (zero harsh border at rest) */
+      @media (max-width: 280px) {
+        .rd-footer-live-sep,
+        .rd-footer-live-time {
+          display: none;
+        }
+      }
+
+      /* Sleek recessed 30px macOS note field (Light focus ring preserved via :where) */
       .rd-footer .focus-input {
         height: 30px;
         line-height: 28px;
         padding: 0 10px;
-        border-radius: 7px;
+        border-radius: max(5px, calc(var(--rd-radius-control) - 1px));
         font-size: 12px;
         border: 1px solid transparent;
         background: color-mix(in srgb, var(--fg) 6.5%, transparent);
@@ -7096,7 +7273,7 @@
           box-shadow 150ms var(--ease-apple);
       }
 
-      html.light .rd-footer .focus-input {
+      :where(html.light) .rd-footer .focus-input {
         background: color-mix(in srgb, var(--fg) 4.8%, transparent);
         box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.06);
       }
@@ -7105,8 +7282,12 @@
       .rd-footer .focus-input:focus-visible {
         outline: none;
         background: var(--card);
-        border-color: color-mix(in srgb, var(--ring) 65%, transparent);
-        box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ring) 20%, transparent);
+        border-color: color-mix(in srgb, var(--ring) 70%, transparent);
+        box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ring) 24%, transparent);
+      }
+
+      .rd-footer .focus-input[aria-invalid="true"] {
+        border-color: var(--status-err);
       }
 
       /* Footer action slot layouts */
@@ -7136,36 +7317,49 @@
       .rd-footer-secondary-group {
         display: inline-flex;
         align-items: center;
-        gap: 2px;
+        gap: 4px;
         flex-wrap: wrap;
         min-width: 0;
         margin-left: 0;
       }
 
-      /* Compact macOS Desktop Default Primary Button (30px, content-sized, right-aligned) */
-      .rd-footer .launch-primary-btn,
+      .rd-footer-right-group {
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        flex-wrap: wrap;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        margin-left: auto;
+      }
+
+      /* Compact macOS Desktop Primary Button — shared visuals on (0,2,0), ONLY layout on (0,4,0) */
       .rd-footer .launch-actions.is-continue-mode .launch-primary-btn {
+        flex: 0 0 auto;
+        width: auto;
+      }
+
+      .rd-footer .launch-primary-btn {
         flex: 0 0 auto;
         width: auto;
         max-width: 100%;
         min-height: 30px;
-        height: 30px;
-        padding: 0 13px;
+        height: auto;
+        padding: 5px 13px;
         margin-left: auto;
-        border-radius: 7px;
-        border: 1px solid color-mix(in srgb, var(--rd-apple-blue) 80%, #000000 20%);
-        background: linear-gradient(
-          180deg,
-          color-mix(in srgb, var(--rd-apple-blue) 88%, #ffffff 12%),
-          var(--rd-apple-blue)
-        );
+        border-radius: max(5px, calc(var(--rd-radius-control) - 1px));
+        border: 1px solid color-mix(in srgb, var(--rd-apple-blue) 84%, #000000 16%);
+        background: var(--rd-apple-blue);
         color: var(--primary-fg);
         font-size: 12.5px;
         font-weight: 500;
-        letter-spacing: -0.01em;
+        letter-spacing: 0;
         line-height: 1.25;
+        white-space: normal;
         font-variant-numeric: tabular-nums;
-        box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.26), 0 1px 2px rgba(0, 0, 0, 0.18);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
         transition:
           transform 120ms var(--ease-out),
           filter 140ms var(--ease-apple),
@@ -7173,82 +7367,72 @@
           box-shadow 140ms var(--ease-apple);
       }
 
-      .rd-footer .launch-primary-btn:active:not(:disabled) {
-        transform: scale(0.985);
-        filter: brightness(0.94);
+      .rd-footer-right-group .launch-primary-btn {
+        margin-left: 0;
       }
 
-      .rd-footer .launch-primary-btn.is-amber {
-        background: linear-gradient(
-          180deg,
-          color-mix(in srgb, var(--status-warn) 88%, #ffffff 12%),
-          var(--status-warn)
-        );
-        border-color: color-mix(in srgb, var(--status-warn) 82%, #000000 18%);
-        color: #141416;
-      }
-
-      .rd-footer .launch-primary-btn.is-green {
-        background: linear-gradient(
-          180deg,
-          color-mix(in srgb, var(--status-ok) 88%, #ffffff 12%),
-          var(--status-ok)
-        );
-        border-color: color-mix(in srgb, var(--status-ok) 82%, #000000 18%);
-        color: #06281e;
-      }
-
-      html.light .rd-footer .launch-primary-btn.is-amber,
-      html.light .rd-footer .launch-primary-btn.is-green {
-        color: #ffffff;
+      .rd-footer .launch-primary-btn > span {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+        overflow: visible;
+        text-overflow: clip;
       }
 
       .rd-footer .launch-primary-btn:disabled {
         opacity: 1;
         background: color-mix(in srgb, var(--fg) 10%, transparent);
-        color: color-mix(in srgb, var(--fg) 36%, transparent);
-        border-color: color-mix(in srgb, var(--border) 72%, transparent);
+        color: color-mix(in srgb, var(--fg) 38%, transparent);
+        border-color: color-mix(in srgb, var(--border) 74%, transparent);
         box-shadow: none;
+        filter: none;
         cursor: default;
       }
 
-      html.light .rd-footer .launch-primary-btn:disabled {
-        background: color-mix(in srgb, var(--fg) 7%, transparent);
-        color: color-mix(in srgb, var(--fg) 34%, transparent);
+      :where(html.light) .rd-footer .launch-primary-btn:disabled {
+        background: color-mix(in srgb, var(--fg) 7.5%, transparent);
+        color: color-mix(in srgb, var(--fg) 36%, transparent);
+        border-color: color-mix(in srgb, var(--border) 78%, transparent);
+        box-shadow: none;
       }
 
-      /* Quiet Borderless Secondary Controls (macOS Text/Hover-Pill Prominence) */
+      /* Quiet Borderless Secondary Controls (unified 30px height, safe wrap) */
       .rd-footer .launch-secondary-btn {
-        flex: 0 0 auto;
+        flex: 0 1 auto;
         width: auto;
         max-width: 100%;
-        min-height: 28px;
-        height: 28px;
-        padding: 0 8px;
+        min-height: 30px;
+        height: auto;
+        padding: 5px 8px;
         border: 0;
-        border-radius: 6px;
+        border-radius: max(4px, calc(var(--rd-radius-control) - 2px));
         background: transparent;
         box-shadow: none;
         color: var(--muted-fg);
         font-size: 12px;
         font-weight: 500;
-        letter-spacing: -0.005em;
+        letter-spacing: 0;
         line-height: 1.25;
-        white-space: nowrap;
+        white-space: normal;
+        gap: 4px;
         transition:
           background-color 140ms var(--ease-apple),
           color 140ms var(--ease-apple),
           transform 120ms var(--ease-out);
       }
 
-      .rd-footer .launch-secondary-btn span {
-        white-space: nowrap;
+      .rd-footer .launch-secondary-btn > span {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+        overflow: visible;
+        text-overflow: clip;
       }
 
       .rd-footer .launch-secondary-btn.is-accent {
         border: 0;
         background: transparent;
-        color: color-mix(in srgb, var(--fg) 84%, var(--muted-fg) 16%);
+        color: color-mix(in srgb, var(--fg) 88%, var(--muted-fg) 12%);
       }
 
       .rd-footer .launch-secondary-btn:disabled {
@@ -7256,22 +7440,40 @@
         cursor: default;
       }
 
-      /* Compact Tinted Destructive Stop Control (28px, content-sized, right-aligned) */
+      .rd-footer-new-icon {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+        opacity: 0.78;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      /* Compact Tinted Destructive Stop Control (unified 30px height, >=4.5:1 contrast in Light & Dark) */
       .rd-footer .launch-secondary-btn.is-stop-cta,
       .rd-footer .rd-footer-stop-compact {
         flex: 0 0 auto;
         width: auto;
-        min-height: 28px;
-        height: 28px;
-        padding: 0 11px;
-        border-radius: 7px;
-        border: 1px solid color-mix(in srgb, var(--destructive) 26%, transparent);
-        background: color-mix(in srgb, var(--destructive) 13%, transparent);
+        min-height: 30px;
+        height: auto;
+        padding: 5px 11px;
+        border-radius: max(5px, calc(var(--rd-radius-control) - 1px));
+        border: 1px solid color-mix(in srgb, var(--destructive) 28%, transparent);
+        background: color-mix(in srgb, var(--destructive) 12%, transparent);
         color: var(--status-err);
         font-size: 12px;
         font-weight: 500;
+        line-height: 1.25;
         gap: 5px;
         box-shadow: none;
+      }
+
+      :where(html.light) .rd-footer .launch-secondary-btn.is-stop-cta,
+      :where(html.light) .rd-footer .rd-footer-stop-compact {
+        background: color-mix(in srgb, var(--destructive) 7.5%, transparent);
+        border-color: color-mix(in srgb, var(--destructive) 24%, transparent);
+        color: var(--destructive);
       }
 
       .rd-footer .launch-secondary-btn.is-stop-cta svg,
@@ -7282,22 +7484,13 @@
         display: block;
       }
 
-      .rd-footer-signoff-compose {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        width: 100%;
-        min-width: 0;
-      }
-
-      .rd-footer-signoff-compose .launch-secondary-btn {
-        align-self: flex-end;
-      }
-
       @media (hover: hover) and (pointer: fine) {
-        .default-pill.is-compact-add:hover:not(:disabled) {
+        .default-pill.is-compact-add:hover:not(:disabled)::before {
           border-color: var(--rd-apple-blue);
           background: var(--accent-soft);
+        }
+
+        .default-pill.is-compact-add:hover:not(:disabled) {
           color: var(--rd-apple-blue);
         }
 
@@ -7310,42 +7503,92 @@
           background: color-mix(in srgb, var(--fg) 3.5%, transparent);
         }
 
-        .rd-footer .launch-primary-btn:hover:not(:disabled) {
+        .run-finding-file-btn:hover {
+          color: var(--fg);
+          text-decoration-color: currentColor;
+        }
+
+        .rd-footer .launch-primary-btn:hover:not(:disabled):not(:active) {
           opacity: 1;
-          filter: brightness(1.06);
+          filter: brightness(0.93);
         }
 
-        html.light .rd-footer .launch-primary-btn:hover:not(:disabled) {
-          filter: brightness(0.95);
+        :where(html.light) .rd-footer .launch-primary-btn:hover:not(:disabled):not(:active) {
+          filter: brightness(0.92);
         }
 
-        .rd-footer .launch-secondary-btn:hover:not(:disabled):not(.is-stop-cta) {
+        .rd-footer .launch-secondary-btn:hover:not(:disabled):not(.is-stop-cta):not(:active) {
           color: var(--fg);
           background: color-mix(in srgb, var(--fg) 7%, transparent);
         }
 
-        .rd-footer .launch-secondary-btn.is-stop-cta:hover:not(:disabled),
-        .rd-footer .rd-footer-stop-compact:hover:not(:disabled) {
-          background: color-mix(in srgb, var(--destructive) 20%, transparent);
-          border-color: color-mix(in srgb, var(--destructive) 40%, transparent);
+        .rd-footer .launch-secondary-btn.is-stop-cta:hover:not(:disabled):not(:active),
+        .rd-footer .rd-footer-stop-compact:hover:not(:disabled):not(:active) {
+          background: color-mix(in srgb, var(--destructive) 16%, transparent);
+          border-color: color-mix(in srgb, var(--destructive) 38%, transparent);
         }
       }
 
+      .rd-footer .launch-primary-btn:active:not(:disabled) {
+        transform: scale(0.985);
+        filter: brightness(0.86);
+      }
+
+      .rd-footer .launch-secondary-btn:active:not(:disabled),
+      .rd-footer .rd-footer-stop-compact:active:not(:disabled) {
+        transform: scale(0.985);
+      }
+
+      /* Reduced motion & reduced transparency placed AFTER all component rules so they always win */
       @media (prefers-reduced-motion: reduce) {
         .v3-mode-seg .mode-pill,
         .exec-seg-btn,
         .seg-btn,
         .default-pill.is-compact-check,
         .default-pill.is-compact-add,
+        .default-pill.is-compact-check::before,
+        .default-pill.is-compact-add::before,
         .opt-drawer-chev,
         .agent-list > .agent-card,
         .disclosure-body > .agent-card,
         .rd-footer .focus-input,
         .rd-footer .launch-primary-btn,
-        .rd-footer .launch-secondary-btn {
+        .rd-footer .launch-secondary-btn,
+        .rd-footer .rd-footer-stop-compact {
           transition-property: opacity, background-color, color, border-color;
           transition-duration: 140ms;
           transition-timing-function: ease;
+        }
+
+        .rd-footer .launch-primary-btn:active:not(:disabled),
+        .rd-footer .launch-secondary-btn:active:not(:disabled),
+        .rd-footer .rd-footer-stop-compact:active:not(:disabled),
+        .launch-primary-btn:active:not(:disabled),
+        .rd-footer-stop-compact:active:not(:disabled) {
+          transform: none;
+        }
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        .topbar,
+        .rd-footer,
+        .toast {
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
+
+        .topbar,
+        .rd-footer {
+          background: var(--bg);
+          box-shadow: none;
+        }
+
+        :where(html.light) .rd-footer {
+          background: var(--card);
+        }
+
+        .toast {
+          background: var(--card);
         }
       }
     </style>
@@ -7670,7 +7913,7 @@
             scopePrefix: 'Scope',
             v3StepReview: 'Review ({n})',
             v3StepEdit: 'Edit ›',
-            v3StepPickHint: 'Pick a reviewer above with "+"',
+            v3StepPickHint: 'Tap + above to pick reviewers',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Read-only',
             v3StepAutoFix: 'Auto-fix',
@@ -7718,6 +7961,19 @@
             footerRunActive: 'Round {r}/{max} running',
             footerRunActiveFound: 'Round {r}/{max} · {n} found',
             footerBackLatest: 'Back to R{n}',
+            scopeConversation: 'Conversation / Proposal',
+            scopeConversationTip: 'Review the active conversation technical proposal or design plan (extracts proposal-brief.md)',
+            scopePreviewConversation: 'Active conversation / proposal',
+            scopePreviewConversationAuto: 'Clean repo · active conversation / proposal',
+            footerPeerCrossTag: 'Cross-review',
+            footerStatusUnknown: 'Status pending',
+            footerCancel: 'Cancel',
+            footerSignOffContinueSubmit: 'Read-only R{next}',
+            footerRunActiveNoMax: 'R{r} running',
+            footerRunActiveFoundNoMax: 'R{r} · {n} found',
+            roundPagerShort: 'R{r}',
+            latestOptionCompact: 'Latest {model}',
+            v3RetryBtnFinishLeadTip: 'Finish Lead review using existing valid reports',
             footerViewingRound: 'Viewing Round {r}',
             footerStopShort: 'Stop',
             rosterExpand: 'Expand',
@@ -7736,7 +7992,8 @@
             v3NextSetupEditContinue: 'Adjust lineup & settings',
             v3NextSetupEditContinueSub: 'Fixer, roster, models & Lead apply to Round {next}; mode & scope apply to + New review',
             continueFixReviewerPrimaryBtn: 'Reviewer fix',
-            v3ContinueNotePh: 'Notes for this round (optional)',
+            v3ContinueNotePh: 'Round notes (optional)',
+            v3ContinueNoteTip: 'Optional notes for this continuation round only',
             v3ContinueNoteTooLong: 'Notes exceed 16 KiB UTF-8 limit ({bytes} B)',
             v3NewReviewR1: 'New review',
             v3ToastNewReviewReady: 'Ready for a clean Round 1 review',
@@ -7749,7 +8006,7 @@
             v3RetryBtnMissing: 'Retry {n} missing',
             v3RetryBtnAll: 'Rerun all',
             v3RetryBtnUseReports: 'Use existing reports',
-            v3RetryBtnFinishLead: 'Finish Lead review with existing reports',
+            v3RetryBtnFinishLead: 'Finish Lead review',
             v3SignOffApprove: 'Approve review',
             v3SignOffViewFindings: 'View findings',
             v3SignOffViewDisputed: 'View disputed findings',
@@ -7886,7 +8143,7 @@
             resetReviewers: '重置', resetReviewersTip: '清空已选评审代理并重置当前审阅状态', headerNone: '未选中代理',
             noneSelected: '当前未选中代理，请在下方添加', selectReviewerHint: '请先至少选择 1 个评审代理',
             toastReset: '已重置已选代理与当前审阅状态',
-            roundOf: '第 {r} / {max} 轮', startRound: '发起第 {r} 轮评审（{n}）',
+            roundOf: '第 {r} / {max} 轮', startRound: '开始第 {r} 轮',
             stStarting: '启动中', stReviewing: '审阅中', stWaiting: '等待确认', stFinalizing: '整理报告',
             vReviewing: '评审中 {done}/{total}', vBlocked: '阻断', vPass: '通过', vPassNotes: '含建议通过',
             vNeedsCheck: '待确认', vIncomplete: '未完成', vDone: '已完成 {done}/{total}',
@@ -8085,7 +8342,7 @@
             scopePrefix: '范围',
             v3StepReview: '审阅 ({n})',
             v3StepEdit: '调整 ›',
-            v3StepPickHint: '在上方点「+」添加评审代理',
+            v3StepPickHint: '点上方 + 选择代理',
             v3StepLead: '终审',
             v3StepReadOnlyTag: '单轮只读',
             v3StepAutoFix: '自动修复',
@@ -8133,13 +8390,26 @@
             footerRunActive: '第 {r}/{max} 轮审阅中',
             footerRunActiveFound: '第 {r}/{max} 轮 · 已发现 {n} 项',
             footerBackLatest: '回到第 {n} 轮',
+            scopeConversation: '当前对话 / 方案',
+            scopeConversationTip: '审阅当前对话中的技术方案或设计计划（自动提炼 proposal-brief.md）',
+            scopePreviewConversation: '当前对话与技术方案',
+            scopePreviewConversationAuto: '干净工作区 · 当前对话与方案',
+            footerPeerCrossTag: '互审',
+            footerStatusUnknown: '状态待确认',
+            footerCancel: '取消',
+            footerSignOffContinueSubmit: '只读继续第 {next} 轮',
+            footerRunActiveNoMax: '第 {r} 轮审阅中',
+            footerRunActiveFoundNoMax: '第 {r} 轮 · 发现 {n} 项',
+            roundPagerShort: '第 {r} 轮',
+            latestOptionCompact: '最新 {model}',
+            v3RetryBtnFinishLeadTip: '复用已有有效报告完成 Lead 终审',
             footerViewingRound: '正在查看第 {r} 轮',
             footerStopShort: '停止',
             rosterExpand: '展开',
             rosterCollapse: '收起',
             rosterInlineTitle: '评审阵容与模型',
             cardRoleLabel: '角色与多开',
-            cardAddSlotShort: '+ 加一个槽位',
+            cardAddSlotShort: '+ 添加实例',
             v3ContinueNextRoster: '下轮阵容：',
             v3ContinueEditRoster: '调整阵容/模型 ›',
             v3ContinueAdjusted: '已调整',
@@ -8151,7 +8421,8 @@
             v3NextSetupEditContinue: '调整评审阵容与配置',
             v3NextSetupEditContinueSub: '修复方式、评审阵容、模型与 Lead 立即生效于第 {next} 轮；模式与范围仅用于「＋ 新建审阅」',
             continueFixReviewerPrimaryBtn: '评审代理修复',
-            v3ContinueNotePh: '本轮补充（选填，仅用于本次续审）',
+            v3ContinueNotePh: '本轮补充（选填）',
+            v3ContinueNoteTip: '本轮补充（选填，仅用于本次续审）',
             v3ContinueNoteTooLong: '补充说明超出 16 KiB 限制（当前 {bytes} B）',
             v3NewReviewR1: '新建审阅',
             v3ToastNewReviewReady: '已重置为全新的第 1 轮审阅配置',
@@ -8301,7 +8572,7 @@
             resetReviewers: '重設', resetReviewersTip: '清空已選評審代理並重設目前審閱狀態', headerNone: '未選取代理',
             noneSelected: '目前未選取代理，請在下方新增', selectReviewerHint: '請先至少選擇 1 個評審代理',
             toastReset: '已重設已選代理與目前審閱狀態',
-            roundOf: '第 {r} / {max} 輪', startRound: '發起第 {r} 輪評審（{n}）',
+            roundOf: '第 {r} / {max} 輪', startRound: '開始第 {r} 輪',
             stStarting: '啟動中', stReviewing: '審閱中', stWaiting: '等待確認', stFinalizing: '整理報告',
             vReviewing: '評審中 {done}/{total}', vBlocked: '阻斷', vPass: '通過', vPassNotes: '含建議通過',
             vNeedsCheck: '待確認', vIncomplete: '未完成', vDone: '已完成 {done}/{total}',
@@ -8500,7 +8771,7 @@
             scopePrefix: '範圍',
             v3StepReview: '審閱 ({n})',
             v3StepEdit: '調整 ›',
-            v3StepPickHint: '在上方點「+」新增評審代理',
+            v3StepPickHint: '點上方 + 選擇代理',
             v3StepLead: '終審',
             v3StepReadOnlyTag: '單輪唯讀',
             v3StepAutoFix: '自動修復',
@@ -8548,13 +8819,26 @@
             footerRunActive: '第 {r}/{max} 輪審閱中',
             footerRunActiveFound: '第 {r}/{max} 輪 · 已發現 {n} 項',
             footerBackLatest: '回到第 {n} 輪',
+            scopeConversation: '目前對話 / 方案',
+            scopeConversationTip: '審閱目前對話中的技術方案或設計計畫（自動提煉 proposal-brief.md）',
+            scopePreviewConversation: '目前對話與技術方案',
+            scopePreviewConversationAuto: '乾淨工作區 · 目前對話與方案',
+            footerPeerCrossTag: '互審',
+            footerStatusUnknown: '狀態待確認',
+            footerCancel: '取消',
+            footerSignOffContinueSubmit: '唯讀繼續第 {next} 輪',
+            footerRunActiveNoMax: '第 {r} 輪審閱中',
+            footerRunActiveFoundNoMax: '第 {r} 輪 · 發現 {n} 項',
+            roundPagerShort: '第 {r} 輪',
+            latestOptionCompact: '最新 {model}',
+            v3RetryBtnFinishLeadTip: '重用現有有效報告完成 Lead 終審',
             footerViewingRound: '正在檢視第 {r} 輪',
             footerStopShort: '停止',
             rosterExpand: '展開',
             rosterCollapse: '收起',
             rosterInlineTitle: '評審陣容與模型',
             cardRoleLabel: '角色與多開',
-            cardAddSlotShort: '+ 新增槽位',
+            cardAddSlotShort: '+ 新增實例',
             v3ContinueNextRoster: '下輪陣容：',
             v3ContinueEditRoster: '調整陣容/模型 ›',
             v3ContinueAdjusted: '已調整',
@@ -8566,7 +8850,8 @@
             v3NextSetupEditContinue: '調整評審陣容與設定',
             v3NextSetupEditContinueSub: '修復方式、評審陣容、模型與 Lead 立即生效於第 {next} 輪；模式與範圍僅用於「＋ 新建審閱」',
             continueFixReviewerPrimaryBtn: '評審代理修復',
-            v3ContinueNotePh: '本輪補充（選填，僅用於本次續審）',
+            v3ContinueNotePh: '本輪補充（選填）',
+            v3ContinueNoteTip: '本輪補充（選填，僅用於本次續審）',
             v3ContinueNoteTooLong: '補充說明超出 16 KiB 限制（目前 {bytes} B）',
             v3NewReviewR1: '新建審閱',
             v3ToastNewReviewReady: '已重設為全新的第 1 輪審閱設定',
@@ -8915,7 +9200,7 @@
             scopePrefix: '範囲',
             v3StepReview: 'レビュー ({n})',
             v3StepEdit: '変更 ›',
-            v3StepPickHint: '上の「+」からレビュアーを選択',
+            v3StepPickHint: '上の + で代理を選択',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: '読取専用',
             v3StepAutoFix: '自動修正',
@@ -8963,6 +9248,19 @@
             footerRunActive: '第 {r}/{max} ラウンド実行中',
             footerRunActiveFound: '第 {r}/{max} ラウンド · {n} 件検出',
             footerBackLatest: '第 {n} へ戻る',
+            scopeConversation: '現在の会話 / 提案',
+            scopeConversationTip: '現在の会話の技術提案・設計案をレビュー（proposal-brief.md を抽出）',
+            scopePreviewConversation: '現在の会話・設計案',
+            scopePreviewConversationAuto: 'クリーン作業領域 · 現在の会話・設計案',
+            footerPeerCrossTag: '相互レビュー',
+            footerStatusUnknown: '状態確認待ち',
+            footerCancel: 'キャンセル',
+            footerSignOffContinueSubmit: '読取専用 R{next}',
+            footerRunActiveNoMax: '第 {r} ラウンド',
+            footerRunActiveFoundNoMax: '第 {r} 回 · {n} 件',
+            roundPagerShort: '第 {r} 回',
+            latestOptionCompact: '最新 {model}',
+            v3RetryBtnFinishLeadTip: '既存の有効レポートで Lead 確認を完了',
             footerViewingRound: '第 {r} ラウンドを表示中',
             footerStopShort: '停止',
             rosterExpand: '展開',
@@ -8981,7 +9279,8 @@
             v3NextSetupEditContinue: '構成と設定を調整',
             v3NextSetupEditContinueSub: '修正方法・構成・モデル・Lead は R{next} に即反映。モード/範囲は新規レビューに適用',
             continueFixReviewerPrimaryBtn: 'レビュアー修正',
-            v3ContinueNotePh: 'このラウンドの補足（任意）',
+            v3ContinueNotePh: '補足メモ（任意）',
+            v3ContinueNoteTip: 'このラウンドの補足（任意・今回のみ有効）',
             v3ContinueNoteTooLong: '補足が 16 KiB 上限を超えています ({bytes} B)',
             v3NewReviewR1: '新規レビュー',
             v3ToastNewReviewReady: '第 1 ラウンドの新規設定を開きました',
@@ -8994,7 +9293,7 @@
             v3RetryBtnMissing: '{n} 件を再実行',
             v3RetryBtnAll: 'すべて再実行',
             v3RetryBtnUseReports: '既存レポートで集計',
-            v3RetryBtnFinishLead: '既存レポートで Lead 確認を完了',
+            v3RetryBtnFinishLead: 'Lead 確認を完了',
             v3SignOffApprove: '承認して完了',
             v3SignOffViewFindings: '指摘を表示',
             v3SignOffViewDisputed: '異議を表示',
@@ -9330,7 +9629,7 @@
             scopePrefix: '범위',
             v3StepReview: '리뷰 ({n})',
             v3StepEdit: '변경 ›',
-            v3StepPickHint: '위 「+」로 리뷰어를 선택하세요',
+            v3StepPickHint: '위 + 로 리뷰어 선택',
             v3StepLead: '리드',
             v3StepReadOnlyTag: '읽기 전용',
             v3StepAutoFix: '자동 수정',
@@ -9378,6 +9677,19 @@
             footerRunActive: '{r}/{max}라운드 진행 중',
             footerRunActiveFound: '{r}/{max}라운드 · {n}건 발견',
             footerBackLatest: '{n}라운드 복귀',
+            scopeConversation: '현재 대화 / 설계안',
+            scopeConversationTip: '현재 대화의 기술 제안서 또는 설계안을 리뷰합니다(proposal-brief.md 추출)',
+            scopePreviewConversation: '현재 대화 · 설계안',
+            scopePreviewConversationAuto: '깨끗한 저장소 · 현재 대화/설계안',
+            footerPeerCrossTag: '교차 리뷰',
+            footerStatusUnknown: '상태 확인 필요',
+            footerCancel: '취소',
+            footerSignOffContinueSubmit: '읽기 전용 R{next}',
+            footerRunActiveNoMax: '{r}라운드 진행 중',
+            footerRunActiveFoundNoMax: '{r}라운드 · {n}건',
+            roundPagerShort: '{r}라운드',
+            latestOptionCompact: '최신 {model}',
+            v3RetryBtnFinishLeadTip: '기존 유효 리포트로 Lead 최종 확인 완료',
             footerViewingRound: '{r}라운드 보는 중',
             footerStopShort: '중지',
             rosterExpand: '펼치기',
@@ -9396,7 +9708,8 @@
             v3NextSetupEditContinue: '리뷰어 구성 및 설정 조정',
             v3NextSetupEditContinueSub: '수정 방식·구성·모델·Lead는 {next}라운드에 즉시 적용, 모드/범위는 새 리뷰에 적용',
             continueFixReviewerPrimaryBtn: '리뷰어 수정',
-            v3ContinueNotePh: '이번 라운드 메모 (선택)',
+            v3ContinueNotePh: '라운드 메모 (선택)',
+            v3ContinueNoteTip: '이번 라운드 보충 메모 (선택 · 이번 라운드만 적용)',
             v3ContinueNoteTooLong: '메모가 16 KiB UTF-8 한도를 초과했습니다 ({bytes} B)',
             v3NewReviewR1: '새 리뷰',
             v3ToastNewReviewReady: '새 1라운드 리뷰 설정으로 초기화했습니다',
@@ -9409,7 +9722,7 @@
             v3RetryBtnMissing: '{n}명 다시 실행',
             v3RetryBtnAll: '전체 다시 실행',
             v3RetryBtnUseReports: '기존 보고서로 요약',
-            v3RetryBtnFinishLead: '기존 보고서로 리드 검토 완료',
+            v3RetryBtnFinishLead: 'Lead 확인 완료',
             v3SignOffApprove: '승인 완료',
             v3SignOffViewFindings: '이슈 보기',
             v3SignOffViewDisputed: '이의 항목 보기',
@@ -9745,7 +10058,7 @@
             scopePrefix: 'Alcance',
             v3StepReview: 'Revisar ({n})',
             v3StepEdit: 'Editar ›',
-            v3StepPickHint: 'Elige revisores arriba con "+"',
+            v3StepPickHint: 'Pulsa + arriba para elegir',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Solo lectura',
             v3StepAutoFix: 'Auto-fix',
@@ -9793,6 +10106,19 @@
             footerRunActive: 'Ronda {r}/{max} en curso',
             footerRunActiveFound: 'Ronda {r}/{max} · {n} hallados',
             footerBackLatest: 'Volver a R{n}',
+            scopeConversation: 'Conversación / Propuesta',
+            scopeConversationTip: 'Revisa la propuesta técnica o plan de diseño del chat activo (extrae proposal-brief.md)',
+            scopePreviewConversation: 'Conversación / propuesta activa',
+            scopePreviewConversationAuto: 'Repo limpio · conversación / propuesta',
+            footerPeerCrossTag: 'Cruzada',
+            footerStatusUnknown: 'Estado pendiente',
+            footerCancel: 'Cancelar',
+            footerSignOffContinueSubmit: 'Solo lectura R{next}',
+            footerRunActiveNoMax: 'Ronda {r}',
+            footerRunActiveFoundNoMax: 'R{r} · {n} hallados',
+            roundPagerShort: 'R{r}',
+            latestOptionCompact: 'Último {model}',
+            v3RetryBtnFinishLeadTip: 'Finalizar revisión Lead usando los informes válidos existentes',
             footerViewingRound: 'Viendo ronda {r}',
             footerStopShort: 'Detener',
             rosterExpand: 'Expandir',
@@ -9811,7 +10137,8 @@
             v3NextSetupEditContinue: 'Ajustar equipo y ajustes',
             v3NextSetupEditContinueSub: 'Corrector, equipo, modelos y Lead aplican a R{next}; modo/alcance a + Nueva revisión',
             continueFixReviewerPrimaryBtn: 'Corregir (revisores)',
-            v3ContinueNotePh: 'Notas para esta ronda (opcional)',
+            v3ContinueNotePh: 'Notas de ronda (opcional)',
+            v3ContinueNoteTip: 'Notas opcionales (solo para esta ronda)',
             v3ContinueNoteTooLong: 'Las notas superan 16 KiB UTF-8 ({bytes} B)',
             v3NewReviewR1: 'Nueva revisión',
             v3ToastNewReviewReady: 'Listo para una nueva Ronda 1',
@@ -9824,7 +10151,7 @@
             v3RetryBtnMissing: 'Reintentar {n}',
             v3RetryBtnAll: 'Reejecutar todo',
             v3RetryBtnUseReports: 'Usar informes existentes',
-            v3RetryBtnFinishLead: 'Completar Lead con informes existentes',
+            v3RetryBtnFinishLead: 'Finalizar Lead',
             v3SignOffApprove: 'Aprobar revisión',
             v3SignOffViewFindings: 'Ver hallazgos',
             v3SignOffViewDisputed: 'Ver disputas',
@@ -10160,7 +10487,7 @@
             scopePrefix: 'Portée',
             v3StepReview: 'Revue ({n})',
             v3StepEdit: 'Modifier ›',
-            v3StepPickHint: 'Choisissez des réviseurs ci-dessus (« + »)',
+            v3StepPickHint: 'Cliquez + ci-dessus',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Lecture seule',
             v3StepAutoFix: 'Auto-fix',
@@ -10208,6 +10535,19 @@
             footerRunActive: 'Tour {r}/{max} en cours',
             footerRunActiveFound: 'Tour {r}/{max} · {n} trouvés',
             footerBackLatest: 'Retour T{n}',
+            scopeConversation: 'Conversation / Proposition',
+            scopeConversationTip: 'Examine la proposition technique ou le plan du chat actif (extrait proposal-brief.md)',
+            scopePreviewConversation: 'Conversation / proposition active',
+            scopePreviewConversationAuto: 'Dépôt propre · conversation / proposition',
+            footerPeerCrossTag: 'Croisée',
+            footerStatusUnknown: 'État en attente',
+            footerCancel: 'Annuler',
+            footerSignOffContinueSubmit: 'Lecture seule T{next}',
+            footerRunActiveNoMax: 'Tour {r}',
+            footerRunActiveFoundNoMax: 'T{r} · {n} trouvés',
+            roundPagerShort: 'T{r}',
+            latestOptionCompact: 'Dernier {model}',
+            v3RetryBtnFinishLeadTip: 'Terminer la revue Lead avec les rapports valides existants',
             footerViewingRound: 'Consultation tour {r}',
             footerStopShort: 'Arrêter',
             rosterExpand: 'Déplier',
@@ -10226,7 +10566,8 @@
             v3NextSetupEditContinue: 'Régler équipe et options',
             v3NextSetupEditContinueSub: 'Correction, équipe, modèles et Lead s’appliquent au T{next} ; mode/périmètre à + Nouvelle revue',
             continueFixReviewerPrimaryBtn: 'Corriger (réviseurs)',
-            v3ContinueNotePh: 'Notes pour ce tour (facultatif)',
+            v3ContinueNotePh: 'Notes du tour (optionnel)',
+            v3ContinueNoteTip: 'Notes optionnelles (valables uniquement pour ce tour)',
             v3ContinueNoteTooLong: 'Notes > 16 Kio UTF-8 ({bytes} o)',
             v3NewReviewR1: 'Nouvelle revue',
             v3ToastNewReviewReady: 'Prêt pour un nouveau Tour 1',
@@ -10239,7 +10580,7 @@
             v3RetryBtnMissing: 'Relancer {n}',
             v3RetryBtnAll: 'Tout relancer',
             v3RetryBtnUseReports: 'Utiliser les rapports',
-            v3RetryBtnFinishLead: 'Terminer Lead avec les rapports',
+            v3RetryBtnFinishLead: 'Terminer Lead',
             v3SignOffApprove: 'Approuver',
             v3SignOffViewFindings: 'Voir constats',
             v3SignOffViewDisputed: 'Voir litiges',
@@ -10575,7 +10916,7 @@
             scopePrefix: 'Escopo',
             v3StepReview: 'Revisão ({n})',
             v3StepEdit: 'Editar ›',
-            v3StepPickHint: 'Escolha revisores acima com "+"',
+            v3StepPickHint: 'Toque em + acima',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Só leitura',
             v3StepAutoFix: 'Auto-fix',
@@ -10623,6 +10964,19 @@
             footerRunActive: 'Rodada {r}/{max} em andamento',
             footerRunActiveFound: 'Rodada {r}/{max} · {n} achados',
             footerBackLatest: 'Voltar à R{n}',
+            scopeConversation: 'Conversa / Proposta',
+            scopeConversationTip: 'Revisa a proposta técnica ou plano de design do chat ativo (extrai proposal-brief.md)',
+            scopePreviewConversation: 'Conversa / proposta ativa',
+            scopePreviewConversationAuto: 'Repo limpo · conversa / proposta',
+            footerPeerCrossTag: 'Cruzada',
+            footerStatusUnknown: 'Status pendente',
+            footerCancel: 'Cancelar',
+            footerSignOffContinueSubmit: 'Somente leitura R{next}',
+            footerRunActiveNoMax: 'Rodada {r}',
+            footerRunActiveFoundNoMax: 'R{r} · {n} achados',
+            roundPagerShort: 'R{r}',
+            latestOptionCompact: 'Mais recente {model}',
+            v3RetryBtnFinishLeadTip: 'Concluir revisão Lead com os relatórios válidos existentes',
             footerViewingRound: 'Vendo rodada {r}',
             footerStopShort: 'Parar',
             rosterExpand: 'Expandir',
@@ -10641,7 +10995,8 @@
             v3NextSetupEditContinue: 'Ajustar equipe e opções',
             v3NextSetupEditContinueSub: 'Corretor, equipe, modelos e Lead valem na R{next}; modo/escopo em + Nova revisão',
             continueFixReviewerPrimaryBtn: 'Corrigir (revisores)',
-            v3ContinueNotePh: 'Notas para esta rodada (opcional)',
+            v3ContinueNotePh: 'Notas da rodada (opcional)',
+            v3ContinueNoteTip: 'Notas opcionais (apenas para esta rodada)',
             v3ContinueNoteTooLong: 'Notas acima de 16 KiB UTF-8 ({bytes} B)',
             v3NewReviewR1: 'Nova revisão',
             v3ToastNewReviewReady: 'Pronto para uma nova Rodada 1',
@@ -10654,7 +11009,7 @@
             v3RetryBtnMissing: 'Retentar {n}',
             v3RetryBtnAll: 'Reexecutar tudo',
             v3RetryBtnUseReports: 'Usar relatórios atuais',
-            v3RetryBtnFinishLead: 'Concluir Lead com relatórios atuais',
+            v3RetryBtnFinishLead: 'Concluir Lead',
             v3SignOffApprove: 'Aprovar revisão',
             v3SignOffViewFindings: 'Ver achados',
             v3SignOffViewDisputed: 'Ver disputas',
@@ -10990,7 +11345,7 @@
             scopePrefix: 'Область',
             v3StepReview: 'Обзор ({n})',
             v3StepEdit: 'Изм. ›',
-            v3StepPickHint: 'Выберите ревьюеров выше («+»)',
+            v3StepPickHint: 'Нажмите + выше для выбора',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Чтение',
             v3StepAutoFix: 'Автофикс',
@@ -11038,6 +11393,19 @@
             footerRunActive: 'Раунд {r}/{max} идёт',
             footerRunActiveFound: 'Раунд {r}/{max} · найдено {n}',
             footerBackLatest: 'К раунду {n}',
+            scopeConversation: 'Диалог / План',
+            scopeConversationTip: 'Ревью технического предложения или плана из текущего диалога (proposal-brief.md)',
+            scopePreviewConversation: 'Текущий диалог / план',
+            scopePreviewConversationAuto: 'Чистый репо · текущий диалог / план',
+            footerPeerCrossTag: 'Перекрёстное',
+            footerStatusUnknown: 'Статус уточняется',
+            footerCancel: 'Отмена',
+            footerSignOffContinueSubmit: 'Только чтение Р{next}',
+            footerRunActiveNoMax: 'Раунд {r}',
+            footerRunActiveFoundNoMax: 'Р{r} · найдено {n}',
+            roundPagerShort: 'Р{r}',
+            latestOptionCompact: 'Новый {model}',
+            v3RetryBtnFinishLeadTip: 'Завершить ревью Lead по имеющимся валидным отчётам',
             footerViewingRound: 'Просмотр раунда {r}',
             footerStopShort: 'Стоп',
             rosterExpand: 'Развернуть',
@@ -11056,7 +11424,8 @@
             v3NextSetupEditContinue: 'Настроить состав и параметры',
             v3NextSetupEditContinueSub: 'Исправление, состав, модели и Lead применятся к Р{next}; режим/охват — к новому ревью',
             continueFixReviewerPrimaryBtn: 'Правка ревьюеров',
-            v3ContinueNotePh: 'Заметки для этого раунда (необяз.)',
+            v3ContinueNotePh: 'Заметки к раунду (опц.)',
+            v3ContinueNoteTip: 'Необязательные заметки (только для этого раунда)',
             v3ContinueNoteTooLong: 'Превышен лимит 16 КиБ UTF-8 ({bytes} Б)',
             v3NewReviewR1: 'Новое ревью',
             v3ToastNewReviewReady: 'Форма для нового раунда 1 готова',
@@ -11069,7 +11438,7 @@
             v3RetryBtnMissing: 'Повторить ({n})',
             v3RetryBtnAll: 'Перезапустить всё',
             v3RetryBtnUseReports: 'Свести по готовым отчётам',
-            v3RetryBtnFinishLead: 'Завершить Lead по готовым отчётам',
+            v3RetryBtnFinishLead: 'Завершить Lead',
             v3SignOffApprove: 'Подтвердить',
             v3SignOffViewFindings: 'Проблемы',
             v3SignOffViewDisputed: 'Споры',
@@ -11405,7 +11774,7 @@
             scopePrefix: 'Kapsam',
             v3StepReview: 'İnceleme ({n})',
             v3StepEdit: 'Düzenle ›',
-            v3StepPickHint: 'Yukarıdan "+" ile inceleyici seçin',
+            v3StepPickHint: 'Yukarıdan + ile seçin',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Salt okunur',
             v3StepAutoFix: 'Oto-düzeltme',
@@ -11453,6 +11822,19 @@
             footerRunActive: 'Tur {r}/{max} sürüyor',
             footerRunActiveFound: 'Tur {r}/{max} · {n} bulgu',
             footerBackLatest: '{n}. tura dön',
+            scopeConversation: 'Sohbet / Tasarım',
+            scopeConversationTip: 'Etkin sohbetteki teknik öneri veya tasarım planını inceler (proposal-brief.md)',
+            scopePreviewConversation: 'Etkin sohbet / tasarım',
+            scopePreviewConversationAuto: 'Temiz depo · etkin sohbet / tasarım',
+            footerPeerCrossTag: 'Çapraz',
+            footerStatusUnknown: 'Durum bekleniyor',
+            footerCancel: 'İptal',
+            footerSignOffContinueSubmit: 'Salt okunur T{next}',
+            footerRunActiveNoMax: 'Tur {r}',
+            footerRunActiveFoundNoMax: 'T{r} · {n} bulgu',
+            roundPagerShort: 'T{r}',
+            latestOptionCompact: 'En yeni {model}',
+            v3RetryBtnFinishLeadTip: 'Mevcut geçerli raporlarla Lead incelemesini tamamla',
             footerViewingRound: '{r}. tur görüntüleniyor',
             footerStopShort: 'Durdur',
             rosterExpand: 'Genişlet',
@@ -11471,7 +11853,8 @@
             v3NextSetupEditContinue: 'Ekip ve ayarları düzenle',
             v3NextSetupEditContinueSub: 'Düzeltici, ekip, modeller ve Lead T{next} için geçerli; mod/kapsam + Yeni inceleme için',
             continueFixReviewerPrimaryBtn: 'İnceleyici düzeltsin',
-            v3ContinueNotePh: 'Bu tur için notlar (isteğe bağlı)',
+            v3ContinueNotePh: 'Tur notları (isteğe bağlı)',
+            v3ContinueNoteTip: 'İsteğe bağlı notlar (yalnızca bu tur için)',
             v3ContinueNoteTooLong: 'Notlar 16 KiB UTF-8 sınırını aşıyor ({bytes} B)',
             v3NewReviewR1: 'Yeni inceleme',
             v3ToastNewReviewReady: 'Temiz 1. Tur inceleme ekranı hazır',
@@ -11484,7 +11867,7 @@
             v3RetryBtnMissing: '{n} eksikleri dene',
             v3RetryBtnAll: 'Tümünü yenile',
             v3RetryBtnUseReports: 'Mevcut raporlarla özetle',
-            v3RetryBtnFinishLead: 'Mevcut raporlarla Lead tamamla',
+            v3RetryBtnFinishLead: 'Lead incelemesini bitir',
             v3SignOffApprove: 'Onayla',
             v3SignOffViewFindings: 'Bulguları gör',
             v3SignOffViewDisputed: 'İtirazları gör',
@@ -11820,7 +12203,7 @@
             scopePrefix: 'Umfang',
             v3StepReview: 'Prüfen ({n})',
             v3StepEdit: 'Ändern ›',
-            v3StepPickHint: 'Prüfer oben über „+“ wählen',
+            v3StepPickHint: 'Oben + zum Wählen',
             v3StepLead: 'Lead',
             v3StepReadOnlyTag: 'Nur Lesen',
             v3StepAutoFix: 'Auto-Fix',
@@ -11868,6 +12251,19 @@
             footerRunActive: 'Runde {r}/{max} läuft',
             footerRunActiveFound: 'Runde {r}/{max} · {n} gefunden',
             footerBackLatest: 'Zu R{n}',
+            scopeConversation: 'Chat / Entwurf',
+            scopeConversationTip: 'Prüft den technischen Entwurf oder Plan im aktiven Chat (proposal-brief.md)',
+            scopePreviewConversation: 'Aktiver Chat / Entwurf',
+            scopePreviewConversationAuto: 'Sauberes Repo · aktiver Chat / Entwurf',
+            footerPeerCrossTag: 'Cross-Review',
+            footerStatusUnknown: 'Status offen',
+            footerCancel: 'Abbrechen',
+            footerSignOffContinueSubmit: 'Nur Lesen R{next}',
+            footerRunActiveNoMax: 'Runde {r}',
+            footerRunActiveFoundNoMax: 'R{r} · {n} Funde',
+            roundPagerShort: 'R{r}',
+            latestOptionCompact: 'Aktuell {model}',
+            v3RetryBtnFinishLeadTip: 'Lead-Prüfung mit vorhandenen gültigen Berichten abschließen',
             footerViewingRound: 'Runde {r} ansehen',
             footerStopShort: 'Stopp',
             rosterExpand: 'Aufklappen',
@@ -11886,7 +12282,8 @@
             v3NextSetupEditContinue: 'Team & Einstellungen',
             v3NextSetupEditContinueSub: 'Fixer, Team, Modelle & Lead gelten für R{next}; Modus & Umfang für + Neues Review',
             continueFixReviewerPrimaryBtn: 'Prüfer-Fix starten',
-            v3ContinueNotePh: 'Hinweise für diese Runde (optional)',
+            v3ContinueNotePh: 'Rundennotiz (optional)',
+            v3ContinueNoteTip: 'Optionale Notizen (nur für diese Runde)',
             v3ContinueNoteTooLong: 'Hinweise überschreiten 16 KiB UTF-8 ({bytes} B)',
             v3NewReviewR1: 'Neue Prüfung',
             v3ToastNewReviewReady: 'Bereit für ein neues Runde-1-Review',
@@ -11899,7 +12296,7 @@
             v3RetryBtnMissing: '{n} nachholen',
             v3RetryBtnAll: 'Alle neu starten',
             v3RetryBtnUseReports: 'Vorhandene Berichte nutzen',
-            v3RetryBtnFinishLead: 'Lead mit Berichten abschließen',
+            v3RetryBtnFinishLead: 'Lead abschließen',
             v3SignOffApprove: 'Freigeben',
             v3SignOffViewFindings: 'Befunde zeigen',
             v3SignOffViewDisputed: 'Strittige zeigen',
@@ -13442,27 +13839,30 @@
           )
         }
 
-        function formatCompactCardModelSummary(snap, slotId) {
+        function formatCompactCardModelSummaryParts(snap, slotId) {
           var baseId = baseAgentOf(slotId)
           var config = snap.config
           if (baseId === 'devin') {
             var dev = resolveDevinSelection(snap, slotId)
             var cur = dev.current || config.agents.devin
-            var parts = []
+            var modelBits = []
+            var metaBits = []
             var devModelName = (dev.familyObj && dev.familyObj.family) || (cur && cur.model) || ''
             if (dev.isFollowLatest && devModelName) {
-              parts.push(T('latestOption', { model: devModelName }))
+              modelBits.push(T('latestOptionCompact', { model: devModelName }))
             } else {
               if (dev.vendorObj && dev.vendorObj.vendor) {
-                parts.push(formatVendorLabel(dev.vendorObj.vendor))
+                modelBits.push(formatVendorLabel(dev.vendorObj.vendor))
               }
-              if (devModelName) parts.push(devModelName)
+              if (devModelName) modelBits.push(devModelName)
             }
             if (dev.effortObj && dev.effortObj.label && !isDefaultEffortLabel(dev.effortObj.label)) {
-              parts.push(dev.effortObj.label)
+              metaBits.push(dev.effortObj.label)
             }
-            if (dev.activeSpeed) parts.push(formatSpeedLabel(dev.activeSpeed.value))
-            return parts.join(' · ')
+            if (dev.activeSpeed) metaBits.push(formatSpeedLabel(dev.activeSpeed.value))
+            var devModelStr = modelBits.join(' · ')
+            var devMetaStr = metaBits.length > 0 ? (devModelStr ? ' · ' : '') + metaBits.join(' · ') : ''
+            return { modelPart: devModelStr, metaPart: devMetaStr, fullText: devModelStr + devMetaStr }
           }
           var choice = getSlotChoice(config, slotId) || config.agents[baseId]
           var rawModels = (snap.catalog && snap.catalog.agents && snap.catalog.agents[baseId]) || []
@@ -13480,12 +13880,16 @@
           var sp = resolveActiveStandardSpeed(displayModelObj, choice)
           var caps = snap.launchCapabilities && snap.launchCapabilities[baseId]
           var spOk = Boolean(sp && caps && ((caps.variant && sp.kind === 'variant') || (caps.serviceTier && sp.kind === 'serviceTier')))
-          var bits = []
-          if (isFollowLatest && modelLbl) bits.push(T('latestOption', { model: modelLbl }))
-          else if (modelLbl) bits.push(modelLbl)
-          if (effLbl) bits.push(effLbl)
-          if (spOk) bits.push(formatSpeedLabel(sp.value))
-          return bits.join(' · ')
+          var modelPart = isFollowLatest && modelLbl ? T('latestOptionCompact', { model: modelLbl }) : (modelLbl || '')
+          var metaArr = []
+          if (effLbl) metaArr.push(effLbl)
+          if (spOk) metaArr.push(formatSpeedLabel(sp.value))
+          var metaPart = metaArr.length > 0 ? (modelPart ? ' · ' : '') + metaArr.join(' · ') : ''
+          return { modelPart: modelPart, metaPart: metaPart, fullText: modelPart + metaPart }
+        }
+
+        function formatCompactCardModelSummary(snap, slotId) {
+          return formatCompactCardModelSummaryParts(snap, slotId).fullText
         }
 
         function renderCardRoleRowHtml(snap, slotId, label, isSelected, isLocked) {
@@ -13581,9 +13985,12 @@
           var leadTagHtml = isLead
             ? '<span class="agent-lead-badge" data-lead-badge="true">★ ' + esc(T('v3LeadActiveBtn')) + '</span>'
             : ''
-          var compactSummary = !isExpanded ? formatCompactCardModelSummary(snap, slotId) : ''
-          var compactModelLine = !isExpanded && compactSummary
-            ? '<span class="agent-compact-model" title="' + esc(compactSummary) + '">' + esc(compactSummary) + '</span>'
+          var compactParts = !isExpanded ? formatCompactCardModelSummaryParts(snap, slotId) : null
+          var compactModelLine = !isExpanded && compactParts && compactParts.fullText
+            ? '<span class="agent-compact-model" title="' + esc(compactParts.fullText) + '">' +
+              (compactParts.modelPart ? '<span class="agent-compact-model-name">' + esc(compactParts.modelPart) + '</span>' : '') +
+              (compactParts.metaPart ? '<span class="agent-compact-model-meta">' + esc(compactParts.metaPart) + '</span>' : '') +
+              '</span>'
             : ''
           return (
             '<div class="card-head"' +
@@ -13777,7 +14184,6 @@
               return e
             }, isLocked) +
             renderSpeedRowHtml(slotId, supportedSpeeds, activeSpeed, isLocked) +
-            renderCardRoleRowHtml(snap, slotId, label, isSelected, isLocked) +
             (hasServiceTierSpeed
               ? '<span class="row-hint is-wrap" data-speed-scope-hint="terminal" title="' +
                 esc(T('speedTerminalTip')) +
@@ -13785,6 +14191,7 @@
                 esc(T('speedTerminalHint')) +
                 '</span>'
               : '') +
+            renderCardRoleRowHtml(snap, slotId, label, isSelected, isLocked) +
             ((!caps.model || hasUnsupportedSpeed) ?
               '<span class="row-hint is-wrap">' + esc(caps.model ? T('speedClient') : T('modelSpeedClient')) + '</span>' : '') +
             (snap.catalog && snap.catalog.sources && snap.catalog.sources[baseId] && snap.catalog.sources[baseId] !== 'orca-cache' && snap.catalog.sources[baseId] !== 'Orca 本地缓存'
@@ -14116,7 +14523,7 @@
         var DEFAULT_MAX_REVIEW_ROUNDS = 3
 
         var REVIEW_MODE_OPTIONS = ['code', 'architecture']
-        var REVIEW_SCOPE_OPTIONS = ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo']
+        var REVIEW_SCOPE_OPTIONS = ['auto', 'uncommitted', 'last-commit', 'branch', 'full-repo', 'conversation']
 
         function getReviewMode(config) {
           var raw = config && config.reviewMode
@@ -14218,6 +14625,7 @@
           if (mode === 'branch') return T('scopeBranch')
           if (mode === 'last-commit') return T('scopeLastCommit')
           if (mode === 'full-repo') return T('scopeFullRepo')
+          if (mode === 'conversation') return T('scopeConversation')
           return T('scopeAuto')
         }
 
@@ -14227,14 +14635,21 @@
           else if (mode === 'branch') baseTip = T('scopeBranchTip')
           else if (mode === 'last-commit') baseTip = T('scopeLastCommitTip')
           else if (mode === 'full-repo') baseTip = T('scopeFullRepoTip')
+          else if (mode === 'conversation') baseTip = T('scopeConversationTip')
           else baseTip = T('scopeAutoTip')
-          return isArchMode && mode !== 'full-repo' ? baseTip + T('scopeArchFallbackSuffix') : baseTip
+          return isArchMode && mode !== 'full-repo' && mode !== 'conversation' ? baseTip + T('scopeArchFallbackSuffix') : baseTip
         }
 
         function formatScopePreview(preview) {
           if (!preview || typeof preview !== 'object') return null
           var eff = preview.effectiveMode
           var isArch = preview.reviewMode === 'architecture'
+          if (eff === 'conversation') {
+            return {
+              text: preview.requestedMode === 'auto' ? T('scopePreviewConversationAuto') : T('scopePreviewConversation'),
+              warn: false
+            }
+          }
           if (eff === 'architecture-baseline') {
             return { text: T('scopePreviewArchBaseline'), warn: false }
           }
@@ -14277,10 +14692,19 @@
             if (c <= 0 && dirty <= 0) {
               return { text: isArch ? T('scopePreviewArchBaseline') : T('scopePreviewBranchClean', { base: base, head: head }), warn: !isArch }
             }
-            if (dirty > 0) {
-              return { text: T('scopePreviewBranchDirty', { base: base, head: head, c: c, u: dirty }), warn: false }
+            var fullBranchText = dirty > 0
+              ? T('scopePreviewBranchDirty', { base: base, head: head, c: c, u: dirty })
+              : T('scopePreviewBranch', { base: base, head: head, c: c })
+            var branchRange = base + '..' + head
+            var splitIdx = fullBranchText.indexOf(branchRange)
+            if (splitIdx >= 0) {
+              var beforeAndBranch = fullBranchText.slice(0, splitIdx + branchRange.length)
+              var afterBranch = fullBranchText.slice(splitIdx + branchRange.length)
+              if (afterBranch) {
+                return { text: fullBranchText, branchPart: beforeAndBranch, countsPart: afterBranch, title: fullBranchText, warn: false }
+              }
             }
-            return { text: T('scopePreviewBranch', { base: base, head: head, c: c }), warn: false }
+            return { text: fullBranchText, warn: false }
           }
           return preview.summary ? { text: preview.summary, warn: false } : null
         }
@@ -15160,8 +15584,12 @@
             '<button type="button" class="round-pager-btn" data-action="round-prev"' +
             (prevRound === null ? ' disabled' : ' data-target-round="' + esc(prevRound) + '"') +
             ' title="' + esc(T('roundPagerPrev')) + '" aria-label="' + esc(T('roundPagerPrev')) + '">◀</button>' +
-            '<span class="round-pager-label">' +
+            '<span class="round-pager-label" title="' +
             esc(T('roundPagerLabel', { r: viewing, n: latestRound })) +
+            '" aria-label="' +
+            esc(T('roundPagerLabel', { r: viewing, n: latestRound })) +
+            '">' +
+            esc(T('roundPagerShort', { r: viewing })) +
             '</span>' +
             '<button type="button" class="round-pager-btn" data-action="round-next"' +
             (nextRound === null ? ' disabled' : ' data-target-round="' + esc(nextRound) + '"') +
@@ -16300,24 +16728,20 @@
                 var sevShort = entry.severity === 'high' ? 'H' : entry.severity === 'medium' ? 'M' : entry.severity === 'low' ? 'L' : 'I'
                 var fileBtnHtml = renderFindingFileChipHtml(entry.file, entry.line, entry.isDirectory)
                 var srcs = Array.isArray(entry.sources) ? entry.sources : []
-                var srcNames = srcs.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(ledgerSep)
-                var consensusHtml = srcs.length >= 2
-                  ? '<span class="run-finding-consensus" title="' + esc(srcNames) + '">' + esc(T('v3ReportedBy', { n: srcs.length })) + '</span>'
-                  : ''
-                var srcChipsHtml = srcs.length > 0
-                  ? srcs
-                      .map(function (id) {
-                        var fullLbl = resolveRunSlotLabel(lr, id)
-                        var chipLbl = showLedgerSlotChips || isExtraSlot(id) ? resolveRunSlotChipLabel(lr, id) : fullLbl
-                        return '<span class="run-finding-src-chip" title="' + esc(fullLbl) + '">' + esc(chipLbl) + '</span>'
-                      })
-                      .join('')
+                var srcNames = srcs
+                  .map(function (id) {
+                    return showLedgerSlotChips || isExtraSlot(id) ? resolveRunSlotChipLabel(lr, id) : resolveRunSlotLabel(lr, id)
+                  })
+                  .join(ledgerSep)
+                var srcFullNames = srcs.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(ledgerSep)
+                var srcLineHtml = srcs.length > 0
+                  ? '<span class="run-finding-sources-line"' + (srcs.length >= 2 ? ' data-consensus="true"' : '') + ' title="' + esc(srcFullNames) + '">' + esc(srcNames) + '</span>'
                   : ''
                 var noEvHtml = entry.missingEvidence
                   ? '<span class="run-finding-no-evidence" data-no-evidence="true">' + esc(T('noEvidence')) + '</span>'
                   : ''
-                var metaHtml = fileBtnHtml || consensusHtml || srcChipsHtml || noEvHtml
-                  ? '<div class="run-finding-meta">' + fileBtnHtml + consensusHtml + srcChipsHtml + noEvHtml + '</div>'
+                var metaHtml = fileBtnHtml || srcLineHtml || noEvHtml
+                  ? '<div class="run-finding-meta">' + fileBtnHtml + srcLineHtml + noEvHtml + '</div>'
                   : ''
 
                 var stateTags = []
@@ -16541,22 +16965,17 @@
                 var sevShort = item.severity === 'high' ? 'H' : item.severity === 'medium' ? 'M' : item.severity === 'low' ? 'L' : 'I'
                 var fileBtnHtml = renderFindingFileChipHtml(item.file, item.line, item.isDirectory)
                 var srcs = Array.isArray(item.sources) ? item.sources : []
-                var srcNames = srcs.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(sepList)
-                var consensusHtml = srcs.length >= 2
-                  ? '<span class="run-finding-consensus" title="' + esc(srcNames) + '">' + esc(T('v3ReportedBy', { n: srcs.length })) + '</span>'
+                var srcNames = srcs
+                  .map(function (id) {
+                    return showSlotSrcChips || isExtraSlot(id) ? resolveRunSlotChipLabel(lr, id) : resolveRunSlotLabel(lr, id)
+                  })
+                  .join(sepList)
+                var srcFullNames = srcs.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(sepList)
+                var srcLineHtml = srcs.length > 0
+                  ? '<span class="run-finding-sources-line"' + (srcs.length >= 2 ? ' data-consensus="true"' : '') + ' title="' + esc(srcFullNames) + '">' + esc(srcNames) + '</span>'
                   : ''
-                var needsSrcChips = isLiveFindingsMode || showSlotSrcChips || srcs.some(isExtraSlot)
-                var srcChipsHtml = needsSrcChips && srcs.length > 0
-                  ? srcs
-                      .map(function (id) {
-                        var fullLbl = resolveRunSlotLabel(lr, id)
-                        var chipLbl = showSlotSrcChips || isExtraSlot(id) ? resolveRunSlotChipLabel(lr, id) : fullLbl
-                        return '<span class="run-finding-src-chip" title="' + esc(fullLbl) + '">' + esc(chipLbl) + '</span>'
-                      })
-                      .join('')
-                  : ''
-                var metaHtml = fileBtnHtml || consensusHtml || srcChipsHtml
-                  ? '<div class="run-finding-meta">' + fileBtnHtml + consensusHtml + srcChipsHtml + '</div>'
+                var metaHtml = fileBtnHtml || srcLineHtml
+                  ? '<div class="run-finding-meta">' + fileBtnHtml + srcLineHtml + '</div>'
                   : ''
                 var dm = liveMotionAttrs(item, 'deduped', liveStaggerCounter)
                 return (
@@ -16984,10 +17403,14 @@
           }
           if (!formattedScope) return ''
           var mainText = T('scopePreviewPrefix') + formattedScope.text
-          var tooltipText = formattedScope.title || mainText
+          var tooltipText = formattedScope.title ? (T('scopePreviewPrefix') + formattedScope.title) : mainText
           var detailHtml = formattedScope.detail
             ? '<span class="scope-preview-detail">' + esc(formattedScope.detail) + '</span>'
             : ''
+          var innerMetaHtml = formattedScope.branchPart && formattedScope.countsPart
+            ? '<span class="v3-scope-meta-text is-split"><span class="v3-scope-meta-branch">' + esc(T('scopePreviewPrefix') + formattedScope.branchPart) + '</span>' +
+              '<span class="v3-scope-meta-counts">' + esc(formattedScope.countsPart) + '</span></span>'
+            : '<span class="v3-scope-meta-text">' + esc(mainText) + '</span>'
           return (
             '<div class="v3-scope-meta' +
             (formattedScope.warn ? ' is-warn' : '') +
@@ -16995,9 +17418,7 @@
             '" title="' +
             esc(tooltipText) +
             '">' +
-            '<span class="v3-scope-meta-text">' +
-            esc(mainText) +
-            '</span>' +
+            innerMetaHtml +
             detailHtml +
             '</div>'
           )
@@ -17189,15 +17610,19 @@
           var lr = state.lastLaunch
           var sameScopeAsLast = isSameScopeAsLastRun(snap, lr)
           var continueMode = resolvePrimaryContinueMode(snap, lr, runOverview)
+          var isStartRound = Boolean(!isArchMode && !isBotReadOnly && runOverview && !continueMode && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds)
           var launchBtnLabel =
             state.launching && !requestUncertain
               ? T('starting')
-              : !isArchMode && !isBotReadOnly && runOverview && !continueMode && sameScopeAsLast && runOverview.needsNextRound && runOverview.round < rounds
+              : isStartRound
                 ? T('startRound', { r: Math.min(rounds, runOverview.round + 1), n: reviewers.length })
                 : isBotReadOnly
                   ? T('v3StartReadOnly', { n: reviewers.length })
                   : T('startReview', { n: reviewers.length })
           var launchBtnTitle = reviewers.length === 0 ? T('selectReviewerHint') : ''
+          var launchBtnAria = isStartRound
+            ? launchBtnLabel + ' (' + reviewers.length + ')'
+            : ''
           var launchDisabled = Boolean(
             state.launching ||
               state.stopping ||
@@ -17212,6 +17637,7 @@
             '<button type="button" class="launch-primary-btn" data-action="run-review" data-primary-cta="start-review"' +
             (launchDisabled ? ' disabled' : '') +
             (launchBtnTitle ? ' title="' + esc(launchBtnTitle) + '"' : '') +
+            (launchBtnAria ? ' aria-label="' + esc(launchBtnAria) + '"' : '') +
             '>' +
             '<span>' +
             esc(launchBtnLabel) +
@@ -17467,8 +17893,13 @@
           var line1Text = isBotReadOnly
             ? (autoCloseSessions ? T('v3OptLine1BotOn') : T('v3OptLine1BotOff'))
             : (autoCloseSessions ? T('v3OptLine1On', { n: rounds }) : T('v3OptLine1Off', { n: rounds }))
+          var rawCleanupLine2 = T('v3OptCleanupLine2')
+          var highlightedCleanupLine2 = esc(rawCleanupLine2).replace(
+            /(永久删除|永久刪除|永久削除|영구 삭제|delete forever|elimina(?:r)?|supprime(?:r)?|remove(?:r)?|удаляет|kalıcı[^·]*|dauerhaft[^·]*|löscht)/i,
+            '<em class="rd-warn-phrase">$1</em>'
+          )
           var line2Html = autoCloseSessions
-            ? '<span class="opt-drawer-line2" data-cleanup-disclosure="true">' + esc(T('v3OptCleanupLine2')) + '</span>'
+            ? '<span class="opt-drawer-line2" data-cleanup-disclosure="true">' + highlightedCleanupLine2 + '</span>'
             : ''
 
           var bodyHtml = ''
@@ -17749,6 +18180,10 @@
             partsHtml.push('<strong>' + esc(getReviewModeLabel(runMode)) + '</strong>')
             partsHtml.push(esc(getReviewScopeLabel(runScope)))
             if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
+            var activeSlotCount = launched ? launched.length : getSelectedReviewers(snap.config).length
+            if (activeSlotCount >= 2 && !leadId) {
+              partsHtml.push(esc(T('footerPeerCrossTag')))
+            }
             var fixLabel = lr
               ? formatFrozenFixModeLabel(lr)
               : (getAutoFixEnabled(snap.config)
@@ -17797,28 +18232,8 @@
 
         function renderIdleLaunchCardHtml(snap, runOverview, lr, viewState, opts) {
           var cfg = opts || {}
-          var activeMode = getReviewMode(snap.config)
           var isBotReadOnly = isBotChatOnlyMode(snap)
           var activeScope = getReviewScope(snap.config)
-
-          var modePillsHtml = REVIEW_MODE_OPTIONS.map(function (modeVal) {
-            var active = modeVal === activeMode
-            return (
-              '<button type="button" class="mode-pill' +
-              (active ? ' is-active' : '') +
-              '" role="radio" aria-checked="' +
-              (active ? 'true' : 'false') +
-              '" tabindex="' +
-              (active ? '0' : '-1') +
-              '" data-action="set-review-mode" data-mode="' +
-              esc(modeVal) +
-              '" title="' +
-              esc(getReviewModeTip(modeVal)) +
-              '">' +
-              esc(getReviewModeLabel(modeVal)) +
-              '</button>'
-            )
-          }).join('')
 
           var scopeSelectHtml = ''
           if (!isBotReadOnly) {
@@ -17861,14 +18276,7 @@
             '">' +
             '<div class="v3-setup-fields rd-inset-group" id="cr-setup-fields">' +
             '<div class="rd-setup-row">' +
-            '<div class="v3-top-row">' +
-            '<div class="v3-mode-seg" role="radiogroup" aria-label="' +
-            esc(T('reviewModeAria')) +
-            '">' +
-            modePillsHtml +
-            '</div>' +
-            scopeSelectHtml +
-            '</div>' +
+            (scopeSelectHtml ? '<div class="v3-top-row">' + scopeSelectHtml + '</div>' : '') +
             '<div id="cr-scope-preview-slot">' +
             scopePreviewHtml +
             '</div>' +
@@ -17923,6 +18331,7 @@
           var val = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[runId]) || ''
           var errMsg = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[runId]) || ''
           var ph = T('v3ContinueNotePh')
+          var fullTip = T('v3ContinueNoteTip') || ph
           return (
             '<div class="continue-note-wrap" data-continue-note-container="true">' +
             '<input type="text" class="focus-input" id="cr-continue-note-input" data-run-id="' +
@@ -17932,19 +18341,60 @@
             '" placeholder="' +
             esc(ph) +
             '" title="' +
-            esc(ph) +
+            esc(fullTip) +
             '" aria-label="' +
-            esc(ph) +
+            esc(fullTip) +
             '"' +
+            (errMsg ? ' aria-invalid="true" aria-describedby="cr-continue-note-error"' : '') +
             (disabled ? ' disabled' : '') +
             ' />' +
-            '<div class="continue-note-error" id="cr-continue-note-error"' +
+            '<div class="continue-note-error" id="cr-continue-note-error" role="alert"' +
             (errMsg ? '' : ' hidden') +
             '>' +
             esc(errMsg) +
             '</div>' +
             '</div>'
           )
+        }
+
+        function isFooterMutationBusy() {
+          return Boolean(
+            pendingWrites ||
+              restoringRun ||
+              state.launching ||
+              state.stopping ||
+              state.resettingRun ||
+              state.startingNewReview ||
+              state.signingOffRunId ||
+              state.continuingRunId ||
+              state.continuingNextRoundRunId
+          )
+        }
+
+        function computeContinueActionEligibility(snap, runId, kind) {
+          var noteText = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[runId]) || ''
+          var noteBytes = utf8ByteLength(String(noteText || '').trim())
+          var tooLong = noteBytes > MAX_OWNER_NOTE_UTF8_BYTES
+          var errMsg = tooLong ? T('v3ContinueNoteTooLong', { bytes: noteBytes }) : ''
+          var busy = isFooterMutationBusy()
+          var liveReviewers = snap && snap.config ? getSelectedReviewers(snap.config) : []
+          var noReviewers = liveReviewers.length === 0
+          var lr = state.lastLaunch
+          var ov = lr ? computeRunOverview(lr) : null
+          var isSignOffView = Boolean(ov && ov.gateVerdict === 'NEEDS_SIGN_OFF')
+          var plan = snap ? resolveDisplayedFixPlan(snap) : { executor: 'none', reason: 'policy-off' }
+          var blockedByReviewers = !isSignOffView && noReviewers
+          var blockedByNonGit = kind === 'fix' && plan.reason === 'non-git'
+          var disabled = Boolean(busy || tooLong || blockedByReviewers || blockedByNonGit)
+          return {
+            disabled: disabled,
+            busy: busy,
+            tooLong: tooLong,
+            noteBytes: noteBytes,
+            errMsg: errMsg,
+            noReviewers: blockedByReviewers,
+            nonGit: blockedByNonGit
+          }
         }
 
         function renderHeroRunBadgesHtml(lr, ov) {
@@ -17957,7 +18407,8 @@
             out += '<span class="run-mode-badge is-arch" data-run-mode="architecture">' + esc(T('reviewModeArch')) + '</span>'
           }
           var archCrossObj = lr.architectureCrossReview
-          if (lr.reviewMode === 'architecture' && archCrossObj && archCrossObj.enabled && (archCrossObj.intraRound === true || ov.round >= 2)) {
+          var hasActiveLeadInRun = Boolean(lr.leadReviewer && Array.isArray(lr.launched) && lr.launched.length >= 2)
+          if (!hasActiveLeadInRun && archCrossObj && (archCrossObj.intraRound === true || archCrossObj.enabled || archCrossObj.phase === 'crossReviewing' || archCrossObj.phase === 'awaitingCrossReview' || archCrossObj.phase === 'converged')) {
             out += '<span class="run-fix-badge is-arch-cross" data-arch-cross-badge="true" title="' + esc(T('archCrossBadgeTip')) + '">' + esc(T('archCrossBadge')) + '</span>'
           } else if (lr.fixedBy) {
             var fixAgentsList = Array.isArray(lr.fixedByAgents) && lr.fixedByAgents.length > 0 ? lr.fixedByAgents : [lr.fixedBy]
@@ -18302,7 +18753,12 @@
               : '') +
             '</div>'
 
-          var countToneCls = ov.high > 0 ? ' is-danger' : ov.medium > 0 ? ' is-warn' : ''
+          var rawCountText = formatNaturalOpenCount(ov)
+          var countHtml = ov.high > 0
+            ? esc(rawCountText).replace(/^([^·]+)/, '<span class="rd-high-emph">$1</span>')
+            : esc(rawCountText)
+          var countSubCls = ov.high === 0 && ov.medium > 0 ? ' is-warn-only' : ''
+          var compactScopeOnly = getReviewScopeLabel(lr.reviewScope || getReviewScope(snap.config))
           var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
 
           return (
@@ -18321,27 +18777,21 @@
             esc(ov.verdictLabel) +
             '</span>' +
             '</div>' +
-            '<div class="run-hero-right' +
-            countToneCls +
-            '">' +
-            '<span>' +
-            esc(formatNaturalOpenCount(ov)) +
-            '</span>' +
+            '<div class="run-hero-right">' +
             renderResetRunBtnHtml() +
             '</div>' +
             '</div>' +
-            '<div class="frozen-run-strip" data-frozen-run="true">' +
-            '<div class="frozen-run-line"><strong>' +
-            esc(T('v3ContinueLineageTag')) +
-            '</strong> · ' +
-            esc(frozenModeScope) +
+            '<div class="rd-continue-subline" data-frozen-run="true">' +
+            '<span class="rd-continue-count' + countSubCls + '">' + countHtml + '</span>' +
+            '<span class="rd-continue-scope-tag">' + esc(compactScopeOnly) + '</span>' +
             '</div>' +
             (modeOrScopeDrifted
-              ? '<div class="frozen-run-line is-muted-note" data-continue-locked-drift="true">' +
+              ? '<div class="frozen-run-strip">' +
+                '<div class="frozen-run-line is-muted-note" data-continue-locked-drift="true">' +
                 esc(T('v3ContinueModeScopeNote')) +
+                '</div>' +
                 '</div>'
               : '') +
-            '</div>' +
             '<div class="continue-config-box" data-continue-config="true">' +
             fixerBlockHtml +
             lineupAccordionHtml +
@@ -18581,6 +19031,23 @@
           return sum
         }
 
+        function renderNewReviewBtnHtml(disabled) {
+          return (
+            '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
+            esc(T('newReviewTip')) +
+            '"' +
+            (disabled ? ' disabled' : '') +
+            '>' +
+            '<span class="rd-footer-new-icon" aria-hidden="true">' +
+            PLUS_ICON +
+            '</span>' +
+            '<span>' +
+            esc(T('v3NewReviewR1')) +
+            '</span>' +
+            '</button>'
+          )
+        }
+
         function renderStickyFooterInnerHtml(snap, ov, lr, viewState) {
           var viewingHist = Boolean(lr && ov && isViewingHistoricalRound(lr))
           if (viewingHist) {
@@ -18598,6 +19065,9 @@
                 ((lr && Array.isArray(lr.launched) && lr.launched[0] && lr.launched[0].startedAt) || 0)
               var histStatusText = histIsStopping
                 ? T('vStopping')
+                : T('footerRunActiveNoMax', { r: ov.round })
+              var histStatusTitle = histIsStopping
+                ? T('vStopping')
                 : T('footerRunActive', { r: ov.round, max: ov.maxRounds })
               var histElapsedHtml = histRunStart
                 ? '<span class="rd-footer-live-sep" aria-hidden="true">·</span><span class="rd-footer-live-time run-elapsed" aria-live="off" data-elapsed-start="' + esc(histRunStart) + '">' + esc(formatElapsed(histRunStart)) + '</span>'
@@ -18606,7 +19076,7 @@
                 '<div class="rd-footer-bar is-historical-running">' +
                 '<div class="rd-footer-live-meta">' +
                 '<span class="live-pulse-dot" aria-hidden="true"></span>' +
-                '<span class="rd-footer-live-text" title="' + esc(histStatusText) + '">' + esc(histStatusText) + '</span>' +
+                '<span class="rd-footer-live-text" title="' + esc(histStatusTitle) + '">' + esc(histStatusText) + '</span>' +
                 histElapsedHtml +
                 '</div>' +
                 '<div class="launch-actions is-bar-actions" id="cr-launch-actions-slot">' +
@@ -18658,7 +19128,16 @@
               0
             var foundCount = countLiveDiscoveredFindings(lr, ov)
             var liveStatusText = isUnknown
-              ? T('checkStatus')
+              ? T('footerStatusUnknown')
+              : isStopping
+                ? T('vStopping')
+                : ov
+                  ? (foundCount > 0
+                      ? T('footerRunActiveFoundNoMax', { r: ov.round, n: foundCount })
+                      : T('footerRunActiveNoMax', { r: ov.round }))
+                  : T('starting')
+            var liveStatusTitle = isUnknown
+              ? T('footerStatusUnknown')
               : isStopping
                 ? T('vStopping')
                 : ov
@@ -18696,10 +19175,14 @@
                 esc(isStopping ? T('stopping') : T('footerStopShort')) +
                 '</span></button>'
             return (
-              '<div class="rd-footer-bar is-running">' +
+              '<div class="rd-footer-bar is-running" data-running-unknown="' +
+              (isUnknown ? 'true' : 'false') +
+              '" data-has-stop="' +
+              (!isUnknown || Boolean(lr) ? 'true' : 'false') +
+              '">' +
               '<div class="rd-footer-live-meta">' +
               '<span class="live-pulse-dot" aria-hidden="true"></span>' +
-              '<span class="rd-footer-live-text" title="' + esc(liveStatusText) + '">' + esc(liveStatusText) + '</span>' +
+              '<span class="rd-footer-live-text" title="' + esc(liveStatusTitle) + '">' + esc(liveStatusText) + '</span>' +
               liveElapsedHtml +
               '</div>' +
               '<div class="launch-actions is-bar-actions" id="cr-launch-actions-slot">' +
@@ -18711,19 +19194,15 @@
 
           if (viewState.kind === 'continuable' && viewState.continueMode) {
             var continueMode = viewState.continueMode
-            var liveReviewers = getSelectedReviewers(snap.config)
             var activeFixMode = continueMode.activeFixMode || getCurrentFixMode(snap.config)
-            var plan = resolveDisplayedFixPlan(snap)
             var fixBusy = state.continuingRunId === continueMode.runId
             var nextBusy = state.continuingNextRoundRunId === continueMode.runId
-            var anyContinueBusy = Boolean(fixBusy || nextBusy)
-            var noteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[continueMode.runId]) || ''
-            var noReviewers = liveReviewers.length === 0
-            var contDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy || noteErr || noReviewers)
-            var fixCtaDisabled = Boolean(contDisabled || plan.reason === 'non-git')
-            var newReviewDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.resettingRun || state.startingNewReview || anyContinueBusy)
-            var secondaryHtml = ''
-            var primaryHtml = ''
+            var anyContinueBusy = Boolean(fixBusy || nextBusy || state.signingOffRunId)
+            var roElig = computeContinueActionEligibility(snap, continueMode.runId, 'readonly')
+            var fixElig = computeContinueActionEligibility(snap, continueMode.runId, 'fix')
+            var newReviewDisabled = isFooterMutationBusy()
+            var leftHtml = '<div class="rd-footer-secondary-group">' + renderNewReviewBtnHtml(newReviewDisabled) + '</div>'
+            var rightHtml = ''
             if (continueMode.kind === 'fix-and-rereview') {
               var fixTip = T('continueFixTip', {
                 next: continueMode.nextRound,
@@ -18740,7 +19219,7 @@
                   '" title="' +
                   esc(reReviewTip) +
                   '"' +
-                  (contDisabled ? ' disabled' : '') +
+                  (roElig.disabled ? ' disabled' : '') +
                   '><span>' +
                   esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('reReviewOnlyBtn', { next: continueMode.nextRound })) +
                   '</span></button>'
@@ -18750,18 +19229,9 @@
                 : activeFixMode === 'reviewer'
                   ? T('continueFixReviewerPrimaryBtn', { next: continueMode.nextRound })
                   : T('continueFixPrimaryBtn', { next: continueMode.nextRound })
-              secondaryHtml =
-                '<div class="rd-footer-secondary-group">' +
+              rightHtml =
+                '<div class="rd-footer-right-group">' +
                 reReviewBtnHtml +
-                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-                esc(T('newReviewTip')) +
-                '"' +
-                (newReviewDisabled ? ' disabled' : '') +
-                '><span>' +
-                esc(T('v3NewReviewR1')) +
-                '</span></button>' +
-                '</div>'
-              primaryHtml =
                 '<button type="button" class="launch-primary-btn" data-action="continue-fix-rereview" data-primary-cta="continue-fix" data-run-id="' +
                 esc(continueMode.runId) +
                 '" data-round="' +
@@ -18769,23 +19239,15 @@
                 '" title="' +
                 esc(fixTip) +
                 '"' +
-                (fixCtaDisabled ? ' disabled' : '') +
+                (fixElig.disabled ? ' disabled' : '') +
                 '><span>' +
                 esc(fixBtnLabel) +
-                '</span></button>'
-            } else {
-              var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
-              secondaryHtml =
-                '<div class="rd-footer-secondary-group">' +
-                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-                esc(T('newReviewTip')) +
-                '"' +
-                (newReviewDisabled ? ' disabled' : '') +
-                '><span>' +
-                esc(T('v3NewReviewR1')) +
                 '</span></button>' +
                 '</div>'
-              primaryHtml =
+            } else {
+              var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
+              rightHtml =
+                '<div class="rd-footer-right-group">' +
                 '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="continue-next" data-run-id="' +
                 esc(continueMode.runId) +
                 '" data-round="' +
@@ -18793,16 +19255,17 @@
                 '" title="' +
                 esc(roTip) +
                 '"' +
-                (contDisabled ? ' disabled' : '') +
+                (roElig.disabled ? ' disabled' : '') +
                 '><span>' +
                 esc(nextBusy ? T('continueNextRoundBusy', { next: continueMode.nextRound }) : T('continueNextRoundPrimaryBtn', { next: continueMode.nextRound })) +
-                '</span></button>'
+                '</span></button>' +
+                '</div>'
             }
             return (
               renderContinueNoteInputHtml(continueMode.runId, anyContinueBusy) +
               '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
-              secondaryHtml +
-              primaryHtml +
+              leftHtml +
+              rightHtml +
               '</div>'
             )
           }
@@ -18831,32 +19294,30 @@
                   lr.leadConfirmation.phase !== 'confirmed')
             )
             var baselineChanged = Boolean(retryPreview && retryPreview.fallbackReason === 'baseline-changed')
-            var primaryDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun || retryReviewers.length === 0 || !scopeReady)
-            var retryNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
+            var primaryDisabled = Boolean(isFooterMutationBusy() || retryReviewers.length === 0 || !scopeReady)
+            var retryNewDisabled = isFooterMutationBusy()
             var retryPrimaryBtnHtml = ''
             var retrySecondaryGroupHtml = ''
             if (canPartialRetry) {
               var primaryLabel = isZeroRerun
                 ? (leadStillNeeded ? T('v3RetryBtnFinishLead') : T('v3RetryBtnUseReports'))
                 : T('v3RetryBtnMissing', { n: rerunCount })
+              var primaryTitleAttr = isZeroRerun && leadStillNeeded
+                ? ' title="' + esc(T('v3RetryBtnFinishLeadTip')) + '" aria-label="' + esc(T('v3RetryBtnFinishLeadTip')) + '"'
+                : ''
               retrySecondaryGroupHtml =
                 '<div class="rd-footer-secondary-group">' +
+                renderNewReviewBtnHtml(retryNewDisabled) +
                 '<button type="button" class="launch-secondary-btn" data-action="retry-all-review"' +
                 (primaryDisabled ? ' disabled' : '') +
                 '><span>' +
                 esc(T('v3RetryBtnAll')) +
                 '</span></button>' +
-                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-                esc(T('newReviewTip')) +
-                '"' +
-                (retryNewDisabled ? ' disabled' : '') +
-                '><span>' +
-                esc(T('v3NewReviewR1')) +
-                '</span></button>' +
                 '</div>'
               retryPrimaryBtnHtml =
-                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review" data-retry-scope="missing"' +
+                '<button type="button" class="launch-primary-btn" data-action="run-review" data-retry-scope="missing"' +
                 (isZeroRerun ? ' data-zero-rerun="true"' : '') +
+                primaryTitleAttr +
                 (primaryDisabled ? ' disabled' : '') +
                 '><span>' +
                 esc(primaryLabel) +
@@ -18881,16 +19342,10 @@
             } else {
               retrySecondaryGroupHtml =
                 '<div class="rd-footer-secondary-group">' +
-                '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-                esc(T('newReviewTip')) +
-                '"' +
-                (retryNewDisabled ? ' disabled' : '') +
-                '><span>' +
-                esc(T('v3NewReviewR1')) +
-                '</span></button>' +
+                renderNewReviewBtnHtml(retryNewDisabled) +
                 '</div>'
               retryPrimaryBtnHtml =
-                '<button type="button" class="launch-primary-btn is-amber" data-action="run-review"' +
+                '<button type="button" class="launch-primary-btn" data-action="run-review"' +
                 (primaryDisabled ? ' disabled' : '') +
                 '><span>' +
                 esc(T('retryRound', { r: ov.round, n: retryReviewers.length })) +
@@ -18907,55 +19362,65 @@
           if (viewState.kind === 'signoff' && lr && ov) {
             var isBotReadOnlySo = isBotChatOnlyMode(snap)
             var soBusy = state.signingOffRunId === lr.runId
+            var soNextBusy = state.continuingNextRoundRunId === lr.runId
+            var soAnyBusy = isFooterMutationBusy()
             var canRoContinue = Boolean(!isBotReadOnlySo && lr.canContinueNextRound === true && !lr.isBotHomeOnly)
             var nrElig = lr.continueNextRoundEligibility || {}
             var nextRound = typeof nrElig.nextRound === 'number' ? nrElig.nextRound : (ov.round + 1)
             var showContinueComposer = Boolean(canRoContinue && state.signOffContinueOpenRunId === lr.runId)
-            var soNoteErr = (state.ownerNoteErrorByRunId && state.ownerNoteErrorByRunId[lr.runId]) || ''
-            var soNextBusy = state.continuingNextRoundRunId === lr.runId
-            var soNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun || soBusy || soNextBusy)
-            var continueComposerHtml = ''
+            var soContElig = computeContinueActionEligibility(snap, lr.runId, 'readonly')
             if (showContinueComposer) {
-              var soContBtnDisabled = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || soNextBusy || soNoteErr)
-              continueComposerHtml =
-                '<div class="rd-footer-signoff-compose">' +
-                renderContinueNoteInputHtml(lr.runId, soNextBusy) +
-                '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
+              return (
+                '<div id="cr-signoff-continue-mode" data-signoff-mode="continue">' +
+                renderContinueNoteInputHtml(lr.runId, soAnyBusy) +
+                '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot" style="margin-top:7px">' +
+                '<div class="rd-footer-secondary-group">' +
+                renderNewReviewBtnHtml(soAnyBusy) +
+                '</div>' +
+                '<div class="rd-footer-right-group">' +
+                '<button type="button" class="launch-secondary-btn" data-action="toggle-signoff-continue" data-run-id="' +
+                esc(lr.runId) +
+                '" aria-expanded="true" aria-controls="cr-signoff-continue-mode"' +
+                (soAnyBusy ? ' disabled' : '') +
+                '><span>' +
+                esc(T('footerCancel')) +
+                '</span></button>' +
+                '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="signoff-continue-next" data-run-id="' +
                 esc(lr.runId) +
                 '" data-round="' +
                 esc(ov.round) +
+                '" title="' +
+                esc(T('continueNextRoundTip', { next: nextRound })) +
                 '"' +
-                (soContBtnDisabled ? ' disabled' : '') +
+                (soContElig.disabled ? ' disabled' : '') +
                 '><span>' +
-                esc(soNextBusy ? T('continueNextRoundBusy', { next: nextRound }) : T('continueNextRoundPrimaryBtn', { next: nextRound })) +
+                esc(soNextBusy ? T('continueNextRoundBusy', { next: nextRound }) : T('footerSignOffContinueSubmit', { next: nextRound })) +
                 '</span></button>' +
+                '</div>' +
+                '</div>' +
                 '</div>'
+              )
             }
             return (
-              continueComposerHtml +
-              '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot">' +
+              '<div class="launch-actions is-continue-mode" id="cr-launch-actions-slot" data-signoff-mode="approve">' +
               '<div class="rd-footer-secondary-group">' +
+              renderNewReviewBtnHtml(soAnyBusy) +
               (canRoContinue
                 ? '<button type="button" class="launch-secondary-btn is-accent" data-action="toggle-signoff-continue" data-run-id="' +
                   esc(lr.runId) +
-                  '"><span>' +
+                  '" aria-expanded="false" aria-controls="cr-signoff-continue-mode"' +
+                  (soAnyBusy ? ' disabled' : '') +
+                  '><span>' +
                   esc(T('v3SignOffContinueBtn', { next: nextRound })) +
                   '</span></button>'
                 : '') +
-              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(T('newReviewTip')) +
-              '"' +
-              (soNewDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3NewReviewR1')) +
-              '</span></button>' +
               '</div>' +
-              '<button type="button" class="launch-primary-btn is-green" data-action="sign-off-run" data-run-id="' +
+              '<button type="button" class="launch-primary-btn" data-action="sign-off-run" data-run-id="' +
               esc(lr.runId) +
               '" data-round="' +
               esc(ov.round) +
               '"' +
-              (soBusy ? ' disabled' : '') +
+              (soAnyBusy ? ' disabled' : '') +
               '><span>' +
               esc(soBusy ? T('signOffBusy') : T('v3SignOffApprove')) +
               '</span></button>' +
@@ -18968,12 +19433,13 @@
           var idleLead = getLeadReviewer(snap.config)
           var idleLeadActive = Boolean(idleLead && idleReviewers.length >= 2)
           var idleIsBot = isBotChatOnlyMode(snap)
+          var idlePeerCrossActive = Boolean(!idleIsBot && idleReviewers.length >= 2 && !idleLeadActive)
           var idleBaseCounts = {}
           for (var ibc = 0; ibc < idleReviewers.length; ibc++) {
             var ibId = baseAgentOf(idleReviewers[ibc])
             idleBaseCounts[ibId] = (idleBaseCounts[ibId] || 0) + 1
           }
-          var idleRosterText = idleReviewers.length > 0
+          var idleRosterBase = idleReviewers.length > 0
             ? idleReviewers
                 .map(function (sid) {
                   var bId = baseAgentOf(sid)
@@ -18984,6 +19450,9 @@
                 })
                 .join(' · ')
             : T('v3StepPickHint')
+          var idleRosterText = idlePeerCrossActive
+            ? idleRosterBase + ' · ' + T('footerPeerCrossTag')
+            : idleRosterBase
           var idleFixMode = getCurrentFixMode(snap.config)
           var idleFixLabel = idleIsBot
             ? T('v3StepReadOnlyTag')
@@ -18994,18 +19463,7 @@
                     ? T('v3FixReviewers')
                     : T('v3FixOrigin')
               })
-          var idleNewReviewBtnHtml = ''
-          if (lr && ov) {
-            var idleNewDisabled = Boolean(state.launching || state.stopping || state.resettingRun || state.startingNewReview || pendingWrites || restoringRun)
-            idleNewReviewBtnHtml =
-              '<button type="button" class="launch-secondary-btn" data-action="new-review" title="' +
-              esc(T('newReviewTip')) +
-              '"' +
-              (idleNewDisabled ? ' disabled' : '') +
-              '><span>' +
-              esc(T('v3NewReviewR1')) +
-              '</span></button>'
-          }
+          var idleNewReviewBtnHtml = lr && ov ? renderNewReviewBtnHtml(isFooterMutationBusy()) : ''
           return (
             '<div class="rd-footer-bar is-idle">' +
             '<div class="rd-footer-context" data-footer-idle-summary="true">' +
@@ -19035,9 +19493,91 @@
         function syncStickyFooterInPlace(snap, ov, lr, viewState) {
           var footerEl = document.getElementById('cr-sticky-footer')
           if (!footerEl) return false
+          // P0-5: Patch running footer DOM in place during live cr.runChanged polling so keyboard focus on Stop never drops!
+          var viewingHist = Boolean(lr && ov && isViewingHistoricalRound(lr))
+          if (viewState.kind === 'running' && !viewingHist) {
+            var curBar = footerEl.querySelector('.rd-footer-bar.is-running')
+            var isUnknown = Boolean(viewState.unknownSync)
+            var wantHasStop = !isUnknown || Boolean(lr)
+            if (
+              curBar &&
+              curBar.getAttribute('data-running-unknown') === (isUnknown ? 'true' : 'false') &&
+              curBar.getAttribute('data-has-stop') === (wantHasStop ? 'true' : 'false')
+            ) {
+              var isStopping = Boolean(viewState.stopping)
+              var launched = lr && Array.isArray(lr.launched) ? lr.launched : []
+              var runStart =
+                (ov && ov.isLeadConfirming && lr && lr.leadConfirmation && lr.leadConfirmation.startedAt) ||
+                (ov && ov.isFixing && lr && lr.fixHandoff && lr.fixHandoff.startedAt) ||
+                resolveActiveRunStartTs(lr) ||
+                (launched[0] && launched[0].startedAt) ||
+                0
+              var foundCount = countLiveDiscoveredFindings(lr, ov)
+              var liveStatusText = isUnknown
+                ? T('footerStatusUnknown')
+                : isStopping
+                  ? T('vStopping')
+                  : ov
+                    ? (foundCount > 0
+                        ? T('footerRunActiveFoundNoMax', { r: ov.round, n: foundCount })
+                        : T('footerRunActiveNoMax', { r: ov.round }))
+                    : T('starting')
+              var liveStatusTitle = isUnknown
+                ? T('footerStatusUnknown')
+                : isStopping
+                  ? T('vStopping')
+                  : ov
+                    ? (foundCount > 0
+                        ? T('footerRunActiveFound', { r: ov.round, max: ov.maxRounds, n: foundCount })
+                        : T('footerRunActive', { r: ov.round, max: ov.maxRounds }))
+                    : T('starting')
+              var textEl = curBar.querySelector('.rd-footer-live-text')
+              if (textEl) {
+                if (textEl.textContent !== liveStatusText) textEl.textContent = liveStatusText
+                if (textEl.title !== liveStatusTitle) textEl.title = liveStatusTitle
+              }
+              var timeEl = curBar.querySelector('.rd-footer-live-time')
+              if (timeEl && runStart) {
+                var formatted = formatElapsed(runStart)
+                if (timeEl.getAttribute('data-elapsed-start') !== String(runStart)) {
+                  timeEl.setAttribute('data-elapsed-start', String(runStart))
+                }
+                if (timeEl.textContent !== formatted) timeEl.textContent = formatted
+              }
+              var stopBtn = curBar.querySelector('[data-action="stop-review"]')
+              if (stopBtn) {
+                var stopDisabled = Boolean((isUnknown ? state.stopping : isStopping) || state.launching)
+                if (stopBtn.disabled !== stopDisabled) stopBtn.disabled = stopDisabled
+                var stopLabel = (isUnknown ? state.stopping : isStopping) ? T('stopping') : T('footerStopShort')
+                var stopSpan = stopBtn.querySelector('span')
+                if (stopSpan && stopSpan.textContent !== stopLabel) stopSpan.textContent = stopLabel
+              }
+              var checkBtn = curBar.querySelector('[data-action="check-run-status"]')
+              if (checkBtn) {
+                var checkDisabled = Boolean(state.launching)
+                if (checkBtn.disabled !== checkDisabled) checkBtn.disabled = checkDisabled
+              }
+              return true
+            }
+          }
           var nextHtml = renderStickyFooterInnerHtml(snap, ov, lr, viewState)
           if (footerEl.innerHTML !== nextHtml) {
+            var activeEl = document.activeElement
+            var savedFocus =
+              activeEl && footerEl.contains(activeEl) && activeEl.getAttribute
+                ? {
+                    action: activeEl.getAttribute('data-action') || '',
+                    runId: activeEl.getAttribute('data-run-id') || ''
+                  }
+                : null
             footerEl.innerHTML = nextHtml
+            if (savedFocus && savedFocus.action) {
+              var sel = '[data-action="' + savedFocus.action + '"]' + (savedFocus.runId ? '[data-run-id="' + savedFocus.runId + '"]' : '')
+              var restored = footerEl.querySelector(sel)
+              if (restored && !restored.disabled) {
+                try { restored.focus() } catch (_) {}
+              }
+            }
           }
           return true
         }
@@ -20939,24 +21479,90 @@
           void drainFixModeQueue()
         }
 
+        var pendingScopeTarget = null
+        var scopeWriteInFlight = false
+
+        function syncScopeSelectValue(scopeVal) {
+          var sel = document.getElementById('cr-scope-select')
+          if (sel && sel.value !== scopeVal) sel.value = scopeVal
+        }
+
+        async function drainScopeWriteQueue() {
+          if (scopeWriteInFlight) return
+          scopeWriteInFlight = true
+          try {
+            while (pendingScopeTarget) {
+              var req = pendingScopeTarget
+              pendingScopeTarget = null
+              var focusResult = await drainWorkspaceFocusSaves(req.epoch, req.workspaceKey)
+              if (!state.snapshot || runEpoch !== req.epoch || getSnapshotWorkspaceKey(state.snapshot) !== req.workspaceKey) {
+                continue
+              }
+              if (!focusResult.ok || !workspaceFocusSaved()) {
+                pendingScopeTarget = null
+                showFocusSaveFailure(focusResult)
+                syncScopeSelectValue(getReviewScope(state.snapshot.config))
+                break
+              }
+              if (pendingScopeTarget) continue
+              var latestSnap = state.snapshot
+              if (getReviewScope(latestSnap.config) === req.scope) {
+                syncScopeSelectValue(req.scope)
+                refreshScopePreview(req.scope, getReviewMode(latestSnap.config))
+                continue
+              }
+              try {
+                var payload = { reviewScope: req.scope }
+                if (req.workspaceKey) payload.expectedWorkspaceKey = req.workspaceKey
+                var next = await changeConfig('cr.setReviewPolicy', payload)
+                var stillSameWs =
+                  Boolean(state.snapshot) &&
+                  runEpoch === req.epoch &&
+                  getSnapshotWorkspaceKey(state.snapshot) === req.workspaceKey
+                var receiptMatchesCurrent =
+                  stillSameWs &&
+                  next &&
+                  Number.isSafeInteger(next.revision) &&
+                  state.snapshot.revision === next.revision &&
+                  getReviewScope(state.snapshot.config) === req.scope
+                if (!receiptMatchesCurrent) {
+                  continue
+                }
+                if (pendingScopeTarget) continue
+                showToast(T('toastScope', { label: getReviewScopeLabel(req.scope) }), false)
+                refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
+              } catch (err) {
+                var stillSameWsOnErr =
+                  Boolean(state.snapshot) &&
+                  runEpoch === req.epoch &&
+                  getSnapshotWorkspaceKey(state.snapshot) === req.workspaceKey
+                if (stillSameWsOnErr) {
+                  syncScopeSelectValue(getReviewScope(state.snapshot.config))
+                  showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+                }
+                pendingScopeTarget = null
+              }
+            }
+          } finally {
+            scopeWriteInFlight = false
+          }
+        }
+
         function selectReviewScope(snap, nextScope, focusRadio) {
           if (isRunningLocked()) return
-          if (!snap || REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
-          if (getReviewScope(snap.config) === nextScope) {
-            refreshScopePreview(nextScope, getReviewMode(snap.config))
+          var baseSnap = state.snapshot || snap
+          if (!baseSnap || REVIEW_SCOPE_OPTIONS.indexOf(nextScope) < 0) return
+          if (!scopeWriteInFlight && workspaceFocusSaved() && getReviewScope(baseSnap.config) === nextScope) {
+            refreshScopePreview(nextScope, getReviewMode(baseSnap.config))
             return
           }
-          var payload = { reviewScope: nextScope }
-          var wsKey = getSnapshotWorkspaceKey(snap)
-          if (wsKey) payload.expectedWorkspaceKey = wsKey
-          changeConfig('cr.setReviewPolicy', payload)
-            .then(function (next) {
-              applySnapshot(next, T('toastScope', { label: getReviewScopeLabel(nextScope) }))
-              refreshScopePreview(getReviewScope(state.snapshot.config), getReviewMode(state.snapshot.config))
-            })
-            .catch(function (err) {
-              showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
-            })
+          pendingScopeTarget = {
+            scope: nextScope,
+            workspaceKey: getSnapshotWorkspaceKey(baseSnap),
+            epoch: runEpoch,
+            focusRadio: Boolean(focusRadio)
+          }
+          void drainScopeWriteQueue()
         }
         function submitFindingDecision(issueId, triageAction, reason) {
           var lr = state.lastLaunch
@@ -21800,7 +22406,7 @@
 
           if (action === 'toggle-signoff-continue') {
             var soContRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
-            if (!soContRunId) return
+            if (!soContRunId || isFooterMutationBusy()) return
             state.signOffContinueOpenRunId = state.signOffContinueOpenRunId === soContRunId ? null : soContRunId
             render()
             if (state.signOffContinueOpenRunId === soContRunId) {
@@ -22443,7 +23049,7 @@
             var soRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
             var soRound = Number(target.getAttribute('data-round') || (state.lastLaunch && state.lastLaunch.round) || 1)
             var soReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!soRunId || !soReqId || state.signingOffRunId) return
+            if (!soRunId || !soReqId || isFooterMutationBusy()) return
             state.signingOffRunId = soRunId
             updateRunProgressInPlace(false)
             window.orca.plugin
@@ -22465,13 +23071,15 @@
           if (action === 'continue-fix-rereview') {
             var cfRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
             var cfReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!cfRunId || !cfReqId || state.continuingRunId || state.continuingNextRoundRunId) return
+            if (!cfRunId || !cfReqId) return
             var cfNoteText = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[cfRunId]) || ''
-            if (utf8ByteLength(cfNoteText.trim()) > MAX_OWNER_NOTE_UTF8_BYTES) {
+            var cfElig = computeContinueActionEligibility(snap, cfRunId, 'fix')
+            if (cfElig.tooLong) {
               syncContinueNoteValidation(cfRunId, cfNoteText)
-              showToast(T('v3ContinueNoteTooLong'), true)
+              showToast(cfElig.errMsg, true)
               return
             }
+            if (cfElig.disabled) return
             state.continuingRunId = cfRunId
             updateRunProgressInPlace(false)
             var cfPayload = { clientRequestId: cfReqId, runId: cfRunId }
@@ -22511,13 +23119,15 @@
           if (action === 'continue-next-round') {
             var nrRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
             var nrReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!nrRunId || !nrReqId || state.continuingNextRoundRunId || state.continuingRunId) return
+            if (!nrRunId || !nrReqId) return
             var nrNoteText = (state.ownerContinueNoteByRunId && state.ownerContinueNoteByRunId[nrRunId]) || ''
-            if (utf8ByteLength(nrNoteText.trim()) > MAX_OWNER_NOTE_UTF8_BYTES) {
+            var nrElig = computeContinueActionEligibility(snap, nrRunId, 'readonly')
+            if (nrElig.tooLong) {
               syncContinueNoteValidation(nrRunId, nrNoteText)
-              showToast(T('v3ContinueNoteTooLong'), true)
+              showToast(nrElig.errMsg, true)
               return
             }
+            if (nrElig.disabled) return
             state.continuingNextRoundRunId = nrRunId
             updateRunProgressInPlace(false)
             var nrPayload = { clientRequestId: nrReqId, runId: nrRunId, ownerNote: nrNoteText }
@@ -22819,21 +23429,35 @@
           if (!state.ownerContinueNoteByRunId) state.ownerContinueNoteByRunId = {}
           if (!state.ownerNoteErrorByRunId) state.ownerNoteErrorByRunId = {}
           state.ownerContinueNoteByRunId[runId] = value
-          var tooLong = utf8ByteLength(String(value || '').trim()) > MAX_OWNER_NOTE_UTF8_BYTES
-          if (tooLong) {
-            state.ownerNoteErrorByRunId[runId] = T('v3ContinueNoteTooLong')
+          var fixElig = computeContinueActionEligibility(state.snapshot, runId, 'fix')
+          var roElig = computeContinueActionEligibility(state.snapshot, runId, 'readonly')
+          if (roElig.tooLong) {
+            state.ownerNoteErrorByRunId[runId] = roElig.errMsg
           } else {
             delete state.ownerNoteErrorByRunId[runId]
           }
+          var inputEl = document.getElementById('cr-continue-note-input')
+          if (inputEl) {
+            if (roElig.tooLong) {
+              inputEl.setAttribute('aria-invalid', 'true')
+              inputEl.setAttribute('aria-describedby', 'cr-continue-note-error')
+            } else {
+              inputEl.removeAttribute('aria-invalid')
+              inputEl.removeAttribute('aria-describedby')
+            }
+          }
           var errEl = document.getElementById('cr-continue-note-error')
           if (errEl) {
-            errEl.textContent = tooLong ? T('v3ContinueNoteTooLong') : ''
-            errEl.hidden = !tooLong
+            errEl.textContent = roElig.tooLong ? roElig.errMsg : ''
+            errEl.hidden = !roElig.tooLong
           }
-          var busy = Boolean(pendingWrites || restoringRun || state.launching || state.stopping || state.continuingRunId === runId || state.continuingNextRoundRunId === runId)
-          var contBtns = appEl.querySelectorAll('[data-action="continue-fix-rereview"][data-run-id="' + runId + '"], [data-action="continue-next-round"][data-run-id="' + runId + '"]')
-          for (var i = 0; i < contBtns.length; i++) {
-            contBtns[i].disabled = Boolean(busy || tooLong)
+          var fixBtns = appEl.querySelectorAll('[data-action="continue-fix-rereview"][data-run-id="' + runId + '"]')
+          for (var fi = 0; fi < fixBtns.length; fi++) {
+            fixBtns[fi].disabled = fixElig.disabled
+          }
+          var roBtns = appEl.querySelectorAll('[data-action="continue-next-round"][data-run-id="' + runId + '"]')
+          for (var ri = 0; ri < roBtns.length; ri++) {
+            roBtns[ri].disabled = roElig.disabled
           }
         }
 
