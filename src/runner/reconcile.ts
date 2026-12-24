@@ -34,7 +34,7 @@ import {
   resolveReReviewersForFixPlan,
   summarize
 } from './gate'
-import { computeProposerFixQueue, isUnreasonableRejectionCategory, resolveActiveRoundArtifactDir, syncRunFindingsLedger, type SlotSummaryBlockingInfo } from './ledger'
+import { computeProposerFixQueue, isUnreasonableRejectionCategory, resolveActiveRoundArtifactDir, stableJsonEquals, syncRunFindingsLedger, type SlotSummaryBlockingInfo } from './ledger'
 import { captureIncrementalFixPatch, captureGitWorktreeTree } from './patch'
 import {
   assertReportDirInsideRoot,
@@ -629,7 +629,7 @@ export function reconcileLeadConfirmationState(
     }
   }
 
-  if (next && JSON.stringify(prev || null) !== JSON.stringify(next)) {
+  if (next && !stableJsonEquals(prev || null, next)) {
     current.leadConfirmation = next
     changed = true
   }
@@ -1691,7 +1691,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     }
     if (current.reviewMode === 'architecture') {
       const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
-      if (JSON.stringify(current.architectureCrossReview || null) !== JSON.stringify(nextArchCross || null)) {
+      if (!stableJsonEquals(current.architectureCrossReview || null, nextArchCross || null)) {
         if (nextArchCross) current.architectureCrossReview = nextArchCross
         else delete current.architectureCrossReview
         changed = true
@@ -1708,7 +1708,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     }
     if (current.reviewMode === 'architecture') {
       const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
-      if (JSON.stringify(current.architectureCrossReview || null) !== JSON.stringify(nextArchCross || null)) {
+      if (!stableJsonEquals(current.architectureCrossReview || null, nextArchCross || null)) {
         if (nextArchCross) current.architectureCrossReview = nextArchCross
         else delete current.architectureCrossReview
         changed = true
@@ -2015,7 +2015,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     }
     const history = collectCycleFixHistory(current)
     if (history.length > 0) {
-      if (JSON.stringify(current.fixHistory || []) !== JSON.stringify(history)) {
+      if (!stableJsonEquals(current.fixHistory || [], history)) {
         current.fixHistory = history
         changed = true
       }
@@ -2033,7 +2033,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
       changed = true
     }
     const nextGate = evaluateGate(current)
-    if (JSON.stringify(current.gate || null) !== JSON.stringify(nextGate)) {
+    if (!stableJsonEquals(current.gate || null, nextGate)) {
       current.gate = nextGate
       changed = true
     }
@@ -2609,7 +2609,7 @@ export function reconcileExternalRunState(run: Run): Run {
   let extArchCrossChanged = false
   if (isArchExternal) {
     const nextArchCross = evaluateArchitectureCrossReview(cloned, dir, nowMs)
-    if (JSON.stringify(cloned.architectureCrossReview || null) !== JSON.stringify(nextArchCross || null)) {
+    if (!stableJsonEquals(cloned.architectureCrossReview || null, nextArchCross || null)) {
       if (nextArchCross) cloned.architectureCrossReview = nextArchCross
       else delete cloned.architectureCrossReview
       extArchCrossChanged = true

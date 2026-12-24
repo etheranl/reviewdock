@@ -4755,10 +4755,38 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         const nrCalls = calls.filter(c => c.method === 'cr.continueNextRound');
         check(nrCalls.length === 1, 'Clicking Re-review only sends 1 cr.continueNextRound RPC');
         check(nrCalls[0].input.runId === 'run-continue-ui-r2' && nrCalls[0].input.ownerNote === 'Focus fix on auth edge case only', 'Re-review only passes runId & ownerNote');
-        pending['cr.continueNextRound'].no(new Error('Simulated transient error'));
-        await tick();
+        check(nrCalls[0].input.expectedRevision === 13, 'Re-review only sends current expectedRevision 13');
+        // Reject with RUN_REVISION_CONFLICT -> panel must automatically refresh via cr.getLatestRun and sync revision to 14!
+        const refreshedRev14 = copy(baseBlockedRun);
+        refreshedRev14.revision = 14;
+        window.nextLatestRun = refreshedRev14;
+        const latestCallsBeforeNrConflict = calls.filter(c => c.method === 'cr.getLatestRun').length;
+        pending['cr.continueNextRound'].no(new Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.'));
+        await tick(); await tick();
+        check(
+          calls.filter(c => c.method === 'cr.getLatestRun').length > latestCallsBeforeNrConflict,
+          'RUN_REVISION_CONFLICT on continueNextRound must auto-request cr.getLatestRun to sync revision'
+        );
 
-        // 3b. Clicking Fix & re-review sends cr.continueFixAndReReview with double-click protection & ownerNote!
+        // 3b. Clicking Fix & re-review after auto-refresh sends updated expectedRevision=14;
+        // rejecting with RUN_REVISION_CONFLICT must auto-refresh again to revision=15!
+        const btnConflict = q('#cr-launch-actions-slot [data-action="continue-fix-rereview"]');
+        btnConflict.click();
+        await tick();
+        const contCallsAfterNr = calls.filter(c => c.method === 'cr.continueFixAndReReview');
+        check(contCallsAfterNr.length === 1 && contCallsAfterNr[0].input.expectedRevision === 14, 'After continueNextRound conflict refresh, Fix & re-review sends updated expectedRevision 14');
+        const refreshedRev15 = copy(baseBlockedRun);
+        refreshedRev15.revision = 15;
+        window.nextLatestRun = refreshedRev15;
+        const latestCallsBeforeFixConflict = calls.filter(c => c.method === 'cr.getLatestRun').length;
+        pending['cr.continueFixAndReReview'].no(new Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.'));
+        await tick(); await tick();
+        check(
+          calls.filter(c => c.method === 'cr.getLatestRun').length > latestCallsBeforeFixConflict,
+          'RUN_REVISION_CONFLICT on continueFixAndReReview must auto-request cr.getLatestRun to sync revision'
+        );
+
+        // 3c. Clicking Fix & re-review sends cr.continueFixAndReReview with double-click protection, updated revision=15 & ownerNote!
         const btn1 = q('#cr-launch-actions-slot [data-action="continue-fix-rereview"]');
         btn1.click();
         await tick();
@@ -4767,12 +4795,12 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
         btnBusy.click();
         await tick();
         const contCalls = calls.filter(c => c.method === 'cr.continueFixAndReReview');
-        check(contCalls.length === 1, 'Double click must only send 1 cr.continueFixAndReReview RPC, got ' + contCalls.length);
-        check(contCalls[0].input.runId === 'run-continue-ui-r2' && contCalls[0].input.expectedRevision === 13, 'RPC payload matches runId & expectedRevision');
-        check(contCalls[0].input.ownerNote === 'Focus fix on auth edge case only', 'Fix & re-review forwards optional ownerNote');
+        check(contCalls.length === 2, 'Double click must only send 1 new cr.continueFixAndReReview RPC, got ' + contCalls.length);
+        check(contCalls[1].input.runId === 'run-continue-ui-r2' && contCalls[1].input.expectedRevision === 15, 'RPC payload matches runId & auto-refreshed expectedRevision 15');
+        check(contCalls[1].input.ownerNote === 'Focus fix on auth edge case only', 'Fix & re-review forwards optional ownerNote');
 
         const activeR3 = copy(baseBlockedRun);
-        activeR3.revision = 14;
+        activeR3.revision = 16;
         activeR3.round = 3;
         activeR3.maxRounds = 3;
         activeR3.manualContinueRound = 3;
@@ -4794,7 +4822,7 @@ test('real Chromium verifies manual Continue Fix & Re-Review (+1 Round) button v
 
         // 3c. Clicking + New review from Continue mode NEVER blindly calls cr.runReview — it clears latestRun, clears ownerNote & focus, resets scope to auto, preserves reviewers, and opens clean Round 1 idle form!
         const backToContinue = copy(baseBlockedRun);
-        backToContinue.revision = 14;
+        backToContinue.revision = 16;
         fixture.config.reviewPolicy.reviewScope = 'full-repo';
         fixture.revision = ++rev;
         events['cr.stateChanged'](copy(fixture));

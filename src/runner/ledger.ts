@@ -687,9 +687,9 @@ export function readFindingsLedgerFromFile(filePath: string, rootDir: string): C
       ...(leadConfirmationStatus ? { leadConfirmationStatus } : {}),
       ...(leadConfirmationSummary ? { leadConfirmationSummary } : {}),
       ...(leadPriorityOrder && leadPriorityOrder.length > 0 ? { leadPriorityOrder } : {}),
-      ...(leadMergedCount !== undefined ? { leadMergedCount } : {}),
-      ...(leadUpgradedCount !== undefined ? { leadUpgradedCount } : {}),
-      ...(leadPrunedUnreasonableCount !== undefined ? { leadPrunedUnreasonableCount } : {}),
+      ...(leadMergedCount ? { leadMergedCount } : {}),
+      ...(leadUpgradedCount ? { leadUpgradedCount } : {}),
+      ...(leadPrunedUnreasonableCount ? { leadPrunedUnreasonableCount } : {}),
       ...(leadValidationError ? { leadValidationError } : {}),
       ...(missingVerificationSlots && missingVerificationSlots.length > 0 ? { missingVerificationSlots } : {}),
       ...(missingVerificationIssueIds && missingVerificationIssueIds.length > 0 ? { missingVerificationIssueIds } : {}),
@@ -1589,7 +1589,9 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
     }
   }
 
-  const orderedEntries = sortLedgerEntriesByPriority(Array.from(entriesById.values()))
+  const orderedEntries = sortLedgerEntriesByPriority(Array.from(entriesById.values())).map(
+    entry => normalizeLedgerEntry(entry) ?? entry
+  )
 
   const missingVerificationSlots = Array.from(missingVerificationSlotsSet)
   const missingVerificationIssueIds = Array.from(missingVerificationIdsSet).sort(
@@ -1872,10 +1874,31 @@ export function collectRunLedgerInputs(
   return { reports, fixes }
 }
 
-function ledgerCoreEquals(a: CrFindingsLedger | null, b: CrFindingsLedger): boolean {
+function stableCanonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stableCanonicalValue)
+  }
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(rec).sort()) {
+      const prop = rec[key]
+      if (prop !== undefined) {
+        out[key] = stableCanonicalValue(prop)
+      }
+    }
+    return out
+  }
+  return value
+}
+
+export function stableJsonEquals(a: unknown, b: unknown): boolean {
+  return JSON.stringify(stableCanonicalValue(a)) === JSON.stringify(stableCanonicalValue(b))
+}
+
+function ledgerCoreEquals(a: CrFindingsLedger | null | undefined, b: CrFindingsLedger): boolean {
   if (!a) return false
-  const strip = (l: CrFindingsLedger) => ({ ...l, updatedAt: '' })
-  return JSON.stringify(strip(a)) === JSON.stringify(strip(b))
+  return stableJsonEquals({ ...a, updatedAt: '' }, { ...b, updatedAt: '' })
 }
 
 /**
@@ -1998,7 +2021,7 @@ export function syncRunFindingsLedger(
   })
 
   if (existing && ledgerCoreEquals(existing, next)) {
-    const changedOnRun = JSON.stringify(run.findingsLedger || null) !== JSON.stringify(existing)
+    const changedOnRun = !ledgerCoreEquals(run.findingsLedger ?? null, existing)
     run.findingsLedger = existing
     return { ledger: existing, changed: changedOnRun }
   }

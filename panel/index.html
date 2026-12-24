@@ -20569,7 +20569,16 @@
                 }
               })
               .catch(function (err) {
-                showToast(T('toastContinueFailed', { err: (err && err.message) || T('unknownError') }), true)
+                var errMsg = (err && err.message) || T('unknownError')
+                showToast(T('toastContinueFailed', { err: errMsg }), true)
+                if (/RUN_REVISION_CONFLICT|RUN_MISMATCH|WORKSPACE_CHANGED/i.test(String(errMsg))) {
+                  window.orca.plugin
+                    .request('cr.getLatestRun')
+                    .then(function (latest) {
+                      if (latest) receiveRun(latest, true)
+                    })
+                    .catch(function () {})
+                }
               })
               .finally(function () {
                 state.continuingRunId = null
@@ -20609,7 +20618,16 @@
                 }
               })
               .catch(function (err) {
-                showToast(T('toastContinueNextFailed', { err: (err && err.message) || T('unknownError') }), true)
+                var errMsg = (err && err.message) || T('unknownError')
+                showToast(T('toastContinueNextFailed', { err: errMsg }), true)
+                if (/RUN_REVISION_CONFLICT|RUN_MISMATCH|WORKSPACE_CHANGED/i.test(String(errMsg))) {
+                  window.orca.plugin
+                    .request('cr.getLatestRun')
+                    .then(function (latest) {
+                      if (latest) receiveRun(latest, true)
+                    })
+                    .catch(function () {})
+                }
               })
               .finally(function () {
                 state.continuingNextRoundRunId = null

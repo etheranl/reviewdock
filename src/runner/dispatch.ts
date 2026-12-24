@@ -3312,6 +3312,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     const metaPath = path.join(reportDir, 'run-meta.json')
     const hasMetaOnDisk = Boolean(fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile())
     let current: Run
+    let expectedPostReconcileRevision: number | undefined
     if (hasMetaOnDisk) {
       const preDisk = readJson(metaPath) as Run
       if (
@@ -3326,6 +3327,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       } else {
         current = preDisk
       }
+      expectedPostReconcileRevision = current.revision
       const diskLedger = readFindingsLedger(reportDir)
       if (diskLedger) current.findingsLedger = diskLedger
       summarize(current)
@@ -3625,6 +3627,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     let persistedRun: Run
     if (hasMetaOnDisk && !current.clientRequestId.startsWith('external-')) {
       persistedRun = mutateRunMeta(reportDir, (disk) => {
+        if (
+          typeof expectedPostReconcileRevision === 'number' &&
+          Number.isSafeInteger(expectedPostReconcileRevision) &&
+          disk.revision !== expectedPostReconcileRevision
+        ) {
+          throw Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.')
+        }
         applyContinueState(disk)
         return true
       })
@@ -3640,6 +3649,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       summarize(promoted)
       if (hasMetaOnDisk) {
         persistedRun = mutateRunMeta(reportDir, (disk) => {
+          if (
+            typeof expectedPostReconcileRevision === 'number' &&
+            Number.isSafeInteger(expectedPostReconcileRevision) &&
+            disk.revision !== expectedPostReconcileRevision
+          ) {
+            throw Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.')
+          }
           Object.assign(disk, promoted)
           return true
         })
@@ -3980,6 +3996,7 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     const metaPath = path.join(reportDir, 'run-meta.json')
     const hasMetaOnDisk = Boolean(fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile())
     let current: Run
+    let expectedPostReconcileRevision: number | undefined
     if (hasMetaOnDisk) {
       const preDisk = readJson(metaPath) as Run
       if (
@@ -3994,6 +4011,7 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       } else {
         current = preDisk
       }
+      expectedPostReconcileRevision = current.revision
       const diskLedger = readFindingsLedger(reportDir)
       if (diskLedger) current.findingsLedger = diskLedger
       summarize(current)
@@ -4211,6 +4229,13 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     let persistedRun: Run
     if (hasMetaOnDisk && !current.clientRequestId.startsWith('external-')) {
       persistedRun = mutateRunMeta(reportDir, (disk) => {
+        if (
+          typeof expectedPostReconcileRevision === 'number' &&
+          Number.isSafeInteger(expectedPostReconcileRevision) &&
+          disk.revision !== expectedPostReconcileRevision
+        ) {
+          throw Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.')
+        }
         applyNextRoundState(disk)
         return true
       })
@@ -4225,6 +4250,13 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       summarize(promoted)
       if (hasMetaOnDisk) {
         persistedRun = mutateRunMeta(reportDir, (disk) => {
+          if (
+            typeof expectedPostReconcileRevision === 'number' &&
+            Number.isSafeInteger(expectedPostReconcileRevision) &&
+            disk.revision !== expectedPostReconcileRevision
+          ) {
+            throw Error('RUN_REVISION_CONFLICT: Review run changed concurrently. Refresh and retry.')
+          }
           Object.assign(disk, promoted)
           return true
         })

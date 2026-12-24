@@ -3506,8 +3506,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       const effective = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined).config
 
       // Check latest workspace run first to guarantee NO active review run is currently executing.
+      // Only reconcile a *different* active run here; never mutate the target run's disk revision
+      // before dispatch.ts validates expectedRevision under .continue.lock.
       let latest = latestWorkspaceRun(workspace, effective.reviewPolicy)
-      if (latest && !latest.clientRequestId.startsWith('external-') && isRunActive(latest)) {
+      const latestIsTarget = Boolean(
+        latest &&
+        ((input?.clientRequestId && latest.clientRequestId === input.clientRequestId) ||
+          (input?.runId && latest.runId === input.runId))
+      )
+      if (latest && !latest.clientRequestId.startsWith('external-') && isRunActive(latest) && !latestIsTarget) {
         latest = reconcileRunStatus(latest.clientRequestId) ?? latest
       }
       if (latest && isRunActive(latest)) {
@@ -3516,7 +3523,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
       let targetRun: CrReviewLaunchResult | null = null
       if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
-        targetRun = reconcileRunStatus(input.clientRequestId) ?? getRunStatus(input.clientRequestId)
+        targetRun = getRunStatus(input.clientRequestId)
         if (targetRun && !sameLocalWorkspacePath(targetRun.workspacePath, workspace.path)) {
           throw Error('WORKSPACE_CHANGED: Target review run belongs to a different workspace.')
         }
@@ -3525,7 +3532,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         targetRun = latest
           ? (latest.clientRequestId.startsWith('external-')
               ? reconcileExternalRunState(latest)
-              : (reconcileRunStatus(latest.clientRequestId) ?? latest))
+              : (getRunStatus(latest.clientRequestId) ?? latest))
           : null
       }
       if (!targetRun) {
@@ -3536,17 +3543,31 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
 
       clearSlotCursorsForRun(targetRun.runId)
-      const continued = await continueFixAndReReview({
-        run: targetRun,
-        config: effective,
-        catalog: cachedCatalog,
-        ownerNote: validatedNote,
-        uiLocale,
-        expectedRevision: input?.expectedRevision,
-        signal: context?.signal,
-        notify: updated => postRunChanged(updated),
-        onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
-      })
+      let continued: CrReviewLaunchResult
+      try {
+        continued = await continueFixAndReReview({
+          run: targetRun,
+          config: effective,
+          catalog: cachedCatalog,
+          ownerNote: validatedNote,
+          uiLocale,
+          expectedRevision: input?.expectedRevision,
+          signal: context?.signal,
+          notify: updated => postRunChanged(updated),
+          onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
+        })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (/RUN_REVISION_CONFLICT/i.test(msg)) {
+          const freshReadOnly =
+            (!targetRun.clientRequestId.startsWith('external-') ? getRunStatus(targetRun.clientRequestId) : null) ??
+            latestWorkspaceRun(workspace, effective.reviewPolicy)
+          if (freshReadOnly) {
+            postRunChanged(freshReadOnly)
+          }
+        }
+        throw err
+      }
       clearSlotCursorsForRun(continued.runId)
       invalidateLiveProbeCache(continued.runId)
       ensureRunWatcher(workspace, continued)
@@ -3587,8 +3608,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
       const effective = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined).config
 
+      // Check latest workspace run first to guarantee NO active review run is currently executing.
+      // Only reconcile a *different* active run here; never mutate the target run's disk revision
+      // before dispatch.ts validates expectedRevision under .continue.lock.
       let latest = latestWorkspaceRun(workspace, effective.reviewPolicy)
-      if (latest && !latest.clientRequestId.startsWith('external-') && isRunActive(latest)) {
+      const latestIsTarget = Boolean(
+        latest &&
+        ((input?.clientRequestId && latest.clientRequestId === input.clientRequestId) ||
+          (input?.runId && latest.runId === input.runId))
+      )
+      if (latest && !latest.clientRequestId.startsWith('external-') && isRunActive(latest) && !latestIsTarget) {
         latest = reconcileRunStatus(latest.clientRequestId) ?? latest
       }
       if (latest && isRunActive(latest)) {
@@ -3597,7 +3626,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
       let targetRun: CrReviewLaunchResult | null = null
       if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
-        targetRun = reconcileRunStatus(input.clientRequestId) ?? getRunStatus(input.clientRequestId)
+        targetRun = getRunStatus(input.clientRequestId)
         if (targetRun && !sameLocalWorkspacePath(targetRun.workspacePath, workspace.path)) {
           throw Error('WORKSPACE_CHANGED: Target review run belongs to a different workspace.')
         }
@@ -3606,7 +3635,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         targetRun = latest
           ? (latest.clientRequestId.startsWith('external-')
               ? reconcileExternalRunState(latest)
-              : (reconcileRunStatus(latest.clientRequestId) ?? latest))
+              : (getRunStatus(latest.clientRequestId) ?? latest))
           : null
       }
       if (!targetRun) {
@@ -3617,17 +3646,31 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
 
       clearSlotCursorsForRun(targetRun.runId)
-      const continued = await continueNextRound({
-        run: targetRun,
-        config: effective,
-        catalog: cachedCatalog,
-        ownerNote: validatedNote,
-        uiLocale,
-        expectedRevision: input?.expectedRevision,
-        signal: context?.signal,
-        notify: updated => postRunChanged(updated),
-        onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
-      })
+      let continued: CrReviewLaunchResult
+      try {
+        continued = await continueNextRound({
+          run: targetRun,
+          config: effective,
+          catalog: cachedCatalog,
+          ownerNote: validatedNote,
+          uiLocale,
+          expectedRevision: input?.expectedRevision,
+          signal: context?.signal,
+          notify: updated => postRunChanged(updated),
+          onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
+        })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (/RUN_REVISION_CONFLICT/i.test(msg)) {
+          const freshReadOnly =
+            (!targetRun.clientRequestId.startsWith('external-') ? getRunStatus(targetRun.clientRequestId) : null) ??
+            latestWorkspaceRun(workspace, effective.reviewPolicy)
+          if (freshReadOnly) {
+            postRunChanged(freshReadOnly)
+          }
+        }
+        throw err
+      }
       clearSlotCursorsForRun(continued.runId)
       invalidateLiveProbeCache(continued.runId)
       ensureRunWatcher(workspace, continued)
