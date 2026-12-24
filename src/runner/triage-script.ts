@@ -598,8 +598,9 @@ function isEntryEligibleForProposerFix(e) {
   if (e.disposition === 'fixed' && e.verification !== 'failed') return false
   return true
 }
-function computeProposerFixQueue(entries, currentRound, configuredSlots, summaryBlockingBySlot) {
+function computeProposerFixQueue(entries, currentRound, configuredSlots, summaryBlockingBySlot, leadReviewerSlot) {
   const orderedSlots = Array.from(new Set((configuredSlots || []).filter(isValidSlotId)))
+  const fallbackSlot = (leadReviewerSlot && orderedSlots.includes(leadReviewerSlot)) ? leadReviewerSlot : orderedSlots[0]
   const grouped = new Map()
   const ensureBucket = (slotId) => {
     let b = grouped.get(slotId)
@@ -635,8 +636,7 @@ function computeProposerFixQueue(entries, currentRound, configuredSlots, summary
     }
     if (!isEntryEligibleForProposerFix(entry)) continue
     const srcs = Array.isArray(entry.sources) ? entry.sources.filter(isValidSlotId) : []
-    if (srcs.length === 0) continue
-    const ownerSlot = orderedSlots.find(slot => srcs.includes(slot)) || (orderedSlots.length === 0 ? srcs[0] : orderedSlots[0])
+    const ownerSlot = (srcs.length > 0 ? orderedSlots.find(slot => srcs.includes(slot)) : undefined) || fallbackSlot || srcs[0]
     if (!ownerSlot) continue
     const bucket = ensureBucket(ownerSlot)
     if (!bucket.issueIds.includes(entry.issueId)) {
@@ -1105,7 +1105,7 @@ const isReadOnlyManualContinuation = Boolean(
   explicitFixEnabled === false &&
   meta &&
   Array.isArray(meta.manualContinuations) &&
-  meta.manualContinuations.length > 0
+  meta.manualContinuations.some(c => c && c.toRound === round)
 )
 const hasPriorFix = Boolean(
   (meta && (meta.fixedBy || (Array.isArray(meta.fixedByAgents) && meta.fixedByAgents.length > 0))) ||
@@ -1314,7 +1314,7 @@ if (unmapped.length > 0) {
 // 2.5. Apply Lead Reviewer confirmation decisions (strictly preserving user overrides).
 const leadReviewerSlot = (meta && isValidSlotId(meta.leadReviewer) ? meta.leadReviewer : null) ||
   (coord && isValidSlotId(coord.leadReviewer) ? coord.leadReviewer : null) ||
-  (prevMeta && isValidSlotId(prevMeta.leadReviewer) ? prevMeta.leadReviewer : null) ||
+  (!meta && prevMeta && isValidSlotId(prevMeta.leadReviewer) ? prevMeta.leadReviewer : null) ||
   undefined
 const leadExplicitPath = leadFileArg || (coord && typeof coord.leadConfirmationPath === 'string' ? coord.leadConfirmationPath : null)
 const resolvedLeadFile = resolveLeadConfirmationPath(targetDir, round, leadExplicitPath, isInPlaceExtendedRound)
@@ -1772,7 +1772,7 @@ const configuredSlots = validExpectedOrder.length > 0 ? validExpectedOrder : rep
 const summaryBlockingBySlot = reports.map(r => r.summaryBlocking).filter(Boolean)
 const proposerFixQueue = (isArchitectureMode && explicitFixEnabled !== true)
   ? []
-  : computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot)
+  : computeProposerFixQueue(orderedEntries, round, configuredSlots, summaryBlockingBySlot, activeLeadSlot)
 
 let architectureCrossReview
 if (isArchitectureMode) {

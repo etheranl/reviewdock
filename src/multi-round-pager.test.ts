@@ -610,10 +610,19 @@ test('continueFixAndReReview & continueNextRound preserve frozen round snapshots
     const reqKey = execFileSync('node', ['-e', `console.log(require('crypto').createHash('sha256').update(${JSON.stringify(run.clientRequestId)}).digest('hex') + '.json')`], { encoding: 'utf8' }).trim()
     fs.writeFileSync(path.join(reqDir, reqKey), JSON.stringify({ projectKey: 'demo-repo-3333', runId, clientRequestId: run.clientRequestId }))
 
-    const mockExec = async () => ({
-      stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-cont-1', orcaSessionId: 'orca_session_id:coord-1', delivery: 'delivered' } } }),
-      stderr: ''
-    })
+    const mockExec = async (_bin: string, args: string[]) => {
+      if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ orcaSessionId: 'coord-1', kind: 'chat', agent: 'antigravity', state: 'idle', title: 'Main' }] } }), stderr: '' }
+      }
+      if (args[0] === 'worktree' && args[1] === 'ps') {
+        return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: run.workspaceId, hostId: 'local', path: repoDir, agents: [{ orcaSessionId: 'coord-1', taskTitle: 'Main', activity: { listed: true, childOf: null } }] }] } }), stderr: '' }
+      }
+      return {
+        stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-cont-1', orcaSessionId: 'coord-1', delivery: 'delivered' } } }),
+        stderr: ''
+      }
+    }
 
     const continued = await continueFixAndReReview({
       run,

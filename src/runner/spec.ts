@@ -2331,8 +2331,9 @@ export function buildContinuationCoordinatorSpecMarkdown(
       ].join('\n')
     )
   } else if (isProposerSeq) {
-    const proposerQueue = computeProposerFixQueue(ledger, originLineup)
+    const proposerQueue = computeProposerFixQueue(ledger, originLineup, undefined, { ...(leadSlot ? { leadReviewer: leadSlot } : {}) })
     const activeFixSlots = proposerQueue.length > 0 ? proposerQueue.map(q => q.slotId) : [...originLineup]
+    const entryById = new Map((ledger?.entries ?? []).map(e => [e.issueId, e] as const))
     const slotCmdLines = activeFixSlots.map((slotId) => {
       const qEntry = proposerQueue.find(q => q.slotId === slotId)
       const displayLabel = resolveSlotDisplay(slotId)
@@ -2353,7 +2354,13 @@ export function buildContinuationCoordinatorSpecMarkdown(
       const capturePatchCmd = isWin
         ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(slotId)} --role reviewer`
         : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(slotId)} --role reviewer`
-      const ownedNote = qEntry && qEntry.issueIds.length > 0 ? ` · owned: \`${qEntry.issueIds.join(', ')}\`` : ''
+      const reassignedIds = (qEntry?.issueIds ?? []).filter(id => {
+        const ent = entryById.get(id)
+        return Boolean(ent && (!Array.isArray(ent.sources) || !ent.sources.includes(slotId)))
+      })
+      const ownedNote = qEntry && qEntry.issueIds.length > 0
+        ? ` · owned: \`${qEntry.issueIds.join(', ')}\`${reassignedIds.length > 0 ? ` (reassigned from removed/unmapped proposer: \`${reassignedIds.join(', ')}\`)` : ''}`
+        : ''
       const hookNote = baseAgent === 'devin'
         ? ` (Devin \`DEVIN_MODEL\` hook bound on \`round-${nextRound}/spec-fix-${slotId}.md\`)`
         : baseAgent === 'codex' && resolveSlotSettings(slotId).serviceTier
@@ -2416,7 +2423,7 @@ export function buildContinuationCoordinatorSpecMarkdown(
     [
       'Once Step 1 finishes with applied fixes (and `' + stopFile + '` does not exist):',
       `1. **Write Strictly Read-Only Regression Specs Inside \`${roundDir}\`**: For every frozen reviewer below, write \`${roundDir}/spec-<slotId>.md\` containing:`,
-      `   - \`Review mode: code\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${run.expected.join(', ')}\`, \`Round: ${nextRound} / ${newMaxRounds}\`, \`Max rounds: ${newMaxRounds}\`;`,
+      `   - \`Review mode: ${run.reviewMode ?? 'code'}\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${run.expected.join(', ')}\`, \`Round: ${nextRound} / ${newMaxRounds}\`, \`Max rounds: ${newMaxRounds}\`;`,
       `   - References to Round ${nextRound}'s \`fix-summary-*.md\` and isolated \`fix-*.patch\` files inside \`${roundDir}\`, \`${ledgerPath}\`${options.ownerNotesPath ? `, \`${options.ownerNotesPath}\`` : ''}, and previous-round reports:`,
       ...prevReportListLines.map(l => `     ${l}`),
       `   - **Strict O8 Intra-Round Isolation**: forbid reading sibling reviewers' in-progress \`*-review.md\` or \`spec-*.md\` files inside \`${roundDir}\`;`,

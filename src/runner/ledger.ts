@@ -161,11 +161,16 @@ export type SlotSummaryBlockingInfo = {
  *   duplicating already-tracked or user-dismissed ledger entries.
  */
 export function computeProposerFixQueue(
-  ledger: Pick<CrFindingsLedger, 'entries' | 'round'> | null | undefined,
+  ledger: Pick<CrFindingsLedger, 'entries' | 'round' | 'leadReviewer'> | null | undefined,
   configuredSlots: readonly ReviewerSlotId[],
-  summaryBlockingBySlot?: readonly SlotSummaryBlockingInfo[]
+  summaryBlockingBySlot?: readonly SlotSummaryBlockingInfo[],
+  options?: { leadReviewer?: ReviewerSlotId }
 ): ProposerFixQueueEntry[] {
   const orderedSlots = Array.from(new Set(configuredSlots.filter(s => isValidReviewerSlotId(s))))
+  const preferredLead = options?.leadReviewer ?? ledger?.leadReviewer
+  const fallbackSlot: ReviewerSlotId | undefined =
+    (preferredLead && orderedSlots.includes(preferredLead) ? preferredLead : undefined) ??
+    orderedSlots[0]
   const grouped = new Map<
     ReviewerSlotId,
     { issueIds: string[]; highCount: number; mediumCount: number; extraBlocking: number }
@@ -222,10 +227,10 @@ export function computeProposerFixQueue(
     }
     if (!isEntryEligibleForProposerFix(entry)) continue
     const srcs = Array.isArray(entry.sources) ? entry.sources.filter(s => isValidReviewerSlotId(s)) : []
-    if (srcs.length === 0) continue
     const ownerSlot =
-      orderedSlots.find(slot => srcs.includes(slot)) ??
-      (orderedSlots.length === 0 ? srcs[0] : orderedSlots[0])
+      (srcs.length > 0 ? orderedSlots.find(slot => srcs.includes(slot)) : undefined) ??
+      fallbackSlot ??
+      srcs[0]
     if (!ownerSlot) continue
     const bucket = ensureBucket(ownerSlot)
     if (!bucket.issueIds.includes(entry.issueId)) {
@@ -1598,9 +1603,10 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
     input.isArchitectureMode && input.fixEnabled !== true
       ? []
       : computeProposerFixQueue(
-          { round: input.round, entries: orderedEntries },
+          { round: input.round, entries: orderedEntries, ...(activeLeadSlot ? { leadReviewer: activeLeadSlot } : {}) },
           configuredSlots,
-          input.summaryBlockingBySlot
+          input.summaryBlockingBySlot,
+          { ...(activeLeadSlot ? { leadReviewer: activeLeadSlot } : {}) }
         )
 
   return {
@@ -1719,7 +1725,9 @@ export function applyUserFindingDecision(
   }
 
   if (Array.isArray(options.expectedSlots) && options.expectedSlots.length > 0) {
-    const queue = computeProposerFixQueue(cloned, options.expectedSlots)
+    const queue = computeProposerFixQueue(cloned, options.expectedSlots, undefined, {
+      ...(cloned.leadReviewer ? { leadReviewer: cloned.leadReviewer } : {})
+    })
     if (queue.length > 0) cloned.proposerFixQueue = queue
     else delete cloned.proposerFixQueue
   }

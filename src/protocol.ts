@@ -1057,6 +1057,9 @@ export type CrManualExtensionEntry = {
   remainingMedium: number
   hasOwnerNotes?: boolean
   ownerNotesPath?: string
+  fixerRole?: FixerRole
+  reviewers?: ReviewerSlotId[]
+  leadReviewer?: ReviewerSlotId
 }
 
 export type CrContinueFixEligibilityReason =
@@ -1064,6 +1067,8 @@ export type CrContinueFixEligibilityReason =
   | 'architecture-mode'
   | 'bot-home-readonly'
   | 'fix-disabled'
+  | 'non-git'
+  | 'no-origin-session'
   | 'run-active'
   | 'not-settled-at-cap'
   | 'no-blocking-findings'
@@ -1086,6 +1091,9 @@ export type CrManualContinuationEntry = {
   toMaxRounds: number
   hasOwnerNotes: boolean
   ownerNotesPath?: string
+  fixerRole?: FixerRole
+  reviewers?: ReviewerSlotId[]
+  leadReviewer?: ReviewerSlotId
 }
 
 export type CrContinueNextRoundEligibilityReason =

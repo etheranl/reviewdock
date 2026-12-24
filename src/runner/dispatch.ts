@@ -24,6 +24,7 @@ import {
 import { isOwnerInstanceAlive, PROCESS_INSTANCE_ID, PROCESS_STARTED_AT, tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
+  ArchitectureLensId,
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
@@ -39,6 +40,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { reviewDocStrings } from '../review-i18n'
+import { assignArchitectureLenses } from './architecture-lens'
 import {
   readCoordinatorState,
   resolveCoordinatorNextRoundDir,
@@ -102,7 +104,7 @@ import {
   pruneOldRunsInBucket,
   saveRun
 } from './run-store'
-import { resolveGitScope, resolveGitScopeAsync, sanitizeInlineRepoValue } from './scope'
+import { previewWorkspaceScopeAsync, resolveGitScope, resolveGitScopeAsync, sanitizeInlineRepoValue } from './scope'
 import {
   buildContinuationCoordinatorSpecMarkdown,
   buildCoordinatorSpecMarkdown,
@@ -1534,7 +1536,7 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
             best = {
               startedAt: ts,
               data: {
-                runId: run.runId,
+                runId: `${run.runId}:r${run.round}`,
                 reportDir: run.reportDir,
                 workspacePath: run.workspacePath,
                 phase: 'review',
@@ -1914,7 +1916,7 @@ export function getActiveCodexLaunchSlots(
             best = {
               startedAt: ts,
               data: {
-                runId: run.runId,
+                runId: `${run.runId}:r${run.round}`,
                 reportDir: run.reportDir,
                 workspacePath: run.workspacePath,
                 phase: 'review',
@@ -3159,6 +3161,95 @@ export type ContinueFixOptions = {
   now?: Date
 }
 
+function resolveContinuationLineup(
+  current: Run,
+  config: CrConfig,
+  catalog: CrCatalog,
+  roundDir: string,
+  nowMs: number
+): {
+  nextLineup: ReviewerSlotId[]
+  nextLeadReviewer?: ReviewerSlotId
+  architectureLenses?: Partial<Record<ReviewerSlotId, ArchitectureLensId>>
+  nextLaunched: AgentResult[]
+} {
+  const hasExplicitConfiguredList = Array.isArray(config.reviewers)
+  const configuredValid = hasExplicitConfiguredList
+    ? Array.from(
+        new Set(
+          config.reviewers.filter(s => isValidReviewerSlotId(s) && isKnownSlotInConfig(config, s))
+        )
+      )
+    : []
+  if (hasExplicitConfiguredList && config.reviewers.length === 0) {
+    throw Error('Select at least one reviewer before continuing.')
+  }
+  const fallbackLineup =
+    current.originReviewers && current.originReviewers.length > 0
+      ? [...current.originReviewers]
+      : [...current.expected]
+  const nextLineup = configuredValid.length > 0 ? configuredValid : fallbackLineup
+  if (nextLineup.length === 0) {
+    throw Error('Select at least one reviewer before continuing.')
+  }
+
+  const nextLeadReviewer = normalizeLeadReviewer(config.leadReviewer, nextLineup)
+  const isArch = (current.reviewMode ?? 'code') === 'architecture'
+  const archLenses = isArch ? assignArchitectureLenses(nextLineup, 'architecture') : undefined
+
+  const multiSlotLabelInputs: Array<{
+    slotId: ReviewerSlotId
+    baseLabel: string
+    choice?: LaunchSettings
+  }> = []
+  for (const slotId of nextLineup) {
+    const baseAgent = baseAgentOf(slotId)
+    const sameBaseCount = nextLineup.filter(s => baseAgentOf(s) === baseAgent).length
+    if (sameBaseCount <= 1) continue
+    const choice = resolveEffectiveSlotChoice(slotId, config, catalog)
+    const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+    const labelChoice = launchCapabilities[baseAgent].model ? choice : undefined
+    multiSlotLabelInputs.push({
+      slotId,
+      baseLabel: formatSlotDisplayLabel(slotId, labelChoice, catalog, nextLineup, customLabel),
+      choice: labelChoice
+    })
+  }
+  const disambiguatedLabels = disambiguateSlotDisplayLabels(multiSlotLabelInputs, catalog)
+
+  const nextLaunched: AgentResult[] = nextLineup.map((slotId) => {
+    const baseAgent = baseAgentOf(slotId)
+    const sameBaseCount = nextLineup.filter(s => baseAgentOf(s) === baseAgent).length
+    const displayLabel = sameBaseCount > 1 ? disambiguatedLabels.get(slotId) : undefined
+    const choice = resolveEffectiveSlotChoice(slotId, config, catalog)
+    const effective = launchSettings(slotId, config, catalog)
+    const lens = archLenses?.[slotId]
+    return {
+      agent: baseAgent,
+      ...(isExtraSlotId(slotId) || sameBaseCount > 1 ? { slotId } : {}),
+      ...(displayLabel ? { displayLabel } : {}),
+      requested: { ...choice },
+      effective,
+      effectiveVerified: false,
+      status: 'pending',
+      stage: 'queued',
+      startedAt: nowMs,
+      reportPath: path.join(roundDir, `${slotId}-review.md`),
+      ...(lens ? { architectureLens: lens } : {}),
+      ...(isArch && nextLineup.length >= 2
+        ? { crossReviewReportPath: path.join(roundDir, `${slotId}-cross-review.md`) }
+        : {})
+    }
+  })
+
+  return {
+    nextLineup,
+    ...(nextLeadReviewer ? { nextLeadReviewer } : {}),
+    ...(archLenses && Object.keys(archLenses).length > 0 ? { architectureLenses: archLenses } : {}),
+    nextLaunched
+  }
+}
+
 function continueFixIneligibleMessage(
   reason: NonNullable<ReturnType<typeof evaluateContinueFixAndReReview>['reason']>,
   uiLocale: SupportedUiLocale
@@ -3174,6 +3265,10 @@ function continueFixIneligibleMessage(
       return 'Bot Home review mode is strictly read-only and cannot continue with code fixes.'
     case 'fix-disabled':
       return 'Automatic fix is disabled for this review run (read-only).'
+    case 'non-git':
+      return 'Auto-fix requires a Git repository for safe patch rollback.'
+    case 'no-origin-session':
+      return 'No reusable active chat or idle terminal session found. Focus your session first or switch fixer to Reviewers.'
     case 'run-active':
       return 'A review run is currently active. Wait for it to settle before continuing.'
     case 'incomplete-run':
@@ -3241,18 +3336,71 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       summarize(current)
     }
 
-    const elig = evaluateContinueFixAndReReview(current)
-    if (!elig.eligible) {
-      throw Error(continueFixIneligibleMessage(elig.reason, uiLocale))
-    }
-
     const nowDate = options.now || new Date()
     const nowMs = nowDate.getTime()
     const fromRound = Number.isSafeInteger(current.round) && current.round >= 1 ? current.round : 1
     const fromMaxRounds = Number.isSafeInteger(current.maxRounds) && current.maxRounds >= 1 ? current.maxRounds : 3
+    const provisionalNextRound = fromRound + 1
+    const roundDir = path.join(reportDir, `round-${provisionalNextRound}`)
+
+    // Fast fail-closed guards for Bot Home & legacy read-only architecture before probing workspace/session.
+    if (current.isBotHomeOnly || current.fixPlan?.reason === 'bot-home-readonly') {
+      throw Error(continueFixIneligibleMessage('bot-home-readonly', uiLocale))
+    }
+    if (current.fixPlan?.reason === 'architecture-mode' || (current.fixPlan as { source?: string } | undefined)?.source === 'architectureMode') {
+      throw Error(continueFixIneligibleMessage('architecture-mode', uiLocale))
+    }
+
+    // Resolve live editable lineup, models (including followLatest), effort, Fast/serviceTier & Lead Reviewer.
+    const {
+      nextLineup,
+      nextLeadReviewer,
+      architectureLenses: nextArchLenses,
+      nextLaunched
+    } = resolveContinuationLineup(current, options.config, options.catalog, roundDir, nowMs)
+
+    // Probe workspace Git state & focused conversation BEFORE freezing snapshot or mutating run-meta.json!
+    // Guarantees strict fail-closed rejection (non-git / no-origin-session / fix-disabled) with zero disk drift.
+    const liveAutoFix =
+      typeof options.config.reviewPolicy.autoFixAndReReview === 'boolean'
+        ? options.config.reviewPolicy.autoFixAndReReview
+        : Boolean(options.config.reviewPolicy.allowDirectFixAndReReview)
+    const liveFixWithReviewer = Boolean(options.config.reviewPolicy.fixWithReviewer)
+    const scopeCheck = await previewWorkspaceScopeAsync(
+      current.workspacePath,
+      current.reviewScope ?? DEFAULT_REVIEW_SCOPE,
+      current.workspaceId,
+      current.reviewMode ?? 'code',
+      { isBotHomeOnly: false }
+    )
+    const isGitWorkspace = Boolean(scopeCheck.isGit)
+    const focused = await detectFocusedConversation(current, effectiveInvoke, options.signal, {
+      allowHostProfileLookup: effectiveInvoke === execute
+    })
+    const strategyForPlan: CoordinatorStrategy = focused.found
+      ? (focused.surface === 'chat' ? 'focused-chat' : 'focused-terminal')
+      : 'launched-session'
+    const nextFixPlan = resolveFixPlan({
+      policy: {
+        autoFixAndReReview: liveAutoFix,
+        fixWithReviewer: liveFixWithReviewer
+      },
+      isGitWorkspace,
+      dispatchMode: 'orchestrated',
+      coordinatorStrategy: strategyForPlan,
+      coordinatorAgent: focused.found ? focused.agent : baseAgentOf(nextLineup[0]),
+      reviewers: nextLineup,
+      reviewMode: current.reviewMode ?? 'code',
+      isBotHomeOnly: false
+    })
+
+    const elig = evaluateContinueFixAndReReview(current, undefined, { targetFixPlan: nextFixPlan })
+    if (!elig.eligible) {
+      throw Error(continueFixIneligibleMessage(elig.reason, uiLocale))
+    }
+
     const nextRound = elig.nextRound
     const newMaxRounds = elig.nextMaxRounds
-    const roundDir = path.join(reportDir, `round-${nextRound}`)
     fs.mkdirSync(roundDir, { recursive: true, mode: 0o700 })
 
     // Freeze Round N's read-only metadata & review-summary.md BEFORE overwriting root run-meta.json.
@@ -3313,17 +3461,23 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       }
     } catch { /* non-git or transient diff error */ }
 
-    const frozenPlan = resolveEffectiveFixPlan(current)
-    const originLineup = current.originReviewers && current.originReviewers.length > 0
-      ? [...current.originReviewers]
-      : [...current.expected]
+    const originLineup = [...nextLineup]
     const remaining = countRemainingActionableBlocking(current)
-    const isProposerSeq = isProposerSequentialFixPlan(frozenPlan)
-    const fixerRole = frozenPlan.executor === 'reviewer' ? 'reviewer' as const : 'origin' as const
+    const isProposerSeq = isProposerSequentialFixPlan(nextFixPlan)
+    const fixerRole = nextFixPlan.executor === 'reviewer' ? 'reviewer' as const : 'origin' as const
+    const reReviewPlanInput = {
+      ...current,
+      fixPlan: nextFixPlan,
+      autoFixAndReReview: true,
+      allowDirectFixAndReReview: true,
+      fixWithReviewer: fixerRole === 'reviewer',
+      originReviewers: originLineup,
+      expected: originLineup
+    }
 
     const buildFixHandoffForRound = (coordAgent?: AgentId): CrFixHandoffState => {
       if (fixerRole === 'origin') {
-        const authorAgent: AgentId = coordAgent || current.coordinator?.agent || frozenPlan.agent || baseAgentOf(originLineup[0])
+        const authorAgent: AgentId = coordAgent || focused.agent || current.coordinator?.agent || nextFixPlan.agent || baseAgentOf(originLineup[0])
         const summaryPath = path.join(roundDir, `fix-summary-${authorAgent}.md`)
         return {
           mode: originLineup.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
@@ -3347,7 +3501,9 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
         }
       }
       if (isProposerSeq) {
-        const proposerQueue = computeProposerFixQueue(diskLedger, originLineup)
+        const proposerQueue = computeProposerFixQueue(diskLedger, originLineup, undefined, {
+          ...(nextLeadReviewer ? { leadReviewer: nextLeadReviewer } : {})
+        })
         const queueSlots = proposerQueue.length > 0 ? proposerQueue.map(q => q.slotId) : [originLineup[0]]
         const ownedBySlot = new Map(proposerQueue.map(q => [q.slotId, q.issueIds] as const))
         const firstSlot = queueSlots[0]
@@ -3368,13 +3524,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
               ...(idx === 0 ? { startedAt: nowMs } : {})
             }
           }),
-          reReviewers: resolveReReviewersForFixPlan(current, queueSlots),
+          reReviewers: resolveReReviewersForFixPlan(reReviewPlanInput, queueSlots),
           phase: 'fixing',
           startedAt: nowMs,
           reportPath: path.join(roundDir, `fix-summary-${firstSlot}.md`)
         }
       }
-      const soloSlot: ReviewerSlotId = frozenPlan.slotId || frozenPlan.agent || originLineup[0]
+      const soloSlot: ReviewerSlotId = nextFixPlan.slotId || nextFixPlan.agent || originLineup[0]
       const soloSummaryPath = path.join(roundDir, `fix-summary-${soloSlot}.md`)
       return {
         mode: originLineup.length > 1 ? 'multiAgentCrossReview' : 'singleDirectFix',
@@ -3392,7 +3548,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
             startedAt: nowMs
           }
         ],
-        reReviewers: resolveReReviewersForFixPlan(current, [soloSlot]),
+        reReviewers: resolveReReviewersForFixPlan(reReviewPlanInput, [soloSlot]),
         phase: 'fixing',
         startedAt: nowMs,
         reportPath: soloSummaryPath
@@ -3406,33 +3562,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       toMaxRounds: newMaxRounds,
       remainingHigh: remaining.high,
       remainingMedium: remaining.medium,
-      ...(ownerNotesRelPath ? { hasOwnerNotes: true, ownerNotesPath: ownerNotesRelPath } : {})
+      ...(ownerNotesRelPath ? { hasOwnerNotes: true, ownerNotesPath: ownerNotesRelPath } : {}),
+      fixerRole,
+      reviewers: [...originLineup],
+      ...(nextLeadReviewer ? { leadReviewer: nextLeadReviewer } : {})
     }
 
-    const initialFixHandoff = buildFixHandoffForRound(current.coordinator?.agent)
-    const isArchContinue = current.reviewMode === 'architecture'
-    const nextLaunched: AgentResult[] = current.launched.map((item) => {
-      const sKey = slotKeyOf(item)
-      const preservedEffective =
-        item.effective && Object.keys(item.effective).length > 0
-          ? structuredClone(item.effective)
-          : launchSettings(sKey, options.config, options.catalog)
-      return {
-        agent: item.agent,
-        ...(item.slotId ? { slotId: item.slotId } : {}),
-        ...(item.displayLabel ? { displayLabel: item.displayLabel } : {}),
-        requested: structuredClone(item.requested),
-        effective: preservedEffective,
-        effectiveVerified: false,
-        status: 'pending',
-        stage: 'queued',
-        startedAt: nowMs,
-        reportPath: path.join(roundDir, `${sKey}-review.md`),
-        ...(isArchContinue && current.launched.length >= 2
-          ? { crossReviewReportPath: path.join(roundDir, `${sKey}-cross-review.md`) }
-          : {})
-      }
-    })
+    const initialFixHandoff = buildFixHandoffForRound(focused.found ? focused.agent : current.coordinator?.agent)
 
     const applyContinueState = (target: Run) => {
       if (!target.startedAt) target.startedAt = nowMs
@@ -3445,11 +3581,18 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       target.manualExtensions = [...(Array.isArray(target.manualExtensions) ? target.manualExtensions : []), extensionEntry]
       if (ownerNotesRelPath) target.ownerNotesPath = ownerNotesRelPath
       else delete target.ownerNotesPath
-      target.fixPlan = structuredClone(frozenPlan)
+      target.fixPlan = structuredClone(nextFixPlan)
       target.allowDirectFixAndReReview = true
       target.autoFixAndReReview = true
-      target.fixWithReviewer = frozenPlan.executor === 'reviewer'
+      target.fixWithReviewer = nextFixPlan.executor === 'reviewer'
+      target.allowPassAtMaxRoundsWithoutMediumOrHigh = Boolean(options.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+      target.autoCloseCompletedSessions = options.config.reviewPolicy.autoCloseCompletedSessions
+      target.expected = [...originLineup]
       target.originReviewers = [...originLineup]
+      if (nextLeadReviewer) target.leadReviewer = nextLeadReviewer
+      else delete target.leadReviewer
+      if (nextArchLenses && Object.keys(nextArchLenses).length > 0) target.architectureLenses = structuredClone(nextArchLenses)
+      else delete target.architectureLenses
       target.dispatchMode = 'orchestrated'
       target.dispatchSettled = false
       target.ownerPid = process.pid
@@ -3533,13 +3676,14 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       reviewMode: persistedRun.reviewMode ?? 'code',
       phase: 'fixing',
       expectedReviewers: [...persistedRun.expected],
+      expectedSlots: [...persistedRun.expected],
       ...(persistedRun.leadReviewer ? { leadReviewer: persistedRun.leadReviewer } : {}),
       ...(fixQueueSlots.length > 0 ? { fixQueue: fixQueueSlots, activeFixSlot: fixQueueSlots[0] } : {}),
       ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {}),
       updatedAt: nowMs
     })
 
-    // Detect focused conversation and dispatch continuation coordinator spec (Strategy 1a / 1b / 2)
+    // Dispatch continuation coordinator spec using the pre-probed focused session (Strategy 1a / 1b / 2).
     const continueSpecPath = path.join(reportDir, `coordinator-continue-r${nextRound}.md`)
     const writeContinueSpec = (reusedExisting: boolean, coordAgent?: AgentId) => {
       atomicWriteFile(
@@ -3557,16 +3701,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
           ...(ownerNotesAbsPath ? { ownerNotesPath: ownerNotesAbsPath } : {}),
           reusedExisting,
           coordinatorAgent: coordAgent,
-          fixPlan: frozenPlan,
+          fixPlan: nextFixPlan,
           platform: effectivePlatform
         })
       )
     }
 
     const bin = resolveOrcaCliBin()
-    const focused = await detectFocusedConversation(persistedRun, effectiveInvoke, options.signal, {
-      allowHostProfileLookup: effectiveInvoke === execute
-    })
     const safeProject = sanitizeInlineRepoValue(persistedRun.project, 80) || 'project'
     const safeBranch = sanitizeInlineRepoValue(persistedRun.branch, 80)
     const promptTitle = `[CR +1 R${nextRound}/${newMaxRounds}] ${safeProject}${safeBranch ? ' (' + safeBranch + ')' : ''}`
@@ -3652,8 +3793,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       }
     }
 
-    if (!dispatched) {
-      // Strategy 2 fallback: launch ONE Orca coordinator session cleanly.
+    if (!dispatched && fixerRole === 'origin') {
+      // Fail-closed: origin fixer mode MUST NEVER silently fall back to launching a new session as origin.
+      dispatchStatus = 'failed'
+      dispatchStage = 'submitting'
+      dispatchError = continueFixIneligibleMessage('no-origin-session', uiLocale)
+    } else if (!dispatched) {
+      // Strategy 2 fallback (strictly for reviewer self-fix orchestration): launch ONE Orca coordinator session cleanly.
       let coordItem = persistedRun.launched[0]
       if (effectiveCliProbe && persistedRun.launched.length >= 2 && !effectiveCliProbe(coordItem.agent)) {
         const avail = persistedRun.launched.slice(1).find(x => Boolean(effectiveCliProbe(x.agent)))
@@ -3661,9 +3807,6 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       }
       const coordSlot = slotKeyOf(coordItem)
       const coordAgent = coordItem.agent
-      if (fixerRole === 'origin') {
-        updatedFixHandoff = buildFixHandoffForRound(coordAgent)
-      }
       writeContinueSpec(false, coordAgent)
       const coordSettings =
         coordItem.effective && Object.keys(coordItem.effective).length > 0
@@ -3873,6 +4016,15 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     const nextRound = elig.nextRound
     const newMaxRounds = elig.nextMaxRounds
     const roundDir = path.join(reportDir, `round-${nextRound}`)
+
+    // Validate live editable lineup BEFORE freezing prior round snapshot or mutating disk state.
+    const {
+      nextLineup,
+      nextLeadReviewer,
+      architectureLenses: nextArchLenses,
+      nextLaunched
+    } = resolveContinuationLineup(current, options.config, options.catalog, roundDir, nowMs)
+
     fs.mkdirSync(roundDir, { recursive: true, mode: 0o700 })
 
     // Freeze Round N's read-only metadata & review-summary.md BEFORE overwriting root run-meta.json.
@@ -3947,14 +4099,40 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       { isBotHomeOnly: false }
     )
 
-    const frozenPlan = resolveEffectiveFixPlan(current)
-    const wasWritable = frozenPlan.executor !== 'none'
+    const priorPlan = resolveEffectiveFixPlan(current)
     const archivedHistory = collectCycleFixHistory(current)
+    const wasWritable = priorPlan.executor !== 'none' || archivedHistory.length > 0
     const remainingBefore = wasWritable ? countRemainingActionableBlocking(current) : null
-    const originLineup = current.originReviewers && current.originReviewers.length > 0
-      ? [...current.originReviewers]
-      : [...current.expected]
-    const isArchMode = reviewMode === 'architecture'
+    const originLineup = [...nextLineup]
+    const liveAutoFix =
+      typeof options.config.reviewPolicy.autoFixAndReReview === 'boolean'
+        ? options.config.reviewPolicy.autoFixAndReReview
+        : Boolean(options.config.reviewPolicy.allowDirectFixAndReReview)
+    const liveFixWithReviewer = Boolean(options.config.reviewPolicy.fixWithReviewer)
+    const nextStoredFixPlan: CrFixPlan =
+      current.fixPlan?.reason === 'architecture-mode'
+        ? structuredClone(current.fixPlan)
+        : liveAutoFix
+          ? resolveFixPlan({
+              policy: {
+                autoFixAndReReview: true,
+                fixWithReviewer: liveFixWithReviewer
+              },
+              isGitWorkspace: Boolean(refreshedScope.preview.isGit),
+              dispatchMode: 'orchestrated',
+              coordinatorStrategy: liveFixWithReviewer ? 'launched-session' : 'focused-chat',
+              coordinatorAgent: current.coordinator?.agent ?? baseAgentOf(originLineup[0]),
+              reviewers: originLineup,
+              reviewMode,
+              isBotHomeOnly: false
+            })
+          : {
+              executor: 'none',
+              reason: 'policy-off',
+              autoFixRequested: false,
+              fixWithReviewerRequested: liveFixWithReviewer,
+              hasIndependentReReview: false
+            }
 
     const continuationEntry: CrManualContinuationEntry = {
       at: nowMs,
@@ -3963,31 +4141,10 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       fromMaxRounds,
       toMaxRounds: newMaxRounds,
       hasOwnerNotes: Boolean(ownerNotesRelPath),
-      ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {})
+      ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {}),
+      reviewers: [...originLineup],
+      ...(nextLeadReviewer ? { leadReviewer: nextLeadReviewer } : {})
     }
-
-    const nextLaunched: AgentResult[] = current.launched.map((item) => {
-      const sKey = slotKeyOf(item)
-      const preservedEffective =
-        item.effective && Object.keys(item.effective).length > 0
-          ? structuredClone(item.effective)
-          : launchSettings(sKey, options.config, options.catalog)
-      return {
-        agent: item.agent,
-        ...(item.slotId ? { slotId: item.slotId } : {}),
-        ...(item.displayLabel ? { displayLabel: item.displayLabel } : {}),
-        requested: structuredClone(item.requested),
-        effective: preservedEffective,
-        effectiveVerified: false,
-        status: 'pending',
-        stage: 'queued',
-        startedAt: nowMs,
-        reportPath: path.join(roundDir, `${sKey}-review.md`),
-        ...(isArchMode && current.launched.length >= 2
-          ? { crossReviewReportPath: path.join(roundDir, `${sKey}-cross-review.md`) }
-          : {})
-      }
-    })
 
     const applyNextRoundState = (target: Run) => {
       if (!target.startedAt) target.startedAt = nowMs
@@ -4001,13 +4158,19 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       ]
       if (ownerNotesRelPath) target.ownerNotesPath = ownerNotesRelPath
       else delete target.ownerNotesPath
-      // Preserve frozen fixPlan & auto-fix metadata so if Round N still finds H/M blockers,
-      // the owner can STILL choose either Fix & re-review OR Re-review only for Round N+1!
-      target.fixPlan = structuredClone(frozenPlan)
-      target.allowDirectFixAndReReview = wasWritable
-      target.autoFixAndReReview = wasWritable
-      target.fixWithReviewer = wasWritable && frozenPlan.executor === 'reviewer'
+      // Store live fixPlan & policy metadata while keeping this pass strictly read-only via manualContinuations + readOnlyRoundPlan.
+      target.fixPlan = structuredClone(nextStoredFixPlan)
+      target.allowDirectFixAndReReview = nextStoredFixPlan.executor !== 'none'
+      target.autoFixAndReReview = liveAutoFix
+      target.fixWithReviewer = liveAutoFix && liveFixWithReviewer
+      target.allowPassAtMaxRoundsWithoutMediumOrHigh = Boolean(options.config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+      target.autoCloseCompletedSessions = options.config.reviewPolicy.autoCloseCompletedSessions
+      target.expected = [...originLineup]
       target.originReviewers = [...originLineup]
+      if (nextLeadReviewer) target.leadReviewer = nextLeadReviewer
+      else delete target.leadReviewer
+      if (nextArchLenses && Object.keys(nextArchLenses).length > 0) target.architectureLenses = structuredClone(nextArchLenses)
+      else delete target.architectureLenses
       target.dispatchMode = 'orchestrated'
       target.dispatchSettled = false
       target.ownerPid = process.pid
@@ -4122,6 +4285,7 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       reviewMode,
       phase: 'collecting',
       expectedReviewers: [...persistedRun.expected],
+      expectedSlots: [...persistedRun.expected],
       ...(persistedRun.leadReviewer ? { leadReviewer: persistedRun.leadReviewer } : {}),
       ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {}),
       updatedAt: nowMs

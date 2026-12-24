@@ -8,6 +8,7 @@ import type {
   CrFindingsLedger,
   CrFixHandoffState,
   CrFixHistoryEntry,
+  CrFixPlan,
   CrFixStep,
   CrGateVerdict,
   CrGetRoundSnapshotResult,
@@ -77,6 +78,8 @@ export type FrozenRoundSnapshotFile = {
   startedAt?: number
   completedAt?: number
   gate?: CrRunGate
+  expected?: ReviewerSlotId[]
+  fixPlan?: CrFixPlan
   launched: CrReviewAgentLaunchResult[]
   leadReviewer?: ReviewerSlotId
   leadConfirmation?: CrLeadConfirmationState
@@ -220,6 +223,8 @@ export function freezePriorRoundSnapshot(run: Run, reportDirRaw: string, fromRou
     ...(run.activeRoundStartedAt ?? run.startedAt ? { startedAt: run.activeRoundStartedAt ?? run.startedAt } : {}),
     ...(run.completedAt ? { completedAt: run.completedAt } : {}),
     gate: structuredClone(gate),
+    ...(Array.isArray(run.expected) && run.expected.length > 0 ? { expected: [...run.expected] } : {}),
+    ...(run.fixPlan ? { fixPlan: structuredClone(run.fixPlan) } : {}),
     launched: structuredClone(run.launched),
     ...(run.leadReviewer ? { leadReviewer: run.leadReviewer } : {}),
     ...(run.leadConfirmation ? { leadConfirmation: structuredClone(run.leadConfirmation) } : {}),
@@ -1159,7 +1164,9 @@ function buildFixProcessForNode(
       const hSlot = slotKeyOf(h)
       if (stepMap.has(hSlot)) {
         const cur = stepMap.get(hSlot)!
-        if (!cur.revertedAt && h.revertedAt) cur.revertedAt = h.revertedAt
+        // Authoritatively sync revertedAt from latestRun.fixHistory (handles undo -> continue -> reapply cleanly).
+        if (h.revertedAt !== undefined) cur.revertedAt = h.revertedAt
+        else delete cur.revertedAt
         if (!cur.ownedIssueIds && Array.isArray(h.ownedIssueIds) && h.ownedIssueIds.length > 0) {
           cur.ownedIssueIds = [...h.ownedIssueIds]
         }
@@ -1426,6 +1433,8 @@ export function buildRoundSnapshot(
           runId: node.runId,
           round: node.round,
           maxRounds,
+          ...(frozen.expected ? { expected: frozen.expected, originReviewers: frozen.expected } : {}),
+          ...(frozen.fixPlan ? { fixPlan: frozen.fixPlan } : {}),
           launched: rawLaunched,
           leadReviewer,
           leadConfirmation: rawLead,

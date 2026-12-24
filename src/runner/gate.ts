@@ -1326,7 +1326,11 @@ export function countRemainingActionableBlocking(
  * 3. Run is NOT active, NOT incomplete/unparsed/stopped-by-user, and settled at maxRounds (or halted).
  * 4. Remaining actionable `High + Medium` blocking findings > 0 (honoring user triage & Lead curation).
  */
-export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRunGate): CrContinueFixEligibility {
+export function evaluateContinueFixAndReReview(
+  run: Run,
+  precomputedGate?: CrRunGate,
+  options?: { targetFixPlan?: CrFixPlan }
+): CrContinueFixEligibility {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   const nextRound = round + 1
@@ -1347,11 +1351,16 @@ export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRun
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') {
     return fail('bot-home-readonly')
   }
-  if (run.fixPlan?.reason === 'architecture-mode') {
+  if (run.fixPlan?.reason === 'architecture-mode' || (run.fixPlan as { source?: string } | undefined)?.source === 'architectureMode') {
     return fail('architecture-mode')
   }
-  const plan = resolveEffectiveFixPlan(run)
+  const historicalPlan = resolveEffectiveFixPlan(run)
+  const plan = options?.targetFixPlan ?? historicalPlan
   if (plan.executor === 'none') {
+    if (plan.reason === 'bot-home-readonly') return fail('bot-home-readonly')
+    if (plan.reason === 'architecture-mode') return fail('architecture-mode')
+    if (plan.reason === 'non-git') return fail('non-git')
+    if (plan.reason === 'no-origin-session') return fail('no-origin-session')
     return fail('fix-disabled')
   }
   if (isRunActive(run)) {
@@ -1393,7 +1402,9 @@ export function evaluateContinueFixAndReReview(run: Run, precomputedGate?: CrRun
     return fail('no-blocking-findings', remaining.high, remaining.medium)
   }
 
+  const wasReadOnlyPaused = historicalPlan.executor === 'none'
   const reachedCapOrHalted =
+    wasReadOnlyPaused ||
     round >= maxRounds ||
     (typeof run.manualContinueRound === 'number' &&
       Number.isSafeInteger(run.manualContinueRound) &&

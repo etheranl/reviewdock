@@ -81,7 +81,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -2230,7 +2230,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Track assigned Devin/Codex slots per runId so multi-slot launches never cross-talk hook injections.
   const devinSlotCursorByRun = new Map<string, { assignedSlots: Set<ReviewerSlotId>; updatedAt: number }>()
   const codexSlotCursorByRun = new Map<string, { assignedSlots: Set<ReviewerSlotId>; updatedAt: number }>()
+  const lastFixPlanPreviewByWs = new Map<string, { plan: CrFixPlan; isGit: boolean }>()
   const continuingWorkspaces = new Set<string>()
+  const clearSlotCursorsForRun = (runId: string) => {
+    const prefix = `${runId}:`
+    for (const map of [devinSlotCursorByRun, codexSlotCursorByRun]) {
+      map.delete(runId)
+      for (const k of Array.from(map.keys())) {
+        if (k.startsWith(prefix)) map.delete(k)
+      }
+    }
+  }
   activeWorkerDisposers.add(() => {
     for (const entry of runWatchers.values()) clearInterval(entry.timer)
     runWatchers.clear()
@@ -2238,6 +2248,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     liveProbeInFlight.clear()
     devinSlotCursorByRun.clear()
     codexSlotCursorByRun.clear()
+    lastFixPlanPreviewByWs.clear()
     continuingWorkspaces.clear()
     workspaceCtxById.clear()
     lastResolvedScopeByWs.clear()
@@ -2358,7 +2369,67 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   function enrichRunForPanel<T extends CrReviewLaunchResult | null>(run: T): T {
-    return attachAvailableRounds(run)
+    const enriched = attachAvailableRounds(run)
+    if (
+      enriched &&
+      saved?.config &&
+      !enriched.isBotHomeOnly &&
+      enriched.fixPlan?.reason !== 'bot-home-readonly' &&
+      enriched.fixPlan?.reason !== 'architecture-mode' &&
+      (enriched.fixPlan as { source?: string } | undefined)?.source !== 'architectureMode'
+    ) {
+      try {
+        const wsCtx =
+          workspaceCtxById.get(enriched.workspaceId) ??
+          workspaceCtxById.get(normalizeHostWorkspaceId(enriched.workspaceId)) ??
+          (enriched.workspacePath
+            ? {
+                workspaceId: enriched.workspaceId,
+                path: enriched.workspacePath,
+                skipRepoInheritance: isConcreteBotWorkspacePath(enriched.workspacePath)
+              }
+            : undefined)
+        const resolved = resolveEffectiveConfigForWorkspace(saved.config, wsCtx)
+        const effective = resolved.config
+        const cachedPreview = resolved.workspaceKey ? lastFixPlanPreviewByWs.get(resolved.workspaceKey) : undefined
+        const liveAutoFix =
+          typeof effective.reviewPolicy.autoFixAndReReview === 'boolean'
+            ? effective.reviewPolicy.autoFixAndReReview
+            : Boolean(effective.reviewPolicy.allowDirectFixAndReReview)
+        const liveFixWithReviewer = Boolean(effective.reviewPolicy.fixWithReviewer)
+        const reviewers = Array.isArray(effective.reviewers) ? effective.reviewers : []
+        const cachedMatches = Boolean(
+          cachedPreview &&
+          Boolean(cachedPreview.plan.autoFixRequested) === liveAutoFix &&
+          Boolean(cachedPreview.plan.fixWithReviewerRequested) === liveFixWithReviewer &&
+          (cachedPreview.plan.executor !== 'reviewer' ||
+            (reviewers.length === 1 && cachedPreview.plan.hasIndependentReReview === false && (cachedPreview.plan.slotId || cachedPreview.plan.agent) === reviewers[0]) ||
+            (reviewers.length >= 2 && cachedPreview.plan.hasIndependentReReview === true))
+        )
+        const targetFixPlan = cachedMatches
+          ? cachedPreview!.plan
+          : resolveFixPlan({
+              policy: {
+                autoFixAndReReview: liveAutoFix,
+                fixWithReviewer: liveFixWithReviewer
+              },
+              isGitWorkspace: cachedPreview?.isGit ?? (enriched.fixPlan?.reason !== 'non-git'),
+              dispatchMode: 'orchestrated',
+              coordinatorStrategy: !liveFixWithReviewer
+                ? (cachedPreview?.plan.reason === 'no-origin-session' ? 'launched-session' : 'focused-chat')
+                : 'launched-session',
+              reviewers,
+              reviewMode: enriched.reviewMode ?? 'code',
+              isBotHomeOnly: false
+            })
+        const liveElig = evaluateContinueFixAndReReview(enriched, enriched.gate, { targetFixPlan })
+        enriched.canContinueFixAndReReview = liveElig.eligible
+        enriched.continueFixEligibility = liveElig
+      } catch {
+        // Keep base eligibility if live workspace config resolution fails transiently.
+      }
+    }
+    return enriched
   }
 
   function postRunChanged(run: CrReviewLaunchResult): void {
@@ -2582,6 +2653,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       context?.signal,
       requestedMode
     )
+    if (resolvedProfile.workspaceKey && !isBotHomeOnly) {
+      lastFixPlanPreviewByWs.set(resolvedProfile.workspaceKey, {
+        plan: fixPlanPreview,
+        isGit: Boolean(preview.isGit)
+      })
+    }
     const retryPreview = computeRetryPreviewForWorkspace(resolvedWs, effective, {
       reviewMode: requestedMode,
       reviewScope: requestedScope,
@@ -2631,13 +2708,20 @@ export default function activate(orca: OrcaWorkerApi): void {
       requestedMode,
       { isBotHomeOnly }
     )
-    return computeFixPlanPreview(
+    const plan = await computeFixPlanPreview(
       resolvedWs,
       effective,
       isBotHomeOnly ? false : preview.isGit,
       context?.signal,
       requestedMode
     )
+    if (resolvedProfile.workspaceKey && !isBotHomeOnly) {
+      lastFixPlanPreviewByWs.set(resolvedProfile.workspaceKey, {
+        plan,
+        isGit: Boolean(preview.isGit)
+      })
+    }
+    return plan
   })
 
   async function executeReview(
@@ -3451,6 +3535,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         throw Error('RUN_MISMATCH: Active review run changed. Refresh and retry.')
       }
 
+      clearSlotCursorsForRun(targetRun.runId)
       const continued = await continueFixAndReReview({
         run: targetRun,
         config: effective,
@@ -3462,6 +3547,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         notify: updated => postRunChanged(updated),
         onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
       })
+      clearSlotCursorsForRun(continued.runId)
       invalidateLiveProbeCache(continued.runId)
       ensureRunWatcher(workspace, continued)
       const enriched = enrichRunForPanel(continued)
@@ -3530,6 +3616,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         throw Error('RUN_MISMATCH: Active review run changed. Refresh and retry.')
       }
 
+      clearSlotCursorsForRun(targetRun.runId)
       const continued = await continueNextRound({
         run: targetRun,
         config: effective,
@@ -3541,6 +3628,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         notify: updated => postRunChanged(updated),
         onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) }
       })
+      clearSlotCursorsForRun(continued.runId)
       invalidateLiveProbeCache(continued.runId)
       ensureRunWatcher(workspace, continued)
       const enriched = enrichRunForPanel(continued)

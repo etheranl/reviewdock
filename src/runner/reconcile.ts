@@ -845,7 +845,9 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
           blocking: Math.max(0, Math.trunc(item.findings!.blocking || 0)),
           verdict: item.findings!.verdict
         }))
-      const proposerQueue = computeProposerFixQueue(current.findingsLedger, originReviewers, summaryBlockingBySlot)
+      const proposerQueue = computeProposerFixQueue(current.findingsLedger, originReviewers, summaryBlockingBySlot, {
+        ...(current.leadReviewer ? { leadReviewer: current.leadReviewer } : {})
+      })
       const proposerSlots = proposerQueue.map(q => q.slotId)
       const ownedIdsBySlot = new Map<ReviewerSlotId, string[]>(proposerQueue.map(q => [q.slotId, q.issueIds]))
       const fixNeededSlots = current.launched.filter(item => itemNeedsSelfFix(item, current)).map(item => slotKeyOf(item))

@@ -663,13 +663,16 @@ function findOverlappingPatchOrderGuidance(
   return `Patch for ${targetSlot} depends on earlier reverted patch(es). Reapply in original order: reapply ${fifoOrder.join(' -> ')} first.`
 }
 
-function readOnlyPatchRejectionReason(run: Run, action: 'revert' | 'reapply'): string | null {
+function readOnlyPatchRejectionReason(run: Run, action: 'revert' | 'reapply', hasTargetPatch = false): string | null {
   const isBotReadOnly = Boolean(run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly')
   if (isBotReadOnly) {
     return `Patch ${action} is rejected for strictly read-only Bot chat reviews`
   }
   const isLegacyReadOnlyArch = run.fixPlan?.reason === 'architecture-mode'
-  const isReadOnlyArch = run.reviewMode === 'architecture' && resolveEffectiveFixPlan(run).executor === 'none'
+  const isReadOnlyArch =
+    !hasTargetPatch &&
+    run.reviewMode === 'architecture' &&
+    resolveEffectiveFixPlan(run).executor === 'none'
   if (isLegacyReadOnlyArch || isReadOnlyArch) {
     return `Patch ${action} is rejected for strictly read-only architecture reviews`
   }
@@ -687,7 +690,7 @@ export function revertFixerPatch(options: {
 }): { reverted: boolean; run: Run; error?: string } {
   const resolved = resolvePatchTarget(options)
   const { activeRun, targetDir, step } = resolved
-  const readOnlyErr = readOnlyPatchRejectionReason(activeRun, 'revert')
+  const readOnlyErr = readOnlyPatchRejectionReason(activeRun, 'revert', Boolean(step?.patchPath))
   if (readOnlyErr) {
     return { reverted: false, run: activeRun, error: readOnlyErr }
   }
@@ -774,7 +777,7 @@ export function reapplyFixerPatch(options: {
 }): { reapplied: boolean; run: Run; error?: string } {
   const resolved = resolvePatchTarget(options)
   const { activeRun, targetDir, step } = resolved
-  const readOnlyErr = readOnlyPatchRejectionReason(activeRun, 'reapply')
+  const readOnlyErr = readOnlyPatchRejectionReason(activeRun, 'reapply', Boolean(step?.patchPath))
   if (readOnlyErr) {
     return { reapplied: false, run: activeRun, error: readOnlyErr }
   }

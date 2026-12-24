@@ -11,8 +11,10 @@ import * as main from './worker'
 import type { CrCatalog, CrConfig, CrFindingsLedger, CrReviewLaunchResult, SupportedUiLocale } from './protocol'
 import {
   buildContinuationCoordinatorSpecMarkdown,
+  buildRoundSnapshot,
   buildRunSummaryMarkdown,
   continueFixAndReReview,
+  continueNextRound,
   countRemainingActionableBlocking,
   evaluateContinueFixAndReReview,
   evaluateConvergenceHalt,
@@ -24,6 +26,7 @@ import {
   planRetryCarryForward,
   readCoordinatorState,
   readFindingsLedger,
+  readFrozenRoundSnapshot,
   reapplyFixerPatch,
   reconcileRunStatus,
   resolveNextRound,
@@ -950,7 +953,15 @@ test('Fail-Closed Concurrency, Convergence-Halt Recovery, Stop Safety, and Batch
 
     const mockExec = async (_bin: string, args: string[]) => {
       if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
-      if (args[0] === 'agent' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ orcaSessionId: 'coord-edge', kind: 'chat', agent: 'codex', state: 'idle', title: 'Main' }] } }), stderr: '' }
+      }
+      if (args[0] === 'worktree' && args[1] === 'ps') {
+        return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, hostId: 'local', path: wsPath, agents: [{ orcaSessionId: 'coord-edge', taskTitle: 'Main', activity: { listed: true, childOf: null } }] }] } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-edge', orcaSessionId: 'coord-edge', delivery: 'delivered' } } }), stderr: '' }
+      }
       if (args[0] === 'agent' && args[1] === 'launch') {
         return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', launchRef: 'orca_session_id:coord-edge', launchSurface: 'chat' } }), stderr: '' }
       }
@@ -1130,7 +1141,15 @@ test('External Coordinator-Created Round 2 Run Promotion In-Place & Fail-Closed 
 
     const mockExec = async (_bin: string, args: string[]) => {
       if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
-      if (args[0] === 'agent' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [{ orcaSessionId: 'coord-ext', kind: 'chat', agent: 'codex', state: 'idle', title: 'Main' }] } }), stderr: '' }
+      }
+      if (args[0] === 'worktree' && args[1] === 'ps') {
+        return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: ws.workspaceId, hostId: 'local', path: wsPath, agents: [{ orcaSessionId: 'coord-ext', taskTitle: 'Main', activity: { listed: true, childOf: null } }] }] } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-ext', orcaSessionId: 'coord-ext', delivery: 'delivered' } } }), stderr: '' }
+      }
       if (args[0] === 'agent' && args[1] === 'launch') {
         return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', launchRef: 'orca_session_id:coord-ext', launchSurface: 'chat' } }), stderr: '' }
       }
@@ -1194,11 +1213,13 @@ args = sys.argv[1:]
 if args[:2] == ["worktree", "show"]:
   print(json.dumps({"ok": True, "result": {"worktree": {"id": "ws-rpc-cont", "path": ${JSON.stringify(wsPath)}, "hostId": "local", "branch": "main", "repo": "demo-app"}}}))
 elif args[:2] == ["worktree", "ps"]:
-  print(json.dumps({"ok": True, "result": {"truncated": False, "worktrees": [{"worktreeId": "ws-rpc-cont", "hostId": "local", "path": ${JSON.stringify(wsPath)}, "workspaceKind": "git", "repo": "demo-app", "branch": "main", "agents": []}]}}))
+  print(json.dumps({"ok": True, "result": {"truncated": False, "worktrees": [{"worktreeId": "ws-rpc-cont", "hostId": "local", "path": ${JSON.stringify(wsPath)}, "workspaceKind": "git", "repo": "demo-app", "branch": "main", "agents": [{"orcaSessionId": "coord-rpc-happy", "taskTitle": "Main", "activity": {"listed": True, "childOf": None}}]}]}}))
 elif args[:2] == ["terminal", "list"]:
   print(json.dumps({"ok": True, "result": {"terminals": [], "visualLayouts": []}}))
 elif args[:2] == ["agent", "list"]:
-  print(json.dumps({"ok": True, "result": {"agents": []}}))
+  print(json.dumps({"ok": True, "result": {"agents": [{"orcaSessionId": "coord-rpc-happy", "kind": "chat", "agent": "codex", "state": "idle", "title": "Main"}]}}))
+elif args[:2] == ["agent", "send"]:
+  print(json.dumps({"ok": True, "result": {"status": "accepted", "receipt": {"requestId": "req-rpc-happy", "orcaSessionId": "coord-rpc-happy", "delivery": "delivered"}}}))
 elif args[:2] == ["agent", "launch"]:
   print(json.dumps({"ok": True, "result": {"outcome": {"kind": "structured", "handle": "orca_session_id:coord-rpc-happy"}, "prompt": {"outcome": "journaled"}, "operationId": "op-rpc-1"}}))
 else:
@@ -1398,5 +1419,502 @@ else:
       if (prevLocale === undefined) delete process.env.REVIEWDOCK_UI_LOCALE
       else process.env.REVIEWDOCK_UI_LOCALE = prevLocale
     }
+  })
+})
+
+test('Option 1+ Editable Config on Continuation: Origin -> Reviewer switch, removed proposer & empty sources fallback, followLatest, FrozenRoundSnapshot fixPlan, mixed LIFO undo/reapply, and single-reviewer self-fix', async () => {
+  await withIsolatedEnv(async (tmpRoot) => {
+    const wsPath = path.join(tmpRoot, 'repo-opt1-switch')
+    initGitWorkspace(wsPath)
+    const ws = makeWorkspace(wsPath, 'ws-opt1-switch')
+    const catalog = makeTestCatalog()
+    catalog.agents.antigravity = [
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', efforts: ['low', 'high'] },
+      { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro', efforts: ['low', 'high'], isDefault: true, defaultEffort: 'high' }
+    ]
+
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'claude']
+    cfg.leadReviewer = 'claude'
+    cfg.reviewPolicy.maxRounds = 1
+    cfg.reviewPolicy.autoFixAndReReview = true
+    cfg.reviewPolicy.fixWithReviewer = false
+
+    const makeChatExec = (hasFocusedChat: boolean) => async (_bin: string, args: string[]) => {
+      if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              agents: hasFocusedChat
+                ? [{ orcaSessionId: 'sess-opt1', kind: 'chat', agent: 'codex', state: 'idle', title: 'Main' }]
+                : []
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'worktree' && args[1] === 'ps') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              worktrees: [{
+                worktreeId: ws.workspaceId,
+                hostId: 'local',
+                path: wsPath,
+                agents: hasFocusedChat
+                  ? [{ orcaSessionId: 'sess-opt1', taskTitle: 'Main', activity: { listed: true, childOf: null } }]
+                  : []
+              }]
+            }
+          }),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'agent' && args[1] === 'send') {
+        return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { requestId: 'req-opt1', orcaSessionId: 'sess-opt1', delivery: 'delivered' } } }), stderr: '' }
+      }
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', launchRef: 'orca_session_id:coord-rev', launchSurface: 'chat' } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '' }
+    }
+
+    let settled!: () => void
+    const p = new Promise<void>(r => { settled = r })
+    const r1 = runMultiAgentReview({ config: cfg, workspace: ws, catalog, clientRequestId: randomUUID(), dispatchMode: 'orchestrated', execute: makeChatExec(true), onSettled: () => settled() })
+    await p
+
+    const dir = r1.reportDir
+    // Round 1 settles with origin fix patch + 3 remaining blockers (codex proposed RD-001, claude proposed RD-002, empty sources RD-003)
+    fs.writeFileSync(
+      path.join(dir, 'codex-review.md'),
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src/auth.ts","line":1,"title":"Removed proposer bug","evidence":"null"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'claude-review.md'),
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"src/auth.ts","line":1,"title":"Claude bug","evidence":"empty"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'lead-confirmation.md'),
+      '# Lead R1\n```reviewdock-lead-confirmation\n{"round":1,"summary":"Confirmed both","items":[{"issueId":"RD-001","decision":"confirmed","severity":"high","rank":1},{"issueId":"RD-002","decision":"confirmed","severity":"medium","rank":2}]}\n```\n'
+    )
+    // Apply R1 origin edit + fix-summary-codex.md so R1 captures fix-origin.patch
+    const r1Edited = 'export function check(x: any) { return x != null && x !== undefined }\n'
+    fs.writeFileSync(path.join(wsPath, 'src', 'auth.ts'), r1Edited)
+    fs.writeFileSync(
+      path.join(dir, 'fix-summary-codex.md'),
+      '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/auth.ts"],"testsPassed":true} -->\n# R1 Origin Fix\n'
+    )
+    let r1Settled = reconcileRunStatus(r1.clientRequestId)!
+    assert.equal(r1Settled.fixPlan?.executor, 'origin')
+    assert.ok(fs.existsSync(path.join(dir, 'fix-origin.patch')))
+
+    // Inject an edge-case orphan entry with empty sources[] into findings-ledger.json
+    const ledgerDisk = readFindingsLedger(dir)!
+    ledgerDisk.entries.push({
+      issueId: 'RD-003',
+      severity: 'medium',
+      file: 'src/auth.ts',
+      line: 1,
+      title: 'Orphan finding with empty sources',
+      firstSeenRound: 1,
+      lastSeenRound: 1,
+      sources: [],
+      observations: [],
+      validity: 'confirmed',
+      disposition: 'none',
+      verification: 'unverified',
+      history: []
+    })
+    fs.writeFileSync(path.join(dir, 'findings-ledger.json'), JSON.stringify(ledgerDisk, null, 2))
+    r1Settled = reconcileRunStatus(r1.clientRequestId)!
+
+    // Switch live config before Round 2:
+    // - Origin -> Reviewer (fixWithReviewer: true)
+    // - Replace codex with antigravity (with followLatest: true -> resolves gemini-3.5-pro!)
+    // - Keep claude as Lead Reviewer
+    const cfgR2 = structuredClone(cfg)
+    cfgR2.reviewPolicy.fixWithReviewer = true
+    cfgR2.reviewers = ['antigravity', 'claude']
+    cfgR2.leadReviewer = 'claude'
+    cfgR2.agents.antigravity = { model: 'gemini-2.5-pro', effort: 'high', followLatest: true }
+
+    // Reviewer mode succeeds even with NO focused chat (Strategy 2 orchestrator-only launch is legal for reviewer self-fix)
+    const r2 = await continueFixAndReReview({ run: r1Settled, config: cfgR2, catalog, execute: makeChatExec(false) })
+    assert.equal(r2.round, 2)
+    assert.equal(r2.fixPlan?.executor, 'reviewer')
+    assert.equal(r2.fixPlan?.reviewerFixMode, 'proposer-sequential')
+    assert.deepEqual(r2.expected, ['antigravity', 'claude'])
+    assert.equal(r2.leadReviewer, 'claude')
+    assert.equal(r2.launched.find(x => x.agent === 'antigravity')?.effective.model, 'gemini-3.5-pro', 'followLatest must resolve live against catalog on continuation')
+    assert.equal(r2.manualExtensions?.[0]?.fixerRole, 'reviewer')
+    assert.deepEqual(r2.manualExtensions?.[0]?.reviewers, ['antigravity', 'claude'])
+    assert.equal(r2.manualExtensions?.[0]?.leadReviewer, 'claude')
+
+    // Removed proposer RD-001 (was codex) AND empty-sources RD-003 must both reassign to Lead (claude) with zero dropped blockers!
+    assert.deepEqual(r2.fixHandoff?.queue?.map(s => s.agent), ['claude'])
+    assert.deepEqual(r2.fixHandoff?.queue?.[0]?.ownedIssueIds, ['RD-001', 'RD-002', 'RD-003'])
+    const specR2 = fs.readFileSync(path.join(dir, 'coordinator-continue-r2.md'), 'utf8')
+    assert.ok(specR2.includes('reassigned from removed/unmapped proposer'), 'continuation spec must note reassigned proposer ownership')
+
+    // Verify FrozenRoundSnapshotFile preserved Round 1's frozen origin fixPlan & old expected lineup accurately
+    const frozenR1 = readFrozenRoundSnapshot(dir, 1)
+    assert.ok(frozenR1)
+    assert.equal(frozenR1.fixPlan?.executor, 'origin')
+    assert.deepEqual(frozenR1.expected, ['codex', 'claude'])
+    const snapR1Before = buildRoundSnapshot(r2, { runId: r2.runId, round: 1 })
+    assert.equal(snapR1Before.ok, true)
+    assert.deepEqual(snapR1Before.snapshot?.launched.map(s => s.agent), ['codex', 'claude'])
+    assert.equal(snapR1Before.snapshot?.fixProcess?.steps[0]?.role, 'origin')
+
+    // Apply Round 2 reviewer edit on same file src/auth.ts -> captures round-2/fix-reviewer-claude.patch
+    const r2Edited = 'export function check(x: any) { return typeof x === "string" && x.length > 0 }\n'
+    fs.writeFileSync(path.join(wsPath, 'src', 'auth.ts'), r2Edited)
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'fix-summary-claude.md'),
+      '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/auth.ts"],"testsPassed":true} -->\n# R2 Reviewer Fix\n'
+    )
+    const r2Mid = reconcileRunStatus(r2.clientRequestId)!
+    assert.ok(fs.existsSync(path.join(dir, 'round-2', 'fix-reviewer-claude.patch')))
+
+    // LIFO check: reverting R1 origin patch before R2 reviewer patch must fail with LIFO guidance
+    const badOrder = revertFixerPatch({
+      clientRequestId: r2Mid.clientRequestId,
+      agent: 'codex',
+      targetRunId: r2Mid.runId,
+      targetReportDir: dir
+    })
+    assert.equal(badOrder.reverted, false)
+    assert.match(badOrder.error || '', /LIFO|overlap/i)
+
+    // Proper LIFO undo: R2 reviewer patch -> R1 origin patch, then FIFO reapply R1 -> R2
+    const undoR2 = revertFixerPatch({
+      clientRequestId: r2Mid.clientRequestId,
+      agent: 'claude',
+      targetRunId: r2Mid.runId,
+      targetReportDir: path.join(dir, 'round-2')
+    })
+    assert.equal(undoR2.reverted, true)
+    assert.equal(fs.readFileSync(path.join(wsPath, 'src', 'auth.ts'), 'utf8'), r1Edited)
+
+    const undoR1 = revertFixerPatch({
+      clientRequestId: undoR2.run.clientRequestId,
+      agent: 'codex',
+      targetRunId: undoR2.run.runId,
+      targetReportDir: dir
+    })
+    assert.equal(undoR1.reverted, true)
+    // Snapshot for R1 reflects revertedAt immediately
+    const snapR1Reverted = buildRoundSnapshot(undoR1.run, { runId: undoR1.run.runId, round: 1 })
+    assert.ok(snapR1Reverted.snapshot?.fixProcess?.steps[0]?.revertedAt)
+
+    const reapplyR1 = reapplyFixerPatch({
+      clientRequestId: undoR1.run.clientRequestId,
+      agent: 'codex',
+      targetRunId: undoR1.run.runId,
+      targetReportDir: dir
+    })
+    assert.equal(reapplyR1.reverted !== undefined ? false : reapplyR1.reapplied, true)
+    // Snapshot for R1 authoritatively clears revertedAt after reapply!
+    const snapR1Reapplied = buildRoundSnapshot(reapplyR1.run, { runId: reapplyR1.run.runId, round: 1 })
+    assert.equal(snapR1Reapplied.snapshot?.fixProcess?.steps[0]?.revertedAt, undefined)
+
+    // Settle R2 with blocking finding and test switching to single-reviewer self-fix on R3
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'antigravity-review.md'),
+      '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"not_fixed","note":"still broken"},{"issueId":"RD-002","result":"fixed"},{"issueId":"RD-003","result":"fixed"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'claude-review.md'),
+      '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"fixed"},{"issueId":"RD-002","result":"fixed"},{"issueId":"RD-003","result":"fixed"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'lead-confirmation.md'),
+      '# Lead R2\n```reviewdock-lead-confirmation\n{"round":2,"summary":"RD-001 still open","items":[{"issueId":"RD-001","decision":"confirmed","severity":"high","rank":1}]}\n```\n'
+    )
+    const r2Settled = reconcileRunStatus(r2.clientRequestId)!
+    const cfgSingle = structuredClone(cfgR2)
+    cfgSingle.reviewers = ['antigravity']
+    const r3 = await continueFixAndReReview({ run: r2Settled, config: cfgSingle, catalog, execute: makeChatExec(false) })
+    assert.equal(r3.round, 3)
+    assert.equal(r3.fixPlan?.executor, 'reviewer')
+    assert.equal(r3.fixPlan?.reviewerFixMode, 'single-self-fix')
+    assert.equal(r3.fixPlan?.hasIndependentReReview, false)
+    assert.equal(r3.leadReviewer, undefined, 'Single reviewer must automatically clear Lead Reviewer')
+  })
+})
+
+test('Option 1+ Fail-Closed Reviewer -> Origin Guard: rejects no-origin-session & non-git BEFORE mutating run-meta.json or freezing snapshots', async () => {
+  await withIsolatedEnv(async (tmpRoot) => {
+    const wsPath = path.join(tmpRoot, 'repo-failclosed-origin')
+    initGitWorkspace(wsPath)
+    const ws = makeWorkspace(wsPath, 'ws-failclosed-origin')
+    const catalog = makeTestCatalog()
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'claude']
+    cfg.reviewPolicy.maxRounds = 1
+    cfg.reviewPolicy.autoFixAndReReview = true
+    cfg.reviewPolicy.fixWithReviewer = true
+
+    const noSessionExec = async (_bin: string, args: string[]) => {
+      if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', launchRef: 'orca_session_id:coord-rev', launchSurface: 'chat' } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '' }
+    }
+
+    let settled!: () => void
+    const p = new Promise<void>(r => { settled = r })
+    const r1 = runMultiAgentReview({ config: cfg, workspace: ws, catalog, clientRequestId: randomUUID(), dispatchMode: 'orchestrated', execute: noSessionExec, onSettled: () => settled() })
+    await p
+
+    const dir = r1.reportDir
+    fs.writeFileSync(
+      path.join(dir, 'codex-review.md'),
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src/auth.ts","line":1,"title":"Bug","evidence":"e"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'claude-review.md'),
+      '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n'
+    )
+    const r1Settled = reconcileRunStatus(r1.clientRequestId)!
+    const metaRawBefore = fs.readFileSync(path.join(dir, 'run-meta.json'), 'utf8')
+
+    // Switch live config to origin (fixWithReviewer: false) with NO focused session -> MUST reject BEFORE any disk write!
+    const cfgOrigin = structuredClone(cfg)
+    cfgOrigin.reviewPolicy.fixWithReviewer = false
+    await assert.rejects(
+      () => continueFixAndReReview({ run: r1Settled, config: cfgOrigin, catalog, execute: noSessionExec }),
+      /No reusable active chat|no-origin-session/i
+    )
+    assert.equal(fs.readFileSync(path.join(dir, 'run-meta.json'), 'utf8'), metaRawBefore, 'run-meta.json must be untouched on fail-closed rejection')
+    assert.equal(fs.existsSync(path.join(dir, 'round-snapshots', 'round-1.json')), false, 'must not freeze snapshot on fail-closed rejection')
+    assert.equal(fs.existsSync(path.join(dir, 'round-2')), false, 'must not create round-2 dir on fail-closed rejection')
+
+    // Non-Git directory check (created inside os.tmpdir(), outside any git repo) -> rejects with non-git BEFORE any disk write!
+    const nonGitDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-nongit-test-')))
+    try {
+      const nonGitRun = { ...structuredClone(r1Settled), workspacePath: nonGitDir, kind: 'folder' as const }
+      const metaNonGit = JSON.parse(metaRawBefore) as CrReviewLaunchResult
+      metaNonGit.workspacePath = nonGitDir
+      metaNonGit.kind = 'folder'
+      fs.writeFileSync(path.join(dir, 'run-meta.json'), JSON.stringify(metaNonGit, null, 2))
+      const metaNonGitBefore = fs.readFileSync(path.join(dir, 'run-meta.json'), 'utf8')
+      await assert.rejects(
+        () => continueFixAndReReview({ run: nonGitRun, config: cfg, catalog, execute: noSessionExec }),
+        /Git/i
+      )
+      assert.equal(fs.readFileSync(path.join(dir, 'run-meta.json'), 'utf8'), metaNonGitBefore, 'non-git fail-closed must leave run-meta.json untouched')
+    } finally {
+      fs.rmSync(nonGitDir, { recursive: true, force: true })
+    }
+  })
+})
+
+test('Option 1+ Read-Only Paused -> Fix Unlock, Triage-Script Round-Scoped Continuation & Cleared Lead, Arch Review Mode Spec & History Patch Undo After Read-Only', async () => {
+  await withIsolatedEnv(async (tmpRoot) => {
+    const wsPath = path.join(tmpRoot, 'repo-ro-to-fix')
+    initGitWorkspace(wsPath)
+    const ws = makeWorkspace(wsPath, 'ws-ro-to-fix')
+    const catalog = makeTestCatalog()
+
+    // Start Architecture Mode in read-only (autoFix = false, maxRounds = 3) with Lead = claude
+    const cfg = createDefaultConfig()
+    cfg.reviewMode = 'architecture'
+    cfg.reviewers = ['codex', 'claude']
+    cfg.leadReviewer = 'claude'
+    cfg.reviewPolicy.maxRounds = 3
+    cfg.reviewPolicy.autoFixAndReReview = false
+    cfg.reviewPolicy.allowDirectFixAndReReview = false
+    cfg.reviewPolicy.fixWithReviewer = false
+
+    const mockExec = async (_bin: string, args: string[]) => {
+      if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', launchRef: 'orca_session_id:coord-ro', launchSurface: 'chat' } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '' }
+    }
+
+    let settled!: () => void
+    const p = new Promise<void>(r => { settled = r })
+    const r1 = runMultiAgentReview({ config: cfg, workspace: ws, catalog, clientRequestId: randomUUID(), dispatchMode: 'orchestrated', execute: mockExec, onSettled: () => settled() })
+    await p
+
+    const dir = r1.reportDir
+    fs.writeFileSync(
+      path.join(dir, 'codex-review.md'),
+      '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src/auth.ts","line":1,"title":"Arch flaw","evidence":"missing check"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'claude-review.md'),
+      '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'codex-cross-review.md'),
+      '# Cross\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":["fix auth"],"disagreements":[],"additions":[]}\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'claude-cross-review.md'),
+      '# Cross\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":["fix auth"],"disagreements":[],"additions":[]}\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'lead-confirmation.md'),
+      '# Lead\n```reviewdock-lead-confirmation\n{"round":1,"summary":"Confirmed","items":[{"issueId":"RD-001","decision":"confirmed","severity":"high","rank":1}]}\n```\n'
+    )
+    const r1Settled = reconcileRunStatus(r1.clientRequestId)!
+    assert.equal(r1Settled.round, 1)
+    assert.equal(r1Settled.maxRounds, 3)
+    assert.equal(r1Settled.fixPlan?.executor, 'none')
+    assert.equal(evaluateContinueFixAndReReview(r1Settled).eligible, false, 'without live targetFixPlan, historical read-only run stays fix-disabled')
+
+    // Flip live config ON (fixWithReviewer: true) AND intentionally clear leadReviewer!
+    const cfgFix = structuredClone(cfg)
+    cfgFix.reviewPolicy.autoFixAndReReview = true
+    cfgFix.reviewPolicy.allowDirectFixAndReReview = true
+    cfgFix.reviewPolicy.fixWithReviewer = true
+    delete cfgFix.leadReviewer
+
+    const liveElig = evaluateContinueFixAndReReview(r1Settled, undefined, {
+      targetFixPlan: {
+        executor: 'reviewer',
+        reviewerFixMode: 'proposer-sequential',
+        reason: 'ok',
+        autoFixRequested: true,
+        fixWithReviewerRequested: true,
+        hasIndependentReReview: true
+      }
+    })
+    assert.equal(liveElig.eligible, true, 'read-only paused run at R1/3 with H/M must unlock when live targetFixPlan enables fixing')
+
+    const r2 = await continueFixAndReReview({ run: r1Settled, config: cfgFix, catalog, execute: mockExec })
+    assert.equal(r2.round, 2)
+    assert.equal(r2.manualContinueRound, 2)
+    assert.equal(r2.fixPlan?.executor, 'reviewer')
+    assert.equal(r2.leadReviewer, undefined, 'clearing Lead Reviewer must clear target.leadReviewer')
+    assert.equal(readCoordinatorState(dir)?.leadReviewer, undefined)
+
+    // Verify Architecture coordinator spec outputs `Review mode: architecture` (not hardcoded `code`)
+    const specR2 = fs.readFileSync(path.join(dir, 'coordinator-continue-r2.md'), 'utf8')
+    assert.ok(specR2.includes('Review mode: architecture'), 'coordinator-continue-r2.md must use run.reviewMode (architecture)')
+
+    // Apply R2 fix patch, write R2 reports, and execute prepare-triage.mjs directly!
+    fs.writeFileSync(path.join(wsPath, 'src', 'auth.ts'), 'export function check(x: any) { return Boolean(x) }\n')
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'fix-summary-codex.md'),
+      '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":1,"changedFiles":["src/auth.ts"],"testsPassed":true} -->\n# R2 Fix\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'codex-review.md'),
+      '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"not_fixed","note":"needs more"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'claude-review.md'),
+      '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-verification\n[{"issueId":"RD-001","result":"not_fixed","note":"needs more"}]\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'codex-cross-review.md'),
+      '# Cross\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":["still open"],"disagreements":[],"additions":[]}\n```\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-2', 'claude-cross-review.md'),
+      '# Cross\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":["still open"],"disagreements":[],"additions":[]}\n```\n'
+    )
+    // Run prepare-triage.mjs to verify round-scoped continuation & cleared Lead non-resurrection
+    execFileSync(
+      process.execPath,
+      [
+        path.join(dir, 'prepare-triage.mjs'),
+        '--dir', dir,
+        '--round-dir', path.join(dir, 'round-2'),
+        '--prev', path.join(dir, 'round-2', 'previous-ledger.json')
+      ],
+      { encoding: 'utf8' }
+    )
+    const r2Ledger = readFindingsLedger(dir)!
+    assert.equal(r2Ledger.leadReviewer, undefined, 'prepare-triage.mjs must NOT resurrect cleared leadReviewer')
+    assert.equal(r2Ledger.entries.find(e => e.issueId === 'RD-001')?.requiresVerification, true, 'R2 fix round must require verification of R1 blocker')
+
+    const r2Settled = reconcileRunStatus(r2.clientRequestId)!
+    assert.ok(fs.existsSync(path.join(dir, 'round-2', 'fix-reviewer-codex.patch')))
+
+    // Now switch back to read-only (autoFix = false) via continueNextRound -> Round 3
+    const cfgBackRo = structuredClone(cfgFix)
+    cfgBackRo.reviewPolicy.autoFixAndReReview = false
+    cfgBackRo.reviewPolicy.allowDirectFixAndReReview = false
+    const r3Ro = await continueNextRound({ run: r2Settled, config: cfgBackRo, catalog, execute: mockExec })
+    assert.equal(r3Ro.round, 3)
+    assert.equal(r3Ro.fixPlan?.executor, 'none')
+
+    // Reverting Round 2's architecture patch MUST still succeed even though Round 3 switched back to read-only!
+    const undoArch = revertFixerPatch({
+      clientRequestId: r3Ro.clientRequestId,
+      agent: 'codex',
+      targetRunId: r3Ro.runId,
+      targetReportDir: path.join(dir, 'round-2')
+    })
+    assert.equal(undoArch.reverted, true, 'Switching an architecture run back to read-only must NOT block undoing patches from earlier writable rounds')
+  })
+})
+
+test('Option 1+ Active Hook Cursor Isolation (runId:rN) when Codex Fast & Devin slots change on continuation', async () => {
+  await withIsolatedEnv(async (tmpRoot) => {
+    const wsPath = path.join(tmpRoot, 'repo-hook-iso')
+    initGitWorkspace(wsPath)
+    const ws = makeWorkspace(wsPath, 'ws-hook-iso')
+    const catalog = makeTestCatalog()
+
+    const cfg = createDefaultConfig()
+    cfg.reviewers = ['codex', 'devin']
+    cfg.reviewPolicy.maxRounds = 1
+    cfg.reviewPolicy.autoFixAndReReview = false
+    cfg.reviewPolicy.allowDirectFixAndReReview = false
+    cfg.agents.codex = { model: 'gpt-5.4', effort: 'high' } // R1: standard speed
+    cfg.agents.devin = { vendor: 'Anthropic', family: 'Claude Sonnet 4.6', model: 'swe-1.5' }
+
+    const mockExec = async (_bin: string, args: string[]) => {
+      if (args[0] === 'terminal' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { terminals: [], visualLayouts: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'list') return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' }
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return { stdout: JSON.stringify({ ok: true, result: { status: 'accepted', launchRef: 'orca_session_id:coord-hook', launchSurface: 'chat' } }), stderr: '' }
+      }
+      return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '' }
+    }
+
+    let settled!: () => void
+    const p = new Promise<void>(r => { settled = r })
+    const r1 = runMultiAgentReview({ config: cfg, workspace: ws, catalog, clientRequestId: randomUUID(), dispatchMode: 'orchestrated', execute: mockExec, onSettled: () => settled() })
+    await p
+
+    const r1Codex = getActiveCodexLaunchSlots(ws.workspaceId, catalog)
+    const r1Devin = getActiveDevinLaunchSlots(ws.workspaceId)
+    assert.equal(r1Codex?.runId, `${r1.runId}:r1`)
+    assert.equal(r1Devin?.runId, `${r1.runId}:r1`)
+    assert.equal(r1Codex?.slots[0]?.serviceTier, undefined)
+    assert.equal(r1Devin?.slots[0]?.model, 'swe-1.5')
+
+    // Settle R1
+    fs.writeFileSync(path.join(r1.reportDir, 'codex-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+    fs.writeFileSync(path.join(r1.reportDir, 'devin-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n')
+    const r1Settled = reconcileRunStatus(r1.clientRequestId)!
+
+    // Update R2 config: enable Codex Fast (priority) + change Devin model to claude-opus-4-6-fast
+    const cfgR2 = structuredClone(cfg)
+    cfgR2.agents.codex = { model: 'gpt-5.4', effort: 'high', speed: 'fast', fast: true, serviceTier: 'priority' }
+    cfgR2.agents.devin = { vendor: 'Anthropic', family: 'Claude Opus 4.6', model: 'claude-opus-4-6-fast', speed: 'fast', fast: true }
+
+    const r2 = await continueNextRound({ run: r1Settled, config: cfgR2, catalog, execute: mockExec })
+    const r2Codex = getActiveCodexLaunchSlots(ws.workspaceId, catalog)
+    const r2Devin = getActiveDevinLaunchSlots(ws.workspaceId)
+    assert.equal(r2Codex?.runId, `${r2.runId}:r2`, 'R2 active Codex hook runId must isolate cursor by round')
+    assert.equal(r2Devin?.runId, `${r2.runId}:r2`, 'R2 active Devin hook runId must isolate cursor by round')
+    assert.equal(r2Codex?.slots[0]?.serviceTier, 'priority', 'R2 Codex hook must pick up updated Fast serviceTier')
+    assert.equal(r2Devin?.slots[0]?.model, 'claude-opus-4-6-fast', 'R2 Devin hook must pick up updated DEVIN_MODEL')
   })
 })
