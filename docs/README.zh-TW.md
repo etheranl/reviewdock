@@ -89,7 +89,7 @@ ReviewDock 以 Orca `trusted-worker` 外掛程式運行，僅宣告 **5 項最�
 | `workspace:read` / `workspace:write` | 讀取聚焦工作區以鎖定正確專案；切換側邊欄並透過 `file:line` 跳轉 Orca 編輯器。 |
 | `agent:read` / `agent:launch` / `terminal:send` | 重用現有 Orca 對話或終端（0 額外分頁），並行啟動子審查代理並傳送停止訊號。 |
 | 作用域限定的 `agent.launch.before` Hook | **僅於該工作區有活躍 ReviewDock 輪次時**注入 Codex `-c service_tier=priority`（限終端 CLI）或 Devin `DEVIN_MODEL`，絕不改動 `~/.codex/config.toml` 或無關工作階段。 |
-| 可逆補丁與 Bot Home 保護 | 依角色擷取 `fix-origin.patch` / `fix-reviewer-<slot>.patch` 支援 LIFO **復原 / 重套**；Orca Bots 對話嚴格單輪唯讀（`bot-home-readonly`），全面保護 `SOUL.md`、`MEMORY.md` 與 `bot.json`。 |
+| 可逆補丁與 Bot Home 保護 | 依角色擷取 `fix-origin.patch` / `fix-reviewer-<slot>.patch` 支援 LIFO **復原 / 重套**；當由目前對話（非審查者）修復時，會先提交修復思路（`fix-plan.md`）並待審查者確認後再修改程式碼；Orca Bots 對話嚴格單輪唯讀（`bot-home-readonly`），全面保護 `SOUL.md`、`MEMORY.md` 與 `bot.json`。 |
 | 可選審完自動關閉子工作階段 | 預設開啟：釋放已完成子審查員，透過本地唯讀指紋（`sessions.db`、`~/.codex/sessions`）僅移除 ReviewDock 暫時 Devin CLI 工作階段（`rm --force`）與可還原歸檔 Codex 審查（`codex archive`），始終保留主控與使用者對話；關閉則傳入 `--keep-open`。 |
 
 ## 選用：安裝 `/cr` 對話技能

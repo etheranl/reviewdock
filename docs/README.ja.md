@@ -89,7 +89,7 @@ ReviewDock は Orca `trusted-worker` プラグインとして **最小 5 権限*
 | `workspace:read` / `workspace:write` | フォーカス中ワークスペースの特定、サイドバー開閉、エディタの `file:line` ジャンプ。 |
 | `agent:read` / `agent:launch` / `terminal:send` | 既存チャット／ターミナルの再利用（追加タブ 0）、並列レビュアー起動、停止指示送信。 |
 | 限定スコープ `agent.launch.before` Hook | **当該ワークスペースで ReviewDock が実行中の間のみ** Codex `-c service_tier=priority`（ターミナル CLI 限定）または Devin `DEVIN_MODEL` を適用。`~/.codex/config.toml` や通常セッションには一切干渉しません。 |
-| 可逆パッチと Bot Home 保護 | `fix-origin.patch` / `fix-reviewer-<slot>.patch` による LIFO **取り消し／再適用**；Orca Bots チャットは 1 ラウンド読み取り専用（`bot-home-readonly`）で `SOUL.md`・`MEMORY.md`・`bot.json` を厳格保護。 |
+| 可逆パッチと Bot Home 保護 | `fix-origin.patch` / `fix-reviewer-<slot>.patch` による LIFO **取り消し／再適用**；現在のチャット（非レビュアー）が修正する場合は、先に修正方針（`fix-plan.md`）を共有してレビュアーの承認を得てから編集します；Orca Bots チャットは 1 ラウンド読み取り専用（`bot-home-readonly`）で `SOUL.md`・`MEMORY.md`・`bot.json` を厳格保護。 |
 | サブセッション自動終了（任意） | デフォルト ON：完了済みワーカーを解放し、ローカル読み取り専用指紋（`sessions.db`、`~/.codex/sessions`）一致時のみ ReviewDock 一時 Devin CLI セッション削除（`rm --force`）と Codex 復元可能アーカイブ（`codex archive`）を実行。親チャットは常時保護。OFF で `--keep-open`。 |
 
 ## 任意：`/cr` チャットスキル

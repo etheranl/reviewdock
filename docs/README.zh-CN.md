@@ -89,7 +89,7 @@ ReviewDock 作为 Orca `trusted-worker` 插件仅声明 **5 项最小必要权�
 | `workspace:read` / `workspace:write` | 读取聚焦工作区标识以精确锁定目标项目；切换侧边栏并点击缺陷 `file:line` 跳转 Orca 编辑器。 |
 | `agent:read` / `agent:launch` / `terminal:send` | 复用当前活跃 Orca 对话或终端（0 额外标签页），并行拉起子评审代理并发送停止信号。 |
 | 作用域限定的 `agent.launch.before` Hook | **仅在当前工作区存在活跃 ReviewDock 轮次时**注入 Codex `-c service_tier=priority`（仅终端 CLI）或 Devin `DEVIN_MODEL`，绝不修改 `~/.codex/config.toml` 或影响无关会话。 |
-| 可逆补丁与 Bot Home 保护 | 按角色捕获 `fix-origin.patch` / `fix-reviewer-<slot>.patch` 支持 LIFO **撤销 / 重放**；Orca Bots 对话严格执行单轮只读（`bot-home-readonly`），全面保护 `SOUL.md`、`MEMORY.md` 与 `bot.json`。 |
+| 可逆补丁与 Bot Home 保护 | 按角色捕获 `fix-origin.patch` / `fix-reviewer-<slot>.patch` 支持 LIFO **撤销 / 重放**；当由当前会话（非评审者）修复时，会先提交修复思路（`fix-plan.md`）并等待评审确认后再改代码；Orca Bots 对话严格执行单轮只读（`bot-home-readonly`），全面保护 `SOUL.md`、`MEMORY.md` 与 `bot.json`。 |
 | 可选审完自动关闭子会话 | 默认开启：释放已完成子评审，使用本地只读多因子指纹（`sessions.db`、`~/.codex/sessions`）仅清理 ReviewDock 临时 Devin CLI 会话（`rm --force`）并可恢复归档 Codex 评审会话（`codex archive`），始终保留主控与用户会话；关闭则传入 `--keep-open`。 |
 
 ## 可选：安装 `/cr` 对话技能

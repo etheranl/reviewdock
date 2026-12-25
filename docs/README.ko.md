@@ -89,7 +89,7 @@ ReviewDock은 Orca `trusted-worker` 플러그인으로서 **최소 5개 권한**
 | `workspace:read` / `workspace:write` | 포커스된 워크스페이스 식별, 사이드바 토글 및 에디터 `file:line` 이동. |
 | `agent:read` / `agent:launch` / `terminal:send` | 기존 활성 Orca 채팅/터미널 재사용(추가 탭 0), 병렬 리뷰어 실행 및 중지 신호 전송. |
 | 범위 제한 `agent.launch.before` 훅 | **해당 워크스페이스에서 ReviewDock 실행 중일 때만** Codex `-c service_tier=priority`(터미널 CLI 전용) 또는 Devin `DEVIN_MODEL` 적용. `~/.codex/config.toml`이나 일반 세션은 건드리지 않습니다. |
-| 되돌리기 패치 & Bot Home 보호 | `fix-origin.patch` / `fix-reviewer-<slot>.patch` 기반 LIFO **되돌리기/재적용**; Orca Bots 채팅은 1라운드 읽기 전용(`bot-home-readonly`)으로 `SOUL.md`, `MEMORY.md`, `bot.json`을 엄격 보호. |
+| 되돌리기 패치 & Bot Home 보호 | `fix-origin.patch` / `fix-reviewer-<slot>.patch` 기반 LIFO **되돌리기/재적용**; 현재 채팅(비리뷰어)이 수정할 때는 먼저 수정 계획(`fix-plan.md`)을 공유하고 리뷰어 승인을 받은 뒤 코드를 편집; Orca Bots 채팅은 1라운드 읽기 전용(`bot-home-readonly`)으로 `SOUL.md`, `MEMORY.md`, `bot.json`을 엄격 보호. |
 | 하위 세션 자동 종료(선택) | 기본 활성: 완료된 워커를 해제하고 로컬 읽기 전용 지문(`sessions.db`, `~/.codex/sessions`) 일치 시 ReviewDock 임시 Devin CLI 세션 제거(`rm --force`) 및 Codex 복구 가능 아카이브(`codex archive`) 수행. 코디네이터/사용자 채팅은 항상 보호. 끄면 `--keep-open` 전달. |
 
 ## 선택 사항: `/cr` 채팅 스킬

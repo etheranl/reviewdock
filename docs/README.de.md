@@ -89,7 +89,7 @@ ReviewDock läuft als Orca-`trusted-worker`-Plugin mit **5 minimalen Berechtigun
 | `workspace:read` / `workspace:write` | Fokussierten Arbeitsbereich lesen, Seitenleiste umschalten und zu `file:line`-Funden im Editor springen. |
 | `agent:read` / `agent:launch` / `terminal:send` | Aktiven Orca-Chat/Terminal wiederverwenden (0 Extra-Tabs), Prüfer parallel starten und Stoppsignale senden. |
 | Begrenzte `agent.launch.before`-Hooks | Injiziert Codex `-c service_tier=priority` (nur Terminal-CLI) oder Devin `DEVIN_MODEL` **ausschließlich während eines aktiven ReviewDock-Laufs** in diesem Workspace — ändert niemals `~/.codex/config.toml` oder fremde Sitzungen. |
-| Umkehrbare Patches & Bot-Home-Schutz | Isolierte `fix-origin.patch` / `fix-reviewer-<slot>.patch` für LIFO **Rückgängig / Erneut anwenden**; Orca-Bot-Chats laufen strikt 1-Runden-Nur-Lesen (`bot-home-readonly`) zum Schutz von `SOUL.md`, `MEMORY.md` und `bot.json`. |
+| Umkehrbare Patches & Bot-Home-Schutz | Isolierte `fix-origin.patch` / `fix-reviewer-<slot>.patch` für LIFO **Rückgängig / Erneut anwenden**; korrigiert der aktuelle Chat (kein Reviewer), teilt er zuerst seinen Korrekturplan (`fix-plan.md`) und bearbeitet Code erst nach Reviewer-Bestätigung; Orca-Bot-Chats laufen strikt 1-Runden-Nur-Lesen (`bot-home-readonly`) zum Schutz von `SOUL.md`, `MEMORY.md` und `bot.json`. |
 | Optionales automatisches Schließen | Standardmäßig aktiv: gibt fertige Sub-Prüfer frei, entfernt ReviewDock-Devin-CLI-Temp-Sitzungen (`rm --force`) und archiviert Codex-Prüfsitzungen wiederherstellbar (`codex archive`) anhand lokaler Nur-Lesen-Fingerabdrücke (`sessions.db`, `~/.codex/sessions`). Schont stets Haupt-/Nutzer-Chats; deaktivieren sendet `--keep-open`. |
 
 ## Optional: `/cr`-Chat-Skill

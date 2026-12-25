@@ -89,7 +89,7 @@ ReviewDock funciona como plugin `trusted-worker` con **5 capacidades mínimas** 
 | `workspace:read` / `workspace:write` | Identifica el workspace enfocado, abre/cierra la barra lateral y salta a `file:line` en el editor de Orca. |
 | `agent:read` / `agent:launch` / `terminal:send` | Reutiliza tu chat/terminal activo (0 pestañas extra), lanza revisores en paralelo y entrega señales de parada. |
 | Hooks `agent.launch.before` acotados | Inyecta `-c service_tier=priority` (Codex CLI) o `DEVIN_MODEL` **solo durante una revisión activa de ReviewDock** en ese workspace — nunca edita `~/.codex/config.toml` ni sesiones ajenas. |
-| Parches reversibles y protección Bot Home | Captura `fix-origin.patch` / `fix-reviewer-<slot>.patch` para **Deshacer / Reaplicar** LIFO; los chats de Orca Bots ejecutan estrictamente 1 ronda en solo lectura (`bot-home-readonly`), protegiendo `SOUL.md`, `MEMORY.md` y `bot.json`. |
+| Parches reversibles y protección Bot Home | Captura `fix-origin.patch` / `fix-reviewer-<slot>.patch` para **Deshacer / Reaplicar** LIFO; cuando el chat actual (no revisor) corrige, primero comunica su plan (`fix-plan.md`) y espera confirmación del revisor antes de editar código; los chats de Orca Bots ejecutan estrictamente 1 ronda en solo lectura (`bot-home-readonly`), protegiendo `SOUL.md`, `MEMORY.md` y `bot.json`. |
 | Cierre automático de sub-sesiones (opcional) | Activo por defecto: libera sub-revisores terminados, elimina sesiones temporales Devin CLI (`rm --force`) y archiva de forma recuperable sesiones Codex (`codex archive`) por huellas locales de solo lectura (`sessions.db`, `~/.codex/sessions`), preservando siempre tu chat principal; desactivar pasa `--keep-open`. |
 
 ## Opcional: Skill de chat `/cr`

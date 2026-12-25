@@ -89,7 +89,7 @@ ReviewDock, **5 asgari yetki** ile `trusted-worker` eklentisi olarak çalışır
 | `workspace:read` / `workspace:write` | Odaklı çalışma alanını okur, kenar çubuğunu açar/kapatır ve editörde `file:line` satırına atlar. |
 | `agent:read` / `agent:launch` / `terminal:send` | Etkin Orca sohbet/terminalinizi yeniden kullanır (0 ek sekme), inceleyicileri paralel başlatır ve durdurma sinyali gönderir. |
 | Kapsamlı `agent.launch.before` kancaları | `-c service_tier=priority` (Codex CLI) veya `DEVIN_MODEL` değerini **yalnızca o çalışma alanında etkin bir ReviewDock turu sürerken** uygular — `~/.codex/config.toml` veya ilgisiz oturumlara dokunmaz. |
-| Geri alınabilir yamalar ve Bot Home koruması | LIFO **Geri Al / Yeniden Uygula** için `fix-origin.patch` / `fix-reviewer-<slot>.patch` kaydeder; Orca Bots sohbetleri sıkı 1 tur salt okunur (`bot-home-readonly`) çalışarak `SOUL.md`, `MEMORY.md` ve `bot.json` dosyalarını korur. |
+| Geri alınabilir yamalar ve Bot Home koruması | LIFO **Geri Al / Yeniden Uygula** için `fix-origin.patch` / `fix-reviewer-<slot>.patch` kaydeder; düzeltmeyi inceleyici olmayan mevcut sohbet yapacaksa önce planını (`fix-plan.md`) paylaşıp inceleyici onayı aldıktan sonra koda dokunur; Orca Bots sohbetleri sıkı 1 tur salt okunur (`bot-home-readonly`) çalışarak `SOUL.md`, `MEMORY.md` ve `bot.json` dosyalarını korur. |
 | İsteğe bağlı alt oturum otomatik kapatma | Varsayılan açık: tamamlanan işçileri serbest bırakır, yerel salt okunur parmak izleriyle (`sessions.db`, `~/.codex/sessions`) yalnızca ReviewDock geçici Devin CLI oturumlarını siler (`rm --force`) ve Codex incelemelerini kurtarılabilir arşivler (`codex archive`), ana sohbetinizi her zaman korur; kapatmak `--keep-open` iletir. |
 
 ## İsteğe Bağlı: `/cr` Sohbet Yeteneği
