@@ -19,6 +19,7 @@ import {
   isBlockingEntryResolved,
   isBlockingSeverity,
   isEntryAuthorRejectedOrDisputed,
+  isEntryEligibleForProposerFix,
   isEntryExcludedByLead,
   sortLedgerEntriesByPriority
 } from './ledger'
@@ -633,6 +634,186 @@ export function isLeadConfirmationPendingOrActive(
   return false
 }
 
+/**
+ * Determine whether pre-fix plan negotiation & confirmation is required before `origin` edits code/docs.
+ * Trigger scope (Item #119):
+ * - Strictly when `resolveEffectiveFixPlan(run).executor === 'origin'` (non-reviewer fixer)
+ * - Excludes `'none'`, `bot-home-readonly`, `direct` dispatch, read-only manual continuations, and all-rejected `skipped` runs
+ * - Requires fixing to be allowed in this round (`round < maxRounds` or `manualContinueRound === round`)
+ * - Requires >= 1 actionable High/Medium blocking finding
+ */
+export function isFixPlanConfirmationRequired(
+  run: Partial<
+    Pick<
+      Run,
+      | 'reviewMode'
+      | 'isBotHomeOnly'
+      | 'dispatchMode'
+      | 'fixPlan'
+      | 'allowDirectFixAndReReview'
+      | 'autoFixAndReReview'
+      | 'fixWithReviewer'
+      | 'coordinator'
+      | 'originReviewers'
+      | 'expected'
+      | 'launched'
+      | 'round'
+      | 'maxRounds'
+      | 'manualContinueRound'
+      | 'manualContinuations'
+      | 'previousBlockingCount'
+      | 'fixHandoff'
+      | 'fixPlanConfirmation'
+      | 'findingsLedger'
+      | 'convergenceHalted'
+    >
+  >,
+  ledgerOverride?: Run['findingsLedger'] | null
+): boolean {
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (run.dispatchMode === 'direct') return false
+  if (run.convergenceHalted) return false
+  const plan = resolveEffectiveFixPlan({
+    reviewMode: run.reviewMode,
+    isBotHomeOnly: run.isBotHomeOnly,
+    fixPlan: run.fixPlan,
+    allowDirectFixAndReReview: run.allowDirectFixAndReReview,
+    autoFixAndReReview: run.autoFixAndReReview,
+    fixWithReviewer: run.fixWithReviewer,
+    dispatchMode: run.dispatchMode,
+    coordinator: run.coordinator,
+    originReviewers: run.originReviewers,
+    expected: run.expected ?? []
+  })
+  if (plan.executor !== 'origin') return false
+  const round = Number.isSafeInteger(run.round) && (run.round as number) >= 1 ? (run.round as number) : 1
+  const maxRounds = Number.isSafeInteger(run.maxRounds) && (run.maxRounds as number) >= 1 ? (run.maxRounds as number) : 3
+  if (
+    Array.isArray(run.manualContinuations) &&
+    run.manualContinuations.some(c => c.toRound === round)
+  ) {
+    return false
+  }
+  const isManualContinue = typeof run.manualContinueRound === 'number' && run.manualContinueRound === round
+  if (!isManualContinue && round >= maxRounds) return false
+  if (run.fixHandoff?.phase === 'skipped') return false
+
+  const ledger = ledgerOverride !== undefined ? ledgerOverride : run.findingsLedger
+  if (ledger && Array.isArray(ledger.entries)) {
+    const actionableInLedger = ledger.entries.some(e =>
+      isManualContinue
+        ? isBlockingSeverity(e.severity) &&
+          !isBlockingEntryResolved(e) &&
+          !isEntryAuthorRejectedOrDisputed(e) &&
+          e.disposition !== 'deferred'
+        : isEntryEligibleForProposerFix(e)
+    )
+    if (actionableInLedger) return true
+    if (ledger.entries.length > 0 || ledger.leadConfirmationStatus === 'confirmed') {
+      // Structured ledger exists (or Lead confirmed zero blockers) and zero actionable blockers remain.
+      if (isManualContinue && (run.previousBlockingCount ?? 0) > 0 && run.fixPlanConfirmation) {
+        return true
+      }
+      return false
+    }
+  }
+
+  const launched = Array.isArray(run.launched) ? run.launched : []
+  const anyReadyBlocked = launched.some(
+    item => item.stage === 'reportReady' && itemNeedsSelfFix(item, run as Run)
+  )
+  if (anyReadyBlocked) return true
+  if (isManualContinue && launched.every(item => item.stage !== 'reportReady')) {
+    return (run.previousBlockingCount ?? 0) > 0 || Boolean(run.fixPlanConfirmation)
+  }
+  return false
+}
+
+/**
+ * Resolve the authoritative reviewer slot(s) that must confirm an `origin` fix plan before editing:
+ * - When Lead Reviewer is active (`isLeadConfirmationEnabled`): Lead Reviewer ONLY.
+ * - Otherwise: active reviewer slot(s) that raised >= 1 actionable High/Medium blocking finding
+ *   (deduped in active lineup order; fallback to `fixNeededSlots` for summary-only reports, or active
+ *   `originLineup` if all original proposers were removed on continuation — NEVER resurrect removed reviewers).
+ */
+export function resolveFixPlanConfirmers(
+  run: Partial<
+    Pick<
+      Run,
+      | 'leadReviewer'
+      | 'expected'
+      | 'originReviewers'
+      | 'launched'
+      | 'findingsLedger'
+      | 'manualContinueRound'
+      | 'round'
+    >
+  >,
+  ledgerOverride?: Run['findingsLedger'] | null
+): ReviewerSlotId[] {
+  const launched = Array.isArray(run.launched) ? run.launched : []
+  const rawLineup =
+    Array.isArray(run.expected) && run.expected.length > 0
+      ? run.expected
+      : Array.isArray(run.originReviewers) && run.originReviewers.length > 0
+        ? run.originReviewers
+        : launched.map(item => slotKeyOf(item))
+  const lineup = Array.from(new Set(rawLineup.filter(s => isValidReviewerSlotId(s))))
+  if (lineup.length === 0) return []
+
+  if (isLeadConfirmationEnabled({ leadReviewer: run.leadReviewer, expected: lineup, launched })) {
+    return [run.leadReviewer!]
+  }
+
+  const ledger = ledgerOverride !== undefined ? ledgerOverride : run.findingsLedger
+  const isManualContinue =
+    typeof run.manualContinueRound === 'number' &&
+    typeof run.round === 'number' &&
+    run.manualContinueRound === run.round
+  if (ledger && Array.isArray(ledger.entries) && ledger.entries.length > 0) {
+    const proposerSet = new Set<ReviewerSlotId>()
+    for (const entry of sortLedgerEntriesByPriority(ledger.entries)) {
+      const eligible = isManualContinue
+        ? isBlockingSeverity(entry.severity) &&
+          !isBlockingEntryResolved(entry) &&
+          !isEntryAuthorRejectedOrDisputed(entry) &&
+          entry.disposition !== 'deferred'
+        : isEntryEligibleForProposerFix(entry)
+      if (!eligible) continue
+      for (const s of entry.sources || []) {
+        if (isValidReviewerSlotId(s) && lineup.includes(s)) {
+          proposerSet.add(s)
+        }
+      }
+    }
+    const orderedProposers = lineup.filter(s => proposerSet.has(s))
+    if (orderedProposers.length > 0) return orderedProposers
+  }
+
+  const fixNeededSlots = launched
+    .filter(item => item.stage === 'reportReady' && itemNeedsSelfFix(item, run as Run))
+    .map(item => slotKeyOf(item))
+    .filter(s => lineup.includes(s))
+  if (fixNeededSlots.length > 0) {
+    return lineup.filter(s => fixNeededSlots.includes(s))
+  }
+
+  // Fallback (e.g. continuation where user removed all original proposers): active lineup only.
+  return lineup
+}
+
+export function isFixPlanConfirmationPendingOrActive(
+  run: Partial<Pick<Run, 'stopRequestedAt' | 'stalledAt' | 'fixPlanConfirmation'>>,
+  now = Date.now()
+): boolean {
+  if (run.stopRequestedAt || run.stalledAt) return false
+  const fp = run.fixPlanConfirmation
+  if (!fp) return false
+  if (fp.phase === 'confirming' || fp.phase === 'revising') return true
+  if (fp.phase === 'pending') return !orchestratedWaitStale(fp.startedAt, now)
+  return false
+}
+
 export function evaluateGate(run: Pick<
   Run,
   | 'round'
@@ -652,7 +833,7 @@ export function evaluateGate(run: Pick<
   | 'fixedBy'
   | 'previousRunId'
   | 'isBotHomeOnly'
-> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan' | 'leadReviewer' | 'leadConfirmation' | 'manualContinueRound'>>): CrRunGate {
+> & Partial<Pick<Run, 'runId' | 'userSignOff' | 'findingsLedger' | 'architectureCrossReview' | 'dispatchMode' | 'expected' | 'originReviewers' | 'fixPlan' | 'leadReviewer' | 'leadConfirmation' | 'fixPlanConfirmation' | 'manualContinueRound'>>): CrRunGate {
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
   const effectiveAutoCap =
@@ -734,10 +915,17 @@ export function evaluateGate(run: Pick<
   }
   const fix = run.fixHandoff
   const userStopped = Boolean(run.stopRequestedAt && run.stopReason !== 'convergence_halted')
+  const planFailedClosed = Boolean(
+    run.fixPlanConfirmation &&
+    (run.fixPlanConfirmation.phase === 'unparsed' ||
+      run.fixPlanConfirmation.phase === 'rejected' ||
+      run.fixPlanConfirmation.phase === 'failed')
+  )
   const isFixing = Boolean(
     fix &&
     !run.stopRequestedAt &&
     !run.stalledAt &&
+    !planFailedClosed &&
     (fix.phase === 'fixing' || (fix.phase === 'fixApplied' && !orchestratedWaitStale(fix.completedAt || fix.startedAt)))
   )
   const missingVerificationSlots = ledger?.missingVerificationSlots && ledger.missingVerificationSlots.length > 0
@@ -822,6 +1010,13 @@ export function evaluateGate(run: Pick<
     doneCount === 0 &&
     !userStopped
   ) {
+    const fp = run.fixPlanConfirmation
+    if (fp) {
+      if (fp.phase === 'unparsed' || fp.phase === 'failed') return make('INCOMPLETE', 'fixPlanUnparsed', false, round)
+      if (fp.phase === 'rejected') return make('BLOCKED', 'fixPlanRejected', false, round)
+      if (isFixPlanConfirmationPendingOrActive(run)) return make('IN_PROGRESS', 'planConfirming', false, round)
+      if (fp.phase === 'pending') return make('INCOMPLETE', 'fixPlanUnparsed', false, round)
+    }
     if (fix?.phase === 'halted') return make('BLOCKED', 'fixHalted', false, round)
     if (fix?.phase === 'failed') return make('BLOCKED', 'fixFailed', false, round)
   }
@@ -850,7 +1045,7 @@ export function evaluateGate(run: Pick<
       return reportTs >= run.stopRequestedAt!
     })
   )
-  if (userStopped && (!reportsComplete || fix?.phase === 'stopped' || run.leadConfirmation?.phase === 'stopped' || archPhase === 'stopped' || anyReportLandedAtOrAfterStop)) {
+  if (userStopped && (!reportsComplete || fix?.phase === 'stopped' || run.leadConfirmation?.phase === 'stopped' || run.fixPlanConfirmation?.phase === 'stopped' || archPhase === 'stopped' || anyReportLandedAtOrAfterStop)) {
     return make('STOPPED', 'stopped', false, round)
   }
   if (!reportsComplete || failedCount > 0 || launched.length === 0) {
@@ -887,6 +1082,22 @@ export function evaluateGate(run: Pick<
     if (run.leadConfirmation?.phase === 'pending') {
       // Stale/abandoned pending Lead confirmation: fail-closed (never falsely settle as PASS).
       return make('INCOMPLETE', 'leadConfirmationUnparsed', false, round)
+    }
+  }
+  const fp = run.fixPlanConfirmation
+  if (fp && fp.phase !== 'approved' && fp.phase !== 'skipped') {
+    if (fp.phase === 'unparsed' || fp.phase === 'failed') {
+      return make('INCOMPLETE', 'fixPlanUnparsed', false, round)
+    }
+    if (fp.phase === 'rejected') {
+      return make('BLOCKED', 'fixPlanRejected', false, round)
+    }
+    if (isFixPlanConfirmationPendingOrActive(run)) {
+      return make('IN_PROGRESS', 'planConfirming', false, round)
+    }
+    if (fp.phase === 'pending') {
+      // Stale/abandoned pending fix-plan confirmation: fail-closed.
+      return make('INCOMPLETE', 'fixPlanUnparsed', false, round)
     }
   }
   if (run.convergenceHalted) {
@@ -1255,16 +1466,29 @@ export function isRunActive(run: Run | null): boolean {
   if (!run || run.stalledAt) return false
   if (isArchitectureCrossReviewAwaitingNextRound(run)) return true
   if (isLeadConfirmationPendingOrActive(run)) return true
+  if (isFixPlanConfirmationPendingOrActive(run)) return true
   if (
     typeof run.manualContinueRound === 'number' &&
     run.manualContinueRound === run.round &&
-    (run.fixHandoff?.phase === 'halted' || run.fixHandoff?.phase === 'failed') &&
+    (run.fixHandoff?.phase === 'halted' ||
+      run.fixHandoff?.phase === 'failed' ||
+      run.fixPlanConfirmation?.phase === 'rejected' ||
+      run.fixPlanConfirmation?.phase === 'unparsed' ||
+      run.fixPlanConfirmation?.phase === 'failed') &&
     run.launched.every(x => x.stage !== 'reportReady')
   ) {
     return false
   }
   if (run.fixHandoff && (run.fixHandoff.phase === 'fixing' || run.fixHandoff.phase === 'fixApplied')) {
     if (run.stopRequestedAt) return false
+    if (
+      run.fixPlanConfirmation &&
+      (run.fixPlanConfirmation.phase === 'unparsed' ||
+        run.fixPlanConfirmation.phase === 'rejected' ||
+        run.fixPlanConfirmation.phase === 'failed')
+    ) {
+      return false
+    }
     if (run.fixHandoff.phase === 'fixApplied' && orchestratedWaitStale(run.fixHandoff.completedAt || run.fixHandoff.startedAt)) return false
     return true
   }
@@ -1419,6 +1643,8 @@ export function evaluateContinueFixAndReReview(
       Number.isSafeInteger(run.manualContinueRound) &&
       round >= run.manualContinueRound) ||
     Boolean(run.convergenceHalted) ||
+    run.stopReason === 'convergence_halted' ||
+    run.fixPlanConfirmation?.phase === 'rejected' ||
     run.fixHandoff?.phase === 'halted' ||
     run.fixHandoff?.phase === 'failed'
 

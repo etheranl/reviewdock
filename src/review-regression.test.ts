@@ -1545,6 +1545,9 @@ test('focused conversation reuse, native Orca Orchestration dispatch, incrementa
   fs.writeFileSync(synced1.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"medium","file":"src/b.ts","line":1,"title":"Bad value in b.ts"}]\n```\n')
   fs.writeFileSync(path.join(synced1.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   fs.writeFileSync(path.join(synced1.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(synced1.reportDir, 'fix-plan.md'), '<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"claude","targetIssueIds":["RD-001","RD-002"],"confirmers":["codex","devin"]} -->\nPlan.\n')
+  fs.writeFileSync(path.join(synced1.reportDir, 'fix-plan-approval-codex.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"OK"}\n```\n')
+  fs.writeFileSync(path.join(synced1.reportDir, 'fix-plan-approval-devin.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"devin","decision":"approved","summary":"OK"}\n```\n')
   const audited1 = reconcileRunStatus(run1.clientRequestId)!
   assert.equal(audited1.reportsComplete, true)
   assert.ok(fs.existsSync(path.join(audited1.reportDir, '.fix-tree-cursor.txt')))
@@ -2997,8 +3000,10 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   const lowOnlyStatus = reconcileRunStatus(singleR1.clientRequestId)!
   assert.equal(lowOnlyStatus.fixHandoff, undefined, 'Low/Info-only findings must never trigger auto-fix')
 
-  // Now simulate 2 blocking High/Medium findings in Round 1 -> Single-author (`antigravity`) owns fix & queues Devin for Round 2 verification
+  // Now simulate 2 blocking High/Medium findings in Round 1 -> Single-author (`antigravity`) confirms plan with Devin, then owns fix & queues Devin for Round 2 verification
   fs.writeFileSync(singleSt.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":1,"low":0,"info":0} -->\n```reviewdock-findings\n[{"severity":"high","file":"src/a.ts","line":1,"title":"Bug in a.ts"},{"severity":"medium","file":"src/b.ts","line":1,"title":"Bug in b.ts"}]\n```\n')
+  fs.writeFileSync(path.join(singleSt.reportDir, 'fix-plan.md'), '<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"antigravity","targetIssueIds":["RD-001","RD-002"],"confirmers":["devin"]} -->\nPlan.\n')
+  fs.writeFileSync(path.join(singleSt.reportDir, 'fix-plan-approval-devin.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"devin","decision":"approved","summary":"OK"}\n```\n')
   const afterSingleAudit = reconcileRunStatus(singleR1.clientRequestId)!
   assert.equal(afterSingleAudit.fixHandoff?.owner, 'originalSession')
   assert.equal(afterSingleAudit.fixHandoff?.fixer, 'antigravity')
@@ -3062,6 +3067,14 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   fs.writeFileSync(r2St.launched[1].reportPath, `<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n\`\`\`reviewdock-findings\n[{"severity":"low","file":"src/b.ts","line":1,"title":"Style nit"}]\n\`\`\`\n\`\`\`reviewdock-verification\n${r2VerDevin}\n\`\`\`\n`)
   fs.writeFileSync(path.join(r2St.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   fs.writeFileSync(path.join(r2St.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":2,"verdict":"PASS","high":0,"medium":0,"low":1,"info":0} -->\n```reviewdock-cross-review\n{"round":2,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  const r2PlanPending = reconcileRunStatus(r2Run.clientRequestId)!
+  assert.equal(r2PlanPending.convergenceHalted, undefined, 'Strictly fewer blocking findings (2 -> 1) must NOT trip convergence breaker')
+  assert.equal(r2PlanPending.fixPlanConfirmation?.phase, 'pending')
+  const r2Confirmers = r2PlanPending.fixPlanConfirmation!.confirmers
+  fs.writeFileSync(path.join(r2St.reportDir, 'fix-plan.md'), `<!-- reviewdock-fix-plan {"round":2,"attempt":1,"fixer":"antigravity","targetIssueIds":["${r1BlockingIds[1]}"],"confirmers":${JSON.stringify(r2Confirmers)}} -->\nPlan for b.ts.\n`)
+  for (const cSlot of r2Confirmers) {
+    fs.writeFileSync(path.join(r2St.reportDir, `fix-plan-approval-${cSlot}.md`), `\`\`\`reviewdock-fix-plan-approval\n{"round":2,"attempt":1,"reviewerSlotId":"${cSlot}","decision":"approved","summary":"Approved"}\n\`\`\`\n`)
+  }
   const r2Converging = reconcileRunStatus(r2Run.clientRequestId)!
   assert.equal(r2Converging.convergenceHalted, undefined, 'Strictly fewer blocking findings (2 -> 1) must NOT trip convergence breaker')
   assert.equal(r2Converging.fixHandoff?.owner, 'originalSession')
@@ -3897,12 +3910,13 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
   fs.writeFileSync(path.join(rSkip.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   fs.writeFileSync(path.join(rSkip.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   const fixingSkip = reconcileRunStatus(rSkip.clientRequestId)!
-  assert.equal(fixingSkip.fixHandoff?.phase, 'fixing')
+  assert.equal(fixingSkip.fixPlanConfirmation?.phase, 'pending')
   fs.writeFileSync(
     path.join(rSkip.reportDir, 'fix-summary-antigravity.md'),
     '<!-- reviewdock-fix-summary {"status":"skipped","reason":"All reported items were false positives","filesChanged":0} -->\nVerified safe.\n'
   )
   const settledSkip = reconcileRunStatus(rSkip.clientRequestId)!
+  assert.equal(settledSkip.fixPlanConfirmation?.phase, 'skipped')
   assert.equal(settledSkip.fixHandoff?.phase, 'skipped')
   assert.equal(settledSkip.fixHandoff?.reason, 'All reported items were false positives')
   assert.ok(settledSkip.fixHandoff?.completedAt)
@@ -3915,6 +3929,9 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
   fs.writeFileSync(rDec.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\nConflict B\n')
   fs.writeFileSync(path.join(rDec.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   fs.writeFileSync(path.join(rDec.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(rDec.reportDir, 'fix-plan.md'), '<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"antigravity","confirmers":["codex","devin"]} -->\nPlan.\n')
+  fs.writeFileSync(path.join(rDec.reportDir, 'fix-plan-approval-codex.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"OK"}\n```\n')
+  fs.writeFileSync(path.join(rDec.reportDir, 'fix-plan-approval-devin.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"devin","decision":"approved","summary":"OK"}\n```\n')
   assert.equal(reconcileRunStatus(rDec.clientRequestId)!.fixHandoff?.phase, 'fixing')
   fs.writeFileSync(
     path.join(rDec.reportDir, 'coordinator-decision.json'),
@@ -3935,6 +3952,8 @@ test('M3: coordinator skipped/halted decision files, fixing idle watchdog, and m
     fs.writeFileSync(rIdle.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
     fs.writeFileSync(path.join(rIdle.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
     fs.writeFileSync(path.join(rIdle.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+    fs.writeFileSync(path.join(rIdle.reportDir, 'fix-plan.md'), '<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"antigravity","confirmers":["codex"]} -->\nPlan.\n')
+    fs.writeFileSync(path.join(rIdle.reportDir, 'fix-plan-approval-codex.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"Approved"}\n```\n')
     const stIdle1 = reconcileRunStatus(rIdle.clientRequestId)!
     assert.equal(stIdle1.fixHandoff?.phase, 'fixing')
     const probed1 = (await probeRunLiveStates(stIdle1, execChat))!
@@ -4260,6 +4279,8 @@ test('M7: fail-closed Undo without changedFiles, pre-fix baseline re-snapshot ex
   fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
   fs.writeFileSync(path.join(run.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   fs.writeFileSync(path.join(run.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(run.reportDir, 'fix-plan.md'), '<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"antigravity","confirmers":["codex"]} -->\nPlan.\n')
+  fs.writeFileSync(path.join(run.reportDir, 'fix-plan-approval-codex.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"OK"}\n```\n')
   const fixing = reconcileRunStatus(run.clientRequestId)!
   assert.equal(fixing.fixHandoff?.phase, 'fixing')
   assert.ok(fs.existsSync(path.join(run.reportDir, '.fix-tree-pre-fix.marker')), 'Pre-fix baseline must be re-snapshotted when audit completes')

@@ -38,7 +38,7 @@ import {
   resolveActiveRunStartedAt,
   resolveRegularFileInsideDir
 } from './paths'
-import { LEAD_CONFIRMATION_FILENAME, parseReviewArchitectureLensBlock, parseReviewCrossReviewBlock, recomputeRunDedupedFindings, resolveLeadConfirmationFilePath } from './report-parse'
+import { FIX_PLAN_FILENAME, LEAD_CONFIRMATION_FILENAME, parseReviewArchitectureLensBlock, parseReviewCrossReviewBlock, recomputeRunDedupedFindings, resolveFixPlanApprovalFileName, resolveLeadConfirmationFilePath } from './report-parse'
 import { launchCapabilities } from './spec'
 import type { Run } from './types'
 
@@ -564,6 +564,10 @@ export function computeSummaryFingerprint(run: Run): string {
         : null,
       leadSummary: run.leadConfirmation?.summary ?? '',
       leadError: run.leadConfirmation?.error ?? '',
+      fixPlanPhase: run.fixPlanConfirmation?.phase ?? null,
+      fixPlanAttempt: run.fixPlanConfirmation?.attempt ?? 0,
+      fixPlanConfirmers: run.fixPlanConfirmation?.confirmers ?? [],
+      fixPlanError: run.fixPlanConfirmation?.error ?? '',
       stopRequestedAt: run.stopRequestedAt ?? 0,
       stopReason: run.stopReason ?? '',
       stalledAt: run.stalledAt ?? 0,
@@ -658,6 +662,7 @@ export function buildRunSummaryMarkdown(
     handoffPhase: run.fixHandoff?.phase ?? null,
     ...(run.leadReviewer ? { leadReviewer: run.leadReviewer } : {}),
     ...(run.leadConfirmation ? { leadConfirmationPhase: run.leadConfirmation.phase } : {}),
+    ...(run.fixPlanConfirmation ? { fixPlanConfirmationPhase: run.fixPlanConfirmation.phase, fixPlanAttempt: run.fixPlanConfirmation.attempt } : {}),
     ...(run.architectureCrossReview ? { archCrossReviewPhase: run.architectureCrossReview.phase } : {}),
     ...(run.reconciledCoordinatorUpdatedAt !== undefined
       ? { reconciledCoordinatorUpdatedAt: run.reconciledCoordinatorUpdatedAt }
@@ -752,6 +757,15 @@ export function buildRunSummaryMarkdown(
     } else {
       lines.push(`| ${str.leadReviewerField} | \`${leadLabel}\` |`)
     }
+  }
+  if (run.fixPlanConfirmation && run.fixPlanConfirmation.phase !== 'skipped') {
+    const fp = run.fixPlanConfirmation
+    const confirmerLabels = (fp.confirmers ?? []).map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ') || '-'
+    const statusText = str.fixPlanStatusText(fp.phase, confirmerLabels, fp.attempt || 1, fp.maxAttempts || 2)
+    const errSuffix = fp.error && (fp.phase === 'rejected' || fp.phase === 'unparsed' || fp.phase === 'failed')
+      ? ` — ${truncateInline(fp.error, 200)}`
+      : ''
+    lines.push(`| ${str.fixPlanField} | ${statusText}${errSuffix} |`)
   }
   if (gate.unparsedSlots && gate.unparsedSlots.length > 0) {
     const unparsedLabels = gate.unparsedSlots.map(s => `\`${slotLabels.get(s) ?? s}\``).join(', ')
@@ -1183,6 +1197,29 @@ export function buildRunSummaryMarkdown(
       lines.push(`- ${str.leadConfirmationReportLabel}: [\`${relLead}\`](./${relLead})`)
     }
   }
+  const activePlanDir = isInPlaceExtended ? path.join(run.reportDir, `round-${run.round}`) : run.reportDir
+  const fixPlanArtifact = resolveRegularFileInsideDir(
+    run.reportDir,
+    run.fixPlanConfirmation?.planPath || path.join(activePlanDir, FIX_PLAN_FILENAME)
+  )
+  if (fixPlanArtifact) {
+    const relPlan = path.relative(run.reportDir, fixPlanArtifact.path).replace(/\\/g, '/')
+    if (relPlan && !relPlan.startsWith('..')) {
+      lines.push(`- ${str.fixPlanDocLabel}: [\`${relPlan}\`](./${relPlan})`)
+    }
+  }
+  for (const confirmer of run.fixPlanConfirmation?.confirmers ?? []) {
+    const apprArtifact = resolveRegularFileInsideDir(
+      run.reportDir,
+      path.join(activePlanDir, resolveFixPlanApprovalFileName(confirmer))
+    )
+    if (apprArtifact) {
+      const relAppr = path.relative(run.reportDir, apprArtifact.path).replace(/\\/g, '/')
+      if (relAppr && !relAppr.startsWith('..')) {
+        lines.push(`- ${str.fixPlanDocLabel} (${slotLabels.get(confirmer) ?? confirmer}): [\`${relAppr}\`](./${relAppr})`)
+      }
+    }
+  }
   if (hasSafeRunArtifact(run.reportDir, 'architecture-brief.md')) {
     lines.push(`- ${str.architectureBriefLabel}: [\`architecture-brief.md\`](./architecture-brief.md)`)
   }
@@ -1417,7 +1454,7 @@ export function writeRunSummaryArtifacts(
 export function readRunReportDocument(
   run: Run,
   options: {
-    kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+    kind: 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
     agent?: ReviewerSlotId
     slotId?: ReviewerSlotId
     targetRunId?: string
@@ -1501,6 +1538,17 @@ export function readRunReportDocument(
         mtimeMs: leadInfo.mtimeMs,
         size: leadInfo.size,
         fullPath: leadInfo.path
+      })
+    }
+    const histFixPlanInfo = resolveRegularFileInsideDir(nodeArtifactDir, path.join(nodeArtifactDir, FIX_PLAN_FILENAME))
+    if (histFixPlanInfo) {
+      pushHist({
+        id: 'fixPlan',
+        kind: 'fixPlan',
+        fileName: path.basename(histFixPlanInfo.path),
+        mtimeMs: histFixPlanInfo.mtimeMs,
+        size: histFixPlanInfo.size,
+        fullPath: histFixPlanInfo.path
       })
     }
     const propInfo =
@@ -1640,6 +1688,9 @@ export function readRunReportDocument(
     } else if (options.kind === 'lead') {
       selectedHist = histDocs.find(d => d.id === 'lead')
       if (!selectedHist) return { ok: false, error: 'Lead confirmation report is not available for this round' }
+    } else if (options.kind === 'fixPlan') {
+      selectedHist = histDocs.find(d => d.id === 'fixPlan') ?? histDocs.find(d => d.kind === 'fixPlan')
+      if (!selectedHist) return { ok: false, error: 'Fix plan document is not available for this round' }
     } else if (options.kind === 'proposal') {
       selectedHist = histDocs.find(d => d.id === 'proposal')
       if (!selectedHist) return { ok: false, error: 'Proposal brief is not available for this round' }
@@ -1774,6 +1825,41 @@ export function readRunReportDocument(
   }
 
   const activeRoundDirForDocs = isInPlaceExt ? path.join(reportDir, `round-${run.round}`) : reportDir
+  const fixPlanInfo = resolveRegularFileInsideDir(
+    reportDir,
+    run.fixPlanConfirmation?.planPath || path.join(activeRoundDirForDocs, FIX_PLAN_FILENAME)
+  )
+  if (fixPlanInfo) {
+    pushDoc({
+      id: 'fixPlan',
+      kind: 'fixPlan',
+      fileName: path.basename(fixPlanInfo.path),
+      mtimeMs: fixPlanInfo.mtimeMs,
+      size: fixPlanInfo.size,
+      fullPath: fixPlanInfo.path
+    })
+  }
+  const slotLabelsForPlan = buildSlotLabelMap(run)
+  try {
+    for (const name of fs.readdirSync(activeRoundDirForDocs).sort()) {
+      const am = name.match(/^fix-plan-approval-([a-z0-9_-]+)\.md$/i)
+      if (!am || !isValidReviewerSlotId(am[1])) continue
+      const apprInfo = resolveRegularFileInsideDir(reportDir, path.join(activeRoundDirForDocs, name))
+      if (!apprInfo) continue
+      const aSlot = am[1]
+      pushDoc({
+        id: `fixPlan:${aSlot}`,
+        kind: 'fixPlan',
+        agent: baseAgentOf(aSlot),
+        ...(isExtraSlotId(aSlot) ? { slotId: aSlot } : {}),
+        ...(slotLabelsForPlan.get(aSlot) ? { displayLabel: slotLabelsForPlan.get(aSlot) } : {}),
+        fileName: path.basename(apprInfo.path),
+        mtimeMs: apprInfo.mtimeMs,
+        size: apprInfo.size,
+        fullPath: apprInfo.path
+      })
+    }
+  } catch { /* ignore */ }
   const revisedProposalInfo = resolveRegularFileInsideDir(reportDir, path.join(activeRoundDirForDocs, 'revised-proposal.md'))
   const proposalBriefInfo =
     revisedProposalInfo ??
@@ -1954,6 +2040,12 @@ export function readRunReportDocument(
   } else if (options.kind === 'lead') {
     selected = docs.find(d => d.id === 'lead')
     if (!selected) return { ok: false, error: 'Lead confirmation report is not available yet' }
+  } else if (options.kind === 'fixPlan') {
+    selected =
+      (targetSlot && isValidReviewerSlotId(targetSlot) ? docs.find(d => d.id === `fixPlan:${targetSlot}`) : undefined) ??
+      docs.find(d => d.id === 'fixPlan') ??
+      docs.find(d => d.kind === 'fixPlan')
+    if (!selected) return { ok: false, error: 'Fix plan document is not available yet' }
   } else if (options.kind === 'proposal') {
     selected = docs.find(d => d.id === 'proposal')
     if (!selected) return { ok: false, error: 'Proposal brief is not available yet' }

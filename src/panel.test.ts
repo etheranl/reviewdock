@@ -7586,3 +7586,152 @@ test('Codex P0/P1 & Item 117 Real-Viewport Audit: disabled styles, 0-reviewer/no
   runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
 
+test('Item #119 Pre-Fix Plan Confirmation UI: planConfirming badge & row, attempt 2 revising, rejected/unparsed fail-closed notices, open-fix-plan reader, and 330x660 + 264x528 x 11 locales zero overflow', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(ok => setTimeout(ok, 20));
+      function check(ok, msg) { if (!ok) errors.push(msg); }
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision || 1;
+        const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+        fixture.uiLocale = 'zh';
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.leadReviewer = 'codex';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        const basePlanRun = {
+          runId: 'run-119-ui',
+          revision: 10,
+          clientRequestId: 'req-119-ui',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 12000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          workspaceId: 'ws-119-ui',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/reports/run-119-ui',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          resolvedScopeSummary: 'uncommitted: 1 file',
+          dispatchSettled: true,
+          dispatchMode: 'orchestrated',
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: true,
+          fixWithReviewer: false,
+          fixPlan: { executor: 'origin', agent: 'claude', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+          leadReviewer: 'codex',
+          leadConfirmation: { slotId: 'codex', agent: 'codex', phase: 'confirmed', reportPath: '/tmp/reports/run-119-ui/lead-confirmation.md', confirmedCount: 1, rejectedCount: 0, downgradedCount: 0, completedAt: Date.now() - 4000 },
+          fixPlanConfirmation: {
+            phase: 'confirming',
+            attempt: 1,
+            maxAttempts: 2,
+            confirmers: ['codex'],
+            planPath: '/tmp/reports/run-119-ui/fix-plan.md',
+            startedAt: Date.now() - 3000
+          },
+          gate: { verdict: 'IN_PROGRESS', reason: 'planConfirming', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 2, canAutoPass: true },
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/reports/run-119-ui/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', requested: {}, effective: { model: 'claude-sonnet-4-6' }, reportPath: '/tmp/reports/run-119-ui/claude-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+          ]
+        };
+
+        window.nextLatestRun = copy(basePlanRun);
+        window.nextRunStatus = copy(basePlanRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-119-ui', displayName: 'demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+
+        // 1. Running stage badge & plan row in zh
+        const badge1 = q('.run-verdict-badge');
+        check(Boolean(badge1 && badge1.textContent.includes('确认修复思路')), 'Running badge shows 确认修复思路: ' + (badge1 && badge1.textContent));
+        const planRow = q('[data-fix-plan-confirmation="confirming"]');
+        check(Boolean(planRow), 'Fix plan confirmation row rendered');
+        check(Boolean(planRow && planRow.textContent.includes('第 1/2 次')), 'Attempt 1/2 rendered in plan row: ' + (planRow && planRow.textContent));
+
+        // Clicking plan row opens fixPlan document in built-in reader!
+        const openPlanBtn = q('[data-action="open-fix-plan"]');
+        check(Boolean(openPlanBtn), 'open-fix-plan button rendered');
+        if (openPlanBtn) {
+          openPlanBtn.click();
+          await tick();
+          const readCall = calls.find(c => c.method === 'cr.readReport' && c.input && c.input.kind === 'fixPlan');
+          check(Boolean(readCall), 'Clicking plan row requests cr.readReport(kind: fixPlan)');
+          if (pending['cr.readReport']) {
+            pending['cr.readReport'].ok({
+              ok: true,
+              activeId: 'fixPlan',
+              fileName: 'fix-plan.md',
+              content: '# Fix Plan\\n- Fix RD-001',
+              docs: [{ id: 'fixPlan', kind: 'fixPlan', fileName: 'fix-plan.md', mtimeMs: Date.now(), size: 32 }]
+            });
+            await tick();
+          }
+          const closeReader = q('[data-action="close-report-viewer"]');
+          if (closeReader) closeReader.click();
+          await tick();
+        }
+
+        // 2. Revising attempt 2/2 badge across all 11 locales with zero overflow at 330px & 264px
+        let runRev = 10;
+        const revisingRun = copy(basePlanRun);
+        revisingRun.revision = ++runRev;
+        revisingRun.fixPlanConfirmation.phase = 'revising';
+        revisingRun.fixPlanConfirmation.attempt = 2;
+        events['cr.runChanged'](copy(revisingRun));
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'No horizontal overflow during planConfirming at ' + window.innerWidth + 'px in ' + loc + ': ' + document.documentElement.scrollWidth);
+          const b = q('.run-verdict-badge');
+          check(Boolean(b && b.textContent.includes('2/2')), 'Attempt 2/2 badge shown in ' + loc + ': ' + (b && b.textContent));
+        }
+
+        // 3. Fail-closed rejected state notice
+        const rejectedRun = copy(basePlanRun);
+        rejectedRun.revision = ++runRev;
+        rejectedRun.completedAt = Date.now();
+        rejectedRun.fixPlanConfirmation.phase = 'rejected';
+        rejectedRun.fixPlanConfirmation.error = 'Reviewer rejected plan after attempt 2';
+        rejectedRun.gate = { ...rejectedRun.gate, verdict: 'BLOCKED', reason: 'fixPlanRejected' };
+        events['cr.runChanged'](copy(rejectedRun));
+        await tick();
+        check(Boolean(q('[data-fix-plan-notice="rejected"]')), 'Fail-closed rejected notice rendered');
+        check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'No overflow on rejected plan state at ' + window.innerWidth + 'px');
+
+        // 4. Fail-closed unparsed state notice
+        const unparsedRun = copy(basePlanRun);
+        unparsedRun.revision = ++runRev;
+        unparsedRun.completedAt = Date.now();
+        unparsedRun.fixPlanConfirmation.phase = 'unparsed';
+        unparsedRun.fixPlanConfirmation.error = 'Malformed reviewdock-fix-plan-approval JSON';
+        unparsedRun.gate = { ...unparsedRun.gate, verdict: 'INCOMPLETE', reason: 'fixPlanUnparsed' };
+        events['cr.runChanged'](copy(unparsedRun));
+        await tick();
+        check(Boolean(q('[data-fix-plan-notice="unparsed"]')), 'Fail-closed unparsed notice rendered');
+        check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'No overflow on unparsed plan state at ' + window.innerWidth + 'px');
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario, { width: 330, height: 660 })
+  runPanelInChromium(t, scenario, { width: 264, height: 528 })
+})
+

@@ -562,9 +562,10 @@ test('In-Place Continue +1 Protocol: keeps cr-models.json untouched, preserves R
       },
       { fromRound: 2, fromMaxRounds: 2, toMaxRounds: 3, remainingHigh: 1, remainingMedium: 0 }
     )
-    assert.equal(continued.fixHandoff?.phase, 'fixing')
+    assert.equal(continued.fixPlanConfirmation?.phase, 'pending')
+    assert.deepEqual(continued.fixPlanConfirmation?.confirmers, ['codex'])
     assert.equal(continued.gate?.verdict, 'IN_PROGRESS')
-    assert.equal(continued.gate?.reason, 'fixing')
+    assert.equal(continued.gate?.reason, 'planConfirming')
 
     // 3. Convergence halt MUST NOT immediately trip before Round 3 completes
     assert.equal(evaluateConvergenceHalt(continued), undefined)
@@ -601,7 +602,19 @@ test('In-Place Continue +1 Protocol: keeps cr-models.json untouched, preserves R
     assert.match(winSpec, /Invoke-OrcaCapture/)
     assert.doesNotMatch(winSpec, /\$\(date -u/)
 
-    // 6. Simulate Round 3 Fix Phase writing round-3/fix-summary-codex.md & modifying src/auth.ts
+    // 6. Simulate Round 3 Pre-Fix Plan Confirmation (Lead codex approves), then Fix Phase writing round-3/fix-summary-codex.md & modifying src/auth.ts
+    fs.writeFileSync(
+      path.join(dir, 'round-3', 'fix-plan.md'),
+      '<!-- reviewdock-fix-plan {"round":3,"attempt":1,"fixer":"codex","targetIssueIds":["RD-001"],"confirmers":["codex"]} -->\nPlan for RD-001.\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-3', 'fix-plan-approval-codex.md'),
+      '```reviewdock-fix-plan-approval\n{"round":3,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"Approved"}\n```\n'
+    )
+    const afterPlanApprove = reconcileRunStatus(initialRun.clientRequestId)!
+    assert.equal(afterPlanApprove.fixPlanConfirmation?.phase, 'approved')
+    assert.equal(afterPlanApprove.fixHandoff?.phase, 'fixing')
+
     fs.writeFileSync(path.join(wsPath, 'src', 'auth.ts'), 'export function check(x: unknown) { return typeof x === "string" && x.length > 0 }\n')
     fs.writeFileSync(
       path.join(dir, 'round-3', 'fix-summary-codex.md'),
@@ -743,6 +756,15 @@ test('Repeated Manual Extensions (2 -> 3 -> 4) & Cross-Round LIFO Patch Undo / F
     assert.equal(cur.maxRounds, 3)
     const contentBeforeR3 = fs.readFileSync(path.join(wsPath, 'src', 'auth.ts'), 'utf8')
     const contentAfterR3 = 'export function check(x: any) { return x != null && x !== "" }\n'
+    fs.writeFileSync(
+      path.join(dir, 'round-3', 'fix-plan.md'),
+      '<!-- reviewdock-fix-plan {"round":3,"attempt":1,"fixer":"codex","targetIssueIds":["RD-001"],"confirmers":["codex"]} -->\nPlan R3.\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-3', 'fix-plan-approval-codex.md'),
+      '```reviewdock-fix-plan-approval\n{"round":3,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"Approved R3"}\n```\n'
+    )
+    reconcileRunStatus(run.clientRequestId)
     fs.writeFileSync(path.join(wsPath, 'src', 'auth.ts'), contentAfterR3)
     fs.writeFileSync(
       path.join(dir, 'round-3', 'fix-summary-codex.md'),
@@ -766,6 +788,15 @@ test('Repeated Manual Extensions (2 -> 3 -> 4) & Cross-Round LIFO Patch Undo / F
     assert.equal(cur.maxRounds, 4)
     assert.equal(cur.manualExtensions?.length, 2)
     const contentAfterR4 = 'export function check(x: any) { return typeof x === "string" && x.trim().length > 0 }\n'
+    fs.writeFileSync(
+      path.join(dir, 'round-4', 'fix-plan.md'),
+      '<!-- reviewdock-fix-plan {"round":4,"attempt":1,"fixer":"codex","targetIssueIds":["RD-002"],"confirmers":["codex"]} -->\nPlan R4.\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-4', 'fix-plan-approval-codex.md'),
+      '```reviewdock-fix-plan-approval\n{"round":4,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"Approved R4"}\n```\n'
+    )
+    reconcileRunStatus(run.clientRequestId)
     fs.writeFileSync(path.join(wsPath, 'src', 'auth.ts'), contentAfterR4)
     fs.writeFileSync(
       path.join(dir, 'round-4', 'fix-summary-codex.md'),
@@ -1013,7 +1044,7 @@ test('Fail-Closed Concurrency, Convergence-Halt Recovery, Stop Safety, and Batch
     assert.equal(continued.convergenceHalted, undefined)
     assert.equal(continued.stopRequestedAt, undefined)
     assert.equal(fs.existsSync(path.join(dir, 'stop-requested.json')), false)
-    assert.equal(readCoordinatorState(dir)?.phase, 'fixing')
+    assert.equal(readCoordinatorState(dir)?.phase, 'plan-confirming')
     assert.equal(evaluateConvergenceHalt(continued), undefined)
 
     // Reject a second call while active!
@@ -1022,7 +1053,16 @@ test('Fail-Closed Concurrency, Convergence-Halt Recovery, Stop Safety, and Batch
       /active/i
     )
 
-    // Simulate Round 3 where codex succeeds, claude fails -> stopped/incomplete -> Batch 3 Retry carry-forward works!
+    // Simulate Round 3 pre-fix plan approval, then codex succeeds, claude fails -> stopped/incomplete -> Batch 3 Retry carry-forward works!
+    fs.writeFileSync(
+      path.join(dir, 'round-3', 'fix-plan.md'),
+      '<!-- reviewdock-fix-plan {"round":3,"attempt":1,"fixer":"codex","targetIssueIds":["RD-001"],"confirmers":["codex"]} -->\nPlan R3.\n'
+    )
+    fs.writeFileSync(
+      path.join(dir, 'round-3', 'fix-plan-approval-codex.md'),
+      '```reviewdock-fix-plan-approval\n{"round":3,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"Approved"}\n```\n'
+    )
+    reconcileRunStatus(run.clientRequestId)
     fs.writeFileSync(
       path.join(dir, 'round-3', 'fix-summary-codex.md'),
       '<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":0,"changedFiles":[],"testsPassed":true} -->\n'

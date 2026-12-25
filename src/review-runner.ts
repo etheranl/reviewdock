@@ -30,11 +30,12 @@ export {
 } from './runner/architecture-lens'
 
 export {
-  assessReportFileReadiness, isReportActivelyBeingWritten, LEAD_CONFIRMATION_FILENAME, normalizeLeadRejectionCategory, parseFixSummaryMarkdown,
+  assessReportFileReadiness, evaluateFixPlanApprovals, FIX_PLAN_FILENAME, isReportActivelyBeingWritten, LEAD_CONFIRMATION_FILENAME, MAX_FIX_PLAN_ATTEMPTS, normalizeLeadRejectionCategory, parseFixPlanApprovalMarkdown, parseFixPlanMarkdown, parseFixSummaryMarkdown,
   parseLaunchReceipt, parseLeadConfirmationMarkdown, parseOrchestrationDispatchOut, parseReviewArchitectureLensBlock,
   parseReviewCoverageBlock, parseReviewCrossReviewBlock, parseReviewReportSummary,
-  parseReviewVerificationBlock, readCoordinatorDecision, readLeadConfirmationReport, recomputeRunDedupedFindings,
-  resolveLeadConfirmationFilePath
+  parseReviewVerificationBlock, readCoordinatorDecision, readFixPlanApprovalReport, readFixPlanReport, readLeadConfirmationReport, recomputeRunDedupedFindings,
+  resolveFixPlanApprovalFileName, resolveLeadConfirmationFilePath,
+  type FixPlanApprovalAggregateStatus, type FixPlanApprovalEvaluation
 } from './runner/report-parse'
 
 export {
@@ -50,11 +51,12 @@ export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareT
 export {
   countRemainingActionableBlocking, evaluateContinueFixAndReReview, evaluateContinueNextRound, evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
+  isFixPlanConfirmationPendingOrActive, isFixPlanConfirmationRequired,
   isIntraRoundArchCrossReviewEnabled, isIntraRoundArchCrossReviewPendingOrActive, isIntraRoundPeerCrossReviewEnabled,
   isLeadConfirmationEnabled, isLeadConfirmationPendingOrActive, isLeadConfirmationRequiredForRound,
   isLegacyArchCrossReviewRun, isProposerSequentialFixPlan, isRunActive, needsMoreCycles,
   resolveEffectiveFixPlan, resolveEffectiveMaxRounds, resolveFixPatchFileName, resolveFixPlan,
-  resolveNextRound, resolveReReviewersForFixPlan, roundGate
+  resolveFixPlanConfirmers, resolveNextRound, resolveReReviewersForFixPlan, roundGate
 } from './runner/gate'
 
 export {
@@ -86,7 +88,7 @@ export { reapplyFixerPatch, revertFixerPatch } from './runner/patch'
 
 export { evaluateArchitectureCrossReview, evaluateConvergenceHalt } from './runner/convergence'
 
-export { probeRunLiveStates, reconcileExternalRunState, reconcileRunStatus } from './runner/reconcile'
+export { probeRunLiveStates, reconcileExternalRunState, reconcileFixPlanConfirmationState, reconcileRunStatus } from './runner/reconcile'
 
 export {
   buildStopReviewPrompt, buildStopSingleLinePrompt, finalizeRunLifecycle,

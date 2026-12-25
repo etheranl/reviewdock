@@ -33,6 +33,7 @@ import {
   resolveEffectiveFixPlan,
   resolveEffectiveMaxRounds,
   resolveFixPatchFileName,
+  resolveFixPlanConfirmers,
   resolveReReviewersForFixPlan,
   roundGate
 } from './gate'
@@ -51,7 +52,7 @@ import {
   FULL_REPO_SKIP_PATTERNS,
   sanitizeInlineRepoValue
 } from './scope'
-import { LEAD_CONFIRMATION_FILENAME } from './report-parse'
+import { FIX_PLAN_FILENAME, LEAD_CONFIRMATION_FILENAME, MAX_FIX_PLAN_ATTEMPTS, resolveFixPlanApprovalFileName } from './report-parse'
 import { PREPARE_TRIAGE_SCRIPT_FILENAME } from './triage-script'
 import type { CrossReviewHandoffContext, Run } from './types'
 
@@ -1047,6 +1048,11 @@ export function buildCoordinatorSpecMarkdown(
     )
   }
   if (hasAutoFix) {
+    if (plan.executor === 'origin') {
+      stateCheckpointBullets.push(
+        `- **During Step 2.8 Pre-Fix Plan Negotiation & Confirmation (Non-Reviewer Fixer)**: before editing ANY code/docs when blocking High/Medium findings remain, update \`phase: "plan-confirming"\`, \`fixPlanPath: "${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\` (or \`2\` on revision), and \`fixPlanDispatches\` BEFORE entering \`phase: "fixing"\`.`
+      )
+    }
     stateCheckpointBullets.push(
       `- **After Step 3 triage / modification decision**: update \`phase\` (\`"fixing" | "skipped" | "halted" | "completed"\`), \`decision\` (\`"fixed" | "skipped" | "halted" | "blocked"\`), \`reason\`, and \`fixSummaryPath\`.`
     )
@@ -1211,6 +1217,18 @@ export function buildCoordinatorSpecMarkdown(
       ) + ' Submit your triage disposition and rationale rather than self-declaring a final gate verdict.',
       keepSubReviewersOpen
         ? '5. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
+        : (hasAutoFix && plan.executor === 'origin')
+          ? (leadSlot
+              ? (isWin
+                  ? `5. Reviewer session reuse & cleanup (Lead + Pre-Fix Plan Confirmation): do **NOT** call \`worker-release\` on Lead Reviewer \`${leadSlot}\` after initial review or after Lead Confirmation — keep \`${leadSlot}\` alive to confirm your Step 2.8 fix plan via \`& $orca orchestration send --to dispatch:<leadDispatchId>\` whenever High/Medium blockers remain. Release non-Lead sub-reviewers once their reports land, and release \`${leadSlot}\` AFTER Step 2.8 fix-plan confirmation settles (or immediately if zero blocking findings remain or \`stop-requested.json\` appears).`
+                  : `5. Reviewer session reuse & cleanup (Lead + Pre-Fix Plan Confirmation): do **NOT** call \`worker-release\` on Lead Reviewer \`${leadSlot}\` after initial review or after Lead Confirmation — keep \`${leadSlot}\` alive to confirm your Step 2.8 fix plan via \`"$ORCA" orchestration send --to dispatch:<leadDispatchId>\` whenever High/Medium blockers remain. Release non-Lead sub-reviewers once their reports land, and release \`${leadSlot}\` AFTER Step 2.8 fix-plan confirmation settles (or immediately if zero blocking findings remain or \`stop-requested.json\` appears).`)
+              : isIntraArchCross
+                ? (isWin
+                    ? `5. Reviewer session reuse & cleanup (Peer Cross-Review + Pre-Fix Plan Confirmation): do **NOT** call \`worker-release\` after Sub-phase ${round}.1 (keep live worker sessions available for Sub-phase ${round}.2 intra-round peer cross-review) and keep blocking-finding proposer reviewer(s) alive through Step 2.8 pre-fix plan confirmation via \`& $orca orchestration send --to dispatch:<dispatchId>\`. Release non-blocking reviewers after cross-review, and release plan-confirmer reviewer(s) AFTER Step 2.8 settles (or immediately if zero blocking findings remain or \`stop-requested.json\` appears).`
+                    : `5. Reviewer session reuse & cleanup (Peer Cross-Review + Pre-Fix Plan Confirmation): do **NOT** call \`worker-release\` after Sub-phase ${round}.1 (keep live worker sessions available for Sub-phase ${round}.2 intra-round peer cross-review) and keep blocking-finding proposer reviewer(s) alive through Step 2.8 pre-fix plan confirmation via \`"$ORCA" orchestration send --to dispatch:<dispatchId>\`. Release non-blocking reviewers after cross-review, and release plan-confirmer reviewer(s) AFTER Step 2.8 settles (or immediately if zero blocking findings remain or \`stop-requested.json\` appears).`)
+                : (isWin
+                    ? '5. Reviewer session reuse & cleanup (Pre-Fix Plan Confirmation): never pass `--keep-open`; keep any reviewer that raised High/Medium blocking findings alive until Step 2.8 pre-fix plan confirmation settles (reuse via `& $orca orchestration send --to dispatch:<dispatchId>`), then release it promptly via `& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json` (or immediately if zero blocking findings remain or `stop-requested.json` appears).'
+                    : '5. Reviewer session reuse & cleanup (Pre-Fix Plan Confirmation): never pass `--keep-open`; keep any reviewer that raised High/Medium blocking findings alive until Step 2.8 pre-fix plan confirmation settles (reuse via `"$ORCA" orchestration send --to dispatch:<dispatchId>`), then release it promptly via `"$ORCA" orchestration worker-release --environment local --dispatch <dispatchId> --json` (or immediately if zero blocking findings remain or `stop-requested.json` appears).'))
         : isIntraArchCross
           ? (isWin
               ? `5. Sub-reviewer session reuse & cleanup: do **NOT** call \`worker-release\` after Sub-phase ${round}.1 (keep live worker sessions available for Sub-phase ${round}.2 intra-round peer cross-review via \`& $orca orchestration send --to dispatch:<dispatchId>\`). Release settled sub-reviewers AFTER this round's cross-review completes via \`& $orca orchestration worker-release --environment local --dispatch <dispatchId> --json\` (or immediately if \`stop-requested.json\` appears), keeping this coordinator conversation open.`
@@ -1514,11 +1532,128 @@ export function buildCoordinatorSpecMarkdown(
     const authorFixSummaryPath = path.join(run.reportDir, `fix-summary-${authorAgent}.md`)
     const decisionFilePath = path.join(run.reportDir, 'coordinator-decision.json')
     const authorPatchPath = path.join(run.reportDir, resolveFixPatchFileName('origin', authorAgent))
+    const fixPlanPath = path.join(run.reportDir, FIX_PLAN_FILENAME)
+    const checkFixPlanCmd = isWin
+      ? `node ${powershellSingleQuote(prepareTriagePath)} --check-fix-plan`
+      : `node ${shellSingleQuote(prepareTriagePath)} --check-fix-plan`
     const keepOpenFlag = keepSubReviewersOpen ? ' --keep-open' : ''
+    const planConfirmerCandidates = leadSlot ? [leadSlot] : originLineup
+    const planFallbackLines = planConfirmerCandidates.map((slotId) => {
+      const baseAgent = baseAgentOf(slotId)
+      const eff = launchSettings(slotId, config, catalog)
+      const sameBaseCount = originLineup.filter(s => baseAgentOf(s) === baseAgent).length
+      const customLabel = isExtraSlotId(slotId) ? config.extraSlots?.[slotId]?.label : undefined
+      const launchedItem = run.launched.find(x => slotKeyOf(x) === slotId)
+      const displayLabel =
+        launchedItem?.displayLabel ||
+        (sameBaseCount > 1
+          ? formatSlotDisplayLabel(slotId, eff.model ? eff : undefined, catalog, originLineup, customLabel)
+          : slotId)
+      const hookNote = baseAgent === 'devin'
+        ? ` (Devin \`DEVIN_MODEL\` bound via active-run hook on \`spec-plan-${slotId}.md\`)`
+        : baseAgent === 'codex' && eff.serviceTier
+          ? ` (Codex \`service_tier=${eff.serviceTier}\` bound via active-run hook on \`spec-plan-${slotId}.md\`)`
+          : ''
+      const planSpecPath = path.join(run.reportDir, `spec-plan-${slotId}.md`)
+      const planOutPath = path.join(run.reportDir, `dispatch-plan-${slotId}.out`)
+      const planErrPath = path.join(run.reportDir, `dispatch-plan-${slotId}.err`)
+      const planTaskTitle = `[CR Plan R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})`
+      if (isWin) {
+        const psArgs: string[] = [
+          `'orchestration'`, `'worker-start'`,
+          `'--environment'`, `'local'`,
+          `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
+          `'--agent'`, powershellSingleQuote(baseAgent)
+        ]
+        if (baseAgent !== 'devin' && eff.model) {
+          psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
+          if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+        }
+        psArgs.push(
+          `'--spec-file'`, powershellSingleQuote(planSpecPath),
+          `'--task-title'`, powershellSingleQuote(planTaskTitle)
+        )
+        if (keepSubReviewersOpen) psArgs.push(`'--keep-open'`)
+        psArgs.push(`'--json'`)
+        return `- \`${slotId}\` (${displayLabel})${hookNote}: fallback \`Invoke-OrcaCapture (@(${psArgs.join(', ')}) + $runArgs) ${powershellSingleQuote(planOutPath)} ${powershellSingleQuote(planErrPath)}\``
+      }
+      const shParts = [
+        `"$ORCA"`, 'orchestration', 'worker-start',
+        '--environment', 'local',
+        '--worktree', workerWorktreeArg,
+        '--agent', baseAgent
+      ]
+      if (baseAgent !== 'devin' && eff.model) {
+        shParts.push('--model', shellSingleQuote(eff.model))
+        if (eff.effort) shParts.push('--effort', shellSingleQuote(eff.effort))
+      }
+      shParts.push(
+        '--spec-file', shellSingleQuote(planSpecPath),
+        '--task-title', shellSingleQuote(planTaskTitle)
+      )
+      if (keepSubReviewersOpen) shParts.push('--keep-open')
+      shParts.push('--json', '${RUN_ID:+--run} ${RUN_ID:+"$RUN_ID"}')
+      return `- \`${slotId}\` (${displayLabel})${hookNote}: fallback \`${shParts.join(' ')} >${shellSingleQuote(planOutPath)} 2>${shellSingleQuote(planErrPath)}\``
+    })
+    const planReuseSnippet = isWin
+      ? [
+          '```powershell',
+          `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
+          '# Prefer reusing each confirmer\'s live session to preserve full review context:',
+          `$planSpec = Join-Path ${powershellSingleQuote(run.reportDir)} "spec-plan-$slotId.md"`,
+          `$planOut = Join-Path ${powershellSingleQuote(run.reportDir)} "dispatch-plan-$slotId.out"`,
+          `$planErr = Join-Path ${powershellSingleQuote(run.reportDir)} "dispatch-plan-$slotId.err"`,
+          `$sendOut = Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$r1DispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(`[CR Plan R${round}] Pre-Fix Plan Confirmation`)}, '--body-file', $planSpec, '--json') $planOut $planErr`,
+          '```'
+        ].join('\n')
+      : [
+          '```sh',
+          `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
+          '# Prefer reusing each confirmer\'s live session to preserve full review context:',
+          `"$ORCA" orchestration send --environment local --to "dispatch:$R1_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR Plan R${round}] Pre-Fix Plan Confirmation`)} --body-file "${run.reportDir}/spec-plan-$SLOT_ID.md" --json >"${run.reportDir}/dispatch-plan-$SLOT_ID.out" 2>"${run.reportDir}/dispatch-plan-$SLOT_ID.err"`,
+          '```'
+        ].join('\n')
+    const confirmerRuleLine = leadSlot
+      ? `- **Required confirmer**: Lead Reviewer \`${leadSlot}\` ONLY (already curated all findings).`
+      : '- **Required confirmer(s)**: EVERY active reviewer slot that raised at least 1 actionable High/Medium blocking finding (skip reviewers with 0 blocking findings).'
+
+    sections.push(
+      '## Step 2.8 — Pre-Fix Plan Negotiation & Reviewer Confirmation (MANDATORY Before Editing Code — Non-Reviewer Fixer)',
+      [
+        `Because YOU (\`${authorAgent}\`) are the **original session fixer** and NOT an independent reviewer, you MUST communicate your fix plan to the reviewer(s) and receive explicit structured confirmation **BEFORE editing any code or docs** (skip Step 2.8 ONLY if ZERO actionable High/Medium blockers remain, if \`round >= ${run.maxRounds}\`, or if you assess ALL blockers as false positives and submit \`skipped\` with zero code edits):`,
+        confirmerRuleLine,
+        `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "plan-confirming"\`, \`fixPlanPath: "${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\`, and \`fixPlanDispatches\`.`,
+        `2. Atomically write \`${fixPlanPath}\` in ${reportLang} with line 1:`,
+        `   \`<!-- reviewdock-fix-plan {"round":${round},"attempt":1,"fixer":"${authorAgent}","targetIssueIds":["RD-001"],"confirmers":[${leadSlot ? `"${leadSlot}"` : '"<proposerSlot>"'}]} -->\``,
+        '   Include for EVERY blocking `RD-NNN` finding: root cause understanding, exact files & symbols to change, intended behavioral change & explicit non-goals/boundaries, verification tests to run, and (for any partial rejection) your counter-evidence.',
+        `3. Write strictly **READ-ONLY** \`${run.reportDir}/spec-plan-<slotId>.md\` for each required confirmer instructing it to inspect \`${fixPlanPath}\`, \`${ledgerPath}\`, and relevant code (NEVER modify workspace files), and atomically write \`${run.reportDir}/${resolveFixPlanApprovalFileName('<slotId>')}\` containing a mandatory fenced \`reviewdock-fix-plan-approval\` JSON block:`,
+        '```json',
+        JSON.stringify({
+          round,
+          attempt: 1,
+          reviewerSlotId: leadSlot ?? '<slotId>',
+          decision: 'approved',
+          summary: '<concise verdict on fix approach>',
+          items: [
+            { issueId: 'RD-001', decision: 'approved', note: '<optional specific guidance or required adjustment>' }
+          ]
+        }, null, 2),
+        '```',
+        '   Valid `decision` values: `"approved"` | `"revise"` | `"rejected"`. Any item-level `"rejected"` overrides overall to `"rejected"`; any item-level `"revise"` overrides `"approved"` to `"revise"`.',
+        '4. Dispatch to required confirmer(s) (prefer live session reuse via `orchestration send`, clean fallback to `worker-start` preserving frozen Devin/Codex hooks; if 2+ Devin/Codex confirmers fall back to `worker-start` with distinct models/tiers, launch them serially):',
+        planReuseSnippet,
+        ...planFallbackLines,
+        `5. Wait for \`worker_done\` (never poll/sleep), then synchronously verify confirmation via \`${checkFixPlanCmd}\`:`,
+        `   - **\`status === "approved"\`**: ${keepSubReviewersOpen ? 'keep confirmer sessions open (`autoCloseCompletedSessions: false`)' : 'release settled confirmer worker(s) promptly via `orca orchestration worker-release --environment local --dispatch <dispatchId> --json`'}, then proceed to Step 3 code edits!`,
+        `   - **\`status === "revise"\` and \`canRevise === true\` (\`attempt === 1\` of max \`${MAX_FIX_PLAN_ATTEMPTS}\`)**: revise \`${fixPlanPath}\` incorporating the reviewer feedback with \`"attempt":2\`, update \`${stateFile}\` (\`fixPlanAttempt: 2\`), re-send to the \`reviseSlots\` confirmer(s) via \`orchestration send\`, wait for \`worker_done\`, and re-run \`${checkFixPlanCmd}\`.`,
+        `   - **\`status === "rejected"\`, \`status === "unparsed"\`, or still not \`approved\` at \`attempt >= ${MAX_FIX_PLAN_ATTEMPTS}\` (STRICT FAIL-CLOSED HALT)**: do **NOT** edit ANY project file! Release confirmer worker(s), atomically update \`${stateFile}\` with \`{"phase":"halted","decision":"halted","reason":"<exact rejection/unparsed reason>"}\`, and present both \`${fixPlanPath}\` and \`fix-plan-approval-*.md\` to the user for human decision.`
+      ].join('\n')
+    )
+
     sections.push(
       '## Step 3 — Single-Author Minimal Fix, Convergence Lock & Circuit Breaker (Enabled)',
       [
-        `Direct-fix & verification mode is ENABLED under **Single-Author Convergence Rules** (original conversation agent \`${authorAgent}\` is the SOLE code author across ALL rounds; all reviewer workers stay strictly read-only in EVERY round to prevent A↔B edit ping-pong):`,
+        `Direct-fix & verification mode is ENABLED under **Single-Author Convergence Rules** (original conversation agent \`${authorAgent}\` is the SOLE code author across ALL rounds; all reviewer workers stay strictly read-only in EVERY round to prevent A↔B edit ping-pong; **NEVER edit workspace files until Step 2.8 returns \`status === "approved"\`**):`,
         ...(archTargetAwareDirective ? [archTargetAwareDirective] : []),
         '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
         '   - Triage all reports strictly against the Objective Severity Rubric. Discard false positives, style/refactoring preferences, and Low/Info nits (list Low/Info notes in your final summary without editing code).',
@@ -2347,18 +2482,120 @@ export function buildContinuationCoordinatorSpecMarkdown(
     ].join('\n')
   ]
 
-  // Step 1: Workspace Baseline Check & Scoped Fix Phase
+  // Step 1: Pre-Fix Plan Confirmation (origin) + Workspace Baseline Check & Scoped Fix Phase
   if (plan.executor === 'origin') {
     const authorFixSummaryPath = path.join(roundDir, `fix-summary-${authorAgent}.md`)
     const authorPatchPath = path.join(roundDir, resolveFixPatchFileName('origin', authorAgent))
+    const fixPlanPath = path.join(roundDir, FIX_PLAN_FILENAME)
     const captureOriginPatchCmd = isWin
       ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(roundDir)} --capture-patch ${powershellSingleQuote(authorAgent)} --role origin`
       : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(roundDir)} --capture-patch ${shellSingleQuote(authorAgent)} --role origin`
+    const checkFixPlanCmd = isWin
+      ? `node ${powershellSingleQuote(prepareTriagePath)} --dir ${powershellSingleQuote(run.reportDir)} --round-dir ${powershellSingleQuote(roundDir)} --check-fix-plan`
+      : `node ${shellSingleQuote(prepareTriagePath)} --dir ${shellSingleQuote(run.reportDir)} --round-dir ${shellSingleQuote(roundDir)} --check-fix-plan`
+    const contPlanConfirmers = resolveFixPlanConfirmers(
+      {
+        leadReviewer: leadSlot,
+        expected: originLineup,
+        originReviewers: originLineup,
+        launched: run.launched,
+        findingsLedger: ledger,
+        manualContinueRound: nextRound,
+        round: nextRound
+      },
+      ledger
+    )
+    const planParallelCmds: string[] = []
+    const planSeqCmds: string[] = []
+    const planWaitVars: string[] = []
+    const planWinCmds: string[] = []
+    const planConfirmerRows: string[] = []
+    contPlanConfirmers.forEach((slotId, idx) => {
+      const baseAgent = baseAgentOf(slotId)
+      const displayLabel = resolveSlotDisplay(slotId)
+      const eff = resolveSlotSettings(slotId)
+      const specPath = path.join(roundDir, `spec-plan-${slotId}.md`)
+      const apprPath = path.join(roundDir, resolveFixPlanApprovalFileName(slotId))
+      const outPath = path.join(roundDir, `dispatch-plan-${slotId}.out`)
+      const errPath = path.join(roundDir, `dispatch-plan-${slotId}.err`)
+      const sameBase = (sameBaseCounts.get(baseAgent) ?? 1) > 1
+      const taskTitle = `[CR Plan R${nextRound}] ${run.project} (${sameBase ? displayLabel : baseAgent})`
+      const hookNote = baseAgent === 'devin'
+        ? ` · Devin \`DEVIN_MODEL\` bound via active-run hook on \`round-${nextRound}/spec-plan-${slotId}.md\``
+        : baseAgent === 'codex' && eff.serviceTier
+          ? ` · Codex \`service_tier=${eff.serviceTier}\` bound via active-run hook on \`round-${nextRound}/spec-plan-${slotId}.md\``
+          : ''
+      planConfirmerRows.push(`- \`${slotId}\` (${displayLabel})${hookNote} → spec=\`${specPath}\`, approval=\`${apprPath}\``)
+      if (isWin) {
+        planWinCmds.push(buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle }))
+      } else if ((staggerDevinLaunches && baseAgent === 'devin') || (staggerCodexLaunches && baseAgent === 'codex')) {
+        planSeqCmds.push(buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle }))
+      } else {
+        const pVar = `pp${idx + 1}`
+        planWaitVars.push(`"$${pVar}"`)
+        planParallelCmds.push(buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle, parallelVar: pVar }))
+      }
+    })
+    const contPlanReviseReuse = isWin
+      ? `Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$planDispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(`[CR Plan R${nextRound}] Revised Fix Plan (Attempt 2)`)}, '--body-file', $planSpec, '--json') $planOut $planErr`
+      : `"$ORCA" orchestration send --environment local --to "dispatch:$PLAN_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR Plan R${nextRound}] Revised Fix Plan (Attempt 2)`)} --body-file "${roundDir}/spec-plan-$SLOT_ID.md" --json >"${roundDir}/dispatch-plan-$SLOT_ID.out" 2>"${roundDir}/dispatch-plan-$SLOT_ID.err"`
+
     sections.push(
-      `## Step 1 — Workspace Baseline Check & Single-Author Scoped Fix (\`${authorAgent}\`)`,
+      `## Step 1.0 — Pre-Fix Plan Negotiation & Reviewer Confirmation (MANDATORY Before Editing Code — Non-Reviewer Fixer)`,
       [
-        '1. **Workspace Baseline Check (O6)**: Inspect `git status --short` first so you understand existing working-tree changes and never revert unrelated user edits or earlier valid fix patches.',
-        `2. **Scoped Minimal Surgical Fix (\`${authorAgent}\` — SOLE Code Author)**: Fix **ONLY** the remaining active High/Medium blocking findings listed above${leadSlot ? ' in Lead\'s prioritized `#1, #2, ...` order' : ''} (skip Low/Info, Lead-merged duplicates, Lead-rejected/pruned items, and user-rejected/accepted-risk items).`,
+        `Because YOU (\`${authorAgent}\`) are the **original session fixer** and NOT an independent reviewer, you MUST first communicate your fix plan to the required reviewer(s) (\`${contPlanConfirmers.join(', ')}\`) and obtain explicit confirmation **BEFORE editing any workspace file** (prior-round reviewer sessions are already closed, so launch fresh read-only plan-confirmation worker(s) below):`,
+        `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "plan-confirming"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`, \`fixPlanPath: "round-${nextRound}/${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\`, and \`fixPlanDispatches\`.`,
+        `2. Atomically write \`${fixPlanPath}\` in ${reportLang} with line 1:`,
+        `   \`<!-- reviewdock-fix-plan {"round":${nextRound},"attempt":1,"fixer":"${authorAgent}","targetIssueIds":${JSON.stringify(remainingEntries.map(e => e.issueId))},"confirmers":${JSON.stringify(contPlanConfirmers)}} -->\``,
+        `   Detail per-issue root cause, exact files/symbols to edit, boundaries/non-goals, verification tests${options.ownerNotesPath ? `, and how you honor \`${options.ownerNotesPath}\`` : ''}.`,
+        `3. Write strictly **READ-ONLY** \`${roundDir}/spec-plan-<slotId>.md\` for each confirmer referencing \`${fixPlanPath}\`, \`${options.previousLedgerPath}\`${options.ownerNotesPath ? `, \`${options.ownerNotesPath}\`` : ''}, and previous-round reports, requiring atomic output to \`${roundDir}/fix-plan-approval-<slotId>.md\` with a fenced \`reviewdock-fix-plan-approval\` JSON block (\`{"round":${nextRound},"attempt":1,"reviewerSlotId":"<slotId>","decision":"approved|revise|rejected","summary":"...","items":[...]}\`):`,
+        ...planConfirmerRows,
+        '4. Launch read-only plan-confirmation worker(s) (preserving exact frozen models & Devin/Codex hooks):',
+        ...(isWin
+          ? [
+              '```powershell',
+              `$orca = if ($env:ORCA_CLI_COMMAND) { $env:ORCA_CLI_COMMAND } else { 'orca' }`,
+              '$utf8 = [System.Text.UTF8Encoding]::new($false)',
+              'function Invoke-OrcaCapture([string[]]$CmdArgs, [string]$OutFile, [string]$ErrFile) {',
+              '  $errLines = @(); $outLines = @()',
+              '  & $orca @CmdArgs 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $errLines += $_.ToString() } else { $outLines += $_.ToString() } }',
+              '  $outText = ($outLines -join "`n")',
+              '  [System.IO.File]::WriteAllText($OutFile, $outText, $utf8)',
+              '  if ($ErrFile) { [System.IO.File]::WriteAllText($ErrFile, ($errLines -join "`n"), $utf8) }',
+              '  return $outText',
+              '}',
+              `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
+              `$runJson = Invoke-OrcaCapture @('orchestration', 'run-create', '--environment', 'local', '--objective', ${powershellSingleQuote(objective)}, '--json') ${powershellSingleQuote(runMetaFile)} ''`,
+              '$runMeta = try { $runJson | ConvertFrom-Json } catch { $null }',
+              '$runId = if ($runMeta -and $runMeta.result -and $runMeta.result.runId) { $runMeta.result.runId } elseif ($runMeta -and $runMeta.result -and $runMeta.result.id) { $runMeta.result.id } elseif ($runMeta -and $runMeta.runId) { $runMeta.runId } elseif ($runMeta -and $runMeta.id) { $runMeta.id } else { "" }',
+              '$runArgs = if ($runId) { @(\'--run\', "$runId") } else { @() }',
+              ...planWinCmds,
+              '```'
+            ]
+          : [
+              '```sh',
+              'ORCA="${ORCA_CLI_COMMAND:-orca}"',
+              `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
+              `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
+              `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+              `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+              ...planParallelCmds,
+              ...planSeqCmds,
+              ...(planWaitVars.length > 0 ? [`wait ${planWaitVars.join(' ')}`] : []),
+              '```'
+            ]),
+        `5. Wait for \`worker_done\`, then synchronously validate via \`${checkFixPlanCmd}\`:`,
+        `   - **\`status === "approved"\`**: ${keepSubReviewersOpen ? 'keep plan-confirmer session(s) open per `autoCloseCompletedSessions: false`' : 'release settled plan-confirmer worker(s) promptly via `orca orchestration worker-release --environment local --dispatch <planDispatchId> --json`'}, then proceed to Step 1.1!`,
+        `   - **\`status === "revise"\` and \`canRevise === true\` (\`attempt === 1\` of max \`${MAX_FIX_PLAN_ATTEMPTS}\`)**: revise \`${fixPlanPath}\` with \`"attempt":2\`, update \`${stateFile}\` (\`fixPlanAttempt: 2\`), reuse the still-open confirmer worker(s) via \`${contPlanReviseReuse}\`, wait for \`worker_done\`, and re-run \`${checkFixPlanCmd}\`.`,
+        `   - **\`status === "rejected"\`, \`status === "unparsed"\`, or still not \`approved\` at \`attempt >= ${MAX_FIX_PLAN_ATTEMPTS}\` (STRICT FAIL-CLOSED HALT)**: do **NOT** edit ANY project file! Release plan-confirmer worker(s), update \`${stateFile}\` to \`phase: "halted"\`, \`decision: "halted"\`, and stop cleanly without running Step 1.1 or Step 2.`
+      ].join('\n')
+    )
+
+    sections.push(
+      `## Step 1.1 — Workspace Baseline Check & Single-Author Scoped Fix (\`${authorAgent}\` — ONLY After Step 1.0 Approval)`,
+      [
+        '1. **Precondition & Workspace Baseline Check (O6)**: Proceed **ONLY** after Step 1.0 `--check-fix-plan` returned `status === "approved"`. Inspect `git status --short` first so you understand existing working-tree changes and never revert unrelated user edits or earlier valid fix patches.',
+        `2. **Scoped Minimal Surgical Fix (\`${authorAgent}\` — SOLE Code Author)**: Fix **ONLY** the remaining active High/Medium blocking findings listed above according to the approved \`${fixPlanPath}\`${leadSlot ? ' in Lead\'s prioritized `#1, #2, ...` order' : ''} (skip Low/Info, Lead-merged duplicates, Lead-rejected/pruned items, and user-rejected/accepted-risk items).`,
         '3. **Verification & Git Guardrail**: Run relevant typechecks, builds, and tests. **NEVER** run `git commit`, `git push`, `git reset --hard`, or switch branches.',
         `4. **Write Isolated Fix Summary & Patch**:`,
         `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` plus a fenced \`reviewdock-dispositions\` JSON array covering every remaining blocking \`RD-NNN\` issueId.`,

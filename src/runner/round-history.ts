@@ -9,6 +9,7 @@ import type {
   CrFixHandoffState,
   CrFixHistoryEntry,
   CrFixPlan,
+  CrFixPlanConfirmationState,
   CrFixStep,
   CrGateVerdict,
   CrGetRoundSnapshotResult,
@@ -19,6 +20,7 @@ import type {
   CrRoundIndexEntry,
   CrRoundSnapshot,
   CrRoundSnapshotFinding,
+  CrRoundSnapshotFixPlan,
   CrRoundSnapshotFixProcess,
   CrRoundSnapshotFixStep,
   CrRoundSnapshotLead,
@@ -83,6 +85,7 @@ export type FrozenRoundSnapshotFile = {
   launched: CrReviewAgentLaunchResult[]
   leadReviewer?: ReviewerSlotId
   leadConfirmation?: CrLeadConfirmationState
+  fixPlanConfirmation?: CrFixPlanConfirmationState
   fixHandoff?: CrFixHandoffState
   architectureCrossReview?: CrArchitectureCrossReviewState
   manualExtensions?: CrManualExtensionEntry[]
@@ -228,6 +231,7 @@ export function freezePriorRoundSnapshot(run: Run, reportDirRaw: string, fromRou
     launched: structuredClone(run.launched),
     ...(run.leadReviewer ? { leadReviewer: run.leadReviewer } : {}),
     ...(run.leadConfirmation ? { leadConfirmation: structuredClone(run.leadConfirmation) } : {}),
+    ...(run.fixPlanConfirmation ? { fixPlanConfirmation: structuredClone(run.fixPlanConfirmation) } : {}),
     ...(run.fixHandoff ? { fixHandoff: structuredClone(run.fixHandoff) } : {}),
     ...(run.architectureCrossReview ? { architectureCrossReview: structuredClone(run.architectureCrossReview) } : {}),
     ...(Array.isArray(run.manualExtensions) && run.manualExtensions.length > 0
@@ -1386,6 +1390,7 @@ export function buildRoundSnapshot(
   // Resolve source metadata (priority: current latestRun -> frozen snapshot -> matching sibling run-meta -> legacy disk reconstruction)
   let rawLaunched: CrReviewAgentLaunchResult[]
   let rawLead: CrLeadConfirmationState | undefined
+  let rawFixPlanConfirmation: CrFixPlanConfirmationState | undefined
   let leadReviewer: ReviewerSlotId | undefined
   let rawFixHandoff: CrFixHandoffState | undefined
   let gate: CrRunGate
@@ -1399,6 +1404,7 @@ export function buildRoundSnapshot(
   if (isLatest) {
     rawLaunched = latestRun.launched
     rawLead = latestRun.leadConfirmation
+    rawFixPlanConfirmation = latestRun.fixPlanConfirmation
     leadReviewer = latestRun.leadReviewer
     rawFixHandoff = latestRun.fixHandoff
     gate = latestRun.gate ?? evaluateGate(latestRun)
@@ -1418,6 +1424,7 @@ export function buildRoundSnapshot(
     if (frozen) {
       rawLaunched = frozen.launched
       rawLead = frozen.leadConfirmation
+      rawFixPlanConfirmation = frozen.fixPlanConfirmation
       leadReviewer = frozen.leadReviewer
       rawFixHandoff = frozen.fixHandoff
       reviewMode = frozen.reviewMode
@@ -1444,6 +1451,7 @@ export function buildRoundSnapshot(
     } else if (siblingMeta) {
       rawLaunched = siblingMeta.launched
       rawLead = siblingMeta.leadConfirmation
+      rawFixPlanConfirmation = siblingMeta.fixPlanConfirmation
       leadReviewer = siblingMeta.leadReviewer
       rawFixHandoff = siblingMeta.fixHandoff
       reviewMode = siblingMeta.reviewMode ?? latestRun.reviewMode ?? 'code'
@@ -1568,6 +1576,23 @@ export function buildRoundSnapshot(
 
   const launched = rawLaunched.map(item => toCompactSlot(item, node.artifactDir))
   const leadConfirmation = rawLead && rawLead.phase !== 'skipped' ? toCompactLead(rawLead, node.artifactDir) : undefined
+  const fixPlanConfirmation: CrRoundSnapshotFixPlan | undefined =
+    rawFixPlanConfirmation && rawFixPlanConfirmation.phase !== 'skipped'
+      ? {
+          phase: rawFixPlanConfirmation.phase,
+          attempt: rawFixPlanConfirmation.attempt || 1,
+          maxAttempts: rawFixPlanConfirmation.maxAttempts || 2,
+          confirmers: [...(rawFixPlanConfirmation.confirmers || [])],
+          hasFixPlan: Boolean(
+            resolveRegularFileInsideDir(
+              node.artifactDir,
+              rawFixPlanConfirmation.planPath || path.join(node.artifactDir, 'fix-plan.md')
+            )
+          ),
+          ...(rawFixPlanConfirmation.summary ? { summary: truncateText(rawFixPlanConfirmation.summary, 240) } : {}),
+          ...(rawFixPlanConfirmation.error ? { error: truncateText(rawFixPlanConfirmation.error, 240) } : {})
+        }
+      : undefined
   const fixProcess = buildFixProcessForNode(node, latestRun, rawFixHandoff, parentMeta, slotLabelLookup)
   const outgoingOwnerNote = readOutgoingOwnerNote(node)
   const hasReviewSummaryDoc = checkHasReviewSummaryDoc(node)
@@ -1590,6 +1615,7 @@ export function buildRoundSnapshot(
     launched,
     ...(leadReviewer ? { leadReviewer } : {}),
     ...(leadConfirmation ? { leadConfirmation } : {}),
+    ...(fixPlanConfirmation ? { fixPlanConfirmation } : {}),
     findings,
     newInRoundCount,
     verifiedInRoundCount,

@@ -442,12 +442,27 @@ test('Code Mode with Lead: enters lead-confirming before fix, prepare-triage --a
     assert.equal(eDowngraded.severity, 'low')
 
     // Fix queue check: in fixWithReviewer=true mode, claude (whose findings were rejected/downgraded) is NOT in fixHandoff.queue!
-    assert.ok(run.fixHandoff, 'fixHandoff should initialize after Lead confirmed blocking RD-001')
+    // In origin mode (fixWithReviewer=false), Item #119 holds in plan-confirming with Lead ONLY until Lead approves fix-plan.md.
     if (fixWithReviewer) {
+      assert.ok(run.fixHandoff, 'fixHandoff should initialize after Lead confirmed blocking RD-001')
       assert.equal(run.fixHandoff!.queue?.length, 1)
       assert.equal(run.fixHandoff!.queue?.[0].agent, 'codex')
       assert.deepEqual(run.fixHandoff!.queue?.[0].ownedIssueIds, [idAuth])
     } else {
+      assert.equal(run.fixPlanConfirmation?.phase, 'pending')
+      assert.deepEqual(run.fixPlanConfirmation?.confirmers, ['codex'])
+      assert.equal(run.fixHandoff, undefined, 'origin fix must not enter fixing before Lead approves fix-plan.md')
+      fs.writeFileSync(
+        path.join(run.reportDir, 'fix-plan.md'),
+        `<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"claude","targetIssueIds":["${idAuth}"],"confirmers":["codex"]} -->\nPlan for ${idAuth}.\n`
+      )
+      fs.writeFileSync(
+        path.join(run.reportDir, 'fix-plan-approval-codex.md'),
+        '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"Approved by Lead"}\n```\n'
+      )
+      run = reconcileRunStatus(reqId)!
+      assert.equal(run.fixPlanConfirmation?.phase, 'approved')
+      assert.ok(run.fixHandoff, 'fixHandoff should initialize after Lead approves fix-plan.md')
       assert.equal(run.fixHandoff!.fixerRole, 'origin')
     }
 

@@ -6,15 +6,19 @@ import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
 import type {
   AgentId,
   CrCoordinatorState,
+  CrFixPlanConfirmationState,
+  CrFixPlanConfirmerState,
   CrFixStep,
   CrLeadConfirmationState,
   FixerRole,
   LiveAgentState,
+  ParsedFixPlanApproval,
   ReviewerSlotId
 } from '../protocol'
 import {
   COORDINATOR_STATE_FILENAME,
   readCoordinatorState,
+  resolveCoordinatorFixPlanPath,
   resolveCoordinatorFixSummaryPath,
   resolveCoordinatorLeadConfirmationPath
 } from './coordinator-state'
@@ -23,6 +27,8 @@ import {
   collectUnparsedReportSlots,
   evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound,
+  isFixPlanConfirmationPendingOrActive,
+  isFixPlanConfirmationRequired,
   isIntraRoundArchCrossReviewEnabled,
   isIntraRoundArchCrossReviewPendingOrActive,
   isLeadConfirmationPendingOrActive,
@@ -31,6 +37,7 @@ import {
   isProposerSequentialFixPlan,
   itemNeedsSelfFix,
   resolveEffectiveFixPlan,
+  resolveFixPlanConfirmers,
   resolveReReviewersForFixPlan,
   summarize
 } from './gate'
@@ -67,15 +74,21 @@ import {
 } from './paths'
 import {
   assessReportFileReadiness,
+  evaluateFixPlanApprovals,
   extractDirectFixDeclaredFiles,
+  FIX_PLAN_FILENAME,
   LEAD_CONFIRMATION_FILENAME,
+  MAX_FIX_PLAN_ATTEMPTS,
   parseFixSummaryMarkdown,
   parseLaunchReceipt,
   parseOrchestrationDispatchOut,
   parseReviewCrossReviewBlock,
   readCoordinatorDecision,
+  readFixPlanApprovalReport,
+  readFixPlanReport,
   readLeadConfirmationReport,
   recomputeRunDedupedFindings,
+  resolveFixPlanApprovalFileName,
   resolveLeadConfirmationFilePath
 } from './report-parse'
 import { collectCycleFixHistory, mutateRunMeta, saveRun } from './run-store'
@@ -678,6 +691,405 @@ function syncLeadConfirmationStateFromLedger(current: Run): boolean {
   return changed
 }
 
+/**
+ * Reconcile pre-fix plan negotiation & confirmation state (`fix-plan.md` + `fix-plan-approval-<slotId>.md`)
+ * for non-reviewer (`origin`) fixes BEFORE pre-fix git cursor snapshotting and `shouldPreInitFix`.
+ * Enforces strict fail-closed semantics:
+ * - Unapproved/missing/malformed plan approvals never unlock `fixing` or settle as `PASS`.
+ * - Bypass detection: if `origin` writes a non-skipped `fix-summary-*.md` without an approved plan,
+ *   keeps `fixPlanConfirmation.phase = 'unparsed'` so the gate stays fail-closed.
+ */
+export function reconcileFixPlanConfirmationState(
+  current: Run,
+  dir: string,
+  coordState: CrCoordinatorState | null
+): boolean {
+  const required = isFixPlanConfirmationRequired(current, current.findingsLedger)
+  if (!required && !current.fixPlanConfirmation) return false
+
+  const activeArtifactDir = resolveActiveRoundArtifactDir(current, dir)
+  const isInPlaceExtendedRound = activeArtifactDir !== dir
+  const userStopped = Boolean(current.stopRequestedAt && current.stopReason !== 'convergence_halted')
+  const nowMs = Date.now()
+
+  // Wait until audit reports + cross-review + Lead confirmation have settled before initializing in-round plan confirmation.
+  const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
+  const unparsedSlots = collectUnparsedReportSlots(current.launched)
+  const hasMissingVer = Boolean(
+    current.findingsLedger?.missingVerificationSlots && current.findingsLedger.missingVerificationSlots.length > 0
+  )
+  const archCrossBlocking = Boolean(
+    !isInPlaceExtendedRound &&
+    isIntraRoundArchCrossReviewEnabled(current) &&
+    current.architectureCrossReview?.phase !== 'converged' &&
+    current.architectureCrossReview?.phase !== 'completed'
+  )
+  const leadBlocking = Boolean(
+    !isInPlaceExtendedRound &&
+    isLeadConfirmationRequiredForRound(current) &&
+    current.leadConfirmation?.phase !== 'confirmed'
+  )
+  const upstreamReady = isInPlaceExtendedRound || (allReportsReady && unparsedSlots.length === 0 && !hasMissingVer && !archCrossBlocking && !leadBlocking)
+  if (!upstreamReady && !current.fixPlanConfirmation) return false
+
+  const prev = current.fixPlanConfirmation
+  const lineup = current.expected.length > 0 ? current.expected : current.launched.map(x => slotKeyOf(x))
+  const confirmers =
+    prev?.confirmers && prev.confirmers.length > 0 && prev.confirmers.every(s => lineup.includes(s))
+      ? [...prev.confirmers]
+      : resolveFixPlanConfirmers(current, current.findingsLedger)
+  if (confirmers.length === 0 && !prev) return false
+
+  const explicitPlanPath = resolveCoordinatorFixPlanPath(dir, coordState?.fixPlanPath)
+  const defaultPlanPath = path.join(activeArtifactDir, FIX_PLAN_FILENAME)
+  const planPath =
+    explicitPlanPath && (!isInPlaceExtendedRound || path.dirname(explicitPlanPath) === activeArtifactDir)
+      ? explicitPlanPath
+      : defaultPlanPath
+
+  const planExists = Boolean(
+    fs.lstatSync(planPath, { throwIfNoEntry: false })?.isFile() &&
+    (fs.lstatSync(planPath, { throwIfNoEntry: false })?.size ?? 0) > 0
+  )
+  const parsedPlan = planExists ? readFixPlanReport(planPath) : null
+
+  const prevApprovalsBySlot = new Map<ReviewerSlotId, CrFixPlanConfirmerState>(
+    (prev?.approvals ?? []).map(a => [a.slotId, a] as const)
+  )
+  const coordPlanDispatches = new Map(
+    (coordState?.fixPlanDispatches ?? []).map(d => [slotKeyOf(d), d] as const)
+  )
+
+  const approvalsBySlot = new Map<ReviewerSlotId, ParsedFixPlanApproval | null>()
+  const approvalStates: CrFixPlanConfirmerState[] = []
+  let anySpecPlanExists = false
+  let anyDispatchFailed = false
+  let dispatchFailError: string | undefined
+  let maxApprovalMtime = 0
+
+  for (const slotId of confirmers) {
+    const apprPath = path.join(activeArtifactDir, resolveFixPlanApprovalFileName(slotId))
+    const apprStat = fs.lstatSync(apprPath, { throwIfNoEntry: false })
+    const apprExists = Boolean(apprStat?.isFile() && apprStat.size > 0)
+    const parsedAppr = apprExists ? readFixPlanApprovalReport(apprPath) : null
+    if (apprExists && apprStat) {
+      maxApprovalMtime = Math.max(maxApprovalMtime, Math.floor(apprStat.mtimeMs))
+    }
+    approvalsBySlot.set(slotId, parsedAppr)
+
+    const specPlanPath = path.join(activeArtifactDir, `spec-plan-${slotId}.md`)
+    if (fs.lstatSync(specPlanPath, { throwIfNoEntry: false })?.isFile()) {
+      anySpecPlanExists = true
+    }
+
+    const prevSlot = prevApprovalsBySlot.get(slotId)
+    const cDisp = coordPlanDispatches.get(slotId)
+    if (cDisp?.status === 'failed') {
+      anyDispatchFailed = true
+      if (!dispatchFailError) dispatchFailError = cDisp.error || `Fix-plan confirmation dispatch failed for ${slotId}`
+    }
+
+    let dispatchId = cDisp?.dispatchId ?? prevSlot?.dispatchId
+    let taskId = cDisp?.taskId ?? prevSlot?.taskId
+    let launchRef = cDisp?.handle ?? prevSlot?.launchRef
+    let launchSurface: 'terminal' | 'chat' | undefined =
+      cDisp?.workerMode === 'structured'
+        ? 'chat'
+        : cDisp?.workerMode === 'terminal'
+          ? 'terminal'
+          : prevSlot?.launchSurface
+
+    const planOutFile = path.join(activeArtifactDir, `dispatch-plan-${slotId}.out`)
+    const planOutStat = fs.lstatSync(planOutFile, { throwIfNoEntry: false })
+    if (planOutStat?.isFile() && planOutStat.size > 0) {
+      const parsedOut = parseOrchestrationDispatchOut(readTextPrefix(planOutFile, 256 * 1024))
+      if (parsedOut) {
+        if (!dispatchId && parsedOut.dispatchId) dispatchId = parsedOut.dispatchId
+        if (!taskId && parsedOut.taskId) taskId = parsedOut.taskId
+        if (!launchRef && parsedOut.handle) launchRef = parsedOut.handle
+        if (!launchSurface && parsedOut.workerMode) {
+          launchSurface = parsedOut.workerMode === 'structured' ? 'chat' : 'terminal'
+        }
+        if (!cDisp?.status && parsedOut.ok === false) {
+          anyDispatchFailed = true
+          if (!dispatchFailError) dispatchFailError = parsedOut.error || `Fix-plan confirmation dispatch failed for ${slotId}`
+        }
+      }
+    }
+
+    // In-round live session reuse fallback: reuse the reviewer's initial dispatchId/handle when not relaunched
+    if (!isInPlaceExtendedRound) {
+      const launchedItem = current.launched.find(x => slotKeyOf(x) === slotId)
+      if (!dispatchId && launchedItem?.dispatchId) dispatchId = launchedItem.dispatchId
+      if (!launchRef && launchedItem?.launchRef) launchRef = launchedItem.launchRef
+      if (!launchSurface && launchedItem?.launchSurface) launchSurface = launchedItem.launchSurface
+    }
+
+    const entry: CrFixPlanConfirmerState = {
+      slotId,
+      agent: baseAgentOf(slotId),
+      approvalPath: apprPath,
+      ...(parsedAppr?.parsed && parsedAppr.decision ? { decision: parsedAppr.decision } : {}),
+      ...(parsedAppr?.parsed && parsedAppr.attempt !== undefined ? { attempt: parsedAppr.attempt } : {}),
+      ...(parsedAppr?.parsed && parsedAppr.summary ? { summary: parsedAppr.summary } : {}),
+      ...(parsedAppr ? { parsed: parsedAppr.parsed } : {}),
+      ...(parsedAppr && !parsedAppr.parsed && parsedAppr.error ? { error: parsedAppr.error } : {}),
+      ...(dispatchId ? { dispatchId } : {}),
+      ...(taskId ? { taskId } : {}),
+      ...(launchRef ? { launchRef } : {}),
+      ...(launchSurface ? { launchSurface } : {}),
+      ...(prevSlot?.liveState ? { liveState: prevSlot.liveState } : {}),
+      ...(prevSlot?.liveUpdatedAt !== undefined ? { liveUpdatedAt: prevSlot.liveUpdatedAt } : {}),
+      ...(apprExists && apprStat ? { completedAt: Math.floor(apprStat.mtimeMs) } : prevSlot?.completedAt !== undefined ? { completedAt: prevSlot.completedAt } : {}),
+      ...(prevSlot?.sessionClosedAt !== undefined ? { sessionClosedAt: prevSlot.sessionClosedAt } : {}),
+      ...(prevSlot?.sessionCloseStatus ? { sessionCloseStatus: prevSlot.sessionCloseStatus } : {}),
+      ...(prevSlot?.sessionCloseError ? { sessionCloseError: prevSlot.sessionCloseError } : {}),
+      ...(prevSlot?.sessionCloseDeferredAt !== undefined ? { sessionCloseDeferredAt: prevSlot.sessionCloseDeferredAt } : {}),
+      ...(prevSlot?.sessionCloseLastAttemptAt !== undefined ? { sessionCloseLastAttemptAt: prevSlot.sessionCloseLastAttemptAt } : {}),
+      ...(prevSlot?.sessionCloseAttempts !== undefined ? { sessionCloseAttempts: prevSlot.sessionCloseAttempts } : {})
+    }
+    approvalStates.push(entry)
+  }
+
+  // Detect whether origin wrote a fix-summary file (distinguishing all-rejected `skipped` vs unauthorized bypass).
+  const candidateOriginSlots = Array.from(
+    new Set<ReviewerSlotId>([
+      ...(current.coordinator?.agent ? [current.coordinator.agent] : []),
+      ...(current.fixPlan?.agent ? [current.fixPlan.agent] : []),
+      ...lineup
+    ])
+  )
+  let detectedFixSummaryStatus: 'fixed' | 'skipped' | 'halted' | 'blocked' | null = null
+  let detectedFixSummaryMtime = 0
+  for (const s of candidateOriginSlots) {
+    const fpath = path.join(activeArtifactDir, `fix-summary-${s}.md`)
+    const st = fs.lstatSync(fpath, { throwIfNoEntry: false })
+    if (!st?.isFile() || st.size === 0) continue
+    const parsedFix = parseFixSummaryMarkdown(readTextPrefix(fpath, MAX_REPORT_PARSE_BYTES))
+    detectedFixSummaryStatus = parsedFix.status
+    detectedFixSummaryMtime = Math.floor(st.mtimeMs)
+    break
+  }
+  const coordSkipped =
+    coordState?.round === current.round &&
+    (coordState.phase === 'skipped' || coordState.decision === 'skipped')
+  const coordFixed =
+    coordState?.round === current.round &&
+    coordState.decision === 'fixed'
+  const coordHalted =
+    coordState?.round === current.round &&
+    (coordState.phase === 'halted' || coordState.decision === 'halted')
+
+  const maxAttempts = prev?.maxAttempts ?? MAX_FIX_PLAN_ATTEMPTS
+  const evalRes = evaluateFixPlanApprovals({
+    plan: parsedPlan,
+    confirmers,
+    approvalsBySlot,
+    maxAttempts
+  })
+  const currentAttempt = parsedPlan?.parsed && parsedPlan.attempt
+    ? parsedPlan.attempt
+    : (coordState?.fixPlanAttempt ?? prev?.attempt ?? 1)
+  const targetIssueIds = parsedPlan?.parsed && parsedPlan.targetIssueIds?.length
+    ? parsedPlan.targetIssueIds
+    : prev?.targetIssueIds
+
+  const maxReportTs = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
+  const defaultStartedAt =
+    prev?.startedAt ??
+    current.leadConfirmation?.completedAt ??
+    (maxReportTs || coordState?.updatedAt || nowMs)
+
+  // If pre-fix plan confirmation is no longer required (e.g. policy switched to read-only or all
+  // blocking findings resolved), never fail-closed an obsolete pending state.
+  if (!required && prev) {
+    if (prev.phase === 'pending' || prev.phase === 'confirming' || prev.phase === 'revising') {
+      current.fixPlanConfirmation = {
+        ...prev,
+        phase: userStopped ? 'stopped' : 'skipped',
+        completedAt: prev.completedAt ?? nowMs
+      }
+      return true
+    }
+    return false
+  }
+
+  let next: CrFixPlanConfirmationState | undefined
+
+  if (userStopped) {
+    if (prev && (prev.phase === 'pending' || prev.phase === 'confirming' || prev.phase === 'revising')) {
+      next = {
+        ...prev,
+        phase: 'stopped',
+        attempt: currentAttempt,
+        maxAttempts,
+        confirmers,
+        planPath,
+        ...(targetIssueIds ? { targetIssueIds } : {}),
+        approvals: approvalStates,
+        completedAt: prev.completedAt ?? current.stopRequestedAt ?? nowMs
+      }
+    }
+  } else if (evalRes.status === 'approved') {
+    const firstSummary = approvalStates.find(a => a.summary)?.summary
+    next = {
+      phase: 'approved',
+      attempt: evalRes.attempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      ...(firstSummary ? { summary: firstSummary } : {}),
+      startedAt: defaultStartedAt,
+      completedAt: maxApprovalMtime || nowMs
+    }
+  } else if (
+    (detectedFixSummaryStatus === 'skipped' || coordSkipped) &&
+    detectedFixSummaryStatus !== 'fixed' &&
+    !coordFixed &&
+    evalRes.status !== 'rejected'
+  ) {
+    // All blockers dismissed as false positives (zero edits) -> plan confirmation skipped cleanly.
+    next = {
+      phase: 'skipped',
+      attempt: currentAttempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      summary: coordState?.reason || 'Skipped: author assessed all blocking findings as false positives',
+      startedAt: defaultStartedAt,
+      completedAt: detectedFixSummaryMtime || coordState?.updatedAt || nowMs
+    }
+  } else if (detectedFixSummaryStatus === 'fixed' || coordFixed) {
+    // Fail-closed bypass detection: origin wrote fix-summary / applied fix WITHOUT approved plan!
+    next = {
+      phase: 'unparsed',
+      attempt: currentAttempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      error: evalRes.error || 'Fix was applied without required reviewer fix-plan approval (fail-closed)',
+      startedAt: defaultStartedAt,
+      completedAt: detectedFixSummaryMtime || nowMs
+    }
+  } else if (evalRes.status === 'rejected') {
+    const firstSummary = approvalStates.find(a => a.decision === 'rejected' && a.summary)?.summary
+      ?? approvalStates.find(a => a.summary)?.summary
+    next = {
+      phase: 'rejected',
+      attempt: evalRes.attempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      ...(firstSummary ? { summary: firstSummary } : {}),
+      error: evalRes.error || 'Fix plan was rejected by reviewer(s)',
+      startedAt: defaultStartedAt,
+      completedAt: maxApprovalMtime || nowMs
+    }
+  } else if (evalRes.status === 'unparsed') {
+    next = {
+      phase: 'unparsed',
+      attempt: evalRes.attempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      error: evalRes.error || 'Fix plan or reviewer approval block is malformed',
+      startedAt: defaultStartedAt,
+      completedAt: nowMs
+    }
+  } else if (anyDispatchFailed) {
+    next = {
+      phase: 'failed',
+      attempt: currentAttempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      error: dispatchFailError || 'Fix-plan confirmation dispatch failed',
+      startedAt: defaultStartedAt,
+      completedAt: nowMs
+    }
+  } else if (evalRes.status === 'revise') {
+    const revSummary = approvalStates.find(a => a.decision === 'revise' && a.summary)?.summary
+    next = {
+      phase: 'revising',
+      attempt: evalRes.attempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      ...(revSummary ? { summary: revSummary } : {}),
+      startedAt: defaultStartedAt
+    }
+  } else if (coordHalted && !planExists) {
+    next = {
+      phase: 'rejected',
+      attempt: currentAttempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      error: coordState?.reason || 'Halted during pre-fix plan negotiation',
+      startedAt: defaultStartedAt,
+      completedAt: coordState?.updatedAt ?? nowMs
+    }
+  } else if (planExists || coordState?.phase === 'plan-confirming' || anySpecPlanExists || Boolean(coordState?.fixPlanDispatches?.length)) {
+    next = {
+      phase: 'confirming',
+      attempt: currentAttempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      startedAt: defaultStartedAt
+    }
+  } else if (coordState?.round === current.round && coordState.phase === 'completed') {
+    // Coordinator prematurely settled without producing fix-plan.md or skipping -> fail-closed
+    next = {
+      phase: 'unparsed',
+      attempt: currentAttempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      error: 'Required pre-fix plan confirmation is missing',
+      startedAt: defaultStartedAt,
+      completedAt: coordState.updatedAt ?? nowMs
+    }
+  } else if (required && upstreamReady) {
+    next = {
+      phase: 'pending',
+      attempt: currentAttempt,
+      maxAttempts,
+      confirmers,
+      planPath,
+      ...(targetIssueIds ? { targetIssueIds } : {}),
+      approvals: approvalStates,
+      startedAt: defaultStartedAt
+    }
+  }
+
+  if (next && !stableJsonEquals(prev || null, next)) {
+    current.fixPlanConfirmation = next
+    return true
+  }
+  return false
+}
+
 export function reconcileOrchestrationArtifacts(current: Run, dir: string): boolean {
   let changed = false
   const coordState = readCoordinatorState(dir)
@@ -827,6 +1239,13 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
     changed = true
   }
 
+  // 2.8. Reconcile Pre-Fix Plan Confirmation state (for non-reviewer `origin` fixes) right after Lead
+  // and BEFORE pre-fix worktree cursor capture and `shouldPreInitFix` so we never falsely start fixing
+  // or trip the 120s origin idle watchdog while waiting for reviewer plan approval.
+  if (reconcileFixPlanConfirmationState(current, dir, coordState)) {
+    changed = true
+  }
+
   // In orchestrated mode with an active fixPlan (`origin` or `reviewer`), re-snapshot baseline right before
   // entering fix phase, enforce mechanical convergence halt, accept skipped/halted/blocked/fixed coordinator
   // decisions, capture per-fixer role-named patches incrementally, and guard fixing with an idle watchdog.
@@ -844,7 +1263,7 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   ) {
     const fixerRole: FixerRole = fixPlan.executor === 'reviewer' ? 'reviewer' : 'origin'
     const allReportsReady = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady')
-    const runFixReconcile = allReportsReady || (isInPlaceExtendedRound && Boolean(current.fixHandoff))
+    const runFixReconcile = allReportsReady || (isInPlaceExtendedRound && (Boolean(current.fixHandoff) || Boolean(current.fixPlanConfirmation)))
     if (runFixReconcile) {
       const originReviewers = current.originReviewers && current.originReviewers.length > 0 ? current.originReviewers : current.expected
       const isProposerSeq = isProposerSequentialFixPlan(fixPlan)
@@ -917,17 +1336,59 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         changed = true
       }
 
-      // M7: Re-snapshot worktree tree right when all audit reports are ready and fixing is about to start,
-      // shrinking the diff baseline window from the 10–30 min review start down to the fix start.
+      const haltCheck = evaluateConvergenceHalt(current)
+      if (haltCheck) {
+        if (applyMechanicalConvergenceHalt(current, dir, haltCheck)) {
+          changed = true
+        }
+      } else if (current.convergenceHalted && current.stopReason !== 'convergence_halted') {
+        delete current.convergenceHalted
+        changed = true
+      }
+
+      const unparsedSlots = collectUnparsedReportSlots(current.launched)
+      const hasMissingVerification = Boolean(
+        current.findingsLedger?.missingVerificationSlots && current.findingsLedger.missingVerificationSlots.length > 0
+      )
+      const isSingleReviewerSelfFix = fixerRole === 'reviewer' && fixPlan.hasIndependentReReview === false
+      const roundAllowsFix =
+        current.round < current.maxRounds ||
+        (isSingleReviewerSelfFix && current.round <= current.maxRounds) ||
+        isInPlaceExtendedRound
+      const archCrossBlocksFixStart = Boolean(
+        !isInPlaceExtendedRound &&
+        isIntraRoundArchCrossReviewEnabled(current) &&
+        current.architectureCrossReview?.phase !== 'converged' &&
+        current.architectureCrossReview?.phase !== 'completed'
+      )
+      const leadBlocksFixStart = Boolean(
+        archCrossBlocksFixStart ||
+        (!isInPlaceExtendedRound &&
+          isLeadConfirmationRequiredForRound(current) &&
+          current.leadConfirmation?.phase !== 'confirmed')
+      )
+      const planBlocksFixStart = Boolean(
+        isFixPlanConfirmationRequired(current, current.findingsLedger) &&
+        current.fixPlanConfirmation?.phase !== 'approved' &&
+        current.fixPlanConfirmation?.phase !== 'skipped'
+      )
+
+      // M7: Re-snapshot worktree tree right when all audit reports (and Lead + pre-fix plan confirmation)
+      // are ready and fixing is about to start, shrinking the diff baseline window down to actual edits.
       const cursorFile = path.join(activeArtifactDir, '.fix-tree-cursor.txt')
       const preFixMarker = path.join(activeArtifactDir, '.fix-tree-pre-fix.marker')
       const shouldRefreshPreFixCursor =
         !isInPlaceExtendedRound &&
+        !leadBlocksFixStart &&
+        !planBlocksFixStart &&
         !current.fixHandoff &&
         detectedFixFiles.length === 0 &&
         !decision &&
         !fs.lstatSync(preFixMarker, { throwIfNoEntry: false })?.isFile()
-      if (shouldRefreshPreFixCursor || !fs.lstatSync(cursorFile, { throwIfNoEntry: false })?.isFile()) {
+      if (
+        shouldRefreshPreFixCursor ||
+        (!leadBlocksFixStart && !planBlocksFixStart && !fs.lstatSync(cursorFile, { throwIfNoEntry: false })?.isFile())
+      ) {
         try {
           const tmpIdx = path.join(activeArtifactDir, `.git-idx-prefix-${randomUUID()}`)
           const baseTree = captureGitWorktreeTree(current.workspacePath, tmpIdx)
@@ -940,50 +1401,31 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         } catch { /* non-git */ }
       }
 
-      const haltCheck = evaluateConvergenceHalt(current)
-      if (haltCheck) {
-        if (applyMechanicalConvergenceHalt(current, dir, haltCheck)) {
-          changed = true
-        }
-      } else if (current.convergenceHalted) {
-        delete current.convergenceHalted
-        changed = true
-      }
-
-      const unparsedSlots = collectUnparsedReportSlots(current.launched)
-      const hasMissingVerification = Boolean(
-        current.findingsLedger?.missingVerificationSlots && current.findingsLedger.missingVerificationSlots.length > 0
-      )
-      const isSingleReviewerSelfFix = fixerRole === 'reviewer' && fixPlan.hasIndependentReReview === false
-      const roundAllowsFix = current.round < current.maxRounds || (isSingleReviewerSelfFix && current.round <= current.maxRounds)
-      const archCrossBlocksFixStart = Boolean(
-        isIntraRoundArchCrossReviewEnabled(current) &&
-        current.architectureCrossReview?.phase !== 'converged' &&
-        current.architectureCrossReview?.phase !== 'completed'
-      )
-      const leadBlocksFixStart = Boolean(
-        archCrossBlocksFixStart ||
-        (isLeadConfirmationRequiredForRound(current) &&
-          current.leadConfirmation?.phase !== 'confirmed')
-      )
       const hasActionableFixes = isProposerSeq
         ? proposerSlots.length > 0
         : isSingleReviewerSelfFix && current.findingsLedger
           ? proposerSlots.length > 0
           : current.findingsLedger?.leadConfirmationStatus === 'confirmed'
             ? proposerSlots.length > 0
-            : fixNeededSlots.length > 0
+            : isInPlaceExtendedRound
+              ? Boolean(current.fixPlanConfirmation?.phase === 'approved')
+              : fixNeededSlots.length > 0
       const shouldPreInitFix =
-        !isInPlaceExtendedRound &&
+        (!isInPlaceExtendedRound || current.fixPlanConfirmation?.phase === 'approved') &&
         !current.fixHandoff &&
         !current.convergenceHalted &&
         !leadBlocksFixStart &&
+        !planBlocksFixStart &&
         unparsedSlots.length === 0 &&
         !hasMissingVerification &&
         roundAllowsFix &&
         hasActionableFixes
 
-      if (!current.fixHandoff && !leadBlocksFixStart && (shouldPreInitFix || detectedFixFiles.length > 0 || Boolean(decision))) {
+      // Allow initializing fixHandoff when plan is approved (normal flow) OR when an explicit fix/decision
+      // artifact already exists on disk (so skipped/halted coordinator decisions settle cleanly and unauthorized
+      // bypass edits still capture undo patches while evaluateGate keeps the run fail-closed at fixPlanUnparsed).
+      const hasExplicitFixArtifact = detectedFixFiles.length > 0 || Boolean(decision)
+      if (!current.fixHandoff && !leadBlocksFixStart && (shouldPreInitFix || hasExplicitFixArtifact)) {
         const decisionSlot = decision?.slotId || decision?.agent
         let queueSlots: ReviewerSlotId[]
         if (isProposerSeq) {
@@ -1027,14 +1469,14 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
               role: fixerRole,
               ...(owned && owned.length > 0 ? { ownedIssueIds: [...owned] } : {}),
               phase: idx === 0 ? 'fixing' : 'queued',
-              reportPath: path.join(dir, `fix-summary-${slot}.md`),
+              reportPath: path.join(activeArtifactDir, `fix-summary-${slot}.md`),
               ...(idx === 0 ? { startedAt: startTs } : {})
             }
           }),
           reReviewers,
           phase: 'fixing',
           startedAt: startTs,
-          reportPath: path.join(dir, `fix-summary-${firstSlot}.md`)
+          reportPath: path.join(activeArtifactDir, `fix-summary-${firstSlot}.md`)
         }
         changed = true
       }
@@ -1935,6 +2377,17 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         }
         if (
           (!checkpointOnly || coordHalted || stopConvergeTimedOut) &&
+          current.fixPlanConfirmation &&
+          (current.fixPlanConfirmation.phase === 'pending' ||
+            current.fixPlanConfirmation.phase === 'confirming' ||
+            current.fixPlanConfirmation.phase === 'revising')
+        ) {
+          current.fixPlanConfirmation.phase = 'stopped'
+          current.fixPlanConfirmation.completedAt = current.fixPlanConfirmation.completedAt ?? (stopConvergeTimedOut ? nowMs : stopInfo.requestedAt)
+          changed = true
+        }
+        if (
+          (!checkpointOnly || coordHalted || stopConvergeTimedOut) &&
           current.architectureCrossReview &&
           (current.architectureCrossReview.phase === 'independent' ||
             current.architectureCrossReview.phase === 'awaitingCrossReview' ||
@@ -1949,9 +2402,10 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     // L9: Lifetime & inactivity stall watchdog for managed active runs.
     const rawFixActive = Boolean(current.fixHandoff && (current.fixHandoff.phase === 'fixing' || current.fixHandoff.phase === 'fixApplied'))
     const rawLeadActive = isLeadConfirmationPendingOrActive(current, nowMs)
+    const rawPlanActive = isFixPlanConfirmationPendingOrActive(current, nowMs)
     const rawCrossActive = isIntraRoundArchCrossReviewPendingOrActive(current, nowMs)
     const rawReviewersDone = current.launched.length > 0 && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled')
-    if (!rawFixActive && !rawLeadActive && !rawCrossActive && rawReviewersDone) {
+    if (!rawFixActive && !rawLeadActive && !rawPlanActive && !rawCrossActive && rawReviewersDone) {
       if (current.stalledAt !== undefined || current.stalledReason !== undefined) {
         delete current.stalledAt
         delete current.stalledReason
@@ -1987,12 +2441,22 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         leadLiveProbeAt > 0 &&
         nowMs - leadLiveProbeAt <= liveWorkingWindowMs
       )
-      const anyLiveWorking = hasActiveWorkingReviewer || hasActiveWorkingFixer || hasActiveWorkingLead
+      const hasActiveWorkingPlanConfirmer = Boolean(
+        rawPlanActive &&
+        (current.fixPlanConfirmation?.approvals ?? []).some(a =>
+          a.liveState === 'working' &&
+          typeof a.liveUpdatedAt === 'number' &&
+          a.liveUpdatedAt > 0 &&
+          nowMs - a.liveUpdatedAt <= liveWorkingWindowMs
+        )
+      )
+      const anyLiveWorking = hasActiveWorkingReviewer || hasActiveWorkingFixer || hasActiveWorkingLead || hasActiveWorkingPlanConfirmer
       const activeWatchdogRoundDir = resolveActiveRoundArtifactDir(current, dir)
       const lastProgressAt = Math.max(
         activeStartedAt || 0,
         current.coordinator?.deliveredAt || 0,
         current.leadConfirmation?.startedAt || 0,
+        current.fixPlanConfirmation?.startedAt || 0,
         current.fixHandoff?.startedAt || 0,
         runActivityTimestamp(current),
         latestDirFileActivityMs(dir),
@@ -2034,10 +2498,11 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     }
     const fixInProgress = !current.stalledAt && (current.fixHandoff?.phase === 'fixing' || current.fixHandoff?.phase === 'fixApplied')
     const leadInProgress = !current.stalledAt && isLeadConfirmationPendingOrActive(current, nowMs)
+    const planInProgress = !current.stalledAt && isFixPlanConfirmationPendingOrActive(current, nowMs)
     const archCrossInProgress = !current.stalledAt && isArchitectureCrossReviewAwaitingNextRound(current, nowMs)
-    const allTerminal = Boolean(current.stalledAt) || (!fixInProgress && !leadInProgress && !archCrossInProgress && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled'))
+    const allTerminal = Boolean(current.stalledAt) || (!fixInProgress && !leadInProgress && !planInProgress && !archCrossInProgress && current.launched.every(x => x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled'))
     if (allTerminal && !current.completedAt) {
-      const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), Math.max(current.fixHandoff?.completedAt || 0, current.leadConfirmation?.completedAt || 0, current.stalledAt || 0))
+      const maxDone = current.launched.reduce((acc, x) => Math.max(acc, x.completedAt || 0), Math.max(current.fixHandoff?.completedAt || 0, current.leadConfirmation?.completedAt || 0, current.fixPlanConfirmation?.completedAt || 0, current.stalledAt || 0))
       current.completedAt = maxDone || nowMs
       changed = true
     } else if (!allTerminal && current.completedAt) {
@@ -2669,8 +3134,9 @@ export function reconcileExternalRunState(run: Run): Run {
 export async function probeRunLiveStates(run: Run | null, customExec?: Execute): Promise<Run | null> {
   if (!run) return null
   const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady')
-  const activeFix = run.fixHandoff?.phase === 'fixing' ? run.fixHandoff : null
-  if (activeItems.length === 0 && !activeFix) return run
+  const activePlan = isFixPlanConfirmationPendingOrActive(run) ? run.fixPlanConfirmation : null
+  const activeFix = !activePlan && run.fixHandoff?.phase === 'fixing' ? run.fixHandoff : null
+  if (activeItems.length === 0 && !activeFix && !activePlan) return run
   const cli = resolveOrcaCliBin()
   const runProbeCli = (args: string[]) =>
     customExec
@@ -2782,8 +3248,33 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
   }
 
   const observedReviewerStates = new Map<ReviewerSlotId, { state: LiveAgentState; updatedAt?: number; checkedAt: number; waitingOnHuman?: boolean; released?: boolean }>()
+  const observedPlanStates = new Map<ReviewerSlotId, { state: LiveAgentState; updatedAt: number }>()
 
   await Promise.all([
+    ...(activePlan && Array.isArray(enriched.fixPlanConfirmation?.approvals)
+      ? enriched.fixPlanConfirmation.approvals.map(async (appr) => {
+          // Only probe confirmers that have not yet produced an approval matching the current attempt.
+          if (appr.parsed === true && appr.attempt === activePlan.attempt) return
+          let state: LiveAgentState | undefined
+          if (typeof appr.dispatchId === 'string' && appr.dispatchId.trim()) {
+            const wres = await probeOrchestrationWorker(appr.dispatchId)
+            if (wres?.state) state = wres.state
+          }
+          if (!state) {
+            const sessionArg = extractOrcaSessionArg(appr.launchRef)
+            if (sessionArg) {
+              const sres = await probeSession(sessionArg)
+              if (sres?.state) state = sres.state
+            }
+          }
+          if (state) {
+            const probeTs = Date.now()
+            appr.liveState = state
+            appr.liveUpdatedAt = probeTs
+            observedPlanStates.set(appr.slotId, { state, updatedAt: probeTs })
+          }
+        })
+      : []),
     ...enriched.launched.map(async (item) => {
       if (item.status !== 'accepted' || item.stage === 'reportReady') return
       const sKey = slotKeyOf(item)
@@ -2848,7 +3339,7 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
       }
     }),
     (async () => {
-      if (!enriched.fixHandoff || enriched.fixHandoff.phase !== 'fixing') return
+      if (!activeFix || !enriched.fixHandoff || enriched.fixHandoff.phase !== 'fixing') return
       const activeStep = enriched.fixHandoff.queue?.find(s => s.phase === 'fixing')
       // M-2: Only fall back to probing coordinator.handle when the original session owns the fix.
       // Under reviewer-delegated fixes (fixerRole === 'reviewer'), the coordinator intentionally idles
@@ -3034,6 +3525,28 @@ export async function probeRunLiveStates(run: Run | null, customExec?: Execute):
       } catch {
         // Ignore transient lock contention during throttled live-state persistence
       }
+    }
+  }
+
+  if (!enriched.clientRequestId.startsWith('external-') && observedPlanStates.size > 0) {
+    try {
+      const updated = mutateRunMeta(enriched.reportDir, (disk) => {
+        if (!disk.fixPlanConfirmation || !Array.isArray(disk.fixPlanConfirmation.approvals)) return false
+        let mutated = false
+        for (const [slotId, obs] of observedPlanStates.entries()) {
+          const target = disk.fixPlanConfirmation.approvals.find(a => a.slotId === slotId)
+          if (!target) continue
+          if (target.liveState !== obs.state || !target.liveUpdatedAt || obs.updatedAt - target.liveUpdatedAt >= 15_000) {
+            target.liveState = obs.state
+            target.liveUpdatedAt = obs.updatedAt
+            mutated = true
+          }
+        }
+        return mutated
+      })
+      enriched.revision = updated.revision
+    } catch {
+      // Ignore transient lock contention during live-state persistence
     }
   }
 

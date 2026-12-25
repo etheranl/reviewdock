@@ -478,6 +478,8 @@ test('O3: single source of truth summary header, fingerprint-driven R1 HISTORY r
   )
   fs.writeFileSync(path.join(r1.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":0,"medium":1,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   fs.writeFileSync(path.join(r1.reportDir, 'antigravity-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(r1.reportDir, 'fix-plan.md'), '<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"claude","targetIssueIds":["RD-001"],"confirmers":["codex"]} -->\nPlan.\n')
+  fs.writeFileSync(path.join(r1.reportDir, 'fix-plan-approval-codex.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"OK"}\n```\n')
   const r1Fixing = (await finalizeRunLifecycle({ run: reconcileRunStatus(r1.clientRequestId)!, uiLocale: 'en', execute: execChat }))!
   assert.equal(r1Fixing.gate?.verdict, 'IN_PROGRESS')
   const r1SumBefore = fs.readFileSync(path.join(r1.reportDir, 'review-summary.md'), 'utf8')

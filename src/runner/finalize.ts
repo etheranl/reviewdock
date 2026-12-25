@@ -25,11 +25,13 @@ import { readCoordinatorState } from './coordinator-state'
 import {
   evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound,
+  isFixPlanConfirmationRequired,
   isIntraRoundArchCrossReviewEnabled,
   isLeadConfirmationEnabled,
   isRunActive,
   orchestratedWaitStale,
   resolveEffectiveFixPlan,
+  resolveFixPlanConfirmers,
   summarize
 } from './gate'
 import {
@@ -608,6 +610,32 @@ export async function stopActiveReview(options: {
     }
   }
 
+  const hadActivePlanConfirm = Boolean(
+    targetRun.fixPlanConfirmation &&
+    (targetRun.fixPlanConfirmation.phase === 'pending' ||
+      targetRun.fixPlanConfirmation.phase === 'confirming' ||
+      targetRun.fixPlanConfirmation.phase === 'revising')
+  )
+  const planReleaseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
+  if (hadActivePlanConfirm && targetRun.fixPlanConfirmation) {
+    for (const appr of targetRun.fixPlanConfirmation.approvals ?? []) {
+      const pSlot = appr.slotId
+      const pDispatch = normalizeDispatchId(appr.dispatchId)
+      if (pDispatch) {
+        const res = await stopAndReleaseDispatch(pDispatch)
+        if (res.stopped) {
+          if (!aborted.includes(pSlot)) aborted.push(pSlot)
+          if (res.release) planReleaseOutcomes.set(pSlot, res.release)
+        }
+      } else if (appr.launchRef) {
+        const resolvedPlan = resolveOrchestrationTarget({ launchRef: appr.launchRef })
+        if (!resolvedPlan && resolvedCoordinatorTarget && !deferredToCoordinator.includes(pSlot)) {
+          deferredToCoordinator.push(pSlot)
+        }
+      }
+    }
+  }
+
   const hadActiveFix = Boolean(
     targetRun.fixHandoff &&
     (targetRun.fixHandoff.phase === 'fixing' || targetRun.fixHandoff.phase === 'fixApplied' || targetRun.fixHandoff.phase === 'reReviewTriggered')
@@ -1115,8 +1143,10 @@ export async function stopActiveReview(options: {
     hydratedNewDispatchMeta ||
     itemReleaseOutcomes.size > 0 ||
     fixStepReleaseOutcomes.size > 0 ||
+    planReleaseOutcomes.size > 0 ||
     Boolean(leadReleaseOutcome) ||
     Boolean(hadActiveLead) ||
+    Boolean(hadActivePlanConfirm) ||
     stoppedFixPatchCaptures.size > 0 ||
     nativeCleanOutcomes.size > 0
 
@@ -1179,6 +1209,23 @@ export async function stopActiveReview(options: {
     if (target.leadConfirmation && (target.leadConfirmation.phase === 'confirming' || target.leadConfirmation.phase === 'pending')) {
       target.leadConfirmation.phase = 'stopped'
       target.leadConfirmation.completedAt = target.leadConfirmation.completedAt ?? requestedAt
+    }
+    if (
+      target.fixPlanConfirmation &&
+      (target.fixPlanConfirmation.phase === 'pending' ||
+        target.fixPlanConfirmation.phase === 'confirming' ||
+        target.fixPlanConfirmation.phase === 'revising')
+    ) {
+      target.fixPlanConfirmation.phase = 'stopped'
+      target.fixPlanConfirmation.completedAt = target.fixPlanConfirmation.completedAt ?? requestedAt
+    }
+    if (planReleaseOutcomes.size > 0 && Array.isArray(target.fixPlanConfirmation?.approvals)) {
+      for (const [slotKey, outcome] of planReleaseOutcomes.entries()) {
+        const dstAppr = target.fixPlanConfirmation.approvals.find(a => a.slotId === slotKey)
+        if (dstAppr && !isPrimaryResultSession(target, dstAppr)) {
+          if (applyCloseOutcomeToEntry(dstAppr, outcome, requestedAt)) closedAnything = true
+        }
+      }
     }
     if (
       target.architectureCrossReview &&
@@ -1411,20 +1458,20 @@ function isReviewerPendingOrRunningSelfFix(run: Run, slotKey: ReviewerSlotId): b
 
 function isArchitectureCrossReviewAwaitingReuse(run: Run, now = Date.now()): boolean {
   if (run.stopRequestedAt || run.stalledAt) return false
-  if (run.reviewMode !== 'architecture' || run.isBotHomeOnly) return false
-  if (run.dispatchMode === 'direct') return false
+  if (run.isBotHomeOnly || run.dispatchMode === 'direct') return false
+  const intraEnabled = isIntraRoundArchCrossReviewEnabled(run)
   const acr = run.architectureCrossReview
-  if (!acr) {
-    // In new intra-round Architecture Mode, keep r.1 sessions alive until r.2 cross-review completes.
-    return isIntraRoundArchCrossReviewEnabled(run)
+  if (run.reviewMode === 'architecture') {
+    if (!acr) return intraEnabled
+    if (acr.phase === 'independent' && intraEnabled) return true
+    if (acr.phase === 'awaitingCrossReview') return isArchitectureCrossReviewAwaitingNextRound(run, now)
+    if (acr.phase === 'crossReviewing') return !orchestratedWaitStale(acr.updatedAt, now)
+    return false
   }
-  if (acr.phase === 'independent' && isIntraRoundArchCrossReviewEnabled(run)) {
-    return true
-  }
-  if (acr.phase === 'awaitingCrossReview') {
-    return isArchitectureCrossReviewAwaitingNextRound(run, now)
-  }
-  if (acr.phase === 'crossReviewing') {
+  // Unified code mode (`reviewMode !== 'architecture'`): hold sessions open once intra-round peer
+  // cross-review has actively started (`crossReviewing`), without blocking post-review release when
+  // cross-review was not launched.
+  if (intraEnabled && acr?.phase === 'crossReviewing') {
     return !orchestratedWaitStale(acr.updatedAt, now)
   }
   return false
@@ -1439,6 +1486,28 @@ function isLeadSessionAwaitingConfirmation(run: Run, slotKey: ReviewerSlotId, no
   if (!lc) return true
   if (lc.phase === 'confirming') return true
   if (lc.phase === 'pending') return !orchestratedWaitStale(lc.startedAt, now)
+  return false
+}
+
+function isReviewerAwaitingFixPlanConfirmation(run: Run, slotKey: ReviewerSlotId, now = Date.now()): boolean {
+  if (run.stopRequestedAt || run.stalledAt || run.convergenceHalted) return false
+  if (run.dispatchMode === 'direct') return false
+  if (!isFixPlanConfirmationRequired(run, run.findingsLedger) && !run.fixPlanConfirmation) return false
+  const confirmers =
+    run.fixPlanConfirmation?.confirmers && run.fixPlanConfirmation.confirmers.length > 0
+      ? run.fixPlanConfirmation.confirmers
+      : resolveFixPlanConfirmers(run, run.findingsLedger)
+  if (!confirmers.includes(slotKey)) return false
+  const fp = run.fixPlanConfirmation
+  if (!fp) {
+    const latestTs = Math.max(
+      run.leadConfirmation?.completedAt ?? 0,
+      run.launched.reduce((acc, x) => Math.max(acc, x.completedAt || x.reportMtimeMs || 0), 0)
+    )
+    return !orchestratedWaitStale(latestTs || undefined, now)
+  }
+  if (fp.phase === 'confirming' || fp.phase === 'revising') return true
+  if (fp.phase === 'pending') return !orchestratedWaitStale(fp.startedAt, now)
   return false
 }
 
@@ -1585,17 +1654,19 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
       const pendingSelfFix = isReviewerPendingOrRunningSelfFix(run, sKey)
       const awaitingLead = isLeadSessionAwaitingConfirmation(run, sKey)
+      const awaitingPlan = isReviewerAwaitingFixPlanConfirmation(run, sKey)
       if (
         itemDone &&
         (auditSettled || Boolean(run.stopRequestedAt)) &&
         !isPrimaryResultSession(run, item) &&
         !pendingSelfFix &&
         !awaitingLead &&
+        !awaitingPlan &&
         isClosableSessionEntry(item)
       ) {
         return true
       }
-      if (!awaitingLead && isItemEligibleForNativeSessionCleanup(run, item, { pendingSelfFix })) {
+      if (!awaitingLead && !awaitingPlan && isItemEligibleForNativeSessionCleanup(run, item, { pendingSelfFix })) {
         return true
       }
     }
@@ -1603,6 +1674,7 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
     if (
       lc &&
       (lc.phase === 'confirmed' || lc.phase === 'unparsed' || lc.phase === 'failed' || lc.phase === 'stopped') &&
+      !isReviewerAwaitingFixPlanConfirmation(run, lc.slotId) &&
       !isPrimaryResultSession(run, lc) &&
       isClosableSessionEntry(lc)
     ) {
@@ -1612,6 +1684,22 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
         (lc.launchRef && lc.launchRef !== leadItem?.launchRef)
       )
       if (distinctSession) return true
+    }
+    const fp = run.fixPlanConfirmation
+    if (
+      fp &&
+      (fp.phase === 'approved' || fp.phase === 'rejected' || fp.phase === 'unparsed' || fp.phase === 'failed' || fp.phase === 'stopped' || fp.phase === 'skipped') &&
+      Array.isArray(fp.approvals)
+    ) {
+      for (const appr of fp.approvals) {
+        if (isPrimaryResultSession(run, appr) || !isClosableSessionEntry(appr)) continue
+        const matchedItem = run.launched.find(x => slotKeyOf(x) === appr.slotId)
+        const distinctSession = Boolean(
+          (appr.dispatchId && appr.dispatchId !== matchedItem?.dispatchId) ||
+          (appr.launchRef && appr.launchRef !== matchedItem?.launchRef)
+        )
+        if (distinctSession) return true
+      }
     }
     if (Array.isArray(run.fixHandoff?.queue)) {
       for (const step of run.fixHandoff.queue) {
@@ -1696,6 +1784,7 @@ export async function finalizeRunLifecycle(options: {
     // directly writing the stale pre-await `fresh` snapshot back afterwards (M4).
     const itemCloseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
     const fixStepCloseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
+    const planCloseOutcomes = new Map<ReviewerSlotId, CloseOutcome>()
     let leadCloseOutcome: CloseOutcome | undefined
     const nativeCleanOutcomes = new Map<ReviewerSlotId, NativeSessionCleanupOutcome>()
     let haltNotifyOutcome: { notifiedAt?: number; notifyError?: string } | undefined
@@ -1731,12 +1820,14 @@ export async function finalizeRunLifecycle(options: {
         const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
         const pendingSelfFix = isReviewerPendingOrRunningSelfFix(fresh, sKey)
         const awaitingLead = isLeadSessionAwaitingConfirmation(fresh, sKey, now)
+        const awaitingPlan = isReviewerAwaitingFixPlanConfirmation(fresh, sKey, now)
         const shouldCloseSession = Boolean(
           itemDone &&
           (auditSettled || Boolean(fresh.stopRequestedAt)) &&
           !isPrimaryResultSession(fresh, item) &&
           !pendingSelfFix &&
           !awaitingLead &&
+          !awaitingPlan &&
           isClosableSessionEntry(item) &&
           !inCooldown(item)
         )
@@ -1745,7 +1836,7 @@ export async function finalizeRunLifecycle(options: {
         const releaseAwaitingSettlement = Boolean(
           item.sessionCloseDeferredAt !== undefined && !item.sessionCloseStatus
         )
-        const eligibleNative = !awaitingLead && isItemEligibleForNativeSessionCleanup(fresh, item, { pendingSelfFix })
+        const eligibleNative = !awaitingLead && !awaitingPlan && isItemEligibleForNativeSessionCleanup(fresh, item, { pendingSelfFix })
         const shouldCleanNative = eligibleNative && (!releaseAwaitingSettlement || shouldCloseSession)
         if (shouldCloseSession || shouldCleanNative) {
           const itemCopy = structuredClone(item)
@@ -1777,6 +1868,7 @@ export async function finalizeRunLifecycle(options: {
       if (
         lc &&
         (lc.phase === 'confirmed' || lc.phase === 'unparsed' || lc.phase === 'failed' || lc.phase === 'stopped') &&
+        !isReviewerAwaitingFixPlanConfirmation(fresh, lc.slotId, now) &&
         !isPrimaryResultSession(fresh, lc) &&
         isClosableSessionEntry(lc) &&
         !inCooldown(lc)
@@ -1797,6 +1889,34 @@ export async function finalizeRunLifecycle(options: {
               leadCloseOutcome = res
             })
           )
+        }
+      }
+
+      const fp = fresh.fixPlanConfirmation
+      if (
+        fp &&
+        (fp.phase === 'approved' || fp.phase === 'rejected' || fp.phase === 'unparsed' || fp.phase === 'failed' || fp.phase === 'stopped' || fp.phase === 'skipped') &&
+        Array.isArray(fp.approvals)
+      ) {
+        for (const appr of fp.approvals) {
+          if (isPrimaryResultSession(fresh, appr) || !isClosableSessionEntry(appr) || inCooldown(appr)) continue
+          const matchedItem = fresh.launched.find(x => slotKeyOf(x) === appr.slotId)
+          const distinctSession = Boolean(
+            (appr.dispatchId && appr.dispatchId !== matchedItem?.dispatchId) ||
+            (appr.launchRef && appr.launchRef !== matchedItem?.launchRef)
+          )
+          if (distinctSession) {
+            const apprCopy = structuredClone(appr)
+            tasks.push(
+              closeManagedSession(apprCopy, fresh.workspacePath, invoke, {
+                now,
+                settleGraceMs,
+                forceImmediateStop
+              }).then((res) => {
+                planCloseOutcomes.set(appr.slotId, res)
+              })
+            )
+          }
         }
       }
 
@@ -1831,6 +1951,7 @@ export async function finalizeRunLifecycle(options: {
     const hasPostAwaitChanges =
       itemCloseOutcomes.size > 0 ||
       fixStepCloseOutcomes.size > 0 ||
+      planCloseOutcomes.size > 0 ||
       Boolean(leadCloseOutcome) ||
       nativeCleanOutcomes.size > 0 ||
       Boolean(haltNotifyOutcome)
@@ -1856,6 +1977,14 @@ export async function finalizeRunLifecycle(options: {
       }
       if (leadCloseOutcome && target.leadConfirmation) {
         if (applyCloseOutcomeToEntry(target.leadConfirmation, leadCloseOutcome, now)) closedAnything = true
+      }
+      if (planCloseOutcomes.size > 0 && Array.isArray(target.fixPlanConfirmation?.approvals)) {
+        for (const [slotKey, outcome] of planCloseOutcomes.entries()) {
+          const dstAppr = target.fixPlanConfirmation.approvals.find(a => a.slotId === slotKey)
+          if (dstAppr) {
+            if (applyCloseOutcomeToEntry(dstAppr, outcome, now)) closedAnything = true
+          }
+        }
       }
       for (const [slotKey, outcome] of nativeCleanOutcomes.entries()) {
         const targetItem = target.launched.find(x => slotKeyOf(x) === slotKey)

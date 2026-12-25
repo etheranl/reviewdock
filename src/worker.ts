@@ -3962,7 +3962,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           if (!baseDir) continue
           const escaped = escapeRegexLiteral(baseDir).replace(/\\\\|\//g, '[\\\\/]')
           const anchoredRe = new RegExp(
-            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-(?:spec|continue(?:-readonly)?-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-|cross-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
+            `(${escaped}(?:[\\\\/][^"'\\\`\\r\\n]*?)?[\\\\/](coordinator-(?:spec|continue(?:-readonly)?-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-|cross-|plan-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
             'gi'
           )
           let am: RegExpExecArray | null
@@ -3985,7 +3985,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
       // 3. General absolute paths (including spaces) ending in coordinator-spec.md, coordinator-continue(-readonly)-rN.md, or spec-<agent>*.md
       const absSpecRe = new RegExp(
-        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-(?:spec|continue(?:-readonly)?-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-|cross-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
+        `(?:^|[\\s"'\\\`(=])((?:\\/|[A-Za-z]:[\\\\/])[^"'\\\`\\r\\n]*?[\\\\/](coordinator-(?:spec|continue(?:-readonly)?-r\\d+)\\.md|(?:review-)?spec-(?:fix-|lead-|cross-|plan-)?(${slotAgentPattern})\\.md))${SPEC_BOUNDARY}`,
         'gi'
       )
       let abm: RegExpExecArray | null
@@ -4004,7 +4004,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (cm[1]) addCoord(cm[1])
       }
       const slotRe = new RegExp(
-        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-|lead-|cross-)?(${slotAgentPattern})\\.md)${SPEC_BOUNDARY}`,
+        `([^\\s"'\\\`]*?(?:review-)?spec-(?:fix-|lead-|cross-|plan-)?(${slotAgentPattern})\\.md)${SPEC_BOUNDARY}`,
         'gi'
       )
       let sm: RegExpExecArray | null

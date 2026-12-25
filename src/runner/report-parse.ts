@@ -4,6 +4,8 @@ import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '..
 import { deduplicateFindings, extractStructuredFindings, normalizeIssueId, normalizeWorkspaceRelativePath } from '../findings'
 import type {
   ArchitectureLensId,
+  CrFixPlanApprovalDecision,
+  CrFixPlanApprovalItem,
   CrStructuredFinding,
   FindingSeverity,
   FixDecisionStatus,
@@ -16,6 +18,8 @@ import type {
   LeadConfirmationDecision,
   LeadConfirmationItem,
   LeadRejectionCategory,
+  ParsedFixPlan,
+  ParsedFixPlanApproval,
   ParsedLeadConfirmation,
   ParsedVerificationItem,
   ReportArchitectureLensSummary,
@@ -1898,6 +1902,446 @@ export function readLeadConfirmationReport(
     return parseLeadConfirmationMarkdown(raw, workspacePath)
   } catch {
     return null
+  }
+}
+
+export const FIX_PLAN_FILENAME = 'fix-plan.md'
+export const MAX_FIX_PLAN_ATTEMPTS = 2
+
+export function resolveFixPlanApprovalFileName(slotId: ReviewerSlotId): string {
+  return `fix-plan-approval-${slotId}.md`
+}
+
+function normalizeFixPlanDecisionToken(raw: unknown): CrFixPlanApprovalDecision | null {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (/^(?:approved|approve|accept|accepted|ok|lgtm)$/.test(s)) return 'approved'
+  if (/^(?:revise|revision|needs_revision|changes_requested|change_requested|amend)$/.test(s)) return 'revise'
+  if (/^(?:rejected|reject|denied|deny|halt|blocked)$/.test(s)) return 'rejected'
+  return null
+}
+
+/**
+ * Parse line-1 / embedded `<!-- reviewdock-fix-plan {...} -->` header from `fix-plan.md`.
+ * Strictly fail-closed: requires a valid JSON object with a positive integer `attempt`.
+ */
+export function parseFixPlanMarkdown(markdown: string): ParsedFixPlan {
+  const raw = String(markdown || '')
+  if (!raw.trim()) {
+    return { present: false, parsed: false, error: 'Fix plan file is empty' }
+  }
+  const re = /<!--\s*reviewdock-fix-plan\s*(\{[\s\S]*?\})\s*-->/gi
+  let match: RegExpExecArray | null
+  let present = false
+  let lastValid: ParsedFixPlan | null = null
+  let lastError: string | undefined
+  while ((match = re.exec(raw)) !== null) {
+    present = true
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        lastError = 'reviewdock-fix-plan header must be a JSON object'
+        continue
+      }
+      const obj = parsed as Record<string, unknown>
+      const attempt =
+        typeof obj.attempt === 'number' && Number.isSafeInteger(obj.attempt) && obj.attempt >= 1 && obj.attempt <= 10
+          ? obj.attempt
+          : undefined
+      if (attempt === undefined) {
+        lastError = 'reviewdock-fix-plan header requires a positive integer attempt'
+        continue
+      }
+      const round =
+        typeof obj.round === 'number' && Number.isSafeInteger(obj.round) && obj.round >= 1
+          ? obj.round
+          : undefined
+      const fixer =
+        typeof obj.fixer === 'string' && isValidReviewerSlotId(obj.fixer.trim())
+          ? obj.fixer.trim()
+          : undefined
+      const targetIssueIds = Array.isArray(obj.targetIssueIds)
+        ? Array.from(
+            new Set(
+              obj.targetIssueIds
+                .map(id => normalizeIssueId(id))
+                .filter((id): id is string => Boolean(id))
+            )
+          )
+        : undefined
+      const confirmers = Array.isArray(obj.confirmers)
+        ? Array.from(
+            new Set(
+              obj.confirmers
+                .filter((s): s is ReviewerSlotId => typeof s === 'string' && isValidReviewerSlotId(s.trim()))
+                .map(s => s.trim())
+            )
+          )
+        : undefined
+      lastValid = {
+        present: true,
+        parsed: true,
+        ...(round !== undefined ? { round } : {}),
+        attempt,
+        ...(fixer ? { fixer } : {}),
+        ...(targetIssueIds && targetIssueIds.length > 0 ? { targetIssueIds } : {}),
+        ...(confirmers && confirmers.length > 0 ? { confirmers } : {})
+      }
+    } catch (err) {
+      lastError = `Invalid JSON in reviewdock-fix-plan header: ${String((err as Error)?.message || err)}`
+    }
+  }
+  if (lastValid) return lastValid
+  return {
+    present,
+    parsed: false,
+    error: lastError || (present ? 'Malformed reviewdock-fix-plan header' : 'Missing reviewdock-fix-plan header')
+  }
+}
+
+/**
+ * Parse a `reviewdock-fix-plan-approval` fenced JSON block from `fix-plan-approval-<slotId>.md`.
+ * Strictly fail-closed:
+ * - Missing, unclosed, or malformed JSON returns `parsed: false`.
+ * - Requires a valid positive integer `attempt` (for replay protection against prior attempts).
+ * - Item-level override consistency: any item `rejected` forces overall `rejected`; any item `revise`
+ *   (with no `rejected`) forces overall `revise` even if top-level claimed `approved`.
+ */
+export function parseFixPlanApprovalMarkdown(markdown: string): ParsedFixPlanApproval {
+  const raw = String(markdown || '')
+  if (!raw.trim()) {
+    return { present: false, parsed: false, items: [], error: 'Fix plan approval file is empty' }
+  }
+  const blockRe = /```reviewdock-fix-plan-approval[ \t]*\r?\n([\s\S]*?)```/gi
+  let match: RegExpExecArray | null
+  let consumedEnd = 0
+  let present = false
+  let lastValid: ParsedFixPlanApproval | null = null
+  let lastError: string | undefined
+
+  while ((match = blockRe.exec(raw)) !== null) {
+    present = true
+    consumedEnd = blockRe.lastIndex
+    try {
+      const parsed = JSON.parse(match[1].trim()) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        lastError = 'reviewdock-fix-plan-approval block must be a JSON object'
+        continue
+      }
+      const obj = parsed as Record<string, unknown>
+      const attempt =
+        typeof obj.attempt === 'number' && Number.isSafeInteger(obj.attempt) && obj.attempt >= 1 && obj.attempt <= 10
+          ? obj.attempt
+          : undefined
+      if (attempt === undefined) {
+        lastError = 'reviewdock-fix-plan-approval requires a positive integer attempt'
+        continue
+      }
+      const rawDecision = normalizeFixPlanDecisionToken(obj.decision ?? obj.verdict ?? obj.status)
+      if (!rawDecision) {
+        lastError = 'reviewdock-fix-plan-approval requires decision: approved | revise | rejected'
+        continue
+      }
+      const round =
+        typeof obj.round === 'number' && Number.isSafeInteger(obj.round) && obj.round >= 1
+          ? obj.round
+          : undefined
+      const reviewerSlotId =
+        typeof obj.reviewerSlotId === 'string' && isValidReviewerSlotId(obj.reviewerSlotId.trim())
+          ? obj.reviewerSlotId.trim()
+          : (typeof obj.slotId === 'string' && isValidReviewerSlotId(obj.slotId.trim())
+              ? obj.slotId.trim()
+              : undefined)
+      const summary = sanitizeLeadText(obj.summary ?? obj.rationale ?? obj.reason, 600)
+
+      const rawItems = obj.items ?? obj.decisions
+      if (rawItems !== undefined && !Array.isArray(rawItems)) {
+        lastError = 'reviewdock-fix-plan-approval items must be an array'
+        continue
+      }
+      const items: CrFixPlanApprovalItem[] = []
+      let malformedItem = false
+      if (Array.isArray(rawItems)) {
+        const seen = new Set<string>()
+        for (const row of rawItems) {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) {
+            malformedItem = true
+            break
+          }
+          const rec = row as Record<string, unknown>
+          const issueId = normalizeIssueId(rec.issueId ?? rec.id)
+          const itemDecision = normalizeFixPlanDecisionToken(rec.decision ?? rec.verdict ?? rec.status)
+          if (!issueId || !itemDecision) {
+            malformedItem = true
+            break
+          }
+          const note = sanitizeLeadText(rec.note ?? rec.reason ?? rec.feedback, 400)
+          if (!seen.has(issueId)) {
+            seen.add(issueId)
+            items.push({ issueId, decision: itemDecision, ...(note ? { note } : {}) })
+          }
+        }
+      }
+      if (malformedItem) {
+        lastError = 'Malformed item entry inside reviewdock-fix-plan-approval block'
+        continue
+      }
+
+      // Item-level fail-closed consistency override:
+      // any item rejected -> overall rejected; else any item revise -> overall revise.
+      let effectiveDecision: CrFixPlanApprovalDecision = rawDecision
+      if (items.some(i => i.decision === 'rejected')) {
+        effectiveDecision = 'rejected'
+      } else if (effectiveDecision === 'approved' && items.some(i => i.decision === 'revise')) {
+        effectiveDecision = 'revise'
+      }
+
+      lastValid = {
+        present: true,
+        parsed: true,
+        ...(round !== undefined ? { round } : {}),
+        attempt,
+        ...(reviewerSlotId ? { reviewerSlotId } : {}),
+        decision: effectiveDecision,
+        ...(summary ? { summary } : {}),
+        items
+      }
+    } catch (err) {
+      lastError = `Invalid JSON in reviewdock-fix-plan-approval block: ${String((err as Error)?.message || err)}`
+    }
+  }
+
+  const tail = raw.slice(consumedEnd)
+  if (/```reviewdock-fix-plan-approval\b/i.test(tail)) {
+    return {
+      present: true,
+      parsed: false,
+      items: [],
+      error: 'Unclosed reviewdock-fix-plan-approval fenced JSON block'
+    }
+  }
+
+  if (lastValid) return lastValid
+  return {
+    present,
+    parsed: false,
+    items: [],
+    error: lastError || (present ? 'Malformed reviewdock-fix-plan-approval block' : 'Missing reviewdock-fix-plan-approval block')
+  }
+}
+
+export function readFixPlanReport(filePath: string): ParsedFixPlan | null {
+  try {
+    const info = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (!info?.isFile() || info.size === 0) return null
+    const raw = readTextPrefix(filePath, MAX_REPORT_PARSE_BYTES)
+    return parseFixPlanMarkdown(raw)
+  } catch {
+    return null
+  }
+}
+
+export function readFixPlanApprovalReport(filePath: string): ParsedFixPlanApproval | null {
+  try {
+    const info = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (!info?.isFile() || info.size === 0) return null
+    const raw = readTextPrefix(filePath, MAX_REPORT_PARSE_BYTES)
+    return parseFixPlanApprovalMarkdown(raw)
+  } catch {
+    return null
+  }
+}
+
+export type FixPlanApprovalAggregateStatus = 'approved' | 'revise' | 'rejected' | 'unparsed' | 'pending'
+
+export type FixPlanApprovalEvaluation = {
+  status: FixPlanApprovalAggregateStatus
+  attempt: number
+  maxAttempts: number
+  approvedSlots: ReviewerSlotId[]
+  reviseSlots: ReviewerSlotId[]
+  rejectedSlots: ReviewerSlotId[]
+  missingSlots: ReviewerSlotId[]
+  staleSlots: ReviewerSlotId[]
+  unparsedSlots: ReviewerSlotId[]
+  canRevise: boolean
+  capReached: boolean
+  error?: string
+}
+
+/**
+ * Shared fail-closed multi-confirmer aggregation rule for pre-fix plan negotiation:
+ * - Attempt replay protection: approval.attempt MUST match plan.attempt.
+ * - Priority: rejected > unparsed > pending/stale > revise (rejected if attempt >= maxAttempts) > unanimous approved.
+ */
+export function evaluateFixPlanApprovals(input: {
+  plan: ParsedFixPlan | null
+  confirmers: readonly ReviewerSlotId[]
+  approvalsBySlot: ReadonlyMap<ReviewerSlotId, ParsedFixPlanApproval | null>
+  maxAttempts?: number
+}): FixPlanApprovalEvaluation {
+  const maxAttempts =
+    typeof input.maxAttempts === 'number' && Number.isSafeInteger(input.maxAttempts) && input.maxAttempts >= 1
+      ? input.maxAttempts
+      : MAX_FIX_PLAN_ATTEMPTS
+  const confirmers = Array.from(new Set(input.confirmers.filter(s => isValidReviewerSlotId(s))))
+  const attempt = input.plan?.parsed && input.plan.attempt ? input.plan.attempt : 1
+
+  const empty = (status: FixPlanApprovalAggregateStatus, error?: string): FixPlanApprovalEvaluation => ({
+    status,
+    attempt,
+    maxAttempts,
+    approvedSlots: [],
+    reviseSlots: [],
+    rejectedSlots: [],
+    missingSlots: [...confirmers],
+    staleSlots: [],
+    unparsedSlots: [],
+    canRevise: false,
+    capReached: false,
+    ...(error ? { error } : {})
+  })
+
+  if (confirmers.length === 0) {
+    return empty('unparsed', 'No required fix-plan confirmers resolved')
+  }
+  if (!input.plan) {
+    return empty('pending', 'Fix plan file has not been written yet')
+  }
+  if (!input.plan.parsed || !input.plan.attempt) {
+    return empty('unparsed', input.plan.error || 'Malformed reviewdock-fix-plan header')
+  }
+
+  const approvedSlots: ReviewerSlotId[] = []
+  const reviseSlots: ReviewerSlotId[] = []
+  const rejectedSlots: ReviewerSlotId[] = []
+  const missingSlots: ReviewerSlotId[] = []
+  const staleSlots: ReviewerSlotId[] = []
+  const unparsedSlots: ReviewerSlotId[] = []
+  let firstError: string | undefined
+
+  for (const slotId of confirmers) {
+    const appr = input.approvalsBySlot.get(slotId) ?? null
+    if (!appr) {
+      missingSlots.push(slotId)
+      continue
+    }
+    if (!appr.parsed || !appr.decision || !appr.attempt) {
+      unparsedSlots.push(slotId)
+      if (!firstError) firstError = appr.error || `Malformed fix-plan approval from ${slotId}`
+      continue
+    }
+    if (appr.attempt !== input.plan.attempt) {
+      staleSlots.push(slotId)
+      if (!firstError) {
+        firstError = `Stale fix-plan approval from ${slotId}: got attempt ${appr.attempt}, expected attempt ${input.plan.attempt}`
+      }
+      continue
+    }
+    if (appr.decision === 'rejected') {
+      rejectedSlots.push(slotId)
+    } else if (appr.decision === 'revise') {
+      reviseSlots.push(slotId)
+    } else {
+      approvedSlots.push(slotId)
+    }
+  }
+
+  if (rejectedSlots.length > 0) {
+    return {
+      status: 'rejected',
+      attempt: input.plan.attempt,
+      maxAttempts,
+      approvedSlots,
+      reviseSlots,
+      rejectedSlots,
+      missingSlots,
+      staleSlots,
+      unparsedSlots,
+      canRevise: false,
+      capReached: false,
+      error: `Fix plan rejected by ${rejectedSlots.join(', ')}`
+    }
+  }
+  if (unparsedSlots.length > 0) {
+    return {
+      status: 'unparsed',
+      attempt: input.plan.attempt,
+      maxAttempts,
+      approvedSlots,
+      reviseSlots,
+      rejectedSlots,
+      missingSlots,
+      staleSlots,
+      unparsedSlots,
+      canRevise: false,
+      capReached: false,
+      error: firstError || `Unparsed fix-plan approval from ${unparsedSlots.join(', ')}`
+    }
+  }
+  if (missingSlots.length > 0 || staleSlots.length > 0) {
+    return {
+      status: 'pending',
+      attempt: input.plan.attempt,
+      maxAttempts,
+      approvedSlots,
+      reviseSlots,
+      rejectedSlots,
+      missingSlots,
+      staleSlots,
+      unparsedSlots,
+      canRevise: false,
+      capReached: false,
+      ...(firstError ? { error: firstError } : {})
+    }
+  }
+  if (reviseSlots.length > 0) {
+    const capReached = input.plan.attempt >= maxAttempts
+    return {
+      status: capReached ? 'rejected' : 'revise',
+      attempt: input.plan.attempt,
+      maxAttempts,
+      approvedSlots,
+      reviseSlots,
+      rejectedSlots,
+      missingSlots,
+      staleSlots,
+      unparsedSlots,
+      canRevise: !capReached,
+      capReached,
+      error: capReached
+        ? `Fix plan still requires revision from ${reviseSlots.join(', ')} after max ${maxAttempts} attempts`
+        : `Fix plan revision requested by ${reviseSlots.join(', ')}`
+    }
+  }
+  if (approvedSlots.length === confirmers.length) {
+    return {
+      status: 'approved',
+      attempt: input.plan.attempt,
+      maxAttempts,
+      approvedSlots,
+      reviseSlots,
+      rejectedSlots,
+      missingSlots,
+      staleSlots,
+      unparsedSlots,
+      canRevise: false,
+      capReached: false
+    }
+  }
+  return {
+    status: 'unparsed',
+    attempt: input.plan.attempt,
+    maxAttempts,
+    approvedSlots,
+    reviseSlots,
+    rejectedSlots,
+    missingSlots,
+    staleSlots,
+    unparsedSlots,
+    canRevise: false,
+    capReached: false,
+    error: 'Incomplete fix-plan approval state'
   }
 }
 

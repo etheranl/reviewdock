@@ -311,6 +311,16 @@ export function applyMechanicalConvergenceHalt(current: Run, dir: string, haltCh
     }
     changed = true
   }
+  if (
+    current.fixPlanConfirmation &&
+    (current.fixPlanConfirmation.phase === 'pending' ||
+      current.fixPlanConfirmation.phase === 'confirming' ||
+      current.fixPlanConfirmation.phase === 'revising')
+  ) {
+    current.fixPlanConfirmation.phase = 'skipped'
+    current.fixPlanConfirmation.completedAt = current.fixPlanConfirmation.completedAt ?? now
+    changed = true
+  }
   return changed
 }
 
@@ -814,6 +824,13 @@ export function evaluateArchitectureCrossReview(
         run.userSignOff ||
         run.nextRunId ||
         coordState?.nextRoundDir ||
+        (run.fixPlanConfirmation &&
+          (run.fixPlanConfirmation.phase === 'confirming' ||
+            run.fixPlanConfirmation.phase === 'revising' ||
+            run.fixPlanConfirmation.phase === 'approved' ||
+            run.fixPlanConfirmation.phase === 'rejected' ||
+            run.fixPlanConfirmation.phase === 'unparsed' ||
+            run.fixPlanConfirmation.phase === 'skipped')) ||
         (run.fixHandoff &&
           (run.fixHandoff.phase === 'fixing' ||
             run.fixHandoff.phase === 'fixApplied' ||
@@ -822,7 +839,8 @@ export function evaluateArchitectureCrossReview(
             run.fixHandoff.phase === 'halted' ||
             run.fixHandoff.phase === 'completed')) ||
         (coordState?.phase &&
-          (coordState.phase === 'fixing' ||
+          (coordState.phase === 'plan-confirming' ||
+            coordState.phase === 'fixing' ||
             coordState.phase === 'verifying' ||
             coordState.phase === 'skipped' ||
             coordState.phase === 'completed'))
@@ -834,7 +852,7 @@ export function evaluateArchitectureCrossReview(
         } else {
           try {
             const names = fs.readdirSync(activeRoundDir)
-            if (names.some(n => /^fix-summary-.+\.md$/i.test(n))) {
+            if (names.some(n => /^fix-summary-.+\.md$/i.test(n) || /^fix-plan\.md$/i.test(n))) {
               hasPostCrossArtifactOnDisk = true
             }
           } catch { /* ignore */ }

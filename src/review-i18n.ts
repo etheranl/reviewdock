@@ -73,6 +73,9 @@ export type ReviewDocStrings = {
   leadConfirmationHeading: string
   leadConfirmationReportLabel: string
   leadConfirmingTag: string
+  fixPlanField: string
+  fixPlanDocLabel: string
+  fixPlanStatusText: (phase: string, confirmers: string, attempt: number, maxAttempts: number) => string
   leadConfirmedSummary: (
     lead: string,
     confirmed: number,
@@ -294,6 +297,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Lead Reviewer Final Confirmation',
     leadConfirmationReportLabel: 'Lead confirmation report',
     leadConfirmingTag: 'Lead confirming…',
+    fixPlanField: 'Fix plan confirmation',
+    fixPlanDocLabel: 'Fix plan',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `Approved by ${confirmers} (attempt ${attempt}/${maxAttempts})`
+        : phase === 'rejected'
+          ? `**Rejected / halted** (${confirmers}, attempt ${attempt}/${maxAttempts})`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**Unverified / failed** (${confirmers}, attempt ${attempt}/${maxAttempts})`
+            : phase === 'revising'
+              ? `Revising plan (${confirmers}, attempt ${attempt}/${maxAttempts})`
+              : `Confirming fix plan (${confirmers}, attempt ${attempt}/${maxAttempts})`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `Confirmed by \`${lead}\` (${c} confirmed${u > 0 ? ` · ${u} upgraded` : ''}${m > 0 ? ` · ${m} merged` : ''} · ${r} rejected${pu > 0 ? ` (${pu} unreasonable)` : ''} · ${d} downgraded${a > 0 ? ` · +${a} added` : ''})`,
     leadPrunedSummaryLabel: 'Pruned / Rejected',
@@ -556,6 +571,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Lead Reviewer 最终确认',
     leadConfirmationReportLabel: 'Lead 最终确认报告',
     leadConfirmingTag: 'Lead 最终确认中…',
+    fixPlanField: '修复思路确认',
+    fixPlanDocLabel: '修复思路',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `已由 ${confirmers} 确认（第 ${attempt}/${maxAttempts} 次）`
+        : phase === 'rejected'
+          ? `**已拒绝 / 停机**（${confirmers}，第 ${attempt}/${maxAttempts} 次）`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**未通过解析 / 失败**（${confirmers}，第 ${attempt}/${maxAttempts} 次）`
+            : phase === 'revising'
+              ? `修订修复思路中（${confirmers}，第 ${attempt}/${maxAttempts} 次）`
+              : `确认修复思路中（${confirmers}，第 ${attempt}/${maxAttempts} 次）`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `已由 \`${lead}\` 最终确认（确认 ${c}${u > 0 ? ` · 升级 ${u}` : ''}${m > 0 ? ` · 合并 ${m}` : ''} · 驳回 ${r}${pu > 0 ? `（含不合理改动 ${pu}）` : ''} · 降级 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
     leadPrunedSummaryLabel: '已驳回 / 裁剪',
@@ -818,6 +845,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Lead Reviewer 最終確認',
     leadConfirmationReportLabel: 'Lead 最終確認報告',
     leadConfirmingTag: 'Lead 最終確認中…',
+    fixPlanField: '修復思路確認',
+    fixPlanDocLabel: '修復思路',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `已由 ${confirmers} 確認（第 ${attempt}/${maxAttempts} 次）`
+        : phase === 'rejected'
+          ? `**已拒絕 / 停機**（${confirmers}，第 ${attempt}/${maxAttempts} 次）`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**未通過解析 / 失敗**（${confirmers}，第 ${attempt}/${maxAttempts} 次）`
+            : phase === 'revising'
+              ? `修訂修復思路中（${confirmers}，第 ${attempt}/${maxAttempts} 次）`
+              : `確認修復思路中（${confirmers}，第 ${attempt}/${maxAttempts} 次）`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `已由 \`${lead}\` 最終確認（確認 ${c}${u > 0 ? ` · 升級 ${u}` : ''}${m > 0 ? ` · 合併 ${m}` : ''} · 駁回 ${r}${pu > 0 ? `（含不合理改動 ${pu}）` : ''} · 降級 ${d}${a > 0 ? ` · 新增 ${a}` : ''}）`,
     leadPrunedSummaryLabel: '已駁回 / 裁剪',
@@ -1080,6 +1119,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Lead Reviewer 最終確認',
     leadConfirmationReportLabel: 'Lead 最終確認レポート',
     leadConfirmingTag: 'Lead 確認中…',
+    fixPlanField: '修正方針の確認',
+    fixPlanDocLabel: '修正方針',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `${confirmers} が承認（${attempt}/${maxAttempts} 回目）`
+        : phase === 'rejected'
+          ? `**却下 / 停止**（${confirmers}、${attempt}/${maxAttempts} 回目）`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**未解析 / 失敗**（${confirmers}、${attempt}/${maxAttempts} 回目）`
+            : phase === 'revising'
+              ? `修正方針を改訂中（${confirmers}、${attempt}/${maxAttempts} 回目）`
+              : `修正方針を確認中（${confirmers}、${attempt}/${maxAttempts} 回目）`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `\`${lead}\` が最終確認（確認 ${c}${u > 0 ? ` · 格上げ ${u}` : ''}${m > 0 ? ` · 統合 ${m}` : ''} · 却下 ${r}${pu > 0 ? `（不合理 ${pu}）` : ''} · 格下げ ${d}${a > 0 ? ` · 追加 ${a}` : ''}）`,
     leadPrunedSummaryLabel: '却下 / 除外',
@@ -1342,6 +1393,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Lead Reviewer 최종 확인',
     leadConfirmationReportLabel: 'Lead 최종 확인 보고서',
     leadConfirmingTag: 'Lead 확인 중…',
+    fixPlanField: '수정 계획 확인',
+    fixPlanDocLabel: '수정 계획',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `${confirmers} 승인 완료 (${attempt}/${maxAttempts}차)`
+        : phase === 'rejected'
+          ? `**거절 / 중단** (${confirmers}, ${attempt}/${maxAttempts}차)`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**미검증 / 실패** (${confirmers}, ${attempt}/${maxAttempts}차)`
+            : phase === 'revising'
+              ? `수정 계획 보완 중 (${confirmers}, ${attempt}/${maxAttempts}차)`
+              : `수정 계획 확인 중 (${confirmers}, ${attempt}/${maxAttempts}차)`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `\`${lead}\` 최종 확인 완료 (확인 ${c}${u > 0 ? ` · 상향 ${u}` : ''}${m > 0 ? ` · 병합 ${m}` : ''} · 기각 ${r}${pu > 0 ? ` (부적절 ${pu})` : ''} · 하향 ${d}${a > 0 ? ` · 추가 ${a}` : ''})`,
     leadPrunedSummaryLabel: '기각 / 제외',
@@ -1604,6 +1667,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Confirmación final del Lead Reviewer',
     leadConfirmationReportLabel: 'Informe de confirmación del Lead',
     leadConfirmingTag: 'Lead confirmando…',
+    fixPlanField: 'Confirmación del plan de corrección',
+    fixPlanDocLabel: 'Plan de corrección',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `Aprobado por ${confirmers} (intento ${attempt}/${maxAttempts})`
+        : phase === 'rejected'
+          ? `**Rechazado / detenido** (${confirmers}, intento ${attempt}/${maxAttempts})`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**Sin verificar / error** (${confirmers}, intento ${attempt}/${maxAttempts})`
+            : phase === 'revising'
+              ? `Revisando plan (${confirmers}, intento ${attempt}/${maxAttempts})`
+              : `Confirmando plan (${confirmers}, intento ${attempt}/${maxAttempts})`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `Confirmado por \`${lead}\` (${c} confirmados${u > 0 ? ` · ${u} elevados` : ''}${m > 0 ? ` · ${m} fusionados` : ''} · ${r} rechazados${pu > 0 ? ` (${pu} irrazonables)` : ''} · ${d} rebajados${a > 0 ? ` · +${a} añadidos` : ''})`,
     leadPrunedSummaryLabel: 'Rechazados / Descartados',
@@ -1866,6 +1941,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Confirmation finale du Lead Reviewer',
     leadConfirmationReportLabel: 'Rapport de confirmation du Lead',
     leadConfirmingTag: 'Confirmation Lead…',
+    fixPlanField: 'Confirmation du plan de correction',
+    fixPlanDocLabel: 'Plan de correction',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `Approuvé par ${confirmers} (essai ${attempt}/${maxAttempts})`
+        : phase === 'rejected'
+          ? `**Rejeté / arrêté** (${confirmers}, essai ${attempt}/${maxAttempts})`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**Non vérifié / échec** (${confirmers}, essai ${attempt}/${maxAttempts})`
+            : phase === 'revising'
+              ? `Révision du plan (${confirmers}, essai ${attempt}/${maxAttempts})`
+              : `Confirmation du plan (${confirmers}, essai ${attempt}/${maxAttempts})`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `Confirmé par \`${lead}\` (${c} confirmés${u > 0 ? ` · ${u} rehaussés` : ''}${m > 0 ? ` · ${m} fusionnés` : ''} · ${r} rejetés${pu > 0 ? ` (${pu} déraisonnables)` : ''} · ${d} rétrogradés${a > 0 ? ` · +${a} ajoutés` : ''})`,
     leadPrunedSummaryLabel: 'Rejetés / Écartés',
@@ -2128,6 +2215,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Confirmação final do Lead Reviewer',
     leadConfirmationReportLabel: 'Relatório de confirmação do Lead',
     leadConfirmingTag: 'Lead confirmando…',
+    fixPlanField: 'Confirmação do plano de correção',
+    fixPlanDocLabel: 'Plano de correção',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `Aprovado por ${confirmers} (tentativa ${attempt}/${maxAttempts})`
+        : phase === 'rejected'
+          ? `**Rejeitado / interrompido** (${confirmers}, tentativa ${attempt}/${maxAttempts})`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**Não verificado / falha** (${confirmers}, tentativa ${attempt}/${maxAttempts})`
+            : phase === 'revising'
+              ? `Revisando plano (${confirmers}, tentativa ${attempt}/${maxAttempts})`
+              : `Confirmando plano (${confirmers}, tentativa ${attempt}/${maxAttempts})`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `Confirmado por \`${lead}\` (${c} confirmados${u > 0 ? ` · ${u} elevados` : ''}${m > 0 ? ` · ${m} mesclados` : ''} · ${r} rejeitados${pu > 0 ? ` (${pu} irracionais)` : ''} · ${d} rebaixados${a > 0 ? ` · +${a} adicionados` : ''})`,
     leadPrunedSummaryLabel: 'Rejeitados / Descartados',
@@ -2390,6 +2489,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Финальное подтверждение Lead Reviewer',
     leadConfirmationReportLabel: 'Отчёт подтверждения Lead',
     leadConfirmingTag: 'Подтверждение Lead…',
+    fixPlanField: 'Согласование плана правок',
+    fixPlanDocLabel: 'План правок',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `Одобрен ${confirmers} (попытка ${attempt}/${maxAttempts})`
+        : phase === 'rejected'
+          ? `**Отклонён / остановка** (${confirmers}, попытка ${attempt}/${maxAttempts})`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**Не проверен / ошибка** (${confirmers}, попытка ${attempt}/${maxAttempts})`
+            : phase === 'revising'
+              ? `Доработка плана (${confirmers}, попытка ${attempt}/${maxAttempts})`
+              : `Согласование плана (${confirmers}, попытка ${attempt}/${maxAttempts})`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `Подтверждено \`${lead}\` (подтверждено: ${c}${u > 0 ? ` · повышено: ${u}` : ''}${m > 0 ? ` · объединено: ${m}` : ''} · отклонено: ${r}${pu > 0 ? ` (неразумных: ${pu})` : ''} · понижено: ${d}${a > 0 ? ` · добавлено: ${a}` : ''})`,
     leadPrunedSummaryLabel: 'Отклонено / Отсеяно',
@@ -2652,6 +2763,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Lead Reviewer Nihai Onayı',
     leadConfirmationReportLabel: 'Lead onay raporu',
     leadConfirmingTag: 'Lead onaylıyor…',
+    fixPlanField: 'Düzeltme planı onayı',
+    fixPlanDocLabel: 'Düzeltme planı',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `${confirmers} onayladı (deneme ${attempt}/${maxAttempts})`
+        : phase === 'rejected'
+          ? `**Reddedildi / durduruldu** (${confirmers}, deneme ${attempt}/${maxAttempts})`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**Doğrulanamadı / hata** (${confirmers}, deneme ${attempt}/${maxAttempts})`
+            : phase === 'revising'
+              ? `Plan revize ediliyor (${confirmers}, deneme ${attempt}/${maxAttempts})`
+              : `Plan onaylanıyor (${confirmers}, deneme ${attempt}/${maxAttempts})`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `\`${lead}\` tarafından onaylandı (${c} onay${u > 0 ? ` · ${u} yükseltme` : ''}${m > 0 ? ` · ${m} birleştirme` : ''} · ${r} ret${pu > 0 ? ` (${pu} makul değil)` : ''} · ${d} düşürme${a > 0 ? ` · +${a} ek` : ''})`,
     leadPrunedSummaryLabel: 'Reddedilen / Elenen',
@@ -2914,6 +3037,18 @@ export const REVIEW_DOC_I18N: Record<SupportedUiLocale, ReviewDocStrings> = {
     leadConfirmationHeading: '## Abschließende Lead-Reviewer-Bestätigung',
     leadConfirmationReportLabel: 'Lead-Bestätigungsbericht',
     leadConfirmingTag: 'Lead bestätigt…',
+    fixPlanField: 'Korrekturplan-Bestätigung',
+    fixPlanDocLabel: 'Korrekturplan',
+    fixPlanStatusText: (phase, confirmers, attempt, maxAttempts) =>
+      phase === 'approved'
+        ? `Genehmigt von ${confirmers} (Versuch ${attempt}/${maxAttempts})`
+        : phase === 'rejected'
+          ? `**Abgelehnt / angehalten** (${confirmers}, Versuch ${attempt}/${maxAttempts})`
+          : phase === 'unparsed' || phase === 'failed'
+            ? `**Ungeprüft / Fehler** (${confirmers}, Versuch ${attempt}/${maxAttempts})`
+            : phase === 'revising'
+              ? `Plan wird überarbeitet (${confirmers}, Versuch ${attempt}/${maxAttempts})`
+              : `Korrekturplan wird bestätigt (${confirmers}, Versuch ${attempt}/${maxAttempts})`,
     leadConfirmedSummary: (lead, c, r, d, a, u = 0, m = 0, pu = 0) =>
       `Bestätigt von \`${lead}\` (${c} bestätigt${u > 0 ? ` · ${u} hochgestuft` : ''}${m > 0 ? ` · ${m} zusammengeführt` : ''} · ${r} abgelehnt${pu > 0 ? ` (${pu} unangemessen)` : ''} · ${d} herabgestuft${a > 0 ? ` · +${a} ergänzt` : ''})`,
     leadPrunedSummaryLabel: 'Abgelehnt / Verworfen',

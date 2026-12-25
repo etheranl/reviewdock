@@ -31,6 +31,7 @@ import type {
   CrFindingsLedger,
   CrFixHandoffState,
   CrFixPlan,
+  CrFixPlanConfirmationState,
   CrManualContinuationEntry,
   CrManualExtensionEntry,
   LaunchSettings,
@@ -52,6 +53,7 @@ import {
   evaluateContinueNextRound,
   evaluateGate,
   isArchitectureCrossReviewEnabled,
+  isFixPlanConfirmationPendingOrActive,
   isIntraRoundArchCrossReviewEnabled,
   isLegacyArchCrossReviewRun,
   isProposerSequentialFixPlan,
@@ -60,6 +62,7 @@ import {
   resolveEffectiveFixPlan,
   resolveEffectiveMaxRounds,
   resolveFixPlan,
+  resolveFixPlanConfirmers,
   resolveNextRound,
   resolveReReviewersForFixPlan,
   summarize
@@ -94,7 +97,17 @@ import {
   workspaceKey
 } from './paths'
 import { reconcileRunStatus } from './reconcile'
-import { countRunBlockingFindings, LEAD_CONFIRMATION_FILENAME, parseLaunchReceipt, parseSpecMetadata, readRunDirBlockingCount, recomputeRunDedupedFindings } from './report-parse'
+import {
+  countRunBlockingFindings,
+  FIX_PLAN_FILENAME,
+  LEAD_CONFIRMATION_FILENAME,
+  MAX_FIX_PLAN_ATTEMPTS,
+  parseLaunchReceipt,
+  parseSpecMetadata,
+  readRunDirBlockingCount,
+  recomputeRunDedupedFindings,
+  resolveFixPlanApprovalFileName
+} from './report-parse'
 import {
   collectCycleFixHistory,
   collectCycleRunIds,
@@ -417,7 +430,7 @@ async function detectFocusedConversation(
     // Note: `structuredHostOwned: true` is present on all active Orca top-level native chats,
     // so it must never exclude candidates. Likewise, only inspect `ps.prompt` when every title
     // field is empty/missing so titled user chats reused by ReviewDock remain reusable across rounds.
-    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-(?:spec|continue(?:-readonly)?-r\d+)\.md|spec-(?:fix-|lead-|cross-)?[a-z0-9_-]+\.md/i
+    const REVIEWDOCK_SPEC_MARKER_RE = /\bReviewDock\b|coordinator-(?:spec|continue(?:-readonly)?-r\d+)\.md|spec-(?:fix-|lead-|cross-|plan-)?[a-z0-9_-]+\.md/i
     chatCandidates = chatAgents.filter(chat => {
       const ps = psBySessionId.get(chat.orcaSessionId!.trim())
       if (!ps || ps.activity?.listed !== true) return false
@@ -1156,7 +1169,7 @@ export type ActiveDevinLaunchSlots = {
   runId: string
   reportDir: string
   workspacePath?: string
-  phase?: 'review' | 'lead' | 'fix' | 'followUp'
+  phase?: 'review' | 'lead' | 'planConfirm' | 'fix' | 'followUp'
   coordinatorStarting?: boolean
   coordinatorSlotId?: ReviewerSlotId
   coordinatorModel?: string
@@ -1175,7 +1188,7 @@ export type ActiveCodexLaunchSlots = {
   runId: string
   reportDir: string
   workspacePath?: string
-  phase?: 'review' | 'lead' | 'fix' | 'followUp'
+  phase?: 'review' | 'lead' | 'planConfirm' | 'fix' | 'followUp'
   coordinatorStarting?: boolean
   coordinatorSlotId?: ReviewerSlotId
   coordinatorModel?: string
@@ -1520,6 +1533,73 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
           (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'devin' && !run.coordinator.deliveredAt))
         )
 
+        // 0.75 / 1.75. Active Fix-Plan Confirmation phase (`spec-plan-devin*.md` fallback or continuation launch).
+        // Checked BEFORE Step 1 review so in-place `continueFixAndReReview` Step 1.0 uses its own isolated
+        // `${run.runId}:plan:${run.round}:a${attempt}` cursor and never pollutes Round N+1 review cursors.
+        const planCoordStateDevin = readCoordinatorState(run.reportDir)
+        const planAttemptDevin = run.fixPlanConfirmation?.attempt ?? planCoordStateDevin?.fixPlanAttempt ?? 1
+        const planConfirmActiveDevin = Boolean(
+          isFixPlanConfirmationPendingOrActive(run, now) ||
+          planCoordStateDevin?.phase === 'plan-confirming'
+        )
+        const planDevinSlots: ActiveDevinSlotEntry[] = []
+        const seenPlanDevin = new Set<ReviewerSlotId>()
+        const pushPlanDevinSlot = (sId: ReviewerSlotId) => {
+          if (baseAgentOf(sId) !== 'devin' || seenPlanDevin.has(sId)) return
+          seenPlanDevin.add(sId)
+          const frozenItem = run.launched.find(x => slotKeyOf(x) === sId)
+          planDevinSlots.push(
+            frozenItem
+              ? buildSlotEntry(sId, frozenItem.effective?.model || frozenItem.requested?.model)
+              : { slotId: sId }
+          )
+        }
+        if (planConfirmActiveDevin) {
+          const confirmers =
+            run.fixPlanConfirmation?.confirmers && run.fixPlanConfirmation.confirmers.length > 0
+              ? run.fixPlanConfirmation.confirmers
+              : resolveFixPlanConfirmers(run, run.findingsLedger)
+          for (const sId of confirmers) {
+            if (baseAgentOf(sId) !== 'devin') continue
+            const apprState = run.fixPlanConfirmation?.approvals?.find(a => a.slotId === sId)
+            if (apprState?.parsed === true && apprState.attempt === planAttemptDevin && apprState.decision === 'approved') {
+              continue
+            }
+            pushPlanDevinSlot(sId)
+          }
+        }
+        try {
+          for (const fname of fs.readdirSync(activeRoundDirDevin)) {
+            const pm = fname.match(/^spec-plan-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+            if (pm && isValidReviewerSlotId(pm[1]) && fileReady(path.join(activeRoundDirDevin, fname))) {
+              if (
+                run.fixPlanConfirmation?.phase !== 'approved' &&
+                run.fixPlanConfirmation?.phase !== 'rejected' &&
+                run.fixPlanConfirmation?.phase !== 'stopped' &&
+                run.fixPlanConfirmation?.phase !== 'skipped'
+              ) {
+                pushPlanDevinSlot(pm[1])
+              }
+            }
+          }
+        } catch { /* ignore */ }
+        if (planDevinSlots.length > 0) {
+          const ts = run.fixPlanConfirmation?.startedAt || planCoordStateDevin?.updatedAt || activeStartedAt || 0
+          if (!best || ts >= best.startedAt) {
+            best = {
+              startedAt: ts,
+              data: {
+                runId: `${run.runId}:plan:${run.round}:a${planAttemptDevin}`,
+                reportDir: activeRoundDirDevin,
+                workspacePath: run.workspacePath,
+                phase: 'planConfirm',
+                slots: planDevinSlots
+              }
+            }
+          }
+          continue
+        }
+
         // 1. Active review slots in the primary round (excluding carried-forward slots; preserving default-model slots in order).
         const reviewSlots: ActiveDevinSlotEntry[] = []
         for (const item of run.launched) {
@@ -1758,6 +1838,14 @@ export function getActiveDevinLaunchSlots(workspaceId: string | null | undefined
                 if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-cross-review.md`))) {
                   if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
                 }
+                continue
+              }
+              const pm = subName.match(/^spec-plan-(devin(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (pm && isValidReviewerSlotId(pm[1])) {
+                const sId = pm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, resolveFixPlanApprovalFileName(sId)))) {
+                  if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
+                }
               }
             }
             if (pendingSlotIds.length === 0) continue
@@ -1899,6 +1987,68 @@ export function getActiveCodexLaunchSlots(
             fileReady(path.join(run.reportDir, `coordinator-continue-readonly-r${run.round}.md`))) &&
           (!run.coordinator || (!run.coordinator.reusedExisting && run.coordinator.agent === 'codex' && !run.coordinator.deliveredAt))
         )
+
+        // 0.75 / 1.75. Active Fix-Plan Confirmation phase (`spec-plan-codex*.md` fallback or continuation launch).
+        // Checked BEFORE Step 1 review so in-place `continueFixAndReReview` Step 1.0 uses its own isolated
+        // `${run.runId}:plan:${run.round}:a${attempt}` cursor and never pollutes Round N+1 review cursors.
+        const planCoordStateCodex = readCoordinatorState(run.reportDir)
+        const planAttemptCodex = run.fixPlanConfirmation?.attempt ?? planCoordStateCodex?.fixPlanAttempt ?? 1
+        const planConfirmActiveCodex = Boolean(
+          isFixPlanConfirmationPendingOrActive(run, now) ||
+          planCoordStateCodex?.phase === 'plan-confirming'
+        )
+        const planCodexSlots: ActiveCodexSlotEntry[] = []
+        const seenPlanCodex = new Set<ReviewerSlotId>()
+        const pushPlanCodexSlot = (sId: ReviewerSlotId) => {
+          if (baseAgentOf(sId) !== 'codex' || seenPlanCodex.has(sId)) return
+          seenPlanCodex.add(sId)
+          planCodexSlots.push(buildSlotEntry(sId, run.launched.find(x => slotKeyOf(x) === sId)))
+        }
+        if (planConfirmActiveCodex) {
+          const confirmers =
+            run.fixPlanConfirmation?.confirmers && run.fixPlanConfirmation.confirmers.length > 0
+              ? run.fixPlanConfirmation.confirmers
+              : resolveFixPlanConfirmers(run, run.findingsLedger)
+          for (const sId of confirmers) {
+            if (baseAgentOf(sId) !== 'codex') continue
+            const apprState = run.fixPlanConfirmation?.approvals?.find(a => a.slotId === sId)
+            if (apprState?.parsed === true && apprState.attempt === planAttemptCodex && apprState.decision === 'approved') {
+              continue
+            }
+            pushPlanCodexSlot(sId)
+          }
+        }
+        try {
+          for (const fname of fs.readdirSync(activeRoundDirCodex)) {
+            const pm = fname.match(/^spec-plan-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+            if (pm && isValidReviewerSlotId(pm[1]) && fileReady(path.join(activeRoundDirCodex, fname))) {
+              if (
+                run.fixPlanConfirmation?.phase !== 'approved' &&
+                run.fixPlanConfirmation?.phase !== 'rejected' &&
+                run.fixPlanConfirmation?.phase !== 'stopped' &&
+                run.fixPlanConfirmation?.phase !== 'skipped'
+              ) {
+                pushPlanCodexSlot(pm[1])
+              }
+            }
+          }
+        } catch { /* ignore */ }
+        if (planCodexSlots.length > 0) {
+          const ts = run.fixPlanConfirmation?.startedAt || planCoordStateCodex?.updatedAt || activeStartedAt || 0
+          if (!best || ts >= best.startedAt) {
+            best = {
+              startedAt: ts,
+              data: {
+                runId: `${run.runId}:plan:${run.round}:a${planAttemptCodex}`,
+                reportDir: activeRoundDirCodex,
+                workspacePath: run.workspacePath,
+                phase: 'planConfirm',
+                slots: planCodexSlots
+              }
+            }
+          }
+          continue
+        }
 
         // 1. Active review slots in the primary round.
         const reviewSlots: ActiveCodexSlotEntry[] = []
@@ -2124,6 +2274,14 @@ export function getActiveCodexLaunchSlots(
               if (cm && isValidReviewerSlotId(cm[1])) {
                 const sId = cm[1]
                 if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, `${sId}-cross-review.md`))) {
+                  if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
+                }
+                continue
+              }
+              const pm = subName.match(/^spec-plan-(codex(?:__(?:[2-9]|[1-9]\d))?)\.md$/)
+              if (pm && isValidReviewerSlotId(pm[1])) {
+                const sId = pm[1]
+                if (fileReady(path.join(subDir, subName)) && !fileReady(path.join(subDir, resolveFixPlanApprovalFileName(sId)))) {
                   if (!pendingSlotIds.includes(sId)) pendingSlotIds.push(sId)
                 }
               }
@@ -3579,6 +3737,38 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     }
 
     const initialFixHandoff = buildFixHandoffForRound(focused.found ? focused.agent : current.coordinator?.agent)
+    const initialFixPlanConfirmers =
+      fixerRole === 'origin'
+        ? resolveFixPlanConfirmers(
+            {
+              leadReviewer: nextLeadReviewer,
+              expected: originLineup,
+              originReviewers: originLineup,
+              launched: nextLaunched,
+              findingsLedger: diskLedger ?? undefined,
+              manualContinueRound: nextRound,
+              round: nextRound
+            },
+            diskLedger
+          )
+        : []
+    const initialFixPlanConfirmation: CrFixPlanConfirmationState | undefined =
+      fixerRole === 'origin' && initialFixPlanConfirmers.length > 0
+        ? {
+            phase: 'pending',
+            attempt: 1,
+            maxAttempts: MAX_FIX_PLAN_ATTEMPTS,
+            confirmers: initialFixPlanConfirmers,
+            planPath: path.join(roundDir, FIX_PLAN_FILENAME),
+            ...(remaining.issueIds.length > 0 ? { targetIssueIds: [...remaining.issueIds] } : {}),
+            approvals: initialFixPlanConfirmers.map(slot => ({
+              slotId: slot,
+              agent: baseAgentOf(slot),
+              approvalPath: path.join(roundDir, resolveFixPlanApprovalFileName(slot))
+            })),
+            startedAt: nowMs
+          }
+        : undefined
 
     const applyContinueState = (target: Run) => {
       if (!target.startedAt) target.startedAt = nowMs
@@ -3609,7 +3799,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       target.ownerInstanceId = PROCESS_INSTANCE_ID
       target.ownerStartedAt = PROCESS_STARTED_AT
       if (archivedHistory.length > 0) target.fixHistory = structuredClone(archivedHistory)
-      target.fixHandoff = structuredClone(initialFixHandoff)
+      if (initialFixPlanConfirmation) {
+        target.fixPlanConfirmation = structuredClone(initialFixPlanConfirmation)
+        delete target.fixHandoff
+      } else {
+        target.fixHandoff = structuredClone(initialFixHandoff)
+        delete target.fixPlanConfirmation
+      }
       target.launched = structuredClone(nextLaunched)
       if (diskLedger) target.findingsLedger = structuredClone(diskLedger)
       delete target.dedupedFindings
@@ -3698,11 +3894,16 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       projectDir: persistedRun.workspacePath,
       ...(persistedRun.previousRunId ? { previousRunId: persistedRun.previousRunId } : {}),
       reviewMode: persistedRun.reviewMode ?? 'code',
-      phase: 'fixing',
+      phase: initialFixPlanConfirmation ? 'plan-confirming' : 'fixing',
       expectedReviewers: [...persistedRun.expected],
       expectedSlots: [...persistedRun.expected],
       ...(persistedRun.leadReviewer ? { leadReviewer: persistedRun.leadReviewer } : {}),
-      ...(fixQueueSlots.length > 0 ? { fixQueue: fixQueueSlots, activeFixSlot: fixQueueSlots[0] } : {}),
+      ...(initialFixPlanConfirmation
+        ? { fixPlanPath: `round-${nextRound}/${FIX_PLAN_FILENAME}`, fixPlanAttempt: 1 }
+        : {}),
+      ...(!initialFixPlanConfirmation && fixQueueSlots.length > 0
+        ? { fixQueue: fixQueueSlots, activeFixSlot: fixQueueSlots[0] }
+        : {}),
       ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {}),
       updatedAt: nowMs
     })
@@ -3893,7 +4094,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
 
     const finalRun = mutateRunMeta(reportDir, (disk) => {
       if (finalCoordinator) disk.coordinator = structuredClone(finalCoordinator)
-      if (updatedFixHandoff) {
+      if (initialFixPlanConfirmation) {
+        if (dispatchStatus === 'failed' && disk.fixPlanConfirmation) {
+          disk.fixPlanConfirmation.phase = 'failed'
+          disk.fixPlanConfirmation.completedAt = Date.now()
+          if (dispatchError) disk.fixPlanConfirmation.error = dispatchError
+        }
+      } else if (updatedFixHandoff) {
         disk.fixHandoff = structuredClone(updatedFixHandoff)
         if (dispatchStatus === 'failed') {
           disk.fixHandoff.phase = 'failed'
@@ -4230,6 +4437,7 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       delete target.sessionsClosedCount
       delete target.userSignOff
       delete target.leadConfirmation
+      delete target.fixPlanConfirmation
       delete target.architectureCrossReview
       delete target.fixHandoff
     }

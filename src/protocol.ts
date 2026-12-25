@@ -413,6 +413,86 @@ export type CrLeadConfirmationState = {
   sessionCloseAttempts?: number
 }
 
+export type FixPlanConfirmationPhase =
+  | 'pending'
+  | 'confirming'
+  | 'revising'
+  | 'approved'
+  | 'rejected'
+  | 'unparsed'
+  | 'failed'
+  | 'stopped'
+  | 'skipped'
+
+export type CrFixPlanApprovalDecision = 'approved' | 'revise' | 'rejected'
+
+export type CrFixPlanApprovalItem = {
+  issueId: string
+  decision: CrFixPlanApprovalDecision
+  note?: string
+}
+
+export type ParsedFixPlan = {
+  present: boolean
+  parsed: boolean
+  round?: number
+  attempt?: number
+  fixer?: ReviewerSlotId
+  targetIssueIds?: string[]
+  confirmers?: ReviewerSlotId[]
+  error?: string
+}
+
+export type ParsedFixPlanApproval = {
+  present: boolean
+  parsed: boolean
+  round?: number
+  attempt?: number
+  reviewerSlotId?: ReviewerSlotId
+  decision?: CrFixPlanApprovalDecision
+  summary?: string
+  items: CrFixPlanApprovalItem[]
+  error?: string
+}
+
+export type CrFixPlanConfirmerState = {
+  slotId: ReviewerSlotId
+  agent: AgentId
+  approvalPath: string
+  decision?: CrFixPlanApprovalDecision
+  attempt?: number
+  summary?: string
+  parsed?: boolean
+  error?: string
+  dispatchId?: string
+  taskId?: string
+  launchRef?: string
+  launchSurface?: 'terminal' | 'chat'
+  liveState?: LiveAgentState
+  liveUpdatedAt?: number
+  completedAt?: number
+  sessionClosedAt?: number
+  sessionCloseStatus?: SessionCloseStatus
+  sessionCloseError?: string
+  sessionCloseDeferredAt?: number
+  sessionCloseLastAttemptAt?: number
+  sessionCloseAttempts?: number
+}
+
+export type CrFixPlanConfirmationState = {
+  phase: FixPlanConfirmationPhase
+  attempt: number
+  maxAttempts: number
+  confirmers: ReviewerSlotId[]
+  planPath: string
+  targetIssueIds?: string[]
+  approvals?: CrFixPlanConfirmerState[]
+  summary?: string
+  error?: string
+  startedAt?: number
+  completedAt?: number
+}
+
 export type CrStructuredFinding = {
   id: string
   issueId?: string
@@ -664,7 +744,7 @@ export type CrCoordinatorState = {
   projectDir: string
   previousRunId?: string
   reviewMode?: ReviewMode
-  phase: 'dispatching' | 'collecting' | 'triaging' | 'lead-confirming' | 'fixing' | 'verifying' | 'cross-reviewing' | 'completed' | 'halted' | 'stopped' | 'skipped'
+  phase: 'dispatching' | 'collecting' | 'triaging' | 'lead-confirming' | 'plan-confirming' | 'fixing' | 'verifying' | 'cross-reviewing' | 'completed' | 'halted' | 'stopped' | 'skipped'
   convergenceOutcome?: 'converged' | 'maxRoundsReached' | 'deadlockHalted' | 'continue'
   decision?: FixDecisionStatus
   reason?: string
@@ -673,6 +753,9 @@ export type CrCoordinatorState = {
   leadReviewer?: ReviewerSlotId
   leadConfirmationPath?: string
   leadDispatch?: CrCoordinatorDispatchEntry
+  fixPlanPath?: string
+  fixPlanAttempt?: number
+  fixPlanDispatches?: CrCoordinatorDispatchEntry[]
   dispatches?: CrCoordinatorDispatchEntry[]
   crossReviewDispatches?: CrCoordinatorDispatchEntry[]
   fixDispatches?: CrCoordinatorDispatchEntry[]
@@ -754,6 +837,7 @@ export type CrGateVerdict =
 export type CrGateReason =
   | 'active'
   | 'leadConfirming'
+  | 'planConfirming'
   | 'fixing'
   | 'crossReviewing'
   | 'stopped'
@@ -761,6 +845,8 @@ export type CrGateReason =
   | 'incomplete'
   | 'unparsedReport'
   | 'leadConfirmationUnparsed'
+  | 'fixPlanUnparsed'
+  | 'fixPlanRejected'
   | 'missingVerification'
   | 'fixFailed'
   | 'fixHalted'
@@ -959,6 +1045,16 @@ export type CrRoundSnapshotFixStep = {
   completedAt?: number
 }
 
+export type CrRoundSnapshotFixPlan = {
+  phase: FixPlanConfirmationPhase
+  attempt: number
+  maxAttempts: number
+  confirmers: ReviewerSlotId[]
+  hasFixPlan: boolean
+  summary?: string
+  error?: string
+}
+
 export type CrRoundSnapshotFixProcess = {
   timing: 'post-review' | 'pre-rereview'
   steps: CrRoundSnapshotFixStep[]
@@ -982,6 +1078,7 @@ export type CrRoundSnapshot = {
   launched: CrRoundSnapshotSlot[]
   leadReviewer?: ReviewerSlotId
   leadConfirmation?: CrRoundSnapshotLead
+  fixPlanConfirmation?: CrRoundSnapshotFixPlan
   findings: CrRoundSnapshotFinding[]
   findingsTruncated?: boolean
   newInRoundCount: number
@@ -1173,6 +1270,8 @@ export type CrReviewLaunchResult = {
   leadReviewer?: ReviewerSlotId
   /** Lead Reviewer final confirmation lifecycle state & structured results */
   leadConfirmation?: CrLeadConfirmationState
+  /** Pre-fix plan negotiation & confirmation state when fixer is not a reviewer (origin) */
+  fixPlanConfirmation?: CrFixPlanConfirmationState
   fixedBy?: ReviewerSlotId
   fixedByAgents?: ReviewerSlotId[]
   previousRunId?: string
@@ -1303,7 +1402,7 @@ export type CrCatalog = {
   updatedAt: number
 }
 
-export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'proposal' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
 export type CrReportDocEntry = {
   id: string
   kind: CrReportDocKind
@@ -1533,7 +1632,7 @@ declare module 'orca' {
     }
     'cr.readReport': {
       input: {
-        kind: 'summary' | 'brief' | 'lead' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+        kind: 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
         clientRequestId?: string
         agent?: ReviewerSlotId
         slotId?: ReviewerSlotId

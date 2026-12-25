@@ -17,6 +17,7 @@ const VALID_PHASES = new Set<CrCoordinatorState['phase']>([
   'collecting',
   'triaging',
   'lead-confirming',
+  'plan-confirming',
   'fixing',
   'verifying',
   'cross-reviewing',
@@ -330,6 +331,33 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     leadDispatch = validated
   }
 
+  let fixPlanPath: string | undefined
+  if (obj.fixPlanPath !== undefined) {
+    const validated = validateSafeFixSummaryPath(obj.fixPlanPath, safeReportDir)
+    if (!validated) return null
+    fixPlanPath = validated
+  }
+
+  let fixPlanAttempt: number | undefined
+  if (obj.fixPlanAttempt !== undefined) {
+    if (typeof obj.fixPlanAttempt !== 'number' || !Number.isSafeInteger(obj.fixPlanAttempt) || obj.fixPlanAttempt < 1 || obj.fixPlanAttempt > 10) {
+      return null
+    }
+    fixPlanAttempt = obj.fixPlanAttempt
+  }
+
+  let fixPlanDispatches: CrCoordinatorDispatchEntry[] | undefined
+  if (obj.fixPlanDispatches !== undefined) {
+    if (!Array.isArray(obj.fixPlanDispatches)) return null
+    const validated: CrCoordinatorDispatchEntry[] = []
+    for (const d of obj.fixPlanDispatches) {
+      const entry = validateDispatchEntry(d)
+      if (!entry) return null
+      validated.push(entry)
+    }
+    fixPlanDispatches = validated
+  }
+
   let nextRoundDir: string | undefined
   if (obj.nextRoundDir !== undefined) {
     const validated = validateSafeNextRoundDir(obj.nextRoundDir, safeReportDir)
@@ -354,6 +382,9 @@ export function validateCoordinatorState(raw: unknown, safeReportDir: string): C
     ...(leadReviewer ? { leadReviewer } : {}),
     ...(leadConfirmationPath ? { leadConfirmationPath } : {}),
     ...(leadDispatch ? { leadDispatch } : {}),
+    ...(fixPlanPath ? { fixPlanPath } : {}),
+    ...(fixPlanAttempt !== undefined ? { fixPlanAttempt } : {}),
+    ...(fixPlanDispatches !== undefined ? { fixPlanDispatches } : {}),
     ...(dispatches !== undefined ? { dispatches } : {}),
     ...(crossReviewDispatches !== undefined ? { crossReviewDispatches } : {}),
     ...(fixDispatches !== undefined ? { fixDispatches } : {}),
@@ -383,6 +414,18 @@ export function resolveCoordinatorLeadConfirmationPath(reportDir: string, leadCo
   try {
     const safeDir = fs.realpathSync(reportDir)
     const validated = validateSafeFixSummaryPath(leadConfirmationPath, safeDir)
+    if (!validated) return null
+    return path.isAbsolute(validated) ? path.resolve(validated) : path.resolve(safeDir, validated)
+  } catch {
+    return null
+  }
+}
+
+export function resolveCoordinatorFixPlanPath(reportDir: string, fixPlanPath: string | undefined): string | null {
+  if (!fixPlanPath) return null
+  try {
+    const safeDir = fs.realpathSync(reportDir)
+    const validated = validateSafeFixSummaryPath(fixPlanPath, safeDir)
     if (!validated) return null
     return path.isAbsolute(validated) ? path.resolve(validated) : path.resolve(safeDir, validated)
   } catch {

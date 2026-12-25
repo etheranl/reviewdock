@@ -316,6 +316,8 @@ test('v1.3.0 Wave 3 (M-2): reviewer-delegated fix watchdog never probes coordina
   fs.writeFileSync(runB.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   fs.writeFileSync(path.join(runB.reportDir, 'codex-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
   fs.writeFileSync(path.join(runB.reportDir, 'devin-cross-review.md'), '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\n```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  fs.writeFileSync(path.join(runB.reportDir, 'fix-plan.md'), '<!-- reviewdock-fix-plan {"round":1,"attempt":1,"fixer":"claude","confirmers":["codex"]} -->\nPlan.\n')
+  fs.writeFileSync(path.join(runB.reportDir, 'fix-plan-approval-codex.md'), '```reviewdock-fix-plan-approval\n{"round":1,"attempt":1,"reviewerSlotId":"codex","decision":"approved","summary":"OK"}\n```\n')
   const fixingB = reconcileRunStatus(runB.clientRequestId)!
   assert.equal(fixingB.fixHandoff?.phase, 'fixing')
   assert.equal(fixingB.fixHandoff?.fixerRole, 'origin')
