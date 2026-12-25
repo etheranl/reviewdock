@@ -811,6 +811,61 @@ export function isPathContainedInDirForPlatform(
   return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
 }
 
+export function buildWatcherRunSignature(run: CrReviewLaunchResult): string {
+  const launchedSig = (run.launched || [])
+    .map(x => [
+      x.slotId || x.agent,
+      x.status,
+      x.stage,
+      x.liveState || '',
+      x.waitingOnHuman ? 1 : 0,
+      x.reportMtimeMs || 0,
+      x.reportSize || 0,
+      x.findings?.parsed ? `${x.findings.verdict}:${x.findings.high}:${x.findings.medium}:${x.findings.low}:${x.findings.info}` : '',
+      x.crossReviewReady ? 1 : 0,
+      x.error || ''
+    ].join(':'))
+    .join('|')
+  const dedupSig = Array.isArray(run.dedupedFindings)
+    ? run.dedupedFindings.map(d => `${d.id}:${d.issueId || ''}:${d.severity}:${(d.sources || []).join('+')}`).join(',')
+    : ''
+  const ledgerSig = run.findingsLedger && Array.isArray(run.findingsLedger.entries)
+    ? `${run.findingsLedger.round}:${run.findingsLedger.leadConfirmationStatus || ''}:${run.findingsLedger.entries.map(e => `${e.issueId}:${e.severity}:${e.validity}:${e.disposition}:${e.verification}:${e.leadDecision || ''}:${(e.sources || []).join('+')}:${Array.isArray(e.observations) ? e.observations.length : 0}:${Array.isArray(e.verifications) ? e.verifications.map(v => `${v.slotId}@${v.round}:${v.result}`).join(';') : ''}`).join(',')}`
+    : ''
+  const gateSig = run.gate
+    ? `${run.gate.verdict}:${run.gate.reason || ''}:${run.gate.coverageStatus || ''}:${run.gate.high}:${run.gate.medium}:${run.gate.low}:${run.gate.info}`
+    : ''
+  const leadSig = run.leadConfirmation
+    ? `${run.leadConfirmation.phase}:${run.leadConfirmation.confirmedCount || 0}:${run.leadConfirmation.rejectedCount || 0}:${run.leadConfirmation.downgradedCount || 0}:${run.leadConfirmation.addedCount || 0}:${run.leadConfirmation.error || ''}`
+    : ''
+  const planSig = run.fixPlanConfirmation
+    ? `${run.fixPlanConfirmation.phase}:${run.fixPlanConfirmation.attempt}:${run.fixPlanConfirmation.error || ''}:${(run.fixPlanConfirmation.approvals || []).map(a => `${a.slotId}:${a.verdict || ''}:${a.liveState || ''}:${a.attempt || 0}`).join(',')}`
+    : ''
+  const archCrossSig = run.architectureCrossReview
+    ? `${run.architectureCrossReview.phase}:${run.architectureCrossReview.round}:${(run.architectureCrossReview.readySlots || []).join('+')}`
+    : ''
+  const fixSig = run.fixHandoff
+    ? `${run.fixHandoff.phase}:${run.fixHandoff.liveState || ''}:${(run.fixHandoff.queue || []).map(s => `${s.slotId || s.agent}:${s.phase}:${s.liveState || ''}:${s.patchPath || ''}`).join(',')}`
+    : ''
+  return [
+    run.runId,
+    run.round,
+    run.convergenceLocked ? 1 : 0,
+    run.stalledAt || 0,
+    run.stopRequestedAt || 0,
+    run.summaryUpdatedAt || 0,
+    run.sessionsClosedCount || 0,
+    launchedSig,
+    dedupSig,
+    ledgerSig,
+    gateSig,
+    leadSig,
+    planSig,
+    archCrossSig,
+    fixSig
+  ].join('#')
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   let saved: ReturnType<typeof readConfigFile> | undefined
   let revision = Date.now() * 1000
@@ -2322,60 +2377,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       runWatchers.delete(workspaceId)
     }
     watcherLastSigByWs.delete(workspaceId)
-  }
-
-  function buildWatcherRunSignature(run: CrReviewLaunchResult): string {
-    const launchedSig = (run.launched || [])
-      .map(x => [
-        x.slotId || x.agent,
-        x.status,
-        x.stage,
-        x.liveState || '',
-        x.waitingOnHuman ? 1 : 0,
-        x.reportMtimeMs || 0,
-        x.reportSize || 0,
-        x.findings?.parsed ? `${x.findings.verdict}:${x.findings.high}:${x.findings.medium}:${x.findings.low}:${x.findings.info}` : '',
-        x.crossReviewReady ? 1 : 0,
-        x.error || ''
-      ].join(':'))
-      .join('|')
-    const dedupSig = Array.isArray(run.dedupedFindings)
-      ? run.dedupedFindings.map(d => `${d.id}:${d.severity}:${(d.sources || []).join('+')}`).join(',')
-      : ''
-    const ledgerSig = run.findingsLedger && Array.isArray(run.findingsLedger.entries)
-      ? `${run.findingsLedger.round}:${run.findingsLedger.leadConfirmationStatus || ''}:${run.findingsLedger.entries.map(e => `${e.issueId}:${e.severity}:${e.validity}:${e.disposition}:${e.verification}:${e.leadDecision || ''}:${(e.sources || []).join('+')}:${Array.isArray(e.observations) ? e.observations.length : 0}`).join(',')}`
-      : ''
-    const gateSig = run.gate
-      ? `${run.gate.verdict}:${run.gate.reason || ''}:${run.gate.high}:${run.gate.medium}:${run.gate.low}:${run.gate.info}`
-      : ''
-    const leadSig = run.leadConfirmation
-      ? `${run.leadConfirmation.phase}:${run.leadConfirmation.confirmedCount || 0}:${run.leadConfirmation.rejectedCount || 0}:${run.leadConfirmation.downgradedCount || 0}:${run.leadConfirmation.addedCount || 0}:${run.leadConfirmation.error || ''}`
-      : ''
-    const planSig = run.fixPlanConfirmation
-      ? `${run.fixPlanConfirmation.phase}:${run.fixPlanConfirmation.attempt}:${run.fixPlanConfirmation.error || ''}:${(run.fixPlanConfirmation.approvals || []).map(a => `${a.slotId}:${a.verdict || ''}:${a.liveState || ''}:${a.attempt || 0}`).join(',')}`
-      : ''
-    const archCrossSig = run.architectureCrossReview
-      ? `${run.architectureCrossReview.phase}:${run.architectureCrossReview.round}:${(run.architectureCrossReview.readySlots || []).join('+')}`
-      : ''
-    const fixSig = run.fixHandoff
-      ? `${run.fixHandoff.phase}:${run.fixHandoff.liveState || ''}:${(run.fixHandoff.queue || []).map(s => `${s.slotId || s.agent}:${s.phase}:${s.liveState || ''}:${s.patchPath || ''}`).join(',')}`
-      : ''
-    return [
-      run.runId,
-      run.round,
-      run.stalledAt || 0,
-      run.stopRequestedAt || 0,
-      run.summaryUpdatedAt || 0,
-      run.sessionsClosedCount || 0,
-      launchedSig,
-      dedupSig,
-      ledgerSig,
-      gateSig,
-      leadSig,
-      planSig,
-      archCrossSig,
-      fixSig
-    ].join('#')
   }
 
   const EXTERNAL_WATCH_MAX_AGE_MS = 2 * 60 * 60 * 1000

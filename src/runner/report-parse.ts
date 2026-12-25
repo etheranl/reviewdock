@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
-import { deduplicateFindings, extractStructuredFindings, normalizeIssueId, normalizeWorkspaceRelativePath } from '../findings'
+import { deduplicateFindings, extractStructuredFindings, fingerprintFinding, normalizeIssueId, normalizeWorkspaceRelativePath } from '../findings'
 import type {
   ArchitectureLensId,
   CrFixPlanApprovalDecision,
@@ -1426,13 +1426,148 @@ export function parseLaunchReceipt(raw: string, route: 'agent' | 'terminal' = 'a
   }
 }
 
+type PriorLedgerEntryMeta = {
+  severity: FindingSeverity
+  file?: string
+  line?: number
+  isDirectory?: boolean
+  title: string
+  detail?: string
+  evidence?: string
+}
+
+const MAX_PRIOR_LEDGER_LOOKUP_BYTES = 8 * 1024 * 1024
+
+function indexPriorLedgerEntries(
+  rawEntries: unknown,
+  target: Map<string, PriorLedgerEntryMeta>
+): void {
+  if (!Array.isArray(rawEntries)) return
+  for (const raw of rawEntries) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const rec = raw as Record<string, unknown>
+    const issueId = normalizeIssueId(rec.issueId)
+    if (!issueId || target.has(issueId)) continue
+    const severity =
+      rec.severity === 'high' || rec.severity === 'medium' || rec.severity === 'low' || rec.severity === 'info'
+        ? rec.severity
+        : null
+    const title = typeof rec.title === 'string' ? rec.title.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 180) : ''
+    if (!severity || !title) continue
+    const file = typeof rec.file === 'string' && rec.file.trim() ? rec.file.trim().slice(0, 260) : undefined
+    const line = typeof rec.line === 'number' && Number.isSafeInteger(rec.line) && rec.line >= 0 ? rec.line : undefined
+    const isDirectory = typeof rec.isDirectory === 'boolean' ? rec.isDirectory : undefined
+    const detail = typeof rec.detail === 'string' && rec.detail.trim()
+      ? rec.detail.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 260)
+      : undefined
+    const evidence = typeof rec.evidence === 'string' && rec.evidence.trim()
+      ? rec.evidence.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 400)
+      : undefined
+    target.set(issueId, {
+      severity,
+      ...(file ? { file } : {}),
+      ...(line !== undefined ? { line } : {}),
+      ...(isDirectory !== undefined ? { isDirectory } : {}),
+      title,
+      ...(detail ? { detail } : {}),
+      ...(evidence ? { evidence } : {})
+    })
+  }
+}
+
+function readPriorLedgerFileSafe(
+  rootBoundaryDir: string,
+  filePath: string,
+  target: Map<string, PriorLedgerEntryMeta>
+): void {
+  try {
+    const info = resolveRegularFileInsideDir(rootBoundaryDir, filePath)
+    if (!info || info.size === 0 || info.size > MAX_PRIOR_LEDGER_LOOKUP_BYTES) return
+    const parsed = JSON.parse(fs.readFileSync(info.path, 'utf8')) as { entries?: unknown }
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.entries)) {
+      indexPriorLedgerEntries(parsed.entries, target)
+    }
+  } catch {
+    // Ignore unreadable or malformed prior ledger files during read-only lookup.
+  }
+}
+
+function loadPriorLedgerEntriesForRun(run: Run): Map<string, PriorLedgerEntryMeta> {
+  const byId = new Map<string, PriorLedgerEntryMeta>()
+  if (run.findingsLedger && Array.isArray(run.findingsLedger.entries)) {
+    indexPriorLedgerEntries(run.findingsLedger.entries, byId)
+  }
+  const baseDir = typeof run.reportDir === 'string' && run.reportDir.trim() ? run.reportDir : ''
+  if (!baseDir) return byId
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  if (round >= 2) {
+    readPriorLedgerFileSafe(baseDir, path.join(baseDir, `round-${round}`, 'previous-ledger.json'), byId)
+  }
+  if (typeof run.previousRunId === 'string' && run.previousRunId.trim()) {
+    const prevId = run.previousRunId.trim()
+    const safePrev = path.basename(prevId)
+    if (safePrev === prevId && safePrev !== '.' && safePrev !== '..' && !/[/\\]/.test(safePrev)) {
+      const bucketDir = path.dirname(baseDir)
+      readPriorLedgerFileSafe(bucketDir, path.join(bucketDir, safePrev, 'findings-ledger.json'), byId)
+    }
+  }
+  return byId
+}
+
 export function recomputeRunDedupedFindings(run: Run): CrStructuredFinding[] {
   const all: CrStructuredFinding[] = []
+  let priorEntriesById: Map<string, PriorLedgerEntryMeta> | null = null
   for (const item of run.launched) {
     if (item.stage !== 'reportReady') continue
-    const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
-    if (!raw) continue
-    all.push(...extractStructuredFindings(raw, slotKeyOf(item), run.workspacePath))
+    const slotId = slotKeyOf(item)
+    const raw = item.reportPath ? readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES) : ''
+    const extracted = raw ? extractStructuredFindings(raw, slotId, run.workspacePath) : []
+    const slotIssueIds = new Set<string>()
+    for (const f of extracted) {
+      const norm = normalizeIssueId(f.issueId)
+      if (norm) slotIssueIds.add(norm)
+      all.push(f)
+    }
+    const verification = item.verification?.parsed
+      ? item.verification
+      : (raw ? parseReviewVerificationBlock(raw) : undefined)
+    if (verification?.parsed && Array.isArray(verification.items) && verification.items.length > 0) {
+      for (const verItem of verification.items) {
+        if (verItem.result !== 'not_fixed' && verItem.result !== 'regressed' && verItem.result !== 'upheld') {
+          continue
+        }
+        const normId = normalizeIssueId(verItem.issueId)
+        if (!normId || slotIssueIds.has(normId)) continue
+        if (!priorEntriesById) {
+          priorEntriesById = loadPriorLedgerEntriesForRun(run)
+        }
+        const prior = priorEntriesById.get(normId)
+        const severity: FindingSeverity = prior?.severity ?? 'medium'
+        const file = prior?.file
+        const line = prior?.line
+        const isDirectory = prior?.isDirectory
+        const fallbackTitle = verItem.note
+          ? `${normId}: ${verItem.note}`.slice(0, 180)
+          : `${normId} (${verItem.result})`
+        const title = prior?.title || fallbackTitle
+        const detail = verItem.note || prior?.detail
+        const evidence = verItem.evidence || verItem.note || prior?.evidence
+        all.push({
+          id: fingerprintFinding(severity, file, line, title),
+          issueId: normId,
+          severity,
+          ...(file ? { file } : {}),
+          ...(line !== undefined ? { line } : {}),
+          ...(isDirectory !== undefined ? { isDirectory } : {}),
+          title,
+          ...(detail ? { detail } : {}),
+          ...(evidence ? { evidence } : {}),
+          sources: [slotId],
+          status: 'open'
+        })
+        slotIssueIds.add(normId)
+      }
+    }
   }
   const deduped = deduplicateFindings(all)
   run.dedupedFindings = deduped

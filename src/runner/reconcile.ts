@@ -3028,6 +3028,18 @@ export function reconcileExternalRunState(run: Run): Run {
       cloned.architectureCrossReview = structuredClone(sidecar.architectureCrossReview)
     }
     if (!isReadOnlyLockedExternal && sidecar.convergenceHalted) cloned.convergenceHalted = structuredClone(sidecar.convergenceHalted)
+    if (!isBotReadOnlyExternal && !isLegacyReadOnlyArchExternal && sidecar.convergenceLocked !== undefined) {
+      cloned.convergenceLocked = Boolean(sidecar.convergenceLocked)
+    }
+    if (
+      !isBotReadOnlyExternal &&
+      !isLegacyReadOnlyArchExternal &&
+      typeof sidecar.previousBlockingCount === 'number' &&
+      Number.isSafeInteger(sidecar.previousBlockingCount) &&
+      sidecar.previousBlockingCount >= 0
+    ) {
+      cloned.previousBlockingCount = sidecar.previousBlockingCount
+    }
     if (sidecar.userSignOff && sidecar.userSignOff.runId === cloned.runId && sidecar.userSignOff.round === cloned.round) {
       cloned.userSignOff = structuredClone(sidecar.userSignOff)
     }

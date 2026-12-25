@@ -123,7 +123,7 @@ export function normalizeIssueId(raw: unknown): string | undefined {
   return trimmed
 }
 
-function fingerprintFinding(severity: FindingSeverity, file: string | undefined, line: number | undefined, title: string): string {
+export function fingerprintFinding(severity: FindingSeverity, file: string | undefined, line: number | undefined, title: string): string {
   const bucket = line ? Math.floor(line / 6) : 0
   const stem = title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim().slice(0, 60)
   return createHash('sha256').update(`${file || ''}|${bucket}|${stem || severity}`).digest('hex').slice(0, 12)
@@ -264,11 +264,21 @@ export type StructuredFindingCluster = {
 }
 
 export function clusterStructuredFindings(allFindings: CrStructuredFinding[]): StructuredFindingCluster[] {
-  const merged: Array<CrStructuredFinding & { _tokens: Set<string>; _obs: CrStructuredFinding[] }> = []
+  const merged: Array<CrStructuredFinding & { _tokens: Set<string>; _obs: CrStructuredFinding[]; _issueKey?: string }> = []
+  const normalizeClusterIssueKey = (raw?: string): string | undefined => {
+    if (typeof raw !== 'string') return undefined
+    const trimmed = raw.trim().toUpperCase()
+    return trimmed || undefined
+  }
 
   for (const f of allFindings) {
     const tokens = tokenizeTitle(f.title)
+    const fIssueKey = normalizeClusterIssueKey(f.issueId)
     const match = merged.find((existing) => {
+      // Findings carrying the same normalized issueId always coalesce into one entry.
+      if (existing._issueKey && fIssueKey) {
+        return existing._issueKey === fIssueKey
+      }
       if (existing.file && f.file && existing.file === f.file) {
         const sim = jaccardSimilarity(existing._tokens, tokens)
         // Adjacent lines in the same file only merge when titles share some overlap —
@@ -284,6 +294,10 @@ export function clusterStructuredFindings(allFindings: CrStructuredFinding[]): S
 
     if (match) {
       match._obs.push(f)
+      if (!match.issueId && fIssueKey) {
+        match.issueId = normalizeIssueId(f.issueId) ?? fIssueKey
+        match._issueKey = fIssueKey
+      }
       for (const src of f.sources) {
         if (!match.sources.includes(src)) match.sources.push(src)
       }
@@ -310,9 +324,11 @@ export function clusterStructuredFindings(allFindings: CrStructuredFinding[]): S
     } else {
       merged.push({
         ...f,
+        ...(fIssueKey ? { issueId: normalizeIssueId(f.issueId) ?? fIssueKey } : {}),
         sources: [...f.sources],
         _tokens: tokens,
-        _obs: [f]
+        _obs: [f],
+        ...(fIssueKey ? { _issueKey: fIssueKey } : {})
       })
     }
   }
@@ -325,7 +341,7 @@ export function clusterStructuredFindings(allFindings: CrStructuredFinding[]): S
     cmpCodePoint(a.title, b.title)
   )
 
-  return merged.map(({ _tokens: _t, _obs, ...clean }) => ({
+  return merged.map(({ _tokens: _t, _obs, _issueKey: _ik, ...clean }) => ({
     representative: clean,
     observations: _obs
   }))

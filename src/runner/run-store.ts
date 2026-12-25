@@ -953,10 +953,10 @@ export function synthesizeExternalRun(
     reviewerCount: orderedAgents.length,
     configuredMaxRounds: rawExternalMaxRounds
   })
-  const externalConvergenceLocked = !isReadOnlyLockedExternal && (
+  const externalConvergenceLocked = !isBotReadOnlyExternal && !pointerIsLegacyArch && (
     sidecar?.convergenceLocked !== undefined
       ? Boolean(sidecar.convergenceLocked)
-      : (isOrchestratedFollowUp || (effectiveRound >= 2 && Boolean(effectivePreviousRunId)))
+      : (!isReadOnlyLockedExternal && (isOrchestratedFollowUp || (effectiveRound >= 2 && Boolean(effectivePreviousRunId))))
   )
   let externalPreviousBlockingCount: number | undefined =
     typeof sidecar?.previousBlockingCount === 'number' &&

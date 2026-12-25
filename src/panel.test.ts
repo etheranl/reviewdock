@@ -8432,4 +8432,250 @@ test('Item #122 Wave 1 (real Chromium): queued Waiting re-reviewers, clean origi
   runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
 
+test('Item #125 panel regression: R2 mid-run verification live findings, zero deduped->ledger duplication, and convergence-locked coverage suppression', (t) => {
+  const scenario = `
+    <script>
+      async function scenario() {
+        const errors = [];
+        const check = (cond, msg) => { if (!cond) errors.push(msg); };
+        const q = (sel) => document.querySelector(sel);
+        const all = (sel) => Array.from(document.querySelectorAll(sel));
+        const copy = (v) => JSON.parse(JSON.stringify(v));
+        const tick = () => new Promise(r => setTimeout(r, 40));
+        await tick(); await tick();
+
+        const nowMs = Date.now();
+        const myFixture = copy(fixture);
+        myFixture.uiLocale = 'zh';
+        myFixture.workspaceProfile = { workspaceKey: 'ws-sample-app', displayName: 'sample-app', source: 'global' };
+        let rev = 100;
+        myFixture.revision = rev;
+
+        // 1. External R2 Architecture convergence-locked mid-run (1/2 ready, RD-008 not_fixed in dedupedFindings, no coverage block)
+        const extR2Mid = {
+          runId: '20261225T181827Z-r2',
+          revision: 1,
+          clientRequestId: 'external-sample-r2',
+          round: 2,
+          maxRounds: 3,
+          previousRunId: '20261225T170000Z-r1',
+          convergenceLocked: true,
+          startedAt: nowMs - 8000,
+          reportDir: '/tmp/reports/sample-app/20261225T181827Z-r2',
+          project: 'sample-app',
+          workspaceId: 'ws-sample-app',
+          workspacePath: '/tmp/sample-app',
+          dispatchSettled: true,
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          focus: '',
+          reviewMode: 'architecture',
+          reviewScope: 'full-repo',
+          resolvedScopeSummary: 'full-repo (main@abc1234) → Peer fixes in the working tree',
+          allowDirectFixAndReReview: true,
+          autoFixAndReReview: true,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoCloseCompletedSessions: false,
+          expected: ['antigravity', 'codex'],
+          actual: ['antigravity'],
+          failed: [],
+          reportsComplete: false,
+          launched: [
+            {
+              agent: 'antigravity',
+              status: 'accepted',
+              stage: 'reportReady',
+              liveState: 'done',
+              startedAt: nowMs - 8000,
+              completedAt: nowMs - 1000,
+              requested: { model: 'gemini-2.5-pro' },
+              effective: { model: 'gemini-2.5-pro' },
+              reportPath: '/tmp/reports/sample-app/20261225T181827Z-r2/antigravity-review.md',
+              findings: { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1 }
+            },
+            {
+              agent: 'codex',
+              status: 'accepted',
+              stage: 'promptDelivered',
+              liveState: 'working',
+              startedAt: nowMs - 8000,
+              requested: { model: 'gpt-5.4' },
+              effective: { model: 'gpt-5.4' },
+              reportPath: '/tmp/reports/sample-app/20261225T181827Z-r2/codex-review.md'
+            }
+          ],
+          dedupedFindings: [
+            {
+              id: 'ver-rd-008',
+              issueId: 'RD-008',
+              severity: 'medium',
+              file: 'src/health.ts',
+              line: 116,
+              title: 'Health probe ignores timeout budget',
+              evidence: 'src/health.ts:116 still awaits unbounded socket',
+              sources: ['antigravity'],
+              status: 'open'
+            }
+          ],
+          gate: {
+            verdict: 'IN_PROGRESS',
+            reason: 'active',
+            high: 0,
+            medium: 1,
+            low: 0,
+            info: 0,
+            blocking: 1,
+            advisory: 0,
+            total: 1,
+            parsedCount: 1,
+            coverageStatus: 'notApplicable',
+            reportsComplete: false,
+            anyBlockedVerdict: true,
+            needsNextRound: false,
+            nextRound: 2,
+            canAutoPass: true
+          }
+        };
+
+        window.nextLatestRun = copy(extR2Mid);
+        events['cr.stateChanged'](copy(myFixture));
+        await tick(); await tick();
+        events['cr.runChanged'](copy(extR2Mid));
+        await tick(); await tick();
+
+        check(all('.run-finding-row.is-live-preview').length === 1, 'External R2 mid-run must render 1 live finding row for RD-008, got ' + all('.run-finding-row.is-live-preview').length);
+        const rd008Row = q('.run-finding-row.is-live-preview[data-issue-id="RD-008"]');
+        check(Boolean(rd008Row) && rd008Row.classList.contains('is-new'), 'RD-008 live row renders with issueId chip and .is-new animation');
+        check(Boolean(rd008Row && rd008Row.querySelector('.run-finding-id') && rd008Row.querySelector('.run-finding-id').textContent.trim() === 'RD-008'), 'RD-008 chip displays on deduped live row');
+        check(all('.run-cov-tag').length === 0, 'Convergence-locked Architecture R2 must NOT render coverage tag');
+        check(!q('[data-coverage-notice="true"]'), 'Convergence-locked Architecture R2 must NOT render amber coverage warning box');
+        const footerLiveText1 = (q('.rd-footer-live-text')?.textContent || '');
+        check(footerLiveText1.includes('1'), 'Footer live finding count reflects 1 discovered finding, got: ' + footerLiveText1);
+
+        // 2. Handoff mid-run dedupedFindings (RD-008) -> active Lead confirmation findingsLedger (RD-001 fixed, RD-008 not_fixed): ZERO duplication and NO replayed .is-new!
+        const extR2Lead = copy(extR2Mid);
+        extR2Lead.revision = 2;
+        extR2Lead.launched[1].stage = 'reportReady';
+        extR2Lead.launched[1].liveState = 'done';
+        extR2Lead.launched[1].findings = { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1 };
+        extR2Lead.leadReviewer = 'codex';
+        extR2Lead.leadConfirmation = { slotId: 'codex', agent: 'codex', phase: 'confirming', reportPath: '/tmp/reports/sample-app/20261225T181827Z-r2/lead-confirmation.md', startedAt: nowMs };
+        extR2Lead.findingsLedger = {
+          schemaVersion: 1,
+          runId: extR2Mid.runId,
+          round: 2,
+          previousRunId: extR2Mid.previousRunId,
+          updatedAt: new Date().toISOString(),
+          entries: [
+            {
+              issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 42, title: 'Fixed R1 blocker',
+              firstSeenRound: 1, lastSeenRound: 1, sources: ['antigravity'], observations: [],
+              validity: 'confirmed', disposition: 'fixed', verification: 'passed',
+              verifications: [
+                { slotId: 'antigravity', round: 2, result: 'fixed', at: new Date().toISOString() },
+                { slotId: 'codex', round: 2, result: 'fixed', at: new Date().toISOString() }
+              ],
+              history: []
+            },
+            {
+              issueId: 'RD-008', severity: 'medium', file: 'src/health.ts', line: 116, title: 'Health probe ignores timeout budget',
+              firstSeenRound: 1, lastSeenRound: 1, sources: ['antigravity'], observations: [],
+              validity: 'confirmed', disposition: 'fixed', verification: 'failed', requiresVerification: true,
+              verifications: [
+                { slotId: 'antigravity', round: 2, result: 'not_fixed', note: 'Still unbounded', at: new Date().toISOString() },
+                { slotId: 'codex', round: 2, result: 'not_fixed', note: 'Confirmed missing timeout', at: new Date().toISOString() }
+              ],
+              history: []
+            }
+          ]
+        };
+        extR2Lead.gate = { ...extR2Mid.gate, reason: 'leadConfirming', parsedCount: 2, reportsComplete: true };
+        events['cr.runChanged'](copy(extR2Lead));
+        await tick();
+
+        const rowsAfterHandoff = all('.run-finding-row.is-live-preview');
+        check(rowsAfterHandoff.length === 1, 'Handoff to findingsLedger must render ONLY RD-008 (not fixed RD-001) with zero duplication, got ' + rowsAfterHandoff.length);
+        const handoffRow = q('.run-finding-row.is-live-preview[data-issue-id="RD-008"]');
+        check(Boolean(handoffRow) && !handoffRow.classList.contains('is-new'), 'RD-008 must NOT replay .is-new on dedupedFindings -> findingsLedger handoff');
+
+        // 3. In-place R2 continuation with findingsLedger already present: before R2 reports = 0 live; after R2 not_fixed + fixed/dismissed/rejected = ONLY RD-008 and footer count = 1
+        const inplaceStart = copy(extR2Lead);
+        inplaceStart.runId = '20261225T190000Z-inplace';
+        inplaceStart.startedAt = nowMs;
+        inplaceStart.revision = 10;
+        inplaceStart.manualContinueRound = 2;
+        delete inplaceStart.leadReviewer;
+        delete inplaceStart.leadConfirmation;
+        delete inplaceStart.dedupedFindings;
+        inplaceStart.launched = [
+          { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowMs, requested: {}, effective: {}, reportPath: '/tmp/r/round-2/antigravity-review.md' },
+          { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', startedAt: nowMs, requested: {}, effective: {}, reportPath: '/tmp/r/round-2/codex-review.md' }
+        ];
+        inplaceStart.findingsLedger = {
+          schemaVersion: 1,
+          runId: inplaceStart.runId,
+          round: 2,
+          updatedAt: new Date().toISOString(),
+          entries: [
+            { issueId: 'RD-001', severity: 'high', file: 'src/auth.ts', line: 10, title: 'Already passed', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'fixed', verification: 'passed', verifications: [], history: [] },
+            { issueId: 'RD-002', severity: 'medium', file: 'src/a.ts', line: 20, title: 'Dismissed item', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'dismissed', verification: 'unverified', verifications: [], history: [] },
+            { issueId: 'RD-003', severity: 'medium', file: 'src/b.ts', line: 30, title: 'Lead rejected item', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'rejected', leadDecision: 'rejected', disposition: 'none', verification: 'unverified', verifications: [], history: [] },
+            { issueId: 'RD-008', severity: 'medium', file: 'src/health.ts', line: 116, title: 'Still unfixed probe', firstSeenRound: 1, lastSeenRound: 1, sources: ['antigravity'], observations: [], validity: 'confirmed', disposition: 'fixed', verification: 'unverified', requiresVerification: true, verifications: [], history: [] }
+          ]
+        };
+        inplaceStart.gate = { verdict: 'IN_PROGRESS', reason: 'active', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, coverageStatus: 'notApplicable', reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 2, canAutoPass: true };
+        events['cr.runChanged'](copy(inplaceStart));
+        await tick();
+        check(!q('.run-findings-box'), 'In-place R2 start before reports must NOT show prior-round entries');
+
+        const inplaceMid = copy(inplaceStart);
+        inplaceMid.revision = 11;
+        inplaceMid.launched[0].stage = 'reportReady';
+        inplaceMid.launched[0].liveState = 'done';
+        inplaceMid.launched[0].findings = { parsed: true, verdict: 'blocked', high: 0, medium: 1, low: 0, info: 0, blocking: 1, total: 1 };
+        inplaceMid.findingsLedger.entries[0].verifications.push({ slotId: 'antigravity', round: 2, result: 'fixed', at: new Date().toISOString() });
+        inplaceMid.findingsLedger.entries[1].verifications.push({ slotId: 'antigravity', round: 2, result: 'not_fixed', at: new Date().toISOString() });
+        inplaceMid.findingsLedger.entries[2].verifications.push({ slotId: 'antigravity', round: 2, result: 'not_fixed', at: new Date().toISOString() });
+        inplaceMid.findingsLedger.entries[3].verification = 'failed';
+        inplaceMid.findingsLedger.entries[3].verifications.push({ slotId: 'antigravity', round: 2, result: 'not_fixed', at: new Date().toISOString() });
+        inplaceMid.gate = { ...inplaceStart.gate, medium: 1, blocking: 1, total: 1, parsedCount: 1, anyBlockedVerdict: true };
+        events['cr.runChanged'](copy(inplaceMid));
+        await tick();
+        check(all('.run-finding-row.is-live-preview').length === 1 && Boolean(q('.run-finding-row.is-live-preview[data-issue-id="RD-008"].is-new')), 'In-place R2 mid-run surfaces ONLY open unfixed RD-008 (excludes fixed/dismissed/Lead-rejected)');
+        const inplaceFooterText = (q('.rd-footer-live-text')?.textContent || '');
+        check(inplaceFooterText.includes('1') && !inplaceFooterText.includes('4'), 'countLiveDiscoveredFindings reports 1 (not raw 4 ledger entries), got: ' + inplaceFooterText);
+
+        // 4. Round 2 convergence-locked code & architecture runs without gate still suppress coverage; Round 1 full-repo still enforces it
+        const r2CodeLockedNoGate = copy(extR2Mid);
+        r2CodeLockedNoGate.runId = '20261225T193000Z-r2-code';
+        r2CodeLockedNoGate.startedAt = nowMs + 1000;
+        r2CodeLockedNoGate.revision = 15;
+        r2CodeLockedNoGate.reviewMode = 'code';
+        delete r2CodeLockedNoGate.gate;
+        events['cr.runChanged'](copy(r2CodeLockedNoGate));
+        await tick();
+        check(all('.run-cov-tag').length === 0 && !q('[data-coverage-notice="true"]'), 'Convergence-locked Code R2 suppresses coverage tags and warning');
+
+        const r1ArchUndeclared = copy(extR2Mid);
+        r1ArchUndeclared.runId = '20261225T170000Z-r1';
+        r1ArchUndeclared.startedAt = nowMs + 2000;
+        r1ArchUndeclared.revision = 20;
+        r1ArchUndeclared.round = 1;
+        delete r1ArchUndeclared.previousRunId;
+        delete r1ArchUndeclared.convergenceLocked;
+        r1ArchUndeclared.resolvedScopeSummary = 'architecture-baseline (main@abc1234)';
+        r1ArchUndeclared.gate = { ...extR2Mid.gate, coverageStatus: 'undeclared', nextRound: 1 };
+        events['cr.runChanged'](copy(r1ArchUndeclared));
+        await tick();
+        check(all('.run-cov-tag[data-coverage-status="undeclared"]').length === 1, 'Round 1 full-repo Architecture run still renders undeclared coverage tag');
+        check(Boolean(q('[data-coverage-notice="true"]')), 'Round 1 full-repo Architecture run still renders amber coverage notice');
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario, { width: 330, height: 660 })
+})
+
 

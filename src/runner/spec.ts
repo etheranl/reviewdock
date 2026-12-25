@@ -304,6 +304,7 @@ export function buildReviewSpecMarkdown(
   const archWholeRepoCoverage = Boolean(
     isArchitecture &&
     !isBotHomeOnly &&
+    !shouldApplyConvergenceLock &&
     (isFullRepo ||
       scope.includes('Scope mode: architecture-baseline') ||
       scope.includes('Scope mode: architecture · full-repo'))

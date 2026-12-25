@@ -12609,16 +12609,25 @@
               (acr.phase === 'awaitingCrossReview' || acr.phase === 'crossReviewing')
           )
 
+          var archFixEnabled = Boolean(
+            lr.fixPlan
+              ? lr.fixPlan.executor !== 'none'
+              : (lr.autoFixAndReReview !== undefined ? lr.autoFixAndReReview : lr.allowDirectFixAndReReview)
+          )
           var isConvLocked = Boolean(
-            lr.reviewMode !== 'architecture' &&
             !lr.isBotHomeOnly &&
-            (lr.convergenceLocked !== undefined ? lr.convergenceLocked : (lr.fixedBy || (round >= 2 && lr.previousRunId)))
+            !(lr.fixPlan && lr.fixPlan.reason === 'bot-home-readonly') &&
+            !isLegacyArch &&
+            (lr.convergenceLocked !== undefined
+              ? Boolean(lr.convergenceLocked)
+              : (lr.reviewMode !== 'architecture' || archFixEnabled) && Boolean(lr.fixedBy || (round >= 2 && lr.previousRunId)))
           )
           var coverageApplies = Boolean(
-            !lr.isBotHomeOnly && (
+            !lr.isBotHomeOnly &&
+            !isConvLocked && (
               lr.reviewMode === 'architecture'
                 ? (lr.reviewScope === 'full-repo' || (lr.resolvedScopeSummary && /(?:architecture-baseline|full-repo)/i.test(lr.resolvedScopeSummary)))
-                : (lr.reviewScope === 'full-repo' && !isConvLocked)
+                : (lr.reviewScope === 'full-repo')
             )
           )
           var fbCoverageStatus = 'notApplicable'
@@ -12984,7 +12993,8 @@
             missingVerificationIssueIds: missingVerificationIssueIds,
             verifiedBlockingCount: verifiedBlockingCount,
             trackedBlockingCount: trackedBlockingCount,
-            coverageApplies: coverageApplies,
+            isConvLocked: isConvLocked,
+            coverageApplies: Boolean(coverageApplies && !(doneCount > 0 && lr.gate && lr.gate.coverageStatus === 'notApplicable')),
             coverageStatus: gate.coverageStatus || fbCoverageStatus,
             gateVerdict: gate.verdict,
             gateReason: gate.reason,
@@ -13095,6 +13105,23 @@
           return aliases
         }
 
+        function isLedgerEntryClosedForLivePreview(entry) {
+          if (!entry) return true
+          if (
+            (entry.leadDecision === 'rejected' || entry.leadDecision === 'merged' || Boolean(entry.mergedInto)) &&
+            entry.validityActor !== 'user' &&
+            entry.dispositionActor !== 'user'
+          ) {
+            return true
+          }
+          if (entry.verification === 'passed') return true
+          if (entry.disposition === 'accepted_risk' || entry.disposition === 'dismissed') return true
+          if (entry.validity === 'rejected' && (entry.validityActor === 'user' || entry.withdrawnWithEvidence === true)) {
+            return true
+          }
+          return false
+        }
+
         function isLedgerEntryForRound(entry, round) {
           if (!entry) return false
           if (!round || round <= 1) return true
@@ -13106,6 +13133,18 @@
             })
           ) {
             return true
+          }
+          if (
+            Array.isArray(entry.verifications) &&
+            entry.verifications.some(function (v) {
+              return (
+                v &&
+                v.round === round &&
+                (v.result === 'not_fixed' || v.result === 'regressed' || v.result === 'upheld')
+              )
+            })
+          ) {
+            return !isLedgerEntryClosedForLivePreview(entry)
           }
           return false
         }
@@ -14814,17 +14853,21 @@
                   ? '<div class="run-finding-meta">' + fileBtnHtml + srcLineHtml + '</div>'
                   : ''
                 var dm = liveMotionAttrs(item, 'deduped', liveStaggerCounter)
+                var dedupHeadHtml = item.issueId
+                  ? '<div class="run-finding-head-line"><span class="run-finding-id">' + esc(item.issueId) + '</span><span class="run-finding-title">' + esc(item.title) + '</span></div>'
+                  : '<span class="run-finding-title">' + esc(item.title) + '</span>'
                 return (
                   '<div class="run-finding-row' +
                   (isLiveFindingsMode ? ' is-live-preview' : '') +
                   dm.cls +
                   '" data-finding-id="' + esc(item.id) + '"' +
+                  (item.issueId ? ' data-issue-id="' + esc(item.issueId) + '"' : '') +
                   dm.keyAttr +
                   dm.style +
                   '>' +
                   '<span class="sev-pill ' + sevCls + '">' + esc(sevShort) + '</span>' +
                   '<div class="run-finding-body">' +
-                  '<span class="run-finding-title">' + esc(item.title) + '</span>' +
+                  dedupHeadHtml +
                   metaHtml +
                   '</div>' +
                   '</div>'
@@ -14954,12 +14997,7 @@
               '</div>'
           }
 
-          var isConvergenceLockedRun =
-            lr.reviewMode !== 'architecture' &&
-            !lr.isBotHomeOnly &&
-            (lr.convergenceLocked !== undefined
-              ? Boolean(lr.convergenceLocked)
-              : Number(lr.round || 1) >= 2 && Boolean(lr.fixedBy || lr.previousRunId))
+          var isConvergenceLockedRun = Boolean(ov.isConvLocked)
           var regressionNoteHtml = ''
           if (
             isConvergenceLockedRun &&
@@ -14990,8 +15028,8 @@
 
           var unverifiedFixNoteHtml = ''
           if (
-            lr.reviewMode !== 'architecture' &&
             !lr.isBotHomeOnly &&
+            !(lr.fixPlan && lr.fixPlan.reason === 'bot-home-readonly') &&
             lr.fixPlan &&
             lr.fixPlan.executor === 'reviewer' &&
             lr.fixPlan.hasIndependentReReview === false &&
@@ -16815,12 +16853,17 @@
 
         function countLiveDiscoveredFindings(lr, ov) {
           if (!lr) return 0
-          if (Array.isArray(lr.dedupedFindings) && lr.dedupedFindings.length > 0) return lr.dedupedFindings.length
-          if (lr.findingsLedger && Array.isArray(lr.findingsLedger.entries) && lr.findingsLedger.entries.length > 0) {
-            return lr.findingsLedger.entries.length
+          var selected = selectLivePreviewFindings(lr, ov)
+          if (selected && Array.isArray(selected.items) && selected.items.length > 0) {
+            return selected.items.length
           }
-          if (ov && typeof ov.totalIssues === 'number' && ov.totalIssues > 0) return ov.totalIssues
+          var round = Number.isSafeInteger(lr.round) && lr.round >= 1 ? lr.round : 1
           var launched = Array.isArray(lr.launched) ? lr.launched : []
+          var hasReportReady = launched.some(function (x) {
+            return x && x.stage === 'reportReady'
+          })
+          if (round > 1 && !hasReportReady) return 0
+          if (ov && typeof ov.totalIssues === 'number' && ov.totalIssues > 0) return ov.totalIssues
           var sum = 0
           for (var i = 0; i < launched.length; i++) {
             var f = launched[i] && launched[i].findings
@@ -18342,7 +18385,7 @@
                 .join(';')
             : ''
           var dedupSig = Array.isArray(run.dedupedFindings)
-            ? run.dedupedFindings.map(function (d) { return [d.id, d.severity, (d.sources || []).join('+')].join(':') }).join(',')
+            ? run.dedupedFindings.map(function (d) { return [d.id, d.issueId || '', d.severity, (d.sources || []).join('+')].join(':') }).join(',')
             : ''
           var ledgerSig = run.findingsLedger && Array.isArray(run.findingsLedger.entries)
             ? [
@@ -18358,7 +18401,10 @@
                       e.leadDecision || '',
                       e.leadRank || '',
                       (e.sources || []).join('+'),
-                      Array.isArray(e.observations) ? e.observations.length : 0
+                      Array.isArray(e.observations) ? e.observations.length : 0,
+                      Array.isArray(e.verifications)
+                        ? e.verifications.map(function (v) { return [v.slotId || '', v.round || 0, v.result || ''].join('@') }).join(';')
+                        : ''
                     ].join(':')
                   })
                   .join(',')
@@ -18368,6 +18414,7 @@
             ? [
                 run.gate.verdict || '',
                 run.gate.reason || '',
+                run.gate.coverageStatus || '',
                 run.gate.needsNextRound ? 1 : 0,
                 run.gate.high || 0,
                 run.gate.medium || 0,
@@ -18390,6 +18437,7 @@
             run.scopeToken || '',
             run.reviewMode || 'code',
             run.reviewScope || '',
+            run.convergenceLocked === true ? 1 : (run.convergenceLocked === false ? 0 : ''),
             run.isBotHomeOnly ? 1 : 0,
             run.autoFixAndReReview === false ? 0 : (run.autoFixAndReReview === true ? 1 : ''),
             run.fixWithReviewer ? 1 : 0,

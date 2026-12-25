@@ -350,31 +350,33 @@ export function collectUnparsedReportSlots(
 
 export function isRunConvergenceLocked(
   run: Pick<Run, 'round' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'reviewMode' | 'isBotHomeOnly'> &
-    Partial<Pick<Run, 'fixPlan' | 'allowDirectFixAndReReview' | 'autoFixAndReReview' | 'fixWithReviewer' | 'dispatchMode' | 'coordinator' | 'originReviewers' | 'expected'>>
+    Partial<Pick<Run, 'fixPlan' | 'allowDirectFixAndReReview' | 'autoFixAndReReview' | 'fixWithReviewer' | 'dispatchMode' | 'coordinator' | 'originReviewers' | 'expected' | 'architectureCrossReview'>>
 ): boolean {
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (isLegacyArchCrossReviewRun(run)) return false
+  if (run.convergenceLocked !== undefined) return Boolean(run.convergenceLocked)
   if (run.reviewMode === 'architecture') {
     const fixEnabled = run.fixPlan
       ? run.fixPlan.executor !== 'none'
       : Boolean(run.autoFixAndReReview ?? run.allowDirectFixAndReReview)
     if (!fixEnabled) return false
   }
-  if (run.convergenceLocked !== undefined) return Boolean(run.convergenceLocked)
   const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
   return Boolean(run.fixedBy || (round >= 2 && Boolean(run.previousRunId)))
 }
 
 export function runRequiresCoverageDeclaration(
-  run: Pick<Run, 'round' | 'reviewMode' | 'reviewScope' | 'resolvedScopeSummary' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'isBotHomeOnly'>
+  run: Pick<Run, 'round' | 'reviewMode' | 'reviewScope' | 'resolvedScopeSummary' | 'convergenceLocked' | 'fixedBy' | 'previousRunId' | 'isBotHomeOnly'> &
+    Partial<Pick<Run, 'fixPlan' | 'allowDirectFixAndReReview' | 'autoFixAndReReview' | 'fixWithReviewer' | 'dispatchMode' | 'coordinator' | 'originReviewers' | 'expected' | 'architectureCrossReview'>>
 ): boolean {
-  if (run.isBotHomeOnly) return false
+  if (run.isBotHomeOnly || isRunConvergenceLocked(run)) return false
   if (run.reviewMode === 'architecture') {
     return (
       run.reviewScope === 'full-repo' ||
       Boolean(run.resolvedScopeSummary && /(?:architecture-baseline|full-repo)/i.test(run.resolvedScopeSummary))
     )
   }
-  return run.reviewScope === 'full-repo' && !isRunConvergenceLocked(run)
+  return run.reviewScope === 'full-repo'
 }
 
 export function isSingleReviewerUnverifiedFix(
