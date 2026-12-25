@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Orca에서 Codex, Claude, Gemini, Devin, Cursor가 코드와 아키텍처를 함께 리뷰합니다 — 100% 로컬 실행.</strong></p>
+  <p><strong>Orca에서 Codex, Claude, Gemini, Devin, Cursor를 함께 실행해 코드와 계획을 리뷰하세요 — 버그 탐지, 수정 계획 확인, 되돌리기 가능한 패치까지 100% 로컬.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca에서 열기 →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.0 변경 이력</a> ·
+    <a href="../CHANGELOG.md">v2.1.1 변경 이력</a> ·
     <a href="../LICENSE">MIT 라이선스</a> ·
     <span>11개 언어 지원</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Orca 멀티 에이전트 코드 및 아키텍처 리뷰 워크벤치" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — Orca 멀티 에이전트 코드 및 계획 리뷰, 수정 계획 확인과 라운드별 패치 되돌리기" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>통합 설정, 상단 자동 수정 &amp; 멀티 모델 슬롯</strong><br/><sub>6단계 범위, 상단 배치 자동 수정, macOS HIG 사이드바, Codex Fast 훅, Devin 3단계 선택기 및 (+) 슬롯</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="멀티 라운드 페이저, Lead 큐레이션, 인라인 트리아지 및 패치 되돌리기" width="100%" />
-      <p align="center"><strong>멀티 라운드 페이저, Lead 큐레이션 &amp; 패치 되돌리기</strong><br/><sub>◀ R1 / R2 ▶ 이력 페이저, #1/#2 Lead 순위, 인라인 수정/기각/위험 수용, Undo 패치 및 컴팩트 macOS 푸터</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="멀티 라운드 페이저, Lead 큐레이션, 인라인 트리아지 및 라운드별 패치 되돌리기" width="100%" />
+      <p align="center"><strong>멀티 라운드 페이저, Lead 큐레이션 &amp; 라운드별 패치 되돌리기</strong><br/><sub>◀ R1 / R2 ▶ 이력 페이저, #1/#2 Lead 순위, 인라인 수정/기각/위험 수용, 라운드별 Undo 패치 및 컴팩트 푸터</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="실시간 지적 미리보기, 자동 동료 교차 리뷰, 48px 중지 바 및 내장 마크다운 뷰어" width="100%" />
-      <p align="center"><strong>실시간 지적 미리보기, 교차 리뷰 &amp; 리포트 뷰어</strong><br/><sub>실행 중 실시간 지적 미리보기, 자동 라운드 내 교차 리뷰, 48px 단일 행 중지 바 및 내장 Markdown 뷰어</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="수정 계획 승인, 실시간 지적 미리보기, 48px 중지 바 및 내장 마크다운 뷰어" width="100%" />
+      <p align="center"><strong>실시간 지적, 수정 계획 승인 &amp; 리포트 뷰어</strong><br/><sub>승인된 수정 계획, 실행 중 실시간 지적 미리보기, 48px 중지 바 및 내장 Markdown 뷰어</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="네이티브 macOS 라이트 테마, 상단 자동 수정 및 멀티 라운드 지적 원장" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock은 Orca `trusted-worker` 플러그인으로서 **최소 5개 권한**
 
 ## 선택 사항: `/cr` 채팅 스킬
 
-프로젝트 채팅에서 `/cr`로 다중 라운드 리뷰를 실행하려면 `v2.1.0` 고정 영문 스킬을 설치하세요:
+프로젝트 채팅에서 `/cr`로 다중 라운드 리뷰를 실행하려면 `v2.1.1` 고정 영문 스킬을 설치하세요:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

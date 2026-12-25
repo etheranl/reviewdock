@@ -2,6 +2,16 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [2.1.1] - 2026-12-26
+
+### Changed
+- **Storefront Copy & Captions Refresh**:
+  - Updated `orca-plugin.json` description and cover/screenshot captions to crisp, plain-English user-benefit copy highlighting parallel multi-agent code & plan review, pre-fix plan confirmation, reversible per-round patches, and 100% local execution (keeping the exact **5 minimal capabilities**, **3 commands**, `"whenHidden": "keep"`, and `"engines": { "orca": ">=1.4.291" }` — zero re-consent required).
+- **Refreshed `v2.1.1` `1600×1000` Storefront Showcase Assets**:
+  - Re-rendered `assets/cover.png`, `assets/screenshot-dark.png`, `assets/screenshot-lead-flow.png`, `assets/screenshot-architecture.png`, and `assets/screenshot-light.png` directly from the real `v2.1.1` sidebar panel in headless Chromium across Dark and Light macOS themes — showcasing clean Round 2 continuations (no stale prior-round fix rows), per-round historical Round 1 patch `Undo`, approved pre-fix plan confirmation alongside live progressive findings and the 48px Stop bar, and the built-in Markdown report reader.
+- **11-Locale Documentation & Pinned `/cr` Skill Parity**:
+  - Updated `README.md` and all 10 localized `docs/README.*.md` guides with aligned showcase captions and `v2.1.1`-pinned `/cr` skill installation URLs.
+
 ## [2.1.0] - 2026-12-25
 
 ### Added

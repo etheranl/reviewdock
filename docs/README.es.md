@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Deja que Codex, Claude, Gemini, Devin y Cursor revisen juntos tu código y arquitectura en Orca — 100 % local.</strong></p>
+  <p><strong>Ejecuta Codex, Claude, Gemini, Devin y Cursor juntos en Orca para revisar código y planes — detecta errores reales, confirma planes de corrección y aplica parches reversibles, 100 % local.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Abrir en Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Cambios v2.1.0</a> ·
+    <a href="../CHANGELOG.md">Cambios v2.1.1</a> ·
     <a href="../LICENSE">Licencia MIT</a> ·
     <span>11 idiomas</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Banco de revisión multiagente de código y arquitectura para Orca" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — Revisión multiagente de código y planes en Orca con confirmación de plan y parches reversibles" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>Configuración unificada, Auto-fix superior y ranuras (+)</strong><br/><sub>Alcance en 6 niveles, Auto-fix arriba, barra lateral macOS HIG, hook Codex Fast, selector Devin y ranuras (+)</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Paginador multirronda, curación Lead, triaje en línea y deshacer parche" width="100%" />
-      <p align="center"><strong>Paginador multirronda, curación Lead y deshacer parche</strong><br/><sub>Paginador ◀ R1 / R2 ▶, prioridad #1/#2, triaje en línea, Deshacer parche y barra inferior compacta macOS</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="Paginador multirronda, curación Lead, triaje en línea y deshacer parche por ronda" width="100%" />
+      <p align="center"><strong>Paginador multirronda, curación Lead y deshacer por ronda</strong><br/><sub>Paginador ◀ R1 / R2 ▶, prioridad #1/#2, triaje en línea, Deshacer parche por ronda y barra inferior compacta</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="Hallazgos progresivos en vivo, revisión cruzada automática, barra Detener de 48px y lector Markdown" width="100%" />
-      <p align="center"><strong>Hallazgos en vivo, revisión cruzada y lector Markdown</strong><br/><sub>Vista previa progresiva en tiempo real, revisión cruzada automática, barra Detener de 48px y lector integrado</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="Plan de corrección aprobado, hallazgos en vivo, barra Detener de 48px y lector Markdown" width="100%" />
+      <p align="center"><strong>Hallazgos en vivo, plan de corrección y lector Markdown</strong><br/><sub>Plan confirmado antes de editar, vista previa en vivo, barra Detener de 48px y lector integrado</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Tema claro nativo macOS con tokens adaptativos de Orca y registro multirronda" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock funciona como plugin `trusted-worker` con **5 capacidades mínimas** 
 
 ## Opcional: Skill de chat `/cr`
 
-Instala la skill en inglés fijada a `v2.1.0` para iniciar ciclos multirronda con `/cr` en cualquier chat de proyecto:
+Instala la skill en inglés fijada a `v2.1.1` para iniciar ciclos multirronda con `/cr` en cualquier chat de proyecto:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

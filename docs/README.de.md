@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Lass Codex, Claude, Gemini, Devin &amp; Cursor deinen Code und deine Architektur gemeinsam in Orca prüfen — 100 % lokal.</strong></p>
+  <p><strong>Führe Codex, Claude, Gemini, Devin &amp; Cursor gemeinsam in Orca für Code- und Plan-Reviews aus — echte Bugs finden, Fix-Pläne abstimmen, umkehrbare Patches anwenden, 100 % lokal.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>In Orca öffnen →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.0 Changelog</a> ·
+    <a href="../CHANGELOG.md">v2.1.1 Changelog</a> ·
     <a href="../LICENSE">MIT-Lizenz</a> ·
     <span>11 Sprachen</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <strong>Deutsch</strong>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Multi-Agenten-Code- & Architektur-Review-Workbench für Orca" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — Multi-Agenten-Code- & Plan-Reviews in Orca mit Fix-Plan-Freigabe und Patch-Undo" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>Einheitliches Setup, Auto-Fix oben &amp; (+) Slots</strong><br/><sub>6-stufiger Umfang, Auto-Fix oben, macOS HIG Seitenleiste, Codex-Fast-Hook, Devin-Auswahl und (+) Slots</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Multi-Runden-Pager, Lead-Kuration, Inline-Triage und Patch-Undo" width="100%" />
-      <p align="center"><strong>Multi-Runden-Pager, Lead-Kuration &amp; Patch-Undo</strong><br/><sub>◀ R1 / R2 ▶ Verlaufspager, #1/#2 Lead-Rang, Inline-Triage, Undo-Patch und kompakte macOS-Footer-Leiste</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="Multi-Runden-Pager, Lead-Kuration, Inline-Triage und Patch-Undo pro Runde" width="100%" />
+      <p align="center"><strong>Multi-Runden-Pager, Lead-Kuration &amp; Patch-Undo pro Runde</strong><br/><sub>◀ R1 / R2 ▶ Verlaufspager, #1/#2 Lead-Rang, Inline-Triage, Patch-Undo pro Runde und kompakte Footer-Leiste</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="Live-Funde während des Laufs, automatisches Cross-Review, 48px-Stopp-Leiste und Markdown-Leser" width="100%" />
-      <p align="center"><strong>Live-Funde, Peer-Cross-Review &amp; Berichtsleser</strong><br/><sub>Progressive Live-Vorschau, automatisches Intra-Runden-Cross-Review, 48px-Stopp-Leiste und Markdown-Leser</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="Freigegebener Fix-Plan, Live-Funde, 48px-Stopp-Leiste und Markdown-Leser" width="100%" />
+      <p align="center"><strong>Live-Funde, Fix-Plan-Freigabe &amp; Berichtsleser</strong><br/><sub>Freigegebener Fix-Plan, progressive Live-Vorschau, 48px-Stopp-Leiste und eingebauter Markdown-Leser</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Natives macOS-Hell-Theme mit Orca-Tokens, Auto-Fix oben und Multi-Runden-Register" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock läuft als Orca-`trusted-worker`-Plugin mit **5 minimalen Berechtigun
 
 ## Optional: `/cr`-Chat-Skill
 
-Für mehrstufige Reviews per `/cr` im Projekt-Chat lässt sich der englische Skill auf `v2.1.0` gepinnt installieren:
+Für mehrstufige Reviews per `/cr` im Projekt-Chat lässt sich der englische Skill auf `v2.1.1` gepinnt installieren:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Запустите совместное ревью кода и архитектуры в Orca силами Codex, Claude, Gemini, Devin и Cursor — 100% локально.</strong></p>
+  <p><strong>Запускайте Codex, Claude, Gemini, Devin и Cursor вместе в Orca для ревью кода и планов — находите реальные баги, согласовывайте план правок и применяйте обратимые патчи, 100% локально.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Открыть в Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Список изменений v2.1.0</a> ·
+    <a href="../CHANGELOG.md">Список изменений v2.1.1</a> ·
     <a href="../LICENSE">Лицензия MIT</a> ·
     <span>11 языков</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Мультиагентный инструмент ревью кода и архитектуры для Orca" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — Мультиагентное ревью кода и планов в Orca с согласованием плана правок и обратимыми патчами" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>Единая настройка, автофикс сверху и доп. слоты (+)</strong><br/><sub>6 уровней области, автофикс сверху, панель macOS HIG, хук Codex Fast, выбор Devin и слоты (+)</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Перелистывание раундов, курация Lead, встроенный триаж и откат патча" width="100%" />
-      <p align="center"><strong>Перелистывание раундов, курация Lead и откат патчей</strong><br/><sub>Навигация ◀ R1 / R2 ▶, ранг #1/#2, триаж в строке, Отменить патч и компактная панель macOS</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="Перелистывание раундов, курация Lead, встроенный триаж и откат патча по раундам" width="100%" />
+      <p align="center"><strong>Перелистывание раундов, курация Lead и откат по раундам</strong><br/><sub>Навигация ◀ R1 / R2 ▶, ранг #1/#2, триаж в строке, откат патча в раунде и компактная панель macOS</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="Живые прогрессивные находки, авто-перекрёстное ревью, 48px панель Стоп и просмотрщик Markdown" width="100%" />
-      <p align="center"><strong>Живые находки, перекрёстное ревью и просмотрщик отчётов</strong><br/><sub>Прогрессивный показ находок в реальном времени, авто-перекрёстное ревью, панель Стоп 48px и Markdown-ридер</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="Утверждённый план правок, живые находки, 48px панель Стоп и просмотрщик Markdown" width="100%" />
+      <p align="center"><strong>Живые находки, утверждение плана и просмотрщик отчётов</strong><br/><sub>Подтверждённый план до правок, живой поток находок, панель Стоп 48px и Markdown-ридер</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Нативная светлая тема macOS с токенами Orca, автофиксом сверху и реестром раундов" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock работает как плагин `trusted-worker` с **5 мини
 
 ## Опционально: навык чата `/cr`
 
-Установите англоязычный навык, закреплённый на `v2.1.0`, чтобы запускать многораундовые циклы командой `/cr` в любом чате проекта:
+Установите англоязычный навык, закреплённый на `v2.1.1`, чтобы запускать многораундовые циклы командой `/cr` в любом чате проекта:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

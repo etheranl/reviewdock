@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Codex・Claude・Gemini・Devin・Cursor が Orca 内でコードとアーキテクチャを並列レビュー — 100% ローカル動作。</strong></p>
+  <p><strong>Orca 内で Codex・Claude・Gemini・Devin・Cursor を並列実行し、コードと計画をレビュー — バグ検出、修正計画の事前承認、可逆パッチ適用まで 100% ローカル。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca で開く →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.0 変更履歴</a> ·
+    <a href="../CHANGELOG.md">v2.1.1 変更履歴</a> ·
     <a href="../LICENSE">MIT ライセンス</a> ·
     <span>11 言語対応</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Orca 向けマルチエージェントコード＆アーキテクチャレビューワークベンチ" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — Orca 向けマルチエージェントコード＆計画レビュー、修正計画確認と可逆パッチ" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>統一セットアップ・上部自動修正・複数モデル枠</strong><br/><sub>6 段階スコープ、上部配置の自動修正、macOS HIG サイドバー、Codex Fast Hook、Devin 3 段階ピッカー、(+) 枠</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="マルチラウンドページャー・Lead キュレーション・パッチ取り消し" width="100%" />
-      <p align="center"><strong>マルチラウンドページャー・Lead キュレーション・パッチ Undo</strong><br/><sub>◀ R1 / R2 ▶ 履歴切替、#1/#2 Lead 順位、インライン判断、Undo パッチ、コンパクト macOS 固定フッター</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="マルチラウンドページャー・Lead キュレーション・ラウンド別パッチ Undo" width="100%" />
+      <p align="center"><strong>マルチラウンドページャー・Lead キュレーション・ラウンド別 Undo</strong><br/><sub>◀ R1 / R2 ▶ 履歴切替、#1/#2 Lead 順位、インライン判断、ラウンド別パッチ Undo とコンパクトフッター</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="ライブ指摘プレビュー・自動ピア相互レビュー・48px 停止バー・内蔵ビューア" width="100%" />
-      <p align="center"><strong>ライブ指摘プレビュー・相互レビュー・レポートビューア</strong><br/><sub>実行中の漸進的指摘プレビュー、自動ラウンド内相互レビュー、48px 停止バー、内蔵 Markdown ビューア</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="修正計画の承認・ライブ指摘プレビュー・48px 停止バー・内蔵ビューア" width="100%" />
+      <p align="center"><strong>ライブ指摘・修正計画承認・レポートビューア</strong><br/><sub>事前承認された修正計画、実行中の漸進的指摘プレビュー、48px 停止バー、内蔵 Markdown ビューア</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="ネイティブ macOS ライトテーマ・上部自動修正・マルチラウンド台帳" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock は Orca `trusted-worker` プラグインとして **最小 5 権限*
 
 ## 任意：`/cr` チャットスキル
 
-プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v2.1.0` 固定の英語版スキルを導入できます：
+プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v2.1.1` 固定の英語版スキルを導入できます：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

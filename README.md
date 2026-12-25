@@ -1,10 +1,10 @@
 <div align="center">
   <img src="assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Let Codex, Claude, Gemini, Devin &amp; Cursor review your code and architecture together in Orca — 100% local.</strong></p>
+  <p><strong>Run Codex, Claude, Gemini, Devin &amp; Cursor together to review your code and plans in Orca — catch real bugs, confirm fix plans, apply reversible patches, 100% local.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Open in Orca →</strong></a> ·
-    <a href="CHANGELOG.md">v2.1.0 Changelog</a> ·
+    <a href="CHANGELOG.md">v2.1.1 Changelog</a> ·
     <a href="LICENSE">MIT License</a> ·
     <span>11 Languages</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="docs/README.tr.md">Türkçe</a> ·
     <a href="docs/README.de.md">Deutsch</a>
   </p>
-  <img src="assets/cover.png" alt="ReviewDock v2.1.0 — Multi-Agent Code & Architecture Review Workbench for Orca" width="100%" />
+  <img src="assets/cover.png" alt="ReviewDock v2.1.1: Run Codex, Claude, Gemini, Devin &amp; Cursor together in Orca — catch real bugs, confirm fix plans, and apply reversible patches locally" width="100%" />
 </div>
 
 ---
@@ -47,22 +47,22 @@
 <table>
   <tr>
     <td width="50%">
-      <img src="assets/screenshot-dark.png" alt="Unified 6-tier scope, top Auto-fix, Apple macOS HIG sidebar, Codex Fast hook, and extra multi-model slots" width="100%" />
-      <p align="center"><strong>Unified Setup, Top Auto-Fix &amp; Multi-Model Slots</strong><br/><sub>6-tier scope, top-placed Auto-fix, Apple macOS HIG sidebar, Codex Fast hook, Devin 3-stage picker, and (+) slots</sub></p>
+      <img src="assets/screenshot-dark.png" alt="Pick models, scope, and Auto-fix in one compact macOS sidebar" width="100%" />
+      <p align="center"><strong>Pick Models, Scope &amp; Auto-Fix in One Sidebar</strong><br/><sub>6-tier scope, top Auto-fix, Codex Fast hook, Devin 3-stage picker, and (+) extra model slots</sub></p>
     </td>
     <td width="50%">
-      <img src="assets/screenshot-lead-flow.png" alt="Multi-round pager, editable continuation, Lead curation, inline triage, and LIFO patch undo" width="100%" />
-      <p align="center"><strong>Multi-Round Pager, Lead Curation &amp; Patch Undo</strong><br/><sub>◀ R1 / R2 ▶ history pager, #1/#2 Lead rank, inline Fix/Reject/Accept risk, Undo patch, and compact macOS sticky footer</sub></p>
+      <img src="assets/screenshot-lead-flow.png" alt="Triage blockers, confirm fix plans, and undo patches per round" width="100%" />
+      <p align="center"><strong>Triage Blockers, Confirm Plans &amp; Undo Patches Per Round</strong><br/><sub>◀ R1 / R2 ▶ history pager, #1/#2 Lead rank, inline Fix/Reject/Accept risk, and per-round patch Undo</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="assets/screenshot-architecture.png" alt="Live progressive findings while running, automatic peer cross-review, 48px Stop bar, and built-in Markdown reader" width="100%" />
-      <p align="center"><strong>Live Progressive Findings, Cross-Review &amp; Report Reader</strong><br/><sub>Real-time progressive findings preview, automatic intra-round peer cross-review, 48px Stop bar, and built-in Markdown reader</sub></p>
+      <img src="assets/screenshot-architecture.png" alt="Watch live findings arrive with one-click Stop and built-in report reader" width="100%" />
+      <p align="center"><strong>Live Findings, Pre-Fix Plan Approval &amp; Report Reader</strong><br/><sub>Confirmed fix plans, real-time findings stream, 48px Stop bar, and built-in Markdown reader</sub></p>
     </td>
     <td width="50%">
-      <img src="assets/screenshot-light.png" alt="Authentic macOS light theme with adaptive Orca tokens, multi-round ledger, and 11 languages" width="100%" />
-      <p align="center"><strong>Authentic macOS Light Theme &amp; Local-First Craft</strong><br/><sub>Adaptive Orca theme tokens, 11 languages, top Auto-fix, multi-round findings ledger, and zero telemetry</sub></p>
+      <img src="assets/screenshot-light.png" alt="Native macOS Light and Dark themes in 11 built-in languages" width="100%" />
+      <p align="center"><strong>Native macOS Light &amp; Dark Themes in 11 Languages</strong><br/><sub>Adaptive Orca theme tokens, top Auto-fix, multi-round findings ledger, and 100% local privacy</sub></p>
     </td>
   </tr>
 </table>
@@ -94,11 +94,11 @@ ReviewDock runs as an Orca `trusted-worker` plugin with **5 minimal capabilities
 
 ## Optional: `/cr` Chat Skill
 
-Prefer triggering multi-round reviews by typing `/cr` directly inside any project chat? Install the bundled pure-English skill pinned to `v2.1.0`:
+Prefer triggering multi-round reviews by typing `/cr` directly inside any project chat? Install the bundled pure-English skill pinned to `v2.1.1`:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

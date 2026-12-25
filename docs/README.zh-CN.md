@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>让 Codex、Claude、Gemini、Devin 与 Cursor 在 Orca 中联合评审你的代码与架构——100% 本地运行。</strong></p>
+  <p><strong>在 Orca 中同时调用 Codex、Claude、Gemini、Devin 与 Cursor 联合评审代码与方案——发现真缺陷、先确认修复方案、支持可撤销补丁，100% 本地运行。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>在 Orca 中打开 →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.0 更新日志</a> ·
+    <a href="../CHANGELOG.md">v2.1.1 更新日志</a> ·
     <a href="../LICENSE">MIT 协议</a> ·
     <span>11 种语言</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Orca 多代理代码与架构联合评审工作台" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — 在 Orca 中联合评审代码与方案、确认修复思路并支持按轮撤销补丁" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>统一配置、顶部自动修复与多模型副本</strong><br/><sub>6 档范围、顶部自动修复、Apple macOS HIG 侧边栏、Codex Fast Hook、Devin 三段式选择与 (+) 副本</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="多轮历史翻页、Lead 策展排序、行内分诊与补丁撤销" width="100%" />
-      <p align="center"><strong>多轮翻页、Lead 策展与补丁撤销</strong><br/><sub>◀ R1 / R2 ▶ 历轮翻页、#1/#2 Lead 排序、行内修复/驳回/接受风险、Undo 撤销补丁与紧凑底部栏</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="多轮历史翻页、Lead 策展排序、行内分诊与按轮补丁撤销" width="100%" />
+      <p align="center"><strong>多轮翻页、Lead 策展与按轮补丁撤销</strong><br/><sub>◀ R1 / R2 ▶ 历轮翻页、#1/#2 Lead 排序、行内修复/驳回/接受风险、按轮 Undo 补丁与紧凑底部栏</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="运行中实时流式缺陷预览、自动同行互审、48px 停止栏与内置报告阅读器" width="100%" />
-      <p align="center"><strong>实时流式缺陷、同行互审与报告阅读器</strong><br/><sub>运行中渐进式缺陷预览、自动轮内同行互审、48px 单行停止栏与内置 Markdown 阅读器</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="修复前方案确认、运行中实时缺陷、48px 停止栏与内置报告阅读器" width="100%" />
+      <p align="center"><strong>实时缺陷、修复方案确认与报告阅读器</strong><br/><sub>已确认修复方案、运行中渐进缺陷预览、48px 单行停止栏与内置 Markdown 阅读器</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="原生 macOS 浅色主题、顶部自动修复与多轮缺陷账本" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock 作为 Orca `trusted-worker` 插件仅声明 **5 项最小必要权�
 
 ## 可选：安装 `/cr` 对话技能
 
-如果你希望在任意项目对话中直接输入 `/cr` 启动多轮评审，可安装固定至 `v2.1.0` 的纯英文内置技能：
+如果你希望在任意项目对话中直接输入 `/cr` 启动多轮评审，可安装固定至 `v2.1.1` 的纯英文内置技能：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

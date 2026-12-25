@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Faites relire ensemble votre code et votre architecture par Codex, Claude, Gemini, Devin et Cursor dans Orca — 100 % local.</strong></p>
+  <p><strong>Exécutez Codex, Claude, Gemini, Devin et Cursor ensemble dans Orca pour relire votre code et vos plans — détectez les vrais bugs, validez les plans de correction et appliquez des patchs réversibles, 100 % local.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Ouvrir dans Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Nouveautés v2.1.0</a> ·
+    <a href="../CHANGELOG.md">Nouveautés v2.1.1</a> ·
     <a href="../LICENSE">Licence MIT</a> ·
     <span>11 langues</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Atelier multi-agents de revue de code et d'architecture pour Orca" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — Revue multi-agents de code et de plans dans Orca avec validation de plan et patchs réversibles" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>Configuration unifiée, Auto-fix en haut &amp; emplacements (+)</strong><br/><sub>Portée à 6 niveaux, Auto-fix en haut, barre latérale macOS HIG, hook Codex Fast, sélecteur Devin et copies (+)</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Pagination multi-tours, curation Lead, triage en ligne et annulation de patch" width="100%" />
-      <p align="center"><strong>Pagination multi-tours, curation Lead &amp; annulation de patch</strong><br/><sub>Pagination ◀ R1 / R2 ▶, rang #1/#2, triage en ligne, Annuler patch et barre inférieure compacte macOS</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="Pagination multi-tours, curation Lead, triage en ligne et annulation de patch par tour" width="100%" />
+      <p align="center"><strong>Pagination multi-tours, curation Lead &amp; annulation par tour</strong><br/><sub>Pagination ◀ R1 / R2 ▶, rang #1/#2, triage en ligne, Annuler patch par tour et barre inférieure compacte</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="Constats progressifs en direct, revue croisée automatique, barre Arrêter 48px et lecteur Markdown" width="100%" />
-      <p align="center"><strong>Constats en direct, revue croisée &amp; lecteur Markdown</strong><br/><sub>Aperçu progressif en temps réel, revue croisée automatique, barre Arrêter 48px et lecteur intégré</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="Plan de correction validé, constats en direct, barre Arrêter 48px et lecteur Markdown" width="100%" />
+      <p align="center"><strong>Constats en direct, plan validé &amp; lecteur Markdown</strong><br/><sub>Plan confirmé avant modification, aperçu progressif en direct, barre Arrêter 48px et lecteur intégré</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Thème clair natif macOS avec tokens Orca, Auto-fix en haut et registre multi-tours" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock s'exécute comme plugin `trusted-worker` avec **5 capacités minimale
 
 ## Optionnel : Skill de chat `/cr`
 
-Installez la skill en anglais épinglée sur `v2.1.0` pour piloter des boucles multi-tours par `/cr` dans tout chat projet :
+Installez la skill en anglais épinglée sur `v2.1.1` pour piloter des boucles multi-tours par `/cr` dans tout chat projet :
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

@@ -1,10 +1,10 @@
 <div align="center">
   <img src="../assets/icon.png" alt="ReviewDock" width="88" height="88" />
   <h1>ReviewDock</h1>
-  <p><strong>Codex, Claude, Gemini, Devin ve Cursor kodunuzu ve mimarinizi Orca içinde birlikte incelesin — %100 yerel.</strong></p>
+  <p><strong>Kodunuzu ve planlarınızı Orca içinde incelemek için Codex, Claude, Gemini, Devin ve Cursor'ı birlikte çalıştırın — gerçek hataları yakalayın, düzeltme planlarını onaylayın, geri alınabilir yamalar uygulayın, %100 yerel.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca'da Aç →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.0 Değişiklikler</a> ·
+    <a href="../CHANGELOG.md">v2.1.1 Değişiklikler</a> ·
     <a href="../LICENSE">MIT Lisansı</a> ·
     <span>11 Dil</span>
   </p>
@@ -21,7 +21,7 @@
     <strong>Türkçe</strong> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Orca için Çoklu Ajan Kod ve Mimari İnceleme Tezgâhı" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.1 — Orca için çoklu ajan kod ve plan inceleme, düzeltme planı onayı ve geri alınabilir yamalar" width="100%" />
 </div>
 
 ---
@@ -51,14 +51,14 @@
       <p align="center"><strong>Birleşik Kurulum, Üstte Otomatik Düzeltme &amp; (+) Yuvalar</strong><br/><sub>6 kademeli kapsam, üstte Otomatik Düzeltme, macOS HIG kenar çubuğu, Codex Fast hook, Devin seçici ve (+) yuvalar</sub></p>
     </td>
     <td width="50%">
-      <img src="../assets/screenshot-lead-flow.png" alt="Çok turlu sayfalayıcı, Lead kürasyonu, satır içi triyaj ve yama geri alma" width="100%" />
-      <p align="center"><strong>Çok Turlu Sayfalayıcı, Lead Kürasyonu &amp; Yama Geri Alma</strong><br/><sub>◀ R1 / R2 ▶ geçmiş sayfalayıcı, #1/#2 Lead sırası, satır içi triyaj, Geri Al ve kompakt macOS alt çubuğu</sub></p>
+      <img src="../assets/screenshot-lead-flow.png" alt="Çok turlu sayfalayıcı, Lead kürasyonu, satır içi triyaj ve tur bazlı yama geri alma" width="100%" />
+      <p align="center"><strong>Çok Turlu Sayfalayıcı, Lead Kürasyonu &amp; Tur Bazlı Geri Alma</strong><br/><sub>◀ R1 / R2 ▶ geçmiş sayfalayıcı, #1/#2 Lead sırası, satır içi triyaj, tur bazlı Geri Al ve kompakt alt çubuk</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="../assets/screenshot-architecture.png" alt="Canlı bulgular, otomatik çapraz inceleme, 48px Durdur çubuğu ve yerleşik Markdown okuyucu" width="100%" />
-      <p align="center"><strong>Canlı Bulgular, Çapraz İnceleme &amp; Rapor Okuyucu</strong><br/><sub>Çalışırken canlı bulgu önizlemesi, otomatik tur içi çapraz inceleme, 48px Durdur çubuğu ve yerleşik okuyucu</sub></p>
+      <img src="../assets/screenshot-architecture.png" alt="Onaylanmış düzeltme planı, canlı bulgular, 48px Durdur çubuğu ve yerleşik Markdown okuyucu" width="100%" />
+      <p align="center"><strong>Canlı Bulgular, Düzeltme Planı Onayı &amp; Rapor Okuyucu</strong><br/><sub>Düzenleme öncesi onaylı plan, canlı bulgu akışı, 48px Durdur çubuğu ve yerleşik Markdown okuyucu</sub></p>
     </td>
     <td width="50%">
       <img src="../assets/screenshot-light.png" alt="Yerel macOS açık teması, üstte Otomatik Düzeltme ve çok turlu bulgu defteri" width="100%" />
@@ -94,11 +94,11 @@ ReviewDock, **5 asgari yetki** ile `trusted-worker` eklentisi olarak çalışır
 
 ## İsteğe Bağlı: `/cr` Sohbet Yeteneği
 
-Herhangi bir proje sohbetinde `/cr` yazarak çok turlu inceleme başlatmak için `v2.1.0` sürümüne sabitlenmiş İngilizce yeteneği kurun:
+Herhangi bir proje sohbetinde `/cr` yazarak çok turlu inceleme başlatmak için `v2.1.1` sürümüne sabitlenmiş İngilizce yeteneği kurun:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>
