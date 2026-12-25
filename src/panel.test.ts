@@ -90,12 +90,17 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.ok(html.includes("checkStatus: '查看进度'"))
   assert.ok(html.includes("Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin\\'s sessions.db (chat text) and ~/.codex/sessions."))
   assert.ok(html.includes('审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions'))
-  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'fixWithReviewerDesc', 'fixPlanOrigin', 'fixPlanNoOrigin', 'fixPlanNonGit', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryMissing', 'settleValidReports', 'retryAll', 'retryMissingTip', 'settleValidTip', 'retryAllTip', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'archLensFailure', 'archLensFailureTip', 'archLensSecurity', 'archLensSecurityTip', 'archLensSimplicity', 'archLensSimplicityTip', 'archLensEvolution', 'archLensEvolutionTip', 'archLensBalanced', 'archLensBalancedTip', 'archLensPreviewPrefix', 'speedTerminalHint', 'speedTerminalTip', 'ownerNoteInputPh', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewBtn', 'newReviewTip', 'botWsBadge', 'scopePrefix', 'v3StepReview', 'v3StepEdit', 'v3StepLead', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3NewReviewR1', 'v3ToastNewReviewReady', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3RunningLockedHint', 'v3FocusPrefix', 'resetReviewers', 'clearRunTip']) {
+  for (const i18nKey of ['pluginVersionTitle', 'toastFocusedSession', 'toastStatusChat', 'toastStatusProgress', 'toastStatusProgressAgent', 'activeChatTitleLabel', 'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal', 'wsSaveGlobal', 'wsResetGlobal', 'noEvidence', 'missingVerNotice', 'regressionVerifiedProgress', 'triageFix', 'triageReject', 'triageAcceptRisk', 'triageReasonPh', 'triageConfirm', 'triageCancel', 'triageStateUserRejected', 'triageStateAcceptedRisk', 'triageStateVerified', 'triageStateUnverified', 'retryBaselineChangedTip', 'carriedTag', 'carriedTagTip', 'speedTerminalHint', 'speedTerminalTip', 'continueFixPrimaryBtn', 'reReviewOnlyBtn', 'reReviewOnlyTip', 'continueNextRoundPrimaryBtn', 'newReviewTip', 'botWsBadge', 'scopePrefix', 'v3StepEdit', 'v3StepAutoFix', 'v3FixOff', 'v3FixOrigin', 'v3FixReviewers', 'v3OptLine1On', 'v3OptLine1Off', 'v3OptCleanupLine2', 'v3ClearSelection', 'v3NewReviewR1', 'v3ToastNewReviewReady', 'v3RetryCurrentBadge', 'v3SignOffApprove', 'v3ContinueNotePh', 'v3ContinueNoteTooLong', 'v3RunningLockedHint', 'v3FocusPrefix', 'resetReviewers', 'clearRunTip', 'stWaitingReReview', 'vFixingOrigin', 'undoBlockedFixingTip']) {
     const matches = html.match(new RegExp(`\\b${i18nKey}:`, 'g')) || []
     assert.equal(matches.length, 11, `${i18nKey} must be defined across all 11 locales`)
   }
   assert.ok(!html.includes('v3NextSetupRunning'), 'dead v3NextSetupRunning i18n key must be removed')
   assert.ok(!html.includes('renderRunningHeroCardHtml'), 'dead renderRunningHeroCardHtml takeover renderer must be removed')
+  assert.ok(!html.includes('drainModeWriteQueue'), 'dead set-review-mode write queue must be removed')
+  assert.ok(!html.includes('renderPresetSectionHtml'), 'dead renderPresetSectionHtml must be removed')
+  assert.ok(!html.includes('renderCollapsedResultStripHtml'), 'dead renderCollapsedResultStripHtml must be removed')
+  assert.ok(!html.includes('fixHistoryRowTitle'), 'dead fixHistoryRowTitle key must be removed')
+  assert.ok(!html.includes('v3FocusPhArch'), 'dead v3FocusPhArch key must be removed')
   assert.ok(html.includes('data-action="save-workspace-global"'))
   assert.ok(html.includes('data-action="reset-workspace-profile"'))
   assert.ok(html.includes('data-action="set-fix-mode"'))
@@ -199,30 +204,33 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   ).runInNewContext({}) as Record<string, Record<string, string>>
   const allLocales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de']
   const requiredScopeKeys = [
-    'scopeAuto', 'scopeAutoTip',
-    'scopeUncommitted', 'scopeUncommittedTip',
-    'scopeBranch', 'scopeBranchTip',
-    'scopeLastCommit', 'scopeLastCommitTip',
-    'scopeFullRepo', 'scopeFullRepoTip',
+    'scopeAuto',
+    'scopeUncommitted',
+    'scopeBranch',
+    'scopeLastCommit',
+    'scopeFullRepo',
+    'scopeConversation',
     'scopePrefix',
     'scopePreviewFullRepo',
     'scopeNoWorkspace', 'scopeRemoteUnsupported', 'scopeBlockedPath', 'scopeReadFailed',
     'maxRounds', 'autoPass', 'autoPassOn', 'autoPassOff',
-    'directFix', 'directFixOff', 'directFixSingle', 'directFixMulti',
-    'modeDirectFixSingle', 'modeDirectFixMulti', 'toastDirectFixOn', 'toastDirectFixOff',
     'autoClose', 'autoCloseOn', 'autoCloseOff', 'toastAutoCloseOn', 'toastAutoCloseOff',
-    'wsProfileAria', 'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal',
+    'wsSourceWorkspace', 'wsSourceInherited', 'wsSourceGlobal',
     'wsSaveGlobal', 'wsSaveGlobalTip', 'wsResetGlobal', 'wsResetGlobalTip',
     'toastWsSavedGlobal', 'toastWsResetGlobal',
-    'fixWithReviewer', 'fixWithReviewerDesc', 'toastFixWithReviewerOn', 'toastFixWithReviewerOff',
-    'fixPlanOrigin', 'fixPlanReviewerDirect', 'fixPlanReviewerPeer',
-    'fixPlanPolicyOff', 'fixPlanNoOrigin', 'fixPlanNonGit',
+    'v3FixOff', 'v3FixOrigin', 'v3FixReviewers',
+    'vFixingOrigin', 'stWaitingReReview', 'undoBlockedFixingTip',
     'addSlotTitle', 'addSlotAria', 'removeSlotTitle', 'removeSlotAria',
     'slotLimitAgentTip', 'slotLimitTotalTip', 'toastSlotAdded', 'toastSlotRemoved',
     'devinExtraHint', 'orcaCache', 'devinCli', 'covIncompleteTip'
   ]
   const enKeys = Object.keys(i18nEval.en).sort()
   assert.ok(enKeys.length >= 250, `expected full en locale dictionary, got ${enKeys.length} keys`)
+  const i18nRawBlock = html.match(/var I18N = (\{[\s\S]*?\n        \})\n\n        function T/)?.[1] || ''
+  const htmlWithoutI18n = html.replace(i18nRawBlock, '')
+  const literalTKeys = [...htmlWithoutI18n.matchAll(/\bT\(\s*['"]([a-zA-Z0-9_]+)['"]/g)].map(m => m[1])
+  const missingTKeys = [...new Set(literalTKeys.filter(k => !Object.prototype.hasOwnProperty.call(i18nEval.en, k)))]
+  assert.deepEqual(missingTKeys, [], `every literal T(...) call must exist in I18N.en: ${missingTKeys.join(', ')}`)
   for (const key of enKeys) {
     assert.equal(/[\u4e00-\u9fff]/.test(i18nEval.en[key]), false, `en.${key} must not leak CJK characters`)
   }
@@ -236,14 +244,11 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     for (const key of requiredScopeKeys) {
       assert.ok(typeof dict[key] === 'string' && dict[key].trim().length > 0, `${loc}.${key} must be non-empty`)
     }
-    assert.equal(dict.scopeAutoTip === dict.scopeAuto, false, `${loc}.scopeAutoTip must explain the option`)
-    assert.equal(dict.scopeFullRepoTip === dict.scopeFullRepo, false, `${loc}.scopeFullRepoTip must explain the option`)
     assert.equal(/[:：]/.test(dict.scopePrefix), false, `${loc}.scopePrefix should be a clean label without trailing colon`)
     for (const optKey of ['scopeAuto', 'scopeUncommitted', 'scopeBranch', 'scopeLastCommit', 'scopeFullRepo']) {
       assert.equal(dict[optKey].toLowerCase().includes(dict.scopePrefix.toLowerCase()), false, `${loc}.${optKey} must not repeat scopePrefix`)
       assert.equal(/[:：]/.test(dict[optKey]), false, `${loc}.${optKey} must not include a prefix colon`)
     }
-    assert.equal(/各自修复|各自修復|各自の自己修正|각자 수정|each reviewer fixes/i.test(dict.toastDirectFixOn), false, `${loc}.toastDirectFixOn must not contain obsolete multi-fixer text`)
     assert.ok(
       /Devin[- ]CLI/i.test(dict.autoCloseOn) &&
       dict.autoCloseOn.includes('Codex') &&
@@ -255,24 +260,14 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   // Exact verified Simplified Chinese copy assertions
   assert.equal(i18nEval.zh.scopeBranch, '分支改动')
   assert.equal(i18nEval.zh.scopeFullRepo, '全仓库')
-  assert.equal(i18nEval.zh.scopeAutoTip, '自动选择：优先分支改动，其次未提交，干净主干审最近提交')
-  assert.equal(i18nEval.zh.scopeUncommittedTip, '仅审阅当前工作区未提交的改动')
-  assert.equal(i18nEval.zh.scopeBranchTip, '审阅当前分支相对默认基线分支的全部改动')
-  assert.equal(i18nEval.zh.scopeLastCommitTip, '仅审阅最新一次提交（HEAD~1..HEAD）')
-  assert.equal(i18nEval.zh.scopeFullRepoTip, '审阅整个仓库源码（自动跳过忽略项、依赖、构建产物与二进制文件）')
   assert.equal(i18nEval.zh.scopePreviewFullRepo, '全仓库源码（排除忽略与二进制文件）')
   assert.equal(i18nEval.zh.maxRounds, '最大评审轮数')
   assert.equal(i18nEval.zh.autoPass, '仅剩低优自动通过')
   assert.equal(i18nEval.zh.autoPassOn, '无中高危缺陷时任意轮次直接通过，仅列低优建议')
   assert.equal(i18nEval.zh.autoPassOff, '仅剩低优建议时，任意轮次均需人工确认')
-  assert.equal(i18nEval.zh.directFix, '自动修复并复审')
-  assert.equal(i18nEval.zh.directFixOff, '仅只读评审，不修改项目文件')
-  assert.equal(i18nEval.zh.directFixSingle, '发现中高危缺陷时直接修复并验证（不自动提交）')
-  assert.equal(i18nEval.zh.directFixMulti, '发现中高危缺陷时由当前对话自动修复，再由其他代理复核（不自动提交）')
-  assert.equal(i18nEval.zh.modeDirectFixSingle, '评审 · 自动修复')
-  assert.equal(i18nEval.zh.modeDirectFixMulti, '自动修复 · 复审')
-  assert.equal(i18nEval.zh.toastDirectFixOn, '已开启自动修复并复审（发现中高危时自动修复，不自动提交）')
-  assert.equal(i18nEval.zh.toastDirectFixOff, '已切回只读评审模式')
+  assert.equal(i18nEval.zh.vFixingOrigin, '原对话修复中')
+  assert.equal(i18nEval.zh.stWaitingReReview, '待复审')
+  assert.equal(i18nEval.zh.crossReviewBadge, '回归复核')
   assert.equal(i18nEval.zh.autoClose, '审完关闭子评审对话')
   assert.equal(i18nEval.zh.autoCloseOn, '审完关闭子评审标签（保留主控对话与纪要）；将永久删除匹配的 Devin CLI 会话并归档匹配的 Codex 会话，为此会在本机读取 Devin 的 sessions.db（对话文本）与 ~/.codex/sessions')
   assert.equal(i18nEval.en.autoCloseOn, "Close sub-review tabs when done (keeps coordinator & summaries). Permanently deletes matching Devin CLI sessions and archives matching Codex sessions by locally reading Devin's sessions.db (chat text) and ~/.codex/sessions.")
@@ -284,7 +279,6 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
   assert.equal(i18nEval.zh.wsSourceGlobal, '全局默认')
   assert.equal(i18nEval.zh.wsSaveGlobal, '设为全局默认')
   assert.equal(i18nEval.zh.wsResetGlobal, '恢复全局默认')
-  assert.equal(i18nEval.zh.fixWithReviewer, '改由 Reviewer 修复')
   assert.equal(i18nEval.zh.orcaCache, 'Orca 本地缓存')
   assert.equal(i18nEval.zh.devinCli, 'Devin CLI')
   assert.equal(i18nEval.en.devinCli, 'Devin CLI')
@@ -6430,7 +6424,7 @@ test('Multi-round pager i18n parity across all 11 locales & reduced-motion CSS c
   const html = fs.readFileSync(path.join(process.cwd(), 'panel', 'index.html'), 'utf8')
   for (const key of [
     'roundPagerPrev', 'roundPagerNext', 'roundPagerLabel',
-    'roundHistBadge', 'roundBackLatest', 'roundBackLatestTip',
+    'roundHistBadge', 'roundBackLatestTip',
     'roundHistLoading', 'roundHistLoadFailed', 'roundHistRetry',
     'histFixTimingPost', 'histFixTimingPre', 'histFixRoleOrigin', 'histFixRoleReviewer',
     'histFixFiles', 'histFixTestsPass', 'histFixTestsFail',
