@@ -36,8 +36,8 @@ import type {
   ReviewerSlotId
 } from '../protocol'
 import { readCoordinatorState } from './coordinator-state'
-import { evaluateGate, resolveFixPatchFileName } from './gate'
-import { isEntryExcludedByLead, readFindingsLedger, readFindingsLedgerFromFile, sortLedgerEntriesByPriority } from './ledger'
+import { computeLedgerOpenCounts, evaluateGate, resolveFixPatchFileName } from './gate'
+import { isEntryExcludedByLead, isLedgerEntryClosed, readFindingsLedger, readFindingsLedgerFromFile, sortLedgerEntriesByPriority } from './ledger'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -541,8 +541,76 @@ function hasAnyFixArtifactsInDir(dir: string): boolean {
   return false
 }
 
+function readRoundLedgerForNode(
+  node: ResolvedRoundNode,
+  latestRun: Run,
+  isLatest: boolean
+): CrFindingsLedger | null {
+  if (isLatest) {
+    return latestRun.findingsLedger ?? readFindingsLedger(node.parentRunDir)
+  }
+  const nextPrevLedger = readFindingsLedgerFromFile(
+    path.join(node.parentRunDir, `round-${node.round + 1}`, 'previous-ledger.json'),
+    node.parentRunDir
+  )
+  if (nextPrevLedger && nextPrevLedger.round === node.round) {
+    return nextPrevLedger
+  }
+  if (node.storageKind === 'sibling') {
+    const siblingLedger = readFindingsLedger(node.artifactDir)
+    if (siblingLedger && siblingLedger.round === node.round) {
+      return siblingLedger
+    }
+  }
+  return null
+}
+
+function reconcileGateCountsWithRoundLedger(
+  gate: CrRunGate,
+  ledger: CrFindingsLedger | null,
+  launched: readonly CrReviewAgentLaunchResult[],
+  round: number
+): CrRunGate {
+  if (!ledger || !Array.isArray(ledger.entries)) return gate
+  const hasReady = launched.some(x => x.stage === 'reportReady')
+  if (ledger.leadConfirmationStatus !== 'confirmed' && !(ledger.entries.length > 0 && hasReady)) {
+    return gate
+  }
+  const recomputed = computeLedgerOpenCounts(ledger, launched, round, {
+    high: gate.high,
+    medium: gate.medium,
+    low: gate.low,
+    info: gate.info
+  })
+  const blocking = recomputed.high + recomputed.medium
+  const advisory = recomputed.low + recomputed.info
+  const total = blocking + advisory
+  if (
+    gate.high === recomputed.high &&
+    gate.medium === recomputed.medium &&
+    gate.low === recomputed.low &&
+    gate.info === recomputed.info &&
+    gate.blocking === blocking &&
+    gate.advisory === advisory &&
+    gate.total === total
+  ) {
+    return gate
+  }
+  return {
+    ...gate,
+    high: recomputed.high,
+    medium: recomputed.medium,
+    low: recomputed.low,
+    info: recomputed.info,
+    blocking,
+    advisory,
+    total
+  }
+}
+
 function summarizeNodeForIndex(node: ResolvedRoundNode, latestRun: Run): CrRoundIndexEntry {
   const isCurrent = node.round === latestRun.round && node.runId === latestRun.runId
+  const roundLedger = readRoundLedgerForNode(node, latestRun, isCurrent)
   const nextOwnerNotes = resolveRegularFileInsideDir(
     node.parentRunDir,
     path.join(node.parentRunDir, `round-${node.round + 1}`, 'owner-notes.md')
@@ -554,7 +622,8 @@ function summarizeNodeForIndex(node: ResolvedRoundNode, latestRun: Run): CrRound
   const hasOwnerNotes = Boolean(nextOwnerNotes || selfOwnerNotes)
 
   if (isCurrent) {
-    const g = latestRun.gate ?? evaluateGate(latestRun)
+    const rawGate = latestRun.gate ?? evaluateGate(latestRun)
+    const g = reconcileGateCountsWithRoundLedger(rawGate, roundLedger, latestRun.launched, node.round)
     return {
       round: node.round,
       runId: node.runId,
@@ -572,12 +641,15 @@ function summarizeNodeForIndex(node: ResolvedRoundNode, latestRun: Run): CrRound
   // 1. Frozen snapshot
   const frozen = readFrozenRoundSnapshot(node.parentRunDir, node.round)
   if (frozen) {
+    const g = frozen.gate
+      ? reconcileGateCountsWithRoundLedger(frozen.gate, roundLedger, frozen.launched, node.round)
+      : undefined
     return {
       round: node.round,
       runId: node.runId,
       storageKind: node.storageKind,
-      ...(frozen.gate?.verdict ? { verdict: frozen.gate.verdict } : {}),
-      ...(frozen.gate ? { high: frozen.gate.high, medium: frozen.gate.medium, low: frozen.gate.low } : {}),
+      ...(g?.verdict ? { verdict: g.verdict } : {}),
+      ...(g ? { high: g.high, medium: g.medium, low: g.low } : {}),
       ...(Boolean(frozen.fixHandoff) || hasAnyFixArtifactsInDir(node.artifactDir) ? { hasFix: true } : {}),
       ...(hasOwnerNotes ? { hasOwnerNotes: true } : {}),
       ...(frozen.completedAt ? { completedAt: frozen.completedAt } : {})
@@ -591,7 +663,8 @@ function summarizeNodeForIndex(node: ResolvedRoundNode, latestRun: Run): CrRound
       try {
         const meta = readJson(metaInfo.path) as Run
         if (meta && meta.round === node.round) {
-          const g = meta.gate ?? evaluateGate(meta)
+          const rawGate = meta.gate ?? evaluateGate(meta)
+          const g = reconcileGateCountsWithRoundLedger(rawGate, roundLedger, meta.launched, node.round)
           return {
             round: node.round,
             runId: node.runId,
@@ -635,26 +708,21 @@ function summarizeNodeForIndex(node: ResolvedRoundNode, latestRun: Run): CrRound
     }
   }
 
-  // 4. Lightweight fallback from previous-ledger.json or findings-ledger.json
-  if (verdict === undefined) {
-    const nextPrevLedger = readFindingsLedgerFromFile(
-      path.join(node.parentRunDir, `round-${node.round + 1}`, 'previous-ledger.json'),
-      node.parentRunDir
-    )
-    const dirLedger = node.storageKind === 'sibling' ? readFindingsLedger(node.artifactDir) : null
-    const ledger = nextPrevLedger && nextPrevLedger.round === node.round
-      ? nextPrevLedger
-      : dirLedger && dirLedger.round === node.round
-        ? dirLedger
-        : null
-    if (ledger) {
-      const active = ledger.entries.filter(
-        e => !isEntryExcludedByLead(e) && e.verification !== 'passed' && e.disposition !== 'accepted_risk' && !(e.validity === 'rejected' && (e.validityActor === 'user' || e.withdrawnWithEvidence))
-      )
-      high = active.filter(e => e.severity === 'high').length
-      medium = active.filter(e => e.severity === 'medium').length
-      low = active.filter(e => e.severity === 'low' || e.severity === 'info').length
-      verdict = high + medium > 0 ? 'BLOCKED' : low > 0 ? 'PASS_WITH_NOTES' : 'PASS'
+  // 4. Lightweight fallback (or open-count correction) from round-k ledger
+  if (roundLedger) {
+    const active = roundLedger.entries.filter(e => !isLedgerEntryClosed(e))
+    const openHigh = active.filter(e => e.severity === 'high').length
+    const openMedium = active.filter(e => e.severity === 'medium').length
+    const openLow = active.filter(e => e.severity === 'low' || e.severity === 'info').length
+    if (verdict === undefined) {
+      high = openHigh
+      medium = openMedium
+      low = openLow
+      verdict = openHigh + openMedium > 0 ? 'BLOCKED' : openLow > 0 ? 'PASS_WITH_NOTES' : 'PASS'
+    } else if (roundLedger.leadConfirmationStatus === 'confirmed' || roundLedger.entries.length > 0) {
+      high = openHigh
+      medium = openMedium
+      low = openLow
     }
   }
 
@@ -1496,25 +1564,10 @@ export function buildRoundSnapshot(
   }
 
   // Resolve round-k findings ledger (preferring exact round-k snapshot)
-  let ledger: CrFindingsLedger | null = null
-  if (isLatest) {
-    ledger = latestRun.findingsLedger ?? readFindingsLedger(node.parentRunDir)
-  } else {
-    const nextPrevLedger = readFindingsLedgerFromFile(
-      path.join(node.parentRunDir, `round-${node.round + 1}`, 'previous-ledger.json'),
-      node.parentRunDir
-    )
-    if (nextPrevLedger && nextPrevLedger.round === node.round) {
-      ledger = nextPrevLedger
-    } else if (node.storageKind === 'sibling') {
-      const siblingLedger = readFindingsLedger(node.artifactDir)
-      if (siblingLedger && siblingLedger.round === node.round) {
-        ledger = siblingLedger
-      }
-    }
-  }
+  const ledger = readRoundLedgerForNode(node, latestRun, isLatest)
 
-  // Recompute gate accurately against round-k ledger when legacy reconstruction lacked it
+  // Recompute gate accurately against round-k ledger when legacy reconstruction lacked it,
+  // and normalize pre-fix frozen/cached gate open counts strictly from the round-k ledger (read-only).
   if (!isLatest && ledger && !readFrozenRoundSnapshot(node.parentRunDir, node.round) && !(node.storageKind === 'sibling' && parentMeta?.round === node.round)) {
     gate = evaluateGate({
       ...latestRun,
@@ -1531,6 +1584,8 @@ export function buildRoundSnapshot(
       stalledAt: undefined,
       userSignOff: undefined
     })
+  } else if (ledger) {
+    gate = reconcileGateCountsWithRoundLedger(gate, ledger, rawLaunched, node.round)
   }
 
   let findings: CrRoundSnapshotFinding[] = []

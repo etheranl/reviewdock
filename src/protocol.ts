@@ -292,7 +292,7 @@ export type ReportFindingsSummary = {
 }
 export type FindingSeverity = 'high' | 'medium' | 'low' | 'info'
 export type FindingValidity = 'pending' | 'confirmed' | 'rejected' | 'disputed'
-export type FindingDisposition = 'none' | 'to_fix' | 'fixed' | 'deferred' | 'accepted_risk'
+export type FindingDisposition = 'none' | 'to_fix' | 'fixed' | 'deferred' | 'accepted_risk' | 'dismissed'
 export type FindingVerification = 'unverified' | 'passed' | 'failed'
 export type FindingActor = 'origin' | 'reviewer' | 'lead' | 'user' | ReviewerSlotId
 export type ReviewVerificationResult = 'fixed' | 'not_fixed' | 'regressed' | 'upheld' | 'withdrawn'

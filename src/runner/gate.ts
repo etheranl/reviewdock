@@ -21,6 +21,7 @@ import {
   isEntryAuthorRejectedOrDisputed,
   isEntryEligibleForProposerFix,
   isEntryExcludedByLead,
+  isLedgerEntryClosed,
   sortLedgerEntriesByPriority
 } from './ledger'
 import { resolveActiveRunStartedAt, ROUND_CARRYOVER_WINDOW_MS } from './paths'
@@ -814,6 +815,125 @@ export function isFixPlanConfirmationPendingOrActive(
   return false
 }
 
+export function computeLedgerOpenCounts(
+  ledger: Pick<NonNullable<Run['findingsLedger']>, 'entries' | 'leadConfirmationStatus'>,
+  launched: readonly Pick<AgentResult, 'agent' | 'slotId' | 'stage' | 'findings'>[],
+  round: number,
+  rawFallback: { high: number; medium: number; low: number; info: number }
+): {
+  high: number
+  medium: number
+  low: number
+  info: number
+  untrackedHigh: number
+  untrackedMedium: number
+  hasUntrackedBlockingReport: boolean
+} {
+  let hasUntrackedBlockingReport = false
+  let untrackedHigh = 0
+  let untrackedMedium = 0
+
+  for (const item of launched) {
+    if (item.stage !== 'reportReady') continue
+    const f = item.findings
+    if (!f?.parsed) {
+      if (f?.verdict === 'blocked') hasUntrackedBlockingReport = true
+      continue
+    }
+    const slotHigh = Math.max(0, Math.trunc(f.high || 0))
+    const slotMedium = Math.max(0, Math.trunc(f.medium || 0))
+    const slotBlocking = slotHigh + slotMedium
+    const requiredTracked = Math.max(slotBlocking, f.verdict === 'blocked' ? 1 : 0)
+    if (requiredTracked <= 0) continue
+    const slotId = slotKeyOf(item)
+    let trackedForSlot = 0
+    let trackedHigh = 0
+    let trackedMedium = 0
+    for (const entry of ledger.entries) {
+      const obs = Array.isArray(entry.observations) ? entry.observations : []
+      let obsHigh = 0
+      let obsMed = 0
+      for (const o of obs) {
+        if (o.round === round && o.slotId === slotId) {
+          if (o.severity === 'high') obsHigh++
+          else if (o.severity === 'medium') obsMed++
+        }
+      }
+      const currentRoundBlockingObs = obsHigh + obsMed
+      const fallbackCurrentRoundSource =
+        obs.length === 0 &&
+        entry.lastSeenRound === round &&
+        (isBlockingSeverity(entry.severity) ||
+          (entry.originalSeverity !== undefined && isBlockingSeverity(entry.originalSeverity)) ||
+          entry.leadDecision === 'downgraded' ||
+          entry.leadDecision === 'upgraded' ||
+          entry.leadDecision === 'merged' ||
+          entry.leadDecision === 'rejected') &&
+        Array.isArray(entry.sources) &&
+        entry.sources.includes(slotId)
+          ? 1
+          : 0
+      const hasNonPassingVote =
+        isBlockingSeverity(entry.severity) &&
+        Array.isArray(entry.verifications) &&
+        entry.verifications.some(
+          v =>
+            v.round === round &&
+            v.slotId === slotId &&
+            (v.result === 'not_fixed' || v.result === 'regressed' || v.result === 'upheld')
+        )
+      const entryTracked = Math.max(currentRoundBlockingObs, fallbackCurrentRoundSource, hasNonPassingVote ? 1 : 0)
+      if (entryTracked > 0) {
+        trackedForSlot += entryTracked
+        if (currentRoundBlockingObs > 0) {
+          trackedHigh += obsHigh
+          trackedMedium += obsMed
+        } else {
+          const effOrigSev = entry.originalSeverity ?? entry.severity
+          if (effOrigSev === 'high') trackedHigh += entryTracked
+          else trackedMedium += entryTracked
+        }
+      }
+    }
+    if (trackedForSlot < requiredTracked) {
+      hasUntrackedBlockingReport = true
+      const blockingDeficit = Math.max(0, slotBlocking - trackedForSlot)
+      if (blockingDeficit > 0) {
+        const addH = Math.min(blockingDeficit, Math.max(0, slotHigh - trackedHigh))
+        const addM = blockingDeficit - addH
+        untrackedHigh += addH
+        untrackedMedium += addM
+      }
+    }
+  }
+
+  let effHigh = 0
+  let effMedium = 0
+  let effLow = 0
+  let effInfo = 0
+  let anyLowEntry = false
+  let anyInfoEntry = false
+  for (const e of ledger.entries) {
+    if (e.severity === 'low') anyLowEntry = true
+    else if (e.severity === 'info') anyInfoEntry = true
+    if (isLedgerEntryClosed(e)) continue
+    if (e.severity === 'high') effHigh++
+    else if (e.severity === 'medium') effMedium++
+    else if (e.severity === 'low') effLow++
+    else if (e.severity === 'info') effInfo++
+  }
+
+  return {
+    high: effHigh + untrackedHigh,
+    medium: effMedium + untrackedMedium,
+    low: ledger.leadConfirmationStatus === 'confirmed' || anyLowEntry ? effLow : rawFallback.low,
+    info: ledger.leadConfirmationStatus === 'confirmed' || anyInfoEntry ? effInfo : rawFallback.info,
+    untrackedHigh,
+    untrackedMedium,
+    hasUntrackedBlockingReport
+  }
+}
+
 export function evaluateGate(run: Pick<
   Run,
   | 'round'
@@ -876,24 +996,24 @@ export function evaluateGate(run: Pick<
   }
 
   const ledger = run.findingsLedger
-  // When Lead Reviewer confirmation succeeded, reflect post-Lead effective counts
-  // (excluding Lead-rejected & Lead-merged duplicates unless user overrode, honoring Lead upgrades, downgrades & added findings).
-  if (ledger && Array.isArray(ledger.entries) && ledger.leadConfirmationStatus === 'confirmed') {
-    let effHigh = 0
-    let effMedium = 0
-    let effLow = 0
-    let effInfo = 0
-    for (const e of ledger.entries) {
-      if (isEntryExcludedByLead(e)) continue
-      if (e.severity === 'high') effHigh++
-      else if (e.severity === 'medium') effMedium++
-      else if (e.severity === 'low') effLow++
-      else if (e.severity === 'info') effInfo++
-    }
-    high = effHigh
-    medium = effMedium
-    low = effLow
-    info = effInfo
+  // Whenever a structured findings ledger exists (and either Lead confirmed it or at least one report in this
+  // round has landed), compute active/open counts strictly from open ledger entries (excluding verified-fixed,
+  // dismissed, accepted-risk, user-rejected, reviewer-withdrawn-with-evidence, Lead-rejected, and Lead-merged
+  // historical entries) plus any untracked current-round summary-only blocking findings.
+  const ledgerOpenCounts =
+    ledger && Array.isArray(ledger.entries)
+      ? computeLedgerOpenCounts(ledger, launched, round, { high, medium, low, info })
+      : null
+  const useLedgerCounts = Boolean(
+    ledger &&
+    Array.isArray(ledger.entries) &&
+    (ledger.leadConfirmationStatus === 'confirmed' || (ledger.entries.length > 0 && doneCount > 0))
+  )
+  if (useLedgerCounts && ledgerOpenCounts) {
+    high = ledgerOpenCounts.high
+    medium = ledgerOpenCounts.medium
+    low = ledgerOpenCounts.low
+    info = ledgerOpenCounts.info
   }
 
   const blocking = high + medium
@@ -1126,7 +1246,7 @@ export function evaluateGate(run: Pick<
     const unresolvedActionable = unresolvedBlockers.filter(e => !isEntryAuthorRejectedOrDisputed(e))
     const unresolvedDisputed = unresolvedBlockers.filter(e => isEntryAuthorRejectedOrDisputed(e))
     const hasUserResolvedOverride = blockingEntries.some(
-      e => (e.validity === 'rejected' && e.validityActor === 'user') || e.disposition === 'accepted_risk'
+      e => (e.validity === 'rejected' && e.validityActor === 'user') || e.disposition === 'accepted_risk' || e.disposition === 'dismissed'
     )
 
     // Detect any current-round blocking signal not accounted for in `blockingEntries`:
@@ -1136,52 +1256,7 @@ export function evaluateGate(run: Pick<
     //    verification votes tracked for that slot in `blockingEntries` (e.g. a Round 2+ regression
     //    flagged in `reviewdock-summary` with missing/malformed `reviewdock-findings` while
     //    inherited Round 1 entries are already resolved).
-    let hasUntrackedBlockingReport = anyBlockedVerdict
-    if (!hasUntrackedBlockingReport) {
-      for (const item of launched) {
-        if (item.stage !== 'reportReady') continue
-        const f = item.findings
-        if (!f?.parsed) continue
-        const slotBlocking = Math.max(0, Math.trunc(f.high || 0)) + Math.max(0, Math.trunc(f.medium || 0))
-        const requiredTracked = Math.max(slotBlocking, f.verdict === 'blocked' ? 1 : 0)
-        if (requiredTracked <= 0) continue
-        const slotId = slotKeyOf(item)
-        let trackedForSlot = 0
-        for (const entry of ledger.entries) {
-          const obs = Array.isArray(entry.observations) ? entry.observations : []
-          const currentRoundBlockingObs = obs.filter(
-            o => o.round === round && o.slotId === slotId && isBlockingSeverity(o.severity)
-          ).length
-          const fallbackCurrentRoundSource =
-            obs.length === 0 &&
-            entry.lastSeenRound === round &&
-            (isBlockingSeverity(entry.severity) ||
-              (entry.originalSeverity !== undefined && isBlockingSeverity(entry.originalSeverity)) ||
-              entry.leadDecision === 'downgraded' ||
-              entry.leadDecision === 'upgraded' ||
-              entry.leadDecision === 'merged' ||
-              entry.leadDecision === 'rejected') &&
-            Array.isArray(entry.sources) &&
-            entry.sources.includes(slotId)
-              ? 1
-              : 0
-          const hasNonPassingVote =
-            isBlockingSeverity(entry.severity) &&
-            Array.isArray(entry.verifications) &&
-            entry.verifications.some(
-              v =>
-                v.round === round &&
-                v.slotId === slotId &&
-                (v.result === 'not_fixed' || v.result === 'regressed' || v.result === 'upheld')
-            )
-          trackedForSlot += Math.max(currentRoundBlockingObs, fallbackCurrentRoundSource, hasNonPassingVote ? 1 : 0)
-        }
-        if (trackedForSlot < requiredTracked) {
-          hasUntrackedBlockingReport = true
-          break
-        }
-      }
-    }
+    const hasUntrackedBlockingReport = Boolean(anyBlockedVerdict || ledgerOpenCounts?.hasUntrackedBlockingReport)
 
     if (unresolvedActionable.length > 0) {
       const hasExplicitUnresolvedFix = unresolvedActionable.some(
@@ -1218,9 +1293,9 @@ export function evaluateGate(run: Pick<
       e => e.severity === 'low' && !isEntryExcludedByLead(e)
     )
     const effectiveLowCount = ledger.leadConfirmationStatus === 'confirmed'
-      ? lowEntries.filter(e => !(e.validity === 'rejected' && e.validityActor === 'user') && e.disposition !== 'accepted_risk').length
+      ? lowEntries.filter(e => !isLedgerEntryClosed(e)).length
       : lowEntries.length > 0
-        ? lowEntries.filter(e => !(e.validity === 'rejected' && e.validityActor === 'user') && e.disposition !== 'accepted_risk').length
+        ? lowEntries.filter(e => !isLedgerEntryClosed(e)).length
         : low
     if (effectiveLowCount > 0) {
       if (!canAutoPass) {

@@ -15087,6 +15087,39 @@
           // Authoritative gate consumption (M2): prefer backend lr.gate (flat CrRunGate), with exact client mirror for legacy mocks.
           var gate = lr.gate && lr.gate.verdict ? lr.gate : null
           if (!gate) {
+            var fbLedger = lr.findingsLedger && Array.isArray(lr.findingsLedger.entries) ? lr.findingsLedger : null
+            if (fbLedger && (fbLedger.leadConfirmationStatus === 'confirmed' || (fbLedger.entries.length > 0 && doneCount > 0))) {
+              var fbEffH = 0
+              var fbEffM = 0
+              var fbEffL = 0
+              var fbEffI = 0
+              var fbAnyL = false
+              var fbAnyI = false
+              for (var li = 0; li < fbLedger.entries.length; li++) {
+                var le = fbLedger.entries[li]
+                if (le.severity === 'low') fbAnyL = true
+                else if (le.severity === 'info') fbAnyI = true
+                var fbLeadEx =
+                  (le.leadDecision === 'rejected' || le.leadDecision === 'merged' || Boolean(le.mergedInto)) &&
+                  le.validityActor !== 'user' &&
+                  le.dispositionActor !== 'user'
+                var fbClosed =
+                  fbLeadEx ||
+                  le.verification === 'passed' ||
+                  le.disposition === 'accepted_risk' ||
+                  le.disposition === 'dismissed' ||
+                  (le.validity === 'rejected' && (le.validityActor === 'user' || le.withdrawnWithEvidence === true))
+                if (fbClosed) continue
+                if (le.severity === 'high') fbEffH++
+                else if (le.severity === 'medium') fbEffM++
+                else if (le.severity === 'low') fbEffL++
+                else if (le.severity === 'info') fbEffI++
+              }
+              high = fbEffH
+              medium = fbEffM
+              if (fbLedger.leadConfirmationStatus === 'confirmed' || fbAnyL) low = fbEffL
+              if (fbLedger.leadConfirmationStatus === 'confirmed' || fbAnyI) info = fbEffI
+            }
             var fbBlocking = high + medium
             var fbAdvisory = low + info
             var fbTotal = fbBlocking + fbAdvisory

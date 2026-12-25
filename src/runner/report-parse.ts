@@ -1439,11 +1439,41 @@ export function recomputeRunDedupedFindings(run: Run): CrStructuredFinding[] {
   return deduped
 }
 
+function isLedgerEntryOpenBlocker(entry: {
+  severity?: string
+  validity?: string
+  validityActor?: string
+  withdrawnWithEvidence?: boolean
+  disposition?: string
+  dispositionActor?: string
+  verification?: string
+  leadDecision?: string
+  mergedInto?: string
+}): boolean {
+  if (entry.severity !== 'high' && entry.severity !== 'medium') return false
+  if (entry.verification === 'passed') return false
+  if (entry.disposition === 'accepted_risk' || entry.disposition === 'dismissed') return false
+  if (entry.validity === 'rejected' && (entry.validityActor === 'user' || entry.withdrawnWithEvidence === true)) {
+    return false
+  }
+  if (
+    (entry.leadDecision === 'rejected' || entry.leadDecision === 'merged' || Boolean(entry.mergedInto)) &&
+    entry.validityActor !== 'user' &&
+    entry.dispositionActor !== 'user'
+  ) {
+    return false
+  }
+  return true
+}
+
 export function countRunBlockingFindings(
-  run: Pick<Run, 'dedupedFindings' | 'launched' | 'workspacePath'>
+  run: Pick<Run, 'dedupedFindings' | 'launched' | 'workspacePath'> & Partial<Pick<Run, 'findingsLedger'>>
 ): number | undefined {
+  if (run.findingsLedger && Array.isArray(run.findingsLedger.entries) && run.findingsLedger.entries.length > 0) {
+    return run.findingsLedger.entries.filter(isLedgerEntryOpenBlocker).length
+  }
   if (Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0) {
-    return run.dedupedFindings.filter(f => f.severity === 'high' || f.severity === 'medium').length
+    return run.dedupedFindings.filter(f => f.status !== 'resolved' && (f.severity === 'high' || f.severity === 'medium')).length
   }
   const readyItems = Array.isArray(run.launched)
     ? run.launched.filter(x => x.stage === 'reportReady' || Boolean(x.findings))
@@ -2354,12 +2384,27 @@ export function readRunDirBlockingCount(dir: string, workspacePath: string): num
   } catch {
     return undefined
   }
+  const ledgerPath = path.join(dir, 'findings-ledger.json')
+  try {
+    const lst = fs.lstatSync(ledgerPath, { throwIfNoEntry: false })
+    if (lst?.isFile() && lst.size > 0 && lst.size <= 8 * 1024 * 1024) {
+      const parsedLedger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')) as { entries?: unknown[] }
+      if (parsedLedger && Array.isArray(parsedLedger.entries) && parsedLedger.entries.length > 0) {
+        return parsedLedger.entries.filter(
+          (e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && isLedgerEntryOpenBlocker(e as Record<string, unknown>))
+        ).length
+      }
+    }
+  } catch {
+    // Fall through to run-meta.json / report scan
+  }
   const metaPath = path.join(dir, 'run-meta.json')
   try {
     const st = fs.lstatSync(metaPath, { throwIfNoEntry: false })
     if (st?.isFile() && st.size > 0) {
       const prev = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Run
       const fromMeta = countRunBlockingFindings({
+        findingsLedger: prev.findingsLedger,
         dedupedFindings: prev.dedupedFindings,
         launched: prev.launched,
         workspacePath: prev.workspacePath || workspacePath

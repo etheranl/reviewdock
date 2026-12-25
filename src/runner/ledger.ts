@@ -67,10 +67,10 @@ export function isBlockingSeverity(severity: FindingSeverity): boolean {
 
 export function isEntryExcludedByLead(entry: Pick<
   LedgerFindingEntry,
-  'leadDecision' | 'validityActor' | 'dispositionActor'
+  'leadDecision' | 'mergedInto' | 'validityActor' | 'dispositionActor'
 >): boolean {
   return (
-    (entry.leadDecision === 'rejected' || entry.leadDecision === 'merged') &&
+    (entry.leadDecision === 'rejected' || entry.leadDecision === 'merged' || Boolean(entry.mergedInto)) &&
     entry.validityActor !== 'user' &&
     entry.dispositionActor !== 'user'
   )
@@ -101,25 +101,53 @@ export function sortLedgerEntriesByPriority(entries: readonly LedgerFindingEntry
   })
 }
 
-export function isBlockingEntryResolved(entry: Pick<
+export function isLedgerEntryClosed(entry: Pick<
   LedgerFindingEntry,
-  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'dispositionActor' | 'verification' | 'leadDecision'
+  | 'validity'
+  | 'validityActor'
+  | 'withdrawnWithEvidence'
+  | 'disposition'
+  | 'dispositionActor'
+  | 'verification'
+  | 'leadDecision'
+  | 'mergedInto'
 >): boolean {
-  if (!isBlockingSeverity(entry.severity)) return true
+  if (isEntryExcludedByLead(entry)) return true
   if (entry.verification === 'passed') return true
-  if (entry.disposition === 'accepted_risk') return true
+  if (entry.disposition === 'accepted_risk' || entry.disposition === 'dismissed') return true
   if (entry.validity === 'rejected' && (entry.validityActor === 'user' || entry.withdrawnWithEvidence === true)) {
-    return true
-  }
-  if (isEntryExcludedByLead(entry)) {
     return true
   }
   return false
 }
 
+export function isBlockingEntryResolved(entry: Pick<
+  LedgerFindingEntry,
+  | 'severity'
+  | 'validity'
+  | 'validityActor'
+  | 'withdrawnWithEvidence'
+  | 'disposition'
+  | 'dispositionActor'
+  | 'verification'
+  | 'leadDecision'
+  | 'mergedInto'
+>): boolean {
+  if (!isBlockingSeverity(entry.severity)) return true
+  return isLedgerEntryClosed(entry)
+}
+
 export function isEntryAuthorRejectedOrDisputed(entry: Pick<
   LedgerFindingEntry,
-  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'dispositionActor' | 'verification' | 'leadDecision'
+  | 'severity'
+  | 'validity'
+  | 'validityActor'
+  | 'withdrawnWithEvidence'
+  | 'disposition'
+  | 'dispositionActor'
+  | 'verification'
+  | 'leadDecision'
+  | 'mergedInto'
 >): boolean {
   if (!isBlockingSeverity(entry.severity)) return false
   if (isBlockingEntryResolved(entry)) return false
@@ -132,7 +160,15 @@ export function isEntryAuthorRejectedOrDisputed(entry: Pick<
 
 export function isEntryEligibleForProposerFix(entry: Pick<
   LedgerFindingEntry,
-  'severity' | 'validity' | 'validityActor' | 'withdrawnWithEvidence' | 'disposition' | 'dispositionActor' | 'verification' | 'leadDecision'
+  | 'severity'
+  | 'validity'
+  | 'validityActor'
+  | 'withdrawnWithEvidence'
+  | 'disposition'
+  | 'dispositionActor'
+  | 'verification'
+  | 'leadDecision'
+  | 'mergedInto'
 >): boolean {
   if (!isBlockingSeverity(entry.severity)) return false
   if (isBlockingEntryResolved(entry)) return false
@@ -333,7 +369,7 @@ export function computeReviewerContributions(
     let reported = 0
     let uniqueConfirmed = 0
     for (const entry of ledger.entries) {
-      if (entry.leadDecision === 'merged' && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') continue
+      if ((entry.leadDecision === 'merged' || Boolean(entry.mergedInto)) && entry.validityActor !== 'user' && entry.dispositionActor !== 'user') continue
       const srcs = Array.isArray(entry.sources) ? entry.sources : []
       if (!srcs.includes(slotId)) continue
       reported++
@@ -366,7 +402,7 @@ function isValidValidity(v: unknown): v is FindingValidity {
 }
 
 function isValidDisposition(v: unknown): v is FindingDisposition {
-  return v === 'none' || v === 'to_fix' || v === 'fixed' || v === 'deferred' || v === 'accepted_risk'
+  return v === 'none' || v === 'to_fix' || v === 'fixed' || v === 'deferred' || v === 'accepted_risk' || v === 'dismissed'
 }
 
 function isValidVerification(v: unknown): v is FindingVerification {

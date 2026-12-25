@@ -551,7 +551,7 @@ function readJsonSafe(filePath) {
   } catch { return null }
 }
 function isEntryExcludedByLead(e) {
-  return (e.leadDecision === 'rejected' || e.leadDecision === 'merged') && e.validityActor !== 'user' && e.dispositionActor !== 'user'
+  return (e.leadDecision === 'rejected' || e.leadDecision === 'merged' || Boolean(e.mergedInto)) && e.validityActor !== 'user' && e.dispositionActor !== 'user'
 }
 function isUnreasonableCategory(cat) {
   return cat === 'unreasonable-change' || cat === 'over-engineering' || cat === 'out-of-scope'
@@ -579,7 +579,7 @@ function sortEntriesByPriority(entries) {
 function isBlockingEntryResolved(e) {
   if (!isBlocking(e.severity)) return true
   if (e.verification === 'passed') return true
-  if (e.disposition === 'accepted_risk') return true
+  if (e.disposition === 'accepted_risk' || e.disposition === 'dismissed') return true
   if (e.validity === 'rejected' && (e.validityActor === 'user' || e.withdrawnWithEvidence === true)) return true
   if (isEntryExcludedByLead(e)) return true
   return false

@@ -54,7 +54,7 @@ function countBlockingFromFindingsOrReports(run: Run): number {
     ? run.dedupedFindings
     : recomputeRunDedupedFindings(run)
   if (deduped.length > 0) {
-    return deduped.filter(f => f.severity === 'high' || f.severity === 'medium').length
+    return deduped.filter(f => f.status !== 'resolved' && (f.severity === 'high' || f.severity === 'medium')).length
   }
   let total = 0
   for (const item of run.launched) {
@@ -107,7 +107,7 @@ function readSiblingRoundMetrics(
         if (prevLedger && prevLedger.entries.length > 0) {
           blocking = prevLedger.entries.filter(e => isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e)).length
         } else if (Array.isArray(prev.dedupedFindings) && prev.dedupedFindings.length > 0) {
-          blocking = prev.dedupedFindings.filter(f => f.severity === 'high' || f.severity === 'medium').length
+          blocking = prev.dedupedFindings.filter(f => f.status !== 'resolved' && (f.severity === 'high' || f.severity === 'medium')).length
         } else if (Array.isArray(prev.launched)) {
           const collected: CrStructuredFinding[] = []
           for (const item of prev.launched) {
@@ -155,13 +155,19 @@ function readSiblingRoundMetrics(
     else if (fin.verdict === 'blocked') sumBlocking += 1
     collected.push(...extractStructuredFindings(raw, slotId, workspacePath))
   }
+  const extLedger = readFindingsLedger(dir)
+  if (!round && extLedger?.round) {
+    round = extLedger.round
+  }
   if (!round) {
     const m = path.basename(dir).match(/-r(\d+)$/i)
     round = m ? Number(m[1]) : 1
   }
-  const blocking = collected.length > 0
-    ? deduplicateFindings(collected).filter(f => f.severity === 'high' || f.severity === 'medium').length
-    : sumBlocking
+  const blocking = extLedger && extLedger.entries.length > 0
+    ? extLedger.entries.filter(e => isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e)).length
+    : collected.length > 0
+      ? deduplicateFindings(collected).filter(f => f.status !== 'resolved' && (f.severity === 'high' || f.severity === 'medium')).length
+      : sumBlocking
   return { round, blocking, fixedFiles, mtimeMs: newestMs }
 }
 
@@ -233,14 +239,23 @@ export function evaluateConvergenceHalt(run: Run): CrConvergenceHalt | undefined
   if (!prevMetrics || prevMetrics.blocking <= 0) return undefined
   if (currentBlocking < prevMetrics.blocking) return undefined
 
-  const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
-    ? run.dedupedFindings
-    : recomputeRunDedupedFindings(run)
   const blockingFiles = new Set<string>()
-  for (const f of deduped) {
-    if ((f.severity === 'high' || f.severity === 'medium') && f.file) {
-      const norm = normalizeWorkspaceRelativePath(f.file, run.workspacePath)
-      if (norm) blockingFiles.add(norm)
+  if (run.findingsLedger && Array.isArray(run.findingsLedger.entries) && run.findingsLedger.entries.length > 0) {
+    for (const e of run.findingsLedger.entries) {
+      if (isBlockingSeverity(e.severity) && !isBlockingEntryResolved(e) && e.file) {
+        const norm = normalizeWorkspaceRelativePath(e.file, run.workspacePath)
+        if (norm) blockingFiles.add(norm)
+      }
+    }
+  } else {
+    const deduped = Array.isArray(run.dedupedFindings) && run.dedupedFindings.length > 0
+      ? run.dedupedFindings
+      : recomputeRunDedupedFindings(run)
+    for (const f of deduped) {
+      if (f.status !== 'resolved' && (f.severity === 'high' || f.severity === 'medium') && f.file) {
+        const norm = normalizeWorkspaceRelativePath(f.file, run.workspacePath)
+        if (norm) blockingFiles.add(norm)
+      }
     }
   }
   const oscillatingFiles = Array.from(blockingFiles).filter(f => prevMetrics!.fixedFiles.has(f))
