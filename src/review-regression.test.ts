@@ -3135,6 +3135,13 @@ test('Option A convergence guardrails: single-author fixes across ALL rounds, Hi
   // Case B — Non-converging: blocking stays 1 on a DIFFERENT unpatched file (`src/a.ts`) -> reason: 'non-converging'
   const nonConvProbe = structuredClone(r3Osc)
   nonConvProbe.dedupedFindings = [{ id: 'nc1', severity: 'medium', file: 'src/a.ts', line: 1, title: 'Unrelated medium on a.ts', sources: ['codex'] }]
+  if (nonConvProbe.findingsLedger) {
+    for (const entry of nonConvProbe.findingsLedger.entries) {
+      if ((entry.severity === 'high' || entry.severity === 'medium') && entry.verification !== 'passed') {
+        entry.file = 'src/a.ts'
+      }
+    }
+  }
   const nonConvResult = evaluateConvergenceHalt(nonConvProbe)
   assert.equal(nonConvResult?.reason, 'non-converging')
   assert.equal(nonConvResult?.previousBlocking, 1)

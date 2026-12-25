@@ -7735,3 +7735,302 @@ test('Item #119 Pre-Fix Plan Confirmation UI: planConfirming badge & row, attemp
   runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
 
+test('Item #120 Active Blocker Count UI: header renders remaining open H/M (excluding verified-fixed/dismissed/rejected/merged) + verified progress + 0 open H/M on advisory-only PASS_WITH_NOTES across 11 locales with zero overflow', (t?: ChromiumTestContext) => {
+  const scenario = `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(ok => setTimeout(ok, 20));
+      function check(ok, msg) { if (!ok) errors.push(msg); }
+      async function scenario() {
+        await tick();
+        let rev = fixture.revision || 1;
+        const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+        fixture.uiLocale = 'zh';
+        fixture.config.reviewers = ['codex', 'antigravity'];
+        fixture.config.leadReviewer = 'antigravity';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // Case 1: Settled Round 2 (continuable) with 9 R1 fixed/passed + 1 Lead-rejected + 1 merged, leaving strictly 1 High + 4 Medium open
+        const r2Entries = [];
+        for (let i = 1; i <= 9; i++) {
+          r2Entries.push({
+            issueId: 'RD-' + String(i).padStart(3, '0'),
+            severity: 'medium',
+            title: 'Fixed R1 blocker ' + i,
+            file: 'src/app.ts',
+            line: i * 10,
+            firstSeenRound: 1,
+            lastSeenRound: 1,
+            sources: ['codex'],
+            observations: [],
+            validity: 'confirmed',
+            disposition: 'fixed',
+            verification: 'passed',
+            requiresVerification: true,
+            leadDecision: 'confirmed',
+            history: []
+          });
+        }
+        r2Entries.push({
+          issueId: 'RD-010',
+          severity: 'high',
+          title: 'Open High blocker',
+          file: 'src/app.ts',
+          line: 100,
+          firstSeenRound: 1,
+          lastSeenRound: 2,
+          sources: ['codex'],
+          observations: [],
+          validity: 'confirmed',
+          disposition: 'fixed',
+          verification: 'failed',
+          requiresVerification: true,
+          leadDecision: 'confirmed',
+          history: []
+        });
+        for (let i = 11; i <= 14; i++) {
+          r2Entries.push({
+            issueId: 'RD-' + String(i).padStart(3, '0'),
+            severity: 'medium',
+            title: 'Open Medium blocker ' + i,
+            file: 'src/app.ts',
+            line: i * 10,
+            firstSeenRound: 2,
+            lastSeenRound: 2,
+            sources: ['codex'],
+            observations: [],
+            validity: 'confirmed',
+            disposition: 'none',
+            verification: 'unverified',
+            requiresVerification: i <= 13,
+            leadDecision: 'confirmed',
+            history: []
+          });
+        }
+        r2Entries.push({
+          issueId: 'RD-015',
+          severity: 'medium',
+          title: 'Lead rejected',
+          firstSeenRound: 1,
+          lastSeenRound: 1,
+          sources: ['codex'],
+          observations: [],
+          validity: 'rejected',
+          validityActor: 'antigravity',
+          disposition: 'none',
+          verification: 'unverified',
+          leadDecision: 'rejected',
+          history: []
+        });
+        r2Entries.push({
+          issueId: 'RD-016',
+          severity: 'high',
+          title: 'Merged duplicate',
+          firstSeenRound: 1,
+          lastSeenRound: 1,
+          sources: ['codex'],
+          observations: [],
+          validity: 'pending',
+          disposition: 'none',
+          verification: 'unverified',
+          leadDecision: 'merged',
+          mergedInto: 'RD-010',
+          history: []
+        });
+
+        const r2Run = {
+          runId: 'run-120-r2',
+          revision: 20,
+          clientRequestId: 'req-120-r2',
+          round: 2,
+          maxRounds: 2,
+          startedAt: Date.now() - 40000,
+          completedAt: Date.now() - 2000,
+          project: 'demo',
+          workspacePath: '/tmp/demo',
+          workspaceId: 'ws-120-ui',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/tmp/reports/run-120-r2',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          resolvedScopeSummary: 'uncommitted: 2 files',
+          convergenceLocked: true,
+          previousRunId: 'run-120-r1',
+          dispatchSettled: true,
+          dispatchMode: 'orchestrated',
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: true,
+          allowDirectFixAndReReview: true,
+          fixWithReviewer: false,
+          fixPlan: { executor: 'origin', agent: 'antigravity', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+          leadReviewer: 'antigravity',
+          leadConfirmation: { slotId: 'antigravity', agent: 'antigravity', phase: 'confirmed', reportPath: '/tmp/reports/run-120-r2/lead-confirmation.md', confirmedCount: 5, rejectedCount: 1, mergedCount: 1, completedAt: Date.now() - 3000 },
+          canContinueFixAndReReview: true,
+          continueFixEligibility: { eligible: true, remainingHigh: 1, remainingMedium: 4, nextRound: 3, nextMaxRounds: 3, reason: 'ok' },
+          canContinueNextRound: true,
+          findingsLedger: {
+            schemaVersion: 1,
+            runId: 'run-120-r2',
+            round: 2,
+            updatedAt: new Date().toISOString(),
+            leadReviewer: 'antigravity',
+            leadConfirmationStatus: 'confirmed',
+            entries: r2Entries
+          },
+          gate: {
+            verdict: 'BLOCKED',
+            reason: 'blockingFindings',
+            high: 1,
+            medium: 4,
+            low: 0,
+            info: 0,
+            blocking: 5,
+            advisory: 0,
+            total: 5,
+            parsedCount: 2,
+            unparsedCount: 0,
+            verifiedBlockingCount: 9,
+            trackedBlockingCount: 13,
+            coverageStatus: 'notApplicable',
+            reportsComplete: true,
+            anyBlockedVerdict: false,
+            needsNextRound: false,
+            nextRound: 2,
+            canAutoPass: true
+          },
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'antigravity'],
+          actual: ['codex', 'antigravity'],
+          failed: [],
+          reportsComplete: true,
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/reports/run-120-r2/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 4, low: 0, info: 0, blocking: 5, total: 5, round: 2 } },
+            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: { model: 'gemini-3-pro' }, reportPath: '/tmp/reports/run-120-r2/antigravity-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 2 } }
+          ]
+        };
+
+        window.nextLatestRun = copy(r2Run);
+        window.nextRunStatus = copy(r2Run);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-120-ui', displayName: 'demo', branch: 'main' } });
+        await tick(); await tick(); await tick();
+
+        const countEl = q('.rd-continue-count');
+        check(Boolean(countEl), 'Continuable header count element rendered');
+        const countTxt = countEl ? countEl.textContent : '';
+        check(countTxt.includes('1') && countTxt.includes('4') && !countTxt.includes('13') && !countTxt.includes('14'), 'R2 header displays strictly open 1 High / 4 Medium (not cumulative 13/14): ' + countTxt);
+        const regEl = q('[data-regression-notice="true"]');
+        check(Boolean(regEl && regEl.textContent.includes('9') && regEl.textContent.includes('13')), 'Verified progress 9 / 13 preserved in regression notice: ' + (regEl && regEl.textContent));
+
+        // Check zero horizontal overflow across all 11 locales on continuable R2 view
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'No overflow on R2 open count at ' + window.innerWidth + 'px in ' + loc + ': ' + document.documentElement.scrollWidth);
+        }
+
+        // Case 2: Final PASS_WITH_NOTES (advisoryOnly) with 15 High + 18 Medium ALL verified fixed/passed + 5 Low open
+        let runRev = 20;
+        const passEntries = [];
+        let idn = 1;
+        for (let i = 0; i < 15; i++) {
+          passEntries.push({ issueId: 'RD-' + String(idn++).padStart(3, '0'), severity: 'high', title: 'Fixed H ' + i, firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'fixed', verification: 'passed', requiresVerification: i < 2, leadDecision: 'confirmed', history: [] });
+        }
+        for (let i = 0; i < 18; i++) {
+          passEntries.push({ issueId: 'RD-' + String(idn++).padStart(3, '0'), severity: 'medium', title: 'Fixed M ' + i, firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'confirmed', disposition: 'fixed', verification: 'passed', requiresVerification: i === 0, leadDecision: 'confirmed', history: [] });
+        }
+        for (let i = 0; i < 5; i++) {
+          passEntries.push({ issueId: 'RD-' + String(idn++).padStart(3, '0'), severity: 'low', title: 'Low advisory ' + i, firstSeenRound: 1, lastSeenRound: 1, sources: ['antigravity'], observations: [], validity: 'confirmed', disposition: 'none', verification: 'unverified', leadDecision: 'downgraded', history: [] });
+        }
+        const passNotesRun = {
+          ...copy(r2Run),
+          revision: ++runRev,
+          round: 5,
+          maxRounds: 5,
+          canContinueFixAndReReview: false,
+          continueFixEligibility: { eligible: false, remainingHigh: 0, remainingMedium: 0, nextRound: 6, nextMaxRounds: 6, reason: 'no-blocking-findings' },
+          findingsLedger: {
+            schemaVersion: 1,
+            runId: 'run-120-r2',
+            round: 5,
+            updatedAt: new Date().toISOString(),
+            leadReviewer: 'antigravity',
+            leadConfirmationStatus: 'confirmed',
+            entries: passEntries
+          },
+          gate: {
+            verdict: 'PASS_WITH_NOTES',
+            reason: 'advisoryOnly',
+            high: 0,
+            medium: 0,
+            low: 5,
+            info: 0,
+            blocking: 0,
+            advisory: 5,
+            total: 5,
+            parsedCount: 2,
+            unparsedCount: 0,
+            verifiedBlockingCount: 3,
+            trackedBlockingCount: 3,
+            coverageStatus: 'notApplicable',
+            reportsComplete: true,
+            anyBlockedVerdict: false,
+            needsNextRound: false,
+            nextRound: 1,
+            canAutoPass: true
+          },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/reports/run-120-r2/codex-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 5 } },
+            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: { model: 'gemini-3-pro' }, reportPath: '/tmp/reports/run-120-r2/antigravity-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0, round: 5 } }
+          ]
+        };
+
+        fixture.uiLocale = 'zh';
+        fixture.revision = ++rev;
+        events['cr.stateChanged'](copy(fixture));
+        events['cr.runChanged'](copy(passNotesRun));
+        await tick(); await tick();
+
+        const metricEl = q('.run-total-metric');
+        check(Boolean(metricEl), 'Compact result metric rendered on PASS_WITH_NOTES');
+        const metricTxt = metricEl ? metricEl.textContent : '';
+        const metricTitle = metricEl ? (metricEl.getAttribute('title') || '') : '';
+        check(metricTxt.includes('5') && !metricTxt.includes('33') && !metricTxt.includes('38'), 'PASS_WITH_NOTES metric reflects only 5 open advisories (not 33/38): ' + metricTxt);
+        check(!metricEl.classList.contains('is-blocked'), 'PASS_WITH_NOTES metric must NOT carry is-blocked class');
+        check(!metricTitle.includes('15') && !metricTitle.includes('18'), 'PASS_WITH_NOTES tooltip must report 0 High / 0 Medium (not 15/18): ' + metricTitle);
+        const regPass = q('[data-regression-notice="true"]');
+        check(Boolean(regPass && regPass.textContent.includes('3') && regPass.textContent.includes('3')), 'PASS_WITH_NOTES preserves 3 / 3 verified progress: ' + (regPass && regPass.textContent));
+
+        // Also test client-side fallback when gate is omitted
+        const fallbackRun = copy(passNotesRun);
+        fallbackRun.revision = ++runRev;
+        delete fallbackRun.gate;
+        events['cr.runChanged'](copy(fallbackRun));
+        await tick();
+        const fbMetric = q('.run-total-metric');
+        check(Boolean(fbMetric && fbMetric.textContent.includes('5') && !fbMetric.textContent.includes('38')), 'Client fallback without gate also excludes verified-fixed items: ' + (fbMetric && fbMetric.textContent));
+
+        for (const loc of locales) {
+          fixture.uiLocale = loc;
+          fixture.revision = ++rev;
+          events['cr.stateChanged'](copy(fixture));
+          await tick();
+          check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'No overflow on PASS_WITH_NOTES advisory-only at ' + window.innerWidth + 'px in ' + loc + ': ' + document.documentElement.scrollWidth);
+        }
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario, { width: 330, height: 660 })
+  runPanelInChromium(t, scenario, { width: 264, height: 528 })
+})
+
