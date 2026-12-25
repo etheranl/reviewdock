@@ -50,6 +50,8 @@
         --input-border: var(--input);
         --accent-soft: color-mix(in srgb, var(--primary) 15%, transparent);
         --accent-border: color-mix(in srgb, var(--primary) 38%, var(--border));
+        --live-finding-flash-bg: color-mix(in srgb, var(--primary) 18%, transparent);
+        --live-finding-flash-accent: color-mix(in srgb, var(--primary) 85%, transparent);
         --selected-pill-bg: var(--rd-apple-blue);
         --selected-pill-fg: var(--primary-fg);
         --status-ok: #30d158;
@@ -103,6 +105,8 @@
         --input-border: var(--input);
         --accent-soft: color-mix(in srgb, var(--primary) 11%, transparent);
         --accent-border: color-mix(in srgb, var(--primary) 34%, var(--border));
+        --live-finding-flash-bg: color-mix(in srgb, var(--primary) 12%, transparent);
+        --live-finding-flash-accent: color-mix(in srgb, var(--primary) 85%, transparent);
         --selected-pill-bg: var(--rd-apple-blue);
         --selected-pill-fg: var(--primary-fg);
         --status-ok: #248a3d;
@@ -1975,7 +1979,7 @@
 
       .run-finding-row.is-live-preview {
         position: relative;
-        border: 1px solid transparent;
+        border: 0;
       }
 
       .run-finding-row.is-live-preview .run-finding-title {
@@ -1987,19 +1991,19 @@
 
       .run-finding-row.is-live-preview.is-new {
         animation:
-          liveFindingEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--live-stagger, 0) * 50ms) both,
-          liveFindingHighlight 1500ms ease-out calc(var(--live-stagger, 0) * 50ms) both;
+          liveFindingEnter 320ms cubic-bezier(0.2, 0.9, 0.3, 1) calc(var(--live-stagger, 0) * 50ms) both,
+          liveFindingHighlight 1400ms ease-out calc(var(--live-stagger, 0) * 50ms) both;
         will-change: transform, opacity;
       }
 
       .run-finding-row.is-live-preview.is-updated {
-        animation: liveFindingHighlight 1200ms ease-out both;
+        animation: liveFindingHighlight 1400ms ease-out both;
       }
 
       @keyframes liveFindingEnter {
         from {
           opacity: 0;
-          transform: translateY(6px);
+          transform: translateY(-8px);
         }
         to {
           opacity: 1;
@@ -2009,12 +2013,12 @@
 
       @keyframes liveFindingHighlight {
         0% {
-          background: color-mix(in srgb, var(--status-warn) 13%, var(--surface-control));
-          border-color: color-mix(in srgb, var(--status-warn) 38%, transparent);
+          background-color: var(--live-finding-flash-bg);
+          box-shadow: inset 2.5px 0 0 var(--live-finding-flash-accent);
         }
         100% {
-          background: var(--surface-control);
-          border-color: transparent;
+          background-color: transparent;
+          box-shadow: inset 2.5px 0 0 transparent;
         }
       }
 
@@ -7041,8 +7045,8 @@
       }
 
       .run-active-zone .run-finding-row {
-        padding: 6.5px 2px;
-        border-radius: 0;
+        padding: 6.5px 4px 6.5px 7px;
+        border-radius: 4px;
         background: transparent;
       }
 
@@ -7566,6 +7570,15 @@
         .launch-primary-btn:active:not(:disabled),
         .rd-footer-stop-compact:active:not(:disabled) {
           transform: none;
+        }
+
+        .live-finding-dot,
+        .run-finding-row.is-live-preview.is-new,
+        .run-finding-row.is-live-preview.is-updated {
+          animation: none;
+          opacity: 1;
+          transform: none;
+          will-change: auto;
         }
       }
 
@@ -20892,14 +20905,22 @@
             run.scopeToken || '',
             run.reviewMode || 'code',
             run.reviewScope || '',
+            run.isBotHomeOnly ? 1 : 0,
+            run.autoFixAndReReview === false ? 0 : (run.autoFixAndReReview === true ? 1 : ''),
+            run.fixWithReviewer ? 1 : 0,
+            run.fixPlan ? [run.fixPlan.executor || '', run.fixPlan.reason || '', run.fixPlan.hasIndependentReReview ? 1 : 0].join('/') : '',
             run.fixedBy || '',
             Array.isArray(run.fixedByAgents) ? run.fixedByAgents.join(',') : '',
             run.stopRequestedAt || 0,
+            run.stalledAt || 0,
             run.stopReason || '',
             run.stopCoordinatorDelivery || '',
             Array.isArray(run.stopNotifiedAgents) ? run.stopNotifiedAgents.join(',') : '',
             run.summaryUpdatedAt || 0,
             run.sessionsClosedCount || 0,
+            run.canContinueFixAndReReview ? 1 : 0,
+            run.canContinueNextRound ? 1 : 0,
+            run.userSignOff ? (run.userSignOff.signedOffAt || 1) : 0,
             gateSig,
             convSig,
             dedupSig,
@@ -20914,6 +20935,25 @@
                   run.leadConfirmation.downgradedCount || 0,
                   run.leadConfirmation.addedCount || 0,
                   run.leadConfirmation.error || ''
+                ].join('~')
+              : '',
+            run.fixPlanConfirmation
+              ? [
+                  run.fixPlanConfirmation.phase || '',
+                  run.fixPlanConfirmation.attempt || 1,
+                  run.fixPlanConfirmation.error || '',
+                  Array.isArray(run.fixPlanConfirmation.approvals)
+                    ? run.fixPlanConfirmation.approvals
+                        .map(function (a) { return [a.slotId || a.agent, a.verdict || '', a.liveState || '', a.attempt || 0].join('/') })
+                        .join(';')
+                    : ''
+                ].join('~')
+              : '',
+            run.architectureCrossReview
+              ? [
+                  run.architectureCrossReview.phase || '',
+                  run.architectureCrossReview.round || 0,
+                  (run.architectureCrossReview.readySlots || []).join('+')
                 ].join('~')
               : '',
             fx ? [fx.phase, fx.fixerSlotId || fx.fixer, fx.liveState || '', fx.nextRunId || '', fx.reason || '', fx.error || '', fxQueueSig].join('~') : ''
@@ -22190,7 +22230,12 @@
           )
           if (state.lastLaunch && state.lastLaunch.runId === run.runId) {
             if (run.revision < state.lastLaunch.revision) return
-            if (run.revision === state.lastLaunch.revision && incomingSig === prevSig) return
+            if (incomingSig === prevSig) {
+              if (run.revision > state.lastLaunch.revision) {
+                state.lastLaunch = run
+              }
+              return
+            }
             if ((state.lastLaunch.round || 1) !== (run.round || 1)) {
               if (!isViewingHistoricalRound(state.lastLaunch)) {
                 state.findingsExpanded = false
@@ -23961,18 +24006,20 @@
             state.scopePreview = null
             state.scopeError = null
             refreshScopePreview(state.snapshot ? getReviewScope(state.snapshot.config) : undefined)
+            var restoredRunApplied = false
             return window.orca.plugin.request('cr.getLatestRun').then(function (last) {
               if (ticket !== lookup || pollEpoch !== runPollEpoch || state.launching) return
               clearTransientRunUiState()
               if (last) {
                 requestId = last.clientRequestId
                 receiveRun(last)
+                restoredRunApplied = Boolean(!drag && state.snapshot)
               }
             }).catch(function () {}).finally(function () {
               if (ticket === lookup) {
                 restoringRun = false
                 restorePendingRun()
-                if (!drag) render()
+                if (!drag && !restoredRunApplied) render()
               }
             })
           }
@@ -24069,7 +24116,7 @@
               .then(function (saved) {
                 if (typeof saved === 'boolean' && saved !== state.otherOpen) {
                   state.otherOpen = saved
-                  if (state.snapshot) render()
+                  if (state.snapshot && lastRenderedViewKind !== 'running') render()
                 }
               })
               .catch(function () {})

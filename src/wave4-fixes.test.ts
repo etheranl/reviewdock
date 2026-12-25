@@ -19,6 +19,7 @@ import {
   isReportActivelyBeingWritten,
   latestWorkspaceRun,
   mutateRunMeta,
+  needsPostReviewFinalization,
   probeRunLiveStates,
   pruneOldRunsInBucket,
   reapplyFixerPatch,
@@ -850,3 +851,90 @@ test('L-8 + I-3 + I-4: Windows .cmd argument escaping blocks metacharacters/newl
   assert.equal(reconcileSrc.includes("owner: singleAuthorFix ? 'originalSession' : 'reviewers'"), false, 'dead owner: reviewers branch must be removed from reconcile.ts')
   assert.equal(reconcileSrc.includes('const nextQueued = preferredNext ?? queue.find'), true, 'active proposer-sequential reconciliation must promote the next queued fixer')
 })
+
+// ── Item #121: Mid-run watcher pushes cr.runChanged immediately when Reviewer 1 finishes while Reviewer 2 is still running ──
+test('Item #121: ensureRunWatcher emits cr.runChanged immediately on mid-run Reviewer 1 reportReady without spamming idle ticks', async () => isolated(async (dir) => {
+  const proj = path.join(dir, 'repo-live-push')
+  fs.mkdirSync(proj, { recursive: true })
+  const ws = mkWorkspace(proj, 'ws_live_push_121')
+  const cfg = createDefaultConfig()
+  cfg.reviewers = ['codex', 'claude']
+  cfg.reviewPolicy.maxRounds = 2
+  cfg.reviewPolicy.autoFixAndReReview = false
+
+  process.env.CR_MODEL_SWITCHER_ACTIVE_WATCH_MS = '40'
+  process.env.CR_MODEL_SWITCHER_STALLED_WATCH_MS = '60'
+  process.env.CR_MODEL_SWITCHER_RUN_IDLE_STALL_MS = '60000'
+  process.env.CR_MODEL_SWITCHER_RUN_MAX_AGE_MS = '60000'
+
+  const activeRun = await new Promise<CrReviewLaunchResult>(resolve =>
+    runMultiAgentReview({
+      workspace: ws,
+      config: cfg,
+      catalog: discoverCatalog(true),
+      clientRequestId: `req_live_push_${randomUUID().slice(0, 12)}`,
+      dispatchMode: 'direct',
+      onSettled: resolve,
+      execute: async () => ({ stdout: okReply(), stderr: '' })
+    })
+  )
+  assert.equal(activeRun.launched.length, 2)
+  assert.equal(activeRun.launched.every(x => x.stage === 'promptDelivered'), true)
+
+  const host = mockHost()
+  host.respond('workspace.readContext', { workspaceId: ws.workspaceId, displayName: ws.displayName, branch: ws.branch, terminals: [] })
+  host.respond('workspace.list', { workspaces: [{ id: ws.workspaceId, name: ws.displayName, kind: 'worktree', branch: ws.branch, path: proj, hostId: 'local' }], truncated: false })
+  const worker = await mountWorker(main, { host })
+  try {
+    // Arm the active watcher via initial panel hydration
+    const initial = await worker.request('cr.getLatestRun')
+    assert.ok(initial && initial.runId === activeRun.runId)
+
+    // Idle ticks while neither reviewer has finished must NOT spam cr.runChanged
+    const postsAfterInit = worker.posts.filter(p => p.event === 'cr.runChanged').length
+    await sleep(160)
+    assert.equal(
+      worker.posts.filter(p => p.event === 'cr.runChanged').length,
+      postsAfterInit,
+      'idle watcher ticks without state change must not spam cr.runChanged'
+    )
+
+    // Reviewer 1 (codex) finishes writing its report while Reviewer 2 (claude) is STILL running
+    fs.writeFileSync(
+      activeRun.launched[0].reportPath,
+      [
+        '<!-- reviewdock-summary {"round":1,"verdict":"BLOCKED","high":1,"medium":0,"low":0,"info":0} -->',
+        '# Review',
+        '### [High] Missing authorization check in token refresh (`src/auth.ts:42`)',
+        '- Evidence: `src/auth.ts:42` skips session owner verification.'
+      ].join('\n') + '\n'
+    )
+
+    // Watcher must push cr.runChanged immediately even though needsPostReviewFinalization is still false
+    const deadline = Date.now() + 1500
+    let midPush: CrReviewLaunchResult | undefined
+    while (Date.now() < deadline) {
+      midPush = worker.posts
+        .slice(postsAfterInit)
+        .filter(p => p.event === 'cr.runChanged')
+        .map(p => p.payload as CrReviewLaunchResult)
+        .find(r => r.runId === activeRun.runId && r.launched[0]?.stage === 'reportReady' && Array.isArray(r.dedupedFindings) && r.dedupedFindings.length === 1)
+      if (midPush) break
+      await sleep(30)
+    }
+    assert.ok(midPush, 'ensureRunWatcher must push cr.runChanged immediately when Reviewer 1 finishes mid-run')
+    assert.equal(midPush!.launched[1].stage, 'promptDelivered', 'Reviewer 2 must still be actively running')
+    assert.equal(needsPostReviewFinalization(midPush!), false, 'mid-run push must fire while needsPostReviewFinalization is still false')
+
+    // Subsequent idle ticks after the mid-run push must NOT re-spam cr.runChanged
+    const postsAfterMidPush = worker.posts.filter(p => p.event === 'cr.runChanged').length
+    await sleep(160)
+    assert.equal(
+      worker.posts.filter(p => p.event === 'cr.runChanged').length,
+      postsAfterMidPush,
+      'subsequent unchanged ticks after mid-run push must not spam cr.runChanged'
+    )
+  } finally {
+    await worker.deactivate()
+  }
+}))

@@ -8034,3 +8034,177 @@ test('Item #120 Active Blocker Count UI: header renders remaining open H/M (excl
   runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
 
+test('Item #121: restoreWorkspace preserves .is-new, no-op polls keep animating DOM nodes intact, and macOS flat-row highlight works across Dark/Light & 11 locales', (t?: ChromiumTestContext) => {
+  const scenario = `
+    <script>
+      const tick = () => new Promise(r => setTimeout(r, 35));
+      const q = s => document.querySelector(s);
+      const all = s => Array.from(document.querySelectorAll(s));
+      const check = (ok, msg) => { if (!ok) errors.push(msg); };
+      const locales = ['en', 'zh', 'zh-Hant', 'ja', 'ko', 'es', 'fr', 'pt', 'ru', 'tr', 'de'];
+
+      async function scenario() {
+        await tick(); await tick();
+        let rev = fixture.revision;
+        const nowMs = Date.now();
+
+        const restoredActiveRun = {
+          runId: '20261225T100000Z-live121',
+          clientRequestId: 'req-live-121-restore',
+          revision: 2,
+          round: 1,
+          maxRounds: 2,
+          startedAt: nowMs - 45000,
+          project: 'live-121',
+          workspacePath: '/tmp/live-121',
+          workspaceId: 'ws-live-121',
+          hostId: 'local',
+          kind: 'git',
+          branch: 'main',
+          reportDir: '/tmp/cr/20261225T100000Z-live121',
+          focus: '',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: false,
+          gate: { verdict: 'IN_PROGRESS', reason: 'active', high: 1, medium: 2, low: 0, info: 0, blocking: 3, advisory: 0, total: 3, parsedCount: 1, reportsComplete: false, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', liveCheckedAt: nowMs - 2000, liveUpdatedAt: nowMs - 2000, startedAt: nowMs - 45000, requested: { model: 'gpt-5.4' }, effective: { model: 'gpt-5.4' }, reportPath: '/tmp/cr/codex-review.md' },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', liveState: 'done', startedAt: nowMs - 45000, completedAt: nowMs - 1000, requested: { model: 'claude-opus-4-6' }, effective: { model: 'claude-opus-4-6' }, reportPath: '/tmp/cr/claude-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 2, low: 0, info: 0, blocking: 3, total: 3 } }
+          ],
+          dedupedFindings: [
+            { id: 'c-h1', severity: 'high', file: 'src/auth.ts', line: 42, title: 'Missing nonce verification on wallet sign-in', sources: ['claude'], status: 'open' },
+            { id: 'c-m1', severity: 'medium', file: 'src/sync.ts', line: 88, title: 'Unbounded retry loop on 503 response', sources: ['claude'], status: 'open' },
+            { id: 'c-m2', severity: 'medium', file: 'src/cache.ts', line: 17, title: 'Stale cache key ignores workspace scope', sources: ['claude'], status: 'open' }
+          ]
+        };
+
+        // 1. restoreWorkspace() on workspace switch / panel reopen MUST preserve .is-new after .finally() settles
+        window.nextLatestRun = copy(restoredActiveRun);
+        window.nextRunStatus = copy(restoredActiveRun);
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-live-121', displayName: 'live-121', branch: 'main' } });
+        await tick(); await tick(); await tick();
+
+        const restoredRows = all('.run-finding-row.is-live-preview.is-new');
+        check(restoredRows.length === 3, 'restoreWorkspace must preserve .is-new on all 3 restored live findings, got ' + restoredRows.length);
+        const firstRowBefore = restoredRows[0];
+        const firstAnimName = firstRowBefore ? getComputedStyle(firstRowBefore).animationName : '';
+        check(firstAnimName.includes('liveFindingEnter') && firstAnimName.includes('liveFindingHighlight'), 'Restored .is-new row must compute liveFindingEnter + liveFindingHighlight, got: ' + firstAnimName);
+
+        // 2. Follow-up no-op poll (only revision / liveCheckedAt / liveUpdatedAt bumped) MUST NOT replace DOM nodes or drop Stop button focus
+        const stopBtn = q('[data-action="stop-review"]');
+        check(Boolean(stopBtn), 'Stop button present during running restore');
+        if (stopBtn) stopBtn.focus();
+
+        const noOpHeartbeat = copy(restoredActiveRun);
+        noOpHeartbeat.revision = 3;
+        noOpHeartbeat.launched[0].liveCheckedAt = nowMs + 5000;
+        noOpHeartbeat.launched[0].liveUpdatedAt = nowMs + 5000;
+        events['cr.runChanged'](copy(noOpHeartbeat));
+        await tick();
+
+        const firstRowAfter = q('.run-finding-row.is-live-preview.is-new');
+        check(firstRowAfter === firstRowBefore, 'No-op revision/liveCheckedAt poll MUST NOT replace the animating .run-finding-row DOM node');
+        check(all('.run-finding-row.is-live-preview.is-new').length === 3, 'All 3 .is-new rows remain intact across no-op heartbeat poll');
+        check(document.activeElement === stopBtn, 'Stop button keyboard focus survives no-op heartbeat poll');
+
+        // 3. Genuine second-reviewer update: new finding gets .is-new, consensus finding gets .is-updated, untouched rows do NOT replay .is-new
+        const step2Run = copy(noOpHeartbeat);
+        step2Run.revision = 4;
+        step2Run.launched[0].stage = 'reportReady';
+        step2Run.launched[0].liveState = 'done';
+        step2Run.launched[0].findings = { parsed: true, verdict: 'blocked', high: 2, medium: 0, low: 0, info: 0, blocking: 2, total: 2 };
+        step2Run.leadReviewer = 'codex';
+        step2Run.leadConfirmation = { slotId: 'codex', agent: 'codex', phase: 'confirming', reportPath: '/tmp/cr/lead.md', startedAt: nowMs + 6000 };
+        step2Run.gate = { verdict: 'IN_PROGRESS', reason: 'leadConfirming', high: 2, medium: 2, low: 0, info: 0, blocking: 4, advisory: 0, total: 4, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        step2Run.dedupedFindings = [
+          { id: 'c-h1', severity: 'high', file: 'src/auth.ts', line: 42, title: 'Missing nonce verification on wallet sign-in', sources: ['claude', 'codex'], status: 'open' },
+          { id: 'x-h2', severity: 'high', file: 'src/rpc.ts', line: 105, title: 'Unhandled promise rejection aborts worker queue', sources: ['codex'], status: 'open' },
+          { id: 'c-m1', severity: 'medium', file: 'src/sync.ts', line: 88, title: 'Unbounded retry loop on 503 response', sources: ['claude'], status: 'open' },
+          { id: 'c-m2', severity: 'medium', file: 'src/cache.ts', line: 17, title: 'Stale cache key ignores workspace scope', sources: ['claude'], status: 'open' }
+        ];
+        events['cr.runChanged'](copy(step2Run));
+        await tick();
+
+        const newRow = q('[data-finding-id="x-h2"]');
+        const updRow = q('[data-finding-id="c-h1"]');
+        const oldRow = q('[data-finding-id="c-m2"]');
+        check(Boolean(newRow && newRow.classList.contains('is-new')), 'Genuine new finding x-h2 receives .is-new');
+        check(Boolean(updRow && updRow.classList.contains('is-updated') && !updRow.classList.contains('is-new')), 'Consensus finding c-h1 receives .is-updated without replaying .is-new');
+        check(Boolean(oldRow && !oldRow.classList.contains('is-new') && !oldRow.classList.contains('is-updated')), 'Unchanged finding c-m2 does NOT replay motion');
+        const updAnimName = updRow ? getComputedStyle(updRow).animationName : '';
+        check(updAnimName.includes('liveFindingHighlight'), '.is-updated row must compute liveFindingHighlight, got: ' + updAnimName);
+
+        // 4. Verify Dark & Light theme flash tokens + final prefers-reduced-motion override AFTER component rules
+        hostEvents['theme']({ colorScheme: 'dark' });
+        await tick();
+        const darkFlashBg = getComputedStyle(document.documentElement).getPropertyValue('--live-finding-flash-bg').trim();
+        check(darkFlashBg.includes('18%'), 'Dark theme --live-finding-flash-bg uses calibrated 18% tint, got: ' + darkFlashBg);
+
+        hostEvents['theme']({ colorScheme: 'light' });
+        await tick();
+        const lightFlashBg = getComputedStyle(document.documentElement).getPropertyValue('--live-finding-flash-bg').trim();
+        check(lightFlashBg.includes('12%'), 'Light theme --live-finding-flash-bg uses calibrated 12% tint, got: ' + lightFlashBg);
+
+        let lastRowRuleIdx = -1;
+        let lastReducedDisableIdx = -1;
+        let ruleIdx = 0;
+        for (const sheet of Array.from(document.styleSheets)) {
+          for (const rule of Array.from(sheet.cssRules || [])) {
+            ruleIdx++;
+            if (rule.type === CSSRule.STYLE_RULE) {
+              const sel = String(rule.selectorText || '');
+              if (sel.includes('.run-active-zone .run-finding-row') || sel.includes('.run-finding-row.is-live-preview.is-new')) {
+                lastRowRuleIdx = ruleIdx;
+              }
+            } else if (rule.type === CSSRule.MEDIA_RULE && String(rule.conditionText || '').includes('prefers-reduced-motion')) {
+              for (const child of Array.from(rule.cssRules || [])) {
+                const sel = String(child.selectorText || '');
+                const animNone = child.style && (child.style.animationName === 'none' || child.style.animation === 'none');
+                if (animNone && sel.includes('.run-finding-row.is-live-preview.is-new') && sel.includes('.run-finding-row.is-live-preview.is-updated')) {
+                  lastReducedDisableIdx = ruleIdx;
+                }
+              }
+            }
+          }
+        }
+        check(lastReducedDisableIdx > lastRowRuleIdx && lastRowRuleIdx > 0, 'Final prefers-reduced-motion rule must appear AFTER .run-active-zone .run-finding-row component rules (' + lastReducedDisableIdx + ' > ' + lastRowRuleIdx + ')');
+
+        // 5. 11 locales x Dark & Light themes at 330x660 & 264x528 -> zero overflow / clipping
+        for (const scheme of ['dark', 'light']) {
+          hostEvents['theme']({ colorScheme: scheme });
+          for (const loc of locales) {
+            fixture.uiLocale = loc;
+            fixture.revision = ++rev;
+            events['cr.stateChanged'](copy(fixture));
+            await tick();
+            check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'Item #121 live findings overflow at ' + window.innerWidth + 'px ' + scheme + ' ' + loc + ': ' + document.documentElement.scrollWidth);
+            const box = q('.run-findings-box[data-live-findings="true"]');
+            check(Boolean(box), 'Live findings box remains visible in ' + scheme + ' ' + loc);
+            if (box) {
+              const boxRect = box.getBoundingClientRect();
+              check(boxRect.right <= window.innerWidth + 1, 'Live findings box clips right edge in ' + scheme + ' ' + loc);
+            }
+          }
+        }
+
+        // 6. Null restoreWorkspace fallback still transitions cleanly to idle view
+        window.nextLatestRun = null;
+        window.nextRunStatus = null;
+        hostEvents['workspace.changed']({ context: { workspaceId: 'ws-live-121-empty', displayName: 'empty', branch: 'main' } });
+        await tick(); await tick(); await tick();
+        check(q('#app')?.getAttribute('data-panel-view') === 'idle', 'Null restoreWorkspace cleanly falls back to idle view');
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario, { width: 330, height: 660 })
+  runPanelInChromium(t, scenario, { width: 264, height: 528 })
+})
+

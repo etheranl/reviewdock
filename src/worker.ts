@@ -2224,6 +2224,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const currentMaxRounds = (workspace?: FocusedWorkspaceInfo | null) => effectivePolicyForWorkspace(workspace).maxRounds
   type WatcherMode = 'active' | 'stalled'
   const runWatchers = new Map<string, { timer: ReturnType<typeof setInterval>; mode: WatcherMode }>()
+  const watcherLastSigByWs = new Map<string, string>()
   // L1: Short-TTL cache + in-flight deduplication for probeRunLiveStates.
   const liveProbeCache = new Map<string, { key: string; expiresAt: number; value: CrReviewLaunchResult }>()
   const liveProbeInFlight = new Map<string, Promise<CrReviewLaunchResult | null>>()
@@ -2244,6 +2245,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   activeWorkerDisposers.add(() => {
     for (const entry of runWatchers.values()) clearInterval(entry.timer)
     runWatchers.clear()
+    watcherLastSigByWs.clear()
     liveProbeCache.clear()
     liveProbeInFlight.clear()
     devinSlotCursorByRun.clear()
@@ -2319,6 +2321,61 @@ export default function activate(orca: OrcaWorkerApi): void {
       clearInterval(entry.timer)
       runWatchers.delete(workspaceId)
     }
+    watcherLastSigByWs.delete(workspaceId)
+  }
+
+  function buildWatcherRunSignature(run: CrReviewLaunchResult): string {
+    const launchedSig = (run.launched || [])
+      .map(x => [
+        x.slotId || x.agent,
+        x.status,
+        x.stage,
+        x.liveState || '',
+        x.waitingOnHuman ? 1 : 0,
+        x.reportMtimeMs || 0,
+        x.reportSize || 0,
+        x.findings?.parsed ? `${x.findings.verdict}:${x.findings.high}:${x.findings.medium}:${x.findings.low}:${x.findings.info}` : '',
+        x.crossReviewReady ? 1 : 0,
+        x.error || ''
+      ].join(':'))
+      .join('|')
+    const dedupSig = Array.isArray(run.dedupedFindings)
+      ? run.dedupedFindings.map(d => `${d.id}:${d.severity}:${(d.sources || []).join('+')}`).join(',')
+      : ''
+    const ledgerSig = run.findingsLedger && Array.isArray(run.findingsLedger.entries)
+      ? `${run.findingsLedger.round}:${run.findingsLedger.leadConfirmationStatus || ''}:${run.findingsLedger.entries.map(e => `${e.issueId}:${e.severity}:${e.validity}:${e.disposition}:${e.verification}:${e.leadDecision || ''}:${(e.sources || []).join('+')}:${Array.isArray(e.observations) ? e.observations.length : 0}`).join(',')}`
+      : ''
+    const gateSig = run.gate
+      ? `${run.gate.verdict}:${run.gate.reason || ''}:${run.gate.high}:${run.gate.medium}:${run.gate.low}:${run.gate.info}`
+      : ''
+    const leadSig = run.leadConfirmation
+      ? `${run.leadConfirmation.phase}:${run.leadConfirmation.confirmedCount || 0}:${run.leadConfirmation.rejectedCount || 0}:${run.leadConfirmation.downgradedCount || 0}:${run.leadConfirmation.addedCount || 0}:${run.leadConfirmation.error || ''}`
+      : ''
+    const planSig = run.fixPlanConfirmation
+      ? `${run.fixPlanConfirmation.phase}:${run.fixPlanConfirmation.attempt}:${run.fixPlanConfirmation.error || ''}:${(run.fixPlanConfirmation.approvals || []).map(a => `${a.slotId}:${a.verdict || ''}:${a.liveState || ''}:${a.attempt || 0}`).join(',')}`
+      : ''
+    const archCrossSig = run.architectureCrossReview
+      ? `${run.architectureCrossReview.phase}:${run.architectureCrossReview.round}:${(run.architectureCrossReview.readySlots || []).join('+')}`
+      : ''
+    const fixSig = run.fixHandoff
+      ? `${run.fixHandoff.phase}:${run.fixHandoff.liveState || ''}:${(run.fixHandoff.queue || []).map(s => `${s.slotId || s.agent}:${s.phase}:${s.liveState || ''}:${s.patchPath || ''}`).join(',')}`
+      : ''
+    return [
+      run.runId,
+      run.round,
+      run.stalledAt || 0,
+      run.stopRequestedAt || 0,
+      run.summaryUpdatedAt || 0,
+      run.sessionsClosedCount || 0,
+      launchedSig,
+      dedupSig,
+      ledgerSig,
+      gateSig,
+      leadSig,
+      planSig,
+      archCrossSig,
+      fixSig
+    ].join('#')
   }
 
   const EXTERNAL_WATCH_MAX_AGE_MS = 2 * 60 * 60 * 1000
@@ -2433,10 +2490,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   function postRunChanged(run: CrReviewLaunchResult): void {
+    if (run.workspaceId) {
+      watcherLastSigByWs.set(run.workspaceId, buildWatcherRunSignature(run))
+    }
     orca.panels.post('cr.runChanged', enrichRunForPanel(run))
   }
 
-  async function tickRunLifecycle(workspace: FocusedWorkspaceInfo, run: CrReviewLaunchResult | null): Promise<CrReviewLaunchResult | null> {
+  async function tickRunLifecycle(
+    workspace: FocusedWorkspaceInfo,
+    run: CrReviewLaunchResult | null,
+    onNotify?: (updated: CrReviewLaunchResult) => void
+  ): Promise<CrReviewLaunchResult | null> {
     let current: CrReviewLaunchResult | null = run
     try {
       const pointerRun = workspacePointerRun(workspace)
@@ -2458,7 +2522,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       current = (await finalizeRunLifecycle({
         run: current,
         uiLocale,
-        notify: updated => postRunChanged(updated)
+        notify: updated => {
+          if (onNotify) onNotify(updated)
+          else postRunChanged(updated)
+        }
       })) ?? current
       if (workspaceNeedsWatching(workspace, current)) {
         ensureRunWatcher(workspace, current)
@@ -2477,9 +2544,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       stopRunWatcher(workspace.workspaceId)
       return
     }
+    if (run && !watcherLastSigByWs.has(workspace.workspaceId)) {
+      watcherLastSigByWs.set(workspace.workspaceId, buildWatcherRunSignature(run))
+    }
     const existing = runWatchers.get(workspace.workspaceId)
     if (existing && existing.mode === mode) return
     if (existing) stopRunWatcher(workspace.workspaceId)
+    if (run) {
+      watcherLastSigByWs.set(workspace.workspaceId, buildWatcherRunSignature(run))
+    }
     const intervalMs =
       mode === 'active'
         ? resolveWatchIntervalMs('CR_MODEL_SWITCHER_ACTIVE_WATCH_MS', DEFAULT_ACTIVE_WATCH_INTERVAL_MS, 20)
@@ -2495,7 +2568,11 @@ export default function activate(orca: OrcaWorkerApi): void {
             stopRunWatcher(workspace.workspaceId)
             return
           }
-          let advanced = await tickRunLifecycle(workspace, latest)
+          let notifiedInTick = false
+          let advanced = await tickRunLifecycle(workspace, latest, updated => {
+            notifiedInTick = true
+            postRunChanged(updated)
+          })
           // R2-M2 + L-4: Keep liveState & idleCheckedAt fresh even when the ReviewDock panel is hidden.
           if (
             mode === 'active' &&
@@ -2505,10 +2582,16 @@ export default function activate(orca: OrcaWorkerApi): void {
           ) {
             const probed = await probeRunLiveStatesCached(advanced)
             if (probed) {
-              if (probed.revision !== advanced.revision) {
-                postRunChanged(probed)
-              }
               advanced = probed
+            }
+          }
+          if (advanced) {
+            const nextSig = buildWatcherRunSignature(advanced)
+            const prevSig = watcherLastSigByWs.get(workspace.workspaceId)
+            if (!notifiedInTick && prevSig !== nextSig) {
+              postRunChanged(advanced)
+            } else {
+              watcherLastSigByWs.set(workspace.workspaceId, nextSig)
             }
           }
           const nextMode = workspaceWatchMode(workspace, advanced)
@@ -2529,7 +2612,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = await focusedWorkspace()
     const latest = latestWorkspaceRun(workspace, effectivePolicyForWorkspace(workspace))
     const advanced = await tickRunLifecycle(workspace, latest)
-    return enrichRunForPanel(await probeRunLiveStatesCached(advanced))
+    const probed = await probeRunLiveStatesCached(advanced)
+    if (probed) {
+      watcherLastSigByWs.set(workspace.workspaceId, buildWatcherRunSignature(probed))
+    }
+    return enrichRunForPanel(probed)
   })
   orca.panels.handle('cr.clearLatestRun', async () => {
     const workspace = await focusedWorkspace()
