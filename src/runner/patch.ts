@@ -356,6 +356,7 @@ function resolvePatchTarget(options: {
   slotId?: ReviewerSlotId
   targetRunId?: string
   targetReportDir?: string
+  targetRound?: number
   fallbackRun?: Run | null
 }): ResolvedPatchTarget {
   const targetSlot = options.slotId ?? options.agent
@@ -368,15 +369,42 @@ function resolvePatchTarget(options: {
 
   const activeDir = assertReportDirInsideRoot(activeRun.reportDir)
   const bucketDir = assertReportDirInsideRoot(path.dirname(activeDir))
-  const resolvedOptTargetDir = options.targetReportDir ? assertReportDirInsideRoot(options.targetReportDir) : undefined
+  const validTargetRound =
+    typeof options.targetRound === 'number' && Number.isSafeInteger(options.targetRound) && options.targetRound >= 1
+      ? options.targetRound
+      : undefined
+  let effectiveTargetRunId = options.targetRunId
+  let effectiveTargetReportDir = options.targetReportDir
+  if (!effectiveTargetReportDir && validTargetRound !== undefined) {
+    const matchedByRound = Array.isArray(activeRun.fixHistory)
+      ? activeRun.fixHistory.find(
+          h =>
+            h.round === validTargetRound &&
+            slotKeyOf(h) === targetSlot &&
+            (!effectiveTargetRunId || h.runId === effectiveTargetRunId)
+        )
+      : undefined
+    if (matchedByRound) {
+      effectiveTargetReportDir = matchedByRound.reportDir
+      if (!effectiveTargetRunId) effectiveTargetRunId = matchedByRound.runId
+    } else if (!effectiveTargetRunId || effectiveTargetRunId === activeRun.runId) {
+      const roundSubdir = path.join(activeDir, `round-${validTargetRound}`)
+      if (fs.lstatSync(roundSubdir, { throwIfNoEntry: false })?.isDirectory()) {
+        effectiveTargetReportDir = roundSubdir
+      } else if (validTargetRound === 1) {
+        effectiveTargetReportDir = activeDir
+      }
+    }
+  }
+  const resolvedOptTargetDir = effectiveTargetReportDir ? assertReportDirInsideRoot(effectiveTargetReportDir) : undefined
   const isSameRunRoundSubdir = Boolean(
     resolvedOptTargetDir &&
-    (!options.targetRunId || options.targetRunId === activeRun.runId) &&
+    (!effectiveTargetRunId || effectiveTargetRunId === activeRun.runId) &&
     (resolvedOptTargetDir === activeDir ||
       (path.dirname(resolvedOptTargetDir) === activeDir && /^round-\d+$/i.test(path.basename(resolvedOptTargetDir))))
   )
   const isCrossRound = Boolean(
-    (options.targetRunId && options.targetRunId !== activeRun.runId) ||
+    (effectiveTargetRunId && effectiveTargetRunId !== activeRun.runId) ||
     (resolvedOptTargetDir && resolvedOptTargetDir !== activeDir && !isSameRunRoundSubdir)
   )
 
@@ -450,12 +478,13 @@ function resolvePatchTarget(options: {
     ? activeRun.fixHistory.find(
         h =>
           slotKeyOf(h) === targetSlot &&
-          ((options.targetRunId && h.runId === options.targetRunId) ||
-            (options.targetReportDir && h.reportDir === options.targetReportDir))
+          ((effectiveTargetRunId && h.runId === effectiveTargetRunId) ||
+            (effectiveTargetReportDir && h.reportDir === effectiveTargetReportDir) ||
+            (validTargetRound !== undefined && h.round === validTargetRound))
       )
     : undefined
 
-  const rawTargetDir = matchedHistory?.reportDir || options.targetReportDir || (options.targetRunId ? path.join(bucketDir, path.basename(options.targetRunId)) : '')
+  const rawTargetDir = matchedHistory?.reportDir || effectiveTargetReportDir || (effectiveTargetRunId ? path.join(bucketDir, path.basename(effectiveTargetRunId)) : '')
   if (!rawTargetDir) throw Error('Target historical round directory not found')
   const targetDir = assertReportDirInsideRoot(rawTargetDir)
   if (path.dirname(targetDir) !== bucketDir) {
@@ -685,6 +714,7 @@ export function revertFixerPatch(options: {
   slotId?: ReviewerSlotId
   targetRunId?: string
   targetReportDir?: string
+  targetRound?: number
   fallbackRun?: Run | null
   uiLocale?: SupportedUiLocale
 }): { reverted: boolean; run: Run; error?: string } {
@@ -772,6 +802,7 @@ export function reapplyFixerPatch(options: {
   slotId?: ReviewerSlotId
   targetRunId?: string
   targetReportDir?: string
+  targetRound?: number
   fallbackRun?: Run | null
   uiLocale?: SupportedUiLocale
 }): { reapplied: boolean; run: Run; error?: string } {

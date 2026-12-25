@@ -3824,6 +3824,8 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       delete target.userSignOff
       delete target.leadConfirmation
       delete target.architectureCrossReview
+      delete target.fixedBy
+      delete target.fixedByAgents
     }
 
     // Persist initial active state BEFORE dispatching so active Devin/Codex hooks and concurrent callers
@@ -4108,9 +4110,16 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
           if (dispatchError) disk.fixHandoff.error = dispatchError
         }
       }
+      const preFixActive = Boolean(dispatchStatus !== 'failed' && (initialFixPlanConfirmation || updatedFixHandoff))
       for (const item of disk.launched) {
-        item.status = dispatchStatus
-        item.stage = dispatchStage
+        if (preFixActive) {
+          item.status = dispatchStatus === 'accepted' ? 'accepted' : dispatchStatus
+          item.stage = 'queued'
+          delete item.startedAt
+        } else {
+          item.status = dispatchStatus
+          item.stage = dispatchStage
+        }
         if (dispatchError) item.error = dispatchError
         item.recovery = receiptPath
       }
@@ -4440,6 +4449,8 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       delete target.fixPlanConfirmation
       delete target.architectureCrossReview
       delete target.fixHandoff
+      delete target.fixedBy
+      delete target.fixedByAgents
     }
 
     let persistedRun: Run

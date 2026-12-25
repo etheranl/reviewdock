@@ -3529,19 +3529,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent, slotId, targetRunId, targetReportDir }) => {
+  orca.panels.handle('cr.revertFixPatch', async ({ clientRequestId, agent, slotId, targetRunId, targetReportDir, targetRound }) => {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
-    const res = revertFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, fallbackRun, uiLocale })
+    const res = revertFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, targetRound, fallbackRun, uiLocale })
     const enriched = enrichRunForPanel(res.run)
     postRunChanged(enriched)
     return { ...res, run: enriched }
   })
 
-  orca.panels.handle('cr.reapplyFixPatch', async ({ clientRequestId, agent, slotId, targetRunId, targetReportDir }) => {
+  orca.panels.handle('cr.reapplyFixPatch', async ({ clientRequestId, agent, slotId, targetRunId, targetReportDir, targetRound }) => {
     uiLocale = detectOrcaUiLocale()
     const fallbackRun = await resolvePatchFallbackRun(clientRequestId)
-    const res = reapplyFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, fallbackRun, uiLocale })
+    const res = reapplyFixerPatch({ clientRequestId, agent, slotId, targetRunId, targetReportDir, targetRound, fallbackRun, uiLocale })
     const enriched = enrichRunForPanel(res.run)
     postRunChanged(enriched)
     return { ...res, run: enriched }

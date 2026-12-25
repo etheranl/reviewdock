@@ -531,7 +531,7 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         pending['cr.reapplyFixPatch'].ok({reapplied:true,run:reappliedRun});await tick();
         check(!q('[data-fix-agent="codex"] .run-reverted-tag') && Boolean(act('revert-fix-patch')),'重新应用后恢复为可撤销状态');
         events['cr.runChanged']({...run,runId:'run-cross-r2',previousRunId:run.runId,fixedBy:'codex',fixedByAgents:['codex','antigravity'],clientRequestId:'rereview-cross-abcdef1234',revision:1,round:2,maxRounds:4,allowDirectFixAndReReview:true,launched:[{agent:'codex',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-1000,effective:{model:text}},{agent:'antigravity',status:'accepted',stage:'promptDelivered',liveState:'working',startedAt:Date.now()-1000,effective:{model:'gemini-4-carbon'}}]});
-        check(q('.run-round-pill').textContent.includes('2 / 4') && q('.run-fix-badge').textContent==='Cross-review' && q('.run-fix-badge').title.includes('Codex, Antigravity'),'通过 previousRunId 自动切至第 2 轮互审交叉复审');
+        check(q('.run-round-pill').textContent.includes('2 / 4') && q('.run-fix-badge').textContent==='Re-review' && q('.run-fix-badge').title.includes('Codex, Antigravity'),'通过 previousRunId 自动切至第 2 轮回归复核');
         // Restore Round 1 settled run with deduplicated findings (5 items -> collapsed to 4 + Show all), closed sessions badge, clickable file:line jump, and Summary copy
         const sampleFindings=[
           {id:'f1',severity:'high',file:'src/auth.ts',line:42,title:'Missing session expiry verification',sources:['codex','antigravity']},
@@ -602,18 +602,24 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
         check(q('.run-verdict-badge').textContent==='Sign-off' && q('#cr-hero-card').dataset.viewCard==='signoff' && Boolean(act('sign-off-run')),'M2：满轮仅 Low 且关闭自动通过进入 Sign-off 顶卡');
         events['cr.runChanged']({...run,runId:'run-m1-m9-stop',revision:1,round:2,maxRounds:4,stopRequestedAt:Date.now(),stopCoordinatorDelivery:'checkpointOnly',gate:{verdict:'STOPPED',reason:'stopped',high:0,medium:0,low:0,info:0,blocking:0,advisory:0,total:0,parsedCount:0,reportsComplete:false,anyBlockedVerdict:false,needsNextRound:false,nextRound:2,canAutoPass:true},launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text}}]});
         check(q('.run-verdict-badge').textContent==='Stopped' && q('#cr-hero-card').dataset.viewCard==='retry' && act('run-review').textContent.includes('Retry Round 2') && Boolean(q('.run-stop-checkpoint-note')),'M1+M9：停止态进入按当前设置重试顶卡并展示 checkpointOnly 提示');
-        events['cr.runChanged']({...run,runId:'run-m3-m8',revision:1,round:3,maxRounds:4,fixHandoff:{mode:'multiAgentCrossReview',owner:'originalSession',fixer:'antigravity',reReviewers:['codex'],phase:'skipped',reason:'All items false positives',startedAt:Date.now()-3000,completedAt:Date.now(),reportPath:'/tmp/reports/demo/r3/fix-summary-antigravity.md',queue:[{agent:'antigravity',phase:'skipped',reason:'All items false positives',reportPath:'/tmp/reports/demo/r3/fix-summary-antigravity.md'}]},fixHistory:[{runId:'run-r1-hist',round:1,agent:'antigravity',phase:'fixed',reportDir:'/tmp/reports/demo/r1',reportPath:'/tmp/reports/demo/r1/fix-summary-antigravity.md',patchPath:'/tmp/reports/demo/r1/fix-antigravity.patch',declaredFiles:['src/r1.ts']},{runId:'run-r2-fail',round:2,agent:'codex',phase:'failed',reportDir:'/tmp/reports/demo/r2-fail',reportPath:'/tmp/reports/demo/r2-fail/fix-summary-codex.md',declaredFiles:['src/fail.ts']},{runId:'run-r2-stop',round:2,agent:'devin',phase:'stopped',reportDir:'/tmp/reports/demo/r2-stop',reportPath:'/tmp/reports/demo/r2-stop/fix-summary-devin.md'}],launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'pass',high:0,medium:0,low:0,info:0,blocking:0,total:0}}]});
-        check(q('[data-fix-handoff="skipped"]').textContent.includes('Skipped') && Boolean(q('[data-fix-history-round="1"]')),'M3+M8：展示 skipped 修复决策与跨轮 R1 历史修复行');
-        check(q('[data-fix-history-round="1"] .run-agent-model').textContent.includes('src/r1.ts'),'I-1：历史修复行副标题正确读取 declaredFiles');
-        const histFailRow = all('[data-fix-history-round="2"]').find(el => el.dataset.fixAgent === 'codex');
-        const histStopRow = all('[data-fix-history-round="2"]').find(el => el.dataset.fixAgent === 'devin');
-        check(Boolean(histFailRow) && histFailRow.querySelector('.run-stage-tag').textContent === 'Failed' && !histFailRow.textContent.includes('Fixed'),'I-1：历史失败修复行准确展示 Failed 而非误标为 Fixed');
-        check(Boolean(histStopRow) && histStopRow.querySelector('.run-stage-tag').textContent === 'Cancelled' && !histStopRow.textContent.includes('Fixed'),'I-1：历史停止修复行准确展示 Cancelled 而非误标为 Fixed');
+        events['cr.runChanged']({...run,runId:'run-m3-m8',revision:1,round:3,maxRounds:4,availableRounds:[{round:1,runId:'run-r1-hist',storageKind:'sibling-dir',verdict:'BLOCKED',high:1,medium:0,low:0,hasFixProcess:true,isCurrent:false},{round:2,runId:'run-r2-fail',storageKind:'sibling-dir',verdict:'BLOCKED',high:1,medium:0,low:0,hasFixProcess:true,isCurrent:false},{round:3,runId:'run-m3-m8',storageKind:'root',verdict:'PASS',high:0,medium:0,low:0,hasFixProcess:true,isCurrent:true}],fixHandoff:{mode:'multiAgentCrossReview',owner:'originalSession',fixer:'antigravity',reReviewers:['codex'],phase:'skipped',reason:'All items false positives',startedAt:Date.now()-3000,completedAt:Date.now(),reportPath:'/tmp/reports/demo/r3/fix-summary-antigravity.md',queue:[{agent:'antigravity',phase:'skipped',reason:'All items false positives',reportPath:'/tmp/reports/demo/r3/fix-summary-antigravity.md'}]},fixHistory:[{runId:'run-r1-hist',round:1,agent:'antigravity',phase:'fixed',reportDir:'/tmp/reports/demo/r1',reportPath:'/tmp/reports/demo/r1/fix-summary-antigravity.md',patchPath:'/tmp/reports/demo/r1/fix-antigravity.patch',declaredFiles:['src/r1.ts']},{runId:'run-r2-fail',round:2,agent:'codex',phase:'failed',reportDir:'/tmp/reports/demo/r2-fail',reportPath:'/tmp/reports/demo/r2-fail/fix-summary-codex.md',declaredFiles:['src/fail.ts']},{runId:'run-r2-stop',round:2,agent:'devin',phase:'stopped',reportDir:'/tmp/reports/demo/r2-stop',reportPath:'/tmp/reports/demo/r2-stop/fix-summary-devin.md'}],launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text},findings:{parsed:true,verdict:'pass',high:0,medium:0,low:0,info:0,blocking:0,total:0}}]});
+        check(q('[data-fix-handoff="skipped"]').textContent.includes('Skipped') && !q('[data-fix-history-round="1"]'),'Item #122：第 3 轮卡片展示当前 skipped 修复决策且不再混入第 1 轮历史修复行');
+        // Navigate via multi-round pager to Round 1 to verify historical Undo/Reapply controls + declaredFiles inline confirm
+        q('[data-action="round-prev"]').click();await tick();
+        pending['cr.getRoundSnapshot'].ok({ok:true,snapshot:{schemaVersion:1,round:2,maxRounds:4,runId:'run-r2-fail',storageKind:'sibling-dir',reviewMode:'code',gate:{verdict:'BLOCKED',reason:'fixFailed',high:1,medium:0,low:0,info:0,blocking:1,advisory:0,total:1,parsedCount:1,reportsComplete:true,anyBlockedVerdict:true,needsNextRound:false,nextRound:2,canAutoPass:true},launched:[{agent:'codex',stage:'reportReady',hasReport:true}],fixProcess:{timing:'post-review',steps:[{agent:'codex',role:'reviewer',phase:'failed',hasFixSummary:true,hasPatch:false},{agent:'devin',role:'reviewer',phase:'stopped',hasFixSummary:true,hasPatch:false}]},findings:[],newInRoundCount:0,verifiedInRoundCount:0,hasReviewSummaryDoc:true}});await tick();
+        const histFailRow = all('[data-hist-fix-slot]').find(el => el.dataset.histFixSlot === 'codex');
+        const histStopRow = all('[data-hist-fix-slot]').find(el => el.dataset.histFixSlot === 'devin');
+        check(Boolean(histFailRow) && histFailRow.querySelector('.run-stage-tag').textContent === 'Failed' && !histFailRow.textContent.includes('Fixed'),'历史第 2 轮失败修复行准确展示 Failed');
+        check(Boolean(histStopRow) && histStopRow.querySelector('.run-stage-tag').textContent === 'Cancelled' && !histStopRow.textContent.includes('Fixed'),'历史第 2 轮停止修复行准确展示 Cancelled');
+        q('[data-action="round-prev"]').click();await tick();
+        pending['cr.getRoundSnapshot'].ok({ok:true,snapshot:{schemaVersion:1,round:1,maxRounds:4,runId:'run-r1-hist',storageKind:'sibling-dir',reviewMode:'code',gate:{verdict:'BLOCKED',reason:'blockingFindings',high:1,medium:0,low:0,info:0,blocking:1,advisory:0,total:1,parsedCount:1,reportsComplete:true,anyBlockedVerdict:true,needsNextRound:true,nextRound:2,canAutoPass:true},launched:[{agent:'codex',stage:'reportReady',hasReport:true}],fixProcess:{timing:'post-review',steps:[{agent:'antigravity',role:'origin',phase:'fixed',hasFixSummary:true,hasPatch:true,patchLines:12,patchFiles:['src/r1.ts']}]},findings:[],newInRoundCount:0,verifiedInRoundCount:0,hasReviewSummaryDoc:true}});await tick();
         q('[data-fix-history-round="1"] [data-action="revert-fix-patch"]').click();await tick();
-        check(Boolean(q('[data-fix-history-round="1"] .run-undo-confirm')) && q('[data-fix-history-round="1"] .run-undo-confirm').textContent.includes('src/r1.ts'),'M8+I-1：跨轮历史修复行内联确认正确列出 declaredFiles');
+        check(Boolean(q('[data-fix-history-round="1"] .run-undo-confirm')) && q('[data-fix-history-round="1"] .run-undo-confirm').textContent.includes('src/r1.ts'),'Item #122：历史第 1 轮补丁撤销内联确认正确列出 declaredFiles');
         q('[data-fix-history-round="1"] [data-action="confirm-revert-fix-patch"]').click();await tick();
-        check(latest('cr.revertFixPatch').input.targetRunId==='run-r1-hist' && latest('cr.revertFixPatch').input.targetReportDir==='/tmp/reports/demo/r1','M8：确认撤销跨轮历史补丁正确透传 targetRunId 与 targetReportDir');
-        pending['cr.revertFixPatch'].ok({reverted:true,run:{...run,runId:'run-m3-m8',revision:2,round:3,maxRounds:4,fixHistory:[{runId:'run-r1-hist',round:1,agent:'antigravity',phase:'fixed',reportDir:'/tmp/reports/demo/r1',reportPath:'/tmp/reports/demo/r1/fix-summary-antigravity.md',patchPath:'/tmp/reports/demo/r1/fix-antigravity.patch',declaredFiles:['src/r1.ts'],revertedAt:Date.now()}],launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text}}]}});await tick();
+        check(latest('cr.revertFixPatch').input.targetRunId==='run-r1-hist' && latest('cr.revertFixPatch').input.targetReportDir==='/tmp/reports/demo/r1' && latest('cr.revertFixPatch').input.targetRound===1,'Item #122：历史第 1 轮确认撤销正确透传 targetRunId、targetReportDir 与 targetRound');
+        pending['cr.revertFixPatch'].ok({reverted:true,run:{...run,runId:'run-m3-m8',revision:2,round:3,maxRounds:4,availableRounds:[{round:1,runId:'run-r1-hist',storageKind:'sibling-dir',verdict:'BLOCKED',high:1,medium:0,low:0,hasFixProcess:true,isCurrent:false},{round:2,runId:'run-r2-fail',storageKind:'sibling-dir',verdict:'BLOCKED',high:1,medium:0,low:0,hasFixProcess:true,isCurrent:false},{round:3,runId:'run-m3-m8',storageKind:'root',verdict:'PASS',high:0,medium:0,low:0,hasFixProcess:true,isCurrent:true}],fixHistory:[{runId:'run-r1-hist',round:1,agent:'antigravity',phase:'fixed',reportDir:'/tmp/reports/demo/r1',reportPath:'/tmp/reports/demo/r1/fix-summary-antigravity.md',patchPath:'/tmp/reports/demo/r1/fix-antigravity.patch',declaredFiles:['src/r1.ts'],revertedAt:Date.now()}],launched:[{agent:'codex',status:'accepted',stage:'reportReady',effective:{model:text}}]}});await tick();
+        check(Boolean(q('[data-fix-history-round="1"] [data-action="reapply-fix-patch"]')),'Item #122：历史第 1 轮撤销后立即刷新缓存并切换为可重新应用状态');
+        q('[data-action="round-back-latest"]').click();await tick();
         check(document.documentElement.scrollWidth===330,'M1-M10 与 I-1 新增 UI 在 330px 窄栏零横向溢出');
         // Persistent top-right Reset (cr.clearLatestRun) clears run state cleanly while preserving selected reviewers; Clear selection remains decoupled!
         const clearCallsBefore = calls.filter(c=>c.method==='cr.clearLatestRun').length;
@@ -2323,7 +2329,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
 
         check(scopeSel().value === 'conversation', '切换后 conversation 范围激活');
         const archPlaceholder = q('#cr-focus-input').placeholder;
-        check(archPlaceholder !== codePlaceholder && /proposal|RFC|architecture/i.test(archPlaceholder), 'Legacy architecture 模式下 focus placeholder 兼容切换: ' + archPlaceholder);
+        check(archPlaceholder === codePlaceholder, 'Item #122: 统一审阅流下 legacy reviewMode=architecture 不再劫持 focus placeholder: ' + archPlaceholder);
 
         // Verify scope preview refreshed cleanly and clean tree is launchable
         check(latest('cr.getScopePreview')?.input?.scope === 'conversation', '切换范围触发 cr.getScopePreview(scope: conversation)');
@@ -2407,7 +2413,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           return chip && chip.textContent === f;
         });
 
-        check(Boolean(q('[data-run-mode="architecture"]')), '进度卡应渲染 Architecture 模式徽章');
+        check(!q('[data-run-mode="architecture"]'), 'Item #122: 统一审阅流进度卡不再渲染过时的 Architecture 模式徽章');
         const rfcRow = rowByFile('docs/rfc.md');
         const rfcBtn = rfcRow && rfcRow.querySelector('.run-finding-file-btn');
         check(Boolean(rfcBtn) && rfcBtn.textContent === 'docs/rfc.md', 'M-05: 真实解析的 line:0 文件渲染为 docs/rfc.md（不显示 :0）');
@@ -2454,7 +2460,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           ]
         });
         await tick();
-        check(Boolean(q('[data-reader-mode="architecture"]')), 'Markdown 阅读器顶栏在纪要页展示 Architecture 徽章');
+        check(!q('[data-reader-mode="architecture"]'), 'Item #122: Markdown 阅读器顶栏不再渲染过时的 Architecture 模式徽章');
         check(Boolean(q('[data-action="switch-report-tab"][data-kind="brief"]')), 'M-01: 阅读器展示 architecture-brief.md 页签');
         check(Boolean(q('[data-action="switch-report-tab"][data-kind="proposal"]')), 'M-01: 阅读器展示 proposal-brief.md 页签');
         check(document.documentElement.scrollWidth === 330, 'Architecture 阅读器在 330px 零横向溢出');
@@ -2520,8 +2526,7 @@ test('real Chromium supports 2-mode Code/Architecture toggle, keyboard nav, pres
           const modeBadge = q('[data-run-mode="architecture"]');
           const stopBtn = q('[data-action="stop-review"]');
           const elapsed = q('.run-elapsed');
-          check(Boolean(modeBadge) && Boolean(stopBtn) && Boolean(elapsed), loc + ' 进行中 Architecture 头部需同时展示徽章、计时与停止按钮');
-          check(modeBadge.scrollWidth <= modeBadge.clientWidth + 1, loc + ' 进行中 .run-mode-badge 文本截断: ' + modeBadge.textContent + ' (' + modeBadge.scrollWidth + '>' + modeBadge.clientWidth + ')');
+          check(!modeBadge && Boolean(stopBtn) && Boolean(elapsed), loc + ' 进行中统一审阅头部不渲染过时 Architecture 徽章，同时展示计时与停止按钮');
           check(stopBtn.getBoundingClientRect().right <= 330, loc + ' 停止按钮超出 330px 视口');
           check(document.documentElement.scrollWidth === 330, loc + ' Architecture 进行中 330px 零横向溢出，实际: ' + document.documentElement.scrollWidth);
         }
@@ -7735,6 +7740,8 @@ test('Item #119 Pre-Fix Plan Confirmation UI: planConfirming badge & row, attemp
   runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
 
+
+
 test('Item #120 Active Blocker Count UI: header renders remaining open H/M (excluding verified-fixed/dismissed/rejected/merged) + verified progress + 0 open H/M on advisory-only PASS_WITH_NOTES across 11 locales with zero overflow', (t?: ChromiumTestContext) => {
   const scenario = `<script>
       const q = sel => document.querySelector(sel);
@@ -8034,6 +8041,8 @@ test('Item #120 Active Blocker Count UI: header renders remaining open H/M (excl
   runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
 
+
+
 test('Item #121: restoreWorkspace preserves .is-new, no-op polls keep animating DOM nodes intact, and macOS flat-row highlight works across Dark/Light & 11 locales', (t?: ChromiumTestContext) => {
   const scenario = `
     <script>
@@ -8207,4 +8216,226 @@ test('Item #121: restoreWorkspace preserves .is-new, no-op polls keep animating 
   runPanelInChromium(t, scenario, { width: 330, height: 660 })
   runPanelInChromium(t, scenario, { width: 264, height: 528 })
 })
+
+test('Item #122 Wave 1 (real Chromium): queued Waiting re-reviewers, clean origin-fix header badges & full reReviewers subtitle, historical-round LIFO Undo/Reapply without current-round leakage, unified cross-review progress, Sign-Off ledger.entries, and 11-locale Dark/Light 330px & 264px parity', (t?: ChromiumTestContext) => {
+  const scenario = `
+    <script>
+      const tick = () => new Promise(r => setTimeout(r, 35));
+      const q = s => document.querySelector(s);
+      const all = s => Array.from(document.querySelectorAll(s));
+      const latest = m => calls.filter(c => c.method === m).at(-1);
+      const check = (cond, msg) => { if (!cond) errors.push(msg); };
+      const locales = ['en','zh','zh-Hant','ja','ko','es','fr','pt','ru','tr','de'];
+      async function scenario() {
+        await tick(); await tick();
+        const myFixture = copy(fixture);
+        myFixture.revision = 10;
+        myFixture.uiLocale = 'zh';
+        myFixture.config.reviewers = ['codex', 'antigravity'];
+        myFixture.config.leadReviewer = 'antigravity';
+        myFixture.config.reviewMode = 'architecture';
+        myFixture.config.reviewPolicy.maxRounds = 3;
+        myFixture.config.reviewPolicy.autoFixAndReReview = true;
+        myFixture.config.reviewPolicy.allowDirectFixAndReReview = true;
+        myFixture.config.reviewPolicy.fixWithReviewer = false;
+        myFixture.workspaceProfile = { workspaceKey: 'ws-item122-live', displayName: 'sample-app', source: 'global' };
+
+        let rev = 10;
+        const liveR3 = {
+          runId: '20261225T100000Z-r3',
+          revision: 1,
+          clientRequestId: 'req-item122-r3',
+          round: 3,
+          maxRounds: 3,
+          manualContinueRound: 3,
+          manualExtensions: [{ at: Date.now() - 5000, fromRound: 2, fromMaxRounds: 2, toMaxRounds: 3, remainingHigh: 1, remainingMedium: 1, fixerRole: 'origin', reviewers: ['codex', 'antigravity'], leadReviewer: 'antigravity' }],
+          reviewMode: 'architecture',
+          reviewScope: 'auto',
+          project: 'sample-app',
+          workspacePath: '/repo/sample-app',
+          workspaceId: 'ws-item122-live',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          reportDir: '/reports/sample-app/20261225T100000Z-r3',
+          dispatchMode: 'orchestrated',
+          dispatchSettled: true,
+          leadReviewer: 'antigravity',
+          fixedBy: 'antigravity',
+          fixedByAgents: ['antigravity'],
+          startedAt: Date.now() - 12000,
+          activeRoundStartedAt: Date.now() - 5000,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: true,
+          fixWithReviewer: false,
+          expected: ['codex', 'antigravity'],
+          originReviewers: ['codex', 'antigravity'],
+          availableRounds: [
+            { round: 1, runId: '20261225T090000Z-r1', storageKind: 'sibling-dir', verdict: 'BLOCKED', high: 2, medium: 1, low: 0, hasFixProcess: true, isCurrent: false },
+            { round: 2, runId: '20261225T100000Z-r3', storageKind: 'inplace-subdir', verdict: 'BLOCKED', high: 1, medium: 1, low: 0, hasFixProcess: true, isCurrent: false },
+            { round: 3, runId: '20261225T100000Z-r3', storageKind: 'inplace-subdir', verdict: 'IN_PROGRESS', high: 1, medium: 1, low: 0, hasFixProcess: true, isCurrent: true }
+          ],
+          fixHandoff: {
+            mode: 'multiAgentCrossReview',
+            owner: 'originalSession',
+            fixerRole: 'origin',
+            fixer: 'antigravity',
+            reReviewers: ['codex', 'antigravity'],
+            phase: 'fixing',
+            startedAt: Date.now() - 4000,
+            queue: [{ agent: 'antigravity', role: 'origin', phase: 'fixing', startedAt: Date.now() - 4000, reportPath: '/reports/sample-app/20261225T100000Z-r3/round-3/fix-summary-antigravity.md' }]
+          },
+          fixHistory: [
+            { runId: '20261225T090000Z-r1', round: 1, agent: 'antigravity', role: 'origin', phase: 'fixed', reportDir: '/reports/sample-app/20261225T090000Z-r1', reportPath: '/reports/sample-app/20261225T090000Z-r1/fix-summary-antigravity.md', patchPath: '/reports/sample-app/20261225T090000Z-r1/fix-origin.patch', declaredFiles: ['src/r1.ts'], patchFiles: ['src/r1.ts'] },
+            { runId: '20261225T100000Z-r3', round: 2, agent: 'antigravity', role: 'origin', phase: 'fixed', reportDir: '/reports/sample-app/20261225T100000Z-r3/round-2', reportPath: '/reports/sample-app/20261225T100000Z-r3/round-2/fix-summary-antigravity.md', patchPath: '/reports/sample-app/20261225T100000Z-r3/round-2/fix-origin.patch', declaredFiles: ['src/r2.ts'], patchFiles: ['src/r2.ts'] }
+          ],
+          gate: { verdict: 'IN_PROGRESS', reason: 'fixing', high: 1, medium: 1, low: 0, info: 0, blocking: 2, advisory: 0, total: 2, parsedCount: 0, reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 3, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'queued', effective: { model: 'gpt-6.3-astra', effort: 'high' } },
+            { agent: 'antigravity', status: 'accepted', stage: 'queued', effective: { model: 'gemini-4-neon', effort: 'high' } }
+          ]
+        };
+
+        window.nextLatestRun = copy(liveR3);
+        events['cr.stateChanged'](copy(myFixture));
+        await tick(); await tick();
+        events['cr.runChanged'](copy(liveR3));
+        await tick(); await tick();
+
+        // 1. Round 3 active fixing card checks
+        check(!q('[data-fix-history-round="1"]') && !q('[data-fix-history-round="2"]'), 'Round 3 live card must NOT render prior-round fixHistory rows');
+        check(!q('[data-run-mode="architecture"]'), 'No stale 架构方案 badge on Round 3 live card');
+        check(!q('.run-fix-badge'), 'No false 交叉复审 / 回归复核 badge during fixing with active Lead');
+        const verdictTxt = (q('.run-verdict-badge')?.textContent || '').trim();
+        check(verdictTxt === '原对话修复中', 'Origin fix header verdict must say 原对话修复中, got: ' + verdictTxt);
+        const fixSubTxt = (q('[data-fix-handoff="fixing"] .run-agent-model')?.textContent || '').trim();
+        check(fixSubTxt.includes('Codex') && fixSubTxt.includes('Antigravity'), 'Origin fix subtitle must include ALL reReviewers (Codex、Antigravity), got: ' + fixSubTxt);
+
+        // Queued re-reviewers render quietly as 待复审 with NO pulsing dot, NO timer, ratio 0, and AFTER active fix row
+        const agentRows = all('.run-agent-list > .run-agent-row');
+        check(agentRows.length === 3 && agentRows[0].dataset.fixHandoff === 'fixing', 'Active fixing row leads before muted queued re-reviewers');
+        const queuedRows = all('.run-agent-row.is-queued-rereview');
+        check(queuedRows.length === 2, 'Both Codex and Antigravity render as quiet muted queued re-reviewers');
+        for (const qr of queuedRows) {
+          check((qr.querySelector('[data-queued-rereview="true"]')?.textContent || '').trim() === '待复审', 'Queued re-reviewer tag must say 待复审');
+          check(!qr.querySelector('.live-pulse-dot'), 'Queued re-reviewer must have NO pulsing blue dot');
+          check(!qr.querySelector('.run-elapsed'), 'Queued re-reviewer must have NO fake ticking timer');
+          check((qr.querySelector('.run-bar-fill')?.getAttribute('style') || '').includes('scaleX(0.000)'), 'Queued re-reviewer bar stays at 0');
+        }
+
+        // 2. Navigate to historical Round 2 while Round 3 is actively fixing -> Undo button exists but is DISABLED with clear tooltip
+        q('[data-action="round-prev"]').click(); await tick();
+        pending['cr.getRoundSnapshot'].ok({
+          ok: true,
+          snapshot: {
+            schemaVersion: 1, round: 2, maxRounds: 3, runId: '20261225T100000Z-r3', storageKind: 'inplace-subdir', reviewMode: 'code',
+            gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 1, low: 0, info: 0, blocking: 2, advisory: 0, total: 2, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 3, canAutoPass: true },
+            launched: [{ agent: 'codex', stage: 'reportReady', hasReport: true }],
+            fixProcess: { timing: 'pre-rereview', steps: [{ agent: 'antigravity', role: 'origin', phase: 'fixed', hasFixSummary: true, hasPatch: true, patchLines: 8, patchFiles: ['src/r2.ts'] }] },
+            findings: [], newInRoundCount: 0, verifiedInRoundCount: 0, hasReviewSummaryDoc: true
+          }
+        }); await tick();
+        const blockedUndoBtn = q('[data-fix-history-round="2"] [data-action="revert-fix-patch"]');
+        check(Boolean(blockedUndoBtn) && blockedUndoBtn.disabled && (blockedUndoBtn.title || '').includes('修复中'), 'Historical Undo is disabled with clear tooltip while Round 3 is actively fixing');
+
+        // 3. Settle Round 3 -> navigate to historical Round 1 -> Undo enabled with LIFO hint (because Round 2 patch is active!), confirm undo sends targetRound=1 & updates DOM immediately
+        const settledR3 = {
+          ...copy(liveR3),
+          revision: 2,
+          fixHandoff: {
+            ...copy(liveR3.fixHandoff),
+            phase: 'completed',
+            queue: [{ agent: 'antigravity', role: 'origin', phase: 'fixed', reportPath: '/reports/sample-app/20261225T100000Z-r3/round-3/fix-summary-antigravity.md', patchPath: '/reports/sample-app/20261225T100000Z-r3/round-3/fix-origin.patch', declaredFiles: ['src/r3.ts'] }]
+          },
+          gate: { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', effective: { model: 'gpt-6.3-astra', effort: 'high' }, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } },
+            { agent: 'antigravity', status: 'accepted', stage: 'reportReady', effective: { model: 'gemini-4-neon', effort: 'high' }, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+          ]
+        };
+        events['cr.runChanged'](copy(settledR3)); await tick();
+        q('[data-action="round-prev"]').click(); await tick();
+        pending['cr.getRoundSnapshot'].ok({
+          ok: true,
+          snapshot: {
+            schemaVersion: 1, round: 1, maxRounds: 3, runId: '20261225T090000Z-r1', storageKind: 'sibling-dir', reviewMode: 'code',
+            gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 2, medium: 1, low: 0, info: 0, blocking: 3, advisory: 0, total: 3, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: true },
+            launched: [{ agent: 'codex', stage: 'reportReady', hasReport: true }],
+            fixProcess: { timing: 'post-review', steps: [{ agent: 'antigravity', role: 'origin', phase: 'fixed', hasFixSummary: true, hasPatch: true, patchLines: 14, patchFiles: ['src/r1.ts'] }] },
+            findings: [], newInRoundCount: 0, verifiedInRoundCount: 0, hasReviewSummaryDoc: true
+          }
+        }); await tick();
+        const r1UndoBtn = q('[data-fix-history-round="1"] [data-action="revert-fix-patch"]');
+        check(Boolean(r1UndoBtn) && !r1UndoBtn.disabled, 'Historical Round 1 Undo enabled once Round 3 settles');
+        r1UndoBtn.click(); await tick();
+        check(Boolean(q('[data-fix-history-round="1"] .run-undo-confirm')) && Boolean(q('[data-fix-history-round="1"] [data-undo-lifo-hint="true"]')), 'Historical Round 1 inline confirm shows cross-round LIFO hint because later rounds have active patches');
+        q('[data-fix-history-round="1"] [data-action="confirm-revert-fix-patch"]').click(); await tick();
+        check(latest('cr.revertFixPatch')?.input?.targetRound === 1 && latest('cr.revertFixPatch')?.input?.targetRunId === '20261225T090000Z-r1', 'Historical Round 1 confirm sends targetRound=1');
+        const afterRevR1 = copy(settledR3);
+        afterRevR1.revision = 3;
+        afterRevR1.fixHistory[0].revertedAt = Date.now();
+        pending['cr.revertFixPatch'].ok({ reverted: true, run: afterRevR1 }); await tick();
+        check(Boolean(q('[data-fix-history-round="1"] [data-action="reapply-fix-patch"]')), 'Historical Round 1 flips immediately to Reapply after undo');
+        q('[data-action="round-back-latest"]').click(); await tick();
+
+        // 4. Unified code mode intra-round peer cross-review progress shows real 0/2 -> 1/2 (NOT 2/2!)
+        events['cr.runChanged']({
+          ...copy(settledR3),
+          runId: '20261225T110000Z-cross',
+          revision: 4,
+          round: 1,
+          maxRounds: 3,
+          reviewMode: 'code',
+          leadReviewer: undefined,
+          availableRounds: undefined,
+          fixHandoff: undefined,
+          fixHistory: undefined,
+          fixedBy: undefined,
+          fixedByAgents: undefined,
+          architectureCrossReview: { phase: 'crossReviewing', round: 1, maxRounds: 3, intraRound: true, readySlots: ['codex'], updatedAt: Date.now() },
+          gate: { verdict: 'IN_PROGRESS', reason: 'crossReviewing', high: 0, medium: 1, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true }
+        }); await tick();
+        const crossVerdict = (q('.run-verdict-badge')?.textContent || '').trim();
+        check(crossVerdict.includes('1/2'), 'Unified code mode peer cross-review progress shows real readySlots (1/2), got: ' + crossVerdict);
+
+        // 5. Sign-Off disputed view reads real findingsLedger.entries (not nonexistent .items!)
+        events['cr.runChanged']({
+          ...copy(settledR3),
+          runId: '20261225T120000Z-signoff',
+          revision: 5,
+          round: 1,
+          maxRounds: 3,
+          reviewMode: 'code',
+          availableRounds: undefined,
+          fixHandoff: { mode: 'singleDirectFix', owner: 'originalSession', fixer: 'antigravity', phase: 'skipped', reason: 'Intentional design', reReviewers: [] },
+          findingsLedger: {
+            schemaVersion: 1, runId: '20261225T120000Z-signoff', round: 1, updatedAt: new Date().toISOString(),
+            entries: [{ issueId: 'RD-001', severity: 'high', file: 'src/app.ts', line: 1, title: 'Disputed cache invariant', firstSeenRound: 1, lastSeenRound: 1, sources: ['codex'], observations: [], validity: 'rejected', validityActor: 'author', validityReason: 'Covered by outer mutex', disposition: 'none', verification: 'unverified', history: [] }]
+          },
+          gate: { verdict: 'NEEDS_SIGN_OFF', reason: 'authorRejectedFindings', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 1, reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true }
+        }); await tick();
+        const heroTxt = (q('#cr-hero-card')?.textContent || '');
+        check(heroTxt.includes('RD-001') && heroTxt.includes('Covered by outer mutex'), 'Sign-Off card renders disputed entries from real findingsLedger.entries');
+
+        // 6. Restore Round 3 active origin-fix view & verify 11 locales x Dark & Light at 330x660 & 264x528 zero overflow
+        events['cr.runChanged'](copy(liveR3)); await tick();
+        for (const scheme of ['dark', 'light']) {
+          hostEvents['theme']({ colorScheme: scheme });
+          for (const loc of locales) {
+            myFixture.uiLocale = loc;
+            myFixture.revision = ++rev;
+            events['cr.stateChanged'](copy(myFixture));
+            await tick();
+            check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'Item #122 running-card overflow at ' + window.innerWidth + 'px ' + scheme + ' ' + loc + ': ' + document.documentElement.scrollWidth);
+          }
+        }
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+  runPanelInChromium(t, scenario, { width: 330, height: 660 })
+  runPanelInChromium(t, scenario, { width: 264, height: 528 })
+})
+
 

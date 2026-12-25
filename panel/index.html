@@ -1833,6 +1833,19 @@
         color: var(--status-warn);
       }
 
+      .run-stage-tag.is-muted {
+        color: var(--muted-fg);
+        opacity: 0.85;
+      }
+
+      .run-agent-row.is-queued-rereview {
+        opacity: 0.72;
+      }
+
+      .run-agent-row.is-queued-rereview .run-bar-fill {
+        background: transparent;
+      }
+
       .live-pulse-dot {
         width: 5px;
         height: 5px;
@@ -7710,7 +7723,7 @@
             families: 'Devin {n} families', devinCache: 'Devin cache', builtinCatalog: 'Built-in catalog',
             refreshTitle: 'Refresh local Orca & Devin model catalogs', dragTitle: 'Drag to reorder or move between groups',
             gripAria: 'Arrow Up/Down to reorder, Left/Right to switch group',
-            stPending: 'Queued', stAccepted: 'Started', stUnknown: 'Unconfirmed', stFailed: 'Failed', stCancelled: 'Cancelled',
+            stPending: 'Queued', stWaitingReReview: 'Waiting for re-review', stAccepted: 'Started', stUnknown: 'Unconfirmed', stFailed: 'Failed', stCancelled: 'Cancelled',
             stReport: 'Report saved', stUnparsed: 'Unparsed', unparsedNotice: 'Unparsed report ({slots}) — re-run this reviewer', covComplete: 'Full coverage', covPartial: 'Partial coverage', covUndeclared: 'Coverage undeclared', covIncompleteNote: 'Incomplete full-repo coverage: {details}', covIncompleteTip: 'Tip: For large or skipped files, use diff or module-scoped reviews; splitting oversized core files by responsibility can also improve review depth.', rejectedNotice: 'Blocking finding(s) dismissed as false positive — awaiting your confirmation: {reason}', rejectedNoticePlain: 'Blocking finding(s) dismissed as false positive — awaiting your confirmation', signOffLowPrompt: 'Remaining Low note(s) require your confirmation to pass', signOffBtn: 'Approve & Pass', signOffBusy: 'Approving…', signOffDone: 'Signed off by user', toastSignedOff: 'Signed off — verdict updated to Pass w/ notes', toastSignOffFailed: 'Sign-off failed: {err}', regressionVerifiedCount: 'Regression check passed: verified {n} prior blocker(s); full scope not re-reviewed', regressionVerifiedGeneric: 'Regression check passed: verified prior fixes; full scope not re-reviewed', unverifiedFixNotice: 'Fix not independently re-verified (single-reviewer fix mode)', noEvidence: 'No evidence', missingVerNotice: 'Missing verification ({slots}) for {ids} — re-run reviewer', regressionVerifiedProgress: 'Verified {verified} / {total} blocking findings; full scope not re-reviewed', triageFix: 'Fix', triageReject: 'Reject', triageAcceptRisk: 'Accept risk', triageReasonPh: 'Optional short reason', triageConfirm: 'Apply', triageCancel: 'Cancel', triageStateConfirmed: 'Confirmed', triageStateDisputed: 'Disputed', triageStateUserRejected: 'Rejected (user)', triageStateWithdrawn: 'Withdrawn', triageStateAuthorRejected: 'Author rejected', triageStateToFix: 'To fix', triageStateFixed: 'Fixed', triageStateDeferred: 'Deferred', triageStateAcceptedRisk: 'Accepted risk', triageStateVerified: 'Verified', triageStateVerifyFailed: 'Verify failed', triageStateUnverified: 'Unverified', toastFindingUpdated: 'Finding updated', toastFindingFailed: 'Update failed: {err}', continueFixBtn: 'Fix & re-review +1 round', continueFixBusy: 'Continuing…', continueFixHint: '+1 round · {h}H / {m}M left', continueFixTip: 'Extend this run only to Round {next} / {max} to fix and re-review {h} High / {m} Medium remaining (saved maxRounds unchanged)', continueFixExtBadge: '+{n} ext', toastContinueStarted: 'Continuing fix & re-review — Round {r} / {max}', toastContinueFailed: 'Could not continue +1 round: {err}',
             toastAdded: 'Added {name} ({n} selected)', toastRemoved: 'Removed {name} ({n} left)',
             toastRounds: 'Max rounds set to {n}', toastAutoPassOn: 'Auto-pass for Low-only results enabled', toastAutoPassOff: 'Auto-pass disabled — Low notes require sign-off on every round',
@@ -7751,6 +7764,7 @@
             toastDirectFixOn: 'Enabled auto-fix & re-review (fixes confirmed Medium/High issues, no auto-commit)',
             toastDirectFixOff: 'Switched back to read-only review',
             vFixing: 'Fixing ({fixer})',
+            vFixingOrigin: 'Origin fixing',
             vFixingQueue: 'Fixing {fixer} ({idx}/{total})',
             vFixFailed: 'Fix failed',
             fixRowTitle: 'Self-fix · {fixer}',
@@ -7802,7 +7816,7 @@
             stFixing: 'Fixing',
             stFixApplied: 'Handing back',
             stFixed: 'Fixed',
-            crossReviewBadge: 'Cross-review',
+            crossReviewBadge: 'Re-review',
             crossReviewTip: 'Cross-reviewing fixes applied by {fixer}',
             scopeAria: 'Review scope',
             scopeAuto: 'Auto',
@@ -7897,6 +7911,7 @@
             fixPlanReviewerPeer: 'Fixer: {agent} (other reviewers verify regressions)',
             fixPlanReviewerSequential: 'Fixer: parallel audit → sequential self-fix by reviewers with blockers',
             undoLifoHint: 'Multiple patches in this round — undo later patches first if files overlap.',
+            undoBlockedFixingTip: 'Finish active fixing before undoing a prior patch.',
             fixPlanPolicyOff: 'Read-only review (never modifies project files)',
             leadPill: 'Lead',
             leadSetTip: 'Set as Lead Reviewer (read-only curation: merge, rank, verify, re-rate & prune before fix/settlement)',
@@ -8153,7 +8168,7 @@
             families: 'Devin {n} 系列', devinCache: 'Devin 缓存', builtinCatalog: '内置目录',
             refreshTitle: '重新读取本机 Orca 与 Devin 模型列表', dragTitle: '按住拖动可排序或移入/移出其他代理',
             gripAria: '上下键排序，左右键切换分组',
-            stPending: '准备中', stAccepted: '已启动', stUnknown: '状态待确认', stFailed: '启动失败', stCancelled: '已取消',
+            stPending: '准备中', stWaitingReReview: '待复审', stAccepted: '已启动', stUnknown: '状态待确认', stFailed: '启动失败', stCancelled: '已取消',
             stReport: '评审完成', stUnparsed: '无法解析', unparsedNotice: '报告无法解析（{slots}），请重跑对应评审者', covComplete: '完整覆盖', covPartial: '部分覆盖', covUndeclared: '未声明覆盖', covIncompleteNote: '全仓覆盖不完整：{details}', covIncompleteTip: '提示：对跳过或抽查的大文件，可改用变更范围或按模块定向深审；长期也可按职责拆分超大核心文件以提升审阅深度。', rejectedNotice: '阻断级发现被判为误报，待你确认：{reason}', rejectedNoticePlain: '阻断级发现被判为误报，待你确认', signOffLowPrompt: '剩余低优建议需经你确认后通过', signOffBtn: '确认通过', signOffBusy: '确认中…', signOffDone: '经用户确认通过', toastSignedOff: '已确认通过，结论更新为含建议通过', toastSignOffFailed: '确认失败：{err}', regressionVerifiedCount: '回归复核通过：已验证上轮 {n} 项阻塞问题，未重新全量审阅', regressionVerifiedGeneric: '回归复核通过：已验证上轮修复，未重新全量审阅', unverifiedFixNotice: '该修复未经独立复审验证（单评审者直接修复模式）', noEvidence: '无证据', missingVerNotice: '复审缺少逐条验证（{slots}，缺失 {ids}），请重跑对应评审者', regressionVerifiedProgress: '已验证 {verified} / {total} 条阻断级发现；本轮没有重新审阅全部范围', triageFix: '选修', triageReject: '驳回', triageAcceptRisk: '接受风险', triageReasonPh: '可选简短理由', triageConfirm: '确定', triageCancel: '取消', triageStateConfirmed: '已确认', triageStateDisputed: '有争议', triageStateUserRejected: '已驳回', triageStateWithdrawn: '已撤回', triageStateAuthorRejected: '作者驳回', triageStateToFix: '待修复', triageStateFixed: '已修复', triageStateDeferred: '延后', triageStateAcceptedRisk: '接受风险', triageStateVerified: '验证通过', triageStateVerifyFailed: '验证失败', triageStateUnverified: '待验证', toastFindingUpdated: '已更新发现处置', toastFindingFailed: '更新失败：{err}', continueFixBtn: '继续修复并复审一次', continueFixBusy: '续审中…', continueFixHint: '+1 轮 · 剩余 {h} 高 / {m} 中', continueFixTip: '仅对本次评审追加 +1 轮（第 {next} / {max} 轮），修复并复审剩余 {h} 高 / {m} 中问题（不修改已保存的最大轮次）', continueFixExtBadge: '续审+{n}', toastContinueStarted: '已启动续轮修复与复审 — 第 {r} / {max} 轮', toastContinueFailed: '继续修复并复审失败：{err}',
             toastAdded: '已加入评审：{name}（共 {n} 个代理）', toastRemoved: '已移出评审：{name}（剩余 {n} 个代理）',
             toastRounds: '最大评审轮数已设为 {n} 轮', toastAutoPassOn: '已开启仅剩低优自动通过（无中高危缺陷时直接通过）', toastAutoPassOff: '已关闭仅剩低优自动通过，仍有低优建议时需人工确认',
@@ -8194,6 +8209,7 @@
             toastDirectFixOn: '已开启自动修复并复审（发现中高危时自动修复，不自动提交）',
             toastDirectFixOff: '已切回只读评审模式',
             vFixing: '{fixer} 自修中',
+            vFixingOrigin: '原对话修复中',
             vFixingQueue: '{fixer} 自修中 ({idx}/{total})',
             vFixFailed: '修复未完成',
             fixRowTitle: '自修 · {fixer}',
@@ -8245,7 +8261,7 @@
             stFixing: '修复中',
             stFixApplied: '交回复审中',
             stFixed: '已修复',
-            crossReviewBadge: '交叉复审',
+            crossReviewBadge: '回归复核',
             crossReviewTip: '交叉复核 {fixer} 的修复改动',
             scopeAria: '审阅范围',
             scopeAuto: '自动',
@@ -8340,6 +8356,7 @@
             fixPlanReviewerPeer: '修复者：{agent}（其余评审回归复核）',
             fixPlanReviewerSequential: '修复策略：并行只读评审 → 有阻断问题的评审者按序各自修复',
             undoLifoHint: '本轮含多个补丁，若文件重叠请按倒序先撤销后面的补丁。',
+            undoBlockedFixingTip: '当前正在修复中，完成后才能撤销历史补丁。',
             fixPlanPolicyOff: '只读审阅（不修改项目文件）',
             leadPill: 'Lead',
             leadSetTip: '设为 Lead Reviewer（只读把关：合并、排序、审阅、评级并去除不合理改动）',
@@ -8596,7 +8613,7 @@
             families: 'Devin {n} 系列', devinCache: 'Devin 快取', builtinCatalog: '內建目錄',
             refreshTitle: '重新讀取本機 Orca 與 Devin 模型列表', dragTitle: '按住拖曳可排序或移入/移出其他代理',
             gripAria: '上下鍵排序，左右鍵切換分組',
-            stPending: '準備中', stAccepted: '已啟動', stUnknown: '狀態待確認', stFailed: '啟動失敗', stCancelled: '已取消',
+            stPending: '準備中', stWaitingReReview: '待複審', stAccepted: '已啟動', stUnknown: '狀態待確認', stFailed: '啟動失敗', stCancelled: '已取消',
             stReport: '評審完成', stUnparsed: '無法解析', unparsedNotice: '報告無法解析（{slots}），請重跑對應評審者', covComplete: '完整覆蓋', covPartial: '部分覆蓋', covUndeclared: '未聲明覆蓋', covIncompleteNote: '全倉覆蓋不完整：{details}', covIncompleteTip: '提示：對跳過或抽查的大檔案，可改用變更範圍或依模組定向深審；長期亦可依職責拆分超大核心檔案，以提升審閱深度。', rejectedNotice: '阻斷級發現被判為誤報，待你確認：{reason}', rejectedNoticePlain: '阻斷級發現被判為誤報，待你確認', signOffLowPrompt: '剩餘低優建議須經你確認後通過', signOffBtn: '確認通過', signOffBusy: '確認中…', signOffDone: '經使用者確認通過', toastSignedOff: '已確認通過，結論更新為含建議通過', toastSignOffFailed: '確認失敗：{err}', regressionVerifiedCount: '回歸覆核通過：已驗證上輪 {n} 項阻塞問題，未重新全量審閱', regressionVerifiedGeneric: '回歸覆核通過：已驗證上輪修復，未重新全量審閱', unverifiedFixNotice: '該修復未經獨立覆審驗證（單一評審者直接修復模式）', noEvidence: '無證據', missingVerNotice: '覆審缺少逐條驗證（{slots}，缺失 {ids}），請重跑對應評審者', regressionVerifiedProgress: '已驗證 {verified} / {total} 條阻斷級發現；本輪沒有重新審閱全部範圍', triageFix: '選修', triageReject: '駁回', triageAcceptRisk: '接受風險', triageReasonPh: '可選簡短理由', triageConfirm: '確定', triageCancel: '取消', triageStateConfirmed: '已確認', triageStateDisputed: '有爭議', triageStateUserRejected: '已駁回', triageStateWithdrawn: '已撤回', triageStateAuthorRejected: '作者駁回', triageStateToFix: '待修復', triageStateFixed: '已修復', triageStateDeferred: '延後', triageStateAcceptedRisk: '接受風險', triageStateVerified: '驗證通過', triageStateVerifyFailed: '驗證失敗', triageStateUnverified: '待驗證', toastFindingUpdated: '已更新發現處置', toastFindingFailed: '更新失敗：{err}', continueFixBtn: '繼續修復並複審一次', continueFixBusy: '續審中…', continueFixHint: '+1 輪 · 剩餘 {h} 高 / {m} 中', continueFixTip: '僅對本次評審追加 +1 輪（第 {next} / {max} 輪），修復並複審剩餘 {h} 高 / {m} 中問題（不修改已儲存的最大輪次）', continueFixExtBadge: '續審+{n}', toastContinueStarted: '已啟動續輪修復與複審 — 第 {r} / {max} 輪', toastContinueFailed: '繼續修復並複審失敗：{err}',
             toastAdded: '已加入評審：{name}（共 {n} 個代理）', toastRemoved: '已移出評審：{name}（剩餘 {n} 個代理）',
             toastRounds: '最大評審輪數已設為 {n} 輪', toastAutoPassOn: '已開啟僅剩低優自動通過（無中高危缺陷時直接通過）', toastAutoPassOff: '已關閉僅剩低優自動通過，仍有低優建議時須人工確認',
@@ -8637,6 +8654,7 @@
             toastDirectFixOn: '已開啟自動修復並複審（發現中高危時自動修復，不自動提交）',
             toastDirectFixOff: '已切回唯讀評審模式',
             vFixing: '{fixer} 自修中',
+            vFixingOrigin: '原對話修復中',
             vFixingQueue: '{fixer} 自修中 ({idx}/{total})',
             vFixFailed: '修復未完成',
             fixRowTitle: '自修 · {fixer}',
@@ -8688,7 +8706,7 @@
             stFixing: '修復中',
             stFixApplied: '交回複審中',
             stFixed: '已修復',
-            crossReviewBadge: '交叉複審',
+            crossReviewBadge: '回歸複核',
             crossReviewTip: '交叉複核 {fixer} 的修復改動',
             scopeAria: '審閱範圍',
             scopeAuto: '自動',
@@ -8783,6 +8801,7 @@
             fixPlanReviewerPeer: '修復者：{agent}（其餘評審回歸覆核）',
             fixPlanReviewerSequential: '修復策略：並行唯讀評審 → 有阻斷問題的評審者依序各自修復',
             undoLifoHint: '本輪含多個補丁，若檔案重疊請依倒序先復原後面的補丁。',
+            undoBlockedFixingTip: '目前正在修復中，完成後才能撤銷歷史補丁。',
             fixPlanPolicyOff: '唯讀審閱（不修改專案檔案）',
             leadPill: 'Lead',
             leadSetTip: '設為 Lead Reviewer（唯讀把關：合併、排序、審閱、評級並去除不合理改動）',
@@ -9039,7 +9058,7 @@
             families: 'Devin {n} シリーズ', devinCache: 'Devin キャッシュ', builtinCatalog: '内蔵カタログ',
             refreshTitle: 'ローカルの Orca / Devin モデル一覧を更新', dragTitle: 'ドラッグして並替え・グループ移動',
             gripAria: '上下キーで並替え、左右キーでグループ移動',
-            stPending: '待機中', stAccepted: '起動済み', stUnknown: '確認待ち', stFailed: '失敗', stCancelled: 'キャンセル',
+            stPending: '待機中', stWaitingReReview: '再レビュー待ち', stAccepted: '起動済み', stUnknown: '確認待ち', stFailed: '失敗', stCancelled: 'キャンセル',
             stReport: 'レポート保存済み', stUnparsed: '解析不能', unparsedNotice: 'レポートを解析できません（{slots}）。再実行してください', covComplete: '完全カバー', covPartial: '部分カバー', covUndeclared: '未宣言', covIncompleteNote: '全リポジトリのカバレッジ不足: {details}', covIncompleteTip: 'ヒント：スキップまたは抜粋された大きなファイルには、差分レビューやモジュール単位のレビューが有効です。肥大化したコアファイルを責務ごとに分割すると、レビューの深度も高まります。', rejectedNotice: '誤検知として却下・確認待ち: {reason}', rejectedNoticePlain: '誤検知として却下・確認待ち', signOffLowPrompt: '残りの低優先度コメントの確認が必要です', signOffBtn: '承認して通過', signOffBusy: '承認中…', signOffDone: 'ユーザー確認により通過', toastSignedOff: '承認しました（注記付き通過）', toastSignOffFailed: '承認に失敗しました: {err}', regressionVerifiedCount: '回帰チェック通過：前回のブロッキング {n} 件を検証（全範囲の再レビュー未実施）', regressionVerifiedGeneric: '回帰チェック通過：前回の修正を検証（全範囲の再レビュー未実施）', unverifiedFixNotice: '修正は独立再レビュー未実施（単一レビュアー修正モード）', noEvidence: '根拠なし', missingVerNotice: '検証が欠落しています（{slots}: {ids}）— 再実行してください', regressionVerifiedProgress: 'ブロッキング指摘 {verified} / {total} 件を検証済み（全範囲の再レビュー未実施）', triageFix: '修正', triageReject: '却下', triageAcceptRisk: 'リスク受容', triageReasonPh: '短い理由（任意）', triageConfirm: '適用', triageCancel: 'キャンセル', triageStateConfirmed: '確認済', triageStateDisputed: '係争中', triageStateUserRejected: '却下済', triageStateWithdrawn: '撤回済', triageStateAuthorRejected: '作成者却下', triageStateToFix: '修正予定', triageStateFixed: '修正済', triageStateDeferred: '保留', triageStateAcceptedRisk: 'リスク受容', triageStateVerified: '検証済', triageStateVerifyFailed: '検証失敗', triageStateUnverified: '未検証', toastFindingUpdated: '指摘の状態を更新しました', toastFindingFailed: '更新に失敗しました: {err}', continueFixBtn: '修正して再レビュー (+1)', continueFixBusy: '続行中…', continueFixHint: '+1 ラウンド · 残 高{h}/中{m}', continueFixTip: 'この実行のみラウンド {next} / {max} へ +1 延長し、残存 高 {h} / 中 {m} を修正・再レビュー（保存済み最大ラウンドは未変更）', continueFixExtBadge: '延長+{n}', toastContinueStarted: '修正と再レビューを続行中 — ラウンド {r} / {max}', toastContinueFailed: '+1 ラウンド続行に失敗: {err}',
             toastAdded: '{name} を追加（計 {n} 件）', toastRemoved: '{name} を除外（残り {n} 件）',
             toastRounds: '最大ラウンド数を {n} 回に設定しました', toastAutoPassOn: '低優先度のみの自動承認を有効にしました', toastAutoPassOff: '自動承認を無効にしました（低優先度は手動確認）',
@@ -9080,6 +9099,7 @@
             toastDirectFixOn: '自動修正と再レビューを有効化（中・高リスクを自動修正、自動コミットなし）',
             toastDirectFixOff: '読み取り専用レビューに戻しました',
             vFixing: '{fixer} 修正中',
+            vFixingOrigin: '元チャット修正中',
             vFixingQueue: '{fixer} 修正中 ({idx}/{total})',
             vFixFailed: '修正失敗',
             fixRowTitle: '自己修正 · {fixer}',
@@ -9131,7 +9151,7 @@
             stFixing: '修正中',
             stFixApplied: '返却中',
             stFixed: '修正済み',
-            crossReviewBadge: '相互再レビュー',
+            crossReviewBadge: '再検証',
             crossReviewTip: '{fixer} の修正内容を相互検証',
             scopeAria: 'レビュー範囲',
             scopeAuto: '自動',
@@ -9226,6 +9246,7 @@
             fixPlanReviewerPeer: '修正担当：{agent}（他のレビュー担当が回帰検証）',
             fixPlanReviewerSequential: '修正方針：並列監査 → ブロッカーを報告したレビュアーが順次自己修正',
             undoLifoHint: 'このラウンドに複数パッチがあります。重複時は後のパッチから順に戻してください。',
+            undoBlockedFixingTip: '現在の修正完了後に履歴パッチを元に戻せます。',
             fixPlanPolicyOff: '読み取り専用レビュー（プロジェクトを変更しません）',
             leadPill: 'Lead',
             leadSetTip: 'Lead Reviewer に指定（読み取り専用で統合・優先順位付け・検証・再評価・不合理な変更の除外）',
@@ -9482,7 +9503,7 @@
             families: 'Devin {n}개 제품군', devinCache: 'Devin 캐시', builtinCatalog: '내장 목록',
             refreshTitle: '로컬 Orca 및 Devin 모델 목록 새로고침', dragTitle: '드래그하여 순서 변경 또는 그룹 이동',
             gripAria: '위/아래 키로 순서 변경, 좌/우 키로 그룹 이동',
-            stPending: '대기 중', stAccepted: '시작됨', stUnknown: '확인 필요', stFailed: '실패', stCancelled: '취소됨',
+            stPending: '대기 중', stWaitingReReview: '재리뷰 대기', stAccepted: '시작됨', stUnknown: '확인 필요', stFailed: '실패', stCancelled: '취소됨',
             stReport: '리포트 저장됨', stUnparsed: '파싱 불가', unparsedNotice: '리포트를 파싱할 수 없음 ({slots}) — 다시 실행하세요', covComplete: '전체 커버', covPartial: '부분 커버', covUndeclared: '미선언', covIncompleteNote: '전체 저장소 커버리지 불완전: {details}', covIncompleteTip: '팁: 건너뛰거나 샘플링된 큰 파일에는 변경 범위(diff) 또는 모듈 단위 리뷰를 활용해 보세요. 비대한 핵심 파일을 역할별로 분리하면 리뷰 깊이도 높아집니다.', rejectedNotice: '오탐으로 기각됨(확인 필요): {reason}', rejectedNoticePlain: '오탐으로 기각됨(확인 필요)', signOffLowPrompt: '남은 저위험 참고 항목 확인이 필요합니다', signOffBtn: '확인 후 통과', signOffBusy: '확인 중…', signOffDone: '사용자 확인으로 통과', toastSignedOff: '확인 완료 — 참고 포함 통과로 갱신됨', toastSignOffFailed: '확인 실패: {err}', regressionVerifiedCount: '회귀 검증 통과: 이전 차단 결함 {n}건 확인(전체 재검토 미실시)', regressionVerifiedGeneric: '회귀 검증 통과: 이전 수정 확인(전체 재검토 미실시)', unverifiedFixNotice: '독립 재검토 미실시(단일 리뷰어 수정 모드)', noEvidence: '근거 없음', missingVerNotice: '검증 누락 ({slots}: {ids}) — 리뷰어를 다시 실행하세요', regressionVerifiedProgress: '차단 결함 {verified} / {total}건 검증 완료(전체 범위 재검토 미실시)', triageFix: '수정', triageReject: '기각', triageAcceptRisk: '위험 수용', triageReasonPh: '간단한 사유 (선택)', triageConfirm: '적용', triageCancel: '취소', triageStateConfirmed: '확인됨', triageStateDisputed: '이의 있음', triageStateUserRejected: '기각됨', triageStateWithdrawn: '철회됨', triageStateAuthorRejected: '작성자 기각', triageStateToFix: '수정 예정', triageStateFixed: '수정됨', triageStateDeferred: '보류', triageStateAcceptedRisk: '위험 수용', triageStateVerified: '검증 통과', triageStateVerifyFailed: '검증 실패', triageStateUnverified: '미검증', toastFindingUpdated: '항목 상태를 업데이트했습니다', toastFindingFailed: '업데이트 실패: {err}', continueFixBtn: '수정 후 1회 재검토', continueFixBusy: '진행 중…', continueFixHint: '+1 라운드 · 잔여 높음 {h}/중간 {m}', continueFixTip: '이번 실행만 라운드 {next} / {max}로 +1 연장해 잔여 높음 {h} / 중간 {m} 항목을 수정·재검토합니다 (저장된 최대 라운드는 변경 안 됨)', continueFixExtBadge: '연장+{n}', toastContinueStarted: '수정 및 재검토 계속 진행 — 라운드 {r} / {max}', toastContinueFailed: '+1 라운드 계속 실패: {err}',
             toastAdded: '{name} 추가됨 ({n}개 선택)', toastRemoved: '{name} 제거됨 ({n}개 남음)',
             toastRounds: '최대 라운드를 {n}회로 설정', toastAutoPassOn: '저위험만 있을 때 자동 통과 켜짐', toastAutoPassOff: '자동 통과 꺼짐 — 저위험 제안 수동 확인 필요',
@@ -9523,6 +9544,7 @@
             toastDirectFixOn: '자동 수정 및 재리뷰 켜짐(중/고위험 자동 수정, 자동 커밋 안 함)',
             toastDirectFixOff: '읽기 전용 리뷰 모드로 전환했습니다',
             vFixing: '{fixer} 수정 중',
+            vFixingOrigin: '원래 대화 수정 중',
             vFixingQueue: '{fixer} 수정 중 ({idx}/{total})',
             vFixFailed: '수정 실패',
             fixRowTitle: '자가수정 · {fixer}',
@@ -9574,7 +9596,7 @@
             stFixing: '수정 중',
             stFixApplied: '전달 중',
             stFixed: '수정됨',
-            crossReviewBadge: '교차 재리뷰',
+            crossReviewBadge: '회귀 재검증',
             crossReviewTip: '{fixer}의 수정 내역을 교차 검증',
             scopeAria: '리뷰 범위',
             scopeAuto: '자동',
@@ -9669,6 +9691,7 @@
             fixPlanReviewerPeer: '수정 주체: {agent} (다른 리뷰어가 회귀 재검증)',
             fixPlanReviewerSequential: '수정 방식: 병렬 리뷰 → 차단 이슈를 보고한 리뷰어가 순차 자체 수정',
             undoLifoHint: '이 라운드에 여러 패치가 있습니다. 파일이 겹치면 나중 패치부터 역순으로 되돌리세요.',
+            undoBlockedFixingTip: '현재 수정이 끝난 뒤 이전 패치를 되돌릴 수 있습니다.',
             fixPlanPolicyOff: '읽기 전용 리뷰 (프로젝트 파일을 수정하지 않음)',
             leadPill: 'Lead',
             leadSetTip: 'Lead Reviewer로 지정 (읽기 전용 총괄: 병합·우선순위·검증·재평가·부적절한 변경 제외)',
@@ -9925,7 +9948,7 @@
             families: 'Devin {n} familias', devinCache: 'Caché Devin', builtinCatalog: 'Catálogo interno',
             refreshTitle: 'Actualizar catálogos locales de modelos', dragTitle: 'Arrastra para reordenar o mover de grupo',
             gripAria: 'Flechas arriba/abajo para ordenar, izquierda/derecha para grupo',
-            stPending: 'En cola', stAccepted: 'Iniciado', stUnknown: 'Sin confirmar', stFailed: 'Error', stCancelled: 'Cancelado',
+            stPending: 'En cola', stWaitingReReview: 'En espera de re-revisión', stAccepted: 'Iniciado', stUnknown: 'Sin confirmar', stFailed: 'Error', stCancelled: 'Cancelado',
             stReport: 'Informe guardado', stUnparsed: 'No analizable', unparsedNotice: 'Informe no analizable ({slots}): vuelve a ejecutar este revisor', covComplete: 'Cobertura total', covPartial: 'Parcial', covUndeclared: 'Sin declarar', covIncompleteNote: 'Cobertura incompleta del repositorio: {details}', covIncompleteTip: 'Consejo: Para archivos grandes u omitidos, usa revisiones por diff o por módulo; dividir los archivos principales demasiado extensos por responsabilidad también mejora la profundidad de la revisión.', rejectedNotice: 'Bloqueadores descartados como falsos positivos — pendiente de confirmación: {reason}', rejectedNoticePlain: 'Bloqueadores descartados como falsos positivos — pendiente de confirmación', signOffLowPrompt: 'Las notas bajas restantes requieren confirmación para aprobar', signOffBtn: 'Aprobar', signOffBusy: 'Aprobando…', signOffDone: 'Aprobado por el usuario', toastSignedOff: 'Aprobado — veredicto actualizado con notas', toastSignOffFailed: 'Error al aprobar: {err}', regressionVerifiedCount: 'Regresión aprobada: {n} bloqueador(es) previo(s) verificado(s); alcance total no reevaluado', regressionVerifiedGeneric: 'Regresión aprobada: correcciones previas verificadas; alcance total no reevaluado', unverifiedFixNotice: 'Corrección sin re-verificación independiente (modo un solo revisor)', noEvidence: 'Sin evidencia', missingVerNotice: 'Falta verificación ({slots}) para {ids} — reejecute el revisor', regressionVerifiedProgress: 'Verificados {verified} / {total} bloqueantes; alcance total no reevaluado', triageFix: 'Corregir', triageReject: 'Descartar', triageAcceptRisk: 'Aceptar riesgo', triageReasonPh: 'Motivo breve (opcional)', triageConfirm: 'Aplicar', triageCancel: 'Cancelar', triageStateConfirmed: 'Confirmado', triageStateDisputed: 'En disputa', triageStateUserRejected: 'Descartado', triageStateWithdrawn: 'Retirado', triageStateAuthorRejected: 'Rechazado por autor', triageStateToFix: 'Por corregir', triageStateFixed: 'Corregido', triageStateDeferred: 'Pospuesto', triageStateAcceptedRisk: 'Riesgo aceptado', triageStateVerified: 'Verificado', triageStateVerifyFailed: 'Verif. fallida', triageStateUnverified: 'Sin verificar', toastFindingUpdated: 'Hallazgo actualizado', toastFindingFailed: 'Error al actualizar: {err}', continueFixBtn: 'Corregir y revisar +1 ronda', continueFixBusy: 'Continuando…', continueFixHint: '+1 ronda · quedan {h}A / {m}M', continueFixTip: 'Extiende solo esta ejecución a la ronda {next} / {max} para corregir y revisar {h} alta(s) / {m} media(s) (sin cambiar maxRounds guardado)', continueFixExtBadge: '+{n} ext', toastContinueStarted: 'Continuando corrección y revisión — Ronda {r} / {max}', toastContinueFailed: 'No se pudo continuar +1 ronda: {err}',
             toastAdded: '{name} añadido ({n})', toastRemoved: '{name} quitado ({n})',
             toastRounds: 'Máximo de rondas: {n}', toastAutoPassOn: 'Aprobación automática activada', toastAutoPassOff: 'Aprobación automática desactivada',
@@ -9966,6 +9989,7 @@
             toastDirectFixOn: 'Autocorrección y re-revisión activadas (corrige Medium/High confirmados, sin commit)',
             toastDirectFixOff: 'Modo de solo lectura restaurado',
             vFixing: 'Corrigiendo ({fixer})',
+            vFixingOrigin: 'Corrigiendo en chat origen',
             vFixingQueue: 'Corrigiendo {fixer} ({idx}/{total})',
             vFixFailed: 'Fallo al corregir',
             fixRowTitle: 'Autocorrección · {fixer}',
@@ -10017,7 +10041,7 @@
             stFixing: 'Corrigiendo',
             stFixApplied: 'Devolviendo',
             stFixed: 'Corregido',
-            crossReviewBadge: 'Revisión cruzada',
+            crossReviewBadge: 'Re-revisión',
             crossReviewTip: 'Verificando correcciones de {fixer}',
             scopeAria: 'Alcance de revisión',
             scopeAuto: 'Auto',
@@ -10112,6 +10136,7 @@
             fixPlanReviewerPeer: 'Corrector: {agent} (los demás revisores verifican regresiones)',
             fixPlanReviewerSequential: 'Corrector: auditoría paralela → autocorrección secuencial por revisores con bloqueos',
             undoLifoHint: 'Varios parches en esta ronda: revierte primero los últimos si hay archivos solapados.',
+            undoBlockedFixingTip: 'Espera a que termine la corrección activa antes de deshacer un parche anterior.',
             fixPlanPolicyOff: 'Revisión de solo lectura (no modifica archivos del proyecto)',
             leadPill: 'Lead',
             leadSetTip: 'Designar como Lead Reviewer (curación solo lectura: fusionar, priorizar, verificar, recalificar y descartar cambios irrazonables)',
@@ -10368,7 +10393,7 @@
             families: 'Devin {n} familles', devinCache: 'Cache Devin', builtinCatalog: 'Catalogue intégré',
             refreshTitle: 'Actualiser les catalogues locaux', dragTitle: 'Glisser pour réordonner ou changer de groupe',
             gripAria: 'Flèches haut/bas pour ordonner, gauche/droite pour grouper',
-            stPending: 'En attente', stAccepted: 'Lancé', stUnknown: 'À confirmer', stFailed: 'Échec', stCancelled: 'Annulé',
+            stPending: 'En attente', stWaitingReReview: 'En attente de contre-revue', stAccepted: 'Lancé', stUnknown: 'À confirmer', stFailed: 'Échec', stCancelled: 'Annulé',
             stReport: 'Rapport enregistré', stUnparsed: 'Non analysable', unparsedNotice: 'Rapport non analysable ({slots}) — relancez ce réviseur', covComplete: 'Complète', covPartial: 'Partielle', covUndeclared: 'Non déclarée', covIncompleteNote: 'Couverture incomplète du dépôt : {details}', covIncompleteTip: 'Conseil : Pour les fichiers volumineux ou ignorés, privilégiez une revue par diff ou par module ; découper les fichiers principaux trop longs par responsabilité améliore aussi la profondeur de la revue.', rejectedNotice: 'Bloquants écartés comme faux positifs — validation requise : {reason}', rejectedNoticePlain: 'Bloquants écartés comme faux positifs — validation requise', signOffLowPrompt: 'Les notes mineures restantes nécessitent votre validation', signOffBtn: 'Valider', signOffBusy: 'Validation…', signOffDone: 'Validé par l’utilisateur', toastSignedOff: 'Validé — verdict mis à jour avec notes', toastSignOffFailed: 'Échec de validation : {err}', regressionVerifiedCount: 'Régression validée : {n} bloquant(s) précédent(s) vérifié(s) ; périmètre complet non réexaminé', regressionVerifiedGeneric: 'Régression validée : correctifs précédents vérifiés ; périmètre complet non réexaminé', unverifiedFixNotice: 'Correctif non revérifié indépendamment (mode un seul réviseur)', noEvidence: 'Sans preuve', missingVerNotice: 'Vérification manquante ({slots}) pour {ids} — relancez ce réviseur', regressionVerifiedProgress: '{verified} / {total} bloquants vérifiés ; périmètre complet non réexaminé', triageFix: 'Corriger', triageReject: 'Rejeter', triageAcceptRisk: 'Accepter risque', triageReasonPh: 'Motif bref (optionnel)', triageConfirm: 'Valider', triageCancel: 'Annuler', triageStateConfirmed: 'Confirmé', triageStateDisputed: 'Contesté', triageStateUserRejected: 'Rejeté', triageStateWithdrawn: 'Retiré', triageStateAuthorRejected: 'Rejeté (auteur)', triageStateToFix: 'À corriger', triageStateFixed: 'Corrigé', triageStateDeferred: 'Différé', triageStateAcceptedRisk: 'Risque accepté', triageStateVerified: 'Vérifié', triageStateVerifyFailed: 'Échec vérif.', triageStateUnverified: 'Non vérifié', toastFindingUpdated: 'Constat mis à jour', toastFindingFailed: 'Échec de mise à jour : {err}', continueFixBtn: 'Corriger et relire (+1 tour)', continueFixBusy: 'En cours…', continueFixHint: '+1 tour · reste {h}H / {m}M', continueFixTip: 'Prolonge uniquement cette exécution au tour {next} / {max} pour corriger et relire {h} élevé(s) / {m} moyen(s) (maxRounds enregistré inchangé)', continueFixExtBadge: '+{n} prol.', toastContinueStarted: 'Poursuite correction & relecture — Tour {r} / {max}', toastContinueFailed: 'Impossible de poursuivre (+1 tour) : {err}',
             toastAdded: '{name} ajouté ({n})', toastRemoved: '{name} retiré ({n})',
             toastRounds: 'Tours max : {n}', toastAutoPassOn: 'Validation auto activée', toastAutoPassOff: 'Validation auto désactivée',
@@ -10409,6 +10434,7 @@
             toastDirectFixOn: 'Correction auto et re-revue activées (corrige Medium/High confirmés, sans commit)',
             toastDirectFixOff: 'Retour au mode lecture seule',
             vFixing: 'Correction ({fixer})',
+            vFixingOrigin: 'Correction (chat d’origine)',
             vFixingQueue: 'Correction {fixer} ({idx}/{total})',
             vFixFailed: 'Échec correction',
             fixRowTitle: 'Auto-fix · {fixer}',
@@ -10460,7 +10486,7 @@
             stFixing: 'Correction',
             stFixApplied: 'Renvoi',
             stFixed: 'Corrigé',
-            crossReviewBadge: 'Revue croisée',
+            crossReviewBadge: 'Contre-revue',
             crossReviewTip: 'Vérification des corrections de {fixer}',
             scopeAria: 'Portée de la revue',
             scopeAuto: 'Auto',
@@ -10555,6 +10581,7 @@
             fixPlanReviewerPeer: 'Correcteur : {agent} (les autres réviseurs vérifient les régressions)',
             fixPlanReviewerSequential: 'Correcteur : audit parallèle → autocorrection séquentielle par les réviseurs ayant des blocages',
             undoLifoHint: 'Plusieurs patchs sur ce tour : annulez d’abord les plus récents en cas de chevauchement.',
+            undoBlockedFixingTip: 'Attendez la fin de la correction en cours avant d’annuler un correctif antérieur.',
             fixPlanPolicyOff: 'Revue en lecture seule (ne modifie aucun fichier)',
             leadPill: 'Lead',
             leadSetTip: 'Définir comme Lead Reviewer (curation en lecture seule : fusionner, prioriser, vérifier, réévaluer et écarter)',
@@ -10811,7 +10838,7 @@
             families: 'Devin {n} famílias', devinCache: 'Cache Devin', builtinCatalog: 'Catálogo interno',
             refreshTitle: 'Atualizar catálogos locais de modelos', dragTitle: 'Arraste para reordenar ou mover de grupo',
             gripAria: 'Setas cima/baixo para ordenar, esquerda/direita para grupo',
-            stPending: 'Na fila', stAccepted: 'Iniciado', stUnknown: 'Não confirmado', stFailed: 'Falhou', stCancelled: 'Cancelado',
+            stPending: 'Na fila', stWaitingReReview: 'Aguardando re-revisão', stAccepted: 'Iniciado', stUnknown: 'Não confirmado', stFailed: 'Falhou', stCancelled: 'Cancelado',
             stReport: 'Relatório salvo', stUnparsed: 'Não analisável', unparsedNotice: 'Relatório não analisável ({slots}) — execute novamente', covComplete: 'Completa', covPartial: 'Parcial', covUndeclared: 'Não declarada', covIncompleteNote: 'Cobertura incompleta do repositório: {details}', covIncompleteTip: 'Dica: Para arquivos grandes ou ignorados, use revisões por diff ou por módulo; dividir arquivos centrais muito extensos por responsabilidade também melhora a profundidade da revisão.', rejectedNotice: 'Bloqueadores descartados como falsos positivos — aguardando confirmação: {reason}', rejectedNoticePlain: 'Bloqueadores descartados como falsos positivos — aguardando confirmação', signOffLowPrompt: 'As notas baixas restantes exigem sua confirmação para aprovar', signOffBtn: 'Aprovar', signOffBusy: 'Aprovando…', signOffDone: 'Aprovado pelo usuário', toastSignedOff: 'Aprovado — veredito atualizado com notas', toastSignOffFailed: 'Falha ao aprovar: {err}', regressionVerifiedCount: 'Regressão aprovada: {n} bloqueador(es) anterior(es) verificado(s); escopo total não revisado', regressionVerifiedGeneric: 'Regressão aprovada: correções anteriores verificadas; escopo total não revisado', unverifiedFixNotice: 'Correção não reverificada de forma independente (modo revisor único)', noEvidence: 'Sem evidência', missingVerNotice: 'Verificação ausente ({slots}) para {ids} — execute novamente', regressionVerifiedProgress: 'Verificados {verified} / {total} bloqueios; escopo total não revisado', triageFix: 'Corrigir', triageReject: 'Rejeitar', triageAcceptRisk: 'Aceitar risco', triageReasonPh: 'Motivo breve (opcional)', triageConfirm: 'Aplicar', triageCancel: 'Cancelar', triageStateConfirmed: 'Confirmado', triageStateDisputed: 'Em disputa', triageStateUserRejected: 'Rejeitado', triageStateWithdrawn: 'Retirado', triageStateAuthorRejected: 'Rejeitado (autor)', triageStateToFix: 'A corrigir', triageStateFixed: 'Corrigido', triageStateDeferred: 'Adiado', triageStateAcceptedRisk: 'Risco aceito', triageStateVerified: 'Verificado', triageStateVerifyFailed: 'Verif. falhou', triageStateUnverified: 'Não verificado', toastFindingUpdated: 'Achado atualizado', toastFindingFailed: 'Falha ao atualizar: {err}', continueFixBtn: 'Corrigir e revisar +1 rodada', continueFixBusy: 'Continuando…', continueFixHint: '+1 rodada · restam {h}A / {m}M', continueFixTip: 'Estende apenas esta execução para a rodada {next} / {max} para corrigir e revisar {h} alta(s) / {m} média(s) (maxRounds salvo inalterado)', continueFixExtBadge: '+{n} ext', toastContinueStarted: 'Continuando correção e revisão — Rodada {r} / {max}', toastContinueFailed: 'Não foi possível continuar +1 rodada: {err}',
             toastAdded: '{name} adicionado ({n})', toastRemoved: '{name} removido ({n})',
             toastRounds: 'Máximo de rodadas: {n}', toastAutoPassOn: 'Aprovação automática ativada', toastAutoPassOff: 'Aprovação automática desativada',
@@ -10852,6 +10879,7 @@
             toastDirectFixOn: 'Correção automática e re-revisão ativadas (corrige Medium/High confirmados, sem commit)',
             toastDirectFixOff: 'Modo somente leitura restaurado',
             vFixing: 'Corrigindo ({fixer})',
+            vFixingOrigin: 'Corrigindo no chat de origem',
             vFixingQueue: 'Corrigindo {fixer} ({idx}/{total})',
             vFixFailed: 'Falha ao corrigir',
             fixRowTitle: 'Autocorreção · {fixer}',
@@ -10903,7 +10931,7 @@
             stFixing: 'Corrigindo',
             stFixApplied: 'Devolvendo',
             stFixed: 'Corrigido',
-            crossReviewBadge: 'Revisão cruzada',
+            crossReviewBadge: 'Re-revisão',
             crossReviewTip: 'Verificando correções de {fixer}',
             scopeAria: 'Escopo da revisão',
             scopeAuto: 'Auto',
@@ -10998,6 +11026,7 @@
             fixPlanReviewerPeer: 'Corretor: {agent} (outros revisores verificam regressões)',
             fixPlanReviewerSequential: 'Corretor: auditoria paralela → autocorreção sequencial por revisores com bloqueios',
             undoLifoHint: 'Vários patches nesta rodada: reverta primeiro os últimos se houver sobreposição.',
+            undoBlockedFixingTip: 'Aguarde o fim da correção ativa antes de desfazer um patch anterior.',
             fixPlanPolicyOff: 'Revisão somente leitura (não modifica arquivos do projeto)',
             leadPill: 'Lead',
             leadSetTip: 'Definir como Lead Reviewer (curadoria somente leitura: mesclar, priorizar, verificar, reclassificar e descartar)',
@@ -11254,7 +11283,7 @@
             families: 'Devin {n} сем.', devinCache: 'Кэш Devin', builtinCatalog: 'Встроенный список',
             refreshTitle: 'Обновить локальные каталоги моделей', dragTitle: 'Перетащите для сортировки или переноса',
             gripAria: 'Стрелки вверх/вниз — порядок, влево/вправо — группа',
-            stPending: 'В очереди', stAccepted: 'Запущено', stUnknown: 'Требует проверки', stFailed: 'Ошибка', stCancelled: 'Отменено',
+            stPending: 'В очереди', stWaitingReReview: 'Ожидает перепроверки', stAccepted: 'Запущено', stUnknown: 'Требует проверки', stFailed: 'Ошибка', stCancelled: 'Отменено',
             stReport: 'Отчёт сохранён', stUnparsed: 'Не разобран', unparsedNotice: 'Не удалось разобрать отчёт ({slots}) — перезапустите ревьюера', covComplete: 'Полное', covPartial: 'Частичное', covUndeclared: 'Не заявлено', covIncompleteNote: 'Неполное покрытие репозитория: {details}', covIncompleteTip: 'Совет: для крупных или пропущенных файлов используйте проверку по diff или по отдельным модулям; разделение слишком объёмных ключевых файлов по зонам ответственности также повысит глубину ревью.', rejectedNotice: 'Блокеры отклонены как ложные — нужно подтверждение: {reason}', rejectedNoticePlain: 'Блокеры отклонены как ложные — нужно подтверждение', signOffLowPrompt: 'Для прохождения требуется подтвердить оставшиеся низкие заметки', signOffBtn: 'Подтвердить', signOffBusy: 'Подтверждение…', signOffDone: 'Подтверждено пользователем', toastSignedOff: 'Подтверждено — итог обновлён', toastSignOffFailed: 'Ошибка подтверждения: {err}', regressionVerifiedCount: 'Регрессия пройдена: проверено {n} блокер(ов) прошлого раунда; полный объём не перепроверялся', regressionVerifiedGeneric: 'Регрессия пройдена: правки прошлого раунда проверены; полный объём не перепроверялся', unverifiedFixNotice: 'Исправление без независимой перепроверки (режим одного ревьюера)', noEvidence: 'Без доказательств', missingVerNotice: 'Нет проверки ({slots}) для {ids} — перезапустите ревьюера', regressionVerifiedProgress: 'Проверено {verified} / {total} блокеров; полный объём не перепроверялся', triageFix: 'Исправить', triageReject: 'Отклонить', triageAcceptRisk: 'Принять риск', triageReasonPh: 'Краткая причина (опц.)', triageConfirm: 'Применить', triageCancel: 'Отмена', triageStateConfirmed: 'Подтверждено', triageStateDisputed: 'Спорно', triageStateUserRejected: 'Отклонено', triageStateWithdrawn: 'Снято', triageStateAuthorRejected: 'Откл. автором', triageStateToFix: 'К испр.', triageStateFixed: 'Исправлено', triageStateDeferred: 'Отложено', triageStateAcceptedRisk: 'Риск принят', triageStateVerified: 'Проверено', triageStateVerifyFailed: 'Не испр.', triageStateUnverified: 'Не проверено', toastFindingUpdated: 'Статус обновлён', toastFindingFailed: 'Ошибка обновления: {err}', continueFixBtn: 'Исправить и проверить +1', continueFixBusy: 'Запуск…', continueFixHint: '+1 раунд · осталось {h}H / {m}M', continueFixTip: 'Продлить только этот запуск до раунда {next} / {max} для исправления и перепроверки {h} High / {m} Medium (сохранённый maxRounds не изменится)', continueFixExtBadge: '+{n} прод.', toastContinueStarted: 'Запущен доп. раунд исправления и проверки — Раунд {r} / {max}', toastContinueFailed: 'Не удалось продлить на +1 раунд: {err}',
             toastAdded: 'Добавлен {name} ({n})', toastRemoved: 'Удалён {name} ({n})',
             toastRounds: 'Макс. раундов: {n}', toastAutoPassOn: 'Автопропуск включён', toastAutoPassOff: 'Автопропуск выключен',
@@ -11295,6 +11324,7 @@
             toastDirectFixOn: 'Автоисправление и повторное ревью включены (правит Medium/High, без автокоммита)',
             toastDirectFixOff: 'Возвращён режим только чтения',
             vFixing: 'Правки ({fixer})',
+            vFixingOrigin: 'Правка в исходном чате',
             vFixingQueue: 'Правки {fixer} ({idx}/{total})',
             vFixFailed: 'Ошибка правок',
             fixRowTitle: 'Самоправка · {fixer}',
@@ -11346,7 +11376,7 @@
             stFixing: 'Правка',
             stFixApplied: 'Передача',
             stFixed: 'Исправлено',
-            crossReviewBadge: 'Кросс-ревью',
+            crossReviewBadge: 'Перепроверка',
             crossReviewTip: 'Проверка исправлений от {fixer}',
             scopeAria: 'Область ревью',
             scopeAuto: 'Авто',
@@ -11441,6 +11471,7 @@
             fixPlanReviewerPeer: 'Исправляет: {agent} (остальные ревьюеры проверяют регрессии)',
             fixPlanReviewerSequential: 'Исправляет: параллельный аудит → поочерёдное самоисправление авторами блокеров',
             undoLifoHint: 'В этом раунде несколько патчей: при пересечении откатывайте сначала более поздние.',
+            undoBlockedFixingTip: 'Дождитесь завершения активной правки, прежде чем откатывать предыдущий патч.',
             fixPlanPolicyOff: 'Ревью только для чтения (файлы проекта не изменяются)',
             leadPill: 'Lead',
             leadSetTip: 'Назначить Lead Reviewer (курация только для чтения: объединение, ранжирование, проверка, переоценка и отсев)',
@@ -11697,7 +11728,7 @@
             families: 'Devin {n} seri', devinCache: 'Devin önbelleği', builtinCatalog: 'Yerleşik katalog',
             refreshTitle: 'Yerel Orca ve Devin model listelerini yenile', dragTitle: 'Sıralamak veya grup değiştirmek için sürükleyin',
             gripAria: 'Sıralamak için Yukarı/Aşağı, grup için Sol/Sağ',
-            stPending: 'Sırada', stAccepted: 'Başlatıldı', stUnknown: 'Doğrulanmadı', stFailed: 'Başarısız', stCancelled: 'İptal edildi',
+            stPending: 'Sırada', stWaitingReReview: 'Yeniden inceleme bekliyor', stAccepted: 'Başlatıldı', stUnknown: 'Doğrulanmadı', stFailed: 'Başarısız', stCancelled: 'İptal edildi',
             stReport: 'Rapor kaydedildi', stUnparsed: 'Ayrıştırılamadı', unparsedNotice: 'Rapor ayrıştırılamadı ({slots}) — inceleyiciyi yeniden çalıştırın', covComplete: 'Tam kapsam', covPartial: 'Kısmi', covUndeclared: 'Beyan yok', covIncompleteNote: 'Eksik tam depo kapsamı: {details}', covIncompleteTip: 'İpucu: Büyük veya atlanan dosyalar için diff ya da modül kapsamlı incelemeler kullanın; aşırı büyümüş çekirdek dosyaları sorumluluklarına göre bölmek de inceleme derinliğini artırabilir.', rejectedNotice: 'Engelleyiciler yanlış pozitif olarak reddedildi — onay bekleniyor: {reason}', rejectedNoticePlain: 'Engelleyiciler yanlış pozitif olarak reddedildi — onay bekleniyor', signOffLowPrompt: 'Kalan düşük notların geçmesi için onayınız gerekiyor', signOffBtn: 'Onayla ve Geç', signOffBusy: 'Onaylanıyor…', signOffDone: 'Kullanıcı tarafından onaylandı', toastSignedOff: 'Onaylandı — karar notlarla geçti olarak güncellendi', toastSignOffFailed: 'Onay başarısız: {err}', regressionVerifiedCount: 'Regresyon geçti: önceki {n} engelleyici doğrulandı; tam kapsam yeniden incelenmedi', regressionVerifiedGeneric: 'Regresyon geçti: önceki düzeltmeler doğrulandı; tam kapsam yeniden incelenmedi', unverifiedFixNotice: 'Düzeltme bağımsız yeniden doğrulanmadı (tek inceleyici modu)', noEvidence: 'Kanıt yok', missingVerNotice: 'Eksik doğrulama ({slots}): {ids} — inceleyiciyi yeniden çalıştırın', regressionVerifiedProgress: '{verified} / {total} engelleyici doğrulandı; tam kapsam yeniden incelenmedi', triageFix: 'Düzelt', triageReject: 'Reddet', triageAcceptRisk: 'Riski kabul et', triageReasonPh: 'Kısa gerekçe (isteğe bağlı)', triageConfirm: 'Uygula', triageCancel: 'İptal', triageStateConfirmed: 'Onaylandı', triageStateDisputed: 'Tartışmalı', triageStateUserRejected: 'Reddedildi', triageStateWithdrawn: 'Geri çekildi', triageStateAuthorRejected: 'Yazar reddi', triageStateToFix: 'Düzeltilecek', triageStateFixed: 'Düzeltildi', triageStateDeferred: 'Ertelendi', triageStateAcceptedRisk: 'Risk kabul', triageStateVerified: 'Doğrulandı', triageStateVerifyFailed: 'Doğrulama başarısız', triageStateUnverified: 'Doğrulanmadı', toastFindingUpdated: 'Bulgu güncellendi', toastFindingFailed: 'Güncelleme başarısız: {err}', continueFixBtn: 'Düzelt ve tekrar incele +1', continueFixBusy: 'Başlatılıyor…', continueFixHint: '+1 tur · kalan {h}Y / {m}O', continueFixTip: 'Kayıtlı maxRounds ayarını değiştirmeden yalnızca bu çalışmayı Tur {next} / {max} olarak +1 uzatıp kalan {h} Yüksek / {m} Orta bulguyu düzelt ve yeniden incele', continueFixExtBadge: '+{n} uz.', toastContinueStarted: 'Düzeltme ve yeniden inceleme devam ediyor — Tur {r} / {max}', toastContinueFailed: '+1 tur devam ettirilemedi: {err}',
             toastAdded: '{name} eklendi ({n})', toastRemoved: '{name} çıkarıldı ({n})',
             toastRounds: 'Maks. tur: {n}', toastAutoPassOn: 'Otomatik geçiş açıldı', toastAutoPassOff: 'Otomatik geçiş kapatıldı',
@@ -11738,6 +11769,7 @@
             toastDirectFixOn: 'Otomatik düzeltme ve yeniden inceleme açıldı (Medium/High düzeltilir, commit yok)',
             toastDirectFixOff: 'Salt okunur inceleme moduna dönüldü',
             vFixing: 'Düzeltiliyor ({fixer})',
+            vFixingOrigin: 'Kaynak sohbette düzeltiliyor',
             vFixingQueue: '{fixer} düzeltiyor ({idx}/{total})',
             vFixFailed: 'Düzeltme başarısız',
             fixRowTitle: 'Öz düzeltme · {fixer}',
@@ -11789,7 +11821,7 @@
             stFixing: 'Düzeltiyor',
             stFixApplied: 'Devrediliyor',
             stFixed: 'Düzeltildi',
-            crossReviewBadge: 'Çapraz inceleme',
+            crossReviewBadge: 'Yeniden doğrulama',
             crossReviewTip: '{fixer} tarafından yapılan düzeltmeler doğrulanıyor',
             scopeAria: 'İnceleme kapsamı',
             scopeAuto: 'Oto',
@@ -11884,6 +11916,7 @@
             fixPlanReviewerPeer: 'Düzelten: {agent} (diğer inceleyiciler regresyonları doğrular)',
             fixPlanReviewerSequential: 'Düzelten: paralel denetim → engelleyici bulan inceleyicilerin sıralı öz düzeltmesi',
             undoLifoHint: 'Bu turda birden fazla yama var: çakışma varsa önce sonraki yamaları geri alın.',
+            undoBlockedFixingTip: 'Önceki yamayı geri almadan önce aktif düzeltmenin bitmesini bekleyin.',
             fixPlanPolicyOff: 'Salt okunur inceleme (proje dosyalarını değiştirmez)',
             leadPill: 'Lead',
             leadSetTip: 'Lead Reviewer olarak ayarla (salt okunur kürasyon: birleştir, sırala, doğrula, yeniden derecelendir ve ele)',
@@ -12140,7 +12173,7 @@
             families: 'Devin {n} Serien', devinCache: 'Devin-Cache', builtinCatalog: 'Integrierte Liste',
             refreshTitle: 'Lokale Orca- & Devin-Modelllisten aktualisieren', dragTitle: 'Ziehen zum Sortieren oder Verschieben',
             gripAria: 'Pfeil hoch/runter zum Sortieren, links/rechts für Gruppe',
-            stPending: 'Wartend', stAccepted: 'Gestartet', stUnknown: 'Unbestätigt', stFailed: 'Fehlgeschlagen', stCancelled: 'Abgebrochen',
+            stPending: 'Wartend', stWaitingReReview: 'Wartet auf Nachprüfung', stAccepted: 'Gestartet', stUnknown: 'Unbestätigt', stFailed: 'Fehlgeschlagen', stCancelled: 'Abgebrochen',
             stReport: 'Bericht gespeichert', stUnparsed: 'Nicht parsbar', unparsedNotice: 'Bericht nicht parsbar ({slots}) — Prüfer erneut ausführen', covComplete: 'Vollständig', covPartial: 'Teilweise', covUndeclared: 'Nicht angegeben', covIncompleteNote: 'Unvollständige Gesamt-Repo-Abdeckung: {details}', covIncompleteTip: 'Tipp: Nutze bei großen oder übersprungenen Dateien Diff- oder modulbezogene Reviews; das Aufteilen sehr großer Kerndateien nach Verantwortlichkeit verbessert ebenfalls die Prüftiefe.', rejectedNotice: 'Blocker als Fehlalarm verworfen — Bestätigung erforderlich: {reason}', rejectedNoticePlain: 'Blocker als Fehlalarm verworfen — Bestätigung erforderlich', signOffLowPrompt: 'Verbleibende Low-Hinweise erfordern deine Freigabe', signOffBtn: 'Freigeben', signOffBusy: 'Freigabe…', signOffDone: 'Vom Benutzer freigegeben', toastSignedOff: 'Freigegeben — Urteil mit Hinweisen aktualisiert', toastSignOffFailed: 'Freigabe fehlgeschlagen: {err}', regressionVerifiedCount: 'Regression bestanden: {n} Vorrunden-Blocker verifiziert; Gesamtumfang nicht erneut geprüft', regressionVerifiedGeneric: 'Regression bestanden: Vorrunden-Korrekturen verifiziert; Gesamtumfang nicht erneut geprüft', unverifiedFixNotice: 'Korrektur nicht unabhängig gegenprüft (Einzelprüfer-Korrekturmodus)', noEvidence: 'Ohne Nachweis', missingVerNotice: 'Fehlende Prüfung ({slots}) für {ids} — Prüfer erneut ausführen', regressionVerifiedProgress: '{verified} / {total} Blocker verifiziert; Gesamtumfang nicht erneut geprüft', triageFix: 'Beheben', triageReject: 'Verwerfen', triageAcceptRisk: 'Risiko akzept.', triageReasonPh: 'Kurzer Grund (optional)', triageConfirm: 'Übernehmen', triageCancel: 'Abbrechen', triageStateConfirmed: 'Bestätigt', triageStateDisputed: 'Strittig', triageStateUserRejected: 'Verworfen', triageStateWithdrawn: 'Zurückgezogen', triageStateAuthorRejected: 'Autor verw.', triageStateToFix: 'Zu beheben', triageStateFixed: 'Behoben', triageStateDeferred: 'Zurückgest.', triageStateAcceptedRisk: 'Risiko akz.', triageStateVerified: 'Verifiziert', triageStateVerifyFailed: 'Prüfung fehl.', triageStateUnverified: 'Ungeprüft', toastFindingUpdated: 'Befund aktualisiert', toastFindingFailed: 'Aktualisierung fehlgeschlagen: {err}', continueFixBtn: 'Beheben & prüfen (+1)', continueFixBusy: 'Startet…', continueFixHint: '+1 Runde · {h}H / {m}M offen', continueFixTip: 'Nur diesen Lauf auf Runde {next} / {max} erweitern, um {h} High / {m} Medium zu beheben und erneut zu prüfen (gespeicherte maxRounds unverändert)', continueFixExtBadge: '+{n} Verl.', toastContinueStarted: 'Beheben & erneut prüfen gestartet — Runde {r} / {max}', toastContinueFailed: '+1 Runde fehlgeschlagen: {err}',
             toastAdded: '{name} hinzugefügt ({n})', toastRemoved: '{name} entfernt ({n})',
             toastRounds: 'Max. Runden: {n}', toastAutoPassOn: 'Auto-Freigabe aktiviert', toastAutoPassOff: 'Auto-Freigabe deaktiviert',
@@ -12181,6 +12214,7 @@
             toastDirectFixOn: 'Auto-Fix & Nachprüfung aktiviert (behebt Medium/High-Fehler, kein Auto-Commit)',
             toastDirectFixOff: 'Zurück zum Nur-Lese-Review',
             vFixing: 'Behebt ({fixer})',
+            vFixingOrigin: 'Ursprungs-Chat korrigiert',
             vFixingQueue: 'Behebt {fixer} ({idx}/{total})',
             vFixFailed: 'Fix fehlgeschlagen',
             fixRowTitle: 'Selbst-Fix · {fixer}',
@@ -12232,7 +12266,7 @@
             stFixing: 'Behebt',
             stFixApplied: 'Übergabe',
             stFixed: 'Behoben',
-            crossReviewBadge: 'Gegenprüfung',
+            crossReviewBadge: 'Nachprüfung',
             crossReviewTip: 'Prüft Korrekturen von {fixer}',
             scopeAria: 'Prüfumfang',
             scopeAuto: 'Auto',
@@ -12327,6 +12361,7 @@
             fixPlanReviewerPeer: 'Fix-Ausführender: {agent} (andere Prüfer verifizieren Regressionen)',
             fixPlanReviewerSequential: 'Fix-Modus: paralleles Audit → sequenzieller Selbst-Fix durch Prüfer mit Blockern',
             undoLifoHint: 'Mehrere Patches in dieser Runde: bei Überschneidung spätere Patches zuerst rückgängig machen.',
+            undoBlockedFixingTip: 'Warten Sie das Ende der aktiven Korrektur ab, bevor Sie einen früheren Patch rückgängig machen.',
             fixPlanPolicyOff: 'Schreibgeschütztes Review (ändert keine Projektdateien)',
             leadPill: 'Lead',
             leadSetTip: 'Als Lead Reviewer festlegen (schreibgeschützte Kuration: zusammenführen, priorisieren, prüfen, neu bewerten & verwerfen)',
@@ -14987,41 +15022,74 @@
           return projPart + ' / ' + shortRun
         }
 
-        function computeAgentProgress(x) {
-          if (x.status === 'failed') return { ratio: 1, label: T('stFailed'), tone: 'err', isLive: false }
-          if (x.status === 'cancelled') return { ratio: 1, label: T('stCancelled'), tone: 'err', isLive: false }
+        function isQueuedReReviewerSlot(x, isPreReReview) {
+          if (!x) return false
+          if (x.stage === 'reportReady' || x.status === 'failed' || x.status === 'cancelled') return false
+          if (x.stage === 'queued' && isPreReReview) return true
+          if (isPreReReview && !x.dispatchId && x.liveState !== 'working') return true
+          return false
+        }
+
+        function computeAgentProgress(x, opts) {
+          var isPreReReview = Boolean(opts && opts.isPreReReview)
+          if (x.status === 'failed') return { ratio: 1, label: T('stFailed'), tone: 'err', isLive: false, isQueuedReReview: false }
+          if (x.status === 'cancelled') return { ratio: 1, label: T('stCancelled'), tone: 'err', isLive: false, isQueuedReReview: false }
           if (x.stage === 'reportReady') {
             var f = x.findings
             if (f && f.parsed) {
               var tone = 'pass'
               if (f.high > 0) tone = 'blocked'
               else if (f.medium > 0 || f.total > 0) tone = 'warn'
-              return { ratio: 1, label: T('stReport'), tone: tone, isLive: false }
+              return { ratio: 1, label: T('stReport'), tone: tone, isLive: false, isQueuedReReview: false }
             }
             if (f && f.verdict === 'blocked') {
-              return { ratio: 1, label: T('vBlocked'), tone: 'blocked', isLive: false }
+              return { ratio: 1, label: T('vBlocked'), tone: 'blocked', isLive: false, isQueuedReReview: false }
             }
-            return { ratio: 1, label: T('stUnparsed'), tone: 'err', isLive: false }
+            return { ratio: 1, label: T('stUnparsed'), tone: 'err', isLive: false, isQueuedReReview: false }
           }
-          if (x.stage === 'queued' || x.status === 'pending') return { ratio: 0.1, label: T('stPending'), tone: 'live', isLive: true }
-          if (x.stage === 'submitting') return { ratio: 0.25, label: T('stStarting'), tone: 'live', isLive: true }
-          if (x.stage === 'sessionCreated' || x.stage === 'terminalCreated') return { ratio: 0.38, label: T('stStarting'), tone: 'live', isLive: true }
+          if (isQueuedReReviewerSlot(x, isPreReReview)) {
+            return { ratio: 0, label: T('stWaitingReReview'), tone: 'muted', isLive: false, isQueuedReReview: true }
+          }
+          if (x.stage === 'queued' || x.status === 'pending') return { ratio: 0.1, label: T('stPending'), tone: 'live', isLive: true, isQueuedReReview: false }
+          if (x.stage === 'submitting') return { ratio: 0.25, label: T('stStarting'), tone: 'live', isLive: true, isQueuedReReview: false }
+          if (x.stage === 'sessionCreated' || x.stage === 'terminalCreated') return { ratio: 0.38, label: T('stStarting'), tone: 'live', isLive: true, isQueuedReReview: false }
           if (x.stage === 'promptDelivered') {
-            if (x.waitingOnHuman || x.liveState === 'waiting' || x.liveState === 'blocked') return { ratio: 0.68, label: T('stWaiting'), tone: 'warn', isLive: true }
-            if (x.liveState === 'done') return { ratio: 0.85, label: T('stFinalizing'), tone: 'live', isLive: true }
-            return { ratio: 0.58, label: T('stReviewing'), tone: 'live', isLive: true }
+            if (x.waitingOnHuman || x.liveState === 'waiting' || x.liveState === 'blocked') return { ratio: 0.68, label: T('stWaiting'), tone: 'warn', isLive: true, isQueuedReReview: false }
+            if (x.liveState === 'done') return { ratio: 0.85, label: T('stFinalizing'), tone: 'live', isLive: true, isQueuedReReview: false }
+            return { ratio: 0.58, label: T('stReviewing'), tone: 'live', isLive: true, isQueuedReReview: false }
           }
-          return { ratio: 0.45, label: T('stUnknown'), tone: 'warn', isLive: true }
+          return { ratio: 0.45, label: T('stUnknown'), tone: 'warn', isLive: true, isQueuedReReview: false }
         }
 
         function computeRunOverview(lr) {
           var round = Number.isSafeInteger(lr.round) && lr.round >= 1 ? lr.round : 1
           var maxRounds = lr.maxRounds || DEFAULT_MAX_REVIEW_ROUNDS
           var launched = Array.isArray(lr.launched) ? lr.launched : []
+          var fix = lr.fixHandoff || null
+          var fixHasPendingReReview = Boolean(
+            !(lr.fixPlan && lr.fixPlan.hasIndependentReReview === false && (!Array.isArray(fix && fix.reReviewers) || fix.reReviewers.length === 0))
+          )
+          var isFixing = Boolean(
+            fix &&
+              !lr.stopRequestedAt &&
+              !lr.stalledAt &&
+              (fix.phase === 'fixing' || (fix.phase === 'fixApplied' && fixHasPendingReReview))
+          )
+          var fpcPre = lr.fixPlanConfirmation
+          var preGate = lr.gate && lr.gate.verdict ? lr.gate : null
+          var isPlanConfirmingPre = Boolean(
+            !lr.stopRequestedAt &&
+              !lr.stalledAt &&
+              ((fpcPre && (fpcPre.phase === 'pending' || fpcPre.phase === 'confirming' || fpcPre.phase === 'revising')) ||
+                (preGate && preGate.verdict === 'IN_PROGRESS' && preGate.reason === 'planConfirming'))
+          )
+          var isPreReReviewPhase = Boolean(isPlanConfirmingPre || isFixing)
           var doneCount = 0
           var failedCount = 0
           var activeCount = 0
+          var queuedReReviewCount = 0
           var ratioSum = 0
+          var ratioDenom = 0
           var high = 0
           var medium = 0
           var low = 0
@@ -15032,11 +15100,16 @@
 
           for (var i = 0; i < launched.length; i++) {
             var x = launched[i]
-            var prog = computeAgentProgress(x)
-            ratioSum += prog.ratio
+            var prog = computeAgentProgress(x, { isPreReReview: isPreReReviewPhase })
+            if (prog.isQueuedReReview) {
+              queuedReReviewCount++
+            } else {
+              ratioSum += prog.ratio
+              ratioDenom++
+            }
             if (x.stage === 'reportReady') doneCount++
             else if (x.status === 'failed' || x.status === 'cancelled') failedCount++
-            else activeCount++
+            else if (!prog.isQueuedReReview) activeCount++
             if (x.findings && x.findings.parsed) {
               parsedCount++
               high += x.findings.high || 0
@@ -15051,19 +15124,21 @@
             }
           }
 
-          var avgRatio = launched.length > 0 ? Math.max(0.08, Math.min(1, ratioSum / launched.length)) : 0.08
+          var avgRatio =
+            ratioDenom > 0
+              ? Math.max(0.08, Math.min(1, ratioSum / ratioDenom))
+              : isPlanConfirmingPre
+                ? 0.25
+                : isFixing
+                  ? 0.55
+                  : 0.08
           var allowAutoPass = Boolean(lr.allowPassAtMaxRoundsWithoutMediumOrHigh)
-          var fix = lr.fixHandoff || null
-          var fixHasPendingReReview = Boolean(
-            !(lr.fixPlan && lr.fixPlan.hasIndependentReReview === false && (!Array.isArray(fix && fix.reReviewers) || fix.reReviewers.length === 0))
+          var acr = !lr.isBotHomeOnly ? lr.architectureCrossReview || null : null
+          var isLegacyArch = Boolean(
+            lr.reviewMode === 'architecture' &&
+              !lr.isBotHomeOnly &&
+              ((lr.fixPlan && lr.fixPlan.reason === 'architecture-mode') || (acr && acr.intraRound === false))
           )
-          var isFixing = Boolean(
-            fix &&
-              !lr.stopRequestedAt &&
-              !lr.stalledAt &&
-              (fix.phase === 'fixing' || (fix.phase === 'fixApplied' && fixHasPendingReReview))
-          )
-          var acr = lr.reviewMode === 'architecture' && !lr.isBotHomeOnly ? lr.architectureCrossReview || null : null
           var isArchCrossReview = Boolean(
             acr &&
               !lr.stopRequestedAt &&
@@ -15213,7 +15288,7 @@
             } else if (info > 0) {
               fbVerdict = 'PASS_WITH_NOTES'
               fbReason = 'advisoryOnly'
-            } else if (lr.reviewMode !== 'architecture' && coverageApplies && fbCoverageStatus !== 'complete') {
+            } else if (!isLegacyArch && lr.reviewScope === 'full-repo' && coverageApplies && fbCoverageStatus !== 'complete') {
               fbVerdict = 'PASS_WITH_NOTES'
               fbReason = 'incompleteCoverage'
             }
@@ -15301,7 +15376,11 @@
             } else if (isFixing || gate.reason === 'fixing') {
               var fixerSlotId = fix && (fix.fixerSlotId || fix.fixer)
               var fixerDisplay = fixerSlotId ? resolveRunSlotLabel(lr, fixerSlotId) : ''
-              if (fix && Array.isArray(fix.queue) && fix.queue.length > 1) {
+              var isOrigSessionFixHeader = Boolean(fix && (fix.owner === 'originalSession' || fix.fixerRole === 'origin'))
+              if (isOrigSessionFixHeader) {
+                verdictLabel = T('vFixingOrigin')
+                verdictClass = 'is-running'
+              } else if (fix && Array.isArray(fix.queue) && fix.queue.length > 1) {
                 var activeQIdx = fix.queue.findIndex(function (s) { return s.phase === 'fixing' })
                 var displayIdx = activeQIdx >= 0 ? activeQIdx + 1 : fix.queue.filter(function (s) { return s.phase === 'fixed' }).length
                 verdictLabel = T('vFixingQueue', {
@@ -15899,6 +15978,162 @@
             })
         }
 
+        function buildFixRowKey(targetRunId, slotId, targetReportDir, targetRound) {
+          var scopeKey = targetReportDir ? String(targetReportDir) : (targetRound ? 'r' + String(targetRound) : '')
+          return String(targetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + scopeKey + '::' + String(slotId || '')
+        }
+
+        function findFixHistoryEntryForStep(lr, roundNum, slotId) {
+          if (!lr || !Array.isArray(lr.fixHistory)) return null
+          for (var i = lr.fixHistory.length - 1; i >= 0; i--) {
+            var h = lr.fixHistory[i]
+            if (!h) continue
+            if (Number(h.round || 1) === Number(roundNum) && (h.slotId || h.agent) === slotId) {
+              return h
+            }
+          }
+          return null
+        }
+
+        function hasLaterActivePatchForRound(lr, roundNum, stepIdx, stepsInRound) {
+          if (Array.isArray(stepsInRound)) {
+            for (var sIdx = stepIdx + 1; sIdx < stepsInRound.length; sIdx++) {
+              var laterStep = stepsInRound[sIdx]
+              if (!laterStep) continue
+              var lSlot = laterStep.slotId || laterStep.agent
+              var lHist = findFixHistoryEntryForStep(lr, roundNum, lSlot)
+              var lHasPatch = Boolean(laterStep.hasPatch || laterStep.patchPath || (lHist && lHist.patchPath))
+              var lReverted = Boolean(lHist ? lHist.revertedAt : laterStep.revertedAt)
+              if (lHasPatch && !lReverted) return true
+            }
+          }
+          if (lr && Array.isArray(lr.fixHistory)) {
+            for (var hi = 0; hi < lr.fixHistory.length; hi++) {
+              var he = lr.fixHistory[hi]
+              if (he && Number(he.round || 1) > Number(roundNum) && he.patchPath && !he.revertedAt) return true
+            }
+          }
+          if (lr && lr.fixHandoff && Number(lr.round || 1) > Number(roundNum) && Array.isArray(lr.fixHandoff.queue)) {
+            for (var qi = 0; qi < lr.fixHandoff.queue.length; qi++) {
+              var qs = lr.fixHandoff.queue[qi]
+              if (qs && qs.patchPath && !qs.revertedAt) return true
+            }
+          }
+          return false
+        }
+
+        function renderUndoConfirmBar(slotId, targetRunId, targetReportDir, targetRound, files, isBusy, hasLaterPatches) {
+          var list = Array.isArray(files) ? files : []
+          var visible = list.slice(0, 5)
+          var extraCount = Math.max(0, list.length - visible.length)
+          var filesHtml =
+            list.length > 0
+              ? '<div class="run-undo-confirm-files">' +
+                visible
+                  .map(function (f) {
+                    return '<span class="run-undo-confirm-file" title="' + esc(f) + '">' + esc(f) + '</span>'
+                  })
+                  .join('') +
+                (extraCount > 0 ? '<span class="run-undo-confirm-file">+' + esc(extraCount) + '</span>' : '') +
+                '</div>'
+              : '<div class="run-undo-confirm-files"><span class="run-undo-confirm-file">' + esc(T('undoNoFiles')) + '</span></div>'
+          var lifoHtml = hasLaterPatches
+            ? '<div class="run-undo-lifo-hint" data-undo-lifo-hint="true">' + esc(T('undoLifoHint')) + '</div>'
+            : ''
+          return (
+            '<div class="run-undo-confirm" data-undo-confirm-agent="' +
+            esc(slotId) +
+            '"' +
+            (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
+            (targetRound ? ' data-target-round="' + esc(targetRound) + '"' : '') +
+            '>' +
+            '<div class="run-undo-confirm-head">' +
+            esc(T('undoConfirmTitle', { n: list.length })) +
+            '</div>' +
+            filesHtml +
+            lifoHtml +
+            '<div class="run-undo-confirm-actions">' +
+            '<button type="button" class="run-undo-cancel-btn" data-action="cancel-revert-fix-patch">' +
+            esc(T('undoCancelBtn')) +
+            '</button>' +
+            '<button type="button" class="run-undo-confirm-btn" data-action="confirm-revert-fix-patch" data-agent="' +
+            esc(slotId) +
+            '" data-slot-id="' +
+            esc(slotId) +
+            '"' +
+            (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
+            (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '') +
+            (targetRound ? ' data-target-round="' + esc(targetRound) + '"' : '') +
+            (isBusy ? ' disabled' : '') +
+            '>' +
+            esc(T('undoConfirmBtn')) +
+            '</button>' +
+            '</div>' +
+            '</div>'
+          )
+        }
+
+        function renderPatchControls(step, targetRunId, targetReportDir, hasLaterPatches, ctrlOpts) {
+          var opts = ctrlOpts || {}
+          var targetRound = opts.targetRound
+          var stepSlot = step.slotId || step.agent
+          var rowKey = buildFixRowKey(targetRunId, stepSlot, targetReportDir, targetRound)
+          var isBusy = state.revertingKey === rowKey || state.reapplyingKey === rowKey || state.revertingAgent === stepSlot
+          var isBlocked = Boolean(opts.disabled)
+          var isDisabled = isBusy || isBlocked
+          var targetAttrs =
+            (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
+            (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '') +
+            (targetRound ? ' data-target-round="' + esc(targetRound) + '"' : '')
+          var hasPatch = Boolean(step.patchPath || step.hasPatch)
+          var actionHtml = ''
+          var confirmHtml = ''
+          if (step.revertedAt) {
+            actionHtml = '<span class="run-reverted-tag">' + esc(T('patchReverted')) + '</span>'
+            if (hasPatch) {
+              actionHtml +=
+                '<button type="button" class="run-reapply-patch-btn" data-action="reapply-fix-patch" data-agent="' +
+                esc(stepSlot) +
+                '" data-slot-id="' +
+                esc(stepSlot) +
+                '"' +
+                targetAttrs +
+                (isDisabled ? ' disabled' : '') +
+                ' title="' +
+                esc(isBlocked && opts.disabledTip ? opts.disabledTip : T('reapplyPatchTip')) +
+                '">' +
+                esc(T('reapplyPatch')) +
+                '</button>'
+            }
+          } else if (hasPatch) {
+            actionHtml =
+              '<button type="button" class="run-undo-patch-btn" data-action="revert-fix-patch" data-agent="' +
+              esc(stepSlot) +
+              '" data-slot-id="' +
+              esc(stepSlot) +
+              '"' +
+              targetAttrs +
+              (isDisabled ? ' disabled' : '') +
+              ' title="' +
+              esc(isBlocked && opts.disabledTip ? opts.disabledTip : T('undoPatchTip')) +
+              '">' +
+              esc(T('undoPatch')) +
+              '</button>'
+            if (!isBlocked && state.pendingUndoKey === rowKey) {
+              var declaredFiles =
+                Array.isArray(step.declaredFiles) && step.declaredFiles.length > 0
+                  ? step.declaredFiles
+                  : Array.isArray(step.changedFiles) && step.changedFiles.length > 0
+                    ? step.changedFiles
+                    : Array.isArray(step.patchFiles)
+                      ? step.patchFiles
+                      : []
+              confirmHtml = renderUndoConfirmBar(stepSlot, targetRunId, targetReportDir, targetRound, declaredFiles, isBusy, Boolean(hasLaterPatches))
+            }
+          }
+          return { actionHtml: actionHtml, confirmHtml: confirmHtml }
+        }
+
         function renderHistoricalRoundBodyHtml(lr, viewingRound) {
           var snapObj = getCachedRoundSnapshot(lr, viewingRound)
           if (state.roundSnapshotLoading === viewingRound && !snapObj) {
@@ -16007,7 +16242,7 @@
               '</div>'
           }
 
-          // 3. Historical Fix Process card (read-only: role, owned issues, status, summary bullets, view fix summary & patch)
+          // 3. Historical Fix Process card (with LIFO Undo/Reapply controls, disabled while active fixing runs)
           var fixCardHtml = ''
           if (snapObj.fixProcess && Array.isArray(snapObj.fixProcess.steps) && snapObj.fixProcess.steps.length > 0) {
             var fp = snapObj.fixProcess
@@ -16015,22 +16250,26 @@
             var timingText = isPreFix
               ? T('histFixTimingPre', { prev: Math.max(1, snapObj.round - 1) })
               : T('histFixTimingPost')
+            var liveOvForHist = computeRunOverview(lr)
+            var undoBlockedByActiveFix = Boolean(liveOvForHist && (liveOvForHist.isFixing || liveOvForHist.isPlanConfirming))
             var stepsHtml = fp.steps
-              .map(function (st) {
+              .map(function (st, stIdx) {
                 var stSlot = st.slotId || st.agent
                 var stBase = baseAgentOf(stSlot)
                 var stIcon = ICONS[stBase] || ICONS.codex
                 var stIconCls = stIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
                 var stName = st.displayLabel || resolveRunSlotLabel(lr, stSlot)
                 var roleLabel = st.role === 'origin' ? T('histFixRoleOrigin') : st.role === 'reviewer' ? T('histFixRoleReviewer') : ''
-                var stTagCls = st.revertedAt
+                var matchedHist = findFixHistoryEntryForStep(lr, snapObj.round, stSlot)
+                var effectiveRevertedAt = matchedHist ? matchedHist.revertedAt : st.revertedAt
+                var stTagCls = effectiveRevertedAt
                   ? 'is-warn'
                   : st.phase === 'fixed'
                     ? 'is-done'
                     : st.phase === 'halted' || st.phase === 'skipped'
                       ? 'is-warn'
                       : 'is-err'
-                var stTagText = st.revertedAt
+                var stTagText = effectiveRevertedAt
                   ? T('patchReverted')
                   : st.phase === 'fixed'
                     ? T('stFixed')
@@ -16073,9 +16312,34 @@
                     esc(T('histViewPatch')) + (typeof st.patchLines === 'number' ? ' (' + esc(st.patchLines) + 'L)' : '') + '</button>'
                   )
                 }
+                var patchUi = { actionHtml: '', confirmHtml: '' }
+                if (st.hasPatch || (matchedHist && matchedHist.patchPath)) {
+                  var patchStepModel = {
+                    agent: st.agent,
+                    slotId: stSlot,
+                    hasPatch: Boolean(st.hasPatch || (matchedHist && matchedHist.patchPath)),
+                    patchPath: matchedHist && matchedHist.patchPath ? matchedHist.patchPath : undefined,
+                    revertedAt: effectiveRevertedAt,
+                    declaredFiles: matchedHist && Array.isArray(matchedHist.declaredFiles) && matchedHist.declaredFiles.length > 0
+                      ? matchedHist.declaredFiles
+                      : undefined,
+                    patchFiles: (matchedHist && Array.isArray(matchedHist.patchFiles) && matchedHist.patchFiles.length > 0)
+                      ? matchedHist.patchFiles
+                      : st.patchFiles
+                  }
+                  var targetRunIdForPatch = (matchedHist && matchedHist.runId) || snapObj.runId
+                  var targetReportDirForPatch = (matchedHist && matchedHist.reportDir) || ''
+                  var hasLaterPatch = hasLaterActivePatchForRound(lr, snapObj.round, stIdx, fp.steps)
+                  patchUi = renderPatchControls(patchStepModel, targetRunIdForPatch, targetReportDirForPatch, hasLaterPatch, {
+                    targetRound: snapObj.round,
+                    disabled: undoBlockedByActiveFix,
+                    disabledTip: undoBlockedByActiveFix ? T('undoBlockedFixingTip') : ''
+                  })
+                  if (patchUi.actionHtml) docBtns.push(patchUi.actionHtml)
+                }
                 var actionsHtml = docBtns.length > 0 ? '<div class="hist-fix-actions">' + docBtns.join('') + '</div>' : ''
                 return (
-                  '<div class="hist-fix-step" data-hist-fix-slot="' + esc(stSlot) + '" data-hist-fix-phase="' + esc(st.revertedAt ? 'reverted' : st.phase) + '">' +
+                  '<div class="hist-fix-step" data-hist-fix-slot="' + esc(stSlot) + '" data-hist-fix-phase="' + esc(effectiveRevertedAt ? 'reverted' : st.phase) + '" data-fix-history-round="' + esc(snapObj.round) + '">' +
                   '<div class="hist-fix-step-top">' +
                   '<div class="hist-fix-step-id">' +
                   '<span class="' + stIconCls + '" aria-hidden="true">' + stIcon.html + '</span>' +
@@ -16087,6 +16351,7 @@
                   metaRowHtml +
                   bulletsHtml +
                   actionsHtml +
+                  patchUi.confirmHtml +
                   '</div>'
                 )
               })
@@ -16310,13 +16575,19 @@
                 '</button>'
               : renderResetRunBtnHtml()
 
+          var isPreReReviewNow = Boolean(ov.isPlanConfirming || ov.isFixing)
+          var allLaunchedQueuedReReview =
+            isPreReReviewNow &&
+            launched.length > 0 &&
+            launched.every(function (x) { return isQueuedReReviewerSlot(x, true) })
+
           var rowsHtml = launched
             .map(function (x) {
               var rowSlotId = x.slotId || x.agent
               var rowBaseId = baseAgentOf(rowSlotId)
               var iconSpec = ICONS[rowBaseId] || ICONS.codex
               var iconCls = iconSpec.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
-              var prog = computeAgentProgress(x)
+              var prog = computeAgentProgress(x, { isPreReReview: isPreReReviewNow })
               var settings = x.effective && (x.effective.model || x.effective.effort) ? x.effective : (x.requested || {})
               var modelShort = settings.model ? String(settings.model).split('/').pop() : ''
               var modelLine = [modelShort, settings.effort ? formatEffortShort(settings.effort) : ''].filter(Boolean).join(' · ')
@@ -16348,6 +16619,8 @@
                 statusHtml = '<span class="run-stage-tag ' + readyTagCls + '">' + esc(prog.label) + '</span>'
               } else if (prog.tone === 'err') {
                 statusHtml = '<span class="run-stage-tag is-err">' + esc(prog.label) + '</span>'
+              } else if (prog.isQueuedReReview) {
+                statusHtml = '<span class="run-stage-tag is-muted" data-queued-rereview="true">' + esc(prog.label) + '</span>'
               } else {
                 var elap = x.startedAt
                   ? '<span class="run-elapsed" aria-live="off" data-elapsed-start="' + esc(x.startedAt) + '">' + esc(formatElapsed(x.startedAt)) + '</span>'
@@ -16414,7 +16687,9 @@
                   : '<div class="run-agent-id">' + agentIdInnerHtml + '</div>'
 
               return (
-                '<div class="run-agent-row" data-progress-agent="' +
+                '<div class="run-agent-row' +
+                (prog.isQueuedReReview ? ' is-queued-rereview' : '') +
+                '" data-progress-agent="' +
                 esc(rowSlotId) +
                 '" data-progress-slot="' +
                 esc(rowSlotId) +
@@ -16439,114 +16714,6 @@
               )
             })
             .join('')
-
-          function buildFixRowKey(targetRunId, slotId) {
-            return String(targetRunId || lr.runId || '') + '::' + String(slotId || '')
-          }
-
-          function renderUndoConfirmBar(slotId, targetRunId, targetReportDir, files, isBusy, hasLaterPatches) {
-            var list = Array.isArray(files) ? files : []
-            var visible = list.slice(0, 5)
-            var extraCount = Math.max(0, list.length - visible.length)
-            var filesHtml =
-              list.length > 0
-                ? '<div class="run-undo-confirm-files">' +
-                  visible
-                    .map(function (f) {
-                      return '<span class="run-undo-confirm-file" title="' + esc(f) + '">' + esc(f) + '</span>'
-                    })
-                    .join('') +
-                  (extraCount > 0 ? '<span class="run-undo-confirm-file">+' + esc(extraCount) + '</span>' : '') +
-                  '</div>'
-                : '<div class="run-undo-confirm-files"><span class="run-undo-confirm-file">' + esc(T('undoNoFiles')) + '</span></div>'
-            var lifoHtml = hasLaterPatches
-              ? '<div class="run-undo-lifo-hint" data-undo-lifo-hint="true">' + esc(T('undoLifoHint')) + '</div>'
-              : ''
-            return (
-              '<div class="run-undo-confirm" data-undo-confirm-agent="' +
-              esc(slotId) +
-              '"' +
-              (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
-              '>' +
-              '<div class="run-undo-confirm-head">' +
-              esc(T('undoConfirmTitle', { n: list.length })) +
-              '</div>' +
-              filesHtml +
-              lifoHtml +
-              '<div class="run-undo-confirm-actions">' +
-              '<button type="button" class="run-undo-cancel-btn" data-action="cancel-revert-fix-patch">' +
-              esc(T('undoCancelBtn')) +
-              '</button>' +
-              '<button type="button" class="run-undo-confirm-btn" data-action="confirm-revert-fix-patch" data-agent="' +
-              esc(slotId) +
-              '" data-slot-id="' +
-              esc(slotId) +
-              '"' +
-              (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
-              (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '') +
-              (isBusy ? ' disabled' : '') +
-              '>' +
-              esc(T('undoConfirmBtn')) +
-              '</button>' +
-              '</div>' +
-              '</div>'
-            )
-          }
-
-          function renderPatchControls(step, targetRunId, targetReportDir, hasLaterPatches) {
-            var stepSlot = step.slotId || step.agent
-            var rowKey = buildFixRowKey(targetRunId, stepSlot)
-            var isBusy = state.revertingKey === rowKey || state.reapplyingKey === rowKey || state.revertingAgent === stepSlot
-            var targetAttrs =
-              (targetRunId ? ' data-target-run-id="' + esc(targetRunId) + '"' : '') +
-              (targetReportDir ? ' data-target-report-dir="' + esc(targetReportDir) + '"' : '')
-            var actionHtml = ''
-            var confirmHtml = ''
-            if (step.revertedAt) {
-              actionHtml = '<span class="run-reverted-tag">' + esc(T('patchReverted')) + '</span>'
-              if (step.patchPath) {
-                actionHtml +=
-                  '<button type="button" class="run-reapply-patch-btn" data-action="reapply-fix-patch" data-agent="' +
-                  esc(stepSlot) +
-                  '" data-slot-id="' +
-                  esc(stepSlot) +
-                  '"' +
-                  targetAttrs +
-                  (isBusy ? ' disabled' : '') +
-                  ' title="' +
-                  esc(T('reapplyPatchTip')) +
-                  '">' +
-                  esc(T('reapplyPatch')) +
-                  '</button>'
-              }
-            } else if (step.patchPath) {
-              actionHtml =
-                '<button type="button" class="run-undo-patch-btn" data-action="revert-fix-patch" data-agent="' +
-                esc(stepSlot) +
-                '" data-slot-id="' +
-                esc(stepSlot) +
-                '"' +
-                targetAttrs +
-                (isBusy ? ' disabled' : '') +
-                ' title="' +
-                esc(T('undoPatchTip')) +
-                '">' +
-                esc(T('undoPatch')) +
-                '</button>'
-              if (state.pendingUndoKey === rowKey) {
-                var declaredFiles =
-                  Array.isArray(step.declaredFiles) && step.declaredFiles.length > 0
-                    ? step.declaredFiles
-                    : Array.isArray(step.changedFiles) && step.changedFiles.length > 0
-                      ? step.changedFiles
-                      : Array.isArray(step.patchFiles)
-                        ? step.patchFiles
-                        : []
-                confirmHtml = renderUndoConfirmBar(stepSlot, targetRunId, targetReportDir, declaredFiles, isBusy, Boolean(hasLaterPatches))
-              }
-            }
-            return { actionHtml: actionHtml, confirmHtml: confirmHtml }
-          }
 
           var leadRowHtml = ''
           if (lr.leadConfirmation && lr.leadConfirmation.phase !== 'skipped') {
@@ -16729,8 +16896,12 @@
                 var fxIcon = ICONS[stepBase] || ICONS.codex
                 var fxIconCls = fxIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
                 var fxFixerName = resolveRunSlotLabel(lr, stepSlot)
-                var peerIds = (fx.reReviewers || []).filter(function (id) { return id !== stepSlot })
-                var fxPeers = (peerIds.length > 0 ? peerIds : fx.reReviewers || [])
+                var isOrigSessionFix = fx.owner === 'originalSession' || fx.fixerRole === 'origin'
+                var rawReReviewers = Array.isArray(fx.reReviewers) ? fx.reReviewers : []
+                var peerIds = isOrigSessionFix
+                  ? rawReReviewers
+                  : rawReReviewers.filter(function (id) { return id !== stepSlot })
+                var fxPeers = (peerIds.length > 0 ? peerIds : rawReReviewers)
                   .map(function (id) { return resolveRunSlotLabel(lr, id) })
                   .join(fxSep)
                 var fxRatio =
@@ -16749,7 +16920,6 @@
                       : step.phase === 'fixed'
                         ? ' is-pass'
                         : ''
-                var isOrigSessionFix = fx.owner === 'originalSession'
                 var fxSubText =
                   step.phase === 'queued'
                     ? T('fixRowQueued')
@@ -16784,7 +16954,8 @@
                   var hasLaterActivePatch = fxSteps.slice(idx + 1).some(function (later) {
                     return Boolean(later && later.patchPath && !later.revertedAt)
                   })
-                  var patchUi = renderPatchControls(step, lr.runId, lr.reportDir, hasLaterActivePatch)
+                  var stepPatchDir = step.patchPath ? String(step.patchPath).replace(/[\\/][^\\/]+$/, '') : lr.reportDir
+                  var patchUi = renderPatchControls(step, lr.runId, stepPatchDir, hasLaterActivePatch, { targetRound: ov.round })
                   fxConfirmHtml = patchUi.confirmHtml
                   fxStatusHtml =
                     patchUi.actionHtml +
@@ -16836,92 +17007,7 @@
               .join('')
           }
 
-          // Cross-round historical fix entries (M8): keep prior rounds' patches Undo/Reapply-able after Round 2+ starts.
-          var historyEntries = Array.isArray(lr.fixHistory)
-            ? lr.fixHistory.filter(function (h) {
-                return h && h.runId && h.runId !== lr.runId && (h.patchPath || h.reportPath)
-              })
-            : []
-          if (historyEntries.length > 0) {
-            var historyHtml = historyEntries
-              .map(function (entry, hIdx) {
-                var hSlot = entry.slotId || entry.agent
-                var hBase = baseAgentOf(hSlot)
-                var hIcon = ICONS[hBase] || ICONS.codex
-                var hIconCls = hIcon.mode === 'fullbleed' ? 'reviewer-chip-icon' : 'reviewer-chip-icon is-glyph'
-                var hFixerName = resolveRunSlotLabel(lr, hSlot)
-                var hPatchUi = renderPatchControls(entry, entry.runId, entry.reportDir)
-                var hTagHtml =
-                  entry.phase === 'fixing'
-                    ? '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' + esc(T('stFixing')) + '</span>'
-                    : entry.phase === 'queued'
-                      ? '<span class="run-stage-tag">' + esc(T('stPending')) + '</span>'
-                      : entry.phase === 'failed'
-                        ? '<span class="run-stage-tag is-err">' + esc(T('stFailed')) + '</span>'
-                        : entry.phase === 'stopped'
-                          ? '<span class="run-stage-tag is-err">' + esc(T('stCancelled')) + '</span>'
-                          : entry.phase === 'skipped'
-                            ? '<span class="run-stage-tag is-warn">' + esc(T('stSkipped')) + '</span>'
-                            : entry.phase === 'halted'
-                              ? '<span class="run-stage-tag is-warn">' + esc(T('stHalted')) + '</span>'
-                              : '<span class="run-stage-tag is-done">' + esc(T('stFixed')) + '</span>'
-                var hFiles =
-                  Array.isArray(entry.declaredFiles) && entry.declaredFiles.length > 0
-                    ? entry.declaredFiles
-                    : Array.isArray(entry.changedFiles) && entry.changedFiles.length > 0
-                      ? entry.changedFiles
-                      : Array.isArray(entry.patchFiles) && entry.patchFiles.length > 0
-                        ? entry.patchFiles
-                        : []
-                var hSub = entry.reason || (hFiles.length > 0 ? hFiles.slice(0, 2).join(', ') : '')
-                var hIdInnerHtml =
-                  '<span class="' + hIconCls + '" aria-hidden="true">' + hIcon.html + '</span>' +
-                  '<div class="run-agent-meta">' +
-                  '<span class="run-agent-name">' + esc(T('fixHistoryRowTitle', { r: entry.round || 1, fixer: hFixerName })) + '</span>' +
-                  (hSub ? '<span class="run-agent-model" title="' + esc(hSub) + '">' + esc(hSub) + '</span>' : '') +
-                  '</div>'
-                var hIdHtml = entry.reportPath
-                  ? '<button type="button" class="run-agent-open-btn" data-action="open-fix-report" data-agent="' +
-                    esc(hSlot) +
-                    '" data-slot-id="' +
-                    esc(hSlot) +
-                    '" data-target-run-id="' +
-                    esc(entry.runId) +
-                    '"' +
-                    (entry.reportDir ? ' data-target-report-dir="' + esc(entry.reportDir) + '"' : '') +
-                    ' title="' +
-                    esc(T('openReportTip') + ' — ' + entry.reportPath) +
-                    '">' +
-                    hIdInnerHtml +
-                    '</button>'
-                  : '<div class="run-agent-id">' + hIdInnerHtml + '</div>'
-                return (
-                  '<div class="run-agent-row' +
-                  (!fixRowHtml && hIdx === 0 ? ' is-fix-row' : '') +
-                  '" data-fix-history-round="' +
-                  esc(entry.round || 1) +
-                  '" data-fix-history-run-id="' +
-                  esc(entry.runId) +
-                  '" data-fix-agent="' +
-                  esc(hSlot) +
-                  '" data-fix-slot="' +
-                  esc(hSlot) +
-                  '">' +
-                  '<div class="run-agent-top">' +
-                  hIdHtml +
-                  '<div class="run-agent-status">' +
-                  hPatchUi.actionHtml +
-                  hTagHtml +
-                  '</div>' +
-                  '</div>' +
-                  hPatchUi.confirmHtml +
-                  '</div>'
-                )
-              })
-              .join('')
-            fixRowHtml += historyHtml
-          }
-
+          // Prior-round fixHistory patches now live exclusively on their respective historical round via `◀ 第 k 轮 ▶`.
           var isLiveFindingsMode = Boolean(opts.isRunning || isRunEffectivelyActive(lr, ov))
           var liveTracker = null
           if (isLiveFindingsMode) {
@@ -17335,28 +17421,6 @@
             }
           }
 
-          var crossFixers =
-            Array.isArray(lr.fixedByAgents) && lr.fixedByAgents.length > 0
-              ? lr.fixedByAgents
-              : lr.fixedBy
-                ? [lr.fixedBy]
-                : []
-          var crossSep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
-          var crossFixerNames = crossFixers.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(crossSep)
-          var crossBadgeHtml = crossFixers.length > 0
-            ? '<span class="run-fix-badge" title="' +
-              esc(T('crossReviewTip', { fixer: crossFixerNames })) +
-              '">' +
-              esc(T('crossReviewBadge')) +
-              '</span>'
-            : lr.reviewMode === 'architecture' && ov.round >= 2
-              ? '<span class="run-fix-badge" data-arch-cross-badge="true" title="' +
-                esc(T('archCrossBadgeTip')) +
-                '">' +
-                esc(T('archCrossBadge')) +
-                '</span>'
-              : ''
-
           var closedCount = Number(lr.sessionsClosedCount || 0)
           var coordMetaHtml = ''
           if (closedCount > 0) {
@@ -17585,7 +17649,7 @@
           if (lr.reviewMode === 'architecture' && lr.architectureCrossReview && !lr.stopRequestedAt) {
             var acrMeta = lr.architectureCrossReview
             var acrNoteText = ''
-            var acrCls = 'run-regression-note'
+            var acrCls = 'run-info-note'
             if (acrMeta.phase === 'converged') {
               acrNoteText = T('archConvergedNote', { r: acrMeta.round, max: acrMeta.maxRounds })
             } else if (acrMeta.phase === 'maxRoundsReached') {
@@ -17623,33 +17687,12 @@
                 '</div>'
               : ''
 
-          var manualExtCount =
-            (Array.isArray(lr.manualExtensions) ? lr.manualExtensions.length : 0) +
-            (Array.isArray(lr.manualContinuations) ? lr.manualContinuations.length : 0)
-          var manualExtBadgeHtml =
-            manualExtCount > 0
-              ? '<span class="run-ext-badge" data-manual-ext-badge="true">' +
-                esc(T('continueFixExtBadge', { n: manualExtCount })) +
-                '</span>'
-              : ''
-
-          var archModeBadgeHtml =
-            lr.reviewMode === 'architecture'
-              ? '<span class="run-mode-badge is-arch" data-run-mode="architecture" title="' +
-                esc(T('reviewModeArchTip')) +
-                '">' +
-                esc(T('reviewModeArch')) +
-                '</span>'
-              : ''
-
           var headHtml = opts.hideHeader
             ? ''
             : '<div class="run-progress-head">' +
               '<div class="run-progress-left">' +
               renderRoundPagerHtml(lr, ov) +
-              manualExtBadgeHtml +
-              archModeBadgeHtml +
-              crossBadgeHtml +
+              renderRunHeaderBadgesHtml(lr, ov) +
               '<span class="run-verdict-badge ' +
               ov.verdictClass +
               '" role="status" aria-live="polite" aria-atomic="true"' +
@@ -17671,16 +17714,17 @@
               ')"></div>' +
               '</div>'
 
+          var orderedRowsHtml = allLaunchedQueuedReReview
+            ? planRowHtml + fixRowHtml + rowsHtml + leadRowHtml
+            : rowsHtml + leadRowHtml + planRowHtml + fixRowHtml
+
           return (
             '<div class="run-progress' +
             (state.progressSpotlight ? ' is-spotlight' : '') +
             '">' +
             headHtml +
             '<div class="run-agent-list">' +
-            rowsHtml +
-            leadRowHtml +
-            planRowHtml +
-            fixRowHtml +
+            orderedRowsHtml +
             '</div>' +
             (opts.hideSignOffBar ? '' : signOffHtml) +
             findingsHtml +
@@ -18603,10 +18647,8 @@
 
         function renderIdleBottomControlsHtml(snap, opts) {
           var cfg = opts || {}
-          var activeMode = getReviewMode(snap.config)
-          var isArchMode = activeMode === 'architecture'
-          var focusPh = isArchMode ? T('v3FocusPhArch') : T('v3FocusPh')
-          var focusTip = isArchMode ? T('focusTipArch') : T('focusTip')
+          var focusPh = T('v3FocusPh')
+          var focusTip = T('focusTip')
           var fixPlanHtml = cfg.includeAutoFix
             ? '<div class="rd-setup-autofix" id="cr-fix-plan-preview-slot">' +
               renderFixPlanPreviewInnerHtml(snap, false) +
@@ -18711,26 +18753,44 @@
           }
         }
 
-        function renderHeroRunBadgesHtml(lr, ov) {
+        function renderRunHeaderBadgesHtml(lr, ov) {
           if (!lr || !ov) return ''
           var out = ''
-          if (lr.manualContinueRound || (Array.isArray(lr.manualExtensions) && lr.manualExtensions.length > 0)) {
+          var manualExtCount =
+            (Array.isArray(lr.manualExtensions) ? lr.manualExtensions.length : 0) +
+            (Array.isArray(lr.manualContinuations) ? lr.manualContinuations.length : 0)
+          if (manualExtCount > 0 || lr.manualContinueRound) {
             out += '<span class="run-manual-ext-badge" data-manual-ext-badge="true" title="' + esc(T('manualExtBadgeTip')) + '">' + esc(T('manualExtBadge')) + '</span>'
           }
-          if (lr.reviewMode === 'architecture') {
-            out += '<span class="run-mode-badge is-arch" data-run-mode="architecture">' + esc(T('reviewModeArch')) + '</span>'
-          }
+          var inPreReReview = Boolean(ov.isFixing || ov.isPlanConfirming)
           var archCrossObj = lr.architectureCrossReview
           var hasActiveLeadInRun = Boolean(lr.leadReviewer && Array.isArray(lr.launched) && lr.launched.length >= 2)
-          if (!hasActiveLeadInRun && archCrossObj && (archCrossObj.intraRound === true || archCrossObj.enabled || archCrossObj.phase === 'crossReviewing' || archCrossObj.phase === 'awaitingCrossReview' || archCrossObj.phase === 'converged')) {
+          var showPeerCross = Boolean(
+            !hasActiveLeadInRun &&
+              !inPreReReview &&
+              archCrossObj &&
+              (archCrossObj.phase === 'crossReviewing' ||
+                archCrossObj.phase === 'awaitingCrossReview' ||
+                archCrossObj.phase === 'converged')
+          )
+          var crossFixers =
+            Array.isArray(lr.fixedByAgents) && lr.fixedByAgents.length > 0
+              ? lr.fixedByAgents
+              : lr.fixedBy
+                ? [lr.fixedBy]
+                : []
+          if (showPeerCross) {
             out += '<span class="run-fix-badge is-arch-cross" data-arch-cross-badge="true" title="' + esc(T('archCrossBadgeTip')) + '">' + esc(T('archCrossBadge')) + '</span>'
-          } else if (lr.fixedBy) {
-            var fixAgentsList = Array.isArray(lr.fixedByAgents) && lr.fixedByAgents.length > 0 ? lr.fixedByAgents : [lr.fixedBy]
+          } else if (!inPreReReview && crossFixers.length > 0) {
             var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
-            var fixNames = fixAgentsList.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(sep)
+            var fixNames = crossFixers.map(function (id) { return resolveRunSlotLabel(lr, id) }).join(sep)
             out += '<span class="run-fix-badge" title="' + esc(T('crossReviewTip', { fixer: fixNames })) + '">' + esc(T('crossReviewBadge')) + '</span>'
           }
           return out
+        }
+
+        function renderHeroRunBadgesHtml(lr, ov) {
+          return renderRunHeaderBadgesHtml(lr, ov)
         }
 
         function renderRetryHeroCardHtml(snap, lr, ov) {
@@ -18818,18 +18878,22 @@
         function renderSignOffHeroCardHtml(snap, lr, ov) {
           var isDispute = ov.gateReason === 'authorRejectedFindings'
           var disputeLinesHtml = ''
-          if (isDispute && lr.findingsLedger && Array.isArray(lr.findingsLedger.items)) {
-            var rejectedItems = lr.findingsLedger.items.filter(function (it) {
-              return it && it.status === 'rejected'
+          if (isDispute && lr.findingsLedger && Array.isArray(lr.findingsLedger.entries)) {
+            var rejectedItems = lr.findingsLedger.entries.filter(function (it) {
+              return (
+                it &&
+                (it.validity === 'disputed' ||
+                  (it.validity === 'rejected' && it.validityActor !== 'user' && !it.withdrawnWithEvidence))
+              )
             })
             if (rejectedItems.length > 0) {
               disputeLinesHtml = rejectedItems
                 .slice(0, 3)
                 .map(function (it) {
-                  var reason = it.decisionReason || it.reason || ''
+                  var reason = it.validityReason || it.dispositionReason || it.leadReason || it.verificationReason || ''
                   return (
                     '<div class="frozen-run-line"><strong>' +
-                    esc(it.id || '') +
+                    esc(it.issueId || '') +
                     '</strong> ' +
                     esc(it.title || '') +
                     (reason ? ' — ' + esc(reason) : '') +
@@ -19326,10 +19390,10 @@
         function countLiveDiscoveredFindings(lr, ov) {
           if (!lr) return 0
           if (Array.isArray(lr.dedupedFindings) && lr.dedupedFindings.length > 0) return lr.dedupedFindings.length
-          if (lr.findingsLedger && Array.isArray(lr.findingsLedger.items) && lr.findingsLedger.items.length > 0) {
-            return lr.findingsLedger.items.length
+          if (lr.findingsLedger && Array.isArray(lr.findingsLedger.entries) && lr.findingsLedger.entries.length > 0) {
+            return lr.findingsLedger.entries.length
           }
-          if (ov && typeof ov.total === 'number' && ov.total > 0) return ov.total
+          if (ov && typeof ov.totalIssues === 'number' && ov.totalIssues > 0) return ov.totalIssues
           var launched = Array.isArray(lr.launched) ? lr.launched : []
           var sum = 0
           for (var i = 0; i < launched.length; i++) {
@@ -20605,10 +20669,6 @@
               (rv.kind === 'patch' ? renderPatchDiffHtml(rv.content || '') : renderReportMarkdown(rv.content || ''))
           }
           var titleText = rv.fileName || (rv.kind === 'summary' ? 'review-summary.md' : T('openReport'))
-          var readerModeBadgeHtml =
-            readerMode === 'architecture'
-              ? '<span class="run-mode-badge is-arch" data-reader-mode="architecture">' + esc(T('reviewModeArch')) + '</span>'
-              : ''
           reportViewerEl.innerHTML =
             '<div class="report-viewer-head">' +
             '<button type="button" class="report-back-btn" data-action="close-report-viewer" aria-label="' +
@@ -20618,7 +20678,6 @@
             '<span>' +
             esc(T('readerBack')) +
             '</span></button>' +
-            readerModeBadgeHtml +
             '<span class="report-viewer-title" title="' +
             esc(titleText) +
             '">' +
@@ -23351,20 +23410,50 @@
             return
           }
 
+          function refreshAfterPatchUiChange(updatedRun, targetRoundNum, targetSlotId, revertedTs) {
+            var activeLr = updatedRun || state.lastLaunch
+            if (activeLr && state.roundSnapshotCache && targetRoundNum) {
+              var cacheKey = getRoundSnapshotCacheKey(activeLr, targetRoundNum)
+              var cachedSnap = state.roundSnapshotCache[cacheKey]
+              if (cachedSnap && cachedSnap.fixProcess && Array.isArray(cachedSnap.fixProcess.steps)) {
+                for (var ci = 0; ci < cachedSnap.fixProcess.steps.length; ci++) {
+                  var cStep = cachedSnap.fixProcess.steps[ci]
+                  if (cStep && (cStep.slotId || cStep.agent) === targetSlotId) {
+                    if (revertedTs !== undefined) cStep.revertedAt = revertedTs
+                    else delete cStep.revertedAt
+                  }
+                }
+              }
+            }
+            if (activeLr && isViewingHistoricalRound(activeLr)) {
+              var histSlot = document.getElementById('cr-run-progress-slot')
+              if (histSlot) {
+                histSlot.innerHTML = renderHistoricalRoundBodyHtml(activeLr, state.viewingRound)
+              } else {
+                render()
+              }
+              return
+            }
+            updateRunProgressInPlace(false)
+          }
+
           // M7: Step 1 of Undo opens an inline confirmation bar showing affected files (no window.confirm).
           if (action === 'revert-fix-patch') {
             var previewAgent = target.getAttribute('data-slot-id') || target.getAttribute('data-agent')
             var previewRunId = target.getAttribute('data-target-run-id') || (state.lastLaunch && state.lastLaunch.runId) || ''
-            if (!previewAgent || state.revertingKey || state.reapplyingKey) return
-            var rowKey = previewRunId + '::' + previewAgent
+            var previewReportDir = target.getAttribute('data-target-report-dir') || ''
+            var previewRoundRaw = Number(target.getAttribute('data-target-round') || '')
+            var previewRound = Number.isSafeInteger(previewRoundRaw) && previewRoundRaw >= 1 ? previewRoundRaw : undefined
+            if (!previewAgent || target.disabled || state.revertingKey || state.reapplyingKey) return
+            var rowKey = buildFixRowKey(previewRunId, previewAgent, previewReportDir, previewRound)
             state.pendingUndoKey = state.pendingUndoKey === rowKey ? null : rowKey
-            updateRunProgressInPlace(false)
+            refreshAfterPatchUiChange(state.lastLaunch)
             return
           }
 
           if (action === 'cancel-revert-fix-patch') {
             state.pendingUndoKey = null
-            updateRunProgressInPlace(false)
+            refreshAfterPatchUiChange(state.lastLaunch)
             return
           }
 
@@ -23372,15 +23461,18 @@
             var revertSlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent')
             var revertTargetRunId = target.getAttribute('data-target-run-id') || undefined
             var revertTargetReportDir = target.getAttribute('data-target-report-dir') || undefined
+            var revertTargetRoundRaw = Number(target.getAttribute('data-target-round') || '')
+            var revertTargetRound = Number.isSafeInteger(revertTargetRoundRaw) && revertTargetRoundRaw >= 1 ? revertTargetRoundRaw : undefined
             var reqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
             if (!revertSlot || !reqId || state.revertingKey || state.reapplyingKey) return
-            var revertKey = (revertTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + revertSlot
+            var revertKey = buildFixRowKey(revertTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '', revertSlot, revertTargetReportDir || '', revertTargetRound)
             state.revertingAgent = revertSlot
             state.revertingKey = revertKey
-            updateRunProgressInPlace(false)
+            refreshAfterPatchUiChange(state.lastLaunch)
             var revertPayload = { clientRequestId: reqId, agent: revertSlot, slotId: revertSlot }
             if (revertTargetRunId) revertPayload.targetRunId = revertTargetRunId
             if (revertTargetReportDir) revertPayload.targetReportDir = revertTargetReportDir
+            if (revertTargetRound) revertPayload.targetRound = revertTargetRound
             window.orca.plugin
               .request('cr.revertFixPatch', revertPayload)
               .then(function (res) {
@@ -23389,6 +23481,7 @@
                   state.pendingUndoKey = null
                   if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
                   showToast(T('toastPatchReverted', { name: resolveRunSlotLabel((res && res.run) || state.lastLaunch, revertSlot) }), false)
+                  refreshAfterPatchUiChange((res && res.run) || state.lastLaunch, revertTargetRound, revertSlot, Date.now())
                 } else {
                   showToast(T('toastPatchRevertFailed', { err: (res && res.error) || T('unknownError') }), true)
                 }
@@ -23399,7 +23492,7 @@
               .finally(function () {
                 state.revertingAgent = null
                 state.revertingKey = null
-                if (!drag) updateRunProgressInPlace(false)
+                if (!drag) refreshAfterPatchUiChange(state.lastLaunch)
               })
             return
           }
@@ -23572,14 +23665,17 @@
             var reapplySlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent')
             var reapplyTargetRunId = target.getAttribute('data-target-run-id') || undefined
             var reapplyTargetReportDir = target.getAttribute('data-target-report-dir') || undefined
+            var reapplyTargetRoundRaw = Number(target.getAttribute('data-target-round') || '')
+            var reapplyTargetRound = Number.isSafeInteger(reapplyTargetRoundRaw) && reapplyTargetRoundRaw >= 1 ? reapplyTargetRoundRaw : undefined
             var reapplyReqId = (state.lastLaunch && state.lastLaunch.clientRequestId) || requestId
-            if (!reapplySlot || !reapplyReqId || state.revertingKey || state.reapplyingKey) return
-            var reapplyKey = (reapplyTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '') + '::' + reapplySlot
+            if (!reapplySlot || !reapplyReqId || target.disabled || state.revertingKey || state.reapplyingKey) return
+            var reapplyKey = buildFixRowKey(reapplyTargetRunId || (state.lastLaunch && state.lastLaunch.runId) || '', reapplySlot, reapplyTargetReportDir || '', reapplyTargetRound)
             state.reapplyingKey = reapplyKey
-            updateRunProgressInPlace(false)
+            refreshAfterPatchUiChange(state.lastLaunch)
             var reapplyPayload = { clientRequestId: reapplyReqId, agent: reapplySlot, slotId: reapplySlot }
             if (reapplyTargetRunId) reapplyPayload.targetRunId = reapplyTargetRunId
             if (reapplyTargetReportDir) reapplyPayload.targetReportDir = reapplyTargetReportDir
+            if (reapplyTargetRound) reapplyPayload.targetRound = reapplyTargetRound
             window.orca.plugin
               .request('cr.reapplyFixPatch', reapplyPayload)
               .then(function (res) {
@@ -23587,6 +23683,7 @@
                 if (res && res.reapplied) {
                   if (state.snapshot) refreshScopePreview(getReviewScope(state.snapshot.config))
                   showToast(T('toastPatchReapplied', { name: resolveRunSlotLabel((res && res.run) || state.lastLaunch, reapplySlot) }), false)
+                  refreshAfterPatchUiChange((res && res.run) || state.lastLaunch, reapplyTargetRound, reapplySlot, undefined)
                 } else {
                   showToast(T('toastPatchReapplyFailed', { err: (res && res.error) || T('unknownError') }), true)
                 }
@@ -23596,7 +23693,7 @@
               })
               .finally(function () {
                 state.reapplyingKey = null
-                if (!drag) updateRunProgressInPlace(false)
+                if (!drag) refreshAfterPatchUiChange(state.lastLaunch)
               })
             return
           }

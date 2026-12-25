@@ -23,6 +23,7 @@ import type {
 import { reviewDocStrings } from '../review-i18n'
 import { readCoordinatorState } from './coordinator-state'
 import {
+  collectUnparsedReportSlots,
   evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound,
   isFixPlanConfirmationRequired,
@@ -1461,18 +1462,18 @@ function isArchitectureCrossReviewAwaitingReuse(run: Run, now = Date.now()): boo
   if (run.isBotHomeOnly || run.dispatchMode === 'direct') return false
   const intraEnabled = isIntraRoundArchCrossReviewEnabled(run)
   const acr = run.architectureCrossReview
-  if (run.reviewMode === 'architecture') {
-    if (!acr) return intraEnabled
-    if (acr.phase === 'independent' && intraEnabled) return true
+  if (intraEnabled) {
+    const allReportsReady = run.launched.length > 0 && run.launched.every(x => x.stage === 'reportReady')
+    if (allReportsReady && collectUnparsedReportSlots(run.launched).length > 0) return false
+    if (!acr) return true
+    if (acr.phase === 'independent') return true
     if (acr.phase === 'awaitingCrossReview') return isArchitectureCrossReviewAwaitingNextRound(run, now)
     if (acr.phase === 'crossReviewing') return !orchestratedWaitStale(acr.updatedAt, now)
     return false
   }
-  // Unified code mode (`reviewMode !== 'architecture'`): hold sessions open once intra-round peer
-  // cross-review has actively started (`crossReviewing`), without blocking post-review release when
-  // cross-review was not launched.
-  if (intraEnabled && acr?.phase === 'crossReviewing') {
-    return !orchestratedWaitStale(acr.updatedAt, now)
+  if (run.reviewMode === 'architecture') {
+    if (acr?.phase === 'awaitingCrossReview') return isArchitectureCrossReviewAwaitingNextRound(run, now)
+    if (acr?.phase === 'crossReviewing') return !orchestratedWaitStale(acr.updatedAt, now)
   }
   return false
 }
@@ -1625,7 +1626,7 @@ async function notifyCoordinatorConvergenceHalt(
   return delivered ? { notifiedAt: Date.now() } : { notifyError: lastError || 'Failed to notify coordinator of convergence halt' }
 }
 
-export function needsPostReviewFinalization(run: Run | null): boolean {
+export function needsPostReviewFinalization(run: Run | null, now = Date.now()): boolean {
   if (!run || !run.dispatchSettled) return false
   if (needsConvergenceHaltNotice(run)) return true
   const auditSettled = auditRoundSettledForFinalization(run)
@@ -1648,7 +1649,7 @@ export function needsPostReviewFinalization(run: Run | null): boolean {
     return true
   }
 
-  if (run.autoCloseCompletedSessions !== false && !isArchitectureCrossReviewAwaitingReuse(run)) {
+  if (run.autoCloseCompletedSessions !== false && !isArchitectureCrossReviewAwaitingReuse(run, now)) {
     for (const item of run.launched) {
       const sKey = slotKeyOf(item)
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
@@ -1733,7 +1734,7 @@ export async function finalizeRunLifecycle(options: {
   const settleGraceMs = options.settleGraceMs ?? DEFAULT_WORKER_RELEASE_SETTLE_GRACE_MS
   const retryBackoffMs = options.retryBackoffMs ?? DEFAULT_WORKER_RELEASE_RETRY_BACKOFF_MS
   const current = isExternal ? reconcileExternalRunState(run) : reconcileRunStatus(run.clientRequestId)
-  if (!current || !needsPostReviewFinalization(current)) return current
+  if (!current || !needsPostReviewFinalization(current, now)) return current
 
   const reportDir = assertReportDirInsideRoot(current.reportDir)
   // M5: Stale-recoverable exclusive lock with pid + token + expiresAt
@@ -1742,7 +1743,7 @@ export async function finalizeRunLifecycle(options: {
 
   try {
     let fresh = isExternal ? reconcileExternalRunState(current) : (reconcileRunStatus(current.clientRequestId) ?? current)
-    if (!needsPostReviewFinalization(fresh)) return fresh
+    if (!needsPostReviewFinalization(fresh, now)) return fresh
 
     const evidenceTs = latestEvidenceTimestamp(fresh)
     const expectedFingerprint = computeSummaryFingerprint(fresh)

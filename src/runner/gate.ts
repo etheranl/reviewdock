@@ -1316,7 +1316,8 @@ export function evaluateGate(run: Pick<
       return make('PASS_WITH_NOTES', 'advisoryOnly', false, round)
     }
     if (
-      run.reviewMode !== 'architecture' &&
+      !isLegacyArch &&
+      run.reviewScope === 'full-repo' &&
       coverageApplies &&
       coverageStatus !== 'complete'
     ) {
@@ -1348,10 +1349,11 @@ export function evaluateGate(run: Pick<
   if (info > 0 || archOpenTradeOffsAtStop) {
     return make('PASS_WITH_NOTES', 'advisoryOnly', archNeedsNextRound, archNeedsNextRound ? round + 1 : 1)
   }
-  // O2 (D2 default): In full-repo code mode outside convergence lock, partial or undeclared
-  // coverage prevents an unqualified PASS and caps verdict at PASS_WITH_NOTES.
+  // O2 (D2 default): In full-repo unified mode outside convergence lock (and excluding legacy read-only architecture),
+  // partial or undeclared coverage prevents an unqualified PASS and caps verdict at PASS_WITH_NOTES.
   if (
-    run.reviewMode !== 'architecture' &&
+    !isLegacyArch &&
+    run.reviewScope === 'full-repo' &&
     coverageApplies &&
     coverageStatus !== 'complete'
   ) {

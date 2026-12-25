@@ -475,6 +475,11 @@ test('L-3: line-1 summary-header streaming report waits quiet window and defers 
   const pastSec = (nowMs - 60_000) / 1000
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+  for (const s of ['codex', 'devin']) {
+    const crp = path.join(run.reportDir, `${s}-cross-review.md`)
+    fs.writeFileSync(crp, '```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+    fs.utimesSync(crp, pastSec, pastSec)
+  }
   fs.utimesSync(run.launched[0].reportPath, pastSec, pastSec)
   fs.utimesSync(run.launched[1].reportPath, pastSec, pastSec)
   const settled = reconcileRunStatus(run.clientRequestId)!

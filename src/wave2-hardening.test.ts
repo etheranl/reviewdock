@@ -353,6 +353,11 @@ test('L3: incomplete streaming report is held back until complete or quiet windo
   const priorSec = (nowMs - 60_000) / 1000
   fs.writeFileSync(orchRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   fs.writeFileSync(orchRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+  for (const s of ['codex', 'devin']) {
+    const crp = path.join(orchRun.reportDir, `${s}-cross-review.md`)
+    fs.writeFileSync(crp, '```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+    fs.utimesSync(crp, priorSec, priorSec)
+  }
   fs.utimesSync(orchRun.launched[0].reportPath, priorSec, priorSec)
   fs.utimesSync(orchRun.launched[1].reportPath, priorSec, priorSec)
   const settledOrch = reconcileRunStatus(orchRun.clientRequestId)!

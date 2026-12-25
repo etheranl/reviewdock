@@ -1126,10 +1126,11 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
         isCoordinatedStrategy &&
         entry.status !== 'failed' &&
         (entry.dispatchId || entry.status === 'dispatched' || entry.status === 'completed') &&
-        (item.status === 'unknown' || item.status === 'pending')
+        (item.status === 'unknown' || item.status === 'pending' || item.stage === 'queued')
       ) {
         item.status = 'accepted'
         item.stage = 'promptDelivered'
+        if (!item.startedAt) item.startedAt = coordState.updatedAt || Date.now()
         delete item.error
         changed = true
       }
@@ -1188,10 +1189,11 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
       isCoordinatedStrategy &&
       parsed.ok === true &&
       parsed.dispatchId &&
-      (item.status === 'unknown' || item.status === 'pending')
+      (item.status === 'unknown' || item.status === 'pending' || item.stage === 'queued')
     ) {
       item.status = 'accepted'
       item.stage = 'promptDelivered'
+      if (!item.startedAt) item.startedAt = Math.floor(info.mtimeMs) || Date.now()
       delete item.error
       changed = true
     }

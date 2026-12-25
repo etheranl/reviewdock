@@ -3505,6 +3505,9 @@ test('wrapped dispatch-codex.out parsing, dispatch_inactive worker-release retry
   }))
   fs.writeFileSync(run.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
   fs.writeFileSync(run.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nOK\n')
+  for (const s of ['codex', 'antigravity']) {
+    fs.writeFileSync(path.join(run.reportDir, `${s}-cross-review.md`), '```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  }
 
   const t0 = 1_800_000_000_000
   const pass1 = (await finalizeRunLifecycle({ run, uiLocale: 'zh', execute: execMock, now: t0, retryBackoffMs: 2_500 }))!
@@ -4985,6 +4988,9 @@ test('v1.4.1 active native Chat reuse (structuredHostOwned: true), second-round 
   // Verify finalizeRunLifecycle protects the reused original Chat while releasing sub-reviewers
   fs.writeFileSync(firstRun.launched[0].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
   fs.writeFileSync(firstRun.launched[1].reportPath, '<!-- reviewdock-summary {"round":1,"verdict":"PASS","high":0,"medium":0,"low":0,"info":0} -->\nClean\n')
+  for (const s of ['antigravity', 'devin']) {
+    fs.writeFileSync(path.join(firstRun.reportDir, `${s}-cross-review.md`), '```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+  }
   fs.writeFileSync(path.join(firstRun.reportDir, 'dispatch-antigravity.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_sub_ag', handle: 'orca_session_id:' + sub1Uuid, mode: 'structured' } }))
   fs.writeFileSync(path.join(firstRun.reportDir, 'dispatch-devin.out'), JSON.stringify({ ok: true, result: { dispatchId: 'ctx_sub_dv', handle: 'orca_session_id:' + sub2Uuid, mode: 'structured' } }))
   const reconciledFirst = reconcileRunStatus(firstRun.clientRequestId)!

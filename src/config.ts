@@ -2509,11 +2509,9 @@ export function formatStatusSummary(
     firstLine = dict.single(isExtraSlotId(slotId) ? formatSlotDisplayLabel(slotId, choice, undefined, reviewers, config.extraSlots?.[slotId]?.label) : base)
   }
   const devinVendor = config.agents.devin.vendor === 'Other' ? dict.otherVendor : config.agents.devin.vendor
-  const roundsLine = config.reviewMode === 'architecture'
-    ? dict.archRounds(config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
-    : options?.isBotHomeOnly
-      ? dict.botReadOnlyRounds(config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
-      : dict.rounds(config.reviewPolicy.maxRounds, config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+  const roundsLine = options?.isBotHomeOnly
+    ? dict.botReadOnlyRounds(config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
+    : dict.rounds(config.reviewPolicy.maxRounds, config.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh)
   const tooltip = [
     firstLine,
     `Codex: ${formatAgentSummary(config.agents.codex)}`,

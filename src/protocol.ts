@@ -1643,11 +1643,11 @@ declare module 'orca' {
       output: CrReadReportResult
     }
     'cr.revertFixPatch': {
-      input: { clientRequestId: string; agent: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+      input: { clientRequestId: string; agent: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string; targetRound?: number }
       output: { reverted: boolean; run: CrReviewLaunchResult; error?: string }
     }
     'cr.reapplyFixPatch': {
-      input: { clientRequestId: string; agent: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string }
+      input: { clientRequestId: string; agent: ReviewerSlotId; slotId?: ReviewerSlotId; targetRunId?: string; targetReportDir?: string; targetRound?: number }
       output: { reapplied: boolean; run: CrReviewLaunchResult; error?: string }
     }
     'cr.pongVisibility': {

@@ -781,6 +781,11 @@ test('parses wrapped dispatch-codex.out, retries worker-release after dispatch_i
       result: { dispatchId: 'ctx_devin_stuck', runId: 'run_orch_wrapped', terminal: 'structworker_devin_1', mode: 'structured' }
     }))
 
+    // Settle intra-round peer cross-review so Round 1 is ready for post-review session release under unified Item #117 rules.
+    for (const s of ['codex', 'antigravity', 'devin']) {
+      fs.writeFileSync(path.join(runDir, `${s}-cross-review.md`), '```reviewdock-cross-review\n{"round":1,"converged":true,"agreements":[],"disagreements":[],"additions":[]}\n```\n')
+    }
+
     const clientId = 'req_close_policy_0001'
     const run: CrReviewLaunchResult = {
       runId: 'run-close-1',
@@ -2177,8 +2182,8 @@ if (args[0] === 'terminal' && args[1] === 'list') {
     assert.equal(readConfigFile(cfgPath).config.reviewMode, 'architecture')
     const archTipEn = formatStatusSummary(written.config, 'en').tooltip
     const archTipZh = formatStatusSummary(written.config, 'zh').tooltip
-    assert.ok(/Architecture.*read-only.*1 round/i.test(archTipEn), 'I3: EN status bar tooltip shows Architecture read-only 1 round: ' + archTipEn)
-    assert.ok(archTipZh.includes('架构方案') && archTipZh.includes('1 轮'), 'I3: ZH status bar tooltip shows Architecture read-only 1 round: ' + archTipZh)
+    assert.ok(/Max rounds:\s*5/i.test(archTipEn) && !/Architecture.*read-only/i.test(archTipEn), 'Unified status bar tooltip uses configured maxRounds even with legacy reviewMode: ' + archTipEn)
+    assert.ok(archTipZh.includes('最大评审轮数：5 轮') && !archTipZh.includes('架构方案'), 'Unified ZH status bar tooltip uses configured maxRounds even with legacy reviewMode: ' + archTipZh)
   } finally {
     main.deactivate()
     if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH

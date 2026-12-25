@@ -1264,7 +1264,7 @@ export function buildCoordinatorSpecMarkdown(
       const crossSpecPath = path.join(run.reportDir, `spec-cross-${slotId}.md`)
       const crossOutPath = path.join(run.reportDir, `dispatch-cross-${slotId}.out`)
       const crossErrPath = path.join(run.reportDir, `dispatch-cross-${slotId}.err`)
-      const crossTaskTitle = `[CR Arch R${round}.2] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})`
+      const crossTaskTitle = `[CR R${round}.2] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})`
       if (isWin) {
         const psArgs: string[] = [
           `'orchestration'`, `'worker-start'`,
@@ -1311,14 +1311,14 @@ export function buildCoordinatorSpecMarkdown(
           `$crossSpec = Join-Path ${powershellSingleQuote(run.reportDir)} "spec-cross-$slotId.md"`,
           `$crossOut = Join-Path ${powershellSingleQuote(run.reportDir)} "dispatch-cross-$slotId.out"`,
           `$crossErr = Join-Path ${powershellSingleQuote(run.reportDir)} "dispatch-cross-$slotId.err"`,
-          '$sendOut = Invoke-OrcaCapture @(\'orchestration\', \'send\', \'--environment\', \'local\', \'--to\', "dispatch:$r1DispatchId", \'--from\', \'reviewdock\', \'--type\', \'handoff\', \'--subject\', ' + powershellSingleQuote(`[CR Arch R${round}.2] Peer Cross-Review`) + ', \'--body-file\', $crossSpec, \'--json\') $crossOut $crossErr',
+          '$sendOut = Invoke-OrcaCapture @(\'orchestration\', \'send\', \'--environment\', \'local\', \'--to\', "dispatch:$r1DispatchId", \'--from\', \'reviewdock\', \'--type\', \'handoff\', \'--subject\', ' + powershellSingleQuote(`[CR R${round}.2] Peer Cross-Review`) + ', \'--body-file\', $crossSpec, \'--json\') $crossOut $crossErr',
           '```'
         ].join('\n')
       : [
           '```sh',
           `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
           '# Prefer reusing each reviewer\'s live Sub-phase r.1 session inside the SAME round directory:',
-          `"$ORCA" orchestration send --environment local --to "dispatch:$R1_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR Arch R${round}.2] Peer Cross-Review`)} --body-file "${run.reportDir}/spec-cross-$SLOT_ID.md" --json >"${run.reportDir}/dispatch-cross-$SLOT_ID.out" 2>"${run.reportDir}/dispatch-cross-$SLOT_ID.err"`,
+          `"$ORCA" orchestration send --environment local --to "dispatch:$R1_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR R${round}.2] Peer Cross-Review`)} --body-file "${run.reportDir}/spec-cross-$SLOT_ID.md" --json >"${run.reportDir}/dispatch-cross-$SLOT_ID.out" 2>"${run.reportDir}/dispatch-cross-$SLOT_ID.err"`,
           '```'
         ].join('\n')
 
@@ -1326,7 +1326,7 @@ export function buildCoordinatorSpecMarkdown(
       `## Step 2.2 — Sub-phase ${round}.2 Intra-Round Peer Cross-Review (Inside Round ${round} — Does NOT Consume Round ${round + 1})`,
       [
         `Peer cross-review runs **inside Round ${round}** right after all Sub-phase ${round}.1 independent reports land (when \`prepare-triage.mjs\` returns \`architectureCrossReview.action === "run-intra-round-cross-review"\`) and **BEFORE** Lead curation or any modification:`,
-        `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "cross-reviewing"\`, \`reviewMode: "architecture"\`, and \`crossReviewDispatches\`.`,
+        `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "cross-reviewing"\`${isArchitecture ? ', `reviewMode: "architecture"`' : ''}, and \`crossReviewDispatches\`.`,
         `2. Write strictly read-only \`${run.reportDir}/spec-cross-<slotId>.md\` for EVERY reviewer in \`${originLineup.join(', ')}\` containing:`,
         `   - All **peers’** Sub-phase ${round}.1 report paths (\`${run.reportDir}/<peerSlot>-review.md\`) plus \`proposal-brief.md\` if present;`,
         `   - **Strict O8 Intra-Round Isolation (Sub-phase ${round}.2)**: reviewers MUST read all peers' \`*-review.md\` (${round}.1) reports, and MUST **NEVER** read any sibling reviewer's in-progress \`*-cross-review.md\` or \`spec-cross-*.md\` (${round}.2) file inside \`${run.reportDir}\`;`,
@@ -2135,7 +2135,7 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
       const specPath = path.join(roundDir, `spec-cross-${slotId}.md`)
       const outPath = path.join(roundDir, `dispatch-cross-${slotId}.out`)
       const errPath = path.join(roundDir, `dispatch-cross-${slotId}.err`)
-      const taskTitle = `[CR Arch R${nextRound}.2] ${sanitizeInlineRepoValue(run.project, 80) || 'project'} (${resolveSlotDisplay(slotId)})`
+      const taskTitle = `[CR R${nextRound}.2] ${sanitizeInlineRepoValue(run.project, 80) || 'project'} (${resolveSlotDisplay(slotId)})`
       return `- \`${slotId}\`: fallback \`${buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle })}\``
     })
     const crossReuseCmd = isWin
@@ -2145,13 +2145,13 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
           `$crossSpec = Join-Path ${powershellSingleQuote(roundDir)} "spec-cross-$slotId.md"`,
           `$crossOut = Join-Path ${powershellSingleQuote(roundDir)} "dispatch-cross-$slotId.out"`,
           `$crossErr = Join-Path ${powershellSingleQuote(roundDir)} "dispatch-cross-$slotId.err"`,
-          `Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$r1DispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(`[CR Arch R${nextRound}.2] Peer Cross-Review`)}, '--body-file', $crossSpec, '--json') $crossOut $crossErr`,
+          `Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$r1DispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(`[CR R${nextRound}.2] Peer Cross-Review`)}, '--body-file', $crossSpec, '--json') $crossOut $crossErr`,
           '```'
         ].join('\n')
       : [
           '```sh',
           `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
-          `"$ORCA" orchestration send --environment local --to "dispatch:$R1_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR Arch R${nextRound}.2] Peer Cross-Review`)} --body-file "${roundDir}/spec-cross-$SLOT_ID.md" --json >"${roundDir}/dispatch-cross-$SLOT_ID.out" 2>"${roundDir}/dispatch-cross-$SLOT_ID.err"`,
+          `"$ORCA" orchestration send --environment local --to "dispatch:$R1_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR R${nextRound}.2] Peer Cross-Review`)} --body-file "${roundDir}/spec-cross-$SLOT_ID.md" --json >"${roundDir}/dispatch-cross-$SLOT_ID.out" 2>"${roundDir}/dispatch-cross-$SLOT_ID.err"`,
           '```'
         ].join('\n')
 
