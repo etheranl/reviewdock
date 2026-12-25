@@ -4,7 +4,7 @@
   <p><strong>Deja que Codex, Claude, Gemini, Devin y Cursor revisen juntos tu código y arquitectura en Orca — 100 % local.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Abrir en Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Cambios v2.0.0</a> ·
+    <a href="../CHANGELOG.md">Cambios v2.1.0</a> ·
     <a href="../LICENSE">Licencia MIT</a> ·
     <span>11 idiomas</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Banco de revisión multiagente de código y arquitectura para Orca" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Banco de revisión multiagente de código y arquitectura para Orca" width="100%" />
 </div>
 
 ---
@@ -94,11 +94,11 @@ ReviewDock funciona como plugin `trusted-worker` con **5 capacidades mínimas** 
 
 ## Opcional: Skill de chat `/cr`
 
-Instala la skill en inglés fijada a `v2.0.0` para iniciar ciclos multirronda con `/cr` en cualquier chat de proyecto:
+Instala la skill en inglés fijada a `v2.1.0` para iniciar ciclos multirronda con `/cr` en cualquier chat de proyecto:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

@@ -174,7 +174,7 @@ test('panel/index.html exposes all 4 primary agents, 4 secondary agents, standal
     assert.ok(html.includes(token), `panel CSS must map official Orca token ${token}`)
   }
   const manifestJson = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  assert.equal(manifestJson.version, '2.0.0', 'manifest version must remain 2.0.0')
+  assert.equal(manifestJson.version, '2.1.0', 'manifest version must remain 2.1.0')
   assert.equal(manifestJson.engines?.orca, '>=1.4.291', 'engines.orca must satisfy >=1.4.291 for whenHidden: keep')
   assert.equal(manifestJson.contributes?.panels?.[0]?.whenHidden, 'keep', 'panel contribution must set whenHidden: keep')
   assert.equal((manifestJson.capabilities || []).length, 5, 'capabilities must stay at exact 5')

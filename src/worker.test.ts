@@ -2203,13 +2203,13 @@ test('Orca Bots workspace always targets current conversation in bot-home-readon
   const fakeHome = path.join(dir, 'fake-home')
   const tradeBotDir = path.join(fakeHome, '.orca', 'bots', 'trade')
   const tradeContractDir = path.join(fakeHome, 'orca', 'workspaces', 'trade-contract', 'main')
-  const nocturneDir = path.join(fakeHome, 'orca', 'workspaces', 'nocturne-wallet', 'main')
+  const sampleAppDir = path.join(fakeHome, 'orca', 'workspaces', 'sample-app', 'main')
   const cfgPath = path.join(dir, 'cr-models.json')
   const reportsDir = path.join(dir, 'reports')
   const cliLog = path.join(dir, 'cli.jsonl')
   const fakeCli = path.join(dir, 'fake-orca')
 
-  for (const d of [tradeBotDir, tradeContractDir, nocturneDir]) fs.mkdirSync(d, { recursive: true })
+  for (const d of [tradeBotDir, tradeContractDir, sampleAppDir]) fs.mkdirSync(d, { recursive: true })
   fs.writeFileSync(path.join(tradeBotDir, 'SOUL.md'), '# Trade Bot\n')
   fs.writeFileSync(path.join(tradeBotDir, 'MEMORY.md'), '# Private Memory\n')
   fs.writeFileSync(path.join(tradeBotDir, 'bot.json'), '{"name":"trade"}\n')
@@ -2219,7 +2219,7 @@ test('Orca Bots workspace always targets current conversation in bot-home-readon
 
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
-  for (const repo of [tradeContractDir, nocturneDir]) {
+  for (const repo of [tradeContractDir, sampleAppDir]) {
     git(repo, 'init', '-b', 'main')
     git(repo, 'config', 'user.email', 'test@example.com')
     git(repo, 'config', 'user.name', 'Test')
@@ -2304,7 +2304,7 @@ else:
   }
   const rows: MockRow[] = [
     { id: 'folder:bot-trade', name: 'trade', kind: 'folder', path: tradeBotDir, branch: null, hostId: null, project: 'Bots' },
-    { id: 'wt-nocturne', name: 'main', kind: 'worktree', path: nocturneDir, branch: 'main', hostId: 'local', project: 'nocturne-wallet' },
+    { id: 'wt-sample-app', name: 'main', kind: 'worktree', path: sampleAppDir, branch: 'main', hostId: 'local', project: 'sample-app' },
     { id: 'wt-trade-contract', name: 'main', kind: 'worktree', path: tradeContractDir, branch: 'main', hostId: 'local', project: 'trade-contract' }
   ]
   let activeId = 'folder:bot-trade'
@@ -2397,7 +2397,7 @@ else:
     assert.equal(focusFromBot.workspaceSwitched, false, 'already in Bot workspace — must NOT yank user away')
     assert.equal(openedWorkspaces.length, 0)
 
-    activeId = 'wt-nocturne'
+    activeId = 'wt-sample-app'
     const focusFromOther = await worker.request('cr.focusRunSession', { clientRequestId: 'req-bot-chat-code-1' })
     assert.equal(focusFromOther.workspaceId, 'folder:bot-trade')
     assert.equal(focusFromOther.workspaceSwitched, true)

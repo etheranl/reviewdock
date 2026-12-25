@@ -4,7 +4,7 @@
   <p><strong>Запустите совместное ревью кода и архитектуры в Orca силами Codex, Claude, Gemini, Devin и Cursor — 100% локально.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Открыть в Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Список изменений v2.0.0</a> ·
+    <a href="../CHANGELOG.md">Список изменений v2.1.0</a> ·
     <a href="../LICENSE">Лицензия MIT</a> ·
     <span>11 языков</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Мультиагентный инструмент ревью кода и архитектуры для Orca" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Мультиагентный инструмент ревью кода и архитектуры для Orca" width="100%" />
 </div>
 
 ---
@@ -94,11 +94,11 @@ ReviewDock работает как плагин `trusted-worker` с **5 мини
 
 ## Опционально: навык чата `/cr`
 
-Установите англоязычный навык, закреплённый на `v2.0.0`, чтобы запускать многораундовые циклы командой `/cr` в любом чате проекта:
+Установите англоязычный навык, закреплённый на `v2.1.0`, чтобы запускать многораундовые циклы командой `/cr` в любом чате проекта:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

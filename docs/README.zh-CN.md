@@ -4,7 +4,7 @@
   <p><strong>让 Codex、Claude、Gemini、Devin 与 Cursor 在 Orca 中联合评审你的代码与架构——100% 本地运行。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>在 Orca 中打开 →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.0.0 更新日志</a> ·
+    <a href="../CHANGELOG.md">v2.1.0 更新日志</a> ·
     <a href="../LICENSE">MIT 协议</a> ·
     <span>11 种语言</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Orca 多代理代码与架构联合评审工作台" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Orca 多代理代码与架构联合评审工作台" width="100%" />
 </div>
 
 ---
@@ -94,11 +94,11 @@ ReviewDock 作为 Orca `trusted-worker` 插件仅声明 **5 项最小必要权�
 
 ## 可选：安装 `/cr` 对话技能
 
-如果你希望在任意项目对话中直接输入 `/cr` 启动多轮评审，可安装固定至 `v2.0.0` 的纯英文内置技能：
+如果你希望在任意项目对话中直接输入 `/cr` 启动多轮评审，可安装固定至 `v2.1.0` 的纯英文内置技能：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

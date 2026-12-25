@@ -4,7 +4,7 @@
   <p><strong>Orca에서 Codex, Claude, Gemini, Devin, Cursor가 코드와 아키텍처를 함께 리뷰합니다 — 100% 로컬 실행.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca에서 열기 →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.0.0 변경 이력</a> ·
+    <a href="../CHANGELOG.md">v2.1.0 변경 이력</a> ·
     <a href="../LICENSE">MIT 라이선스</a> ·
     <span>11개 언어 지원</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Orca 멀티 에이전트 코드 및 아키텍처 리뷰 워크벤치" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Orca 멀티 에이전트 코드 및 아키텍처 리뷰 워크벤치" width="100%" />
 </div>
 
 ---
@@ -94,11 +94,11 @@ ReviewDock은 Orca `trusted-worker` 플러그인으로서 **최소 5개 권한**
 
 ## 선택 사항: `/cr` 채팅 스킬
 
-프로젝트 채팅에서 `/cr`로 다중 라운드 리뷰를 실행하려면 `v2.0.0` 고정 영문 스킬을 설치하세요:
+프로젝트 채팅에서 `/cr`로 다중 라운드 리뷰를 실행하려면 `v2.1.0` 고정 영문 스킬을 설치하세요:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

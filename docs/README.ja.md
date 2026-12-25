@@ -4,7 +4,7 @@
   <p><strong>Codex・Claude・Gemini・Devin・Cursor が Orca 内でコードとアーキテクチャを並列レビュー — 100% ローカル動作。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca で開く →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.0.0 変更履歴</a> ·
+    <a href="../CHANGELOG.md">v2.1.0 変更履歴</a> ·
     <a href="../LICENSE">MIT ライセンス</a> ·
     <span>11 言語対応</span>
   </p>
@@ -21,7 +21,7 @@
     <a href="README.tr.md">Türkçe</a> ·
     <a href="README.de.md">Deutsch</a>
   </p>
-  <img src="../assets/cover.png" alt="ReviewDock v2.0.0 — Orca 向けマルチエージェントコード＆アーキテクチャレビューワークベンチ" width="100%" />
+  <img src="../assets/cover.png" alt="ReviewDock v2.1.0 — Orca 向けマルチエージェントコード＆アーキテクチャレビューワークベンチ" width="100%" />
 </div>
 
 ---
@@ -94,11 +94,11 @@ ReviewDock は Orca `trusted-worker` プラグインとして **最小 5 権限*
 
 ## 任意：`/cr` チャットスキル
 
-プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v2.0.0` 固定の英語版スキルを導入できます：
+プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v2.1.0` 固定の英語版スキルを導入できます：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.0.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.0/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

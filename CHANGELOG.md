@@ -2,6 +2,30 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [2.1.0] - 2026-12-25
+
+### Added
+- **Pre-Fix Plan Negotiation & Fail-Closed Confirmation (`plan-confirming`)**:
+  - Whenever the effective fixer is a non-reviewer session (**Auto-fix: This session** / `origin`) and actionable **High / Medium** blocking findings remain, the fixer must now first author `<reportDir>/fix-plan.md` (`reviewdock-fix-plan`) and obtain structured, read-only approval (`reviewdock-fix-plan-approval`) from the **★ Lead Reviewer** (when designated) or the blocking-finding proposers before editing any code.
+  - Enforces bounded negotiation (maximum 2 attempts with replay protection and item-level override validation via `prepare-triage.mjs --check-fix-plan`), reuses live confirmer sessions in-round (holding required confirmers open while releasing non-confirmers promptly), routes continuation confirmers through Step 1.75 Devin/Codex launch hooks with isolated cursor namespaces, and fails closed with zero code edits (`fixPlanRejected` / `fixPlanUnparsed`) if rejected or unparseable.
+  - Surfaces a compact 11-locale **Confirming fix plan** running status, clickable **View plan** Markdown reader, and clear fail-closed notices across the sidebar panel and historical round snapshots.
+
+### Fixed
+- **Accurate Active Blocker Counting & Convergence**:
+  - Excluded verified-fixed (`passed`), dismissed, accepted-risk, Lead-rejected, withdrawn, and merged-away historical ledger entries from active `high` / `medium` / `blocking` gate counts, convergence oscillation checks, and per-round history snapshots so settled or pruned findings never block convergence or inflate badge counts.
+- **Live Mid-Run Findings Push & Entrance Animations**:
+  - Tracked per-workspace watcher broadcast signatures in `src/worker.ts` so `ensureRunWatcher` pushes `cr.runChanged` immediately when Reviewer 1 finishes mid-run without spamming unchanged ticks.
+  - Prevented `restoreWorkspace()` from wiping `.is-new` / `.is-updated` classes before first paint, short-circuited no-op revision and heartbeat polls in `receiveRun()` so in-flight 1.4s live-finding animations and Stop button focus are never aborted mid-flight, and calibrated subtle entrance slide and primary-tinted highlight motion on Apple macOS transparent rows across Dark and Light themes (respecting `prefers-reduced-motion`).
+- **Running-Card Clarity, Historical-Round Patch Undo & Legacy Unified-Mode Bugs**:
+  - Moved prior-round `fixHistory` Undo / Reapply cleanly out of active Round cards into the `◀ Round k ▶` historical pager with `targetRound` resolution, cross-round LIFO guard, snapshot cache invalidation, and an active-fix concurrency lock.
+  - Kept queued continuation re-reviewers quietly rendered as **Waiting for re-review** (`stage: "queued"`, zero fake timers or pulsing dots) beneath the active fix row during `plan-confirming` / `fixing`, consolidated run header badges (dedicated **Origin fixing** status label, removed stale `Architecture` and false `Cross-review` pills, full `origin` re-reviewers subtitle), and resolved 6 legacy `reviewMode` / `findingsLedger.entries` edge bugs across `spec.ts`, `finalize.ts`, `gate.ts`, `config.ts`, and `panel/index.html`.
+
+### Changed
+- **Panel Dead-Code Cleanup**:
+  - Pruned ~2,830 net lines of dead CSS (152 blocks across 93 zero-reference classes), 119 unused 11-locale i18n keys (backed by an automated `T(...)` literal completeness invariant), and unreachable legacy click handlers in `panel/index.html` while preserving 100% backward compatibility for existing user configurations and historical report archives.
+- **Release Metadata & 11-Locale Documentation Parity**:
+  - Bumped `orca-plugin.json` to `v2.1.0` (retaining the exact **5 minimal capabilities**, **3 commands**, `"whenHidden": "keep"`, and `"engines": { "orca": ">=1.4.291" }` — zero re-consent required) and updated pinned `/cr` skill install URLs across `README.md` and all 10 localized `docs/README.*.md` guides to `v2.1.0`.
+
 ## [2.0.0] - 2026-12-25
 
 ### Added

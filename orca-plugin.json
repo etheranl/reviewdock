@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "reviewdock",
   "name": "ReviewDock",
-  "version": "2.0.0",
-  "description": "Parallel multi-agent code & architecture review in Orca across Codex, Claude, Gemini, Devin & Cursor. Unified 6-tier scope, auto cross-review or Lead curation, multi-round pager, live findings, and one-click patch undo — 100% local.",
+  "version": "2.1.0",
+  "description": "Parallel multi-agent code & architecture review in Orca across Codex, Claude, Gemini, Devin & Cursor. Unified 6-tier scope, auto cross-review or Lead curation, pre-fix plan approval, multi-round pager, live findings & patch undo — 100% local.",
   "author": {
     "name": "etheranl",
     "url": "https://github.com/etheranl"
@@ -14,30 +14,30 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "ReviewDock v2.0.0 overview: Apple macOS HIG sidebar, unified 6-tier review, multi-round pager, Lead curation, and patch undo"
+    "alt": "ReviewDock v2.1.0 overview: Apple macOS HIG sidebar, unified 6-tier review, multi-round pager, Lead curation, and patch undo"
   },
   "screenshots": [
     {
       "path": "assets/screenshot-dark.png",
-      "alt": "ReviewDock v2.0.0 dark setup: 6-tier scope, top Auto-fix, macOS HIG sidebar, Codex Fast hook, Devin picker, and (+) slots",
+      "alt": "ReviewDock v2.1.0 dark setup: 6-tier scope, top Auto-fix, macOS HIG sidebar, Codex Fast hook, Devin picker, and (+) slots",
       "caption": "Unified 6-tier scope, top Auto-fix, macOS HIG sidebar, Codex Fast hook, Devin 3-stage picker, and (+) slots",
       "theme": "dark"
     },
     {
       "path": "assets/screenshot-lead-flow.png",
-      "alt": "ReviewDock v2.0.0 multi-round pager and continuation with Lead curation, clickable file:line jumps, triage, and patch undo",
+      "alt": "ReviewDock v2.1.0 multi-round pager and continuation with Lead curation, clickable file:line jumps, triage, and patch undo",
       "caption": "Multi-round pager (R1/R2), editable Auto-fix & roster, Lead #1/#2 ranking, inline triage, and LIFO patch undo",
       "theme": "dark"
     },
     {
       "path": "assets/screenshot-architecture.png",
-      "alt": "ReviewDock v2.0.0 running view with live progressive findings, peer cross-review, 48px Stop bar, and built-in report reader",
+      "alt": "ReviewDock v2.1.0 running view with live progressive findings, peer cross-review, 48px Stop bar, and built-in report reader",
       "caption": "Live progressive findings, automatic intra-round peer cross-review, 48px Stop bar, and built-in Markdown reader",
       "theme": "dark"
     },
     {
       "path": "assets/screenshot-light.png",
-      "alt": "ReviewDock v2.0.0 in authentic macOS light theme with idle setup, multi-round findings ledger, patch undo, and 11 languages",
+      "alt": "ReviewDock v2.1.0 in authentic macOS light theme with idle setup, multi-round findings ledger, patch undo, and 11 languages",
       "caption": "Authentic macOS light theme — adaptive Orca tokens, 11 languages, top Auto-fix, multi-round ledger, and zero telemetry",
       "theme": "light"
     }
