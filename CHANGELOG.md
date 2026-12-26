@@ -2,6 +2,15 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [2.1.2] - 2026-12-26
+
+### Fixed
+- **Live Findings for Round 2+ Unclosed Verifications**:
+  - Surfaced `not_fixed`, `regressed`, and `upheld` items from `reviewdock-verification` into mid-run Live Findings via pure read-only prior-ledger enrichment by `issueId` and multi-slot `issueId` clustering without writing `findings-ledger.json` prematurely.
+  - Aligned in-place round filtering, live finding counter, `issueId` chip rendering, and watcher/panel push signatures so mid-run items hand off seamlessly to the settled ledger on completion with zero duplication and no replayed animation.
+- **Round 2+ Convergence-Lock Coverage Fix**:
+  - Honored explicit `convergenceLocked` across all review modes in backend gate evaluation, spec generation, external run synchronization, and panel rendering so Round 2+ regression verification runs no longer trigger false `Missing coverage` badges or incomplete whole-repo coverage banners while keeping Round 1 full-repo coverage checks intact.
+
 ## [2.1.1] - 2026-12-26
 
 ### Changed

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "reviewdock",
   "name": "ReviewDock",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "Run Codex, Claude, Gemini, Devin & Cursor together to review your code and plans in Orca — catch real bugs, confirm fix plans, apply reversible patches, 100% local.",
   "author": {
     "name": "etheranl",

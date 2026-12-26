@@ -4,7 +4,7 @@
   <p><strong>Kodunuzu ve planlarınızı Orca içinde incelemek için Codex, Claude, Gemini, Devin ve Cursor'ı birlikte çalıştırın — gerçek hataları yakalayın, düzeltme planlarını onaylayın, geri alınabilir yamalar uygulayın, %100 yerel.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca'da Aç →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.1 Değişiklikler</a> ·
+    <a href="../CHANGELOG.md">v2.1.2 Değişiklikler</a> ·
     <a href="../LICENSE">MIT Lisansı</a> ·
     <span>11 Dil</span>
   </p>
@@ -94,11 +94,11 @@ ReviewDock, **5 asgari yetki** ile `trusted-worker` eklentisi olarak çalışır
 
 ## İsteğe Bağlı: `/cr` Sohbet Yeteneği
 
-Herhangi bir proje sohbetinde `/cr` yazarak çok turlu inceleme başlatmak için `v2.1.1` sürümüne sabitlenmiş İngilizce yeteneği kurun:
+Herhangi bir proje sohbetinde `/cr` yazarak çok turlu inceleme başlatmak için `v2.1.2` sürümüne sabitlenmiş İngilizce yeteneği kurun:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

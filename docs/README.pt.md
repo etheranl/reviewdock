@@ -4,7 +4,7 @@
   <p><strong>Execute Codex, Claude, Gemini, Devin e Cursor juntos no Orca para revisar código e planos — encontre bugs reais, confirme planos de correção e aplique patches reversíveis, 100% local.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Abrir no Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Changelog v2.1.1</a> ·
+    <a href="../CHANGELOG.md">Changelog v2.1.2</a> ·
     <a href="../LICENSE">Licença MIT</a> ·
     <span>11 idiomas</span>
   </p>
@@ -94,11 +94,11 @@ O ReviewDock roda como plugin `trusted-worker` com **5 permissões mínimas** �
 
 ## Opcional: Skill de chat `/cr`
 
-Instale a skill em inglês fixada na `v2.1.1` para disparar ciclos multi-rodadas via `/cr` em qualquer chat de projeto:
+Instale a skill em inglês fixada na `v2.1.2` para disparar ciclos multi-rodadas via `/cr` em qualquer chat de projeto:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

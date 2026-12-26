@@ -4,7 +4,7 @@
   <p><strong>Запускайте Codex, Claude, Gemini, Devin и Cursor вместе в Orca для ревью кода и планов — находите реальные баги, согласовывайте план правок и применяйте обратимые патчи, 100% локально.</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Открыть в Orca →</strong></a> ·
-    <a href="../CHANGELOG.md">Список изменений v2.1.1</a> ·
+    <a href="../CHANGELOG.md">Список изменений v2.1.2</a> ·
     <a href="../LICENSE">Лицензия MIT</a> ·
     <span>11 языков</span>
   </p>
@@ -94,11 +94,11 @@ ReviewDock работает как плагин `trusted-worker` с **5 мини
 
 ## Опционально: навык чата `/cr`
 
-Установите англоязычный навык, закреплённый на `v2.1.1`, чтобы запускать многораундовые циклы командой `/cr` в любом чате проекта:
+Установите англоязычный навык, закреплённый на `v2.1.2`, чтобы запускать многораундовые циклы командой `/cr` в любом чате проекта:
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

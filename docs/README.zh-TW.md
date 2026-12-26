@@ -4,7 +4,7 @@
   <p><strong>在 Orca 中同時調用 Codex、Claude、Gemini、Devin 與 Cursor 聯合審查程式碼與方案——捕捉真缺陷、先確認修復計畫、套用可復原補丁，100% 本地運行。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>在 Orca 中開啟 →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.1 更新日誌</a> ·
+    <a href="../CHANGELOG.md">v2.1.2 更新日誌</a> ·
     <a href="../LICENSE">MIT 授權</a> ·
     <span>11 種語言</span>
   </p>
@@ -94,11 +94,11 @@ ReviewDock 以 Orca `trusted-worker` 外掛程式運行，僅宣告 **5 項最�
 
 ## 選用：安裝 `/cr` 對話技能
 
-若希望在專案對話直接輸入 `/cr` 驅動多輪審查，可安裝鎖定至 `v2.1.1` 的純英文內建技能：
+若希望在專案對話直接輸入 `/cr` 驅動多輪審查，可安裝鎖定至 `v2.1.2` 的純英文內建技能：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>

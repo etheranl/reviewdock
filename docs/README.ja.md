@@ -4,7 +4,7 @@
   <p><strong>Orca 内で Codex・Claude・Gemini・Devin・Cursor を並列実行し、コードと計画をレビュー — バグ検出、修正計画の事前承認、可逆パッチ適用まで 100% ローカル。</strong></p>
   <p>
     <a href="https://orca.dev/plugins/etheranl/reviewdock"><strong>Orca で開く →</strong></a> ·
-    <a href="../CHANGELOG.md">v2.1.1 変更履歴</a> ·
+    <a href="../CHANGELOG.md">v2.1.2 変更履歴</a> ·
     <a href="../LICENSE">MIT ライセンス</a> ·
     <span>11 言語対応</span>
   </p>
@@ -94,11 +94,11 @@ ReviewDock は Orca `trusted-worker` プラグインとして **最小 5 権限*
 
 ## 任意：`/cr` チャットスキル
 
-プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v2.1.1` 固定の英語版スキルを導入できます：
+プロジェクトチャットから `/cr` でマルチラウンドレビューを起動したい場合は、`v2.1.2` 固定の英語版スキルを導入できます：
 
 ```bash
 mkdir -p ~/.agents/skills/cr
-curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.1/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/etheranl/reviewdock/v2.1.2/skills/cr/SKILL.md -o ~/.agents/skills/cr/SKILL.md
 ```
 
 <details>
