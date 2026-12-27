@@ -27,6 +27,8 @@ import type {
 import { reviewDocStrings } from '../review-i18n'
 import { COORDINATOR_STATE_FILENAME } from './coordinator-state'
 import {
+  isDesignProposalRun,
+  isExplicitDesignProposalRun,
   isIntraRoundArchCrossReviewEnabled,
   isLeadConfirmationEnabled,
   isProposerSequentialFixPlan,
@@ -168,6 +170,44 @@ export function isSingleAuthorCoordinatorFix(
   return plan.executor === 'origin'
 }
 
+function formatAttachedDesignDocsLines(run: Pick<Run, 'designDocs'>): string[] {
+  const docs = Array.isArray(run.designDocs) ? run.designDocs : []
+  if (docs.length === 0) return []
+  return docs.map((d, idx) => {
+    const num = idx + 1
+    if (!d.isExternal && d.relPath) {
+      return `${num}. \`${d.relPath}\` (${d.lineCount} lines, in-repo design doc; immutable Round snapshot: \`${d.snapshotPath}\`)`
+    }
+    return `${num}. \`${d.snapshotPath}\` (external doc \`${d.name}\`, ${d.lineCount} lines — read snapshot; original external file is read-only)`
+  })
+}
+
+function buildDesignOnlyRevisionGuardrail(run: Pick<Run, 'designDocs' | 'workspacePath' | 'fixPlan'>, artifactDir: string): string {
+  const inRepoDocs = (run.designDocs ?? []).filter(d => !d.isExternal && d.relPath)
+  const revisedPath = path.join(artifactDir, 'revised-proposal.md')
+  const briefPath = path.join(artifactDir, 'proposal-brief.md')
+  const allowInRepoWrite = inRepoDocs.length > 0 && run.fixPlan?.reason !== 'non-git'
+  const lines = [
+    '- **DESIGN-ONLY REVISION GUARDRAIL (HARD PROHIBITION AGAINST IMPLEMENTATION)**:',
+    '  - **NEVER** modify, create, or delete production source code, tests, manifests, or build configurations, and **NEVER** start coding the implementation! This is a pre-implementation design/plan review.',
+    '  - **NEVER** run `git commit`, `git push`, `git reset --hard`, or switch branches.'
+  ]
+  if (allowInRepoWrite) {
+    const allowedList = inRepoDocs.map(d => `\`${d.relPath}\``).join(', ')
+    lines.push(
+      `  - **Allowed Write Target (In-Repo Design Docs ONLY)**: Revise ONLY the attached in-repo design document(s) in place: ${allowedList}. Also write a concise revision changelog to \`${revisedPath}\`.`,
+      '  - Skip code build/typecheck/test runs (no code files were edited). Declare every modified in-repo design doc path in `changedFiles` inside `fix-summary-*.md` so ReviewDock captures an undoable patch and verifies the design-only file whitelist.'
+    )
+  } else {
+    lines.push(
+      `  - **Allowed Write Target (Report Directory ONLY — Zero Workspace / External Edits)**: Do **NOT** modify ANY file inside \`${run.workspacePath}\` and do **NOT** modify any external original design document!`,
+      `  - Write all revisions strictly inside \`${artifactDir}\`: update \`${briefPath}\` and write the complete revised design document to \`${revisedPath}\`.`,
+      '  - Skip code build/typecheck/test runs. In `fix-summary-*.md`, set `"status":"fixed","filesChanged":0,"changedFiles":[]` (ReviewDock automatically versions `proposal-v<round>.md` and generates `proposal-r<round>.diff`).'
+    )
+  }
+  return lines.join('\n')
+}
+
 export function buildReviewSpecMarkdown(
   agent: ReviewerSlotId,
   run: Run,
@@ -252,10 +292,22 @@ export function buildReviewSpecMarkdown(
   )
 
   const isFullRepo = run.reviewScope === 'full-repo'
+  const isDesignRun = !isArchitecture && !isBotHomeOnly && (
+    isDesignProposalRun(run) ||
+    scope.includes('Scope mode: conversation') ||
+    scope.includes('Scope mode: auto → conversation')
+  )
+  const isExplicitDesignRun = !isArchitecture && !isBotHomeOnly && isExplicitDesignProposalRun(run)
+  const attachedDesignDocs = Array.isArray(run.designDocs) ? run.designDocs : []
+  const hasDesignDocs = attachedDesignDocs.length > 0
   const baselineScopeText = handoffContext && !isArchitecture
-    ? (handoffContext.baselineScopeSummary
-        ? `Review the peer fixes listed below in the working tree (initial baseline scope reference: ${handoffContext.baselineScopeSummary}).`
-        : 'Review the peer fixes listed below in the working tree.')
+    ? (isDesignRun
+        ? (handoffContext.baselineScopeSummary
+            ? `Verify the revised design/plan changes listed below (initial design scope reference: ${handoffContext.baselineScopeSummary}).`
+            : 'Verify the revised design/plan changes listed below.')
+        : handoffContext.baselineScopeSummary
+          ? `Review the peer fixes listed below in the working tree (initial baseline scope reference: ${handoffContext.baselineScopeSummary}).`
+          : 'Review the peer fixes listed below in the working tree.')
     : !isArchitecture && isFullRepo && !shouldApplyConvergenceLock && !scope.includes('Scope mode: full-repo')
       ? [buildFullRepoDirectives(run.workspacePath, Boolean(run.focus)), scope].filter(Boolean).join('\n')
       : scope
@@ -336,11 +388,17 @@ export function buildReviewSpecMarkdown(
     out.push(
       [
         '## Round 2+ Convergence Lock (Strict Regression-Only Verification)',
-        '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium findings are actually resolved (and adjudicate any author-rejected findings listed below), and (b) whether the fix patch or manual edits introduced any **new, objectively demonstrable High/Medium regression**.',
+        isDesignRun
+          ? '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium design flaws are actually resolved in the revised design document / `revised-proposal.md` (and adjudicate any author-rejected findings listed below), and (b) whether the design revisions introduced any **new, objectively demonstrable High/Medium design conflict or contradiction**.'
+          : '1. **Verify ONLY two things**: (a) whether the previous round’s confirmed High/Medium findings are actually resolved (and adjudicate any author-rejected findings listed below), and (b) whether the fix patch or manual edits introduced any **new, objectively demonstrable High/Medium regression**.',
         isFullRepo
           ? '2. **Do NOT expand scope or re-scan the entire repository**: never re-scan the full repository or re-audit untouched code from earlier rounds to hunt for fresh issues.'
-          : '2. **Do NOT expand scope**: never re-audit untouched code from earlier rounds to hunt for fresh issues.',
-        '3. **Never block on style or alternative designs**: if the fix is correct, safe, and tests pass — even if you would implement it differently — rate `PASS` or `PASS_WITH_NOTES` and place alternative suggestions under `Info` (NEVER `Medium` or `High`).'
+          : isDesignRun
+            ? '2. **Do NOT expand scope**: never re-litigate already-accepted design decisions or hunt for unrelated speculative issues outside the revised sections.'
+            : '2. **Do NOT expand scope**: never re-audit untouched code from earlier rounds to hunt for fresh issues.',
+        isDesignRun
+          ? '3. **Never block on phrasing or alternative styles**: if the design revision cleanly resolves the flaw, satisfies system invariants, and aligns with the real codebase — even if you would phrase or structure it differently — rate `PASS` or `PASS_WITH_NOTES` and place alternative suggestions under `Info` (NEVER `Medium` or `High`).'
+          : '3. **Never block on style or alternative designs**: if the fix is correct, safe, and tests pass — even if you would implement it differently — rate `PASS` or `PASS_WITH_NOTES` and place alternative suggestions under `Info` (NEVER `Medium` or `High`).'
       ].join('\n')
     )
 
@@ -580,17 +638,31 @@ export function buildReviewSpecMarkdown(
   }
 
   if (isSingleDirectFix) {
-    sections.push(
-      [
-        '## Direct Fix & Verification Mode (Single Reviewer)',
-        '1. First audit all changes in the baseline review scope using the Objective Severity Rubric below and include your findings in `reviewdock-findings`.',
-        '2. Directly fix ONLY confirmed objective blocking issues (**High / Medium**) inside the project workspace with the **minimal surgical patch** needed (never perform opportunistic refactors; leave Low/Info items as advisory notes). Run relevant typechecks, builds, and tests to verify.',
-        '3. HARD GUARDRAIL: Never run `git commit`, `git push`, `git reset --hard`, or switch branches. Leave all edits cleanly in the working tree so the owner can review the `git diff`.',
-        '4. Re-review your own net diff for regressions before writing the final report, and note clearly that this fix was not independently re-verified (single-reviewer fix mode).',
-        `5. Write the report in ${reportLang} (matching the active Orca client language). Include sections for Applied Fixes (files/lines), Verification Results, and Remaining Issues. The summary counts on line 1 must reflect ONLY unresolved issues remaining AFTER your fixes.`,
-        '6. Whenever you modified any workspace files, ALSO include a single-line machine-readable fix comment (either right below line 1 or in `fix-summary-' + agent + '.md` in the same directory) listing every modified workspace-relative file in `changedFiles` so ReviewDock can capture a guarded patch for Undo/Reapply:\n<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true} -->'
-      ].join('\n')
-    )
+    if (isExplicitDesignRun) {
+      sections.push(
+        [
+          '## Direct Design Revision Mode (Single Reviewer — Design-Only)',
+          '1. First audit the proposal/design thoroughly using the Pre-Implementation Design Review Rubric below (grounded read-only against the real repository codebase) and include your findings in `reviewdock-findings`.',
+          '2. Directly revise ONLY confirmed objective blocking design flaws (**High / Medium**) following the Design-Only Revision Guardrail below (leave Low/Info items as advisory notes).',
+          buildDesignOnlyRevisionGuardrail(run, path.dirname(report)),
+          '3. Re-read your revised design to verify no contradictions were introduced, and note clearly that this revision was not independently re-verified (single-reviewer mode).',
+          `4. Write the report in ${reportLang} (matching the active Orca client language). Include sections for Applied Design Revisions, Codebase Grounding Notes, and Remaining Issues. The summary counts on line 1 must reflect ONLY unresolved issues remaining AFTER your revisions.`,
+          '5. Include a single-line machine-readable fix comment (either right below line 1 or in `fix-summary-' + agent + '.md` in the same directory) listing any modified workspace-relative design doc(s) in `changedFiles` (or `[]` when only report-directory proposal files were revised):\n<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":0,"changedFiles":[],"testsPassed":true} -->'
+        ].join('\n')
+      )
+    } else {
+      sections.push(
+        [
+          '## Direct Fix & Verification Mode (Single Reviewer)',
+          '1. First audit all changes in the baseline review scope using the Objective Severity Rubric below and include your findings in `reviewdock-findings`.',
+          '2. Directly fix ONLY confirmed objective blocking issues (**High / Medium**) inside the project workspace with the **minimal surgical patch** needed (never perform opportunistic refactors; leave Low/Info items as advisory notes). Run relevant typechecks, builds, and tests to verify.',
+          '3. HARD GUARDRAIL: Never run `git commit`, `git push`, `git reset --hard`, or switch branches. Leave all edits cleanly in the working tree so the owner can review the `git diff`.',
+          '4. Re-review your own net diff for regressions before writing the final report, and note clearly that this fix was not independently re-verified (single-reviewer fix mode).',
+          `5. Write the report in ${reportLang} (matching the active Orca client language). Include sections for Applied Fixes (files/lines), Verification Results, and Remaining Issues. The summary counts on line 1 must reflect ONLY unresolved issues remaining AFTER your fixes.`,
+          '6. Whenever you modified any workspace files, ALSO include a single-line machine-readable fix comment (either right below line 1 or in `fix-summary-' + agent + '.md` in the same directory) listing every modified workspace-relative file in `changedFiles` so ReviewDock can capture a guarded patch for Undo/Reapply:\n<!-- reviewdock-fix-summary {"status":"fixed","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true} -->'
+        ].join('\n')
+      )
+    }
   } else if (isBotHomeOnly) {
     const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
     sections.push(
@@ -631,33 +703,67 @@ export function buildReviewSpecMarkdown(
     }
   }
 
-  const isConversationScope = Boolean(
-    run.reviewScope === 'conversation' ||
-    scope.includes('Scope mode: conversation') ||
-    scope.includes('Scope mode: auto → conversation') ||
-    (run.resolvedScopeSummary || '').startsWith('conversation')
-  )
-  if (isConversationScope && !isBotHomeOnly) {
+  if (isDesignRun) {
     const proposalBriefPath = path.join(path.dirname(report), 'proposal-brief.md')
+    const designDocLines = formatAttachedDesignDocsLines(run)
+    const contextBullets: string[] = []
+    if (hasDesignDocs && hasDistilledChatContext) {
+      contextBullets.push(
+        '### Attached Design Document(s) (Authoritative Primary Specification)',
+        ...designDocLines,
+        '',
+        `### Conversation Delta & Decisions (\`${proposalBriefPath}\`)`,
+        `- Also read \`${proposalBriefPath}\` — it contains **Conversation Delta & Decisions** (oral overrides, extra constraints, or non-goals distilled from the active conversation). If a latest chat decision conflicts with earlier text in the design document(s), **the latest chat decision takes precedence**.`
+      )
+    } else if (hasDesignDocs && !hasDistilledChatContext) {
+      contextBullets.push(
+        '### Attached Design Document(s) (Sole Authoritative Specification)',
+        ...designDocLines,
+        '',
+        '- **No distilled chat context** (`proposal-brief.md` was not generated because this run did not reuse a focused conversation). Audit the attached design document(s) and Additional Focus Notes directly — do NOT fabricate missing chat context.'
+      )
+    } else if (hasDistilledChatContext) {
+      contextBullets.push(
+        `1. Read \`${proposalBriefPath}\` thoroughly — it contains the technical proposal, design plan, goals, constraints, and any referenced RFC/design doc paths distilled from the active conversation.`,
+        '2. Combine `proposal-brief.md` with Additional Focus Notes and any referenced docs inside the workspace.'
+      )
+    } else {
+      contextBullets.push(
+        '- **No distilled chat context** (`proposal-brief.md` was not generated because this run did not reuse a focused conversation). Audit Additional Focus Notes and any explicitly referenced workspace docs directly — do NOT fabricate missing chat context.'
+      )
+    }
     sections.push(
-      '## Active Conversation Proposal & Design Context',
+      '## Pre-Implementation Design & Proposal Context',
+      contextBullets.join('\n'),
       [
-        `1. Check \`${proposalBriefPath}\` first. If it exists, read it thoroughly — it contains the technical proposal, design plan, goals, constraints, and referenced RFC/design doc paths distilled from the active conversation.`,
-        '2. Combine `proposal-brief.md` (if present), Additional Focus Notes, any referenced design docs/RFCs, and relevant repository architecture/code inside the project directory to evaluate both design trade-offs and concrete implementation risks.',
-        '3. If auto-fix is enabled for a proposal-only target, revise only the proposal/design document (`proposal-brief.md` + `revised-proposal.md`) without modifying unrelated source code.'
+        '## Unified Review Rubric — Pre-Implementation Design & Plan Review (Mandatory Read-Only Codebase Grounding)',
+        '**CRITICAL — Mandatory Read-Only Codebase Grounding**: You MUST inspect the real repository source code (strictly read-only) to verify every file path, symbol, interface/signature, config schema, data flow, invariant, and permission boundary assumed by the design. Any mismatch between the design and the actual repository codebase is a real **High / Medium** finding!',
+        '**CRITICAL — Do NOT report "not yet implemented" as a defect**: This is a pre-implementation review before code is written. Audit the soundness of the proposed design, NOT the absence of implementation code.',
+        'Evaluate ALL six dimensions:',
+        '1. **Requirements & System Invariants**: Does the design satisfy stated goals, backward-compatibility guarantees, and existing system invariants without breaking current callers?',
+        '2. **Interface / Data Contracts & State-Machine Completeness**: Audit API/protocol schemas, edge cases, idempotency, concurrency/races, error recovery, and backward compatibility.',
+        '3. **Security & Trust Boundaries**: Map untrusted inputs, path/permission boundaries, fail-closed handling, secret/PII isolation, and privilege escalation risks.',
+        '4. **Failure Modes, Migration & Rollback Path**: Audit partial failures, crash recovery, irreversible migrations, and safe rollback/undo semantics.',
+        '5. **Simplicity & Over-Engineering**: Challenge speculative abstractions, hidden coupling, or unnecessary complexity; propose concrete, materially simpler alternatives where warranted.',
+        '6. **Testability & Falsification Conditions**: Identify key verification/test boundaries and concrete assumptions or thresholds that would invalidate the design.',
+        '',
+        '### Severity Rubric (Anti-Ping-Pong Policy)',
+        '- **High**: broken security/trust boundary, unrecoverable data corruption or consistency flaw, fatal architectural/concurrency deadlock, direct contradiction with existing codebase contracts/invariants with no safe migration, or violation of a core requirement.',
+        '- **Medium**: under-specified contract or state transition, missing failure/retry/rollback path, concrete codebase assumption mismatch, or material over-engineering where a significantly simpler design exists — MUST cite concrete trigger scenario, code evidence, or trade-off.',
+        '- **Low / Info**: wording polish, minor doc organization, optional future-proofing, or alternative ideas — **advisory only**; NEVER blocks and NEVER triggers automated revisions or another review round.'
+      ].join('\n')
+    )
+  } else {
+    sections.push(
+      [
+        '## Unified Review Rubric — Implementation Correctness & Architectural Design (Anti-Ping-Pong Policy)',
+        'Inspect **BOTH concrete implementation correctness** (bugs, edge cases, state/concurrency races, security/trust boundaries, error handling, resource leaks) **AND architectural/design quality** (module boundaries, data flow, contract clarity, failure-mode resilience, unnecessary complexity or simpler alternatives):',
+        '- **High**: reproducible crash/hang, data loss or corruption, security or trust-boundary vulnerability, deterministic core logic failure, or fatal architectural/consistency flaw with no safe rollback.',
+        '- **Medium**: concrete functional, state, edge-case, or architectural/coupling defect on a real execution path or design boundary — you MUST cite a specific trigger path, failure scenario, or concrete trade-off. Never rate pure style preferences, formatting taste, or speculative refactors as `Medium`.',
+        '- **Low / Info**: naming, style, minor cleanup, optional future-proofing, or alternative ideas — **advisory only**; NEVER blocks and NEVER triggers automated fixes or another review round.'
       ].join('\n')
     )
   }
-
-  sections.push(
-    [
-      '## Unified Review Rubric — Implementation Correctness & Architectural Design (Anti-Ping-Pong Policy)',
-      'Inspect **BOTH concrete implementation correctness** (bugs, edge cases, state/concurrency races, security/trust boundaries, error handling, resource leaks) **AND architectural/design quality** (module boundaries, data flow, contract clarity, failure-mode resilience, unnecessary complexity or simpler alternatives):',
-      '- **High**: reproducible crash/hang, data loss or corruption, security or trust-boundary vulnerability, deterministic core logic failure, or fatal architectural/consistency flaw with no safe rollback.',
-      '- **Medium**: concrete functional, state, edge-case, or architectural/coupling defect on a real execution path or design boundary — you MUST cite a specific trigger path, failure scenario, or concrete trade-off. Never rate pure style preferences, formatting taste, or speculative refactors as `Medium`.',
-      '- **Low / Info**: naming, style, minor cleanup, optional future-proofing, or alternative ideas — **advisory only**; NEVER blocks and NEVER triggers automated fixes or another review round.'
-    ].join('\n')
-  )
 
   if (shouldApplyConvergenceLock) {
     const convSections = buildConvergenceLockSections()
@@ -666,9 +772,13 @@ export function buildReviewSpecMarkdown(
     sections.push(...(alreadyHasPrevCtx ? convSections.slice(2) : convSections))
   }
 
+  const findingsBlockInstruction = isDesignRun
+    ? 'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and jump links. For every **High / Medium** blocking finding, include `"evidence"` citing the concrete design contradiction, codebase symbol mismatch, or failure scenario (omitting `"evidence"` flags the finding as "No evidence" without changing severity). Set `"file"` to an in-repo design doc (with heading `"line"`), a real repository file contradicting the design, or omit `"file"` / set `"line": 0` for system-level design flaws:\n```reviewdock-findings\n[{"severity":"high","file":"docs/design.md","line":24,"title":"Short design flaw summary","detail":"Concrete contract gap, codebase mismatch, or recommended design revision","evidence":"Design assumes foo(x) is sync, but src/service.ts:88 is async and throws on timeout"}]\n```'
+    : 'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths). For every **High / Medium** blocking finding, include `"evidence"` describing the concrete trigger path or reproduction condition (omitting `"evidence"` flags the finding as "No evidence" without changing its severity):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix","evidence":"Calling parse(null) at src/example.ts:42 throws TypeError"}]\n```'
+
   sections.push(
     `At the very first line of your report, include this machine-readable summary comment with your exact issue counts (keep it valid single-line JSON):\n<!-- reviewdock-summary {"round":${round},"verdict":"PASS|PASS_WITH_NOTES|BLOCKED","high":0,"medium":0,"low":0,"info":0} -->`,
-    'When you report any findings, also include a compact fenced JSON array (`reviewdock-findings`) for deterministic cross-agent deduplication and editor jump links (use workspace-relative file paths). For every **High / Medium** blocking finding, include `"evidence"` describing the concrete trigger path or reproduction condition (omitting `"evidence"` flags the finding as "No evidence" without changing its severity):\n```reviewdock-findings\n[{"severity":"high","file":"src/example.ts","line":42,"title":"Short defect summary","detail":"Root cause and suggested fix","evidence":"Calling parse(null) at src/example.ts:42 throws TypeError"}]\n```',
+    findingsBlockInstruction,
     ...(!isReadOnlyLocked && isFullRepo && !shouldApplyConvergenceLock ? [coverageBlockInstruction] : []),
     siblingIsolationInstruction,
     'Only objective unresolved **High / Medium** findings block and trigger fixes or follow-up rounds (Low / Info items are advisory only). Keep the run incomplete if any expected report is missing; substituting a reviewer requires explicit user authorization.',
@@ -718,10 +828,10 @@ export function buildCoordinatorSpecMarkdown(
     expected: originLineup,
     leadReviewer: leadSlot
   })
-  const isConversationScope = Boolean(
-    run.reviewScope === 'conversation' ||
-    (run.resolvedScopeSummary || '').startsWith('conversation')
-  )
+  const isConversationScope = isDesignProposalRun(run)
+  const isExplicitDesignScope = isExplicitDesignProposalRun(run)
+  const hasDesignDocs = Array.isArray(run.designDocs) && run.designDocs.length > 0
+  const requiresPreFixPlan = Boolean(!isExplicitDesignScope)
   const hasAutoFix = !isReadOnlyLocked && plan.executor !== 'none'
   const isReusedCoordinator = coordCtx ? Boolean(coordCtx.reusedExisting) : Boolean(run.coordinator?.reusedExisting)
   const hasSeparateCoordinatorWorkspace = Boolean(
@@ -1010,18 +1120,35 @@ export function buildCoordinatorSpecMarkdown(
           `- \`${proposalBriefFile}\` was already carried forward from the previous attempt in this round so rerun reviewer(s) audit the exact same distilled proposal brief. Keep it as-is without overwriting it.`
         ]
       : (isArchitecture || isConversationScope)
-      ? [
-          '## Step 0 — Distill Conversation Proposal Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
-          [
-            `Before running Step 1 to dispatch sub-reviewers, distill any technical proposal, architecture/design plan, goals, non-goals, constraints, open trade-offs, and referenced RFC/design doc paths from this conversation into \`${proposalBriefFile}\`:`,
-            hasSeparateCoordinatorWorkspace || isBotHomeOnly
-              ? `- Write atomically strictly inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the Bot Home directory (\`${run.coordinatorWorkspacePath || run.workspacePath}\`, including \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`) or the project workspace (\`${run.workspacePath}\`).`
-              : `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
-            '- **Data minimization & privacy**: distill ONLY technical facts relevant to this review using workspace-relative paths; strictly exclude secrets, API keys, tokens, credentials, unrelated personal information, or PII (this brief is shared with sub-reviewers).',
-            '- Every sub-reviewer spec instructs workers to read `proposal-brief.md` alongside Additional Focus Notes, changed/referenced design docs, and repository code.',
-            '- If no separate proposal was discussed in this conversation, write a short 2–3 line note in `proposal-brief.md` stating that no separate chat proposal was provided and pointing reviewers to Additional Focus Notes and the workspace.'
-          ].join('\n')
-        ]
+      ? hasDesignDocs
+        ? [
+            '## Step 0 — Distill Conversation Delta & Decisions Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
+            [
+              'Attached design document(s) have already been snapshotted by ReviewDock for all reviewers to read directly:',
+              ...formatAttachedDesignDocsLines(run),
+              '',
+              `Before running Step 1 to dispatch sub-reviewers, write ONLY **Conversation Delta & Decisions** into \`${proposalBriefFile}\`:`,
+              '- **DO NOT rewrite, summarize, or copy the full design document text** into `proposal-brief.md` — reviewers read the attached design document(s) directly.',
+              '- Capture ONLY oral overrides, extra constraints, scope boundaries, non-goals, or open trade-offs discussed in this conversation, and state explicitly that latest conversation decisions take precedence if they conflict with earlier text in the design document(s).',
+              hasSeparateCoordinatorWorkspace || isBotHomeOnly
+                ? `- Write atomically strictly inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the Bot Home directory (\`${run.coordinatorWorkspacePath || run.workspacePath}\`, including \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`) or the project workspace (\`${run.workspacePath}\`).`
+                : `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
+              '- **Data minimization & privacy**: include ONLY technical decisions relevant to this design review; strictly exclude secrets, API keys, tokens, credentials, unrelated personal information, or PII.',
+              '- If this conversation contains no extra overrides beyond the attached design document(s), write a brief 2-line note stating there are no additional chat overrides and reviewers should audit the attached design document(s) directly.'
+            ].join('\n')
+          ]
+        : [
+            '## Step 0 — Distill Conversation Proposal Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
+            [
+              `Before running Step 1 to dispatch sub-reviewers, distill any technical proposal, architecture/design plan, goals, non-goals, constraints, open trade-offs, and referenced RFC/design doc paths from this conversation into \`${proposalBriefFile}\`:`,
+              hasSeparateCoordinatorWorkspace || isBotHomeOnly
+                ? `- Write atomically strictly inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the Bot Home directory (\`${run.coordinatorWorkspacePath || run.workspacePath}\`, including \`SOUL.md\`, \`MEMORY.md\`, \`bot.json\`) or the project workspace (\`${run.workspacePath}\`).`
+                : `- Write atomically inside the report directory (temp file + rename to \`${proposalBriefFile}\`); **NEVER** create or modify any file inside the project workspace (\`${run.workspacePath}\`).`,
+              '- **Data minimization & privacy**: distill ONLY technical facts relevant to this review using workspace-relative paths; strictly exclude secrets, API keys, tokens, credentials, unrelated personal information, or PII (this brief is shared with sub-reviewers).',
+              '- Every sub-reviewer spec instructs workers to read `proposal-brief.md` alongside Additional Focus Notes, changed/referenced design docs, and repository code.',
+              '- If no separate proposal was discussed in this conversation, write a short 2–3 line note in `proposal-brief.md` stating that no separate chat proposal was provided and pointing reviewers to Additional Focus Notes and the workspace.'
+            ].join('\n')
+          ]
       : [
           '## Step 0 — Distill Bot Conversation Review Brief Into `proposal-brief.md` (BEFORE Dispatching Reviewers)',
           [
@@ -1049,7 +1176,7 @@ export function buildCoordinatorSpecMarkdown(
     )
   }
   if (hasAutoFix) {
-    if (plan.executor === 'origin') {
+    if (plan.executor === 'origin' && requiresPreFixPlan) {
       stateCheckpointBullets.push(
         `- **During Step 2.8 Pre-Fix Plan Negotiation & Confirmation (Non-Reviewer Fixer)**: before editing ANY code/docs when blocking High/Medium findings remain, update \`phase: "plan-confirming"\`, \`fixPlanPath: "${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\` (or \`2\` on revision), and \`fixPlanDispatches\` BEFORE entering \`phase: "fixing"\`.`
       )
@@ -1218,7 +1345,7 @@ export function buildCoordinatorSpecMarkdown(
       ) + ' Submit your triage disposition and rationale rather than self-declaring a final gate verdict.',
       keepSubReviewersOpen
         ? '5. Sub-reviewer retention: `autoCloseCompletedSessions` is disabled, so every sub-reviewer is launched with `--keep-open`; do NOT call `worker-release` on finished sub-reviewers.'
-        : (hasAutoFix && plan.executor === 'origin')
+        : (hasAutoFix && plan.executor === 'origin' && requiresPreFixPlan)
           ? (leadSlot
               ? (isWin
                   ? `5. Reviewer session reuse & cleanup (Lead + Pre-Fix Plan Confirmation): do **NOT** call \`worker-release\` on Lead Reviewer \`${leadSlot}\` after initial review or after Lead Confirmation — keep \`${leadSlot}\` alive to confirm your Step 2.8 fix plan via \`& $orca orchestration send --to dispatch:<leadDispatchId>\` whenever High/Medium blockers remain. Release non-Lead sub-reviewers once their reports land, and release \`${leadSlot}\` AFTER Step 2.8 fix-plan confirmation settles (or immediately if zero blocking findings remain or \`stop-requested.json\` appears).`
@@ -1515,16 +1642,18 @@ export function buildCoordinatorSpecMarkdown(
     }
   }
 
-  // Remove legacy separate-round Architecture cross-review block (now runs intra-round in Step 2.2).
-  // Target-aware modification directive for writable Architecture Mode (`hasAutoFix === true && isArchitecture`).
-  const archTargetAwareDirective = isArchitecture
-    ? [
-        '- **Target-Aware Architecture Modification Rule**:',
-        '  - **Code repository target**: modify the corresponding code and/or design docs directly in the workspace per Lead\'s (or synthesized) decisions; ReviewDock captures isolated undoable `fix-*.patch` snapshots with full LIFO undo & O6 baseline integrity.',
-        `  - **Conversation design proposal target** (clean repo with extracted \`proposal-brief.md\` only, no workspace code targets): revise/update \`proposal-brief.md\` cleanly AND write \`${path.join(run.reportDir, 'revised-proposal.md')}\` recording the applied architectural revisions, then record \`status: "fixed"\` in \`fix-summary-*.md\`.`,
-        `  - **Next Round Full Cycle**: when advancing to Round \`r + 1 <= ${effectiveMaxRounds}\` after applying Round \`r\` revisions, execute the FULL Architecture round (\`r+1.1 independent review → ${isIntraArchCross ? 'r+1.2 intra-round peer cross-review → ' : ''}${leadSlot ? 'r+1.3 Lead curation' : 'synthesis'}\`) verifying the revisions and checking for regressions or remaining flaws!`
-      ].join('\n')
-    : ''
+  // Target-aware modification directive for writable Architecture Mode (`hasAutoFix === true && isArchitecture`)
+  // OR mandatory Design-Only Revision Guardrail for pre-implementation Design / Plan runs (`isConversationScope`).
+  const archTargetAwareDirective = isConversationScope
+    ? buildDesignOnlyRevisionGuardrail({ ...run, fixPlan: plan }, run.reportDir)
+    : isArchitecture
+      ? [
+          '- **Target-Aware Architecture Modification Rule**:',
+          '  - **Code repository target**: modify the corresponding code and/or design docs directly in the workspace per Lead\'s (or synthesized) decisions; ReviewDock captures isolated undoable `fix-*.patch` snapshots with full LIFO undo & O6 baseline integrity.',
+          `  - **Conversation design proposal target** (clean repo with extracted \`proposal-brief.md\` only, no workspace code targets): revise/update \`proposal-brief.md\` cleanly AND write \`${path.join(run.reportDir, 'revised-proposal.md')}\` recording the applied architectural revisions, then record \`status: "fixed"\` in \`fix-summary-*.md\`.`,
+          `  - **Next Round Full Cycle**: when advancing to Round \`r + 1 <= ${effectiveMaxRounds}\` after applying Round \`r\` revisions, execute the FULL Architecture round (\`r+1.1 independent review → ${isIntraArchCross ? 'r+1.2 intra-round peer cross-review → ' : ''}${leadSlot ? 'r+1.3 Lead curation' : 'synthesis'}\`) verifying the revisions and checking for regressions or remaining flaws!`
+        ].join('\n')
+      : ''
 
   if (hasAutoFix && plan.executor === 'origin') {
     const bucketDir = path.dirname(run.reportDir)
@@ -1618,43 +1747,49 @@ export function buildCoordinatorSpecMarkdown(
       ? `- **Required confirmer**: Lead Reviewer \`${leadSlot}\` ONLY (already curated all findings).`
       : '- **Required confirmer(s)**: EVERY active reviewer slot that raised at least 1 actionable High/Medium blocking finding (skip reviewers with 0 blocking findings).'
 
-    sections.push(
-      '## Step 2.8 — Pre-Fix Plan Negotiation & Reviewer Confirmation (MANDATORY Before Editing Code — Non-Reviewer Fixer)',
-      [
-        `Because YOU (\`${authorAgent}\`) are the **original session fixer** and NOT an independent reviewer, you MUST communicate your fix plan to the reviewer(s) and receive explicit structured confirmation **BEFORE editing any code or docs** (skip Step 2.8 ONLY if ZERO actionable High/Medium blockers remain, if \`round >= ${run.maxRounds}\`, or if you assess ALL blockers as false positives and submit \`skipped\` with zero code edits):`,
-        confirmerRuleLine,
-        `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "plan-confirming"\`, \`fixPlanPath: "${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\`, and \`fixPlanDispatches\`.`,
-        `2. Atomically write \`${fixPlanPath}\` in ${reportLang} with line 1:`,
-        `   \`<!-- reviewdock-fix-plan {"round":${round},"attempt":1,"fixer":"${authorAgent}","targetIssueIds":["RD-001"],"confirmers":[${leadSlot ? `"${leadSlot}"` : '"<proposerSlot>"'}]} -->\``,
-        '   Include for EVERY blocking `RD-NNN` finding: root cause understanding, exact files & symbols to change, intended behavioral change & explicit non-goals/boundaries, verification tests to run, and (for any partial rejection) your counter-evidence.',
-        `3. Write strictly **READ-ONLY** \`${run.reportDir}/spec-plan-<slotId>.md\` for each required confirmer instructing it to inspect \`${fixPlanPath}\`, \`${ledgerPath}\`, and relevant code (NEVER modify workspace files), and atomically write \`${run.reportDir}/${resolveFixPlanApprovalFileName('<slotId>')}\` containing a mandatory fenced \`reviewdock-fix-plan-approval\` JSON block:`,
-        '```json',
-        JSON.stringify({
-          round,
-          attempt: 1,
-          reviewerSlotId: leadSlot ?? '<slotId>',
-          decision: 'approved',
-          summary: '<concise verdict on fix approach>',
-          items: [
-            { issueId: 'RD-001', decision: 'approved', note: '<optional specific guidance or required adjustment>' }
-          ]
-        }, null, 2),
-        '```',
-        '   Valid `decision` values: `"approved"` | `"revise"` | `"rejected"`. Any item-level `"rejected"` overrides overall to `"rejected"`; any item-level `"revise"` overrides `"approved"` to `"revise"`.',
-        '4. Dispatch to required confirmer(s) (prefer live session reuse via `orchestration send`, clean fallback to `worker-start` preserving frozen Devin/Codex hooks; if 2+ Devin/Codex confirmers fall back to `worker-start` with distinct models/tiers, launch them serially):',
-        planReuseSnippet,
-        ...planFallbackLines,
-        `5. Wait for \`worker_done\` (never poll/sleep), then synchronously verify confirmation via \`${checkFixPlanCmd}\`:`,
-        `   - **\`status === "approved"\`**: ${keepSubReviewersOpen ? 'keep confirmer sessions open (`autoCloseCompletedSessions: false`)' : 'release settled confirmer worker(s) promptly via `orca orchestration worker-release --environment local --dispatch <dispatchId> --json`'}, then proceed to Step 3 code edits!`,
-        `   - **\`status === "revise"\` and \`canRevise === true\` (\`attempt === 1\` of max \`${MAX_FIX_PLAN_ATTEMPTS}\`)**: revise \`${fixPlanPath}\` incorporating the reviewer feedback with \`"attempt":2\`, update \`${stateFile}\` (\`fixPlanAttempt: 2\`), re-send to the \`reviseSlots\` confirmer(s) via \`orchestration send\`, wait for \`worker_done\`, and re-run \`${checkFixPlanCmd}\`.`,
-        `   - **\`status === "rejected"\`, \`status === "unparsed"\`, or still not \`approved\` at \`attempt >= ${MAX_FIX_PLAN_ATTEMPTS}\` (STRICT FAIL-CLOSED HALT)**: do **NOT** edit ANY project file! Release confirmer worker(s), atomically update \`${stateFile}\` with \`{"phase":"halted","decision":"halted","reason":"<exact rejection/unparsed reason>"}\`, and present both \`${fixPlanPath}\` and \`fix-plan-approval-*.md\` to the user for human decision.`
-      ].join('\n')
-    )
+    if (requiresPreFixPlan) {
+      sections.push(
+        '## Step 2.8 — Pre-Fix Plan Negotiation & Reviewer Confirmation (MANDATORY Before Editing Code — Non-Reviewer Fixer)',
+        [
+          `Because YOU (\`${authorAgent}\`) are the **original session fixer** and NOT an independent reviewer, you MUST communicate your fix plan to the reviewer(s) and receive explicit structured confirmation **BEFORE editing any code or docs** (skip Step 2.8 ONLY if ZERO actionable High/Medium blockers remain, if \`round >= ${run.maxRounds}\`, or if you assess ALL blockers as false positives and submit \`skipped\` with zero code edits):`,
+          confirmerRuleLine,
+          `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "plan-confirming"\`, \`fixPlanPath: "${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\`, and \`fixPlanDispatches\`.`,
+          `2. Atomically write \`${fixPlanPath}\` in ${reportLang} with line 1:`,
+          `   \`<!-- reviewdock-fix-plan {"round":${round},"attempt":1,"fixer":"${authorAgent}","targetIssueIds":["RD-001"],"confirmers":[${leadSlot ? `"${leadSlot}"` : '"<proposerSlot>"'}]} -->\``,
+          '   Include for EVERY blocking `RD-NNN` finding: root cause understanding, exact files & symbols to change, intended behavioral change & explicit non-goals/boundaries, verification tests to run, and (for any partial rejection) your counter-evidence.',
+          `3. Write strictly **READ-ONLY** \`${run.reportDir}/spec-plan-<slotId>.md\` for each required confirmer instructing it to inspect \`${fixPlanPath}\`, \`${ledgerPath}\`, and relevant code (NEVER modify workspace files), and atomically write \`${run.reportDir}/${resolveFixPlanApprovalFileName('<slotId>')}\` containing a mandatory fenced \`reviewdock-fix-plan-approval\` JSON block:`,
+          '```json',
+          JSON.stringify({
+            round,
+            attempt: 1,
+            reviewerSlotId: leadSlot ?? '<slotId>',
+            decision: 'approved',
+            summary: '<concise verdict on fix approach>',
+            items: [
+              { issueId: 'RD-001', decision: 'approved', note: '<optional specific guidance or required adjustment>' }
+            ]
+          }, null, 2),
+          '```',
+          '   Valid `decision` values: `"approved"` | `"revise"` | `"rejected"`. Any item-level `"rejected"` overrides overall to `"rejected"`; any item-level `"revise"` overrides `"approved"` to `"revise"`.',
+          '4. Dispatch to required confirmer(s) (prefer live session reuse via `orchestration send`, clean fallback to `worker-start` preserving frozen Devin/Codex hooks; if 2+ Devin/Codex confirmers fall back to `worker-start` with distinct models/tiers, launch them serially):',
+          planReuseSnippet,
+          ...planFallbackLines,
+          `5. Wait for \`worker_done\` (never poll/sleep), then synchronously verify confirmation via \`${checkFixPlanCmd}\`:`,
+          `   - **\`status === "approved"\`**: ${keepSubReviewersOpen ? 'keep confirmer sessions open (`autoCloseCompletedSessions: false`)' : 'release settled confirmer worker(s) promptly via `orca orchestration worker-release --environment local --dispatch <dispatchId> --json`'}, then proceed to Step 3 code edits!`,
+          `   - **\`status === "revise"\` and \`canRevise === true\` (\`attempt === 1\` of max \`${MAX_FIX_PLAN_ATTEMPTS}\`)**: revise \`${fixPlanPath}\` incorporating the reviewer feedback with \`"attempt":2\`, update \`${stateFile}\` (\`fixPlanAttempt: 2\`), re-send to the \`reviseSlots\` confirmer(s) via \`orchestration send\`, wait for \`worker_done\`, and re-run \`${checkFixPlanCmd}\`.`,
+          `   - **\`status === "rejected"\`, \`status === "unparsed"\`, or still not \`approved\` at \`attempt >= ${MAX_FIX_PLAN_ATTEMPTS}\` (STRICT FAIL-CLOSED HALT)**: do **NOT** edit ANY project file! Release confirmer worker(s), atomically update \`${stateFile}\` with \`{"phase":"halted","decision":"halted","reason":"<exact rejection/unparsed reason>"}\`, and present both \`${fixPlanPath}\` and \`fix-plan-approval-*.md\` to the user for human decision.`
+        ].join('\n')
+      )
+    }
 
     sections.push(
-      '## Step 3 — Single-Author Minimal Fix, Convergence Lock & Circuit Breaker (Enabled)',
+      isConversationScope
+        ? '## Step 3 — Single-Author Design Revision, Convergence Lock & Circuit Breaker (Design-Only — Enabled)'
+        : '## Step 3 — Single-Author Minimal Fix, Convergence Lock & Circuit Breaker (Enabled)',
       [
-        `Direct-fix & verification mode is ENABLED under **Single-Author Convergence Rules** (original conversation agent \`${authorAgent}\` is the SOLE code author across ALL rounds; all reviewer workers stay strictly read-only in EVERY round to prevent A↔B edit ping-pong; **NEVER edit workspace files until Step 2.8 returns \`status === "approved"\`**):`,
+        isConversationScope
+          ? `Design-only auto-revision mode is ENABLED under **Single-Author Convergence Rules** (original conversation agent \`${authorAgent}\` is the SOLE design author across ALL rounds; all reviewer workers stay strictly read-only in EVERY round; pre-fix meta-plan \`plan-confirming\` is skipped for design revisions):`
+          : `Direct-fix & verification mode is ENABLED under **Single-Author Convergence Rules** (original conversation agent \`${authorAgent}\` is the SOLE code author across ALL rounds; all reviewer workers stay strictly read-only in EVERY round to prevent A↔B edit ping-pong; **NEVER edit workspace files until Step 2.8 returns \`status === "approved"\`**):`,
         ...(archTargetAwareDirective ? [archTargetAwareDirective] : []),
         '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
         '   - Triage all reports strictly against the Objective Severity Rubric. Discard false positives, style/refactoring preferences, and Low/Info nits (list Low/Info notes in your final summary without editing code).',
@@ -1826,6 +1961,7 @@ export function buildCoordinatorSpecMarkdown(
         `## Step 3 — ${plan.hasIndependentReReview ? `Dedicated Reviewer Fix (\`${fixerSlot}\`)` : `Single-Reviewer Self-Fix (\`${fixerSlot}\`)`}, Convergence Lock & Circuit Breaker (Enabled)`,
         [
           coordinatorGuard,
+          ...(archTargetAwareDirective ? [archTargetAwareDirective] : []),
           '1. **High/Medium-Only Gate & Mandatory Decision Signal (Low/Info NEVER trigger fixes or another round)**:',
           '   - Triage all reports strictly against the Objective Severity Rubric. Discard false positives, style/refactoring preferences, and Low/Info nits.',
           `   - If all flagged High/Medium items are false positives, atomically update \`${stateFile}\` with \`{"phase":"skipped","decision":"skipped","reason":"<concise triage reason>"}\` (and/or \`${cmdInfo.fixSummaryPath}\` / \`${decisionFilePath}\`), STOP without opening another round, explain clearly ("Assessed these N blocking finding(s) as false positives because <rationale>; the final verdict awaits your confirmation"), NEVER self-declare a pass verdict, and quote the settled canonical verdict (\`NEEDS_SIGN_OFF\`) from ReviewDock's summary header.`,
@@ -2247,6 +2383,8 @@ export function buildContinuationCoordinatorSpecMarkdown(
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const docStr = reviewDocStrings(uiLocale)
   const isArchitecture = run.reviewMode === 'architecture'
+  const isDesignRun = isDesignProposalRun(run)
+  const isExplicitDesignRun = isExplicitDesignProposalRun(run)
   const plan = options.fixPlan ?? resolveEffectiveFixPlan(run)
   const nextRound = options.nextRound
   const newMaxRounds = options.newMaxRounds
@@ -2472,9 +2610,11 @@ export function buildContinuationCoordinatorSpecMarkdown(
       ...(options.ownerNotesPath
         ? [`- **Owner Supplementary Notes**: Read \`${options.ownerNotesPath}\` from disk (and reference its file path in fixer/reviewer/Lead specs) — treat the owner's supplementary guidance, constraints, or manual-edit summary as authoritative for Round ${nextRound}.`]
         : []),
-      ...(isArchitecture
-        ? [`- **Target-Aware Architecture Modification**: For a code repository target, edit the corresponding code/docs in workspace and capture \`fix-*.patch\`; for a conversation design proposal target (\`proposal-brief.md\` only), update \`proposal-brief.md\` and write \`${path.join(roundDir, 'revised-proposal.md')}\` recording applied revisions.`]
-        : [])
+      ...(isDesignRun
+        ? [buildDesignOnlyRevisionGuardrail({ ...run, fixPlan: plan }, roundDir)]
+        : isArchitecture
+          ? [`- **Target-Aware Architecture Modification**: For a code repository target, edit the corresponding code/docs in workspace and capture \`fix-*.patch\`; for a conversation design proposal target (\`proposal-brief.md\` only), update \`proposal-brief.md\` and write \`${path.join(roundDir, 'revised-proposal.md')}\` recording applied revisions.`]
+          : [])
     ].join('\n'),
     '## Remaining Active Blocking Findings To Fix (Priority Order)',
     [
@@ -2541,61 +2681,67 @@ export function buildContinuationCoordinatorSpecMarkdown(
       ? `Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$planDispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(`[CR Plan R${nextRound}] Revised Fix Plan (Attempt 2)`)}, '--body-file', $planSpec, '--json') $planOut $planErr`
       : `"$ORCA" orchestration send --environment local --to "dispatch:$PLAN_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR Plan R${nextRound}] Revised Fix Plan (Attempt 2)`)} --body-file "${roundDir}/spec-plan-$SLOT_ID.md" --json >"${roundDir}/dispatch-plan-$SLOT_ID.out" 2>"${roundDir}/dispatch-plan-$SLOT_ID.err"`
 
-    sections.push(
-      `## Step 1.0 — Pre-Fix Plan Negotiation & Reviewer Confirmation (MANDATORY Before Editing Code — Non-Reviewer Fixer)`,
-      [
-        `Because YOU (\`${authorAgent}\`) are the **original session fixer** and NOT an independent reviewer, you MUST first communicate your fix plan to the required reviewer(s) (\`${contPlanConfirmers.join(', ')}\`) and obtain explicit confirmation **BEFORE editing any workspace file** (prior-round reviewer sessions are already closed, so launch fresh read-only plan-confirmation worker(s) below):`,
-        `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "plan-confirming"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`, \`fixPlanPath: "round-${nextRound}/${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\`, and \`fixPlanDispatches\`.`,
-        `2. Atomically write \`${fixPlanPath}\` in ${reportLang} with line 1:`,
-        `   \`<!-- reviewdock-fix-plan {"round":${nextRound},"attempt":1,"fixer":"${authorAgent}","targetIssueIds":${JSON.stringify(remainingEntries.map(e => e.issueId))},"confirmers":${JSON.stringify(contPlanConfirmers)}} -->\``,
-        `   Detail per-issue root cause, exact files/symbols to edit, boundaries/non-goals, verification tests${options.ownerNotesPath ? `, and how you honor \`${options.ownerNotesPath}\`` : ''}.`,
-        `3. Write strictly **READ-ONLY** \`${roundDir}/spec-plan-<slotId>.md\` for each confirmer referencing \`${fixPlanPath}\`, \`${options.previousLedgerPath}\`${options.ownerNotesPath ? `, \`${options.ownerNotesPath}\`` : ''}, and previous-round reports, requiring atomic output to \`${roundDir}/fix-plan-approval-<slotId>.md\` with a fenced \`reviewdock-fix-plan-approval\` JSON block (\`{"round":${nextRound},"attempt":1,"reviewerSlotId":"<slotId>","decision":"approved|revise|rejected","summary":"...","items":[...]}\`):`,
-        ...planConfirmerRows,
-        '4. Launch read-only plan-confirmation worker(s) (preserving exact frozen models & Devin/Codex hooks):',
-        ...(isWin
-          ? [
-              '```powershell',
-              `$orca = if ($env:ORCA_CLI_COMMAND) { $env:ORCA_CLI_COMMAND } else { 'orca' }`,
-              '$utf8 = [System.Text.UTF8Encoding]::new($false)',
-              'function Invoke-OrcaCapture([string[]]$CmdArgs, [string]$OutFile, [string]$ErrFile) {',
-              '  $errLines = @(); $outLines = @()',
-              '  & $orca @CmdArgs 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $errLines += $_.ToString() } else { $outLines += $_.ToString() } }',
-              '  $outText = ($outLines -join "`n")',
-              '  [System.IO.File]::WriteAllText($OutFile, $outText, $utf8)',
-              '  if ($ErrFile) { [System.IO.File]::WriteAllText($ErrFile, ($errLines -join "`n"), $utf8) }',
-              '  return $outText',
-              '}',
-              `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
-              `$runJson = Invoke-OrcaCapture @('orchestration', 'run-create', '--environment', 'local', '--objective', ${powershellSingleQuote(objective)}, '--json') ${powershellSingleQuote(runMetaFile)} ''`,
-              '$runMeta = try { $runJson | ConvertFrom-Json } catch { $null }',
-              '$runId = if ($runMeta -and $runMeta.result -and $runMeta.result.runId) { $runMeta.result.runId } elseif ($runMeta -and $runMeta.result -and $runMeta.result.id) { $runMeta.result.id } elseif ($runMeta -and $runMeta.runId) { $runMeta.runId } elseif ($runMeta -and $runMeta.id) { $runMeta.id } else { "" }',
-              '$runArgs = if ($runId) { @(\'--run\', "$runId") } else { @() }',
-              ...planWinCmds,
-              '```'
-            ]
-          : [
-              '```sh',
-              'ORCA="${ORCA_CLI_COMMAND:-orca}"',
-              `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
-              `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
-              `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
-              `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
-              ...planParallelCmds,
-              ...planSeqCmds,
-              ...(planWaitVars.length > 0 ? [`wait ${planWaitVars.join(' ')}`] : []),
-              '```'
-            ]),
-        `5. Wait for \`worker_done\`, then synchronously validate via \`${checkFixPlanCmd}\`:`,
-        `   - **\`status === "approved"\`**: ${keepSubReviewersOpen ? 'keep plan-confirmer session(s) open per `autoCloseCompletedSessions: false`' : 'release settled plan-confirmer worker(s) promptly via `orca orchestration worker-release --environment local --dispatch <planDispatchId> --json`'}, then proceed to Step 1.1!`,
-        `   - **\`status === "revise"\` and \`canRevise === true\` (\`attempt === 1\` of max \`${MAX_FIX_PLAN_ATTEMPTS}\`)**: revise \`${fixPlanPath}\` with \`"attempt":2\`, update \`${stateFile}\` (\`fixPlanAttempt: 2\`), reuse the still-open confirmer worker(s) via \`${contPlanReviseReuse}\`, wait for \`worker_done\`, and re-run \`${checkFixPlanCmd}\`.`,
-        `   - **\`status === "rejected"\`, \`status === "unparsed"\`, or still not \`approved\` at \`attempt >= ${MAX_FIX_PLAN_ATTEMPTS}\` (STRICT FAIL-CLOSED HALT)**: do **NOT** edit ANY project file! Release plan-confirmer worker(s), update \`${stateFile}\` to \`phase: "halted"\`, \`decision: "halted"\`, and stop cleanly without running Step 1.1 or Step 2.`
-      ].join('\n')
-    )
+    if (!isExplicitDesignRun) {
+      sections.push(
+        `## Step 1.0 — Pre-Fix Plan Negotiation & Reviewer Confirmation (MANDATORY Before Editing Code — Non-Reviewer Fixer)`,
+        [
+          `Because YOU (\`${authorAgent}\`) are the **original session fixer** and NOT an independent reviewer, you MUST first communicate your fix plan to the required reviewer(s) (\`${contPlanConfirmers.join(', ')}\`) and obtain explicit confirmation **BEFORE editing any workspace file** (prior-round reviewer sessions are already closed, so launch fresh read-only plan-confirmation worker(s) below):`,
+          `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "plan-confirming"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`, \`fixPlanPath: "round-${nextRound}/${FIX_PLAN_FILENAME}"\`, \`fixPlanAttempt: 1\`, and \`fixPlanDispatches\`.`,
+          `2. Atomically write \`${fixPlanPath}\` in ${reportLang} with line 1:`,
+          `   \`<!-- reviewdock-fix-plan {"round":${nextRound},"attempt":1,"fixer":"${authorAgent}","targetIssueIds":${JSON.stringify(remainingEntries.map(e => e.issueId))},"confirmers":${JSON.stringify(contPlanConfirmers)}} -->\``,
+          `   Detail per-issue root cause, exact files/symbols to edit, boundaries/non-goals, verification tests${options.ownerNotesPath ? `, and how you honor \`${options.ownerNotesPath}\`` : ''}.`,
+          `3. Write strictly **READ-ONLY** \`${roundDir}/spec-plan-<slotId>.md\` for each confirmer referencing \`${fixPlanPath}\`, \`${options.previousLedgerPath}\`${options.ownerNotesPath ? `, \`${options.ownerNotesPath}\`` : ''}, and previous-round reports, requiring atomic output to \`${roundDir}/fix-plan-approval-<slotId>.md\` with a fenced \`reviewdock-fix-plan-approval\` JSON block (\`{"round":${nextRound},"attempt":1,"reviewerSlotId":"<slotId>","decision":"approved|revise|rejected","summary":"...","items":[...]}\`):`,
+          ...planConfirmerRows,
+          '4. Launch read-only plan-confirmation worker(s) (preserving exact frozen models & Devin/Codex hooks):',
+          ...(isWin
+            ? [
+                '```powershell',
+                `$orca = if ($env:ORCA_CLI_COMMAND) { $env:ORCA_CLI_COMMAND } else { 'orca' }`,
+                '$utf8 = [System.Text.UTF8Encoding]::new($false)',
+                'function Invoke-OrcaCapture([string[]]$CmdArgs, [string]$OutFile, [string]$ErrFile) {',
+                '  $errLines = @(); $outLines = @()',
+                '  & $orca @CmdArgs 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $errLines += $_.ToString() } else { $outLines += $_.ToString() } }',
+                '  $outText = ($outLines -join "`n")',
+                '  [System.IO.File]::WriteAllText($OutFile, $outText, $utf8)',
+                '  if ($ErrFile) { [System.IO.File]::WriteAllText($ErrFile, ($errLines -join "`n"), $utf8) }',
+                '  return $outText',
+                '}',
+                `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
+                `$runJson = Invoke-OrcaCapture @('orchestration', 'run-create', '--environment', 'local', '--objective', ${powershellSingleQuote(objective)}, '--json') ${powershellSingleQuote(runMetaFile)} ''`,
+                '$runMeta = try { $runJson | ConvertFrom-Json } catch { $null }',
+                '$runId = if ($runMeta -and $runMeta.result -and $runMeta.result.runId) { $runMeta.result.runId } elseif ($runMeta -and $runMeta.result -and $runMeta.result.id) { $runMeta.result.id } elseif ($runMeta -and $runMeta.runId) { $runMeta.runId } elseif ($runMeta -and $runMeta.id) { $runMeta.id } else { "" }',
+                '$runArgs = if ($runId) { @(\'--run\', "$runId") } else { @() }',
+                ...planWinCmds,
+                '```'
+              ]
+            : [
+                '```sh',
+                'ORCA="${ORCA_CLI_COMMAND:-orca}"',
+                `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
+                `"$ORCA" orchestration run-create --environment local --objective ${shellSingleQuote(objective)} --json >${shellSingleQuote(runMetaFile)}`,
+                `RUN_ID="$(sed -En 's/.*"runId"[[:space:]]*:[[:space:]]*"([^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+                `[ -z "$RUN_ID" ] && RUN_ID="$(sed -En 's/.*"id"[[:space:]]*:[[:space:]]*"(run_[^"]*)".*/\\1/p' ${shellSingleQuote(runMetaFile)} | head -n1)"`,
+                ...planParallelCmds,
+                ...planSeqCmds,
+                ...(planWaitVars.length > 0 ? [`wait ${planWaitVars.join(' ')}`] : []),
+                '```'
+              ]),
+          `5. Wait for \`worker_done\`, then synchronously validate via \`${checkFixPlanCmd}\`:`,
+          `   - **\`status === "approved"\`**: ${keepSubReviewersOpen ? 'keep plan-confirmer session(s) open per `autoCloseCompletedSessions: false`' : 'release settled plan-confirmer worker(s) promptly via `orca orchestration worker-release --environment local --dispatch <planDispatchId> --json`'}, then proceed to Step 1.1!`,
+          `   - **\`status === "revise"\` and \`canRevise === true\` (\`attempt === 1\` of max \`${MAX_FIX_PLAN_ATTEMPTS}\`)**: revise \`${fixPlanPath}\` with \`"attempt":2\`, update \`${stateFile}\` (\`fixPlanAttempt: 2\`), reuse the still-open confirmer worker(s) via \`${contPlanReviseReuse}\`, wait for \`worker_done\`, and re-run \`${checkFixPlanCmd}\`.`,
+          `   - **\`status === "rejected"\`, \`status === "unparsed"\`, or still not \`approved\` at \`attempt >= ${MAX_FIX_PLAN_ATTEMPTS}\` (STRICT FAIL-CLOSED HALT)**: do **NOT** edit ANY project file! Release plan-confirmer worker(s), update \`${stateFile}\` to \`phase: "halted"\`, \`decision: "halted"\`, and stop cleanly without running Step 1.1 or Step 2.`
+        ].join('\n')
+      )
+    }
 
     sections.push(
-      `## Step 1.1 — Workspace Baseline Check & Single-Author Scoped Fix (\`${authorAgent}\` — ONLY After Step 1.0 Approval)`,
+      isExplicitDesignRun
+        ? `## Step 1.1 — Single-Author Design Revision (\`${authorAgent}\` — Design-Only, Pre-Fix Meta-Plan Skipped)`
+        : `## Step 1.1 — Workspace Baseline Check & Single-Author Scoped Fix (\`${authorAgent}\` — ONLY After Step 1.0 Approval)`,
       [
-        '1. **Precondition & Workspace Baseline Check (O6)**: Proceed **ONLY** after Step 1.0 `--check-fix-plan` returned `status === "approved"`. Inspect `git status --short` first so you understand existing working-tree changes and never revert unrelated user edits or earlier valid fix patches.',
+        isExplicitDesignRun
+          ? '1. **Design-Only Precondition**: Follow the **DESIGN-ONLY REVISION GUARDRAIL** above strictly — revise ONLY the allowed design target(s) and NEVER edit production source code or tests.'
+          : '1. **Precondition & Workspace Baseline Check (O6)**: Proceed **ONLY** after Step 1.0 `--check-fix-plan` returned `status === "approved"`. Inspect `git status --short` first so you understand existing working-tree changes and never revert unrelated user edits or earlier valid fix patches.',
         `2. **Scoped Minimal Surgical Fix (\`${authorAgent}\` — SOLE Code Author)**: Fix **ONLY** the remaining active High/Medium blocking findings listed above according to the approved \`${fixPlanPath}\`${leadSlot ? ' in Lead\'s prioritized `#1, #2, ...` order' : ''} (skip Low/Info, Lead-merged duplicates, Lead-rejected/pruned items, and user-rejected/accepted-risk items).`,
         '3. **Verification & Git Guardrail**: Run relevant typechecks, builds, and tests. **NEVER** run `git commit`, `git push`, `git reset --hard`, or switch branches.',
         `4. **Write Isolated Fix Summary & Patch**:`,

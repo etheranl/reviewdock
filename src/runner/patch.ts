@@ -5,7 +5,8 @@ import * as path from 'node:path'
 import { baseAgentOf, isExtraSlotId, slotKeyOf } from '../config'
 import { normalizeWorkspaceRelativePath } from '../findings'
 import type { CrFixStep, FixerRole, ReviewerSlotId, SupportedUiLocale } from '../protocol'
-import { resolveEffectiveFixPlan, resolveFixPatchFileName, summarize } from './gate'
+import { isDesignProposalRun, resolveEffectiveFixPlan, resolveFixPatchFileName, summarize } from './gate'
+import { captureProposalRevisionSnapshot, detectNonDesignModifiedFiles } from './design-docs'
 import {
   assertReportDirInsideRoot,
   atomicWriteFile,
@@ -174,8 +175,54 @@ export function readDiffTouchedFilesFromTrees(workspacePath: string, beforeTree:
   }
 }
 
+function resolveGitRepoPrefix(workspacePath: string): string {
+  try {
+    const repoRoot = execFileSync('git', ['--no-optional-locks', '-C', workspacePath, 'rev-parse', '--show-toplevel'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    }).trim()
+    if (repoRoot) {
+      const rel = path.relative(repoRoot, fs.realpathSync(workspacePath)).replace(/\\/g, '/')
+      return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : ''
+    }
+  } catch { /* non-git */ }
+  return ''
+}
+
+function recordProposalRevisionIfApplicable(run: Run, dir: string): void {
+  if (!isDesignProposalRun(run)) return
+  try {
+    const snap = captureProposalRevisionSnapshot(run.reportDir, dir, run.round || 1, run.proposalSnapshots)
+    if (snap) {
+      const list = Array.isArray(run.proposalSnapshots) ? [...run.proposalSnapshots] : []
+      const idx = list.findIndex(s => s.round === snap.round && s.phase === snap.phase)
+      if (idx >= 0) list[idx] = snap
+      else list.push(snap)
+      run.proposalSnapshots = list
+    }
+  } catch { /* non-fatal */ }
+}
+
+function flagNonDesignModificationsIfApplicable(run: Run, step: CrFixStep): void {
+  if (!isDesignProposalRun(run)) return
+  if (!Array.isArray(step.patchFiles) || step.patchFiles.length === 0) return
+  const repoPrefix = resolveGitRepoPrefix(run.workspacePath)
+  const violations = detectNonDesignModifiedFiles(step.patchFiles, run.designDocs, repoPrefix)
+  if (violations.length > 0) {
+    step.nonDesignFilesModified = violations
+  } else if (step.nonDesignFilesModified) {
+    delete step.nonDesignFilesModified
+  }
+}
+
 export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: string): void {
-  if (step.patchPath) return
+  recordProposalRevisionIfApplicable(run, dir)
+  if (step.patchPath) {
+    flagNonDesignModificationsIfApplicable(run, step)
+    return
+  }
   try {
     const stepKey = slotKeyOf(step)
     const effectiveRole: FixerRole | undefined =
@@ -200,6 +247,7 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
         step.patchPath = patchPath
         step.patchLines = changedLines
         step.patchFiles = parsePatchTouchedFiles(existingDiff)
+        flagNonDesignModificationsIfApplicable(run, step)
         return
       }
     }
@@ -251,6 +299,7 @@ export function captureIncrementalFixPatch(run: Run, step: CrFixStep, dir: strin
     step.patchPath = patchPath
     step.patchLines = changedLines
     step.patchFiles = readDiffTouchedFilesFromTrees(run.workspacePath, beforeTree, afterTree) ?? parsePatchTouchedFiles(diff)
+    flagNonDesignModificationsIfApplicable(run, step)
   } catch {
     // Non-Git or diff error — keep flow resilient
   }

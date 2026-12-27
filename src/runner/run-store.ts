@@ -251,6 +251,9 @@ export function fixStepsToHistoryEntries(
       ...(step.patchLines !== undefined ? { patchLines: step.patchLines } : {}),
       ...(Array.isArray(step.patchFiles) ? { patchFiles: [...step.patchFiles] } : {}),
       ...(Array.isArray(step.changedFiles) ? { declaredFiles: [...step.changedFiles] } : {}),
+      ...(Array.isArray(step.nonDesignFilesModified) && step.nonDesignFilesModified.length > 0
+        ? { nonDesignFilesModified: [...step.nonDesignFilesModified] }
+        : {}),
       ...(step.filesChanged !== undefined ? { filesChanged: step.filesChanged } : {}),
       ...(step.testsPassed !== undefined ? { testsPassed: step.testsPassed } : {}),
       ...(step.reason ? { reason: step.reason } : {}),

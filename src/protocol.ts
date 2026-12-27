@@ -101,6 +101,73 @@ export type ArchitectureLensId =
   | 'evolution-operability'
   | 'balanced-synthesis'
 export type ReviewScopeMode = 'auto' | 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'conversation'
+
+export type CrDesignDocCandidateSource = 'git-dirty' | 'branch-diff' | 'design-dir' | 'root-md'
+
+export type CrDesignDocCandidate = {
+  relPath: string
+  mtimeMs: number
+  size: number
+  dirty?: boolean
+  source: CrDesignDocCandidateSource
+}
+
+export type CrDesignDocRef = {
+  inputPath: string
+  resolvedPath: string
+  relPath?: string
+  name: string
+  isExternal: boolean
+  snapshotPath: string
+  sha256: string
+  bytes: number
+  lineCount: number
+}
+
+export type CrProposalSnapshot = {
+  round: number
+  phase: 'initial' | 'revised'
+  path: string
+  diffPath?: string
+  sha256: string
+  updatedAt: string
+}
+
+export type CrListDesignDocsResult = {
+  workspacePath: string
+  candidates: CrDesignDocCandidate[]
+  hasFocusedConversation: boolean
+}
+
+export type CrValidateDesignDocErrorCode =
+  | 'empty-path'
+  | 'not-found'
+  | 'not-file'
+  | 'empty-file'
+  | 'too-large'
+  | 'binary-file'
+  | 'sensitive-path'
+  | 'unreadable'
+
+export type CrValidateDesignDocResult =
+  | {
+      ok: true
+      doc: {
+        inputPath: string
+        resolvedPath: string
+        relPath?: string
+        name: string
+        isExternal: boolean
+        bytes: number
+        lineCount: number
+        mtimeMs: number
+      }
+    }
+  | {
+      ok: false
+      errorCode: CrValidateDesignDocErrorCode
+      error: string
+    }
 export type RetryScope = 'missing' | 'all'
 export type RetryFallbackReason =
   | 'forced-all'
@@ -906,6 +973,7 @@ export type CrFixStep = {
   patchLines?: number
   patchFiles?: string[]
   changedFiles?: string[]
+  nonDesignFilesModified?: string[]
   reason?: string
   haltSource?: FixHaltSource
   revertedAt?: number
@@ -933,6 +1001,7 @@ export type CrFixHistoryEntry = {
   patchLines?: number
   patchFiles?: string[]
   declaredFiles?: string[]
+  nonDesignFilesModified?: string[]
   filesChanged?: number
   testsPassed?: boolean
   reason?: string
@@ -1245,7 +1314,10 @@ export type CrReviewLaunchResult = {
   architectureLenses?: Partial<Record<ReviewerSlotId, ArchitectureLensId>>
   architectureCrossReview?: CrArchitectureCrossReviewState
   reviewScope?: ReviewScopeMode
+  resolvedEffectiveMode?: CrScopePreview['effectiveMode']
   resolvedScopeSummary?: string
+  designDocs?: CrDesignDocRef[]
+  proposalSnapshots?: CrProposalSnapshot[]
   scopeToken?: string
   headSha?: string
   baselineDigest?: string
@@ -1402,7 +1474,7 @@ export type CrCatalog = {
   updatedAt: number
 }
 
-export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+export type CrReportDocKind = 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'proposalDiff' | 'designDoc' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
 export type CrReportDocEntry = {
   id: string
   kind: CrReportDocKind
@@ -1475,6 +1547,7 @@ declare module 'orca' {
         scope?: ReviewScopeMode
         mode?: ReviewMode
         retryScope?: RetryScope
+        designDocs?: string[]
         expectedScopeToken?: string
         expectedTargetWorkspaceKey?: string
         /** null pins a direct project launch; omission leaves the origin unspecified. */
@@ -1484,6 +1557,8 @@ declare module 'orca' {
     }
     'cr.getScopePreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrScopePreview }
     'cr.getFixPlanPreview': { input: { scope?: ReviewScopeMode; mode?: ReviewMode } | undefined; output: CrFixPlan }
+    'cr.listDesignDocs': { output: CrListDesignDocsResult }
+    'cr.validateDesignDoc': { input: { path: string }; output: CrValidateDesignDocResult }
     'cr.stopReview': { input: { clientRequestId?: string } | undefined; output: CrStopReviewResult }
     'cr.signOffRun': {
       input: {
@@ -1632,8 +1707,9 @@ declare module 'orca' {
     }
     'cr.readReport': {
       input: {
-        kind: 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+        kind: 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'proposalDiff' | 'designDoc' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
         clientRequestId?: string
+        docId?: string
         agent?: ReviewerSlotId
         slotId?: ReviewerSlotId
         targetRunId?: string

@@ -787,7 +787,25 @@ function runCapturePatchMode(targetDir, slotId, roleArg) {
     })
     patchFiles = Array.from(new Set(rawFiles.split('\\0').filter(Boolean))).slice(0, 500)
   } catch { /* ignore */ }
-  process.stdout.write(JSON.stringify({ ok: true, slotId, changed: true, patchPath, patchLines, patchFiles }, null, 2) + '\\n')
+  let nonDesignFilesModified = []
+  const isDesignRun = Boolean(
+    meta &&
+    !meta.isBotHomeOnly &&
+    (meta.reviewScope === 'conversation' ||
+      meta.resolvedEffectiveMode === 'conversation' ||
+      (Array.isArray(meta.designDocs) && meta.designDocs.length > 0) ||
+      ((!meta.reviewScope || meta.reviewScope === 'auto') && typeof meta.resolvedScopeSummary === 'string' && /^conversation\\b/i.test(meta.resolvedScopeSummary.trim())))
+  )
+  if (isDesignRun && patchFiles.length > 0) {
+    const allowed = new Set()
+    for (const d of (meta && Array.isArray(meta.designDocs) ? meta.designDocs : [])) {
+      if (d && !d.isExternal && typeof d.relPath === 'string' && d.relPath.trim()) {
+        allowed.add(d.relPath.replace(/\\\\/g, '/').replace(/^\\.\\//, ''))
+      }
+    }
+    nonDesignFilesModified = patchFiles.filter(f => !allowed.has(f.replace(/\\\\/g, '/').replace(/^\\.\\//, '')))
+  }
+  process.stdout.write(JSON.stringify({ ok: true, slotId, changed: true, patchPath, patchLines, patchFiles, ...(nonDesignFilesModified.length > 0 ? { nonDesignFilesModified } : {}) }, null, 2) + '\\n')
 }
 function normalizeLeadDecision(raw) {
   if (typeof raw !== 'string') return null

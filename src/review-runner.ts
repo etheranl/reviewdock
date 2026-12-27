@@ -49,9 +49,16 @@ export {
 export { PREPARE_TRIAGE_SCRIPT_FILENAME, buildPrepareTriageScript, writePrepareTriageScript } from './runner/triage-script'
 
 export {
+  buildUnifiedTextDiff, captureProposalRevisionSnapshot, detectNonDesignModifiedFiles,
+  ensureInitialProposalSnapshot, expandTildePath, isSensitiveDesignDocPath,
+  listWorkspaceDesignDocCandidates, MAX_DESIGN_CANDIDATES, MAX_DESIGN_DOC_BYTES, MAX_DESIGN_DOCS,
+  refreshInRepoDesignDocSnapshots, snapshotDesignDocsIntoRun, validateDesignDocPath
+} from './runner/design-docs'
+
+export {
   computeLedgerOpenCounts, countRemainingActionableBlocking, evaluateContinueFixAndReReview, evaluateContinueNextRound, evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound, isArchitectureCrossReviewEnabled,
-  isFixPlanConfirmationPendingOrActive, isFixPlanConfirmationRequired,
+  isDesignProposalRun, isExplicitDesignProposalRun, isFixPlanConfirmationPendingOrActive, isFixPlanConfirmationRequired,
   isIntraRoundArchCrossReviewEnabled, isIntraRoundArchCrossReviewPendingOrActive, isIntraRoundPeerCrossReviewEnabled,
   isLeadConfirmationEnabled, isLeadConfirmationPendingOrActive, isLeadConfirmationRequiredForRound,
   isLegacyArchCrossReviewRun, isProposerSequentialFixPlan, isRunActive, needsMoreCycles,

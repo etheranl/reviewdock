@@ -28,12 +28,14 @@ import type {
   CoordinatorStrategy,
   CrCatalog,
   CrConfig,
+  CrDesignDocRef,
   CrFindingsLedger,
   CrFixHandoffState,
   CrFixPlan,
   CrFixPlanConfirmationState,
   CrManualContinuationEntry,
   CrManualExtensionEntry,
+  CrProposalSnapshot,
   LaunchSettings,
   ReviewerSlotId,
   ReviewMode,
@@ -48,11 +50,18 @@ import {
   writeCoordinatorState
 } from './coordinator-state'
 import {
+  ensureInitialProposalSnapshot,
+  refreshInRepoDesignDocSnapshots,
+  snapshotDesignDocsIntoRun
+} from './design-docs'
+import {
   countRemainingActionableBlocking,
   evaluateContinueFixAndReReview,
   evaluateContinueNextRound,
   evaluateGate,
   isArchitectureCrossReviewEnabled,
+  isDesignProposalRun,
+  isExplicitDesignProposalRun,
   isFixPlanConfirmationPendingOrActive,
   isIntraRoundArchCrossReviewEnabled,
   isLegacyArchCrossReviewRun,
@@ -834,6 +843,7 @@ async function dispatchOrchestratedRun(
     const frozenPlan = resolveFixPlan({
       policy: config.reviewPolicy,
       isGitWorkspace,
+      isDesignProposal: isExplicitDesignProposalRun(run),
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategy,
       coordinatorAgent: coordAgent,
@@ -2735,8 +2745,23 @@ export function runMultiAgentReview(options: StartOptions): Run {
   }
   safeDir(bucket, runId, false)
 
+  // Snapshot attached design docs (or carry forward from sourceRun on partial retry) into dir/design-inputs/.
+  let snappedDesignDocs: CrDesignDocRef[] = []
+  if (!isBotHomeOnly) {
+    if (Array.isArray(options.designDocs) && options.designDocs.length > 0) {
+      snappedDesignDocs = snapshotDesignDocsIntoRun(valid.resolved, dir, options.designDocs, {
+        platform: options.platform
+      })
+    } else if (retryPlan?.eligible && Array.isArray(sourceRun?.designDocs) && sourceRun.designDocs.length > 0) {
+      snappedDesignDocs = refreshInRepoDesignDocSnapshots(valid.resolved, dir, sourceRun.designDocs, {
+        platform: options.platform
+      })
+    }
+  }
+
   // Copy proposal-brief.md from sourceRun when carrying forward (e.g. architecture or bot-chat mode)
   // so rerun reviewers audit the exact same distilled proposal brief without mutating sourceRun.
+  const initialProposalSnapshots: CrProposalSnapshot[] = []
   if (retryPlan?.eligible && sourceRun?.reportDir) {
     try {
       const srcBrief = resolveRegularFileInsideDir(
@@ -2744,7 +2769,12 @@ export function runMultiAgentReview(options: StartOptions): Run {
         path.join(sourceRun.reportDir, 'proposal-brief.md')
       )
       if (srcBrief && srcBrief.size > 0) {
-        fs.copyFileSync(srcBrief.path, path.join(dir, 'proposal-brief.md'))
+        const destBrief = path.join(dir, 'proposal-brief.md')
+        fs.copyFileSync(srcBrief.path, destBrief)
+        if (!isBotHomeOnly) {
+          const v0 = ensureInitialProposalSnapshot(dir, destBrief, initialProposalSnapshots)
+          if (v0) initialProposalSnapshots.push(v0)
+        }
       }
     } catch {
       // Non-fatal if proposal-brief.md is absent or unreadable.
@@ -2874,11 +2904,17 @@ export function runMultiAgentReview(options: StartOptions): Run {
     fixWithReviewer: storedFixWithReviewer,
     allowDirectFixAndReReview: storedAutoFix
   }
+  const isExplicitDesignProposal = isExplicitDesignProposalRun({
+    isBotHomeOnly,
+    reviewScope: scopeMode,
+    designDocs: snappedDesignDocs
+  })
   // Always evaluate resolveFixPlan against the FULL selected lineup (`selected = carriedForward + rerun`),
   // never just `rerunSlots`, so multi-reviewer proposer-sequential vs single-reviewer self-fix is preserved accurately.
   const initialFixPlan = resolveFixPlan({
     policy: config.reviewPolicy,
     isGitWorkspace,
+    isDesignProposal: isExplicitDesignProposal,
     dispatchMode: modeOption === 'direct' || isZeroRerunSettle ? 'direct' : 'orchestrated',
     coordinatorStrategy: modeOption === 'direct' || isZeroRerunSettle ? undefined : 'launched-session',
     coordinatorAgent: baseAgentOf(selected[0]),
@@ -2955,6 +2991,9 @@ export function runMultiAgentReview(options: StartOptions): Run {
     allowDirectFixAndReReview: isReadOnlyLocked ? false : initialFixPlan.executor !== 'none',
     autoCloseCompletedSessions: config.reviewPolicy.autoCloseCompletedSessions,
     reviewScope: scopeMode,
+    resolvedEffectiveMode: resolvedScope.preview.effectiveMode,
+    ...(snappedDesignDocs.length > 0 ? { designDocs: snappedDesignDocs } : {}),
+    ...(initialProposalSnapshots.length > 0 ? { proposalSnapshots: initialProposalSnapshots } : {}),
     scopeToken: resolvedScope.preview.scopeToken,
     ...(resolvedScope.headSha ? { headSha: resolvedScope.headSha } : {}),
     ...(resolvedScope.baselineDigest ? { baselineDigest: resolvedScope.baselineDigest } : {}),
@@ -3139,6 +3178,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     const directPlan = resolveFixPlan({
       policy: config.reviewPolicy,
       isGitWorkspace,
+      isDesignProposal: isExplicitDesignProposalRun(run),
       dispatchMode: 'direct',
       reviewers: selected,
       reviewMode: run.reviewMode,
@@ -3548,12 +3588,14 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     const strategyForPlan: CoordinatorStrategy = focused.found
       ? (focused.surface === 'chat' ? 'focused-chat' : 'focused-terminal')
       : 'launched-session'
+    const isExplicitDesignProposal = isExplicitDesignProposalRun(current)
     const nextFixPlan = resolveFixPlan({
       policy: {
         autoFixAndReReview: liveAutoFix,
         fixWithReviewer: liveFixWithReviewer
       },
       isGitWorkspace,
+      isDesignProposal: isExplicitDesignProposal,
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategyForPlan,
       coordinatorAgent: focused.found ? focused.agent : baseAgentOf(nextLineup[0]),
@@ -3583,6 +3625,30 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     const diskLedger = readFindingsLedger(reportDir) ?? current.findingsLedger ?? null
     if (diskLedger) {
       atomicWriteFile(prevLedgerPath, JSON.stringify(diskLedger, null, 2) + '\n')
+    }
+
+    // Refresh in-repo design docs (capturing manual edits while keeping external docs pinned)
+    // and carry the latest proposal (preferring revised-proposal.md over proposal-brief.md) into round-<N+1>/.
+    const refreshedDesignDocs =
+      Array.isArray(current.designDocs) && current.designDocs.length > 0
+        ? refreshInRepoDesignDocSnapshots(current.workspacePath, roundDir, current.designDocs, {
+            platform: effectivePlatform
+          })
+        : undefined
+    const prevProposalCandidates = [
+      path.join(reportDir, `round-${fromRound}`, 'revised-proposal.md'),
+      path.join(reportDir, 'revised-proposal.md'),
+      path.join(reportDir, `round-${fromRound}`, 'proposal-brief.md'),
+      path.join(reportDir, 'proposal-brief.md')
+    ]
+    for (const cand of prevProposalCandidates) {
+      try {
+        const st = fs.lstatSync(cand, { throwIfNoEntry: false })
+        if (st?.isFile() && st.size > 0) {
+          fs.copyFileSync(cand, path.join(roundDir, 'proposal-brief.md'))
+          break
+        }
+      } catch { /* ignore */ }
     }
 
     // Persist optional owner supplementary notes strictly as a 0o600 file on disk (NEVER in shell commands).
@@ -3738,7 +3804,7 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
 
     const initialFixHandoff = buildFixHandoffForRound(focused.found ? focused.agent : current.coordinator?.agent)
     const initialFixPlanConfirmers =
-      fixerRole === 'origin'
+      fixerRole === 'origin' && !isExplicitDesignProposal
         ? resolveFixPlanConfirmers(
             {
               leadReviewer: nextLeadReviewer,
@@ -3799,6 +3865,9 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       target.ownerInstanceId = PROCESS_INSTANCE_ID
       target.ownerStartedAt = PROCESS_STARTED_AT
       if (archivedHistory.length > 0) target.fixHistory = structuredClone(archivedHistory)
+      if (refreshedDesignDocs && refreshedDesignDocs.length > 0) {
+        target.designDocs = structuredClone(refreshedDesignDocs)
+      }
       if (initialFixPlanConfirmation) {
         target.fixPlanConfirmation = structuredClone(initialFixPlanConfirmation)
         delete target.fixHandoff
@@ -4282,8 +4351,17 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       atomicWriteFile(prevLedgerPath, JSON.stringify(diskLedger, null, 2) + '\n')
     }
 
-    // Carry proposal-brief.md into round-<nextRound>/ if present so Architecture reviewers can read it directly.
+    // Refresh in-repo design docs (capturing manual edits while keeping external docs pinned)
+    // and carry the latest proposal (preferring revised-proposal.md over proposal-brief.md) into round-<nextRound>/.
+    const refreshedDesignDocs =
+      Array.isArray(current.designDocs) && current.designDocs.length > 0
+        ? refreshInRepoDesignDocSnapshots(current.workspacePath, roundDir, current.designDocs, {
+            platform: effectivePlatform
+          })
+        : undefined
     const prevBriefCandidates = [
+      path.join(reportDir, `round-${fromRound}`, 'revised-proposal.md'),
+      path.join(reportDir, 'revised-proposal.md'),
       path.join(reportDir, `round-${fromRound}`, 'proposal-brief.md'),
       path.join(reportDir, 'proposal-brief.md')
     ]
@@ -4361,6 +4439,7 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
                 fixWithReviewer: liveFixWithReviewer
               },
               isGitWorkspace: Boolean(refreshedScope.preview.isGit),
+              isDesignProposal: isExplicitDesignProposalRun(current),
               dispatchMode: 'orchestrated',
               coordinatorStrategy: liveFixWithReviewer ? 'launched-session' : 'focused-chat',
               coordinatorAgent: current.coordinator?.agent ?? baseAgentOf(originLineup[0]),
@@ -4419,10 +4498,17 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       target.ownerInstanceId = PROCESS_INSTANCE_ID
       target.ownerStartedAt = PROCESS_STARTED_AT
       target.scopeToken = refreshedScope.preview.scopeToken
+      target.resolvedEffectiveMode = refreshedScope.preview.effectiveMode
+      if (refreshedDesignDocs && refreshedDesignDocs.length > 0) {
+        target.designDocs = structuredClone(refreshedDesignDocs)
+      }
       if (refreshedScope.headSha) target.headSha = refreshedScope.headSha
       if (refreshedScope.baselineDigest) target.baselineDigest = refreshedScope.baselineDigest
       target.resolvedScopeSummary = refreshedScope.preview.summary
       if (archivedHistory.length > 0) target.fixHistory = structuredClone(archivedHistory)
+      if (refreshedDesignDocs && refreshedDesignDocs.length > 0) {
+        target.designDocs = structuredClone(refreshedDesignDocs)
+      }
       target.launched = structuredClone(nextLaunched)
       if (diskLedger) target.findingsLedger = structuredClone(diskLedger)
       delete target.dedupedFindings

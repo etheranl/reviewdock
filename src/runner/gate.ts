@@ -35,12 +35,59 @@ export type ResolveFixPlanInput = {
         fixWithReviewer?: boolean
       })
   isGitWorkspace: boolean
+  isDesignProposal?: boolean
   dispatchMode: 'orchestrated' | 'direct'
   coordinatorStrategy?: CoordinatorStrategy
   coordinatorAgent?: AgentId
   reviewers: readonly ReviewerSlotId[]
   reviewMode?: ReviewMode
   isBotHomeOnly?: boolean
+}
+
+/**
+ * Single authoritative pure predicate determining whether a run is a pre-implementation
+ * Design / Plan proposal review (outside Bot Home), including `auto` clean-repo fallback.
+ */
+export function isDesignProposalRun(
+  run: Partial<
+    Pick<
+      Run,
+      | 'isBotHomeOnly'
+      | 'fixPlan'
+      | 'reviewScope'
+      | 'resolvedEffectiveMode'
+      | 'resolvedScopeSummary'
+      | 'designDocs'
+    >
+  > | null | undefined
+): boolean {
+  if (!run) return false
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (run.reviewScope === 'conversation') return true
+  if (run.resolvedEffectiveMode === 'conversation') return true
+  if (Array.isArray(run.designDocs) && run.designDocs.length > 0) return true
+  if (
+    (!run.reviewScope || run.reviewScope === 'auto') &&
+    typeof run.resolvedScopeSummary === 'string' &&
+    /^conversation\b/i.test(run.resolvedScopeSummary.trim())
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Pure predicate for runs explicitly configured as Design / Plan (`reviewScope === 'conversation'`
+ * or attached `designDocs`), distinct from implicit `auto` clean-repo fallback.
+ */
+export function isExplicitDesignProposalRun(
+  run: Partial<Pick<Run, 'isBotHomeOnly' | 'fixPlan' | 'reviewScope' | 'designDocs'>> | null | undefined
+): boolean {
+  if (!run) return false
+  if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  if (run.reviewScope === 'conversation') return true
+  if (Array.isArray(run.designDocs) && run.designDocs.length > 0) return true
+  return false
 }
 
 /**
@@ -84,7 +131,7 @@ export function resolveFixPlan(input: ResolveFixPlanInput): CrFixPlan {
       hasIndependentReReview: false
     }
   }
-  if (!input.isGitWorkspace) {
+  if (!input.isGitWorkspace && !input.isDesignProposal) {
     return {
       executor: 'none',
       reason: 'non-git',
@@ -650,6 +697,10 @@ export function isFixPlanConfirmationRequired(
     Pick<
       Run,
       | 'reviewMode'
+      | 'reviewScope'
+      | 'resolvedEffectiveMode'
+      | 'resolvedScopeSummary'
+      | 'designDocs'
       | 'isBotHomeOnly'
       | 'dispatchMode'
       | 'fixPlan'
@@ -674,6 +725,9 @@ export function isFixPlanConfirmationRequired(
   ledgerOverride?: Run['findingsLedger'] | null
 ): boolean {
   if (run.isBotHomeOnly || run.fixPlan?.reason === 'bot-home-readonly') return false
+  // Explicit pre-implementation Design / Plan reviews skip meta-plan `plan-confirming` overhead
+  // (revising a design doc/proposal directly under Design-Only Revision Guardrails).
+  if (isExplicitDesignProposalRun(run)) return false
   if (run.dispatchMode === 'direct') return false
   if (run.convergenceHalted) return false
   const plan = resolveEffectiveFixPlan({

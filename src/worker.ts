@@ -81,7 +81,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isRunActive, latestWorkspaceRun, markManagedAncestorStopped, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isDesignProposalRun, isRunActive, latestWorkspaceRun, listWorkspaceDesignDocCandidates, markManagedAncestorStopped, MAX_DESIGN_DOCS, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateDesignDocPath, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -2631,7 +2631,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     effective: CrConfig,
     isGitWorkspace: boolean,
     signal?: AbortSignal,
-    reviewMode?: ReviewMode
+    reviewMode?: ReviewMode,
+    isDesignProposal = false
   ): Promise<CrFixPlan> {
     const policy = effective.reviewPolicy
     const reviewers = effective.reviewers
@@ -2647,10 +2648,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         isBotHomeOnly: true
       })
     }
-    if (!policy.autoFixAndReReview || !isGitWorkspace) {
+    if (!policy.autoFixAndReReview || (!isGitWorkspace && !isDesignProposal)) {
       return resolveFixPlan({
         policy,
         isGitWorkspace,
+        isDesignProposal,
         dispatchMode: 'orchestrated',
         reviewers,
         reviewMode: activeMode
@@ -2660,6 +2662,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return resolveFixPlan({
         policy,
         isGitWorkspace,
+        isDesignProposal,
         dispatchMode: 'orchestrated',
         coordinatorStrategy: 'launched-session',
         coordinatorAgent: baseAgentOf(reviewers[0]),
@@ -2677,6 +2680,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return resolveFixPlan({
         policy,
         isGitWorkspace,
+        isDesignProposal,
         dispatchMode: 'direct',
         reviewers,
         reviewMode: activeMode
@@ -2689,6 +2693,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return resolveFixPlan({
       policy,
       isGitWorkspace,
+      isDesignProposal,
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategy,
       coordinatorAgent: focused.found ? (focused.agent ?? fallbackCoordAgent) : fallbackCoordAgent,
@@ -2734,12 +2739,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         baselineDigest: resolvedScope.baselineDigest
       })
     }
+    const isDesignProposal = !isBotHomeOnly && requestedScope === 'conversation'
     const fixPlanPreview = await computeFixPlanPreview(
       resolvedWs,
       effective,
       isBotHomeOnly ? false : preview.isGit,
       context?.signal,
-      requestedMode
+      requestedMode,
+      isDesignProposal
     )
     if (resolvedProfile.workspaceKey && !isBotHomeOnly) {
       lastFixPlanPreviewByWs.set(resolvedProfile.workspaceKey, {
@@ -2796,12 +2803,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       requestedMode,
       { isBotHomeOnly }
     )
+    const isDesignProposal = !isBotHomeOnly && requestedScope === 'conversation'
     const plan = await computeFixPlanPreview(
       resolvedWs,
       effective,
       isBotHomeOnly ? false : preview.isGit,
       context?.signal,
-      requestedMode
+      requestedMode,
+      isDesignProposal
     )
     if (resolvedProfile.workspaceKey && !isBotHomeOnly) {
       lastFixPlanPreviewByWs.set(resolvedProfile.workspaceKey, {
@@ -2810,6 +2819,43 @@ export default function activate(orca: OrcaWorkerApi): void {
       })
     }
     return plan
+  })
+
+  orca.panels.handle('cr.listDesignDocs', async (_input, context) => {
+    const { focusedCtx } = await resolveFocusedContextForAction()
+    const workspace = focusedCtx.targetWorkspace
+    const isBotHomeOnly = focusedCtx.isBotHomeOnly
+    if (isBotHomeOnly) {
+      return { workspacePath: workspace.path, candidates: [], hasFocusedConversation: true }
+    }
+    const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: false })
+    if (!valid.ok || workspace.hostId !== 'local') {
+      return { workspacePath: workspace.path, candidates: [], hasFocusedConversation: false }
+    }
+    const resolvedWs: FocusedWorkspaceInfo = { ...workspace, path: valid.resolved }
+    const [candidates, focused] = await Promise.all([
+      listWorkspaceDesignDocCandidates(valid.resolved),
+      detectFocusedConversationForWorkspace(resolvedWs, context?.signal).catch(() => ({ found: false, hasNativeChat: false }))
+    ])
+    return {
+      workspacePath: valid.resolved,
+      candidates,
+      hasFocusedConversation: Boolean(focused.found)
+    }
+  })
+
+  orca.panels.handle('cr.validateDesignDoc', async (input) => {
+    const rawPath = typeof input?.path === 'string' ? input.path : ''
+    const { focusedCtx } = await resolveFocusedContextForAction()
+    const workspace = focusedCtx.targetWorkspace
+    if (focusedCtx.isBotHomeOnly) {
+      return { ok: false as const, errorCode: 'sensitive-path' as const, error: 'Design documents are disabled in Bot Home read-only mode.' }
+    }
+    const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: false })
+    if (!valid.ok || workspace.hostId !== 'local') {
+      return { ok: false as const, errorCode: 'unreadable' as const, error: 'Focus a local project workspace first.' }
+    }
+    return validateDesignDocPath(valid.resolved, rawPath)
   })
 
   async function executeReview(
@@ -2821,6 +2867,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       scope?: ReviewScopeMode
       mode?: ReviewMode
       retryScope?: RetryScope
+      designDocs?: string[]
       expectedScopeToken?: string
       expectedTargetWorkspaceKey?: string
       expectedBotWorkspaceId?: string | null
@@ -2913,8 +2960,43 @@ export default function activate(orca: OrcaWorkerApi): void {
         baselineDigest: resolvedScope.baselineDigest
       })
     }
+    const cleanedDesignDocs: string[] = []
+    if (!isBotHomeOnly && Array.isArray(input.designDocs)) {
+      for (const rawDoc of input.designDocs) {
+        if (typeof rawDoc !== 'string') throw Error('Invalid designDocs: expected string paths')
+        const trimmed = rawDoc.trim()
+        if (!trimmed) continue
+        if (cleanedDesignDocs.length >= MAX_DESIGN_DOCS) {
+          throw Error(`At most ${MAX_DESIGN_DOCS} design documents may be attached to a single review.`)
+        }
+        const check = validateDesignDocPath(workspace.path, trimmed)
+        if (!check.ok) {
+          throw Error(`Invalid design document (${trimmed}): ${check.error}`)
+        }
+        if (!cleanedDesignDocs.includes(trimmed)) {
+          cleanedDesignDocs.push(trimmed)
+        }
+      }
+    }
     if (input.expectedScopeToken !== undefined && input.expectedScopeToken !== resolvedScope.preview.scopeToken) {
       throw Error('REVIEW_SCOPE_CHANGED')
+    }
+    const isExplicitDesignRun = !isBotHomeOnly && (requestedScope === 'conversation' || cleanedDesignDocs.length > 0)
+    // Case D fail-closed: explicit Design / Plan run with 0 attached design docs and empty Focus requires a focused conversation.
+    if (isExplicitDesignRun && cleanedDesignDocs.length === 0 && !effectiveFocus.trim()) {
+      const focused = await detectFocusedConversationForWorkspace(workspace, signal).catch(() => ({
+        found: false,
+        hasNativeChat: false
+      }))
+      if (!focused.found) {
+        const msg =
+          uiLocale === 'zh'
+            ? 'DESIGN_INPUT_REQUIRED: 未检测到活跃对话。请先聚焦包含方案讨论的对话、选择/粘贴设计文档路径，或在审阅重点中填写方案摘要。'
+            : uiLocale === 'zh-Hant'
+              ? 'DESIGN_INPUT_REQUIRED: 未偵測到活躍對話。請先聚焦包含方案討論的對話、選擇/貼上設計文件路徑，或在審閱重點中填寫方案摘要。'
+              : 'DESIGN_INPUT_REQUIRED: No active conversation detected. Focus a chat discussing the design, attach a design document, or enter a proposal summary in Focus.'
+        throw Error(msg)
+      }
     }
     if (!input.resetRound && !commandSelection?.reviewers && !commandSelection?.authorizedSubstitutes) {
       let last = latestWorkspaceRun(workspace, effective.reviewPolicy)
@@ -2935,6 +3017,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         Boolean(last.isBotHomeOnly) === Boolean(workspace.isBotHomeOnly) &&
         (last.reviewMode ?? DEFAULT_REVIEW_MODE) === requestedMode &&
         (last.reviewScope ?? DEFAULT_REVIEW_SCOPE) === requestedScope &&
+        JSON.stringify((last.designDocs ?? []).map(d => d.inputPath)) === JSON.stringify(cleanedDesignDocs) &&
         (!last.scopeToken || last.scopeToken === resolvedScope.preview.scopeToken) &&
         last.maxRounds === effectiveMaxRounds &&
         last.allowPassAtMaxRoundsWithoutMediumOrHigh === effective.reviewPolicy.allowPassAtMaxRoundsWithoutMediumOrHigh &&
@@ -3053,7 +3136,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const resolvedLaunchEffective = resolveConfigWithCatalog(effective, cachedCatalog).config
     const launched = runMultiAgentReview({ config: resolvedLaunchEffective, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
-      uiLocale, focus: effectiveFocus, mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, retryScope: input.retryScope, signal, selection: commandSelection,
+      uiLocale, focus: effectiveFocus, ...(cleanedDesignDocs.length > 0 ? { designDocs: cleanedDesignDocs } : {}), mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, retryScope: input.retryScope, signal, selection: commandSelection,
       notify: run => postRunChanged(run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
     ensureRunWatcher(workspace, launched)
@@ -3503,7 +3586,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { opened: false, error: 'Editor open is unavailable in this environment' }
   })
 
-  orca.panels.handle('cr.readReport', async ({ kind, clientRequestId, agent, slotId, targetRunId, targetReportDir, targetRound }) => {
+  orca.panels.handle('cr.readReport', async ({ kind, docId, clientRequestId, agent, slotId, targetRunId, targetReportDir, targetRound }) => {
     let run: CrReviewLaunchResult | null = null
     if (clientRequestId && !clientRequestId.startsWith('external-')) {
       run = getRunStatus(clientRequestId)
@@ -3517,7 +3600,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (!run) return { ok: false, error: 'No review report found for the focused workspace' }
-    return readRunReportDocument(run, { kind, agent, slotId, targetRunId, targetReportDir, targetRound })
+    return readRunReportDocument(run, { kind, docId, agent, slotId, targetRunId, targetReportDir, targetRound })
   })
 
   async function resolvePatchFallbackRun(clientRequestId: string): Promise<CrReviewLaunchResult | null> {

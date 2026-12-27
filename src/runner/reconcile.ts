@@ -23,10 +23,12 @@ import {
   resolveCoordinatorLeadConfirmationPath
 } from './coordinator-state'
 import { applyMechanicalConvergenceHalt, evaluateArchitectureCrossReview, evaluateConvergenceHalt, findFollowUpRunInBucket } from './convergence'
+import { ensureInitialProposalSnapshot } from './design-docs'
 import {
   collectUnparsedReportSlots,
   evaluateGate,
   isArchitectureCrossReviewAwaitingNextRound,
+  isDesignProposalRun,
   isFixPlanConfirmationPendingOrActive,
   isFixPlanConfirmationRequired,
   isIntraRoundArchCrossReviewEnabled,
@@ -1214,6 +1216,15 @@ export function reconcileOrchestrationArtifacts(current: Run, dir: string): bool
   }
 
   // 2.2. Reconcile intra-round Architecture Mode r.2 cross-review dispatches (coordinator-state + dispatch-cross-<slot>.out).
+  // Also capture initial proposal-v0.md snapshot once proposal-brief.md lands in a Design / Plan run.
+  if (isDesignProposalRun(current)) {
+    const initBrief = path.join(dir, 'proposal-brief.md')
+    const initSnap = ensureInitialProposalSnapshot(dir, initBrief, current.proposalSnapshots)
+    if (initSnap) {
+      current.proposalSnapshots = [...(current.proposalSnapshots ?? []), initSnap]
+      changed = true
+    }
+  }
   const crossDispatchMap = new Map(
     (coordState?.crossReviewDispatches ?? []).map(entry => [slotKeyOf(entry), entry] as const)
   )

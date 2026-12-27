@@ -113,6 +113,7 @@ export type StartOptions = {
   clientRequestId: string
   uiLocale?: SupportedUiLocale
   focus?: string
+  designDocs?: string[]
   mode?: ReviewMode
   scope?: ReviewScopeMode
   resolvedScope?: ResolvedGitScope

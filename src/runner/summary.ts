@@ -709,6 +709,20 @@ export function buildRunSummaryMarkdown(
   if (run.resolvedScopeSummary) {
     lines.push(`| ${str.reviewScopeField} | \`${truncateInline(run.resolvedScopeSummary, 160)}\` |`)
   }
+  if (Array.isArray(run.designDocs) && run.designDocs.length > 0) {
+    const docSummary = run.designDocs
+      .map(d => `\`${d.relPath || d.name}\`${d.isExternal ? ' (external snapshot)' : ''}`)
+      .join(', ')
+    lines.push(`| Design docs | ${docSummary} |`)
+  }
+  const nonDesignModified = Array.from(
+    new Set(
+      (run.fixHandoff?.queue ?? []).flatMap(s => Array.isArray(s.nonDesignFilesModified) ? s.nonDesignFilesModified : [])
+    )
+  )
+  if (nonDesignModified.length > 0) {
+    lines.push(`| Design-only guardrail warning | Non-design file(s) modified: \`${nonDesignModified.slice(0, 6).join('`, `')}${nonDesignModified.length > 6 ? ', …' : ''}\` — review or Undo patch immediately |`)
+  }
   if (run.focus) {
     lines.push(`| ${str.focusField} | ${truncateInline(run.focus, 200)} |`)
   }
@@ -1226,6 +1240,27 @@ export function buildRunSummaryMarkdown(
   if (hasSafeRunArtifact(run.reportDir, 'proposal-brief.md')) {
     lines.push(`- ${str.proposalBriefLabel}: [\`proposal-brief.md\`](./proposal-brief.md)`)
   }
+  if (hasSafeRunArtifact(run.reportDir, 'revised-proposal.md')) {
+    lines.push(`- Revised proposal: [\`revised-proposal.md\`](./revised-proposal.md)`)
+  }
+  if (Array.isArray(run.proposalSnapshots)) {
+    for (const snap of run.proposalSnapshots) {
+      if (snap.diffPath) {
+        const relDiff = path.relative(run.reportDir, snap.diffPath).replace(/\\/g, '/')
+        if (relDiff && !relDiff.startsWith('..') && resolveRegularFileInsideDir(run.reportDir, snap.diffPath)) {
+          lines.push(`- Proposal diff (R${snap.round}): [\`${relDiff}\`](./${relDiff})`)
+        }
+      }
+    }
+  }
+  if (Array.isArray(run.designDocs)) {
+    for (const doc of run.designDocs) {
+      const relSnap = path.relative(run.reportDir, doc.snapshotPath).replace(/\\/g, '/')
+      if (relSnap && !relSnap.startsWith('..') && resolveRegularFileInsideDir(run.reportDir, doc.snapshotPath)) {
+        lines.push(`- Design doc (${doc.relPath || doc.name}): [\`${relSnap}\`](./${relSnap})`)
+      }
+    }
+  }
   if (hasSafeRunArtifact(run.reportDir, FINDINGS_LEDGER_FILENAME)) {
     lines.push(`- ${str.ledgerFindingsHeading.replace(/^#+\s*/, '')}: [\`${FINDINGS_LEDGER_FILENAME}\`](./${FINDINGS_LEDGER_FILENAME})`)
   }
@@ -1454,7 +1489,8 @@ export function writeRunSummaryArtifacts(
 export function readRunReportDocument(
   run: Run,
   options: {
-    kind: 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+    kind: 'summary' | 'brief' | 'lead' | 'fixPlan' | 'proposal' | 'proposalDiff' | 'designDoc' | 'report' | 'agent' | 'crossReview' | 'notes' | 'fix' | 'patch' | 'history'
+    docId?: string
     agent?: ReviewerSlotId
     slotId?: ReviewerSlotId
     targetRunId?: string
@@ -1860,21 +1896,93 @@ export function readRunReportDocument(
       })
     }
   } catch { /* ignore */ }
-  const revisedProposalInfo = resolveRegularFileInsideDir(reportDir, path.join(activeRoundDirForDocs, 'revised-proposal.md'))
-  const proposalBriefInfo =
-    revisedProposalInfo ??
+  const revisedProposalInfo = resolveRegularFileInsideDir(reportDir, path.join(activeRoundDirForDocs, 'revised-proposal.md')) ??
+    resolveRegularFileInsideDir(reportDir, path.join(reportDir, 'revised-proposal.md'))
+  const briefProposalInfo =
     resolveRegularFileInsideDir(reportDir, path.join(activeRoundDirForDocs, 'proposal-brief.md')) ??
     resolveRegularFileInsideDir(reportDir, path.join(reportDir, 'proposal-brief.md'))
-  if (proposalBriefInfo) {
+  if (revisedProposalInfo) {
     pushDoc({
       id: 'proposal',
       kind: 'proposal',
-      fileName: path.basename(proposalBriefInfo.path),
-      mtimeMs: proposalBriefInfo.mtimeMs,
-      size: proposalBriefInfo.size,
-      fullPath: proposalBriefInfo.path
+      displayLabel: 'Revised plan',
+      fileName: path.basename(revisedProposalInfo.path),
+      mtimeMs: revisedProposalInfo.mtimeMs,
+      size: revisedProposalInfo.size,
+      fullPath: revisedProposalInfo.path
     })
   }
+  if (briefProposalInfo && (!revisedProposalInfo || briefProposalInfo.path !== revisedProposalInfo.path)) {
+    pushDoc({
+      id: revisedProposalInfo ? 'proposal:brief' : 'proposal',
+      kind: 'proposal',
+      displayLabel: 'Proposal brief',
+      fileName: path.basename(briefProposalInfo.path),
+      mtimeMs: briefProposalInfo.mtimeMs,
+      size: briefProposalInfo.size,
+      fullPath: briefProposalInfo.path
+    })
+  }
+
+  // Expose proposal revision diffs (proposal-r<n>.diff) inside reportDir safely.
+  try {
+    for (const name of fs.readdirSync(reportDir).sort()) {
+      const dm = name.match(/^proposal-r(\d+)\.diff$/i)
+      if (!dm) continue
+      const diffInfo = resolveRegularFileInsideDir(reportDir, path.join(reportDir, name))
+      if (!diffInfo || diffInfo.size <= 0) continue
+      pushDoc({
+        id: `proposalDiff:r${dm[1]}`,
+        kind: 'proposalDiff',
+        displayLabel: `Plan diff R${dm[1]}`,
+        fileName: path.basename(diffInfo.path),
+        mtimeMs: diffInfo.mtimeMs,
+        size: diffInfo.size,
+        fullPath: diffInfo.path
+      })
+    }
+  } catch { /* ignore */ }
+
+  // Expose versioned proposal snapshots (proposal-v<n>.md) if no revised-proposal.md was directly found.
+  try {
+    const snapDirs = activeRoundDirForDocs !== reportDir
+      ? [path.join(activeRoundDirForDocs, 'design-inputs'), path.join(reportDir, 'design-inputs')]
+      : [path.join(reportDir, 'design-inputs')]
+    const addedSnapPaths = new Set<string>()
+    if (Array.isArray(run.designDocs)) {
+      run.designDocs.forEach((doc, idx) => {
+        const info = resolveRegularFileInsideDir(reportDir, doc.snapshotPath)
+        if (!info) return
+        addedSnapPaths.add(info.path)
+        pushDoc({
+          id: `designDoc:${idx}`,
+          kind: 'designDoc',
+          displayLabel: doc.relPath || doc.name,
+          fileName: path.basename(info.path),
+          mtimeMs: info.mtimeMs,
+          size: info.size,
+          fullPath: info.path
+        })
+      })
+    }
+    for (const sDir of snapDirs) {
+      if (!fs.lstatSync(sDir, { throwIfNoEntry: false })?.isDirectory()) continue
+      for (const name of fs.readdirSync(sDir).sort()) {
+        const info = resolveRegularFileInsideDir(reportDir, path.join(sDir, name))
+        if (!info || addedSnapPaths.has(info.path)) continue
+        addedSnapPaths.add(info.path)
+        pushDoc({
+          id: `designDoc:${name}`,
+          kind: 'designDoc',
+          displayLabel: name,
+          fileName: path.basename(info.path),
+          mtimeMs: info.mtimeMs,
+          size: info.size,
+          fullPath: info.path
+        })
+      }
+    }
+  } catch { /* ignore */ }
 
   const ownerNotesCandidate = run.ownerNotesPath
     ? path.join(reportDir, run.ownerNotesPath)
@@ -2003,7 +2111,12 @@ export function readRunReportDocument(
   } catch { /* ignore */ }
 
   let selected: ResolvedDoc | undefined
-  if (options.kind === 'agent') {
+  if (options.docId && typeof options.docId === 'string') {
+    selected = docs.find(d => d.id === options.docId)
+  }
+  if (selected) {
+    // Explicit docId matched
+  } else if (options.kind === 'agent') {
     if (!targetSlot || !isValidReviewerSlotId(targetSlot)) {
       return { ok: false, error: 'Invalid reviewer agent' }
     }
@@ -2047,8 +2160,14 @@ export function readRunReportDocument(
       docs.find(d => d.kind === 'fixPlan')
     if (!selected) return { ok: false, error: 'Fix plan document is not available yet' }
   } else if (options.kind === 'proposal') {
-    selected = docs.find(d => d.id === 'proposal')
+    selected = docs.find(d => d.id === 'proposal') ?? docs.find(d => d.kind === 'proposal')
     if (!selected) return { ok: false, error: 'Proposal brief is not available yet' }
+  } else if (options.kind === 'proposalDiff') {
+    selected = docs.find(d => d.kind === 'proposalDiff')
+    if (!selected) return { ok: false, error: 'Proposal revision diff is not available yet' }
+  } else if (options.kind === 'designDoc') {
+    selected = docs.find(d => d.kind === 'designDoc')
+    if (!selected) return { ok: false, error: 'Attached design document snapshot is not available' }
   } else if (options.kind === 'history') {
     selected = docs.find(d => d.id === 'history')
     if (!selected) return { ok: false, error: 'History document is not available yet' }
