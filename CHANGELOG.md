@@ -2,6 +2,23 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [2.2.0] - 2026-12-28
+
+### Added
+- **Pre-Implementation Design / Plan Review (Hybrid Input, Codebase Grounding & Design-Only Guardrails)**:
+  - Upgraded the `conversation` scope to **Design / Plan (pre-impl)** with an on-demand 1-row design doc picker inside the Scope group (`0–3` optional in-repo or validated external design docs, 1-click `.md` suggestions, fail-closed sensitive-path/binary/size denylist, atomic snapshots into `design-inputs/`, and ephemeral per-task state cleared on `+ New review`).
+  - Added hybrid Step 0 input synthesis that distills only the active chat delta when design docs are attached (with latest chat decisions taking precedence) and launches cleanly without a focused chat when design docs are provided.
+  - Added a dedicated 6-dimension pre-implementation design rubric with mandatory read-only codebase grounding — verifying design assumptions against real repository files, interfaces, and invariants while forbidding "not yet implemented" findings.
+  - Enforced **Design-Only Revision Guardrails (`Auto-revise plan · No code edits`)**: in-repo selected design docs can be revised in place with undoable patches and mechanical git-diff whitelist warnings (`nonDesignFilesModified`); chat-only, external-doc, and non-git runs write exclusively to `revised-proposal.md` with versioned `proposal-v0`/`v1` snapshots and unified diffs viewable in the Report Reader; skips `plan-confirming` meta-plan overhead; continuations carry `designDocs` and prefer `revised-proposal.md`; Bot Home remains strictly read-only.
+
+### Fixed
+- **Antigravity Extended Effort (`xhigh`+) Launch Compatibility**:
+  - Added `resolveOrchestrationModelEffortArgs` across all 14 `spec.ts` `worker-start` emitters (POSIX & Windows PowerShell) and 4 `dispatch.ts` agent-launch paths (including extra slots such as `antigravity__2`), passing native leveled Antigravity model IDs (e.g., `--model gemini-4-neon-xhigh`) without `--effort` when effort is `xhigh`/`max`/`minimal`/`none` so Orca orchestration launch checks succeed cleanly while preserving `~/.orca/cr-models.json` and UI display.
+
+### Changed
+- **Release Metadata & 11-Locale Documentation Parity**:
+  - Bumped `orca-plugin.json` to `v2.2.0` (retaining the exact **5 minimal capabilities**, **3 commands**, `"whenHidden": "keep"`, and `"engines": { "orca": ">=1.4.291" }` — zero re-consent required) and updated version-pinned `/cr` skill URLs across `README.md` and all 10 localized `docs/README.*.md` guides to `v2.2.0`.
+
 ## [2.1.2] - 2026-12-26
 
 ### Fixed
