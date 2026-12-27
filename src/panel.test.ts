@@ -351,8 +351,18 @@ function runPanelInChromium(
           if (window.noBase && reqScope === 'branch') return Promise.resolve(withFixPlan({ scopeToken: 'trunk', requestedMode: reqScope, effectiveMode: 'branch', branch: 'trunk', commitCount: 4, uncommittedCount: 0 }));
           if (window.cleanUncommitted && reqScope === 'uncommitted') return Promise.resolve(withFixPlan({ scopeToken: 'scope-clean', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: 0, summary: 'uncommitted (clean)' }));
           if (reqScope === 'uncommitted') return Promise.resolve(withFixPlan({ scopeToken: 'scope-dirty', requestedMode: 'uncommitted', effectiveMode: 'uncommitted', isGit: true, uncommittedCount: window.dirtyCount || 3, summary: 'uncommitted (3 paths)' }));
+          if (reqScope === 'conversation') return Promise.resolve(withFixPlan({ scopeToken: 'scope-conv', requestedMode: 'conversation', effectiveMode: 'conversation', isGit: !window.nonGitFullRepo, branch: 'main', headShort: 'fd12c7f', uncommittedCount: 0, summary: 'conversation (main@fd12c7f)' }));
           if (reqScope === 'last-commit') return Promise.resolve(withFixPlan({ scopeToken: window.changedRange || 'scope-commit', requestedMode: 'last-commit', effectiveMode: 'last-commit', isGit: true, headShort: 'fd12c7f', range: window.changedRange || '9a12b0c..fd12c7f', uncommittedCount: 0, commitCount: 1, summary: 'last-commit 9a12b0c..fd12c7f' }));
           return Promise.resolve(withFixPlan({ scopeToken: 'scope-auto', requestedMode: reqScope, effectiveMode: 'branch', isGit: true, branch: 'feat/demo', baseline: 'origin/main', headShort: 'fd12c7f', range: 'abc1234..fd12c7f', uncommittedCount: 1, commitCount: 2, summary: 'origin/main..feat/demo (2 commits) · +1 uncommitted' }));
+        }
+        if (method === 'cr.listDesignDocs') {
+          return Promise.resolve(copy(window.nextDesignDocsList || { workspacePath: '/sample-app', candidates: [], hasFocusedConversation: true }));
+        }
+        if (method === 'cr.validateDesignDoc') {
+          if (typeof window.mockValidateDesignDoc === 'function') return Promise.resolve(window.mockValidateDesignDoc(input));
+          const p = String(input && input.path || '').trim();
+          if (p === '.env') return Promise.resolve({ ok: false, errorCode: 'sensitive-path', error: 'Access to sensitive files is blocked.' });
+          return Promise.resolve({ ok: true, doc: { inputPath: p, resolvedPath: '/sample-app/' + p, relPath: p, name: p.split('/').pop() || p, isExternal: p.startsWith('/'), bytes: 420, lineCount: 24, mtimeMs: Date.now() } });
         }
         if (method === 'cr.getLatestRun') return Promise.resolve(window.nextLatestRun ? copy(window.nextLatestRun) : null);
         if (method === 'cr.getRunStatus') return Promise.resolve(window.nextRunStatus ? copy(window.nextRunStatus) : null);
@@ -745,12 +755,12 @@ test('real Chromium handles concurrency, IME composition, drag, keyboard, and 11
           const optLabels = [...sel.options].map(o => o.textContent.trim());
           check(optLabels.every(lbl => lbl.length > 0 && !lbl.toLowerCase().includes(expectedPrefix.toLowerCase()) && !/[:：]/.test(lbl)), '所有 <option> 仅含简洁范围名且不重复前缀 ' + lang + ': ' + optLabels.join(', '));
           if (lang === 'en') {
-            check(optLabels.join(',') === 'Auto,Uncommitted,Last commit,Branch,Full repo,Conversation / Proposal', '英文 6 档简洁范围选项文案: ' + optLabels.join(','));
+            check(optLabels.join(',') === 'Auto,Uncommitted,Last commit,Branch,Full repo,Design / Plan (pre-impl)', '英文 6 档简洁范围选项文案: ' + optLabels.join(','));
             prefixEl.click();
             check(document.activeElement === sel, '点击外部前缀自然聚焦原生 <select>');
           }
           if (lang === 'zh') {
-            check(optLabels.join(',') === '自动,未提交,最近提交,分支改动,全仓库,当前对话 / 方案', '中文 6 档简洁范围选项文案: ' + optLabels.join(','));
+            check(optLabels.join(',') === '自动,未提交,最近提交,分支改动,全仓库,设计方案（实施前）', '中文 6 档简洁范围选项文案: ' + optLabels.join(','));
             check(q('.v3-scope-meta').textContent === '将审：全仓库源码（排除忽略与二进制文件）', '中文全仓库预览行');
             const appText = q('#app').textContent;
             check(appText.includes('最大评审轮数') && appText.includes('仅剩低优自动通过') && appText.includes('审完关闭子评审对话'), '中文折叠抽屉内策略文案完整');
@@ -8676,6 +8686,227 @@ test('Item #125 panel regression: R2 mid-run verification live findings, zero de
       scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
     </script>`
   runPanelInChromium(t, scenario, { width: 330, height: 660 })
+})
+
+test('Item #128 Pre-Implementation Design / Plan Review UI: 330px & 264px Dark/Light, Hybrid chips, picker, validation, ephemeral reset, nonDesignFilesModified warning, and Reader tabs', (t?: ChromiumTestContext) => {
+  const buildScenario = (expectedWidth: number, theme: 'dark' | 'light') => `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(ok => setTimeout(ok, 20));
+      function check(ok, msg) { if (!ok) throw Error(msg); }
+
+      window.nextDesignDocsList = {
+        workspacePath: '/sample-app',
+        hasFocusedConversation: true,
+        candidates: [
+          { relPath: 'docs/auth-rfc.md', mtimeMs: Date.now(), size: 1200, dirty: true, source: 'git-dirty' },
+          { relPath: 'plans/migration-plan.md', mtimeMs: Date.now() - 5000, size: 800, source: 'design-dir' }
+        ]
+      };
+      window.nextFixPlanPreview = {
+        executor: 'origin',
+        agent: 'codex',
+        reason: 'ok',
+        autoFixRequested: true,
+        fixWithReviewerRequested: false,
+        hasIndependentReReview: true
+      };
+
+      const origReq = window.orca.plugin.request;
+      window.orca.plugin.request = function(method, input) {
+        if (method === 'cr.setReviewPolicy') {
+          fixture.config.reviewPolicy = { ...fixture.config.reviewPolicy, ...input };
+          fixture.revision += 1;
+          return Promise.resolve(copy(fixture));
+        }
+        if (method === 'cr.setWorkspaceFocus') {
+          fixture.workspaceProfile = { ...(fixture.workspaceProfile || { workspaceKey: '/sample-app', source: 'workspace', hasOverride: true }), focus: input.focus || '' };
+          fixture.revision += 1;
+          return Promise.resolve(copy(fixture));
+        }
+        if (method === 'cr.readReport') {
+          const docs = [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 100 },
+            { id: 'proposal', kind: 'proposal', displayLabel: 'Revised plan', fileName: 'revised-proposal.md', mtimeMs: 2, size: 200 },
+            { id: 'proposalDiff:r1', kind: 'proposalDiff', displayLabel: 'Plan diff R1', fileName: 'proposal-r1.diff', mtimeMs: 3, size: 80 },
+            { id: 'designDoc:0', kind: 'designDoc', displayLabel: 'ext-spec.md', fileName: '01-ext-spec.md', mtimeMs: 4, size: 150 }
+          ];
+          const active = (input && input.docId && docs.find(d => d.id === input.docId)) || docs.find(d => d.kind === (input && input.kind)) || docs[0];
+          const content = active.kind === 'proposalDiff' ? '--- a/proposal-v0.md\\n+++ b/proposal-v1.md\\n@@ -1,1 +1,1 @@\\n-old\\n+new\\n' : '# ' + active.fileName + '\\nBody text\\n';
+          return Promise.resolve({ ok: true, activeId: active.id, fileName: active.fileName, content, truncated: false, docs });
+        }
+        return origReq(method, input);
+      };
+
+      async function scenario() {
+        await tick();
+        if (${JSON.stringify(theme)} === 'light') {
+          hostEvents['theme']?.({ theme: 'light' });
+          await tick();
+        }
+        fixture.workspaceProfile = { workspaceKey: '/sample-app', source: 'workspace', hasOverride: true, focus: '' };
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+
+        // 1. Default auto scope MUST hide Design Doc bar
+        check(!q('[data-design-bar="true"]'), 'Design doc bar must be hidden on non-conversation scopes');
+
+        // 2. Switch to conversation (Design / Plan) -> shows bar, suggestions, Auto-revise plan + green guard badge
+        fixture.config.reviewPolicy.reviewScope = 'conversation';
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        await tick();
+
+        check(Boolean(q('[data-design-bar="true"]')), 'Design doc bar must appear on conversation scope');
+        check(all('.rd-design-sug-pill').length === 2, 'Expected 2 quick .md suggestion pills when 0 docs selected');
+        check((q('[data-design-revise-block="true"] .section-label')?.textContent || '').includes('Auto-revise plan'), 'Auto-fix title must switch to Auto-revise plan');
+        check(Boolean(q('[data-design-guard-badge="true"]')), 'Green No code edits guard badge must render');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (empty state): ' + document.documentElement.scrollWidth);
+
+        // 3. Open picker dropdown -> amber dirty dot visible -> pick docs/auth-rfc.md -> chip added
+        q('[data-action="toggle-design-picker"]').click();
+        await tick();
+        check(Boolean(q('[data-design-dropdown="true"]')), 'Candidate dropdown must open');
+        check(Boolean(q('.rd-design-opt-dot')), 'Dirty doc must show amber dot');
+        q('[data-action="pick-design-doc"][data-doc-path="docs/auth-rfc.md"]').click();
+        await tick();
+        check(all('.rd-design-chip').length === 1, 'Picking candidate must attach chip');
+        check((q('[data-design-doc-hint="true"]')?.textContent || '').includes('Hybrid'), 'Hint must show Hybrid when doc + active chat');
+        check((q('[data-design-subnote="true"]')?.textContent || '').includes('in place'), 'Subnote must explain in-repo doc revision');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (chip state): ' + document.documentElement.scrollWidth);
+
+        // 4. Invalid/sensitive path via Enter shows crisp inline error
+        const inp = q('#cr-design-doc-input');
+        inp.value = '.env';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await tick();
+        check(Boolean(q('[data-design-doc-error="true"]')), 'Sensitive .env path must display inline validation error');
+
+        // 5. Launch passes designDocs in cr.runReview payload
+        const runBtn = q('[data-action="run-review"]');
+        runBtn.click();
+        await tick();
+        const runCall = calls.filter(c => c.method === 'cr.runReview').at(-1);
+        check(Boolean(runCall && Array.isArray(runCall.input.designDocs) && runCall.input.designDocs[0] === 'docs/auth-rfc.md'), 'cr.runReview must carry ephemeral designDocs');
+        if (pending['cr.runReview']) {
+          pending['cr.runReview'].ok({
+            runId: '20261227T050000Z-des1',
+            revision: 1,
+            clientRequestId: runCall.input.clientRequestId,
+            round: 1,
+            maxRounds: 1,
+            reportDir: '/tmp/cr-reports/sample-app/20261227T050000Z-des1',
+            project: 'sample-app',
+            workspacePath: '/sample-app',
+            workspaceId: 'ws-sample',
+            hostId: 'local',
+            kind: 'worktree',
+            branch: 'main',
+            focus: '',
+            reviewMode: 'code',
+            reviewScope: 'conversation',
+            resolvedEffectiveMode: 'conversation',
+            resolvedScopeSummary: 'conversation (main@fd12c7f)',
+            designDocs: [
+              { inputPath: '/ext/ext-spec.md', resolvedPath: '/ext/ext-spec.md', name: 'ext-spec.md', isExternal: true, snapshotPath: '/tmp/cr-reports/sample-app/20261227T050000Z-des1/design-inputs/01-ext-spec.md', sha256: 'abc', bytes: 150, lineCount: 12 }
+            ],
+            dispatchSettled: true,
+            ownerPid: 1,
+            allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+            autoFixAndReReview: true,
+            fixWithReviewer: false,
+            fixPlan: { executor: 'origin', agent: 'codex', reason: 'ok', autoFixRequested: true, fixWithReviewerRequested: false, hasIndependentReReview: true },
+            fixHandoff: {
+              mode: 'singleDirectFix',
+              owner: 'originalSession',
+              fixerRole: 'origin',
+              fixer: 'codex',
+              queue: [{
+                agent: 'codex',
+                role: 'origin',
+                phase: 'fixed',
+                reportPath: '/tmp/cr-reports/sample-app/20261227T050000Z-des1/fix-summary-codex.md',
+                patchPath: '/tmp/cr-reports/sample-app/20261227T050000Z-des1/fix-origin.patch',
+                patchFiles: ['src/app.ts'],
+                changedFiles: ['src/app.ts'],
+                nonDesignFilesModified: ['src/app.ts'],
+                filesChanged: 1
+              }],
+              reReviewers: ['codex'],
+              phase: 'completed',
+              startedAt: Date.now() - 5000,
+              completedAt: Date.now(),
+              reportPath: '/tmp/cr-reports/sample-app/20261227T050000Z-des1/fix-summary-codex.md'
+            },
+            selectionSource: 'configured',
+            authorizedSubstitutes: [],
+            expected: ['codex'],
+            actual: ['codex'],
+            failed: [],
+            reportsComplete: true,
+            canContinueFixAndReReview: true,
+            continueFixEligibility: { eligible: true, remainingHigh: 1, remainingMedium: 0, nextRound: 2, nextMaxRounds: 2, reason: 'ok' },
+            canContinueNextRound: true,
+            continueNextRoundEligibility: { eligible: true, nextRound: 2, nextMaxRounds: 2, reason: 'ok' },
+            gate: { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 1, coverageStatus: 'notApplicable', reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true },
+            dedupedFindings: [{ id: 'f1', issueId: 'RD-001', severity: 'high', file: 'ext-spec.md', line: 10, title: 'Missing retry policy', sources: ['codex'], status: 'open' }],
+            launched: [{ agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '/tmp/cr-reports/sample-app/20261227T050000Z-des1/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 } }]
+          });
+        }
+        await tick();
+        await tick();
+
+        // 6. Continuable view shows Auto-revise plan, nonDesignFilesModified warning + Undo button, and external finding opens Report Reader
+        check(Boolean(q('[data-nondesign-warn="true"]')), 'Amber nonDesignFilesModified warning must render');
+        check(Boolean(q('.rd-nondesign-warn-undo')), 'Direct Undo button must render inside non-design warning');
+        check(Boolean(q('[data-continue-design-docs="true"]')), 'Attached design doc strip must render in continuable card');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (continuable): ' + document.documentElement.scrollWidth);
+
+        // Expand findings if collapsed and click external design doc finding -> opens built-in Report Reader
+        const findToggle = q('[data-action="toggle-findings"]');
+        if (findToggle) { findToggle.click(); await tick(); }
+        const extFindBtn = q('[data-action="open-finding-file"][data-file="ext-spec.md"]');
+        check(Boolean(extFindBtn), 'External design doc finding button must exist');
+        extFindBtn.click();
+        await tick();
+        await tick();
+        check(!q('#report-viewer').hidden, 'Clicking external design doc finding must open built-in Report Reader');
+        check(Boolean(q('#report-viewer [data-kind="proposalDiff"]')), 'Report Reader must expose Plan diff tab');
+        check(Boolean(q('#report-viewer [data-kind="proposal"]')), 'Report Reader must expose Revised plan tab');
+        q('#report-viewer [data-kind="proposalDiff"]').click();
+        await tick();
+        check(Boolean(q('#report-viewer .report-patch-pre')), 'Plan diff tab must render unified diff viewer');
+        q('[data-action="close-report-viewer"]').click();
+        await tick();
+
+        // 7. + New review clears ephemeral designDocs and resets scope to auto
+        q('[data-action="new-review"]').click();
+        await tick();
+        await tick();
+        fixture.config.reviewPolicy.reviewScope = 'conversation';
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(all('.rd-design-chip').length === 0, '+ New review must clear ephemeral design doc chips');
+
+        // 8. Bot Home hides Design Doc bar completely
+        fixture.botWorkspace = { workspaceId: 'bot-1', botId: 'bot-1', name: 'Bot', path: '/tmp/bot-home' };
+        fixture.focusedWorkspace = { isBotWorkspace: true, workspaceId: 'bot-1', name: 'Bot' };
+        fixture.isBotWorkspace = true;
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(!q('[data-design-bar="true"]'), 'Bot Home must hide Design Doc bar completely');
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+
+  runPanelInChromium(t, buildScenario(330, 'dark'), { width: 330, height: 660 })
+  runPanelInChromium(t, buildScenario(330, 'light'), { width: 330, height: 660 })
+  runPanelInChromium(t, buildScenario(264, 'dark'), { width: 264, height: 528 })
 })
 
 

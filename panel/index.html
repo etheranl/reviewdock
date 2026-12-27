@@ -6238,6 +6238,349 @@
         transform: scale(0.985);
       }
 
+      /* Item #128: Pre-Implementation Design / Plan Input Bar, Guard Badges & Warnings (Apple macOS HIG) */
+      .rd-design-bar {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 7px;
+        padding-top: 7px;
+        border-top: 1px solid var(--rd-divider);
+      }
+
+      .rd-design-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .rd-design-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        height: 22px;
+        padding: 0 4px 0 7px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--accent) 13%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+        color: var(--fg);
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
+      }
+
+      :where(html.light) .rd-design-chip {
+        background: color-mix(in srgb, var(--accent) 10%, transparent);
+        border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+      }
+
+      .rd-design-chip-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 170px;
+      }
+
+      .rd-design-chip-ext {
+        flex: 0 0 auto;
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: color-mix(in srgb, var(--fg) 9%, transparent);
+        color: var(--muted-fg);
+        font-size: 9.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+
+      .rd-design-chip-rm {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--muted-fg);
+        font-size: 12px;
+        line-height: 1;
+        cursor: pointer;
+        transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1), color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .rd-design-chip-rm:hover {
+          background: color-mix(in srgb, var(--fg) 12%, transparent);
+          color: var(--fg);
+        }
+      }
+
+      .rd-design-input-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .rd-design-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 28px;
+        padding: 0 8px;
+        border: 1px solid transparent;
+        border-radius: max(5px, calc(var(--rd-radius-control) - 1px));
+        background: color-mix(in srgb, var(--fg) 5.5%, transparent);
+        color: var(--fg);
+        font-family: inherit;
+        font-size: 11.5px;
+        line-height: 26px;
+        transition: border-color 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      :where(html.light) .rd-design-input {
+        background: color-mix(in srgb, var(--fg) 4.2%, transparent);
+      }
+
+      .rd-design-input::placeholder {
+        color: var(--muted-fg);
+        opacity: 0.78;
+      }
+
+      .rd-design-input:focus,
+      .rd-design-input:focus-visible {
+        outline: none;
+        background: var(--card);
+        border-color: color-mix(in srgb, var(--ring) 65%, transparent);
+        box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ring) 20%, transparent);
+      }
+
+      .rd-design-input[aria-invalid="true"] {
+        border-color: color-mix(in srgb, var(--status-err) 68%, transparent);
+      }
+
+      .rd-design-picker-btn {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid var(--rd-group-border);
+        border-radius: max(5px, calc(var(--rd-radius-control) - 1px));
+        background: color-mix(in srgb, var(--fg) 4%, transparent);
+        color: var(--muted-fg);
+        cursor: pointer;
+        transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1), color 140ms cubic-bezier(0.23, 1, 0.32, 1), border-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      .rd-design-picker-btn[aria-expanded="true"] {
+        color: var(--fg);
+        border-color: color-mix(in srgb, var(--ring) 55%, transparent);
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .rd-design-picker-btn:hover:not(:disabled) {
+          color: var(--fg);
+          background: color-mix(in srgb, var(--fg) 8%, transparent);
+        }
+      }
+
+      .rd-design-dropdown {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        padding: 4px;
+        border-radius: 8px;
+        border: 1px solid var(--rd-group-border);
+        background: var(--card);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+        max-height: 184px;
+        overflow-y: auto;
+      }
+
+      :where(html.light) .rd-design-dropdown {
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1);
+      }
+
+      .rd-design-opt {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        padding: 5px 7px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--fg);
+        font-family: inherit;
+        font-size: 11px;
+        line-height: 1.3;
+        text-align: left;
+        cursor: pointer;
+        transition: background-color 120ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      .rd-design-opt:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .rd-design-opt:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--fg) 7%, transparent);
+        }
+      }
+
+      .rd-design-opt-dot {
+        flex: 0 0 auto;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--status-warn);
+      }
+
+      .rd-design-opt-path {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .rd-design-opt-empty {
+        padding: 6px 7px;
+        font-size: 11px;
+        color: var(--muted-fg);
+      }
+
+      .rd-design-suggestions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .rd-design-sug-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        height: 21px;
+        padding: 0 7px;
+        border-radius: 999px;
+        border: 1px solid var(--rd-group-border);
+        background: color-mix(in srgb, var(--fg) 3.5%, transparent);
+        color: var(--muted-fg);
+        font-family: inherit;
+        font-size: 10.5px;
+        font-weight: 500;
+        line-height: 1;
+        cursor: pointer;
+        transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1), color 140ms cubic-bezier(0.23, 1, 0.32, 1), border-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      .rd-design-sug-pill-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 120px;
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .rd-design-sug-pill:hover:not(:disabled) {
+          color: var(--fg);
+          border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+          background: color-mix(in srgb, var(--accent) 10%, transparent);
+        }
+      }
+
+      .rd-design-error {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--status-err);
+      }
+
+      .rd-design-hint {
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+      }
+
+      .rd-design-hint.is-warn {
+        color: var(--status-warn);
+      }
+
+      .rd-design-guard-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        background: color-mix(in srgb, var(--status-ok) 15%, transparent);
+        color: var(--status-ok);
+      }
+
+      .rd-design-guard-badge.is-muted {
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        color: var(--muted-fg);
+      }
+
+      .rd-design-subnote {
+        margin-top: 5px;
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+      }
+
+      .rd-nondesign-warn {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-top: 5px;
+        padding: 5px 7px;
+        border-radius: 6px;
+        border: 1px solid color-mix(in srgb, var(--status-warn) 38%, transparent);
+        background: color-mix(in srgb, var(--status-warn) 11%, transparent);
+        color: var(--status-warn);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+
+      .rd-nondesign-warn-text {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .rd-nondesign-warn-undo {
+        flex: 0 0 auto;
+        padding: 2px 7px;
+        border-radius: 5px;
+        border: 1px solid color-mix(in srgb, var(--status-warn) 50%, transparent);
+        background: color-mix(in srgb, var(--status-warn) 18%, transparent);
+        color: var(--fg);
+        font-family: inherit;
+        font-size: 10.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      @media (hover: hover) and (pointer: fine) {
+        .rd-nondesign-warn-undo:hover:not(:disabled) {
+          background: color-mix(in srgb, var(--status-warn) 28%, transparent);
+        }
+      }
+
       /* Reduced motion & reduced transparency placed AFTER all component rules so they always win */
       @media (prefers-reduced-motion: reduce) {
         .exec-seg-btn,
@@ -6607,9 +6950,31 @@
             footerRunActive: 'Round {r}/{max} running',
             footerRunActiveFound: 'Round {r}/{max} · {n} found',
             footerBackLatest: 'Back to R{n}',
-            scopeConversation: 'Conversation / Proposal',
-            scopePreviewConversation: 'Active conversation / proposal',
-            scopePreviewConversationAuto: 'Clean repo · active conversation / proposal',
+            scopeConversation: 'Design / Plan (pre-impl)',
+            scopePreviewConversation: 'Pre-impl design / plan review',
+            scopePreviewConversationAuto: 'Clean repo · pre-impl design / plan',
+            designDocInputPh: 'Optional: select or paste design doc path…',
+            designDocPickerAria: 'Pick workspace design document',
+            designDocRemoveAria: 'Remove {name}',
+            designDocExternalTag: 'ext',
+            designDocDirtyTip: 'Modified or untracked in working tree',
+            designDocEmptyCandidates: 'No .md docs found — paste a path and press Enter',
+            designDocMaxReached: 'Up to {max} design documents per review',
+            designDocHintHybrid: 'Hybrid: attached doc(s) + active chat delta',
+            designDocHintDocOnly: 'Doc-only: auditing attached doc(s) against repo',
+            designDocHintChatOnly: 'Chat-only: distilling proposal from active chat',
+            designDocHintNoChat: 'No active chat — pick a doc or summarize in Focus',
+            designAutoReviseTitle: 'Auto-revise plan',
+            designNoCodeBadge: 'No code edits',
+            designReviseInRepoNote: 'Revises attached in-repo doc(s) in place · undoable',
+            designReviseReportOnlyNote: 'Writes revised-proposal.md only · repo untouched',
+            designReviseOffNote: 'Read-only design audit · no files modified',
+            designNonDesignWarnTitle: 'Non-design file(s) modified: {files}',
+            designNonDesignWarnUndo: 'Undo',
+            designDocsRunningPrefix: 'Design docs: {docs}',
+            readerRevisedPlanTab: 'Revised plan',
+            readerPlanDiffTab: 'Plan diff',
+            readerDesignDocPrefix: 'Doc: ',
             footerPeerCrossTag: 'Cross-review',
             footerStatusUnknown: 'Status pending',
             footerCancel: 'Cancel',
@@ -6952,9 +7317,31 @@
             footerRunActive: '第 {r}/{max} 轮审阅中',
             footerRunActiveFound: '第 {r}/{max} 轮 · 已发现 {n} 项',
             footerBackLatest: '回到第 {n} 轮',
-            scopeConversation: '当前对话 / 方案',
-            scopePreviewConversation: '当前对话与技术方案',
-            scopePreviewConversationAuto: '干净工作区 · 当前对话与方案',
+            scopeConversation: '设计方案（实施前）',
+            scopePreviewConversation: '实施前设计方案评审',
+            scopePreviewConversationAuto: '干净工作区 · 实施前设计方案',
+            designDocInputPh: '可选：选择或粘贴设计文档路径…',
+            designDocPickerAria: '选择工作区设计文档',
+            designDocRemoveAria: '移除 {name}',
+            designDocExternalTag: '仓外',
+            designDocDirtyTip: '工作区已修改或未跟踪',
+            designDocEmptyCandidates: '未发现 .md 文档 — 可粘贴路径后按回车',
+            designDocMaxReached: '单次审阅最多附加 {max} 份设计文档',
+            designDocHintHybrid: '混合模式：指定设计文档 + 当前对话增量',
+            designDocHintDocOnly: '文档模式：结合仓库代码只读核验指定文档',
+            designDocHintChatOnly: '对话模式：将从当前活跃对话提炼方案',
+            designDocHintNoChat: '未检测到活跃对话 — 请选择文档或在重点栏填写摘要',
+            designAutoReviseTitle: '自动修订方案',
+            designNoCodeBadge: '绝不写业务代码',
+            designReviseInRepoNote: '原地修订所选仓内设计文档 · 支持撤销',
+            designReviseReportOnlyNote: '仅写入 revised-proposal.md · 不改动项目文件',
+            designReviseOffNote: '仅做实施前只读评审 · 不修改任何文件',
+            designNonDesignWarnTitle: '检测到非设计文档被修改：{files}',
+            designNonDesignWarnUndo: '立即撤销',
+            designDocsRunningPrefix: '设计文档：{docs}',
+            readerRevisedPlanTab: '修订方案',
+            readerPlanDiffTab: '方案差异',
+            readerDesignDocPrefix: '文档：',
             footerPeerCrossTag: '互审',
             footerStatusUnknown: '状态待确认',
             footerCancel: '取消',
@@ -7297,9 +7684,31 @@
             footerRunActive: '第 {r}/{max} 輪審閱中',
             footerRunActiveFound: '第 {r}/{max} 輪 · 已發現 {n} 項',
             footerBackLatest: '回到第 {n} 輪',
-            scopeConversation: '目前對話 / 方案',
-            scopePreviewConversation: '目前對話與技術方案',
-            scopePreviewConversationAuto: '乾淨工作區 · 目前對話與方案',
+            scopeConversation: '設計方案（實施前）',
+            scopePreviewConversation: '實施前設計方案評審',
+            scopePreviewConversationAuto: '乾淨工作區 · 實施前設計方案',
+            designDocInputPh: '選填：選擇或貼上設計文件路徑…',
+            designDocPickerAria: '選擇工作區設計文件',
+            designDocRemoveAria: '移除 {name}',
+            designDocExternalTag: '倉外',
+            designDocDirtyTip: '工作區已修改或未追蹤',
+            designDocEmptyCandidates: '未發現 .md 文件 — 可貼上路徑後按 Enter',
+            designDocMaxReached: '單次審閱最多附加 {max} 份設計文件',
+            designDocHintHybrid: '混合模式：指定設計文件 + 目前對話增量',
+            designDocHintDocOnly: '文件模式：結合倉庫程式碼唯讀核驗指定文件',
+            designDocHintChatOnly: '對話模式：將從目前活躍對話提煉方案',
+            designDocHintNoChat: '未偵測到活躍對話 — 請選擇文件或在重點欄填寫摘要',
+            designAutoReviseTitle: '自動修訂方案',
+            designNoCodeBadge: '絕不寫業務程式碼',
+            designReviseInRepoNote: '原地修訂所選倉內設計文件 · 支援復原',
+            designReviseReportOnlyNote: '僅寫入 revised-proposal.md · 不更動專案檔案',
+            designReviseOffNote: '僅做實施前唯讀評審 · 不修改任何檔案',
+            designNonDesignWarnTitle: '偵測到非設計文件被修改：{files}',
+            designNonDesignWarnUndo: '立即復原',
+            designDocsRunningPrefix: '設計文件：{docs}',
+            readerRevisedPlanTab: '修訂方案',
+            readerPlanDiffTab: '方案差異',
+            readerDesignDocPrefix: '文件：',
             footerPeerCrossTag: '互審',
             footerStatusUnknown: '狀態待確認',
             footerCancel: '取消',
@@ -7642,9 +8051,31 @@
             footerRunActive: '第 {r}/{max} ラウンド実行中',
             footerRunActiveFound: '第 {r}/{max} ラウンド · {n} 件検出',
             footerBackLatest: '第 {n} へ戻る',
-            scopeConversation: '現在の会話 / 提案',
-            scopePreviewConversation: '現在の会話・設計案',
-            scopePreviewConversationAuto: 'クリーン作業領域 · 現在の会話・設計案',
+            scopeConversation: '設計・計画（実装前）',
+            scopePreviewConversation: '実装前の設計・計画レビュー',
+            scopePreviewConversationAuto: 'クリーン作業領域 · 実装前の設計・計画',
+            designDocInputPh: '任意：設計ドキュメントを選択またはパス入力…',
+            designDocPickerAria: 'ワークスペースの設計ドキュメントを選択',
+            designDocRemoveAria: '{name} を削除',
+            designDocExternalTag: '外部',
+            designDocDirtyTip: '作業ツリーで変更または未追跡',
+            designDocEmptyCandidates: '.md が見つかりません — パスを貼り付けて Enter',
+            designDocMaxReached: '1回のレビューに最大 {max} 件まで添付できます',
+            designDocHintHybrid: 'ハイブリッド：添付ドキュメント + 現在の会話差分',
+            designDocHintDocOnly: 'ドキュメントのみ：実コードと照合して検証',
+            designDocHintChatOnly: '会話のみ：現在の会話から設計案を抽出',
+            designDocHintNoChat: 'アクティブな会話なし — 文書を選択するか観点欄に要約を入力',
+            designAutoReviseTitle: '設計案を自動改訂',
+            designNoCodeBadge: 'コード変更なし',
+            designReviseInRepoNote: '選択したリポ内設計書を直接改訂 · 取り消し可能',
+            designReviseReportOnlyNote: 'revised-proposal.md のみ更新 · リポ未変更',
+            designReviseOffNote: '読み取り専用の設計レビュー · ファイル未変更',
+            designNonDesignWarnTitle: '設計書以外のファイルが変更されました：{files}',
+            designNonDesignWarnUndo: '元に戻す',
+            designDocsRunningPrefix: '設計書：{docs}',
+            readerRevisedPlanTab: '改訂案',
+            readerPlanDiffTab: '案の差分',
+            readerDesignDocPrefix: '文書：',
             footerPeerCrossTag: '相互レビュー',
             footerStatusUnknown: '状態確認待ち',
             footerCancel: 'キャンセル',
@@ -7987,9 +8418,31 @@
             footerRunActive: '{r}/{max}라운드 진행 중',
             footerRunActiveFound: '{r}/{max}라운드 · {n}건 발견',
             footerBackLatest: '{n}라운드 복귀',
-            scopeConversation: '현재 대화 / 설계안',
-            scopePreviewConversation: '현재 대화 · 설계안',
-            scopePreviewConversationAuto: '깨끗한 저장소 · 현재 대화/설계안',
+            scopeConversation: '설계 / 계획 (구현 전)',
+            scopePreviewConversation: '구현 전 설계 / 계획 리뷰',
+            scopePreviewConversationAuto: '깨끗한 저장소 · 구현 전 설계/계획',
+            designDocInputPh: '선택: 설계 문서 선택 또는 경로 붙여넣기…',
+            designDocPickerAria: '워크스페이스 설계 문서 선택',
+            designDocRemoveAria: '{name} 제거',
+            designDocExternalTag: '외부',
+            designDocDirtyTip: '작업 트리에서 수정됨 또는 추적 안 됨',
+            designDocEmptyCandidates: '.md 문서 없음 — 경로를 붙여넣고 Enter',
+            designDocMaxReached: '리뷰당 최대 {max}개의 설계 문서를 첨부할 수 있습니다',
+            designDocHintHybrid: '하이브리드: 첨부 문서 + 현재 대화 변경 사항',
+            designDocHintDocOnly: '문서 전용: 저장소 코드와 대조하여 검증',
+            designDocHintChatOnly: '대화 전용: 활성 대화에서 설계안 추출',
+            designDocHintNoChat: '활성 대화 없음 — 문서를 선택하거나 중점란에 요약 입력',
+            designAutoReviseTitle: '계획 자동 수정',
+            designNoCodeBadge: '코드 수정 금지',
+            designReviseInRepoNote: '선택한 저장소 내 설계 문서 직접 수정 · 되돌리기 가능',
+            designReviseReportOnlyNote: 'revised-proposal.md만 작성 · 저장소 무변경',
+            designReviseOffNote: '읽기 전용 설계 리뷰 · 파일 변경 없음',
+            designNonDesignWarnTitle: '설계 외 파일이 수정됨: {files}',
+            designNonDesignWarnUndo: '되돌리기',
+            designDocsRunningPrefix: '설계 문서: {docs}',
+            readerRevisedPlanTab: '수정된 계획',
+            readerPlanDiffTab: '계획 차이',
+            readerDesignDocPrefix: '문서: ',
             footerPeerCrossTag: '교차 리뷰',
             footerStatusUnknown: '상태 확인 필요',
             footerCancel: '취소',
@@ -8332,9 +8785,31 @@
             footerRunActive: 'Ronda {r}/{max} en curso',
             footerRunActiveFound: 'Ronda {r}/{max} · {n} hallados',
             footerBackLatest: 'Volver a R{n}',
-            scopeConversation: 'Conversación / Propuesta',
-            scopePreviewConversation: 'Conversación / propuesta activa',
-            scopePreviewConversationAuto: 'Repo limpio · conversación / propuesta',
+            scopeConversation: 'Diseño / Plan (pre-impl)',
+            scopePreviewConversation: 'Revisión de diseño / plan pre-impl',
+            scopePreviewConversationAuto: 'Repo limpio · diseño / plan pre-impl',
+            designDocInputPh: 'Opcional: elige o pega ruta de diseño…',
+            designDocPickerAria: 'Elegir documento de diseño',
+            designDocRemoveAria: 'Quitar {name}',
+            designDocExternalTag: 'ext',
+            designDocDirtyTip: 'Modificado o sin seguimiento en el árbol',
+            designDocEmptyCandidates: 'Sin .md — pega una ruta y pulsa Enter',
+            designDocMaxReached: 'Máximo {max} documentos por revisión',
+            designDocHintHybrid: 'Híbrido: doc(s) adjunto(s) + delta del chat activo',
+            designDocHintDocOnly: 'Solo doc: auditando doc(s) contra el código real',
+            designDocHintChatOnly: 'Solo chat: extrayendo propuesta del chat activo',
+            designDocHintNoChat: 'Sin chat activo — elige un doc o resume en Enfoque',
+            designAutoReviseTitle: 'Auto-revisar plan',
+            designNoCodeBadge: 'Sin editar código',
+            designReviseInRepoNote: 'Revisa doc(s) del repo en sitio · reversible',
+            designReviseReportOnlyNote: 'Escribe solo revised-proposal.md · repo intacto',
+            designReviseOffNote: 'Auditoría de solo lectura · sin cambios',
+            designNonDesignWarnTitle: 'Archivo(s) fuera de diseño modificados: {files}',
+            designNonDesignWarnUndo: 'Deshacer',
+            designDocsRunningPrefix: 'Docs de diseño: {docs}',
+            readerRevisedPlanTab: 'Plan revisado',
+            readerPlanDiffTab: 'Diff del plan',
+            readerDesignDocPrefix: 'Doc: ',
             footerPeerCrossTag: 'Cruzada',
             footerStatusUnknown: 'Estado pendiente',
             footerCancel: 'Cancelar',
@@ -8677,9 +9152,31 @@
             footerRunActive: 'Tour {r}/{max} en cours',
             footerRunActiveFound: 'Tour {r}/{max} · {n} trouvés',
             footerBackLatest: 'Retour T{n}',
-            scopeConversation: 'Conversation / Proposition',
-            scopePreviewConversation: 'Conversation / proposition active',
-            scopePreviewConversationAuto: 'Dépôt propre · conversation / proposition',
+            scopeConversation: 'Design / Plan (pré-impl)',
+            scopePreviewConversation: 'Revue design / plan pré-impl',
+            scopePreviewConversationAuto: 'Dépôt propre · design / plan pré-impl',
+            designDocInputPh: 'Optionnel : choisir ou coller un chemin…',
+            designDocPickerAria: 'Choisir un document de design',
+            designDocRemoveAria: 'Retirer {name}',
+            designDocExternalTag: 'ext',
+            designDocDirtyTip: 'Modifié ou non suivi dans l’arbre',
+            designDocEmptyCandidates: 'Aucun .md trouvé — collez un chemin puis Entrée',
+            designDocMaxReached: 'Maximum {max} documents par revue',
+            designDocHintHybrid: 'Hybride : doc(s) joint(s) + delta du chat actif',
+            designDocHintDocOnly: 'Doc seul : audit du/des doc(s) face au dépôt',
+            designDocHintChatOnly: 'Chat seul : synthèse depuis le chat actif',
+            designDocHintNoChat: 'Aucun chat actif — joignez un doc ou résumez dans Focus',
+            designAutoReviseTitle: 'Réviser le plan',
+            designNoCodeBadge: 'Sans modif code',
+            designReviseInRepoNote: 'Révise les docs du dépôt sur place · réversible',
+            designReviseReportOnlyNote: 'Écrit revised-proposal.md seul · dépôt intact',
+            designReviseOffNote: 'Audit lecture seule · aucun fichier modifié',
+            designNonDesignWarnTitle: 'Fichier(s) hors design modifié(s) : {files}',
+            designNonDesignWarnUndo: 'Annuler',
+            designDocsRunningPrefix: 'Docs design : {docs}',
+            readerRevisedPlanTab: 'Plan révisé',
+            readerPlanDiffTab: 'Diff du plan',
+            readerDesignDocPrefix: 'Doc : ',
             footerPeerCrossTag: 'Croisée',
             footerStatusUnknown: 'État en attente',
             footerCancel: 'Annuler',
@@ -9022,9 +9519,31 @@
             footerRunActive: 'Rodada {r}/{max} em andamento',
             footerRunActiveFound: 'Rodada {r}/{max} · {n} achados',
             footerBackLatest: 'Voltar à R{n}',
-            scopeConversation: 'Conversa / Proposta',
-            scopePreviewConversation: 'Conversa / proposta ativa',
-            scopePreviewConversationAuto: 'Repo limpo · conversa / proposta',
+            scopeConversation: 'Design / Plano (pré-impl)',
+            scopePreviewConversation: 'Revisão de design / plano pré-impl',
+            scopePreviewConversationAuto: 'Repo limpo · design / plano pré-impl',
+            designDocInputPh: 'Opcional: escolha ou cole caminho do doc…',
+            designDocPickerAria: 'Escolher documento de design',
+            designDocRemoveAria: 'Remover {name}',
+            designDocExternalTag: 'ext',
+            designDocDirtyTip: 'Modificado ou não rastreado no workspace',
+            designDocEmptyCandidates: 'Sem .md — cole um caminho e pressione Enter',
+            designDocMaxReached: 'Máximo de {max} documentos por revisão',
+            designDocHintHybrid: 'Híbrido: doc(s) anexado(s) + delta do chat ativo',
+            designDocHintDocOnly: 'Só doc: auditando doc(s) contra o código real',
+            designDocHintChatOnly: 'Só chat: extraindo proposta do chat ativo',
+            designDocHintNoChat: 'Sem chat ativo — escolha um doc ou resuma em Foco',
+            designAutoReviseTitle: 'Auto-revisar plano',
+            designNoCodeBadge: 'Sem editar código',
+            designReviseInRepoNote: 'Revisa doc(s) do repo no local · reversível',
+            designReviseReportOnlyNote: 'Grava só revised-proposal.md · repo intacto',
+            designReviseOffNote: 'Auditoria somente leitura · sem alterações',
+            designNonDesignWarnTitle: 'Arquivo(s) fora do design alterado(s): {files}',
+            designNonDesignWarnUndo: 'Desfazer',
+            designDocsRunningPrefix: 'Docs de design: {docs}',
+            readerRevisedPlanTab: 'Plano revisado',
+            readerPlanDiffTab: 'Diff do plano',
+            readerDesignDocPrefix: 'Doc: ',
             footerPeerCrossTag: 'Cruzada',
             footerStatusUnknown: 'Status pendente',
             footerCancel: 'Cancelar',
@@ -9367,9 +9886,31 @@
             footerRunActive: 'Раунд {r}/{max} идёт',
             footerRunActiveFound: 'Раунд {r}/{max} · найдено {n}',
             footerBackLatest: 'К раунду {n}',
-            scopeConversation: 'Диалог / План',
-            scopePreviewConversation: 'Текущий диалог / план',
-            scopePreviewConversationAuto: 'Чистый репо · текущий диалог / план',
+            scopeConversation: 'Дизайн / План (до кода)',
+            scopePreviewConversation: 'Ревью дизайна / плана до кода',
+            scopePreviewConversationAuto: 'Чистый репо · дизайн / план до кода',
+            designDocInputPh: 'Опц.: выберите или вставьте путь к плану…',
+            designDocPickerAria: 'Выбрать документ дизайна',
+            designDocRemoveAria: 'Удалить {name}',
+            designDocExternalTag: 'внеш.',
+            designDocDirtyTip: 'Изменён или не отслеживается в дереве',
+            designDocEmptyCandidates: 'Нет .md — вставьте путь и нажмите Enter',
+            designDocMaxReached: 'Максимум {max} документа на ревью',
+            designDocHintHybrid: 'Гибрид: документ(ы) + изменения из чата',
+            designDocHintDocOnly: 'Документ: сверка с реальным кодом репо',
+            designDocHintChatOnly: 'Чат: извлечение плана из активного чата',
+            designDocHintNoChat: 'Нет активного чата — выберите файл или опишите в Фокусе',
+            designAutoReviseTitle: 'Автоправка плана',
+            designNoCodeBadge: 'Без правок кода',
+            designReviseInRepoNote: 'Правит выбранный док в репо · с откатом',
+            designReviseReportOnlyNote: 'Только revised-proposal.md · репо не тронут',
+            designReviseOffNote: 'Только чтение · файлы не изменяются',
+            designNonDesignWarnTitle: 'Изменены файлы вне дизайна: {files}',
+            designNonDesignWarnUndo: 'Откатить',
+            designDocsRunningPrefix: 'Документы: {docs}',
+            readerRevisedPlanTab: 'Новый план',
+            readerPlanDiffTab: 'Diff плана',
+            readerDesignDocPrefix: 'Док: ',
             footerPeerCrossTag: 'Перекрёстное',
             footerStatusUnknown: 'Статус уточняется',
             footerCancel: 'Отмена',
@@ -9712,9 +10253,31 @@
             footerRunActive: 'Tur {r}/{max} sürüyor',
             footerRunActiveFound: 'Tur {r}/{max} · {n} bulgu',
             footerBackLatest: '{n}. tura dön',
-            scopeConversation: 'Sohbet / Tasarım',
-            scopePreviewConversation: 'Etkin sohbet / tasarım',
-            scopePreviewConversationAuto: 'Temiz depo · etkin sohbet / tasarım',
+            scopeConversation: 'Tasarım / Plan (kod öncesi)',
+            scopePreviewConversation: 'Kod öncesi tasarım / plan incelemesi',
+            scopePreviewConversationAuto: 'Temiz depo · kod öncesi tasarım / plan',
+            designDocInputPh: 'İsteğe bağlı: tasarım dosyası seç veya yapıştır…',
+            designDocPickerAria: 'Tasarım belgesi seç',
+            designDocRemoveAria: '{name} kaldır',
+            designDocExternalTag: 'dış',
+            designDocDirtyTip: 'Çalışma ağacında değiştirilmiş veya izlenmiyor',
+            designDocEmptyCandidates: '.md bulunamadı — yol yapıştırıp Enter’a basın',
+            designDocMaxReached: 'İnceleme başına en fazla {max} belge',
+            designDocHintHybrid: 'Hibrit: ekli belge(ler) + etkin sohbet farkı',
+            designDocHintDocOnly: 'Belge: kod tabanına karşı salt okunur denetim',
+            designDocHintChatOnly: 'Sohbet: etkin sohbetten tasarım özeti çıkarılır',
+            designDocHintNoChat: 'Etkin sohbet yok — belge seçin veya Odak’ta özetleyin',
+            designAutoReviseTitle: 'Planı oto-revize et',
+            designNoCodeBadge: 'Kod düzenlemez',
+            designReviseInRepoNote: 'Depo içi tasarım belgesini yerinde günceller · geri alınabilir',
+            designReviseReportOnlyNote: 'Yalnızca revised-proposal.md yazar · depo dokunulmaz',
+            designReviseOffNote: 'Salt okunur tasarım denetimi · dosya değişmez',
+            designNonDesignWarnTitle: 'Tasarım dışı dosya(lar) değişti: {files}',
+            designNonDesignWarnUndo: 'Geri al',
+            designDocsRunningPrefix: 'Tasarım belgeleri: {docs}',
+            readerRevisedPlanTab: 'Revize plan',
+            readerPlanDiffTab: 'Plan farkı',
+            readerDesignDocPrefix: 'Belge: ',
             footerPeerCrossTag: 'Çapraz',
             footerStatusUnknown: 'Durum bekleniyor',
             footerCancel: 'İptal',
@@ -10057,9 +10620,31 @@
             footerRunActive: 'Runde {r}/{max} läuft',
             footerRunActiveFound: 'Runde {r}/{max} · {n} gefunden',
             footerBackLatest: 'Zu R{n}',
-            scopeConversation: 'Chat / Entwurf',
-            scopePreviewConversation: 'Aktiver Chat / Entwurf',
-            scopePreviewConversationAuto: 'Sauberes Repo · aktiver Chat / Entwurf',
+            scopeConversation: 'Design / Plan (vor Impl.)',
+            scopePreviewConversation: 'Design- / Plan-Review vor Impl.',
+            scopePreviewConversationAuto: 'Sauberes Repo · Design / Plan vor Impl.',
+            designDocInputPh: 'Optional: Design-Doc wählen oder Pfad einfügen…',
+            designDocPickerAria: 'Design-Dokument auswählen',
+            designDocRemoveAria: '{name} entfernen',
+            designDocExternalTag: 'ext',
+            designDocDirtyTip: 'Im Arbeitsbaum geändert oder ungetrackt',
+            designDocEmptyCandidates: 'Keine .md gefunden — Pfad einfügen & Enter',
+            designDocMaxReached: 'Maximal {max} Design-Dokumente pro Review',
+            designDocHintHybrid: 'Hybrid: Dokument(e) + aktuelles Chat-Delta',
+            designDocHintDocOnly: 'Nur Doc: Prüfung gegen echte Codebasis',
+            designDocHintChatOnly: 'Nur Chat: Entwurf aus aktivem Chat extrahieren',
+            designDocHintNoChat: 'Kein aktiver Chat — Doc wählen oder im Fokus zusammenfassen',
+            designAutoReviseTitle: 'Plan auto-revidieren',
+            designNoCodeBadge: 'Keine Code-Edits',
+            designReviseInRepoNote: 'Revidiert Repo-Doc(s) direkt · rückgängig machbar',
+            designReviseReportOnlyNote: 'Schreibt nur revised-proposal.md · Repo unberührt',
+            designReviseOffNote: 'Nur-Lese-Design-Audit · keine Dateiänderungen',
+            designNonDesignWarnTitle: 'Nicht-Design-Datei(en) geändert: {files}',
+            designNonDesignWarnUndo: 'Rückgängig',
+            designDocsRunningPrefix: 'Design-Docs: {docs}',
+            readerRevisedPlanTab: 'Rev. Plan',
+            readerPlanDiffTab: 'Plan-Diff',
+            readerDesignDocPrefix: 'Doc: ',
             footerPeerCrossTag: 'Cross-Review',
             footerStatusUnknown: 'Status offen',
             footerCancel: 'Abbrechen',
@@ -10770,6 +11355,12 @@
           latestRoundHasUnseenUpdate: false,
           reportViewer: null,
           reviewFocus: '',
+          designDocsByWsKey: {},
+          designCandidatesByWsKey: {},
+          designPickerOpen: false,
+          designDocInputDraft: '',
+          designDocError: null,
+          designDocValidating: false,
           scopePreview: null,
           scopeError: null,
           lastLaunch: null,
@@ -12439,6 +13030,9 @@
               if (state.snapshot && preview && preview.reviewMode && preview.reviewMode !== getReviewMode(state.snapshot.config)) return null
               state.scopeError = null
               state.scopePreview = preview && typeof preview === 'object' ? preview : null
+              if (state.snapshot && !isBotChatOnlyMode(state.snapshot) && getReviewScope(state.snapshot.config) === 'conversation') {
+                refreshDesignDocCandidates(false)
+              }
               if (!drag && state.snapshot) updateRunProgressInPlace('scopeOnly')
               return state.scopePreview
             })
@@ -12451,6 +13045,303 @@
               if (!drag && state.snapshot) updateRunProgressInPlace('scopeOnly')
               return null
             })
+        }
+
+        var MAX_DESIGN_DOCS = 3
+        var designCandidatesTicket = 0
+
+        function getDesignWsKey(snap) {
+          var key = getSnapshotWorkspaceKey(snap)
+          return key || '__default__'
+        }
+
+        function getDesignDocsForSnap(snap) {
+          var key = getDesignWsKey(snap)
+          var list = state.designDocsByWsKey && state.designDocsByWsKey[key]
+          return Array.isArray(list) ? list : []
+        }
+
+        function setDesignDocsForSnap(snap, list) {
+          if (!state.designDocsByWsKey) state.designDocsByWsKey = {}
+          state.designDocsByWsKey[getDesignWsKey(snap)] = Array.isArray(list) ? list : []
+        }
+
+        function clearDesignDocsForSnap(snap) {
+          if (state.designDocsByWsKey) {
+            delete state.designDocsByWsKey[getDesignWsKey(snap)]
+          }
+          state.designPickerOpen = false
+          state.designDocInputDraft = ''
+          state.designDocError = null
+          state.designDocValidating = false
+        }
+
+        function getDesignCandidatesEntry(snap) {
+          var key = getDesignWsKey(snap)
+          return (state.designCandidatesByWsKey && state.designCandidatesByWsKey[key]) || null
+        }
+
+        function isDesignScopeActive(snap) {
+          if (!snap || isBotChatOnlyMode(snap)) return false
+          return getReviewScope(snap.config) === 'conversation'
+        }
+
+        function isRunDesignProposal(lr) {
+          if (!lr || lr.isBotHomeOnly || (lr.fixPlan && lr.fixPlan.reason === 'bot-home-readonly')) return false
+          if (lr.reviewScope === 'conversation' || lr.resolvedEffectiveMode === 'conversation') return true
+          if (Array.isArray(lr.designDocs) && lr.designDocs.length > 0) return true
+          if ((!lr.reviewScope || lr.reviewScope === 'auto') && typeof lr.resolvedScopeSummary === 'string' && /^conversation\b/i.test(lr.resolvedScopeSummary.trim())) {
+            return true
+          }
+          return false
+        }
+
+        function refreshDesignDocCandidates(force) {
+          if (!window.orca || !window.orca.plugin || !state.snapshot || isBotChatOnlyMode(state.snapshot)) {
+            return Promise.resolve(null)
+          }
+          var wsKey = getDesignWsKey(state.snapshot)
+          var cached = getDesignCandidatesEntry(state.snapshot)
+          if (!force && cached && Date.now() - cached.fetchedAt < 12000) {
+            return Promise.resolve(cached)
+          }
+          var ticket = ++designCandidatesTicket
+          return window.orca.plugin
+            .request('cr.listDesignDocs')
+            .then(function (res) {
+              if (ticket !== designCandidatesTicket) return null
+              if (getDesignWsKey(state.snapshot) !== wsKey) return null
+              if (!state.designCandidatesByWsKey) state.designCandidatesByWsKey = {}
+              state.designCandidatesByWsKey[wsKey] = {
+                workspacePath: (res && res.workspacePath) || '',
+                candidates: Array.isArray(res && res.candidates) ? res.candidates : [],
+                hasFocusedConversation: Boolean(res && res.hasFocusedConversation),
+                fetchedAt: Date.now()
+              }
+              if (!drag && state.snapshot) updateRunProgressInPlace('scopeOnly')
+              return state.designCandidatesByWsKey[wsKey]
+            })
+            .catch(function () {
+              return null
+            })
+        }
+
+        function validateAndAddDesignDoc(rawPath) {
+          var snap = state.snapshot
+          if (!snap || isBotChatOnlyMode(snap) || state.designDocValidating) return
+          var cleaned = String(rawPath || '').trim()
+          if (!cleaned) return
+          var currentDocs = getDesignDocsForSnap(snap)
+          if (currentDocs.length >= MAX_DESIGN_DOCS) {
+            state.designDocError = T('designDocMaxReached', { max: MAX_DESIGN_DOCS })
+            if (!drag) updateRunProgressInPlace('scopeOnly')
+            return
+          }
+          if (!window.orca || !window.orca.plugin) return
+          var wsKey = getDesignWsKey(snap)
+          state.designDocValidating = true
+          state.designDocError = null
+          if (!drag) updateRunProgressInPlace('scopeOnly')
+          window.orca.plugin
+            .request('cr.validateDesignDoc', { path: cleaned })
+            .then(function (res) {
+              state.designDocValidating = false
+              if (getDesignWsKey(state.snapshot) !== wsKey) return
+              if (!res || !res.ok || !res.doc) {
+                state.designDocError = (res && res.error) || T('unknownError')
+                if (!drag) updateRunProgressInPlace('scopeOnly')
+                return
+              }
+              var list = getDesignDocsForSnap(state.snapshot).slice()
+              var dup = list.some(function (d) {
+                return d.resolvedPath === res.doc.resolvedPath || d.inputPath === res.doc.inputPath
+              })
+              if (!dup) {
+                if (list.length >= MAX_DESIGN_DOCS) {
+                  state.designDocError = T('designDocMaxReached', { max: MAX_DESIGN_DOCS })
+                } else {
+                  list.push(res.doc)
+                  setDesignDocsForSnap(state.snapshot, list)
+                  state.designDocInputDraft = ''
+                  state.designDocError = null
+                  state.designPickerOpen = false
+                  var inp = document.getElementById('cr-design-doc-input')
+                  if (inp) inp.value = ''
+                }
+              } else {
+                state.designDocInputDraft = ''
+                state.designDocError = null
+                state.designPickerOpen = false
+                var inpDup = document.getElementById('cr-design-doc-input')
+                if (inpDup) inpDup.value = ''
+              }
+              if (!drag) updateRunProgressInPlace('scopeOnly')
+            })
+            .catch(function (err) {
+              state.designDocValidating = false
+              if (getDesignWsKey(state.snapshot) !== wsKey) return
+              state.designDocError = (err && err.message) || T('unknownError')
+              if (!drag) updateRunProgressInPlace('scopeOnly')
+            })
+        }
+
+        function renderDesignDocBarInnerHtml(snap) {
+          if (!isDesignScopeActive(snap)) return ''
+          var docs = getDesignDocsForSnap(snap)
+          var candEntry = getDesignCandidatesEntry(snap)
+          var candidates = (candEntry && Array.isArray(candEntry.candidates)) ? candEntry.candidates : []
+          var hasChat = candEntry ? Boolean(candEntry.hasFocusedConversation) : true
+          var atMax = docs.length >= MAX_DESIGN_DOCS
+          var busy = Boolean(state.launching || state.stopping || state.designDocValidating)
+
+          var chipsHtml = ''
+          if (docs.length > 0) {
+            chipsHtml =
+              '<div class="rd-design-chips" data-design-chips="true">' +
+              docs
+                .map(function (doc, idx) {
+                  var tipParts = [doc.relPath || doc.resolvedPath || doc.inputPath]
+                  if (doc.isExternal) tipParts.push(T('designDocExternalTag'))
+                  if (doc.lineCount) tipParts.push(doc.lineCount + 'L')
+                  return (
+                    '<span class="rd-design-chip" data-design-chip="' +
+                    esc(doc.relPath || doc.inputPath) +
+                    '" title="' +
+                    esc(tipParts.join(' · ')) +
+                    '">' +
+                    '<span class="rd-design-chip-name">' +
+                    esc(doc.name || doc.relPath || doc.inputPath) +
+                    '</span>' +
+                    (doc.isExternal ? '<span class="rd-design-chip-ext">' + esc(T('designDocExternalTag')) + '</span>' : '') +
+                    '<button type="button" class="rd-design-chip-rm" data-action="remove-design-doc" data-doc-index="' +
+                    esc(idx) +
+                    '" aria-label="' +
+                    esc(T('designDocRemoveAria', { name: doc.name || doc.inputPath })) +
+                    '"' +
+                    (busy ? ' disabled' : '') +
+                    '>&times;</button>' +
+                    '</span>'
+                  )
+                })
+                .join('') +
+              '</div>'
+          }
+
+          var inputRowHtml = !atMax
+            ? '<div class="rd-design-input-wrap">' +
+              '<input type="text" class="rd-design-input" id="cr-design-doc-input" value="' +
+              esc(state.designDocInputDraft || '') +
+              '" placeholder="' +
+              esc(T('designDocInputPh')) +
+              '" aria-label="' +
+              esc(T('designDocInputPh')) +
+              '"' +
+              (state.designDocError ? ' aria-invalid="true"' : '') +
+              (busy ? ' disabled' : '') +
+              ' />' +
+              '<button type="button" class="rd-design-picker-btn" data-action="toggle-design-picker" aria-expanded="' +
+              (state.designPickerOpen ? 'true' : 'false') +
+              '" aria-label="' +
+              esc(T('designDocPickerAria')) +
+              '" title="' +
+              esc(T('designDocPickerAria')) +
+              '"' +
+              (busy ? ' disabled' : '') +
+              '>' +
+              CHEVRON_DOWN +
+              '</button>' +
+              '</div>'
+            : ''
+
+          var dropdownHtml = ''
+          if (state.designPickerOpen && !atMax) {
+            var topCands = candidates.slice(0, 8)
+            var optItemsHtml =
+              topCands.length > 0
+                ? topCands
+                    .map(function (c) {
+                      var already = docs.some(function (d) { return d.relPath === c.relPath || d.inputPath === c.relPath })
+                      return (
+                        '<button type="button" class="rd-design-opt" data-action="pick-design-doc" data-doc-path="' +
+                        esc(c.relPath) +
+                        '" title="' +
+                        esc(c.relPath + (c.dirty ? ' · ' + T('designDocDirtyTip') : '')) +
+                        '"' +
+                        (already || busy ? ' disabled' : '') +
+                        '>' +
+                        (c.dirty ? '<span class="rd-design-opt-dot" aria-hidden="true"></span>' : '') +
+                        '<span class="rd-design-opt-path">' +
+                        esc(c.relPath) +
+                        '</span>' +
+                        '</button>'
+                      )
+                    })
+                    .join('')
+                : '<div class="rd-design-opt-empty">' + esc(T('designDocEmptyCandidates')) + '</div>'
+            dropdownHtml = '<div class="rd-design-dropdown" data-design-dropdown="true" role="listbox">' + optItemsHtml + '</div>'
+          }
+
+          var suggestionsHtml = ''
+          if (docs.length === 0 && !state.designPickerOpen && candidates.length > 0) {
+            var quickSugs = candidates.slice(0, 2)
+            suggestionsHtml =
+              '<div class="rd-design-suggestions" data-design-suggestions="true">' +
+              quickSugs
+                .map(function (c) {
+                  var parts = String(c.relPath).split('/')
+                  var baseName = parts[parts.length - 1] || c.relPath
+                  return (
+                    '<button type="button" class="rd-design-sug-pill" data-action="pick-design-doc" data-doc-path="' +
+                    esc(c.relPath) +
+                    '" title="' +
+                    esc(c.relPath) +
+                    '"' +
+                    (busy ? ' disabled' : '') +
+                    '>' +
+                    (c.dirty ? '<span class="rd-design-opt-dot" aria-hidden="true"></span>' : '') +
+                    '<span>+</span><span class="rd-design-sug-pill-label">' +
+                    esc(baseName) +
+                    '</span>' +
+                    '</button>'
+                  )
+                })
+                .join('') +
+              '</div>'
+          }
+
+          var errHtml = state.designDocError
+            ? '<div class="rd-design-error" data-design-doc-error="true" role="alert">' + esc(state.designDocError) + '</div>'
+            : ''
+
+          var hintText = ''
+          var hintWarn = false
+          if (docs.length > 0 && hasChat) {
+            hintText = T('designDocHintHybrid')
+          } else if (docs.length > 0 && !hasChat) {
+            hintText = T('designDocHintDocOnly')
+          } else if (hasChat) {
+            hintText = T('designDocHintChatOnly')
+          } else {
+            hintText = T('designDocHintNoChat')
+            hintWarn = !Boolean(state.reviewFocus && state.reviewFocus.trim())
+          }
+          var hintHtml =
+            '<div class="rd-design-hint' +
+            (hintWarn ? ' is-warn' : '') +
+            '" data-design-doc-hint="true">' +
+            esc(hintText) +
+            '</div>'
+
+          return (
+            '<div class="rd-design-bar" data-design-bar="true">' +
+            chipsHtml +
+            inputRowHtml +
+            dropdownHtml +
+            suggestionsHtml +
+            errHtml +
+            hintHtml +
+            '</div>'
+          )
         }
 
         function getMaxReviewRounds(config) {
@@ -14468,6 +15359,40 @@
                     fxIdInnerHtml +
                     '</button>'
                   : '<div class="run-agent-id">' + fxIdInnerHtml + '</div>'
+                var nonDesignWarnHtml = ''
+                if (
+                  Array.isArray(step.nonDesignFilesModified) &&
+                  step.nonDesignFilesModified.length > 0 &&
+                  !step.revertedAt
+                ) {
+                  var ndFiles = step.nonDesignFilesModified.slice(0, 3).join(', ')
+                  if (step.nonDesignFilesModified.length > 3) ndFiles += '…'
+                  var ndStepPatchDir = step.patchPath ? String(step.patchPath).replace(/[\\/][^\\/]+$/, '') : lr.reportDir
+                  var ndUndoBtn = step.patchPath
+                    ? '<button type="button" class="rd-nondesign-warn-undo" data-action="revert-fix-patch" data-agent="' +
+                      esc(stepSlot) +
+                      '" data-slot-id="' +
+                      esc(stepSlot) +
+                      '" data-target-run-id="' +
+                      esc(lr.runId) +
+                      '" data-target-report-dir="' +
+                      esc(ndStepPatchDir || '') +
+                      '" data-target-round="' +
+                      esc(ov.round) +
+                      '">' +
+                      esc(T('designNonDesignWarnUndo')) +
+                      '</button>'
+                    : ''
+                  nonDesignWarnHtml =
+                    '<div class="rd-nondesign-warn" data-nondesign-warn="true" role="alert">' +
+                    '<span class="rd-nondesign-warn-text" title="' +
+                    esc(step.nonDesignFilesModified.join(', ')) +
+                    '">' +
+                    esc(T('designNonDesignWarnTitle', { files: ndFiles })) +
+                    '</span>' +
+                    ndUndoBtn +
+                    '</div>'
+                }
                 return (
                   '<div class="run-agent-row' +
                   (idx === 0 ? ' is-fix-row' : '') +
@@ -14485,6 +15410,7 @@
                   '<div class="run-agent-bar-track" aria-hidden="true">' +
                   '<div class="run-bar-fill' + fxBarCls + '" style="transform:scaleX(' + fxRatio.toFixed(3) + ')"></div>' +
                   '</div>' +
+                  nonDesignWarnHtml +
                   fxConfirmHtml +
                   (step.error ? '<span class="run-agent-err" title="' + esc(step.error) + '">' + esc(step.error) + '</span>' : '') +
                   '</div>'
@@ -15684,27 +16610,53 @@
             })
             .join('')
 
+          var isDesignMode = isDesignScopeActive(snap)
+          var designDocsSelected = isDesignMode ? getDesignDocsForSnap(snap) : []
+          var hasInRepoDesignDoc = designDocsSelected.some(function (d) { return !d.isExternal && Boolean(d.relPath) })
+          var isGitPreview = !state.scopePreview || state.scopePreview.isGit !== false
+          var autoFixTitle = isDesignMode ? T('designAutoReviseTitle') : T('v3StepAutoFix')
+          var designGuardBadgeHtml = isDesignMode
+            ? '<span class="rd-design-guard-badge' +
+              (activeFixMode === 'off' ? ' is-muted' : '') +
+              '" data-design-guard-badge="true">' +
+              esc(activeFixMode === 'off' ? T('v3StepReadOnlyTag') : T('designNoCodeBadge')) +
+              '</span>'
+            : ''
+          var designSubnoteHtml = ''
+          if (isDesignMode) {
+            var subnoteText =
+              activeFixMode === 'off'
+                ? T('designReviseOffNote')
+                : hasInRepoDesignDoc && isGitPreview
+                  ? T('designReviseInRepoNote')
+                  : T('designReviseReportOnlyNote')
+            designSubnoteHtml = '<div class="rd-design-subnote" data-design-subnote="true">' + esc(subnoteText) + '</div>'
+          }
+
           return (
             '<div class="idle-autofix-block" data-fix-plan-executor="' +
             esc(plan.executor) +
             '" data-fix-plan-reason="' +
             esc(plan.reason || '') +
-            '">' +
+            '"' +
+            (isDesignMode ? ' data-design-revise-block="true"' : '') +
+            '>' +
             '<div class="idle-autofix-head">' +
             '<span class="section-label">' +
-            esc(T('v3StepAutoFix')) +
+            esc(autoFixTitle) +
             '</span>' +
             (warnText
               ? '<span class="' + (isWarnState ? 'role-flow-warn' : 'role-flow-muted') + '">' + esc(warnText) + '</span>'
-              : '') +
+              : designGuardBadgeHtml) +
             '</div>' +
             '<div class="exec-seg" role="radiogroup" aria-label="' +
-            esc(T('v3StepAutoFix')) +
+            esc(autoFixTitle) +
             '" data-fix-mode-active="' +
             esc(activeFixMode) +
             '">' +
             segBtnsHtml +
             '</div>' +
+            designSubnoteHtml +
             '</div>'
           )
         }
@@ -16033,11 +16985,29 @@
                   ? (getFixWithReviewerEnabled(snap.config) ? T('v3FixReviewers') : T('v3FixOrigin'))
                   : T('v3FixOff'))
             if (fixLabel && fixLabel !== T('v3FixOff')) {
-              partsHtml.push(esc(T('v3FrozenFix', { mode: fixLabel })))
+              var isRunDesign = lr ? isRunDesignProposal(lr) : isDesignScopeActive(snap)
+              partsHtml.push(
+                esc(
+                  isRunDesign
+                    ? T('designAutoReviseTitle') + ': ' + fixLabel
+                    : T('v3FrozenFix', { mode: fixLabel })
+                )
+              )
             } else {
               partsHtml.push(esc(T('v3StepReadOnlyTag')))
             }
           }
+
+          var runningDesignDocs = lr && Array.isArray(lr.designDocs) && lr.designDocs.length > 0
+            ? lr.designDocs.map(function (d) { return d.relPath || d.name }).join(', ')
+            : ''
+          var designDocsLineHtml = runningDesignDocs
+            ? '<div class="running-context-focus" data-running-design-docs="true" title="' +
+              esc(runningDesignDocs) +
+              '">' +
+              esc(T('designDocsRunningPrefix', { docs: runningDesignDocs })) +
+              '</div>'
+            : ''
 
           var rawFocus = lr
             ? (typeof lr.focus === 'string' ? lr.focus.trim() : '')
@@ -16055,6 +17025,7 @@
             '<div class="running-context-line">' +
             partsHtml.join(' · ') +
             '</div>' +
+            designDocsLineHtml +
             focusHtml +
             '</div>'
           )
@@ -16107,6 +17078,7 @@
           }
 
           var scopePreviewHtml = renderScopePreviewInnerHtml(snap)
+          var designBarHtml = renderDesignDocBarInnerHtml(snap)
           var topFixPlanHtml = cfg.hideAutoFix
             ? ''
             : '<div class="rd-setup-autofix" id="cr-fix-plan-preview-slot">' +
@@ -16122,6 +17094,9 @@
             (scopeSelectHtml ? '<div class="v3-top-row">' + scopeSelectHtml + '</div>' : '') +
             '<div id="cr-scope-preview-slot">' +
             scopePreviewHtml +
+            '</div>' +
+            '<div id="cr-design-bar-slot">' +
+            designBarHtml +
             '</div>' +
             '</div>' +
             topFixPlanHtml +
@@ -16543,18 +17518,38 @@
             } else {
               hintText = T('v3ContinueFixDescOrigin')
             }
+            var isContinueDesign = isRunDesignProposal(lr)
+            if (isContinueDesign && !hintWarn) {
+              var contHasInRepoDoc = Boolean(
+                lr && Array.isArray(lr.designDocs) && lr.designDocs.some(function (d) { return d && !d.isExternal })
+              )
+              hintText =
+                activeFixMode === 'off'
+                  ? T('designReviseOffNote')
+                  : contHasInRepoDoc
+                    ? T('designReviseInRepoNote')
+                    : T('designReviseReportOnlyNote')
+            }
+            var contFixTitle = isContinueDesign ? T('designAutoReviseTitle') : T('v3StepAutoFix')
+            var contGuardBadge = isContinueDesign
+              ? '<span class="rd-design-guard-badge' +
+                (activeFixMode === 'off' ? ' is-muted' : '') +
+                '" data-design-guard-badge="true">' +
+                esc(activeFixMode === 'off' ? T('v3StepReadOnlyTag') : T('designNoCodeBadge')) +
+                '</span>'
+              : ''
             var changedBadgeLabel = activeFixMode === 'reviewer' ? T('v3ContinueSwitchedReviewer') : T('v3ContinueAdjusted')
             fixerBlockHtml =
               '<div class="continue-config-head">' +
               '<span class="continue-config-k">' +
-              esc(T('v3StepAutoFix')) +
+              esc(contFixTitle) +
               '</span>' +
               (fixerChanged
                 ? '<span class="continue-changed-badge" data-continue-fixer-changed="true">' + esc(changedBadgeLabel) + '</span>'
-                : '') +
+                : contGuardBadge) +
               '</div>' +
               '<div class="exec-seg" role="radiogroup" aria-label="' +
-              esc(T('v3StepAutoFix')) +
+              esc(contFixTitle) +
               '" data-continue-fix-seg="true" data-fix-mode-active="' +
               esc(activeFixMode) +
               '">' +
@@ -16616,6 +17611,16 @@
             : esc(rawCountText)
           var countSubCls = ov.high === 0 && ov.medium > 0 ? ' is-warn-only' : ''
           var compactScopeOnly = getReviewScopeLabel(lr.reviewScope || getReviewScope(snap.config))
+          var contDesignDocsList = Array.isArray(lr.designDocs) && lr.designDocs.length > 0
+            ? lr.designDocs.map(function (d) { return d.relPath || d.name }).join(', ')
+            : ''
+          var contDesignStripHtml = contDesignDocsList
+            ? '<div class="frozen-run-strip" data-continue-design-docs="true">' +
+              '<div class="frozen-run-line" title="' + esc(contDesignDocsList) + '">' +
+              esc(T('designDocsRunningPrefix', { docs: contDesignDocsList })) +
+              '</div>' +
+              '</div>'
+            : ''
           var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
 
           return (
@@ -16642,6 +17647,7 @@
             '<span class="rd-continue-count' + countSubCls + '">' + countHtml + '</span>' +
             '<span class="rd-continue-scope-tag">' + esc(compactScopeOnly) + '</span>' +
             '</div>' +
+            contDesignStripHtml +
             (modeOrScopeDrifted
               ? '<div class="frozen-run-strip">' +
                 '<div class="frozen-run-line is-muted-note" data-continue-locked-drift="true">' +
@@ -17295,15 +18301,17 @@
             ? idleRosterBase + ' · ' + T('footerPeerCrossTag')
             : idleRosterBase
           var idleFixMode = getCurrentFixMode(snap.config)
+          var idleFixModeLabel = idleFixMode === 'off'
+            ? T('v3FixOff')
+            : idleFixMode === 'reviewer'
+              ? T('v3FixReviewers')
+              : T('v3FixOrigin')
+          var idleIsDesign = isDesignScopeActive(snap)
           var idleFixLabel = idleIsBot
             ? T('v3StepReadOnlyTag')
-            : T('v3FrozenFix', {
-                mode: idleFixMode === 'off'
-                  ? T('v3FixOff')
-                  : idleFixMode === 'reviewer'
-                    ? T('v3FixReviewers')
-                    : T('v3FixOrigin')
-              })
+            : idleIsDesign
+              ? T('designAutoReviseTitle') + ': ' + idleFixModeLabel
+              : T('v3FrozenFix', { mode: idleFixModeLabel })
           var idleNewReviewBtnHtml = lr && ov ? renderNewReviewBtnHtml(isFooterMutationBusy()) : ''
           return (
             '<div class="rd-footer-bar is-idle">' +
@@ -17464,6 +18472,25 @@
               if (scopeSlot) {
                 var nextScopeHtml = renderScopePreviewInnerHtml(snap)
                 if (scopeSlot.innerHTML !== nextScopeHtml) scopeSlot.innerHTML = nextScopeHtml
+              }
+              var designSlot = document.getElementById('cr-design-bar-slot')
+              if (designSlot) {
+                var nextDesignHtml = renderDesignDocBarInnerHtml(snap)
+                if (designSlot.innerHTML !== nextDesignHtml) {
+                  var wasFocusedDesign = Boolean(document.activeElement && document.activeElement.id === 'cr-design-doc-input')
+                  var selStart = wasFocusedDesign ? document.activeElement.selectionStart : null
+                  var selEnd = wasFocusedDesign ? document.activeElement.selectionEnd : null
+                  designSlot.innerHTML = nextDesignHtml
+                  if (wasFocusedDesign) {
+                    var nextDesignInp = document.getElementById('cr-design-doc-input')
+                    if (nextDesignInp && !nextDesignInp.disabled) {
+                      nextDesignInp.focus()
+                      if (typeof selStart === 'number' && typeof selEnd === 'number') {
+                        try { nextDesignInp.setSelectionRange(selStart, selEnd) } catch (_) {}
+                      }
+                    }
+                  }
+                }
               }
               var fixPlanSlot = document.getElementById('cr-fix-plan-preview-slot')
               if (fixPlanSlot) {
@@ -17700,7 +18727,12 @@
 
           var nextScrollWrap = document.createElement('div')
           nextScrollWrap.innerHTML = scrollBodyHtml
-          if (preserveInputNode(scrollEl, nextScrollWrap, 'cr-focus-input', null)) {
+          var activeInputId = document.activeElement && document.activeElement.id === 'cr-design-doc-input'
+            ? 'cr-design-doc-input'
+            : 'cr-focus-input'
+          if (preserveInputNode(scrollEl, nextScrollWrap, activeInputId, null)) {
+            updatePreservingInput(scrollEl, nextScrollWrap, activeInputId)
+          } else if (preserveInputNode(scrollEl, nextScrollWrap, 'cr-focus-input', null)) {
             updatePreservingInput(scrollEl, nextScrollWrap, 'cr-focus-input')
           } else {
             scrollEl.replaceChildren.apply(scrollEl, Array.from(nextScrollWrap.children))
@@ -17979,7 +19011,18 @@
             var fpSlot = doc.slotId || doc.agent || ''
             return fpSlot ? T('readerFixPlanTab') + ' · ' + resolveRunSlotLabel(state.lastLaunch, fpSlot) : T('readerFixPlanTab')
           }
-          if (doc.kind === 'proposal') return T('readerProposalBriefTab')
+          if (doc.kind === 'proposal') {
+            return doc.fileName === 'revised-proposal.md' ? T('readerRevisedPlanTab') : T('readerProposalBriefTab')
+          }
+          if (doc.kind === 'proposalDiff') {
+            var diffSuffix = typeof doc.displayLabel === 'string' ? doc.displayLabel.replace(/^Plan diff\s*/i, '').trim() : ''
+            return diffSuffix ? T('readerPlanDiffTab') + ' ' + diffSuffix : T('readerPlanDiffTab')
+          }
+          if (doc.kind === 'designDoc') {
+            var docName = (typeof doc.displayLabel === 'string' && doc.displayLabel.trim()) || doc.fileName || ''
+            var shortDoc = docName.split('/').pop() || docName
+            return T('readerDesignDocPrefix') + shortDoc
+          }
           if (doc.kind === 'notes') return T('readerNotesTab')
           if (doc.kind === 'history') return T('readerHistoryTab')
           var docSlot = doc.slotId || doc.agent || ''
@@ -18113,6 +19156,8 @@
                       (active ? 'true' : 'false') +
                       '" data-action="switch-report-tab" data-kind="' +
                       esc(doc.kind) +
+                      '" data-doc-id="' +
+                      esc(doc.id || '') +
                       '"' +
                       (tabSlot ? ' data-agent="' + esc(tabSlot) + '" data-slot-id="' + esc(tabSlot) + '"' : '') +
                       (isCarriedDoc ? ' data-carried-forward="true"' : '') +
@@ -18135,7 +19180,7 @@
           } else {
             bodyHtml =
               (rv.truncated ? '<div class="report-truncated-note">' + esc(T('readerTruncated')) + '</div>' : '') +
-              (rv.kind === 'patch' ? renderPatchDiffHtml(rv.content || '') : renderReportMarkdown(rv.content || ''))
+              (rv.kind === 'patch' || rv.kind === 'proposalDiff' ? renderPatchDiffHtml(rv.content || '') : renderReportMarkdown(rv.content || ''))
           }
           var titleText = rv.fileName || (rv.kind === 'summary' ? 'review-summary.md' : T('openReport'))
           reportViewerEl.innerHTML =
@@ -18178,6 +19223,7 @@
           var payload = { kind: (opts && opts.kind) || 'report' }
           var targetSlot = (opts && (opts.slotId || opts.agent)) || undefined
           if (reqId) payload.clientRequestId = reqId
+          if (opts && opts.docId) payload.docId = opts.docId
           if (targetSlot) {
             payload.agent = targetSlot
             payload.slotId = targetSlot
@@ -18194,7 +19240,8 @@
           )
           var prevDocs = sameContext && Array.isArray(state.reportViewer.docs) ? state.reportViewer.docs : []
           var nextActiveId =
-            payload.kind === 'summary'
+            (payload.docId ? payload.docId : null) ||
+            (payload.kind === 'summary'
               ? 'summary'
               : payload.kind === 'brief'
                 ? 'brief'
@@ -18204,6 +19251,10 @@
                     ? (targetSlot ? 'fixPlan:' + targetSlot : 'fixPlan')
                     : payload.kind === 'proposal'
                     ? 'proposal'
+                    : payload.kind === 'proposalDiff'
+                      ? 'proposalDiff'
+                      : payload.kind === 'designDoc'
+                        ? 'designDoc:0'
                     : payload.kind === 'notes'
                       ? 'notes'
                       : payload.kind === 'history'
@@ -18214,7 +19265,7 @@
                             ? 'fix:' + targetSlot
                             : payload.kind === 'patch'
                               ? (targetSlot ? 'patch:' + targetSlot : 'patch:origin')
-                              : state.reportViewer && state.reportViewer.activeId
+                              : state.reportViewer && state.reportViewer.activeId)
           state.reportViewer = {
             loading: true,
             kind: payload.kind,
@@ -18285,8 +19336,9 @@
             }
             if (action === 'switch-report-tab') {
               var tabKind = target.getAttribute('data-kind') || 'report'
+              var tabDocId = target.getAttribute('data-doc-id') || undefined
               var tabSlot = target.getAttribute('data-slot-id') || target.getAttribute('data-agent') || undefined
-              var tabOpts = { kind: tabKind, agent: tabSlot, slotId: tabSlot }
+              var tabOpts = { kind: tabKind, docId: tabDocId, agent: tabSlot, slotId: tabSlot }
               if (state.reportViewer && state.reportViewer.targetRound) tabOpts.targetRound = state.reportViewer.targetRound
               if (state.reportViewer && state.reportViewer.targetRunId) tabOpts.targetRunId = state.reportViewer.targetRunId
               openReportViewer(tabOpts)
@@ -19380,6 +20432,17 @@
 
         appEl.addEventListener('keydown', function (ev) {
           if (isRunningLocked()) return
+          if (ev.target && ev.target.id === 'cr-design-doc-input') {
+            if (ev.key === 'Enter') {
+              ev.preventDefault()
+              validateAndAddDesignDoc(ev.target.value || '')
+            } else if (ev.key === 'Escape' && state.designPickerOpen) {
+              ev.preventDefault()
+              state.designPickerOpen = false
+              updateRunProgressInPlace('scopeOnly')
+            }
+            return
+          }
           var reasonInput = ev.target && ev.target.getAttribute && ev.target.getAttribute('data-triage-reason-input')
           if (reasonInput) {
             if (ev.key === 'Enter') {
@@ -19818,6 +20881,12 @@
               expectedScopeToken: clickedScopeToken
             }
             if (clickedWsKey) runPayload.expectedTargetWorkspaceKey = clickedWsKey
+            if (clickedScope === 'conversation' && !isBotChatOnlyMode(effectiveSnap)) {
+              var selectedDesignDocs = getDesignDocsForSnap(effectiveSnap)
+              if (selectedDesignDocs.length > 0) {
+                runPayload.designDocs = selectedDesignDocs.map(function (d) { return d.inputPath })
+              }
+            }
             if (launchOpts && launchOpts.resetRound === true) {
               runPayload.resetRound = true
             }
@@ -20257,6 +21326,7 @@
                 runEpoch++
                 startEpoch = runEpoch
                 clearTransientRunUiState()
+                clearDesignDocsForSnap(state.snapshot)
                 closeReportViewer()
                 // Step 3: Clear per-review workspace focus (UI + persisted config if non-empty).
                 var curSnap = state.snapshot
@@ -20413,6 +21483,7 @@
                 }
                 runEpoch++
                 clearTransientRunUiState()
+                clearDesignDocsForSnap(state.snapshot)
                 closeReportViewer()
                 state.resettingRun = false
                 if (!drag) render()
@@ -20613,11 +21684,58 @@
             return
           }
 
+          if (action === 'toggle-design-picker') {
+            state.designPickerOpen = !state.designPickerOpen
+            if (state.designPickerOpen) {
+              refreshDesignDocCandidates(false)
+            }
+            updateRunProgressInPlace('scopeOnly')
+            return
+          }
+
+          if (action === 'pick-design-doc') {
+            var pickedPath = target.getAttribute('data-doc-path')
+            if (pickedPath) validateAndAddDesignDoc(pickedPath)
+            return
+          }
+
+          if (action === 'remove-design-doc') {
+            var rmIdx = Number(target.getAttribute('data-doc-index'))
+            if (Number.isSafeInteger(rmIdx) && rmIdx >= 0 && state.snapshot) {
+              var nextDocs = getDesignDocsForSnap(state.snapshot).slice()
+              nextDocs.splice(rmIdx, 1)
+              setDesignDocsForSnap(state.snapshot, nextDocs)
+              state.designDocError = null
+              updateRunProgressInPlace('scopeOnly')
+            }
+            return
+          }
+
           if (action === 'open-finding-file') {
             var fileTarget = target.getAttribute('data-file')
             var lineRaw = target.getAttribute('data-line')
             var lineNum = lineRaw !== null && lineRaw !== '' ? Number(lineRaw) : undefined
             if (!fileTarget) return
+            // Open proposal/revised-proposal or external design doc findings directly in the built-in Report Reader!
+            var cleanTarget = String(fileTarget).replace(/\\/g, '/').replace(/^\.\//, '')
+            if (cleanTarget === 'proposal-brief.md' || cleanTarget === 'revised-proposal.md') {
+              openReportViewer({ kind: 'proposal', docId: cleanTarget === 'proposal-brief.md' ? 'proposal:brief' : 'proposal' })
+              return
+            }
+            var lrForFind = state.lastLaunch
+            if (lrForFind && Array.isArray(lrForFind.designDocs) && lrForFind.designDocs.length > 0) {
+              for (var dIdx = 0; dIdx < lrForFind.designDocs.length; dIdx++) {
+                var dRef = lrForFind.designDocs[dIdx]
+                if (
+                  dRef &&
+                  dRef.isExternal &&
+                  (cleanTarget === dRef.name || cleanTarget === dRef.inputPath || cleanTarget === dRef.resolvedPath || cleanTarget.endsWith('/' + dRef.name))
+                ) {
+                  openReportViewer({ kind: 'designDoc', docId: 'designDoc:' + dIdx })
+                  return
+                }
+              }
+            }
             var openPayload = { file: fileTarget }
             if (Number.isSafeInteger(lineNum) && lineNum >= 1) openPayload.line = lineNum
             else if (lineNum === 0) openPayload.line = 1
@@ -21144,6 +22262,16 @@
 
         appEl.addEventListener('compositionstart', function (ev) {
           var target = ev.target
+          if (target && target.id === 'cr-design-doc-input') {
+            state.designDocInputDraft = target.value || ''
+            if (state.designDocError) {
+              state.designDocError = null
+              var errNode = appEl.querySelector('[data-design-doc-error="true"]')
+              if (errNode) errNode.remove()
+              target.removeAttribute('aria-invalid')
+            }
+            return
+          }
           if (target && target.id === 'cr-continue-note-input') {
             continueNoteComposing = true
             return
@@ -21156,6 +22284,16 @@
 
         appEl.addEventListener('compositionend', function (ev) {
           var target = ev.target
+          if (target && target.id === 'cr-design-doc-input') {
+            state.designDocInputDraft = target.value || ''
+            if (state.designDocError) {
+              state.designDocError = null
+              var errNode = appEl.querySelector('[data-design-doc-error="true"]')
+              if (errNode) errNode.remove()
+              target.removeAttribute('aria-invalid')
+            }
+            return
+          }
           if (target && target.id === 'cr-continue-note-input') {
             continueNoteComposing = false
             var cRunId = target.getAttribute('data-run-id') || (state.lastLaunch && state.lastLaunch.runId)
@@ -21178,6 +22316,16 @@
             var trIssueId = target.getAttribute('data-triage-reason-input')
             if (state.triageReasonDraft && state.triageReasonDraft.issueId === trIssueId) {
               state.triageReasonDraft.text = target.value || ''
+            }
+            return
+          }
+          if (target && target.id === 'cr-design-doc-input') {
+            state.designDocInputDraft = target.value || ''
+            if (state.designDocError) {
+              state.designDocError = null
+              var errNode = appEl.querySelector('[data-design-doc-error="true"]')
+              if (errNode) errNode.remove()
+              target.removeAttribute('aria-invalid')
             }
             return
           }
