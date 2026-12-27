@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import { discoverCatalog } from './catalog'
@@ -38,7 +37,7 @@ const ENV_KEYS = [
 ] as const
 
 async function isolated(fn: (dir: string) => Promise<void> | void) {
-  const dir = fs.mkdtempSync(path.join(os.homedir(), '.cr-stop-cleanup-test-'))
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-stop-cleanup-test-')))
   const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]))
   process.env.CR_MODEL_SWITCHER_CONFIG_PATH = path.join(dir, 'cr-models.json')
   process.env.CR_MODEL_SWITCHER_REPORTS_DIR = path.join(dir, 'reports')

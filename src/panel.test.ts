@@ -377,7 +377,39 @@ function runPanelInChromium(
     fs.writeFileSync(path.join(dir,'frame.html'),page)
     const index = path.join(dir,'index.html')
     fs.writeFileSync(index, `<!doctype html><meta charset="utf-8"><pre id="result">等待完成</pre><script>onmessage=e=>document.getElementById("result").textContent=e.data</script><iframe style="width:${viewport.width}px;height:${viewport.height}px;border:0" src="frame.html"></iframe>`)
-    const result=execFileSync(chrome,['--headless','--disable-gpu','--disable-background-networking','--no-first-run','--disable-component-update','--disable-sync','--disable-extensions','--host-resolver-rules=MAP * ~NOTFOUND','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=8000','--dump-dom','file://'+index], {encoding:'utf8', timeout:30000,stdio:['ignore','pipe','pipe']})
+    const chromeArgs = [
+      '--headless',
+      '--disable-gpu',
+      '--disable-background-networking',
+      '--disable-crash-reporter',
+      '--disable-breakpad',
+      '--no-first-run',
+      '--disable-component-update',
+      '--disable-sync',
+      '--disable-extensions',
+      '--host-resolver-rules=MAP * ~NOTFOUND',
+      '--user-data-dir=' + path.join(dir, 'profile'),
+      '--virtual-time-budget=8000',
+      '--dump-dom',
+      'file://' + index
+    ]
+    let result: string
+    try {
+      result = execFileSync(chrome, chromeArgs, { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (err: unknown) {
+      const e = err as { status?: number | null; signal?: string | null; stdout?: string | Buffer; stderr?: string | Buffer }
+      const stdout = typeof e?.stdout === 'string' ? e.stdout : Buffer.isBuffer(e?.stdout) ? e.stdout.toString('utf8') : ''
+      const stderr = typeof e?.stderr === 'string' ? e.stderr : Buffer.isBuffer(e?.stderr) ? e.stderr.toString('utf8') : ''
+      const domResult = stdout.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1]
+      const isTeardownWatchdogOnly =
+        e?.status === 2 &&
+        e?.signal == null &&
+        stderr.includes('Teardown watchdog expired') &&
+        stdout.trimEnd().endsWith('</html>') &&
+        domResult === '通过'
+      if (!isTeardownWatchdogOnly) throw err
+      result = stdout
+    }
     assert.equal(result.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1], '通过')
   } finally { fs.rmSync(dir,{recursive:true,force:true}) }
 }

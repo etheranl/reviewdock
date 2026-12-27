@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { discoverCatalog } from './catalog'
@@ -37,7 +36,7 @@ function okReply(extra: Record<string, unknown> = {}) {
 }
 
 async function isolated(fn: (dir: string) => Promise<void> | void) {
-  const base = fs.mkdtempSync(path.join(os.homedir(), '.cr-wave3-test-'))
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-wave3-test-')))
   const prevEnv: Record<string, string | undefined> = {
     CR_MODEL_SWITCHER_CONFIG_PATH: process.env.CR_MODEL_SWITCHER_CONFIG_PATH,
     CR_MODEL_SWITCHER_REPORTS_DIR: process.env.CR_MODEL_SWITCHER_REPORTS_DIR,

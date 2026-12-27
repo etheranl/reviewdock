@@ -1,7 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
@@ -52,7 +51,7 @@ const ENV_KEYS = [
 ] as const
 
 async function isolated(fn: (dir: string) => Promise<void> | void) {
-  const dir = fs.mkdtempSync(path.join(os.homedir(), '.cr-w4-test-'))
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(process.cwd(), '.cr-w4-test-')))
   const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]))
   process.env.CR_MODEL_SWITCHER_CONFIG_PATH = path.join(dir, 'cr-models.json')
   process.env.CR_MODEL_SWITCHER_REPORTS_DIR = path.join(dir, 'reports')
