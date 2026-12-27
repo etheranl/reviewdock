@@ -72,7 +72,8 @@ export {
 
 export {
   buildContinuationCoordinatorSpecMarkdown, buildCoordinatorSpecMarkdown, buildReadOnlyContinuationCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
-  launchSettings, resolveEffectiveServiceTier, SAFE_SERVICE_TIER_RE
+  launchSettings, resolveEffectiveServiceTier, resolveOrchestrationModelEffortArgs, SAFE_SERVICE_TIER_RE,
+  type OrcaCliModelEffortArgs
 } from './runner/spec'
 
 export {

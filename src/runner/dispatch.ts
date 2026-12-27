@@ -135,6 +135,7 @@ import {
   launchCapabilities,
   launchSettings,
   resolveEffectiveServiceTier,
+  resolveOrchestrationModelEffortArgs,
   SAFE_SERVICE_TIER_RE
 } from './spec'
 import {
@@ -1011,8 +1012,9 @@ async function dispatchOrchestratedRun(
   const coordSettings = launchSettings(coordinatorSlot, config, catalog)
   // L12: Always normalize --worktree selector via toWorktreeSelector across all Orca CLI calls.
   const launchArgs = ['agent', 'launch', '--environment', 'local', '--worktree', toWorktreeSelector(run.workspaceId), '--agent', coordinatorAgent]
-  if (coordinatorAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
-  if (coordinatorAgent !== 'devin' && coordSettings.effort) launchArgs.push('--effort', coordSettings.effort)
+  const coordCliArgs = resolveOrchestrationModelEffortArgs(coordinatorSlot, coordSettings.model, coordSettings.effort)
+  if (coordCliArgs.model) launchArgs.push('--model', coordCliArgs.model)
+  if (coordCliArgs.effort) launchArgs.push('--effort', coordCliArgs.effort)
   launchArgs.push('--prompt', coordPrompt, '--json')
 
   let stdout = '', stderr = '', failure: ProcessFailure | undefined
@@ -1125,8 +1127,9 @@ async function dispatch(
   const isSingleDirectFix = Boolean(plan.executor === 'reviewer' && plan.reason === 'single-reviewer-direct' && !run.fixedBy)
   // L12: Always normalize --worktree selector and never force `--surface terminal` via autoCloseCompletedSessions.
   const args = ['agent', 'launch', '--environment', 'local', '--worktree', toWorktreeSelector(run.workspaceId), '--agent', item.agent]
-  if (item.agent !== 'devin' && settings.model) args.push('--model', settings.model)
-  if (item.agent !== 'devin' && settings.effort) args.push('--effort', settings.effort)
+  const cliArgs = resolveOrchestrationModelEffortArgs(slotKey, settings.model, settings.effort)
+  if (cliArgs.model) args.push('--model', cliArgs.model)
+  if (cliArgs.effort) args.push('--effort', cliArgs.effort)
   const roundTag = run.round > 1 ? ` R${run.round}` : ''
   const safeProject = sanitizeInlineRepoValue(run.project, 80) || 'project'
   const safeBranch = sanitizeInlineRepoValue(run.branch, 80)
@@ -4114,8 +4117,9 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
         '--worktree', toWorktreeSelector(persistedRun.workspaceId),
         '--agent', coordAgent
       ]
-      if (coordAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
-      if (coordAgent !== 'devin' && coordSettings.effort) launchArgs.push('--effort', coordSettings.effort)
+      const coordCliArgs = resolveOrchestrationModelEffortArgs(coordSlot, coordSettings.model, coordSettings.effort)
+      if (coordCliArgs.model) launchArgs.push('--model', coordCliArgs.model)
+      if (coordCliArgs.effort) launchArgs.push('--effort', coordCliArgs.effort)
       launchArgs.push('--prompt', coordPrompt, '--json')
 
       type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
@@ -4759,8 +4763,9 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
         '--worktree', toWorktreeSelector(persistedRun.workspaceId),
         '--agent', coordAgent
       ]
-      if (coordAgent !== 'devin' && coordSettings.model) launchArgs.push('--model', coordSettings.model)
-      if (coordAgent !== 'devin' && coordSettings.effort) launchArgs.push('--effort', coordSettings.effort)
+      const coordCliArgs = resolveOrchestrationModelEffortArgs(coordSlot, coordSettings.model, coordSettings.effort)
+      if (coordCliArgs.model) launchArgs.push('--model', coordCliArgs.model)
+      if (coordCliArgs.effort) launchArgs.push('--effort', coordCliArgs.effort)
       launchArgs.push('--prompt', coordPrompt, '--json')
 
       type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }

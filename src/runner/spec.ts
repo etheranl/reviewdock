@@ -143,6 +143,56 @@ export function launchSettings(slotId: ReviewerSlotId, config: CrConfig, catalog
   return effective
 }
 
+const ANTIGRAVITY_STATIC_EFFORTS = new Set(['low', 'medium', 'high'])
+const ANTIGRAVITY_EXTENDED_EFFORTS = new Set(['none', 'minimal', 'xhigh', 'max'])
+const ANTIGRAVITY_LEVEL_SUFFIX_RE = /^(.+)([-:])(none|minimal|low|medium|high|xhigh|max)$/i
+
+export interface OrcaCliModelEffortArgs {
+  model?: string
+  effort?: string
+}
+
+/**
+ * Resolve Orca CLI (`orca orchestration worker-start` / `orca agent launch`)
+ * `--model` and `--effort` arguments for a reviewer agent or extra slot.
+ *
+ * Orca's static Antigravity launch validator only allows `--effort` in
+ * `['low', 'medium', 'high']` and rejects extended efforts (`xhigh`, `max`,
+ * `minimal`, `none`), while natively accepting leveled model IDs such as
+ * `--model gemini-4-neon-xhigh` without `--effort` across both Chat and
+ * Terminal surfaces without injecting a default `high` effort.
+ */
+export function resolveOrchestrationModelEffortArgs(
+  agent: ReviewerSlotId,
+  model?: string,
+  effort?: string
+): OrcaCliModelEffortArgs {
+  const baseAgent = baseAgentOf(agent)
+  if (baseAgent === 'devin' || !launchCapabilities[baseAgent].model) return {}
+  const trimmedModel = typeof model === 'string' ? model.trim() : ''
+  if (!trimmedModel || trimmedModel.toLowerCase() === 'default') return {}
+  if (!launchCapabilities[baseAgent].effort) return { model: trimmedModel }
+  const trimmedEffort = typeof effort === 'string' ? effort.trim() : ''
+  if (!trimmedEffort) return { model: trimmedModel }
+
+  if (baseAgent === 'antigravity') {
+    const normalizedEffort = trimmedEffort.toLowerCase()
+    if (ANTIGRAVITY_EXTENDED_EFFORTS.has(normalizedEffort)) {
+      const match = ANTIGRAVITY_LEVEL_SUFFIX_RE.exec(trimmedModel)
+      if (match) {
+        const [, family, separator] = match
+        return { model: `${family}${separator}${normalizedEffort}` }
+      }
+      return { model: `${trimmedModel}-${normalizedEffort}` }
+    }
+    if (ANTIGRAVITY_STATIC_EFFORTS.has(normalizedEffort)) {
+      return { model: trimmedModel, effort: normalizedEffort }
+    }
+  }
+
+  return { model: trimmedModel, effort: trimmedEffort }
+}
+
 export function shellSingleQuote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`
 }
@@ -949,6 +999,7 @@ export function buildCoordinatorSpecMarkdown(
     reviewerRows.push(`- ${slotHeader}${leadTag}: model=\`${modelNote}\`, spec=\`${specPath}\`, report=\`${item.reportPath}\``)
 
     const taskTitle = `[CR R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : item.agent})`
+    const cliModelArgs = resolveOrchestrationModelEffortArgs(slotId, eff.model, eff.effort)
     if (isWin) {
       const psArgs: string[] = [
         `'orchestration'`, `'worker-start'`,
@@ -956,9 +1007,9 @@ export function buildCoordinatorSpecMarkdown(
         `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
         `'--agent'`, powershellSingleQuote(item.agent)
       ]
-      if (item.agent !== 'devin' && eff.model) {
-        psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
-        if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+      if (cliModelArgs.model) {
+        psArgs.push(`'--model'`, powershellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) psArgs.push(`'--effort'`, powershellSingleQuote(cliModelArgs.effort))
       }
       psArgs.push(
         `'--spec-file'`, powershellSingleQuote(specPath),
@@ -978,9 +1029,9 @@ export function buildCoordinatorSpecMarkdown(
         '--worktree', workerWorktreeArg,
         '--agent', item.agent
       ]
-      if (item.agent !== 'devin' && eff.model) {
-        parts.push('--model', shellSingleQuote(eff.model))
-        if (eff.effort) parts.push('--effort', shellSingleQuote(eff.effort))
+      if (cliModelArgs.model) {
+        parts.push('--model', shellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) parts.push('--effort', shellSingleQuote(cliModelArgs.effort))
       }
       parts.push(
         '--spec-file', shellSingleQuote(specPath),
@@ -1393,6 +1444,7 @@ export function buildCoordinatorSpecMarkdown(
       const crossOutPath = path.join(run.reportDir, `dispatch-cross-${slotId}.out`)
       const crossErrPath = path.join(run.reportDir, `dispatch-cross-${slotId}.err`)
       const crossTaskTitle = `[CR R${round}.2] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})`
+      const cliModelArgs = resolveOrchestrationModelEffortArgs(slotId, eff.model, eff.effort)
       if (isWin) {
         const psArgs: string[] = [
           `'orchestration'`, `'worker-start'`,
@@ -1400,9 +1452,9 @@ export function buildCoordinatorSpecMarkdown(
           `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
           `'--agent'`, powershellSingleQuote(baseAgent)
         ]
-        if (baseAgent !== 'devin' && eff.model) {
-          psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
-          if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+        if (cliModelArgs.model) {
+          psArgs.push(`'--model'`, powershellSingleQuote(cliModelArgs.model))
+          if (cliModelArgs.effort) psArgs.push(`'--effort'`, powershellSingleQuote(cliModelArgs.effort))
         }
         psArgs.push(
           `'--spec-file'`, powershellSingleQuote(crossSpecPath),
@@ -1418,9 +1470,9 @@ export function buildCoordinatorSpecMarkdown(
         '--worktree', workerWorktreeArg,
         '--agent', baseAgent
       ]
-      if (baseAgent !== 'devin' && eff.model) {
-        shParts.push('--model', shellSingleQuote(eff.model))
-        if (eff.effort) shParts.push('--effort', shellSingleQuote(eff.effort))
+      if (cliModelArgs.model) {
+        shParts.push('--model', shellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) shParts.push('--effort', shellSingleQuote(cliModelArgs.effort))
       }
       shParts.push(
         '--spec-file', shellSingleQuote(crossSpecPath),
@@ -1486,15 +1538,16 @@ export function buildCoordinatorSpecMarkdown(
           `$leadSend = Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$leadDispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(leadTaskTitle)}, '--body-file', ${powershellSingleQuote(leadSpecPath)}, '--json') ${powershellSingleQuote(leadDispatchOut)} ${powershellSingleQuote(leadDispatchErr)}`,
           '# Fallback if Lead session exited or send failed (preserves exact frozen model/effort/hooks):',
           (() => {
+            const leadCliModelArgs = resolveOrchestrationModelEffortArgs(leadSlot, leadEff.model, leadEff.effort)
             const psArgs: string[] = [
               `'orchestration'`, `'worker-start'`,
               `'--environment'`, `'local'`,
               `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
               `'--agent'`, powershellSingleQuote(leadBase)
             ]
-            if (leadBase !== 'devin' && leadEff.model) {
-              psArgs.push(`'--model'`, powershellSingleQuote(leadEff.model))
-              if (leadEff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(leadEff.effort))
+            if (leadCliModelArgs.model) {
+              psArgs.push(`'--model'`, powershellSingleQuote(leadCliModelArgs.model))
+              if (leadCliModelArgs.effort) psArgs.push(`'--effort'`, powershellSingleQuote(leadCliModelArgs.effort))
             }
             psArgs.push(
               `'--spec-file'`, powershellSingleQuote(leadSpecPath),
@@ -1513,15 +1566,16 @@ export function buildCoordinatorSpecMarkdown(
           `"$ORCA" orchestration send --environment local --to "dispatch:$LEAD_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(leadTaskTitle)} --body-file ${shellSingleQuote(leadSpecPath)} --json >${shellSingleQuote(leadDispatchOut)} 2>${shellSingleQuote(leadDispatchErr)}`,
           '# Fallback if Lead session exited or send failed (preserves exact frozen model/effort/hooks):',
           (() => {
+            const leadCliModelArgs = resolveOrchestrationModelEffortArgs(leadSlot, leadEff.model, leadEff.effort)
             const shParts = [
               `"$ORCA"`, 'orchestration', 'worker-start',
               '--environment', 'local',
               '--worktree', workerWorktreeArg,
               '--agent', leadBase
             ]
-            if (leadBase !== 'devin' && leadEff.model) {
-              shParts.push('--model', shellSingleQuote(leadEff.model))
-              if (leadEff.effort) shParts.push('--effort', shellSingleQuote(leadEff.effort))
+            if (leadCliModelArgs.model) {
+              shParts.push('--model', shellSingleQuote(leadCliModelArgs.model))
+              if (leadCliModelArgs.effort) shParts.push('--effort', shellSingleQuote(leadCliModelArgs.effort))
             }
             shParts.push(
               '--spec-file', shellSingleQuote(leadSpecPath),
@@ -1688,6 +1742,7 @@ export function buildCoordinatorSpecMarkdown(
       const planOutPath = path.join(run.reportDir, `dispatch-plan-${slotId}.out`)
       const planErrPath = path.join(run.reportDir, `dispatch-plan-${slotId}.err`)
       const planTaskTitle = `[CR Plan R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})`
+      const cliModelArgs = resolveOrchestrationModelEffortArgs(slotId, eff.model, eff.effort)
       if (isWin) {
         const psArgs: string[] = [
           `'orchestration'`, `'worker-start'`,
@@ -1695,9 +1750,9 @@ export function buildCoordinatorSpecMarkdown(
           `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
           `'--agent'`, powershellSingleQuote(baseAgent)
         ]
-        if (baseAgent !== 'devin' && eff.model) {
-          psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
-          if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+        if (cliModelArgs.model) {
+          psArgs.push(`'--model'`, powershellSingleQuote(cliModelArgs.model))
+          if (cliModelArgs.effort) psArgs.push(`'--effort'`, powershellSingleQuote(cliModelArgs.effort))
         }
         psArgs.push(
           `'--spec-file'`, powershellSingleQuote(planSpecPath),
@@ -1713,9 +1768,9 @@ export function buildCoordinatorSpecMarkdown(
         '--worktree', workerWorktreeArg,
         '--agent', baseAgent
       ]
-      if (baseAgent !== 'devin' && eff.model) {
-        shParts.push('--model', shellSingleQuote(eff.model))
-        if (eff.effort) shParts.push('--effort', shellSingleQuote(eff.effort))
+      if (cliModelArgs.model) {
+        shParts.push('--model', shellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) shParts.push('--effort', shellSingleQuote(cliModelArgs.effort))
       }
       shParts.push(
         '--spec-file', shellSingleQuote(planSpecPath),
@@ -1840,6 +1895,7 @@ export function buildCoordinatorSpecMarkdown(
       const fixDispatchOut = path.join(run.reportDir, `dispatch-fix-${slotId}.out`)
       const fixPatchPath = path.join(run.reportDir, resolveFixPatchFileName('reviewer', slotId))
       const fixTaskTitle = `[CR Fix R${round}] ${run.project} (${sameBaseCount > 1 ? displayLabel : baseAgent})`
+      const cliModelArgs = resolveOrchestrationModelEffortArgs(slotId, settings.model, settings.effort)
       let dispatchCmd: string
       if (isWin) {
         const psArgs: string[] = [
@@ -1848,9 +1904,9 @@ export function buildCoordinatorSpecMarkdown(
           `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
           `'--agent'`, powershellSingleQuote(baseAgent)
         ]
-        if (baseAgent !== 'devin' && settings.model) {
-          psArgs.push(`'--model'`, powershellSingleQuote(settings.model))
-          if (settings.effort) psArgs.push(`'--effort'`, powershellSingleQuote(settings.effort))
+        if (cliModelArgs.model) {
+          psArgs.push(`'--model'`, powershellSingleQuote(cliModelArgs.model))
+          if (cliModelArgs.effort) psArgs.push(`'--effort'`, powershellSingleQuote(cliModelArgs.effort))
         }
         psArgs.push(
           `'--spec-file'`, powershellSingleQuote(fixSpecPath),
@@ -1866,9 +1922,9 @@ export function buildCoordinatorSpecMarkdown(
           '--worktree', workerWorktreeArg,
           '--agent', baseAgent
         ]
-        if (baseAgent !== 'devin' && settings.model) {
-          shParts.push('--model', shellSingleQuote(settings.model))
-          if (settings.effort) shParts.push('--effort', shellSingleQuote(settings.effort))
+        if (cliModelArgs.model) {
+          shParts.push('--model', shellSingleQuote(cliModelArgs.model))
+          if (cliModelArgs.effort) shParts.push('--effort', shellSingleQuote(cliModelArgs.effort))
         }
         shParts.push(
           '--spec-file', shellSingleQuote(fixSpecPath),
@@ -2091,6 +2147,7 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
   }): string => {
     const baseAgent = baseAgentOf(opts.slotId)
     const eff = resolveSlotSettings(opts.slotId)
+    const cliModelArgs = resolveOrchestrationModelEffortArgs(opts.slotId, eff.model, eff.effort)
     if (isWin) {
       const psArgs: string[] = [
         `'orchestration'`, `'worker-start'`,
@@ -2098,9 +2155,9 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
         `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
         `'--agent'`, powershellSingleQuote(baseAgent)
       ]
-      if (baseAgent !== 'devin' && eff.model) {
-        psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
-        if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+      if (cliModelArgs.model) {
+        psArgs.push(`'--model'`, powershellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) psArgs.push(`'--effort'`, powershellSingleQuote(cliModelArgs.effort))
       }
       psArgs.push(
         `'--spec-file'`, powershellSingleQuote(opts.specPath),
@@ -2116,9 +2173,9 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
       '--worktree', workerWorktreeArg,
       '--agent', baseAgent
     ]
-    if (baseAgent !== 'devin' && eff.model) {
-      shParts.push('--model', shellSingleQuote(eff.model))
-      if (eff.effort) shParts.push('--effort', shellSingleQuote(eff.effort))
+    if (cliModelArgs.model) {
+      shParts.push('--model', shellSingleQuote(cliModelArgs.model))
+      if (cliModelArgs.effort) shParts.push('--effort', shellSingleQuote(cliModelArgs.effort))
     }
     shParts.push(
       '--spec-file', shellSingleQuote(opts.specPath),
@@ -2491,6 +2548,7 @@ export function buildContinuationCoordinatorSpecMarkdown(
   }): string => {
     const baseAgent = baseAgentOf(opts.slotId)
     const eff = resolveSlotSettings(opts.slotId)
+    const cliModelArgs = resolveOrchestrationModelEffortArgs(opts.slotId, eff.model, eff.effort)
     if (isWin) {
       const psArgs: string[] = [
         `'orchestration'`, `'worker-start'`,
@@ -2498,9 +2556,9 @@ export function buildContinuationCoordinatorSpecMarkdown(
         `'--worktree'`, hasSeparateCoordinatorWorkspace ? powershellSingleQuote(targetWorktreeSelector) : `'current'`,
         `'--agent'`, powershellSingleQuote(baseAgent)
       ]
-      if (baseAgent !== 'devin' && eff.model) {
-        psArgs.push(`'--model'`, powershellSingleQuote(eff.model))
-        if (eff.effort) psArgs.push(`'--effort'`, powershellSingleQuote(eff.effort))
+      if (cliModelArgs.model) {
+        psArgs.push(`'--model'`, powershellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) psArgs.push(`'--effort'`, powershellSingleQuote(cliModelArgs.effort))
       }
       psArgs.push(
         `'--spec-file'`, powershellSingleQuote(opts.specPath),
@@ -2516,9 +2574,9 @@ export function buildContinuationCoordinatorSpecMarkdown(
       '--worktree', workerWorktreeArg,
       '--agent', baseAgent
     ]
-    if (baseAgent !== 'devin' && eff.model) {
-      shParts.push('--model', shellSingleQuote(eff.model))
-      if (eff.effort) shParts.push('--effort', shellSingleQuote(eff.effort))
+    if (cliModelArgs.model) {
+      shParts.push('--model', shellSingleQuote(cliModelArgs.model))
+      if (cliModelArgs.effort) shParts.push('--effort', shellSingleQuote(cliModelArgs.effort))
     }
     shParts.push(
       '--spec-file', shellSingleQuote(opts.specPath),
