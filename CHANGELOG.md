@@ -2,6 +2,25 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [2.3.0] - 2026-12-29
+
+### Added
+- **Design / Plan Lead Reviewer & Dual-Branch Convergence**:
+  - Added a top-level **Final verdict** (`Lead` vs `Peer cross-review`) selector in Idle and Continuable states whenever 2+ reviewers are selected, synchronized with the per-card Lead toggle with zero new permissions.
+  - **With Lead**: Skips peer cross-review and always runs Lead curation and a single consolidated Design / Plan synthesis (including read-only, 0-blocking, and Round 2+ continuations), rendering `architectureRecommendation` cleanly in `review-summary.md` and exposing a dedicated `★ Lead synthesis` Report Reader tab with clickable markdown links.
+  - **Without Lead (2+ reviewers)**: Added backward-compatible conservative `issueResolutions` convergence into `findings-ledger.json` (withdrawing only when all proposers provide concrete evidence, persisting unanimous confirmations and downgrades, keeping disagreements `disputed` fail-closed, and never overwriting user decisions), full cross-review highlights in `review-summary.md`, Round 2+ auto and manual cross-review parity, fixed legacy `reviewMode === 'architecture'` UI gates, and distinct `Cross · <slot>` Report Reader tabs.
+- **Orca Paired Remote Device Support (Remote-First Federation)**:
+  - Accurately detects paired remote workspaces (`runtime:<envId>`) and target OS (`win32`/`darwin`/`linux`), isolates cross-host workspace profile namespaces (`runtime:` keys preserved from local pruning), and discovers real remote installed agents and model catalogs (`orca agent installed/models --environment`).
+  - Dispatches remote federated reviews via `orca orchestration worker-start --on <server> --spec-file` with target-OS PowerShell/POSIX specs, streams `REVIEWDOCK_PROGRESS` live updates, mirrors `worker_done --body-file` `reviewdock-remote-bundle` reports locally for the sidebar and Report Reader, supports federated Stop cascade, remote continuations, and `editor.open` relative path jump, plus clear 11-locale remote host badges, unavailable-agent gating, and offline host messaging.
+
+### Fixed
+- **Test Harness Hardening**:
+  - Added `--use-mock-keychain` and `--password-store=basic` for headless Chromium tests under Orca's isolated test `HOME`.
+
+### Changed
+- **Release Metadata & 11-Locale Documentation Parity**:
+  - Bumped `orca-plugin.json` to `v2.3.0` (retaining the exact **5 minimal capabilities**, **3 commands**, `"whenHidden": "keep"`, and `"engines": { "orca": ">=1.4.291" }` — zero re-consent required) and updated version-pinned `/cr` skill URLs and changelog links across `README.md` and all 10 localized `docs/README.*.md` guides to `v2.3.0`.
+
 ## [2.2.0] - 2026-12-28
 
 ### Added
