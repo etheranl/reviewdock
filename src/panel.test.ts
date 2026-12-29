@@ -8943,6 +8943,7 @@ test('Item #128 Pre-Implementation Design / Plan Review UI: 330px & 264px Dark/L
   runPanelInChromium(t, buildScenario(264, 'dark'), { width: 264, height: 528 })
 })
 
+
 test('real Chromium Item #131: top-level Final verdict selector (Idle & Continuable), legacy architecture gate fixes, Report Reader Cross tabs & links, and zero overflow at 330px/264px', (t?: ChromiumTestContext) => {
   const buildScenario = (expectedWidth: number, theme: 'dark' | 'light') => `<script>
       const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
@@ -9181,6 +9182,222 @@ test('real Chromium Item #131: top-level Final verdict selector (Idle & Continua
         await tick();
         check(q('#report-viewer [data-doc-id="lead"]')?.textContent.trim() === '★ Lead synthesis', 'Report Reader Lead tab must say ★ Lead synthesis in Design / Plan mode');
         check(Boolean(q('#report-viewer .md-inline-link-btn[data-kind="lead"]')), 'Markdown link to lead-confirmation.md must render as clickable Lead tab button');
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+
+  runPanelInChromium(t, buildScenario(330, 'dark'), { width: 330, height: 660 })
+  runPanelInChromium(t, buildScenario(330, 'light'), { width: 330, height: 660 })
+  runPanelInChromium(t, buildScenario(264, 'dark'), { width: 264, height: 528 })
+})
+
+test('real Chromium Item #132: paired remote host badge, unavailable agent gating, remote scope/design-doc/autofix notes, running mirror, offline banner, and zero overflow at 330px/264px', (t?: ChromiumTestContext) => {
+  const buildScenario = (expectedWidth: number, theme: 'dark' | 'light') => `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) errors.push(msg); };
+      const origReq = window.orca.plugin.request;
+      window.orca.plugin.request = function(method, input) {
+        calls.push({ method, input });
+        if (method === 'cr.getScopePreview') {
+          const isRemote = fixture.targetRuntime && fixture.targetRuntime.kind === 'paired-remote';
+          if (isRemote) {
+            const scope = (input && input.scope) || fixture.config.reviewPolicy.reviewScope || 'auto';
+            return Promise.resolve({
+              requestedMode: scope,
+              effectiveMode: scope === 'conversation' ? 'conversation' : 'remote',
+              reviewMode: fixture.config.reviewMode || 'code',
+              isGit: true,
+              uncommittedCount: 0,
+              commitCount: 0,
+              summary: 'Remote host (remote-win-box) — git scope resolved on remote host at launch',
+              scopeToken: 'remote:runtime:env-win-01:' + scope,
+              targetRuntime: copy(fixture.targetRuntime),
+              remoteCapabilities: copy(fixture.remoteCapabilities)
+            });
+          }
+        }
+        if (method === 'cr.validateDesignDoc') {
+          const raw = (input && input.path) || '';
+          return Promise.resolve({
+            ok: true,
+            doc: { inputPath: raw, resolvedPath: raw, relPath: raw, name: raw.split('/').pop(), isExternal: false, bytes: 0, lineCount: 0, mtimeMs: Date.now() }
+          });
+        }
+        return origReq(method, input);
+      };
+      async function scenario() {
+        await tick();
+        if (${JSON.stringify(theme)} === 'light') {
+          hostEvents['theme']?.({ theme: 'light' });
+          await tick();
+        }
+        await tick();
+
+        // 0. Local workspace hides remote host badge
+        check(q('#header-remote-badge').hidden === true, 'Local workspace must keep remote host badge hidden');
+
+        // 1. Switch to paired remote Windows host with codex + antigravity installed, claude + devin unavailable
+        const remoteRt = {
+          kind: 'paired-remote',
+          hostId: 'runtime:env-win-01',
+          environmentId: 'env-win-01',
+          environmentName: 'remote-win-box',
+          hostPlatform: 'win32',
+          remoteReviewDockInstalled: false
+        };
+        const remoteCaps = {
+          scopePreview: false,
+          designDocScan: false,
+          patchUndo: false,
+          remoteHooksAvailable: false
+        };
+        fixture.targetRuntime = copy(remoteRt);
+        fixture.remoteCapabilities = copy(remoteCaps);
+        fixture.focusedWorkspace = {
+          workspaceId: 'repo-win-1::D:/sample-app',
+          displayName: 'sample-app',
+          branch: 'main',
+          path: 'D:/sample-app',
+          targetRuntime: copy(remoteRt),
+          remoteCapabilities: copy(remoteCaps)
+        };
+        fixture.workspaceProfile = {
+          source: 'workspace',
+          workspaceKey: 'runtime:env-win-01::D:/sample-app',
+          displayName: 'sample-app',
+          branch: 'main'
+        };
+        fixture.catalog.targetHostId = 'runtime:env-win-01';
+        fixture.catalog.installedAgents = {
+          codex: true,
+          antigravity: true,
+          claude: false,
+          devin: false
+        };
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.config.reviewPolicy.reviewScope = 'auto';
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = true;
+        fixture.config.agents.codex = { model: 'gpt-5.4', effort: 'high', speed: 'fast' };
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        await tick();
+
+        const badge = q('#header-remote-badge');
+        check(Boolean(badge && !badge.hidden), 'Paired remote host badge must be visible');
+        check((badge.textContent || '').includes('remote-win-box') && (badge.textContent || '').includes('win32'), 'Badge must include host name and platform: ' + badge.textContent);
+        check(Boolean(q('[data-agent-card="claude"][data-remote-unavailable="true"]')), 'Unavailable remote agent claude must be marked data-remote-unavailable');
+        check(Boolean(q('[data-agent-card="claude"] [data-remote-unavail-badge="true"]')), 'Unavailable remote agent must render Not installed badge');
+        check(Boolean(q('[data-remote-unavail-warning="true"]')), 'Selecting unavailable remote agent must render warning');
+        check(Boolean(q('[data-remote-undo-note="true"]')), 'Auto-fix enabled on remote must show local undo unavailable note');
+        check(Boolean(q('[data-remote-hooks-note="true"]')), 'Fast Codex without remote ReviewDock must show remote hooks note');
+        check(Boolean(q('[data-action="run-review"]').disabled), 'Start button must be disabled when an unavailable remote agent is selected');
+        check((q('#cr-scope-preview-slot')?.textContent || '').includes('remote-win-box'), 'Scope preview must show honest remote host summary');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (remote idle blocked): ' + document.documentElement.scrollWidth);
+
+        // 2. Replace unavailable claude with installed antigravity -> Start enabled!
+        fixture.config.reviewers = ['codex', 'antigravity'];
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(!q('[data-remote-unavail-warning="true"]'), 'Warning must clear once only remote-installed agents are selected');
+        check(!q('[data-action="run-review"]').disabled, 'Start button must be enabled when all selected reviewers are installed on remote host');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (remote idle ready): ' + document.documentElement.scrollWidth);
+
+        // 3. Design / Plan scope on paired remote -> hides local picker, supports remote relative path entry
+        fixture.config.reviewPolicy.reviewScope = 'conversation';
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        await tick();
+        check(!q('[data-action="toggle-design-picker"]'), 'Paired remote Design scope must hide local candidate picker dropdown button');
+        const designInp = q('#cr-design-doc-input');
+        check(Boolean(designInp), 'Paired remote Design scope must render relative path input');
+        designInp.value = 'docs/plan.md';
+        designInp.dispatchEvent(new Event('input', { bubbles: true }));
+        designInp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await tick();
+        await tick();
+        check(Boolean(q('[data-design-chip="docs/plan.md"]')), 'Pressing Enter on remote design doc path must attach chip');
+
+        // 4. Launch remote federated review via real run-review button -> shows Remote host tag in running context strip
+        q('[data-action="run-review"]').click();
+        await tick();
+        const remoteRunCall = calls.filter(c => c.method === 'cr.runReview').at(-1);
+        check(Boolean(remoteRunCall), 'Clicking run-review on remote workspace must dispatch cr.runReview');
+        const remoteRun = {
+          runId: '20261229T050000Z-rem1',
+          revision: 2,
+          clientRequestId: remoteRunCall ? remoteRunCall.input.clientRequestId : 'req-rem-panel-1',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 6000,
+          reportDir: '/tmp/cr-reports/sample-app/20261229T050000Z-rem1',
+          project: 'sample-app',
+          workspacePath: 'D:/sample-app',
+          workspaceId: 'repo-win-1::D:/sample-app',
+          hostId: 'runtime:env-win-01',
+          targetRuntime: copy(remoteRt),
+          executionMode: 'paired-remote-federated',
+          remoteCapabilities: copy(remoteCaps),
+          kind: 'worktree',
+          branch: 'main',
+          focus: 'Verify token flow',
+          reviewMode: 'code',
+          reviewScope: 'conversation',
+          resolvedEffectiveMode: 'conversation',
+          resolvedScopeSummary: 'Uncommitted changes (3 files) on main',
+          dispatchMode: 'orchestrated',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: false,
+          fixWithReviewer: false,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'antigravity'],
+          actual: ['codex', 'antigravity'],
+          failed: [],
+          reportsComplete: false,
+          gate: { verdict: 'IN_PROGRESS', reason: 'active', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 0, coverageStatus: 'notApplicable', reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'promptDelivered', liveState: 'working', requested: {}, effective: {}, reportPath: '/tmp/cr-reports/sample-app/20261229T050000Z-rem1/codex-review.md' },
+            { agent: 'antigravity', status: 'accepted', stage: 'promptDelivered', liveState: 'working', requested: {}, effective: {}, reportPath: '/tmp/cr-reports/sample-app/20261229T050000Z-rem1/antigravity-review.md' }
+          ]
+        };
+        if (pending['cr.runReview']) pending['cr.runReview'].ok(copy(remoteRun));
+        await tick();
+        await tick();
+        check(Boolean(q('[data-view-card="running"]')), 'Remote federated run must render running view');
+        check(Boolean(q('[data-running-remote-tag="true"]')), 'Running context strip must render paired remote host tag');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (remote running): ' + document.documentElement.scrollWidth);
+
+        // 5. Offline paired remote host banner -> renders cleanly and disables Start CTA
+        const settledEmpty = copy(remoteRun);
+        settledEmpty.revision = 3;
+        settledEmpty.completedAt = Date.now();
+        settledEmpty.reportsComplete = true;
+        settledEmpty.gate = { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, coverageStatus: 'notApplicable', reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        settledEmpty.launched.forEach(x => { x.stage = 'reportReady'; x.findings = { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 }; });
+        events['cr.runChanged'](copy(settledEmpty));
+        await tick();
+        fixture.remoteError = {
+          code: 'offline',
+          environmentId: 'env-win-01',
+          environmentName: 'remote-win-box',
+          message: 'Paired server remote-win-box is offline'
+        };
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(Boolean(q('[data-remote-offline-banner="true"]')), 'Offline paired remote host must render actionable banner');
+        check((q('[data-remote-offline-banner="true"]').textContent || '').includes('remote-win-box'), 'Offline banner must name the paired host');
+        check(Boolean(q('[data-action="run-review"]').disabled), 'Start button must be disabled while paired host is offline');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (remote offline): ' + document.documentElement.scrollWidth);
 
         if (errors.length > 0) throw Error(errors.join('|'));
       }

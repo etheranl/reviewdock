@@ -3734,6 +3734,95 @@
         font-weight: 600;
       }
 
+      .header-remote-badge {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.35;
+        color: var(--accent-fg, var(--fg));
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 142px;
+        flex: 0 1 auto;
+        min-width: 0;
+      }
+
+      .header-remote-badge[hidden] {
+        display: none;
+      }
+
+      .rd-remote-offline-banner {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 7px 9px;
+        border-radius: var(--radius-control);
+        background: color-mix(in srgb, var(--status-warn, #d97706) 11%, transparent);
+        border: 1px solid color-mix(in srgb, var(--status-warn, #d97706) 32%, transparent);
+        color: var(--fg);
+        font-size: 11px;
+        line-height: 1.35;
+      }
+
+      .rd-remote-offline-banner strong {
+        font-weight: 600;
+        color: var(--fg);
+      }
+
+      .rd-remote-offline-banner span {
+        font-size: 10.5px;
+        color: var(--muted-fg);
+      }
+
+      .rd-remote-subnote {
+        font-size: 10px;
+        line-height: 1.32;
+        color: var(--muted-fg);
+        margin-top: 2px;
+      }
+
+      .rd-remote-subnote.is-warn {
+        color: var(--status-warn, #d97706);
+        font-weight: 500;
+      }
+
+      .agent-card.is-remote-unavailable {
+        opacity: 0.64;
+      }
+
+      .agent-unavail-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.5px 5px;
+        border-radius: 999px;
+        font-size: 9.5px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--muted-fg);
+        background: var(--surface-track);
+        border: 1px solid var(--hairline);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .running-remote-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.5px 5.5px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--accent-fg, var(--fg));
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+        white-space: nowrap;
+      }
+
       .launch-secondary-btn svg,
       .run-icon-btn svg {
         width: 12px;
@@ -6711,6 +6800,7 @@
       <div class="topbar-row">
         <div class="topbar-meta">
           <span class="header-ws-pill" id="header-ws-pill" hidden></span>
+          <span class="header-remote-badge" id="header-remote-badge" hidden></span>
           <span class="app-version" id="app-version" hidden></span>
         </div>
         <button
@@ -7035,6 +7125,18 @@
             designNonDesignWarnTitle: 'Non-design file(s) modified: {files}',
             designNonDesignWarnUndo: 'Undo',
             designDocsRunningPrefix: 'Design docs: {docs}',
+            remoteHostBadge: 'Remote · {name}',
+            remoteHostRunningTag: 'Remote ({name})',
+            remoteAgentUnavailable: 'Not installed on {host}',
+            remoteAgentUnavailableShort: 'Not installed',
+            remoteStartBlockedUnavailable: 'Not installed on {host}: {agents}',
+            remoteScopePreview: 'Remote host ({name}) — git scope resolved on remote host at launch',
+            remoteDesignDocInputPh: 'Type remote repo-relative doc path (e.g. docs/plan.md)…',
+            remoteDesignDocHint: 'Remote host ({name}): enter relative doc path(s) or a proposal summary in Focus',
+            remoteAutoFixUndoNote: 'Remote run: local 1-click patch undo is unavailable',
+            remoteHooksNote: 'Codex Fast / Devin model hooks require ReviewDock on {host}',
+            remoteOfflineTitle: 'Paired host {name} is offline or unreachable',
+            remoteOfflineHint: 'Reconnect the paired Orca server, then refresh.',
             readerRevisedPlanTab: 'Revised plan',
             readerPlanDiffTab: 'Plan diff',
             readerDesignDocPrefix: 'Doc: ',
@@ -7423,6 +7525,18 @@
             designNonDesignWarnTitle: '检测到非设计文档被修改：{files}',
             designNonDesignWarnUndo: '立即撤销',
             designDocsRunningPrefix: '设计文档：{docs}',
+            remoteHostBadge: '远端 · {name}',
+            remoteHostRunningTag: '远端 ({name})',
+            remoteAgentUnavailable: '未在 {host} 上安装',
+            remoteAgentUnavailableShort: '未安装',
+            remoteStartBlockedUnavailable: '{host} 未安装以下 Agent：{agents}',
+            remoteScopePreview: '远端主机 ({name}) — 启动时将在远端解析 Git 范围',
+            remoteDesignDocInputPh: '输入远端仓库内相对路径（如 docs/plan.md）…',
+            remoteDesignDocHint: '远端主机 ({name})：请输入相对设计文档路径或在审阅重点中填写方案摘要',
+            remoteAutoFixUndoNote: '远端运行：暂不支持本地一键撤销补丁',
+            remoteHooksNote: 'Codex Fast / Devin 模型钩子需要在 {host} 安装 ReviewDock',
+            remoteOfflineTitle: '配对主机 {name} 已离线或无法连接',
+            remoteOfflineHint: '请重新连接配对的 Orca 服务器后点击刷新。',
             readerRevisedPlanTab: '修订方案',
             readerPlanDiffTab: '方案差异',
             readerDesignDocPrefix: '文档：',
@@ -7811,6 +7925,18 @@
             designNonDesignWarnTitle: '偵測到非設計文件被修改：{files}',
             designNonDesignWarnUndo: '立即復原',
             designDocsRunningPrefix: '設計文件：{docs}',
+            remoteHostBadge: '遠端 · {name}',
+            remoteHostRunningTag: '遠端 ({name})',
+            remoteAgentUnavailable: '未在 {host} 上安裝',
+            remoteAgentUnavailableShort: '未安裝',
+            remoteStartBlockedUnavailable: '{host} 未安裝以下 Agent：{agents}',
+            remoteScopePreview: '遠端主機 ({name}) — 啟動時將在遠端解析 Git 範圍',
+            remoteDesignDocInputPh: '輸入遠端倉庫內相對路徑（如 docs/plan.md）…',
+            remoteDesignDocHint: '遠端主機 ({name})：請輸入相對設計文件路徑或在審閱重點填寫方案摘要',
+            remoteAutoFixUndoNote: '遠端執行：暫不支援本機一鍵復原補丁',
+            remoteHooksNote: 'Codex Fast / Devin 模型掛鉤需要在 {host} 安裝 ReviewDock',
+            remoteOfflineTitle: '配對主機 {name} 已離線或無法連線',
+            remoteOfflineHint: '請重新連線配對的 Orca 伺服器後重新整理。',
             readerRevisedPlanTab: '修訂方案',
             readerPlanDiffTab: '方案差異',
             readerDesignDocPrefix: '文件：',
@@ -8199,6 +8325,18 @@
             designNonDesignWarnTitle: '設計書以外のファイルが変更されました：{files}',
             designNonDesignWarnUndo: '元に戻す',
             designDocsRunningPrefix: '設計書：{docs}',
+            remoteHostBadge: 'リモート · {name}',
+            remoteHostRunningTag: 'リモート ({name})',
+            remoteAgentUnavailable: '{host} に未インストール',
+            remoteAgentUnavailableShort: '未導入',
+            remoteStartBlockedUnavailable: '{host} に未インストール: {agents}',
+            remoteScopePreview: 'リモートホスト ({name}) — 開始時にリモート側で Git 範囲を解決します',
+            remoteDesignDocInputPh: 'リモートリポジトリの相対パスを入力 (例: docs/plan.md)…',
+            remoteDesignDocHint: 'リモートホスト ({name}): 相対パスを入力するか、フォーカス欄に設計概要を記入してください',
+            remoteAutoFixUndoNote: 'リモート実行: ローカルでのワンクリックパッチ取り消しは利用できません',
+            remoteHooksNote: 'Codex Fast / Devin フックには {host} への ReviewDock 導入が必要です',
+            remoteOfflineTitle: 'ペアリングホスト {name} がオフラインまたは到達不能です',
+            remoteOfflineHint: 'ペアリング先の Orca サーバーへ再接続して更新してください。',
             readerRevisedPlanTab: '改訂案',
             readerPlanDiffTab: '案の差分',
             readerDesignDocPrefix: '文書：',
@@ -8587,6 +8725,18 @@
             designNonDesignWarnTitle: '설계 외 파일이 수정됨: {files}',
             designNonDesignWarnUndo: '되돌리기',
             designDocsRunningPrefix: '설계 문서: {docs}',
+            remoteHostBadge: '원격 · {name}',
+            remoteHostRunningTag: '원격 ({name})',
+            remoteAgentUnavailable: '{host}에 설치되지 않음',
+            remoteAgentUnavailableShort: '미설치',
+            remoteStartBlockedUnavailable: '{host}에 설치되지 않음: {agents}',
+            remoteScopePreview: '원격 호스트 ({name}) — 실행 시 원격 호스트에서 Git 범위를 확인합니다',
+            remoteDesignDocInputPh: '원격 저장소 상대 경로 입력 (예: docs/plan.md)…',
+            remoteDesignDocHint: '원격 호스트 ({name}): 상대 문서 경로를 입력하거나 포커스에 제안 요약을 작성하세요',
+            remoteAutoFixUndoNote: '원격 실행: 로컬 원클릭 패치 되돌리기를 사용할 수 없습니다',
+            remoteHooksNote: 'Codex Fast / Devin 모델 훅은 {host}에 ReviewDock 설치가 필요합니다',
+            remoteOfflineTitle: '페어링된 호스트 {name}이(가) 오프라인이거나 연결할 수 없습니다',
+            remoteOfflineHint: '페어링된 Orca 서버를 다시 연결한 후 새로고침하세요.',
             readerRevisedPlanTab: '수정된 계획',
             readerPlanDiffTab: '계획 차이',
             readerDesignDocPrefix: '문서: ',
@@ -8975,6 +9125,18 @@
             designNonDesignWarnTitle: 'Archivo(s) fuera de diseño modificados: {files}',
             designNonDesignWarnUndo: 'Deshacer',
             designDocsRunningPrefix: 'Docs de diseño: {docs}',
+            remoteHostBadge: 'Remoto · {name}',
+            remoteHostRunningTag: 'Remoto ({name})',
+            remoteAgentUnavailable: 'No instalado en {host}',
+            remoteAgentUnavailableShort: 'No instalado',
+            remoteStartBlockedUnavailable: 'No instalado en {host}: {agents}',
+            remoteScopePreview: 'Host remoto ({name}) — el alcance Git se resuelve en el host remoto al iniciar',
+            remoteDesignDocInputPh: 'Escribe la ruta relativa del doc remoto (ej. docs/plan.md)…',
+            remoteDesignDocHint: 'Host remoto ({name}): indica rutas relativas de docs o un resumen en Enfoque',
+            remoteAutoFixUndoNote: 'Ejecución remota: deshacer parches en 1 clic no está disponible localmente',
+            remoteHooksNote: 'Los hooks de Codex Fast / Devin requieren ReviewDock en {host}',
+            remoteOfflineTitle: 'El host emparejado {name} está desconectado o inaccesible',
+            remoteOfflineHint: 'Reconecta el servidor Orca emparejado y actualiza.',
             readerRevisedPlanTab: 'Plan revisado',
             readerPlanDiffTab: 'Diff del plan',
             readerDesignDocPrefix: 'Doc: ',
@@ -9363,6 +9525,18 @@
             designNonDesignWarnTitle: 'Fichier(s) hors design modifié(s) : {files}',
             designNonDesignWarnUndo: 'Annuler',
             designDocsRunningPrefix: 'Docs design : {docs}',
+            remoteHostBadge: 'Distant · {name}',
+            remoteHostRunningTag: 'Distant ({name})',
+            remoteAgentUnavailable: 'Non installé sur {host}',
+            remoteAgentUnavailableShort: 'Non installé',
+            remoteStartBlockedUnavailable: 'Non installé sur {host} : {agents}',
+            remoteScopePreview: 'Hôte distant ({name}) — la portée Git est résolue sur l’hôte distant au lancement',
+            remoteDesignDocInputPh: 'Saisir le chemin relatif du doc distant (ex. docs/plan.md)…',
+            remoteDesignDocHint: 'Hôte distant ({name}) : indiquez un chemin relatif ou un résumé dans Focus',
+            remoteAutoFixUndoNote: 'Exécution distante : l’annulation locale de patch en 1 clic est indisponible',
+            remoteHooksNote: 'Les hooks Codex Fast / Devin nécessitent ReviewDock sur {host}',
+            remoteOfflineTitle: 'L’hôte appairé {name} est hors ligne ou inaccessible',
+            remoteOfflineHint: 'Reconnectez le serveur Orca appairé puis actualisez.',
             readerRevisedPlanTab: 'Plan révisé',
             readerPlanDiffTab: 'Diff du plan',
             readerDesignDocPrefix: 'Doc : ',
@@ -9751,6 +9925,18 @@
             designNonDesignWarnTitle: 'Arquivo(s) fora do design alterado(s): {files}',
             designNonDesignWarnUndo: 'Desfazer',
             designDocsRunningPrefix: 'Docs de design: {docs}',
+            remoteHostBadge: 'Remoto · {name}',
+            remoteHostRunningTag: 'Remoto ({name})',
+            remoteAgentUnavailable: 'Não instalado em {host}',
+            remoteAgentUnavailableShort: 'Não instalado',
+            remoteStartBlockedUnavailable: 'Não instalado em {host}: {agents}',
+            remoteScopePreview: 'Host remoto ({name}) — escopo Git resolvido no host remoto ao iniciar',
+            remoteDesignDocInputPh: 'Digite o caminho relativo do doc remoto (ex. docs/plan.md)…',
+            remoteDesignDocHint: 'Host remoto ({name}): informe caminho(s) relativo(s) ou um resumo em Foco',
+            remoteAutoFixUndoNote: 'Execução remota: desfazer patch local em 1 clique indisponível',
+            remoteHooksNote: 'Hooks de Codex Fast / Devin exigem ReviewDock instalado em {host}',
+            remoteOfflineTitle: 'Host pareado {name} está offline ou inacessível',
+            remoteOfflineHint: 'Reconecte o servidor Orca pareado e atualize.',
             readerRevisedPlanTab: 'Plano revisado',
             readerPlanDiffTab: 'Diff do plano',
             readerDesignDocPrefix: 'Doc: ',
@@ -10139,6 +10325,18 @@
             designNonDesignWarnTitle: 'Изменены файлы вне дизайна: {files}',
             designNonDesignWarnUndo: 'Откатить',
             designDocsRunningPrefix: 'Документы: {docs}',
+            remoteHostBadge: 'Удалённый · {name}',
+            remoteHostRunningTag: 'Удалённый ({name})',
+            remoteAgentUnavailable: 'Не установлен на {host}',
+            remoteAgentUnavailableShort: 'Нет на хосте',
+            remoteStartBlockedUnavailable: 'Не установлен на {host}: {agents}',
+            remoteScopePreview: 'Удалённый хост ({name}) — область Git определяется на удалённом хосте при запуске',
+            remoteDesignDocInputPh: 'Укажите относительный путь к документу (напр. docs/plan.md)…',
+            remoteDesignDocHint: 'Удалённый хост ({name}): укажите относительный путь к документу или описание в Фокусе',
+            remoteAutoFixUndoNote: 'Удалённый запуск: локальная отмена патча в 1 клик недоступна',
+            remoteHooksNote: 'Хуки Codex Fast / Devin требуют установленного ReviewDock на {host}',
+            remoteOfflineTitle: 'Связанный хост {name} не в сети или недоступен',
+            remoteOfflineHint: 'Переподключите связанный сервер Orca и обновите панель.',
             readerRevisedPlanTab: 'Новый план',
             readerPlanDiffTab: 'Diff плана',
             readerDesignDocPrefix: 'Док: ',
@@ -10527,6 +10725,18 @@
             designNonDesignWarnTitle: 'Tasarım dışı dosya(lar) değişti: {files}',
             designNonDesignWarnUndo: 'Geri al',
             designDocsRunningPrefix: 'Tasarım belgeleri: {docs}',
+            remoteHostBadge: 'Uzak · {name}',
+            remoteHostRunningTag: 'Uzak ({name})',
+            remoteAgentUnavailable: '{host} üzerinde kurulu değil',
+            remoteAgentUnavailableShort: 'Kurulu değil',
+            remoteStartBlockedUnavailable: '{host} üzerinde kurulu değil: {agents}',
+            remoteScopePreview: 'Uzak ana bilgisayar ({name}) — Git kapsamı başlatıldığında uzak ana bilgisayarda çözülür',
+            remoteDesignDocInputPh: 'Uzak depo göreli belge yolunu yazın (örn. docs/plan.md)…',
+            remoteDesignDocHint: 'Uzak ana bilgisayar ({name}): göreli belge yolu girin veya Odak alanına özet yazın',
+            remoteAutoFixUndoNote: 'Uzak çalıştırma: yerel tek tıkla yama geri alma kullanılamaz',
+            remoteHooksNote: 'Codex Fast / Devin kancaları için {host} üzerinde ReviewDock kurulu olmalıdır',
+            remoteOfflineTitle: 'Eşleştirilmiş ana bilgisayar {name} çevrimdışı veya erişilemiyor',
+            remoteOfflineHint: 'Eşleştirilmiş Orca sunucusunu yeniden bağlayıp yenileyin.',
             readerRevisedPlanTab: 'Revize plan',
             readerPlanDiffTab: 'Plan farkı',
             readerDesignDocPrefix: 'Belge: ',
@@ -10915,6 +11125,18 @@
             designNonDesignWarnTitle: 'Nicht-Design-Datei(en) geändert: {files}',
             designNonDesignWarnUndo: 'Rückgängig',
             designDocsRunningPrefix: 'Design-Docs: {docs}',
+            remoteHostBadge: 'Remote · {name}',
+            remoteHostRunningTag: 'Remote ({name})',
+            remoteAgentUnavailable: 'Auf {host} nicht installiert',
+            remoteAgentUnavailableShort: 'Nicht installiert',
+            remoteStartBlockedUnavailable: 'Auf {host} nicht installiert: {agents}',
+            remoteScopePreview: 'Remote-Host ({name}) — Git-Bereich wird beim Start auf dem Remote-Host ermittelt',
+            remoteDesignDocInputPh: 'Relativen Remote-Dokumentpfad eingeben (z. B. docs/plan.md)…',
+            remoteDesignDocHint: 'Remote-Host ({name}): relative Dokumentpfade angeben oder Zusammenfassung unter Fokus eintragen',
+            remoteAutoFixUndoNote: 'Remote-Lauf: Lokales 1-Klick-Patch-Rückgängigmachen nicht verfügbar',
+            remoteHooksNote: 'Codex-Fast-/Devin-Hooks erfordern ReviewDock auf {host}',
+            remoteOfflineTitle: 'Gekoppelter Host {name} ist offline oder nicht erreichbar',
+            remoteOfflineHint: 'Gekoppelten Orca-Server neu verbinden und aktualisieren.',
             readerRevisedPlanTab: 'Rev. Plan',
             readerPlanDiffTab: 'Plan-Diff',
             readerDesignDocPrefix: 'Doc: ',
@@ -11738,6 +11960,7 @@
         var topbarEl = document.getElementById('topbar')
         var versionEl = document.getElementById('app-version')
         var headerWsPillEl = document.getElementById('header-ws-pill')
+        var headerRemoteBadgeEl = document.getElementById('header-remote-badge')
         var summaryEl = document.getElementById('active-summary')
         var appEl = document.getElementById('app')
         var reportViewerEl = document.getElementById('report-viewer')
@@ -12198,7 +12421,81 @@
         var focusedBranch = ''
         var focusedBranchWorkspaceId = ''
 
+        function getPairedRemoteRuntime(snap) {
+          if (!snap) return null
+          if (snap.targetRuntime && snap.targetRuntime.kind === 'paired-remote') return snap.targetRuntime
+          if (snap.focusedWorkspace && snap.focusedWorkspace.targetRuntime && snap.focusedWorkspace.targetRuntime.kind === 'paired-remote') {
+            return snap.focusedWorkspace.targetRuntime
+          }
+          return null
+        }
+
+        function isPairedRemoteActive(snap) {
+          return Boolean(getPairedRemoteRuntime(snap))
+        }
+
+        function isAgentInstalledOnTarget(snap, baseId) {
+          var inst = snap && snap.catalog && snap.catalog.installedAgents
+          if (!inst || typeof inst !== 'object') return true
+          return inst[baseId] !== false
+        }
+
+        function getUnavailableSelectedReviewers(snap) {
+          if (!snap || !isPairedRemoteActive(snap)) return []
+          var reviewers = getSelectedReviewers(snap.config)
+          var out = []
+          for (var i = 0; i < reviewers.length; i++) {
+            var b = baseAgentOf(reviewers[i])
+            if (!isAgentInstalledOnTarget(snap, b) && out.indexOf(b) < 0) out.push(b)
+          }
+          return out
+        }
+
+        function hasRemoteHookDependentSelection(snap) {
+          if (!snap || !snap.config) return false
+          var reviewers = getSelectedReviewers(snap.config)
+          for (var i = 0; i < reviewers.length; i++) {
+            var slotId = reviewers[i]
+            var b = baseAgentOf(slotId)
+            if (b === 'devin') return true
+            if (b === 'codex') {
+              var ch = getSlotChoice(snap.config, slotId)
+              if (ch && ch.speed && String(ch.speed).toLowerCase() === 'fast') return true
+            }
+          }
+          return false
+        }
+
+        function renderRemoteOfflineBannerHtml(snap) {
+          if (!snap || !snap.remoteError) return ''
+          var err = snap.remoteError
+          var hostName = err.environmentName || err.environmentId || 'remote'
+          return (
+            '<div class="rd-remote-offline-banner" data-remote-offline-banner="true" role="alert">' +
+            '<strong>' + esc(T('remoteOfflineTitle', { name: hostName })) + '</strong>' +
+            '<span>' + esc(T('remoteOfflineHint')) + '</span>' +
+            '</div>'
+          )
+        }
+
         function renderHeaderSummary(snap) {
+          if (headerRemoteBadgeEl && snap) {
+            var remoteRt = !isBotChatOnlyMode(snap) ? getPairedRemoteRuntime(snap) : null
+            if (remoteRt) {
+              var platSuffix = remoteRt.hostPlatform && remoteRt.hostPlatform !== 'unknown'
+                ? ' · ' + remoteRt.hostPlatform
+                : ''
+              var badgeLabel = (remoteRt.environmentName || remoteRt.environmentId || 'remote') + platSuffix
+              headerRemoteBadgeEl.textContent = badgeLabel
+              headerRemoteBadgeEl.title = T('remoteHostBadge', { name: remoteRt.environmentName || remoteRt.environmentId || 'remote' })
+              headerRemoteBadgeEl.setAttribute('data-remote-host-badge', 'true')
+              headerRemoteBadgeEl.hidden = false
+            } else {
+              headerRemoteBadgeEl.textContent = ''
+              headerRemoteBadgeEl.removeAttribute('data-remote-host-badge')
+              headerRemoteBadgeEl.hidden = true
+            }
+          }
           if (headerWsPillEl && snap) {
             var isBot = isBotChatOnlyMode(snap)
             if (isBot) {
@@ -12640,6 +12937,21 @@
           var leadTagHtml = isLead
             ? '<span class="agent-lead-badge" data-lead-badge="true">★ ' + esc(T('v3LeadActiveBtn')) + '</span>'
             : ''
+          var remoteRt = getPairedRemoteRuntime(snap)
+          var isRemoteUnavail = Boolean(remoteRt && !isAgentInstalledOnTarget(snap, baseId))
+          var unavailTagHtml = isRemoteUnavail
+            ? '<span class="agent-unavail-badge" data-remote-unavail-badge="true" title="' +
+              esc(T('remoteAgentUnavailable', { host: remoteRt.environmentName || remoteRt.environmentId })) +
+              '">' +
+              esc(T('remoteAgentUnavailableShort')) +
+              '</span>'
+            : ''
+          var toggleBtnLockAttrs = isLocked
+            ? lockAttrs
+            : (isRemoteUnavail && !isSelected ? ' disabled aria-disabled="true"' : '')
+          if (isRemoteUnavail && !isSelected) {
+            pillTitle = T('remoteAgentUnavailable', { host: remoteRt.environmentName || remoteRt.environmentId })
+          }
           var compactParts = !isExpanded ? formatCompactCardModelSummaryParts(snap, slotId) : null
           var compactModelLine = !isExpanded && compactParts && compactParts.fullText
             ? '<span class="agent-compact-model" title="' + esc(compactParts.fullText) + '">' +
@@ -12684,6 +12996,7 @@
             '</span>' +
             badgeHtml +
             leadTagHtml +
+            unavailTagHtml +
             '</span>' +
             compactModelLine +
             '</span>' +
@@ -12702,7 +13015,7 @@
             '" aria-pressed="' +
             (isSelected ? 'true' : 'false') +
             '"' +
-            lockAttrs +
+            toggleBtnLockAttrs +
             '>' +
             pillInner +
             '</button>' +
@@ -12756,11 +13069,14 @@
           var isExpanded = isCardExpanded(snap, slotId, isSelected)
           var cardAriaName = formatSlotCardToastName(slotId, config)
 
-          var cardLockAttrs = isLocked ? ' draggable="false" data-running-locked="true"' : ''
+          var isRemoteUnavail = Boolean(isPairedRemoteActive(snap) && !isAgentInstalledOnTarget(snap, baseId))
+          var cardLockAttrs = (isLocked ? ' draggable="false" data-running-locked="true"' : '') +
+            (isRemoteUnavail ? ' data-remote-unavailable="true"' : '')
           if (!isExpanded) {
             return (
               '<article class="agent-card is-collapsed' +
               (isSelected ? ' is-default' : '') +
+              (isRemoteUnavail ? ' is-remote-unavailable' : '') +
               '" data-agent-card="' +
               esc(slotId) +
               '" data-card-expanded="false"' +
@@ -12810,6 +13126,7 @@
           return (
             '<article class="agent-card is-expanded' +
             (isSelected ? ' is-default' : '') +
+            (isRemoteUnavail ? ' is-remote-unavailable' : '') +
             '" data-agent-card="' +
             esc(slotId) +
             '" data-card-expanded="true"' +
@@ -12867,13 +13184,16 @@
           var dev = resolveDevinSelection(snap, targetSlot)
           var cur = dev.current || config.agents.devin
           var cardAriaName = formatSlotCardToastName(targetSlot, config)
-          var devinCardLockAttrs = isLocked ? ' draggable="false" data-running-locked="true"' : ''
+          var isRemoteUnavailDevin = Boolean(isPairedRemoteActive(snap) && !isAgentInstalledOnTarget(snap, 'devin'))
+          var devinCardLockAttrs = (isLocked ? ' draggable="false" data-running-locked="true"' : '') +
+            (isRemoteUnavailDevin ? ' data-remote-unavailable="true"' : '')
           var devinCtrlLockAttrs = isLocked ? ' disabled aria-disabled="true"' : ''
 
           if (!isExpanded) {
             return (
               '<article class="agent-card is-collapsed' +
               (isSelected ? ' is-default' : '') +
+              (isRemoteUnavailDevin ? ' is-remote-unavailable' : '') +
               '" data-agent-card="' +
               esc(targetSlot) +
               '" data-card-expanded="false"' +
@@ -12889,6 +13209,7 @@
             return (
               '<article class="agent-card is-expanded' +
               (isSelected ? ' is-default' : '') +
+              (isRemoteUnavailDevin ? ' is-remote-unavailable' : '') +
               '" data-agent-card="' +
               esc(targetSlot) +
               '" data-card-expanded="true"' +
@@ -12971,6 +13292,7 @@
           return (
             '<article class="agent-card is-expanded' +
             (isSelected ? ' is-default' : '') +
+            (isRemoteUnavailDevin ? ' is-remote-unavailable' : '') +
             '" data-agent-card="' +
             esc(targetSlot) +
             '" data-card-expanded="true"' +
@@ -13193,6 +13515,14 @@
           if (!preview || typeof preview !== 'object') return null
           var eff = preview.effectiveMode
           var isArch = preview.reviewMode === 'architecture'
+          if (eff === 'remote') {
+            var rtRemote = (preview.targetRuntime && preview.targetRuntime.kind === 'paired-remote' ? preview.targetRuntime : null) || getPairedRemoteRuntime(state.snapshot)
+            var remoteName = (rtRemote && (rtRemote.environmentName || rtRemote.environmentId)) || 'remote'
+            return {
+              text: T('remoteScopePreview', { name: remoteName }),
+              warn: false
+            }
+          }
           if (eff === 'conversation') {
             return {
               text: preview.requestedMode === 'auto' ? T('scopePreviewConversationAuto') : T('scopePreviewConversation'),
@@ -13481,10 +13811,12 @@
 
         function renderDesignDocBarInnerHtml(snap) {
           if (!isDesignScopeActive(snap)) return ''
+          var remoteRt = getPairedRemoteRuntime(snap)
+          var isRemoteDesign = Boolean(remoteRt)
           var docs = getDesignDocsForSnap(snap)
           var candEntry = getDesignCandidatesEntry(snap)
-          var candidates = (candEntry && Array.isArray(candEntry.candidates)) ? candEntry.candidates : []
-          var hasChat = candEntry ? Boolean(candEntry.hasFocusedConversation) : true
+          var candidates = isRemoteDesign ? [] : ((candEntry && Array.isArray(candEntry.candidates)) ? candEntry.candidates : [])
+          var hasChat = isRemoteDesign ? false : (candEntry ? Boolean(candEntry.hasFocusedConversation) : true)
           var atMax = docs.length >= MAX_DESIGN_DOCS
           var busy = Boolean(state.launching || state.stopping || state.designDocValidating)
 
@@ -13521,29 +13853,32 @@
               '</div>'
           }
 
+          var designInputPh = isRemoteDesign ? T('remoteDesignDocInputPh') : T('designDocInputPh')
           var inputRowHtml = !atMax
             ? '<div class="rd-design-input-wrap">' +
               '<input type="text" class="rd-design-input" id="cr-design-doc-input" value="' +
               esc(state.designDocInputDraft || '') +
               '" placeholder="' +
-              esc(T('designDocInputPh')) +
+              esc(designInputPh) +
               '" aria-label="' +
-              esc(T('designDocInputPh')) +
+              esc(designInputPh) +
               '"' +
               (state.designDocError ? ' aria-invalid="true"' : '') +
               (busy ? ' disabled' : '') +
               ' />' +
-              '<button type="button" class="rd-design-picker-btn" data-action="toggle-design-picker" aria-expanded="' +
-              (state.designPickerOpen ? 'true' : 'false') +
-              '" aria-label="' +
-              esc(T('designDocPickerAria')) +
-              '" title="' +
-              esc(T('designDocPickerAria')) +
-              '"' +
-              (busy ? ' disabled' : '') +
-              '>' +
-              CHEVRON_DOWN +
-              '</button>' +
+              (!isRemoteDesign
+                ? '<button type="button" class="rd-design-picker-btn" data-action="toggle-design-picker" aria-expanded="' +
+                  (state.designPickerOpen ? 'true' : 'false') +
+                  '" aria-label="' +
+                  esc(T('designDocPickerAria')) +
+                  '" title="' +
+                  esc(T('designDocPickerAria')) +
+                  '"' +
+                  (busy ? ' disabled' : '') +
+                  '>' +
+                  CHEVRON_DOWN +
+                  '</button>'
+                : '') +
               '</div>'
             : ''
 
@@ -13609,7 +13944,10 @@
 
           var hintText = ''
           var hintWarn = false
-          if (docs.length > 0 && hasChat) {
+          if (isRemoteDesign) {
+            hintText = T('remoteDesignDocHint', { name: remoteRt.environmentName || remoteRt.environmentId || 'remote' })
+            hintWarn = false
+          } else if (docs.length > 0 && hasChat) {
             hintText = T('designDocHintHybrid')
           } else if (docs.length > 0 && !hasChat) {
             hintText = T('designDocHintDocOnly')
@@ -16766,7 +17104,19 @@
                 : isBotReadOnly
                   ? T('v3StartReadOnly', { n: reviewers.length })
                   : T('startReview', { n: reviewers.length })
-          var launchBtnTitle = reviewers.length === 0 ? T('selectReviewerHint') : ''
+          var remoteRtForCta = getPairedRemoteRuntime(snap)
+          var unavailSelected = getUnavailableSelectedReviewers(snap)
+          var remoteOffline = Boolean(snap && snap.remoteError)
+          var launchBtnTitle = reviewers.length === 0
+            ? T('selectReviewerHint')
+            : remoteOffline
+              ? T('remoteOfflineTitle', { name: (snap.remoteError && (snap.remoteError.environmentName || snap.remoteError.environmentId)) || 'remote' })
+              : unavailSelected.length > 0 && remoteRtForCta
+                ? T('remoteStartBlockedUnavailable', {
+                    host: remoteRtForCta.environmentName || remoteRtForCta.environmentId,
+                    agents: unavailSelected.join(', ')
+                  })
+                : ''
           var launchBtnAria = isStartRound
             ? launchBtnLabel + ' (' + reviewers.length + ')'
             : ''
@@ -16778,6 +17128,8 @@
               pendingWrites ||
               restoringRun ||
               reviewers.length === 0 ||
+              unavailSelected.length > 0 ||
+              remoteOffline ||
               !scopeReady
           )
           return (
@@ -17009,6 +17361,32 @@
             designSubnoteHtml = '<div class="rd-design-subnote" data-design-subnote="true">' + esc(subnoteText) + '</div>'
           }
 
+          var remoteRtFix = getPairedRemoteRuntime(snap)
+          var remoteNotesHtml = ''
+          if (remoteRtFix) {
+            var remoteHostName = remoteRtFix.environmentName || remoteRtFix.environmentId || 'remote'
+            var unavailForWarn = getUnavailableSelectedReviewers(snap)
+            if (unavailForWarn.length > 0) {
+              remoteNotesHtml +=
+                '<div class="rd-remote-subnote is-warn" data-remote-unavail-warning="true">' +
+                esc(T('remoteStartBlockedUnavailable', { host: remoteHostName, agents: unavailForWarn.join(', ') })) +
+                '</div>'
+            }
+            if (activeFixMode !== 'off') {
+              remoteNotesHtml +=
+                '<div class="rd-remote-subnote" data-remote-undo-note="true">' +
+                esc(T('remoteAutoFixUndoNote')) +
+                '</div>'
+            }
+            var hooksAvailable = snap.remoteCapabilities ? Boolean(snap.remoteCapabilities.remoteHooksAvailable) : Boolean(remoteRtFix.remoteReviewDockInstalled)
+            if (!hooksAvailable && hasRemoteHookDependentSelection(snap)) {
+              remoteNotesHtml +=
+                '<div class="rd-remote-subnote" data-remote-hooks-note="true">' +
+                esc(T('remoteHooksNote', { host: remoteHostName })) +
+                '</div>'
+            }
+          }
+
           return (
             '<div class="idle-autofix-block" data-fix-plan-executor="' +
             esc(plan.executor) +
@@ -17033,6 +17411,7 @@
             segBtnsHtml +
             '</div>' +
             designSubnoteHtml +
+            remoteNotesHtml +
             '</div>'
           )
         }
@@ -17421,6 +17800,15 @@
             partsHtml.push('<strong>' + esc(T('botWsBadge')) + '</strong>')
             if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
           } else {
+            var runRemoteRt = (lr && lr.targetRuntime && lr.targetRuntime.kind === 'paired-remote' ? lr.targetRuntime : null) || getPairedRemoteRuntime(snap)
+            if (runRemoteRt) {
+              var runRemoteName = runRemoteRt.environmentName || runRemoteRt.environmentId || 'remote'
+              partsHtml.push(
+                '<span class="running-remote-tag" data-running-remote-tag="true">' +
+                esc(T('remoteHostRunningTag', { name: runRemoteName })) +
+                '</span>'
+              )
+            }
             var runScope = (lr && lr.reviewScope) || getReviewScope(snap.config)
             partsHtml.push('<strong>' + esc(getReviewScopeLabel(runScope)) + '</strong>')
             if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
@@ -19110,25 +19498,29 @@
             refreshBtn.setAttribute('data-catalog-meta', catalogMeta)
           }
 
+          var remoteOfflineHtml = renderRemoteOfflineBannerHtml(snap)
           var scrollBodyHtml = ''
           var viewingHist = Boolean(lr && runOverview && isViewingHistoricalRound(lr))
           if (viewState.kind === 'running') {
-            scrollBodyHtml = renderRunningViewHtml(snap, runOverview, lr, viewState)
+            scrollBodyHtml = remoteOfflineHtml + renderRunningViewHtml(snap, runOverview, lr, viewState)
           } else if (viewingHist) {
-            scrollBodyHtml = renderHistoricalHeroCardHtml(lr, runOverview)
+            scrollBodyHtml = remoteOfflineHtml + renderHistoricalHeroCardHtml(lr, runOverview)
           } else if (viewState.kind === 'retry') {
             scrollBodyHtml =
+              remoteOfflineHtml +
               renderRetryHeroCardHtml(snap, lr, runOverview) +
               renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'signoff') {
             scrollBodyHtml =
+              remoteOfflineHtml +
               renderSignOffHeroCardHtml(snap, lr, runOverview) +
               renderNextSetupDrawerHtml(snap, runOverview)
           } else if (viewState.kind === 'continuable') {
-            scrollBodyHtml = renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode)
+            scrollBodyHtml = remoteOfflineHtml + renderContinueHeroCardHtml(snap, lr, runOverview, viewState.continueMode)
           } else {
             var recentResultHtml = lr && runOverview ? renderCompactResultCardHtml(lr, runOverview) : ''
             scrollBodyHtml =
+              remoteOfflineHtml +
               recentResultHtml +
               renderIdleLaunchCardHtml(snap, runOverview, null, viewState) +
               renderAgentsSectionHtml(snap, false) +
