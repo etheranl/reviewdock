@@ -380,6 +380,8 @@ function runPanelInChromium(
     const chromeArgs = [
       '--headless',
       '--disable-gpu',
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--disable-background-networking',
       '--disable-crash-reporter',
       '--disable-breakpad',
@@ -8930,6 +8932,255 @@ test('Item #128 Pre-Implementation Design / Plan Review UI: 330px & 264px Dark/L
         events['cr.stateChanged'](copy(fixture));
         await tick();
         check(!q('[data-design-bar="true"]'), 'Bot Home must hide Design Doc bar completely');
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+
+  runPanelInChromium(t, buildScenario(330, 'dark'), { width: 330, height: 660 })
+  runPanelInChromium(t, buildScenario(330, 'light'), { width: 330, height: 660 })
+  runPanelInChromium(t, buildScenario(264, 'dark'), { width: 264, height: 528 })
+})
+
+test('real Chromium Item #131: top-level Final verdict selector (Idle & Continuable), legacy architecture gate fixes, Report Reader Cross tabs & links, and zero overflow at 330px/264px', (t?: ChromiumTestContext) => {
+  const buildScenario = (expectedWidth: number, theme: 'dark' | 'light') => `<script>
+      const q = sel => document.querySelector(sel), all = sel => [...document.querySelectorAll(sel)];
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) errors.push(msg); };
+      let activeMockReadReport = null;
+      const origReq = window.orca.plugin.request;
+      window.orca.plugin.request = function(method, input) {
+        calls.push({ method, input });
+        if (method === 'cr.setLeadReviewer') {
+          if (input && input.agent) fixture.config.leadReviewer = input.agent;
+          else delete fixture.config.leadReviewer;
+          fixture.revision += 1;
+          return Promise.resolve(copy(fixture));
+        }
+        if (method === 'cr.readReport' && typeof activeMockReadReport === 'function') {
+          return Promise.resolve(activeMockReadReport(input));
+        }
+        return origReq(method, input);
+      };
+      async function scenario() {
+        await tick();
+        if (${JSON.stringify(theme)} === 'light') {
+          hostEvents['theme']?.({ theme: 'light' });
+          await tick();
+        }
+        await tick();
+
+        // 1. Single reviewer -> Final verdict selector MUST stay hidden
+        fixture.config.reviewPolicy.reviewScope = 'conversation';
+        fixture.config.reviewPolicy.autoFixAndReReview = false;
+        fixture.config.reviewers = ['codex'];
+        delete fixture.config.leadReviewer;
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(!q('#cr-lead-select'), 'Single reviewer must hide top-level Final verdict selector');
+
+        // 2. Two reviewers + no Lead -> Final verdict selector visible, defaults to Peer cross-review, footer shows Cross-review
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        const leadSelect = q('#cr-lead-select');
+        check(Boolean(leadSelect), 'Top-level Final verdict selector must render when >= 2 reviewers selected');
+        check(leadSelect.value === '', 'Default Final verdict value must be empty (Peer cross-review)');
+        check(q('[data-convergence-control="idle"]')?.getAttribute('data-convergence-mode') === 'cross-review', 'Idle convergence mode must be cross-review');
+        check(q('[data-footer-idle-summary="true"]').textContent.includes('Cross-review'), 'Idle footer must show Cross-review tag when no Lead');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (idle cross-review): ' + document.documentElement.scrollWidth);
+
+        // 3. Select Lead via top-level dropdown -> calls cr.setLeadReviewer, syncs card ★ Lead badge & footer Lead synthesis tag
+        leadSelect.value = 'codex';
+        leadSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        await tick();
+        check(calls.some(c => c.method === 'cr.setLeadReviewer' && c.input && c.input.agent === 'codex'), 'Changing dropdown must call cr.setLeadReviewer');
+        check(q('#cr-lead-select')?.value === 'codex', 'Dropdown must reflect active Lead codex');
+        check(q('[data-convergence-control="idle"]')?.getAttribute('data-convergence-mode') === 'lead', 'Idle convergence mode must switch to lead');
+        check(q('[data-convergence-hint="true"]').textContent.includes('1 authoritative design verdict'), 'Design hint must describe 1 authoritative design verdict');
+        check(Boolean(q('[data-agent-card="codex"] [data-lead-badge="true"]')), 'Card ★ Lead badge must sync with top-level selector');
+        check(q('[data-footer-idle-summary="true"]').textContent.includes('Lead synthesis'), 'Idle footer must show Lead synthesis tag in Design / Plan mode');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (idle lead): ' + document.documentElement.scrollWidth);
+
+        // Switch back to Peer cross-review via dropdown
+        q('#cr-lead-select').value = '';
+        q('#cr-lead-select').dispatchEvent(new Event('change', { bubbles: true }));
+        await tick();
+        await tick();
+        check(calls.some(c => c.method === 'cr.setLeadReviewer' && c.input && c.input.agent === null), 'Selecting Peer cross-review must clear Lead via cr.setLeadReviewer(null)');
+
+        // 4. Launch via real run-review button -> unified reviewMode='code' + reviewScope='conversation' running Peer Cross-Review (NO Lead):
+        //    verifies legacy architecture gate fixes (cross-review progress row + badge + active state)
+        q('[data-action="run-review"]').click();
+        await tick();
+        const runCall = calls.filter(c => c.method === 'cr.runReview').at(-1);
+        check(Boolean(runCall), 'Clicking run-review must dispatch cr.runReview');
+        const activeCrossRun = {
+          runId: '20261229T010000Z-cross1',
+          revision: 2,
+          clientRequestId: runCall ? runCall.input.clientRequestId : 'req-cross-1',
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 8000,
+          reportDir: '/tmp/cr-reports/sample-app/20261229T010000Z-cross1',
+          project: 'sample-app',
+          workspacePath: '/sample-app',
+          workspaceId: 'ws-sample',
+          hostId: 'local',
+          kind: 'worktree',
+          branch: 'main',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'conversation',
+          resolvedEffectiveMode: 'conversation',
+          resolvedScopeSummary: 'conversation · docs/design.md',
+          dispatchMode: 'orchestrated',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: false,
+          fixWithReviewer: false,
+          fixPlan: { executor: 'none', reason: 'policy-off', autoFixRequested: false, fixWithReviewerRequested: false, hasIndependentReReview: false },
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'claude'],
+          actual: ['codex', 'claude'],
+          failed: [],
+          reportsComplete: true,
+          architectureCrossReview: {
+            phase: 'crossReviewing',
+            round: 1,
+            maxRounds: 3,
+            intraRound: true,
+            readySlots: ['codex'],
+            pendingSlots: ['claude'],
+            updatedAt: Date.now()
+          },
+          gate: { verdict: 'IN_PROGRESS', reason: 'crossReviewing', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, coverageStatus: 'notApplicable', reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '/tmp/cr-reports/sample-app/20261229T010000Z-cross1/codex-review.md', findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 } },
+            { agent: 'claude', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: '/tmp/cr-reports/sample-app/20261229T010000Z-cross1/claude-review.md', findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } }
+          ]
+        };
+        if (pending['cr.runReview']) pending['cr.runReview'].ok(copy(activeCrossRun));
+        await tick();
+        await tick();
+        check(Boolean(q('[data-view-card="running"]')), 'Active peer cross-review under reviewMode=code must stay in running view');
+        check(Boolean(q('[data-cross-review-row="crossReviewing"]')), 'Peer Cross-Review progress row must render while crossReviewing');
+        check(Boolean(q('[data-arch-cross-badge="true"]')), 'Cross-review badge must render under reviewMode=code');
+
+        // 5. Settled Continuable Peer Cross-Review (phase='completed' with open trade-off + Report Reader distinct Cross tabs & markdown links)
+        activeMockReadReport = (inp) => {
+          const docs = [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 200 },
+            { id: 'agent:codex', kind: 'agent', agent: 'codex', slotId: 'codex', fileName: 'codex-review.md', mtimeMs: 1, size: 120 },
+            { id: 'crossReview:codex', kind: 'crossReview', agent: 'codex', slotId: 'codex', fileName: 'codex-cross-review.md', mtimeMs: 1, size: 140 },
+            { id: 'agent:claude', kind: 'agent', agent: 'claude', slotId: 'claude', fileName: 'claude-review.md', mtimeMs: 1, size: 120 },
+            { id: 'crossReview:claude', kind: 'crossReview', agent: 'claude', slotId: 'claude', fileName: 'claude-cross-review.md', mtimeMs: 1, size: 140 }
+          ];
+          const active = (inp && inp.kind === 'crossReview')
+            ? docs.find(d => d.id === 'crossReview:' + (inp.slotId || inp.agent || 'codex'))
+            : docs[0];
+          const content = active.kind === 'summary'
+            ? '# Summary\\n\\n- [\`codex-cross-review.md\`](./codex-cross-review.md)\\n'
+            : '# Codex Cross-Review\\n\\nWithdrew RD-001 with evidence.\\n';
+          return { ok: true, activeId: active.id, kind: active.kind, fileName: active.fileName, content, truncated: false, docs };
+        };
+        const settledCrossRun = copy(activeCrossRun);
+        settledCrossRun.revision = 3;
+        settledCrossRun.canContinueFixAndReReview = true;
+        settledCrossRun.continueFixEligibility = { eligible: true, remainingHigh: 1, remainingMedium: 0, nextRound: 2, nextMaxRounds: 3, reason: 'ok' };
+        settledCrossRun.canContinueNextRound = true;
+        settledCrossRun.continueNextRoundEligibility = { eligible: true, nextRound: 2, nextMaxRounds: 3, reason: 'ok' };
+        settledCrossRun.architectureCrossReview = {
+          phase: 'completed',
+          round: 1,
+          maxRounds: 3,
+          intraRound: true,
+          readySlots: ['codex', 'claude'],
+          pendingSlots: [],
+          openDisagreementTopics: ['Timeout budget']
+        };
+        settledCrossRun.gate = { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, coverageStatus: 'notApplicable', reportsComplete: true, anyBlockedVerdict: true, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        events['cr.runChanged'](copy(settledCrossRun));
+        await tick();
+        check(Boolean(q('#cr-continue-lead-select')), 'Continuable card must render top-level Final verdict dropdown for >= 2 reviewers');
+        check((q('.continue-roster-trigger')?.textContent || '').includes('Cross-review'), 'Continuable Roster trigger must include Cross-review tag when no Lead');
+        check(Boolean(q('[data-arch-cross-badge="true"]')), 'Cross-review badge must remain visible on phase=completed');
+        check(Boolean(q('[data-cross-review-row="completed"]')), 'Settled Peer Cross-Review row must render');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px (continuable cross-review): ' + document.documentElement.scrollWidth);
+
+        // Click Peer Cross-Review row -> opens Report Reader with distinct Cross tabs and clickable markdown cross-review link
+        q('[data-action="open-cross-review-summary"]')?.click();
+        await tick();
+        await tick();
+        check(!q('#report-viewer').hidden, 'Clicking Peer Cross-Review row must open Report Reader');
+        const agentTabText = q('#report-viewer [data-doc-id="agent:codex"]')?.textContent.trim();
+        const crossTabText = q('#report-viewer [data-doc-id="crossReview:codex"]')?.textContent.trim();
+        check(Boolean(crossTabText && crossTabText !== agentTabText && crossTabText.startsWith('Cross · ')), 'Cross-review tab must have distinct Cross · prefix (got ' + crossTabText + ' vs ' + agentTabText + ')');
+        const inlineCrossLink = q('#report-viewer .md-inline-link-btn[data-kind="crossReview"][data-slot-id="codex"]');
+        check(Boolean(inlineCrossLink), 'Markdown link to codex-cross-review.md must render as clickable tab-switch button');
+        q('[data-action="close-report-viewer"]')?.click();
+        await tick();
+
+        // 6. Settled Converged Peer Cross-Review under reviewMode='code' -> archCrossNoteHtml MUST render!
+        const convergedRun = copy(settledCrossRun);
+        convergedRun.revision = 4;
+        convergedRun.canContinueFixAndReReview = false;
+        convergedRun.canContinueNextRound = false;
+        convergedRun.architectureCrossReview = {
+          phase: 'converged',
+          round: 1,
+          maxRounds: 3,
+          intraRound: true,
+          readySlots: ['codex', 'claude'],
+          pendingSlots: [],
+          convergedSlots: ['codex', 'claude']
+        };
+        convergedRun.gate = { verdict: 'PASS', reason: 'clean', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 2, coverageStatus: 'notApplicable', reportsComplete: true, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: true };
+        events['cr.runChanged'](copy(convergedRun));
+        await tick();
+        check(Boolean(q('[data-arch-cross-review-outcome="converged"]')), 'Converged note must render under unified reviewMode=code');
+
+        // 7. Settled Lead Synthesis under Design / Plan mode -> badge, Lead synthesis row, Lead synthesis tab, and clickable lead-confirmation.md link
+        activeMockReadReport = (inp) => {
+          const docs = [
+            { id: 'summary', kind: 'summary', fileName: 'review-summary.md', mtimeMs: 1, size: 200 },
+            { id: 'lead', kind: 'lead', agent: 'codex', slotId: 'codex', fileName: 'lead-confirmation.md', mtimeMs: 1, size: 180 }
+          ];
+          const active = inp && inp.kind === 'lead' ? docs[1] : docs[0];
+          const content = active.kind === 'summary'
+            ? '# Summary\\n\\n- [\`lead-confirmation.md\`](./lead-confirmation.md)\\n'
+            : '# Lead Synthesis\\n\\nAuthoritative final verdict.\\n';
+          return { ok: true, activeId: active.id, kind: active.kind, fileName: active.fileName, content, truncated: false, docs };
+        };
+        const leadSettledRun = copy(convergedRun);
+        leadSettledRun.revision = 5;
+        leadSettledRun.leadReviewer = 'codex';
+        delete leadSettledRun.architectureCrossReview;
+        leadSettledRun.leadConfirmation = {
+          slotId: 'codex',
+          agent: 'codex',
+          phase: 'confirmed',
+          reportPath: '/tmp/cr-reports/sample-app/20261229T010000Z-cross1/lead-confirmation.md',
+          confirmedCount: 1,
+          rejectedCount: 1,
+          downgradedCount: 0,
+          summary: 'Single consolidated design verdict ready'
+        };
+        events['cr.runChanged'](copy(leadSettledRun));
+        await tick();
+        check(Boolean(q('[data-lead-synthesis-badge="true"]')), 'Confirmed Lead run must show Lead synthesis badge');
+        check((q('[data-lead-confirmation="confirmed"]')?.textContent || '').includes('Lead synthesis'), 'Design Lead row must say Lead synthesis');
+        q('[data-action="open-summary-doc"], [data-action="open-report"]')?.click();
+        await tick();
+        await tick();
+        check(q('#report-viewer [data-doc-id="lead"]')?.textContent.trim() === '★ Lead synthesis', 'Report Reader Lead tab must say ★ Lead synthesis in Design / Plan mode');
+        check(Boolean(q('#report-viewer .md-inline-link-btn[data-kind="lead"]')), 'Markdown link to lead-confirmation.md must render as clickable Lead tab button');
 
         if (errors.length > 0) throw Error(errors.join('|'));
       }

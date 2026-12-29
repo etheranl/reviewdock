@@ -6538,6 +6538,69 @@
         color: var(--muted-fg);
       }
 
+      /* Top-level Final verdict (Lead synthesis vs Peer cross-review) inset selector */
+      .rd-setup-convergence {
+        padding: 8px 10px 9px;
+        border-top: 1px solid var(--rd-divider);
+        min-width: 0;
+      }
+
+      .rd-setup-convergence:empty {
+        display: none;
+      }
+
+      .continue-config-box .rd-convergence-block {
+        padding-top: 7px;
+        border-top: 1px solid var(--rd-divider);
+      }
+
+      .rd-convergence-block {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .rd-convergence-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .rd-convergence-label {
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--muted-fg);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .rd-convergence-select-wrap {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 196px;
+      }
+
+      .rd-convergence-select {
+        height: 26px;
+        font-size: 11.5px;
+        padding: 0 22px 0 8px;
+        text-overflow: ellipsis;
+      }
+
+      .rd-convergence-hint {
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--muted-fg);
+        overflow-wrap: anywhere;
+      }
+
+      .rd-convergence-hint.is-lead {
+        color: color-mix(in srgb, var(--primary) 78%, var(--fg));
+      }
+
       .rd-nondesign-warn {
         display: flex;
         align-items: center;
@@ -7091,7 +7154,28 @@
             scopePreviewArchBaseline: 'Repo architecture & proposal (clean tree)',
             scopePreviewArchFullRepo: 'Full repository architecture & proposal',
             scopePreviewArchNonGit: 'Project architecture & proposal (non-Git)',
-            scopePreviewArchUncommitted: 'Uncommitted ({u} paths) + architecture'
+            scopePreviewArchUncommitted: 'Uncommitted ({u} paths) + architecture',
+            convergenceLabel: 'Final verdict',
+            convergenceAria: 'Final verdict mode',
+            convergencePeerCrossOpt: 'Peer cross-review (no Lead)',
+            convergenceHintLeadDesign: '★ {lead} reviews & synthesizes 1 authoritative design verdict (skips cross-review).',
+            convergenceHintLeadCode: '★ {lead} reviews & curates final findings (skips cross-review).',
+            convergenceHintPeerCross: 'Reviewers cross-check each other after independent audit to converge on final verdict.',
+            footerLeadSynthesisTag: 'Lead synthesis',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Lead synthesis',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Lead synthesis',
+            readerCrossReviewPrefix: 'Cross · ',
+            leadDesignRowTitle: 'Lead synthesis · {lead}',
+            leadDesignRowSubConfirming: 'Synthesizing 1 authoritative design verdict (read-only)',
+            crossReviewRowTitle: 'Peer cross-review',
+            crossReviewRowSubActive: '{done}/{total} peers cross-checking (read-only)',
+            crossReviewRowSubConverged: 'Peers converged on final determination',
+            crossReviewRowSubOpen: 'Cross-review settled · {n} open trade-offs',
+            crossReviewRowSubSettled: 'Cross-review settled',
+            stCrossConverged: 'Converged',
+            stCrossOpen: 'Open trade-offs'
           },
           zh: {
             jointReview: '联合评审', custom: '自定义',
@@ -7458,7 +7542,28 @@
             scopePreviewArchBaseline: '仓库架构与方案（工作区干净）',
             scopePreviewArchFullRepo: '全仓架构与方案',
             scopePreviewArchNonGit: '项目架构与方案（非 Git）',
-            scopePreviewArchUncommitted: '未提交（{u} 项）+ 仓库架构'
+            scopePreviewArchUncommitted: '未提交（{u} 项）+ 仓库架构',
+            convergenceLabel: '终审汇总',
+            convergenceAria: '终审与收敛方式',
+            convergencePeerCrossOpt: '多评审互审（无 Lead）',
+            convergenceHintLeadDesign: '★ {lead} 终审并汇总 1 份设计结论（跳过互审）',
+            convergenceHintLeadCode: '★ {lead} 终审并裁剪最终问题列表（跳过互审）。',
+            convergenceHintPeerCross: '各评审者独立评审后自动互审收敛，确定最终结论。',
+            footerLeadSynthesisTag: 'Lead 汇总',
+            footerLeadTag: 'Lead 终审',
+            leadSynthesisBadge: '★ Lead 汇总',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Lead 终审汇总',
+            readerCrossReviewPrefix: '互审 · ',
+            leadDesignRowTitle: 'Lead 终审汇总 · {lead}',
+            leadDesignRowSubConfirming: '正在汇总唯一权威设计方案结论（只读）',
+            crossReviewRowTitle: '多评审互审',
+            crossReviewRowSubActive: '{done}/{total} 位评审者交叉核验中（只读）',
+            crossReviewRowSubConverged: '多评审已达成一致收敛结论',
+            crossReviewRowSubOpen: '互审已完成 · {n} 项待拍板分歧',
+            crossReviewRowSubSettled: '互审已完成',
+            stCrossConverged: '已收敛',
+            stCrossOpen: '存在分歧'
           },
           'zh-Hant': {
             jointReview: '聯合評審', custom: '自訂',
@@ -7825,7 +7930,28 @@
             scopePreviewArchBaseline: '儲存庫架構與方案（工作區乾淨）',
             scopePreviewArchFullRepo: '全倉架構與方案',
             scopePreviewArchNonGit: '專案架構與方案（非 Git）',
-            scopePreviewArchUncommitted: '未提交（{u} 項）+ 儲存庫架構'
+            scopePreviewArchUncommitted: '未提交（{u} 項）+ 儲存庫架構',
+            convergenceLabel: '終審彙總',
+            convergenceAria: '終審與收斂方式',
+            convergencePeerCrossOpt: '多評審互審（無 Lead）',
+            convergenceHintLeadDesign: '★ {lead} 終審並彙總 1 份設計結論（跳過互審）',
+            convergenceHintLeadCode: '★ {lead} 終審並裁剪最終問題清單（跳過互審）。',
+            convergenceHintPeerCross: '各評審者獨立評審後自動互審收斂，確定最終結論。',
+            footerLeadSynthesisTag: 'Lead 彙總',
+            footerLeadTag: 'Lead 終審',
+            leadSynthesisBadge: '★ Lead 彙總',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Lead 終審彙總',
+            readerCrossReviewPrefix: '互審 · ',
+            leadDesignRowTitle: 'Lead 終審彙總 · {lead}',
+            leadDesignRowSubConfirming: '正在彙總唯一權威設計方案結論（唯讀）',
+            crossReviewRowTitle: '多評審互審',
+            crossReviewRowSubActive: '{done}/{total} 位評審者交叉核驗中（唯讀）',
+            crossReviewRowSubConverged: '多評審已達成一致收斂結論',
+            crossReviewRowSubOpen: '互審已完成 · {n} 項待拍板分歧',
+            crossReviewRowSubSettled: '互審已完成',
+            stCrossConverged: '已收斂',
+            stCrossOpen: '存在分歧'
           },
           ja: {
             jointReview: '合同レビュー', custom: 'カスタム',
@@ -8192,7 +8318,28 @@
             scopePreviewArchBaseline: 'リポジトリ構成と設計案（差分なし）',
             scopePreviewArchFullRepo: '全リポジトリ構成と設計案',
             scopePreviewArchNonGit: 'プロジェクト構成と設計案（非Git）',
-            scopePreviewArchUncommitted: '未コミット ({u} 件) + 構成'
+            scopePreviewArchUncommitted: '未コミット ({u} 件) + 構成',
+            convergenceLabel: '最終集約',
+            convergenceAria: '最終集約と収束方式',
+            convergencePeerCrossOpt: '相互レビュー（Lead なし）',
+            convergenceHintLeadDesign: '★ {lead} が最終精査し、1 つの設計統合結論を作成（相互レビュー省略）。',
+            convergenceHintLeadCode: '★ {lead} が最終精査して指摘を確定（相互レビュー省略）。',
+            convergenceHintPeerCross: '独立レビュー後に相互レビューで論点を収束し最終結論を確定。',
+            footerLeadSynthesisTag: 'Lead 統合',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Lead 統合',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Lead 統合',
+            readerCrossReviewPrefix: '相互 · ',
+            leadDesignRowTitle: 'Lead 設計統合 · {lead}',
+            leadDesignRowSubConfirming: '単一の最終設計結論を集約中（読み取り専用）',
+            crossReviewRowTitle: '相互レビュー',
+            crossReviewRowSubActive: '{done}/{total} 名が相互検証中（読み取り専用）',
+            crossReviewRowSubConverged: '相互レビューで最終結論に収束',
+            crossReviewRowSubOpen: '相互レビュー完了 · 未解決 {n} 件',
+            crossReviewRowSubSettled: '相互レビュー完了',
+            stCrossConverged: '収束済み',
+            stCrossOpen: '未解決あり'
           },
           ko: {
             jointReview: '합동 리뷰', custom: '사용자 지정',
@@ -8559,7 +8706,28 @@
             scopePreviewArchBaseline: '저장소 아키텍처 및 제안 (변경 없음)',
             scopePreviewArchFullRepo: '전체 저장소 아키텍처 및 제안',
             scopePreviewArchNonGit: '프로젝트 아키텍처 및 제안 (비 Git)',
-            scopePreviewArchUncommitted: '미커밋 ({u}개) + 아키텍처'
+            scopePreviewArchUncommitted: '미커밋 ({u}개) + 아키텍처',
+            convergenceLabel: '최종 취합',
+            convergenceAria: '최종 판정 및 수렴 방식',
+            convergencePeerCrossOpt: '동료 교차 리뷰 (Lead 없음)',
+            convergenceHintLeadDesign: '★ {lead}가 최종 검토 후 단일 설계 종합 결론 작성 (교차 리뷰 생략).',
+            convergenceHintLeadCode: '★ {lead}가 최종 검토 및 지적 사항 선별 (교차 리뷰 생략).',
+            convergenceHintPeerCross: '독립 리뷰 후 동료 교차 검증으로 최종 결론을 수렴합니다.',
+            footerLeadSynthesisTag: 'Lead 종합',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Lead 종합',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Lead 종합',
+            readerCrossReviewPrefix: '교차 · ',
+            leadDesignRowTitle: 'Lead 설계 종합 · {lead}',
+            leadDesignRowSubConfirming: '단일 최종 설계 결론 취합 중 (읽기 전용)',
+            crossReviewRowTitle: '동료 교차 리뷰',
+            crossReviewRowSubActive: '{done}/{total}명 교차 검증 중 (읽기 전용)',
+            crossReviewRowSubConverged: '교차 리뷰로 최종 결론 수렴 완료',
+            crossReviewRowSubOpen: '교차 리뷰 완료 · 미해결 쟁점 {n}건',
+            crossReviewRowSubSettled: '교차 리뷰 완료',
+            stCrossConverged: '수렴 완료',
+            stCrossOpen: '쟁점 남음'
           },
           es: {
             jointReview: 'Revisión conjunta', custom: 'Personalizado',
@@ -8926,7 +9094,28 @@
             scopePreviewArchBaseline: 'Arquitectura del repo y propuesta (limpio)',
             scopePreviewArchFullRepo: 'Arquitectura completa del repo y propuesta',
             scopePreviewArchNonGit: 'Arquitectura del proyecto y propuesta (sin Git)',
-            scopePreviewArchUncommitted: 'Sin confirmar ({u}) + arquitectura'
+            scopePreviewArchUncommitted: 'Sin confirmar ({u}) + arquitectura',
+            convergenceLabel: 'Veredicto final',
+            convergenceAria: 'Modo de veredicto final',
+            convergencePeerCrossOpt: 'Revisión cruzada (sin Lead)',
+            convergenceHintLeadDesign: '★ {lead} revisa y sintetiza 1 veredicto de diseño final (omite revisión cruzada).',
+            convergenceHintLeadCode: '★ {lead} revisa y filtra los hallazgos finales (omite revisión cruzada).',
+            convergenceHintPeerCross: 'Los revisores se verifican entre sí tras la auditoría para converger.',
+            footerLeadSynthesisTag: 'Síntesis Lead',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Síntesis Lead',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Síntesis Lead',
+            readerCrossReviewPrefix: 'Cruzada · ',
+            leadDesignRowTitle: 'Síntesis Lead · {lead}',
+            leadDesignRowSubConfirming: 'Sintetizando 1 veredicto de diseño final (solo lectura)',
+            crossReviewRowTitle: 'Revisión cruzada',
+            crossReviewRowSubActive: '{done}/{total} pares verificando (solo lectura)',
+            crossReviewRowSubConverged: 'Los pares convergieron en la decisión final',
+            crossReviewRowSubOpen: 'Revisión cruzada lista · {n} puntos abiertos',
+            crossReviewRowSubSettled: 'Revisión cruzada lista',
+            stCrossConverged: 'Convergido',
+            stCrossOpen: 'Puntos abiertos'
           },
           fr: {
             jointReview: 'Revue conjointe', custom: 'Personnalisé',
@@ -9293,7 +9482,28 @@
             scopePreviewArchBaseline: 'Architecture du dépôt et proposition (propre)',
             scopePreviewArchFullRepo: 'Architecture complète du dépôt et proposition',
             scopePreviewArchNonGit: 'Architecture du projet et proposition (hors Git)',
-            scopePreviewArchUncommitted: 'Non validé ({u}) + architecture'
+            scopePreviewArchUncommitted: 'Non validé ({u}) + architecture',
+            convergenceLabel: 'Verdict final',
+            convergenceAria: 'Mode de verdict final',
+            convergencePeerCrossOpt: 'Revue croisée (sans Lead)',
+            convergenceHintLeadDesign: '★ {lead} révise et synthétise 1 verdict de conception final (sans revue croisée).',
+            convergenceHintLeadCode: '★ {lead} révise et filtre les constats finaux (sans revue croisée).',
+            convergenceHintPeerCross: 'Les réviseurs se vérifient mutuellement après audit pour converger.',
+            footerLeadSynthesisTag: 'Synthèse Lead',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Synthèse Lead',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Synthèse Lead',
+            readerCrossReviewPrefix: 'Croisée · ',
+            leadDesignRowTitle: 'Synthèse Lead · {lead}',
+            leadDesignRowSubConfirming: 'Synthèse d’un verdict de conception final (lecture seule)',
+            crossReviewRowTitle: 'Revue croisée',
+            crossReviewRowSubActive: '{done}/{total} pairs en vérification (lecture seule)',
+            crossReviewRowSubConverged: 'Les pairs ont convergé sur le verdict final',
+            crossReviewRowSubOpen: 'Revue croisée terminée · {n} arbitrages ouverts',
+            crossReviewRowSubSettled: 'Revue croisée terminée',
+            stCrossConverged: 'Convergé',
+            stCrossOpen: 'Arbitrages ouverts'
           },
           pt: {
             jointReview: 'Revisão conjunta', custom: 'Personalizado',
@@ -9660,7 +9870,28 @@
             scopePreviewArchBaseline: 'Arquitetura do repo e proposta (limpo)',
             scopePreviewArchFullRepo: 'Arquitetura completa do repo e proposta',
             scopePreviewArchNonGit: 'Arquitetura do projeto e proposta (sem Git)',
-            scopePreviewArchUncommitted: 'Não commitado ({u}) + arquitetura'
+            scopePreviewArchUncommitted: 'Não commitado ({u}) + arquitetura',
+            convergenceLabel: 'Veredito final',
+            convergenceAria: 'Modo de veredito final',
+            convergencePeerCrossOpt: 'Revisão cruzada (sem Lead)',
+            convergenceHintLeadDesign: '★ {lead} revisa e sintetiza 1 veredito final de design (pula revisão cruzada).',
+            convergenceHintLeadCode: '★ {lead} revisa e filtra os achados finais (pula revisão cruzada).',
+            convergenceHintPeerCross: 'Revisores se verificam mutuamente após a auditoria para convergir.',
+            footerLeadSynthesisTag: 'Síntese Lead',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Síntese Lead',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Síntese Lead',
+            readerCrossReviewPrefix: 'Cruzada · ',
+            leadDesignRowTitle: 'Síntese Lead · {lead}',
+            leadDesignRowSubConfirming: 'Sintetizando 1 veredito final de design (somente leitura)',
+            crossReviewRowTitle: 'Revisão cruzada',
+            crossReviewRowSubActive: '{done}/{total} pares verificando (somente leitura)',
+            crossReviewRowSubConverged: 'Pares convergiram na decisão final',
+            crossReviewRowSubOpen: 'Revisão cruzada concluída · {n} pontos abertos',
+            crossReviewRowSubSettled: 'Revisão cruzada concluída',
+            stCrossConverged: 'Convergido',
+            stCrossOpen: 'Pontos abertos'
           },
           ru: {
             jointReview: 'Совместное ревью', custom: 'Свой',
@@ -10027,7 +10258,28 @@
             scopePreviewArchBaseline: 'Архитектура репо и план (без изменений)',
             scopePreviewArchFullRepo: 'Полная архитектура репо и план',
             scopePreviewArchNonGit: 'Архитектура проекта и план (без Git)',
-            scopePreviewArchUncommitted: 'Незафиксировано ({u}) + архитектура'
+            scopePreviewArchUncommitted: 'Незафиксировано ({u}) + архитектура',
+            convergenceLabel: 'Итог ревью',
+            convergenceAria: 'Режим итогового решения',
+            convergencePeerCrossOpt: 'Перекрёстное ревью (без Lead)',
+            convergenceHintLeadDesign: '★ {lead} проверяет и сводит 1 итоговое решение по дизайну (без перекрёстного ревью).',
+            convergenceHintLeadCode: '★ {lead} проверяет и отбирает финальные замечания (без перекрёстного ревью).',
+            convergenceHintPeerCross: 'После независимого аудита ревьюеры сверяют выводы для общего итога.',
+            footerLeadSynthesisTag: 'Сводка Lead',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Сводка Lead',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Сводка Lead',
+            readerCrossReviewPrefix: 'Сверка · ',
+            leadDesignRowTitle: 'Сводка Lead · {lead}',
+            leadDesignRowSubConfirming: 'Подготовка единого итогового решения по дизайну (только чтение)',
+            crossReviewRowTitle: 'Перекрёстное ревью',
+            crossReviewRowSubActive: '{done}/{total} ревьюеров сверяют выводы (только чтение)',
+            crossReviewRowSubConverged: 'Ревьюеры пришли к общему решению',
+            crossReviewRowSubOpen: 'Сверка завершена · {n} открытых разногласий',
+            crossReviewRowSubSettled: 'Сверка завершена',
+            stCrossConverged: 'Согласовано',
+            stCrossOpen: 'Есть разногласия'
           },
           tr: {
             jointReview: 'Ortak İnceleme', custom: 'Özel',
@@ -10394,7 +10646,28 @@
             scopePreviewArchBaseline: 'Depo mimarisi ve öneri (temiz çalışma alanı)',
             scopePreviewArchFullRepo: 'Tüm depo mimarisi ve öneri',
             scopePreviewArchNonGit: 'Proje mimarisi ve öneri (Git dışı)',
-            scopePreviewArchUncommitted: 'Commit edilmemiş ({u}) + mimari'
+            scopePreviewArchUncommitted: 'Commit edilmemiş ({u}) + mimari',
+            convergenceLabel: 'Nihai karar',
+            convergenceAria: 'Nihai karar modu',
+            convergencePeerCrossOpt: 'Çapraz inceleme (Lead yok)',
+            convergenceHintLeadDesign: '★ {lead} inceler ve 1 nihai tasarım özeti üretir (çapraz inceleme atlanır).',
+            convergenceHintLeadCode: '★ {lead} inceler ve nihai bulguları süzer (çapraz inceleme atlanır).',
+            convergenceHintPeerCross: 'İnceleyiciler bağımsız denetim sonrası birbirini doğrulayıp uzlaşır.',
+            footerLeadSynthesisTag: 'Lead özeti',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Lead özeti',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Lead özeti',
+            readerCrossReviewPrefix: 'Çapraz · ',
+            leadDesignRowTitle: 'Lead tasarım özeti · {lead}',
+            leadDesignRowSubConfirming: 'Tek nihai tasarım kararı özetleniyor (salt okunur)',
+            crossReviewRowTitle: 'Çapraz inceleme',
+            crossReviewRowSubActive: '{done}/{total} inceleyici doğruluyor (salt okunur)',
+            crossReviewRowSubConverged: 'İnceleyiciler nihai kararda uzlaştı',
+            crossReviewRowSubOpen: 'Çapraz inceleme bitti · {n} açık konu',
+            crossReviewRowSubSettled: 'Çapraz inceleme bitti',
+            stCrossConverged: 'Uzlaşıldı',
+            stCrossOpen: 'Açık konular'
           },
           de: {
             jointReview: 'Gemeinsames Review', custom: 'Benutzerdefiniert',
@@ -10761,7 +11034,28 @@
             scopePreviewArchBaseline: 'Repo-Architektur & Konzept (sauber)',
             scopePreviewArchFullRepo: 'Gesamte Repo-Architektur & Konzept',
             scopePreviewArchNonGit: 'Projekt-Architektur & Konzept (kein Git)',
-            scopePreviewArchUncommitted: 'Uncommittet ({u}) + Architektur'
+            scopePreviewArchUncommitted: 'Uncommittet ({u}) + Architektur',
+            convergenceLabel: 'Endurteil',
+            convergenceAria: 'Modus für Endurteil',
+            convergencePeerCrossOpt: 'Peer-Cross-Review (ohne Lead)',
+            convergenceHintLeadDesign: '★ {lead} prüft und erstellt 1 finales Design-Urteil (ohne Cross-Review).',
+            convergenceHintLeadCode: '★ {lead} prüft und kuratiert finale Befunde (ohne Cross-Review).',
+            convergenceHintPeerCross: 'Reviewer prüfen sich nach dem Audit gegenseitig bis zum Endurteil.',
+            footerLeadSynthesisTag: 'Lead-Synthese',
+            footerLeadTag: 'Lead',
+            leadSynthesisBadge: '★ Lead-Synthese',
+            leadBadgeShort: '★ Lead',
+            readerLeadSynthesisTab: '★ Lead-Synthese',
+            readerCrossReviewPrefix: 'Cross · ',
+            leadDesignRowTitle: 'Lead-Synthese · {lead}',
+            leadDesignRowSubConfirming: 'Erstellt 1 finales Design-Urteil (nur lesend)',
+            crossReviewRowTitle: 'Peer-Cross-Review',
+            crossReviewRowSubActive: '{done}/{total} Reviewer prüfen gegenseitig (nur lesend)',
+            crossReviewRowSubConverged: 'Reviewer haben sich auf Endurteil geeinigt',
+            crossReviewRowSubOpen: 'Cross-Review fertig · {n} offene Abwägungen',
+            crossReviewRowSubSettled: 'Cross-Review fertig',
+            stCrossConverged: 'Geeinigt',
+            stCrossOpen: 'Offene Punkte'
           }
         }
 
@@ -15092,6 +15386,7 @@
             })
             .join('')
 
+          var isDesignRunRow = isRunDesignProposal(lr)
           var leadRowHtml = ''
           if (lr.leadConfirmation && lr.leadConfirmation.phase !== 'skipped') {
             var lcRow = lr.leadConfirmation
@@ -15109,7 +15404,7 @@
                   ? ' is-pass'
                   : ''
             var lcSubText = lcActive
-              ? T('leadRowSubConfirming')
+              ? (isDesignRunRow ? T('leadDesignRowSubConfirming') : T('leadRowSubConfirming'))
               : lcRow.phase === 'confirmed'
                 ? (lcRow.summary ||
                   T('leadRowSubDone', {
@@ -15135,10 +15430,11 @@
             } else {
               lcStatusHtml = '<span class="run-stage-tag is-err">' + esc(T('stLeadUnparsed')) + '</span>'
             }
+            var lcTitleText = isDesignRunRow ? T('leadDesignRowTitle', { lead: lcName }) : T('leadRowTitle', { lead: lcName })
             var lcInnerHtml =
               '<span class="' + lcIconCls + '" aria-hidden="true">' + lcIcon.html + '</span>' +
               '<div class="run-agent-meta">' +
-              '<span class="run-agent-name">★ ' + esc(T('leadRowTitle', { lead: lcName })) + '</span>' +
+              '<span class="run-agent-name">★ ' + esc(lcTitleText) + '</span>' +
               (lcSubText ? '<span class="run-agent-model" title="' + esc(lcSubText) + '">' + esc(lcSubText) + '</span>' : '') +
               '</div>'
             var canOpenLeadReport = lcRow.phase === 'confirmed' || lcRow.phase === 'unparsed'
@@ -15163,6 +15459,86 @@
               '<div class="run-bar-fill' + lcBarCls + '" style="transform:scaleX(' + lcRatio.toFixed(3) + ')"></div>' +
               '</div>' +
               '</div>'
+          }
+
+          var crossReviewRowHtml = ''
+          if (!lr.leadReviewer && lr.architectureCrossReview && launched.length >= 2) {
+            var crRow = lr.architectureCrossReview
+            var crPhase = crRow.phase || ''
+            var showCrRow =
+              crPhase === 'awaitingCrossReview' ||
+              crPhase === 'crossReviewing' ||
+              crPhase === 'converged' ||
+              crPhase === 'completed' ||
+              crPhase === 'maxRoundsReached' ||
+              crPhase === 'deadlockHalted'
+            if (showCrRow) {
+              var crReadySlots = Array.isArray(crRow.readySlots) ? crRow.readySlots : []
+              var crDone = crReadySlots.length
+              var crTotal = launched.length
+              var crActive = crPhase === 'awaitingCrossReview' || crPhase === 'crossReviewing'
+              var crOpenCount = Array.isArray(crRow.openDisagreementTopics) ? crRow.openDisagreementTopics.length : 0
+              var crRatio = crActive ? Math.max(0.24, Math.min(0.92, crTotal > 0 ? crDone / crTotal : 0.45)) : 1
+              var crBarCls =
+                crPhase === 'converged'
+                  ? ' is-pass'
+                  : crPhase === 'deadlockHalted' || crPhase === 'maxRoundsReached' || crOpenCount > 0
+                    ? ' is-warn'
+                    : crActive
+                      ? ''
+                      : ' is-pass'
+              var crSubText = crActive
+                ? T('crossReviewRowSubActive', { done: crDone, total: crTotal })
+                : crPhase === 'converged'
+                  ? T('crossReviewRowSubConverged')
+                  : crOpenCount > 0
+                    ? T('crossReviewRowSubOpen', { n: crOpenCount })
+                    : T('crossReviewRowSubSettled')
+              var crStatusHtml = ''
+              if (crActive) {
+                crStatusHtml =
+                  '<span class="run-stage-tag is-live"><span class="live-pulse-dot" aria-hidden="true"></span>' +
+                  esc(T('vArchCrossReviewing', { done: crDone, total: crTotal })) +
+                  '</span>'
+              } else if (crPhase === 'converged') {
+                crStatusHtml = '<span class="run-stage-tag is-done">' + esc(T('stCrossConverged')) + '</span>'
+              } else if (crOpenCount > 0 || crPhase === 'deadlockHalted' || crPhase === 'maxRoundsReached') {
+                crStatusHtml = '<span class="run-stage-tag is-warn">' + esc(T('stCrossOpen')) + '</span>'
+              } else {
+                crStatusHtml = '<span class="run-stage-tag is-done">' + esc(T('stCrossConverged')) + '</span>'
+              }
+              var crOpenKind = crActive && crReadySlots.length > 0 ? 'crossReview' : 'summary'
+              var crOpenSlotAttr = crOpenKind === 'crossReview' && crReadySlots[0] ? ' data-slot-id="' + esc(crReadySlots[0]) + '"' : ''
+              var crCanOpen = !crActive || crReadySlots.length > 0
+              var crInnerHtml =
+                '<div class="run-agent-meta">' +
+                '<span class="run-agent-name">' + esc(T('crossReviewRowTitle')) + '</span>' +
+                '<span class="run-agent-model" title="' + esc(crSubText) + '">' + esc(crSubText) + '</span>' +
+                '</div>'
+              var crIdHtml = crCanOpen
+                ? '<button type="button" class="run-agent-open-btn" data-action="open-cross-review-summary" data-open-kind="' +
+                  esc(crOpenKind) +
+                  '"' +
+                  crOpenSlotAttr +
+                  ' title="' +
+                  esc(T('openReportTip')) +
+                  '">' +
+                  crInnerHtml +
+                  '</button>'
+                : '<div class="run-agent-id">' + crInnerHtml + '</div>'
+              crossReviewRowHtml =
+                '<div class="run-agent-row is-lead-row" data-cross-review-row="' +
+                esc(crPhase) +
+                '">' +
+                '<div class="run-agent-top">' +
+                crIdHtml +
+                '<div class="run-agent-status">' + crStatusHtml + '</div>' +
+                '</div>' +
+                '<div class="run-agent-bar-track" aria-hidden="true">' +
+                '<div class="run-bar-fill' + crBarCls + '" style="transform:scaleX(' + crRatio.toFixed(3) + ')"></div>' +
+                '</div>' +
+                '</div>'
+            }
           }
 
           var planRowHtml = ''
@@ -16057,7 +16433,7 @@
                 : ''
 
           var archCrossNoteHtml = ''
-          if (lr.reviewMode === 'architecture' && lr.architectureCrossReview && !lr.stopRequestedAt) {
+          if (lr.architectureCrossReview && !lr.stopRequestedAt && !lr.leadReviewer) {
             var acrMeta = lr.architectureCrossReview
             var acrNoteText = ''
             var acrCls = 'run-info-note'
@@ -16126,8 +16502,8 @@
               '</div>'
 
           var orderedRowsHtml = allLaunchedQueuedReReview
-            ? planRowHtml + fixRowHtml + rowsHtml + leadRowHtml
-            : rowsHtml + leadRowHtml + planRowHtml + fixRowHtml
+            ? planRowHtml + fixRowHtml + rowsHtml + crossReviewRowHtml + leadRowHtml
+            : rowsHtml + crossReviewRowHtml + leadRowHtml + planRowHtml + fixRowHtml
 
           return (
             '<div class="run-progress' +
@@ -16661,6 +17037,79 @@
           )
         }
 
+        function renderConvergenceSelectBlockHtml(snap, opts) {
+          var cfg = opts || {}
+          if (!snap || isBotChatOnlyMode(snap)) return ''
+          var selected = getSelectedReviewers(snap.config)
+          if (selected.length < 2) return ''
+          var activeLead = getLeadReviewer(snap.config)
+          var isDesign = cfg.isDesign !== undefined ? Boolean(cfg.isDesign) : isDesignScopeActive(snap)
+          var disabled = Boolean(cfg.disabled || cfg.isLocked || pendingWrites > 0 || state.launching || state.stopping)
+          var baseCounts = {}
+          for (var i = 0; i < selected.length; i++) {
+            var b = baseAgentOf(selected[i])
+            baseCounts[b] = (baseCounts[b] || 0) + 1
+          }
+          var displayBySlot = {}
+          var optsHtml =
+            '<option value=""' + (!activeLead ? ' selected' : '') + '>' + esc(T('convergencePeerCrossOpt')) + '</option>'
+          for (var j = 0; j < selected.length; j++) {
+            var sid = selected[j]
+            var baseId = baseAgentOf(sid)
+            var lbl = (baseCounts[baseId] || 0) >= 2
+              ? formatSlotLabel(sid, snap.config, snap.catalog, selected)
+              : shortFlowSlotName(sid)
+            displayBySlot[sid] = lbl
+            optsHtml +=
+              '<option value="' +
+              esc(sid) +
+              '"' +
+              (activeLead === sid ? ' selected' : '') +
+              '>★ ' +
+              esc(lbl) +
+              '</option>'
+          }
+          var hintText = activeLead
+            ? T(isDesign ? 'convergenceHintLeadDesign' : 'convergenceHintLeadCode', {
+                lead: displayBySlot[activeLead] || shortFlowSlotName(activeLead)
+              })
+            : T('convergenceHintPeerCross')
+          var selectId = cfg.context === 'continue' ? 'cr-continue-lead-select' : 'cr-lead-select'
+          return (
+            '<div class="rd-convergence-block" data-convergence-control="' +
+            esc(cfg.context || 'idle') +
+            '" data-convergence-mode="' +
+            (activeLead ? 'lead' : 'cross-review') +
+            '">' +
+            '<div class="rd-convergence-row">' +
+            '<label class="rd-convergence-label" for="' +
+            esc(selectId) +
+            '">' +
+            esc(T('convergenceLabel')) +
+            '</label>' +
+            '<div class="select-wrap rd-convergence-select-wrap">' +
+            '<select class="select-input rd-convergence-select" id="' +
+            esc(selectId) +
+            '" data-action="select-lead-reviewer" aria-label="' +
+            esc(T('convergenceAria')) +
+            '"' +
+            (disabled ? ' disabled' : '') +
+            (cfg.isLocked ? ' aria-disabled="true"' : '') +
+            '>' +
+            optsHtml +
+            '</select>' +
+            CHEVRON_DOWN +
+            '</div>' +
+            '</div>' +
+            '<div class="rd-convergence-hint' +
+            (activeLead ? ' is-lead' : '') +
+            '" data-convergence-hint="true">' +
+            esc(hintText) +
+            '</div>' +
+            '</div>'
+          )
+        }
+
         function renderOptionsDisclosureHtml(snap, isLocked) {
           var isBotReadOnly = isBotChatOnlyMode(snap)
           var rounds = getMaxReviewRounds(snap.config)
@@ -16976,7 +17425,10 @@
             partsHtml.push('<strong>' + esc(getReviewScopeLabel(runScope)) + '</strong>')
             if (rosterText) partsHtml.push('<strong>' + esc(rosterText) + '</strong>')
             var activeSlotCount = launched ? launched.length : getSelectedReviewers(snap.config).length
-            if (activeSlotCount >= 2 && !leadId) {
+            var isRunDesign = lr ? isRunDesignProposal(lr) : isDesignScopeActive(snap)
+            if (activeSlotCount >= 2 && leadId) {
+              partsHtml.push(esc(isRunDesign ? T('footerLeadSynthesisTag') : T('footerLeadTag')))
+            } else if (activeSlotCount >= 2 && !leadId) {
               partsHtml.push(esc(T('footerPeerCrossTag')))
             }
             var fixLabel = lr
@@ -16985,7 +17437,6 @@
                   ? (getFixWithReviewerEnabled(snap.config) ? T('v3FixReviewers') : T('v3FixOrigin'))
                   : T('v3FixOff'))
             if (fixLabel && fixLabel !== T('v3FixOff')) {
-              var isRunDesign = lr ? isRunDesignProposal(lr) : isDesignScopeActive(snap)
               partsHtml.push(
                 esc(
                   isRunDesign
@@ -17084,6 +17535,11 @@
             : '<div class="rd-setup-autofix" id="cr-fix-plan-preview-slot">' +
               renderFixPlanPreviewInnerHtml(snap, false) +
               '</div>'
+          var topConvergenceHtml = cfg.hideAutoFix
+            ? ''
+            : '<div class="rd-setup-convergence" id="cr-convergence-preview-slot">' +
+              renderConvergenceSelectBlockHtml(snap, { context: 'idle', isDesign: isDesignScopeActive(snap), isLocked: false }) +
+              '</div>'
 
           return (
             '<section class="v3-launch-surface" id="cr-idle-launch-card" data-view-card="idle" aria-label="' +
@@ -17100,6 +17556,7 @@
             '</div>' +
             '</div>' +
             topFixPlanHtml +
+            topConvergenceHtml +
             '</div>' +
             '</section>'
           )
@@ -17231,7 +17688,14 @@
               archCrossObj &&
               (archCrossObj.phase === 'crossReviewing' ||
                 archCrossObj.phase === 'awaitingCrossReview' ||
-                archCrossObj.phase === 'converged')
+                archCrossObj.phase === 'converged' ||
+                archCrossObj.phase === 'completed')
+          )
+          var showLeadBadge = Boolean(
+            hasActiveLeadInRun &&
+              !inPreReReview &&
+              lr.leadConfirmation &&
+              lr.leadConfirmation.phase === 'confirmed'
           )
           var crossFixers =
             Array.isArray(lr.fixedByAgents) && lr.fixedByAgents.length > 0
@@ -17239,7 +17703,10 @@
               : lr.fixedBy
                 ? [lr.fixedBy]
                 : []
-          if (showPeerCross) {
+          if (showLeadBadge) {
+            var leadBadgeText = isRunDesignProposal(lr) ? T('leadSynthesisBadge') : T('leadBadgeShort')
+            out += '<span class="run-fix-badge is-arch-cross" data-lead-synthesis-badge="true">' + esc(leadBadgeText) + '</span>'
+          } else if (showPeerCross) {
             out += '<span class="run-fix-badge is-arch-cross" data-arch-cross-badge="true" title="' + esc(T('archCrossBadgeTip')) + '">' + esc(T('archCrossBadge')) + '</span>'
           } else if (!inPreReReview && crossFixers.length > 0) {
             var sep = currentLocale === 'zh' || currentLocale === 'zh-Hant' ? '、' : ', '
@@ -17414,7 +17881,7 @@
             var bId = baseAgentOf(liveReviewers[bc])
             baseCounts[bId] = (baseCounts[bId] || 0) + 1
           }
-          var liveRosterLabel = liveReviewers.length > 0
+          var liveRosterBaseLabel = liveReviewers.length > 0
             ? liveReviewers
                 .map(function (sid) {
                   var bId = baseAgentOf(sid)
@@ -17425,6 +17892,10 @@
                 })
                 .join(sep)
             : T('selectReviewerHint')
+          var liveRosterLabel =
+            !isBotChatOnlyMode(snap) && liveReviewers.length >= 2 && !liveLeadActive
+              ? liveRosterBaseLabel + ' · ' + T('footerPeerCrossTag')
+              : liveRosterBaseLabel
 
           var rosterChanged =
             liveReviewers.length !== priorSlots.length ||
@@ -17623,6 +18094,13 @@
             : ''
           var progressBodyHtml = renderRunProgressHtml(lr, ov, { hideHeader: true, hideSignOffBar: true })
 
+          var continueConvergenceHtml = renderConvergenceSelectBlockHtml(snap, {
+            context: 'continue',
+            isDesign: isRunDesignProposal(lr),
+            disabled: segDisabled,
+            isLocked: false
+          })
+
           return (
             '<section class="v3-card is-locked" id="cr-hero-card" data-view-card="continuable" aria-label="' +
             esc(T('v3ContinueLineageTag')) +
@@ -17657,6 +18135,7 @@
               : '') +
             '<div class="continue-config-box" data-continue-config="true">' +
             fixerBlockHtml +
+            continueConvergenceHtml +
             lineupAccordionHtml +
             '</div>' +
             '<div id="cr-run-progress-slot">' +
@@ -18297,16 +18776,18 @@
                 })
                 .join(' · ')
             : T('v3StepPickHint')
+          var idleIsDesign = isDesignScopeActive(snap)
           var idleRosterText = idlePeerCrossActive
             ? idleRosterBase + ' · ' + T('footerPeerCrossTag')
-            : idleRosterBase
+            : (idleLeadActive && !idleIsBot
+                ? idleRosterBase + ' · ' + (idleIsDesign ? T('footerLeadSynthesisTag') : T('footerLeadTag'))
+                : idleRosterBase)
           var idleFixMode = getCurrentFixMode(snap.config)
           var idleFixModeLabel = idleFixMode === 'off'
             ? T('v3FixOff')
             : idleFixMode === 'reviewer'
               ? T('v3FixReviewers')
               : T('v3FixOrigin')
-          var idleIsDesign = isDesignScopeActive(snap)
           var idleFixLabel = idleIsBot
             ? T('v3StepReadOnlyTag')
             : idleIsDesign
@@ -18496,6 +18977,15 @@
               if (fixPlanSlot) {
                 var nextFixPlanHtml = renderFixPlanPreviewInnerHtml(snap, false)
                 if (fixPlanSlot.innerHTML !== nextFixPlanHtml) fixPlanSlot.innerHTML = nextFixPlanHtml
+              }
+              var convSlot = document.getElementById('cr-convergence-preview-slot')
+              if (convSlot) {
+                var nextConvHtml = renderConvergenceSelectBlockHtml(snap, {
+                  context: 'idle',
+                  isDesign: isDesignScopeActive(snap),
+                  isLocked: false
+                })
+                if (convSlot.innerHTML !== nextConvHtml) convSlot.innerHTML = nextConvHtml
               }
             }
             var compactProgressSlot = document.getElementById('cr-run-progress-slot')
@@ -18789,6 +19279,14 @@
             if (pRaw === 'origin') return { kind: 'patch' }
             if (parseSlotId(pRaw)) return { kind: 'patch', agent: pRaw, slotId: pRaw }
           }
+          var mCross = clean.match(/^(?:\.\/)?(?:round-\d+\/)?([a-z0-9_-]+)-cross-review\.md$/i)
+          if (mCross) {
+            var crossSlot = mCross[1].toLowerCase()
+            if (parseSlotId(crossSlot)) {
+              return { kind: 'crossReview', agent: crossSlot, slotId: crossSlot }
+            }
+          }
+          if (/^(?:\.\/)?(?:round-\d+\/)?lead-confirmation\.md$/i.test(clean)) return { kind: 'lead' }
           if (/^(?:\.\/)?review-summary\.md$/i.test(clean)) return { kind: 'summary' }
           if (/^(?:\.\.\/|\.\/)?HISTORY\.md$/i.test(clean)) return { kind: 'history' }
           return null
@@ -19006,7 +19504,11 @@
         function formatReportTabLabel(doc) {
           if (doc.kind === 'summary') return T('openSummary')
           if (doc.kind === 'brief') return T('readerArchBriefTab')
-          if (doc.kind === 'lead') return T('readerLeadTab')
+          if (doc.kind === 'lead') {
+            return state.lastLaunch && isRunDesignProposal(state.lastLaunch)
+              ? T('readerLeadSynthesisTab')
+              : T('readerLeadTab')
+          }
           if (doc.kind === 'fixPlan') {
             var fpSlot = doc.slotId || doc.agent || ''
             return fpSlot ? T('readerFixPlanTab') + ' · ' + resolveRunSlotLabel(state.lastLaunch, fpSlot) : T('readerFixPlanTab')
@@ -19059,6 +19561,7 @@
                 doc.fileName
             }
           }
+          if (doc.kind === 'crossReview') return T('readerCrossReviewPrefix') + slotText
           if (doc.kind === 'fix') return T('readerFixPrefix') + slotText
           if (doc.kind === 'patch') {
             return docSlot ? T('readerPatchPrefix') + slotText : (T('readerPatchPrefix') + (doc.fileName || 'origin'))
@@ -20778,14 +21281,15 @@
                 (run.gate && run.gate.verdict === 'IN_PROGRESS' && run.gate.reason === 'planConfirming'))
           )
           var archCrossReviewActive = Boolean(
-            run.reviewMode === 'architecture' &&
-              !run.isBotHomeOnly &&
+            !run.isBotHomeOnly &&
               !run.stopRequestedAt &&
               !run.stalledAt &&
               run.dispatchMode !== 'direct' &&
               (
                 (run.gate && run.gate.verdict === 'IN_PROGRESS' && run.gate.reason === 'crossReviewing') ||
-                (run.architectureCrossReview && run.architectureCrossReview.phase === 'awaitingCrossReview')
+                (run.architectureCrossReview &&
+                  (run.architectureCrossReview.phase === 'awaitingCrossReview' ||
+                    run.architectureCrossReview.phase === 'crossReviewing'))
               )
           )
           requestUncertain = !run.stalledAt && (fixingActive || leadConfirmingActive || planConfirmingActive || archCrossReviewActive || run.launched.some(function (x) { return x.status === 'unknown' || x.status === 'pending' || (x.status === 'accepted' && x.stage !== 'reportReady') }))
@@ -21009,6 +21513,7 @@
           'open-report-dir': true,
           'open-agent-report': true,
           'open-lead-report': true,
+          'open-cross-review-summary': true,
           'open-fix-plan': true,
           'open-fix-report': true,
           'open-patch-doc': true,
@@ -21534,6 +22039,7 @@
             action === 'open-report-dir' ||
             action === 'open-agent-report' ||
             action === 'open-lead-report' ||
+            action === 'open-cross-review-summary' ||
             action === 'open-fix-plan' ||
             action === 'open-fix-report' ||
             action === 'open-patch-doc' ||
@@ -21542,7 +22048,9 @@
             var openKind =
               action === 'open-summary-doc' || action === 'open-report-dir'
                 ? 'summary'
-                : action === 'open-lead-report'
+                : action === 'open-cross-review-summary'
+                  ? (target.getAttribute('data-open-kind') || 'summary')
+                  : action === 'open-lead-report'
                   ? 'lead'
                   : action === 'open-fix-plan'
                     ? 'fixPlan'
@@ -22090,6 +22598,22 @@
 
           if (action === 'select-review-scope') {
             selectReviewScope(snap, value, false)
+            return
+          }
+
+          if (action === 'select-lead-reviewer') {
+            var nextLeadSel = value ? value : null
+            changeConfig('cr.setLeadReviewer', { agent: nextLeadSel })
+              .then(function (next) {
+                var name = nextLeadSel ? formatSlotCardToastName(nextLeadSel, next.config) : ''
+                showToast(
+                  nextLeadSel ? T('toastLeadSet', { name: name }) : T('toastLeadCleared'),
+                  false
+                )
+              })
+              .catch(function (err) {
+                showToast(T('toastSaveFailed', { err: (err && err.message) || T('unknownError') }), true)
+              })
             return
           }
 
